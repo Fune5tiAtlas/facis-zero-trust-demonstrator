@@ -139,7 +139,7 @@ row as uncovered until it exists.
 | PDP adapter → TSA policy engine (`pdp-adapter-to-tsa`) | Policy Engine | ALLOW (mTLS, named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-pdp-adapter-to-tsa-egress`, `allow-pdp-adapter-to-tsa-ingress`); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-pdp-adapter-to-tsa` | `<trust domain>/ns/ztd-data/sa/pdp-adapter` | `@ZT-55 @BDD-ZT-055` |
 | aTLS gateway → TCR resolve (`atls-gateway-to-tcr`) | TRAIN (resolution) | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-atls-gateway-to-tcr-egress`, `allow-atls-gateway-to-tcr-ingress`); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-atls-gateway-to-tcr` | `<trust domain>/ns/ztd-data/sa/atls-gateway` | `@ZT-55 @BDD-ZT-055` |
 | aTLS gateway → cmcd (`atls-gateway-to-cmcd`) | Attestation (CMC) | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-atls-gateway-to-cmcd-egress`, `allow-atls-gateway-to-cmcd-ingress`); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-atls-gateway-to-cmcd` | `<trust domain>/ns/ztd-data/sa/atls-gateway` | `@ZT-55 @BDD-ZT-055` |
-| workloads → OTel collector (export only; `workloads-to-otel-collector`) | Observability stack | ALLOW (declared bypass, ZT-26) | NetworkPolicy: ALLOW, L3/L4 only, the pair (`allow-workloads-to-otel-collector-egress`, `allow-workloads-to-otel-collector-ingress`) from every data-plane pod, egress rule limiting the source to the collector's export ports 4317 and 4318 (ZT-26); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-workloads-to-otel-collector`, ports 4317 and 4318 | every identity of the namespace `ztd-data` (source namespace) | `@ZT-55 @BDD-ZT-055` |
+| workloads → OTel collector (export only; `workloads-to-otel-collector`) | Observability stack | ALLOW (declared bypass, ZT-26) | NetworkPolicy: ALLOW, L3/L4 only, the pair (`allow-workloads-to-otel-collector-egress`, `allow-workloads-to-otel-collector-ingress`) from every data-plane pod, egress rule limiting the source to the collector's export ports 4317 and 4318 (ZT-26); on the demonstrator cluster (ambient) the rule also opens the HBONE port 15008, and a ztunnel-enforced DENY `AuthorizationPolicy` (`zone-policy`) holds the lane to the export ports; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-workloads-to-otel-collector`, ports 4317 and 4318 | every identity of the namespace `ztd-data` (source namespace) | `@ZT-55 @BDD-ZT-055` |
 | backend → verification service (`backend-to-verification-service`) | OCM | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-backend-to-verification-service-egress`, `allow-backend-to-verification-service-ingress`); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-backend-to-verification-service` | `<trust domain>/ns/ztd-data/sa/backend` | `@ZT-55 @BDD-ZT-055` |
 | any data-plane workload → TSPA (trust-list publication) | TRAIN (publication) | **DENY** | NetworkPolicy: DENY; mesh: DENY | none | `@ZT-55 @BDD-ZT-055` |
 | any data-plane workload → SPIRE server | SPIRE control plane | **DENY** | NetworkPolicy: DENY; mesh: DENY | none | `@ZT-55 @BDD-ZT-055` |
@@ -398,6 +398,22 @@ The sources of the last three are not pods, so they are expressed as Cilium enti
 addresses ([Workload identity](workload-identity.md#openings-under-the-default-deny)). The sidecar
 reaches its SPIRE agent over a mounted socket and the agent reaches the kubelet over the host's
 loopback, so neither needs an opening.
+
+The IONOS demonstrator cluster is the exception
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)): it runs the mesh in ambient mode
+on the provider's Calico without SPIRE, under the declared CNI derogation `calico-ambient`, so it has
+no identity control plane and no `identityServer` opening, and its openings are Kubernetes
+`NetworkPolicy` objects. `controlPlaneWebhooks` admits the provider's `konnectivity-agent` pods to
+istiod on 15017; `meshControlPlane` admits ztunnel, the xDS client in ambient mode, to istiod on
+15012, and the plane namespaces get no egress to istiod; the node's network namespace, which Istio
+SNATs to `169.254.7.127` (the kubelet's probes, and any host-network pod, which thereby bypasses the
+mesh), is admitted on every port into every meshed plane namespace, where host-network pods, and
+pods that could reach the node, enter its network namespace or remove their own capture rules (the
+Pod Security Standards `baseline` controls: privileged, `hostPID`, `hostIPC`, `hostPath`, an added
+capability outside `baseline`'s list, seccomp or AppArmor `Unconfined`, `procMount`, `hostProcess`,
+SELinux, unsafe sysctls, a host in a probe or a hook), are refused; `kubeApi` is an egress to the API
+server's addresses on its port. The proof is `scripts/verify-ambient-mesh/verify.sh`. No waypoint
+is installed there, so the allow matrix stays at L3/L4 on that cluster.
 
 ### Observability placement (ZT-55, ZT-26)
 

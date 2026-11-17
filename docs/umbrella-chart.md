@@ -46,7 +46,10 @@ the DNS bypass, and each rendered only when the zone enables it:
 
 The openings whose source is not a pod (the API server, the host-networked agents) are Cilium
 policies by entity, because a Kubernetes NetworkPolicy cannot name those sources; with a mesh and
-without Cilium the chart refuses to render and names the derogation another CNI needs. Each Cilium
+without Cilium the chart refuses to render and names the derogation another CNI needs. The one
+declared derogation is `cni.derogation: calico-ambient`
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)), for the IONOS cluster's ambient
+mesh without SPIRE (below, "The declared CNI derogation"). Each Cilium
 rule adds its lane and leaves the deny to `default-deny` (`enableDefaultDeny` false). The reasoning
 and the proof are in [Workload identity](workload-identity.md#openings-under-the-default-deny).
 
@@ -122,12 +125,18 @@ default deny. The release is named `ztd-demonstrator`, so on kind both roles sha
 [ADR-0009](adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md) baselines Istio sidecar mode
 with Cilium as the CNI, superseding the ambient baseline of ADR-0001 through the fallback clause
 that record foresaw: the mesh cannot take SPIRE-issued identities under ambient with community
-Istio. Ambient is parked, not abandoned. Between the two modes the layout differs in one namespace
-label — `istio-injection=enabled` or `istio.io/dataplane-mode=ambient`, never both on the same
+Istio. With Cilium, ambient is parked, not abandoned; the IONOS cluster uses it without Cilium and
+without SPIRE under its own record
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)). Between the two modes the layout
+differs in one namespace label — `istio-injection=enabled` or `istio.io/dataplane-mode=ambient`, never both on the same
 namespace — so `mesh.mode` in the zone file is the only thing that changes, and the chart is the
 same either way: the default is `sidecar`, the value `ambient` stays accepted, and the evidence
 script switches a live install from the sidecar baseline to ambient and back. Istio itself is
-installed by the mesh step after the umbrella; until then the label is inert.
+installed by the mesh step after the umbrella; until then the label is inert. In ambient mode the
+allow-matrix lanes that name ports also name the HBONE port 15008: ztunnel carries a captured
+connection to the destination pod on that port, not on the application's, and delivers it inside
+the pod to any port. The lane's ports are then held at the mesh layer by `zone-policy`'s lane-port
+`AuthorizationPolicy`s, which ztunnel enforces (`deployment/helm/zone-policy/README.md`).
 
 One piece is mode-specific, and it belongs to the parked mode. Under Istio ambient with Cilium as
 the CNI, the kubelet's health probes reach ambient pods SNAT-ed to `169.254.7.127`, an address Cilium
@@ -136,6 +145,30 @@ prerequisites prescribe a cluster-wide Cilium policy admitting that address, and
 only when the mode is ambient and Cilium is enabled; in the sidecar baseline of ADR-0009 nothing of
 the kind is rendered, and the template stays so that returning to ambient costs a zone value, not a
 chart change.
+
+### The declared CNI derogation
+
+The IONOS cluster's CNI is the provider's Calico, which cannot be replaced, and its mesh runs in
+ambient mode without SPIRE ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)). Its
+zone file declares `cni.derogation: calico-ambient`. The schema allows the value only with
+`mesh.mode: ambient` and `cni.cilium.enabled: false`, and then requires the API endpoint addresses
+(`networkPolicy.kubeApi.cidrs`) and the webhook source pods
+(`networkPolicy.controlPlaneWebhooks.fromPods`); a sidecar zone without Cilium is refused even with
+it, and every other meshed zone without Cilium is still refused, naming the derogation. Under the
+derogation nothing Cilium-shaped is rendered, and the openings are Kubernetes NetworkPolicies under
+the default deny, each labelled and annotated `ztd.facis.io/declared-opening`
+(`templates/networkpolicy-ambient-calico.yaml`):
+
+| Opening | Rendered as | Why |
+|---|---|---|
+| webhook source pods → istiod (`controlPlaneWebhooks`) | `allow-control-plane-webhooks-istiod` in `istio-system`, port 15017, from the `fromPods` pods (the IONOS cluster: `kube-system`, `k8s-app: konnectivity-agent`) | the managed API server reaches the pods through the provider's agent pods; by selector, never by address |
+| ztunnel → istiod (`meshControlPlane`) | `allow-mesh-control-plane-ingress` in `istio-system`, port 15012, from `app: ztunnel` | in ambient mode ztunnel, not the workloads, is the xDS and CA client; the plane namespaces get no egress to istiod |
+| the node's network namespace (`ambientHostProbes`) | `allow-ambient-hostprobes` in each meshed plane namespace, from `169.254.7.127/32`, every port | Istio SNATs every connection from the node's network namespace to an ambient pod to that address and ztunnel lets it past without mTLS: the kubelet's probes, which the default deny would drop, and any host-network pod, which therefore bypasses the mesh. `zone-policy`'s `no-sidecar-in-planes` refuses host-network pods, and pods that could reach the node, enter its network namespace or remove their own capture rules (the Pod Security Standards `baseline` controls: privileged, `hostPID`, `hostIPC`, `hostPath`, an added capability outside `baseline`'s list, seccomp or AppArmor `Unconfined`, `procMount`, `hostProcess`, SELinux, unsafe sysctls, a host in a probe or a hook), in the enrolled namespaces ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)); the Calico counterpart of the Cilium host-probe policy |
+| the API lane (`kubeApi`) | `allow-kube-api-egress` in each management-plane namespace, to `cidrs` on `ports` (15700) | Calico enforces egress after kube-proxy's DNAT, so the endpoint port is opened, not 443 |
+
+The committed IONOS zone file keeps the API addresses out of the repository and does not render on
+its own; CI renders it with `ci/ionos.overlay.yaml` (documentation-range addresses), and the operator
+installs from a local copy that holds the real ones.
 
 ## The hook-weight scheme
 
@@ -292,10 +325,12 @@ What waits for the client clusters is the first acceptance criterion — the lay
 clusters — and the per-zone values the baseline records, including the API endpoint for the
 management-plane lane. The two OSC clusters are provided, and the mesh-identity proof has run on
 zone A and zone B ([Open Sovereign Cloud — what has been run](environments/osc.md#what-has-been-run)).
-The IONOS cluster is provided too, and `zones/ionos.yaml` is recorded from it, but the chart is not
-installed there: that cluster holds no demonstration workload, its CNI is the provider-managed Calico
-rather than the Cilium of [ADR-0009](adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md), and
-SPIRE and the mesh there are in progress, with the Istio CNI plugin chained behind Calico ([the mesh
-and SPIRE on each cluster](specifications.md#the-mesh-and-spire-on-each-cluster)). Until that work
-installs them the IONOS zone file is validated against that cluster's API with a server-side dry
-run, which persists nothing.
+The IONOS cluster is provided too, and `zones/ionos.yaml` is recorded from it. That cluster holds no
+demonstration workload, and its CNI is the provider-managed Calico rather than the Cilium of
+[ADR-0009](adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md): its zone file sets
+`mesh.mode: ambient` with the derogation `calico-ambient`
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)), and the installer's ambient path
+installs the chart there with the mesh, without SPIRE. It was installed and proven on
+2026-11-15 ([the IONOS
+guide](environments/ionos.md#7-the-service-mesh-ambient-no-spire); [the mesh and SPIRE on each
+cluster](specifications.md#the-mesh-and-spire-on-each-cluster)).
