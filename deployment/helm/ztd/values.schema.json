@@ -70,7 +70,8 @@
           },
           "if": { "properties": { "enabled": { "const": true } }, "required": ["enabled"] },
           "then": { "required": ["version"] }
-        }
+        },
+        "derogation": { "type": "string", "enum": ["", "calico-ambient"], "description": "The declared CNI derogation (ADR-0018): calico-ambient lets mesh.mode ambient render without Cilium, with plain NetworkPolicy openings; empty declares none" }
       }
     },
     "networkPolicy": {
@@ -97,7 +98,7 @@
         },
         "meshControlPlane": {
           "type": "object",
-          "description": "Declared opening: sidecars of every meshed plane namespace -> istiod on the xDS port.",
+          "description": "Declared opening: the xDS clients -> istiod on the xDS port: the sidecars of every meshed plane namespace, or, under cni.derogation calico-ambient, the ztunnel pods.",
           "properties": {
             "enabled": { "type": "boolean" },
             "namespace": { "$ref": "#/$defs/namespaceName" },
@@ -113,6 +114,7 @@
           "properties": {
             "enabled": { "type": "boolean" },
             "fromEntities": { "type": "array", "minItems": 1, "items": { "type": "string", "enum": ["kube-apiserver", "host", "remote-node"] } },
+            "fromPods": { "type": "array", "description": "Without Cilium, under cni.derogation calico-ambient: the provider's pods through which the API server reaches in-cluster webhooks, by namespace and labels (demonstrator cluster: kube-system, k8s-app=konnectivity-agent); a zone fact; never an address", "items": { "type": "object", "required": ["namespace", "podSelector"], "additionalProperties": false, "properties": { "namespace": { "$ref": "#/$defs/namespaceName" }, "podSelector": { "$ref": "#/$defs/labels" } } } },
             "fromEndpoints": { "type": "array", "description": "Cilium endpoint selectors (matchLabels, with k8s:io.kubernetes.pod.namespace) of the pods through which the provider's API server reaches in-cluster webhooks, such as Gardener's vpn-shoot; a zone fact, empty by default; never an address", "items": { "type": "object", "minProperties": 2, "required": ["k8s:io.kubernetes.pod.namespace"], "additionalProperties": { "type": "string" } } },
             "targets": {
               "type": "array",
@@ -289,12 +291,29 @@
       }
     },
     {
-      "description": "The demonstrator cluster runs no mesh and lists at least one zone's listener on its entry.",
+      "description": "The demonstrator cluster runs no mesh or the ambient mesh (ADR-0018), never the sidecar mode, and lists at least one zone's listener on its entry.",
       "if": { "properties": { "zone": { "properties": { "role": { "const": "demonstrator" } }, "required": ["role"] } } },
       "then": {
         "properties": {
-          "mesh": { "properties": { "mode": { "const": "none" } } },
+          "mesh": { "properties": { "mode": { "enum": ["none", "ambient"] } } },
           "observabilityBackends": { "required": ["namespace", "entry"], "properties": { "entry": { "required": ["zones"], "properties": { "zones": { "minItems": 1 } } } } }
+        }
+      }
+    },
+    {
+      "description": "The declared CNI derogation calico-ambient (ADR-0018) is allowed only with mesh.mode ambient and Cilium disabled, and then needs the API endpoint addresses (networkPolicy.kubeApi.cidrs) and the webhook source pods (networkPolicy.controlPlaneWebhooks.fromPods).",
+      "if": { "properties": { "cni": { "properties": { "derogation": { "const": "calico-ambient" } }, "required": ["derogation"] } }, "required": ["cni"] },
+      "then": {
+        "properties": {
+          "mesh": { "properties": { "mode": { "const": "ambient" } } },
+          "cni": { "required": ["cilium"], "properties": { "cilium": { "required": ["enabled"], "properties": { "enabled": { "const": false } } } } },
+          "networkPolicy": {
+            "required": ["kubeApi", "controlPlaneWebhooks"],
+            "properties": {
+              "kubeApi": { "required": ["cidrs"], "properties": { "cidrs": { "minItems": 1 } } },
+              "controlPlaneWebhooks": { "required": ["enabled", "fromPods"], "properties": { "enabled": { "const": true }, "fromPods": { "minItems": 1 } } }
+            }
+          }
         }
       }
     }
