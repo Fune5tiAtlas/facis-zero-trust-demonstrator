@@ -84,6 +84,14 @@ the schema empty. Records and the verdict go to `--out` (default the git-ignored
 for the chart's PeerAuthentication (`BIN=`'s `istio-crds/`, or fetched); `BIN=` as above. The
 `Connector` workflow runs it on every change to the connector, its image, either chart, the proof
 or the pinned images. Design: [Connector service](../docs/connector.md).
+## Attestation evidence provisioning (`attestation-provision/`)
+
+`attestation-provision/prove.sh` provisions every zone's mock attestation evidence from its file in
+`deployment/attestation/`, from zero: the pinned `cmcd`, `estserver` and `metatool`, a throwaway
+PKI, one `estserver` and one `cmcd` per zone as plain processes, and the gateway's startup check
+against each `cmcd`. It then changes one measurement and shows the evidence change, and refuses
+reference values signed outside the metadata CA. Needs go, jq and openssl; `--out DIR` keeps the
+records and logs. See [docs/attestation-provisioning.md](../docs/attestation-provisioning.md).
 
 ## Attested channel proofs (`atls-probe/`)
 
