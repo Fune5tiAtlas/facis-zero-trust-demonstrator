@@ -32,6 +32,11 @@ cfg.PeerVerifier = atls.PeerVerifierFunc(func(ctx context.Context, p atls.PeerAt
 })
 ```
 
+The gateway's adapter is `internal/connectorgateway/train.go`, configured by the `train` block of
+its configuration and chart ([Attested-channel gateway, TRAIN check](atls-gateway.md)): it keeps
+the outcome of an accepted check for the channel's `established` record and lets a refusal reach the
+gateway's decision record with its reason code, its cause and the peer.
+
 ## The lookup: key and pointer
 
 The TCR selects a trust-list entry by exact equality between the resolve request's `issuer` and the
@@ -114,6 +119,7 @@ bounded (1024 entries); both are safety bounds, a zone talks to a handful of pee
 | Proof | Runs | Holds the verifier to |
 |---|---|---|
 | `go test ./internal/trainresolve ./cmd/train-resolve-probe` | the `Go tests` job of the CI workflow | the key derivation; the digest grammar and the algorithm spellings; every refusal in order with no network where none is due; the resolver's answer interpreted case by case (set semantics, other pairs ignored, zero values, absence, an unverified credential, pointer errors, an entry naming another key, values outside the grammar, two entries, every status, an oversized body, a redirect not followed, the request's exact body); the cache: served within the TTL, refetched at it, a change seen in both directions, a failure never cached, fifty concurrent verifications sharing one resolution, a caller's deadline refused while the resolution completes, a hanging resolver bounded, the bounds; the probe's exit codes, records and the transition it times |
+| `go test ./internal/connectorgateway ./cmd/connector-gateway` | the `gateway` job of `atls-gateway.yml` | the gateway's adapter and `train` block: every refusal with its code and the outcome kept for the record, a block the gateway cannot honour refused before anything is recorded, and the order inside a real handshake: the test attesters present no container measurement, so the peer is refused as a mismatch after the attestation verdict and before TRAIN is asked, with the code, the cause and the peer in the ingress's record and nothing at the upstream |
 | `scripts/train-resolve/resolve_test.sh` | the `TRAIN resolution at the handshake` job of the CI workflow, every pull request; seconds | the publisher's real entries in the TSPA stand-in, read through the resolver stand-in: accepted, from the cache, mismatch, no measurement, unknown zone, not published, zero values, a rolling update accepted on both versions and pruned, a removal refused within a short TTL and never before the deletion, an unverified credential, a resolver failing or down; no secret in any output |
 | `scripts/verify-train-resolve/verify.sh` | `train-publish.yml` on kind (the TSPA image cached per upstream commit); locally, [`evidence.md`](../scripts/verify-train-resolve/evidence.md) is the last run | against upstream's real TSPA and real zone manager: the zones' PTR records walked, the publisher's entry under the peer's identity, every verdict with its code, the removal refused within the real 300 s window and never before the deletion, an issuer's entry found and refused as carrying no measurement, the resolver down, failing or unable to verify the credential |
 
@@ -126,8 +132,8 @@ would, it does not extract them from an attester's result.
 
 | Done when | Proven where | Still needs |
 |---|---|---|
-| The handshake succeeds only when TRAIN vouches for the peer's anchor and measurement | the measurement: the verifier accepts only a presented digest equal to a published `TEEM-sha256` value, on kind against the real list through the resolver stand-in | the verifier behind the channel's `PeerVerifier` in the gateway (the gateway work); the peer's anchor, for which the trust list has no agreed carrier yet; a real TCR |
-| A peer presenting a measurement absent from TRAIN is rejected with a specific error | `CHAN-MEASUREMENT-UNPUBLISHED` (no entry, or none with a value) and `CHAN-MEASUREMENT-MISMATCH` (a value that differs), each with a reason naming what was compared | the same refusals observed inside a real handshake |
+| The handshake succeeds only when TRAIN vouches for the peer's anchor and measurement | the measurement: the verifier accepts only a presented digest equal to a published `TEEM-sha256` value, on kind against the real list through the resolver stand-in | the verifier is the gateway's `PeerVerifier` (`internal/connectorgateway/train.go`, the `train` block), held by its unit tests; still needed: the two-zone proof with a resolver the gateway pods reach, the peer's anchor, for which the trust list has no agreed carrier yet, and a real TCR |
+| A peer presenting a measurement absent from TRAIN is rejected with a specific error | `CHAN-MEASUREMENT-UNPUBLISHED` (no entry, or none with a value) and `CHAN-MEASUREMENT-MISMATCH` (a value that differs), each with a reason naming what was compared; inside a real handshake, the mismatch of a peer without a measurement, recorded by the gateway with its code | the other refusals observed inside a real handshake, on two zones |
 | A trust-list change takes effect within the cache window (tested) | on kind: an entry deleted while a verifier keeps verifying with the 300 s cache; the refusal timed, within the window and never before the deletion | nothing on this side |
 | A TRAIN outage denies rather than allows | a resolver down, answering 502, or whose TSPA is down: `CHAN-TRUST-UNREACHABLE` within the handshake budget; a failure never cached | nothing on this side |
 

@@ -13,6 +13,18 @@
 {{- if not (contains "BEGIN CERTIFICATE" $v.attestation.metadataCaCert) -}}{{ fail "attestation.metadataCaCert must hold the PEM metadata CA certificate" }}{{- end -}}
 {{- if lt (int $v.attestation.timeoutSeconds) 1 -}}{{ fail "attestation.timeoutSeconds must be at least 1" }}{{- end -}}
 {{- end -}}
+{{- if $v.train.enabled -}}
+{{- $tcr := toString $v.train.tcr -}}
+{{- if not (regexMatch "^https?://[a-z0-9]([a-z0-9.-]*[a-z0-9])?(:[0-9]{1,5})?$" $tcr) -}}{{ fail "train.tcr must be the resolver's origin by name, scheme and host only, e.g. http://tcr.ztd-mgmt.svc.cluster.local:8080" }}{{- end -}}
+{{- if regexMatch "^https?://[0-9.]+(:[0-9]+)?$" $tcr -}}{{ fail "train.tcr must name the resolver by Service name, never an address" }}{{- end -}}
+{{- if and (hasPrefix "https://" $tcr) (not (contains "BEGIN CERTIFICATE" $v.train.caCert)) -}}{{ fail "train.caCert must hold the PEM CA certificate of the resolver for an https origin" }}{{- end -}}
+{{- if and (hasPrefix "http://" $tcr) $v.train.caCert -}}{{ fail "train.caCert needs an https train.tcr" }}{{- end -}}
+{{- if lt (int $v.train.ttlSeconds) 1 -}}{{ fail "train.ttlSeconds must be at least 1" }}{{- end -}}
+{{- if or (lt (int $v.train.resolveTimeoutSeconds) 1) (gt (int $v.train.resolveTimeoutSeconds) 9) -}}{{ fail "train.resolveTimeoutSeconds must be 1 to 9, below the handshake timeout (10 s)" }}{{- end -}}
+{{- range $v.train.pointers -}}
+{{- if not (regexMatch "^[a-z0-9.-]+$" (toString .)) -}}{{ fail "train.pointers must be lowercase DNS names, the zone domains" }}{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if $v.ingress.enabled -}}
 {{- include "atls-gateway.identity" (list "ingress.peerIdentity" $v.ingress.peerIdentity) -}}
 {{- if or (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
@@ -58,12 +70,14 @@ app.kubernetes.io/part-of: facis-zero-trust-demonstrator
 spiffe.io/spire-managed-identity: "true"
 {{- end -}}
 
-{{/* What a pod reads at start besides its configuration file: the trust anchors and the startup
-check's inputs. Their digest is a pod annotation, so a change of any of them rolls the pod. */}}
+{{/* What a pod reads at start besides its configuration file: the trust anchors, the startup
+check's inputs and the TRAIN check's CA. Their digest is a pod annotation, so a change of any of
+them rolls the pod. */}}
 {{- define "atls-gateway.material" -}}
 {{- $v := .Values -}}
 {{- $v.trustCaCert -}}
 {{- if $v.attestation.enabled -}}{{ toPrettyJson $v.attestation.zone }}{{ $v.attestation.metadataCaCert }}{{- end -}}
+{{- if $v.train.enabled -}}{{ $v.train.caCert }}{{- end -}}
 {{- end -}}
 
 {{/* The configuration file of one role, as mounted. */}}
@@ -81,6 +95,13 @@ check's inputs. Their digest is a pod annotation, so a change of any of them rol
 {{- end -}}
 {{- if $v.attestation.enabled -}}
 {{- $_ := set $cfg "attestation" (dict "zone" "/etc/gateway/attestation/zone.json" "metadataCA" (list "/etc/gateway/attestation/metadata-ca.pem") "timeoutSeconds" (int $v.attestation.timeoutSeconds)) -}}
+{{- end -}}
+{{- if $v.train.enabled -}}
+{{- $train := dict "tcr" $v.train.tcr "ttlSeconds" (int $v.train.ttlSeconds) "resolveTimeoutSeconds" (int $v.train.resolveTimeoutSeconds) -}}
+{{- if $v.train.requireDidVerified -}}{{- $_ := set $train "requireDidVerified" true -}}{{- end -}}
+{{- if $v.train.pointers -}}{{- $_ := set $train "pointers" $v.train.pointers -}}{{- end -}}
+{{- if $v.train.caCert -}}{{- $_ := set $train "ca" "/etc/gateway/train/ca.pem" -}}{{- end -}}
+{{- $_ := set $cfg "train" $train -}}
 {{- end -}}
 {{ toPrettyJson $cfg }}
 {{- end -}}

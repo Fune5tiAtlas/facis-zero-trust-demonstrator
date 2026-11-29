@@ -45,18 +45,35 @@ passes the file), verified against `attestation.metadataCaCert`
 evidence is not the one in Git does not serve: the pod exits 2 (report rejected) or 3 (no report) and
 records why. Off (`attestation.enabled: false`) only for a render with no attester to ask.
 
+**TRAIN check** (`train`, off by default): once a peer's evidence verified, the gateway asks the zone's
+Trust Content Resolver, `train.tcr` (an origin by Service name, reached over the umbrella's lane
+`atls-gateway-to-tcr`; an http origin inside the mesh, whose mutual TLS carries it, else https with
+`train.caCert`), for the TEEM-sha256 values TRAIN publishes under the peer's identity, and refuses the
+peer unless one equals a measurement of its verified evidence
+([TRAIN resolution at the handshake](../../../docs/train-resolve.md)). The check runs after the
+channel's own verdict and never instead of it; its resolution is cached for `train.ttlSeconds` (the
+trust-list staleness window), a failure to consult TRAIN never is, and one resolution has
+`train.resolveTimeoutSeconds` (below the channel's 10 s handshake). `train.pointers` names the
+trust-scheme pointers for peer identities that carry no trust domain; empty, the pointer is the host of
+the peer identity URI. Off (`train.enabled: false`) for a zone or a render without a resolver: the
+decision then rests on the attestation verdict alone.
+
 Every decision is one JSON line on stdout: `started` with `evidence_verified`; `established` with
-`mutual_attestation`, the peer identity, the channel binding and the TLS version; `refused` with the
-reason (`atls: peer does not speak attested TLS 1.3`, `atls: handshake timed out`,
-`atls: local attester unavailable`, `evidence_rejected`, `channel_expired`, …). No application byte, header
-or credential is logged. The gateway reads its configuration at start, so the pod carries the
+`mutual_attestation`, the peer identity, the channel binding, the TLS version and, with the TRAIN check,
+`train` (the entry that vouched for the peer, how many values it held, whether the resolution came
+from the cache); `refused` with the reason (`atls: peer does not speak attested TLS 1.3`,
+`atls: handshake timed out`, `atls: local attester unavailable`, `evidence_rejected`,
+`channel_expired`, …) and, when the TRAIN check refused the attested peer, its `code`
+(`CHAN-MEASUREMENT-MISMATCH`, `CHAN-MEASUREMENT-UNPUBLISHED`, `CHAN-ZONE-UNKNOWN`,
+`CHAN-TRUST-UNREACHABLE`), its `detail` and the `peer`. No application byte, header or credential is
+logged. The gateway reads its configuration at start, so the pod carries the
 configuration's digest and a change rolls it. Neither channel port has a probe: a connect to the ingress
 port is an attested handshake the gateway records as a refusal, and a connect to the egress port
 opens a channel to the peer. Readiness is `GET /healthz` on `healthPort`, which the gateway opens only
 once the startup check passed and the role listens: a rollout keeps the verified pod until the new
 one serves, and a pod that refuses to serve is never Ready. The pod carries the digest of its
 configuration and of the material it reads at start (trust anchors, the zone's attestation
-configuration, the metadata CA), so a change of any of them rolls it.
+configuration, the metadata CA, the resolver's CA), so a change of any of them rolls it.
 
 Each policy carries its hop (`ztd.facis.io/connector-hop`) and that hop's single L7 owner:
 caller-to-gateway and entry-to-upstream `sidecar`, gateway-to-peer and outside-to-entry `none`;
@@ -76,7 +93,8 @@ it for every shipped zone file that sets it. The attester release `ztd-cmcd` is 
 (`cmcd.install`). The two Secrets, `tlsSecret` and the attester's material, are the zone's facts:
 created before the releases, never committed.
 
-`ci/values.yaml` (both roles), `ci/ingress-only-values.yaml` and `ci/no-startup-check-values.yaml`
-carry documentation addresses and placeholder material for rendering only; `ci/refused/` holds the
-values the chart refuses. `scripts/verify-atls-gateway/verify.sh --kind` installs two zones on kind and
+`ci/values.yaml` (both roles), `ci/ingress-only-values.yaml`, `ci/no-startup-check-values.yaml`,
+`ci/train-values.yaml` (the TRAIN check over an http origin) and `ci/train-https-values.yaml` (over
+TLS, with the resolver's CA) carry documentation addresses and placeholder material for rendering
+only; `ci/refused/` holds the values the chart refuses. `scripts/verify-atls-gateway/verify.sh --kind` installs two zones on kind and
 proves the channel between them.

@@ -48,6 +48,27 @@ attestation:
   metadataCaCert: ""
   timeoutSeconds: 30
 
+# The TRAIN check at the handshake (docs/train-resolve.md, docs/atls-gateway.md): once a peer's
+# evidence verified, its measurement must equal a TEEM-sha256 value TRAIN publishes under the
+# peer's identity, resolved through the zone's Trust Content Resolver over the umbrella's lane
+# atls-gateway-to-tcr; a peer TRAIN does not vouch for is refused, with its reason code recorded.
+# Off for a zone or a render without a resolver; on, every field is honoured strictly.
+train:
+  enabled: false
+  # The resolver's origin, scheme and host only, by Service name: inside the mesh an http origin
+  # (mesh mutual TLS carries the lane), e.g. http://tcr.ztd-mgmt.svc.cluster.local:8080; else https.
+  tcr: ""
+  # PEM of the CA the resolver's certificate chains to; required with an https origin.
+  caCert: ""
+  requireDidVerified: false
+  # Trust-scheme pointers (zone domains) for peer identities that carry no trust domain; empty, the
+  # pointer is the host of the peer identity URI.
+  pointers: []
+  # How long a resolution is served from the cache: the trust-list staleness window.
+  ttlSeconds: 300
+  # The budget of one resolution at the resolver, below the channel's 10 s handshake timeout.
+  resolveTimeoutSeconds: 5
+
 # Ingress role: the zone's attested entry. The peer zone's egress reaches `port` on the Service;
 # every channel is terminated here and its stream forwarded, as it is, to one in-zone upstream.
 # Mesh mutual TLS is off on this one port (the channel's own TLS 1.3 and attestation take its

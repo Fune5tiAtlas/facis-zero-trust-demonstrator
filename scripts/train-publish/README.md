@@ -80,7 +80,8 @@ before calling anything.
 scripts/train-publish/publish_test.sh
 ```
 
-`fake_tspa.py` stands in for the TSPA with the write semantics read from its source: every entry
+`fake_tspa.py` stands in for the TSPA with the write semantics read from its source (loopback
+only unless `--bind` says otherwise, `0.0.0.0` when run as a pod): every entry
 validated against the real entry schema (`tsp-schema.json`; types and required fields are all it
 constrains), create-only `PUT`, `PATCH` with a matching UUID, `404` without a list, `200` with an empty body for an unusable
 token, `401` malformed, `403` without `enrolltf`, and a token endpoint that hands out a token with

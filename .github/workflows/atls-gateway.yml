@@ -10,6 +10,9 @@ on:
       - cmd/connector-gateway/**
       - internal/connectorgateway/**
       - internal/atls/**
+      - internal/trainresolve/**
+      - scripts/train-resolve/**
+      - scripts/train-publish/**
       - deployment/docker/atls-gateway/**
       - deployment/docker/cmcd/**
       - deployment/helm/atls-gateway/**
@@ -40,7 +43,7 @@ jobs:
         with:
           go-version-file: go.mod
       - name: The binary's decisions, refusals and startup gating
-        run: go test -count=1 -race -timeout=10m ./cmd/connector-gateway/ ./internal/connectorgateway/ ./internal/atls/provision/
+        run: go test -count=1 -race -timeout=10m ./cmd/connector-gateway/ ./internal/connectorgateway/ ./internal/atls/provision/ ./internal/trainresolve/
 
   two-zones:
     name: Two zones on kind

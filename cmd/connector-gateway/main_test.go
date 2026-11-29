@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -282,6 +283,13 @@ func TestRunRefusesAConfigurationItCannotHonour(t *testing.T) {
 		"attestation incomplete": {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json"}}), want: "metadataCA"},
 		"attestation negative":   {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json", "metadataCA": []string{m.ca}, "timeoutSeconds": -1}}), want: "negative"},
 		"health without port":    {cfg: with(map[string]any{"health": "0.0.0.0"}), want: "health"},
+		"train without resolver": {cfg: with(map[string]any{"train": map[string]any{}}), want: "train.tcr"},
+		"train resolver path":    {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080/tcr/v1/resolve"}}), want: "origin only"},
+		"train resolver address": {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://127.0.0.1:8080"}}), want: "not by address"},
+		"train negative window":  {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "ttlSeconds": -1}}), want: "ttlSeconds"},
+		"train long resolution":  {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "resolveTimeoutSeconds": 10}}), want: "below the handshake"},
+		"train ca with http":     {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "ca": m.ca}}), want: "https origin"},
+		"train ca missing":       {cfg: with(map[string]any{"train": map[string]any{"tcr": "https://tcr.test:8443", "ca": filepath.Join(dir, "none.pem")}}), want: "train.ca"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -461,6 +469,90 @@ func TestRunRecordsRefusalsOfUnattestedPeers(t *testing.T) {
 	}
 	if refusal.Role != "ingress" {
 		t.Fatalf("the unattested TLS peer must be refused with the handshake timeout: %+v", out.events(t))
+	}
+}
+
+// With the train block, the ingress asks TRAIN about the attested peer after the channel's verdict
+// and records a refusal with its reason code, its cause and the peer. The test zones' evidence
+// carries no container measurement, so the peer is refused as a mismatch before the resolver is
+// consulted: the resolver sees no request, and no call makes it through the pair.
+func TestRunRecordsTrainRefusalWithItsCode(t *testing.T) {
+	pki := atlstest.NewPKI(t)
+	a, b := atlstest.NewZone(t, pki, "a"), atlstest.NewZone(t, pki, "b")
+	dir := t.TempDir()
+	ma, mb := materialOf(t, dir, a, b), materialOf(t, dir, b, a)
+	var resolverCalls, upstreamCalls atomic.Int64
+	resolver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resolverCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer resolver.Close()
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+	}))
+	defer upstream.Close()
+	// The resolver is named, never addressed: localhost is the name of the test server's address.
+	_, resolverPort, err := net.SplitHostPort(strings.TrimPrefix(resolver.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingressAddr, egressAddr := freeAddr(t), freeAddr(t)
+	ingress := configFile(t, dir, "train-ingress", map[string]any{
+		"role": "ingress", "listen": ingressAddr, "target": strings.TrimPrefix(upstream.URL, "http://"),
+		"certificate": mb.cert, "key": mb.key, "ca": mb.ca, "cmcd": mb.cmcd, "peerIdentity": ma.identity,
+		"train": map[string]any{"tcr": "http://localhost:" + resolverPort, "ttlSeconds": 5, "resolveTimeoutSeconds": 2},
+	})
+	egress := configFile(t, dir, "train-egress", map[string]any{
+		"role": "egress", "listen": egressAddr, "target": ingressAddr,
+		"certificate": ma.cert, "key": ma.key, "ca": ma.ca, "cmcd": ma.cmcd, "peerIdentity": mb.identity,
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	out := &safeBuffer{}
+	errs := make(chan error, 2)
+	for _, path := range []string{ingress, egress} {
+		go func() { errs <- run(ctx, []string{"--config", path}, out, cancel) }()
+	}
+	waitListening(t, egressAddr)
+	var refusal connectorgateway.Event
+	deadline := time.Now().Add(20 * time.Second)
+	for refusal.Role == "" && time.Now().Before(deadline) {
+		client := &http.Client{Timeout: 5 * time.Second}
+		req, _ := http.NewRequestWithContext(ctx, "GET", "http://"+egressAddr+"/must-not-arrive", nil)
+		if res, err := client.Do(req); err == nil {
+			_ = res.Body.Close()
+		}
+		client.CloseIdleConnections()
+		for _, e := range out.events(t) {
+			if e.Role == "ingress" && e.Decision == "refused" && e.Code != "" {
+				refusal = e
+				break
+			}
+		}
+	}
+	cancel()
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("a role did not stop cleanly: %v", err)
+		}
+	}
+	if refusal.Role == "" {
+		t.Fatalf("the ingress must record the TRAIN refusal with its code: %+v", out.events(t))
+	}
+	if refusal.Reason != atls.ErrPeerRejected.Error() || refusal.Code != "CHAN-MEASUREMENT-MISMATCH" || refusal.Peer != ma.identity || !strings.Contains(refusal.Detail, "no well-formed SHA-256 measurement") {
+		t.Fatalf("the refusal carries the sentinel, the code, the cause and the peer: %+v", refusal)
+	}
+	if resolverCalls.Load() != 0 {
+		t.Fatalf("a peer without a measurement is refused before the resolver is asked: %d call(s)", resolverCalls.Load())
+	}
+	if upstreamCalls.Load() != 0 {
+		t.Fatal("a refused peer reached the upstream")
+	}
+	// The refusing end establishes nothing. The egress, which runs no check of its own, may record
+	// the channel its side of the handshake completed before the ingress closed it: nothing crossed it.
+	for _, e := range out.events(t) {
+		if e.Role == "ingress" && e.Decision == "established" {
+			t.Fatalf("the ingress may establish no channel with the refused peer: %+v", e)
+		}
 	}
 }
 

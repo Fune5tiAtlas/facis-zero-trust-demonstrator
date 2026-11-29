@@ -74,6 +74,9 @@ spec:
             {{- if $v.attestation.enabled }}
             - {name: attestation, mountPath: /etc/gateway/attestation, readOnly: true}
             {{- end }}
+            {{- if and $v.train.enabled $v.train.caCert }}
+            - {name: train, mountPath: /etc/gateway/train, readOnly: true}
+            {{- end }}
           resources:
             {{- toYaml $v.resources | nindent 12 }}
           securityContext:
@@ -90,6 +93,10 @@ spec:
         {{- if $v.attestation.enabled }}
         - name: attestation
           configMap: {name: {{ $v.name }}-attestation}
+        {{- end }}
+        {{- if and $v.train.enabled $v.train.caCert }}
+        - name: train
+          configMap: {name: {{ $v.name }}-train}
         {{- end }}
 ---
 apiVersion: v1
