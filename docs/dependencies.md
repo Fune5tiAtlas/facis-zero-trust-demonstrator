@@ -162,9 +162,10 @@ the pinned Syft and Grype write by default.
 
 ### Brought in by CMC
 
-CMC v0.9.15 adds the following modules to `go.mod`, with one exception: `google.golang.org/protobuf`
+CMC v0.9.15 adds the following modules to `go.mod`, with two exceptions: `google.golang.org/protobuf`
 was already on `main` at v1.36.11, and CMC and `github.com/containerd/containerd/v2` raise it to the
-pseudo-version below. All of them are free and open-source software.
+pseudo-version below; `golang.org/x/sync` was already on `main` (for `github.com/jackc/pgx/v5`) and
+stays at v0.23.0. All of them are free and open-source software.
 Like every other third-party component, each is declared in writing with its licence (tender
 clause 9.5), and the client confirms the included FOSS components and their versions (TDR,
 "Open-Source Software"). That confirmation includes the CMC pin, v0.9.15, itself, and the two
