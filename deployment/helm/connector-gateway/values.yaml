@@ -25,13 +25,31 @@ egress:
   # - { serviceAccount: backend, podSelector: { app.kubernetes.io/name: backend } }
   peer:
     name: ""         # the peer zone, e.g. zone-b
-    address: ""      # the peer entry's IPv4 address, a zone fact
-    port: 443
-    serverName: ""   # the subject alternative name the entry's certificate must carry; default: address
+    address: ""      # the peer entry's IPv4 address, a zone fact (direct mode only)
+    port: 443        # (direct mode only)
+    # The subject alternative name the entry's certificate must carry, also the SNI and the Host sent;
+    # default: address. Required in the channel mode, a DNS name (the name on the peer entry's certificate).
+    serverName: ""
     caCert: ""       # PEM of the CA that issued the entry's certificate (public)
     # The gateway's own TLS client certificate (a kubernetes.io/tls Secret), presented to the entry:
     # its subject alternative name is the identity an entry with ingress.peerAllowList looks up.
     clientTlsSecret: ""
+    # How long the gateway waits for the connection to the peer entry, TLS included; empty: 5s in the
+    # direct mode, 15s in the channel mode (above the attested handshake's 10s, which runs first).
+    connectTimeout: ""
+  # The channel mode (docs/atls-gateway.md, "Interface for the routing"): the gateway's TLS to the peer
+  # entry goes into the attested-channel egress of this namespace (deployment/helm/atls-gateway),
+  # which carries it to the peer zone's attested ingress; that ingress delivers it, unread, to the peer
+  # entry. The gateway then has no lane out of the cluster: its one egress lane is to the attested
+  # egress pods on `port`, plus the cluster DNS. peer.address and peer.port are not used; the attested
+  # egress's own values hold the peer zone's address, and its egress.callers must admit this gateway.
+  channel:
+    enabled: false
+    service: ztd-atls-gateway-egress   # the attested egress Service of this namespace
+    port: 8080                         # its port (tcp-egress)
+    # The cluster DNS the gateway resolves `service` with: its pods' labels in `namespace`, and the
+    # port they listen on (UDP and TCP; the umbrella's networkPolicy.dns, 53 on kind, 8053 on Gardener).
+    dns: {namespace: kube-system, podSelector: {k8s-app: kube-dns}, ports: [53]}
 
 # Ingress role: the zone's entry. TLS terminated with `tlsSecret`, every request routed to one
 # upstream Service of the namespace (whose own policies must admit this gateway).
@@ -42,6 +60,15 @@ ingress:
   # Where the entry accepts connections from (the Service's network lane), required.
   sourceRanges: []
   service: {type: LoadBalancer, port: 443}
+  # Behind the attested channel (docs/atls-gateway.md, "Interface for the routing"): the zone's public
+  # address belongs to the attested-channel ingress (deployment/helm/atls-gateway), which forwards the
+  # peer's TLS, unread, to this entry. The Service is then ClusterIP on `port` (service.type must be
+  # ClusterIP, service.port is not used), the port stays under mesh mutual TLS, and the entry admits only
+  # the attested ingress's pods and identity (service account `serviceAccount` of this namespace).
+  # sourceRanges is not used. The TRAIN allow list works as without the channel.
+  behindChannel:
+    enabled: false
+    serviceAccount: atls-gateway
   upstream: {name: "", port: 8080}
   # The TRAIN allow list (ZT-18), off by default. Enabled, the entry demands a client certificate
   # issued by clientCaCert and asks `connector admit-peers` (a container of this pod, the connector

@@ -11,12 +11,31 @@
 {{- end -}}
 {{- $p := $v.egress.peer -}}
 {{- if not $p.name -}}{{ fail "egress.peer.name is required" }}{{- end -}}
+{{- if $v.egress.channel.enabled -}}
+{{- if not $p.serverName -}}{{ fail "egress.peer.serverName is required in the channel mode: the DNS name on the peer entry's certificate" }}{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$" $p.serverName) -}}{{ fail "egress.peer.serverName must be a DNS name in the channel mode, not an address" }}{{- end -}}
+{{- if regexMatch "^[0-9.]+$" $p.serverName -}}{{ fail "egress.peer.serverName must be a DNS name in the channel mode, not an address" }}{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" (toString $v.egress.channel.service)) -}}{{ fail "egress.channel.service must be the attested egress Service of this namespace" }}{{- end -}}
+{{- include "gateway.port" (list "egress.channel.port" $v.egress.channel.port) -}}
+{{- $d := $v.egress.channel.dns -}}
+{{- if or (not $d.namespace) (empty $d.podSelector) (empty $d.ports) -}}{{ fail "egress.channel.dns needs namespace, podSelector and ports" }}{{- end -}}
+{{- range $d.ports -}}{{- include "gateway.port" (list "egress.channel.dns.ports" .) -}}{{- end -}}
+{{- else -}}
 {{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" $p.address) -}}{{ fail "egress.peer.address must be the peer entry's IPv4 address" }}{{- end -}}
-{{- if not (contains "BEGIN CERTIFICATE" $p.caCert) -}}{{ fail "egress.peer.caCert must hold the PEM CA certificate of the peer entry" }}{{- end -}}
 {{- include "gateway.port" (list "egress.peer.port" $p.port) -}}
 {{- end -}}
+{{- if not (contains "BEGIN CERTIFICATE" $p.caCert) -}}{{ fail "egress.peer.caCert must hold the PEM CA certificate of the peer entry" }}{{- end -}}
+{{- if and $p.connectTimeout (not (regexMatch "^[1-9][0-9]*(ms|s)$" (toString $p.connectTimeout))) -}}{{ fail "egress.peer.connectTimeout must be a duration in ms or s, e.g. 15s" }}{{- end -}}
+{{- end -}}
+{{- if and $v.egress.channel.enabled (not $v.egress.enabled) -}}{{ fail "egress.channel is a mode of the egress role" }}{{- end -}}
+{{- if and $v.ingress.behindChannel.enabled (not $v.ingress.enabled) -}}{{ fail "ingress.behindChannel is a mode of the ingress role" }}{{- end -}}
 {{- if $v.ingress.enabled -}}
-{{- if or (not $v.ingress.tlsSecret) (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.tlsSecret, ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
+{{- if $v.ingress.behindChannel.enabled -}}
+{{- if or (not $v.ingress.tlsSecret) (not $v.ingress.upstream.name) -}}{{ fail "ingress.tlsSecret and ingress.upstream.name are required" }}{{- end -}}
+{{- if not $v.trustDomain -}}{{ fail "trustDomain is required behind the channel: the attested ingress's principal" }}{{- end -}}
+{{- if ne (toString $v.ingress.service.type) "ClusterIP" -}}{{ fail "ingress.service.type must be ClusterIP behind the channel: the zone's public address belongs to the attested ingress" }}{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" (toString $v.ingress.behindChannel.serviceAccount)) -}}{{ fail "ingress.behindChannel.serviceAccount must be the attested ingress's service account" }}{{- end -}}
+{{- else if or (not $v.ingress.tlsSecret) (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.tlsSecret, ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
 {{- include "gateway.port" (list "ingress.port" $v.ingress.port) -}}
 {{- $a := $v.ingress.peerAllowList -}}
 {{- if $a.enabled -}}
@@ -41,7 +60,9 @@
 {{- define "gateway.peerName" -}}{{ default .Values.egress.peer.address .Values.egress.peer.serverName }}{{- end -}}
 
 {{/* One JSON line per request on stdout: the record that application traffic crossed the zone boundary
-here. No credential, body or header beyond these is logged. */}}
+here. No credential, body or header beyond these is logged. Called with (dict "role" <role>) or, for the
+egress role, (dict "role" <role> "peer" <server name>): `peer` names the peer entry in both egress modes,
+since `upstream` is the local attested egress pod in the channel mode. */}}
 {{- define "gateway.accessLog" -}}
 access_log:
   - name: envoy.access_loggers.stdout
@@ -50,7 +71,10 @@ access_log:
       log_format:
         json_format:
           time: "%START_TIME%"
-          role: {{ . | quote }}
+          role: {{ .role | quote }}
+          {{- if .peer }}
+          peer: {{ .peer | quote }}
+          {{- end }}
           method: "%REQ(:METHOD)%"
           path: "%REQ(:PATH)%"
           status: "%RESPONSE_CODE%"
