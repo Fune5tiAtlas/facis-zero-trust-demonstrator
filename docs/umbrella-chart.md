@@ -76,6 +76,10 @@ contract with the component charts:
 | `connector-to-openbao` | `ztd-connector` | `ztd-connector` | `openbao` (`component=server`), port 8200 only |
 | `token-store-to-openbao` | `ztd-token-store` (`app.kubernetes.io/component=server`) | `ztd-token-store` | `openbao` (`component=server`), port 8200 only |
 
+The two `atls-gateway` lanes start in the gateway's namespace (`namespaceOf: atlsGateway`): the data
+plane, or the namespace the zone file gives in `atlsGateway.namespace` (zone B: `ztd-m3-b`, beside its
+entry); the umbrella, the installer's copy to zone-policy and its pairs check resolve it the same way.
+
 `intraPlanePairs` takes entries of the same shape for a pair inside one plane namespace between
 components of different releases. The chart renders nothing for them, as `allow-intra-plane` already
 opens the namespace at L3/L4, and refuses one whose endpoints are not in one namespace. The list is
