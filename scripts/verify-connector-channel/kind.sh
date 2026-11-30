@@ -339,6 +339,9 @@ v["egress"]["callers"] = [{"serviceAccount": n, "podSelector": {"app.kubernetes.
 yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
 PY
 cp "$work/zone-a.yaml" "$EVID/zone-a.yaml"
+# The two-zone proof's tamper step patched this ConfigMap (and restored it) with kubectl, which then owns
+# its data: Helm's server-side apply would conflict on it. Removed, the release recreates it.
+k a -n ztd-data delete configmap ztd-atls-gateway-attestation --ignore-not-found >/dev/null
 install_zone a "$work/zone-a.yaml" ztd-atls-gateway
 k a -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev/null
 for gw in ztd-connector-gateway:listed ztd-unlisted-gateway:unlisted; do
