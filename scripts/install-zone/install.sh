@@ -666,10 +666,19 @@ PY
 release, values_file, facts, out = ARGS
 values = (yaml.safe_load(open(values_file)) if values_file else None) or {}
 doc = zone_doc()
+def resolved(e):
+    # namespaceOf (atlsGateway): that release block's namespace when the zone sets it, as the
+    # umbrella's ztd.endpointNamespace resolves it; zone-policy takes it as the endpoint's namespace.
+    e = dict(e or {})
+    of = e.pop("namespaceOf", None)
+    if of and not e.get("namespace") and fact(doc, f"{of}.namespace"):
+        e["namespace"] = fact(doc, f"{of}.namespace")
+        e.pop("plane", None)   # zone-policy takes a plane or a namespace, not both
+    return e
 def as_pairs(rows, source):
     pairs = []
     for row in rows:
-        f, t = row.get("from") or {}, row.get("to") or {}
+        f, t = resolved(row.get("from")), resolved(row.get("to"))
         src = {k: f[k] for k in ("plane", "namespace") if f.get(k)}
         if f.get("podSelector"):
             if not f.get("serviceAccount"):
@@ -855,7 +864,9 @@ doc = zone_doc()
 td = fact(doc, "zone.trustDomain")
 planes = doc.get("planes") or {}
 def ns(e):
-    return e.get("namespace") or (planes.get(e.get("plane")) or {}).get("namespace")
+    of = e.get("namespaceOf")
+    return (e.get("namespace") or (of and fact(doc, f"{of}.namespace"))
+            or (planes.get(e.get("plane")) or {}).get("namespace"))
 rows = [("allowMatrix", r) for r in (doc.get("allowMatrix") or [])] + \
        [("intraPlanePairs", r) for r in (doc.get("intraPlanePairs") or [])]
 want = {}

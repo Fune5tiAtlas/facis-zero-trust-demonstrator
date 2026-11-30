@@ -1010,6 +1010,13 @@
               }
             }
           }
+        },
+        "namespaceOf": {
+          "type": "string",
+          "enum": [
+            "atlsGateway"
+          ],
+          "description": "The release block whose namespace the endpoint is in when the zone sets it (atlsGateway.namespace); the plane's namespace otherwise."
         }
       },
       "anyOf": [

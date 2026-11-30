@@ -127,3 +127,17 @@ telemetryExport:
     port: 4417
     transport: contingency-public-transit
   revocationStatusListUrl: ""
+
+# The attested-channel gateway (docs/atls-gateway.md): zone B accepts zone A's channel in ztd-m3-b, beside
+# the zone's entry ztd-edge, its upstream (the attested ingress forwards to a Service of its own
+# namespace). The umbrella's lanes to cmcd and the TCR take this namespace (allowMatrix, namespaceOf).
+# Its pods take ztd-m3-b's proxy runtime from the injector, as every pod of the namespace does
+# (mesh.namespaceProxyImages above); no pod annotation overrides the proxy image, which zone-policy's
+# capture rule refuses. Installed at the rollout of the composition, not before (docs/environments/osc.md,
+# "The attested channel between the zones"). What moves then: the zone's public address, today the one of
+# ztd-edge's Service (LoadBalancer, kept on uninstall), becomes the attested ingress's new address (its
+# Service, given to zone A at install, never committed); ztd-edge takes ingress.behindChannel and a
+# ClusterIP Service, and its old address is released.
+atlsGateway:
+  install: false
+  namespace: ztd-m3-b
