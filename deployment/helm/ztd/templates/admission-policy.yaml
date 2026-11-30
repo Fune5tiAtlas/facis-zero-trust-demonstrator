@@ -12,9 +12,6 @@ release ztd renders with it.
 {{- if and (not $release) (or .Values.admissionProvider.enabled .Values.admissionPool.enabled $policy.templates $policy.constraints) }}
 {{- fail "admissionProvider, admissionPool and admissionPolicy render only in the admission release (gatekeeper.enabled), which the zone installer installs as release gatekeeper in gatekeeper-system" }}
 {{- end }}
-{{- if and $release .Values.openbao.enabled }}
-{{- fail "the admission release renders the admission stack only: openbao.enabled must be false in it" }}
-{{- end }}
 {{- if and (eq .Values.admission.policy.managedBy "argocd") (or $policy.templates $policy.constraints) }}
 {{- fail "admission.policy.managedBy is argocd: the policy objects are Argo CD's, and the admission release renders none of them" }}
 {{- end }}

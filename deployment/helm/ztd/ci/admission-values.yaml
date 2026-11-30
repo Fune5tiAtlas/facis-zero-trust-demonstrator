@@ -6,8 +6,6 @@
 # scripts/install-zone/install.sh render gatekeeper). A placeholder digest and a throwaway test key,
 # never deployed; the check runs in the default namespace, so the provider's Gatekeeper namespace
 # is set to match it, as in deployment/helm/admission/ci/values.yaml.
-openbao:
-  enabled: false
 gatekeeper:
   enabled: true
 admissionProvider:
