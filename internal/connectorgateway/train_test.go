@@ -48,8 +48,8 @@ func useSource(t *testing.T, src trainresolve.Source) {
 }
 
 // attested is the peer as the channel hands it to the verifier: the identity its certificate
-// matched and, per verified container, one measurement in the shape the attester reports (the
-// spike of .dev/fztd-114: evidence "SW Result", the component's name, the template hash, SHA-256).
+// matched and, per verified container, one measurement in the shape the attester reports it
+// (evidence "SW Result", the component's name, the template hash, SHA-256).
 func attested(identity string, digests ...string) atls.PeerAttestation {
 	p := atls.PeerAttestation{PeerID: "7f3a", Identity: identity, AttestedAt: time.Now()}
 	for i, d := range digests {
@@ -67,7 +67,7 @@ func TestTrainValidate(t *testing.T) {
 		"no resolver":         {Train{}, "train.tcr is required"},
 		"path":                {Train{TCR: "http://tcr.ztd-mgmt.svc:8080/tcr/v1/resolve"}, "origin only"},
 		"scheme":              {Train{TCR: "ftp://tcr.ztd-mgmt.svc"}, "http(s)"},
-		"address":             {Train{TCR: "http://10.0.0.5:8080"}, "not by address"},
+		"address":             {Train{TCR: "http://192.0.2.5:8080"}, "not by address"},
 		"ca with http":        {Train{TCR: "http://tcr.ztd-mgmt.svc:8080", CA: "ca.pem"}, "https origin"},
 		"pointer":             {Train{TCR: "http://tcr.ztd-mgmt.svc:8080", Pointers: []string{"Zone-B"}}, "trust-scheme pointer"},
 		"ttl":                 {Train{TCR: "http://tcr.ztd-mgmt.svc:8080", TTLSeconds: -1}, "ttlSeconds"},
