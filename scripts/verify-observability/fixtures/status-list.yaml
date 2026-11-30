@@ -2,7 +2,7 @@
 # its statusListCredential), the revocation endpoint the zone gateway probes on kind. The proof
 # creates the ConfigMap status-list-fixture from the fixture file before applying this. A meshed pod
 # with the identity label in the management namespace, so the gateway reaches it under the mesh-wide
-# STRICT mTLS without any further opening. Placeholders: ${NS_MGMT}, ${ECHO_IMAGE}, ${PIN}.
+# STRICT mTLS without any further opening. Placeholders: ${NS_MGMT}, ${ECHO_IMAGE}.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -20,7 +20,6 @@ spec:
         app.kubernetes.io/part-of: verify-observability
         spiffe.io/spire-managed-identity: "true"
     spec:
-      ${PIN}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

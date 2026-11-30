@@ -417,6 +417,17 @@ jobs:
             python3 -m pip install --user --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/pyyaml.txt"
           fi
 
+      # Every kind node shares the runner's kernel, and the runner's default inotify instance limit
+      # (128) is too low for three nodes: istio-cni-node then never becomes ready (couldn't
+      # initialize inotify: too many open files; docs/troubleshooting.md). 512 is the minimum kind's
+      # known issues give; the job raises it to the participant clusters' 8192 and records the
+      # runner's own values beside the proof.
+      - name: Raise the inotify limits for a multi-node kind cluster
+        run: |
+          mkdir -p "$RUNNER_TEMP/verify-observability"
+          sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches | tee "$RUNNER_TEMP/verify-observability/inotify-before.txt"
+          sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
+
       - name: Create the kind cluster with Cilium and cert-manager
         run: |
           scripts/dev/kind-cilium-up.sh
@@ -437,10 +448,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/verify-observability"
           kubectl get events -A --watch-only -o wide >"$RUNNER_TEMP/verify-observability/install-events.log" 2>&1 &
           # The Istio CNI agent crashes when the host's inotify instances, shared by the three kind
-          # nodes, run out (docs/troubleshooting.md); the limit is recorded, raised, and the agent's
-          # last log kept in case it still fails.
-          sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches | tee "$RUNNER_TEMP/verify-observability/inotify-before.txt"
-          sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
+          # nodes, run out (docs/troubleshooting.md); the limits were raised before the cluster was
+          # created, and the agent's last log is kept in case it still fails.
           ( while sleep 10; do
               kubectl -n istio-system logs -l k8s-app=istio-cni-node --all-containers --prefix --tail=30 --previous \
                 >"$RUNNER_TEMP/verify-observability/istio-cni-previous.log.new" 2>/dev/null \
@@ -467,6 +476,20 @@ jobs:
         env:
           ZTD_EVIDENCE_DIR: ${{ runner.temp }}/verify-observability
         run: scripts/verify-observability/verify.sh
+
+      # On a failure, the pods that are not ready and why: their events and their containers' last
+      # log lines, so a release that times out names its cause in the job's log.
+      - name: Show the pods that are not ready
+        if: failure()
+        run: |
+          kubectl get pods -A -o wide | awk 'NR == 1 || $4 != "Running" && $4 != "Completed" || $3 ~ /^0\//'
+          kubectl get pods -A --no-headers | awk '$4 != "Running" && $4 != "Completed" || $3 ~ /^0\//' |
+            while read -r ns pod _; do
+              echo "::group::$ns/$pod"
+              kubectl -n "$ns" describe pod "$pod" | sed -n '/^Events:/,$p'
+              kubectl -n "$ns" logs "$pod" --all-containers --tail=40 --prefix 2>&1 || true
+              echo "::endgroup::"
+            done
 
       - name: Publish the record
         if: always()
@@ -658,9 +681,9 @@ jobs:
       # release is rendered from its pinned chart with its values file under
       # deployment/helm/values/ and the kind zone's facts, and ztd-openbao through the installer
       # with the zone facts it reads from the umbrella's defaults and the zone file: its server
-      # StatefulSet and both of its jobs must carry the identity label the registration rule selects,
-      # and none may carry a node affinity or a node selector, with the kind zone's file and with zone
-      # A's. Rendering only: CI never installs.
+      # StatefulSet and both of its jobs must carry the identity label the registration rule
+      # selects, and none may carry a node affinity or a node selector, with the kind zone's file
+      # and with zone A's. Rendering only: CI never installs.
       # The rendered istiod mesh configuration must carry the TLS 1.3 minimum of the security
       # baseline (ADR 005), and the installer must refuse a revisioned or an ambient zone before it
       # renders anything (it installs the default, unrevisioned istiod in sidecar mode only), and a

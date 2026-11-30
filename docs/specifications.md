@@ -42,16 +42,17 @@ carried into its next update. A reading found after that package was submitted i
 carried into the next update of the package. A reading that FACIS declines is handled as a plan change
 under the written-agreement rule, not absorbed into the implementation.
 
-Eight readings postdate that package and are not yet part of a submitted one: the CI workflow reading,
+Ten readings postdate that package and are not yet part of a submitted one: the CI workflow reading,
 added when the first Go module arrived; the reuse of the attestation component's own report format for
 the mock attestation; the channel binding the report actually carries; the placement of the expected
 launch digest in the trust list; the meshed namespaces' opening to istiod's xDS port under ZT-55,
 and the network-layer-only denial of the unmeshed management-plane destinations under the same
 requirement, both awaiting the approval of the Technical Design Authority and the Project Leader; the manual
 unseal of OpenBao after a restart outside the lifecycle, read against the "zero manual intervention"
-rule; the contingency transport of the observability export until the CUG; ZT-27's logs
-criterion read as the export of the logs to files; and the IONOS cluster's mesh and SPIRE left to separate work, agreed with the Project Leader on
-2026-10-27. They are declared here so that they are not mistaken for omissions.
+rule; the IONOS cluster's mesh and SPIRE left to separate work, agreed with the Project Leader on
+2026-10-27; the contingency transport of the observability export until the CUG; and ZT-27's logs
+criterion read as the export of the logs to files. They are declared here so that they are not
+mistaken for omissions.
 
 ## The mesh and SPIRE on each cluster
 

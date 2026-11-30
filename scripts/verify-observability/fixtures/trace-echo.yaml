@@ -1,7 +1,7 @@
 # The proof's instrumented echo (tools/trace-echo) as a meshed data-plane workload: its proxy emits a
 # span per request (zone-policy's Telemetry resource) and the echo emits the child span, both to the
 # zone gateway (OTLP/HTTP on 4318, the allow-matrix row workloads-to-otel-collector). Placeholders:
-# ${NS_DATA}, ${NS_MGMT}, ${ECHO_IMAGE}, ${PIN}.
+# ${NS_DATA}, ${NS_MGMT}, ${ECHO_IMAGE}.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,7 +19,6 @@ spec:
         app.kubernetes.io/part-of: verify-observability
         spiffe.io/spire-managed-identity: "true"
     spec:
-      ${PIN}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

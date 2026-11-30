@@ -71,8 +71,8 @@ scripts/install-zone/install.sh install
 | `TELEMETRY_ZONES` | unset | demonstrator role: `<zone>=<context>[,...]`, the zones whose client certificate `telemetry-client-certs` copies |
 | `TELEMETRY_ZONE_MGMT_NAMESPACE` | `ztd-mgmt` | demonstrator role: the zones' management namespace for that copy |
 
-- **`install`** first renders all the role's releases (or the ones named) with their zone facts, so a
-  missing fact or a failed coupling (below) stops the run before anything is installed, and prints
+- **`install`** first renders all the role's releases (or the named ones) with their zone facts, so
+  a missing fact or a failed coupling (below) stops the run before anything is installed, and prints
   the pairs coupling's verdict when `zone-policy` is among them; then installs them in order.
   `install gatekeeper` installs or upgrades the admission release alone, and checks no mesh
   setting (it labels no plane namespace), so a zone without a mesh, such as IONOS, can take it. It stops at the first release
@@ -174,7 +174,7 @@ reached at the first build, as SPIRE's and Istio's are at their first fetch.
 ## Placement
 
 No release is placed on a node: the installer sets no node affinity or node selector, and the
-scheduler places every pod, the OpenBao server, both of its jobs and the zone gateway (`otel-gateway`) included. A zone file that still
+scheduler places every pod, the OpenBao server and both of its jobs and the zone gateway included. A zone file that still
 carries a key under `openbao` is refused by the umbrella's values schema before anything is rendered.
 
 ## What the installer accepts
@@ -300,11 +300,7 @@ docker run --rm -v "$PWD:/repo" -w /repo -v "$(command -v helm):/usr/local/bin/h
   sh -c 'apk add --no-cache python3 py3-yaml curl >/dev/null && bash --version | head -1 && bash scripts/install-zone/install.sh render'
 ```
 
-A run with the observability releases (2026-10-22, `bash:3.2` container, GNU bash 3.2.57(1)-release, repository mounted
-read-only): exit 0; the kind zone's ten releases rendered (`ztd` 47 objects, `spire-crds` 3, `spire`
-36, `istio-base` 17, `istiod` 17, `istio-cni` 7, `zone-policy` 15, `ztd-openbao` 13, `otel-node` 3,
-`otel-gateway` 6) and the kind demonstrator's five (`ztd-demonstrator` 10, `telemetry-issuers` 10,
-`otel-entry` 5, `prometheus` 5, `jaeger` 5). Last run (2026-10-29, `bash:3.2` container, GNU bash 3.2.57(1)-release, repository mounted
+Last run (2026-10-29, `bash:3.2` container, GNU bash 3.2.57(1)-release, repository mounted
 read-only, the chart cache mounted writable): exit 0, all eight releases rendered (`ztd` 38 objects,
 `spire-crds` 3, `spire` 36, `istio-base` 17, `istiod` 17, `istio-cni` 7, `zone-policy` 21,
 `ztd-openbao` 15) and the pairs coupling held (5 allow rules for the 5 declared pairs), no
