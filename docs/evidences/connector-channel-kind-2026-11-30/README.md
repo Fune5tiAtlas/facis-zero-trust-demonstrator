@@ -1,14 +1,14 @@
 # The Connector's zone gateway inside the attested channel, on kind
 
-Run of 2026-11-30, 21:29 to 21:44 UTC, on a workstation: two kind clusters (`kindest/node` v1.35.8,
+Run of 2026-11-30, 22:37 to 22:52 UTC, on a workstation: two kind clusters (`kindest/node` v1.35.8,
 one control-plane and one worker each, Cilium 1.20.2 with `cni.exclusive=false`), set up by
 `scripts/verify-connector-channel/kind.sh` on top of the two zones of `scripts/verify-atls-gateway/`
 (participant zones through `scripts/install-zone`: umbrella, SPIRE, Istio sidecar mode, zone-policy,
 `ztd-cmcd` and `ztd-atls-gateway`); CMC v0.9.15, Envoy v1.36.10, Helm 4.3.0, kind v0.33.0; images built
-from the working tree for `linux/amd64`, the platform of these nodes. Commit `b9bca287` (tree clean):
-the composition's charts and this proof, with the three fixes the first runs on this workstation found
-(see Findings). Fifteen minutes from two empty clusters to the verdict, nine of them the two-zone
-proof of the attested gateway, whose own seventeen checks passed first in the same run.
+from the working tree for `linux/amd64`, the platform of these nodes. Commit `0ce5ae07` (tree clean):
+the composition's charts and this proof, with the fixes the earlier runs and the review found (see
+Findings). Fifteen minutes from two empty clusters to the verdict, nine of them the two-zone proof of
+the attested gateway, whose own seventeen checks passed first in the same run.
 
 Reproduce:
 
@@ -28,33 +28,37 @@ ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-conn
 
 | Check | Result |
 |---|---|
-| `request-through-channel`: zone A's caller → `ztd-connector-gateway` → attested egress → channel → attested ingress → `ztd-edge` → Participant | PASS: 200, body `through-channel-b619b870a3ca` echoed |
-| `records-per-hop` | PASS: the zone gateway recorded `peer` `ztd-edge.ztd-m3-b.svc.cluster.local`, role `egress:zone-b`, its upstream the local attested egress on 8080; both attested gateways recorded one channel, `mutual_attestation`, TLS 1.3 (772), binding `3ff8e93f21799b28…` at both ends; the allow list recorded `allowed` for `did:web:connector-a.facis-ztd.local`; the entry recorded the request, 200 (`records-through-channel.jsonl`, one line per hop) |
+| `request-through-channel`: zone A's caller → `ztd-connector-gateway` → attested egress → channel → attested ingress → `ztd-edge` → Participant | PASS: 200, body `through-channel-4432115481d2` echoed |
+| `records-per-hop` | PASS: the zone gateway recorded `peer` `ztd-edge.ztd-m3-b.svc.cluster.local`, role `egress:zone-b`, `upstream` the address of the attested egress Service on 8080 (the check compares it with that Service's address); both attested gateways recorded one channel, `mutual_attestation`, TLS 1.3 (772), binding `08b3434006cecd67…` at both ends; the allow list recorded `allowed` for `did:web:connector-a.facis-ztd.local`; the entry recorded the request, 200, `upstream` the Participant's Service (`records-through-channel.jsonl`, one line per hop) |
 | `allow-list-refuses` | PASS: through `ztd-unlisted-gateway`, 403 `CHAN-ZONE-UNKNOWN` (`{"error":"peer_not_listed"}`); the allow list recorded `denied` for `did:web:connector-x.facis-ztd.local`, the entry a 403 with flag `UAEX` and no upstream (`records-allow-list.jsonl`) |
-| `entry-not-reachable` | PASS: `ztd-edge` is `ClusterIP` with no node port, the one exposed Service of `ztd-m3-b` is `ztd-atls-gateway-ingress`; a meshed probe of `ztd-m3-b` given a lane to the entry got no answer (status `000`) |
+| `entry-not-reachable` | PASS: `ztd-edge` is `ClusterIP` with no node port, the one exposed Service of `ztd-m3-b` is `ztd-atls-gateway-ingress`; a probe pod of `ztd-m3-b` with its mesh proxy running (`istio-proxy`), a lane to the entry at both ends and the client certificate of `ztd-connector-gateway` (which the entry accepts through the channel) got no answer (the connection reset in the TLS handshake, status `000`), and the entry recorded no request from it |
 | `no-lane-out` | PASS: no policy of the zone gateways names an address or selects their accounts; a pod with the account and labels of `ztd-connector-gateway` got no answer from zone B's attested ingress (status `000`), which recorded no new handshake |
-| `channel-recovers` | PASS: the attested egress pod replaced, the next request was answered 200, body `after-cut-b7fec1b46395`, without a caller error; the new pod opened a new channel (binding `8d257abe27a9f1b0…`, in both attested gateways' records) |
+| `channel-recovers` | PASS: the attested egress pod replaced, the next request was answered 200, body `after-cut-d8fb8871aa42`, without a caller error, over a new channel: binding `33e96caf3443a3c1…`, other than the first, `mutual_attestation` at both attested gateways (`records-channel-recovers.jsonl`) |
 
 `verdict.txt`: `verdict: all checks passed`, six checks.
 
+**Control of `entry-not-reachable`, by hand on the same zones after the run.** The same probe (same
+pod, lane and certificate) at the entry: refused with the entry's mesh rule as rendered (only the
+attested ingress's identity), answered **200** with that rule widened to the namespace `ztd-m3-b` (and
+recorded by the entry), refused again with the rule restored. The refusal the check sees is the mesh's
+rule for the entry, not the entry's own TLS.
+
 The records here: `verdict.txt`, `environment.json` (commit, dirty flag, versions, image digests),
-`calls.txt` (each call's status and body), `records-through-channel.jsonl` and
-`records-allow-list.jsonl` (the hops of the two decisive requests), `records-<release>.jsonl` (the
-access records of the two zone gateways and the entry, read once at the end of the run),
-`decisions-a-egress.jsonl` (the decisions of zone A's attested egress pod at the end of the run, the
-one that replaced the first), `decisions-b-ingress.jsonl` (zone B's attested ingress, all three
-channels) and `decisions-allow-list.jsonl` (the allow list's). The end-of-run reads do not wait for
-Envoy's flush: the access records of the last request (`after-cut-…`) are missing from
-`records-ztd-connector-gateway.jsonl` and `records-ztd-edge.jsonl`; that request is in `calls.txt`
-and in the allow list's decisions (`seq` 2). The first egress pod's decisions went with the pod;
-its side of the first channel is in `records-through-channel.jsonl`. The installer logs, the zone
-files and release values of the run and the two-zone proof's own run directory stay in the run
-directory.
+`calls.txt` (each call's status and body), `records-through-channel.jsonl`, `records-allow-list.jsonl`
+and `records-channel-recovers.jsonl` (the hops of the decisive requests), `records-<release>.jsonl`
+(every access record of the two zone gateways and the entry, read after the last request's records
+were written), `decisions-a-egress.jsonl` (zone A's attested egress pod at the end of the run, the one
+that replaced the first), `decisions-b-ingress.jsonl` (zone B's attested ingress: the first channel,
+the one `ztd-unlisted-gateway`'s request opened, and the new one) and `decisions-allow-list.jsonl`. The
+first egress pod's decisions went with the pod; its side of the first channel is in
+`records-through-channel.jsonl`. Cluster addresses are written as the Service they belong to
+(`<ztd-atls-gateway-egress>`, `<ztd-participant>`). The installer logs, the zone files and release
+values of the run and the two-zone proof's own run directory stay in the run directory.
 
 ## Findings
 
 The first runs of the composition on this workstation found three defects, each fixed in its own
-commit before the run recorded here:
+commit:
 
 - `e23b6133`: zone A's attested gateway is upgraded in place on the kept zones, and the two-zone
   proof's tamper step had patched (and restored) its attestation ConfigMap with `kubectl patch`,
@@ -68,6 +72,18 @@ commit before the run recorded here:
   flushes its access log on an interval; the entry's record could be missing when read. The proof
   now waits up to thirty seconds for each record.
 
+The review of the first record (run at `b9bca287`) made three checks stricter and the records
+complete, in `0f15f7ea` and `0ce5ae07`:
+
+- `entry-not-reachable` probed the entry without a client certificate, so the entry's own TLS refused
+  it whatever the mesh said. The probe now presents a certificate the entry accepts, has a lane at
+  both ends (the namespace denies by default) and must run its mesh proxy; the control above shows
+  that only the mesh's rule refuses it.
+- `channel-recovers` asserted only the answer; it now asserts a new channel, recorded at both ends.
+- `records-per-hop` compares the zone gateway's `upstream` with the attested egress Service's address.
+- The per-release records are read after the last request's records are written, and cluster
+  addresses are written as their Service.
+
 ## Limits
 
 - B → A and an entry for zone A are not part of the composition.
@@ -78,5 +94,9 @@ commit before the run recorded here:
   measurement log rendered from Git).
 - The trust list is the run's own, published by the TSPA image and signed by a key of the run, not
   zone B's; the entry's server name is its cluster-local name, a zone fact on the zones.
+- Kind's `ztd-m3-b` sets no `mesh.namespaceProxyImages`: the pods there take the default proxy image,
+  so the coupling to zone B's own proxy runtime for that namespace is not tested here.
+- The zone gateway's one retry on a reset is configured, not observed: its access record does not
+  count attempts, and the check sends the request after the cut once the new egress pod has started.
 - The composition is not installed on the zones: that is the rollout's.
 - The images were built for `linux/amd64`, as the release pipeline builds them.
