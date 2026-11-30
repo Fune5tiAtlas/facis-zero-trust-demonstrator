@@ -66,6 +66,10 @@ jobs:
 
             role="$(basename "$(dirname "$dockerfile")")"
             case "$role" in
+              facis-train-backend)
+                docker run --rm --network none -v "$PWD:/src:ro" -w /src "$image" node --test services/train-configuration/backend.test.mjs
+                bash scripts/ci/check-train-backend.sh "$image"
+                ;;
               participant|protected-resource) python3 scripts/ci/check-runtime-files.py "$image" "$role" ;;
             esac
 

@@ -1,0 +1,69 @@
+{
+  "TrustServiceProvider": {
+    "UUID": "",
+    "TSPName": "",
+    "TSPTradeName": "",
+    "TSPInformation": {
+      "Address": {
+        "ElectronicAddress": "",
+        "PostalAddress": {
+          "City": "",
+          "Country": "",
+          "PostalCode": "",
+          "State": "",
+          "StreetAddress1": "",
+          "StreetAddress2": ""
+        }
+      },
+      "TSPCertificationList": {
+        "TSPCertification": [
+          {
+            "Type": "",
+            "Value": ""
+          }
+        ]
+      },
+      "TSPEntityIdentifierList": {
+        "TSPEntityIdendifier": [
+          {
+            "Type": "",
+            "Value": ""
+          }
+        ]
+      },
+      "TSPInformationURI": ""
+    },
+    "TSPServices": {
+      "TSPService": [
+        {
+          "ServiceName": "",
+          "ServiceTypeIdentifier": "",
+          "ServiceCurrentStatus": "",
+          "StatusStartingTime": "",
+          "ServiceDefinitionURI": "",
+          "ServiceDigitalIdentity": {
+            "DigitalId": {
+              "X509Certificate": "",
+              "DID": ""
+            }
+          },
+          "AdditionalServiceInformation": {
+            "ServiceBusinessRulesURI": "",
+            "ServiceGovernanceURI": "",
+            "ServiceIssuedCredentialTypes": {
+              "CredentialType": [
+                {
+                  "Type": ""
+                }
+              ]
+            },
+            "ServiceContractType": "",
+            "ServicePolicySet": "",
+            "ServiceSchemaURI": "",
+            "ServiceSupplyPoint": ""
+          }
+        }
+      ]
+    }
+  }
+}
