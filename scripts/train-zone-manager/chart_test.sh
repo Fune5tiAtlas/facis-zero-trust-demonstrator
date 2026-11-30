@@ -100,16 +100,12 @@ server=$(kubectl version -o json | python3 -c 'import sys,json;print(json.load(s
 note "cluster $cluster: Kubernetes $server, Cilium $CILIUM_VERSION, cni.exclusive=false"
 
 step "Umbrella: the zone layout with its default deny and the API lane"
-# The umbrella's dependency (OpenBao's chart) is not in the tree: build it from Chart.lock, as the
-# chart gate does, so a fresh checkout installs like a developer's. Helm resolves a dependency's
-# repository by URL only once the repository is known to it.
-sed -n 's/^ *repository: *"\{0,1\}\(https:[^"]*\)"\{0,1\}$/\1/p' "$umbrella/Chart.yaml" | sort -u | while read -r url; do
-  helm repo add "dep-$(printf '%s' "$url" | sha256sum | cut -c1-8)" "$url" >/dev/null 2>&1 || true
-done
-helm dependency build "$umbrella" >/dev/null
+# The umbrella alone: OpenBao is its own release (ztd-openbao) and is not needed here, so nothing
+# else is installed. Its values schema rejects keys it does not know, so only its own CI values and
+# the API lane are passed.
 scripts/secrets/kind-api-lane.sh > "$work/api-lane.yaml"
 helm upgrade --install ztd "$umbrella" -n ztd-system --create-namespace -f "$umbrella/ci/values.yaml" \
-  -f "$work/api-lane.yaml" --set openbao.enabled=false --wait --wait-for-jobs --timeout 5m >/dev/null
+  -f "$work/api-lane.yaml" --wait --wait-for-jobs --timeout 5m >/dev/null
 note "umbrella installed: $(kubectl get ns "$mgmt" -o jsonpath='{.metadata.labels.ztd\.facis\.io/plane}') plane $mgmt, $(kubectl get ns "$data" -o jsonpath='{.metadata.labels.ztd\.facis\.io/plane}') plane $data"
 # Cilium's LoadBalancer IPAM stands in for the cloud's load balancer: it assigns an address to the
 # release's DNS Service (selected by its instance label, so a release under another name gets none).
