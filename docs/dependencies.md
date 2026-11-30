@@ -49,7 +49,7 @@ TRAIN trust-list VCs ([Verification service](verification-service.md)); no revie
 | `github.com/cayleygraph/quad` | v1.3.0 | Apache-2.0 | N-Quads serialisation, required by json-gold |
 | `github.com/pquerna/cachecontrol` | v0.2.0 | Apache-2.0 | HTTP cache headers of json-gold's default document loader (not used: contexts are embedded), required by json-gold |
 
-The 17 below are what Dash did not verify automatically in two scans. Sixteen are recorded from the
+The 16 below are what Dash did not verify automatically in two scans. Fifteen are recorded from the
 latest scan of the attested-channel dependencies, on 4 November 2026, which ran before those
 dependencies were rebased onto the current `main`. Each version below is the one in `go.sum` now, but
 four modules that reached `go.sum` from `main` with the policy hook were not in that scanned tree, so
@@ -61,7 +61,7 @@ The 6 November 2026 scan covered a `go.mod` and `go.sum` identical to `main`'s, 
 modules and not the 15 others below that came with CMC. Of the four it flagged only
 `github.com/envoyproxy/protoc-gen-validate` v1.3.3, the one row recorded from this scan, and it did
 not flag the other three. The only other module it flagged is `google.golang.org/grpc` v1.83.2, which
-the 4 November scan flagged too.
+the 4 November scan flagged too; Eclipse has since approved it, so it is no longer listed.
 
 | Dependency | Version | Why it is pending | Review |
 |---|---|---|---|
@@ -81,7 +81,6 @@ the 4 November scan flagged too.
 | `github.com/pion/dtls/v3` | v3.1.4 | not verified automatically by Dash | no work item recorded |
 | `github.com/plgd-dev/go-coap/v3` | v3.5.1 | not verified automatically by Dash | no work item recorded |
 | `github.com/veraison/go-cose` | v1.3.0 | not verified automatically by Dash | no work item recorded |
-| `google.golang.org/grpc` (also on `main`, for the policy hook; not new with CMC) | v1.83.2 | not verified automatically by Dash | no work item recorded |
 
 ## Licence exceptions
 
