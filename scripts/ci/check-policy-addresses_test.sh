@@ -4,7 +4,8 @@
 # the umbrella, an ipBlock to the API server's address) is reported, naming the zone file and the
 # policy; an address with a port, an IPv6 address starting with "::" and Istio's negated block keys
 # (notIpBlocks, notRemoteIpBlocks) fail, while host names and SPIFFE principals pass; the committed
-# zone files pass. Every input is written to a temporary directory.
+# zone files pass; the attested egress's role-scoped lane out is declared; a connector-gateway render in a
+# channel mode excuses no address. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -188,6 +189,33 @@ PY
 expect "an in-mesh policy given the edge annotations still fails" 1 \
   'FAIL planted: annotated NetworkPolicy ztd-mgmt/allow-pdp-adapter-to-tsa-ingress: key ipBlock' \
   --edge-manifest planted "$work/annotated.yaml"
+
+# 4b. The attested egress's lane out, selected by its account and its role (the ingress pods share the
+#     account and get no lane): declared; a selector with any other label is not the chart's shape.
+edge "$work/edge-role.yaml" gateway-to-peer CiliumNetworkPolicy '  endpointSelector: {matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway, app.kubernetes.io/component: egress}}
+  egress: [{toCIDR: ["192.0.2.10/32"], toPorts: [{ports: [{port: "443", protocol: TCP}]}]}]' attested-egress:zone-b
+expect "the attested egress's lane selected by account and role is declared" 0 \
+  'EDGE planted: edge-role CiliumNetworkPolicy ztd-data/edge: declared Connector edge hop gateway-to-peer' \
+  --edge-manifest planted "$work/edge-role.yaml"
+edge "$work/edge-other-label.yaml" gateway-to-peer CiliumNetworkPolicy '  endpointSelector: {matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway, app.kubernetes.io/component: ingress}}
+  egress: [{toCIDR: ["192.0.2.10/32"], toPorts: [{ports: [{port: "443", protocol: TCP}]}]}]' attested-egress:zone-b
+expect "a lane out selecting the ingress role fails" 1 'FAIL planted: edge-other-label CiliumNetworkPolicy ztd-data/edge: key toCIDR' \
+  --edge-manifest planted "$work/edge-other-label.yaml"
+
+# 4c. connector-gateway in a channel mode is no edge chart: its render names no address, and a lane out
+#     planted in it, in the exact shape the direct mode renders, fails even as a gateway render.
+helm template connector-gateway "$gw" -n ztd-data -f "$gw/ci/values.yaml" -f "$gw/ci/channel-values.yaml" >"$work/channel.yaml"
+expect "the channel mode's render names no address" 0 'channel: 4 policies, no undeclared address' \
+  --edge-manifest channel "$work/channel.yaml"
+{ cat "$work/channel.yaml"; printf -- '---\n'; cat "$work/edge-peer.yaml"; } >"$work/channel-peer.yaml"
+expect "a lane out in a channel-mode render fails, even as a gateway render" 1 \
+  'FAIL channel: channel-peer CiliumNetworkPolicy ztd-data/edge: key toCIDR' \
+  --edge-manifest channel "$work/channel-peer.yaml"
+helm template ztd-edge "$gw" -n ztd-m3-b -f "$gw/ci/values.yaml" -f "$gw/ci/behind-channel-values.yaml" >"$work/behind.yaml"
+{ cat "$work/behind.yaml"; printf -- '---\n'; cat "$work/edge-entry.yaml"; } >"$work/behind-entry.yaml"
+expect "a public entry in a behind-channel render fails, even as a gateway render" 1 \
+  'FAIL channel: behind-entry NetworkPolicy ztd-data/edge: key ipBlock' \
+  --edge-manifest channel "$work/behind-entry.yaml"
 
 # 5. The committed zone files, the CI zone file and the component charts.
 expect "every committed zone file and component chart passes" 0 'no policy of any zone or component chart names an undeclared address'
