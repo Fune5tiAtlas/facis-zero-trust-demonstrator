@@ -30,11 +30,17 @@ data:
                           domains: ["*"]
                           routes:
                             - match: {prefix: "/"}
-                              route: {cluster: peer, timeout: 30s, host_rewrite_literal: {{ $name | quote }}}
                               {{- if $channel }}
                               # One retry before any answer byte: a channel cut at the end of the peer's
-                              # evidence, or not yet open, is opened again by the attested egress.
-                              retry_policy: {retry_on: "connect-failure,reset", num_retries: 1}
+                              # evidence, or not yet open, is opened again by the attested egress. The
+                              # retry policy is the route action's (Envoy has no such field on the route).
+                              route:
+                                cluster: peer
+                                timeout: 30s
+                                host_rewrite_literal: {{ $name | quote }}
+                                retry_policy: {retry_on: "connect-failure,reset", num_retries: 1}
+                              {{- else }}
+                              route: {cluster: peer, timeout: 30s, host_rewrite_literal: {{ $name | quote }}}
                               {{- end }}
                     http_filters:
                       - name: envoy.filters.http.router
