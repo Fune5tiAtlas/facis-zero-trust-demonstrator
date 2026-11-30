@@ -1,6 +1,6 @@
 # ADR-0017: Collectors per cluster, observability backends central on the demonstrator cluster
 
-- **Status:** Proposed
+- **Status:** Accepted on 2026-11-30 by the Project Leader (Daniel Pires)
 - **Date:** 2026-10-21
 - **Requirement basis:** ZT-27 (observability through the OpenTelemetry Collector, Prometheus and an
   OTel-compatible tracing backend), ZT-52 (control-plane failures detected and alerted within 30

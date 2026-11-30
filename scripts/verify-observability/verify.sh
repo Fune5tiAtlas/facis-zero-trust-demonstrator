@@ -132,7 +132,6 @@ ZONE=$(fact "$ZONE_VALUES" zone.name)
 NSM=$(fact "$ZONE_VALUES" planes.management.namespace)
 NSD=$(fact "$ZONE_VALUES" planes.data.namespace)
 NSB=$(fact "$DEMONSTRATOR_VALUES" observabilityBackends.namespace)
-trust_domain=$(fact "$ZONE_VALUES" zone.trustDomain)
 TRANSPORT=$(fact "$ZONE_VALUES" telemetryExport.entry.transport)
 ZPORT=$(fact "$ZONE_VALUES" telemetryExport.entry.port)
 SERVER_NAME=$(fact "$ZONE_VALUES" telemetryExport.entry.serverName)
@@ -146,7 +145,6 @@ PY
 )
 # The zone gateway's pods (the chart's selector labels; the proof's stand-in lacks `component`).
 GW_PODS=app.kubernetes.io/instance=otel-gateway,component=standalone-collector
-PIN_WANTED=$(fact "$ZONE_VALUES" openbao.pinToMeshNode)
 # shellcheck source=../tools/pins.env disable=SC1091
 . "$REPO/scripts/tools/pins.env"
 CLIENT_IMAGE=$(fact "$CHART/values.yaml" verification.image)
@@ -184,11 +182,9 @@ restore_all() {
 cleanup() {
   restore_all
   kz -n "$NSD" delete pod obs-client --ignore-not-found --wait=false >/dev/null 2>&1
-  kz -n "$NSD" delete deploy,svc -l app.kubernetes.io/part-of=verify-observability --ignore-not-found --wait=false >/dev/null 2>&1
+  kz -n "$NSD" delete deploy,svc,authorizationpolicy,serviceaccount -l app.kubernetes.io/part-of=verify-observability --ignore-not-found --wait=false >/dev/null 2>&1
   kz -n "$NSM" delete pod obs-gateway-standin --ignore-not-found --wait=false >/dev/null 2>&1
-  kz -n "$NSM" delete deploy,svc -l app.kubernetes.io/part-of=verify-observability --ignore-not-found --wait=false >/dev/null 2>&1
-  kz -n "$NSD" delete authorizationpolicy -l app.kubernetes.io/part-of=verify-observability --ignore-not-found >/dev/null 2>&1
-  kz -n "$NSM" delete authorizationpolicy -l app.kubernetes.io/part-of=verify-observability --ignore-not-found >/dev/null 2>&1
+  kz -n "$NSM" delete deploy,svc,authorizationpolicy -l app.kubernetes.io/part-of=verify-observability --ignore-not-found --wait=false >/dev/null 2>&1
   kz -n "$NSM" delete configmap status-list-fixture --ignore-not-found >/dev/null 2>&1
   kd -n "$NSB" delete pod obs-demonstrator-probe log-export-reader --ignore-not-found --wait=false >/dev/null 2>&1
   kz delete namespace "$NS_SCRATCH" --ignore-not-found --wait=false >/dev/null 2>&1
@@ -199,14 +195,11 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 # ---- fixtures
-PIN=""
-if [ "$PIN_WANTED" = true ]; then
-  node=$(kz -n istio-system get pod -l app=istiod -o jsonpath='{.items[0].spec.nodeName}')
-  PIN="nodeSelector: { kubernetes.io/hostname: $node }"
-fi
+TRUST_DOMAIN=$(fact "$ZONE_VALUES" zone.trustDomain)
 fixture() { # fixture <file>: the fixture with its placeholders filled
   sed -e "s|\${NS_MGMT}|$NSM|g; s|\${NS_DATA}|$NSD|g; s|\${NS_BACKENDS}|$NSB|g; s|\${NS_SCRATCH}|$NS_SCRATCH|g" \
-      -e "s|\${TRUST_DOMAIN}|$trust_domain|g; s|\${ECHO_IMAGE}|$ECHO_IMAGE|g; s|\${CLIENT_IMAGE}|$CLIENT_IMAGE|g; s|\${RUN_ID}|$RUN_ID|g; s|\${PIN}|$PIN|g" \
+      -e "s|\${TRUST_DOMAIN}|$TRUST_DOMAIN|g" \
+      -e "s|\${ECHO_IMAGE}|$ECHO_IMAGE|g; s|\${CLIENT_IMAGE}|$CLIENT_IMAGE|g; s|\${RUN_ID}|$RUN_ID|g" \
       "$HERE/fixtures/$1"
 }
 say "verify-observability $RUN_ID: mode $MODE, zone $ZONE on $ZCTX, demonstrator on $DCTX, transport $TRANSPORT"
@@ -214,6 +207,8 @@ jq -r '.output.statusListCredential' "$REPO/features/fixtures/xfsc/status/allow.
 kz -n "$NSM" create configmap status-list-fixture --from-file=status-list.json="$work/status-list.json" \
   --dry-run=client -o yaml | kz apply -f - >>"$LOG"
 kz create namespace "$NS_SCRATCH" --dry-run=client -o yaml | kz apply -f - >>"$LOG"
+# The proof's own pairs first (fixtures/mesh-pairs.yaml): under the mesh default deny they let the
+# client call the echo and the zone gateway probe the status list.
 for f in mesh-pairs.yaml status-list.yaml trace-echo.yaml client.yaml gateway-standin.yaml node-address-probe.yaml; do
   fixture "$f" | kz apply -f - >>"$LOG" || { say "fixture $f could not be applied"; exit 125; }
 done
@@ -406,7 +401,7 @@ if [ "$srv" = 1 ] && [ "$cm" = 1 ] && [ "${ns_srv:-0}" -gt 0 ] && [ "${ns_cr:-0}
   record spire-server-scraped passed "up == 1 for the server and the controller-manager; ${ns_srv} spire_server_ and ${ns_cr} controller_runtime_ series of $ZONE"
 else record spire-server-scraped failed "server up=$srv controller-manager up=$cm spire_server_ series=$ns_srv controller_runtime_ series=$ns_cr"; fi
 
-gw_id="spiffe://$trust_domain/ns/$NSM/sa/otel-gateway"
+gw_id="spiffe://$TRUST_DOMAIN/ns/$NSM/sa/otel-gateway"
 entry=$(kz -n spire-system exec spire-server-0 -c spire-server -- /opt/spire/bin/spire-server entry show -spiffeID "$gw_id" 2>/dev/null | sed -n 's/^Found \([0-9]*\) entr.*/\1/p')
 gw_ready=$(kz -n "$NSM" get pod -l "$GW_PODS" -o json | jq -r '[.items[0].status.containerStatuses[]?, .items[0].status.initContainerStatuses[]? | select(.name == "istio-proxy" or .name == "opentelemetry-collector") | select(.ready)] | length')
 if [ "${entry:-0}" -ge 1 ] && [ "$gw_ready" = 2 ]; then
@@ -605,6 +600,16 @@ else record unknown-client-refused failed "own certificate $ok_cert, no certific
 claim=$( [ "$ZONE" = zone-b ] && echo zone-a || echo zone-b )
 tid=$(hex 16)
 tcode=$(span_json "$tid" "$(hex 8)" verify-observability-claim "$claim" | post_otlp traces)
+# The gateway may still be draining the flood of export-buffered-while-down: a full queue answers
+# 200 and refuses the span. Until the trace is stored (90 s), the claim is sent again every 10 s, as
+# a new span of the same trace, so the check waits for the queue and not for one lucky send.
+claim_stored() { # claim_stored: the trace is in Jaeger, else one more claim span is sent
+  local i
+  for i in 1 2 3 4 5; do jaeger_trace "$tid" | jq -e '.data[0].spans | length > 0' >/dev/null 2>&1 && return 0; sleep 2; done
+  span_json "$tid" "$(hex 8)" verify-observability-claim "$claim" | post_otlp traces >/dev/null
+  return 1
+}
+until_true 90 claim_stored || true
 mcode=$(jq -nc --arg z "$claim" --arg r "$RUN_ID" --arg t "$(now_ns)" '{resourceMetrics: [{resource: {attributes: [{key: "service.name", value: {stringValue: "verify-observability-claim"}}, {key: "zone", value: {stringValue: $z}}]}, scopeMetrics: [{metrics: [{name: "ztd_proof_zone_claim", gauge: {dataPoints: [{asDouble: 1, timeUnixNano: $t, attributes: [{key: "zone", value: {stringValue: $z}}, {key: "run_id", value: {stringValue: $r}}]}]}}]}]}]}' | post_otlp metrics)
 stored_zone() { pq "ztd_proof_zone_claim{run_id=\"$RUN_ID\"}" | jq -r '[.data.result[].metric.zone] | unique | join(",")'; }
 for _ in $(seq 1 30); do [ -n "$(stored_zone)" ] && break; sleep 2; done
