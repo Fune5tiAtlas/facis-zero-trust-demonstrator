@@ -106,6 +106,20 @@ forward nsd-service-rest 16001 "$zm_port" "http://127.0.0.1:$zm_port/status"
 # A port-forward carries TCP only, so the PTR read-back asks over TCP.
 k -n tspa port-forward svc/nsd-service-dns "$dns_port:53" >/dev/null 2>"$work/pf-dns.log" &
 forwards+=("$!")
+dns_q() {  # dns_q <type> <name>: one question over the forwarded TCP port. kubectl's port-forward
+  # drops a connection now and then; dig then exits non-zero, and the question is asked again, up
+  # to five times. An answer that is legitimately empty exits zero and is returned as it is.
+  local i out
+  for i in 1 2 3 4 5; do
+    if out=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" "$1" "$2" @127.0.0.1 2>/dev/null); then printf '%s\n' "$out"; return 0; fi
+    sleep 1
+  done
+  return 1
+}
+# Ready means the zone is served, not that the port answers: at its first start the zone manager
+# writes the zone's own records and reloads NSD a moment after NSD starts listening, and until then
+# NSD refuses the question, which dig reports as success with an empty answer. So wait for the SOA.
+for _ in $(seq 90); do [ -n "$(dns_q SOA "$fw" 2>/dev/null)" ] && break; sleep 1; done
 export TRAIN_DNS_SERVER=127.0.0.1 TRAIN_DNS_PORT=$dns_port TRAIN_DNS_TCP=1
 export TSPA_URL="http://127.0.0.1:$tspa_port/tspa-service"
 export OIDC_TOKEN_URL="http://127.0.0.1:$kc_port/realms/gxfs-dev-test/protocol/openid-connect/token" OIDC_CLIENT_ID=xfsctest
@@ -126,7 +140,7 @@ check "the TSPA's health is UP now that its zone manager answers (GET /actuator/
 zm_status=$(curl -s --max-time 10 "http://127.0.0.1:$zm_port/status" || echo '{}')
 check "the zone manager answers through the port-forward and serves the framework's DNS zone" bash -c "[ -n '$zm_status' ]"
 note "zone manager status: \`$zm_status\`"
-soa=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" SOA "$fw" @127.0.0.1 2>/dev/null || true)
+soa=$(dns_q SOA "$fw" || true)
 check "the zone manager's name server answers authoritatively for $fw over the forwarded TCP port" bash -c "[ -n '$soa' ]"
 note "SOA of \`$fw\`: \`$soa\`"
 fetch_token() {  # fetch_token <out-file> [grant fields]
@@ -332,7 +346,7 @@ check "zones: exit 0, applied, one PUT /trustframework per zone answered 201" ba
 check "zones: both PTR records read back from the zone manager's name server name the framework" [ "$(fieldc zones '.zones.proven | sort')" = "$(jq -c '[.zones[].domain] | sort' "$files/v3-removed.json")" ]
 check "zones: the claim's body names the framework as the target" [ "$(jq -c .schemes "$steps/zones/last/request-trustframework.json")" = "[\"$fw\"]" ]
 for d in $(jq -r '.zones[].domain' "$files/v3-removed.json"); do
-  ptr=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" PTR "_scheme._trust.$d" @127.0.0.1 2>/dev/null | tr -d '[:space:]' || true)
+  ptr=$(dns_q PTR "_scheme._trust.$d" 2>/dev/null | tr -d '[:space:]' || true)
   check "zones: dig PTR _scheme._trust.$d answers _scheme._trust.$fw." [ "$ptr" = "_scheme._trust.$fw." ]
   printf 'Authorization: Bearer %s\n' "$(cat "$work/operator.tok")" > "$work/auth.h"
   claim=$(curl -sS --max-time 20 -H @"$work/auth.h" "http://127.0.0.1:$zm_port/names/$d/schemes" || echo '{}')

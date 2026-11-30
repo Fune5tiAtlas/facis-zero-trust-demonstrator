@@ -6,7 +6,7 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 
 | Script | What |
 |---|---|
-| `lifecycle.sh` | deploy or uninstall one Helm release: server-side dry run, then upgrade with rollback; the ORCE lifecycle node runs it |
+| `lifecycle.sh` | deploy or uninstall one Helm release: server-side dry run, then upgrade with rollback; the ORCE lifecycle node runs it. With `LIFECYCLE_PUBLISH_RECORD` the TRAIN publication step gates the deploy: `publish` proven before the dry run, `prune` after the release is ready; `lifecycle_test.sh` holds it to that against stubs |
 | `install-zone/install.sh` | install, upgrade, render or uninstall a cluster from its zone file, each release through `lifecycle.sh`: a participant zone (ten releases, the telemetry collectors last) or the demonstrator cluster (the observability backends); `telemetry-client-certs` copies each zone's client certificate |
 | `dev/kind-cilium-up.sh` | the local kind cluster with Cilium chained (`cni.exclusive=false`) |
 | `dev/kind-cert-manager-up.sh` | cert-manager on kind (pinned), for the demonstrator role that shares the cluster |
