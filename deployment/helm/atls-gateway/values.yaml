@@ -59,9 +59,13 @@ ingress:
   peerIdentity: ""
   # The in-zone upstream every stream goes to: `name` is both the Service the ingress dials and
   # the value of its pods' label app.kubernetes.io/name (the network lane), `port` the port of both.
-  # The Service port must be a TCP port of the mesh (name tcp-…): the forwarded bytes carry the peer
-  # zone's Host header, and an HTTP port would have the sidecar route by it.
-  upstream: {name: "", port: 8080}
+  # The Service port must be opaque to the sidecar: a TCP port (name tcp-…) or a TLS port (name
+  # tls-… or https…), never an HTTP one (http…, grpc…, or appProtocol http): the forwarded bytes
+  # carry the peer zone's Host header, and an HTTP port would have the sidecar route by it. A TLS
+  # port is never decrypted by the sidecar. `protocol` says which of the two the upstream is: tcp
+  # (plain streams, e.g. an echo) or tls (the peer's TLS, end to end, e.g. the Connector's entry
+  # behind the channel); the composed render of a zone checks it against the upstream's Service.
+  upstream: {name: "", port: 8080, protocol: tcp}
   # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned). Local
   # keeps the peer's source address as the entry's network lane sees it (sourceRanges); Cluster lets
   # any node forward and rewrites the source to the node's.

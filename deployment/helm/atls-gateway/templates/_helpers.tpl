@@ -5,6 +5,7 @@
 {{- if and (not $v.ingress.enabled) (not $v.egress.enabled) -}}{{ fail "at least one of ingress.enabled and egress.enabled: a release without a role serves nothing" }}{{- end -}}
 {{- include "atls-gateway.port" (list "healthPort" $v.healthPort) -}}
 {{- if hasKey $v.podAnnotations "proxy.istio.io/config" -}}{{ fail "podAnnotations: proxy.istio.io/config is refused at admission in a plane namespace (zone-policy)" }}{{- end -}}
+{{- if hasKey $v.podAnnotations "sidecar.istio.io/proxyImage" -}}{{ fail "podAnnotations: sidecar.istio.io/proxyImage is refused at admission in a plane namespace (zone-policy); a namespace's own proxy runtime comes from the injector" }}{{- end -}}
 {{- if not $v.tlsSecret -}}{{ fail "tlsSecret is required: the gateway's zone certificate" }}{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $v.trustCaCert) -}}{{ fail "trustCaCert must hold the PEM CA certificate(s) of the zones' gateway certificates" }}{{- end -}}
 {{- if not (regexMatch "^[^:/ ]+:[0-9]{1,5}$" $v.cmcd.address) -}}{{ fail "cmcd.address must be host:port of the zone's cmcd" }}{{- end -}}
@@ -18,6 +19,7 @@
 {{- if or (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.port" $v.ingress.port) -}}
 {{- include "atls-gateway.port" (list "ingress.upstream.port" $v.ingress.upstream.port) -}}
+{{- if not (has (toString ($v.ingress.upstream.protocol | default "tcp")) (list "tcp" "tls")) -}}{{ fail "ingress.upstream.protocol must be tcp or tls: the upstream port is opaque to the sidecar (tcp-…, tls-… or https…), never http or grpc" }}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.service.port" $v.ingress.service.port) -}}
 {{- if not (has $v.ingress.service.type (list "LoadBalancer" "NodePort" "ClusterIP")) -}}{{ fail "ingress.service.type must be LoadBalancer, NodePort or ClusterIP" }}{{- end -}}
 {{- if not (has $v.ingress.service.externalTrafficPolicy (list "Local" "Cluster")) -}}{{ fail "ingress.service.externalTrafficPolicy must be Local or Cluster" }}{{- end -}}
