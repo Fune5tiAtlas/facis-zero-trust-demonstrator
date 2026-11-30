@@ -439,7 +439,7 @@ journey, and confirm the second one aborts the handshake before any application 
 
 The composition of the Connector's zone gateway with the attested-channel gateway
 ([Through the attested channel](../architecture.md#through-the-attested-channel)) is rendered by the
-charts and proven on kind, not yet installed here. The zone files hold the attested gateway's block
+charts (its proof on two kind zones, `scripts/verify-connector-channel/`, not yet run), not yet installed here. The zone files hold the attested gateway's block
 with `install: false` and its namespace: zone A `ztd-data`, beside the zone gateway; zone B `ztd-m3-b`,
 beside its entry `ztd-edge`. At the rollout these values move, each given at install and never
 committed:
