@@ -128,7 +128,10 @@ dns_q() {  # dns_q <type> <name>: one question over the forwarded TCP port. kube
   done
   return 1
 }
-for _ in $(seq 60); do dns_q SOA "$fw" >/dev/null 2>&1 && break; sleep 1; done
+# Ready means the zone is served, not that the port answers: at its first start the zone manager
+# writes the zone's own records and reloads NSD a moment after NSD starts listening, and until then
+# NSD refuses the question, which dig reports as success with an empty answer. So wait for the SOA.
+for _ in $(seq 90); do [ -n "$(dns_q SOA "$fw" 2>/dev/null)" ] && break; sleep 1; done
 export TRAIN_DNS_SERVER=127.0.0.1 TRAIN_DNS_PORT=$dns_port TRAIN_DNS_TCP=1
 export TSPA_URL="http://127.0.0.1:$tspa_port/tspa-service" TSPA_FRAMEWORK=$fw
 export OIDC_TOKEN_URL="http://127.0.0.1:$kc_port/realms/gxfs-dev-test/protocol/openid-connect/token" OIDC_CLIENT_ID=xfsctest
