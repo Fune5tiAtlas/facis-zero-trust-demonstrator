@@ -302,8 +302,15 @@ if [ "$with_zones" = 1 ]; then
       || { zones_json=$(jq -c --arg d "$d" '.calls += [{zone: $d, status: null}]' <<<"$zones_json"); fail transport-failure "TSPA unreachable on PUT /trustframework/$d: $(head -c 200 "$work/curl.err")"; }
     zones_json=$(jq -c --arg d "$d" --argjson s "$zcode" --argjson e "$([ -s "$out/last/response-trustframework-$d.txt" ] && echo false || echo true)" \
       '.calls += [{zone: $d, status: $s, emptyBody: $e}]' <<<"$zones_json")
-    # dig's own failure (no server, a timeout) is an unproven zone, not an abort: pipefail is on.
-    target=$(dig "${dig_opts[@]}" -p "${TRAIN_DNS_PORT:-53}" PTR "_scheme._trust.$d" "@$TRAIN_DNS_SERVER" 2>/dev/null | tr -d '[:space:]' | sed 's/\.$//' || true)
+    # dig's own failure (no server, a timeout, a dropped connection) is asked again, up to five
+    # times; still failing, it is an unproven zone, not an abort: pipefail is on.
+    target=
+    for _ in 1 2 3 4 5; do
+      if answer=$(dig "${dig_opts[@]}" -p "${TRAIN_DNS_PORT:-53}" PTR "_scheme._trust.$d" "@$TRAIN_DNS_SERVER" 2>/dev/null); then
+        target=$(tr -d '[:space:]' <<<"$answer" | sed 's/\.$//'); break
+      fi
+      sleep 1
+    done
     [ "$target" = "_scheme._trust.$fw" ] && zones_json=$(jq -c --arg d "$d" '.proven += [$d]' <<<"$zones_json")
   done
   jq -e '[.calls[] | select(.status != 200 and .status != 201)] == []' <<<"$zones_json" >/dev/null \
