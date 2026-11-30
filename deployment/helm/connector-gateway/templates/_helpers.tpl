@@ -62,7 +62,7 @@
 {{/* One JSON line per request on stdout: the record that application traffic crossed the zone boundary
 here. No credential, body or header beyond these is logged. Called with (dict "role" <role>) or, for the
 egress role, (dict "role" <role> "peer" <server name>): `peer` names the peer entry in both egress modes,
-since `upstream` is the local attested egress pod in the channel mode. */}}
+since `upstream` is the local attested egress Service's address in the channel mode. */}}
 {{- define "gateway.accessLog" -}}
 access_log:
   - name: envoy.access_loggers.stdout

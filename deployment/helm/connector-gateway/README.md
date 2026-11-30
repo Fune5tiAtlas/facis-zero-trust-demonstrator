@@ -66,14 +66,15 @@ presents its certificate with `egress.peer.clientTlsSecret`. See
 
 Both roles log one JSON line per request on stdout (time, role, method, path, status, upstream, user agent,
 request id; no credential, body or other header). The egress role adds `peer`, the peer entry's server name
-(its address in the direct mode without a server name): in the channel mode `upstream` is the local attested
-egress pod, so `peer` is the field that names the peer in both modes. Envoy reads its configuration at start, so the pod
+(its address in the direct mode without a server name): in the channel mode `upstream` is the address of the
+local attested egress Service, so `peer` is the field that names the peer in both modes. Envoy reads its configuration at start, so the pod
 carries the configuration's digest and a route change rolls it.
 
 The namespace provides the DNS lane and the xDS lane to istiod (a plane namespace's baseline, or
 `ztd-dns`/`ztd-mesh-control` in `ztd-m3-b`); the chart opens neither. The image is the pinned Envoy by
-digest; an admission-labelled namespace needs the admitted mirror and the injected images' overrides in
-`podAnnotations`.
+digest; an admission-labelled namespace needs the admitted mirror. The injected proxy's image comes from the
+injector (`mesh.namespaceProxyImages` of the umbrella); no image-override annotation is admitted in a plane
+namespace, so `podAnnotations` carries other annotations only.
 
 Adopting an entry applied by hand (zone B's `ztd-edge`): `helm upgrade --install ztd-edge . --take-ownership
 --force-conflicts` with `name: ztd-edge` and the ingress values; the Service is updated in place, so it

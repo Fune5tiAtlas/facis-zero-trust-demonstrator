@@ -13,7 +13,8 @@ image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/atls-gate
 # The zone's SPIFFE trust domain: the callers' principals (egress role).
 trustDomain: ""
 nodeSelector: {}
-# Per-pod annotations (the injected images' overrides an admission-labelled namespace needs).
+# Per-pod annotations other than an injected image: the injected proxy's image comes from the injector
+# (mesh.namespaceProxyImages), and no image-override annotation is admitted in a plane namespace.
 podAnnotations: {}
 resources:
   requests: {cpu: 50m, memory: 64Mi}
