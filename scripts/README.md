@@ -7,8 +7,9 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | Script | What |
 |---|---|
 | `lifecycle.sh` | deploy or uninstall one Helm release: server-side dry run, then upgrade with rollback; the ORCE lifecycle node runs it |
-| `install-zone/install.sh` | install, upgrade, render or uninstall a zone as its seven releases in order, each through `lifecycle.sh` |
+| `install-zone/install.sh` | install, upgrade, render or uninstall a cluster from its zone file, each release through `lifecycle.sh`: a participant zone (ten releases, the telemetry collectors last) or the demonstrator cluster (the observability backends); `telemetry-client-certs` copies each zone's client certificate |
 | `dev/kind-cilium-up.sh` | the local kind cluster with Cilium chained (`cni.exclusive=false`) |
+| `dev/kind-cert-manager-up.sh` | cert-manager on kind (pinned), for the demonstrator role that shares the cluster |
 | `verify-umbrella/verify.sh` | evidence for the umbrella chart alone on kind |
 | `verify-mesh-identity/verify.sh` | evidence that the mesh identities are SPIRE's, the whole zone on kind |
 | `check-crypto-baseline.sh` | the cryptographic register (`docs/crypto-baseline.md`) against the repository: accepted mechanisms, the text each row quotes, and a scan of the Go code and the deployment configuration for the patterns the page lists; it cannot find a missing row |
@@ -16,7 +17,14 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `verify-tls13/verify.sh` | the public-ingress TLS scenario (behind TDR-BDD-07) against a Traefik on kind: it fails on the controller as its chart installs it, which accepts TLS 1.2, and passes once `deployment/ingress/traefik-tls-options.yaml` is applied |
 | `verify-access-runner/verify.sh` | the privileged-operations runner on kind with a Keycloak over TLS: every operation, every refusal and real-time grant expiry (`docs/privileged-access.md`) |
 | `verify-orce-errors/verify.sh` | a malformed lifecycle command against a container of the ORCE image (`ORCE_IMAGE`), with this checkout's flow and settings: a JSON refusal, the error object in the flow context, and no log line that is not a JSON record |
+| `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
+| `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
+| `verify-observability/test-alert-rules.sh`, `check-rendered-images.sh` | the alert rules and the detection budget; the observability images pinned and licensed (no cluster, CI) |
 | `mesh-mode/check-upstream-state.sh` | the upstream-state record behind ADR-0009 and its reopen check |
+| `ci/check-charts.sh` | the chart quality gate: lint, render and (release) server dry-run of every chart; `ci/check-charts_test.sh` its cases |
+| `ci/check-policy-addresses.sh` | no address in a policy: renders the umbrella, `zone-policy` and `ztd-openbao` with every shipped zone file and the CI zone file and fails on any `ipBlock`, CIDR rule or address literal in a NetworkPolicy, CiliumNetworkPolicy or AuthorizationPolicy; `ci/check-policy-addresses_test.sh` its cases |
+| `ci/check-policy-l7-owner.sh` | one L7 owner per path: the same renderings, failing on any Cilium policy with a port field that sends traffic to Cilium's L7 proxy (an `http`, `kafka`, `l7` or `l7proto` rule, `listener`, `serverNames`, `terminatingTLS`, `originatingTLS`), on any Cilium Envoy configuration and on any allow-matrix policy without its `ztd.facis.io/l7-owner`; `ci/check-policy-l7-owner_test.sh` its cases (the shared render path is `ci/render-zones.sh`) |
+
 ## Guard policy-hook proofs (`verify-policy-hook/`)
 
 `verify-policy-hook/verify.sh` proves the behaviour of the guard's policy hook against a real
@@ -67,9 +75,14 @@ not ready and still alive while PostgreSQL, then OpenBao, is gone, and ready aga
 back; a caller's `x-request-id` and trace context on the service's records, every request record
 correlated, no credential among them, no restart; the pod as its own ServiceAccount with the
 identity label; an upgrade that changes nothing, an uninstall with `schema.dropOnUninstall` that
-leaves the schema empty, and a default uninstall that keeps it. Records and the verdict go to
-`--out` (default the git-ignored `.dev/token-store-evidence/`). Needs docker, helm, kind, kubectl,
-curl and jq; `BIN=` names the directory `scripts/tools/install.sh kind kubectl` installed to. The
+leaves the schema empty, and a default uninstall that keeps it; then, in runtime mode with a
+least-privilege service token, the store's key custody: the key created in transit by `token-store
+keys ensure` and registered by reference and thumbprint only, the thumbprint recomputed with
+openssl, export refused, `keys rotate` retiring the previous version with transit no longer signing
+with it, and readiness failing closed with OpenBao gone while no key material or token reaches the
+database or the records. Records and the verdict go to `--out` (default the git-ignored
+`.dev/token-store-evidence/`). Needs docker, helm, kind, kubectl, curl, jq and openssl; `BIN=` names
+the directory `scripts/tools/install.sh kind kubectl` installed to. The
 `Token store` workflow runs it on every change to the store, its image, its chart or the pinned
 images. Design: [Token store](../docs/token-store.md).
 
