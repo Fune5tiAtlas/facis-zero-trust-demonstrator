@@ -14,9 +14,9 @@
 #   allow-list-refuses       through ztd-unlisted-gateway, whose client certificate the trust list does not
 #                            name, the entry answers 403 CHAN-ZONE-UNKNOWN, with the denied decision
 #   entry-not-reachable      ztd-edge has no address outside the cluster, and a meshed workload of its own
-#                            namespace other than the attested ingress, given a lane to it and the listed
-#                            gateway's client certificate (which the entry accepts through the channel),
-#                            gets no answer and leaves no record at the entry
+#                            namespace other than the attested ingress, given a lane to it (both ends) and
+#                            the listed gateway's client certificate (which the entry accepts through the
+#                            channel), gets no answer and leaves no record at the entry: the mesh refuses it
 #   no-lane-out              no policy of the zone gateways names an address, and a pod with the zone
 #                            gateway's account and labels does not reach zone B's attested ingress
 #   channel-recovers         with the attested egress pod replaced (its channels cut), the next request is
@@ -59,7 +59,7 @@ cleanup() {
   a -n ztd-data delete pod ztd-impostor --ignore-not-found --wait=false >/dev/null 2>&1
   b -n ztd-m3-b delete pod ztd-probe --ignore-not-found --wait=false >/dev/null 2>&1
   b -n ztd-m3-b delete secret ztd-probe-client-tls --ignore-not-found >/dev/null 2>&1
-  b -n ztd-m3-b delete networkpolicy ztd-probe-to-entry --ignore-not-found >/dev/null 2>&1
+  b -n ztd-m3-b delete networkpolicy ztd-probe-to-entry ztd-probe-into-entry --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -147,9 +147,10 @@ check $? "allow-list-refuses: through the channel, a counter-connector the trust
 # --- entry-not-reachable -----------------------------------------------------------------------------------
 svc=$(b -n ztd-m3-b get service ztd-edge -o json 2>/dev/null)
 exposed=$(b -n ztd-m3-b get services -o json | jq -r '.items[] | select(.spec.type == "LoadBalancer" or .spec.type == "NodePort") | .metadata.name' | sort | paste -sd' ' -)
-# A meshed workload of the entry's namespace with its own lane to the entry and the client certificate of
-# the listed zone gateway, which the entry accepts through the channel (request-through-channel): only the
-# mesh's rule for the entry (the attested ingress's identity only) or the network can refuse it.
+# A meshed workload of the entry's namespace with a lane to the entry (both ends of it: the namespace denies
+# by default) and the client certificate of the listed zone gateway, which the entry accepts through the
+# channel (request-through-channel): only the mesh's rule for the entry, the attested ingress's identity
+# only, refuses it. With that rule widened to the namespace the same probe is answered 200.
 b -n ztd-m3-b apply -f - >/dev/null <<'EOF'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -158,6 +159,14 @@ spec:
   podSelector: {matchLabels: {app.kubernetes.io/name: ztd-probe}}
   policyTypes: [Egress]
   egress: [{to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-edge}}}], ports: [{protocol: TCP, port: 8443}]}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ztd-probe-into-entry}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: ztd-edge}}
+  policyTypes: [Ingress]
+  ingress: [{from: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-probe}}}], ports: [{protocol: TCP, port: 8443}]}]
 EOF
 a -n ztd-data get secret ztd-connector-gateway-client-tls -o json \
   | jq '{apiVersion, kind, type, data, metadata: {name: "ztd-probe-client-tls", namespace: "ztd-m3-b"}}' | b apply -f - >/dev/null 2>&1
@@ -193,6 +202,7 @@ jq -e '.spec.type == "ClusterIP" and ([.spec.ports[] | select(.nodePort)] | leng
 check $? "entry-not-reachable: ztd-edge is ClusterIP only, the namespace's one exposed Service is the attested ingress, and another meshed workload of ztd-m3-b given a lane to it and a client certificate the entry accepts gets no answer and leaves no record at the entry" \
   "service $(jq -c '{type: .spec.type, ports: .spec.ports}' <<<"$svc"), exposed '$exposed', probe containers ${meshed:-none}, probe $probe_out, entry record ${probe_rec:-none}"
 b -n ztd-m3-b delete pod ztd-probe --ignore-not-found --wait=false >/dev/null 2>&1
+b -n ztd-m3-b delete networkpolicy ztd-probe-to-entry ztd-probe-into-entry --ignore-not-found >/dev/null 2>&1
 
 # --- no-lane-out ---------------------------------------------------------------------------------------------
 policies=$(a -n ztd-data get networkpolicy,ciliumnetworkpolicy -o json | jq -c '[.items[]
