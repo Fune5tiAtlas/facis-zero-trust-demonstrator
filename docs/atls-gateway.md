@@ -84,19 +84,23 @@ Two releases of a participant zone, installed by the zone installer from the zon
 | Release | Plane | Zone file | Pods |
 |---|---|---|---|
 | `ztd-cmcd` | management | `cmcd.install`, `cmcd.namespace`, `cmcd.values` | `app.kubernetes.io/name=cmcd`, service account `cmcd`, Service `cmcd` |
-| `ztd-atls-gateway` | data | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `app.kubernetes.io/name=atls-gateway`, service account `atls-gateway`; one Deployment per role |
+| `ztd-atls-gateway` | data (zone B: `ztd-m3-b`, beside its entry) | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `app.kubernetes.io/name=atls-gateway`, service account `atls-gateway`; one Deployment per role |
 
 The labels and accounts are the umbrella's contract for the lanes `atls-gateway-to-cmcd` and
 `atls-gateway-to-tcr` ([Umbrella chart](umbrella-chart.md)): the network lane and the mesh allow rule
-from the data plane to cmcd are the umbrella's and zone-policy's, not the charts'. What the gateway
+from the gateway's namespace to cmcd are the umbrella's and zone-policy's, not the charts'. Their
+source is `atlsGateway.namespace` when the zone sets it (`namespaceOf: atlsGateway` in the rows), the
+data plane otherwise. In `ztd-m3-b` the pods take that namespace's proxy runtime from the injector, as
+every pod there does; the chart refuses a `sidecar.istio.io/proxyImage` override, which zone-policy's
+capture rule would refuse at admission. What the gateway
 chart adds is its own two edges and their hops:
 
 | Hop | Policy | Layer | L7 owner |
 |---|---|---|---|
 | caller-to-gateway (egress) | `<name>-callers` NetworkPolicy by the callers' labels; `<name>-callers` AuthorizationPolicy by their principals | mesh mutual TLS | sidecar |
-| gateway-to-peer (egress) | `<name>-peer` CiliumNetworkPolicy: the gateway's service account to the peer ingress's address/32 and port, the namespace's one lane out | the attested channel | none |
+| gateway-to-peer (egress) | `<name>-peer` CiliumNetworkPolicy: the gateway's service account and the egress role (`app.kubernetes.io/component: egress`, so the ingress pods of the same account get no lane out) to the peer ingress's address/32 and port, the namespace's one lane out | the attested channel | none |
 | outside-to-entry (ingress) | `<name>-entry` NetworkPolicy from `ingress.sourceRanges`; `<name>-tls` PeerAuthentication STRICT with the entry port DISABLE; `<name>-public` AuthorizationPolicy for that port | the attested channel | none |
-| entry-to-upstream (ingress) | `<name>-upstream` NetworkPolicy to the upstream's pods and port; the upstream's Service port is a TCP port of the mesh (`tcp-…`), since the bytes carry the peer zone's Host header and an HTTP port would have the sidecar route by it | mesh mutual TLS | sidecar |
+| entry-to-upstream (ingress) | `<name>-upstream` NetworkPolicy to the upstream's pods and port; the upstream's Service port is opaque to the sidecar, a TCP port (`tcp-…`) or a TLS port (`tls-…`, `https…`), never an HTTP one (`http…`, `grpc…`, `appProtocol: http`), since the bytes carry the peer zone's Host header and an HTTP port would have the sidecar route by it; `ingress.upstream.protocol` (`tcp` or `tls`) says which, and the composed render checks it against the upstream's Service | mesh mutual TLS | sidecar |
 
 Mesh mutual TLS is off on the entry port because the peer's egress is not a workload of this mesh:
 the channel's own TLS 1.3, its mutual authentication under the zone PKI and its mutual attestation
@@ -113,6 +117,54 @@ and the metadata CA, as the pipeline delivers them) in the management plane, and
 `kubernetes.io/tls` Secret of the gateway's zone certificate (URI SAN `spiffe://<zone>/gateway`,
 issued by the zone PKI) in the data plane. Both zones' gateway CAs are the trust anchors each
 gateway is given.
+
+## Interface for the routing
+
+How the Connector's zone gateway (`deployment/helm/connector-gateway`) composes with this gateway:
+**TLS inside aTLS**. The zone gateway keeps its own TLS to the peer zone's entry, and the attested
+gateways carry those bytes between the zones without terminating or reading them. The six hops, their
+identities, policies and owners are in [Zero Trust Connector routing](architecture.md#through-the-attested-channel).
+This is the interface the routing (from Ingress or Gateway API resources, ZT-34) and a GatewayClass
+operator build against.
+
+**The egress side (zone A).** The attested egress listens on `egress.port` (8080), Service
+`<name>-egress`, port name `tcp-egress`: plain TCP over mesh mutual TLS, carrying whatever the caller
+sends, here the zone gateway's TLS. Its admitted caller is the zone gateway, in the same namespace:
+`egress.callers` lists `{serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name:
+ztd-connector-gateway}}` (identity at the mesh layer, labels at the network layer). The Host the peer
+entry sees is inside the TLS: the zone gateway's `egress.peer.serverName`, also its SNI and the DNS name
+it checks on the entry's certificate.
+
+**The ingress side (zone B).** The attested ingress forwards every stream, unchanged, to
+`ingress.upstream`, a Service of its own namespace: the entry `ztd-edge` on 8443, port name `https`
+(`ingress.upstream.protocol: tls`), under mesh mutual TLS STRICT. So the attested gateway is installed in
+the entry's namespace, `ztd-m3-b`. The entry admits only the attested ingress's pods and identity
+(`<trustDomain>/ns/ztd-m3-b/sa/atls-gateway`) in its `ingress.behindChannel` mode, and the zone's public
+address becomes the attested ingress's.
+
+**Gateway API mapping.** With an operator, the egress side is an `HTTPRoute` per peer zone whose
+`backendRef` is the attested egress Service and port (`ztd-atls-gateway-egress`, 8080), a
+`BackendTLSPolicy` on that backend with `hostname` the peer entry's server name and the peer entry's CA
+as its validation, and the client certificate from the Gateway's `tls.backend.clientCertificateRef`. On
+the ingress side the operator writes the attested ingress's `ingress.upstream`. Without an operator,
+the same values are the zone gateway's channel-mode values (`egress.channel`, `egress.peer.serverName`,
+`egress.peer.caCert`, `egress.peer.clientTlsSecret`) and the entry's `ingress.behindChannel`.
+
+| Written by the routing or the operator | Zone facts (the zone file and its Secrets) |
+|---|---|
+| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.externalTrafficPolicy`; `atlsGateway.namespace` |
+
+**Health.** Each role's readiness is `GET /healthz` on `healthPort`, opened only once the startup check
+passed and the role listens; nothing probes the channel ports (a connect to the egress port opens a
+channel to the peer, a connect to the ingress port is a handshake recorded as a refusal). The channel's
+state is in the decision records (`established`, `refused` with its reason), not in a probe.
+
+**Stream lifetime and retry.** The egress dials and attests after it accepts the caller's connection
+(handshake up to 10 s), so the zone gateway's connect timeout is 15 s in its channel mode
+(`egress.peer.connectTimeout`). A stream is cut no later than the earlier of 15 minutes and the end of
+the peer's evidence; the zone gateway retries a request once on a connect failure or a reset before any
+answer byte, so the next request opens a new channel without a caller error. Its route timeout stays
+30 s.
 
 ## Proof: two zones on kind
 
@@ -145,9 +197,11 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   attester holds, not yet against TRAIN: the resolver of the TRAIN work plugs into
   `atls.Config.PeerVerifier` ([Attested channel control, interface](attested-channel.md#interface))
   when that work lands.
-- **The Connector's routing.** How the attested channel composes with the Connector's zone gateway
-  (Envoy, its per-request routing record) is the chaining work that follows; on the zones the
-  inter-zone hop is still the Connector routing over verified TLS until then.
+- **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
+  rendered by both charts and proven on two kind zones (`scripts/verify-connector-channel/`, its
+  README); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
+  rollout installs it ([Specifications](specifications.md)). B → A, and an entry for zone A, are not
+  part of it.
 - **The TCR lane** stays reserved until the TCR has a chart.
 - **Real measurement.** The attester signs a measurement log rendered from Git; nothing measures the
   running container.

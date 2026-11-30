@@ -435,6 +435,26 @@ the software they are running, and that evidence is bound to the TLS connection 
 **Verify:** run the successful journey end to end from zone A, then the tampered-measurement
 journey, and confirm the second one aborts the handshake before any application traffic flows.
 
+### The attested channel between the zones
+
+The composition of the Connector's zone gateway with the attested-channel gateway
+([Through the attested channel](../architecture.md#through-the-attested-channel)) is rendered by the
+charts and proven on kind, not yet installed here. The zone files hold the attested gateway's block
+with `install: false` and its namespace: zone A `ztd-data`, beside the zone gateway; zone B `ztd-m3-b`,
+beside its entry `ztd-edge`. At the rollout these values move, each given at install and never
+committed:
+
+| Zone | Today | After the rollout |
+|---|---|---|
+| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall) | the attested ingress's Service (`ztd-atls-gateway-ingress`) gets a new public address; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released |
+| A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
+
+The order: zone B installs the attested gateway (ingress) and records its new address; zone A
+installs the attested gateway (egress) with that address and switches the zone gateway to its
+channel mode in the same upgrade; zone B then switches `ztd-edge` behind the channel. Reverting the
+values restores the direct path (zone B's entry then gets a new public address, and zone A's
+`egress.peer.address` follows it).
+
 ## Teardown
 
 Components uninstall in the reverse order of their installation; the layout goes last. The
