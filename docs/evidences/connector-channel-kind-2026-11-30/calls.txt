@@ -1,0 +1,5 @@
+ztd-connector-gateway /echo?msg=through-channel-b619b870a3ca: 200 through-channel-b619b870a3ca
+ztd-unlisted-gateway /echo?msg=unlisted-4624a8a5b432: 403 CHAN-ZONE-UNKNOWN {"error":"peer_not_listed","reason_code":"CHAN-ZONE-UNKNOWN"}
+probe in ztd-m3-b -> ztd-edge:8443: status=000pod ztd-m3-b/ztd-probe terminated (Error)
+impostor with the zone gateway's account -> zone B's attested ingress: status=000pod ztd-data/ztd-impostor terminated (Error)
+ztd-connector-gateway /echo?msg=after-cut-b7fec1b46395: 200 after-cut-b7fec1b46395

@@ -198,8 +198,10 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   `atls.Config.PeerVerifier` ([Attested channel control, interface](attested-channel.md#interface))
   when that work lands.
 - **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
-  rendered by both charts and checked by the policy checks; its proof on two kind zones is
-  `scripts/verify-connector-channel/` (its README), not yet run; on the zones the inter-zone hop stays the Connector routing over verified TLS until the
+  rendered by both charts, checked by the policy checks and proven on two kind zones
+  (`scripts/verify-connector-channel/`, its README; record
+  [docs/evidences/connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md),
+  six checks); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
   rollout installs it ([Specifications](specifications.md)). B → A, and an entry for zone A, are not
   part of it.
 - **The TCR lane** stays reserved until the TCR has a chart.

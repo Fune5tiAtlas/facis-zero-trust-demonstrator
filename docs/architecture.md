@@ -599,7 +599,8 @@ ingress pods of the same account get none. Zone B's public address is the attest
 renders a hop out of the mesh; `scripts/ci/check-policy-addresses.sh` excuses no address in a channel
 mode. Each gateway leaves one record per request: the zone gateway's access record (`peer`, the
 entry's server name), the two attested gateways' channel decisions, and the entry's record. The proof
-on two kind zones is `scripts/verify-connector-channel/` (its README).
+on two kind zones is `scripts/verify-connector-channel/` (its README; record
+[connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md)).
 
 **L7 owner of the Connector paths** (extending [the paths outside the matrix](#l7-owner-of-the-paths-outside-the-matrix)):
 
