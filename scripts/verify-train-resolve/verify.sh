@@ -118,7 +118,17 @@ forward keycloak 8080 "$kc_port" "http://127.0.0.1:$kc_port/realms/gxfs-dev-test
 # A port-forward carries TCP only, so every DNS question here asks over TCP.
 k -n tspa port-forward svc/nsd-service-dns "$dns_port:53" >/dev/null 2>"$work/pf-dns.log" &
 pids+=("$!")
-for _ in $(seq 60); do dig +short +tcp +time=2 +tries=1 -p "$dns_port" SOA "$fw" @127.0.0.1 >/dev/null 2>&1 && break; sleep 1; done
+dns_q() {  # dns_q <type> <name>: one question over the forwarded TCP port. kubectl's port-forward
+  # drops a connection now and then; dig then exits non-zero, and the question is asked again, up
+  # to five times. An answer that is legitimately empty exits zero and is returned as it is.
+  local i out
+  for i in 1 2 3 4 5; do
+    if out=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" "$1" "$2" @127.0.0.1 2>/dev/null); then printf '%s\n' "$out"; return 0; fi
+    sleep 1
+  done
+  return 1
+}
+for _ in $(seq 60); do dns_q SOA "$fw" >/dev/null 2>&1 && break; sleep 1; done
 export TRAIN_DNS_SERVER=127.0.0.1 TRAIN_DNS_PORT=$dns_port TRAIN_DNS_TCP=1
 export TSPA_URL="http://127.0.0.1:$tspa_port/tspa-service" TSPA_FRAMEWORK=$fw
 export OIDC_TOKEN_URL="http://127.0.0.1:$kc_port/realms/gxfs-dev-test/protocol/openid-connect/token" OIDC_CLIENT_ID=xfsctest
@@ -132,7 +142,7 @@ export OIDC_CLIENT_SECRET
 say "## 1. The TSPA, Keycloak, the zone manager and the lanes to them" ""
 docs=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "$TSPA_URL/api/docs") || docs=000
 check "the TSPA answers through the port-forward (GET /api/docs $docs)" [ "$docs" = 200 ]
-soa=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" SOA "$fw" @127.0.0.1 2>/dev/null || true)
+soa=$(dns_q SOA "$fw" || true)
 check "the zone manager's name server answers authoritatively for $fw over the forwarded TCP port" bash -c "[[ '$soa' == ns1.* ]]"
 note "SOA of \`$fw\`: \`$soa\`"
 fetch_token() {  # fetch_token <out-file>
@@ -169,9 +179,9 @@ set +e
 set -e
 zevent=$(sed -n 's/^EVENT_JSON=//p' "$steps/zones.out" | tail -1)
 check "the repository's trust-list file is applied with the zones' claims (exit $zrc, $(jq -r .outcome <<<"$zevent"))" bash -c "[ '$zrc' = 0 ] && [ '$(jq -r .outcome <<<"$zevent")' = applied ]"
-ptr=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" PTR "_scheme._trust.$zone_b" @127.0.0.1 2>/dev/null | tr -d '[:space:]' || true)
+ptr=$(dns_q PTR "_scheme._trust.$zone_b" 2>/dev/null | tr -d '[:space:]' || true)
 check "dig PTR _scheme._trust.$zone_b answers _scheme._trust.$fw. (the pointer the gateway derives from the peer's identity is anchored)" [ "$ptr" = "_scheme._trust.$fw." ]
-none=$(dig +short +tcp +time=3 +tries=1 -p "$dns_port" PTR "_scheme._trust.zone-c.other.test" @127.0.0.1 2>/dev/null | tr -d '[:space:]' || true)
+none=$(dns_q PTR "_scheme._trust.zone-c.other.test" 2>/dev/null | tr -d '[:space:]' || true)
 check "no PTR record for a zone outside the framework (zone-c.other.test)" [ -z "$none" ]
 issuer_b_uuid=$(list | jq -r '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider[] | select(.TSPServices.TSPService[0].ServiceTypeIdentifier == "did:web:issuer-b.facis-ztd.local") | .UUID')
 check "the reconciler's issuer entries are in the list (issuer-b: $issuer_b_uuid)" [ -n "$issuer_b_uuid" ]
