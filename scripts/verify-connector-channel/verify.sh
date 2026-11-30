@@ -13,12 +13,18 @@
 #                            decision for the listed peer, and the entry's record
 #   allow-list-refuses       through ztd-unlisted-gateway, whose client certificate the trust list does not
 #                            name, the entry answers 403 CHAN-ZONE-UNKNOWN, with the denied decision
-#   entry-not-reachable      ztd-edge has no address outside the cluster, and a workload of its own
-#                            namespace other than the attested ingress, given a lane to it, is refused
+#   entry-not-reachable      ztd-edge has no address outside the cluster, and a meshed workload of its own
+#                            namespace other than the attested ingress, given a lane to it and the listed
+#                            gateway's client certificate (which the entry accepts through the channel),
+#                            gets no answer and leaves no record at the entry
 #   no-lane-out              no policy of the zone gateways names an address, and a pod with the zone
 #                            gateway's account and labels does not reach zone B's attested ingress
 #   channel-recovers         with the attested egress pod replaced (its channels cut), the next request is
-#                            answered, without a caller error
+#                            answered, without a caller error, over a new channel (a binding other than the
+#                            first, recorded at both attested gateways)
+#
+# The records written to the run directory name cluster addresses by their Service (<ztd-atls-gateway-egress>,
+# <ztd-participant>) or as <cluster-address>, and the peer's address as <peer>.
 #
 # Environment: ZONE_A_KUBECONFIG, ZONE_B_KUBECONFIG, ZTD_EVIDENCE_DIR (the run directory, outside the
 # repository), PEER_ADDRESS and PEER_PORT (zone B's attested ingress as zone A reaches it), SERVER_NAME (the
@@ -52,6 +58,7 @@ check() { # STATUS NAME DETAIL
 cleanup() {
   a -n ztd-data delete pod ztd-impostor --ignore-not-found --wait=false >/dev/null 2>&1
   b -n ztd-m3-b delete pod ztd-probe --ignore-not-found --wait=false >/dev/null 2>&1
+  b -n ztd-m3-b delete secret ztd-probe-client-tls --ignore-not-found >/dev/null 2>&1
   b -n ztd-m3-b delete networkpolicy ztd-probe-to-entry --ignore-not-found >/dev/null 2>&1
 }
 trap cleanup EXIT
@@ -89,6 +96,18 @@ settle() {
 # shellcheck disable=SC2329 # invoked through settle
 hop_record() { local n=$1; shift; "$@" | jq -c --arg n "$n" 'select((.path // "") | contains($n))'; } # NONCE CMD...
 
+egress_ip=$(a -n ztd-data get service ztd-atls-gateway-egress -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+participant_ip=$(b -n ztd-m3-b get service ztd-participant -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+# redact FILE...: the cluster's addresses replaced by the Service they belong to, the peer's by <peer>.
+redact() {
+  local args=() f
+  [ -n "$egress_ip" ] && args+=(-e "s/${egress_ip//./[.]}:/<ztd-atls-gateway-egress>:/g")
+  [ -n "$participant_ip" ] && args+=(-e "s/${participant_ip//./[.]}:/<ztd-participant>:/g")
+  args+=(-e "s/${PEER_ADDRESS//./[.]}/<peer>/g" -e 's/"upstream":"[0-9]+([.][0-9]+){3}:/"upstream":"<cluster-address>:/g')
+  for f in "$@"; do [ -f "$f" ] && sed -E -i "${args[@]}" "$f"; done
+  return 0
+}
+
 # --- request-through-channel and records-per-hop ---------------------------------------------------------
 t1=$(now); sleep 1
 n1=$(nonce)
@@ -103,13 +122,13 @@ left=$(attested a ztd-data egress "$t1" | jq -c 'select(.decision == "establishe
 right=$(attested b ztd-m3-b ingress "$t1" | jq -c 'select(.decision == "established")' | tail -1)
 allowed=$(allow_events "$t1" | jq -c --arg id "$LISTED" 'select(.payload.state == "allowed" and ((.payload.detail // "") | contains("peer=" + $id)))' | tail -1)
 { echo "$gw_rec"; echo "$left"; echo "$right"; echo "$allowed"; echo "$edge_rec"; } >"$EVID/records-through-channel.jsonl"
-[ -n "$gw_rec" ] && jq -e --arg s "$SERVER_NAME" --arg p "$PEER_ADDRESS" \
-    '(.status | tostring) == "200" and .peer == $s and .role == "egress:zone-b" and ((.upstream // "") | startswith($p) | not) and ((.upstream // "") | endswith(":8080"))' <<<"$gw_rec" >/dev/null \
+[ -n "$gw_rec" ] && [ -n "$egress_ip" ] && jq -e --arg s "$SERVER_NAME" --arg u "$egress_ip:8080" \
+    '(.status | tostring) == "200" and .peer == $s and .role == "egress:zone-b" and .upstream == $u' <<<"$gw_rec" >/dev/null \
   && [ -n "$left" ] && [ -n "$right" ] && [ "$(jq -r .binding <<<"$left")" = "$(jq -r .binding <<<"$right")" ] \
   && [ "$(jq -r .reason <<<"$left")" = mutual_attestation ] && [ "$(jq -r .reason <<<"$right")" = mutual_attestation ] \
   && [ "$(jq -r .tlsVersion <<<"$left")" = 772 ] && [ "$(jq -r .tlsVersion <<<"$right")" = 772 ] \
   && [ -n "$allowed" ] && [ -n "$edge_rec" ] && jq -e '(.status | tostring) == "200" and .role == "ingress"' <<<"$edge_rec" >/dev/null
-check $? "records-per-hop: the zone gateway's record (peer $SERVER_NAME, upstream the local attested egress), one channel at both attested gateways (same binding, mutual attestation, TLS 1.3), the allow list's allowed decision for $LISTED, the entry's record" \
+check $? "records-per-hop: the zone gateway's record (peer $SERVER_NAME, upstream the local attested egress Service), one channel at both attested gateways (same binding, mutual attestation, TLS 1.3), the allow list's allowed decision for $LISTED, the entry's record" \
   "gateway $gw_rec | egress $left | ingress $right | allow list $allowed | entry $edge_rec"
 
 # --- allow-list-refuses ------------------------------------------------------------------------------------
@@ -128,7 +147,9 @@ check $? "allow-list-refuses: through the channel, a counter-connector the trust
 # --- entry-not-reachable -----------------------------------------------------------------------------------
 svc=$(b -n ztd-m3-b get service ztd-edge -o json 2>/dev/null)
 exposed=$(b -n ztd-m3-b get services -o json | jq -r '.items[] | select(.spec.type == "LoadBalancer" or .spec.type == "NodePort") | .metadata.name' | sort | paste -sd' ' -)
-# A workload of the entry's namespace, meshed, with its own lane to the entry: refused by the entry.
+# A meshed workload of the entry's namespace with its own lane to the entry and the client certificate of
+# the listed zone gateway, which the entry accepts through the channel (request-through-channel): only the
+# mesh's rule for the entry (the attested ingress's identity only) or the network can refuse it.
 b -n ztd-m3-b apply -f - >/dev/null <<'EOF'
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -138,15 +159,40 @@ spec:
   policyTypes: [Egress]
   egress: [{to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-edge}}}], ports: [{protocol: TCP, port: 8443}]}]
 EOF
-probe_out=$(b -n ztd-m3-b run ztd-probe --rm -i --restart=Never --quiet --pod-running-timeout=3m --image "$CURL_IMAGE" \
-  --labels app.kubernetes.io/name=ztd-probe,spiffe.io/spire-managed-identity=true \
-  --annotations sidecar.istio.io/nativeSidecar=true \
-  -- curl -sk -m 20 -o /dev/null -w 'status=%{http_code}' https://ztd-edge:8443/ 2>&1 || true)
-echo "probe in ztd-m3-b -> ztd-edge:8443: $probe_out" >>"$EVID/calls.txt"
+a -n ztd-data get secret ztd-connector-gateway-client-tls -o json \
+  | jq '{apiVersion, kind, type, data, metadata: {name: "ztd-probe-client-tls", namespace: "ztd-m3-b"}}' | b apply -f - >/dev/null 2>&1
+b -n ztd-m3-b apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ztd-probe
+  labels: {app.kubernetes.io/name: ztd-probe, spiffe.io/spire-managed-identity: "true"}
+  annotations: {sidecar.istio.io/nativeSidecar: "true"}
+spec:
+  restartPolicy: Never
+  containers:
+    - name: probe
+      image: $CURL_IMAGE
+      command: [sleep, "600"]
+      volumeMounts: [{name: tls, mountPath: /tls, readOnly: true}]
+  volumes: [{name: tls, secret: {secretName: ztd-probe-client-tls}}]
+EOF
+tp=$(now); sleep 1
+np=$(nonce)
+probe_out="not ready"
+if b -n ztd-m3-b wait --for=condition=Ready pod/ztd-probe --timeout=180s >/dev/null 2>&1; then
+  meshed=$(b -n ztd-m3-b get pod ztd-probe -o json | jq -r '[(.spec.initContainers // [])[], .spec.containers[] | .name] | join(",")')
+  probe_out=$(b -n ztd-m3-b exec ztd-probe -c probe -- curl -sk -m 20 --cert /tls/tls.crt --key /tls/tls.key -o /dev/null \
+    -w 'status=%{http_code}' "https://ztd-edge:8443/echo?msg=probe-$np" 2>&1 || true)
+fi
+sleep 12   # the entry's access log is flushed on an interval: a record of the probe would be there by now
+probe_rec=$(hop_record "$np" entry_records "$tp" | tail -1)
+echo "probe in ztd-m3-b (containers ${meshed:-none}, the listed gateway's client certificate) -> ztd-edge:8443: $probe_out, entry record: ${probe_rec:-none}" >>"$EVID/calls.txt"
 jq -e '.spec.type == "ClusterIP" and ([.spec.ports[] | select(.nodePort)] | length == 0) and ((.spec.externalIPs // []) | length == 0)' <<<"$svc" >/dev/null \
-  && [ "$exposed" = ztd-atls-gateway-ingress ] && [[ "$probe_out" == *"status=000"* ]]
-check $? "entry-not-reachable: ztd-edge is ClusterIP only, the namespace's one exposed Service is the attested ingress, and another workload of ztd-m3-b given a lane to it gets no answer" \
-  "service $(jq -c '{type: .spec.type, ports: .spec.ports}' <<<"$svc"), exposed '$exposed', probe $probe_out"
+  && [ "$exposed" = ztd-atls-gateway-ingress ] && [[ "${meshed:-}" == *istio-proxy* ]] && [[ "$probe_out" == *"status=000"* ]] && [ -z "$probe_rec" ]
+check $? "entry-not-reachable: ztd-edge is ClusterIP only, the namespace's one exposed Service is the attested ingress, and another meshed workload of ztd-m3-b given a lane to it and a client certificate the entry accepts gets no answer and leaves no record at the entry" \
+  "service $(jq -c '{type: .spec.type, ports: .spec.ports}' <<<"$svc"), exposed '$exposed', probe containers ${meshed:-none}, probe $probe_out, entry record ${probe_rec:-none}"
+b -n ztd-m3-b delete pod ztd-probe --ignore-not-found --wait=false >/dev/null 2>&1
 
 # --- no-lane-out ---------------------------------------------------------------------------------------------
 policies=$(a -n ztd-data get networkpolicy,ciliumnetworkpolicy -o json | jq -c '[.items[]
@@ -183,16 +229,34 @@ new=$(a -n ztd-data get pods -l app.kubernetes.io/name=atls-gateway,app.kubernet
 n3=$(nonce)
 call ztd-connector-gateway "/echo?msg=after-cut-$n3"
 [ "$status" = 200 ] && [[ "$body" == *"after-cut-$n3"* ]] && [ -n "$new" ] && [ "$new" != "$old" ]
-check $? "channel-recovers: with the attested egress pod replaced (its channels cut), the next request is answered 200 without a caller error" \
-  "pods '$old' -> '$new', status ${status:-000}, body $body"
+first=$(jq -r '.binding // empty' <<<"$left" 2>/dev/null)
+# shellcheck disable=SC2329 # invoked through settle
+established() { # BINDING ZONE NAMESPACE ROLE SINCE: the established decisions, of that binding when given
+  local binding=$1; shift
+  attested "$@" | jq -c --arg b "$binding" 'select(.decision == "established" and ($b == "" or .binding == $b))'
+}
+new_left=$(settle established "" a ztd-data egress "$t3")
+new_binding=$(jq -r '.binding // empty' <<<"$new_left" 2>/dev/null)
+new_right=""
+[ -n "$new_binding" ] && new_right=$(settle established "$new_binding" b ztd-m3-b ingress "$t3")
+{ echo "$new_left"; echo "$new_right"; } >"$EVID/records-channel-recovers.jsonl"
+[ "$status" = 200 ] && [[ "$body" == *"after-cut-$n3"* ]] && [ -n "$new" ] && [ "$new" != "$old" ] \
+  && [ -n "$new_binding" ] && [ -n "$first" ] && [ "$new_binding" != "$first" ] && [ -n "$new_right" ] \
+  && [ "$(jq -r .reason <<<"$new_left")" = mutual_attestation ] && [ "$(jq -r .reason <<<"$new_right")" = mutual_attestation ]
+check $? "channel-recovers: with the attested egress pod replaced (its channels cut), the next request is answered 200 without a caller error, over a new channel recorded at both attested gateways" \
+  "pods '$old' -> '$new', status ${status:-000}, body $body, first binding ${first:-none}, new egress ${new_left:-none}, new ingress ${new_right:-none}"
 
 # --- records -------------------------------------------------------------------------------------------------
+# The last request's records, waited for as the first request's were, before the run's records are read.
+settle hop_record "$n3" envoy_records ztd-connector-gateway "$started" >/dev/null
+settle hop_record "$n3" entry_records "$started" >/dev/null
 for gw in ztd-connector-gateway ztd-unlisted-gateway; do envoy_records "$gw" "$started" >"$EVID/records-$gw.jsonl"; done
 entry_records "$started" >"$EVID/records-ztd-edge.jsonl"
 allow_events "$started" >"$EVID/decisions-allow-list.jsonl"
 attested a ztd-data egress "$started" >"$EVID/decisions-a-egress.jsonl"
 attested b ztd-m3-b ingress "$started" >"$EVID/decisions-b-ingress.jsonl"
 rm -f "$EVID/answer"
+redact "$EVID"/*.jsonl "$EVID/calls.txt" "$EVID/verdict.txt"
 jq -n --arg started "$started" --arg ended "$(now)" --arg commit "$(git rev-parse HEAD)" \
   --argjson dirty "$([ -z "$(git status --porcelain)" ] && echo false || echo true)" \
   --arg k8s "$(a version -o json 2>/dev/null | jq -r .serverVersion.gitVersion)" --arg kind_node "$KIND_NODE_IMAGE" \

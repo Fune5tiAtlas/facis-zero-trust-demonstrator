@@ -31,14 +31,15 @@ ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-conn
 | Check | Passes when |
 |---|---|
 | `request-through-channel` | the caller's request through `ztd-connector-gateway` is answered 200 by the Participant, its body echoed |
-| `records-per-hop` | the zone gateway's record carries `peer` (the entry's server name) and the local attested egress as `upstream`; both attested gateways recorded one channel (the same binding, `mutual_attestation`, TLS 1.3); the allow list recorded `allowed` for the listed peer; the entry recorded the request |
+| `records-per-hop` | the zone gateway's record carries `peer` (the entry's server name) and the local attested egress Service's address as `upstream`; both attested gateways recorded one channel (the same binding, `mutual_attestation`, TLS 1.3); the allow list recorded `allowed` for the listed peer; the entry recorded the request |
 | `allow-list-refuses` | through `ztd-unlisted-gateway` the entry answers 403 `CHAN-ZONE-UNKNOWN` with the `denied` decision: the allow list decides on the zone gateway's own certificate, inside the channel |
-| `entry-not-reachable` | `ztd-edge` is `ClusterIP` with no node port, the namespace's one exposed Service is the attested ingress, and a meshed workload of `ztd-m3-b` given a lane to the entry gets no answer |
+| `entry-not-reachable` | `ztd-edge` is `ClusterIP` with no node port, the namespace's one exposed Service is the attested ingress, and a meshed workload of `ztd-m3-b` (its proxy running) given a lane to the entry and the listed zone gateway's client certificate, which the entry accepts through the channel, gets no answer and leaves no record at the entry: only the mesh's rule for the entry or the network refuses it |
 | `no-lane-out` | no policy of the zone gateways names an address or selects their accounts out of the cluster, and a pod with the zone gateway's account and labels does not reach zone B's attested ingress (which records no new handshake) |
-| `channel-recovers` | with the attested egress pod replaced, its channels cut, the next request is answered 200 without a caller error (the zone gateway's one retry on a reset, the attested egress opening a new channel) |
+| `channel-recovers` | with the attested egress pod replaced, its channels cut, the next request is answered 200 without a caller error, over a new channel: a binding other than the first, `mutual_attestation`, recorded at both attested gateways |
 
 The run directory receives `verdict.txt`, `environment.json` (commit, dirty flag, versions, images),
-`calls.txt`, the records of each hop (`records-*.jsonl`, `decisions-*.jsonl`), the zone files and release
+`calls.txt`, the records of each hop (`records-*.jsonl`, `decisions-*.jsonl`; cluster addresses written as the Service they
+belong to, `<ztd-atls-gateway-egress>`, `<ztd-participant>`, or `<cluster-address>`, the peer's as `<peer>`), the zone files and release
 values of the run, the installer logs, and the two-zone proof's own run under `atls-gateway/`. Exit status:
 the number of failed checks, or 125 when the set-up is refused or fails. It needs what
 `scripts/verify-atls-gateway/verify.sh` needs, curl, network access for the images and Keycloak's test realm,
