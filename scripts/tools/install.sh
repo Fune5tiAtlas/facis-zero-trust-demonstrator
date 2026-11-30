@@ -4,7 +4,7 @@
 # linux/amd64 only: it is what CI runs on. Images are pinned by digest in pins.env, not installed here.
 #
 #   scripts/tools/install.sh [dir] [tool...]      tools: cosign syft grype gator gatekeeper-chart kind kubectl
-#                                                  cilium-crds istio-crds cilium-cli argocd-chart
+#                                                  cilium-crds istio-crds argocd-chart cilium-cli
 #                                                  (default: all)
 set -euo pipefail
 

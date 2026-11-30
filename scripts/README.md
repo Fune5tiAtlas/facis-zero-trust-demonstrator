@@ -18,9 +18,9 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `verify-plane-separation/verify.sh` | executes the plane-separation allow matrix against an installed zone and attributes every refusal to its layer (network, mesh); `verify-plane-separation/plan.sh` the part that reads no cluster (rows, cross-check, probe plan, per-row decision), sourced; `verify-plane-separation/verify_test.sh` its offline cases |
 | `verify-atls-gateway/verify.sh` | two kind zones, each a participant zone through `install-zone` with the attester (`ztd-cmcd`) and the attested-channel gateway (`ztd-atls-gateway`) built from the working tree and provisioned as the pipeline does: a call each way over the mutually attested channel with both ends' records compared, a plain-TLS stranger refused at the entry, the attester away and back, the configuration tampered and restored ([docs/atls-gateway.md](../docs/atls-gateway.md)) |
 | `lib/` | sourced by the cluster proofs, never run: `proof.sh` (CI refusal, context guard, run directory, check accounting, redaction), `probe.sh` (placement, probes and outcome classes, denial log, Cilium reads, capture-rule lift, routing check), `doc-table.sh` (the heading-based reader of the architecture document's tables, shared with `check-plane-separation.sh`) |
+| `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
 | `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
 | `verify-observability/test-alert-rules.sh`, `check-rendered-images.sh` | the alert rules and the detection budget; the observability images pinned and licensed (no cluster, CI) |
-| `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
 | `mesh-mode/check-upstream-state.sh` | the upstream-state record behind ADR-0009 and its reopen check |
 | `ci/check-charts.sh` | the chart quality gate: lint, render and (release) server dry-run of every chart; `ci/check-charts_test.sh` its cases |
 | `ci/check-policy-addresses.sh` | no address in a policy: renders the umbrella, `zone-policy` and `ztd-openbao` with every shipped zone file and the CI zone file and fails on any `ipBlock`, CIDR rule or address literal in a NetworkPolicy, CiliumNetworkPolicy or AuthorizationPolicy; `ci/check-policy-addresses_test.sh` its cases |
@@ -89,12 +89,13 @@ the probe `cmd/atls-probe`.
 | `atls-probe/prove-session-loss.sh` | Session loss is recorded: server killed, client killed, `cmcd` killed with a channel open and during a handshake, server frozen (half-open) | every scenario ran from an established channel and left its findings, with one reconnect attempt each |
 
 ```sh
-scripts/atls-probe/prove-mutual-handshake.sh                   # writes docs/evidences/cmc-atls-channel-binding/mutual-handshake/
+scripts/atls-probe/prove-mutual-handshake.sh                   # writes the git-ignored .dev/atls-evidence/mutual-handshake/
 scripts/atls-probe/prove-tampered-binding.sh
-scripts/atls-probe/prove-session-loss.sh                   # about one minute
+scripts/atls-probe/prove-session-loss.sh                       # about one minute
 scripts/atls-probe/prove-mutual-handshake.sh --out /tmp/run    # writes /tmp/run/mutual-handshake/ instead
-scripts/atls-probe/prove-mutual-handshake.sh --verify DIR      # runs nothing: checks the records already in DIR
-scripts/atls-probe/summary.sh [DIR]              # the verdicts under DIR as a Markdown table
+scripts/atls-probe/prove-mutual-handshake.sh --summary         # also writes the summary the repository keeps
+scripts/atls-probe/prove-mutual-handshake.sh --verify DIR      # runs nothing: checks what is already in DIR
+scripts/atls-probe/summary.sh [DIR]                            # the verdicts under DIR as a Markdown table
 ```
 
 They need `go`, `git`, `jq` and bash 5. Each run:
@@ -107,7 +108,13 @@ They need `go`, `git`, `jq` and bash 5. Each run:
    that both verify (`TestCmcdReports`, `ATLS_FIXTURE_CMCD_CHECK`);
 4. runs the probe processes and checks the proof on their JSON records;
 5. writes the records, the logs, `environment.json` (commit, Go and CMC versions, date, host kind)
-   and `verdict.txt` to the evidence folder, and removes the temporary directory with its keys.
+   and `verdict.txt` to the output folder, and removes the temporary directory with its keys.
+
+The full output of a run never goes into the repository. With `--summary` a passing run also
+writes its summary to `docs/evidences/cmc-atls-channel-binding/<proof>/`: `verdict.txt` and
+`environment.json`, and `reconnect-findings.md` for the session-loss proof. `--verify DIR` checks
+the records when `DIR` is the full output of a run; on a folder that holds only the summary, such
+as the committed one, it checks the recorded verdict and says so.
 
 The scripts stop every process they started, also when interrupted. In the copied logs the
 temporary directory appears as `<work>` and the host name as `<host>`; private keys never leave the
@@ -120,12 +127,17 @@ temporary directory.
 | `ATLS_SESSION_LOSS_LIMIT` | seconds a surviving end is given to observe an error in `prove-session-loss.sh` (default 15) |
 | `ATLS_KEEP_WORK` | keep the temporary directory, keys included, for inspection |
 
-The evidence in the repository is produced by running the scripts locally and committing the
-result. The workflow `.github/workflows/atls-channel-binding.yml` re-runs them with `--out` outside
-the checkout to verify that the proofs reproduce; it never writes the committed evidence.
+The summaries in the repository are produced by running the scripts locally with `--summary` and
+committing the result. The workflow `.github/workflows/atls-channel-binding.yml` re-runs them with
+`--out` outside the checkout to verify that the proofs reproduce, and uploads the full output of
+its run as the artefact `atls-channel-binding-evidence`; it never writes the committed evidence.
 
-`lib.sh` holds what the three scripts share and is not run on its own.
+`atls-probe/prove-isolation.sh` is the fourth proof: it regenerates the three text files under
+`docs/evidences/cmc-atls-channel-binding/wrapper-isolation/` (the import guard, the wrapper test
+run and the freeze of the exported API), or writes them to `--out DIR`. It needs `go`, `git` and
+`golangci-lint` (on `PATH`, or `GOLANGCI_LINT=`) and starts no `cmcd`.
 
+`lib.sh` holds what the three channel proofs share and is not run on its own.
 ## Token-store chart lifecycle and readiness (`verify-token-store/`)
 
 `verify.sh` proves the token-store chart's lifecycle and the service's readiness on a throwaway

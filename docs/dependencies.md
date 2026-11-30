@@ -37,9 +37,8 @@ by 23 October 2026. Pending, each awaiting the IP review request a committer fil
 | `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
 | `github.com/grpc-ecosystem/grpc-gateway/v2` | v2.30.0 | BSD-3-Clause |
 | `google.golang.org/genproto/googleapis/api` | v0.0.0-20260928230214-8a89bd6388cc | Apache-2.0 |
-| `google.golang.org/grpc` | v1.83.2 | Apache-2.0 |
 | `github.com/envoyproxy/protoc-gen-validate` | v1.3.3 | Apache-2.0 |
-| `golang.org/x/text` | v0.43.0 | BSD-3-Clause |
+| `github.com/jackc/pgx/v5` | v5.11.0 | MIT |
 
 Also pending, added 21 November 2026 for the verification service's own check of
 TRAIN trust-list VCs ([Verification service](verification-service.md)); no review requested yet:
@@ -50,7 +49,7 @@ TRAIN trust-list VCs ([Verification service](verification-service.md)); no revie
 | `github.com/cayleygraph/quad` | v1.3.0 | Apache-2.0 | N-Quads serialisation, required by json-gold |
 | `github.com/pquerna/cachecontrol` | v0.2.0 | Apache-2.0 | HTTP cache headers of json-gold's default document loader (not used: contexts are embedded), required by json-gold |
 
-The 17 below are what Dash did not verify automatically in two scans. Sixteen are recorded from the
+The 16 below are what Dash did not verify automatically in two scans. Fifteen are recorded from the
 latest scan of the attested-channel dependencies, on 4 November 2026, which ran before those
 dependencies were rebased onto the current `main`. Each version below is the one in `go.sum` now, but
 four modules that reached `go.sum` from `main` with the policy hook were not in that scanned tree, so
@@ -62,7 +61,7 @@ The 6 November 2026 scan covered a `go.mod` and `go.sum` identical to `main`'s, 
 modules and not the 15 others below that came with CMC. Of the four it flagged only
 `github.com/envoyproxy/protoc-gen-validate` v1.3.3, the one row recorded from this scan, and it did
 not flag the other three. The only other module it flagged is `google.golang.org/grpc` v1.83.2, which
-the 4 November scan flagged too.
+the 4 November scan flagged too; Eclipse has since approved it, so it is no longer listed.
 
 | Dependency | Version | Why it is pending | Review |
 |---|---|---|---|
@@ -82,7 +81,6 @@ the 4 November scan flagged too.
 | `github.com/pion/dtls/v3` | v3.1.4 | not verified automatically by Dash | no work item recorded |
 | `github.com/plgd-dev/go-coap/v3` | v3.5.1 | not verified automatically by Dash | no work item recorded |
 | `github.com/veraison/go-cose` | v1.3.0 | not verified automatically by Dash | no work item recorded |
-| `google.golang.org/grpc` (also on `main`, for the policy hook; not new with CMC) | v1.83.2 | not verified automatically by Dash | no work item recorded |
 
 ## Licence exceptions
 
@@ -162,9 +160,10 @@ the pinned Syft and Grype write by default.
 
 ### Brought in by CMC
 
-CMC v0.9.15 adds the following modules to `go.mod`, with one exception: `google.golang.org/protobuf`
+CMC v0.9.15 adds the following modules to `go.mod`, with two exceptions: `google.golang.org/protobuf`
 was already on `main` at v1.36.11, and CMC and `github.com/containerd/containerd/v2` raise it to the
-pseudo-version below. All of them are free and open-source software.
+pseudo-version below; `golang.org/x/sync` was already on `main` (for `github.com/jackc/pgx/v5`) and
+stays at v0.23.0. All of them are free and open-source software.
 Like every other third-party component, each is declared in writing with its licence (tender
 clause 9.5), and the client confirms the included FOSS components and their versions (TDR,
 "Open-Source Software"). That confirmation includes the CMC pin, v0.9.15, itself, and the two

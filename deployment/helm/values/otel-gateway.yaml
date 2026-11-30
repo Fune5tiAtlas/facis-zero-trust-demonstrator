@@ -17,8 +17,7 @@
 #     bounded in-memory sending queue.
 # The installer fills the values marked "installer": the endpoint and server name
 # (telemetryExport.entry), the probe URL (telemetryExport.revocationStatusListUrl), the client
-# certificate's Secret (telemetryExport.clientSecret) and, on the participant zones, the node pin of
-# ztd-openbao (nodeSelector on istiod's node).
+# certificate's Secret (telemetryExport.clientSecret).
 mode: deployment
 replicaCount: 1
 nameOverride: otel-collector

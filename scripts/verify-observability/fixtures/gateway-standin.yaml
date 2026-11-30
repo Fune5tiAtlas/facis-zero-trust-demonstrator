@@ -2,7 +2,7 @@
 # observabilityScrape lane and of the telemetry export egress) and the identity label, in the
 # management namespace, with the zone's client certificate mounted: the policies select it exactly as
 # they select the gateway, whose image has no shell. It lacks the chart's component label, so the
-# gateway's Service never selects it. Placeholders: ${NS_MGMT}, ${CLIENT_IMAGE}, ${PIN}.
+# gateway's Service never selects it. Placeholders: ${NS_MGMT}, ${CLIENT_IMAGE}.
 apiVersion: v1
 kind: Pod
 metadata:
@@ -14,7 +14,6 @@ metadata:
     app.kubernetes.io/part-of: verify-observability
     spiffe.io/spire-managed-identity: "true"
 spec:
-  ${PIN}
   securityContext:
     runAsNonRoot: true
     runAsUser: 100

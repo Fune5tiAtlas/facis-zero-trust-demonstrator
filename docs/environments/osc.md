@@ -282,10 +282,11 @@ The zone runs collectors only; the backends are on the demonstrator cluster
   every pod's log lines from `/var/log/pods` (read-only) and scrapes its node's SPIRE agent on the
   loopback. It is not pinned: it runs on every node the SPIRE agents run on, and a node that joins the
   zone gets one without any change to the zone file. It reaches the demonstrator cluster from the
-  host, so the provider's masquerading does not affect it.
+  host.
 - `otel-gateway`, the zone gateway, in the management namespace, meshed: OTLP from the workloads and
   the proxies, the SPIRE server and controller-manager scrapes, node readiness, the probe of the
-  revocation status list. Like OpenBao, it is not held to a node: the scheduler places it.
+  revocation status list. It is not pinned: the scheduler places it, like every pod of the zone, and
+  the workloads and the proxies reach it under mTLS from any node.
 
 Both export to the demonstrator cluster's entry, whose address is a zone-file value
 (`telemetryExport.entry`): during the contingency period the public address of its `LoadBalancer`,

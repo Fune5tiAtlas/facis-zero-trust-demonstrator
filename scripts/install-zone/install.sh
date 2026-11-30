@@ -18,8 +18,8 @@
 #                                denial log, identity-band checks
 #   8 ztd-openbao  ztd-mgmt      OpenBao, its bootstrap Job and verification hook, and the allow
 #                                rules of its own pairs (project chart wrapping the upstream openbao
-#                                chart, built from its Chart.lock, pinned by digest); after the mesh, so
-#                                its pods are created with a sidecar and an SVID
+#                                chart, built from its Chart.lock, pinned by digest); after
+#                                zone-policy, so its pods are created with a sidecar and an SVID
 #   9 otel-node    ztd-otel-node the node collectors: a host-network DaemonSet that reads every pod's
 #                                logs and scrapes its node's SPIRE agent on the loopback (upstream
 #                                OpenTelemetry Collector chart, pinned)
@@ -145,8 +145,7 @@
 # The umbrella's dependencies are taken from deployment/helm/ztd/charts: run `helm dependency build
 # deployment/helm/ztd` after a change to deployment/helm/admission or admission-pool. Needs helm,
 # kubectl, jq, curl, python3 with PyYAML, and sha256sum or shasum.
-# No release is placed on a node: the scheduler places every pod, ztd-openbao's and otel-gateway's
-# included.
+# No release is placed on a node: the scheduler places every pod, ztd-openbao's included.
 #
 # The telemetry releases need two zone facts: the entry (telemetryExport.entry.address, or
 # .inCluster on kind) and the revocation status-list URL (telemetryExport.revocationStatusListUrl).

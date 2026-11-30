@@ -14,10 +14,11 @@ zone:
     type: none
 mesh:
   mode: none
+# The same cluster's Cilium as the kind zone's (ci/values.yaml, the repository's pin).
 cni:
   cilium:
     enabled: true
-    version: 1.20.2   # the kind cluster's Cilium, as in ci/values.yaml
+    version: 1.20.2
 observabilityBackends:
   namespace: ztd-observability
   entry:
