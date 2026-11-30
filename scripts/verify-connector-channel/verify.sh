@@ -75,6 +75,19 @@ call() {
   echo "$1 $2: ${status:-000} ${reason:+$reason }$body" >>"$EVID/calls.txt"
 }
 nonce() { head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+# settle CMD...: the last line CMD prints, waited for up to 30 s (Envoy flushes its access log on an
+# interval, 10 s by default, so a record can appear seconds after its answer).
+settle() {
+  local out="" i
+  for i in $(seq 1 15); do
+    out=$("$@" | tail -1)
+    [ -n "$out" ] && break
+    [ "$i" -lt 15 ] && sleep 2
+  done
+  printf '%s' "$out"
+}
+# shellcheck disable=SC2329 # invoked through settle
+hop_record() { local n=$1; shift; "$@" | jq -c --arg n "$n" 'select((.path // "") | contains($n))'; } # NONCE CMD...
 
 # --- request-through-channel and records-per-hop ---------------------------------------------------------
 t1=$(now); sleep 1
@@ -84,8 +97,8 @@ call ztd-connector-gateway "/echo?msg=through-channel-$n1"
 check $? "request-through-channel: zone A's caller -> ztd-connector-gateway -> attested egress -> channel -> attested ingress -> ztd-edge -> Participant, answered 200" \
   "status ${status:-000}, body $body"
 sleep 3
-gw_rec=$(envoy_records ztd-connector-gateway "$t1" | jq -c --arg n "$n1" 'select((.path // "") | contains($n))' | tail -1)
-edge_rec=$(entry_records "$t1" | jq -c --arg n "$n1" 'select((.path // "") | contains($n))' | tail -1)
+gw_rec=$(settle hop_record "$n1" envoy_records ztd-connector-gateway "$t1")
+edge_rec=$(settle hop_record "$n1" entry_records "$t1")
 left=$(attested a ztd-data egress "$t1" | jq -c 'select(.decision == "established")' | tail -1)
 right=$(attested b ztd-m3-b ingress "$t1" | jq -c 'select(.decision == "established")' | tail -1)
 allowed=$(allow_events "$t1" | jq -c --arg id "$LISTED" 'select(.payload.state == "allowed" and ((.payload.detail // "") | contains("peer=" + $id)))' | tail -1)
@@ -105,7 +118,7 @@ n2=$(nonce)
 call ztd-unlisted-gateway "/echo?msg=unlisted-$n2"
 sleep 3
 denied=$(allow_events "$t2" | jq -c --arg id "$UNLISTED" 'select(.payload.state == "denied" and .payload.reason_code == "CHAN-ZONE-UNKNOWN" and ((.payload.detail // "") | contains("peer=" + $id)))' | tail -1)
-edge_rec=$(entry_records "$t2" | jq -c --arg n "$n2" 'select((.path // "") | contains($n))' | tail -1)
+edge_rec=$(settle hop_record "$n2" entry_records "$t2")
 { echo "$denied"; echo "$edge_rec"; } >"$EVID/records-allow-list.jsonl"
 [ "$status" = 403 ] && [ "$reason" = CHAN-ZONE-UNKNOWN ] && [[ "$body" != *"unlisted-$n2"* ]] && [ -n "$denied" ] \
   && jq -e '(.status | tostring) == "403"' <<<"$edge_rec" >/dev/null 2>&1
