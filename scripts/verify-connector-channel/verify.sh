@@ -84,18 +84,18 @@ call ztd-connector-gateway "/echo?msg=through-channel-$n1"
 check $? "request-through-channel: zone A's caller -> ztd-connector-gateway -> attested egress -> channel -> attested ingress -> ztd-edge -> Participant, answered 200" \
   "status ${status:-000}, body $body"
 sleep 3
-gw_rec=$(envoy_records ztd-connector-gateway "$t1" | jq -c --arg n "$n1" 'select(.path | contains($n))' | tail -1)
-edge_rec=$(entry_records "$t1" | jq -c --arg n "$n1" 'select(.path | contains($n))' | tail -1)
+gw_rec=$(envoy_records ztd-connector-gateway "$t1" | jq -c --arg n "$n1" 'select((.path // "") | contains($n))' | tail -1)
+edge_rec=$(entry_records "$t1" | jq -c --arg n "$n1" 'select((.path // "") | contains($n))' | tail -1)
 left=$(attested a ztd-data egress "$t1" | jq -c 'select(.decision == "established")' | tail -1)
 right=$(attested b ztd-m3-b ingress "$t1" | jq -c 'select(.decision == "established")' | tail -1)
-allowed=$(allow_events "$t1" | jq -c --arg id "$LISTED" 'select(.payload.state == "allowed" and (.payload.detail | contains("peer=" + $id)))' | tail -1)
+allowed=$(allow_events "$t1" | jq -c --arg id "$LISTED" 'select(.payload.state == "allowed" and ((.payload.detail // "") | contains("peer=" + $id)))' | tail -1)
 { echo "$gw_rec"; echo "$left"; echo "$right"; echo "$allowed"; echo "$edge_rec"; } >"$EVID/records-through-channel.jsonl"
 [ -n "$gw_rec" ] && jq -e --arg s "$SERVER_NAME" --arg p "$PEER_ADDRESS" \
-    '.status == "200" and .peer == $s and .role == "egress:zone-b" and (.upstream | startswith($p) | not) and (.upstream | endswith(":8080"))' <<<"$gw_rec" >/dev/null \
+    '(.status | tostring) == "200" and .peer == $s and .role == "egress:zone-b" and ((.upstream // "") | startswith($p) | not) and ((.upstream // "") | endswith(":8080"))' <<<"$gw_rec" >/dev/null \
   && [ -n "$left" ] && [ -n "$right" ] && [ "$(jq -r .binding <<<"$left")" = "$(jq -r .binding <<<"$right")" ] \
   && [ "$(jq -r .reason <<<"$left")" = mutual_attestation ] && [ "$(jq -r .reason <<<"$right")" = mutual_attestation ] \
   && [ "$(jq -r .tlsVersion <<<"$left")" = 772 ] && [ "$(jq -r .tlsVersion <<<"$right")" = 772 ] \
-  && [ -n "$allowed" ] && [ -n "$edge_rec" ] && jq -e '.status == "200" and .role == "ingress"' <<<"$edge_rec" >/dev/null
+  && [ -n "$allowed" ] && [ -n "$edge_rec" ] && jq -e '(.status | tostring) == "200" and .role == "ingress"' <<<"$edge_rec" >/dev/null
 check $? "records-per-hop: the zone gateway's record (peer $SERVER_NAME, upstream the local attested egress), one channel at both attested gateways (same binding, mutual attestation, TLS 1.3), the allow list's allowed decision for $LISTED, the entry's record" \
   "gateway $gw_rec | egress $left | ingress $right | allow list $allowed | entry $edge_rec"
 
@@ -104,11 +104,11 @@ t2=$(now); sleep 1
 n2=$(nonce)
 call ztd-unlisted-gateway "/echo?msg=unlisted-$n2"
 sleep 3
-denied=$(allow_events "$t2" | jq -c --arg id "$UNLISTED" 'select(.payload.state == "denied" and .payload.reason_code == "CHAN-ZONE-UNKNOWN" and (.payload.detail | contains("peer=" + $id)))' | tail -1)
-edge_rec=$(entry_records "$t2" | jq -c --arg n "$n2" 'select(.path | contains($n))' | tail -1)
+denied=$(allow_events "$t2" | jq -c --arg id "$UNLISTED" 'select(.payload.state == "denied" and .payload.reason_code == "CHAN-ZONE-UNKNOWN" and ((.payload.detail // "") | contains("peer=" + $id)))' | tail -1)
+edge_rec=$(entry_records "$t2" | jq -c --arg n "$n2" 'select((.path // "") | contains($n))' | tail -1)
 { echo "$denied"; echo "$edge_rec"; } >"$EVID/records-allow-list.jsonl"
 [ "$status" = 403 ] && [ "$reason" = CHAN-ZONE-UNKNOWN ] && [[ "$body" != *"unlisted-$n2"* ]] && [ -n "$denied" ] \
-  && jq -e '.status == "403"' <<<"$edge_rec" >/dev/null 2>&1
+  && jq -e '(.status | tostring) == "403"' <<<"$edge_rec" >/dev/null 2>&1
 check $? "allow-list-refuses: through the channel, a counter-connector the trust list does not name ($UNLISTED) is refused 403 CHAN-ZONE-UNKNOWN, as without the channel" \
   "status ${status:-000}, reason ${reason:-none}, decision ${denied:-none}"
 
