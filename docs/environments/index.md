@@ -7,7 +7,7 @@ visualization environment. The reasoning for three rather than two is recorded i
 
 | Environment | Clusters | Role | Guide |
 |---|---|---|---|
-| T-Systems Open Sovereign Cloud | 2 | Zone A and zone B — the two demonstration zones and their trust boundary | [OSC setup](osc.md) — provided (contexts `zerotrust-a`, `zerotrust-b`); both zones installed and kept on interim trust domains, the mesh proven node-locally (it fails across nodes on the provider's pod masquerading until the provider changes it); the proof: [the guide's proving step](osc.md#proving-steps-2-to-4-the-mesh-identity-proof) and `scripts/verify-mesh-identity/README.md` |
+| T-Systems Open Sovereign Cloud | 2 | Zone A and zone B — the two demonstration zones and their trust boundary | [OSC setup](osc.md) — provided (contexts `zerotrust-a`, `zerotrust-b`); both zones installed and kept on interim trust domains, on the provider's VXLAN overlay (Cilium 1.19.6, tunnel routing); the proof on every node, with the OpenBao release, has run on kind and on both zones with the keep opt-in, every check passed; the proof: [the guide's proving step](osc.md#proving-steps-2-to-4-the-mesh-identity-proof) and `scripts/verify-mesh-identity/README.md` |
 | IONOS Cloud | 1 | CI/CD and the visualization environment | [IONOS setup](ionos.md) — provided; ORCE and the BDD pool installed |
 
 Application services that run before the zones exist, and how they are installed without cluster
@@ -24,8 +24,9 @@ Where a step cannot be executed yet it says so, rather than reading as though it
 - **Cilium as CNI** on the clusters that run the mesh, configured with `cni.exclusive=false` so the
   Istio CNI plugin can chain behind it, and **Istio in sidecar mode** on top
   ([ADR-0009](../adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md); ambient is the parked
-  alternative). The IONOS cluster runs no mesh today and keeps its provider-managed Calico; see its
-  guide.
+  alternative). The IONOS cluster keeps its provider-managed Calico and runs no mesh yet: SPIRE and
+  the mesh there are in progress, with the Istio CNI plugin chained behind Calico ([the mesh and
+  SPIRE on each cluster](../specifications.md#the-mesh-and-spire-on-each-cluster)); see its guide.
 - **The clusters are client-provided.** Provisioning them is out of scope; these guides begin at the
   point where a kubeconfig is in hand.
 - **Nothing is applied by hand.** Every step below is a chart, a script in `scripts/` or a pipeline
