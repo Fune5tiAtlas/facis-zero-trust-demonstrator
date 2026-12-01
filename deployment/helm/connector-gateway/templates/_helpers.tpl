@@ -59,13 +59,14 @@
 {{- end -}}
 
 {{/* The peer cluster's maximum connection duration, in seconds: egress.peer.maxConnectionDuration (<n>m,
-<n>s or <n>m<n>s), 14m when empty in the channel mode, nothing when empty in the direct mode. */}}
+<n>s or <n>m<n>s, at most four digits each, so the sum cannot wrap), 14m when empty in the channel mode,
+nothing when empty in the direct mode. */}}
 {{- define "gateway.maxConnectionSeconds" -}}
 {{- $v := .Values -}}
 {{- $d := toString ($v.egress.peer.maxConnectionDuration | default "") -}}
 {{- if and (not $d) $v.egress.channel.enabled -}}{{- $d = "14m" -}}{{- end -}}
 {{- if $d -}}
-{{- if not (regexMatch "^([0-9]+m)?([0-9]+s)?$" $d) -}}{{ fail "egress.peer.maxConnectionDuration must be a duration in m and s, e.g. 14m" }}{{- end -}}
+{{- if not (regexMatch "^([0-9]{1,4}m)?([0-9]{1,4}s)?$" $d) -}}{{ fail "egress.peer.maxConnectionDuration must be a duration in m and s of at most four digits each, e.g. 14m" }}{{- end -}}
 {{- $total := add (mul (atoi (trimSuffix "m" (regexFind "^[0-9]+m" $d))) 60) (atoi (trimSuffix "s" (regexFind "[0-9]+s$" $d))) -}}
 {{- if lt $total 1 -}}{{ fail "egress.peer.maxConnectionDuration must be a duration in m and s, e.g. 14m" }}{{- end -}}
 {{- $total -}}

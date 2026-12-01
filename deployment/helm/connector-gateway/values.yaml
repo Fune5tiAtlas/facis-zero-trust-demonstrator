@@ -39,7 +39,7 @@ egress:
     # direct mode, 15s in the channel mode (above the attested handshake's 10s, which runs first).
     connectTimeout: ""
     # After how long the gateway closes a connection to its upstream (once idle; a request in flight
-    # finishes), in m and s; empty: 14m in the channel mode, none in the direct mode. In the channel mode
+    # finishes), in m and s (at most four digits each); empty: 14m in the channel mode, none in the direct mode. In the channel mode
     # it must stay below the channel's lifetime (15 min) minus the route timeout (30 s): the chart refuses
     # 14m30s or more. One connection is one attested channel.
     maxConnectionDuration: ""
