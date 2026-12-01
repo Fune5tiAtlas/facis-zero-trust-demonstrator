@@ -76,9 +76,11 @@ ingress:
   # loadBalancerIP: the fixed address the zone's balancer gives this Service (LoadBalancer only), a zone
   # fact set at rollout and never committed; empty: the balancer assigns one.
   service: {type: LoadBalancer, port: 443, nodePort: 0, externalTrafficPolicy: Local, loadBalancerIP: ""}
-  # Where the entry accepts connections from, required: IPv4 CIDRs no wider than /16 (the peer zone's
-  # egress address; never 0.0.0.0/0: the ingress has 8 handshake slots and a silent connection holds one
-  # for up to 10 s). The entry's network lane (<name>-entry) and, on a LoadBalancer, the Service's
+  # Where the entry accepts connections from, required: at most 8 IPv4 CIDRs, each no wider than /16 and
+  # written as its network (192.0.2.0/24, not 192.0.2.10/24) (the peer zone's egress address; never
+  # 0.0.0.0/0: the ingress has 8 handshake slots and a silent connection holds one for up to 10 s), none in
+  # 0.0.0.0/8, loopback, link-local, multicast or 240.0.0.0/4 (the gateway addresses are refused there
+  # too). The entry's network lane (<name>-entry) and, on a LoadBalancer, the Service's
   # loadBalancerSourceRanges.
   sourceRanges: []
   # One ingress pod on every node: a DaemonSet instead of the one-replica Deployment, behind the same

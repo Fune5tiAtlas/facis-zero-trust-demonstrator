@@ -459,9 +459,9 @@ The order, agreed with the attested gateway's owner:
    (`ingress.service.loadBalancerIP`) and `ingress.sourceRanges` set to zone A's egress address, never
    `0.0.0.0/0`: the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s, so
    an open entry is delayed or refused by anyone who connects and sends nothing (the chart refuses a range
-   wider than /16). The Service carries the same ranges as `loadBalancerSourceRanges`, applied to the
-   peer's own address; the pod's network lane (`ztd-atls-gateway-entry`) applies them again to the address
-   the pod sees. The Service keeps `externalTrafficPolicy: Local`, so the pod sees zone A's egress
+   wider than /16, a range with host bits set and one in a range no peer's address is in). The Service
+   carries the same ranges as `loadBalancerSourceRanges`, applied to the peer's own address; the pod's
+   network lane (`ztd-atls-gateway-entry`) applies them again to the address the pod sees. The Service keeps `externalTrafficPolicy: Local`, so the pod sees zone A's egress
    address, and the release sets `ingress.perNode`: zone B's balancer sends connections to every node,
    and under `Local` a node without a ready ingress pod drops them, so the ingress runs as a DaemonSet with
    one pod on every node, its update starting a node's new pod before it stops the old one. Measured on the

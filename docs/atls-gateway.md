@@ -204,7 +204,7 @@ gateway, not to the chart.
 | Limit | Value | What it means for the composition |
 |---|---|---|
 | Attested handshake | up to 10 s, the wait for a handshake slot included | the zone gateway's 15 s connect timeout |
-| Handshakes at once | 8 per gateway process (per ingress pod: with `ingress.perNode`, 8 on each node) | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16 |
+| Handshakes at once | 8 per gateway process (per ingress pod: with `ingress.perNode`, 8 on each node) | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16, more than 8 ranges, a range with host bits set, and a range or gateway address in `0.0.0.0/8`, loopback, link-local, multicast or `240.0.0.0/4` |
 | Connections | 128 per role | the zone gateway's connections to the attested egress count against it |
 | Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 

@@ -17,6 +17,7 @@
 {{- if $v.ingress.enabled -}}
 {{- include "atls-gateway.identity" (list "ingress.peerIdentity" $v.ingress.peerIdentity) -}}
 {{- if or (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
+{{- if gt (len $v.ingress.sourceRanges) 8 -}}{{ fail (printf "ingress.sourceRanges: %d ranges, at most 8: the list names the peer zone's egress addresses, and every range is a rule at the balancer and in the entry's lane" (len $v.ingress.sourceRanges)) }}{{- end -}}
 {{- range $v.ingress.sourceRanges -}}{{- include "atls-gateway.sourceRange" . -}}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.port" $v.ingress.port) -}}
 {{- include "atls-gateway.port" (list "ingress.upstream.port" $v.ingress.upstream.port) -}}
@@ -59,6 +60,21 @@
 {{- $name := index . 0 -}}{{- $a := toString (index . 1) -}}{{- $what := index . 2 -}}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
 {{- if or (not (regexMatch (printf "^%s(\\.%s){3}$" $octet $octet) $a)) (eq $a "0.0.0.0") -}}{{ fail (printf "%s must be %s (four octets 0-255, not 0.0.0.0)" $name $what) }}{{- end -}}
+{{- with include "atls-gateway.unroutable" $a -}}{{ fail (printf "%s: %s is %s, never a peer's address" $name $a .) }}{{- end -}}
+{{- end -}}
+
+{{/* The ranges no peer zone's address is in, named for an IPv4 address or a CIDR's network address
+(at most /16 wide, so its first two octets decide): this network (0.0.0.0/8), loopback (127.0.0.0/8),
+link-local (169.254.0.0/16), multicast (224.0.0.0/4), and reserved with the broadcast address
+(240.0.0.0/4). Empty for any other address. */}}
+{{- define "atls-gateway.unroutable" -}}
+{{- $o := splitList "." (toString .) -}}{{- $a := atoi (index $o 0) -}}{{- $b := atoi (index $o 1) -}}
+{{- if eq $a 0 -}}in 0.0.0.0/8 (this network)
+{{- else if eq $a 127 -}}in 127.0.0.0/8 (loopback)
+{{- else if and (eq $a 169) (eq $b 254) -}}in 169.254.0.0/16 (link-local)
+{{- else if and (ge $a 224) (lt $a 240) -}}in 224.0.0.0/4 (multicast)
+{{- else if ge $a 240 -}}in 240.0.0.0/4 (reserved, with the broadcast address 255.255.255.255)
+{{- end -}}
 {{- end -}}
 
 {{/* One source range of the ingress: an IPv4 CIDR no wider than /16. The ingress has 8 handshake slots
@@ -68,6 +84,17 @@ lets anyone who reaches it delay or refuse the peer's channels. */}}
 {{- $r := toString . -}}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
 {{- if not (regexMatch (printf "^%s(\\.%s){3}/(1[6-9]|2[0-9]|3[0-2])$" $octet $octet) $r) -}}{{ fail (printf "ingress.sourceRanges: %s must be an IPv4 CIDR no wider than /16 (the peer zone's egress address, e.g. 192.0.2.10/32): an open range lets anyone hold the ingress's 8 handshake slots" $r) }}{{- end -}}
+{{- /* Host bits set (192.0.2.10/24): the reader cannot tell whether one address or the network was
+meant, so the network form is required. */ -}}
+{{- $parts := splitList "/" $r -}}{{- $o := splitList "." (index $parts 0) -}}
+{{- $addr := add (mul (atoi (index $o 0)) 16777216) (mul (atoi (index $o 1)) 65536) (mul (atoi (index $o 2)) 256) (atoi (index $o 3)) -}}
+{{- $size := 1 -}}{{- range until (sub 32 (atoi (index $parts 1)) | int) -}}{{- $size = mul $size 2 -}}{{- end -}}
+{{- $host := mod $addr $size -}}
+{{- if ne (int64 $host) (int64 0) -}}
+{{- $net := sub $addr $host -}}
+{{- fail (printf "ingress.sourceRanges: %s has host bits set; write its network, %d.%d.%d.%d/%s" $r (div $net 16777216) (mod (div $net 65536) 256) (mod (div $net 256) 256) (mod $net 256) (index $parts 1)) -}}
+{{- end -}}
+{{- with include "atls-gateway.unroutable" (index $parts 0) -}}{{ fail (printf "ingress.sourceRanges: %s is %s, never a peer zone's egress address" $r .) }}{{- end -}}
 {{- end -}}
 
 {{/* A peer identity is a URI: the subject alternative name the peer's certificate must carry. */}}

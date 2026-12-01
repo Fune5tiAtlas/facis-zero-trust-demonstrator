@@ -32,7 +32,11 @@ place); `<name>-public` admits that port; `<name>-entry` is the network lane fro
 the balancer. It applies to the balancer's address only: a direct connection to a node port is refused by
 the pod-level lane, which under `Local` sees the peer's own address, so `ingress.sourceRanges` lists
 the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
-two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s.
+two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s. It also
+refuses more than 8 ranges, a range with host bits set (`192.0.2.10/24`; the message names the network,
+`192.0.2.0/24`), and a range or a gateway address (`ingress.service.loadBalancerIP`, `egress.peer.address`)
+in `0.0.0.0/8`, loopback `127.0.0.0/8`, link-local `169.254.0.0/16`, multicast `224.0.0.0/4` or
+`240.0.0.0/4` (reserved, with the broadcast address): none of them carries a peer zone's address.
 
 **One ingress pod on every node** (`ingress.perNode`, default `false`). Under `Local` a node without a
 ready ingress pod drops the connections the balancer sends it, and a zone's balancer sends to every node.
