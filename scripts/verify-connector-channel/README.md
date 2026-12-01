@@ -48,4 +48,7 @@ and room for two zones with the TRAIN stand-ins (several GiB of memory beyond th
 
 Limits: B → A and an entry for zone A are not part of the composition. The zones' evidence is the two-zone
 proof's (mock evidence rendered from Git). The trust list is the run's own, published by our TSPA image,
-not zone B's. The entry's server name is its cluster-local name, a zone fact on the zones.
+not zone B's. The entry's server name is its cluster-local name, a zone fact on the zones. `channel-recovers` cuts the
+channel by replacing zone A's attested egress pod, not by letting the peer's evidence end: that the attested
+gateway closes a channel at the end of the peer's evidence is tested in Go (`TestChannelExpires`,
+`internal/connectorgateway`); the zone gateway's next request is observed here after the pod's cut only.
