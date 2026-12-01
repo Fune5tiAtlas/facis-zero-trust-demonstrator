@@ -23,6 +23,10 @@
 {{- include "atls-gateway.port" (list "ingress.service.port" $v.ingress.service.port) -}}
 {{- if not (has $v.ingress.service.type (list "LoadBalancer" "NodePort" "ClusterIP")) -}}{{ fail "ingress.service.type must be LoadBalancer, NodePort or ClusterIP" }}{{- end -}}
 {{- if not (has $v.ingress.service.externalTrafficPolicy (list "Local" "Cluster")) -}}{{ fail "ingress.service.externalTrafficPolicy must be Local or Cluster" }}{{- end -}}
+{{- with $v.ingress.service.loadBalancerIP -}}
+{{- if ne $v.ingress.service.type "LoadBalancer" -}}{{ fail "ingress.service.loadBalancerIP is for a LoadBalancer Service only" }}{{- end -}}
+{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" (toString .)) -}}{{ fail "ingress.service.loadBalancerIP must be an IPv4 address" }}{{- end -}}
+{{- end -}}
 {{- end -}}
 {{- if $v.egress.enabled -}}
 {{- if not $v.trustDomain -}}{{ fail "trustDomain is required for the egress role" }}{{- end -}}

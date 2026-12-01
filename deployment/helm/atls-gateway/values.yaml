@@ -70,7 +70,9 @@ ingress:
   # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned). Local
   # keeps the peer's source address as the entry's network lane sees it (sourceRanges); Cluster lets
   # any node forward and rewrites the source to the node's.
-  service: {type: LoadBalancer, port: 443, nodePort: 0, externalTrafficPolicy: Local}
+  # loadBalancerIP: the fixed address the zone's balancer gives this Service (LoadBalancer only), a zone
+  # fact set at rollout and never committed; empty: the balancer assigns one.
+  service: {type: LoadBalancer, port: 443, nodePort: 0, externalTrafficPolicy: Local, loadBalancerIP: ""}
   # Where the entry accepts connections from (the Service's network lane), required.
   sourceRanges: []
 

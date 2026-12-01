@@ -8,7 +8,8 @@ one-sided mode and no switch for either.
 
 **Ingress** (`ingress.enabled`): the zone's attested entry. The peer zone's egress reaches
 `ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` Local keeps the
-peer's source address as the lane sees it); each channel is terminated here, its peer's certificate
+peer's source address as the lane sees it; `ingress.service.loadBalancerIP`, empty by default and rendered
+only when set, fixes a LoadBalancer's address, a zone fact set at rollout and never committed); each channel is terminated here, its peer's certificate
 checked for `ingress.peerIdentity` and its evidence verified by the zone's cmcd, and the stream is
 forwarded as it is, bytes intact, to `ingress.upstream` (`name` is both the Service dialled and the
 pods' `app.kubernetes.io/name` label of the network lane; `port` the port of both), whose own rules

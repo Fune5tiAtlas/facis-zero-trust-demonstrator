@@ -107,6 +107,9 @@ spec:
   {{- if ne $r.service.type "ClusterIP" }}
   externalTrafficPolicy: {{ $r.service.externalTrafficPolicy }}
   {{- end }}
+  {{- with $r.service.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
   {{- end }}
   selector:
     app.kubernetes.io/name: atls-gateway
