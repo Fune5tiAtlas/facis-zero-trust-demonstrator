@@ -1,15 +1,16 @@
 # The Connector's zone gateway inside the attested channel, on kind
 
-Run of 2026-12-01, 21:11 to 21:26 UTC, on a workstation: two kind clusters (`kindest/node` v1.35.8,
+Run of 2026-12-01, 23:36 to 23:51 UTC, on a workstation: two kind clusters (`kindest/node` v1.35.8,
 one control-plane and one worker each, Cilium 1.20.2 with `cni.exclusive=false`), set up by
 `scripts/verify-connector-channel/kind.sh` on top of the two zones of `scripts/verify-atls-gateway/`
 (participant zones through `scripts/install-zone`: umbrella, SPIRE, Istio sidecar mode, zone-policy,
 `ztd-openbao`, `otel-node`, `otel-gateway`, `ztd-cmcd` and `ztd-atls-gateway`); CMC v0.9.15, Envoy v1.36.10, Helm 4.3.0, kind v0.33.0; images built
-from the working tree for `linux/amd64`, the platform of these nodes. Commit `47e6b9ce` (tree clean), on
-the branch: the composition's charts and this proof, with the fixes the earlier runs and the reviews
-found (see Findings). Fifteen minutes from two empty clusters to the verdict: the two-zone proof of the
-attested gateway, whose own seventeen checks passed first, and the composition's releases took most of
-them; the composition's six checks took under two (21:24:54 to 21:26:13 UTC, `environment.json`).
+from the working tree for `linux/amd64`, the platform of these nodes. Commit `a156ad49` (tree clean),
+this record's parent: the composition's charts and this proof, with the fixes the earlier runs and the
+reviews found (see Findings). Fifteen minutes from two empty clusters to the verdict: the two-zone proof
+of the attested gateway, whose own seventeen checks passed first (23:36 to 23:45 UTC), and the
+composition's releases took most of them; the composition's six checks took under four (23:47:57 to
+23:51:30 UTC, `environment.json`).
 
 Reproduce:
 
@@ -21,7 +22,7 @@ ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-conn
 
 | Zone | Namespace | Releases and fixtures |
 |---|---|---|
-| A | `ztd-data` | the attested gateway reduced to its egress, admitting the two zone gateways; `ztd-connector-gateway` and `ztd-unlisted-gateway` (`deployment/helm/connector-gateway`, channel mode, `peer.serverName` the entry's name, a client certificate each under the same CA); the caller |
+| A | `ztd-data` | the attested gateway reduced to its egress, admitting the two zone gateways; `ztd-connector-gateway` and `ztd-unlisted-gateway` (`deployment/helm/connector-gateway`, channel mode, `peer.serverName` the entry's name, a client certificate each under the same CA, `egress.channel.maxConnections` 60 each, below the attested egress's 128); the caller |
 | B | `ztd-m3-b` | the attested gateway moved there, ingress only, `ingress.upstream` the entry on 8443 (`protocol: tls`); `ztd-edge` (`ingress.behindChannel`, `ingress.peerAllowList` on, `ClusterIP`); the stand-in Participant |
 | B | `ztd-train` | Keycloak's test realm, the TSPA image built from the working tree, the issuer's DID document over HTTPS under a CA of the run; the trust list published there names one counter-connector, `did:web:connector-a.facis-ztd.local` (the certificate of `ztd-connector-gateway`), not `did:web:connector-x.facis-ztd.local` (`ztd-unlisted-gateway`) |
 
@@ -29,12 +30,12 @@ ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-conn
 
 | Check | Result |
 |---|---|
-| `request-through-channel`: zone A's caller → `ztd-connector-gateway` → attested egress → channel → attested ingress → `ztd-edge` → Participant | PASS: 200, body `through-channel-4eee785837b0` echoed |
-| `records-per-hop` | PASS: the zone gateway recorded `peer` `ztd-edge.ztd-m3-b.svc.cluster.local`, role `egress:zone-b`, `upstream` the address of the attested egress Service on 8080 (the check compares it with that Service's address); both attested gateways recorded one channel, `mutual_attestation`, TLS 1.3 (772), binding `af647c19285492a2…` at both ends; the allow list recorded `allowed` for `did:web:connector-a.facis-ztd.local`; the entry recorded the request, 200, `upstream` the Participant's Service (`records-through-channel.jsonl`, one line per hop) |
+| `request-through-channel`: zone A's caller → `ztd-connector-gateway` → attested egress → channel → attested ingress → `ztd-edge` → Participant | PASS: 200, body `through-channel-208ed61e7c7c` echoed |
+| `records-per-hop` | PASS: the zone gateway recorded `peer` `ztd-edge.ztd-m3-b.svc.cluster.local`, role `egress:zone-b`, `upstream` the address of the attested egress Service on 8080 (the check compares it with that Service's address); both attested gateways recorded one channel, `mutual_attestation`, TLS 1.3 (772), binding `41752ea3c69efd3c…` at both ends; the allow list recorded `allowed` for `did:web:connector-a.facis-ztd.local`; the entry recorded the request, 200, `upstream` the Participant's Service (`records-through-channel.jsonl`, one line per hop) |
 | `allow-list-refuses` | PASS: through `ztd-unlisted-gateway`, 403 `CHAN-ZONE-UNKNOWN` (`{"error":"peer_not_listed"}`); the allow list recorded `denied` for `did:web:connector-x.facis-ztd.local`, the entry a 403 with flag `UAEX` and no upstream (`records-allow-list.jsonl`) |
 | `entry-not-reachable` | PASS: `ztd-edge` is `ClusterIP` with no node port, the one exposed Service of `ztd-m3-b` is `ztd-atls-gateway-ingress`; a probe pod of `ztd-m3-b` with its mesh proxy running (`istio-proxy`), a lane to the entry at both ends and the client certificate of `ztd-connector-gateway` (which the entry accepts through the channel) got no answer (the connection reset in the TLS handshake, status `000`), and the entry recorded no request from it |
 | `no-lane-out` | PASS: no policy of the zone gateways names an address or selects their accounts; a pod with the account and labels of `ztd-connector-gateway` got no answer from zone B's attested ingress (status `000`), which recorded no new handshake |
-| `channel-recovers` | PASS: the attested egress pod replaced, the next request was answered 200, body `after-cut-95fe0b740ef0`, without a caller error, over a new channel: binding `c584677acc64a3dc…`, other than the first, `mutual_attestation` at both attested gateways (`records-channel-recovers.jsonl`) |
+| `channel-recovers` | PASS: the attested egress pod replaced, the next request was answered 200, body `after-cut-0de8eaa52e84`, without a caller error, over a new channel: binding `77a57b7373e70d4e…`, other than the first, `mutual_attestation` at both attested gateways (`records-channel-recovers.jsonl`) |
 
 `verdict.txt`: `verdict: all checks passed`, six checks.
 
@@ -74,11 +75,12 @@ commit:
   flushes its access log on an interval; the entry's record could be missing when read. The proof
   now waits up to thirty seconds for each record.
 
-**Earlier runs.** This record was first written on 30 Nov and rewritten after each review. Every run
-before 1 Dec's last two ran on the branch as it was before its rebase onto the attested gateway's
-branch with main's M3 close-out, at commits the rebase replaced; they are not on the branch, so each
-run is named below by the commit on the branch that carries the change it was run for, not by the
-commit it ran on. All passed the six checks.
+**Earlier runs.** This record was first written on 30 Nov and rewritten after each review. Every
+earlier run but the one at `eca32903` ran at a commit that is no longer on the branch: the runs before
+it on the branch as it was before its rebase onto the attested gateway's branch with main's M3
+close-out, and the two after it at commits replaced, with the same trees, when commits that only added
+and removed review tooling were dropped from the history. Each is named below by the commit on the branch that
+carries the change it was run for, not by the commit it ran on. All passed the six checks.
 
 - 30 Nov, the first record, with the three fixes above (`46397f47`). Its review made three checks
   stricter and the records complete, in `e03f1ef6` and `73e5138a`:
@@ -114,13 +116,24 @@ From the security review's run on, the attested gateway's releases this proof in
 byte-identically from one run to the next (NodePort, `externalTrafficPolicy: Local`, kind's /16 network
 as `sourceRanges`, one Deployment per role).
 
-**This run**, at `47e6b9ce`, adds the fix round after the reviews: `scripts/ci/check-channel-route.sh` also
+- 1 Dec, the fix round after the reviews, at the commit `ac065af1` replaced (same tree): `scripts/ci/check-channel-route.sh` also
 holds the route's `num_retries` (set, at most 1), and `scripts/ci/check-per-node-ingress.sh` the per-node
 DaemonSet and its update; the attested gateway's chart refuses more than 8 source ranges, a range with host
 bits set, a range or gateway address in `0.0.0.0/8`, loopback, link-local, multicast or `240.0.0.0/4`, and
-`externalTrafficPolicy: Cluster` for the ingress; the CI composition's zone B sets `ingress.perNode`. None
-of the values of the releases this proof installs is refused, and they render byte-identically; the
-attested gateway's seventeen checks and the six checks here passed as before.
+`externalTrafficPolicy: Cluster` for the ingress; the CI composition's zone B sets `ingress.perNode`.
+
+- 1 Dec, at the commit `6e381913` replaced (same tree), the zone gateway's connection cap in the channel mode: the `peer`
+cluster's circuit breaker (`max_connections`) from `egress.channel.maxConnections`, which the chart refuses
+at 0 or 128 or more and `scripts/ci/check-channel-route.sh` requires from 1 to 127. The two zone gateways
+here send into one attested egress, so each is installed at 60 (with Envoy's overshoot of one connection
+per worker, at most 124 of the egress's 128). The attested gateway's releases render byte-identically, as
+before; the zone gateways' configuration gains the threshold only. The cap itself is configured, not
+loaded: no check opens more than a few connections.
+
+**This run**, at `a156ad49`, this record's parent, repeats that run on the branch's final history. The
+four commits since the cap's run, `8f91c280`, `1effd979`, `9fee3a55` and `a156ad49`, change docs,
+READMEs and comments only. The attested gateway's seventeen checks and the six checks here passed as
+before.
 
 ## Limits
 
@@ -139,7 +152,11 @@ attested gateway's seventeen checks and the six checks here passed as before.
   after the cut once the new egress pod has started. That a request in flight at a cut is not repeated
   is the owner's test, not this run's.
 - The 14-minute connection duration is configured, not observed: the composition's checks last under
-  two minutes.
+  four minutes.
+- `channel-recovers` cuts the channel by replacing zone A's attested egress pod, not by letting the
+  peer's evidence end. That the attested gateway closes a channel at the end of the peer's evidence is
+  tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
+  observed here after the pod's cut only, not after a cut at the end of the evidence.
 - `ingress.perNode` is not exercised: each kind zone has one worker, and the proof installs the ingress
   as the one-replica Deployment. One pod on every node and its rolling update are rendered and checked in
   CI (`scripts/ci/check-per-node-ingress.sh` on `ci/per-node-values.yaml`), not run here.
