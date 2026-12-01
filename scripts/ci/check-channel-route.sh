@@ -2,10 +2,12 @@
 # The channel route's retry and connection duration (docs/atls-gateway.md, "Stream lifetime and
 # retry"). In its channel mode the Connector's zone gateway (deployment/helm/connector-gateway) sends
 # each request through an attested channel that is cut at the end of the peer's evidence (15 min at the
-# latest). Two template literals keep a request from being delivered twice or cut in flight, and no
+# latest). Template literals keep a request from being delivered twice or cut in flight, and no
 # chart value holds them, so this check does:
 #   - every retry_on in the Envoy configuration names only connect-failure and reset-before-request
-#     (a retry on `reset`, after the request was sent, delivers it to the peer entry twice);
+#     (a retry on `reset`, after the request was sent, delivers it to the peer entry twice), and its
+#     retry policy sets num_retries to 0 or 1 (one retry at most; an absent num_retries is refused, as
+#     Envoy would then take its default, 1, from no line of the chart);
 #   - the `peer` cluster closes its connections after max_connection_duration, at least 1 s and below
 #     870 s (the channel's 15 min minus the route's 30 s).
 # Renders the chart with ci/values.yaml and with each ci/<variant>-values.yaml layered on it, as
@@ -18,7 +20,7 @@
 #   scripts/ci/check-channel-route.sh --manifest <label> <rendered-file>...
 #       check rendered manifests as they stand, named <label> in the report (the test uses it)
 #
-# Exit status: 0 when every channel-mode render holds both, 1 when one does not, a render fails or no
+# Exit status: 0 when every channel-mode render holds all three, 1 when one does not, a render fails or no
 # render is in the channel mode, 2 for a bad argument. Needs helm and python3 with PyYAML.
 set -uo pipefail
 
@@ -56,9 +58,9 @@ if not configs:
 
 def walk(node, path, out):
     if isinstance(node, dict):
+        if "retry_on" in node:
+            out.append((path, node))
         for k, v in node.items():
-            if k == "retry_on":
-                out.append((path + "." + k, v))
             walk(v, path + "." + k, out)
     elif isinstance(node, list):
         for i, v in enumerate(node):
@@ -67,11 +69,17 @@ def walk(node, path, out):
 for where, cfg in configs:
     retries = []
     walk(cfg, "", retries)
-    for path, value in retries:
-        extra = sorted({t.strip() for t in str(value).split(",")} - ALLOWED)
+    for path, policy in retries:
+        extra = sorted({t.strip() for t in str(policy["retry_on"]).split(",")} - ALLOWED)
         if extra:
-            found.append(f"{where}: {path.lstrip('.')} retries on {', '.join(extra)}; only connect-failure and "
+            found.append(f"{where}: {path.lstrip('.')}.retry_on retries on {', '.join(extra)}; only connect-failure and "
                          "reset-before-request are retried in the channel mode")
+        n = policy.get("num_retries")
+        if n is None:
+            found.append(f"{where}: {path.lstrip('.')} has no num_retries (Envoy's default is 1); the channel "
+                         "mode sets it to at most 1")
+        elif isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= 1:
+            found.append(f"{where}: {path.lstrip('.')}.num_retries is {n!r}; the channel mode retries at most once")
     clusters = [c for c in (((cfg or {}).get("static_resources") or {}).get("clusters") or []) if c.get("name") == "peer"]
     if not clusters:
         found.append(f"{where}: no peer cluster")
@@ -90,7 +98,7 @@ for f in found:
     print(f"FAIL {label}: {f}")
 if found:
     sys.exit(1)
-print(f"{label}: channel mode, retry_on and max_connection_duration hold")
+print(f"{label}: channel mode, retry_on, num_retries and max_connection_duration hold")
 PY
 }
 

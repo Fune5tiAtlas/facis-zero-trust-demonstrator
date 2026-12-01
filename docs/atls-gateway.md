@@ -187,8 +187,8 @@ mode), once it is idle and letting a request in flight finish, so a connection e
 is cut. The duration must stay below the channel's lifetime minus the route timeout (15 min − 30 s); the
 chart refuses 14m30s or more. Both are fixed in the chart's template, not values, so
 `scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
-on anything but `connect-failure` and `reset-before-request`, or whose `peer` cluster has no
-`max_connection_duration` below 870 s.
+on anything but `connect-failure` and `reset-before-request` or more than once (`num_retries` must be
+set, 0 or 1), or whose `peer` cluster has no `max_connection_duration` below 870 s.
 
 **A stopping ingress pod.** A stopping pod's preStop hook waits 5 s; then, on SIGTERM, the attested
 gateway closes every connection it holds (read from the gateway's code, not measured in a rollout). An idle channel ends

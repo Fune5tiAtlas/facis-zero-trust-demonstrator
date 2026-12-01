@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cases for check-channel-route.sh: the shipped chart passes; a copy of the chart whose channel route
-# retries on `reset`, or whose peer cluster has no max_connection_duration, fails, naming the render;
-# in a rendered channel-mode manifest, a planted `reset` or `5xx`, a dropped or too long duration fails,
-# and a render in a direct mode is not checked. Every input is written to a temporary directory.
+# retries on `reset` or twice, or whose peer cluster has no max_connection_duration, fails, naming the
+# render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large num_retries, a too
+# long duration fails, and a render in a direct mode is not checked. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -43,12 +43,17 @@ PY
 }
 
 # 1. The shipped chart and the composition's releases.
-expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on and max_connection_duration hold'
+expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries and max_connection_duration hold'
 
 # 2. A copy of the chart reverted to a retry on reset (the template literal, as a revert would leave it).
 cp -r "$chart" "$work/reset"
 mutate "$work/reset/templates/config.yaml" 's.replace("retry_on: \"connect-failure,reset-before-request\"", "retry_on: \"connect-failure,reset\"")'
 expect "a chart retrying on reset fails" 1 'FAIL ci/channel-values.yaml: .*retry_on retries on reset' --chart "$work/reset"
+
+# 2b. A copy of the chart retrying twice.
+cp -r "$chart" "$work/twice"
+mutate "$work/twice/templates/config.yaml" 's.replace("reset-before-request\", num_retries: 1}", "reset-before-request\", num_retries: 2}")'
+expect "a chart retrying twice fails" 1 'FAIL ci/channel-values.yaml: .*num_retries is 2' --chart "$work/twice"
 
 # 3. A copy of the chart without the connection duration.
 cp -r "$chart" "$work/duration"
@@ -66,6 +71,12 @@ expect "a planted 5xx retry fails" 1 'FAIL planted: .*retries on 5xx' --manifest
 cp "$work/channel.yaml" "$work/long.yaml"
 mutate "$work/long.yaml" 's.replace("max_connection_duration: 840s", "max_connection_duration: 900s")'
 expect "a duration of 900 s fails" 1 "FAIL planted: .*max_connection_duration 900s is not below 870s" --manifest planted "$work/long.yaml"
+cp "$work/channel.yaml" "$work/nonum.yaml"
+mutate "$work/nonum.yaml" 's.replace(", num_retries: 1}", "}")'
+expect "a retry policy without num_retries fails" 1 'FAIL planted: .*has no num_retries' --manifest planted "$work/nonum.yaml"
+cp "$work/channel.yaml" "$work/three.yaml"
+mutate "$work/three.yaml" 's.replace("num_retries: 1}", "num_retries: 3}")'
+expect "a planted num_retries of 3 fails" 1 'FAIL planted: .*num_retries is 3' --manifest planted "$work/three.yaml"
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
 expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
 expect "a missing argument is refused" 2 'usage' --manifest

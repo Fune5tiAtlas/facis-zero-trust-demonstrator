@@ -606,8 +606,9 @@ jobs:
 
       # The channel route's retry and connection duration (docs/atls-gateway.md): every render of the
       # Connector gateway in its channel mode retries only on connect-failure and reset-before-request
-      # (never reset: a request in flight when the channel is cut would be delivered twice) and closes
-      # the peer cluster's connections below 870 s; the test plants a reset and drops the duration.
+      # (never reset: a request in flight when the channel is cut would be delivered twice), at most
+      # once (num_retries 0 or 1, set), and closes the peer cluster's connections below 870 s; the test
+      # plants a reset, a second retry and drops the duration.
       - name: Check the channel route's retry and connection duration
         run: |
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
