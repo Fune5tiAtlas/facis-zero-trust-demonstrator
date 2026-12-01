@@ -145,7 +145,11 @@ telemetryExport:
 # moves (zone A's attested egress installed, its zone gateway and ztd-edge still direct: both gateways record
 # established, the caller gets no answer). Then, in one window, ztd-edge takes ingress.behindChannel and a
 # ClusterIP Service (its old address released) and zone A's zone gateway its channel mode: a direct ztd-edge
-# has no port 8443 and no lane for the attested ingress. From then on the rollback is reverting both.
+# has no port 8443 and no lane for the attested ingress. From then on the rollback is reverting both: ztd-edge
+# first, whose Service then gets a new address, ztd-edge-tls reissued with that address as its IP name, then
+# zone A's zone gateway with egress.peer.address the new address (with peer.serverName unset, its direct mode
+# checks that address as the certificate's IP name). After a successful cutover the old IP name is dropped at
+# the certificate's next reissue.
 atlsGateway:
   install: false
   namespace: ztd-m3-b

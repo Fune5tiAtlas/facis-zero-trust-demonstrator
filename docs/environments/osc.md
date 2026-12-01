@@ -447,7 +447,7 @@ committed:
 
 | Zone | Today | After the rollout |
 |---|---|---|
-| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `externalTrafficPolicy: Local` with one ingress pod on every node (`ingress.perNode`); `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released |
+| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `externalTrafficPolicy: Local` with one ingress pod on every node (`ingress.perNode`); `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`, which the zone gateway then checks; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released (the IP subject alternative name of that address is dropped at the certificate's next reissue) |
 | A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
 
 The order, agreed with the attested gateway's owner:
@@ -491,9 +491,16 @@ The order, agreed with the attested gateway's owner:
 6. A → B is proven end to end on the zones: a call through every zone B node is answered. On failure,
    both are reverted.
 
-From step 5 there is no direct path to fall back on: the rollback is reverting both releases' values
-(zone B's entry then gets a new public address, and zone A's `egress.peer.address` follows it). Steps 1 to
-4 leave the direct path as it is.
+From step 5 there is no direct path to fall back on: the rollback is reverting both releases' values, in
+this order. Zone B reverts `ztd-edge` to its direct mode; its `LoadBalancer` Service gets a new public
+address, since the old one was released at step 5 and the chart has no value that fixes the entry's
+address. Zone B then reissues `ztd-edge-tls` with the IP subject alternative name of that new address. Only
+then does zone A revert the zone gateway, with `egress.peer.address` set to the new address: in its direct
+mode with `egress.peer.serverName` unset, as in its values before the cutover, the zone gateway accepts the
+entry's certificate only with an IP subject alternative name equal to `egress.peer.address`, so against a
+certificate that names the released address it refuses every call.
+After a successful cutover nothing checks the old IP subject alternative name any more; it is dropped at the
+certificate's next reissue. Steps 1 to 4 leave the direct path as it is.
 
 A transition mode, in which the entry keeps its public address and also admits the attested ingress on
 8443 so that the direct path stays during the proof, was considered and set aside: it needs a new mode of
