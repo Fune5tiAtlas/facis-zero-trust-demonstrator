@@ -146,6 +146,9 @@ ingress's Service keeps `externalTrafficPolicy: Local`: the pod sees zone A's eg
 without a ready ingress pod drops what it is sent. So zone B sets `ingress.perNode`: the ingress runs as a
 DaemonSet, one pod on every node (a new node gets its own), behind the same Service and lane, and its
 rolling update starts a node's new pod before it stops the old one (`maxSurge: 1`, `maxUnavailable: 0`).
+`scripts/ci/check-per-node-ingress.sh` (with its test, in CI) renders the chart with
+`ci/per-node-values.yaml` and fails unless the ingress is that one DaemonSet, with no ingress Deployment,
+the egress a Deployment and the Service on `Local`.
 The chart refuses `Cluster` for the ingress: it rewrites the source of a connection that crossed nodes
 to a node's address, which the lane would then have to admit. The balancer's `loadBalancerSourceRanges`
 applies to the balancer's address only: a direct connection to a node port is refused by the pod's

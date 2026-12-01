@@ -615,6 +615,17 @@ jobs:
           scripts/ci/check-channel-route.sh
           scripts/ci/check-channel-route_test.sh
 
+      # The attested ingress's per-node mode (docs/atls-gateway.md): a render of the attested gateway
+      # with ingress.perNode (ci/per-node-values.yaml) has its ingress as one DaemonSet whose rolling
+      # update keeps a node's pod while the new one starts (maxSurge 1, maxUnavailable 0), no ingress
+      # Deployment, the egress a Deployment and the ingress Service on Local; a render without it has no
+      # DaemonSet. The test plants a lost pod, a Deployment, a Cluster policy and a stray DaemonSet.
+      - name: Check the attested ingress's per-node mode
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          scripts/ci/check-per-node-ingress.sh
+          scripts/ci/check-per-node-ingress_test.sh
+
       # One L7 owner per path (SRS 2.3.3, Table 4; ADR-0009): no CiliumNetworkPolicy or
       # CiliumClusterwideNetworkPolicy the umbrella, zone-policy and ztd-openbao render with each
       # shipped zone file and the CI zone file carries a port field that sends traffic to Cilium's L7
