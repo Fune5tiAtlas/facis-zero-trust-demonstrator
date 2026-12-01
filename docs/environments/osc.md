@@ -453,8 +453,8 @@ committed:
 The order, agreed with the attested gateway's owner:
 
 1. Zone B reissues `ztd-edge-tls` with the DNS subject alternative name
-   `ztd-edge.ztd-m3-b.svc.cluster.local`, keeping its IP subject alternative name while the direct path
-   is the rollback.
+   `ztd-edge.ztd-m3-b.svc.cluster.local`, keeping its IP subject alternative name, which the zone gateway
+   checks until the cutover (step 5).
 2. Zone B installs the attested gateway (ingress) in `ztd-m3-b` with its own fixed address
    (`ingress.service.loadBalancerIP`) and `ingress.sourceRanges` set to zone A's egress address, never
    `0.0.0.0/0`: the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s, so
@@ -468,14 +468,36 @@ The order, agreed with the attested gateway's owner:
    gateway's owner tested both on the zone before choosing `Local` with one pod per node; the chart refuses
    `Cluster` for the ingress, which rewrites the source of a connection that crossed nodes to the node's
    address. Before step 3, a ready ingress pod runs on every zone B node.
-3. Zone A installs the attested gateway (egress) in `ztd-data` with that address, and switches the
-   zone gateway to its channel mode (`egress.peer.serverName` set) in the same upgrade.
-4. A → B is proven on the zones: a call through every zone B node is answered, and a connection from
-   outside `ingress.sourceRanges` is refused at the balancer.
-5. Only then zone B switches `ztd-edge` behind the channel (`ClusterIP`); its old address is released.
+3. Zone A installs the attested gateway (egress) in `ztd-data` with that address. The zone gateway stays
+   in its direct mode: it is not switched yet. While `ztd-edge` is direct, its Service has only port 443
+   and its `ztd-edge-entry` lane admits only an address range; the port 8443 and the lane for the attested
+   ingress exist only with `ingress.behindChannel`, so a zone gateway switched now would get no answer.
+4. The channel is proven without the entry, with the zone gateway and `ztd-edge` still direct. A
+   connection from an admitted caller (`egress.callers`) to the attested egress must record `established`
+   with `mutual_attestation` on both ends, zone A's egress and zone B's ingress, with the same binding:
+   that is the pass condition. The caller gets no answer, and the connection closes after 10 s; that is
+   expected at this step, not a failure: the ingress pod's sidecar (`ztd-m3-b` is meshed) accepts the
+   ingress's connection to its upstream, has no route to `ztd-edge:8443` while the entry is direct, and
+   gives up at its 10 s connect timeout (the sidecar's counters show connections to `PassthroughCluster`
+   with the flags `UF,URX` and 0 bytes). Without a sidecar in the path the ingress would record `refused`
+   with `upstream_unavailable` instead, which is not zone B's case. This was observed on kind with the mesh
+   (an upstream Service shaped as zone B's direct `ztd-edge`: an empty answer after 10.0 s, twice; 200
+   again once the Service was restored), not yet on the zones. Repeat until every ingress pod has its
+   record, check that a connection from outside `ingress.sourceRanges` is refused at the balancer, and
+   measure the handshake time on the zones.
+5. The cutover, in an agreed window: zone B moves `ztd-edge` to `ingress.behindChannel` (`ClusterIP`, its
+   old address released), and zone A switches the zone gateway to its channel mode
+   (`egress.channel.enabled`, `egress.peer.serverName` set), one right after the other.
+6. A → B is proven end to end on the zones: a call through every zone B node is answered. On failure,
+   both are reverted.
 
-Reverting the values restores the direct path (zone B's entry then gets a new public address, and zone
-A's `egress.peer.address` follows it).
+From step 5 there is no direct path to fall back on: the rollback is reverting both releases' values
+(zone B's entry then gets a new public address, and zone A's `egress.peer.address` follows it). Steps 1 to
+4 leave the direct path as it is.
+
+A transition mode, in which the entry keeps its public address and also admits the attested ingress on
+8443 so that the direct path stays during the proof, was considered and set aside: it needs a new mode of
+the `connector-gateway` chart and its own proof.
 
 ## Teardown
 

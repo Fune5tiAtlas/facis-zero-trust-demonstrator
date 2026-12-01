@@ -141,8 +141,11 @@ telemetryExport:
 # (the chart refuses Cluster), so the ingress sees zone A's egress address, and the release sets
 # ingress.perNode: the balancer sends to every node, and a node without a ready ingress pod would drop its
 # calls, so the ingress runs one pod on every node. ztd-edge-tls is reissued first with the DNS
-# name ztd-edge.ztd-m3-b.svc.cluster.local, keeping its IP name; ztd-edge takes ingress.behindChannel and
-# a ClusterIP Service only after A -> B is proven, and its old address is released.
+# name ztd-edge.ztd-m3-b.svc.cluster.local, keeping its IP name. The channel is proven before the entry
+# moves (zone A's attested egress installed, its zone gateway and ztd-edge still direct: both gateways record
+# established, the caller gets no answer). Then, in one window, ztd-edge takes ingress.behindChannel and a
+# ClusterIP Service (its old address released) and zone A's zone gateway its channel mode: a direct ztd-edge
+# has no port 8443 and no lane for the attested ingress. From then on the rollback is reverting both.
 atlsGateway:
   install: false
   namespace: ztd-m3-b

@@ -191,7 +191,9 @@ tenants:
 # before (docs/environments/osc.md, "The attested channel between the zones"). What moves then: zone
 # B's entry address, today egress.peer.address of the zone gateway's release, becomes egress.peer.address
 # of this release's egress (the attested ingress's address, given at install, never committed); the zone
-# gateway's release takes egress.channel.enabled and egress.peer.serverName instead.
+# gateway's release takes egress.channel.enabled and egress.peer.serverName instead, only at the cutover,
+# right after zone B's ztd-edge moves behind the channel, never before (a direct ztd-edge cannot be reached
+# through the channel).
 atlsGateway:
   install: false
   namespace: ztd-data
