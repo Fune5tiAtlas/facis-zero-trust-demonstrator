@@ -360,20 +360,44 @@ jobs:
 
       # Every kind node shares the runner's kernel, and the runner's default inotify instance limit
       # (128) is too low for three nodes: istio-cni-node then never becomes ready (couldn't
-      # initialize inotify: too many open files; docs/troubleshooting.md). 512 is the value kind's
-      # known issues give.
+      # initialize inotify: too many open files; docs/troubleshooting.md). 512 is the minimum kind's
+      # known issues give; the job raises it to the participant clusters' 8192 and records the
+      # runner's own values beside the proof.
       - name: Raise the inotify limits for a multi-node kind cluster
         run: |
-          sudo sysctl -w fs.inotify.max_user_instances=512
-          sudo sysctl -w fs.inotify.max_user_watches=524288
+          mkdir -p "$RUNNER_TEMP/verify-observability"
+          sysctl fs.inotify.max_user_instances fs.inotify.max_user_watches | tee "$RUNNER_TEMP/verify-observability/inotify-before.txt"
+          sudo sysctl -w fs.inotify.max_user_instances=8192 fs.inotify.max_user_watches=1048576
 
       - name: Create the kind cluster with Cilium and cert-manager
         run: |
           scripts/dev/kind-cilium-up.sh
           scripts/dev/kind-cert-manager-up.sh
 
+      # The umbrella's dependencies (Gatekeeper and the admission charts, off in this zone) must be in
+      # its charts/ for Helm to install it at all; the remote archive is checked against its digest.
+      - name: Build the umbrella's dependencies
+        run: |
+          helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts
+          helm dependency build deployment/helm/ztd
+          scripts/ci/verify-chart-dependencies.sh deployment/helm/ztd
+
+      # The installer rolls a failed release back, so the cluster's events are kept beside the record:
+      # without them a release that never became ready leaves nothing to read.
       - name: Install the kind zone without its telemetry releases
-        run: scripts/install-zone/install.sh install ztd spire-crds spire istio-base istiod istio-cni zone-policy ztd-openbao
+        run: |
+          mkdir -p "$RUNNER_TEMP/verify-observability"
+          kubectl get events -A --watch-only -o wide >"$RUNNER_TEMP/verify-observability/install-events.log" 2>&1 &
+          # The Istio CNI agent crashes when the host's inotify instances, shared by the three kind
+          # nodes, run out (docs/troubleshooting.md); the limits were raised before the cluster was
+          # created, and the agent's last log is kept in case it still fails.
+          ( while sleep 10; do
+              kubectl -n istio-system logs -l k8s-app=istio-cni-node --all-containers --prefix --tail=30 --previous \
+                >"$RUNNER_TEMP/verify-observability/istio-cni-previous.log.new" 2>/dev/null \
+                && [ -s "$RUNNER_TEMP/verify-observability/istio-cni-previous.log.new" ] \
+                && mv "$RUNNER_TEMP/verify-observability/istio-cni-previous.log.new" "$RUNNER_TEMP/verify-observability/istio-cni-previous.log"
+            done ) &
+          scripts/install-zone/install.sh install ztd spire-crds spire istio-base istiod istio-cni zone-policy ztd-openbao
 
       - name: Install the demonstrator role and copy the zone's client certificate
         env:
@@ -696,7 +720,7 @@ jobs:
           # file that plants one intra-plane pair, must be refused naming that pair.
           copy="$RUNNER_TEMP/coupling-pairs"
           mkdir -p "$copy/scripts" "$copy/deployment/helm"
-          cp -r scripts/install-zone scripts/ci scripts/tools "$copy/scripts/"
+          cp -r scripts/install-zone scripts/ci scripts/tools scripts/admission "$copy/scripts/"
           cp -r deployment/helm/values deployment/helm/zone-policy deployment/helm/ztd "$copy/deployment/helm/"
           sed -i 's/{{- range .Values.pairs }}/{{- range (initial .Values.pairs) }}/' \
             "$copy/deployment/helm/zone-policy/templates/authorizationpolicy-pairs.yaml"
@@ -890,6 +914,7 @@ jobs:
             -f "$RUNNER_TEMP/gatekeeper/crds/config-customresourcedefinition.yaml" -f "$RUNNER_TEMP/bin/cilium-crds/"
           kubectl apply --server-side -f "$RUNNER_TEMP/bin/istio-crds/"
           kubectl wait --for condition=established --timeout=60s -f "$RUNNER_TEMP/bin/istio-crds/"
+          scripts/ci/apply-gate-crds.sh
           helm template argocd "$RUNNER_TEMP/bin/argo-cd-${ARGOCD_CHART_VERSION}.tgz" \
             --show-only templates/crds/crd-application.yaml --show-only templates/crds/crd-appproject.yaml | kubectl apply -f -
           kubectl wait --for condition=established --timeout=60s crd/providers.externaldata.gatekeeper.sh \
