@@ -1,3 +1,3 @@
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-a/gateway","binding":"5f3a57683c65b185640bebf977f53b9790fc71400f99f0e4168d17c6b974cdbd","tlsVersion":772}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-a/gateway","binding":"8c578e5c3ccab0a599044b6fe06b9217e14579a26ae8ce1851649bc876c831da","tlsVersion":772}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-a/gateway","binding":"92769603dfb8e62977f6c1286710e64767acafa4be687ae03896d0ec9fba5163","tlsVersion":772}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-a/gateway","binding":"af647c19285492a292259772d876dc3119808481a532092bba53de1d556597ba","tlsVersion":772}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-a/gateway","binding":"3a283db6c45df95b49d467e81c6d7ea29107f06d58ac7f907bbdfcaa52b92398","tlsVersion":772}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-a/gateway","binding":"c584677acc64a3dc443dfb92fbb62af12db450e62e8a9bf4bdb39729b3dc095e","tlsVersion":772}
