@@ -11,16 +11,25 @@ automountServiceAccountToken: false
 {{- range $role := list "ingress" "egress" }}
 {{- $r := index $v $role }}
 {{- if $r.enabled }}
+{{- /* ingress.perNode: one ingress pod on every node (externalTrafficPolicy Local drops a connection
+on a node without the pod), its update starting a node's new pod before it stops the old one. */}}
+{{- $perNode := and (eq $role "ingress") $r.perNode }}
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: {{ ternary "DaemonSet" "Deployment" $perNode }}
 metadata:
   name: {{ $v.name }}-{{ $role }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "atls-gateway.podLabels" $role | nindent 4 }}
 spec:
+  {{- if $perNode }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  {{- else }}
   replicas: 1
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: atls-gateway
