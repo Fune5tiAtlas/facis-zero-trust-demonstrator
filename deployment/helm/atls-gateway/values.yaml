@@ -85,7 +85,8 @@ ingress:
   # Service and <name>-entry lane; its rolling update starts a node's new pod before it stops the old
   # one (maxSurge 1, maxUnavailable 0); each pod has its own 8 handshake slots. With Local a node
   # without a ready pod drops the connections the balancer sends it, so a zone whose balancer sends to
-  # every node sets this; kind (one node per zone) leaves it off.
+  # every node sets this; kind (one node per zone) leaves it off. A boolean only, and refused with a
+  # nodeSelector (the nodes it leaves out would drop their share of the calls).
   perNode: false
 
 # Egress role: in-zone callers send plain TCP streams over mesh mutual TLS to `port`; each is

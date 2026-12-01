@@ -13,7 +13,7 @@ automountServiceAccountToken: false
 {{- if $r.enabled }}
 {{- /* ingress.perNode: one ingress pod on every node (externalTrafficPolicy Local drops a connection
 on a node without the pod), its update starting a node's new pod before it stops the old one. */}}
-{{- $perNode := and (eq $role "ingress") $r.perNode }}
+{{- $perNode := and (eq $role "ingress") (kindIs "bool" $r.perNode) $r.perNode }}
 ---
 apiVersion: apps/v1
 kind: {{ ternary "DaemonSet" "Deployment" $perNode }}
