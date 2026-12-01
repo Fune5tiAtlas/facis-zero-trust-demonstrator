@@ -61,6 +61,11 @@ data:
             endpoints:
               - lb_endpoints:
                   - endpoint: {address: {socket_address: {address: {{ $v.egress.channel.service | quote }}, port_value: {{ $v.egress.channel.port }}}}}
+          # At most this many connections to the attested egress, which accepts 128 per role (Envoy's default
+          # would be 1024); a request above it waits for a free connection instead of a stalled connect.
+          circuit_breakers:
+            thresholds:
+              - {priority: DEFAULT, max_connections: {{ $v.egress.channel.maxConnections }}}
           {{- else }}
           type: STATIC
           connect_timeout: {{ $p.connectTimeout | default "5s" }}

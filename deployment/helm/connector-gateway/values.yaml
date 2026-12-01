@@ -56,6 +56,13 @@ egress:
     # The cluster DNS the gateway resolves `service` with: its pods' labels in `namespace`, and the
     # port they listen on (UDP and TCP; the umbrella's networkPolicy.dns, 53 on kind, 8053 on Gardener).
     dns: {namespace: kube-system, podSelector: {k8s-app: kube-dns}, ports: [53]}
+    # The most connections this gateway opens to the attested egress (the `peer` cluster's circuit breaker,
+    # max_connections), an integer from 1 to 127: the attested gateway accepts at most 128 connections per
+    # role, and Envoy's own default is 1024. Above it a request waits for a free connection, then gets 503.
+    # The 128 are per attested egress: the sum of this value over every zone gateway sending into the same
+    # attested egress, plus two per gateway (Envoy may open one more per worker, and it runs two), must stay
+    # at or below 128 (one gateway at the default: 102; kind's proof runs two at 60).
+    maxConnections: 100
 
 # Ingress role: the zone's entry. TLS terminated with `tlsSecret`, every request routed to one
 # upstream Service of the namespace (whose own policies must admit this gateway).

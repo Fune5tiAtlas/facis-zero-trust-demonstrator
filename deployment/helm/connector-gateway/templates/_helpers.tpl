@@ -20,6 +20,8 @@
 {{- $d := $v.egress.channel.dns -}}
 {{- if or (not $d.namespace) (empty $d.podSelector) (empty $d.ports) -}}{{ fail "egress.channel.dns needs namespace, podSelector and ports" }}{{- end -}}
 {{- range $d.ports -}}{{- include "gateway.port" (list "egress.channel.dns.ports" .) -}}{{- end -}}
+{{- $mc := toString $v.egress.channel.maxConnections -}}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,2}$" $mc)) (ge (atoi $mc) 128) -}}{{ fail "egress.channel.maxConnections must be an integer from 1 to 127: the attested gateway accepts at most 128 connections per role" }}{{- end -}}
 {{- else -}}
 {{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" $p.address) -}}{{ fail "egress.peer.address must be the peer entry's IPv4 address" }}{{- end -}}
 {{- include "gateway.port" (list "egress.peer.port" $p.port) -}}

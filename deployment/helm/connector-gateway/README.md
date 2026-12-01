@@ -35,7 +35,14 @@ deliver that request to the entry twice. `egress.peer.maxConnectionDuration` (em
 in the direct mode; `<n>m`, `<n>s` or `<n>m<n>s` of at most four digits each, rendered in seconds) closes each connection to the attested
 egress after that time, once idle, letting a request in flight finish: one connection is one attested channel,
 cut at 15 min at the latest, so the chart refuses 14m30s or more (the channel's lifetime minus the route's
-30 s), and a connection ends before its channel is cut instead of a request in flight getting a 503. The gateway then has no lane
+30 s), and a connection ends before its channel is cut instead of a request in flight getting a 503.
+`egress.channel.maxConnections` (default 100, an integer from 1 to 127; the chart refuses 0 and 128 or more) is
+the `peer` cluster's circuit breaker (`max_connections`), rendered in this mode only: the attested gateway
+accepts at most 128 connections per role, and Envoy's own default is 1024. Above the threshold a request waits
+for a free connection and then gets 503, instead of a connect left unaccepted until the 15 s timeout. The 128
+are per attested egress: the sum of this value over every zone gateway sending into the same attested egress,
+plus two per gateway (Envoy may exceed the threshold by one connection per worker, and the pod runs two), must
+stay at or below 128 (one gateway at the default: 102; kind's proof runs two at 60). The gateway then has no lane
 out of the cluster: `<name>-peer` is not rendered, and `<name>-channel` (NetworkPolicy, hop
 `gateway-to-channel`, owner `sidecar`) is its lane to the attested egress pods (`app.kubernetes.io/name:
 atls-gateway`, `app.kubernetes.io/component: egress`) on that port, with `<name>-dns` to the cluster DNS

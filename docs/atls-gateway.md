@@ -188,10 +188,19 @@ is not repeated; to keep that from happening at the channel's end, the zone gate
 connection to the attested egress after `egress.peer.maxConnectionDuration` (14 minutes in the channel
 mode), once it is idle and letting a request in flight finish, so a connection ends before its channel
 is cut. The duration must stay below the channel's lifetime minus the route timeout (15 min − 30 s); the
-chart refuses 14m30s or more. Both are fixed in the chart's template, not values, so
+chart refuses 14m30s or more. The attested gateway accepts at most 128 connections per role; a further
+one is not accepted and waits until the zone gateway's connect timeout. In its channel mode the zone gateway
+caps its connections to the attested egress with the `peer` cluster's circuit breaker (`max_connections`)
+from `egress.channel.maxConnections`, 100 by default; the chart refuses 0 and 128 or more. Above it a
+request waits for a free connection and then gets 503. Envoy can exceed the cap by one connection per worker
+(the pod runs two), and the 128 are per attested egress: the sum of the caps of every zone gateway sending
+into the same attested egress, plus two per gateway, must stay at or below 128 (one gateway at the default:
+102; kind's proof runs two at 60). The retry rule and the presence of the duration and the cap are fixed in the chart's template, not values,
+so
 `scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
 on anything but `connect-failure` and `reset-before-request` or more than once (`num_retries` must be
-set, 0 or 1), or whose `peer` cluster has no `max_connection_duration` below 870 s.
+set, 0 or 1), or whose `peer` cluster has no `max_connection_duration` below 870 s or no `max_connections`
+from 1 to 127.
 
 **A stopping ingress pod.** A stopping pod's preStop hook waits 5 s; then, on SIGTERM, the attested
 gateway closes every connection it holds (read from the gateway's code, not measured in a rollout). An idle channel ends
@@ -208,7 +217,7 @@ gateway, not to the chart.
 |---|---|---|
 | Attested handshake | up to 10 s, the wait for a handshake slot included | the zone gateway's 15 s connect timeout |
 | Handshakes at once | 8 per gateway process (per ingress pod: with `ingress.perNode`, 8 on each node) | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16, more than 8 ranges, a range with host bits set, and a range or gateway address in `0.0.0.0/8`, loopback, link-local, multicast or `240.0.0.0/4` |
-| Connections | 128 per role | the zone gateway's connections to the attested egress count against it |
+| Connections | 128 per role | the zone gateway's connections to the attested egress count against it; held by its circuit breaker (`egress.channel.maxConnections`, default 100; the sum over the zone gateways on one attested egress, plus two each, at most 128), checked by `scripts/ci/check-channel-route.sh` |
 | Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 
 ## Proof: two zones on kind
