@@ -8,10 +8,10 @@ one-sided mode and no switch for either.
 
 **Ingress** (`ingress.enabled`): the zone's attested entry. The peer zone's egress reaches
 `ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` `Local`, the
-default and the zones' setting, keeps the peer's source address as the lane sees it and sends a
-connection only to a pod on the node it arrived at; `Cluster` rewrites the source to a node's address for a
-connection that crossed nodes, so the lane would have to admit node addresses, and is not used for the
-ingress; `ingress.service.loadBalancerIP`, empty by default and rendered
+default and the only value the chart accepts, keeps the peer's source address as the lane sees it and sends a
+connection only to a pod on the node it arrived at; the chart refuses `Cluster`, which rewrites the source to a
+node's address for a connection that crossed nodes, so the lane would have to admit node addresses;
+`ingress.service.loadBalancerIP`, empty by default and rendered
 only when set, fixes a LoadBalancer's address, a zone fact set at rollout and never committed); each channel is terminated here, its peer's certificate
 checked for `ingress.peerIdentity` and its evidence verified by the zone's cmcd, and the stream is
 forwarded as it is, bytes intact, to `ingress.upstream` (`name` is both the Service dialled and the

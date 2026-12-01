@@ -120,8 +120,8 @@ spec:
   loadBalancerIP: {{ . }}
   {{- end }}
   {{- if eq $r.service.type "LoadBalancer" }}
-  # The same ranges as the entry's network lane, held at the balancer before any rewrite of the
-  # source to a node's address (externalTrafficPolicy Cluster).
+  # The same ranges as the entry's network lane, held again at the balancer on the peer's own
+  # address: a second filter in front of the pod's.
   loadBalancerSourceRanges: {{ toJson $r.sourceRanges }}
   {{- end }}
   {{- end }}

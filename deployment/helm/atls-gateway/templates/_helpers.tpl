@@ -24,7 +24,7 @@
 {{- if not (has (toString ($v.ingress.upstream.protocol | default "tcp")) (list "tcp" "tls")) -}}{{ fail "ingress.upstream.protocol must be tcp or tls: the upstream port is opaque to the sidecar (tcp-…, tls-… or https…), never http or grpc" }}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.service.port" $v.ingress.service.port) -}}
 {{- if not (has $v.ingress.service.type (list "LoadBalancer" "NodePort" "ClusterIP")) -}}{{ fail "ingress.service.type must be LoadBalancer, NodePort or ClusterIP" }}{{- end -}}
-{{- if not (has $v.ingress.service.externalTrafficPolicy (list "Local" "Cluster")) -}}{{ fail "ingress.service.externalTrafficPolicy must be Local or Cluster" }}{{- end -}}
+{{- if ne (toString $v.ingress.service.externalTrafficPolicy) "Local" -}}{{ fail "ingress.service.externalTrafficPolicy must be Local: Cluster rewrites the source of a connection that crossed nodes to a node's address, which the entry's lane would then have to admit" }}{{- end -}}
 {{- with $v.ingress.service.loadBalancerIP -}}
 {{- if ne $v.ingress.service.type "LoadBalancer" -}}{{ fail "ingress.service.loadBalancerIP is for a LoadBalancer Service only" }}{{- end -}}
 {{- include "atls-gateway.ipv4" (list "ingress.service.loadBalancerIP" . "an IPv4 address") -}}

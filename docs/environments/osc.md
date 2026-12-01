@@ -464,10 +464,10 @@ The order, agreed with the attested gateway's owner:
    network lane (`ztd-atls-gateway-entry`) applies them again to the address the pod sees. The Service keeps `externalTrafficPolicy: Local`, so the pod sees zone A's egress
    address, and the release sets `ingress.perNode`: zone B's balancer sends connections to every node,
    and under `Local` a node without a ready ingress pod drops them, so the ingress runs as a DaemonSet with
-   one pod on every node, its update starting a node's new pod before it stops the old one. Measured on the
-   zone, `Local` with one pod per node answered every call; `Cluster` rewrote the source of the connections
-   that crossed nodes to the node's address and is not used for the ingress. Before step 3, a ready
-   ingress pod runs on every zone B node.
+   one pod on every node, its update starting a node's new pod before it stops the old one. The attested
+   gateway's owner tested both on the zone before choosing `Local` with one pod per node; the chart refuses
+   `Cluster` for the ingress, which rewrites the source of a connection that crossed nodes to the node's
+   address. Before step 3, a ready ingress pod runs on every zone B node.
 3. Zone A installs the attested gateway (egress) in `ztd-data` with that address, and switches the
    zone gateway to its channel mode (`egress.peer.serverName` set) in the same upgrade.
 4. A → B is proven on the zones: a call through every zone B node is answered, and a connection from

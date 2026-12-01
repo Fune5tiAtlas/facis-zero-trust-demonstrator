@@ -146,8 +146,8 @@ ingress's Service keeps `externalTrafficPolicy: Local`: the pod sees zone A's eg
 without a ready ingress pod drops what it is sent. So zone B sets `ingress.perNode`: the ingress runs as a
 DaemonSet, one pod on every node (a new node gets its own), behind the same Service and lane, and its
 rolling update starts a node's new pod before it stops the old one (`maxSurge: 1`, `maxUnavailable: 0`).
-`Cluster` is not used for the ingress: it rewrites the source of a connection that crossed nodes to a
-node's address, which the lane would then have to admit. The balancer's `loadBalancerSourceRanges`
+The chart refuses `Cluster` for the ingress: it rewrites the source of a connection that crossed nodes
+to a node's address, which the lane would then have to admit. The balancer's `loadBalancerSourceRanges`
 applies to the balancer's address only: a direct connection to a node port is refused by the pod's
 `<name>-entry` lane, which under `Local` sees the true source. A pod on every node means every node the
 scheduler may use: the chart refuses `ingress.perNode` with a non-empty `nodeSelector`, and a tainted
@@ -165,7 +165,7 @@ the same values are the zone gateway's channel-mode values (`egress.channel`, `e
 
 | Written by the routing or the operator | Zone facts (the zone file and its Secrets) |
 |---|---|
-| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.externalTrafficPolicy`, `ingress.service.loadBalancerIP`, `ingress.perNode`; `atlsGateway.namespace` |
+| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.loadBalancerIP`, `ingress.perNode` (`ingress.service.externalTrafficPolicy` stays `Local`, the only value the chart accepts); `atlsGateway.namespace` |
 
 **Health.** Each role's readiness is `GET /healthz` on `healthPort`, opened only once the startup check
 passed and the role listens; nothing probes the channel ports (a connect to the egress port opens a

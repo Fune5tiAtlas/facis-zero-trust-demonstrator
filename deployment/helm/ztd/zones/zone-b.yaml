@@ -137,7 +137,10 @@ telemetryExport:
 # "The attested channel between the zones"). What moves then: the zone's public address, today the one of
 # ztd-edge's Service (LoadBalancer, kept on uninstall), becomes the attested ingress's own address (its
 # Service, fixed with ingress.service.loadBalancerIP and admitting zone A's egress address only in
-# ingress.sourceRanges, given at install, never committed); ztd-edge-tls is reissued first with the DNS
+# ingress.sourceRanges, given at install, never committed). The Service keeps externalTrafficPolicy Local
+# (the chart refuses Cluster), so the ingress sees zone A's egress address, and the release sets
+# ingress.perNode: the balancer sends to every node, and a node without a ready ingress pod would drop its
+# calls, so the ingress runs one pod on every node. ztd-edge-tls is reissued first with the DNS
 # name ztd-edge.ztd-m3-b.svc.cluster.local, keeping its IP name; ztd-edge takes ingress.behindChannel and
 # a ClusterIP Service only after A -> B is proven, and its old address is released.
 atlsGateway:

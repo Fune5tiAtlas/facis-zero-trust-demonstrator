@@ -23,5 +23,7 @@ atlsGateway:
       enabled: true
       peerIdentity: spiffe://zone-a/gateway
       upstream: {name: ztd-edge, port: 8443, protocol: tls}
-      service: {type: LoadBalancer, port: 443}
+      # Zone B's intended setting: Local, one ingress pod on every node.
+      service: {type: LoadBalancer, port: 443, externalTrafficPolicy: Local}
+      perNode: true
       sourceRanges: [192.0.2.0/24]
