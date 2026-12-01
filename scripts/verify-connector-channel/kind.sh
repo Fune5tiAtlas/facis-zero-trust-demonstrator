@@ -14,7 +14,8 @@
 #     ztd-edge behind the channel with the allow list on;
 #   4 zone A: the attested gateway reduced to its egress, admitting the zone gateways, and two zone
 #     gateways in the channel mode: ztd-connector-gateway, whose client certificate the trust list names,
-#     and ztd-unlisted-gateway, whose certificate (same CA) it does not;
+#     and ztd-unlisted-gateway, whose certificate (same CA) it does not,
+#     each capped at 60 connections to the one attested egress (egress.channel.maxConnections), below its 128;
 #   5 verify.sh, then everything removed (KEEP=1 keeps the clusters and the registry).
 #
 # Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository).
@@ -354,7 +355,9 @@ yaml.safe_dump({
     "name": name, "trustDomain": td, "image": {"repository": repo, "digest": digest},
     "egress": {"enabled": True,
                "callers": [{"serviceAccount": "ztd-caller", "podSelector": {"app.kubernetes.io/name": "ztd-caller"}}],
-               "channel": {"enabled": True},
+               # Two zone gateways send into the one attested egress, which accepts 128 connections: their
+               # caps, plus Envoy's overshoot of one per worker (two each), stay at or below it (124).
+               "channel": {"enabled": True, "maxConnections": 60},
                "peer": {"name": "zone-b", "serverName": server_name, "caCert": open(edge_ca).read(),
                         "clientTlsSecret": f"{name}-client-tls"}}}, open(out, "w"), sort_keys=False)
 PY

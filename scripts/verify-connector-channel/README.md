@@ -25,7 +25,8 @@ ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-conn
    (`ingress.behindChannel`, `ingress.peerAllowList`);
 4. zone A: the attested gateway reduced to its egress, admitting the two zone gateways, and the zone
    gateways in the channel mode: `ztd-connector-gateway`, whose client certificate the list names, and
-   `ztd-unlisted-gateway`, whose certificate (the same CA) it does not;
+   `ztd-unlisted-gateway`, whose certificate (the same CA) it does not, each with
+   `egress.channel.maxConnections: 60`, so the two stay below the attested egress's 128 connections;
 5. `verify.sh`, then the clusters and the registry removed (`KEEP=1` keeps them).
 
 | Check | Passes when |
