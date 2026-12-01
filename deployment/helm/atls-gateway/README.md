@@ -7,9 +7,11 @@ least one is enabled. Every channel is mutual attestation over TLS 1.3; there is
 one-sided mode and no switch for either.
 
 **Ingress** (`ingress.enabled`): the zone's attested entry. The peer zone's egress reaches
-`ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` Local keeps the
-peer's source address as the lane sees it; Cluster rewrites it to a node's address for a connection that
-crossed nodes; `ingress.service.loadBalancerIP`, empty by default and rendered
+`ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` `Local`, the
+default and the zones' setting, keeps the peer's source address as the lane sees it and sends a
+connection only to a pod on the node it arrived at; `Cluster` rewrites the source to a node's address for a
+connection that crossed nodes, so the lane would have to admit node addresses, and is not used for the
+ingress; `ingress.service.loadBalancerIP`, empty by default and rendered
 only when set, fixes a LoadBalancer's address, a zone fact set at rollout and never committed); each channel is terminated here, its peer's certificate
 checked for `ingress.peerIdentity` and its evidence verified by the zone's cmcd, and the stream is
 forwarded as it is, bytes intact, to `ingress.upstream` (`name` is both the Service dialled and the
@@ -26,11 +28,18 @@ checks it against the upstream's Service. Mesh mutual TLS
 is off on the entry's port only (`<name>-tls`: the channel's own TLS 1.3 and attestation take its
 place); `<name>-public` admits that port; `<name>-entry` is the network lane from
 `ingress.sourceRanges`; `<name>-upstream` the lane to the upstream. A LoadBalancer Service also carries
-`ingress.sourceRanges` as its `loadBalancerSourceRanges`, a filter on the peer's own address that holds
-before any rewrite to a node's address (under `Cluster` the pod-level lane sees the node's address for a
-connection that crossed nodes, and admits it only if `ingress.sourceRanges` also holds the zone's node
-addresses). The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
+`ingress.sourceRanges` as its `loadBalancerSourceRanges`, a second filter on the peer's own address at
+the balancer, which also covers a direct connection to a node port; under `Local` the pod-level lane sees
+that same address, so `ingress.sourceRanges` lists the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
 two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s.
+
+**One ingress pod on every node** (`ingress.perNode`, default `false`). Under `Local` a node without a
+ready ingress pod drops the connections the balancer sends it, and a zone's balancer sends to every node.
+With `ingress.perNode: true` the ingress role is a DaemonSet instead of the one-replica Deployment: the
+same labels, selector, annotations and container, behind the same Service and `<name>-entry` lane, and a
+rolling update with `maxSurge: 1` and `maxUnavailable: 0`, so a node keeps its pod until the new one is
+ready. A new node gets its pod. Each pod has its own 8 handshake slots. The egress role stays a
+Deployment. A zone whose balancer sends to every node sets it; kind's proofs (one node per zone) leave it off.
 
 **Egress** (`egress.enabled`): admits the callers of `egress.callers` (their pods' labels at the
 network layer, their service accounts at the mesh layer) on `egress.port`, plain TCP over mesh mutual
@@ -96,7 +105,9 @@ created before the releases, never committed.
 
 `ci/values.yaml` (both roles), `ci/egress-only-values.yaml`, `ci/ingress-only-values.yaml`,
 `ci/no-startup-check-values.yaml`, `ci/tls-upstream-values.yaml` (the ingress forwarding to a TLS
-upstream) and `ci/envoy-caller-values.yaml` (the egress admitting the Connector's zone gateway) carry
+upstream), `ci/fixed-address-values.yaml` (the ingress's fixed address), `ci/per-node-values.yaml` (the
+ingress as a DaemonSet, `ingress.perNode`) and `ci/envoy-caller-values.yaml` (the egress admitting the
+Connector's zone gateway) carry
 documentation addresses and placeholder material for rendering only; `ci/refused/` holds the
 values the chart refuses. `scripts/verify-atls-gateway/verify.sh --kind` installs two zones on kind and
 proves the channel between them.

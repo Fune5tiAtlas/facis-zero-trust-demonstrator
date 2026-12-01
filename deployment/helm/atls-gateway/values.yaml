@@ -67,24 +67,25 @@ ingress:
   # (plain streams, e.g. an echo) or tls (the peer's TLS, end to end, e.g. the Connector's entry
   # behind the channel); the composed render of a zone checks it against the upstream's Service.
   upstream: {name: "", port: 8080, protocol: tcp}
-  # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned). Local
-  # keeps the peer's source address as the entry's network lane sees it (sourceRanges); Cluster lets
-  # any node forward and rewrites the source to the node's, so the lane sees a node's address for a
-  # connection that crossed nodes. A LoadBalancer Service carries sourceRanges as its
-  # loadBalancerSourceRanges too: that filter applies to the peer's own address, before any rewrite.
+  # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned). Local, the
+  # zones' setting, keeps the peer's source address as the entry's network lane sees it (sourceRanges)
+  # and drops a connection on a node without a ready ingress pod (perNode below); Cluster rewrites the
+  # source to a node's address for a connection that crossed nodes, and is not used for the ingress. A
+  # LoadBalancer Service carries sourceRanges as its loadBalancerSourceRanges too, a second filter on
+  # the peer's own address at the balancer.
   # loadBalancerIP: the fixed address the zone's balancer gives this Service (LoadBalancer only), a zone
   # fact set at rollout and never committed; empty: the balancer assigns one.
   service: {type: LoadBalancer, port: 443, nodePort: 0, externalTrafficPolicy: Local, loadBalancerIP: ""}
   # Where the entry accepts connections from, required: IPv4 CIDRs no wider than /16 (the peer zone's
   # egress address; never 0.0.0.0/0: the ingress has 8 handshake slots and a silent connection holds one
   # for up to 10 s). The entry's network lane (<name>-entry) and, on a LoadBalancer, the Service's
-  # loadBalancerSourceRanges. Under Cluster, the lane admits a connection that crossed nodes only if
-  # these also hold the zone's node addresses.
+  # loadBalancerSourceRanges.
   sourceRanges: []
   # One ingress pod on every node: a DaemonSet instead of the one-replica Deployment, behind the same
   # Service and <name>-entry lane; its rolling update starts a node's new pod before it stops the old
-  # one (maxSurge 1, maxUnavailable 0). With externalTrafficPolicy Local a node without a ready pod drops
-  # the connections the balancer sends it, so a zone whose balancer sends to every node sets this.
+  # one (maxSurge 1, maxUnavailable 0); each pod has its own 8 handshake slots. With Local a node
+  # without a ready pod drops the connections the balancer sends it, so a zone whose balancer sends to
+  # every node sets this; kind (one node per zone) leaves it off.
   perNode: false
 
 # Egress role: in-zone callers send plain TCP streams over mesh mutual TLS to `port`; each is

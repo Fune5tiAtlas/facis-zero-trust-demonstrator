@@ -84,7 +84,7 @@ Two releases of a participant zone, installed by the zone installer from the zon
 | Release | Plane | Zone file | Pods |
 |---|---|---|---|
 | `ztd-cmcd` | management | `cmcd.install`, `cmcd.namespace`, `cmcd.values` | `app.kubernetes.io/name=cmcd`, service account `cmcd`, Service `cmcd` |
-| `ztd-atls-gateway` | data (zone B: `ztd-m3-b`, beside its entry) | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `app.kubernetes.io/name=atls-gateway`, service account `atls-gateway`; one Deployment per role |
+| `ztd-atls-gateway` | data (zone B: `ztd-m3-b`, beside its entry) | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `app.kubernetes.io/name=atls-gateway`, service account `atls-gateway`; one Deployment per role, or for the ingress a DaemonSet with one pod on every node (`ingress.perNode`) |
 
 The labels and accounts are the umbrella's contract for the lanes `atls-gateway-to-cmcd` and
 `atls-gateway-to-tcr` ([Umbrella chart](umbrella-chart.md)): the network lane and the mesh allow rule
@@ -140,7 +140,15 @@ it checks on the entry's certificate.
 (`ingress.upstream.protocol: tls`), under mesh mutual TLS STRICT. So the attested gateway is installed in
 the entry's namespace, `ztd-m3-b`. The entry admits only the attested ingress's pods and identity
 (`<trustDomain>/ns/ztd-m3-b/sa/atls-gateway`) in its `ingress.behindChannel` mode, and the zone's public
-address becomes the attested ingress's.
+address becomes the attested ingress's. Zone B's balancer sends connections to every node, and the
+ingress's Service keeps `externalTrafficPolicy: Local`: the pod sees zone A's egress address, so its
+`<name>-entry` lane and the Service's `loadBalancerSourceRanges` both admit that one address, and a node
+without a ready ingress pod drops what it is sent. So zone B sets `ingress.perNode`: the ingress runs as a
+DaemonSet, one pod on every node (a new node gets its own), behind the same Service and lane, and its
+rolling update starts a node's new pod before it stops the old one (`maxSurge: 1`, `maxUnavailable: 0`).
+`Cluster` is not used for the ingress: it rewrites the source of a connection that crossed nodes to a
+node's address, which the lane would then have to admit. Kind's proofs, one node per zone, leave
+`ingress.perNode` off.
 
 **Gateway API mapping.** With an operator, the egress side is an `HTTPRoute` per peer zone whose
 `backendRef` is the attested egress Service and port (`ztd-atls-gateway-egress`, 8080), a
@@ -152,7 +160,7 @@ the same values are the zone gateway's channel-mode values (`egress.channel`, `e
 
 | Written by the routing or the operator | Zone facts (the zone file and its Secrets) |
 |---|---|
-| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.externalTrafficPolicy`, `ingress.service.loadBalancerIP`; `atlsGateway.namespace` |
+| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.externalTrafficPolicy`, `ingress.service.loadBalancerIP`, `ingress.perNode`; `atlsGateway.namespace` |
 
 **Health.** Each role's readiness is `GET /healthz` on `healthPort`, opened only once the startup check
 passed and the role listens; nothing probes the channel ports (a connect to the egress port opens a
@@ -182,7 +190,7 @@ on anything but `connect-failure` and `reset-before-request`, or whose `peer` cl
 | Limit | Value | What it means for the composition |
 |---|---|---|
 | Attested handshake | up to 10 s, the wait for a handshake slot included | the zone gateway's 15 s connect timeout |
-| Handshakes at once | 8 per gateway process | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16 |
+| Handshakes at once | 8 per gateway process (per ingress pod: with `ingress.perNode`, 8 on each node) | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16 |
 | Connections | 128 per role | the zone gateway's connections to the attested egress count against it |
 | Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 

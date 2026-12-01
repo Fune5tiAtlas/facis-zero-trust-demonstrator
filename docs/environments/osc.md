@@ -447,7 +447,7 @@ committed:
 
 | Zone | Today | After the rollout |
 |---|---|---|
-| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released |
+| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `externalTrafficPolicy: Local` with one ingress pod on every node (`ingress.perNode`); `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released |
 | A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
 
 The order, agreed with the attested gateway's owner:
@@ -461,15 +461,17 @@ The order, agreed with the attested gateway's owner:
    an open entry is delayed or refused by anyone who connects and sends nothing (the chart refuses a range
    wider than /16). The Service carries the same ranges as `loadBalancerSourceRanges`, applied to the
    peer's own address; the pod's network lane (`ztd-atls-gateway-entry`) applies them again to the address
-   the pod sees. `externalTrafficPolicy: Local` only where the balancer keeps the source address and every
-   node holds an ingress pod; under `Cluster` a connection that crosses nodes reaches the pod from that
-   node's address, so the lane admits it only if `ingress.sourceRanges` also holds zone B's node addresses
-   (internal addresses; the balancer filter still admits zone A's egress address only from outside).
+   the pod sees. The Service keeps `externalTrafficPolicy: Local`, so the pod sees zone A's egress
+   address, and the release sets `ingress.perNode`: zone B's balancer sends connections to every node,
+   and under `Local` a node without a ready ingress pod drops them, so the ingress runs as a DaemonSet with
+   one pod on every node, its update starting a node's new pod before it stops the old one. Measured on the
+   zone, `Local` with one pod per node answered every call; `Cluster` rewrote the source of the connections
+   that crossed nodes to the node's address and is not used for the ingress. Before step 3, a ready
+   ingress pod runs on every zone B node.
 3. Zone A installs the attested gateway (egress) in `ztd-data` with that address, and switches the
    zone gateway to its channel mode (`egress.peer.serverName` set) in the same upgrade.
-4. A → B is proven on the zones, with a connection from outside `ingress.sourceRanges` refused at the
-   balancer (and, under `Cluster`, a call through each node answered: the lane admitting the node
-   addresses is unproven on Cilium, which gives a node's traffic its own identity).
+4. A → B is proven on the zones: a call through every zone B node is answered, and a connection from
+   outside `ingress.sourceRanges` is refused at the balancer.
 5. Only then zone B switches `ztd-edge` behind the channel (`ClusterIP`); its old address is released.
 
 Reverting the values restores the direct path (zone B's entry then gets a new public address, and zone
