@@ -604,12 +604,13 @@ jobs:
           scripts/ci/check-policy-addresses.sh
           scripts/ci/check-policy-addresses_test.sh
 
-      # The channel route's retry and connection duration (docs/atls-gateway.md): every render of the
-      # Connector gateway in its channel mode retries only on connect-failure and reset-before-request
-      # (never reset: a request in flight when the channel is cut would be delivered twice), at most
-      # once (num_retries 0 or 1, set), and closes the peer cluster's connections below 870 s; the test
-      # plants a reset, a second retry and drops the duration.
-      - name: Check the channel route's retry and connection duration
+      # The channel route's retry, connection duration and connection cap (docs/atls-gateway.md): every
+      # render of the Connector gateway in its channel mode retries only on connect-failure and
+      # reset-before-request (never reset: a request in flight when the channel is cut would be delivered
+      # twice), at most once (num_retries 0 or 1, set), closes the peer cluster's connections below 870 s
+      # and caps them with max_connections from 1 to 127 (the attested gateway accepts 128 per role); the
+      # test plants a reset, a second retry, a cap out of range and drops the duration and the cap.
+      - name: Check the channel route's retry, connection duration and connection cap
         run: |
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
           scripts/ci/check-channel-route.sh

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Cases for check-channel-route.sh: the shipped chart passes; a copy of the chart whose channel route
-# retries on `reset` or twice, or whose peer cluster has no max_connection_duration, fails, naming the
-# render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large num_retries, a too
-# long duration fails, and a render in a direct mode is not checked. Every input is written to a temporary directory.
+# retries on `reset` or twice, or whose peer cluster has no max_connection_duration or no max_connections,
+# fails, naming the render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large
+# num_retries, a too long duration, a max_connections of 128, 1024 or 0 fails, and a render in a direct mode
+# is not checked. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -43,7 +44,7 @@ PY
 }
 
 # 1. The shipped chart and the composition's releases.
-expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries and max_connection_duration hold'
+expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries, max_connection_duration and max_connections hold'
 
 # 2. A copy of the chart reverted to a retry on reset (the template literal, as a revert would leave it).
 cp -r "$chart" "$work/reset"
@@ -62,6 +63,13 @@ mutate "$work/duration/templates/config.yaml" 's.replace("{{- if $mcd }}", "{{- 
 expect "a chart without max_connection_duration fails" 1 \
   'FAIL ci/channel-values.yaml: .*peer cluster has no max_connection_duration' --chart "$work/duration"
 
+# 3b. A copy of the chart without the connection cap (Envoy's default, 1024, would apply).
+cp -r "$chart" "$work/uncapped"
+# shellcheck disable=SC2016 # a template literal, not a shell expansion
+mutate "$work/uncapped/templates/config.yaml" 's.replace("          circuit_breakers:\n            thresholds:\n              - {priority: DEFAULT, max_connections: {{ $v.egress.channel.maxConnections }}}\n", "")'
+expect "a chart without max_connections fails" 1 \
+  'FAIL ci/channel-values.yaml: .*peer cluster has no max_connections' --chart "$work/uncapped"
+
 # 4. Rendered manifests.
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/channel-values.yaml" >"$work/channel.yaml"
 expect "the channel render passes" 0 'channel: channel mode' --manifest channel "$work/channel.yaml"
@@ -77,6 +85,14 @@ expect "a retry policy without num_retries fails" 1 'FAIL planted: .*has no num_
 cp "$work/channel.yaml" "$work/three.yaml"
 mutate "$work/three.yaml" 's.replace("num_retries: 1}", "num_retries: 3}")'
 expect "a planted num_retries of 3 fails" 1 'FAIL planted: .*num_retries is 3' --manifest planted "$work/three.yaml"
+for n in 128 1024 0; do
+  cp "$work/channel.yaml" "$work/cap$n.yaml"
+  mutate "$work/cap$n.yaml" "s.replace('max_connections: 100}', 'max_connections: $n}')"
+  expect "a planted max_connections of $n fails" 1 "FAIL planted: .*max_connections is $n;" --manifest planted "$work/cap$n.yaml"
+done
+cp "$work/channel.yaml" "$work/high.yaml"
+mutate "$work/high.yaml" 's.replace("priority: DEFAULT, max_connections", "priority: HIGH, max_connections")'
+expect "a cap of the high priority only fails" 1 'FAIL planted: .*no max_connections of the default priority' --manifest planted "$work/high.yaml"
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
 expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
 expect "a missing argument is refused" 2 'usage' --manifest

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The channel route's retry and connection duration (docs/atls-gateway.md, "Stream lifetime and
-# retry"). In its channel mode the Connector's zone gateway (deployment/helm/connector-gateway) sends
+# The channel route's retry, connection duration and connection cap (docs/atls-gateway.md, "Stream
+# lifetime and retry"). In its channel mode the Connector's zone gateway (deployment/helm/connector-gateway) sends
 # each request through an attested channel that is cut at the end of the peer's evidence (15 min at the
 # latest). Template literals keep a request from being delivered twice or cut in flight, and no
 # chart value holds them, so this check does:
@@ -9,7 +9,10 @@
 #     retry policy sets num_retries to 0 or 1 (one retry at most; an absent num_retries is refused, as
 #     Envoy would then take its default, 1, from no line of the chart);
 #   - the `peer` cluster closes its connections after max_connection_duration, at least 1 s and below
-#     870 s (the channel's 15 min minus the route's 30 s).
+#     870 s (the channel's 15 min minus the route's 30 s);
+#   - the `peer` cluster caps its connections with a circuit breaker of the default priority whose
+#     max_connections is from 1 to 127 (the attested gateway accepts 128 per role; Envoy's default, 1024,
+#     would apply without it), and no threshold of the cluster sets max_connections outside that range.
 # Renders the chart with ci/values.yaml and with each ci/<variant>-values.yaml layered on it, as
 # scripts/ci/check-charts.sh does, and each Connector gateway release of the attested-channel
 # composition (deployment/helm/ztd/ci/composition/<zone>.<release>.yaml), and checks every render in
@@ -20,7 +23,7 @@
 #   scripts/ci/check-channel-route.sh --manifest <label> <rendered-file>...
 #       check rendered manifests as they stand, named <label> in the report (the test uses it)
 #
-# Exit status: 0 when every channel-mode render holds all three, 1 when one does not, a render fails or no
+# Exit status: 0 when every channel-mode render holds all four, 1 when one does not, a render fails or no
 # render is in the channel mode, 2 for a bad argument. Needs helm and python3 with PyYAML.
 set -uo pipefail
 
@@ -37,6 +40,7 @@ import re, sys, yaml
 label, files = sys.argv[1], sys.argv[2:]
 ALLOWED = {"connect-failure", "reset-before-request"}
 LIMIT = 870
+MAX_CONNECTIONS = 127
 docs = []
 for f in files:
     docs += [d for d in yaml.safe_load_all(open(f)) if isinstance(d, dict)]
@@ -94,11 +98,28 @@ for where, cfg in configs:
         elif not 1 <= int(m.group(1)) < LIMIT:
             found.append(f"{where}: the peer cluster's max_connection_duration {mcd} is not below {LIMIT}s "
                          "(the channel's 15 min minus the route's 30 s)")
+        thresholds = (c.get("circuit_breakers") or {}).get("thresholds") or []
+        if not isinstance(thresholds, list):
+            thresholds = []
+        capped = bad = False
+        for t in thresholds:
+            if not isinstance(t, dict) or "max_connections" not in t:
+                continue
+            n = t["max_connections"]
+            if isinstance(n, bool) or not isinstance(n, int) or not 1 <= n <= MAX_CONNECTIONS:
+                bad = True
+                found.append(f"{where}: the peer cluster's max_connections is {n!r}; the channel mode caps it from 1 "
+                             f"to {MAX_CONNECTIONS} (the attested gateway accepts 128 connections per role)")
+            elif t.get("priority", "DEFAULT") == "DEFAULT":
+                capped = True
+        if not capped and not bad:
+            found.append(f"{where}: the peer cluster has no max_connections of the default priority (Envoy's "
+                         f"default is 1024); the channel mode caps it from 1 to {MAX_CONNECTIONS}")
 for f in found:
     print(f"FAIL {label}: {f}")
 if found:
     sys.exit(1)
-print(f"{label}: channel mode, retry_on, num_retries and max_connection_duration hold")
+print(f"{label}: channel mode, retry_on, num_retries, max_connection_duration and max_connections hold")
 PY
 }
 
