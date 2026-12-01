@@ -257,7 +257,10 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   [docs/evidences/connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md),
   six checks); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
   rollout installs it ([Specifications](specifications.md)). B → A, and an entry for zone A, are not
-  part of it.
+  part of it. The proof cuts the channel by replacing zone A's attested egress pod, not by letting the
+  peer's evidence end: that the attested gateway closes a channel at the end of the peer's evidence is
+  tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
+  observed on kind after the pod's cut only, not after a cut at the end of the evidence.
 - **The TCR lane** stays reserved until the TCR has a chart.
 - **Real measurement.** The attester signs a measurement log rendered from Git; nothing measures the
   running container.
