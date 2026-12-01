@@ -31,14 +31,16 @@ data:
                           routes:
                             - match: {prefix: "/"}
                               {{- if $channel }}
-                              # One retry before any answer byte: a channel cut at the end of the peer's
-                              # evidence, or not yet open, is opened again by the attested egress. The
-                              # retry policy is the route action's (Envoy has no such field on the route).
+                              # One retry, only when the request never reached the entry: a channel
+                              # refused or not yet open (a connect failure), or a connection reset before
+                              # the request was sent. Never `reset`: a reset after the request was sent
+                              # (the channel cut at the end of the peer's evidence) would deliver it twice.
+                              # The retry policy is the route action's (Envoy has no such field on the route).
                               route:
                                 cluster: peer
                                 timeout: 30s
                                 host_rewrite_literal: {{ $name | quote }}
-                                retry_policy: {retry_on: "connect-failure,reset", num_retries: 1}
+                                retry_policy: {retry_on: "connect-failure,reset-before-request", num_retries: 1}
                               {{- else }}
                               route: {cluster: peer, timeout: 30s, host_rewrite_literal: {{ $name | quote }}}
                               {{- end }}

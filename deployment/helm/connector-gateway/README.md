@@ -28,8 +28,10 @@ The `peer` cluster is `STRICT_DNS` to `egress.channel.service` (default `ztd-atl
 is required, a DNS name: the SNI, the Host sent and the DNS subject alternative name checked on the entry's
 certificate (zone B's entry: `ztd-edge.ztd-m3-b.svc.cluster.local`). `egress.peer.connectTimeout` defaults to
 15 s in this mode (5 s in the direct mode), above the attested handshake's 10 s, which runs before the
-gateway's TLS handshake can complete; the route retries once on a connect failure or a reset before any
-answer byte (a channel cut at the end of the peer's evidence is opened again). The gateway then has no lane
+gateway's TLS handshake can complete; the route retries once, only when the request never reached the entry:
+a connect failure (a channel refused or not yet open) or a reset before the request was sent
+(`connect-failure,reset-before-request`). Never `reset`: a channel cut while a request is in flight would
+deliver that request to the entry twice. The gateway then has no lane
 out of the cluster: `<name>-peer` is not rendered, and `<name>-channel` (NetworkPolicy, hop
 `gateway-to-channel`, owner `sidecar`) is its lane to the attested egress pods (`app.kubernetes.io/name:
 atls-gateway`, `app.kubernetes.io/component: egress`) on that port, with `<name>-dns` to the cluster DNS
