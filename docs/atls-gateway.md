@@ -147,7 +147,12 @@ without a ready ingress pod drops what it is sent. So zone B sets `ingress.perNo
 DaemonSet, one pod on every node (a new node gets its own), behind the same Service and lane, and its
 rolling update starts a node's new pod before it stops the old one (`maxSurge: 1`, `maxUnavailable: 0`).
 `Cluster` is not used for the ingress: it rewrites the source of a connection that crossed nodes to a
-node's address, which the lane would then have to admit. Kind's proofs, one node per zone, leave
+node's address, which the lane would then have to admit. The balancer's `loadBalancerSourceRanges`
+applies to the balancer's address only: a direct connection to a node port is refused by the pod's
+`<name>-entry` lane, which under `Local` sees the true source. A pod on every node means every node the
+scheduler may use: the chart refuses `ingress.perNode` with a non-empty `nodeSelector`, and a tainted
+node gets no ingress pod and under `Local` drops its share of the calls (the chart cannot see the
+nodes, so the rollout checks a ready ingress pod on every node). Kind's proofs, one node per zone, leave
 `ingress.perNode` off.
 
 **Gateway API mapping.** With an operator, the egress side is an `HTTPRoute` per peer zone whose
@@ -184,6 +189,15 @@ chart refuses 14m30s or more. Both are fixed in the chart's template, not values
 `scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
 on anything but `connect-failure` and `reset-before-request`, or whose `peer` cluster has no
 `max_connection_duration` below 870 s.
+
+**A stopping ingress pod.** A stopping pod's preStop hook waits 5 s; then, on SIGTERM, the attested
+gateway closes every connection it holds (read from the gateway's code, not measured in a rollout). An idle channel ends
+cleanly, and the zone gateway opens a new one on its next request. A request in flight gets 503 and is
+not repeated (the retry rule above), as when a channel is cut at the end of the peer's evidence. The
+DaemonSet's update (`maxSurge: 1`, `maxUnavailable: 0`) keeps a ready pod on every node for new
+connections, but does not protect the channels already open on the pod that stops; the same holds for
+the one-replica Deployment. Letting a request in flight finish before the pod stops is a change to the
+gateway, not to the chart.
 
 **The channel's limits.** The routing and the zone gateway stay within them:
 

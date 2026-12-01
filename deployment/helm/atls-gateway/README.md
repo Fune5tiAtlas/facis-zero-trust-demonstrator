@@ -29,8 +29,9 @@ is off on the entry's port only (`<name>-tls`: the channel's own TLS 1.3 and att
 place); `<name>-public` admits that port; `<name>-entry` is the network lane from
 `ingress.sourceRanges`; `<name>-upstream` the lane to the upstream. A LoadBalancer Service also carries
 `ingress.sourceRanges` as its `loadBalancerSourceRanges`, a second filter on the peer's own address at
-the balancer, which also covers a direct connection to a node port; under `Local` the pod-level lane sees
-that same address, so `ingress.sourceRanges` lists the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
+the balancer. It applies to the balancer's address only: a direct connection to a node port is refused by
+the pod-level lane, which under `Local` sees the true source. Under `Local` the pod-level lane sees
+the peer's own address, so `ingress.sourceRanges` lists the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
 two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s.
 
 **One ingress pod on every node** (`ingress.perNode`, default `false`). Under `Local` a node without a
@@ -40,6 +41,11 @@ same labels, selector, annotations and container, behind the same Service and `<
 rolling update with `maxSurge: 1` and `maxUnavailable: 0`, so a node keeps its pod until the new one is
 ready. A new node gets its pod. Each pod has its own 8 handshake slots. The egress role stays a
 Deployment. A zone whose balancer sends to every node sets it; kind's proofs (one node per zone) leave it off.
+A pod on every node means every node the scheduler may use: the chart refuses `ingress.perNode` with a
+non-empty `nodeSelector` (under `Local` the nodes it leaves out would drop their share of the calls), and a
+`perNode` that is not a boolean (`--set-string ingress.perNode=false` would otherwise render a DaemonSet).
+A tainted node gets no ingress pod either, and under `Local` drops its share of the calls; the chart
+cannot see the nodes, so this is checked at rollout (a ready ingress pod on every node), not refused.
 
 **Egress** (`egress.enabled`): admits the callers of `egress.callers` (their pods' labels at the
 network layer, their service accounts at the mesh layer) on `egress.port`, plain TCP over mesh mutual
