@@ -116,6 +116,19 @@ dns_q() {  # dns_q <type> <name>: one question over the forwarded TCP port. kube
   done
   return 1
 }
+dns_answer() {  # dns_answer <type> <name>: a question the zone must answer. NSD refuses questions
+  # while the zone manager reloads it, which dig reports as success with an empty answer (see the
+  # wait below), and the manager reloads it again whenever it writes records; so an empty answer is
+  # asked again, once a second, for up to ten seconds. What is left after that is returned as it is,
+  # for the check to fail on. A question whose answer may legitimately be empty uses dns_q.
+  local i out=""
+  for i in $(seq 10); do
+    out=$(dns_q "$1" "$2" 2>/dev/null) || out=""
+    [ -n "$out" ] && break
+    sleep 1
+  done
+  printf '%s\n' "$out"
+}
 # Ready means the zone is served, not that the port answers: at its first start the zone manager
 # writes the zone's own records and reloads NSD a moment after NSD starts listening, and until then
 # NSD refuses the question, which dig reports as success with an empty answer. So wait for the SOA.
@@ -140,7 +153,7 @@ check "the TSPA's health is UP now that its zone manager answers (GET /actuator/
 zm_status=$(curl -s --max-time 10 "http://127.0.0.1:$zm_port/status" || echo '{}')
 check "the zone manager answers through the port-forward and serves the framework's DNS zone" bash -c "[ -n '$zm_status' ]"
 note "zone manager status: \`$zm_status\`"
-soa=$(dns_q SOA "$fw" || true)
+soa=$(dns_answer SOA "$fw")
 check "the zone manager's name server answers authoritatively for $fw over the forwarded TCP port" bash -c "[ -n '$soa' ]"
 note "SOA of \`$fw\`: \`$soa\`"
 fetch_token() {  # fetch_token <out-file> [grant fields]
@@ -346,7 +359,7 @@ check "zones: exit 0, applied, one PUT /trustframework per zone answered 201" ba
 check "zones: both PTR records read back from the zone manager's name server name the framework" [ "$(fieldc zones '.zones.proven | sort')" = "$(jq -c '[.zones[].domain] | sort' "$files/v3-removed.json")" ]
 check "zones: the claim's body names the framework as the target" [ "$(jq -c .schemes "$steps/zones/last/request-trustframework.json")" = "[\"$fw\"]" ]
 for d in $(jq -r '.zones[].domain' "$files/v3-removed.json"); do
-  ptr=$(dns_q PTR "_scheme._trust.$d" 2>/dev/null | tr -d '[:space:]' || true)
+  ptr=$(dns_answer PTR "_scheme._trust.$d" | tr -d '[:space:]')
   check "zones: dig PTR _scheme._trust.$d answers _scheme._trust.$fw." [ "$ptr" = "_scheme._trust.$fw." ]
   printf 'Authorization: Bearer %s\n' "$(cat "$work/operator.tok")" > "$work/auth.h"
   claim=$(curl -sS --max-time 20 -H @"$work/auth.h" "http://127.0.0.1:$zm_port/names/$d/schemes" || echo '{}')
