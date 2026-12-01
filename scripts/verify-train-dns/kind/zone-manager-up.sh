@@ -74,6 +74,12 @@ helm template zonemanager "$UPSTREAM/deployment/helm/nsd" -n "$NS" -f values.yam
     dns && /^  type: ClusterIP$/ { print "  clusterIP: " ip; dns=0 }    # the address the zone file names
   ' > rendered.yaml
 k apply -n "$NS" -f rendered.yaml >/dev/null
+# One pod at a time: the volumes are ReadWriteOnce and NSD is one authoritative server. The chart's
+# Deployment rolls, so the restart below would start the new pod beside the one still creating the
+# zone at its first start, on the same volume; the new pod's NSD can then read the zone list before
+# the zone is in it and serve nothing until the next write. Recreate stops the old pod first.
+k -n "$NS" patch deployment/nsd-service --type merge \
+  -p '{"spec":{"strategy":{"type":"Recreate","rollingUpdate":null}}}' >/dev/null
 # auth.conf is mounted with subPath, which never picks up a ConfigMap change: restart to be sure the
 # pod runs what was just applied. The zone survives on the volume ("zone DB file found" in the log).
 k -n "$NS" rollout restart deployment/nsd-service >/dev/null
@@ -83,6 +89,24 @@ for _ in $(seq 1 30); do
   ds=$(k -n "$NS" logs deployment/nsd-service 2>/dev/null | awk '$4=="DS"' || true)
   [ -n "$ds" ] && break; sleep 2
 done
+# Ready means the zone is served, not that the pod runs: NSD lists the zone in `nsd-control
+# zonestatus` only once it has read the zone list with the zone in it (upstream issue #40). Load the
+# list again in the running pod until it does, and stop here, with the pod's log, when it never does:
+# a zone that is not served must fail the kit, not a proof's first DNS question minutes later.
+zone=${ZONE:-$(sed -n 's/^ *TF_DOMAIN_NAME: *//p' values.yaml)}
+served=""
+for _ in $(seq 1 30); do
+  status=$(k -n "$NS" exec deployment/nsd-service -- nsd-control zonestatus "$zone" 2>&1 || true)
+  if grep -q "zone:[[:space:]]*$zone" <<<"$status"; then served=yes; break; fi
+  k -n "$NS" exec deployment/nsd-service -- sh -c 'nsd-control reconfig && nsd-control reload' >/dev/null 2>&1 || true
+  sleep 2
+done
+if [ -z "$served" ]; then
+  echo "zone-manager-up: NSD does not serve $zone after a minute; nsd-control zonestatus: $status" >&2
+  k -n "$NS" logs deployment/nsd-service --tail=50 >&2 || true
+  exit 1
+fi
+echo "zone served: $zone (nsd-control zonestatus)"
 echo "DNS service: $DNS_IP (udp+tcp 53); REST: nsd-service-rest:16001 in namespace $NS"
 echo "DS printed at first start (or none if the volume already held a zone):"
 printf '%s\n' "${ds:-<none>}"
