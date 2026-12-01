@@ -29,7 +29,7 @@
 {{- include "atls-gateway.ipv4" (list "ingress.service.loadBalancerIP" . "an IPv4 address") -}}
 {{- end -}}
 {{- /* A string "false" is truthy in a template and would render a DaemonSet. */ -}}
-{{- if not (or (kindIs "bool" $v.ingress.perNode) (kindIs "invalid" $v.ingress.perNode)) -}}{{ fail (printf "ingress.perNode must be true or false, not the %s %q (--set-string makes a string)" (kindOf $v.ingress.perNode) (toString $v.ingress.perNode)) }}{{- end -}}
+{{- if not (or (kindIs "bool" $v.ingress.perNode) (kindIs "invalid" $v.ingress.perNode)) -}}{{ fail (printf "ingress.perNode must be true or false, not the %s %q%s" (kindOf $v.ingress.perNode) (toString $v.ingress.perNode) (ternary " (--set-string makes a string)" "" (kindIs "string" $v.ingress.perNode))) }}{{- end -}}
 {{- if and $v.ingress.perNode (not (empty $v.nodeSelector)) -}}{{ fail "ingress.perNode with a nodeSelector is refused: under externalTrafficPolicy Local the nodes it leaves out drop their share of the calls" }}{{- end -}}
 {{- end -}}
 {{- if $v.egress.enabled -}}

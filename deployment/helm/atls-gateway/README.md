@@ -30,8 +30,8 @@ place); `<name>-public` admits that port; `<name>-entry` is the network lane fro
 `ingress.sourceRanges`; `<name>-upstream` the lane to the upstream. A LoadBalancer Service also carries
 `ingress.sourceRanges` as its `loadBalancerSourceRanges`, a second filter on the peer's own address at
 the balancer. It applies to the balancer's address only: a direct connection to a node port is refused by
-the pod-level lane, which under `Local` sees the true source. Under `Local` the pod-level lane sees
-the peer's own address, so `ingress.sourceRanges` lists the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
+the pod-level lane, which under `Local` sees the peer's own address, so `ingress.sourceRanges` lists
+the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
 two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s.
 
 **One ingress pod on every node** (`ingress.perNode`, default `false`). Under `Local` a node without a
