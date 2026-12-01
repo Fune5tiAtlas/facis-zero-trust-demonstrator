@@ -1,12 +1,12 @@
 {
   "proof": "verify-connector-channel",
-  "started": "2026-12-01T16:25:04Z",
-  "ended": "2026-12-01T16:28:29Z",
-  "commit": "0ecc421f79cd1f51046daf0fc8b5779804067294",
+  "started": "2026-12-01T18:35:11Z",
+  "ended": "2026-12-01T18:38:52Z",
+  "commit": "2dd42bdbdc2917ce1b7030ad074e47f4d44134c0",
   "dirty": false,
   "kubernetes": "v1.35.8",
   "kind_node_image": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
   "envoy": "docker.io/envoyproxy/envoy:v1.36.10@sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394",
-  "images": "connector=kind-registry-atls:5000/connector@sha256:26eb223fe85e3eee0785092c3c4cc7509cad198d3a0f5892eda2c1e82b2a47b0 tspa=kind-registry-atls:5000/tspa@sha256:19616fea76da7642cad27f8b38f228ccc750a425640e1129f5bc9946b88dcb44",
+  "images": "connector=kind-registry-atls:5000/connector@sha256:2c9b28d645d36deb31b0b13179233dc8b18db32f5962ef6b2a3d9f890de04bb9 tspa=kind-registry-atls:5000/tspa@sha256:5bd5ceb1b77504ee566b3703c0bc87581a8e220b6572caf785a7e0a0e023bbe3",
   "failures": 0
 }

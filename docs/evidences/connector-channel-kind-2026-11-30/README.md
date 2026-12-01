@@ -1,16 +1,16 @@
 # The Connector's zone gateway inside the attested channel, on kind
 
-Run of 2026-12-01, 16:13 to 16:28 UTC, on a workstation: two kind clusters (`kindest/node` v1.35.8,
+Run of 2026-12-01, 18:21 to 18:39 UTC, on a workstation: two kind clusters (`kindest/node` v1.35.8,
 one control-plane and one worker each, Cilium 1.20.2 with `cni.exclusive=false`), set up by
 `scripts/verify-connector-channel/kind.sh` on top of the two zones of `scripts/verify-atls-gateway/`
 (participant zones through `scripts/install-zone`: umbrella, SPIRE, Istio sidecar mode, zone-policy,
 `ztd-cmcd` and `ztd-atls-gateway`); CMC v0.9.15, Envoy v1.36.10, Helm 4.3.0, kind v0.33.0; images built
-from the working tree for `linux/amd64`, the platform of these nodes. Commit `0ecc421f` (tree clean):
-the composition's charts and this proof, with the fixes the earlier runs and the review found, and the
-corrections agreed with the attested gateway's owner on 1 Dec and the security review's refusals and CI
-check (see Findings). Fifteen minutes from two
-empty clusters to the verdict, a little over nine of them the two-zone proof of the attested gateway, whose
-own seventeen checks passed first in the same run.
+from the working tree for `linux/amd64`, the platform of these nodes. Commit `2dd42bdb` (tree clean):
+the composition's charts and this proof, with the fixes the earlier runs and the review found, the
+corrections agreed with the attested gateway's owner on 1 Dec, the security review's refusals and CI
+check, and the attested ingress's `ingress.perNode` (see Findings). Seventeen minutes from two empty
+clusters to the verdict, under four of them the composition's own checks; the two-zone proof of the
+attested gateway, whose own seventeen checks passed first in the same run, took the rest.
 
 Reproduce:
 
@@ -30,12 +30,12 @@ ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-conn
 
 | Check | Result |
 |---|---|
-| `request-through-channel`: zone A's caller → `ztd-connector-gateway` → attested egress → channel → attested ingress → `ztd-edge` → Participant | PASS: 200, body `through-channel-e73c604bc62b` echoed |
-| `records-per-hop` | PASS: the zone gateway recorded `peer` `ztd-edge.ztd-m3-b.svc.cluster.local`, role `egress:zone-b`, `upstream` the address of the attested egress Service on 8080 (the check compares it with that Service's address); both attested gateways recorded one channel, `mutual_attestation`, TLS 1.3 (772), binding `a5b2c9a3242ab8c4…` at both ends; the allow list recorded `allowed` for `did:web:connector-a.facis-ztd.local`; the entry recorded the request, 200, `upstream` the Participant's Service (`records-through-channel.jsonl`, one line per hop) |
+| `request-through-channel`: zone A's caller → `ztd-connector-gateway` → attested egress → channel → attested ingress → `ztd-edge` → Participant | PASS: 200, body `through-channel-4aec1e19a248` echoed |
+| `records-per-hop` | PASS: the zone gateway recorded `peer` `ztd-edge.ztd-m3-b.svc.cluster.local`, role `egress:zone-b`, `upstream` the address of the attested egress Service on 8080 (the check compares it with that Service's address); both attested gateways recorded one channel, `mutual_attestation`, TLS 1.3 (772), binding `8814b7d9e5f0ef01…` at both ends; the allow list recorded `allowed` for `did:web:connector-a.facis-ztd.local`; the entry recorded the request, 200, `upstream` the Participant's Service (`records-through-channel.jsonl`, one line per hop) |
 | `allow-list-refuses` | PASS: through `ztd-unlisted-gateway`, 403 `CHAN-ZONE-UNKNOWN` (`{"error":"peer_not_listed"}`); the allow list recorded `denied` for `did:web:connector-x.facis-ztd.local`, the entry a 403 with flag `UAEX` and no upstream (`records-allow-list.jsonl`) |
 | `entry-not-reachable` | PASS: `ztd-edge` is `ClusterIP` with no node port, the one exposed Service of `ztd-m3-b` is `ztd-atls-gateway-ingress`; a probe pod of `ztd-m3-b` with its mesh proxy running (`istio-proxy`), a lane to the entry at both ends and the client certificate of `ztd-connector-gateway` (which the entry accepts through the channel) got no answer (the connection reset in the TLS handshake, status `000`), and the entry recorded no request from it |
 | `no-lane-out` | PASS: no policy of the zone gateways names an address or selects their accounts; a pod with the account and labels of `ztd-connector-gateway` got no answer from zone B's attested ingress (status `000`), which recorded no new handshake |
-| `channel-recovers` | PASS: the attested egress pod replaced, the next request was answered 200, body `after-cut-8bde36b0fd3e`, without a caller error, over a new channel: binding `81b3309803344e92…`, other than the first, `mutual_attestation` at both attested gateways (`records-channel-recovers.jsonl`) |
+| `channel-recovers` | PASS: the attested egress pod replaced, the next request was answered 200, body `after-cut-54b41354cf42`, without a caller error, over a new channel: binding `c6056933075f39b0…`, other than the first, `mutual_attestation` at both attested gateways (`records-channel-recovers.jsonl`) |
 
 `verdict.txt`: `verdict: all checks passed`, six checks.
 
@@ -101,6 +101,11 @@ duration's digits; `scripts/ci/check-channel-route.sh` guards the retry and the 
 releases this proof installs render byte-identically (NodePort, `externalTrafficPolicy: Local`, kind's
 /16 network as `sourceRanges`); the six checks passed as before.
 
+This run, at `2dd42bdb`, adds `ingress.perNode` to the attested gateway's chart: with it set, the ingress
+runs as a DaemonSet, one pod on every node, for zone B's `externalTrafficPolicy: Local` (the choice of
+the attested gateway's owner on 1 Dec). It is off by default, and the releases this proof installs
+render byte-identically (one Deployment per role); the six checks passed as before.
+
 ## Limits
 
 - B → A and an entry for zone A are not part of the composition.
@@ -118,5 +123,8 @@ releases this proof installs render byte-identically (NodePort, `externalTraffic
   after the cut once the new egress pod has started. That a request in flight at a cut is not repeated
   is the owner's test, not this run's.
 - The 14-minute connection duration is configured, not observed: the run lasts four minutes.
+- `ingress.perNode` is not exercised: each kind zone has one worker, and the proof installs the ingress
+  as the one-replica Deployment. One pod on every node and its rolling update are rendered and checked in
+  CI (`ci/per-node-values.yaml`), not run here.
 - The composition is not installed on the zones: that is the rollout's.
 - The images were built for `linux/amd64`, as the release pipeline builds them.
