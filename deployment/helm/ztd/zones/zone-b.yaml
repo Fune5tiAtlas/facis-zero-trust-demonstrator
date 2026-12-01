@@ -135,9 +135,11 @@ telemetryExport:
 # (mesh.namespaceProxyImages above); no pod annotation overrides the proxy image, which zone-policy's
 # capture rule refuses. Installed at the rollout of the composition, not before (docs/environments/osc.md,
 # "The attested channel between the zones"). What moves then: the zone's public address, today the one of
-# ztd-edge's Service (LoadBalancer, kept on uninstall), becomes the attested ingress's new address (its
-# Service, given to zone A at install, never committed); ztd-edge takes ingress.behindChannel and a
-# ClusterIP Service, and its old address is released.
+# ztd-edge's Service (LoadBalancer, kept on uninstall), becomes the attested ingress's own address (its
+# Service, fixed with ingress.service.loadBalancerIP and admitting zone A's egress address only in
+# ingress.sourceRanges, given at install, never committed); ztd-edge-tls is reissued first with the DNS
+# name ztd-edge.ztd-m3-b.svc.cluster.local, keeping its IP name; ztd-edge takes ingress.behindChannel and
+# a ClusterIP Service only after A -> B is proven, and its old address is released.
 atlsGateway:
   install: false
   namespace: ztd-m3-b

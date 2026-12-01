@@ -152,7 +152,7 @@ the same values are the zone gateway's channel-mode values (`egress.channel`, `e
 
 | Written by the routing or the operator | Zone facts (the zone file and its Secrets) |
 |---|---|
-| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.externalTrafficPolicy`; `atlsGateway.namespace` |
+| `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.externalTrafficPolicy`, `ingress.service.loadBalancerIP`; `atlsGateway.namespace` |
 
 **Health.** Each role's readiness is `GET /healthz` on `healthPort`, opened only once the startup check
 passed and the role listens; nothing probes the channel ports (a connect to the egress port opens a
@@ -161,10 +161,27 @@ state is in the decision records (`established`, `refused` with its reason), not
 
 **Stream lifetime and retry.** The egress dials and attests after it accepts the caller's connection
 (handshake up to 10 s), so the zone gateway's connect timeout is 15 s in its channel mode
-(`egress.peer.connectTimeout`). A stream is cut no later than the earlier of 15 minutes and the end of
-the peer's evidence; the zone gateway retries a request once on a connect failure or a reset before any
-answer byte, so the next request opens a new channel without a caller error. Its route timeout stays
-30 s.
+(`egress.peer.connectTimeout`); its route timeout stays 30 s, which holds the worst case of two
+attempts of 10 s. A stream is cut no later than the earlier of 15 minutes and the end of the peer's
+evidence. The zone gateway retries a request once, and only when the request never reached the entry:
+on a connect failure (a channel refused or not yet open) or a reset before the request was sent
+(`retry_on: connect-failure,reset-before-request`). Never `reset`: it also retries after a reset of a
+request already sent, and with the channel cut while a `POST` was in flight (Envoy 1.36.10, the real
+gateways) the entry received that `POST` twice while the caller saw one answer. A request cut in flight
+is not repeated; to keep that from happening at the channel's end, the zone gateway closes each
+connection to the attested egress after `egress.peer.maxConnectionDuration` (14 minutes in the channel
+mode), once it is idle and letting a request in flight finish, so a connection ends before its channel
+is cut. The duration must stay below the channel's lifetime minus the route timeout (15 min − 30 s); the
+chart refuses 14m30s or more.
+
+**The channel's limits.** The routing and the zone gateway stay within them:
+
+| Limit | Value | What it means for the composition |
+|---|---|---|
+| Attested handshake | up to 10 s, the wait for a handshake slot included | the zone gateway's 15 s connect timeout |
+| Handshakes at once | 8 per gateway process | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only |
+| Connections | 128 per role | the zone gateway's connections to the attested egress count against it |
+| Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 
 ## Proof: two zones on kind
 

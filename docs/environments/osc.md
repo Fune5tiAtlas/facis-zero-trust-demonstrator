@@ -447,14 +447,26 @@ committed:
 
 | Zone | Today | After the rollout |
 |---|---|---|
-| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall) | the attested ingress's Service (`ztd-atls-gateway-ingress`) gets a new public address; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released |
+| B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released |
 | A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
 
-The order: zone B installs the attested gateway (ingress) and records its new address; zone A
-installs the attested gateway (egress) with that address and switches the zone gateway to its
-channel mode in the same upgrade; zone B then switches `ztd-edge` behind the channel. Reverting the
-values restores the direct path (zone B's entry then gets a new public address, and zone A's
-`egress.peer.address` follows it).
+The order, agreed with the attested gateway's owner:
+
+1. Zone B reissues `ztd-edge-tls` with the DNS subject alternative name
+   `ztd-edge.ztd-m3-b.svc.cluster.local`, keeping its IP subject alternative name while the direct path
+   is the rollback.
+2. Zone B installs the attested gateway (ingress) in `ztd-m3-b` with its own fixed address
+   (`ingress.service.loadBalancerIP`) and `ingress.sourceRanges` set to zone A's egress address, never
+   `0.0.0.0/0`: the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s, so
+   an open entry is delayed or refused by anyone who connects and sends nothing.
+   `externalTrafficPolicy: Local` only where the balancer keeps the source address.
+3. Zone A installs the attested gateway (egress) in `ztd-data` with that address, and switches the
+   zone gateway to its channel mode (`egress.peer.serverName` set) in the same upgrade.
+4. A → B is proven on the zones.
+5. Only then zone B switches `ztd-edge` behind the channel (`ClusterIP`); its old address is released.
+
+Reverting the values restores the direct path (zone B's entry then gets a new public address, and zone
+A's `egress.peer.address` follows it).
 
 ## Teardown
 
