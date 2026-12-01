@@ -128,6 +128,19 @@ dns_q() {  # dns_q <type> <name>: one question over the forwarded TCP port. kube
   done
   return 1
 }
+dns_answer() {  # dns_answer <type> <name>: a question the zone must answer. NSD refuses questions
+  # while the zone manager reloads it, which dig reports as success with an empty answer (see the
+  # wait below), and the manager reloads it again whenever it writes records; so an empty answer is
+  # asked again, once a second, for up to ten seconds. What is left after that is returned as it is,
+  # for the check to fail on. A question whose answer may legitimately be empty uses dns_q.
+  local i out=""
+  for i in $(seq 10); do
+    out=$(dns_q "$1" "$2" 2>/dev/null) || out=""
+    [ -n "$out" ] && break
+    sleep 1
+  done
+  printf '%s\n' "$out"
+}
 # Ready means the zone is served, not that the port answers: at its first start the zone manager
 # writes the zone's own records and reloads NSD a moment after NSD starts listening, and until then
 # NSD refuses the question, which dig reports as success with an empty answer. So wait for the SOA.
@@ -145,7 +158,7 @@ export OIDC_CLIENT_SECRET
 say "## 1. The TSPA, Keycloak, the zone manager and the lanes to them" ""
 docs=$(curl -s --max-time 30 -o /dev/null -w '%{http_code}' "$TSPA_URL/api/docs") || docs=000
 check "the TSPA answers through the port-forward (GET /api/docs $docs)" [ "$docs" = 200 ]
-soa=$(dns_q SOA "$fw" || true)
+soa=$(dns_answer SOA "$fw")
 check "the zone manager's name server answers authoritatively for $fw over the forwarded TCP port" bash -c "[[ '$soa' == ns1.* ]]"
 note "SOA of \`$fw\`: \`$soa\`"
 fetch_token() {  # fetch_token <out-file>
@@ -182,7 +195,7 @@ set +e
 set -e
 zevent=$(sed -n 's/^EVENT_JSON=//p' "$steps/zones.out" | tail -1)
 check "the repository's trust-list file is applied with the zones' claims (exit $zrc, $(jq -r .outcome <<<"$zevent"))" bash -c "[ '$zrc' = 0 ] && [ '$(jq -r .outcome <<<"$zevent")' = applied ]"
-ptr=$(dns_q PTR "_scheme._trust.$zone_b" 2>/dev/null | tr -d '[:space:]' || true)
+ptr=$(dns_answer PTR "_scheme._trust.$zone_b" | tr -d '[:space:]')
 check "dig PTR _scheme._trust.$zone_b answers _scheme._trust.$fw. (the pointer the gateway derives from the peer's identity is anchored)" [ "$ptr" = "_scheme._trust.$fw." ]
 none=$(dns_q PTR "_scheme._trust.zone-c.other.test" 2>/dev/null | tr -d '[:space:]' || true)
 check "no PTR record for a zone outside the framework (zone-c.other.test)" [ -z "$none" ]
