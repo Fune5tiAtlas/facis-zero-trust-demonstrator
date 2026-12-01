@@ -40,7 +40,8 @@ With `ingress.perNode: true` the ingress role is a DaemonSet instead of the one-
 same labels, selector, annotations and container, behind the same Service and `<name>-entry` lane, and a
 rolling update with `maxSurge: 1` and `maxUnavailable: 0`, so a node keeps its pod until the new one is
 ready. A new node gets its pod. Each pod has its own 8 handshake slots. The egress role stays a
-Deployment. A zone whose balancer sends to every node sets it; kind's proofs (one node per zone) leave it off.
+Deployment. A zone whose balancer sends to every node sets it; kind's proofs leave it off (each zone has a control
+plane and one worker, and the gateway's pods are pinned to the worker).
 A pod on every node means every node the scheduler may use: the chart refuses `ingress.perNode` with a
 non-empty `nodeSelector` (under `Local` the nodes it leaves out would drop their share of the calls), and a
 `perNode` that is not a boolean (`--set-string ingress.perNode=false` would otherwise render a DaemonSet).

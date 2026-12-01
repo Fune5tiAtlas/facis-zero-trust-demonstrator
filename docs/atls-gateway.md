@@ -152,8 +152,8 @@ applies to the balancer's address only: a direct connection to a node port is re
 `<name>-entry` lane, which under `Local` sees the true source. A pod on every node means every node the
 scheduler may use: the chart refuses `ingress.perNode` with a non-empty `nodeSelector`, and a tainted
 node gets no ingress pod and under `Local` drops its share of the calls (the chart cannot see the
-nodes, so the rollout checks a ready ingress pod on every node). Kind's proofs, one node per zone, leave
-`ingress.perNode` off.
+nodes, so the rollout checks a ready ingress pod on every node). Kind's proofs leave `ingress.perNode`
+off: each zone has a control plane and one worker, and the gateway's pods are pinned to the worker.
 
 **Gateway API mapping.** With an operator, the egress side is an `HTTPRoute` per peer zone whose
 `backendRef` is the attested egress Service and port (`ztd-atls-gateway-egress`, 8080), a
