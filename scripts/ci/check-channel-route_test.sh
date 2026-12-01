@@ -1,0 +1,74 @@
+#!/usr/bin/env bash
+# Cases for check-channel-route.sh: the shipped chart passes; a copy of the chart whose channel route
+# retries on `reset`, or whose peer cluster has no max_connection_duration, fails, naming the render;
+# in a rendered channel-mode manifest, a planted `reset` or `5xx`, a dropped or too long duration fails,
+# and a render in a direct mode is not checked. Every input is written to a temporary directory.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+check=$here/check-channel-route.sh
+chart=$root/deployment/helm/connector-gateway
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+
+command -v helm >/dev/null || { echo 'helm is not on PATH - the cases need it' >&2; exit 1; }
+python3 -c 'import yaml' 2>/dev/null || { echo 'python3 needs PyYAML - the cases need it' >&2; exit 1; }
+
+failures=0
+fail() { # case detail
+  echo "FAIL  $1 ($2)"
+  sed 's/^/        /' "$work/log"
+  failures=$((failures + 1))
+}
+# expect <case> <want-exit> <grep pattern the output must hold> <check argument...>
+expect() {
+  local name=$1 want=$2 pattern=$3 got
+  shift 3
+  if "$check" "$@" >"$work/log" 2>&1; then got=0; else got=$?; fi
+  if [ "$got" != "$want" ]; then fail "$name" "exit $got, want $want"
+  elif ! grep -qE -- "$pattern" "$work/log"; then fail "$name" "the output does not match /$pattern/"
+  else echo "ok    $name"; fi
+}
+# mutate <file> <python expression on s>: rewrite a file's text
+mutate() {
+  python3 - "$1" "$2" <<'PY'
+import sys
+p, expr = sys.argv[1], sys.argv[2]
+s = open(p).read()
+t = eval(expr, {"s": s})
+if t == s:
+    sys.exit(f"the test changed nothing in {p}")
+open(p, "w").write(t)
+PY
+}
+
+# 1. The shipped chart and the composition's releases.
+expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on and max_connection_duration hold'
+
+# 2. A copy of the chart reverted to a retry on reset (the template literal, as a revert would leave it).
+cp -r "$chart" "$work/reset"
+mutate "$work/reset/templates/config.yaml" 's.replace("retry_on: \"connect-failure,reset-before-request\"", "retry_on: \"connect-failure,reset\"")'
+expect "a chart retrying on reset fails" 1 'FAIL ci/channel-values.yaml: .*retry_on retries on reset' --chart "$work/reset"
+
+# 3. A copy of the chart without the connection duration.
+cp -r "$chart" "$work/duration"
+# shellcheck disable=SC2016 # a template literal, not a shell expansion
+mutate "$work/duration/templates/config.yaml" 's.replace("{{- if $mcd }}", "{{- if false }}")'
+expect "a chart without max_connection_duration fails" 1 \
+  'FAIL ci/channel-values.yaml: .*peer cluster has no max_connection_duration' --chart "$work/duration"
+
+# 4. Rendered manifests.
+helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/channel-values.yaml" >"$work/channel.yaml"
+expect "the channel render passes" 0 'channel: channel mode' --manifest channel "$work/channel.yaml"
+cp "$work/channel.yaml" "$work/5xx.yaml"
+mutate "$work/5xx.yaml" 's.replace("connect-failure,reset-before-request", "connect-failure,reset-before-request,5xx")'
+expect "a planted 5xx retry fails" 1 'FAIL planted: .*retries on 5xx' --manifest planted "$work/5xx.yaml"
+cp "$work/channel.yaml" "$work/long.yaml"
+mutate "$work/long.yaml" 's.replace("max_connection_duration: 840s", "max_connection_duration: 900s")'
+expect "a duration of 900 s fails" 1 "FAIL planted: .*max_connection_duration 900s is not below 870s" --manifest planted "$work/long.yaml"
+helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
+expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
+expect "a missing argument is refused" 2 'usage' --manifest
+
+if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
+echo "every case passed"

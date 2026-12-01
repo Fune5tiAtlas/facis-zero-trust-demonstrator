@@ -604,6 +604,16 @@ jobs:
           scripts/ci/check-policy-addresses.sh
           scripts/ci/check-policy-addresses_test.sh
 
+      # The channel route's retry and connection duration (docs/atls-gateway.md): every render of the
+      # Connector gateway in its channel mode retries only on connect-failure and reset-before-request
+      # (never reset: a request in flight when the channel is cut would be delivered twice) and closes
+      # the peer cluster's connections below 870 s; the test plants a reset and drops the duration.
+      - name: Check the channel route's retry and connection duration
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          scripts/ci/check-channel-route.sh
+          scripts/ci/check-channel-route_test.sh
+
       # One L7 owner per path (SRS 2.3.3, Table 4; ADR-0009): no CiliumNetworkPolicy or
       # CiliumClusterwideNetworkPolicy the umbrella, zone-policy and ztd-openbao render with each
       # shipped zone file and the CI zone file carries a port field that sends traffic to Cilium's L7

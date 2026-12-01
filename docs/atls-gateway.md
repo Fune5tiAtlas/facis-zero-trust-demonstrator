@@ -172,7 +172,10 @@ is not repeated; to keep that from happening at the channel's end, the zone gate
 connection to the attested egress after `egress.peer.maxConnectionDuration` (14 minutes in the channel
 mode), once it is idle and letting a request in flight finish, so a connection ends before its channel
 is cut. The duration must stay below the channel's lifetime minus the route timeout (15 min − 30 s); the
-chart refuses 14m30s or more.
+chart refuses 14m30s or more. Both are fixed in the chart's template, not values, so
+`scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
+on anything but `connect-failure` and `reset-before-request`, or whose `peer` cluster has no
+`max_connection_duration` below 870 s.
 
 **The channel's limits.** The routing and the zone gateway stay within them:
 
