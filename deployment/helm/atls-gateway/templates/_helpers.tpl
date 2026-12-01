@@ -17,6 +17,7 @@
 {{- if $v.ingress.enabled -}}
 {{- include "atls-gateway.identity" (list "ingress.peerIdentity" $v.ingress.peerIdentity) -}}
 {{- if or (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
+{{- range $v.ingress.sourceRanges -}}{{- include "atls-gateway.sourceRange" . -}}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.port" $v.ingress.port) -}}
 {{- include "atls-gateway.port" (list "ingress.upstream.port" $v.ingress.upstream.port) -}}
 {{- if not (has (toString ($v.ingress.upstream.protocol | default "tcp")) (list "tcp" "tls")) -}}{{ fail "ingress.upstream.protocol must be tcp or tls: the upstream port is opaque to the sidecar (tcp-…, tls-… or https…), never http or grpc" }}{{- end -}}
@@ -55,6 +56,15 @@
 {{- $name := index . 0 -}}{{- $a := toString (index . 1) -}}{{- $what := index . 2 -}}
 {{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
 {{- if or (not (regexMatch (printf "^%s(\\.%s){3}$" $octet $octet) $a)) (eq $a "0.0.0.0") -}}{{ fail (printf "%s must be %s (four octets 0-255, not 0.0.0.0)" $name $what) }}{{- end -}}
+{{- end -}}
+
+{{/* One source range of the ingress: an IPv4 CIDR no wider than /16. The ingress has 8 handshake slots
+and a silent connection holds one for up to 10 s, so an open or very wide range (0.0.0.0/0, ::/0, a /1)
+lets anyone who reaches it delay or refuse the peer's channels. */}}
+{{- define "atls-gateway.sourceRange" -}}
+{{- $r := toString . -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- if not (regexMatch (printf "^%s(\\.%s){3}/(1[6-9]|2[0-9]|3[0-2])$" $octet $octet) $r) -}}{{ fail (printf "ingress.sourceRanges: %s must be an IPv4 CIDR no wider than /16 (the peer zone's egress address, e.g. 192.0.2.10/32): an open range lets anyone hold the ingress's 8 handshake slots" $r) }}{{- end -}}
 {{- end -}}
 
 {{/* A peer identity is a URI: the subject alternative name the peer's certificate must carry. */}}

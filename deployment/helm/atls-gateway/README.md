@@ -8,7 +8,8 @@ one-sided mode and no switch for either.
 
 **Ingress** (`ingress.enabled`): the zone's attested entry. The peer zone's egress reaches
 `ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` Local keeps the
-peer's source address as the lane sees it; `ingress.service.loadBalancerIP`, empty by default and rendered
+peer's source address as the lane sees it; Cluster rewrites it to a node's address for a connection that
+crossed nodes; `ingress.service.loadBalancerIP`, empty by default and rendered
 only when set, fixes a LoadBalancer's address, a zone fact set at rollout and never committed); each channel is terminated here, its peer's certificate
 checked for `ingress.peerIdentity` and its evidence verified by the zone's cmcd, and the stream is
 forwarded as it is, bytes intact, to `ingress.upstream` (`name` is both the Service dialled and the
@@ -24,7 +25,12 @@ channel, [Interface for the routing](../../../docs/atls-gateway.md#interface-for
 checks it against the upstream's Service. Mesh mutual TLS
 is off on the entry's port only (`<name>-tls`: the channel's own TLS 1.3 and attestation take its
 place); `<name>-public` admits that port; `<name>-entry` is the network lane from
-`ingress.sourceRanges`; `<name>-upstream` the lane to the upstream.
+`ingress.sourceRanges`; `<name>-upstream` the lane to the upstream. A LoadBalancer Service also carries
+`ingress.sourceRanges` as its `loadBalancerSourceRanges`, a filter on the peer's own address that holds
+before any rewrite to a node's address (under `Cluster` the pod-level lane sees the node's address for a
+connection that crossed nodes, and admits it only if `ingress.sourceRanges` also holds the zone's node
+addresses). The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
+two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s.
 
 **Egress** (`egress.enabled`): admits the callers of `egress.callers` (their pods' labels at the
 network layer, their service accounts at the mesh layer) on `egress.port`, plain TCP over mesh mutual

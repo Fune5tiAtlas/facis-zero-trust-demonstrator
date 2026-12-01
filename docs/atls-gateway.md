@@ -99,7 +99,7 @@ chart adds is its own two edges and their hops:
 |---|---|---|---|
 | caller-to-gateway (egress) | `<name>-callers` NetworkPolicy by the callers' labels; `<name>-callers` AuthorizationPolicy by their principals | mesh mutual TLS | sidecar |
 | gateway-to-peer (egress) | `<name>-peer` CiliumNetworkPolicy: the gateway's service account and the egress role (`app.kubernetes.io/component: egress`, so the ingress pods of the same account get no lane out) to the peer ingress's address/32 and port, the namespace's one lane out | the attested channel | none |
-| outside-to-entry (ingress) | `<name>-entry` NetworkPolicy from `ingress.sourceRanges`; `<name>-tls` PeerAuthentication STRICT with the entry port DISABLE; `<name>-public` AuthorizationPolicy for that port | the attested channel | none |
+| outside-to-entry (ingress) | `<name>-entry` NetworkPolicy from `ingress.sourceRanges` (and, on a LoadBalancer, the Service's `loadBalancerSourceRanges`); `<name>-tls` PeerAuthentication STRICT with the entry port DISABLE; `<name>-public` AuthorizationPolicy for that port | the attested channel | none |
 | entry-to-upstream (ingress) | `<name>-upstream` NetworkPolicy to the upstream's pods and port; the upstream's Service port is opaque to the sidecar, a TCP port (`tcp-…`) or a TLS port (`tls-…`, `https…`), never an HTTP one (`http…`, `grpc…`, `appProtocol: http`), since the bytes carry the peer zone's Host header and an HTTP port would have the sidecar route by it; `ingress.upstream.protocol` (`tcp` or `tls`) says which, and the composed render checks it against the upstream's Service | mesh mutual TLS | sidecar |
 
 Mesh mutual TLS is off on the entry port because the peer's egress is not a workload of this mesh:
@@ -179,7 +179,7 @@ chart refuses 14m30s or more.
 | Limit | Value | What it means for the composition |
 |---|---|---|
 | Attested handshake | up to 10 s, the wait for a handshake slot included | the zone gateway's 15 s connect timeout |
-| Handshakes at once | 8 per gateway process | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only |
+| Handshakes at once | 8 per gateway process | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16 |
 | Connections | 128 per role | the zone gateway's connections to the attested egress count against it |
 | Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 

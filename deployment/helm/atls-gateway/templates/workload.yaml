@@ -110,6 +110,11 @@ spec:
   {{- with $r.service.loadBalancerIP }}
   loadBalancerIP: {{ . }}
   {{- end }}
+  {{- if eq $r.service.type "LoadBalancer" }}
+  # The same ranges as the entry's network lane, held at the balancer before any rewrite of the
+  # source to a node's address (externalTrafficPolicy Cluster).
+  loadBalancerSourceRanges: {{ toJson $r.sourceRanges }}
+  {{- end }}
   {{- end }}
   selector:
     app.kubernetes.io/name: atls-gateway
