@@ -26,6 +26,8 @@
 {{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $p.caCert) -}}{{ fail "egress.peer.caCert must hold the PEM CA certificate of the peer entry" }}{{- end -}}
 {{- if and $p.connectTimeout (not (regexMatch "^[1-9][0-9]*(ms|s)$" (toString $p.connectTimeout))) -}}{{ fail "egress.peer.connectTimeout must be a duration in ms or s, e.g. 15s" }}{{- end -}}
+{{- $mcd := include "gateway.maxConnectionSeconds" . -}}
+{{- if and $v.egress.channel.enabled (ge (atoi $mcd) 870) -}}{{ fail "egress.peer.maxConnectionDuration must be below 14m30s in the channel mode: the channel's 15 minutes minus the route's 30 s, so a connection ends before its channel is cut" }}{{- end -}}
 {{- end -}}
 {{- if and $v.egress.channel.enabled (not $v.egress.enabled) -}}{{ fail "egress.channel is a mode of the egress role" }}{{- end -}}
 {{- if and $v.ingress.behindChannel.enabled (not $v.ingress.enabled) -}}{{ fail "ingress.behindChannel is a mode of the ingress role" }}{{- end -}}
@@ -54,6 +56,20 @@
 {{- $name := index . 0 -}}{{- $p := toString (index . 1) -}}
 {{- if not (regexMatch "^[1-9][0-9]{0,4}$" $p) -}}{{ fail (printf "%s must be one TCP port, 1-65535" $name) }}{{- end -}}
 {{- if gt (atoi $p) 65535 -}}{{ fail (printf "%s must be one TCP port, 1-65535" $name) }}{{- end -}}
+{{- end -}}
+
+{{/* The peer cluster's maximum connection duration, in seconds: egress.peer.maxConnectionDuration (<n>m,
+<n>s or <n>m<n>s), 14m when empty in the channel mode, nothing when empty in the direct mode. */}}
+{{- define "gateway.maxConnectionSeconds" -}}
+{{- $v := .Values -}}
+{{- $d := toString ($v.egress.peer.maxConnectionDuration | default "") -}}
+{{- if and (not $d) $v.egress.channel.enabled -}}{{- $d = "14m" -}}{{- end -}}
+{{- if $d -}}
+{{- if not (regexMatch "^([0-9]+m)?([0-9]+s)?$" $d) -}}{{ fail "egress.peer.maxConnectionDuration must be a duration in m and s, e.g. 14m" }}{{- end -}}
+{{- $total := add (mul (atoi (trimSuffix "m" (regexFind "^[0-9]+m" $d))) 60) (atoi (trimSuffix "s" (regexFind "[0-9]+s$" $d))) -}}
+{{- if lt $total 1 -}}{{ fail "egress.peer.maxConnectionDuration must be a duration in m and s, e.g. 14m" }}{{- end -}}
+{{- $total -}}
+{{- end -}}
 {{- end -}}
 
 {{/* The subject alternative name checked on the peer entry's certificate. */}}

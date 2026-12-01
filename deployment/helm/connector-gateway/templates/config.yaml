@@ -70,6 +70,16 @@ data:
               - lb_endpoints:
                   - endpoint: {address: {socket_address: {address: {{ $p.address | quote }}, port_value: {{ $p.port }}}}}
           {{- end }}
+          {{- $mcd := include "gateway.maxConnectionSeconds" . }}
+          {{- if $mcd }}
+          # Each connection is closed after this duration (once idle; a request in flight finishes), so in
+          # the channel mode it ends before the attested channel under it is cut at 15 minutes.
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              common_http_protocol_options: {max_connection_duration: {{ printf "%ss" $mcd }}}
+              explicit_http_config: {http_protocol_options: {}}
+          {{- end }}
           transport_socket:
             name: envoy.transport_sockets.tls
             typed_config:

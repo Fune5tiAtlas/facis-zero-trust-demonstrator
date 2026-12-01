@@ -38,6 +38,11 @@ egress:
     # How long the gateway waits for the connection to the peer entry, TLS included; empty: 5s in the
     # direct mode, 15s in the channel mode (above the attested handshake's 10s, which runs first).
     connectTimeout: ""
+    # After how long the gateway closes a connection to its upstream (once idle; a request in flight
+    # finishes), in m and s; empty: 14m in the channel mode, none in the direct mode. In the channel mode
+    # it must stay below the channel's lifetime (15 min) minus the route timeout (30 s): the chart refuses
+    # 14m30s or more. One connection is one attested channel.
+    maxConnectionDuration: ""
   # The channel mode (docs/atls-gateway.md, "Interface for the routing"): the gateway's TLS to the peer
   # entry goes into the attested-channel egress of this namespace (deployment/helm/atls-gateway),
   # which carries it to the peer zone's attested ingress; that ingress delivers it, unread, to the peer

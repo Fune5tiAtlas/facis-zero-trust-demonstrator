@@ -31,7 +31,11 @@ certificate (zone B's entry: `ztd-edge.ztd-m3-b.svc.cluster.local`). `egress.pee
 gateway's TLS handshake can complete; the route retries once, only when the request never reached the entry:
 a connect failure (a channel refused or not yet open) or a reset before the request was sent
 (`connect-failure,reset-before-request`). Never `reset`: a channel cut while a request is in flight would
-deliver that request to the entry twice. The gateway then has no lane
+deliver that request to the entry twice. `egress.peer.maxConnectionDuration` (empty: 14 min in this mode, unset
+in the direct mode; `<n>m`, `<n>s` or `<n>m<n>s`, rendered in seconds) closes each connection to the attested
+egress after that time, once idle, letting a request in flight finish: one connection is one attested channel,
+cut at 15 min at the latest, so the chart refuses 14m30s or more (the channel's lifetime minus the route's
+30 s), and a connection ends before its channel is cut instead of a request in flight getting a 503. The gateway then has no lane
 out of the cluster: `<name>-peer` is not rendered, and `<name>-channel` (NetworkPolicy, hop
 `gateway-to-channel`, owner `sidecar`) is its lane to the attested egress pods (`app.kubernetes.io/name:
 atls-gateway`, `app.kubernetes.io/component: egress`) on that port, with `<name>-dns` to the cluster DNS
