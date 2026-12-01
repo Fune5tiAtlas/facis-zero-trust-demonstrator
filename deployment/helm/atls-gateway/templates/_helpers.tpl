@@ -25,7 +25,7 @@
 {{- if not (has $v.ingress.service.externalTrafficPolicy (list "Local" "Cluster")) -}}{{ fail "ingress.service.externalTrafficPolicy must be Local or Cluster" }}{{- end -}}
 {{- with $v.ingress.service.loadBalancerIP -}}
 {{- if ne $v.ingress.service.type "LoadBalancer" -}}{{ fail "ingress.service.loadBalancerIP is for a LoadBalancer Service only" }}{{- end -}}
-{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" (toString .)) -}}{{ fail "ingress.service.loadBalancerIP must be an IPv4 address" }}{{- end -}}
+{{- include "atls-gateway.ipv4" (list "ingress.service.loadBalancerIP" . "an IPv4 address") -}}
 {{- end -}}
 {{- end -}}
 {{- if $v.egress.enabled -}}
@@ -36,7 +36,7 @@
 {{- end -}}
 {{- $p := $v.egress.peer -}}
 {{- if not $p.name -}}{{ fail "egress.peer.name is required" }}{{- end -}}
-{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" $p.address) -}}{{ fail "egress.peer.address must be the peer ingress's IPv4 address" }}{{- end -}}
+{{- include "atls-gateway.ipv4" (list "egress.peer.address" $p.address "the peer ingress's IPv4 address") -}}
 {{- include "atls-gateway.identity" (list "egress.peer.identity" $p.identity) -}}
 {{- include "atls-gateway.port" (list "egress.port" $v.egress.port) -}}
 {{- include "atls-gateway.port" (list "egress.peer.port" $p.port) -}}
@@ -48,6 +48,13 @@
 {{- $name := index . 0 -}}{{- $p := toString (index . 1) -}}
 {{- if not (regexMatch "^[1-9][0-9]{0,4}$" $p) -}}{{ fail (printf "%s must be one TCP port, 1-65535" $name) }}{{- end -}}
 {{- if gt (atoi $p) 65535 -}}{{ fail (printf "%s must be one TCP port, 1-65535" $name) }}{{- end -}}
+{{- end -}}
+
+{{/* An IPv4 address: four octets 0-255, not 0.0.0.0. */}}
+{{- define "atls-gateway.ipv4" -}}
+{{- $name := index . 0 -}}{{- $a := toString (index . 1) -}}{{- $what := index . 2 -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- if or (not (regexMatch (printf "^%s(\\.%s){3}$" $octet $octet) $a)) (eq $a "0.0.0.0") -}}{{ fail (printf "%s must be %s (four octets 0-255, not 0.0.0.0)" $name $what) }}{{- end -}}
 {{- end -}}
 
 {{/* A peer identity is a URI: the subject alternative name the peer's certificate must carry. */}}
