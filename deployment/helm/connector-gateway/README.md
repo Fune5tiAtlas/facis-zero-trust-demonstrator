@@ -39,9 +39,11 @@ cut at 15 min at the latest, so the chart refuses 14m30s or more (the channel's 
 `egress.channel.maxConnections` (default 100, an integer from 1 to 127; the chart refuses 0 and 128 or more) is
 the `peer` cluster's circuit breaker (`max_connections`), rendered in this mode only: the attested gateway
 accepts at most 128 connections per role, and Envoy's own default is 1024. Above the threshold a request waits
-for a free connection and then gets 503, instead of a connect left unaccepted until the 15 s timeout. The 128
+in Envoy's queue for a free connection, within the route's 30 s timeout, instead of a connect left unaccepted
+until the 15 s connect timeout. The 128
 are per attested egress: the sum of this value over every zone gateway sending into the same attested egress,
-plus two per gateway (Envoy may exceed the threshold by one connection per worker, and the pod runs two), must
+plus two per gateway (Envoy's documentation bounds its overshoot by one connection per endpoint and connection pool: one
+endpoint, two workers; not measured here), must
 stay at or below 128 (one gateway at the default: 102; kind's proof runs two at 60). The gateway then has no lane
 out of the cluster: `<name>-peer` is not rendered, and `<name>-channel` (NetworkPolicy, hop
 `gateway-to-channel`, owner `sidecar`) is its lane to the attested egress pods (`app.kubernetes.io/name:

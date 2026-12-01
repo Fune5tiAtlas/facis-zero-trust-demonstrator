@@ -192,12 +192,12 @@ chart refuses 14m30s or more. The attested gateway accepts at most 128 connectio
 one is not accepted and waits until the zone gateway's connect timeout. In its channel mode the zone gateway
 caps its connections to the attested egress with the `peer` cluster's circuit breaker (`max_connections`)
 from `egress.channel.maxConnections`, 100 by default; the chart refuses 0 and 128 or more. Above it a
-request waits for a free connection and then gets 503. Envoy can exceed the cap by one connection per worker
-(the pod runs two), and the 128 are per attested egress: the sum of the caps of every zone gateway sending
-into the same attested egress, plus two per gateway, must stay at or below 128 (one gateway at the default:
-102; kind's proof runs two at 60). The retry rule and the presence of the duration and the cap are fixed in the chart's template, not values,
-so
-`scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
+request waits in Envoy's queue for a free connection, within the route's 30 s timeout. Envoy's documentation
+bounds its overshoot of the cap by one connection per endpoint and connection pool (one endpoint, two
+workers: two more; not measured here), and the 128 are per attested egress: the sum of the caps of every
+zone gateway sending into the same attested egress, plus two per gateway, must stay at or below 128 (one
+gateway at the default: 102; kind's proof runs two at 60). The retry rule and the presence of the duration
+and the cap are fixed in the chart's template, not values, so `scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
 on anything but `connect-failure` and `reset-before-request` or more than once (`num_retries` must be
 set, 0 or 1), or whose `peer` cluster has no `max_connection_duration` below 870 s or no `max_connections`
 from 1 to 127.
