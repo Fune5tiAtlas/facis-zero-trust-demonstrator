@@ -588,6 +588,12 @@ rc=0; wfw=$efw writer || rc=$?
 [ "$rc" = 0 ] && last_receipt | jq -e '.outcome == "failure" and .step == "http-404"' >/dev/null \
   && [ "$(estate | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
   && pass "a 404 from the TSPA: a failure receipt naming it, the framework blocked, the pass completed" || fail "404: rc $rc, $(last_receipt), $(tail -3 "$work/writer.err")"
+# The list is recreated, and no commit follows (round 3, item 1): the next pass retries what is outstanding.
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/empty-init.json" "$api/init/json/$efw/trust-list"
+wfw=$efw writer
+[ "$(estate | jq -r .blocked)" = null ] && grep -q '"event":"outstanding-resolved"' "$work/pass.out" \
+  && [ "$(curl -fs "$api/$efw/trust-list" | jq '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == "'"$m_uuid"'")] | length')" = 1 ] \
+  && pass "without a new commit, the outstanding record is published on the next pass; unblocked" || fail "outstanding pass: $(estate | jq -c '{blocked, outstanding}')"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)

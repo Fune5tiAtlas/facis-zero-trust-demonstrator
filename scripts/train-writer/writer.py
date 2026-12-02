@@ -867,10 +867,11 @@ class Writer:
                 if state is None:
                     return 2
             head = self.head()
-            pending = False
+            pending, processed = False, False
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
+                processed = True
                 r, left = self.process(sha, parent, touched, records, work, state.get("outstanding") or {})
                 if r is None:   # D13: not blocked; the checkpoint stays before it, the next pass takes it again
                     pending = True
@@ -885,8 +886,27 @@ class Writer:
                 if r["mapped"]:
                     state["outbox"].append(r)
                 self.cp.save(state)
-            # Blocked, the checkpoint stays on the failed commit: nothing is applied again until a
-            # later commit changes the file or a record, which the next walk from there finds.
+            # Outstanding work is attempted on every pass, new commit or not (P1-1): a refusal that goes
+            # away by itself (a list recreated, a permission granted) must not wait for an unrelated
+            # commit. It is reconciled as the checkpoint's commit has it.
+            out = state.get("outstanding") or {}
+            if not (pending or processed) and (out.get("trust_list") or out.get("components")):
+                sha = state["commit"]
+                parents = self.gh_get(f"/repos/{self.upstream}/commits/{sha}")["parents"]
+                r, left = self.process(sha, parents[0]["sha"] if parents else sha, False, [], work, out)
+                if r is not None:
+                    state["outstanding"] = left
+                    if r["outcome"] == "success":
+                        print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
+                        state["blocked"] = None
+                        if r["mapped"]:
+                            state["outbox"].append(r)   # updates the check run its failure posted
+                        log("outstanding-resolved", commit=sha)
+                    else:
+                        log("outstanding-retry-failed", commit=sha, step=r["step"])
+                    self.cp.save(state)
+            # Blocked, the checkpoint stays on the failed commit: what failed is attempted again on
+            # every pass, and a later commit that changes the file or a record is processed too.
             if state["blocked"]:
                 log("blocked", **state["blocked"])
             elif not pending and state["commit"] != head:
