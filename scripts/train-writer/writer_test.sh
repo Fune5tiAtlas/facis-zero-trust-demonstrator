@@ -461,6 +461,15 @@ lost=$(tail -n +"$((pubs_before + 1))" "$work/state/publish/publications.jsonl" 
   && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["publish", "prune"]' >/dev/null \
   && pass "final: exactly previous ∪ current, the stray value and digest gone (publish the new, then prune keeping the previous)" || fail "final: $(certs TEEM-sha256) $(last_receipt | jq -c .measurements)"
 
+echo "== a record the contract refuses, its values already published (P2-3)"
+jq '. + {extra: "not in the contract"}' "$g/gateway.json" > "$work/extra.json" && cp "$work/extra.json" "$g/gateway.json"
+ucommit "A record with a key the contract does not have"
+last_receipt | jq -e '.outcome == "failure" and .step == "record-refused" and (.measurements[0].detail | test("measurement-record.v1"))' >/dev/null \
+  && [ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "refused although nothing was to be written: the framework blocked" || fail "unvalidated record: $(last_receipt | jq -c .measurements)"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+[ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the revert: $(last_receipt | jq -c .measurements)"
+
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)
 for i in $(seq 1 201); do git -C "$work/upstream" commit -q --allow-empty -m "Filler $i"; done

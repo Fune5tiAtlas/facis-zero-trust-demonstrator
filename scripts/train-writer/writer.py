@@ -88,10 +88,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 RECONCILE = os.path.join(ROOT, "scripts", "train-trust-list", "reconcile.sh")
 PUBLISH = os.path.join(ROOT, "scripts", "train-publish", "publish.sh")
+MEASUREMENT_SCHEMA = os.path.join(ROOT, "docs", "contracts", "measurement-record.v1.schema.json")
+DATE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
 # publish.sh's UUID of a measurement entry: uuid5(PUBLISH_NS, "<zone>/<component>").
 PUBLISH_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
-from desired_state import TEMPLATE_PATH, entry_uuid, is_managed, live_entries, marker, render_entry, sti_of  # noqa: E402
+from desired_state import TEMPLATE_PATH, entry_uuid, is_managed, live_entries, marker, render_entry, schema_errors, sti_of  # noqa: E402
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
@@ -453,7 +455,18 @@ class Writer:
                 raise ValueError(f"{path} is not JSON") from None
             if not isinstance(rec, dict) or (rec.get("zone"), rec.get("component")) != (zone, comp):
                 raise ValueError(f"{path}: the record's zone and component are not its path's")
+            # The contract, always: also when the entry already holds the record's values and nothing
+            # is written, and at bootstrap.
+            with open(MEASUREMENT_SCHEMA, encoding="utf-8") as f:
+                errs = schema_errors(json.load(f), rec)
+            produced = (rec.get("source") or {}).get("producedAt") if isinstance(rec.get("source"), dict) else None
+            if produced is not None and not (isinstance(produced, str) and DATE_TIME.fullmatch(produced)):
+                errs.append("$.source.producedAt: not a date-time")
+            if errs:
+                raise ValueError(f"{path} does not satisfy measurement-record.v1: " + "; ".join(errs[:5]))
             out.append(rec)
+        if out[0] and out[1] and out[0].get("serviceTypeIdentifier") != out[1].get("serviceTypeIdentifier"):
+            raise ValueError(f"{comp}.json and {comp}.previous.json name different serviceTypeIdentifiers")
         return tuple(out)
 
     def entry_values(self, lst, zone, comp):
@@ -515,9 +528,6 @@ class Writer:
             return {**out, "ok": ok}
         if cur is None:
             out.update(outcome="record-refused", detail=f"{comp}.previous.json without {comp}.json")
-            return {**out, "ok": False}
-        if prev and prev.get("serviceTypeIdentifier") != cur.get("serviceTypeIdentifier"):
-            out.update(outcome="record-refused", detail="current and previous name different serviceTypeIdentifiers")
             return {**out, "ok": False}
         try:
             want = self.wanted((cur, prev))
