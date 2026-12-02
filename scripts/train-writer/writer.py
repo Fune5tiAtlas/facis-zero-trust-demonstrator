@@ -232,19 +232,29 @@ def resolve(host, port, left):
     return got["infos"]
 
 
-def connect(host, port, left, secure, ctx):
-    """A socket connected to host:port within what is left of the call, TLS included for https."""
+def connect(host, port, left, secure, ctx, hold=lambda sock: None):
+    """A socket connected to host:port within what is left of the call, TLS included for https. Each
+    socket is handed to hold() before it is used, so the call's deadline timer can shut it down during
+    the TCP connect and the TLS handshake alike. A family the kernel refuses (no IPv6) moves on to the
+    next address."""
     error = OSError(f"no address for {host}")
     for family, kind, proto, _, address in resolve(host, port, left):
-        sock = socket.socket(family, kind, proto)
+        sock = None
         try:
+            sock = socket.socket(family, kind, proto)
+            hold(sock)
             sock.settimeout(left())
             sock.connect(address)
             if secure:
-                sock = (ctx or ssl.create_default_context()).wrap_socket(sock, server_hostname=host)
+                sock = (ctx or ssl.create_default_context()).wrap_socket(
+                    sock, server_hostname=host, do_handshake_on_connect=False)
+                hold(sock)
+                sock.settimeout(left())
+                sock.do_handshake()
             return sock
         except OSError as e:
-            sock.close()
+            if sock is not None:
+                sock.close()
             error = e
     raise error
 
@@ -320,7 +330,7 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
     timer.daemon = True
     timer.start()
     try:
-        sock = held["sock"] = connect(u.hostname, port, left, secure, ctx)
+        sock = held["sock"] = connect(u.hostname, port, left, secure, ctx, hold=lambda s: held.__setitem__("sock", s))
         conn.sock = sock   # the connection sends on this socket and opens none of its own
         if deadline is not None and time.monotonic() >= deadline:
             raise NotLeader("the write deadline passed before the request was sent")

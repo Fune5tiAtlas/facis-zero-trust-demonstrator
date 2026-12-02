@@ -94,8 +94,8 @@ check(closed, "the connection closed with the call: the server's next drop fails
 original = writer.connect
 
 
-def slow_connect(*a):
-    sock = original(*a)
+def slow_connect(*a, **k):
+    sock = original(*a, **k)
     time.sleep(1.0)
     return sock
 
@@ -248,6 +248,61 @@ got = outcome(lambda: writer.http("PUT", f"{base}/flaky", {}, retry=True, timeou
 writer.socket.getaddrinfo = real_getaddrinfo
 check(failures_left["n"] == 0 and got == "done" and "/flaky" in seen,
       f"EAI_AGAIN twice, then an answer: asked again, the call answered ({got})")
+
+# A TLS handshake that never completes, though every read gets a byte: a record header announcing 16 KiB,
+# then its body one byte every 0.1 s. Only the call's total deadline ends it.
+class SlowHandshake(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            self.request.recv(65536)   # the ClientHello
+            self.request.sendall(bytes([0x16, 0x03, 0x03, 0x40, 0x00]))
+            for _ in range(60):
+                self.request.sendall(b"\x00")
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+
+class SlowConnect(writer.socket.socket):   # a TCP connect that takes 0.4 s of the 0.5 s budget
+    def connect(self, address):
+        time.sleep(0.4)
+        super().connect(address)
+
+
+hs = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlowHandshake)
+hs.daemon_threads = True
+threading.Thread(target=hs.serve_forever, daemon=True).start()
+plain_socket = writer.socket.socket
+writer.socket.socket = SlowConnect
+try:
+    start = time.monotonic()
+    got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{hs.server_address[1]}/", raw=True, retry=False, timeout=0.5))
+    took = time.monotonic() - start
+finally:
+    writer.socket.socket = plain_socket
+check(got == "timeout" and took < 0.7,
+      f"a slow TCP connect then a handshake fed byte by byte, together within the 0.5 s total timeout ({got} after {took:.2f} s)")
+
+# A kernel without IPv6: the first address's socket cannot be created; the IPv4 one is used.
+real_socket, real_resolve = writer.socket.socket, writer.resolve
+
+
+def no_ipv6(family=writer.socket.AF_INET, *a, **k):
+    if family == writer.socket.AF_INET6:
+        raise OSError(97, "Address family not supported by protocol")
+    return real_socket(family, *a, **k)
+
+
+def v6_first(host, port, left):
+    return [(writer.socket.AF_INET6, writer.socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0))] + real_resolve(host, port, left)
+
+
+writer.socket.socket, writer.resolve = no_ipv6, v6_first
+try:
+    got = outcome(lambda: writer.http("PUT", f"{base}/v4", {}, retry=False, timeout=2))
+finally:
+    writer.socket.socket, writer.resolve = real_socket, real_resolve
+check(got == "done" and "/v4" in seen, f"an address family the kernel refuses moves on to the next address ({got})")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
