@@ -80,7 +80,7 @@ No token, key or secret reaches any output. Standard library only.
 """
 import base64
 import hashlib
-from http.client import HTTPException
+from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
 import io
 import json
 import os
@@ -90,7 +90,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import threading
 import time
 import urllib.error
 import urllib.parse
@@ -197,13 +196,15 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None):
-    """One HTTP call, connection, request and the whole answer within timeout seconds (a server that
-    answers drop by drop is abandoned at timeout, not kept for a socket timeout per drop). With retry,
-    a transport failure is asked again (D13). By default only a read (GET) is asked again: a write
-    whose answer was lost may have run, so it is retried, if at all, by a caller that can tell
-    (retry=True for an idempotent one: a login, a token). deadline: a monotonic time checked right
-    before the request is sent; past it, NotLeader and nothing is sent (the lease's write deadline)."""
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None, hops=5):
+    """One HTTP call, in the calling thread, connection, request and the whole answer within timeout
+    seconds: the socket's timeout is what is left of it before the connection and before every read,
+    and past it the connection is closed (a server answering drop by drop is abandoned at timeout).
+    Nothing of the call outlives it. With retry, a transport failure is asked again (D13); by default
+    only a read (GET) is: a write whose answer was lost may have run, so it is retried, if at all, by a
+    caller that can tell (retry=True for an idempotent one: a login, a token). deadline: a monotonic
+    time checked after the connection, immediately before the request is sent; past it, NotLeader and
+    nothing is sent (the lease's write deadline)."""
     if retry is None:
         retry = method == "GET"
     if retry:
@@ -212,27 +213,55 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
         hdrs["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
-    got = {}
+    u = urllib.parse.urlsplit(url)
+    end = time.monotonic() + timeout
 
-    def call():
-        try:
-            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-                got["payload"] = r.read()
-        except BaseException as e:   # handed to the caller's thread
-            got["error"] = e
-    worker = threading.Thread(target=call, daemon=True)
-    if deadline is not None and time.monotonic() >= deadline:
-        raise NotLeader("the write deadline passed before the request was sent")
-    worker.start()
-    worker.join(timeout)
-    if worker.is_alive():   # abandoned: the thread ends at its socket timeout and sends nothing more
-        raise TimeoutError(f"no complete answer within {timeout} s from {urllib.parse.urlsplit(url)._replace(query='').geturl()}")
-    if isinstance(got.get("error"), urllib.error.HTTPError):
-        raise HTTPFailure(got["error"].code, url) from None
-    if "error" in got:
-        raise got["error"]
-    payload = got["payload"]
+    def left():
+        rest = end - time.monotonic()
+        if rest <= 0:
+            raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}")
+        return rest
+    if u.scheme == "https":
+        conn = HTTPSConnection(u.hostname, u.port, timeout=left(), context=ctx)
+    else:
+        conn = HTTPConnection(u.hostname, u.port, timeout=left())
+    resp = None
+    try:
+        conn.connect()
+        if deadline is not None and time.monotonic() >= deadline:
+            raise NotLeader("the write deadline passed before the request was sent")
+        sock = conn.sock
+        sock.settimeout(left())
+        conn.request(method, (u.path or "/") + (f"?{u.query}" if u.query else ""), body=data, headers=hdrs)
+        sock.settimeout(left())
+        # Read from the connection's own socket, which only the finally below closes (getresponse
+        # would close it early on a response that ends the connection).
+        resp = HTTPResponse(sock, method=method)
+        resp.begin()
+        chunks = []
+        while True:
+            sock.settimeout(left())
+            chunk = resp.read1(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except socket.timeout as e:   # one name for the timeout, whichever Python (3.9's is not TimeoutError)
+        raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}: {e}") from None
+    finally:
+        if resp is not None:
+            resp.close()
+        conn.close()
+    location = resp.getheader("Location")
+    if method == "GET" and resp.status in (301, 302, 303, 307, 308) and location and hops > 0:
+        # Followed within what is left of the same timeout (GitHub's archive answers with a redirect to
+        # codeload.github.com); the credentials go only to the host they were meant for.
+        target = urllib.parse.urljoin(url, location)
+        same = urllib.parse.urlsplit(target).netloc == u.netloc
+        return http("GET", target, None, {k: v for k, v in hdrs.items() if same or k.lower() != "authorization"},
+                    raw, ctx, False, left(), deadline, hops - 1)
+    if resp.status >= 400:
+        raise HTTPFailure(resp.status, url)
+    payload = b"".join(chunks)
     return payload if raw else json.loads(payload or b"null")
 
 
