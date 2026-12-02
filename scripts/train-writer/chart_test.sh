@@ -181,7 +181,8 @@ allowed "github.com" https://github.com/
 allowed "codeload.github.com" https://codeload.github.com/
 refusedp "example.com" https://example.com/
 refusedp "raw.githubusercontent.com" https://raw.githubusercontent.com/
-refusedp "www.github.com (not in the list)" https://www.github.com/
+# Not www.github.com: it is a CNAME of github.com, so it lands on github.com's own (allowed) addresses.
+refusedp "docs.github.com (not in the list; its own addresses)" https://docs.github.com/
 refusedp "another port of an allowed pod (CoreDNS's metrics)" "http://$(kubectl -n kube-system get pod -l k8s-app=kube-dns -o jsonpath='{.items[0].status.podIP}'):9153/metrics"
 # A listener in another namespace, from the same image: refused from the writer; and the writer's own
 # listener is not reachable from it.
