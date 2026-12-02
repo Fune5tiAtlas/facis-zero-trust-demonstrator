@@ -579,6 +579,12 @@ the Helm it builds from source is back under the gate. The TSPA image carries on
 dependencies of the upstream TRAIN trust-framework manager inside its WAR, expiring the same day; the
 Tomcat it runs on and its operating system packages stay under the gate.
 
+A finding that does not apply can instead be stated, one CVE and one exact package version at a time,
+in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, which lists what it
+suppressed. The TCR image (deployment/docker/tcr) states three Spring Framework 6.2.19 CVEs, fixed only in
+Spring Framework 7, `not_affected`, each with the reason the TCR does not reach the code; a version
+change makes the statements stop matching.
+
 ## Repository protection and least privilege
 
 The demonstrator applies its own zero-trust posture to the delivery machine (ZT-56): nothing reaches
