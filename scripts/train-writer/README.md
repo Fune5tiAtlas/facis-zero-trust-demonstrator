@@ -123,21 +123,33 @@ compare-and-swap on its `resourceVersion`:
   ends (`not-leader`) and its in-memory state is discarded; the next pass starts from the checkpoint as
   the API serves it.
 
-Each renewal at local time *r* sets a **write deadline** *r* + `L` − `S` − `T`, where `L` is the lease
+Each renewal at local time *r* sets a **write deadline** *r* + `L` − `S` − `T` − `P`: `L` the lease
 duration (`TRAIN_WRITER_LEASE_SECONDS`, 120), `S` the clock-skew margin (`TRAIN_WRITER_SKEW_SECONDS`,
-30) and `T` the request timeout of one TSPA write (`TRAIN_WRITER_REQUEST_TIMEOUT`, 15): 75 s by
-default. No TSPA write starts at or after it: the writer passes it to the scripts as
-`TRAIN_WRITE_DEADLINE` (epoch seconds), and `reconcile.sh` and `publish.sh` refuse to start a write
-past it (outcome `lease-deadline`, which ends the pass); every call of theirs and every re-signing
-write is bounded by `T`. A writer refuses to start unless `L` > `S` + `T`.
+30), `T` the request timeout (`TRAIN_WRITER_REQUEST_TIMEOUT`, 15) and `P` the pause margin
+(`TRAIN_WRITER_PAUSE_SECONDS`, 5): 70 s by default. The deadline is checked immediately before every
+TSPA send, with nothing slow in between: in `reconcile.sh` and `publish.sh` (`TRAIN_WRITE_DEADLINE`,
+epoch seconds; the check is the last thing before `curl`, outcome `lease-deadline`, which ends the
+pass) and in the writer's own requests (inside its one HTTP call, right before the request leaves). Each
+request, connection, sending and the whole answer included, is abandoned at `T` (`curl --max-time`;
+the writer's call bounds the request as a whole, a server answering drop by drop included). A writer
+refuses to start unless `L` > `S` + `T` + `P`.
 
-**The guarantee.** Every write of a writer ends before *r* + `L` − `S` on its clock. Another writer
-takes the Lease only when its own clock reads at least *r* + `L` (the renewal time it reads plus the
-duration). So no two writers' TSPA writes overlap, **provided** (1) no two nodes' clocks differ by more
-than `S`, and (2) every request completes, or is abandoned by its client, within `T`. A write that the
-network delivers to the TSPA after its client gave up (beyond `T`) is outside the guarantee; so is a
-clock that jumps. Checkpoint writes are protected twice: by the renewal before them and by the
-ConfigMap's own `resourceVersion`.
+**The guarantee, exactly.** This is **mutual exclusion by lease, not fencing**. A renewal at *r* lets the
+writer start sends until *r* + `L` − `S` − `T` − `P`; another writer takes the Lease only when its own
+clock reads at least *r* + `L`. The TSPA therefore never receives two writers' requests in overlap,
+**provided**:
+
+1. no two nodes' clocks differ by more than `S`;
+2. the writer process is not suspended for longer than `P` between a deadline check and the send it
+   guards;
+3. the TSPA executes or discards every request within `T` of receiving it. A client that gives up at
+   `T` does not cancel a request the server is still executing: abandoning it on the client side alone
+   is not enough.
+
+A clock that jumps, a longer stall, or a TSPA that holds a request longer than `T` falls outside the
+guarantee. **The only complete fix is fencing at the TSPA** (a version or precondition on its writes,
+which it does not have): recorded as an open item for the TSPA's owner. Checkpoint writes are
+protected twice: by the renewal immediately before them and by the ConfigMap's own `resourceVersion`.
 
 ## Limits (D15)
 
