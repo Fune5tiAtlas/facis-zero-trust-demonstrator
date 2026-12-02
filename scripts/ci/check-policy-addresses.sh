@@ -14,10 +14,15 @@
 # two gateway charts, connector-gateway and atls-gateway (and with --edge-manifest), two hops that
 # leave the mesh are declared as EDGE lines instead of failing, and only in the exact shape those
 # charts render: the egress-only CiliumNetworkPolicy annotated ztd.facis.io/connector-hop:
-# gateway-to-peer (one /32 to the peer zone's entry, TCP ports, selected by service account) and the
+# gateway-to-peer (one /32 to the peer zone's entry, TCP ports, selected by service account, and by
+# the egress role's label app.kubernetes.io/component: egress or by nothing else) and the
 # ingress-only NetworkPolicy annotated outside-to-entry (ipBlock sources and TCP ports only); both
 # carry ztd.facis.io/connector-route, and only their address fields are excused. ZT-25 governs the
-# mesh; these two hops are outside it.
+# mesh; these two hops are outside it. A render in which any route policy carries
+# ztd.facis.io/connector-mode (connector-gateway's channel modes: the Envoy behind or in front of the
+# attested channel) has no edge hop: nothing in it is excused. The composed render of each zone of the
+# attested-channel composition (deployment/helm/ztd/ci/composition/, render_composition of
+# scripts/ci/render-zones.sh) is checked as a zone is, the attested gateway's release as an edge chart.
 # The component charts the
 # zone render does not cover (every chart under deployment/helm/ with a ci/values.yaml, except ztd,
 # zone-policy and ztd-openbao) are scanned too, rendered with ci/values.yaml and with each
@@ -108,12 +113,13 @@ def walk(node, path, found):
             found.append(f"address {a} at {path.rstrip('.')}")
 def hop_of(d):
     return ((d.get("metadata") or {}).get("annotations") or {}).get("ztd.facis.io/connector-hop")
-def edge_fields(d):
+def edge_fields(d, channel=False):
     """The address findings a gateway edge hop may carry, and only those; empty unless this scan is
-    of a gateway chart's own render (connector-gateway or atls-gateway, EDGE_HOPS=1) and the policy
+    of a gateway chart's own render (connector-gateway or atls-gateway, EDGE_HOPS=1) in a direct mode
+    (channel false: no route policy of the file carries ztd.facis.io/connector-mode) and the policy
     has exactly the shape those charts render for that hop (ZT-25 covers the mesh; these two hops
     leave it)."""
-    if os.environ.get("EDGE_HOPS") != "1":
+    if os.environ.get("EDGE_HOPS") != "1" or channel:
         return set()
     ann = (d.get("metadata") or {}).get("annotations") or {}
     spec, hop = d.get("spec") or {}, hop_of(d)
@@ -126,7 +132,8 @@ def edge_fields(d):
             isinstance(p, dict) and set(p) == {"port", "protocol"} and p["protocol"] == "TCP" and one_port(p["port"]) for p in ports)
     if hop == "gateway-to-peer" and d.get("kind") == "CiliumNetworkPolicy" and set(spec) == {"endpointSelector", "egress"}:
         sel, eg = spec["endpointSelector"], spec["egress"]
-        if not (sel == {"matchLabels": {"io.cilium.k8s.policy.serviceaccount": (sel.get("matchLabels") or {}).get("io.cilium.k8s.policy.serviceaccount")}}
+        account = {"io.cilium.k8s.policy.serviceaccount": ((sel or {}).get("matchLabels") or {}).get("io.cilium.k8s.policy.serviceaccount")}
+        if not (sel in ({"matchLabels": account}, {"matchLabels": {**account, "app.kubernetes.io/component": "egress"}})
                 and isinstance(eg, list) and len(eg) == 1 and set(eg[0]) == {"toCIDR", "toPorts"}):
             return set()
         cidr, tp = eg[0]["toCIDR"], eg[0]["toPorts"]
@@ -159,6 +166,8 @@ for f in files:
         print(f"FAIL {label}: {release}: the rendering cannot be read: {e}")
         bad += 1
         continue
+    channel = any(isinstance(d, dict) and ((d.get("metadata") or {}).get("annotations") or {}).get("ztd.facis.io/connector-mode")
+                  for d in docs)
     for d in docs:
         if not isinstance(d, dict) or d.get("kind") not in KINDS:
             continue
@@ -167,8 +176,8 @@ for f in files:
         name = f"{d['kind']} {meta.get('namespace', '<cluster>')}/{meta.get('name')}"
         found = []
         walk(d, "", found)
-        found = [w for w in found if w not in edge_fields(d)]
-        if not found and edge_fields(d):
+        found = [w for w in found if w not in edge_fields(d, channel)]
+        if not found and edge_fields(d, channel):
             print(f"EDGE {label}: {release} {name}: declared Connector edge hop {hop_of(d)}")
             continue
         for what in found:
@@ -193,12 +202,17 @@ case ${1:-} in -*) echo "unknown option: $1" >&2; exit 2;; esac
 
 zones=("$@")
 [ ${#zones[@]} -gt 0 ] || mapfile -t zones < <(default_zones "$umbrella")
+# The composition's zones, in the default run only (zone files given name zones only).
+compositions=()
+[ $# -gt 0 ] || mapfile -t compositions < <(composition_zones "$umbrella")
 
 failures=0
-for zone in "${zones[@]}"; do
+for zone in "${zones[@]}" ${compositions[@]+"${compositions[@]}"}; do
   label=${zone#"$root"/}
   [ -f "$zone" ] || { echo "FAIL $label: no such zone file"; failures=$((failures + 1)); continue; }
-  if ! render_zone "$root" "$zone" "$work/$(printf '%s' "$label" | tr '/' '_')"; then
+  render=render_zone
+  case $zone in "$umbrella"/ci/composition/*) render=render_composition ;; esac
+  if ! $render "$root" "$zone" "$work/$(printf '%s' "$label" | tr '/' '_')"; then
     echo "FAIL $label: $render_error"
     failures=$((failures + 1)); continue
   fi

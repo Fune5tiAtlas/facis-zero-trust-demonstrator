@@ -5,6 +5,7 @@
 {{- if and (not $v.ingress.enabled) (not $v.egress.enabled) -}}{{ fail "at least one of ingress.enabled and egress.enabled: a release without a role serves nothing" }}{{- end -}}
 {{- include "atls-gateway.port" (list "healthPort" $v.healthPort) -}}
 {{- if hasKey $v.podAnnotations "proxy.istio.io/config" -}}{{ fail "podAnnotations: proxy.istio.io/config is refused at admission in a plane namespace (zone-policy)" }}{{- end -}}
+{{- if hasKey $v.podAnnotations "sidecar.istio.io/proxyImage" -}}{{ fail "podAnnotations: sidecar.istio.io/proxyImage is refused at admission in a plane namespace (zone-policy); a namespace's own proxy runtime comes from the injector" }}{{- end -}}
 {{- if not $v.tlsSecret -}}{{ fail "tlsSecret is required: the gateway's zone certificate" }}{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $v.trustCaCert) -}}{{ fail "trustCaCert must hold the PEM CA certificate(s) of the zones' gateway certificates" }}{{- end -}}
 {{- if not (regexMatch "^[^:/ ]+:[0-9]{1,5}$" $v.cmcd.address) -}}{{ fail "cmcd.address must be host:port of the zone's cmcd" }}{{- end -}}
@@ -28,11 +29,21 @@
 {{- if $v.ingress.enabled -}}
 {{- include "atls-gateway.identity" (list "ingress.peerIdentity" $v.ingress.peerIdentity) -}}
 {{- if or (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
+{{- if gt (len $v.ingress.sourceRanges) 8 -}}{{ fail (printf "ingress.sourceRanges: %d ranges, at most 8: the list names the peer zone's egress addresses, and every range is a rule at the balancer and in the entry's lane" (len $v.ingress.sourceRanges)) }}{{- end -}}
+{{- range $v.ingress.sourceRanges -}}{{- include "atls-gateway.sourceRange" . -}}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.port" $v.ingress.port) -}}
 {{- include "atls-gateway.port" (list "ingress.upstream.port" $v.ingress.upstream.port) -}}
+{{- if not (has (toString ($v.ingress.upstream.protocol | default "tcp")) (list "tcp" "tls")) -}}{{ fail "ingress.upstream.protocol must be tcp or tls: the upstream port is opaque to the sidecar (tcp-…, tls-… or https…), never http or grpc" }}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.service.port" $v.ingress.service.port) -}}
 {{- if not (has $v.ingress.service.type (list "LoadBalancer" "NodePort" "ClusterIP")) -}}{{ fail "ingress.service.type must be LoadBalancer, NodePort or ClusterIP" }}{{- end -}}
-{{- if not (has $v.ingress.service.externalTrafficPolicy (list "Local" "Cluster")) -}}{{ fail "ingress.service.externalTrafficPolicy must be Local or Cluster" }}{{- end -}}
+{{- if ne (toString $v.ingress.service.externalTrafficPolicy) "Local" -}}{{ fail "ingress.service.externalTrafficPolicy must be Local: Cluster rewrites the source of a connection that crossed nodes to a node's address, which the entry's lane would then have to admit" }}{{- end -}}
+{{- with $v.ingress.service.loadBalancerIP -}}
+{{- if ne $v.ingress.service.type "LoadBalancer" -}}{{ fail "ingress.service.loadBalancerIP is for a LoadBalancer Service only" }}{{- end -}}
+{{- include "atls-gateway.ipv4" (list "ingress.service.loadBalancerIP" . "an IPv4 address") -}}
+{{- end -}}
+{{- /* A string "false" is truthy in a template and would render a DaemonSet. */ -}}
+{{- if not (or (kindIs "bool" $v.ingress.perNode) (kindIs "invalid" $v.ingress.perNode)) -}}{{ fail (printf "ingress.perNode must be true or false, not the %s %q%s" (kindOf $v.ingress.perNode) (toString $v.ingress.perNode) (ternary " (--set-string makes a string)" "" (kindIs "string" $v.ingress.perNode))) }}{{- end -}}
+{{- if and $v.ingress.perNode (not (empty $v.nodeSelector)) -}}{{ fail "ingress.perNode with a nodeSelector is refused: under externalTrafficPolicy Local the nodes it leaves out drop their share of the calls" }}{{- end -}}
 {{- end -}}
 {{- if $v.egress.enabled -}}
 {{- if not $v.trustDomain -}}{{ fail "trustDomain is required for the egress role" }}{{- end -}}
@@ -42,7 +53,7 @@
 {{- end -}}
 {{- $p := $v.egress.peer -}}
 {{- if not $p.name -}}{{ fail "egress.peer.name is required" }}{{- end -}}
-{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" $p.address) -}}{{ fail "egress.peer.address must be the peer ingress's IPv4 address" }}{{- end -}}
+{{- include "atls-gateway.ipv4" (list "egress.peer.address" $p.address "the peer ingress's IPv4 address") -}}
 {{- include "atls-gateway.identity" (list "egress.peer.identity" $p.identity) -}}
 {{- include "atls-gateway.port" (list "egress.port" $v.egress.port) -}}
 {{- include "atls-gateway.port" (list "egress.peer.port" $p.port) -}}
@@ -54,6 +65,48 @@
 {{- $name := index . 0 -}}{{- $p := toString (index . 1) -}}
 {{- if not (regexMatch "^[1-9][0-9]{0,4}$" $p) -}}{{ fail (printf "%s must be one TCP port, 1-65535" $name) }}{{- end -}}
 {{- if gt (atoi $p) 65535 -}}{{ fail (printf "%s must be one TCP port, 1-65535" $name) }}{{- end -}}
+{{- end -}}
+
+{{/* An IPv4 address: four octets 0-255, not 0.0.0.0. */}}
+{{- define "atls-gateway.ipv4" -}}
+{{- $name := index . 0 -}}{{- $a := toString (index . 1) -}}{{- $what := index . 2 -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- if or (not (regexMatch (printf "^%s(\\.%s){3}$" $octet $octet) $a)) (eq $a "0.0.0.0") -}}{{ fail (printf "%s must be %s (four octets 0-255, not 0.0.0.0)" $name $what) }}{{- end -}}
+{{- with include "atls-gateway.unroutable" $a -}}{{ fail (printf "%s: %s is %s, never a peer's address" $name $a .) }}{{- end -}}
+{{- end -}}
+
+{{/* The ranges no peer zone's address is in, named for an IPv4 address or a CIDR's network address
+(at most /16 wide, so its first two octets decide): this network (0.0.0.0/8), loopback (127.0.0.0/8),
+link-local (169.254.0.0/16), multicast (224.0.0.0/4), and reserved with the broadcast address
+(240.0.0.0/4). Empty for any other address. */}}
+{{- define "atls-gateway.unroutable" -}}
+{{- $o := splitList "." (toString .) -}}{{- $a := atoi (index $o 0) -}}{{- $b := atoi (index $o 1) -}}
+{{- if eq $a 0 -}}in 0.0.0.0/8 (this network)
+{{- else if eq $a 127 -}}in 127.0.0.0/8 (loopback)
+{{- else if and (eq $a 169) (eq $b 254) -}}in 169.254.0.0/16 (link-local)
+{{- else if and (ge $a 224) (lt $a 240) -}}in 224.0.0.0/4 (multicast)
+{{- else if ge $a 240 -}}in 240.0.0.0/4 (reserved, with the broadcast address 255.255.255.255)
+{{- end -}}
+{{- end -}}
+
+{{/* One source range of the ingress: an IPv4 CIDR no wider than /16. The ingress has 8 handshake slots
+and a silent connection holds one for up to 10 s, so an open or very wide range (0.0.0.0/0, ::/0, a /1)
+lets anyone who reaches it delay or refuse the peer's channels. */}}
+{{- define "atls-gateway.sourceRange" -}}
+{{- $r := toString . -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- if not (regexMatch (printf "^%s(\\.%s){3}/(1[6-9]|2[0-9]|3[0-2])$" $octet $octet) $r) -}}{{ fail (printf "ingress.sourceRanges: %s must be an IPv4 CIDR no wider than /16 (the peer zone's egress address, e.g. 192.0.2.10/32): an open range lets anyone hold the ingress's 8 handshake slots" $r) }}{{- end -}}
+{{- /* Host bits set (192.0.2.10/24): the reader cannot tell whether one address or the network was
+meant, so the network form is required. */ -}}
+{{- $parts := splitList "/" $r -}}{{- $o := splitList "." (index $parts 0) -}}
+{{- $addr := add (mul (atoi (index $o 0)) 16777216) (mul (atoi (index $o 1)) 65536) (mul (atoi (index $o 2)) 256) (atoi (index $o 3)) -}}
+{{- $size := 1 -}}{{- range until (sub 32 (atoi (index $parts 1)) | int) -}}{{- $size = mul $size 2 -}}{{- end -}}
+{{- $host := mod $addr $size -}}
+{{- if ne (int64 $host) (int64 0) -}}
+{{- $net := sub $addr $host -}}
+{{- fail (printf "ingress.sourceRanges: %s has host bits set; write its network, %d.%d.%d.%d/%s" $r (div $net 16777216) (mod (div $net 65536) 256) (mod (div $net 256) 256) (mod $net 256) (index $parts 1)) -}}
+{{- end -}}
+{{- with include "atls-gateway.unroutable" (index $parts 0) -}}{{ fail (printf "ingress.sourceRanges: %s is %s, never a peer zone's egress address" $r .) }}{{- end -}}
 {{- end -}}
 
 {{/* A peer identity is a URI: the subject alternative name the peer's certificate must carry. */}}

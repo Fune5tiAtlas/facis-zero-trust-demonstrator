@@ -3,6 +3,7 @@
 {{- $portName := ternary "http" "https" $v.egress.enabled }}
 {{- $a := $v.ingress.peerAllowList }}
 {{- $allowList := and $v.ingress.enabled $a.enabled }}
+{{- $behind := and $v.ingress.enabled $v.ingress.behindChannel.enabled }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -112,17 +113,21 @@ kind: Service
 metadata:
   name: {{ $v.name }}
   namespace: {{ .Release.Namespace }}
-  {{- if $v.ingress.enabled }}
+  {{- if and $v.ingress.enabled (not $behind) }}
   # The zone's entry address belongs to this Service: an uninstall leaves it in place.
   annotations: {helm.sh/resource-policy: keep}
   {{- end }}
 spec:
-  {{- if $v.ingress.enabled }}
+  {{- if $behind }}
+  # Behind the channel the zone's public address is the attested ingress's: this entry is in-cluster
+  # only, on the same port as its pod, which the attested ingress dials as its upstream.
+  type: ClusterIP
+  {{- else if $v.ingress.enabled }}
   type: {{ $v.ingress.service.type }}
   {{- end }}
   selector: {app.kubernetes.io/name: {{ $v.name }}}
   ports:
     - name: {{ $portName }}
-      port: {{ ternary $v.egress.port $v.ingress.service.port $v.egress.enabled }}
+      port: {{ ternary $v.ingress.port (ternary $v.egress.port $v.ingress.service.port $v.egress.enabled) $behind }}
       targetPort: {{ $port }}
       protocol: TCP

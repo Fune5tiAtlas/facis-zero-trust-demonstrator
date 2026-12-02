@@ -7,25 +7,61 @@ least one is enabled. Every channel is mutual attestation over TLS 1.3; there is
 one-sided mode and no switch for either.
 
 **Ingress** (`ingress.enabled`): the zone's attested entry. The peer zone's egress reaches
-`ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` Local keeps the
-peer's source address as the lane sees it); each channel is terminated here, its peer's certificate
+`ingress.port` behind a Service of `ingress.service.type` (`externalTrafficPolicy` `Local`, the
+default and the only value the chart accepts, keeps the peer's source address as the lane sees it and sends a
+connection only to a pod on the node it arrived at; the chart refuses `Cluster`, which rewrites the source to a
+node's address for a connection that crossed nodes, so the lane would have to admit node addresses;
+`ingress.service.loadBalancerIP`, empty by default and rendered
+only when set, fixes a LoadBalancer's address, a zone fact set at rollout and never committed); each channel is terminated here, its peer's certificate
 checked for `ingress.peerIdentity` and its evidence verified by the zone's cmcd, and the stream is
 forwarded as it is, bytes intact, to `ingress.upstream` (`name` is both the Service dialled and the
 pods' `app.kubernetes.io/name` label of the network lane; `port` the port of both), whose own rules
 must admit this release's identity (`<trust domain>/ns/<namespace>/sa/atls-gateway`). The upstream's
-Service port must be a TCP port of the mesh (name `tcp-…`, or `appProtocol: tcp`): the bytes carry the
-peer zone's Host header, and an HTTP port would make the ingress's sidecar route by that header. Mesh mutual TLS
+Service port must be opaque to the sidecar: a TCP port (name `tcp-…`, or `appProtocol: tcp`) or a TLS port
+(name `tls-…` or `https…`), never an HTTP one (`http…`, `grpc…`, `appProtocol: http`): the bytes carry the
+peer zone's Host header, and an HTTP port would make the ingress's sidecar route by that header; a TLS
+port is never decrypted by the sidecar. `ingress.upstream.protocol` says which the upstream is, `tcp`
+(default; plain streams) or `tls` (the peer's TLS end to end, as for the Connector's entry behind the
+channel, [Interface for the routing](../../../docs/atls-gateway.md#interface-for-the-routing)); the
+`<name>-upstream` policy carries it (`ztd.facis.io/upstream-protocol`) and the composed render of a zone
+checks it against the upstream's Service. Mesh mutual TLS
 is off on the entry's port only (`<name>-tls`: the channel's own TLS 1.3 and attestation take its
 place); `<name>-public` admits that port; `<name>-entry` is the network lane from
-`ingress.sourceRanges`; `<name>-upstream` the lane to the upstream.
+`ingress.sourceRanges`; `<name>-upstream` the lane to the upstream. A LoadBalancer Service also carries
+`ingress.sourceRanges` as its `loadBalancerSourceRanges`, a second filter on the peer's own address at
+the balancer. It applies to the balancer's address only: a direct connection to a node port is refused by
+the pod-level lane, which under `Local` sees the peer's own address, so `ingress.sourceRanges` lists
+the peer zone's egress address only. The chart refuses a range that is not an IPv4 CIDR or is wider than /16 (`0.0.0.0/0`, `::/0`,
+two `/1`): the ingress has 8 handshake slots, and each silent connection holds one for up to 10 s. It also
+refuses more than 8 ranges, a range with host bits set (`192.0.2.10/24`; the message names the network,
+`192.0.2.0/24`), and a range or a gateway address (`ingress.service.loadBalancerIP`, `egress.peer.address`)
+in `0.0.0.0/8`, loopback `127.0.0.0/8`, link-local `169.254.0.0/16`, multicast `224.0.0.0/4` or
+`240.0.0.0/4` (reserved, with the broadcast address): none of them carries a peer zone's address.
+
+**One ingress pod on every node** (`ingress.perNode`, default `false`). Under `Local` a node without a
+ready ingress pod drops the connections the balancer sends it, and a zone's balancer sends to every node.
+With `ingress.perNode: true` the ingress role is a DaemonSet instead of the one-replica Deployment: the
+same labels, selector, annotations and container, behind the same Service and `<name>-entry` lane, and a
+rolling update with `maxSurge: 1` and `maxUnavailable: 0`, so a node keeps its pod until the new one is
+ready. A new node gets its pod. Each pod has its own 8 handshake slots. The egress role stays a
+Deployment. A zone whose balancer sends to every node sets it; kind's proofs leave it off (each zone has a control
+plane and one worker, and the gateway's pods are pinned to the worker).
+A pod on every node means every node the scheduler may use: the chart refuses `ingress.perNode` with a
+non-empty `nodeSelector` (under `Local` the nodes it leaves out would drop their share of the calls), and a
+`perNode` that is not a boolean (`--set-string ingress.perNode=false` would otherwise render a DaemonSet).
+A tainted node gets no ingress pod either, and under `Local` drops its share of the calls; the chart
+cannot see the nodes, so this is checked at rollout (a ready ingress pod on every node), not refused.
 
 **Egress** (`egress.enabled`): admits the callers of `egress.callers` (their pods' labels at the
 network layer, their service accounts at the mesh layer) on `egress.port`, plain TCP over mesh mutual
 TLS, and carries each stream to the peer zone's ingress at `egress.peer.address`:`egress.peer.port`
 over a channel it originates and attests, the peer's certificate checked for `egress.peer.identity`.
 Its one lane out of the cluster, to that address/32 on that port, is the CiliumNetworkPolicy
-`<name>-peer`, bound to the gateway's service account; the address is a zone fact given at install,
-never committed. `<name>-callers` (NetworkPolicy and AuthorizationPolicy) admit the callers.
+`<name>-peer`, bound to the gateway's service account and to the egress role
+(`app.kubernetes.io/component: egress`), so the ingress pods, which share the account, get no lane out; the
+address is a zone fact given at install, never committed. `<name>-callers` (NetworkPolicy and
+AuthorizationPolicy) admit the callers; the Connector's zone gateway in its channel mode is one
+(`{serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name: ztd-connector-gateway}}`).
 
 **Identity and trust.** The gateway's own certificate is `tlsSecret`, a `kubernetes.io/tls` Secret
 issued by the zone PKI with the URI subject alternative name `spiffe://<zone>/gateway`
@@ -86,7 +122,9 @@ istiod and the lanes to cmcd and to the TCR (the umbrella's); the chart opens no
 ## From the zone file
 
 `scripts/install-zone/install.sh` installs this chart as release `ztd-atls-gateway` when the zone
-file sets `atlsGateway.install: true`, into `atlsGateway.namespace` (the data plane), with
+file sets `atlsGateway.install: true`, into `atlsGateway.namespace` (the data plane; zone B's
+`ztd-m3-b`, beside the entry the ingress forwards to, whose proxy runtime the injector gives every pod
+there: the chart refuses a `sidecar.istio.io/proxyImage` override, which zone-policy refuses), with
 `atlsGateway.values` as this chart's values, `trustDomain` from `zone.trustDomain` and, unless the
 values give it, `attestation.zone` from `deployment/attestation/<zone.name>.json`; `install.sh render
 ztd-atls-gateway` renders it the same way, and the policy checks (`scripts/ci/render-zones.sh`) render
@@ -94,8 +132,12 @@ it for every shipped zone file that sets it. The attester release `ztd-cmcd` is 
 (`cmcd.install`). The two Secrets, `tlsSecret` and the attester's material, are the zone's facts:
 created before the releases, never committed.
 
-`ci/values.yaml` (both roles), `ci/ingress-only-values.yaml`, `ci/no-startup-check-values.yaml`,
-`ci/train-values.yaml` (the TRAIN check over an http origin) and `ci/train-https-values.yaml` (over
-TLS, with the resolver's CA) carry documentation addresses and placeholder material for rendering
-only; `ci/refused/` holds the values the chart refuses. `scripts/verify-atls-gateway/verify.sh --kind` installs two zones on kind and
+`ci/values.yaml` (both roles), `ci/egress-only-values.yaml`, `ci/ingress-only-values.yaml`,
+`ci/no-startup-check-values.yaml`, `ci/train-values.yaml` (the TRAIN check over an http origin),
+`ci/train-https-values.yaml` (over TLS, with the resolver's CA), `ci/tls-upstream-values.yaml` (the
+ingress forwarding to a TLS upstream), `ci/fixed-address-values.yaml` (the ingress's fixed address),
+`ci/per-node-values.yaml` (the ingress as a DaemonSet, `ingress.perNode`) and
+`ci/envoy-caller-values.yaml` (the egress admitting the Connector's zone gateway) carry
+documentation addresses and placeholder material for rendering only; `ci/refused/` holds the
+values the chart refuses. `scripts/verify-atls-gateway/verify.sh --kind` installs two zones on kind and
 proves the channel between them.

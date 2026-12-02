@@ -9,6 +9,7 @@ data:
   {{- if $v.egress.enabled }}
   {{- $p := $v.egress.peer }}
   {{- $name := include "gateway.peerName" . }}
+  {{- $channel := $v.egress.channel.enabled }}
   peer-ca.crt: |
     {{- $p.caCert | trim | nindent 4 }}
   envoy.yaml: |
@@ -22,14 +23,27 @@ data:
                   typed_config:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                     stat_prefix: egress
-                    {{- include "gateway.accessLog" (printf "egress:%s" $p.name) | nindent 20 }}
+                    {{- include "gateway.accessLog" (dict "role" (printf "egress:%s" $p.name) "peer" $name) | nindent 20 }}
                     route_config:
                       virtual_hosts:
                         - name: {{ $p.name | quote }}
                           domains: ["*"]
                           routes:
                             - match: {prefix: "/"}
+                              {{- if $channel }}
+                              # One retry, only when the request never reached the entry: a channel
+                              # refused or not yet open (a connect failure), or a connection reset before
+                              # the request was sent. Never `reset`: a reset after the request was sent
+                              # (the channel cut at the end of the peer's evidence) would deliver it twice.
+                              # The retry policy is the route action's (Envoy has no such field on the route).
+                              route:
+                                cluster: peer
+                                timeout: 30s
+                                host_rewrite_literal: {{ $name | quote }}
+                                retry_policy: {retry_on: "connect-failure,reset-before-request", num_retries: 1}
+                              {{- else }}
                               route: {cluster: peer, timeout: 30s, host_rewrite_literal: {{ $name | quote }}}
+                              {{- end }}
                     http_filters:
                       - name: envoy.filters.http.router
                         typed_config:
@@ -37,13 +51,40 @@ data:
                           suppress_envoy_headers: true
       clusters:
         - name: peer
+          {{- if $channel }}
+          # The attested egress of this namespace, by name: it carries this TLS, unread, to the peer
+          # zone's attested ingress, which delivers it to the peer entry.
+          type: STRICT_DNS
+          connect_timeout: {{ $p.connectTimeout | default "15s" }}
+          load_assignment:
+            cluster_name: peer
+            endpoints:
+              - lb_endpoints:
+                  - endpoint: {address: {socket_address: {address: {{ $v.egress.channel.service | quote }}, port_value: {{ $v.egress.channel.port }}}}}
+          # At most this many connections to the attested egress, which accepts 128 per role (Envoy's default
+          # would be 1024); a request above it waits for a free connection instead of a stalled connect.
+          circuit_breakers:
+            thresholds:
+              - {priority: DEFAULT, max_connections: {{ $v.egress.channel.maxConnections }}}
+          {{- else }}
           type: STATIC
-          connect_timeout: 5s
+          connect_timeout: {{ $p.connectTimeout | default "5s" }}
           load_assignment:
             cluster_name: peer
             endpoints:
               - lb_endpoints:
                   - endpoint: {address: {socket_address: {address: {{ $p.address | quote }}, port_value: {{ $p.port }}}}}
+          {{- end }}
+          {{- $mcd := include "gateway.maxConnectionSeconds" . }}
+          {{- if $mcd }}
+          # Each connection is closed after this duration (once idle; a request in flight finishes), so in
+          # the channel mode it ends before the attested channel under it is cut at 15 minutes.
+          typed_extension_protocol_options:
+            envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+              "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+              common_http_protocol_options: {max_connection_duration: {{ printf "%ss" $mcd }}}
+              explicit_http_config: {http_protocol_options: {}}
+          {{- end }}
           transport_socket:
             name: envoy.transport_sockets.tls
             typed_config:
@@ -101,7 +142,7 @@ data:
                     "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                     stat_prefix: ingress
                     use_remote_address: true
-                    {{- include "gateway.accessLog" "ingress" | nindent 20 }}
+                    {{- include "gateway.accessLog" (dict "role" "ingress") | nindent 20 }}
                     route_config:
                       virtual_hosts:
                         - name: upstream

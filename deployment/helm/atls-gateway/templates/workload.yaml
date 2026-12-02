@@ -11,16 +11,25 @@ automountServiceAccountToken: false
 {{- range $role := list "ingress" "egress" }}
 {{- $r := index $v $role }}
 {{- if $r.enabled }}
+{{- /* ingress.perNode: one ingress pod on every node (externalTrafficPolicy Local drops a connection
+on a node without the pod), its update starting a node's new pod before it stops the old one. */}}
+{{- $perNode := and (eq $role "ingress") (kindIs "bool" $r.perNode) $r.perNode }}
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: {{ ternary "DaemonSet" "Deployment" $perNode }}
 metadata:
   name: {{ $v.name }}-{{ $role }}
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "atls-gateway.podLabels" $role | nindent 4 }}
 spec:
+  {{- if $perNode }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  {{- else }}
   replicas: 1
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/name: atls-gateway
@@ -113,6 +122,14 @@ spec:
   type: {{ $r.service.type }}
   {{- if ne $r.service.type "ClusterIP" }}
   externalTrafficPolicy: {{ $r.service.externalTrafficPolicy }}
+  {{- end }}
+  {{- with $r.service.loadBalancerIP }}
+  loadBalancerIP: {{ . }}
+  {{- end }}
+  {{- if eq $r.service.type "LoadBalancer" }}
+  # The same ranges as the entry's network lane, held again at the balancer on the peer's own
+  # address: a second filter in front of the pod's.
+  loadBalancerSourceRanges: {{ toJson $r.sourceRanges }}
   {{- end }}
   {{- end }}
   selector:

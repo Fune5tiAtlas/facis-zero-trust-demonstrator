@@ -38,6 +38,8 @@ metadata:
     ztd.facis.io/connector-route: attested-ingress
     ztd.facis.io/connector-hop: entry-to-upstream
     ztd.facis.io/l7-owner: sidecar
+    # tcp or tls: the kind of the upstream's opaque port (the composed render checks its Service).
+    ztd.facis.io/upstream-protocol: {{ $i.upstream.protocol | default "tcp" | quote }}
 spec:
   podSelector: {matchLabels: {{ toJson $ingressSel }}}
   policyTypes: [Egress]
@@ -100,8 +102,9 @@ spec:
       ports: [{protocol: TCP, port: {{ $e.port }}}]
 ---
 # The lane out of the cluster is bound to the gateway's service account, not to a label any pod of
-# the namespace can carry. The peer ingress has no identity in this mesh, so the lane names its
-# address, the one external destination of the namespace.
+# the namespace can carry, and to the egress role: the ingress pods share the account and get no lane
+# out. The peer ingress has no identity in this mesh, so the lane names its address, the one external
+# destination of the namespace.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -113,7 +116,7 @@ metadata:
     ztd.facis.io/l7-owner: none
 spec:
   endpointSelector:
-    matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway}
+    matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway, app.kubernetes.io/component: egress}
   egress:
     - toCIDR: [{{ printf "%s/32" $e.peer.address | quote }}]
       toPorts: [{ports: [{port: {{ $e.peer.port | quote }}, protocol: TCP}]}]

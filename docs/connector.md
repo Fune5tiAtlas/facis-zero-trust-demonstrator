@@ -243,6 +243,13 @@ request.
   issuer and the VC's expiry, or `denied` with the reason code.
 - **Caching.** A verified list is kept for `refresh` (default 5 minutes) and never past its VC's
   expiry; a withdrawn peer is refused once the interval has passed.
+- **Behind the attested channel** (`ingress.behindChannel`, the composition of
+  [Zero Trust Connector routing](architecture.md#through-the-attested-channel)): unchanged. The
+  counter-connector's gateway keeps its own TLS to the entry end to end, and the attested gateways
+  carry those bytes without terminating or reading them, so the client certificate the entry verifies
+  and the allow list decides on is the counter-connector's own, with the same reason codes. The
+  attested channel's identity and evidence checks (and the TRAIN measurement check at its handshake,
+  when it lands) come on top of this decision, not in place of it.
 
 `scripts/verify-train-allow-list/verify.sh` proves it on local Docker services with our TSPA image:
 a listed counter-connector served, an unlisted one refused, a withdrawn one refused, and every one

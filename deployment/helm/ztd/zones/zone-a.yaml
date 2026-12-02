@@ -184,3 +184,16 @@ tenants:
       policyRevision: zone-a-tenants-v1
       networkPolicy: {istiod: {enabled: true}}
       podAnnotations: {sidecar.istio.io/nativeSidecar: "true"}
+
+# The attested-channel gateway (docs/atls-gateway.md): zone A originates the channel to zone B, in the
+# data plane beside the Connector's zone gateway, which sends its TLS into it in its channel mode
+# (deployment/helm/connector-gateway, egress.channel). Installed at the rollout of the composition, not
+# before (docs/environments/osc.md, "The attested channel between the zones"). What moves then: zone
+# B's entry address, today egress.peer.address of the zone gateway's release, becomes egress.peer.address
+# of this release's egress (the attested ingress's address, given at install, never committed); the zone
+# gateway's release takes egress.channel.enabled and egress.peer.serverName instead, only at the cutover,
+# right after zone B's ztd-edge moves behind the channel, never before (a direct ztd-edge cannot be reached
+# through the channel).
+atlsGateway:
+  install: false
+  namespace: ztd-data

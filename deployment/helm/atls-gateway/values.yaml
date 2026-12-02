@@ -13,7 +13,8 @@ image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/atls-gate
 # The zone's SPIFFE trust domain: the callers' principals (egress role).
 trustDomain: ""
 nodeSelector: {}
-# Per-pod annotations (the injected images' overrides an admission-labelled namespace needs).
+# Per-pod annotations other than an injected image: the injected proxy's image comes from the injector
+# (mesh.namespaceProxyImages), and no image-override annotation is admitted in a plane namespace.
 podAnnotations: {}
 resources:
   requests: {cpu: 50m, memory: 64Mi}
@@ -81,15 +82,36 @@ ingress:
   peerIdentity: ""
   # The in-zone upstream every stream goes to: `name` is both the Service the ingress dials and
   # the value of its pods' label app.kubernetes.io/name (the network lane), `port` the port of both.
-  # The Service port must be a TCP port of the mesh (name tcp-…): the forwarded bytes carry the peer
-  # zone's Host header, and an HTTP port would have the sidecar route by it.
-  upstream: {name: "", port: 8080}
-  # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned). Local
-  # keeps the peer's source address as the entry's network lane sees it (sourceRanges); Cluster lets
-  # any node forward and rewrites the source to the node's.
-  service: {type: LoadBalancer, port: 443, nodePort: 0, externalTrafficPolicy: Local}
-  # Where the entry accepts connections from (the Service's network lane), required.
+  # The Service port must be opaque to the sidecar: a TCP port (name tcp-…) or a TLS port (name
+  # tls-… or https…), never an HTTP one (http…, grpc…, or appProtocol http): the forwarded bytes
+  # carry the peer zone's Host header, and an HTTP port would have the sidecar route by it. A TLS
+  # port is never decrypted by the sidecar. `protocol` says which of the two the upstream is: tcp
+  # (plain streams, e.g. an echo) or tls (the peer's TLS, end to end, e.g. the Connector's entry
+  # behind the channel); the composed render of a zone checks it against the upstream's Service.
+  upstream: {name: "", port: 8080, protocol: tcp}
+  # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned).
+  # externalTrafficPolicy is Local, and the chart refuses Cluster: Local keeps the peer's source address
+  # as the entry's network lane sees it (sourceRanges) and drops a connection on a node without a ready
+  # ingress pod (perNode below); Cluster would rewrite the source to a node's address for a connection
+  # that crossed nodes. A LoadBalancer Service carries sourceRanges as its loadBalancerSourceRanges too,
+  # a second filter on the peer's own address at the balancer.
+  # loadBalancerIP: the fixed address the zone's balancer gives this Service (LoadBalancer only), a zone
+  # fact set at rollout and never committed; empty: the balancer assigns one.
+  service: {type: LoadBalancer, port: 443, nodePort: 0, externalTrafficPolicy: Local, loadBalancerIP: ""}
+  # Where the entry accepts connections from, required: at most 8 IPv4 CIDRs, each no wider than /16 and
+  # written as its network (192.0.2.0/24, not 192.0.2.10/24) (the peer zone's egress address; never
+  # 0.0.0.0/0: the ingress has 8 handshake slots and a silent connection holds one for up to 10 s), none in
+  # 0.0.0.0/8, loopback, link-local, multicast or 240.0.0.0/4 (the gateway addresses are refused there
+  # too). The entry's network lane (<name>-entry) and, on a LoadBalancer, the Service's
+  # loadBalancerSourceRanges.
   sourceRanges: []
+  # One ingress pod on every node: a DaemonSet instead of the one-replica Deployment, behind the same
+  # Service and <name>-entry lane; its rolling update starts a node's new pod before it stops the old
+  # one (maxSurge 1, maxUnavailable 0); each pod has its own 8 handshake slots. With Local a node
+  # without a ready pod drops the connections the balancer sends it, so a zone whose balancer sends to
+  # every node sets this; kind (pods pinned to each zone's one worker) leaves it off. A boolean only, and refused with a
+  # nodeSelector (the nodes it leaves out would drop their share of the calls).
+  perNode: false
 
 # Egress role: in-zone callers send plain TCP streams over mesh mutual TLS to `port`; each is
 # carried to the peer zone's ingress over a channel this gateway originates and attests. The egress

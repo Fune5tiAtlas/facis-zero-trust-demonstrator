@@ -127,3 +127,29 @@ telemetryExport:
     port: 4417
     transport: contingency-public-transit
   revocationStatusListUrl: ""
+
+# The attested-channel gateway (docs/atls-gateway.md): zone B accepts zone A's channel in ztd-m3-b, beside
+# the zone's entry ztd-edge, its upstream (the attested ingress forwards to a Service of its own
+# namespace). The umbrella's lanes to cmcd and the TCR take this namespace (allowMatrix, namespaceOf).
+# Its pods take ztd-m3-b's proxy runtime from the injector, as every pod of the namespace does
+# (mesh.namespaceProxyImages above); no pod annotation overrides the proxy image, which zone-policy's
+# capture rule refuses. Installed at the rollout of the composition, not before (docs/environments/osc.md,
+# "The attested channel between the zones"). What moves then: the zone's public address, today the one of
+# ztd-edge's Service (LoadBalancer, kept on uninstall), becomes the attested ingress's own address (its
+# Service, fixed with ingress.service.loadBalancerIP and admitting zone A's egress address only in
+# ingress.sourceRanges, given at install, never committed). The Service keeps externalTrafficPolicy Local
+# (the chart refuses Cluster), so the ingress sees zone A's egress address, and the release sets
+# ingress.perNode: the balancer sends to every node, and a node without a ready ingress pod would drop its
+# calls, so the ingress runs one pod on every node. ztd-edge-tls is reissued first with the DNS
+# name ztd-edge.ztd-m3-b.svc.cluster.local, keeping its IP name. The channel is proven before the entry
+# moves (zone A's attested egress installed, its zone gateway and ztd-edge still direct: both gateways record
+# established, the caller gets no answer). Then, in one window, ztd-edge takes ingress.behindChannel and a
+# ClusterIP Service (its old address released) and zone A's zone gateway its channel mode: a direct ztd-edge
+# has no port 8443 and no lane for the attested ingress. From then on the rollback is reverting both: ztd-edge
+# first, whose Service then gets a new address, ztd-edge-tls reissued with that address as its IP name, then
+# zone A's zone gateway with egress.peer.address the new address (with peer.serverName unset, its direct mode
+# checks that address as the certificate's IP name). After a successful cutover the old IP name is dropped at
+# the certificate's next reissue.
+atlsGateway:
+  install: false
+  namespace: ztd-m3-b

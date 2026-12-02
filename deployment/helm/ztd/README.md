@@ -127,7 +127,9 @@ The Cilium rules set `enableDefaultDeny` false: they add their lane and leave th
 ## Allow matrix as data
 
 Each `allowMatrix` entry names a source (`from`) and a destination (`to`), each a plane (or an
-explicit namespace) with a pod selector and optional ports, and renders two NetworkPolicies: an
+explicit namespace, or `namespaceOf: atlsGateway`: the attested gateway's `atlsGateway.namespace` when
+the zone sets it, the plane's namespace otherwise) with a pod selector and optional ports, and renders
+two NetworkPolicies: an
 egress rule in the source namespace and an ingress rule in the destination namespace. The
 selectors are the label contract with the component charts (`app.kubernetes.io/name`), so a
 component that lands under another name changes the matrix, not the templates.

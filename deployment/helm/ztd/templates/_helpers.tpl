@@ -36,12 +36,18 @@ central observability backends instead (observability.yaml).
 {{- end }}
 
 {{/*
-Namespace behind an allow-matrix endpoint: an explicit namespace, or the namespace of its plane.
-Called with (dict "root" $ "endpoint" <endpoint>).
+Namespace behind an allow-matrix endpoint: an explicit namespace; else, for an endpoint with
+namespaceOf (atlsGateway), that release block's namespace when the zone sets it; else the namespace of
+its plane. Called with (dict "root" $ "endpoint" <endpoint>). scripts/install-zone resolves namespaceOf
+the same way when it copies the rows to zone-policy.
 */}}
 {{- define "ztd.endpointNamespace" -}}
+{{- $of := "" -}}
+{{- if .endpoint.namespaceOf -}}{{- $of = (index .root.Values (toString .endpoint.namespaceOf) | default dict).namespace -}}{{- end -}}
 {{- if .endpoint.namespace -}}
 {{- .endpoint.namespace -}}
+{{- else if $of -}}
+{{- $of -}}
 {{- else if eq (toString .endpoint.plane) "management" -}}
 {{- .root.Values.planes.management.namespace -}}
 {{- else if eq (toString .endpoint.plane) "data" -}}
