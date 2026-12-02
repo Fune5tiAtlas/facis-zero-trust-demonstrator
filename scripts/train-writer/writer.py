@@ -87,6 +87,7 @@ import json
 import os
 import re
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -210,8 +211,49 @@ def bound_receipt(r):
     return out
 
 
+def resolve(host, port, left):
+    """getaddrinfo, waited for at most what is left of the call: the resolver has no timeout of its own,
+    so it runs in a short-lived thread that is abandoned, not waited for, past the deadline (it only
+    resolves; nothing is sent from it)."""
+    got = {}
+
+    def run():
+        try:
+            got["infos"] = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except OSError as e:
+            got["error"] = e
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    worker.join(left())
+    if worker.is_alive():
+        raise TimeoutError(f"resolving {host} took longer than the call's timeout")
+    if "error" in got:
+        raise got["error"]
+    return got["infos"]
+
+
+def connect(host, port, left, secure, ctx):
+    """A socket connected to host:port within what is left of the call, TLS included for https."""
+    error = OSError(f"no address for {host}")
+    for family, kind, proto, _, address in resolve(host, port, left):
+        sock = socket.socket(family, kind, proto)
+        try:
+            sock.settimeout(left())
+            sock.connect(address)
+            if secure:
+                sock = (ctx or ssl.create_default_context()).wrap_socket(sock, server_hostname=host)
+            return sock
+        except OSError as e:
+            sock.close()
+            error = e
+    raise error
+
+
 def transient(e):
-    """D13: a transport failure, worth asking again; anything else is an answer and is not."""
+    """D13: a transport failure, worth asking again; anything else is an answer and is not. A resolver
+    that fails for now (EAI_AGAIN) is one; a name that does not exist is not."""
+    if isinstance(e, socket.gaierror):
+        return e.errno == socket.EAI_AGAIN
     if isinstance(e, HTTPFailure):
         return e.status >= 500 or e.status == 429
     return isinstance(e, (Transient, urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, HTTPException))
@@ -263,26 +305,25 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         if rest <= 0:
             raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}")
         return rest
-    if u.scheme == "https":
-        conn = HTTPSConnection(u.hostname, u.port, timeout=left(), context=ctx)
-    else:
-        conn = HTTPConnection(u.hostname, u.port, timeout=left())
-    resp, timer, expired = None, None, threading.Event()
+    secure = u.scheme == "https"
+    port = u.port or (443 if secure else 80)
+    conn = (HTTPSConnection if secure else HTTPConnection)(u.hostname, port)
+    resp, expired, held = None, threading.Event(), {}
+
+    def expire():   # at the total deadline: whatever is under way (connection, headers, body) ends now
+        expired.set()
+        try:
+            held["sock"].shutdown(socket.SHUT_RDWR)
+        except (KeyError, OSError):
+            pass
+    timer = threading.Timer(left(), expire)   # armed first: resolution and connection are inside the timeout
+    timer.daemon = True
+    timer.start()
     try:
-        conn.connect()
+        sock = held["sock"] = connect(u.hostname, port, left, secure, ctx)
+        conn.sock = sock   # the connection sends on this socket and opens none of its own
         if deadline is not None and time.monotonic() >= deadline:
             raise NotLeader("the write deadline passed before the request was sent")
-        sock = conn.sock
-
-        def expire():   # at the total deadline: whatever read is under way (headers included) ends now
-            expired.set()
-            try:
-                sock.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-        timer = threading.Timer(left(), expire)
-        timer.daemon = True
-        timer.start()
         sock.settimeout(left())
         conn.request(method, (u.path or "/") + (f"?{u.query}" if u.query else ""), body=data, headers=hdrs)
         sock.settimeout(left())
@@ -304,9 +345,8 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
             raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}: {e}") from None
         raise
     finally:
-        if timer is not None:   # nothing of the call outlives it
-            timer.cancel()
-            timer.join()
+        timer.cancel()   # nothing of the call outlives it (a resolution abandoned at the timeout aside)
+        timer.join()
         if resp is not None:
             resp.close()
         conn.close()
