@@ -166,6 +166,16 @@ protected twice: by the renewal immediately before them and by the ConfigMap's o
   and the writer bootstraps at the head, which refuses until the measurement entries follow the
   records there too (`publish.sh`, by hand). The skipped commits get no receipt.
 
+- **The checkpoint's size.** It is one ConfigMap (1 MiB at most). A measurement record over 16 KiB and
+  a framework file over 256 KiB are refused, so what an outstanding item stores stays bounded. Before
+  a commit is processed, the checkpoint it could leave is estimated (now, plus one receipt of 8 KiB,
+  plus 16 KiB for each component it brings that is not already outstanding); over 256 KiB
+  (`TRAIN_WRITER_CHECKPOINT_LIMIT`), or with 100 receipts undelivered (`TRAIN_WRITER_OUTBOX_LIMIT`), the
+  commit is not processed: a failure receipt `checkpoint-full` and an error on every pass, until
+  deliveries or the outstanding work make room. Never held back: the retries of outstanding work, and
+  a commit that only works on what is outstanding (it can only shrink the checkpoint). A checkpoint
+  over 900 KiB is never written.
+
 ## OpenBao access (D7)
 
 The writer reads two secrets from the management plane's OpenBao (KV version 2 at `secret/`), and

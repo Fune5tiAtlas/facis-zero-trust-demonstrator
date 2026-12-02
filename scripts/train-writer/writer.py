@@ -948,11 +948,23 @@ class Writer:
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
+                # Capacity, prospectively: the checkpoint after this commit holds at most one more
+                # receipt and, for each component it brings that is not outstanding already, one record
+                # (RECORD_LIMIT). A commit that only works on what is outstanding is corrective and always
+                # processed: it can only shrink the checkpoint.
+                out = state.get("outstanding") or {}
+                keys = {f"{z}/{c}" if c else z for z, c in records}
+                new_keys = keys - set(out.get("components") or {})
+                corrective = not new_keys and (not touched or bool(out.get("trust_list")))
                 size = len(json.dumps(state, separators=(",", ":")))
-                if len(state["outbox"]) >= OUTBOX_LIMIT or size > CHECKPOINT_LIMIT:
-                    # Refused loudly, on every pass, until deliveries drain the outbox: new work would
-                    # grow a checkpoint that must stay a ConfigMap.
-                    log("checkpoint-full", level="error", commit=sha, outbox=len(state["outbox"]), bytes=size,
+                estimate = size + RECEIPT_ESTIMATE + RECORD_LIMIT * len(new_keys)
+                if not corrective and (len(state["outbox"]) >= OUTBOX_LIMIT or estimate > CHECKPOINT_LIMIT):
+                    # Refused loudly, on every pass, until deliveries or outstanding work make room: a
+                    # failure receipt, the commit not processed and the checkpoint not moved.
+                    r = self.receipt(sha, "failure", "checkpoint-full", None, None,
+                                     f"not processed: the checkpoint ({size} bytes, {len(state['outbox'])} receipts) could pass its limits")
+                    print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
+                    log("checkpoint-full", level="error", commit=sha, outbox=len(state["outbox"]), bytes=size, estimate=estimate,
                         outboxLimit=OUTBOX_LIMIT, bytesLimit=CHECKPOINT_LIMIT)
                     pending = True
                     break
@@ -975,7 +987,8 @@ class Writer:
             # away by itself (a list recreated, a permission granted) must not wait for an unrelated
             # commit. It is reconciled as the checkpoint's commit has it.
             out = state.get("outstanding") or {}
-            if not (pending or processed) and (out.get("trust_list") or out.get("components")):
+            # Never held back by the capacity guard: retrying only shrinks the checkpoint.
+            if not processed and (out.get("trust_list") or out.get("components")):
                 sha = state["commit"]
                 parents = self.gh_get(f"/repos/{self.upstream}/commits/{sha}")["parents"]
                 r, left = self.process(sha, parents[0]["sha"] if parents else sha, False, [], work, out)
