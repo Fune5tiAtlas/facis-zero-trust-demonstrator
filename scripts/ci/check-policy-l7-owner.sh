@@ -16,8 +16,9 @@
 #   - a rendered allow-matrix policy (a NetworkPolicy annotated ztd.facis.io/allow-matrix, or an
 #     AuthorizationPolicy annotated ztd.facis.io/pair) without the annotation ztd.facis.io/l7-owner, or with
 #     a value other than sidecar or none;
-#   - a route policy of the connector-gateway or atls-gateway chart (annotated ztd.facis.io/connector-route,
-#     rendered with its ci/values.yaml and with each ci/<variant>-values.yaml layered on it) without its hop
+#   - a route policy of the connector-gateway, atls-gateway or application-service chart (annotated
+#     ztd.facis.io/connector-route, rendered with its ci/values.yaml and with each ci/<variant>-values.yaml
+#     layered on it; application-service's -entry policies, with connectorRoute) without its hop
 #     (ztd.facis.io/connector-hop) or whose ztd.facis.io/l7-owner is not the hop's owner: caller-to-gateway
 #     and entry-to-upstream sidecar (the destination's sidecar decides), gateway-to-peer and
 #     outside-to-entry none (no proxy of the zone decides; docs/architecture.md, Zero Trust Connector routing),
@@ -245,16 +246,21 @@ for zone in ${compositions[@]+"${compositions[@]}"}; do
   report "$label" " (composition, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
 done
 # The two gateway charts, one rendering per role (their CI values and each variant layered on them):
-# the Connector's zone gateway and the attested-channel gateway annotate their hops the same way.
-for chart in connector-gateway atls-gateway; do
+# the Connector's zone gateway and the attested-channel gateway annotate their hops the same way; and
+# application-service, whose -entry policies carry the upstream's side of entry-to-upstream. It renders
+# in namespace default, as scripts/ci/check-charts.sh does: its connectorRoute principal must be in the
+# release namespace.
+for chart in connector-gateway atls-gateway application-service; do
   gw=$root/deployment/helm/$chart
+  ns=ztd-data
+  [ "$chart" != application-service ] || ns=default
   for values in "$gw"/ci/values.yaml "$gw"/ci/*-values.yaml; do
     label=${values#"$root"/}; extra=()
     [ "$values" = "$gw/ci/values.yaml" ] || extra=(-f "$values")
-    if ! helm template "$chart" "$gw" -n ztd-data -f "$gw/ci/values.yaml" ${extra[@]+"${extra[@]}"} >"$work/gateway.yaml" 2>"$work/gateway.err"; then
+    if ! helm template "$chart" "$gw" -n "$ns" -f "$gw/ci/values.yaml" ${extra[@]+"${extra[@]}"} >"$work/$chart.yaml" 2>"$work/gateway.err"; then
       echo "FAIL $label: $(head -1 "$work/gateway.err")"; failures=$((failures + 1)); continue
     fi
-    report "$label" " ($chart)" "$work/gateway.yaml" || failures=$((failures + 1))
+    report "$label" " ($chart)" "$work/$chart.yaml" || failures=$((failures + 1))
   done
 done
 if [ "$failures" -gt 0 ]; then
