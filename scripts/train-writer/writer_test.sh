@@ -675,13 +675,14 @@ cp "$work/fw-before-padding.json" "$work/upstream/$path"; ucommit "The framework
 [ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the framework file shrank"
 
 echo "== the checkpoint bounded by counts (final round, item 3)"
-# Four batches of fifteen components whose ~15 KiB records the TSPA refuses to write (403), then a
-# commit withdrawing the first batch. With at most 24 outstanding components, the first batch is taken
-# (15 outstanding) and the second refused (30 > 24): checkpoint-full, every pass, the outstanding
+# Four batches of components whose ~15 KiB records the TSPA refuses to write (403), twenty then three
+# times fifteen, then a commit withdrawing the first batch. With at most 24 outstanding components, the
+# first batch is taken (20 outstanding, ~300 KiB) and the second refused (35 > 24): checkpoint-full,
+# every pass, the outstanding
 # retries still running; the later commits, the corrective one included, wait behind it (strict
 # order: a documented limitation). The checkpoint never passes its bound and every save succeeds.
-batch() {  # batch PREFIX FIRST-SEED: fifteen large records
-  for i in $(seq 1 15); do
+batch() {  # batch PREFIX FIRST-SEED [COUNT]: fifteen (or COUNT) large records
+  for i in $(seq 1 "${3:-15}"); do
     mkdir -p "$work/upstream/$mdir/$1$i"
     rec "$(( $2 + i ))" "$1$i" | jq --arg t "$(long 15000)" '.source.tool = $t' > "$work/upstream/$mdir/$1$i/gateway.json"
   done
@@ -690,13 +691,13 @@ batch() {  # batch PREFIX FIRST-SEED: fifteen large records
 outstanding_count() { state | jq '.outstanding.components | length'; }
 max_bytes=0; note_size() { local n; n=$(state | wc -c | tr -d ' '); [ "$n" -gt "$max_bytes" ] && max_bytes=$n; true; }
 echo 100000 > "$work/forbid-writes"
-batch zone-k 100; batch zone-l 200; batch zone-m 300; batch zone-n 400
-git -C "$work/upstream" rm -r -q $(for i in $(seq 1 15); do echo "$mdir/zone-k$i"; done)
+batch zone-k 100 20; batch zone-l 200; batch zone-m 300; batch zone-n 400
+git -C "$work/upstream" rm -r -q $(for i in $(seq 1 20); do echo "$mdir/zone-k$i"; done)
 git -C "$work/upstream" commit -q -m "Withdraw the first batch"
 writer; note_size
-[ "$(outstanding_count)" = 15 ] && last_receipt | jq -e '.outcome == "failure" and .step == "checkpoint-full"' >/dev/null \
+[ "$(outstanding_count)" = 20 ] && last_receipt | jq -e '.outcome == "failure" and .step == "checkpoint-full"' >/dev/null \
   && grep -q '"event":"checkpoint-full"' "$work/pass.out" \
-  && pass "the first batch outstanding (15); the second refused: 30 would pass 24, a failure receipt and an error" || fail "first pass: $(outstanding_count) outstanding, $(last_receipt | jq -c '{outcome, step}')"
+  && pass "the first batch outstanding (20, $(state | wc -c | tr -d ' ') bytes); the second refused: 35 would pass 24, a failure receipt and an error" || fail "first pass: $(outstanding_count) outstanding, $(last_receipt | jq -c '{outcome, step}')"
 writer; note_size
 grep -q '"event":"checkpoint-full"' "$work/pass.out" && grep -q '"event":"outstanding-retry-failed"' "$work/pass.out" \
   && pass "every pass: the refusal logged again, the outstanding work retried" || fail "second pass: $(grep -E 'checkpoint-full|outstanding' "$work/pass.out" | cut -c1-120)"
