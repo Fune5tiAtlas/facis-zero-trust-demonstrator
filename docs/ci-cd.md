@@ -581,8 +581,8 @@ Tomcat it runs on and its operating system packages stay under the gate.
 
 A finding that does not apply can instead be stated, one CVE and one exact package version at a time,
 in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, which lists what it
-suppressed. The TCR image (deployment/docker/tcr) states three Spring Framework 6.2.19 CVEs, fixed only in
-Spring Framework 7, `not_affected`, each with the reason the TCR does not reach the code; a version
+suppressed. The TCR image (deployment/docker/tcr) states three Spring Framework 6.2.19 CVEs, fixed in open
+source only in Spring Framework 7.0.9 (Spring lists commercial 6.2.20 fixes), `not_affected`, each with the reason the TCR does not reach the code; a version
 change makes the statements stop matching.
 
 ## Repository protection and least privilege

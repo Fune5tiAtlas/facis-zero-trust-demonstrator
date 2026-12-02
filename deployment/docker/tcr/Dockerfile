@@ -1,12 +1,16 @@
 # The zone's TRAIN Trust Content Resolver (deployment/helm/tcr), built here from upstream source:
 # eclipse/xfsc/train/trusted-content-resolver at 61392c46 (tag 1.0.5) with its train-shared submodule
-# at 10e08aa4 (the commit the tag records), each fetched by commit hash and checked against it. Upstream
-# code is unmodified; one patch (patches/) raises its dependencies to fixed releases, because the
-# published 1.0.5 image carries dnsjava 3.5.3 (CVE-2024-25638, a DNSSEC validation bypass, and the
-# KeyTrap denials of service) and an old Spring, Tomcat, Netty and Bouncy Castle:
-#   0001  Spring Boot 3.2.2 -> 3.5.16 (Spring Framework 6.2.19), Tomcat 10.1.62, Netty 4.1.141, Jetty
-#         12.0.41, dnsjava 3.7.1, Jackson 2.21.9, springdoc 2.8.17, Bouncy Castle 1.87, Guava, Nimbus
-#         JOSE, bitcoinj, protobuf; okhttp keeps upstream's 4.12.0, now managed explicitly.
+# at 10e08aa4 (the commit the tag records), each fetched by commit hash and checked against it. Two
+# patches (patches/):
+#   0001  the dependencies raised to fixed releases, because the published 1.0.5 image carries dnsjava
+#         3.5.3 (CVE-2024-25638, a DNSSEC validation bypass, and the KeyTrap denials of service) and an
+#         old Spring, Tomcat, Netty and Bouncy Castle: Spring Boot 3.2.2 -> 3.5.16 (Spring Framework
+#         6.2.19), Tomcat 10.1.62, Netty 4.1.141, Jetty 12.0.41, dnsjava 3.7.1, Jackson 2.21.9,
+#         springdoc 2.8.17, Bouncy Castle 1.87, Guava, Nimbus JOSE, bitcoinj, protobuf; okhttp keeps
+#         upstream's 4.12.0, now managed explicitly;
+#   0002  a resolved DID document must carry the requested DID as its id, and the in-process DID
+#         driver refuses HTTP redirects (a did:web document is served at the URL its DID names), each
+#         with a unit test.
 # Upstream's unit tests run in the build; the ones excluded below fail the same way on unmodified
 # 1.0.5, because the internet fixtures they read are gone (the DNS test pointers answer SERVFAIL, the
 # trust-list and DID-configuration URLs answer 404 or time out).
@@ -22,7 +26,9 @@ RUN set -eu; \
     fetch /build/shared https://gitlab.eclipse.org/eclipse/xfsc/train/train-shared.git 10e08aa4f019b99294577886b83e8470b09a2857
 COPY deployment/docker/tcr/patches/ /patches/
 RUN set -e; for p in /patches/*.patch; do git apply "$p"; done; \
-    grep -q '<dnsjava.version>3.7.1</dnsjava.version>' pom.xml
+    grep -q '<dnsjava.version>3.7.1</dnsjava.version>' pom.xml; \
+    grep -q 'disableRedirectHandling()' service/src/main/java/eu/xfsc/train/tcr/server/config/ResolverConfig.java; \
+    grep -q 'is not the requested DID' service/src/main/java/eu/xfsc/train/tcr/server/service/DIDResolver.java
 RUN mvn -B -ntp -pl service -am verify -Djacoco.skip=true -Dsurefire.failIfNoSpecifiedTests=false \
       -Dtest='!DNSResolverTest,!ResolutionControllerTest#postResolveRequestShouldReturnEmptyTrustListResponse+postResolveRequestShouldReturnEmptyVCResponse+postResolveRequestShouldReturnTrustListResponse+postValidateRequestShouldReturnValidateResponse,!DIDResolverTest#testDIDConfigResolution+testDIDAndConfigResolution+testVCResolutionSuccess+testVCResolutionTwoMethods,!TLResolverTest#testTLResolveXMLUri+testTLResolveWithHash' \
  && cp service/target/trusted-content-resolver-service-1.0.5.jar /tcr.jar
