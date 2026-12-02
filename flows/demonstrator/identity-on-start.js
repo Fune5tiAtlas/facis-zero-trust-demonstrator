@@ -119,17 +119,17 @@ class UIAuth {
     return correlationId;
   }
   async command(req, res, emit) {
-    const action = ['status', 'start', 'next', 'reset', 'config-preview'].includes(req.body?.type) ? req.body.type : 'invalid';
+    const action = ['status', 'start', 'next', 'reset', 'config-preview', 'participant-state', 'participant-reset', 'participant-demo'].includes(req.body?.type) ? req.body.type : 'invalid';
     const refuse = (status, code, state) => { const id = this.decision('denied', code, action); res.set('X-Request-ID', id); return reply(res, status, code, state); };
     let s; try { s = await this.session(req); } catch (e) { return refuse(401, e.code || 'IDENTITY_UNAVAILABLE', e.code === 'EXPIRED' ? 'expired' : 'logged out'); }
-    const p = req.body; if (!p || typeof p !== 'object' || Array.isArray(p) || !['status', 'start', 'next', 'reset', 'config-preview'].includes(p.type)) return refuse(400, 'INVALID_COMMAND');
+    const p = req.body; if (!p || typeof p !== 'object' || Array.isArray(p) || !['status', 'start', 'next', 'reset', 'config-preview', 'participant-state', 'participant-reset', 'participant-demo'].includes(p.type)) return refuse(400, 'INVALID_COMMAND');
     if (!this.csrf(req, s)) return refuse(403, 'CSRF_DENIED', 'denied');
-    if (!s.role || (p.type !== 'status' && s.role !== ROLE_OPERATOR)) return refuse(403, p.type === 'config-preview' ? 'CFG-NOT-AUTHORISED' : 'UI-NOT-AUTHORISED', 'denied');
+    if (!s.role || (!['status','participant-state'].includes(p.type) && s.role !== ROLE_OPERATOR)) return refuse(403, p.type === 'config-preview' ? 'CFG-NOT-AUTHORISED' : 'UI-NOT-AUTHORISED', 'denied');
     if (p.type === 'config-preview') {
       let preview; try { preview = validateConfigChange(p.data); } catch (e) { return refuse(400, e.code || 'CFG-SCHEMA-INVALID'); }
       res.set('X-Request-ID', this.decision('allowed', 'UI-AUTHORISED', action)); safeHeaders(res); return res.json({ ok: true, data: { preview, requested_by: s.claims.preferred_username, applied: false } });
     }
-    const data = {}; for (const k of ['commandId', 'runId', 'scenario', 'serviceScenario', 'profile', 'variant', 'credentialToRevoke']) if (p.data?.[k] !== undefined) { if (typeof p.data[k] !== 'string' || p.data[k].length > 120) return refuse(400, 'INVALID_COMMAND'); data[k] = p.data[k]; }
+    const data = {}; for (const k of ['commandId', 'runId', 'scenario', 'serviceScenario', 'profile', 'variant', 'credentialToRevoke', 'confirmShared']) if (p.data?.[k] !== undefined) { if (typeof p.data[k] !== 'string' || p.data[k].length > 120) return refuse(400, 'INVALID_COMMAND'); data[k] = p.data[k]; }
     res.set('X-Request-ID', this.decision('allowed', 'UI-AUTHORISED', action)); safeHeaders(res); req.facis = { userId: 'oidc-shared-review', subject: s.claims.sub, username: s.claims.preferred_username, role: s.role, scope: 'oidc-review' }; emit({ type: p.type, data, req, res, _facisAuthResponse: true });
   }
   async logout(req, res) {
