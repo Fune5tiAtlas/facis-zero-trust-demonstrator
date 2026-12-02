@@ -491,3 +491,38 @@ func TestRunRenewsAndSweepsOrphans(t *testing.T) {
 	}
 	e.active()
 }
+
+// TestRepeatedRenewalDoesNotGrowTheKeyValueStore: every renewal retires a row and writes a new
+// value; the sweep deletes each retired value (all versions and metadata) once it is past the
+// orphan age, so the values under the prefix stay bounded however many renewals run. Before the
+// sweep took retired rows, every renewal left its value behind for good.
+func TestRepeatedRenewalDoesNotGrowTheKeyValueStore(t *testing.T) {
+	e := newEnv(t)
+	e.due()
+	w := e.worker("w1")
+	var offset atomic.Int64
+	e.a.Now = func() time.Time { return time.Now().Add(time.Duration(offset.Load())) }
+	const renewals = 12
+	for i := range renewals {
+		w.Cycle(e.ctx)
+		e.makeDue(e.active())
+		offset.Store(int64(acquire.OrphanAge + time.Minute))
+		if _, err := e.a.SweepOrphans(e.ctx); err != nil {
+			t.Fatalf("sweep %d: %v", i, err)
+		}
+		offset.Store(0)
+		if keys, err := e.kv.List(e.ctx, e.a.Prefix); err != nil || len(keys) != 1 {
+			t.Fatalf("after renewal %d: %d values under the prefix, %v; want 1", i, len(keys), err)
+		}
+	}
+	if n := e.count(e.poolA, `SELECT count(*) FROM upstream_token WHERE state = 'retired'`); n != renewals {
+		t.Fatalf("%d retired rows; want %d (rows stay for the audit trail)", n, renewals)
+	}
+	id := e.active()
+	if _, err := e.kv.Read(e.ctx, e.a.Prefix+"/"+id); err != nil {
+		t.Fatalf("the live token's value was swept: %v", err)
+	}
+	if n := e.count(e.poolA, `SELECT count(*) FROM audit_event WHERE kind = 'upstream.orphan_deleted'`); n != 0 {
+		t.Errorf("%d orphan audit rows for retired values; want none", n)
+	}
+}

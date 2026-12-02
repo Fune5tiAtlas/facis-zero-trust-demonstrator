@@ -13,6 +13,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -331,9 +332,42 @@ func TestKVRequests(t *testing.T) {
 	if keys, err := c.List(ctx, "z"); err != nil || fmt.Sprint(keys) != "[b c/]" {
 		t.Fatalf("list %v %v", keys, err)
 	}
-	want := "[POST /v1/secret/data/z/a%20b%3F GET /v1/secret/data/z/x DELETE /v1/secret/metadata/z/x GET /v1/secret/metadata/z?list=true]"
+	want := "[POST /v1/secret/data/z/a%20b%3F GET /v1/secret/data/z/x DELETE /v1/secret/metadata/z/x GET /v1/secret/metadata/z?limit=1000&list=true]"
 	if fmt.Sprint(seen) != want {
 		t.Fatalf("requests\n got %v\nwant %s", seen, want)
+	}
+}
+
+// TestListPages: a prefix larger than one page is read page by page with limit and after; a server
+// that ignores the pagination parameters is read once, without duplicates.
+func TestListPages(t *testing.T) {
+	all := make([]string, 2*listPage+3)
+	for i := range all {
+		all[i] = fmt.Sprintf("%08d", i)
+	}
+	answer := func(w http.ResponseWriter, keys []string) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"keys": keys}})
+	}
+	paging := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		after := r.URL.Query().Get("after")
+		i, _ := slices.BinarySearch(all, after)
+		if after != "" {
+			i++
+		}
+		if r.URL.Query().Get("limit") != fmt.Sprint(listPage) {
+			t.Errorf("limit %q", r.URL.Query().Get("limit"))
+		}
+		answer(w, all[i:min(i+listPage, len(all))])
+	})
+	if keys, err := paging.List(context.Background(), "p"); err != nil || !slices.Equal(keys, all) {
+		t.Fatalf("paged list: %d keys, %v", len(keys), err)
+	}
+	for _, n := range []int{listPage, len(all)} {
+		calls := 0
+		flat := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { calls++; answer(w, all[:n]) })
+		if keys, err := flat.List(context.Background(), "p"); err != nil || !slices.Equal(keys, all[:n]) || calls > 2 {
+			t.Fatalf("unpaginated %d: %d keys in %d calls, %v", n, len(keys), calls, err)
+		}
 	}
 }
 

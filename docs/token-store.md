@@ -401,7 +401,8 @@ holder key of its own). The rules, the startup assertion, rotation and the OpenB
 | The store's key was retired between the grant and the activation (`keys rotate`) | Nothing activated: the activation holds the key's row `FOR SHARE` only while it is active, finds none, deletes the value and audits `upstream.failed` `ACQ-KEY-RETIRED`. The next attempt signs with the new version ([key custody](#key-custody)) |
 | The transaction is confirmed rolled back: an error before COMMIT was sent, the receipt no longer consumable (`ACQ-ACTIVATION-REFUSED`), or COMMIT answered `ROLLBACK` because the transaction had already failed (`ACQ-ACTIVATION-FAILED`) | The KV value is deleted; audit `upstream.failed` |
 | COMMIT was sent and any other answer came back: none, a transport error, or a server error. A server error is not proof of a rollback: a FATAL termination can arrive after the commit took effect | The value is kept until reconciliation decides. It waits until the transaction has ended (the transaction holds an advisory lock on `token_id` from its first statement; `statement_timeout` 5 s and `idle_in_transaction_session_timeout` 10 s bound it), then, in an explicit READ COMMITTED transaction and in a statement after the wait, reads `upstream_token` by `token_id`: a row means the token is active; no row means the value is deleted, while the lock is still held (`ACQ-ACTIVATION-FAILED`). A COMMIT refused with a deferred-constraint violation or a serialization failure ends here with no row. If it cannot tell, or the caller's context ends first (reconciliation runs under it; a caller already gone does not reconcile at all), the value stays (`ACQ-COMMIT-UNKNOWN`) for the sweep |
-| A KV value under the prefix has no row | The orphan sweep first checks the value's age by its KV `created_time` (more than 10 minutes, longer than any transaction can stay open), then takes the same advisory lock in READ COMMITTED, checks again that no row exists, and deletes the value before releasing the lock, so an activation that committed after the sweep first looked keeps its value. A value with a row, in any state, is never touched (`upstream.orphan_deleted`, `ACQ-ORPHAN-DELETED`) |
+| A KV value under the prefix has no row | The orphan sweep first checks the value's age by its KV `created_time` (more than 10 minutes, longer than any transaction can stay open), then takes the same advisory lock in READ COMMITTED, checks again that no row exists, and deletes the value before releasing the lock, so an activation that committed after the sweep first looked keeps its value (`upstream.orphan_deleted`, `ACQ-ORPHAN-DELETED`) |
+| A KV value whose row is `retired` or `failed` | No token can use it any more. The same sweep, under the same age check and lock, deletes it once its row has not changed for 10 minutes, longer than any substitution that read the row as live can still be reading the value. The row stays as history; no audit row is written, the row's state already records the token's end. A value whose row is `active` or `renewing` is never touched. Without this every renewal left one value behind for good: on zone B the KV mount reached 30,694 values, its file storage ran out of inodes and every OpenBao write failed |
 
 Only a committed live row permits substitution: the route's `active` row, or its committed
 `renewing` row, which stays the route's token until its replacement commits. Audit rows carry the route, the peer zone, the
@@ -579,7 +580,8 @@ transaction; COMMIT committed with its acknowledgement lost or followed by a FAT
 back, refused by a real deferred-constraint violation and by a real serialization failure, and
 never delivered; a commit that lands while reconciliation waits on a database whose default
 isolation is REPEATABLE READ; the orphan sweep, including an activation that commits between its
-first look and its deletion;
+first look and its deletion, and the values of `retired` and `failed` rows deleted with their
+metadata while a live one and a recently retired one stay;
 the response checks; and a canary that no credential reaches logs, errors or audit rows.
 
 ## Key custody
@@ -843,7 +845,12 @@ D11), in every replica; the replica's pod name is its `claimed_by`. Each cycle, 
 
 While a row is `renewing` it is still the route's token: substitution keeps serving it until the
 replacement commits (see [Substitution](#substitution)). The worker also runs the orphan sweep of
-acquisition every 5 minutes, bounded to 2 minutes a run. Every statement of the worker is bounded to
+acquisition every 5 minutes, bounded to 2 minutes a run; a run that fails logs `orphan sweep failed`
+with what it deleted and the cause (the operation, the KV path and the status, never a value), and a
+run that deleted something logs `upstream token values swept` with the count. The sweep lists the
+prefix in pages of 1,000 (OpenBao's paginated list), so a large backlog is read, and a run cut by its
+bound keeps what it deleted: the next run goes on from there. A backlog left by an older build is
+removed by these runs, or at once by [`scripts/cleanup-token-store-kv`](../scripts/cleanup-token-store-kv/README.md). Every statement of the worker is bounded to
 5 s, every attempt to 30 s; a cycle interrupted by shutdown leaves its claim to the staleness sweep.
 
 **Operations.** A token stuck `renewing` beyond the staleness window is released by the next cycle
@@ -863,7 +870,8 @@ on an expired token is failed and not renewed; a slow worker whose claim was tak
 other worker has already renewed or is still renewing, has its late completion refused
 (`ACQ-CLAIM-LOST`) and its value deleted, and its late failure changes nothing; a sampler running
 through three renewals never sees the route with no live row, two live rows or two active rows, and a
-second live row is refused by the index; and `Run` renews and sweeps orphans on its own.
+second live row is refused by the index; `Run` renews and sweeps orphans on its own; and twelve
+renewals, each followed by a sweep, leave one value under the prefix, the live token's.
 `internal/server` checks that a served store renews a due token at start.
 
 ## What follows

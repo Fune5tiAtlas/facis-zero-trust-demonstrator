@@ -420,7 +420,7 @@ func (at *attempt) rolledBack(ctx context.Context, path, code string) (Token, er
 func (at *attempt) reconcile(ctx context.Context, path string, tok connectorclient.Issued) (Token, error) {
 	rctx, cancel := context.WithTimeout(ctx, settleWait+5*time.Second)
 	defer cancel()
-	deleted, err := at.a.deleteIfNoRow(rctx, at.tokenID, path)
+	deleted, _, err := at.a.deleteIfUnused(rctx, at.tokenID, path, time.Time{})
 	switch {
 	case err != nil:
 		return Token{}, fail(CodeCommitUnknown, "activation outcome unknown; value kept for the orphan sweep")
@@ -431,35 +431,40 @@ func (at *attempt) reconcile(ctx context.Context, path string, tok connectorclie
 	}
 }
 
-// deleteIfNoRow deletes the KV value at path only if token_id has no upstream_token row, deciding
-// under the token's advisory lock, the one activation holds until it ends: the wait covers an
-// activation still in flight, and the deletion happens before the lock is released, so no
-// activation of that token_id can commit between the check and the deletion. READ COMMITTED is
-// explicit and the lock and the check are separate statements, so the check reads a snapshot taken
-// after the wait, whatever the database's default isolation is.
-func (a *Acquirer) deleteIfNoRow(ctx context.Context, tokenID, path string) (deleted bool, err error) {
+// deleteIfUnused deletes the KV value at path only if token_id has no upstream_token row that
+// keeps it: a live row (active or renewing), or any row changed after changedBefore. The zero
+// changedBefore keeps the value for any row at all (reconciliation: a row means the activation
+// committed). It decides under the token's advisory lock, the one activation holds until it ends:
+// the wait covers an activation still in flight, and the deletion happens before the lock is
+// released, so no activation of that token_id can commit between the check and the deletion. READ
+// COMMITTED is explicit and the lock and the check are separate statements, so the check reads a
+// snapshot taken after the wait, whatever the database's default isolation is.
+func (a *Acquirer) deleteIfUnused(ctx context.Context, tokenID, path string, changedBefore time.Time) (deleted, orphan bool, err error) {
 	tx, err := a.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer rollback(ctx, tx)
 	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, ms(settleWait)); err != nil {
-		return false, err
+		return false, false, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, tokenID); err != nil {
-		return false, err
+		return false, false, err
 	}
-	var exists bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM upstream_token WHERE token_id = $1)`, tokenID).Scan(&exists); err != nil {
-		return false, err
+	var keep bool
+	err = tx.QueryRow(ctx, `SELECT state IN ('active', 'renewing') OR updated_at >= $2 FROM upstream_token
+		WHERE token_id = $1`, tokenID, changedBefore).Scan(&keep)
+	orphan = errors.Is(err, pgx.ErrNoRows)
+	if err != nil && !orphan {
+		return false, false, err
 	}
-	if exists {
-		return false, nil
+	if keep {
+		return false, false, nil
 	}
 	if err := a.Secrets.Delete(ctx, path); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return true, tx.Commit(ctx)
+	return true, orphan, tx.Commit(ctx)
 }
 
 func ms(d time.Duration) string { return strconv.FormatInt(d.Milliseconds(), 10) }

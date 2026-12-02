@@ -1337,3 +1337,53 @@ func TestAcquisitionReplacesATokenOfARetiredKey(t *testing.T) {
 		t.Fatalf("the fresh token is bound to %q, %v; want %s", ref, err, v2.Ref())
 	}
 }
+
+// TestSweepDeletesOnlyValuesNoTokenCanUse: a retired or failed row's value goes once the row has
+// not changed for OrphanAge, all versions and metadata (the path can be created afresh); a live
+// row's value and a recently retired one stay, whatever their age.
+func TestSweepDeletesOnlyValuesNoTokenCanUse(t *testing.T) {
+	e := newEnv(t)
+	live := e.mustAcquire()
+	key, err := LoadKey(e.ctx, e.poolA, e.kv, e.a.KeyName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := func(state string, changed time.Duration) string {
+		id := newUUID()
+		path := e.a.kvPrefix() + "/" + id
+		outcome := newUUID()
+		if err := e.kv.Create(e.ctx, path, []byte("v")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.poolA.Exec(e.ctx, `INSERT INTO verified_outcome (outcome_id, issuer, client_id, challenge, audience, status, claims, verified_at, expires_at, consumed_at)
+			VALUES ($1, $2, 'c', 'challenge-challenge', $3, 'verified', '{}', now(), now() + interval '1 minute', now())`, outcome, vpIssuer, audience); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.poolA.Exec(e.ctx, `INSERT INTO upstream_token (token_id, peer_zone, audience, tenant, outcome_id, token_ref, key_ref, state, issued_at, expires_at, renew_after, updated_at)
+			VALUES ($1, 'zone-b', $2, 'old', $3, $4, $5, $6, now(), now() + interval '5 minutes', now() + interval '4 minutes', $7)`,
+			id, audience, outcome, path, key.Ref(), state, time.Now().Add(changed)); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	retiredOld, failedOld := row("retired", -time.Minute), row("failed", -time.Minute)
+	retiredRecent := row("retired", OrphanAge+30*time.Second) // retired just before the sweep's now
+	now := time.Now().Add(OrphanAge + time.Minute)
+	e.a.Now = func() time.Time { return now }
+	n, err := e.a.SweepOrphans(e.ctx)
+	if err != nil || n != 2 {
+		t.Fatalf("sweep deleted %d, %v; want 2", n, err)
+	}
+	for path, wantKept := range map[string]bool{e.a.kvPrefix() + "/" + live.ID: true, retiredRecent: true, retiredOld: false, failedOld: false} {
+		_, err := e.kv.Read(e.ctx, path)
+		if kept := err == nil; kept != wantKept {
+			t.Errorf("%s kept=%v (%v); want %v", path, kept, err, wantKept)
+		}
+	}
+	if _, err := e.kv.CreatedTime(e.ctx, retiredOld); !errors.Is(err, transit.ErrNotFound) {
+		t.Errorf("metadata of a swept value left: %v", err)
+	}
+	if n := count(t, e.poolA, `SELECT count(*) FROM upstream_token`); n != 4 {
+		t.Errorf("%d rows; want all 4 kept", n)
+	}
+}

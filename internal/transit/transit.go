@@ -342,6 +342,11 @@ func (c *Client) Delete(ctx context.Context, path string) error {
 	return err
 }
 
+// listPage is how many keys one list answer carries: OpenBao's paginated list (limit, after), so a
+// prefix of any size is read in answers far below maxBody. An unpaginated list of ~27,000 token ids
+// exceeds maxBody and could never be read at all.
+const listPage = 1000
+
 // List lists the entries directly under prefix; "" lists the mount's root. A trailing "/" is
 // accepted. Sub-folders end with "/".
 func (c *Client) List(ctx context.Context, prefix string) ([]string, error) {
@@ -351,20 +356,36 @@ func (c *Client) List(ctx context.Context, prefix string) ([]string, error) {
 			return nil, err
 		}
 	}
-	var out struct {
-		Data struct {
-			Keys []string `json:"keys"`
-		} `json:"data"`
+	var keys []string
+	after := ""
+	for {
+		var out struct {
+			Data struct {
+				Keys []string `json:"keys"`
+			} `json:"data"`
+		}
+		// GET with list=true, not the LIST method: the mesh sidecar answers 400 to non-standard methods.
+		q := url.Values{"list": {"true"}, "limit": {strconv.Itoa(listPage)}}
+		if after != "" {
+			q.Set("after", after)
+		}
+		_, err := c.do(ctx, "list", http.MethodGet, c.kvPath("metadata", prefix)+"?"+q.Encode(), nil, &out)
+		if errors.Is(err, ErrNotFound) {
+			return keys, nil // nothing (more) under the prefix
+		}
+		if err != nil {
+			return nil, err
+		}
+		page := out.Data.Keys
+		if after != "" && len(page) > 0 && page[0] <= after {
+			return keys, nil // a server that ignores after answers the first page again
+		}
+		keys = append(keys, page...)
+		if len(page) != listPage { // short: the last page; longer: the server does not paginate
+			return keys, nil
+		}
+		after = page[len(page)-1]
 	}
-	// GET with list=true, not the LIST method: the mesh sidecar answers 400 to non-standard methods.
-	_, err := c.do(ctx, "list", http.MethodGet, c.kvPath("metadata", prefix)+"?list=true", nil, &out)
-	if errors.Is(err, ErrNotFound) {
-		return nil, nil // nothing under the prefix
-	}
-	if err != nil {
-		return nil, err
-	}
-	return out.Data.Keys, nil
 }
 
 func (c *Client) CreatedTime(ctx context.Context, path string) (time.Time, error) {
