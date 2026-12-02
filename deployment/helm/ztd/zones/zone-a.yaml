@@ -195,3 +195,20 @@ tenants:
 atlsGateway:
   install: false
   namespace: ztd-data
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/atls-gateway, digest: "sha256:a23205b9d5d35bce0e1eba09bc4d63f740836186a52c620592e460da43b280bd"}
+
+# The zone's attester and its enrolment server (docs/attestation-provisioning.md), in the management
+# plane, installed with the gateway above at the rollout of the composition, not before. Images are the
+# signed candidate build of 2026-12-02, by digest; the gateway's measurement record for TRAIN is
+# deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json, from the same build.
+estserver:
+  install: false
+  namespace: ztd-mgmt
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/estserver, digest: "sha256:2cd45a6419ef59ce758c652c8f0f11e31d9e30835fe14b9f1b19edbc9d5cf431"}
+cmcd:
+  install: false
+  namespace: ztd-mgmt
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/cmcd, digest: "sha256:0139c2bc017f00952e6abd1fd1ab68434478f6f72384fbd2163b68705851f830"}

@@ -77,8 +77,8 @@ does not install that cluster, which runs the visualization only.
 
 | Zone file | `zone.trustDomain` | Status |
 |---|---|---|
-| `zone-a.yaml` | `zone-a.trust.invalid` | interim, until the delegated trust-framework zone is named and the Technical Design Authority confirms `zone-a.<zone>` |
-| `zone-b.yaml` | `zone-b.trust.invalid` | interim, until the delegated trust-framework zone is named and the Technical Design Authority confirms `zone-b.<zone>` |
+| `zone-a.yaml` | `zone-a.trust.facis.cloud` | final, under the delegated zone `trust.facis.cloud`; installed 2026-12-02 |
+| `zone-b.yaml` | `zone-b.trust.facis.cloud` | final, under the delegated zone `trust.facis.cloud`; installed 2026-12-02 |
 
 The interim names let SPIRE and the mesh go onto the clusters before the delegated zone is named.
 `.invalid` is a reserved top-level domain that can never resolve or be delegated, so an interim
