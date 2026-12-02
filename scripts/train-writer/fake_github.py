@@ -18,7 +18,8 @@ repositories, for the writer's tests. Not a GitHub: only what the writer reads a
                                               paginated as GitHub does: per_page (30, at most 100), page
   PATCH /repos/{repo}/check-runs/{id}          with the token: that stored check run updated
 While DIR/fail-requests holds a count > 0, any request is answered 503 and the count goes down; while
-DIR/forbid-pulls does, a GET of a commit's pull requests is answered 403.
+DIR/forbid-pulls does, a GET of a commit's pull requests is answered 403; it waits the seconds
+DIR/delay-pulls holds.
 A request carrying an Authorization header that is not a token it issued is refused with 401.
 Every request line is appended to DIR/requests.log (method and path, never a header).
 """
@@ -151,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
                 per, page = min(int(q.get("per_page", 30)), 100), int(q.get("page", 1))
                 return self.send(200, {"total_count": len(runs), "check_runs": runs[(page - 1) * per:page * per]})
             if rest[0] == "commits" and len(rest) == 3 and rest[2] == "pulls":
+                delay = os.path.join(STATE, "delay-pulls")
+                if os.path.exists(delay):
+                    time.sleep(float(open(delay).read() or 0))
                 forbid = os.path.join(STATE, "forbid-pulls")
                 with LOCK:
                     n = int(open(forbid).read()) if os.path.exists(forbid) else 0

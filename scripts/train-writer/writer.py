@@ -63,13 +63,14 @@ Environment:
                            doubling, no new attempt once 120 s would be passed
   TRAIN_WRITER_HOLDER      the writer's identity in the Lease (default the host name: the pod's name)
   TRAIN_WRITER_LEASE_SECONDS  the Lease's duration (default 120)
-Fencing (P1-5): the writer holds the Lease train-writer-<framework> of its namespace, taken or renewed
-by a compare-and-swap at the start of every pass and immediately before every TSPA write (each
-reconcile.sh and publish.sh run, each re-signing write); a writer that cannot prove it holds it writes
-nothing, neither the list nor the checkpoint. Limits: the TSPA takes no fencing token, so the guarantee
-holds while the hosts' clocks agree within the lease's duration and no single script run or write
-outlasts it after its renewal (a writer paused longer than that between its renewal and a write could
-overlap a successor's first write).
+  TRAIN_WRITER_SKEW_SECONDS, TRAIN_WRITER_REQUEST_TIMEOUT   the clock-skew margin (30) and the timeout of one
+                           TSPA write (15)
+One writer (P1-5), lease-based mutual exclusion, not fencing (README, "One writer"): the Lease
+train-writer-<framework> is taken at the start of a pass and renewed, by compare-and-swap, before every
+script run or retry, every re-signing write and every checkpoint write; a renewal that finds the Lease
+changed by anyone else ends the pass. No TSPA write starts after renew + LEASE - SKEW - REQUEST_TIMEOUT
+(the scripts get it as TRAIN_WRITE_DEADLINE), and each lasts at most REQUEST_TIMEOUT, so the writes end
+before any writer whose clock is at most SKEW ahead can take the Lease over.
 Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
 failure, run logs it (pass-failed) and tries again at the next poll.
 No token, key or secret reaches any output. Standard library only.
@@ -110,6 +111,11 @@ WALK_LIMIT = 200
 # P1-5: the writer holds the Lease train-writer-<framework> (coordination.k8s.io) while it writes.
 HOLDER = os.environ.get("TRAIN_WRITER_HOLDER") or socket.gethostname()
 LEASE_SECONDS = int(os.environ.get("TRAIN_WRITER_LEASE_SECONDS", "120"))
+SKEW_SECONDS = int(os.environ.get("TRAIN_WRITER_SKEW_SECONDS", "30"))          # the most two nodes' clocks may differ
+REQUEST_TIMEOUT = int(os.environ.get("TRAIN_WRITER_REQUEST_TIMEOUT", "15"))     # the longest one TSPA write may take
+# A write starts only before renew + WRITE_WINDOW and ends within REQUEST_TIMEOUT, so by renew + LEASE -
+# SKEW: before any other writer, whose clock is at most SKEW ahead, can see the lease expired.
+WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT
 # The checkpoint is one ConfigMap (at most 1 MiB): the outbox is drained before new work, and new work
 # stops, loudly, while it holds OUTBOX_LIMIT receipts or the state passes CHECKPOINT_LIMIT bytes.
 OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "100"))
@@ -182,21 +188,21 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None):
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60):
     """One HTTP call; with retry, a transport failure is asked again (D13). By default only a read
     (GET) is asked again: a write whose answer was lost may have run, so it is retried, if at all, by
     a caller that can tell (retry=True for an idempotent one: a login, a token)."""
     if retry is None:
         retry = method == "GET"
     if retry:
-        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False))
+        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
     try:
-        with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
             payload = r.read()
     except urllib.error.HTTPError as e:
         raise HTTPFailure(e.code, url) from None
@@ -301,13 +307,19 @@ class Checkpoint:
         self.url = f"{self.api}/api/v1/namespaces/{ns}/configmaps/train-writer-{framework}"
         self.lease_url = f"{self.api}/apis/coordination.k8s.io/v1/namespaces/{ns}/leases/train-writer-{framework}"
 
-    def hold(self):
+    lease_rv = None        # the Lease's resourceVersion this pass last wrote
+    deadline = None        # (monotonic, epoch) before which a TSPA write may start
+
+    def hold(self, continuing):
         """P1-5: take or renew the Lease train-writer-<framework> for HOLDER, by a compare-and-swap on
-        its resourceVersion. Raises NotLeader when another holder's lease has not expired, or when the
-        swap loses to another writer."""
+        its resourceVersion. Raises NotLeader when another holder's lease has not expired, when the swap
+        loses to another writer, and, continuing a pass, when the Lease changed at all since this pass
+        last renewed it: a pass that lost the lease never takes it back with the state it loaded."""
         lease = http("GET", self.lease_url, headers=self.headers, ctx=self.ctx)
+        if continuing and (lease.get("metadata") or {}).get("resourceVersion") != self.lease_rv:
+            raise NotLeader("the lease changed since this pass renewed it; the pass's state is discarded")
         spec = lease.get("spec") or {}
-        t = datetime.now(timezone.utc)
+        mono, t = time.monotonic(), datetime.now(timezone.utc)
         holder, renewed = spec.get("holderIdentity"), spec.get("renewTime")
         if holder and holder != HOLDER and renewed:
             until = datetime.fromisoformat(renewed.replace("Z", "+00:00")).timestamp() + int(spec.get("leaseDurationSeconds") or LEASE_SECONDS)
@@ -319,11 +331,22 @@ class Checkpoint:
         spec.update(holderIdentity=HOLDER, leaseDurationSeconds=LEASE_SECONDS, renewTime=stamp)
         lease["spec"] = spec
         try:
-            http("PUT", self.lease_url, lease, headers=self.headers, ctx=self.ctx, retry=False)
+            put = http("PUT", self.lease_url, lease, headers=self.headers, ctx=self.ctx, retry=False, timeout=REQUEST_TIMEOUT)
         except HTTPFailure as e:
             if e.status == 409:
                 raise NotLeader("another writer swapped the lease first") from None
             raise
+        self.lease_rv = (put.get("metadata") or {}).get("resourceVersion")
+        self.deadline = (mono + WRITE_WINDOW, t.timestamp() + WRITE_WINDOW)
+        if holder != HOLDER or not continuing:
+            log("lease", holder=HOLDER, renewTime=stamp, writeDeadline=datetime.fromtimestamp(self.deadline[1], timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
+                leaseSeconds=LEASE_SECONDS, skewSeconds=SKEW_SECONDS, requestTimeout=REQUEST_TIMEOUT)
+
+    def before_write(self):
+        """Renewed just now; still raise when the write deadline has passed (a pause in between)."""
+        self.hold(continuing=True)
+        if time.monotonic() >= self.deadline[0]:
+            raise NotLeader("the write deadline passed")
 
     def load(self):
         self.cm = http("GET", self.url, headers=self.headers, ctx=self.ctx)
@@ -334,6 +357,9 @@ class Checkpoint:
         raw = json.dumps(state, separators=(",", ":"))
         if len(raw) > 4 * CHECKPOINT_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
             raise RuntimeError(f"the checkpoint would be {len(raw)} bytes; refused well below the ConfigMap's 1 MiB")
+        if self.lease_rv is None:
+            raise NotLeader("no lease held: the checkpoint is not written")
+        self.hold(continuing=True)   # renewed and verified immediately before the PUT
         self.cm.setdefault("data", {})["state.json"] = raw
         # Not asked again: a PUT that ran but lost its answer would conflict on the resourceVersion.
         self.cm = http("PUT", self.url, self.cm, headers=self.headers, ctx=self.ctx, retry=False)
@@ -386,9 +412,16 @@ class Writer:
                 "OIDC_CLIENT_ID": self.sec.get("client_id") or "", "OIDC_CLIENT_SECRET": self.sec.get("client_secret") or ""}
 
         def run():
+            # Renewed before every run and every retry; the scripts start no write past the deadline,
+            # and each of their calls ends within REQUEST_TIMEOUT.
+            self.fence()
+            env_.update(TRAIN_WRITE_DEADLINE=f"{self.cp.deadline[1]:.3f}", TRAIN_TRUST_LIST_TIMEOUT=str(REQUEST_TIMEOUT),
+                        TRAIN_PUBLISH_TIMEOUT=str(REQUEST_TIMEOUT))
             p = subprocess.run(argv, capture_output=True, text=True, env=env_)
             event = next((json.loads(l[len("EVENT_JSON="):]) for l in p.stdout.splitlines() if l.startswith("EVENT_JSON=")), None)
             err = p.stderr.strip().splitlines()[-1:] if p.stderr.strip() else []
+            if (event or {}).get("outcome") == "lease-deadline":
+                raise NotLeader("the write deadline passed inside " + os.path.basename(argv[0]))
             if p.returncode == 1 and TRANSIENT_LINE.search(p.stderr):
                 raise Transient(f"{os.path.basename(argv[0])} {argv[1]}: {(event or {}).get('outcome')}: {' '.join(err)}")
             return p.returncode, event, err
@@ -415,9 +448,13 @@ class Writer:
         return None
 
     def fence(self):
-        """P1-5: renew the Lease immediately before every TSPA write; a writer that cannot prove it holds
-        it raises NotLeader and writes nothing."""
-        self.cp.hold()
+        """P1-5: renew the Lease immediately before every TSPA write (the pass's first call takes it); a
+        writer that cannot prove it holds it, or whose write deadline passed, raises NotLeader and
+        writes nothing."""
+        if self.cp.lease_rv is None:
+            self.cp.hold(continuing=False)
+        else:
+            self.cp.before_write()
 
     def reconcile(self, action, file):
         return self.script([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")])
@@ -563,7 +600,6 @@ class Writer:
                     with open(dest, "w", encoding="utf-8") as f:
                         json.dump(r, f)
                     argv += [flag, dest]
-            self.fence()
             code, event, err = self.script(argv + ["--out", os.path.join(self.state_dir, "publish")])
             out["actions"].append(action)
             out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid") or out["uuid"],
@@ -649,7 +685,6 @@ class Writer:
                     log("apply-failed", commit=sha, step="file-refused", detail=self.file_refusal(file))
                     failed, left["trust_list"] = "file-refused", True
                 else:
-                    self.fence()
                     code, event, err = self.reconcile("apply", file)
                     if code != 0:
                         failed, left["trust_list"] = (event["outcome"] if event else "file-refused"), True
@@ -811,10 +846,11 @@ class Writer:
             log("resign-refused", reason=f"an entry that is not the writer's placeholder sits at its UUID {uid}")
             return
         if owned:
-            self.fence()
             # Judged like the other re-signing writes: a 200 with an empty body is a write the TSPA did
             # not run, and only the read-back proves the placeholder gone.
-            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers={"Authorization": f"Bearer {self.tspa_token()}"}, raw=True, retry=False)
+            auth = {"Authorization": f"Bearer {self.tspa_token()}"}
+            self.fence()
+            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT)
             if not answer or self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid) is not None:
                 log("resign-failed", step="placeholder cleanup", uuid=uid,
                     error="the TSPA answered with an empty body" if not answer else "the placeholder is still read back")
@@ -838,13 +874,13 @@ class Writer:
             owned = self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid)
             if owned is False:
                 raise HTTPFailure(409, f"{api}/{self.fw}/trust-list/tsp/{uid}")
-            self.fence()
             if owned:
-                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False)
+                self.fence()
+                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT)
                 writes.append("DELETE")
             for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
                 self.fence()
-                if not http(method, url, b, auth, raw=True, retry=False):   # 200 with an empty body: the TSPA did not run it
+                if not http(method, url, b, auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT):   # 200 with an empty body: the TSPA did not run it
                     raise HTTPFailure(200, url)
                 writes.append(method)
         try:
@@ -939,6 +975,9 @@ def main(argv):
     if len(argv) != 2 or argv[1] not in ("once", "run"):
         print(__doc__, file=sys.stderr)
         return 2
+    if WRITE_WINDOW <= 0:
+        raise SystemExit(f"train-writer: TRAIN_WRITER_LEASE_SECONDS ({LEASE_SECONDS}) must exceed TRAIN_WRITER_SKEW_SECONDS "
+                         f"({SKEW_SECONDS}) + TRAIN_WRITER_REQUEST_TIMEOUT ({REQUEST_TIMEOUT})")
     poll = int(os.environ.get("TRAIN_WRITER_POLL", "60"))
     while True:
         try:

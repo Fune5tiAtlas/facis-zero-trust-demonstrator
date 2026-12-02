@@ -26,6 +26,8 @@
 #   OIDC_TOKEN_URL       token endpoint for client_credentials; with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET
 #   TSPA_TOKEN_FILE      instead of the three above: a file holding a bearer token already obtained
 #   TRAIN_PUBLISH_TIMEOUT   seconds per HTTP call (default 30)
+#   TRAIN_WRITE_DEADLINE    epoch seconds: no write starts at or after it (outcome lease-deadline); set by
+#                           the train-writer from its lease (scripts/train-writer, "One writer")
 #   TRAIN_PUBLISH_TEMPLATE  the entry template (default entry.tmpl.json next to this script)
 #
 # Output: one JSON line per run appended to <out>/publications.jsonl and printed to stdout as
@@ -149,6 +151,15 @@ fail() {  # fail <outcome> <message>: record the failure and exit 1
 jstr() { jq -cn --arg v "$1" '$v'; }
 sha() { sha256sum "$1" | cut -c1-64; }
 
+# ---- the write deadline (the train-writer's lease) --------------------------------------------
+case "${TRAIN_WRITE_DEADLINE:-}" in
+  ""|[0-9]*) ;;
+  *) die 2 "TRAIN_WRITE_DEADLINE must be epoch seconds" ;;
+esac
+deadline_ok() {  # true while no deadline is set, or now is before it (whole seconds: never late)
+  [ -z "${TRAIN_WRITE_DEADLINE:-}" ] || [ "$(date +%s)" -lt "${TRAIN_WRITE_DEADLINE%.*}" ]
+}
+
 # ---- the token (never printed, never on a command line) ---------------------------------------
 auth="$work/auth.h"
 if [ -n "${OIDC_TOKEN_URL:-}" ]; then
@@ -227,6 +238,7 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
 }
 write() {  # write PUT|PATCH|DELETE: sets code and method; the body lands in last/response.txt
   local m=$1 url args=()
+  deadline_ok || fail lease-deadline "the writer's write deadline passed before the $m; no write started"
   if [ "$m" = PUT ]; then url="$api/$fw/trust-list/tsp"; else url="$api/$fw/trust-list/tsp/$uuid"; fi
   [ "$m" = DELETE ] || args=(-H 'Content-Type: application/json' --data-binary @"$out/last/request.json")
   method=$(jstr "$m")

@@ -301,11 +301,53 @@ lease_set another-writer 0
 change remove '{"id": "issuer-c"}' chg-fenced; writer
 [ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"event":"not-leader"' "$work/pass.out" && ! grep -q '^RECEIPT_JSON=' "$work/pass.out" \
   && pass "a live lease of another writer: nothing written, neither the list nor the checkpoint" || fail "fenced: $(cat "$work/pass.out" | tail -3)"
-lease_set another-writer 600; writer
+lease_set another-writer 119; writer   # one second before its expiry on this clock
+[ -n "$(entry "$c_uuid")" ] && grep -q '"event":"not-leader"' "$work/pass.out" \
+  && pass "renewed 119 s ago, a 120 s lease: still another writer's" || fail "taken one second early: $(tail -3 "$work/pass.out")"
+lease_set another-writer 121; writer
 [ -z "$(entry "$c_uuid")" ] && receipt_ok chg-fenced success applied \
   && [ "$(kubectl -n ztd-train-writer get lease "train-writer-$fw" -o jsonpath='{.spec.holderIdentity}')" != another-writer ] \
-  && pass "its lease expired: taken over, the change applied" || fail "take-over: $(tail -3 "$work/pass.out")"
+  && pass "renewed 121 s ago: expired, taken over, the change applied" || fail "take-over: $(tail -3 "$work/pass.out")"
+grep '"event":"lease"' "$work/pass.out" | head -1 | python3 -c 'import json, sys, datetime
+e = json.loads(sys.stdin.read())
+p = lambda s: datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ")
+sys.exit(0 if (p(e["writeDeadline"]) - p(e["renewTime"])).total_seconds() == 120 - 30 - 15 else 1)' \
+  && pass "the write deadline is renewal + lease (120) - skew margin (30) - request timeout (15) = 75 s" || fail "write deadline: $(grep '"event":"lease"' "$work/pass.out")"
 change add "$issuer_c" chg-fenced-back; writer
+
+echo "== a TSPA write past the write deadline (round 3, item 2a)"
+# A 47 s lease with the 30 s margin and 15 s timeout leaves a 2 s window; the list's read takes 3 s.
+cp_before=$(state | jq -r .commit)
+echo 3 > "$work/tspa-delay"
+change remove '{"id": "issuer-c"}' chg-late
+TRAIN_WRITER_LEASE_SECONDS=47 writer
+echo 0 > "$work/tspa-delay"
+[ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"reason":"the write deadline passed inside reconcile.sh"' "$work/pass.out" \
+  && pass "reconcile.sh refused to start the write past the deadline: nothing written, the pass aborted" || fail "late write: $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | head -3)"
+TRAIN_WRITER_LEASE_SECONDS=120 writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-late success applied || fail "the late change not applied afterwards"
+change add "$issuer_c" chg-late-back; writer
+
+echo "== a pass that lost the lease never takes it back with the state it loaded (round 3, item 2b)"
+# Writer A applies C1, then pauses (its pull-request lookups take 6 s); meanwhile writer B, which took
+# the lease, applies up to C3 and saves its checkpoint, and its lease expires. A must not go on to C2.
+change remove '{"id": "issuer-c"}' chg-s1; s1=$up_sha
+change add "$issuer_c" chg-s2
+change remove '{"id": "issuer-c"}' chg-s3; s3=$up_sha
+cp "$work/upstream/$path" "$work/c3.json"
+echo 6 > "$work/gh/delay-pulls"
+lease_set this-host-before 600   # the lease this test's earlier passes held, expired, so A can take it
+TRAIN_WRITER_HOLDER=writer-a writer & a_pid=$!
+for _ in $(seq 1 200); do [ "$(state | jq -r .commit)" = "$s1" ] && break; sleep 0.2; done
+lease_set writer-b 600
+"$root/scripts/train-trust-list/reconcile.sh" apply --file "$work/c3.json" --out "$work/writer-b" >/dev/null 2>&1 || fail "writer B's apply"
+state | jq -c --arg c "$s3" '.commit = $c' > "$work/b-state.json"
+kubectl -n ztd-train-writer patch configmap "train-writer-$fw" --type merge -p "$(jq -cn --rawfile s "$work/b-state.json" '{data: {"state.json": ($s | rtrimstr("\n"))}}')" >/dev/null
+wait "$a_pid" || true
+echo 0 > "$work/gh/delay-pulls"
+[ -z "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$s3" ] && grep -q 'the lease changed since this pass renewed it' "$work/pass.out" \
+  && pass "A aborted: C2 not re-applied over B's C3, B's checkpoint kept" || fail "stale state: entry $(entry "$c_uuid" | head -c 60), commit $(state | jq -r .commit), $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | cut -c1-120)"
+change add "$issuer_c" chg-stale-back; writer
 
 echo "== a commit without change metadata"
 before=$(runs)
