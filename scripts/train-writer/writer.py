@@ -68,9 +68,12 @@ Environment:
 One writer (P1-5), lease-based mutual exclusion, not fencing (README, "One writer"): the Lease
 train-writer-<framework> is taken at the start of a pass and renewed, by compare-and-swap, before every
 script run or retry, every re-signing write and every checkpoint write; a renewal that finds the Lease
-changed by anyone else ends the pass. No TSPA write starts after renew + LEASE - SKEW - REQUEST_TIMEOUT
-(the scripts get it as TRAIN_WRITE_DEADLINE), and each lasts at most REQUEST_TIMEOUT, so the writes end
-before any writer whose clock is at most SKEW ahead can take the Lease over.
+changed by anyone else ends the pass. No TSPA send starts after renew + LEASE - SKEW - REQUEST_TIMEOUT
+- PAUSE (checked right before each send; the scripts get it as TRAIN_WRITE_DEADLINE), and each request
+is abandoned at REQUEST_TIMEOUT, so the writes end before any writer whose clock is at most SKEW ahead
+can take the Lease over, provided the process stalls at most PAUSE between check and send and the
+TSPA executes or discards a request within REQUEST_TIMEOUT. Not fencing: the TSPA has none.
+  TRAIN_WRITER_PAUSE_SECONDS   the pause margin (5)
 Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
 failure, run logs it (pass-failed) and tries again at the next poll.
 No token, key or secret reaches any output. Standard library only.
