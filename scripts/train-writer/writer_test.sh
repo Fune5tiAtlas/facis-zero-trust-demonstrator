@@ -293,6 +293,20 @@ revert chg-bad-revert issuer-a; writer
 [ "$(state | jq -r .blocked)" = null ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
   && pass "the next commit of the file unblocks it" || fail "still blocked: $(state | jq -c .blocked)"
 
+echo "== a framework file naming another framework (P1-3)"
+dfw=decoy.local
+sed "s/facis-ztd.local/$dfw/g" "$root/scripts/verify-tspa-api/payloads/trustlist-init.json" > "$work/decoy-init.json"
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$dfw/trust-list" || true
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/decoy-init.json" "$api/init/json/$dfw/trust-list"
+decoy_entries() { curl -fs "$api/$dfw/trust-list" | jq '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | length'; }
+jq --arg f "$dfw" '.framework = $f' "$work/upstream/$path" > "$work/redirect.json" && cp "$work/redirect.json" "$work/upstream/$path"
+git -C "$work/upstream" commit -q -am "The framework file names another framework"; writer
+[ "$(decoy_entries)" = 0 ] && [ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && last_receipt | jq -e '.outcome == "failure" and .step == "file-refused"' >/dev/null \
+  && pass "refused: nothing written to $dfw's list, the framework blocked" || fail "redirect: $(decoy_entries) entries in $dfw; $(last_receipt)"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+[ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the revert"
+
 echo "== re-signing (D4)"
 vc() { curl -fs "$api/${1:-$fw}/vc/trust-list" | jq -r .expirationDate; }
 list; entries_before=$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")

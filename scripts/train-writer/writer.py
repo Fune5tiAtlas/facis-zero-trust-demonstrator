@@ -344,6 +344,19 @@ class Writer:
             return p.returncode, event, err
         return retrying(f"{os.path.basename(argv[0])} {argv[1]}", run)
 
+    def file_refusal(self, file):
+        """Why the writer refuses the framework file before reconcile.sh sees it, or None. reconcile.sh
+        writes to the list the file names, so a file naming another framework would redirect this
+        writer to a list it does not own."""
+        try:
+            with open(file, encoding="utf-8") as f:
+                doc = json.load(f)
+        except ValueError as e:
+            return f"{self.path} is not JSON: {e}"
+        if not isinstance(doc, dict) or doc.get("framework") != self.fw:
+            return f"{self.path} names framework {doc.get('framework') if isinstance(doc, dict) else None!r}, not {self.fw!r}"
+        return None
+
     def reconcile(self, action, file):
         return self.script([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")])
 
@@ -533,6 +546,10 @@ class Writer:
                 file = os.path.join(work, f"{self.fw}.json")
                 if not self.file_at(sha, file):
                     return self.receipt(sha, "failure", "file-missing", None, meta, why)
+                refused = self.file_refusal(file)
+                if refused:
+                    log("apply-failed", commit=sha, step="file-refused", detail=refused)
+                    return self.receipt(sha, "failure", "file-refused", None, meta, why)
                 code, event, err = self.reconcile("apply", file)
                 if code != 0:
                     step = event["outcome"] if event else "file-refused"
@@ -556,6 +573,10 @@ class Writer:
         file = os.path.join(work, f"{self.fw}.json")
         if not self.file_at(head, file):
             log("bootstrap-refused", reason=f"{self.path} does not exist at {head}")
+            return None
+        refused = self.file_refusal(file)
+        if refused:
+            log("bootstrap-refused", commit=head, reason="file-refused", detail=refused)
             return None
         code, event, err = self.reconcile("verify", file)
         if code != 0:
