@@ -32,3 +32,18 @@ podAnnotations: {}
 resources:
   requests: {cpu: 100m, memory: 384Mi}
   limits: {memory: 768Mi}
+
+# Egress by name (needs Cilium: a CiliumNetworkPolicy with toFQDNs, which also sends the pod's DNS
+# through Cilium's DNS proxy). httpsHosts are the did:web hosts and the trust-list and credential
+# hosts the DID documents name; empty renders no policy and leaves the TCR to the namespace's egress.
+# dns names the cluster DNS pods and their pod port (the zone file's networkPolicy.dns.ports).
+# endpoints: hosts among httpsHosts served from the same cluster. Cilium translates a Service's public
+# address to its pods at connect, so such a call matches the pods, never the name: each entry opens
+# {namespace, podSelector, port} (the destination namespace must admit the TCR too).
+egress:
+  httpsHosts: []
+  endpoints: []
+  dns:
+    namespace: kube-system
+    podSelector: {k8s-app: kube-dns}
+    ports: [53]

@@ -36,6 +36,11 @@ RUN mvn -B -ntp -pl service -am verify -Djacoco.skip=true -Dsurefire.failIfNoSpe
 # The runtime: Temurin's Java 21 JRE on Ubuntu 24.04, run as a non-root user (on 2 Dec 2026 it scanned clean
 # under the gate, where distroless java21-debian12 carried fixable Debian findings).
 FROM docker.io/library/eclipse-temurin:21-jre-noble@sha256:4a673699672c04b06a19246c9e8e9ddfc2ef1bfc92a9a0848700703029a4f28b
+# libsodium: the Ed25519 provider (lazysodium) loads the system library first; without it, it unpacks its
+# bundled one from inside the Spring Boot jar, which fails ("URI is not hierarchical"), and then every
+# Ed25519 signature, the TSPA's trust-list credential among them, fails to verify (vcVerified false).
+RUN apt-get update && apt-get install -y --no-install-recommends libsodium23=1.0.18-1ubuntu0.24.04.1 \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=build /tcr.jar /app/tcr.jar
 USER 65532:65532
 ENTRYPOINT ["java", "-jar", "/app/tcr.jar"]

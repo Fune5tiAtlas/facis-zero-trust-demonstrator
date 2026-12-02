@@ -61,7 +61,17 @@ records absent or the answer did not validate: the gateway refuses both as `CHAN
 
 The TCR reaches outside the zone: the `dns.hosts` resolvers (UDP and TCP 53), and HTTPS to every
 `did:web` host, every trust-list and credential URL a DID document names, and the JSON-LD contexts the
-credential cites. The chart opens none of it: the namespace's egress is the zone's.
+credential cites. With `egress.httpsHosts` set, the chart renders a CiliumNetworkPolicy that opens
+HTTPS (443) to those names only (`toFQDNs` for the addresses; exact names, wildcards refused). Shared hosting serves other names at those addresses, so the TLS server name is held to the list by the mesh: a ServiceEntry for the hosts and a Sidecar in `REGISTRY_ONLY` mode, the sidecar being the L7 owner (Cilium L7 rules are refused in plane namespaces) and sends the pod's DNS
+to `egress.dns` through Cilium's DNS proxy, which `toFQDNs` needs. A host served from the same
+cluster is reached at its pods, not its name (Cilium translates the Service's public address at
+connect): `egress.endpoints` opens those pods ({namespace, non-empty podSelector, one port}), and their namespace must admit the TCR. Empty
+`httpsHosts` renders nothing and leaves the TCR to the namespace's egress.
+
+On zone B (2 Dec 2026) the list is `tspa.facis.cloud` (in-cluster, `ztd-train/tspa-public:8443`) and the
+context hosts the TSPA's credentials cite: `www.w3.org`, `w3id.org`, `w3c.github.io`,
+`digitalbazaar.github.io` (where `w3id.org` redirects) and `identity.foundation`. The contexts are
+fetched at run time; bundling them in the image would drop the last five.
 
 ## Not here yet
 
@@ -71,10 +81,11 @@ credential cites. The chart opens none of it: the namespace's egress is the zone
   [docs/evidences/tcr-source-build-2026-12-02](../../../docs/evidences/tcr-source-build-2026-12-02/README.md).
 - **Admission.** The management plane carries no admission label; an admission-labelled namespace
   would need the image's digest on the allow-list.
-- **The pointer.** The trust list of `trust.facis.cloud` cannot be discovered through a TCR yet: the
-  zone has no `_scheme._trust` PTR or URI record, `did:web:tspa.facis.cloud`'s document has no
-  service endpoint (the TCR fails on a document without `service`), and the credential's
-  `trustlistURI` is a `localhost` URL.
+- **The pointer.** Live since 2 Dec 2026: `_scheme._trust.zone-{a,b}.trust.facis.cloud` PTR to
+  `_scheme._trust.trust.facis.cloud`, whose URI record names `did:web:tspa.facis.cloud`; that DID
+  document's `gx-trust-list-issuer` service names the credential, whose `trustlistURI` is public.
+  A resolution through zone B's pointer returns the list with `didVerified` and `vcVerified` true
+  (with the libsodium runtime, `deployment/docker/tcr`).
 
 ## From the zone file
 
