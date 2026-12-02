@@ -125,6 +125,10 @@ WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT - PAUSE_SECONDS
 # stops, loudly, while it holds OUTBOX_LIMIT receipts or the state passes CHECKPOINT_LIMIT bytes.
 OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "100"))
 CHECKPOINT_LIMIT = int(os.environ.get("TRAIN_WRITER_CHECKPOINT_LIMIT", str(256 * 1024)))
+SAVE_LIMIT = 900 * 1024        # a checkpoint above this is never written (the ConfigMap's hard limit is 1 MiB)
+RECORD_LIMIT = 16 * 1024       # the largest measurement record accepted, so stored outstanding work stays bounded
+FILE_LIMIT = 256 * 1024        # the largest framework file accepted
+RECEIPT_ESTIMATE = 8 * 1024    # what one receipt adds to the checkpoint, at most, with its measurements
 COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
 MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
@@ -378,7 +382,7 @@ class Checkpoint:
 
     def save(self, state):
         raw = json.dumps(state, separators=(",", ":"))
-        if len(raw) > 4 * CHECKPOINT_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
+        if len(raw) > SAVE_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
             raise RuntimeError(f"the checkpoint would be {len(raw)} bytes; refused well below the ConfigMap's 1 MiB")
         if self.lease_rv is None:
             raise NotLeader("no lease held: the checkpoint is not written")
@@ -454,6 +458,8 @@ class Writer:
         """Why the writer refuses the framework file before reconcile.sh sees it, or None. reconcile.sh
         writes to the list the file names, so a file naming another framework would redirect this
         writer to a list it does not own."""
+        if os.path.getsize(file) > FILE_LIMIT:
+            return f"{self.path} is {os.path.getsize(file)} bytes, over the {FILE_LIMIT}-byte limit of a framework file"
         try:
             with open(file, encoding="utf-8") as f:
                 doc = json.load(f)
@@ -564,6 +570,8 @@ class Writer:
             if path not in files:
                 out.append(None)
                 continue
+            if len(files[path]) > RECORD_LIMIT:
+                raise ValueError(f"{path} is {len(files[path])} bytes, over the {RECORD_LIMIT}-byte limit of a measurement record")
             try:
                 rec = json.loads(files[path])
             except ValueError:
