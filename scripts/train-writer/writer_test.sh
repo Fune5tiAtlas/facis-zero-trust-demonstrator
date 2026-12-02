@@ -564,6 +564,19 @@ rec 14 zone-e > "$work/upstream/$mdir/zone-e/gateway.json"; ucommit "Fix the rec
 git -C "$work/upstream" rm -r -q "$mdir/zone-e"; ucommit "The zone-e gateway leaves"
 [ -z "$(entry "$e_uuid")" ] || fail "zone-e entry not removed"
 
+echo "== a deletion whose processing was refused is not forgotten (round 3, item 4)"
+f_uuid=$(certs_of zone-f/gateway)
+mkdir -p "$work/upstream/$mdir/zone-f"; rec 15 zone-f > "$work/upstream/$mdir/zone-f/gateway.json"; ucommit "Measure the zone-f gateway"
+[ -n "$(entry "$f_uuid")" ] || fail "zone-f entry not published"
+echo 1 > "$work/gh/forbid-pulls"
+git -C "$work/upstream" rm -r -q "$mdir/zone-f"; ucommit "The zone-f gateway leaves, its pass refused (403)"
+last_receipt | jq -e '.step == "http-403"' >/dev/null && [ "$(state | jq -r '.outstanding.components["zone-f/gateway"].zone')" = zone-f ] \
+  && pass "refused: the deleted record kept with the outstanding item" || fail "deletion refused: $(last_receipt | jq -c '{outcome, step}'), $(state | jq -c .outstanding)"
+jq '.issuers[1].name = "Renamed after a refused deletion"' "$work/upstream/$path" > "$work/n.json" && cp "$work/n.json" "$work/upstream/$path"
+ucommit "An unrelated framework file change"
+[ -z "$(entry "$f_uuid")" ] && [ "$(state | jq -r .blocked)" = null ] \
+  && pass "the next attempt removes the entry with the kept record; unblocked" || fail "deferred removal: entry $(entry "$f_uuid" | head -c 80), $(last_receipt | jq -c '{outcome, step, measurements}')"
+
 echo "== a definitive HTTP refusal to the writer's own read (P2-5)"
 # The empty framework's list is gone (404) when a record of that framework is committed.
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/trust-list"

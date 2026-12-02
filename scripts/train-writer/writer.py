@@ -660,8 +660,17 @@ class Writer:
                 # refusal like any other (D13), a failure receipt and everything of this commit and
                 # before it left outstanding.
                 log("apply-failed", commit=sha, step=f"http-{e.status}", detail=str(e))
+                # Each component keeps its last valid record, the parent's for a deletion, so that the
+                # entry can still be named and removed by a later attempt; when it cannot be read, the
+                # commit stays pending rather than lose it.
+                try:
+                    comps = {(f"{z}/{c}" if c else z): (self.last_record(sha, parent, z, c, known.get(f"{z}/{c}")) if c else None)
+                             for z, c in records}
+                except Exception as e2:
+                    log("pending", commit=sha, error=f"{e}; the records could not be kept: {e2}")
+                    return None, outstanding
                 left = {"trust_list": bool(touched or outstanding.get("trust_list")),
-                        "components": {**{(f"{z}/{c}" if c else z): None for z, c in records}, **known}}
+                        "components": {k: comps.get(k) or known.get(k) for k in set(comps) | set(known)}}
                 return self.receipt(sha, "failure", f"http-{e.status}", event, meta, why, results), left
             if not transient(e):
                 raise
