@@ -304,37 +304,53 @@ finally:
     writer.socket.socket, writer.resolve = real_socket, real_resolve
 check(got == "done" and "/v4" in seen, f"an address family the kernel refuses moves on to the next address ({got})")
 
-# The deadline timer shutting a TLS socket down just before its handshake: the socket has lost its TLS
-# state and the handshake fails with AttributeError. That is a failed connection, not a crash, and the
-# socket is closed.
-class ClearedState:
-    def __init__(self, sock):
-        self.sock, self.closed = sock, False
-        stub["sockets"].append(self)
+# The deadline cutting a TLS connection while the call is about to send: after a verified handshake,
+# cut() and then the send. The send must fail, and the server must never see the request in plain text.
+# (SSLSocket.shutdown() drops the TLS state first, so a send after it went out unencrypted.)
+def plaintext_seen(cutter):
+    raw = []
+    lsock = socket_mod.socket()
+    lsock.bind(("127.0.0.1", 0))
+    lsock.listen(1)
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.load_cert_chain(f"{tls}/cert.pem", f"{tls}/key.pem")
 
-    def settimeout(self, t):
-        pass
+    def accept():
+        conn, _ = lsock.accept()
+        tconn = sctx.wrap_socket(conn, server_side=True)   # handshake done here
+        tconn.settimeout(2)
+        try:
+            while True:   # the bytes that reach the server, read below the TLS layer
+                data = socket_mod.socket.recv(tconn, 4096)
+                if not data:
+                    break
+                raw.append(data)
+        except Exception:   # noqa: BLE001 - whatever the TLS layer says, only raw bytes matter
+            pass
+    t = threading.Thread(target=accept, daemon=True)
+    t.start()
+    cctx = ssl.create_default_context(cafile=f"{tls}/cert.pem")
+    cctx.check_hostname = False   # the test certificate names 127.0.0.1 in its CN only; still CERT_REQUIRED
+    c = cctx.wrap_socket(socket_mod.create_connection(lsock.getsockname()), server_hostname="127.0.0.1")
+    cutter(c)
+    sent = "sent"
+    try:
+        c.sendall(b"GET / HTTP/1.1\r\nAuthorization: Bearer secret-token\r\n\r\n")
+    except (OSError, AttributeError, ValueError) as e:
+        sent = type(e).__name__
+    t.join(3)
+    c.close()
+    lsock.close()
+    return sent, b"secret-token" in b"".join(raw)
 
-    def do_handshake(self):
-        raise AttributeError("'NoneType' object has no attribute 'do_handshake'")
 
-    def shutdown(self, how):
-        pass
-
-    def close(self):
-        self.closed = True
-        self.sock.close()
-
-
-class ClearedContext:
-    def wrap_socket(self, sock, **k):
-        return ClearedState(sock)
-
-
-stub = {"sockets": []}
-got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{server.server_address[1]}/", raw=True, retry=False, timeout=1, ctx=ClearedContext()))
-check(got.startswith("OSError") and stub["sockets"] and all(x.closed for x in stub["sockets"]),
-      f"a TLS socket whose state the deadline cleared fails as a connection error, closed ({got})")
+import socket as socket_mod  # noqa: E402
+sent, leaked = plaintext_seen(writer.cut)
+check(sent != "sent" and not leaked, f"a send after the deadline's cut fails and nothing reaches the server in plain text ({sent}; leaked {leaked})")
+# Control: the window inside SSLSocket.shutdown(), which sets _sslobj = None before the socket-level
+# shutdown. A send landing there goes out in plain text: what the deadline must never cause.
+sent, leaked = plaintext_seen(lambda c: setattr(c, "_sslobj", None))
+check(leaked, f"control: a send inside SSLSocket.shutdown()'s window goes out unencrypted ({sent}; leaked {leaked})")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)

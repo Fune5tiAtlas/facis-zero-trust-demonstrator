@@ -232,6 +232,18 @@ def resolve(host, port, left):
     return got["infos"]
 
 
+def cut(sock):
+    """Shut the connection down under sock without touching sock itself: shutdown(2) acts on the
+    connection, so a duplicate descriptor reaches it. Never SSLSocket.shutdown(), which drops the TLS
+    state first: a send racing with it would go out in plain text. After this every read and write on
+    sock fails with an OSError."""
+    dup = socket.socket(fileno=os.dup(sock.fileno()))
+    try:
+        dup.shutdown(socket.SHUT_RDWR)
+    finally:
+        dup.close()
+
+
 def connect(host, port, left, secure, ctx, hold=lambda sock: None):
     """A socket connected to host:port within what is left of the call, TLS included for https. Each
     socket is handed to hold() before it is used, so the call's deadline timer can shut it down during
@@ -252,12 +264,10 @@ def connect(host, port, left, secure, ctx, hold=lambda sock: None):
                 sock.settimeout(left())
                 sock.do_handshake()
             return sock
-        except (OSError, ValueError, AttributeError) as e:
-            # A socket the deadline timer shut down can fail with something other than OSError (a TLS
-            # socket loses its state on shutdown); it is a failed connection all the same.
+        except OSError as e:   # ssl.SSLError included; the deadline's cut() leaves only OSErrors
             if sock is not None:
                 sock.close()
-            error = e if isinstance(e, OSError) else OSError(f"connection to {host} ended: {type(e).__name__}: {e}")
+            error = e
     raise error
 
 
@@ -325,8 +335,8 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
     def expire():   # at the total deadline: whatever is under way (connection, headers, body) ends now
         expired.set()
         try:
-            held["sock"].shutdown(socket.SHUT_RDWR)
-        except (KeyError, OSError):
+            cut(held["sock"])
+        except (KeyError, OSError, ValueError):
             pass
     timer = threading.Timer(left(), expire)   # armed first: resolution and connection are inside the timeout
     timer.daemon = True
