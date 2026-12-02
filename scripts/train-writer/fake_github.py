@@ -5,7 +5,7 @@ repositories, for the writer's tests. Not a GitHub: only what the writer reads a
   fake_github.py --port N --state DIR --app-key PEM REPO=GITDIR [REPO=GITDIR ...]
 
   GET  /repos/{repo}/commits/{ref}            sha and parents (ref: a branch or a commit)
-  GET  /repos/{repo}/compare/{a}...{b}        files changed from a to b, with GitHub's status words
+  GET  /repos/{repo}/compare/{a}...{b}        files changed from a to b, with GitHub's status words, at most 300 as GitHub lists
   GET  /repos/{repo}/tarball/{sha}            git archive, gzip, under one top directory
   GET  /repos/{repo}/commits/{sha}/pulls      pull requests of DIR/pulls.json whose merge commit is sha
   GET  /repos/{repo}/pulls/{n}                one of them
@@ -141,7 +141,8 @@ class Handler(BaseHTTPRequestHandler):
                 a, b = rest[1].split("...")
                 out = git(repo, "diff", "--no-renames", "--name-status", a, b).decode().splitlines()
                 words = {"A": "added", "M": "modified", "D": "removed", "T": "changed"}
-                return self.send(200, {"files": [{"filename": l.split("\t")[1], "status": words.get(l.split("\t")[0], l.split("\t")[0])} for l in out]})
+                # GitHub lists at most 300 files of a comparison, silently.
+                return self.send(200, {"files": [{"filename": l.split("\t")[1], "status": words.get(l.split("\t")[0], l.split("\t")[0])} for l in out[:300]]})
             if rest[0] == "tarball" and len(rest) == 2:
                 data = git(repo, "archive", "--format=tar.gz", f"--prefix={repo.replace('/', '-')}-{rest[1][:7]}/", rest[1])
                 return self.send(200, raw=data, ctype="application/x-gzip")

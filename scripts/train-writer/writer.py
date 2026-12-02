@@ -96,6 +96,8 @@ from desired_state import TEMPLATE_PATH, entry_uuid, live_entries, render_entry 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
 WALK_LIMIT = 200
+COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
+MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
 RETRY_ATTEMPTS = int(os.environ.get("TRAIN_WRITER_RETRY_ATTEMPTS", "5"))
 RETRY_BASE = float(os.environ.get("TRAIN_WRITER_RETRY_BASE", "2"))
@@ -374,6 +376,12 @@ class Writer:
             if parent is None:
                 raise HistoryLost(f"checkpoint {since} is not on the first-parent history of {self.branch}")
             files = self.gh_get(f"/repos/{self.upstream}/compare/{parent}...{sha}").get("files") or []
+            if len(files) >= COMPARE_LIMIT:
+                # GitHub lists at most 300 files of a comparison and says nothing of the rest: the
+                # managed subtree is compared from the two commits' archives instead.
+                old, new = self.files_at(parent, MANAGED), self.files_at(sha, MANAGED)
+                files = [{"filename": p} for p in set(old) | set(new) if old.get(p) != new.get(p)]
+                log("compare-truncated", commit=sha, listed=COMPARE_LIMIT, managedChanged=len(files))
             chain.append((sha, parent, *self.changes(files)))
             sha = parent
         return list(reversed(chain))

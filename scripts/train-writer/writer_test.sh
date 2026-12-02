@@ -374,6 +374,17 @@ git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.json"; ucommit "The gateway 
 [ -z "$(entry "$m_uuid")" ] && last_receipt | jq -e '.measurements[0].actions == ["remove"] and .measurements[0].outcome == "removed"' >/dev/null \
   && pass "both files deleted: the entry removed entirely" || fail "entry removal: $(last_receipt)"
 
+echo "== a commit of more than 300 files (P1-2)"
+mkdir -p "$work/upstream/a-filler" "$work/upstream/$mdir/zone-d"
+for i in $(seq -w 1 300); do echo "$i" > "$work/upstream/a-filler/f$i.txt"; done
+rec 11 zone-d > "$work/upstream/$mdir/zone-d/gateway.json"   # the 301st path in order: past GitHub's list
+ucommit "Three hundred files, then a record"
+[ "$(entry "$(certs_of zone-d/gateway)" | jq -r '[.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "TEEM-sha256") | .Value][0]')" = "$(hex value-11)" ] \
+  && grep -q '"event":"compare-truncated"' "$work/pass.out" \
+  && pass "the record beyond GitHub's 300 listed files found from the archives and published" || fail "truncated compare: $(last_receipt)"
+git -C "$work/upstream" rm -r -q a-filler "$mdir/zone-d"; ucommit "Remove the filler and the zone-d record"
+[ -z "$(entry "$(certs_of zone-d/gateway)")" ] || fail "zone-d entry not removed"
+
 echo "== bootstrap checks the measurement records (D19)"
 mkdir -p "$g"; rec 5 > "$g/gateway.json"; ucommit "Measure the gateway again"
 rec 6 > "$g/gateway.json"; git -C "$work/upstream" commit -q -am "A record the list does not carry"
