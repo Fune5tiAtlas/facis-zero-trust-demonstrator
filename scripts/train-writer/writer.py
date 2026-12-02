@@ -454,11 +454,15 @@ class Writer:
             out.update(zone=None, path=zone, outcome="record-refused", detail=f"not {self.records}<zone>/<component>[.previous].json")
             return {**out, "ok": False}
 
-        def run(action, rec):
-            dest = os.path.join(work, "record.json")
-            with open(dest, "w", encoding="utf-8") as f:
-                json.dump(rec, f)
-            code, event, err = self.script([PUBLISH, action, "--record", dest, "--out", os.path.join(self.state_dir, "publish")])
+        def run(action, rec, keep=None):
+            argv = [PUBLISH, action]
+            for flag, r in (("--record", rec), ("--keep", keep)):
+                if r:
+                    dest = os.path.join(work, f"record{flag}.json")
+                    with open(dest, "w", encoding="utf-8") as f:
+                        json.dump(r, f)
+                    argv += [flag, dest]
+            code, event, err = self.script(argv + ["--out", os.path.join(self.state_dir, "publish")])
             out["actions"].append(action)
             out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid") or out["uuid"],
                        values=(event or {}).get("after"))
@@ -492,14 +496,16 @@ class Writer:
             out.update(outcome="record-refused", detail="a record without measurement.value, image or serviceTypeIdentifier")
             return {**out, "ok": False}
         have = self.entry_values(self.read_list(), zone, comp)
-        # Values outside the wanted ones go first (prune to the current alone, then the previous added
-        # back: the previous is withdrawn for that moment, only when the entry held a value no file
-        # names); otherwise only adding is needed and no value still wanted is withdrawn.
-        steps = [("publish" if have is None or (have[0] <= want[0] and have[1] <= want[1]) else "prune", cur)]
-        if prev:
-            steps.append(("publish", prev))
-        for action, rec in steps:
-            if not run(action, rec):
+        # The target is current ∪ previous. First every record whose value or digest the entry lacks is
+        # added (publish: a union), then, when the entry holds a value or digest neither record names,
+        # it is pruned to exactly the target (prune --keep). No value a record names is withdrawn at
+        # any step, even for a moment.
+        steps = [("publish", r, None) for r in (cur, prev)
+                 if r and (have is None or r["measurement"]["value"] not in have[0] or r["image"].split("@", 1)[-1] not in have[1])]
+        if have and not (have[0] <= want[0] and have[1] <= want[1]):
+            steps.append(("prune", cur, prev))
+        for action, rec, keep in steps:
+            if not run(action, rec, keep):
                 return {**out, "ok": False}
         got = self.entry_values(self.read_list(), zone, comp)
         if got != want:

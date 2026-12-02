@@ -340,7 +340,7 @@ git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.pre
 ucommit "Roll the gateway out: the old record kept as previous"
 [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
   && [ "$(certs image-digest)" = "$(pair "sha256:$(hex image-1)" "sha256:$(hex image-2)")" ] \
-  && last_receipt | jq -e '.measurements[0].actions == ["publish", "publish"]' >/dev/null \
+  && last_receipt | jq -e '.measurements[0].actions == ["publish"]' >/dev/null \
   && pass "rollout (previous + current): exactly both values and both digests, nothing withdrawn" || fail "rollout: $(certs TEEM-sha256) $(last_receipt | jq -c .measurements)"
 git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.previous.json"; ucommit "The gateway's rollout converged"
 [ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && [ "$(certs image-digest)" = "$(one "sha256:$(hex image-2)")" ] \
@@ -374,6 +374,31 @@ writer && fail "bootstrap accepted on measurement drift" || { [ -z "$(state)" ] 
 git -C "$work/upstream" revert --no-edit HEAD >/dev/null
 writer && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
   && pass "bootstrap accepted once the records and the entries agree" || fail "bootstrap after the revert: $(cat "$work/pass.out")"
+
+echo "== a value no record names, during a rollout (D18: nothing a record names is withdrawn)"
+# A stray value in the gateway's entry (put there by hand, as a leftover would be), then a rollout:
+# the old record moves to gateway.previous.json, a new one is written. Target: previous ∪ current.
+rec 7 > "$work/stray.json"
+TSPA_FRAMEWORK=$fw "$root/scripts/train-publish/publish.sh" publish --record "$work/stray.json" --out "$work/operator-publish" >/dev/null 2>&1
+[ "$(certs TEEM-sha256)" = "$(pair "$(hex value-5)" "$(hex value-7)")" ] || fail "stray setup: $(certs TEEM-sha256)"
+git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 8 > "$g/gateway.json"
+git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Roll the gateway out over a stray value"
+# Every state the test can see while the pass runs: the list read back-to-back by a poller, and every
+# write the publisher made (its evidence lines: the values each write left, read back).
+pubs_before=$(cat "$work/state/publish/publications.jsonl" 2>/dev/null | wc -l | tr -d ' ')
+rm -f "$work/stop-poll" "$work/poll.txt"
+( while [ ! -f "$work/stop-poll" ]; do certs TEEM-sha256 >> "$work/poll.txt" 2>/dev/null || true; done ) & poller=$!
+writer; touch "$work/stop-poll"; wait "$poller" 2>/dev/null || true
+prev_v=$(hex value-5)
+polled=$(grep -c . "$work/poll.txt" || true)
+absent=$(grep -c . <(grep -v "\"$prev_v\"" "$work/poll.txt") || true)
+writes_seen=$(tail -n +"$((pubs_before + 1))" "$work/state/publish/publications.jsonl" | jq -c '.after' | sort -u | paste -sd' ' -)
+lost=$(tail -n +"$((pubs_before + 1))" "$work/state/publish/publications.jsonl" | jq -r --arg p "$prev_v" 'select(.after | index($p) | not) | .action' | grep -c . || true)
+[ "$polled" -gt 0 ] && [ "$absent" = 0 ] && [ "$lost" = 0 ] \
+  && pass "the previous value present in all $polled polled states and after every write ($writes_seen)" || fail "previous withdrawn: polled $polled, without it $absent, writes without it $lost ($writes_seen)"
+[ "$(certs TEEM-sha256)" = "$(pair "$(hex value-5)" "$(hex value-8)")" ] && [ "$(certs image-digest)" = "$(pair "sha256:$(hex image-5)" "sha256:$(hex image-8)")" ] \
+  && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["publish", "prune"]' >/dev/null \
+  && pass "final: exactly previous ∪ current, the stray value and digest gone (publish the new, then prune keeping the previous)" || fail "final: $(certs TEEM-sha256) $(last_receipt | jq -c .measurements)"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)
