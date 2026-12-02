@@ -9,10 +9,16 @@ alone: the uport `did:web` driver container is gone.
 
 Upstream source by commit hash, each checked after the fetch: `trusted-content-resolver` at
 `61392c46ee638b91ca096421203d1d408b6bc7ba` (tag 1.0.5) and its `shared` submodule, `train-shared` at
-`10e08aa4f019b99294577886b83e8470b09a2857`, the gitlink the tag records (also checked). No source file
-changes; one patch to the root `pom.xml`
-([0001-patched-dependencies.patch](../../../deployment/docker/tcr/patches/0001-patched-dependencies.patch)).
-The libraries in the built jar:
+`10e08aa4f019b99294577886b83e8470b09a2857`, the gitlink the tag records (also checked). Two patches:
+[0001-patched-dependencies.patch](../../../deployment/docker/tcr/patches/0001-patched-dependencies.patch)
+to the root `pom.xml`, and
+[0002-did-document-binding.patch](../../../deployment/docker/tcr/patches/0002-did-document-binding.patch),
+after a review the same day: a resolved DID document whose `id` is not the requested DID is refused,
+and the in-process DID driver no longer follows HTTP redirects (upstream's driver used Apache
+HttpClient's defaults, which follow a GET redirect anywhere, `http` included). Each change has a unit
+test (`DIDResolverTest.testDIDResolutionIdMismatch`, `ResolverConfigTest.testLocalDriverRefusesRedirect`,
+which also resolves a document served directly); both tests fail without the source change and pass
+with it. The libraries in the built jar:
 
 | Library | Upstream 1.0.5 image | Built here |
 |---|---|---|
@@ -37,7 +43,7 @@ Upstream's unit tests, `mvn -pl service -am verify` (Maven 3.9.6, Temurin 21):
 |---|---|---|
 | unmodified 1.0.5 | 10 pass | 25: 13 pass, 10 fail, 2 errors |
 | with the patch, all tests | 10 pass | 25: 13 pass, 10 fail, 2 errors, the same 12 tests |
-| the image build (the 12 excluded) | 10 pass | 13 pass |
+| the image build (the 12 excluded), with 0002 and its two tests | 10 pass | 15 pass |
 
 The 12 read internet fixtures that are gone: `DNSResolverTest` (2, the test pointers answer
 `SERVFAIL`), and in `ResolutionControllerTest` (4), `DIDResolverTest` (4) and `TLResolverTest` (2) the
@@ -55,8 +61,8 @@ Trivy 0.74.0, `image --severity HIGH,CRITICAL --timeout 30m`, the linux/amd64 im
 | built here, without VEX | 4 | 0 |
 | built here, with [vex.json](../../../deployment/docker/tcr/vex.json), as the CI gate runs it | 0 | 0 |
 
-The four ([trivy-tcr.tsv](trivy-tcr.tsv)) are three Spring Framework CVEs fixed in 7.0.9 only, with no
-6.2 release after 6.2.19; Spring Framework 7 needs Spring Boot 4, which no longer has the
+The four ([trivy-tcr.tsv](trivy-tcr.tsv)) are three Spring Framework CVEs fixed in open source only in
+7.0.9 (Spring lists commercial 6.2.20 fixes), with no open-source 6.2 release after 6.2.19; Spring Framework 7 needs Spring Boot 4, which no longer has the
 `org.springframework.boot.actuate.health.HealthIndicator` the TCR's resolvers implement, so it cannot be
 reached by a build change. Each is recorded `not_affected` in `vex.json`, with the reason the TCR does
 not reach the code: CVE-2026-47884 (`XsltView`; the TCR renders no views), CVE-2026-47890 (Server-Sent
@@ -71,12 +77,12 @@ not used.
 A throwaway kind cluster (`KIND_NODE_IMAGE`, Kubernetes v1.35.8, Docker Desktop on arm64, the Istio CRDs
 at `ISTIO_CRDS_VERSION`, no mesh), deleted afterwards. The node is arm64 and kind's image load does not
 run an amd64-only image there, so the image ran was the same Dockerfile built for linux/arm64: the same
-build stage, the same `tcr.jar` (SHA-256 `9c18b341…7af2` in both images), the arm64 Temurin base.
+build stage, the same `tcr.jar` (SHA-256 `474669c8…1298` in both images), the arm64 Temurin base.
 
 ```sh
 kind load docker-image ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/tcr:proof-arm64 --name ztd-tcr-proof
 helm install ztd-tcr deployment/helm/tcr -n ztd-mgmt --set 'dns.hosts={1.1.1.1}' \
-  --set image.digest=sha256:e8f825b54d07983a95b92abd058f049d1c0d0571a75c3f36edcfed9b15e1cc32
+  --set image.digest=sha256:04f0de4de2f75f048a92abf7e435b76ec9b3084de8864c6031da68c85d34fea4
 ```
 
 One container, 1/1 Ready in seconds, `uid=65532 gid=65532`, Spring Boot 3.5.16 on Java 21.0.13.1.
@@ -86,16 +92,16 @@ One container, 1/1 Ready in seconds, `uid=65532 gid=65532`, Spring Boot 3.5.16 o
 
 | Request | API answer | TCR log |
 |---|---|---|
-| `resolve`, pointer `trust.facis.cloud`, issuer `did:web:connector-b.trust.facis.cloud` | 200, `dids: []` (3.0 s cold, 0.16 s warm) | `query; got RCode: 3 (NXDOMAIN); AD Flag present: true` (the validated denial: the zone has no `_scheme._trust` record) |
+| `resolve`, pointer `trust.facis.cloud`, issuer `did:web:connector-b.trust.facis.cloud` | 200, `dids: []` (0.9 s cold) | `query; got RCode: 3 (NXDOMAIN); AD Flag present: true` (the validated denial: the zone has no `_scheme._trust` record) |
 | `resolve`, pointer `dnssec-failed.org` (broken chain) | 200, `dids: []` | `SERVFAIL`, `Could not establish a chain of trust to keys for [dnssec-failed.org.]. Reason: No keys for dnssec-failed.org. have a DS for alg ECDSAP256SHA256` |
-| `resolve`, pointer `did-web.test.train.trust-scheme.de` (upstream's test pointer, unsigned zone) | 200, the DID `did:web:essif.trust-scheme.de`, then `did_error`: `PKIX path validation failed … validity check failed` | `NOERROR`, `AD Flag present: false`; the host's TLS certificate has expired, so the document is refused |
-| `validate`, DID `did:web:tspa.facis.cloud` | 500, `DIDDocument.getServices()` is null (as before: the published document has no `service`) | `Driver retrieved resolve result for did:web:tspa.facis.cloud (https://tspa.facis.cloud/.well-known/did.json)` |
+| `resolve`, pointer `did-web.test.train.trust-scheme.de` (upstream's test pointer, unsigned zone) | 200, the DID `did:web:essif.trust-scheme.de`, then `did_error`: the document cannot be retrieved (the first run, before 0002, showed `PKIX path validation failed … validity check failed`) | `NOERROR`, `AD Flag present: false`; the host's TLS certificate has expired, so the document is refused |
+| `validate`, DID `did:web:tspa.facis.cloud` | 500, `DIDDocument.getServices()` is null (as before: the published document has no `service`); the document's `id` matched the DID, so it passed the new check | `Driver retrieved resolve result for did:web:tspa.facis.cloud (https://tspa.facis.cloud/.well-known/did.json)` |
 | `validate`, DID `did:web:tspa.facis.cloud:a%2Fb` (a path) | 510, `did_error`, `Method not supported: web` | no driver matches |
 
 The gateway's resolver against it, as before:
 
 ```json
-{"schema":"train-resolve-probe-record/v1","ts":"2026-12-02T13:36:20.936254Z","attempt":1,"identity":"did:web:connector-b.trust.facis.cloud","key":"did:web:connector-b.trust.facis.cloud","pointers":["trust.facis.cloud"],"outcome":"refused","code":"CHAN-ZONE-UNKNOWN","reason":"no trust list is anchored behind the pointer(s) [trust.facis.cloud] (failed: [trust.facis.cloud])","fromCache":false,"expectedCount":0,"elapsedMs":898,"stats":{"Hits":0,"Misses":1,"Flights":1,"Refusals":1}}
+{"schema":"train-resolve-probe-record/v1","ts":"2026-12-02T14:06:14.813577Z","attempt":1,"identity":"did:web:connector-b.trust.facis.cloud","key":"did:web:connector-b.trust.facis.cloud","pointers":["trust.facis.cloud"],"outcome":"refused","code":"CHAN-ZONE-UNKNOWN","reason":"no trust list is anchored behind the pointer(s) [trust.facis.cloud] (failed: [trust.facis.cloud])","fromCache":false,"expectedCount":0,"elapsedMs":211,"stats":{"Hits":0,"Misses":1,"Flights":1,"Refusals":1}}
 ```
 
 Exit 2: refused, fail closed. What the earlier record says it does not show still holds: the live zone
