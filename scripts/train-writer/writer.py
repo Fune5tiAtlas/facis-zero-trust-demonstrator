@@ -124,7 +124,7 @@ PAUSE_SECONDS = int(os.environ.get("TRAIN_WRITER_PAUSE_SECONDS", "5"))          
 WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT - PAUSE_SECONDS
 # The checkpoint is one ConfigMap (at most 1 MiB), bounded by counts: at most OUTSTANDING_LIMIT
 # outstanding components, each keeping one record of at most RECORD_LIMIT bytes, and at most
-# OUTBOX_LIMIT + 1 receipts of at most RECEIPT_LIMIT bytes: 24 x (16 KiB + its key) + 41 x 8 KiB
+# OUTBOX_LIMIT + 1 receipts of at most RECEIPT_LIMIT bytes: 24 x (16 KiB + 256 B key) + 41 x 8 KiB
 # + the rest (< 2 KiB) < 720 KiB, under SAVE_LIMIT (README, "Limits").
 OUTSTANDING_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTSTANDING_LIMIT", "24"))
 OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "40"))
@@ -178,19 +178,35 @@ class HistoryLost(RuntimeError):
     """The checkpoint is not within WALK_LIMIT first-parent commits of the branch's head."""
 
 
+def fit(text, limit):
+    """text cut, and marked, so that its JSON form is at most limit bytes (UTF-8 and escapes counted)."""
+    if len(json.dumps(text).encode()) <= limit:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(json.dumps(text[:mid] + "[cut]").encode()) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + "[cut]"
+
+
 def bound_receipt(r):
-    """The receipt as the outbox stores it, at most RECEIPT_LIMIT bytes: past that, the measurements
-    keep only zone, component and outcome (measurements_total counting them all), as many as fit, and
-    every other string is cut to 256 characters. The full receipt is in the writer's log."""
-    size = lambda x: len(json.dumps(x, separators=(",", ":")))
+    """The receipt as the outbox stores it, at most RECEIPT_LIMIT bytes serialised: past that, every
+    string is cut to 256 bytes, the measurements keep only zone, component and outcome (64 bytes each),
+    as many as fit, measurements_total counting them all. The full receipt is in the writer's log."""
+    size = lambda x: len(json.dumps(x, separators=(",", ":")).encode())
     if size(r) <= RECEIPT_LIMIT:
         return r
     ms = r.get("measurements") or []
-    out = {k: (v[:256] if isinstance(v, str) else v) for k, v in r.items()}
+    out = {k: (fit(v, 256) if isinstance(v, str) else v) for k, v in r.items()}
     out["measurements_total"] = len(ms)
-    out["measurements"] = [{k: (str(m.get(k))[:64] if m.get(k) is not None else None) for k in ("zone", "component", "outcome")} for m in ms]
+    out["measurements"] = [{k: (fit(str(m.get(k)), 64) if m.get(k) is not None else None) for k in ("zone", "component", "outcome")} for m in ms]
     while out["measurements"] and size(out) > RECEIPT_LIMIT:
         out["measurements"].pop()
+    if size(out) > RECEIPT_LIMIT:   # a receipt has some twenty fields of at most 256 bytes each
+        raise RuntimeError(f"a receipt bounded to {size(out)} bytes is still over {RECEIPT_LIMIT}")
     return out
 
 
@@ -564,6 +580,12 @@ class Writer:
     def head(self):
         return self.gh_get(f"/repos/{self.upstream}/commits/{urllib.parse.quote(self.branch, safe='')}")["sha"]
 
+    def misplaced_key(self, path):
+        """The key of a misplaced file: its path, or, past 256 bytes serialised, a hash of it."""
+        if len(json.dumps(path).encode()) <= 256:
+            return path
+        return f"{self.records}#sha256-{hashlib.sha256(path.encode()).hexdigest()}"
+
     def changes(self, files):
         """From a compare's files: whether the framework file changed, and the components whose
         records changed, sorted: (zone, component), or (path, None) for a .json under the records
@@ -575,7 +597,7 @@ class Writer:
                     touched = True
                 elif name and name.startswith(self.records) and name.endswith(".json"):
                     m = self.record_path.fullmatch(name)
-                    components.add(m.group(1, 2) if m else (name, None))
+                    components.add(m.group(1, 2) if m else (self.misplaced_key(name), None))
         return touched, sorted(components, key=lambda c: (c[0], c[1] or ""))
 
     def new_commits(self, since, head):
@@ -609,6 +631,14 @@ class Writer:
         missing = [k for k in META_KEYS if k not in meta]
         if missing:
             return None, f"pull request #{pulls[0]['number']} lacks {', '.join(missing)}"
+        # The metadata at its source, bounded (README, "The loop"): what a receipt carries stays small.
+        bad = [k for k, ok in (("change_id", len(meta["change_id"].encode()) <= 128),
+                               ("operation", meta["operation"] in ("add", "update", "suspend", "remove", "revert")),
+                               ("issuer_id", len(meta["issuer_id"].encode()) <= 128),
+                               ("mirror_pr", re.fullmatch(r"[0-9]{1,10}", meta["mirror_pr"]) is not None),
+                               ("mirror_commit", re.fullmatch(r"[0-9a-f]{40}", meta["mirror_commit"]) is not None)) if not ok]
+        if bad:
+            return None, f"pull request #{pulls[0]['number']}: {', '.join(bad)} not as the change metadata allows"
         try:
             m = self.gh_get(f"/repos/{self.mirror}/pulls/{int(meta['mirror_pr'])}")
         except (ValueError, HTTPFailure) as e:
@@ -693,7 +723,7 @@ class Writer:
         gone and the parent has none either."""
         out = {"zone": zone, "component": comp, "actions": [], "outcome": None, "uuid": None, "values": None}
         if comp is None:   # a misplaced file: refused while it is there
-            if zone not in self.files_at(sha, zone):
+            if not any(self.misplaced_key(p) == zone for p in self.files_at(sha, self.records)):
                 return {**out, "zone": None, "path": zone, "outcome": "skipped", "ok": True}
             out.update(zone=None, path=zone, outcome="record-refused", detail=f"not {self.records}<zone>/<component>[.previous].json")
             return {**out, "ok": False}

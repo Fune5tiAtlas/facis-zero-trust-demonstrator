@@ -76,7 +76,10 @@ mirror_pr: <number of the merged mirror pull request>
 mirror_commit: <its merge commit>
 ```
 
-and that mirror pull request is merged as `mirror_commit` with the same `change_id` in its body.
+and that mirror pull request is merged as `mirror_commit` with the same `change_id` in its body. Each
+value is bounded at the source: `change_id` and `issuer_id` at most 128 bytes, `operation` one of the
+five above, `mirror_pr` at most ten digits, `mirror_commit` a full 40-character commit; anything else
+makes the receipt unmapped.
 Otherwise the receipt is recorded with `mapped: false` and the reason, and no check run is posted.
 Every receipt is printed as `RECEIPT_JSON=`: `framework`, `commit`, `outcome` (`success`/`failure`),
 `step`, `change_id`, `operation`, `issuer_id`, `uuid`, `mirror_pr`, `mirror_commit`, `writes`,
@@ -172,11 +175,13 @@ protected twice: by the renewal immediately before them and by the ConfigMap's o
 - **The checkpoint's size, by counts.** It is one ConfigMap (1 MiB at most). A measurement record over
   16 KiB (as a file, and serialised as the checkpoint stores it) and a framework file over 256 KiB are
   refused. At most 24 components may be outstanding (`TRAIN_WRITER_OUTSTANDING_LIMIT`), each keeping
-  one record; at most 40 receipts may wait for delivery (`TRAIN_WRITER_OUTBOX_LIMIT`; a resolved
-  outstanding item may add one more), each stored in at most 8 KiB (past that its measurements keep
-  only zone, component and outcome, as many as fit, and its other strings are cut to 256 characters;
-  the full receipt is in the log). So the checkpoint is at most
-  24 × (16 KiB + its key) + 41 × 8 KiB + the rest (< 2 KiB) < 720 KiB, under the 900 KiB above which
+  one record, under a key of at most 256 bytes (a component's is at most 127; a misplaced file's is
+  its path, or past 256 bytes a hash of it); at most 40 receipts may wait for delivery
+  (`TRAIN_WRITER_OUTBOX_LIMIT`; a resolved outstanding item may add one more), each stored in at most
+  8 KiB serialised (past that every string is cut to 256 bytes, UTF-8 and escapes counted, and its
+  measurements keep only zone, component and outcome, as many as fit; the full receipt is in the log).
+  All sizes are serialised bytes. So the checkpoint is at most
+  24 × (16 KiB + 256 B) + 41 × 8 KiB + the rest (< 2 KiB) < 720 KiB, under the 900 KiB above which
   it is never written. A commit is processed only if, were every component it brings to fail, the
   outstanding components would stay within 24 (one already outstanding does not count again), and only
   while fewer than 40 receipts wait; otherwise it is not processed, gets a failure receipt

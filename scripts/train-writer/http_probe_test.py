@@ -6,6 +6,9 @@
   2. a write whose deadline passes while the call is held between connecting and sending (a stall,
      played by a slow connect) is never sent: the server sees no request;
   3. a write before its deadline is sent;
+  7. a receipt whose every string is 256 supplementary characters (four UTF-8 bytes, twelve escaped)
+     is still stored in at most RECEIPT_LIMIT bytes; the key of a misplaced file with a very long path
+     is at most 256 bytes;
   6. redirects: followed only where asked (the archive download), only to https, and without any
      credential header (Authorization, X-Vault-Token), whatever the host; a redirect to http, or one
      received without asking, is refused and its target sees nothing;
@@ -197,6 +200,20 @@ check(got.startswith("HTTPFailure") and not heard["plain"], f"a redirect from ht
 n = len(heard["target"])
 got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/cross", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5))
 check(got.startswith("HTTPFailure") and len(heard["target"]) == n, f"a redirect not asked to be followed is refused ({got})")
+
+# Bytes, not characters: 256 supplementary characters in every string of a receipt.
+emoji = "\U0001F600" * 256
+wide = {k: (emoji if isinstance(v, str) or v is None else v) for k, v in big.items()}
+wide["measurements"] = [{"zone": emoji, "component": emoji, "outcome": emoji, "detail": emoji} for _ in range(50)]
+bounded = writer.bound_receipt(wide)
+size = len(json.dumps(bounded, separators=(",", ":")).encode())
+check(size <= writer.RECEIPT_LIMIT, f"a receipt of 256 supplementary characters per string stored in {size} bytes")
+w = writer.Writer.__new__(writer.Writer)
+w.path, w.records = "deployment/train/trust-lists/f.json", "deployment/train/measurements/f/"
+w.record_path = writer.re.compile(writer.re.escape(w.records) + r"([a-z][a-z0-9-]{0,62})/([a-z][a-z0-9-]{0,62})(\.previous)?\.json")
+long_path = w.records + "x" * 2000 + ".json"
+key = w.changes([{"filename": long_path}])[1][0][0]
+check(len(json.dumps(key).encode()) <= 256, f"a misplaced file's key bounded to {len(json.dumps(key).encode())} bytes (its path {len(long_path)})")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
