@@ -266,6 +266,17 @@ first=$(n_lost); writer
 [ "$first" = 1 ] && [ "$(n_lost)" = 1 ] && [ "$(state | jq '.outbox | length')" = 0 ] \
   && pass "the lost answer is not retried: one check run, found by its external_id on the next pass, outbox empty" || fail "check runs for $up_sha: $first then $(n_lost); outbox $(state | jq -c .outbox)"
 change add "$issuer_c" chg-lost-back; writer
+# The same, with a hundred other check runs of that name already on the mirror commit: the lost one
+# is on the second page (round 3, item 3).
+echo 1 > "$work/gh/lose-check-runs"
+change remove '{"id": "issuer-c"}' chg-paged
+for i in $(seq 1 100); do
+  jq -cn --arg s "$mirror_sha" --arg n "train-writer / $fw" --argjson i "$i" '{repo: "atlas/mirror", id: $i, name: $n, head_sha: $s, external_id: "other-\($i)"}'
+done >> "$work/gh/check-runs.jsonl"
+writer; writer
+[ "$(n_lost)" = 1 ] && [ "$(state | jq '.outbox | length')" = 0 ] \
+  && pass "found on the second page of a hundred others: still one check run" || fail "paged lookup: $(n_lost) check runs for $up_sha"
+change add "$issuer_c" chg-paged-back; writer
 
 echo "== another writer holds the lease (P1-5)"
 lease_set() {  # lease_set HOLDER SECONDS-AGO: the Lease held by HOLDER, renewed that long ago, for 120 s

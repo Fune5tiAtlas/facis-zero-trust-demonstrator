@@ -14,7 +14,9 @@ repositories, for the writer's tests. Not a GitHub: only what the writer reads a
   POST /repos/{repo}/check-runs               with that token: appended to DIR/check-runs.jsonl with an id;
                                               refused with 502 while DIR/fail-check-runs holds a count > 0;
                                               stored and then answered 502 while DIR/lose-check-runs does
-  GET  /repos/{repo}/commits/{sha}/check-runs the check runs stored for that head_sha (check_name filter)
+  GET  /repos/{repo}/commits/{sha}/check-runs the check runs stored for that head_sha (check_name filter),
+                                              paginated as GitHub does: per_page (30, at most 100), page
+  PATCH /repos/{repo}/check-runs/{id}          with the token: that stored check run updated
 While DIR/fail-requests holds a count > 0, any request is answered 503 and the count goes down.
 A request carrying an Authorization header that is not a token it issued is refused with 401.
 Every request line is appended to DIR/requests.log (method and path, never a header).
@@ -123,13 +125,30 @@ class Handler(BaseHTTPRequestHandler):
                         open(lose, "w").write(str(n - 1))
                         return self.send(502, {"message": "Server Error"})
                 return self.send(201, {"id": cid})
+            if method == "PATCH" and len(rest) == 2 and rest[0] == "check-runs":
+                if not tok_ok:
+                    return self.send(401, {"message": "Requires authentication"})
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                with LOCK:
+                    f = os.path.join(STATE, "check-runs.jsonl")
+                    runs = [json.loads(l) for l in open(f)] if os.path.exists(f) else []
+                    hit = [r for r in runs if str(r.get("id")) == rest[1] and r["repo"] == repo]
+                    if not hit:
+                        return self.send(404, {"message": "Not Found"})
+                    hit[0].update(body)
+                    with open(f, "w") as out:
+                        out.write("".join(json.dumps(r) + "\n" for r in runs))
+                    with open(os.path.join(STATE, "patches.log"), "a") as out:
+                        out.write(rest[1] + "\n")
+                return self.send(200, hit[0])
             if method != "GET":
                 return self.send(404, {"message": "Not Found"})
             if rest[0] == "commits" and len(rest) == 3 and rest[2] == "check-runs":
                 q = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
                 runs = [json.loads(l) for l in open(os.path.join(STATE, "check-runs.jsonl"))] if os.path.exists(os.path.join(STATE, "check-runs.jsonl")) else []
                 runs = [r for r in runs if r["repo"] == repo and r.get("head_sha") == rest[1] and r.get("name") == q.get("check_name", r.get("name"))]
-                return self.send(200, {"total_count": len(runs), "check_runs": runs})
+                per, page = min(int(q.get("per_page", 30)), 100), int(q.get("page", 1))
+                return self.send(200, {"total_count": len(runs), "check_runs": runs[(page - 1) * per:page * per]})
             if rest[0] == "commits" and len(rest) == 3 and rest[2] == "pulls":
                 pulls = json.load(open(os.path.join(STATE, "pulls.json"))).get(repo, []) if os.path.exists(os.path.join(STATE, "pulls.json")) else []
                 return self.send(200, [p for p in pulls if p.get("merge_commit_sha") == rest[1]])
@@ -159,6 +178,9 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self.handle_any("POST")
+
+    def do_PATCH(self):
+        self.handle_any("PATCH")
 
 
 ThreadingHTTPServer(("127.0.0.1", int(opts["port"])), Handler).serve_forever()

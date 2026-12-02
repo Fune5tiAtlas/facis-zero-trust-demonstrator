@@ -719,15 +719,18 @@ class Writer:
                                "text": "```json\n" + json.dumps(r, indent=2) + "\n```"}}
             try:
                 # A check run is created once: one whose answer was lost is found by its external_id
-                # (the upstream commit) on the mirror commit, its id kept, and not created again.
+                # (the upstream commit) on the mirror commit, every page of them read, its id kept and
+                # not created again; a receipt for a commit that already has one (a later outcome of
+                # outstanding work) updates it.
                 if not r.get("check_run_id"):
-                    q = urllib.parse.urlencode({"check_name": body["name"], "filter": "all", "per_page": 100})
-                    found = self.gh.call("GET", f"/repos/{self.mirror}/commits/{r['mirror_commit']}/check-runs?{q}", auth_repo=self.mirror)
-                    mine = [c["id"] for c in (found or {}).get("check_runs") or [] if c.get("external_id") == r["commit"]]
-                    if mine:
-                        r["check_run_id"] = mine[0]
-                    else:
-                        r["check_run_id"] = (self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror) or {}).get("id")
+                    r["check_run_id"] = self.find_check_run(r, body["name"])
+                    if r["check_run_id"]:
+                        self.cp.save(state)
+                if r.get("check_run_id"):
+                    self.gh.call("PATCH", f"/repos/{self.mirror}/check-runs/{r['check_run_id']}",
+                                 {k: v for k, v in body.items() if k != "head_sha"}, auth_repo=self.mirror)
+                else:
+                    r["check_run_id"] = (self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror) or {}).get("id")
                     self.cp.save(state)
             except (HTTPFailure, urllib.error.URLError, OSError) as e:
                 log("delivery-failed", commit=r["commit"], change_id=r["change_id"], error=str(e))
@@ -735,6 +738,20 @@ class Writer:
             state["outbox"].remove(r)
             self.cp.save(state)
             log("delivered", commit=r["commit"], change_id=r["change_id"], mirror_commit=r["mirror_commit"])
+
+    def find_check_run(self, r, name):
+        """The id of the check run already posted for this receipt's commit, or None, reading every page."""
+        page = 1
+        while True:
+            q = urllib.parse.urlencode({"check_name": name, "filter": "all", "per_page": 100, "page": page})
+            got = self.gh.call("GET", f"/repos/{self.mirror}/commits/{r['mirror_commit']}/check-runs?{q}", auth_repo=self.mirror) or {}
+            runs = got.get("check_runs") or []
+            mine = [c["id"] for c in runs if c.get("external_id") == r["commit"]]
+            if mine:
+                return mine[0]
+            if len(runs) < 100 or page * 100 >= int(got.get("total_count") or 0):
+                return None
+            page += 1
 
     def tspa_token(self):
         form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.sec.get("client_id") or "",
