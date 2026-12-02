@@ -320,6 +320,9 @@ func check(args []string) error {
 var (
 	imageRef  = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
 	commitRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	// The record contract's name rule (docs/contracts/measurement-record.v1.schema.json), stricter
+	// than the zone file's DNS labels: a name must start with a letter.
+	recordName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
 )
 
 func record(args []string, now time.Time) error {
@@ -344,6 +347,9 @@ func record(args []string, now time.Time) error {
 	z, err := provision.Load(*zoneFile)
 	if err != nil {
 		return err
+	}
+	if !recordName.MatchString(z.Zone) || !recordName.MatchString(*component) {
+		return fmt.Errorf("zone %q or component %q does not start with a letter, as a measurement record needs", z.Zone, *component)
 	}
 	ms, err := z.Measurements()
 	if err != nil {
