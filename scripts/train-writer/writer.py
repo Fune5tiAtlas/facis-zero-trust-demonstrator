@@ -72,7 +72,8 @@ changed by anyone else ends the pass. No TSPA send starts after renew + LEASE - 
 - PAUSE (checked right before each send; the scripts get it as TRAIN_WRITE_DEADLINE), and each request
 is abandoned at REQUEST_TIMEOUT, so the writes end before any writer whose clock is at most SKEW ahead
 can take the Lease over, provided the process stalls at most PAUSE between check and send and the
-TSPA executes or discards a request within REQUEST_TIMEOUT. Not fencing: the TSPA has none.
+TSPA executes or discards a request within REQUEST_TIMEOUT of its sending, transit included. Not
+fencing: the TSPA has none.
   TRAIN_WRITER_PAUSE_SECONDS   the pause margin (5)
 Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
 failure, run logs it (pass-failed) and tries again at the next poll.

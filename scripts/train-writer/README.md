@@ -134,17 +134,20 @@ request, connection, sending and the whole answer included, is abandoned at `T` 
 the writer's call bounds the request as a whole, a server answering drop by drop included). A writer
 refuses to start unless `L` > `S` + `T` + `P`.
 
-**The guarantee, exactly.** This is **mutual exclusion by lease, not fencing**. A renewal at *r* lets the
-writer start sends until *r* + `L` − `S` − `T` − `P`; another writer takes the Lease only when its own
-clock reads at least *r* + `L`. The TSPA therefore never receives two writers' requests in overlap,
-**provided**:
+**The guarantee, exactly.** This is **mutual exclusion by lease, not fencing**. A renewal at local time
+*r* (stamped into the Lease as its renewal time) lets the writer check the deadline until
+*r* + `L` − `S` − `T` − `P`; with a stall of at most `P` after the check, every request is sent by
+*r* + `L` − `S` − `T`, and with (3) it is executed or discarded at the TSPA by *r* + `L` − `S`, all on
+this writer's clock. Another writer takes the Lease only when its own clock reads at least *r* + `L`;
+with (1), that is not before *r* + `L` − `S` on this writer's clock. So the TSPA never executes two
+writers' requests in overlap, **provided**:
 
 1. no two nodes' clocks differ by more than `S`;
 2. the writer process is not suspended for longer than `P` between a deadline check and the send it
    guards;
-3. the TSPA executes or discards every request within `T` of receiving it. A client that gives up at
-   `T` does not cancel a request the server is still executing: abandoning it on the client side alone
-   is not enough.
+3. the TSPA executes or discards every request within `T` of the writer **sending** it, network
+   transit included. A request held in transit, or queued at the server, past `T` is outside the
+   guarantee: a client that gives up at `T` cancels nothing at the server.
 
 A clock that jumps, a longer stall, or a TSPA that holds a request longer than `T` falls outside the
 guarantee. **The only complete fix is fencing at the TSPA** (a version or precondition on its writes,
