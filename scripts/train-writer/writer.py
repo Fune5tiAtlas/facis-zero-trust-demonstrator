@@ -91,6 +91,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -123,7 +124,7 @@ PAUSE_SECONDS = int(os.environ.get("TRAIN_WRITER_PAUSE_SECONDS", "5"))          
 WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT - PAUSE_SECONDS
 # The checkpoint is one ConfigMap (at most 1 MiB), bounded by counts: at most OUTSTANDING_LIMIT
 # outstanding components, each keeping one record of at most RECORD_LIMIT bytes, and at most
-# OUTBOX_LIMIT + 1 receipts of at most RECEIPT_LIMIT bytes: 24 x (16 KiB + its key) + 41 x 8 KiB
+# OUTBOX_LIMIT + 1 receipts of at most RECEIPT_LIMIT bytes: 24 x (16 KiB + 256 B key) + 41 x 8 KiB
 # + the rest (< 2 KiB) < 720 KiB, under SAVE_LIMIT (README, "Limits").
 OUTSTANDING_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTSTANDING_LIMIT", "24"))
 OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "40"))
@@ -177,19 +178,35 @@ class HistoryLost(RuntimeError):
     """The checkpoint is not within WALK_LIMIT first-parent commits of the branch's head."""
 
 
+def fit(text, limit):
+    """text cut, and marked, so that its JSON form is at most limit bytes (UTF-8 and escapes counted)."""
+    if len(json.dumps(text).encode()) <= limit:
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if len(json.dumps(text[:mid] + "[cut]").encode()) <= limit:
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + "[cut]"
+
+
 def bound_receipt(r):
-    """The receipt as the outbox stores it, at most RECEIPT_LIMIT bytes: past that, the measurements
-    keep only zone, component and outcome (measurements_total counting them all), as many as fit, and
-    every other string is cut to 256 characters. The full receipt is in the writer's log."""
-    size = lambda x: len(json.dumps(x, separators=(",", ":")))
+    """The receipt as the outbox stores it, at most RECEIPT_LIMIT bytes serialised: past that, every
+    string is cut to 256 bytes, the measurements keep only zone, component and outcome (64 bytes each),
+    as many as fit, measurements_total counting them all. The full receipt is in the writer's log."""
+    size = lambda x: len(json.dumps(x, separators=(",", ":")).encode())
     if size(r) <= RECEIPT_LIMIT:
         return r
     ms = r.get("measurements") or []
-    out = {k: (v[:256] if isinstance(v, str) else v) for k, v in r.items()}
+    out = {k: (fit(v, 256) if isinstance(v, str) else v) for k, v in r.items()}
     out["measurements_total"] = len(ms)
-    out["measurements"] = [{k: (str(m.get(k))[:64] if m.get(k) is not None else None) for k in ("zone", "component", "outcome")} for m in ms]
+    out["measurements"] = [{k: (fit(str(m.get(k)), 64) if m.get(k) is not None else None) for k in ("zone", "component", "outcome")} for m in ms]
     while out["measurements"] and size(out) > RECEIPT_LIMIT:
         out["measurements"].pop()
+    if size(out) > RECEIPT_LIMIT:   # a receipt has some twenty fields of at most 256 bytes each
+        raise RuntimeError(f"a receipt bounded to {size(out)} bytes is still over {RECEIPT_LIMIT}")
     return out
 
 
@@ -215,7 +232,10 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None, hops=5):
+CREDENTIAL_HEADERS = ("authorization", "x-vault-token", "proxy-authorization", "cookie")
+
+
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None, hops=5, follow=False):
     """One HTTP call, in the calling thread, connection, request and the whole answer within timeout
     seconds: the socket's timeout is what is left of it before the connection and before every read,
     and past it the connection is closed (a server answering drop by drop is abandoned at timeout).
@@ -223,11 +243,13 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
     only a read (GET) is: a write whose answer was lost may have run, so it is retried, if at all, by a
     caller that can tell (retry=True for an idempotent one: a login, a token). deadline: a monotonic
     time checked after the connection, immediately before the request is sent; past it, NotLeader and
-    nothing is sent (the lease's write deadline)."""
+    nothing is sent (the lease's write deadline). follow: a GET only, the archive download alone, may
+    follow a redirect, only to an https URL, and never with a credential header; any other redirect is
+    refused (HTTPFailure with its status)."""
     if retry is None:
         retry = method == "GET"
     if retry:
-        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline))
+        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline, hops, follow))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
     hdrs.setdefault("User-Agent", "train-writer")   # GitHub refuses a request without one
@@ -245,12 +267,22 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         conn = HTTPSConnection(u.hostname, u.port, timeout=left(), context=ctx)
     else:
         conn = HTTPConnection(u.hostname, u.port, timeout=left())
-    resp = None
+    resp, timer, expired = None, None, threading.Event()
     try:
         conn.connect()
         if deadline is not None and time.monotonic() >= deadline:
             raise NotLeader("the write deadline passed before the request was sent")
         sock = conn.sock
+
+        def expire():   # at the total deadline: whatever read is under way (headers included) ends now
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        timer = threading.Timer(left(), expire)
+        timer.daemon = True
+        timer.start()
         sock.settimeout(left())
         conn.request(method, (u.path or "/") + (f"?{u.query}" if u.query else ""), body=data, headers=hdrs)
         sock.settimeout(left())
@@ -265,20 +297,28 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
             if not chunk:
                 break
             chunks.append(chunk)
-    except socket.timeout as e:   # one name for the timeout, whichever Python (3.9's is not TimeoutError)
-        raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}: {e}") from None
+        if expired.is_set():   # an answer cut short by the deadline is not an answer
+            raise TimeoutError("the total deadline passed")
+    except (OSError, HTTPException) as e:   # socket.timeout included (3.9's is not TimeoutError)
+        if expired.is_set() or isinstance(e, socket.timeout):
+            raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}: {e}") from None
+        raise
     finally:
+        if timer is not None:   # nothing of the call outlives it
+            timer.cancel()
+            timer.join()
         if resp is not None:
             resp.close()
         conn.close()
-    location = resp.getheader("Location")
-    if method == "GET" and resp.status in (301, 302, 303, 307, 308) and location and hops > 0:
-        # Followed within what is left of the same timeout (GitHub's archive answers with a redirect to
-        # codeload.github.com); the credentials go only to the host they were meant for.
-        target = urllib.parse.urljoin(url, location)
-        same = urllib.parse.urlsplit(target).netloc == u.netloc
-        return http("GET", target, None, {k: v for k, v in hdrs.items() if same or k.lower() != "authorization"},
-                    raw, ctx, False, left(), deadline, hops - 1)
+    if resp.status in (301, 302, 303, 307, 308):
+        # Followed only where asked (GitHub's archive answers with a redirect to codeload.github.com),
+        # within what is left of the same timeout, only to https, and without any credential, whatever
+        # the host: the redirect's target is not the service the credentials were meant for.
+        target = urllib.parse.urljoin(url, resp.getheader("Location") or "")
+        if not (follow and method == "GET" and hops > 0 and urllib.parse.urlsplit(target).scheme == "https"):
+            raise HTTPFailure(resp.status, url)
+        return http("GET", target, None, {k: v for k, v in hdrs.items() if k.lower() not in CREDENTIAL_HEADERS},
+                    raw, ctx, False, left(), deadline, hops - 1, True)
     if resp.status >= 400:
         raise HTTPFailure(resp.status, url)
     payload = b"".join(chunks)
@@ -362,12 +402,12 @@ class GitHub:
         self.tokens[repo] = (got["token"], exp)
         return got["token"]
 
-    def call(self, method, path, body=None, repo=None, raw=False, auth_repo=None):
+    def call(self, method, path, body=None, repo=None, raw=False, auth_repo=None, follow=False):
         hdrs = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         tok = self.token(auth_repo) if auth_repo else None
         if tok:
             hdrs["Authorization"] = f"token {tok}"
-        return http(method, f"{self.api}{path}", body, hdrs, raw=raw)
+        return http(method, f"{self.api}{path}", body, hdrs, raw=raw, follow=follow)
 
 
 # ---- the checkpoint: one ConfigMap, read and replaced with its resourceVersion -------------------
@@ -457,15 +497,15 @@ class Writer:
         self.gh = GitHub(os.environ.get("GITHUB_API", "https://api.github.com"), self.sec)
         self.cp = Checkpoint(self.fw)
 
-    def gh_get(self, path, raw=False):
+    def gh_get(self, path, raw=False, follow=False):
         # The mirror's installation token also lifts the anonymous rate limit on public reads.
-        return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror)
+        return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror, follow=follow)
 
     def files_at(self, sha, prefix):
         """{path: bytes} of the commit's files whose path starts with prefix. ponytail: the last
         archive is kept, one download per commit and parent."""
         if self.tar[0] != sha:
-            self.tar = (sha, self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True))
+            self.tar = (sha, self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True, follow=True))   # the one redirect followed
         with tarfile.open(fileobj=io.BytesIO(self.tar[1]), mode="r:gz") as tar:
             return {m.name.split("/", 1)[-1]: tar.extractfile(m).read() for m in tar.getmembers()
                     if m.isfile() and m.name.split("/", 1)[-1].startswith(prefix)}
@@ -540,6 +580,12 @@ class Writer:
     def head(self):
         return self.gh_get(f"/repos/{self.upstream}/commits/{urllib.parse.quote(self.branch, safe='')}")["sha"]
 
+    def misplaced_key(self, path):
+        """The key of a misplaced file: its path, or, past 256 bytes serialised, a hash of it."""
+        if len(json.dumps(path).encode()) <= 256:
+            return path
+        return f"{self.records}#sha256-{hashlib.sha256(path.encode()).hexdigest()}"
+
     def changes(self, files):
         """From a compare's files: whether the framework file changed, and the components whose
         records changed, sorted: (zone, component), or (path, None) for a .json under the records
@@ -551,7 +597,7 @@ class Writer:
                     touched = True
                 elif name and name.startswith(self.records) and name.endswith(".json"):
                     m = self.record_path.fullmatch(name)
-                    components.add(m.group(1, 2) if m else (name, None))
+                    components.add(m.group(1, 2) if m else (self.misplaced_key(name), None))
         return touched, sorted(components, key=lambda c: (c[0], c[1] or ""))
 
     def new_commits(self, since, head):
@@ -585,6 +631,14 @@ class Writer:
         missing = [k for k in META_KEYS if k not in meta]
         if missing:
             return None, f"pull request #{pulls[0]['number']} lacks {', '.join(missing)}"
+        # The metadata at its source, bounded (README, "The loop"): what a receipt carries stays small.
+        bad = [k for k, ok in (("change_id", len(meta["change_id"].encode()) <= 128),
+                               ("operation", meta["operation"] in ("add", "update", "suspend", "remove", "revert")),
+                               ("issuer_id", len(meta["issuer_id"].encode()) <= 128),
+                               ("mirror_pr", re.fullmatch(r"[0-9]{1,10}", meta["mirror_pr"]) is not None),
+                               ("mirror_commit", re.fullmatch(r"[0-9a-f]{40}", meta["mirror_commit"]) is not None)) if not ok]
+        if bad:
+            return None, f"pull request #{pulls[0]['number']}: {', '.join(bad)} not as the change metadata allows"
         try:
             m = self.gh_get(f"/repos/{self.mirror}/pulls/{int(meta['mirror_pr'])}")
         except (ValueError, HTTPFailure) as e:
@@ -669,7 +723,7 @@ class Writer:
         gone and the parent has none either."""
         out = {"zone": zone, "component": comp, "actions": [], "outcome": None, "uuid": None, "values": None}
         if comp is None:   # a misplaced file: refused while it is there
-            if zone not in self.files_at(sha, zone):
+            if not any(self.misplaced_key(p) == zone for p in self.files_at(sha, self.records)):
                 return {**out, "zone": None, "path": zone, "outcome": "skipped", "ok": True}
             out.update(zone=None, path=zone, outcome="record-refused", detail=f"not {self.records}<zone>/<component>[.previous].json")
             return {**out, "ok": False}

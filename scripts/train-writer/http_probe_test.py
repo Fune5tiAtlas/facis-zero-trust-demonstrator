@@ -6,6 +6,15 @@
   2. a write whose deadline passes while the call is held between connecting and sending (a stall,
      played by a slow connect) is never sent: the server sees no request;
   3. a write before its deadline is sent;
+  7. a receipt whose every string is 256 supplementary characters (four UTF-8 bytes, twelve escaped)
+     is still stored in at most RECEIPT_LIMIT bytes; the key of a misplaced file with a very long path
+     is at most 256 bytes;
+  6. redirects: followed only where asked (the archive download), only to https, and without any
+     credential header (Authorization, X-Vault-Token), whatever the host; a redirect to http, or one
+     received without asking, is refused and its target sees nothing;
+  5. a server that sends its status line and then its headers byte by byte is abandoned at the call's
+     total timeout too (the deadline holds while the headers are parsed), and nothing of the call
+     (no timer thread) outlives it;
   4. a receipt is bounded (RECEIPT_LIMIT) however many measurements it carries.
 
   python3 scripts/train-writer/http_probe_test.py
@@ -105,6 +114,106 @@ big = {"framework": "f", "commit": "c" * 40, "outcome": "failure", "step": "x", 
 bounded = writer.bound_receipt(big)
 size = len(json.dumps(bounded, separators=(",", ":")))
 check(size <= writer.RECEIPT_LIMIT and bounded["measurements_total"] == 200, f"a receipt with 200 measurements bounded to {size} bytes")
+
+# The headers byte by byte: a status line, then one header byte every 0.1 s for 5 s.
+import socketserver  # noqa: E402
+
+
+class SlowHeaders(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.recv(65536)
+        try:
+            self.request.sendall(b"HTTP/1.1 200 OK\r\n")
+            for _ in range(50):
+                self.request.sendall(b"X")
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+
+slow = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlowHeaders)
+slow.daemon_threads = True
+threading.Thread(target=slow.serve_forever, daemon=True).start()
+start = time.monotonic()
+got = outcome(lambda: writer.http("GET", f"http://127.0.0.1:{slow.server_address[1]}/", raw=True, retry=False, timeout=0.5))
+took = time.monotonic() - start
+check(got == "timeout" and took < 1.0, f"headers sent byte by byte abandoned at the 0.5 s total timeout ({got} after {took:.2f} s)")
+timers = [t for t in threading.enumerate() if isinstance(t, threading.Timer) and t.is_alive()]
+check(not timers, f"no timer thread of the call outlives it ({len(timers)} left)")
+
+# Redirects, over https (a throw-away self-signed certificate for 127.0.0.1).
+import ssl  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+
+tls = tempfile.mkdtemp()
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+                "-keyout", f"{tls}/key.pem", "-out", f"{tls}/cert.pem"], check=True, capture_output=True)
+heard = {"target": [], "plain": []}
+
+
+def serve(handler, secure):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    if secure:
+        sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        sctx.load_cert_chain(f"{tls}/cert.pem", f"{tls}/key.pem")
+        srv.socket = sctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv.server_address[1]
+
+
+class Target(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        heard["target" if isinstance(self.connection, ssl.SSLSocket) else "plain"].append(dict(self.headers))
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+target_port, plain_port = serve(Target, True), serve(Target, False)
+
+
+class Redirector(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        to = {"/cross": f"https://127.0.0.1:{target_port}/archive", "/down": f"http://127.0.0.1:{plain_port}/archive"}[self.path]
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+redir_port = serve(Redirector, True)
+cctx = ssl._create_unverified_context()
+creds = {"Authorization": "token secret-for-the-api", "X-Vault-Token": "secret-for-openbao"}
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/cross", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5, follow=True))
+leaked = [k for h in heard["target"] for k in h if k.lower() in ("authorization", "x-vault-token")]
+check(got == "done" and heard["target"] and not leaked, f"a followed redirect to another host carries no credential ({got}; leaked {leaked})")
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/down", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5, follow=True))
+check(got.startswith("HTTPFailure") and not heard["plain"], f"a redirect from https to http is refused, its target sees nothing ({got})")
+n = len(heard["target"])
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/cross", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5))
+check(got.startswith("HTTPFailure") and len(heard["target"]) == n, f"a redirect not asked to be followed is refused ({got})")
+
+# Bytes, not characters: 256 supplementary characters in every string of a receipt.
+emoji = "\U0001F600" * 256
+wide = {k: (emoji if isinstance(v, str) or v is None else v) for k, v in big.items()}
+wide["measurements"] = [{"zone": emoji, "component": emoji, "outcome": emoji, "detail": emoji} for _ in range(50)]
+bounded = writer.bound_receipt(wide)
+size = len(json.dumps(bounded, separators=(",", ":")).encode())
+check(size <= writer.RECEIPT_LIMIT, f"a receipt of 256 supplementary characters per string stored in {size} bytes")
+w = writer.Writer.__new__(writer.Writer)
+w.path, w.records = "deployment/train/trust-lists/f.json", "deployment/train/measurements/f/"
+w.record_path = writer.re.compile(writer.re.escape(w.records) + r"([a-z][a-z0-9-]{0,62})/([a-z][a-z0-9-]{0,62})(\.previous)?\.json")
+long_path = w.records + "x" * 2000 + ".json"
+key = w.changes([{"filename": long_path}])[1][0][0]
+check(len(json.dumps(key).encode()) <= 256, f"a misplaced file's key bounded to {len(json.dumps(key).encode())} bytes (its path {len(long_path)})")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)

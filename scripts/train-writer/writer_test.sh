@@ -357,6 +357,16 @@ echo 0 > "$work/gh/delay-pulls"
 lease_set after-the-stale-pass 600   # whatever A did, the lease is free again for the next passes
 change add "$issuer_c" chg-stale-back; writer
 
+echo "== change metadata longer than allowed (final round 2, item 2)"
+before=$(runs)
+jq '.issuers[0].name = "Promoted with an oversized change id"' "$work/upstream/$path" > "$work/edit.json" && cp "$work/edit.json" "$work/upstream/$path"
+git -C "$work/upstream" commit -q -am "Promotion with an oversized change id"; up_sha=$(git -C "$work/upstream" rev-parse HEAD)
+add_pull up/demonstrator "$up_sha" "$(printf 'change_id: %s\noperation: update\nissuer_id: issuer-a\nmirror_pr: %s\nmirror_commit: %s\n' "$(printf 'c%.0s' $(seq 1 300))" "$mirror_pr" "$mirror_sha")"
+writer
+last_receipt | jq -e '.mapped == false and (.unmapped_reason | test("change_id not as the change metadata allows"))' >/dev/null && [ "$(runs)" = "$before" ] && [ "$(state | jq '.outbox | length')" = 0 ] \
+  && pass "a 300-byte change_id refused at its source: unmapped, nothing queued" || fail "oversized change_id: $(last_receipt | jq -c '{mapped, unmapped_reason}')"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+
 echo "== a commit without change metadata"
 before=$(runs)
 jq '.issuers[0].name = "Edited without a promotion"' "$work/upstream/$path" > "$work/edit.json" && cp "$work/edit.json" "$work/upstream/$path"
