@@ -14,7 +14,8 @@
 # the next start; a commit without the change metadata gets an unmapped receipt and no check run; a
 # refused commit blocks the framework with a failure receipt naming the step, a commit not touching the
 # file leaves it blocked, the next commit of the file unblocks it; an entry without the marker is never
-# touched; no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
+# touched; re-signing (D4) not before it is due, then the VC's expiry moving later with every entry as
+# before, an empty list included; no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
 # pass and fail always succeed, so `check && pass || fail` is an if-then-else here.
 # shellcheck disable=SC2015
 set -euo pipefail
@@ -76,7 +77,7 @@ for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/
 
 writer() {  # one pass; its output appended to $work/writer.log, its status returned
   local rc=0
-  TRAIN_FRAMEWORK=$fw UPSTREAM_REPO=up/demonstrator MIRROR_REPO=atlas/mirror GITHUB_API="http://127.0.0.1:$gh_port" \
+  TRAIN_FRAMEWORK=${wfw:-$fw} UPSTREAM_REPO=up/demonstrator MIRROR_REPO=atlas/mirror GITHUB_API="http://127.0.0.1:$gh_port" \
     KUBERNETES_API="http://127.0.0.1:$k8s_port" TRAIN_WRITER_NAMESPACE=ztd-train TRAIN_WRITER_STATE_DIR="$work/state" \
     RECEIPT_APP_ID=placeholder-app-id RECEIPT_APP_KEY_FILE="$work/app.pem" \
     python3 "$here/writer.py" once > "$work/pass.out" 2>>"$work/writer.err" || rc=$?
@@ -225,6 +226,33 @@ echo docs > "$work/upstream/README.md"; git -C "$work/upstream" add README.md; g
 revert chg-bad-revert issuer-a; writer
 [ "$(state | jq -r .blocked)" = null ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
   && pass "the next commit of the file unblocks it" || fail "still blocked: $(state | jq -c .blocked)"
+
+echo "== re-signing (D4)"
+vc() { curl -fs "$api/${1:-$fw}/vc/trust-list" | jq -r .expirationDate; }
+list; entries_before=$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")
+exp0=$(vc)
+TRAIN_WRITER_RESIGN=1 writer
+[ "$(vc)" = "$exp0" ] && ! grep -q '"event":"resign' "$work/pass.out" && pass "not due (VC younger than six days): nothing written" || fail "re-signed before it was due"
+sleep 2
+TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
+list
+grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc)" \> "$exp0" ] \
+  && [ "$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")" = "$entries_before" ] \
+  && pass "due: VC expiry $exp0 -> $(vc), every entry as before" || fail "re-signing: $(grep resign "$work/pass.out")"
+# An empty list: a second framework with no issuer and no entry.
+efw=resign-empty.local
+sed "s/facis-ztd.local/$efw/g" "$root/scripts/verify-tspa-api/payloads/trustlist-init.json" > "$work/empty-init.json"
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/trust-list" || true
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/empty-init.json" "$api/init/json/$efw/trust-list"
+jq -n --arg f "$efw" '{schemaVersion: 1, framework: $f, issuers: []}' > "$work/upstream/deployment/train/trust-lists/$efw.json"
+git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "An empty framework"
+kubectl -n ztd-train delete configmap "train-writer-$efw" --ignore-not-found >/dev/null
+kubectl -n ztd-train create configmap "train-writer-$efw" >/dev/null
+exp0=$(vc "$efw"); sleep 2
+wfw=$efw TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
+grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc "$efw")" \> "$exp0" ] \
+  && [ "$(curl -fs "$api/$efw/trust-list" | jq '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | length')" = 0 ] \
+  && pass "empty list re-published: VC expiry $exp0 -> $(vc "$efw"), still no entry" || fail "empty list: $(grep -E 'resign|bootstrap' "$work/pass.out")"
 
 echo "== what was never the writer's"
 [ "$(entry "$foreign_uuid")" = "$foreign" ] && pass "the entry without the marker is byte for byte unchanged" || fail "the unmarked entry changed"

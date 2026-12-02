@@ -34,10 +34,20 @@ receipts in [scripts/train-writer](../../../scripts/train-writer/README.md)). Im
 | `tspa.url`, `tspa.tokenUrl` | the TSPA up to its context path; the token endpoint of the realm it trusts |
 | `openbao.address`, `openbao.role` | OpenBao's address; the role (default `train-writer`) |
 | `pollSeconds` | seconds between passes (default 60) |
+| `resign.enabled`, `resign.afterSeconds` | re-sign the list once its VC is older than this (default off, 518400 s); see below |
 | `image.repository`, `image.digest` | the writer's image, by digest |
 | `networkPolicy.{tspa,keycloak,openbao}` | namespace, pod labels and port of each in-cluster destination |
 | `networkPolicy.dns` | the cluster DNS's namespace and pod labels |
 | `githubHosts` | the GitHub names the writer may reach |
+
+**Re-signing (D4).** With `resign.enabled` the writer re-publishes the list when its VC is older
+than `resign.afterSeconds`, adding a placeholder entry and removing it (the TSPA signs only on a
+publication and has no call that re-publishes a list as it is), and passes only when every entry
+reads back as before and the VC's `expirationDate` moved later; an empty list included. It replaces
+the weekly `tspa-republish` CronJob, by a migration that never runs both: suspend the CronJob, wait
+for its Jobs, `helm upgrade --set resign.enabled=true`, see one `resigned` event in the writer's
+log, then uninstall the old release. Rollback: `resign.enabled=false` first, then resume the
+CronJob. The old chart's `tspaUrl` includes `/tspa/v1`; this chart's `tspa.url` does not.
 
 `ci/values.yaml` carries documentation names and a placeholder digest for rendering only.
 

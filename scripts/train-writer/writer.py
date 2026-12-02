@@ -19,6 +19,7 @@ one "key: value" line each) and the mirror's pull request it names was merged as
 the same change_id; a mapped receipt is delivered as a check run on mirror_commit through the
 receipt App, and stays in the outbox until GitHub accepts it. Every receipt is printed as
 RECEIPT_JSON=<json>; nothing else of a pass is a record.
+With TRAIN_WRITER_RESIGN=1 a pass ends by re-signing the list when its VC is due (resign below).
 
 Bootstrap, when the checkpoint holds no state: refused (exit 2, nothing written) unless the file
 exists at the upstream head, the trust list exists in the TSPA and reconcile.sh verify finds that
@@ -39,6 +40,8 @@ Environment:
   TRAIN_WRITER_NAMESPACE   the checkpoint's namespace (default: the pod's)
   TRAIN_WRITER_STATE_DIR   reconcile.sh's records (default /tmp/train-writer)
   TRAIN_WRITER_POLL        seconds between passes (default 60)
+  TRAIN_WRITER_RESIGN      1 to re-sign the list (D4) once its VC is older than TRAIN_WRITER_RESIGN_AFTER
+                           seconds (default 518400, six days); off until the weekly job is retired
 No token, key or secret reaches any output. Standard library only.
 """
 import base64
@@ -61,11 +64,12 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 RECONCILE = os.path.join(ROOT, "scripts", "train-trust-list", "reconcile.sh")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
-from desired_state import entry_uuid  # noqa: E402
+from desired_state import TEMPLATE_PATH, entry_uuid, live_entries, render_entry  # noqa: E402
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
 WALK_LIMIT = 200
+RESIGN_ID = "train-writer-resign"
 
 
 def env(name, default=None):
@@ -338,6 +342,57 @@ class Writer:
             self.cp.save(state)
             log("delivered", commit=r["commit"], change_id=r["change_id"], mirror_commit=r["mirror_commit"])
 
+    def tspa_token(self):
+        form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.sec.get("client_id") or "",
+                                       "client_secret": self.sec.get("client_secret") or ""}).encode()
+        got = http("POST", env("OIDC_TOKEN_URL"), form, {"Content-Type": "application/x-www-form-urlencoded"})
+        return got["access_token"]
+
+    def resign(self):
+        """D4: re-publish the list when its VC was issued more than TRAIN_WRITER_RESIGN_AFTER seconds
+        ago (six days), whether or not a commit changed it. The TSPA signs only on a publication and
+        has no call that re-publishes a list as it is, so the writer adds a placeholder entry and
+        removes it: two publications, the list as before, an empty list included, and no entry of
+        anyone's rewritten. The placeholder carries the reconciler's marker, so one left by a crash
+        is the next apply's to delete, and is deleted here first. Proven when the list's entries read
+        back as before and the VC's expirationDate moved later."""
+        if os.environ.get("TRAIN_WRITER_RESIGN") != "1":
+            return
+        api = env("TSPA_URL").rstrip("/") + "/tspa/v1"
+        vc = http("GET", f"{api}/{self.fw}/vc/trust-list")
+        issued, expires = datetime.fromisoformat(vc["issuanceDate"]), datetime.fromisoformat(vc["expirationDate"])
+        age = (datetime.now(timezone.utc) - issued).total_seconds()
+        if age < int(os.environ.get("TRAIN_WRITER_RESIGN_AFTER", str(6 * 86400))):
+            return
+        with open(TEMPLATE_PATH, encoding="utf-8") as f:
+            template = json.load(f)
+        body = render_entry({"framework": self.fw}, {"id": RESIGN_ID, "name": "train-writer re-signing placeholder",
+                                                    "serviceTypeIdentifier": f"urn:train-writer:resign:{self.fw}"}, template)
+        uid = body["TrustServiceProvider"]["UUID"]
+
+        def entries(lst):
+            return json.dumps(sorted((e for e in live_entries(lst) if e.get("UUID") != uid), key=lambda e: e.get("UUID") or ""), sort_keys=True)
+        body["TrustServiceProvider"]["TSPServices"]["TSPService"][0]["StatusStartingTime"] = now()
+        before = http("GET", f"{api}/{self.fw}/trust-list")
+        auth = {"Authorization": f"Bearer {self.tspa_token()}"}
+        writes = []
+        try:
+            if any(e.get("UUID") == uid for e in live_entries(before)):
+                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True)
+                writes.append("DELETE")
+            for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
+                if not http(method, url, b, auth, raw=True):   # 200 with an empty body: the TSPA did not run it
+                    raise HTTPFailure(200, url)
+                writes.append(method)
+        except HTTPFailure as e:
+            log("resign-failed", step=f"write {len(writes) + 1}", error=str(e), expiresBefore=vc["expirationDate"])
+            return
+        after = http("GET", f"{api}/{self.fw}/trust-list")
+        vc2 = http("GET", f"{api}/{self.fw}/vc/trust-list")
+        ok = entries(after) == entries(before) and datetime.fromisoformat(vc2["expirationDate"]) > expires
+        log("resigned" if ok else "resign-failed", writes=writes, entries=len(live_entries(after)),
+            expiresBefore=vc["expirationDate"], expiresAfter=vc2["expirationDate"], vcHash=(vc2.get("credentialSubject") or {}).get("hash"))
+
     def once(self):
         os.makedirs(self.state_dir, exist_ok=True)
         with tempfile.TemporaryDirectory() as work:
@@ -365,6 +420,7 @@ class Writer:
                 state["commit"] = head
                 self.cp.save(state)
             self.deliver(state)
+            self.resign()
         # The readiness probe's file: the checkpoint exists and one pass went through.
         open(os.path.join(self.state_dir, "ready"), "w").close()
         return 0

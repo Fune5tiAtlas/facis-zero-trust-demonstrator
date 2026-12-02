@@ -25,6 +25,13 @@ decisions D1 to D9 of the IF-06 issuer work).
    mirror commit, through the receipt App; it leaves the outbox only once GitHub accepted it, so a
    receipt survives a crash and a failed delivery and is delivered by the next pass.
 
+5. with `TRAIN_WRITER_RESIGN=1`, **re-signs** (D4) when the VC is older than
+   `TRAIN_WRITER_RESIGN_AFTER` seconds (six days), whether or not a commit came: a placeholder entry
+   (id `train-writer-resign`, the reconciler's marker, so one left by a crash is cleaned up) is put
+   and deleted, two publications that leave the list as it was, an empty list included; proven when
+   every entry reads back as before and the VC's `expirationDate` moved later (`resigned`, else
+   `resign-failed` and another try next pass).
+
 A receipt is **mapped** when the upstream pull request that merged the commit carries, one per line,
 
 ```
@@ -47,8 +54,9 @@ played by `fake_github.py` over two local repositories: bootstrap refused withou
 drift; add, update, suspend, remove and the revert of each, read back, each receipt a check run on
 the mirror commit with every field; an add then a remove in one pass, two receipts; a failed
 delivery kept in the outbox and delivered by the next start; an unmapped commit; a refused commit
-blocking the framework until the file changes again; the entry without the marker untouched; no
-secret in any output.
+blocking the framework until the file changes again; re-signing not before it is due, then the VC's
+expiry moving later with every entry as before, on a list with entries and on an empty one; the entry
+without the marker untouched; no secret in any output.
 
 ```sh
 OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh

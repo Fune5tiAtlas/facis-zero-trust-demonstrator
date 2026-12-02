@@ -44,6 +44,8 @@ spec:
             - {name: BAO_JWT_FILE, value: /var/run/secrets/openbao/token}
             - {name: TRAIN_WRITER_POLL, value: {{ .Values.pollSeconds | quote }}}
             - {name: TRAIN_WRITER_STATE_DIR, value: /tmp/train-writer}
+            - {name: TRAIN_WRITER_RESIGN, value: {{ ternary "1" "0" .Values.resign.enabled | quote }}}
+            - {name: TRAIN_WRITER_RESIGN_AFTER, value: {{ int .Values.resign.afterSeconds | quote }}}
           # Ready once the checkpoint exists and a pass went through: a refused bootstrap exits 2,
           # so an install that waits for the release fails.
           readinessProbe:

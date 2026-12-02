@@ -25,6 +25,13 @@ openbao:
 
 pollSeconds: 60
 
+# Re-signing (D4): the writer re-publishes the list once its VC is older than afterSeconds (six
+# days), whether or not a commit changed it. Off until the migration from the weekly tspa-republish
+# CronJob: suspend that CronJob and wait for its Jobs, then enable this; never both.
+resign:
+  enabled: false
+  afterSeconds: 518400
+
 image:
   repository: ""
   digest: ""
