@@ -73,6 +73,7 @@ contract with the component charts:
 | `atls-gateway-to-tcr` | `atls-gateway` | `atls-gateway` | `tcr` |
 | `workloads-to-otel-collector` | every data-plane pod | none: the whole plane (the namespace) | `otel-collector`, ports 4317 and 4318 only |
 | `backend-to-verification-service` | `backend` | `backend` | `verification-service` |
+| `train-writer-to-openbao` | `train-writer`, in the namespace `ztd-train` | `train-writer` | `openbao` (`component=server`), port 8200 only |
 
 `intraPlanePairs` takes entries of the same shape for a pair inside one plane namespace between
 components of different releases. The chart renders nothing for them, as `allow-intra-plane` already
@@ -85,7 +86,7 @@ login and the pipeline ([Keycloak integration](keycloak.md#connector-boundary)).
 without a caller would only widen what the matrix exists to limit.
 
 Every row records its single L7 enforcement owner in `l7Owner`, `sidecar` (the destination's Envoy
-sidecar) or `none`, required by the schema; the five shipped rows are `sidecar`. `cilium` is not a
+sidecar) or `none`, required by the schema; every shipped row is `sidecar`. `cilium` is not a
 value: under the mesh-wide STRICT mTLS Cilium sees only ciphertext on these paths, and the
 `zone-policy` release refuses, in plane namespaces, Cilium policies that send traffic to Cilium's L7 proxy and Cilium Envoy configurations (`l7-owner-is-the-mesh`). Both
 NetworkPolicies of a row and its mesh rule `allow-<name>` carry the owner as the annotation

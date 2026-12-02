@@ -22,8 +22,12 @@ receipts in [scripts/train-writer](../../../scripts/train-writer/README.md)). Im
   labels (a `NetworkPolicy`), and, in a `CiliumNetworkPolicy`, DNS through Cilium's DNS proxy, the
   Kubernetes API (entity `kube-apiserver`) and GitHub's `api.github.com`, `github.com` and
   `codeload.github.com` by name on 443. Nothing else: a cluster without Cilium cannot install it.
-  Under a mesh, OpenBao's own allow rules admit only its bootstrap and verification identities
-  (`deployment/helm/ztd-openbao`); the writer's identity needs a rule there too before it can log in.
+  Under a mesh, the writer reaches OpenBao through the umbrella's allow-matrix row
+  `train-writer-to-openbao` (`deployment/helm/ztd/values.yaml`; NetworkPolicy pair and the
+  `zone-policy` rule admitting `<trust domain>/ns/ztd-train/sa/train-writer` on port 8200). That
+  identity exists only when the writer's pod has a mesh sidecar and a SPIRE entry, which this chart
+  does not arrange: `ztd-train` must be a meshed namespace carrying the plane label, and the pod the
+  identity label.
 
 | Value | Meaning |
 |---|---|

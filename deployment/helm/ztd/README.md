@@ -128,8 +128,8 @@ row either way.
 
 `l7Owner` (required) is the place of record of the row's single L7 enforcement owner, the one
 component that may take an L7 decision on the path (SRS Table 4: never both the mesh and Cilium;
-ADR-0009, point 2). It takes `sidecar` (the destination's Envoy sidecar, the value of the five shipped
-rows) or `none` (no component decides at L7); the schema refuses a row without it and any other
+ADR-0009, point 2). It takes `sidecar` (the destination's Envoy sidecar, the value of every shipped
+row) or `none` (no component decides at L7); the schema refuses a row without it and any other
 value. `cilium` is not a value: every row joins two injected plane namespaces under the mesh-wide
 STRICT `PeerAuthentication`, so Cilium sees only mTLS ciphertext on the path, and the `zone-policy`
 release refuses, in plane namespaces, Cilium policies that send traffic to Cilium's L7 proxy and Cilium Envoy configurations
