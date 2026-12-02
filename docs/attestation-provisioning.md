@@ -258,6 +258,8 @@ run is [docs/evidences/attestation-provisioning-kind-2026-11-30](evidences/attes
 - **Custody of the long-lived key.** The interim key is a secret of the release environment; where
   the key that replaces it is held is the project's decision, and `METADATA_KEY_SOURCE` is how it
   takes over. A metadata CA other than the committed one reaches a zone as `ATTESTATION_CA`.
-- **TRAIN.** Publishing the template hash into the trust list (ADR-0011 § 4) is a separate step.
+- **TRAIN.** Publishing the template hash into the trust list (ADR-0011 § 4) is a separate step
+  ([TRAIN publication step](train-publish.md)); `attestation-provision record` gives it the zone
+  file's template hash as a measurement record.
 - **Real measurement.** Nothing measures a running container: the measurement log is rendered from
   Git, which is what makes the evidence a mock.
