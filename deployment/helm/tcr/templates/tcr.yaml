@@ -14,7 +14,8 @@ passed whole as SPRING_APPLICATION_JSON over the image's defaults.
 - DNS: the pointer's _scheme._trust PTR and URI records are asked of dns.hosts and validated in the TCR by dnsjava's ValidatingResolver from the root anchors mounted here.
 - DID: base-uri `local` runs the Universal Resolver in process from uni-resolver-config.json. Its one
   driver is the Universal Resolver's HTTP driver with a URL template: a did:web whose method-specific
-  identifier is a bare host name is fetched as https://<host>/.well-known/did.json, by the TCR itself.
+  identifier is a bare host name is fetched as https://<host>/.well-known/did.json, by the TCR itself,
+  without following redirects; the document's id must be that DID (the image's patch 0002).
   Any other DID (another method, a port, a path) matches no driver and is not resolved.
 - Spring Cloud Kubernetes is off: the configuration is this ConfigMap's, read at start, and the pod
   holds no API token. Logs go to stdout only (logback.xml): upstream's logback-spring.xml also writes
