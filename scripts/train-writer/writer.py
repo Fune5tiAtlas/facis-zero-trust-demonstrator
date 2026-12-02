@@ -10,11 +10,12 @@ A pass reads the upstream branch, walks its first-parent history back to the che
 every commit that changed deployment/train/trust-lists/<framework>.json or a measurement record
 deployment/train/measurements/<framework>/<zone>/<component>.json (D17), oldest first, each pinned
 to itself: the file is read from that commit's archive and handed to reconcile.sh apply, which
-validates, writes the difference and reads it back; then each record the commit added or changed is
-handed to publish.sh publish (its value joins the entry's), and each it deleted, read as it was in
-the parent commit, to publish.sh prune (the entry keeps that record's value alone) (D18). A deleted
-record that could never have been published (its path and its zone or component disagree, or the
-contract refuses it) has nothing to prune and is skipped. Then the checkpoint (ConfigMap
+validates, writes the difference and reads it back; then each component whose records the commit
+changed is made to follow them (D18, Git mirrors TRAIN): its entry accepts exactly the values of
+<component>.json (current) and, during a rollout, <component>.previous.json, written with publish.sh
+publish and prune and read back; both files gone, the entry is removed (publish.sh remove, with the
+record as it was in the parent commit); a .previous.json without a current file is refused. Then
+the checkpoint (ConfigMap
 train-writer-<framework>, key state.json) advances to that commit and the commit's receipt enters
 its outbox, in one update. Commits are never squashed: an add then a remove are two receipts.
 A commit that is refused (the file, a 4xx answer other than 429, a read-back that differs) blocks the
@@ -80,12 +81,15 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 RECONCILE = os.path.join(ROOT, "scripts", "train-trust-list", "reconcile.sh")
 PUBLISH = os.path.join(ROOT, "scripts", "train-publish", "publish.sh")
+# publish.sh's UUID of a measurement entry: uuid5(PUBLISH_NS, "<zone>/<component>").
+PUBLISH_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
 from desired_state import TEMPLATE_PATH, entry_uuid, live_entries, render_entry  # noqa: E402
 
@@ -289,7 +293,7 @@ class Writer:
         self.mirror = env("MIRROR_REPO")
         self.path = f"deployment/train/trust-lists/{self.fw}.json"
         self.records = f"deployment/train/measurements/{self.fw}/"
-        self.record_path = re.compile(re.escape(self.records) + r"([a-z][a-z0-9-]{0,62})/([a-z][a-z0-9-]{0,62})\.json")
+        self.record_path = re.compile(re.escape(self.records) + r"([a-z][a-z0-9-]{0,62})/([a-z][a-z0-9-]{0,62})(\.previous)?\.json")
         self.tar = (None, None)
         self.state_dir = os.environ.get("TRAIN_WRITER_STATE_DIR", "/tmp/train-writer")
         self.sec = secrets()
@@ -300,18 +304,24 @@ class Writer:
         # The mirror's installation token also lifts the anonymous rate limit on public reads.
         return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror)
 
-    def file_at(self, sha, dest, path=None):
-        """A file (default the framework's) as the commit's archive has it, into dest; False when the
-        commit has none. ponytail: the last archive is kept, one download per commit and parent."""
+    def files_at(self, sha, prefix):
+        """{path: bytes} of the commit's files whose path starts with prefix. ponytail: the last
+        archive is kept, one download per commit and parent."""
         if self.tar[0] != sha:
             self.tar = (sha, self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True))
         with tarfile.open(fileobj=io.BytesIO(self.tar[1]), mode="r:gz") as tar:
-            for m in tar.getmembers():
-                if m.isfile() and m.name.split("/", 1)[-1] == (path or self.path):
-                    with open(dest, "wb") as f:
-                        f.write(tar.extractfile(m).read())
-                    return True
-        return False
+            return {m.name.split("/", 1)[-1]: tar.extractfile(m).read() for m in tar.getmembers()
+                    if m.isfile() and m.name.split("/", 1)[-1].startswith(prefix)}
+
+    def file_at(self, sha, dest, path=None):
+        """A file (default the framework's) as the commit's archive has it, into dest; False when the
+        commit has none."""
+        data = self.files_at(sha, path or self.path).get(path or self.path)
+        if data is None:
+            return False
+        with open(dest, "wb") as f:
+            f.write(data)
+        return True
 
     def script(self, argv):
         """Runs reconcile.sh or publish.sh: (exit code, its EVENT_JSON, its last stderr line). Both
@@ -336,17 +346,18 @@ class Writer:
         return self.gh_get(f"/repos/{self.upstream}/commits/{urllib.parse.quote(self.branch, safe='')}")["sha"]
 
     def changes(self, files):
-        """From a compare's files: whether the framework file changed, and the measurement records
-        changed as (path, deleted), additions and changes first, then deletions. A rename is the
-        deletion of the old path and the addition of the new."""
-        touched, records = False, set()
+        """From a compare's files: whether the framework file changed, and the components whose
+        records changed, sorted: (zone, component), or (path, None) for a .json under the records
+        directory that is not <zone>/<component>[.previous].json. A rename changes both paths."""
+        touched, components = False, set()
         for f in files:
-            for name, deleted in ((f.get("filename"), f.get("status") == "removed"), (f.get("previous_filename"), True)):
+            for name in (f.get("filename"), f.get("previous_filename")):
                 if name == self.path:
                     touched = True
                 elif name and name.startswith(self.records) and name.endswith(".json"):
-                    records.add((name, deleted))
-        return touched, sorted(records, key=lambda r: (r[1], r[0]))
+                    m = self.record_path.fullmatch(name)
+                    components.add(m.group(1, 2) if m else (name, None))
+        return touched, sorted(components, key=lambda c: (c[0], c[1] or ""))
 
     def new_commits(self, since, head):
         """First-parent commits after since up to head, oldest first: (sha, parent, framework file
@@ -397,36 +408,104 @@ class Writer:
                 "list_sha256": rb.get("listSha256"), "vc_hash": rb.get("vcHash"),
                 "measurements": list(measurements), "observed_at": now(), "mapped": meta is not None, "unmapped_reason": why}
 
-    def measure(self, sha, parent, path, deleted, work):
-        """D17/D18: one record's publication (added or changed) or prune (deleted, read at the parent)."""
-        action = "prune" if deleted else "publish"
-        out = {"path": path, "action": action, "outcome": None, "uuid": None, "values": None}
-        m = self.record_path.fullmatch(path)
-        dest = os.path.join(work, "record.json")
-        if not m:
-            out["outcome"] = "record-refused"
-            out["detail"] = f"not {self.records}<zone>/<component>.json"
-        elif not self.file_at(parent if deleted else sha, dest, path):
-            out["outcome"] = "record-missing"
-        else:
+    def records_at(self, sha, zone, comp):
+        """The component's (current, previous) records at the commit, each a dict or None; raises
+        ValueError naming the file when one is not JSON or names another zone or component."""
+        files = self.files_at(sha, f"{self.records}{zone}/")
+        out = []
+        for suffix in ("", ".previous"):
+            path = f"{self.records}{zone}/{comp}{suffix}.json"
+            if path not in files:
+                out.append(None)
+                continue
             try:
-                rec = json.load(open(dest, encoding="utf-8"))
-                agrees = isinstance(rec, dict) and (rec.get("zone"), rec.get("component")) == m.groups()
+                rec = json.loads(files[path])
             except ValueError:
-                agrees = False
-            if not agrees:
-                out["outcome"] = "record-refused"
-                out["detail"] = "the record's zone and component are not its path's"
-            else:
-                code, event, err = self.script([PUBLISH, action, "--record", dest, "--out", os.path.join(self.state_dir, "publish")])
-                out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid"),
-                           values=(event or {}).get("after"))
-                if code != 0:
-                    out["detail"] = " ".join(err)
-        if deleted and out["outcome"] == "record-refused":
-            out["outcome"] = "skipped"   # never publishable, so nothing to prune
-        out["ok"] = out["outcome"] in ("published", "pruned", "skipped")
-        return out
+                raise ValueError(f"{path} is not JSON") from None
+            if not isinstance(rec, dict) or (rec.get("zone"), rec.get("component")) != (zone, comp):
+                raise ValueError(f"{path}: the record's zone and component are not its path's")
+            out.append(rec)
+        return tuple(out)
+
+    def entry_values(self, lst, zone, comp):
+        """The TEEM values, image digests and lookup key of the component's entry, or None."""
+        uid = str(uuid.uuid5(PUBLISH_NS, f"{zone}/{comp}"))
+        found = [e for e in live_entries(lst) if e.get("UUID") == uid]
+        if not found:
+            return None
+        certs = ((found[0].get("TSPInformation") or {}).get("TSPCertificationList") or {}).get("TSPCertification") or []
+        return ({c.get("Value") for c in certs if c.get("Type") == "TEEM-sha256"},
+                {c.get("Value") for c in certs if c.get("Type") == "image-digest"},
+                found[0]["TSPServices"]["TSPService"][0].get("ServiceTypeIdentifier"))
+
+    @staticmethod
+    def wanted(recs):
+        recs = [r for r in recs if r]
+        return ({r["measurement"]["value"] for r in recs}, {r["image"].split("@", 1)[-1] for r in recs},
+                recs[0]["serviceTypeIdentifier"])
+
+    def read_list(self):
+        return http("GET", env("TSPA_URL").rstrip("/") + f"/tspa/v1/{self.fw}/trust-list")
+
+    def measure(self, sha, parent, zone, comp, work):
+        """D18: make the component's entry follow its records at the commit."""
+        out = {"zone": zone, "component": comp, "actions": [], "outcome": None, "uuid": None, "values": None}
+        if comp is None:
+            out.update(zone=None, path=zone, outcome="record-refused", detail=f"not {self.records}<zone>/<component>[.previous].json")
+            return {**out, "ok": False}
+
+        def run(action, rec):
+            dest = os.path.join(work, "record.json")
+            with open(dest, "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+            code, event, err = self.script([PUBLISH, action, "--record", dest, "--out", os.path.join(self.state_dir, "publish")])
+            out["actions"].append(action)
+            out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid") or out["uuid"],
+                       values=(event or {}).get("after"))
+            if code != 0:
+                out["detail"] = " ".join(err)
+            return code == 0
+        try:
+            cur, prev = self.records_at(sha, zone, comp)
+        except ValueError as e:
+            out.update(outcome="record-refused", detail=str(e))
+            return {**out, "ok": False}
+        if cur is None and prev is None:   # both gone: the entry is removed, named by the record it had
+            try:
+                old = [r for r in self.records_at(parent, zone, comp) if r]
+            except ValueError:
+                old = []
+            if not old:
+                out["outcome"] = "skipped"   # never a valid record, so never an entry to remove
+                return {**out, "ok": True}
+            ok = run("remove", old[0])
+            return {**out, "ok": ok}
+        if cur is None:
+            out.update(outcome="record-refused", detail=f"{comp}.previous.json without {comp}.json")
+            return {**out, "ok": False}
+        if prev and prev.get("serviceTypeIdentifier") != cur.get("serviceTypeIdentifier"):
+            out.update(outcome="record-refused", detail="current and previous name different serviceTypeIdentifiers")
+            return {**out, "ok": False}
+        try:
+            want = self.wanted((cur, prev))
+        except (KeyError, TypeError, AttributeError):
+            out.update(outcome="record-refused", detail="a record without measurement.value, image or serviceTypeIdentifier")
+            return {**out, "ok": False}
+        have = self.entry_values(self.read_list(), zone, comp)
+        # Values outside the wanted ones go first (prune to the current alone, then the previous added
+        # back: the previous is withdrawn for that moment, only when the entry held a value no file
+        # names); otherwise only adding is needed and no value still wanted is withdrawn.
+        steps = [("publish" if have is None or (have[0] <= want[0] and have[1] <= want[1]) else "prune", cur)]
+        if prev:
+            steps.append(("publish", prev))
+        for action, rec in steps:
+            if not run(action, rec):
+                return {**out, "ok": False}
+        got = self.entry_values(self.read_list(), zone, comp)
+        if got != want:
+            out.update(outcome="not-converged", detail=f"read back {sorted(got[0]) if got else None}, wanted {sorted(want[0])}")
+            return {**out, "ok": False}
+        return {**out, "ok": True}
 
     def process(self, sha, parent, touched, records, work):
         """The commit's receipt, or None when a transport failure outlasted its retries (pending)."""
@@ -442,8 +521,8 @@ class Writer:
                     step = event["outcome"] if event else "file-refused"
                     log("apply-failed", commit=sha, step=step, detail=err)
                     return self.receipt(sha, "failure", step, event, meta, why)
-            for path, deleted in records:
-                results.append(self.measure(sha, parent, path, deleted, work))
+            for zone, comp in records:
+                results.append(self.measure(sha, parent, zone, comp, work))
                 if not results[-1]["ok"]:
                     log("measurement-failed", commit=sha, **results[-1])
                     return self.receipt(sha, "failure", results[-1]["outcome"], event, meta, why, results)
@@ -465,6 +544,24 @@ class Writer:
         if code != 0:
             log("bootstrap-refused", commit=head, reason=(event or {}).get("outcome", "file-refused"), detail=err)
             return None
+        # D19: every component's entry follows its records at the head, exactly.
+        lst = self.read_list()
+        for zone, comp in sorted(self.changes([{"filename": p} for p in self.files_at(head, self.records)])[1],
+                                 key=lambda c: (c[0], c[1] or "")):
+            try:
+                if comp is None:
+                    raise ValueError(f"{zone} is not {self.records}<zone>/<component>[.previous].json")
+                cur, prev = self.records_at(head, zone, comp)
+                if cur is None:
+                    raise ValueError(f"{comp}.previous.json without {comp}.json")
+                want, have = self.wanted((cur, prev)), self.entry_values(lst, zone, comp)
+            except (ValueError, KeyError, TypeError, AttributeError) as e:
+                log("bootstrap-refused", commit=head, reason="record-refused", detail=str(e))
+                return None
+            if have != want:
+                log("bootstrap-refused", commit=head, reason="measurement-drift", zone=zone, component=comp,
+                    published=sorted(have[0]) if have else None, records=sorted(want[0]))
+                return None
         state = {"commit": head, "blocked": None, "outbox": []}
         self.cp.save(state)
         log("bootstrapped", commit=head, listSha256=event["readBack"]["listSha256"])

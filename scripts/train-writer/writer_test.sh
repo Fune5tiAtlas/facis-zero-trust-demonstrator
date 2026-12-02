@@ -15,9 +15,11 @@
 # refused commit blocks the framework with a failure receipt naming the step, a commit not touching the
 # file leaves it blocked, the next commit of the file unblocks it; an entry without the marker is never
 # touched; re-signing (D4) not before it is due, then the VC's expiry moving later with every entry as
-# before, an empty list included; a measurement record added, changed and deleted (D17, D18): published,
-# its value joining the entry's, then pruned to the deleted record's value alone; a record whose zone is
-# not its path's refused and blocking, its deletion skipped; another framework's record ignored;
+# before, an empty list included; measurement records (D17, D18 revised): a current record published,
+# a rollout (previous + current) giving exactly both values, the previous deleted pruning to the
+# current, both deleted removing the entry, a previous without a current refused and blocking, a record
+# whose zone is not its path's refused, another framework's record ignored; a bootstrap refused while an
+# entry does not follow its records (D19);
 # transport failures of the TSPA (503 from a proxy in front of it) and of
 # GitHub retried inside the pass (D13), and, outlasting the retries, the commit left pending, not
 # blocked, and applied by the next pass; a checkpoint more than 200 first-parent commits back fails
@@ -62,10 +64,10 @@ api="$TSPA_URL/tspa/v1"
 for _ in $(seq 1 60); do curl -fs -o /dev/null "$TSPA_URL/api/docs" && curl -fs -o /dev/null "http://127.0.0.1:$kc_port/realms/gxfs-dev-test" && break; sleep 1; done
 
 # The checkpoint, as the chart creates it: the ConfigMap without data.
-kubectl create namespace ztd-train --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n ztd-train delete configmap "train-writer-$fw" --ignore-not-found >/dev/null
-kubectl -n ztd-train create configmap "train-writer-$fw" >/dev/null
-state() { kubectl -n ztd-train get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}'; }
+kubectl create namespace ztd-train-writer --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n ztd-train-writer delete configmap "train-writer-$fw" --ignore-not-found >/dev/null
+kubectl -n ztd-train-writer create configmap "train-writer-$fw" >/dev/null
+state() { kubectl -n ztd-train-writer get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}'; }
 
 # The two repositories, both starting from this repository's file.
 for r in upstream mirror; do
@@ -114,7 +116,7 @@ writer() {  # one pass; its output appended to $work/writer.log, its status retu
   local rc=0
   TSPA_URL="http://127.0.0.1:$proxy_port/tspa-service" TRAIN_WRITER_RETRY_BASE=0.2 \
   TRAIN_FRAMEWORK=${wfw:-$fw} UPSTREAM_REPO=up/demonstrator MIRROR_REPO=atlas/mirror GITHUB_API="http://127.0.0.1:$gh_port" \
-    KUBERNETES_API="http://127.0.0.1:$k8s_port" TRAIN_WRITER_NAMESPACE=ztd-train TRAIN_WRITER_STATE_DIR="$work/state" \
+    KUBERNETES_API="http://127.0.0.1:$k8s_port" TRAIN_WRITER_NAMESPACE=ztd-train-writer TRAIN_WRITER_STATE_DIR="$work/state" \
     RECEIPT_APP_ID=placeholder-app-id RECEIPT_APP_KEY_FILE="$work/app.pem" \
     python3 "$here/writer.py" once > "$work/pass.out" 2>>"$work/writer.err" || rc=$?
   cat "$work/pass.out" >> "$work/writer.log"
@@ -301,8 +303,8 @@ curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/tr
 curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/empty-init.json" "$api/init/json/$efw/trust-list"
 jq -n --arg f "$efw" '{schemaVersion: 1, framework: $f, issuers: []}' > "$work/upstream/deployment/train/trust-lists/$efw.json"
 git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "An empty framework"
-kubectl -n ztd-train delete configmap "train-writer-$efw" --ignore-not-found >/dev/null
-kubectl -n ztd-train create configmap "train-writer-$efw" >/dev/null
+kubectl -n ztd-train-writer delete configmap "train-writer-$efw" --ignore-not-found >/dev/null
+kubectl -n ztd-train-writer create configmap "train-writer-$efw" >/dev/null
 exp0=$(vc "$efw"); sleep 2
 wfw=$efw TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
 grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc "$efw")" \> "$exp0" ] \
@@ -322,32 +324,56 @@ rec() {  # rec SEED [ZONE]: a measurement-record.v1 of the gateway, as attestati
 m_uuid=$(python3 -c 'import uuid; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, "zone-b/gateway"))')
 certs() { entry "$m_uuid" | jq -c --arg t "$1" '[.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == $t) | .Value] | sort'; }
 last_receipt() { grep '^RECEIPT_JSON=' "$work/pass.out" | tail -1 | sed 's/^RECEIPT_JSON=//'; }
-mkdir -p "$work/upstream/$mdir/zone-b" "$work/upstream/deployment/train/measurements/other.example/zone-b"
-rec 1 > "$work/upstream/$mdir/zone-b/gateway.json"
+certs_of() { python3 -c 'import uuid,sys; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, sys.argv[1]))' "$1"; }
+pair() { jq -cn --arg a "$1" --arg b "$2" '[$a, $b] | sort'; }
+one() { jq -cn --arg a "$1" '[$a]'; }
+ucommit() { git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "$1"; writer; }
+g=$work/upstream/$mdir/zone-b
+mkdir -p "$g" "$work/upstream/deployment/train/measurements/other.example/zone-b"
+rec 1 > "$g/gateway.json"
 rec 9 > "$work/upstream/deployment/train/measurements/other.example/zone-b/gateway.json"
-git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Measure the gateway"; writer
-[ "$(certs TEEM-sha256)" = "[\"$(hex value-1)\"]" ] && [ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway ] \
-  && last_receipt | jq -e '.outcome == "success" and .step == "published" and (.measurements | length) == 1 and .measurements[0].action == "publish"' >/dev/null \
-  && pass "record added: entry $m_uuid published under its SPIFFE ID and read back; another framework's record ignored" || fail "record added: $(last_receipt)"
-rec 2 > "$work/upstream/$mdir/zone-b/gateway.json"
-git -C "$work/upstream" commit -q -am "Measure the gateway's new image"; writer
-[ "$(certs TEEM-sha256)" = "$(jq -cn --arg a "$(hex value-1)" --arg b "$(hex value-2)" '[$a, $b] | sort')" ] \
-  && [ "$(certs image-digest)" = "$(jq -cn --arg a "$(hex image-1)" --arg b "$(hex image-2)" '["sha256:" + $a, "sha256:" + $b] | sort')" ] \
-  && last_receipt | jq -e '.measurements[0].outcome == "published"' >/dev/null \
-  && pass "record changed: both values and both digests listed while the rollout runs" || fail "record changed: $(certs TEEM-sha256)"
-git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.json" && git -C "$work/upstream" commit -q -m "The gateway's rollout converged"; writer
-[ "$(certs TEEM-sha256)" = "[\"$(hex value-2)\"]" ] && [ "$(certs image-digest)" = "[\"sha256:$(hex image-2)\"]" ] \
-  && last_receipt | jq -e '.outcome == "success" and .measurements[0].action == "prune" and .measurements[0].outcome == "pruned"' >/dev/null \
-  && pass "record deleted: the entry pruned to the deleted record's value and digest alone" || fail "record deleted: $(certs TEEM-sha256)"
+ucommit "Measure the gateway"
+[ "$(certs TEEM-sha256)" = "$(one "$(hex value-1)")" ] && [ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway ] \
+  && last_receipt | jq -e '.outcome == "success" and (.measurements | length) == 1 and .measurements[0].outcome == "published"' >/dev/null \
+  && pass "current record added: entry $m_uuid published under its SPIFFE ID and read back; another framework's record ignored" || fail "record added: $(last_receipt)"
+git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 2 > "$g/gateway.json"
+ucommit "Roll the gateway out: the old record kept as previous"
+[ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
+  && [ "$(certs image-digest)" = "$(pair "sha256:$(hex image-1)" "sha256:$(hex image-2)")" ] \
+  && last_receipt | jq -e '.measurements[0].actions == ["publish", "publish"]' >/dev/null \
+  && pass "rollout (previous + current): exactly both values and both digests, nothing withdrawn" || fail "rollout: $(certs TEEM-sha256) $(last_receipt | jq -c .measurements)"
+git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.previous.json"; ucommit "The gateway's rollout converged"
+[ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && [ "$(certs image-digest)" = "$(one "sha256:$(hex image-2)")" ] \
+  && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["prune"]' >/dev/null \
+  && pass "previous deleted: the entry pruned to the current value and digest alone" || fail "converged: $(certs TEEM-sha256)"
+mkdir -p "$work/upstream/$mdir/zone-c"; rec 4 zone-c | jq '.component = "gateway"' > "$work/upstream/$mdir/zone-c/gateway.previous.json"
+ucommit "A previous record without a current one"
+[ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] && [ -z "$(entry "$(certs_of zone-c/gateway)")" ] \
+  && last_receipt | jq -e '.outcome == "failure" and .step == "record-refused" and (.measurements[0].detail | test("without"))' >/dev/null \
+  && pass "a .previous.json without a current file: refused, the framework blocked, nothing written" || fail "previous alone: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-c/gateway.previous.json"; ucommit "Remove the lone previous record"
+[ "$(state | jq -r .blocked)" = null ] && last_receipt | jq -e '.outcome == "success" and .measurements[0].outcome == "removed"' >/dev/null \
+  && pass "its deletion: nothing left for the component, removal proven (no entry), unblocked" || fail "lone previous removed: $(last_receipt)"
 mkdir -p "$work/upstream/$mdir/zone-a"; rec 3 zone-b > "$work/upstream/$mdir/zone-a/gateway.json"
-git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "A record under the wrong zone"; writer
-[ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] && [ "$(certs TEEM-sha256)" = "[\"$(hex value-2)\"]" ] \
-  && last_receipt | jq -e '.outcome == "failure" and .step == "record-refused"' >/dev/null \
-  && pass "a record whose zone is not its path's: refused, the framework blocked, nothing written" || fail "misplaced record: $(last_receipt)"
-git -C "$work/upstream" rm -q "$mdir/zone-a/gateway.json" && git -C "$work/upstream" commit -q -m "Remove the misplaced record"; writer
-[ "$(state | jq -r .blocked)" = null ] && last_receipt | jq -e '.outcome == "success" and .measurements[0].outcome == "skipped"' >/dev/null \
-  && [ "$(certs TEEM-sha256)" = "[\"$(hex value-2)\"]" ] \
-  && pass "its deletion skipped (never publishable, nothing to prune); unblocked" || fail "misplaced record removed: $(last_receipt)"
+ucommit "A record under the wrong zone"
+[ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] && last_receipt | jq -e '.step == "record-refused"' >/dev/null \
+  && pass "a record whose zone is not its path's: refused, blocked" || fail "misplaced record: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-a/gateway.json"; ucommit "Remove the misplaced record"
+[ "$(state | jq -r .blocked)" = null ] && last_receipt | jq -e '.measurements[0].outcome == "skipped"' >/dev/null \
+  && [ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && pass "its deletion skipped (never a valid record); unblocked" || fail "misplaced record removed: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.json"; ucommit "The gateway leaves zone b"
+[ -z "$(entry "$m_uuid")" ] && last_receipt | jq -e '.measurements[0].actions == ["remove"] and .measurements[0].outcome == "removed"' >/dev/null \
+  && pass "both files deleted: the entry removed entirely" || fail "entry removal: $(last_receipt)"
+
+echo "== bootstrap checks the measurement records (D19)"
+mkdir -p "$g"; rec 5 > "$g/gateway.json"; ucommit "Measure the gateway again"
+rec 6 > "$g/gateway.json"; git -C "$work/upstream" commit -q -am "A record the list does not carry"
+kubectl -n ztd-train-writer patch configmap "train-writer-$fw" --type json -p '[{"op": "remove", "path": "/data"}]' >/dev/null
+writer && fail "bootstrap accepted on measurement drift" || { [ -z "$(state)" ] && grep -q '"reason":"measurement-drift"' "$work/pass.out" \
+  && pass "bootstrap refused: the gateway's entry does not carry its record's value; no checkpoint" || fail "measurement drift: $(cat "$work/pass.out")"; }
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null
+writer && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "bootstrap accepted once the records and the entries agree" || fail "bootstrap after the revert: $(cat "$work/pass.out")"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)
