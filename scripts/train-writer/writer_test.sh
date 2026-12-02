@@ -347,6 +347,7 @@ wait "$a_pid" || true
 echo 0 > "$work/gh/delay-pulls"
 [ -z "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$s3" ] && grep -q 'the lease changed since this pass renewed it' "$work/pass.out" \
   && pass "A aborted: C2 not re-applied over B's C3, B's checkpoint kept" || fail "stale state: entry $(entry "$c_uuid" | head -c 60), commit $(state | jq -r .commit), $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | cut -c1-120)"
+lease_set after-the-stale-pass 600   # whatever A did, the lease is free again for the next passes
 change add "$issuer_c" chg-stale-back; writer
 
 echo "== a commit without change metadata"
