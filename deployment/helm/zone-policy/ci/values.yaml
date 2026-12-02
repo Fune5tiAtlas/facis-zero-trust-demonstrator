@@ -38,7 +38,7 @@ pairs:
     to: { plane: management, podSelector: { app.kubernetes.io/name: verification-service } }
   - name: train-writer-to-openbao
     l7Owner: sidecar
-    from: { namespace: ztd-train, serviceAccount: train-writer }
+    from: { namespace: ztd-train-writer, serviceAccount: train-writer }
     to:
       plane: management
       podSelector: { app.kubernetes.io/name: openbao, component: server }

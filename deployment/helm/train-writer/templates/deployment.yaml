@@ -17,6 +17,11 @@ spec:
     metadata:
       labels:
         {{- include "train-writer.labels" . | nindent 8 }}
+        # The zone's SPIRE registration (zone-policy's ClusterSPIFFEID) selects this label in a
+        # plane namespace: the writer's sidecar then holds <trust domain>/ns/<namespace>/sa/train-writer,
+        # the identity the umbrella's lane train-writer-to-openbao admits. No injection annotation
+        # of any kind: zone-policy's proxy-takes-spire-socket refuses them in a plane namespace.
+        spiffe.io/spire-managed-identity: "true"
     spec:
       serviceAccountName: train-writer
       # The API token reads the checkpoint (the Role allows nothing else).

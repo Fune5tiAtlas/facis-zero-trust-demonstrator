@@ -6,7 +6,7 @@
 #
 #   BAO=/path/to/bao scripts/train-writer/openbao/role_test.sh
 #
-# Checks: the train-writer of ztd-train with audience openbao logs in, gets a 10-minute token with
+# Checks: the train-writer of ztd-train-writer with audience openbao logs in, gets a 10-minute token with
 # the train-writer policy alone, reads both secrets; another ServiceAccount, another namespace,
 # another audience and the default audience are refused at login; a forbidden KV path, a write,
 # a list and the metadata are refused; the receipt key is readable by the role and not by a token
@@ -36,7 +36,7 @@ fail() { echo "FAIL  $*"; failures=$((failures + 1)); }
 
 cluster_up
 load_image "$image"
-for ns in ztd-mgmt ztd-train other; do kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done
+for ns in ztd-mgmt ztd-train-writer other; do kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done
 kubectl -n ztd-mgmt delete deploy/openbao-dev --ignore-not-found --wait=true >/dev/null
 head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "$work/root"
 kubectl -n ztd-mgmt create secret generic openbao-dev-root --from-file=token="$work/root" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -76,9 +76,9 @@ done
 kubectl -n ztd-mgmt get secret openbao-token-reviewer -o jsonpath='{.data.ca\.crt}' | base64 -d > "$work/ca.crt"
 role=$(BAO="$bao" REVIEWER_JWT_FILE="$work/reviewer.jwt" KUBERNETES_CA_FILE="$work/ca.crt" "$here/role.sh")
 echo "role: $role"
-jq -e '.bound_service_account_names == ["train-writer"] and .bound_service_account_namespaces == ["ztd-train"]
+jq -e '.bound_service_account_names == ["train-writer"] and .bound_service_account_namespaces == ["ztd-train-writer"]
   and .audience == "openbao" and .token_policies == ["train-writer"] and .token_ttl == 600' <<<"$role" >/dev/null \
-  && pass "role written: train-writer of ztd-train, audience openbao, policy train-writer, 600 s" || fail "role as written: $role"
+  && pass "role written: train-writer of ztd-train-writer, audience openbao, policy train-writer, 600 s" || fail "role as written: $role"
 BAO="$bao" REVIEWER_JWT_FILE="$work/reviewer.jwt" KUBERNETES_CA_FILE="$work/ca.crt" "$here/role.sh" >/dev/null \
   && pass "the procedure runs again over the same objects" || fail "a second run failed"
 
@@ -88,7 +88,7 @@ head -c 64 /dev/urandom | base64 | tr -d '\n' > "$work/key1"
 "$bao" kv put -mount=secret train/tspa-client client_id=train-writer client_secret=@"$work/key1" >/dev/null
 "$bao" kv put -mount=secret train/other value=forbidden >/dev/null
 
-for sa in "ztd-train train-writer" "ztd-train other" "other train-writer"; do
+for sa in "ztd-train-writer train-writer" "ztd-train-writer other" "other train-writer"; do
   set -- $sa; kubectl -n "$1" create serviceaccount "$2" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 done
 # login NS SA AUDIENCE [ROLE]: the OpenBao token in $tok_out (empty when refused), the HTTP status in $code.
@@ -103,8 +103,8 @@ login() {
 # get TOKEN PATH: the HTTP status of a read.
 get() { curl -s -o "$work/get.out" -w '%{http_code}' ${1:+-H "X-Vault-Token: $1"} "$BAO_ADDR/v1/$2"; }
 
-login ztd-train train-writer openbao; tok=$tok_out
-[ -n "$tok" ] && pass "train-writer of ztd-train, audience openbao: logged in" || fail "login refused ($code): $(head -c 200 "$work/login.out")"
+login ztd-train-writer train-writer openbao; tok=$tok_out
+[ -n "$tok" ] && pass "train-writer of ztd-train-writer, audience openbao: logged in" || fail "login refused ($code): $(head -c 200 "$work/login.out")"
 jq -e '.auth.policies == ["train-writer"] and .auth.lease_duration == 600' "$work/login.out" >/dev/null \
   && pass "its token: policy train-writer alone, 600 s" || fail "token: $(jq -c '.auth | {policies, lease_duration}' "$work/login.out")"
 [ "$(get "$tok" secret/data/train/receipt-app)" = 200 ] && cmp -s <(jq -j .data.data.private_key "$work/get.out") "$work/key1" \
@@ -116,16 +116,16 @@ done
 c=$(curl -s -o /dev/null -w '%{http_code}' -H "X-Vault-Token: $tok" -X POST --data '{"data":{"private_key":"x"}}' "$BAO_ADDR/v1/secret/data/train/receipt-app")
 [ "$c" = 403 ] && pass "refused: write the receipt key" || fail "write answered $c"
 
-for t in "ztd-train other openbao:another ServiceAccount" "other train-writer openbao:another namespace" \
-         "ztd-train train-writer vault:another audience" "ztd-train train-writer default:the API server's default audience"; do
+for t in "ztd-train-writer other openbao:another ServiceAccount" "other train-writer openbao:another namespace" \
+         "ztd-train-writer train-writer vault:another audience" "ztd-train-writer train-writer default:the API server's default audience"; do
   set -- ${t%%:*}; login "$1" "$2" "$3"
   [ -z "$tok_out" ] && [ "$code" = 403 ] && pass "refused at login: ${t#*:}" || fail "${t#*:}: login answered $code"
 done
 
 # Readable by the role only: another role's token and no token read nothing.
-"$bao" write auth/kubernetes/role/other bound_service_account_names=other bound_service_account_namespaces=ztd-train \
+"$bao" write auth/kubernetes/role/other bound_service_account_names=other bound_service_account_namespaces=ztd-train-writer \
   audience=openbao token_ttl=10m >/dev/null
-login ztd-train other openbao other; other=$tok_out
+login ztd-train-writer other openbao other; other=$tok_out
 [ -n "$other" ] && [ "$(get "$other" secret/data/train/receipt-app)" = 403 ] && pass "another role's token cannot read the receipt key" || fail "another role: login $code"
 [ "$(get "" secret/data/train/receipt-app)" = 403 ] && pass "no token: refused" || fail "no token was not refused"
 
@@ -138,7 +138,7 @@ head -c 64 /dev/urandom | base64 | tr -d '\n' > "$work/key2"
 "$bao" token revoke "$tok" >/dev/null
 [ "$(get "$tok" secret/data/train/receipt-app)" = 403 ] && pass "revoked token: refused" || fail "revoked token still reads"
 "$bao" delete auth/kubernetes/role/train-writer >/dev/null
-login ztd-train train-writer openbao
+login ztd-train-writer train-writer openbao
 [ -z "$tok_out" ] && pass "role removed: login refused ($code)" || fail "login after the role was removed"
 
 [ "$failures" = 0 ] && echo "verdict: PASS" || { echo "verdict: FAIL ($failures)"; exit 1; }

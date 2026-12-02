@@ -462,10 +462,22 @@ merged_values() {
 release, values_file, facts, out = ARGS
 values = (yaml.safe_load(open(values_file)) if values_file else None) or {}
 doc = zone_doc()
+def resolved(e):
+    # namespaceOf (trainWriter): that release block's namespace when the zone sets it, as the
+    # umbrella's ztd.endpointNamespace resolves it; zone-policy takes it as the endpoint's namespace.
+    # None when it resolves to nothing and names no plane: the zone does not run that release.
+    e = dict(e or {})
+    of = e.pop("namespaceOf", None)
+    if of and not e.get("namespace") and fact(doc, f"{of}.namespace"):
+        e["namespace"] = fact(doc, f"{of}.namespace")
+        e.pop("plane", None)   # zone-policy takes a plane or a namespace, not both
+    return e if (e.get("namespace") or e.get("plane")) else None
 def as_pairs(rows, source):
     pairs = []
     for row in rows:
-        f, t = row.get("from") or {}, row.get("to") or {}
+        f, t = resolved(row.get("from")), resolved(row.get("to"))
+        if f is None or t is None:
+            continue
         src = {k: f[k] for k in ("plane", "namespace") if f.get(k)}
         if f.get("podSelector"):
             if not f.get("serviceAccount"):
@@ -651,12 +663,16 @@ doc = zone_doc()
 td = fact(doc, "zone.trustDomain")
 planes = doc.get("planes") or {}
 def ns(e):
-    return e.get("namespace") or (planes.get(e.get("plane")) or {}).get("namespace")
+    of = e.get("namespaceOf")
+    return (e.get("namespace") or (of and fact(doc, f"{of}.namespace"))
+            or (planes.get(e.get("plane")) or {}).get("namespace"))
 rows = [("allowMatrix", r) for r in (doc.get("allowMatrix") or [])] + \
        [("intraPlanePairs", r) for r in (doc.get("intraPlanePairs") or [])]
 want = {}
 for where, r in rows:
     f, t = r.get("from") or {}, r.get("to") or {}
+    if not (ns(f) and ns(t)):
+        continue   # a namespaceOf row of a release the zone does not run: nothing rendered, nothing wanted
     source = ({"namespaces": [ns(f)]} if not f.get("podSelector")
               else {"principals": [f"{td}/ns/{ns(f)}/sa/{f.get('serviceAccount')}"]})
     rule = {"from": [{"source": source}]}
@@ -681,7 +697,7 @@ bad += [f"{name}: rendered by zone-policy but no allowMatrix row or intraPlanePa
 if bad:
     sys.exit("install-zone: the mesh allow rules of zone-policy do not match the umbrella's pairs: "
              + "; ".join(bad))
-matrix = sum(1 for w, _ in rows if w == "allowMatrix")
+matrix = sum(1 for w, _ in want.values() if w == "allowMatrix")
 print(f"pairs coupling: {len(got)} allow rules of zone-policy match the {len(want)} declared pairs "
       f"({matrix} allowMatrix rows, {len(want) - matrix} intraPlanePairs)")
 PY

@@ -251,10 +251,10 @@ allowMatrix:
     l7Owner: sidecar
   # The TRAIN trust list's single writer (deployment/helm/train-writer) to OpenBao: its Kubernetes
   # auth login and its two KV reads (scripts/train-writer/openbao), on the API port only. The source
-  # is the TRAIN namespace, not a plane namespace: the egress half renders there, so the namespace
-  # must exist when the umbrella is installed.
+  # is the writer's own namespace, trainWriter.namespace; a zone that does not set it renders neither
+  # this lane nor its allow rule.
   - name: train-writer-to-openbao
-    from: { namespace: ztd-train, podSelector: { app.kubernetes.io/name: train-writer }, serviceAccount: train-writer }
+    from: { namespaceOf: trainWriter, podSelector: { app.kubernetes.io/name: train-writer }, serviceAccount: train-writer }
     to:
       plane: management
       podSelector: { app.kubernetes.io/name: openbao, component: server }
@@ -263,6 +263,13 @@ allowMatrix:
         - { port: 8200, protocol: TCP }
     enforcedBy: mesh
     l7Owner: sidecar
+
+# The TRAIN trust list's single writer (deployment/helm/train-writer), when the zone runs it: its
+# namespace, which the zone also declares under planes.extra as a meshed management-plane namespace
+# (the writer's pod gets its sidecar and its SPIFFE ID there). Empty: the zone does not run the
+# writer, and its allow-matrix lane renders nothing.
+trainWriter:
+  namespace: ""
 
 # --------------------------------------------------------------------------------------------
 # Pairs inside one plane namespace between components of different releases, at the mesh layer

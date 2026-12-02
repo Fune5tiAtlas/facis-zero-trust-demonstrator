@@ -3,7 +3,7 @@
 # to the management plane's OpenBao with the bao CLI; no Helm release changes. It enables the
 # Kubernetes auth method when absent, points it at the cluster's API with the reviewer's token
 # (reviewer.yaml), writes the policy train-writer.hcl and the role train-writer: the ServiceAccount
-# train-writer of the namespace ztd-train, tokens of audience openbao only, a 10-minute OpenBao
+# train-writer of the namespace ztd-train-writer, tokens of audience openbao only, a 10-minute OpenBao
 # token with that policy alone. Run again, it rewrites the same objects.
 #
 #   kubectl apply -f scripts/train-writer/openbao/reviewer.yaml
@@ -17,7 +17,7 @@
 #   REVIEWER_JWT_FILE       the reviewer ServiceAccount's token
 #   KUBERNETES_CA_FILE      the CA of the cluster's API
 #   KUBERNETES_HOST         the API as OpenBao reaches it (default https://kubernetes.default.svc)
-#   WRITER_NAMESPACE        default ztd-train
+#   WRITER_NAMESPACE        default ztd-train-writer
 #   WRITER_SERVICE_ACCOUNT  default train-writer
 #   BAO                     the bao command (default bao)
 # Prints the role as written; never a token.
@@ -41,7 +41,7 @@ fi
 "$bao" policy write train-writer "$here/train-writer.hcl" >/dev/null
 "$bao" write auth/kubernetes/role/train-writer \
   bound_service_account_names="${WRITER_SERVICE_ACCOUNT:-train-writer}" \
-  bound_service_account_namespaces="${WRITER_NAMESPACE:-ztd-train}" \
+  bound_service_account_namespaces="${WRITER_NAMESPACE:-ztd-train-writer}" \
   audience=openbao token_policies=train-writer token_no_default_policy=true \
   token_ttl=10m token_max_ttl=10m >/dev/null
 "$bao" read -format=json auth/kubernetes/role/train-writer | jq -c '.data | {bound_service_account_names,

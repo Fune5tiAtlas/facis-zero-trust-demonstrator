@@ -46,12 +46,13 @@ networkPolicy:
   dns:
     namespace: kube-system
     podSelector: {k8s-app: kube-dns}
+  # The TSPA and Keycloak run in the TRAIN namespace ztd-train (unmeshed); the writer in its own.
   tspa:
-    namespace: ""
+    namespace: ztd-train
     podSelector: {}
     port: 16003
   keycloak:
-    namespace: ""
+    namespace: ztd-train
     podSelector: {}
     port: 8080
   openbao:

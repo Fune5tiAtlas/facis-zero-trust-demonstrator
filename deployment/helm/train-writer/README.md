@@ -23,11 +23,29 @@ receipts in [scripts/train-writer](../../../scripts/train-writer/README.md)). Im
   Kubernetes API (entity `kube-apiserver`) and GitHub's `api.github.com`, `github.com` and
   `codeload.github.com` by name on 443. Nothing else: a cluster without Cilium cannot install it.
   Under a mesh, the writer reaches OpenBao through the umbrella's allow-matrix row
-  `train-writer-to-openbao` (`deployment/helm/ztd/values.yaml`; NetworkPolicy pair and the
-  `zone-policy` rule admitting `<trust domain>/ns/ztd-train/sa/train-writer` on port 8200). That
-  identity exists only when the writer's pod has a mesh sidecar and a SPIRE entry, which this chart
-  does not arrange: `ztd-train` must be a meshed namespace carrying the plane label, and the pod the
-  identity label.
+  `train-writer-to-openbao` (`deployment/helm/ztd/values.yaml`; a NetworkPolicy pair and the
+  `zone-policy` rule admitting `<trust domain>/ns/ztd-train-writer/sa/train-writer` on port 8200).
+
+**The namespace (prerequisites).** The writer runs in its own namespace, `ztd-train-writer`, not in
+`ztd-train`, which stays unmeshed (the TSPA, Keycloak, the zone manager). Before the install, the
+zone file must:
+
+1. declare `ztd-train-writer` under `planes.extra` as a management-plane namespace with the mesh
+   (`{name: ztd-train-writer, plane: management}`, `mesh` left at its default `true`), so the umbrella
+   creates it with the plane label, the injection label, the default deny and the baseline lanes
+   (the sidecar's to istiod among them);
+2. set `trainWriter.namespace: ztd-train-writer`, so the umbrella renders the lane
+   `train-writer-to-openbao` and `zone-policy` its allow rule; a zone without it renders neither;
+3. have the OpenBao role bound to that namespace (`scripts/train-writer/openbao/role.sh`, default
+   `WRITER_NAMESPACE=ztd-train-writer`).
+
+The chart then gives the pod the SPIRE identity label (`spiffe.io/spire-managed-identity: "true"`), so
+the zone's registration gives its injected sidecar the SPIFFE ID above, and sets no injection or
+capture annotation, which `zone-policy` (`proxy-takes-spire-socket`) refuses in a plane namespace.
+Its own policy opens the egress from `ztd-train-writer` to the TSPA and Keycloak in `ztd-train`
+(`networkPolicy.tspa`, `networkPolicy.keycloak`, namespace `ztd-train` by default), to OpenBao, to
+DNS, to the Kubernetes API and to GitHub. The image must pass the zone's admission (signed, by
+digest) like any other.
 
 | Value | Meaning |
 |---|---|

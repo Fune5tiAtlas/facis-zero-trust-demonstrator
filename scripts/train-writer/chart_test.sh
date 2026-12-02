@@ -11,7 +11,8 @@
 # Checks: the install is refused (the pod never ready, helm --wait fails, the checkpoint stays empty)
 # when the framework file does not exist upstream, when the trust list does not exist, and when the
 # list does not follow the file; once the operator applied the file it installs, bootstraps at the
-# upstream head through OpenBao's role, and is ready; one replica, Recreate; the ServiceAccount may
+# upstream head through OpenBao's role, and is ready, in its own namespace ztd-train-writer; one replica,
+# Recreate; the SPIRE identity label and no injection annotation; the ServiceAccount may
 # get and update its checkpoint and nothing else; egress reaches the TSPA, Keycloak, OpenBao, the
 # Kubernetes API and GitHub's three hosts, and is refused to any other name, to another port of an
 # allowed pod and to another pod; no ingress. Needs kind, kubectl, helm, docker, curl, jq, bao,
@@ -53,7 +54,7 @@ kubectl wait --for=condition=Ready nodes --all --timeout=5m >/dev/null
 tspa_up
 image=${BAO_IMAGE:-openbao/openbao:2.7.0}
 load_image "$image"
-for ns in ztd-mgmt ztd-train; do kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done
+for ns in ztd-mgmt ztd-train-writer; do kubectl create namespace "$ns" --dry-run=client -o yaml | kubectl apply -f - >/dev/null; done
 kubectl -n ztd-mgmt delete deploy/openbao-dev --ignore-not-found --wait=true >/dev/null
 head -c 24 /dev/urandom | base64 | tr -d '/+=\n' > "$work/root"
 kubectl -n ztd-mgmt create secret generic openbao-dev-root --from-file=token="$work/root" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -116,9 +117,9 @@ token() {
 }
 api="http://127.0.0.1:$tspa_port/tspa-service/tspa/v1"
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$fw/trust-list" || true
-state() { kubectl -n ztd-train get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}' 2>/dev/null; }
+state() { kubectl -n ztd-train-writer get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}' 2>/dev/null; }
 install() {  # install OWNER/NAME@BRANCH TIMEOUT: helm --wait; its status
-  helm upgrade --install train-writer "$chart" -n ztd-train --wait --timeout "$2" \
+  helm upgrade --install train-writer "$chart" -n ztd-train-writer --wait --timeout "$2" \
     --set framework="$fw" --set upstream.repo="${1%%@*}" --set-string upstream.branch="${1#*@}" --set mirrorRepo=example-org/example-mirror \
     --set tspa.url=http://tspa.tspa.svc:16003/tspa-service \
     --set tspa.tokenUrl=http://keycloak.tspa.svc:8080/realms/gxfs-dev-test/protocol/openid-connect/token \
@@ -128,10 +129,10 @@ install() {  # install OWNER/NAME@BRANCH TIMEOUT: helm --wait; its status
     --set networkPolicy.keycloak.namespace=tspa --set networkPolicy.keycloak.podSelector.app=keycloak >/dev/null 2>"$work/helm.err"
 }
 refused() {  # refused WHAT REASON-REGEX: the last install failed, the pod's log says why, no checkpoint
-  local log; log=$(kubectl -n ztd-train logs deploy/train-writer --tail=20 2>/dev/null || kubectl -n ztd-train logs deploy/train-writer --previous --tail=20 2>/dev/null || true)
+  local log; log=$(kubectl -n ztd-train-writer logs deploy/train-writer --tail=20 2>/dev/null || kubectl -n ztd-train-writer logs deploy/train-writer --previous --tail=20 2>/dev/null || true)
   if grep -q bootstrap-refused <<<"$log" && grep -Eq "$2" <<<"$log" && [ -z "$(state)" ]; then pass "install refused $1"
   else fail "install $1: $(tail -c 300 <<<"$log")"; fi
-  helm uninstall train-writer -n ztd-train --wait >/dev/null 2>&1 || true
+  helm uninstall train-writer -n ztd-train-writer --wait >/dev/null 2>&1 || true
 }
 
 echo "== bootstrap refusals"
@@ -149,22 +150,25 @@ TSPA_URL="http://127.0.0.1:$tspa_port/tspa-service" OIDC_TOKEN_URL="http://127.0
   "$root/scripts/train-trust-list/reconcile.sh" apply --file "$work/$fw.json" --out "$work/operator" >/dev/null 2>&1 || fail "operator's apply"
 head=$(curl -fs "https://api.github.com/repos/$upstream/commits/$(jq -rn --arg b "$branch" '$b|@uri')" | jq -r .sha)
 install "$upstream@$branch" 4m && [ "$(state | jq -r .commit)" = "$head" ] \
-  && pass "installed and ready: bootstrapped at $upstream $branch $head through OpenBao's role" || fail "install: $(cat "$work/helm.err"); $(kubectl -n ztd-train logs deploy/train-writer --tail=5 2>&1)"
-spec=$(kubectl -n ztd-train get deploy train-writer -o json)
+  && pass "installed and ready: bootstrapped at $upstream $branch $head through OpenBao's role" || fail "install: $(cat "$work/helm.err"); $(kubectl -n ztd-train-writer logs deploy/train-writer --tail=5 2>&1)"
+spec=$(kubectl -n ztd-train-writer get deploy train-writer -o json)
 jq -e '.spec.replicas == 1 and .spec.strategy.type == "Recreate"' <<<"$spec" >/dev/null && pass "one replica, Recreate" || fail "replicas/strategy"
-sa=system:serviceaccount:ztd-train:train-writer
-[ "$(kubectl auth can-i get "configmap/train-writer-$fw" -n ztd-train --as "$sa")" = yes ] \
-  && [ "$(kubectl auth can-i update "configmap/train-writer-$fw" -n ztd-train --as "$sa")" = yes ] \
-  && [ "$(kubectl auth can-i get configmap/other -n ztd-train --as "$sa" || true)" = no ] \
-  && [ "$(kubectl auth can-i create configmaps -n ztd-train --as "$sa" || true)" = no ] \
-  && [ "$(kubectl auth can-i get secrets -n ztd-train --as "$sa" || true)" = no ] \
-  && [ "$(kubectl auth can-i delete "configmap/train-writer-$fw" -n ztd-train --as "$sa" || true)" = no ] \
+jq -e '.spec.template.metadata.labels["spiffe.io/spire-managed-identity"] == "true"
+       and ([.spec.template.metadata.annotations // {} | keys[] | select(test("istio"))] == [])' <<<"$spec" >/dev/null \
+  && pass "the pod carries the SPIRE identity label and no injection annotation" || fail "identity label: $(jq -c .spec.template.metadata <<<"$spec")"
+sa=system:serviceaccount:ztd-train-writer:train-writer
+[ "$(kubectl auth can-i get "configmap/train-writer-$fw" -n ztd-train-writer --as "$sa")" = yes ] \
+  && [ "$(kubectl auth can-i update "configmap/train-writer-$fw" -n ztd-train-writer --as "$sa")" = yes ] \
+  && [ "$(kubectl auth can-i get configmap/other -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i create configmaps -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i get secrets -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i delete "configmap/train-writer-$fw" -n ztd-train-writer --as "$sa" || true)" = no ] \
   && pass "the ServiceAccount gets and updates its checkpoint, nothing else" || fail "RBAC"
 
 echo "== egress and ingress"
-pod=$(kubectl -n ztd-train get pod -l app.kubernetes.io/name=train-writer -o jsonpath='{.items[0].metadata.name}')
+pod=$(kubectl -n ztd-train-writer get pod -l app.kubernetes.io/name=train-writer -o jsonpath='{.items[0].metadata.name}')
 probe() {  # probe URL: the HTTP status from inside the writer's pod, 000 when no connection
-  kubectl -n ztd-train exec "$pod" -- curl -ks -o /dev/null -w '%{http_code}' --connect-timeout 5 -m 8 "$1" 2>/dev/null || true
+  kubectl -n ztd-train-writer exec "$pod" -- curl -ks -o /dev/null -w '%{http_code}' --connect-timeout 5 -m 8 "$1" 2>/dev/null || true
 }
 allowed() { local c; c=$(probe "$2"); [ "$c" != 000 ] && [ -n "$c" ] && pass "allowed: $1 ($c)" || fail "$1 not reached"; }
 refusedp() { local c; c=$(probe "$2"); [ "$c" = 000 ] && pass "refused: $1" || fail "$1 reached ($c)"; }
@@ -187,10 +191,10 @@ kubectl -n other wait --for=condition=Ready pod/listener --timeout=2m >/dev/null
 lip=$(kubectl -n other get pod listener -o jsonpath='{.status.podIP}')
 [ "$(kubectl -n other exec listener -- curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8081/)" = 200 ] || fail "the listener does not answer itself"
 refusedp "a pod in another namespace" "http://$lip:8081/"
-kubectl -n ztd-train exec "$pod" -- sh -c 'cd /tmp && nohup python3 -m http.server 8081 >/dev/null 2>&1 &' >/dev/null
+kubectl -n ztd-train-writer exec "$pod" -- sh -c 'cd /tmp && nohup python3 -m http.server 8081 >/dev/null 2>&1 &' >/dev/null
 sleep 2
-[ "$(kubectl -n ztd-train exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8081/)" = 200 ] || fail "the writer's listener does not answer itself"
-ip=$(kubectl -n ztd-train get pod "$pod" -o jsonpath='{.status.podIP}')
+[ "$(kubectl -n ztd-train-writer exec "$pod" -- curl -s -o /dev/null -w '%{http_code}' -m 5 http://127.0.0.1:8081/)" = 200 ] || fail "the writer's listener does not answer itself"
+ip=$(kubectl -n ztd-train-writer get pod "$pod" -o jsonpath='{.status.podIP}')
 c=$(kubectl -n other exec listener -- curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 -m 8 "http://$ip:8081/" 2>/dev/null || true)
 [ "$c" = 000 ] && pass "no ingress: a listener in the writer's pod is not reachable from another pod" || fail "ingress reached ($c)"
 

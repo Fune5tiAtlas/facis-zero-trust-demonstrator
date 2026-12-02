@@ -73,7 +73,7 @@ contract with the component charts:
 | `atls-gateway-to-tcr` | `atls-gateway` | `atls-gateway` | `tcr` |
 | `workloads-to-otel-collector` | every data-plane pod | none: the whole plane (the namespace) | `otel-collector`, ports 4317 and 4318 only |
 | `backend-to-verification-service` | `backend` | `backend` | `verification-service` |
-| `train-writer-to-openbao` | `train-writer`, in the namespace `ztd-train` | `train-writer` | `openbao` (`component=server`), port 8200 only |
+| `train-writer-to-openbao` | `train-writer`, in `trainWriter.namespace` (`namespaceOf: trainWriter`; no row rendered when the zone does not set it) | `train-writer` | `openbao` (`component=server`), port 8200 only |
 
 `intraPlanePairs` takes entries of the same shape for a pair inside one plane namespace between
 components of different releases. The chart renders nothing for them, as `allow-intra-plane` already
