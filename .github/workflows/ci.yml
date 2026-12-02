@@ -208,6 +208,9 @@ jobs:
       - name: Run the IF-06 issuer edit's cases
         run: python3 scripts/train-trust-list/edit_test.py
 
+      - name: Run the train-writer's HTTP probes (whole-request timeout, write deadline)
+        run: python3 scripts/train-writer/http_probe_test.py
+
   # The whole admission catalogue in a real Gatekeeper: a kind cluster with Gatekeeper (pinned chart,
   # cache off), the provider and a local registry of test images signed with the release script and
   # an ephemeral key. Includes provider-down, Gatekeeper-down and trust-removal cases.

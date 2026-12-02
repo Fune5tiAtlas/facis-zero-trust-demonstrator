@@ -87,6 +87,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -188,24 +189,42 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60):
-    """One HTTP call; with retry, a transport failure is asked again (D13). By default only a read
-    (GET) is asked again: a write whose answer was lost may have run, so it is retried, if at all, by
-    a caller that can tell (retry=True for an idempotent one: a login, a token)."""
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None):
+    """One HTTP call, connection, request and the whole answer within timeout seconds (a server that
+    answers drop by drop is abandoned at timeout, not kept for a socket timeout per drop). With retry,
+    a transport failure is asked again (D13). By default only a read (GET) is asked again: a write
+    whose answer was lost may have run, so it is retried, if at all, by a caller that can tell
+    (retry=True for an idempotent one: a login, a token). deadline: a monotonic time checked right
+    before the request is sent; past it, NotLeader and nothing is sent (the lease's write deadline)."""
     if retry is None:
         retry = method == "GET"
     if retry:
-        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout))
+        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-            payload = r.read()
-    except urllib.error.HTTPError as e:
-        raise HTTPFailure(e.code, url) from None
+    got = {}
+
+    def call():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                got["payload"] = r.read()
+        except BaseException as e:   # handed to the caller's thread
+            got["error"] = e
+    worker = threading.Thread(target=call, daemon=True)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise NotLeader("the write deadline passed before the request was sent")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():   # abandoned: the thread ends at its socket timeout and sends nothing more
+        raise TimeoutError(f"no complete answer within {timeout} s from {urllib.parse.urlsplit(url)._replace(query='').geturl()}")
+    if isinstance(got.get("error"), urllib.error.HTTPError):
+        raise HTTPFailure(got["error"].code, url) from None
+    if "error" in got:
+        raise got["error"]
+    payload = got["payload"]
     return payload if raw else json.loads(payload or b"null")
 
 
