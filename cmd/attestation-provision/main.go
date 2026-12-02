@@ -4,6 +4,7 @@
 //	attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]
 //	attestation-provision verify --zone FILE --dir DIR --ca FILE...
 //	attestation-provision check  --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]
+//	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA
 //
 // render writes, under DIR: unsigned/manifest.json and unsigned/image-description.json, the
 // reference values the pipeline signs (CMC's metatool) and the zone's cmcd is given;
@@ -23,6 +24,13 @@
 // of the zone's cmcd verified by the cmcd at that address, with that cmcd's own roots, as the
 // gateway of a peer zone would.
 //
+// record prints the measurement record (docs/contracts/measurement-record.v1.schema.json) of one
+// component of the zone, the input of the TRAIN publication step (scripts/train-publish): its
+// template hash with the two halves it is built from, computed by the same code that renders the
+// reference values the pipeline signs, so TRAIN and cmcd hold one computation (ADR-0011 § 4). The
+// image digest and the identity the peer's gateway resolves (the entry's ServiceTypeIdentifier) are
+// the deployment's, given by the caller.
+//
 // Exit status: 0 on success; 2 when check obtained a report and it was rejected (verification
 // failed, or its measured values differ from the configuration) or verify read the material and
 // refused it; 3 when no report could be obtained from cmcd; 1 for a usage or configuration error,
@@ -40,6 +48,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -58,6 +68,8 @@ func main() {
 		err = verify(os.Args[2:])
 	case "check":
 		err = check(os.Args[2:])
+	case "record":
+		err = record(os.Args[2:], time.Now())
 	default:
 		usage()
 	}
@@ -70,7 +82,8 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage: attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]\n"+
 		"       attestation-provision verify --zone FILE --dir DIR --ca FILE...\n"+
-		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]")
+		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]\n"+
+		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA")
 	os.Exit(1)
 }
 
@@ -301,4 +314,78 @@ func check(args []string) error {
 		}
 	}
 	return json.NewEncoder(os.Stdout).Encode(out)
+}
+
+// The grammar measurement-record.v1 holds the two caller-given references to.
+var (
+	imageRef  = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+	commitRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+)
+
+func record(args []string, now time.Time) error {
+	fs := flag.NewFlagSet("record", flag.ContinueOnError)
+	zoneFile := fs.String("zone", "", "the zone's configuration in Git")
+	component := fs.String("component", "", "the measured component, as the zone file names it")
+	image := fs.String("image", "", "the component's image, by digest")
+	identity := fs.String("identity", "", "the identity the peer's gateway resolves in TRAIN (ServiceTypeIdentifier)")
+	commit := fs.String("commit", "", "the repository commit the zone file comes from")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *zoneFile == "" || *component == "" || *image == "" || *identity == "" || *commit == "" || fs.NArg() != 0 {
+		return errors.New("record needs --zone, --component, --image, --identity and --commit")
+	}
+	if !imageRef.MatchString(*image) {
+		return fmt.Errorf("--image %q is not a reference by digest (name@sha256:<64 hex>)", *image)
+	}
+	if !commitRef.MatchString(*commit) {
+		return fmt.Errorf("--commit %q is not a commit hash", *commit)
+	}
+	z, err := provision.Load(*zoneFile)
+	if err != nil {
+		return err
+	}
+	ms, err := z.Measurements()
+	if err != nil {
+		return err
+	}
+	for _, m := range ms {
+		if m.Name != *component {
+			continue
+		}
+		type measurement struct {
+			Type         string `json:"type"`
+			Value        string `json:"value"`
+			ConfigSha256 string `json:"configSha256"`
+			RootfsSha256 string `json:"rootfsSha256"`
+		}
+		type source struct {
+			Commit     string `json:"commit"`
+			Tool       string `json:"tool"`
+			ProducedAt string `json:"producedAt"`
+		}
+		return json.NewEncoder(os.Stdout).Encode(struct {
+			Component             string      `json:"component"`
+			Zone                  string      `json:"zone"`
+			ServiceTypeIdentifier string      `json:"serviceTypeIdentifier"`
+			Image                 string      `json:"image"`
+			Measurement           measurement `json:"measurement"`
+			Source                source      `json:"source"`
+		}{m.Name, z.Zone, *identity, *image,
+			measurement{"TEEM-sha256", fmt.Sprintf("%x", m.TemplateHash), fmt.Sprintf("%x", m.ConfigSha256), fmt.Sprintf("%x", m.RootfsSha256)},
+			source{*commit, tool(), now.UTC().Format(time.RFC3339)}})
+	}
+	return fmt.Errorf("zone %s has no component %s", z.Zone, *component)
+}
+
+// tool names the measuring code: this command and the CMC version it computes with.
+func tool() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, d := range info.Deps {
+			if d.Path == "github.com/Fraunhofer-AISEC/cmc" {
+				return "attestation-provision (cmc " + d.Version + ")"
+			}
+		}
+	}
+	return "attestation-provision"
 }

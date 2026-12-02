@@ -38,8 +38,19 @@ component, zone, the connector's `serviceTypeIdentifier`, the image by digest, a
 and tool that produced it. Two values in one record are the same thing seen from two sides: the
 image digest names the bytes admission admitted, the measurement is what the component reports in
 its evidence, and only the pipeline that produces both ties them together (ADR-0011, open items).
-On `main` nothing measures the real images yet; the determinism check's fixture is the only real
-measurement, and producing records for the components is the measuring side's work.
+`attestation-provision record` (`cmd/attestation-provision`) writes the record of a zone's component
+from its file in `deployment/attestation/`, with the code that renders the reference values the
+pipeline signs for `cmcd`, so TRAIN and `cmcd` hold one computation (ADR-0011, 4); the caller gives the
+image by digest, the identity the peer's gateway resolves and the commit:
+
+```bash
+go run ./cmd/attestation-provision record --zone deployment/attestation/zone-b.json \
+  --component atls-gateway --image <registry>/atls-gateway@sha256:<digest> \
+  --identity <peer identity> --commit "$(git rev-parse HEAD)" > record.json
+```
+
+Its value is the `template_hashes` entry of the zone's `expected.json`. Like that file it measures
+nothing that runs: the zone files' `rootfs_sha256` are mock values (deployment/attestation/README.md).
 
 ## The entry
 

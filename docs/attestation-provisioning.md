@@ -91,8 +91,10 @@ refusals.
 
 The key is chosen by the repository variable `METADATA_KEY_SOURCE`
 (`scripts/supplychain/metadata-key-source.sh`); its two certificates are to be committed, the way the
-image signing key's public key is ([CI/CD, Key source](ci-cd.md#key-source)). Today no source's
-certificates are in the repository: the key ceremony has not been run yet.
+image signing key's public key is ([CI/CD, Key source](ci-cd.md#key-source)). The `interim` ceremony
+was run on 2 December 2026: its two certificates are in `docs/contracts/keys/`, valid until
+31 May 2027, so the pipeline stops signing with them 30 days earlier. No `client` ceremony has been
+run: that source waits for a key the client holds.
 
 | `METADATA_KEY_SOURCE` | Key | Certificates, in Git once its ceremony is run |
 |---|---|---|
@@ -258,6 +260,8 @@ run is [docs/evidences/attestation-provisioning-kind-2026-11-30](evidences/attes
 - **Custody of the long-lived key.** The interim key is a secret of the release environment; where
   the key that replaces it is held is the project's decision, and `METADATA_KEY_SOURCE` is how it
   takes over. A metadata CA other than the committed one reaches a zone as `ATTESTATION_CA`.
-- **TRAIN.** Publishing the template hash into the trust list (ADR-0011 § 4) is a separate step.
+- **TRAIN.** Publishing the template hash into the trust list (ADR-0011 § 4) is a separate step
+  ([TRAIN publication step](train-publish.md)); `attestation-provision record` gives it the zone
+  file's template hash as a measurement record.
 - **Real measurement.** Nothing measures a running container: the measurement log is rendered from
   Git, which is what makes the evidence a mock.
