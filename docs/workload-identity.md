@@ -62,8 +62,8 @@ trust domain itself is never resolved; only the trust framework's records are.
 | Zone | `zone.trustDomain` |
 |---|---|
 | kind (local proof) | `kind.facis-ztd.local`, the local fixture zone the trust-list verification uses; a `.local` name is acceptable here and nowhere else |
-| zone A, zone B (final) | `zone-a.<zone>` and `zone-b.<zone>`, where `<zone>` is the delegated trust-framework zone; recorded in the zone files once the zone is named and the Technical Design Authority confirms the names |
-| zone A, zone B (interim) | `zone-a.trust.invalid` and `zone-b.trust.invalid`, in `zones/zone-a.yaml` and `zones/zone-b.yaml` until then, so that SPIRE and the mesh can be installed and proven on the participant clusters before the delegation lands. `.invalid` is reserved and can never resolve or be delegated, so an interim name is never taken for a real one. A zone installed on an interim name is re-installed with the final one, and is not acceptance evidence until then |
+| zone A, zone B | `zone-a.trust.facis.cloud` and `zone-b.trust.facis.cloud`, under the delegated trust-framework zone `trust.facis.cloud`; both zones re-installed on these names on 2 December 2026 |
+| zone A, zone B (until 2 December 2026) | `zone-a.trust.invalid` and `zone-b.trust.invalid`: interim names, so that SPIRE and the mesh could be installed and proven on the participant clusters before the delegation landed. `.invalid` is reserved and can never resolve or be delegated. Evidence recorded on these names is not acceptance evidence |
 | IONOS | none: `mesh.mode: none`, no identity path |
 
 `zone.trustDomain` is a zone fact with no default; the umbrella's schema requires it wherever
