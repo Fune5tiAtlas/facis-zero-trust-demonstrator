@@ -233,13 +233,22 @@ change add "$issuer_c" chg-add2; change remove '{"id": "issuer-c"}' chg-remove2;
 
 echo "== a delivery that fails, then a restart"
 before=$(runs)
-echo 5 > "$work/gh/fail-check-runs"   # five 502s: more than one pass's retries (D13)
+echo 1 > "$work/gh/fail-check-runs"   # a POST is never asked again inside a pass
 change add "$issuer_c" chg-crash; writer
 [ "$(runs)" = "$before" ] && [ "$(state | jq '.outbox | length')" = 1 ] && [ -n "$(entry "$c_uuid")" ] \
   && pass "applied, delivery refused: the receipt waits in the checkpoint's outbox" || fail "outbox after a failed delivery: $(state | jq -c .outbox)"
 writer
 [ "$(runs)" = $((before + 1)) ] && [ "$(state | jq '.outbox | length')" = 0 ] && receipt_ok chg-crash success 'applied|converged' \
   && pass "the next start delivers it and empties the outbox" || fail "redelivery"
+
+echo "== a check run created but its answer lost (P2-2)"
+echo 1 > "$work/gh/lose-check-runs"
+change remove '{"id": "issuer-c"}' chg-lost; writer
+n_lost() { jq -s --arg c "$up_sha" '[.[] | select(.external_id == $c)] | length' "$work/gh/check-runs.jsonl"; }
+first=$(n_lost); writer
+[ "$first" = 1 ] && [ "$(n_lost)" = 1 ] && [ "$(state | jq '.outbox | length')" = 0 ] \
+  && pass "the lost answer is not retried: one check run, found by its external_id on the next pass, outbox empty" || fail "check runs for $up_sha: $first then $(n_lost); outbox $(state | jq -c .outbox)"
+change add "$issuer_c" chg-lost-back; writer
 
 echo "== a commit without change metadata"
 before=$(runs)

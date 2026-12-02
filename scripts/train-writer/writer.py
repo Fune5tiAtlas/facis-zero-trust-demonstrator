@@ -158,9 +158,12 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=True):
-    """One HTTP call; with retry, a transport failure is asked again (D13). Writes that are not
-    idempotent pass retry=False and are retried, if at all, by their caller as a whole."""
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None):
+    """One HTTP call; with retry, a transport failure is asked again (D13). By default only a read
+    (GET) is asked again: a write whose answer was lost may have run, so it is retried, if at all, by
+    a caller that can tell (retry=True for an idempotent one: a login, a token)."""
+    if retry is None:
+        retry = method == "GET"
     if retry:
         return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
@@ -185,7 +188,7 @@ def secrets():
                 "client_id": os.environ.get("OIDC_CLIENT_ID"), "client_secret": os.environ.get("OIDC_CLIENT_SECRET")}
     addr = os.environ["BAO_ADDR"].rstrip("/")
     jwt = open(os.environ.get("BAO_JWT_FILE", "/var/run/secrets/openbao/token")).read().strip()
-    login = http("POST", f"{addr}/v1/auth/kubernetes/login", {"role": os.environ.get("BAO_ROLE", "train-writer"), "jwt": jwt})
+    login = http("POST", f"{addr}/v1/auth/kubernetes/login", {"role": os.environ.get("BAO_ROLE", "train-writer"), "jwt": jwt}, retry=True)
     tok = {"X-Vault-Token": login["auth"]["client_token"]}
     app = http("GET", f"{addr}/v1/secret/data/train/receipt-app", headers=tok)["data"]["data"]
     client = http("GET", f"{addr}/v1/secret/data/train/tspa-client", headers=tok)["data"]["data"]
@@ -248,7 +251,7 @@ class GitHub:
             return cached[0]
         app = {"Authorization": f"Bearer {self.app_jwt()}", "Accept": "application/vnd.github+json"}
         inst = http("GET", f"{self.api}/repos/{repo}/installation", headers=app)
-        got = http("POST", f"{self.api}/app/installations/{inst['id']}/access_tokens", {}, headers=app)
+        got = http("POST", f"{self.api}/app/installations/{inst['id']}/access_tokens", {}, headers=app, retry=True)
         exp = datetime.strptime(got["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
         self.tokens[repo] = (got["token"], exp)
         return got["token"]
@@ -582,7 +585,17 @@ class Writer:
                                                                                  "outcome", "step", "commit", "list_sha256", "vc_hash", "observed_at")),
                                "text": "```json\n" + json.dumps(r, indent=2) + "\n```"}}
             try:
-                self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror)
+                # A check run is created once: one whose answer was lost is found by its external_id
+                # (the upstream commit) on the mirror commit, its id kept, and not created again.
+                if not r.get("check_run_id"):
+                    q = urllib.parse.urlencode({"check_name": body["name"], "filter": "all", "per_page": 100})
+                    found = self.gh.call("GET", f"/repos/{self.mirror}/commits/{r['mirror_commit']}/check-runs?{q}", auth_repo=self.mirror)
+                    mine = [c["id"] for c in (found or {}).get("check_runs") or [] if c.get("external_id") == r["commit"]]
+                    if mine:
+                        r["check_run_id"] = mine[0]
+                    else:
+                        r["check_run_id"] = (self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror) or {}).get("id")
+                    self.cp.save(state)
             except (HTTPFailure, urllib.error.URLError, OSError) as e:
                 log("delivery-failed", commit=r["commit"], change_id=r["change_id"], error=str(e))
                 return
@@ -593,7 +606,7 @@ class Writer:
     def tspa_token(self):
         form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.sec.get("client_id") or "",
                                        "client_secret": self.sec.get("client_secret") or ""}).encode()
-        got = http("POST", env("OIDC_TOKEN_URL"), form, {"Content-Type": "application/x-www-form-urlencoded"})
+        got = http("POST", env("OIDC_TOKEN_URL"), form, {"Content-Type": "application/x-www-form-urlencoded"}, retry=True)
         return got["access_token"]
 
     def resign(self):
