@@ -114,9 +114,10 @@ HOLDER = os.environ.get("TRAIN_WRITER_HOLDER") or socket.gethostname()
 LEASE_SECONDS = int(os.environ.get("TRAIN_WRITER_LEASE_SECONDS", "120"))
 SKEW_SECONDS = int(os.environ.get("TRAIN_WRITER_SKEW_SECONDS", "30"))          # the most two nodes' clocks may differ
 REQUEST_TIMEOUT = int(os.environ.get("TRAIN_WRITER_REQUEST_TIMEOUT", "15"))     # the longest one TSPA write may take
-# A write starts only before renew + WRITE_WINDOW and ends within REQUEST_TIMEOUT, so by renew + LEASE -
-# SKEW: before any other writer, whose clock is at most SKEW ahead, can see the lease expired.
-WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT
+PAUSE_SECONDS = int(os.environ.get("TRAIN_WRITER_PAUSE_SECONDS", "5"))          # the longest stall between check and send
+# The last send starts by renew + WRITE_WINDOW + PAUSE and ends within REQUEST_TIMEOUT, so by renew +
+# LEASE - SKEW: before any other writer, whose clock is at most SKEW ahead, can see the lease expired.
+WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT - PAUSE_SECONDS
 # The checkpoint is one ConfigMap (at most 1 MiB): the outbox is drained before new work, and new work
 # stops, loudly, while it holds OUTBOX_LIMIT receipts or the state passes CHECKPOINT_LIMIT bytes.
 OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "100"))
@@ -359,7 +360,7 @@ class Checkpoint:
         self.deadline = (mono + WRITE_WINDOW, t.timestamp() + WRITE_WINDOW)
         if holder != HOLDER or not continuing:
             log("lease", holder=HOLDER, renewTime=stamp, writeDeadline=datetime.fromtimestamp(self.deadline[1], timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                leaseSeconds=LEASE_SECONDS, skewSeconds=SKEW_SECONDS, requestTimeout=REQUEST_TIMEOUT)
+                leaseSeconds=LEASE_SECONDS, skewSeconds=SKEW_SECONDS, requestTimeout=REQUEST_TIMEOUT, pauseSeconds=PAUSE_SECONDS)
 
     def before_write(self):
         """Renewed just now; still raise when the write deadline has passed (a pause in between)."""
@@ -869,7 +870,8 @@ class Writer:
             # not run, and only the read-back proves the placeholder gone.
             auth = {"Authorization": f"Bearer {self.tspa_token()}"}
             self.fence()
-            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT)
+            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT,
+                          deadline=self.cp.deadline[0])
             if not answer or self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid) is not None:
                 log("resign-failed", step="placeholder cleanup", uuid=uid,
                     error="the TSPA answered with an empty body" if not answer else "the placeholder is still read back")
@@ -895,11 +897,12 @@ class Writer:
                 raise HTTPFailure(409, f"{api}/{self.fw}/trust-list/tsp/{uid}")
             if owned:
                 self.fence()
-                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT)
+                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT,
+                     deadline=self.cp.deadline[0])
                 writes.append("DELETE")
             for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
                 self.fence()
-                if not http(method, url, b, auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT):   # 200 with an empty body: the TSPA did not run it
+                if not http(method, url, b, auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT, deadline=self.cp.deadline[0]):   # 200 with an empty body: the TSPA did not run it
                     raise HTTPFailure(200, url)
                 writes.append(method)
         try:
@@ -996,7 +999,7 @@ def main(argv):
         return 2
     if WRITE_WINDOW <= 0:
         raise SystemExit(f"train-writer: TRAIN_WRITER_LEASE_SECONDS ({LEASE_SECONDS}) must exceed TRAIN_WRITER_SKEW_SECONDS "
-                         f"({SKEW_SECONDS}) + TRAIN_WRITER_REQUEST_TIMEOUT ({REQUEST_TIMEOUT})")
+                         f"({SKEW_SECONDS}) + TRAIN_WRITER_REQUEST_TIMEOUT ({REQUEST_TIMEOUT}) + TRAIN_WRITER_PAUSE_SECONDS ({PAUSE_SECONDS})")
     poll = int(os.environ.get("TRAIN_WRITER_POLL", "60"))
     while True:
         try:

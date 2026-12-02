@@ -238,10 +238,11 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
 }
 write() {  # write PUT|PATCH|DELETE: sets code and method; the body lands in last/response.txt
   local m=$1 url args=()
-  deadline_ok || fail lease-deadline "the writer's write deadline passed before the $m; no write started"
   if [ "$m" = PUT ]; then url="$api/$fw/trust-list/tsp"; else url="$api/$fw/trust-list/tsp/$uuid"; fi
   [ "$m" = DELETE ] || args=(-H 'Content-Type: application/json' --data-binary @"$out/last/request.json")
   method=$(jstr "$m")
+  # The deadline is checked last, immediately before the send: nothing slow in between.
+  deadline_ok || fail lease-deadline "the writer's write deadline passed before the $m; no write started"
   code=$(curl -sS --max-time "$timeout_s" -o "$out/last/response.txt" -w '%{http_code}' -X "$m" \
       -H @"$auth" ${args[@]+"${args[@]}"} "$url" 2>"$work/curl.err") \
     || fail transport-failure "TSPA unreachable on $m: $(head -c 200 "$work/curl.err")"

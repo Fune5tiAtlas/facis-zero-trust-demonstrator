@@ -311,16 +311,17 @@ lease_set another-writer 121; writer
 grep '"event":"lease"' "$work/pass.out" | head -1 | python3 -c 'import json, sys, datetime
 e = json.loads(sys.stdin.read())
 p = lambda s: datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ")
-sys.exit(0 if (p(e["writeDeadline"]) - p(e["renewTime"])).total_seconds() == 120 - 30 - 15 else 1)' \
-  && pass "the write deadline is renewal + lease (120) - skew margin (30) - request timeout (15) = 75 s" || fail "write deadline: $(grep '"event":"lease"' "$work/pass.out")"
+sys.exit(0 if (p(e["writeDeadline"]) - p(e["renewTime"])).total_seconds() == 120 - 30 - 15 - 5 else 1)' \
+  && pass "the write deadline is renewal + lease (120) - skew margin (30) - request timeout (15) - pause margin (5) = 70 s" || fail "write deadline: $(grep '"event":"lease"' "$work/pass.out")"
 change add "$issuer_c" chg-fenced-back; writer
 
 echo "== a TSPA write past the write deadline (round 3, item 2a)"
-# A 47 s lease with the 30 s margin and 15 s timeout leaves a 2 s window; the list's read takes 3 s.
+# A 52 s lease with the 30 s skew margin, 15 s timeout and 5 s pause margin leaves a 2 s window; the
+# list's read takes 3 s.
 cp_before=$(state | jq -r .commit)
 echo 3 > "$work/tspa-delay"
 change remove '{"id": "issuer-c"}' chg-late
-TRAIN_WRITER_LEASE_SECONDS=47 writer
+TRAIN_WRITER_LEASE_SECONDS=52 writer
 echo 0 > "$work/tspa-delay"
 [ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"reason":"the write deadline passed inside reconcile.sh"' "$work/pass.out" \
   && pass "reconcile.sh refused to start the write past the deadline: nothing written, the pass aborted" || fail "late write: $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | head -3)"
