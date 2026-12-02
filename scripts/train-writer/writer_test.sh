@@ -183,6 +183,8 @@ receipt_ok() {
     and ($k == "failure" or ($r.list_sha256 != null and $r.vc_hash != null and $r.uuid != null))' >/dev/null
 }
 
+last_receipt() { grep '^RECEIPT_JSON=' "$work/pass.out" | tail -1 | sed 's/^RECEIPT_JSON=//'; }
+
 echo "== bootstrap"
 tok=$(token)
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $tok" "$api/$fw/trust-list" || true
@@ -369,6 +371,7 @@ curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$fw/tru
 TRAIN_WRITER_RESIGN=1 writer
 [ -z "$(entry "$p_uuid")" ] && grep -q '"event":"resign-placeholder-removed"' "$work/pass.out" \
   && pass "a placeholder left by a crash removed on the next pass, re-signing not due" || fail "leftover placeholder: $(entry "$p_uuid" | head -c 200)"
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$fw/trust-list/tsp/$p_uuid"   # whatever the outcome, none left
 # An empty list: a second framework with no issuer and no entry.
 efw=resign-empty.local
 sed "s/facis-ztd.local/$efw/g" "$root/scripts/verify-tspa-api/payloads/trustlist-init.json" > "$work/empty-init.json"
@@ -395,7 +398,6 @@ rec() {  # rec SEED [ZONE]: a measurement-record.v1 of the gateway, as attestati
 }
 m_uuid=$(python3 -c 'import uuid; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, "zone-b/gateway"))')
 certs() { entry "$m_uuid" | jq -c --arg t "$1" '[.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == $t) | .Value] | sort'; }
-last_receipt() { grep '^RECEIPT_JSON=' "$work/pass.out" | tail -1 | sed 's/^RECEIPT_JSON=//'; }
 certs_of() { python3 -c 'import uuid,sys; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, sys.argv[1]))' "$1"; }
 pair() { jq -cn --arg a "$1" --arg b "$2" '[$a, $b] | sort'; }
 one() { jq -cn --arg a "$1" '[$a]'; }
