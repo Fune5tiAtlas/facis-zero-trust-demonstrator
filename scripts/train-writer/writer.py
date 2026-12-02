@@ -7,14 +7,19 @@
                      refused, so the pod never becomes ready and an install waiting for it fails
 
 A pass reads the upstream branch, walks its first-parent history back to the checkpoint and takes
-every commit that changed deployment/train/trust-lists/<framework>.json, oldest first, each pinned
+every commit that changed deployment/train/trust-lists/<framework>.json or a measurement record
+deployment/train/measurements/<framework>/<zone>/<component>.json (D17), oldest first, each pinned
 to itself: the file is read from that commit's archive and handed to reconcile.sh apply, which
-validates, writes the difference and reads it back. Then the checkpoint (ConfigMap
+validates, writes the difference and reads it back; then each record the commit added or changed is
+handed to publish.sh publish (its value joins the entry's), and each it deleted, read as it was in
+the parent commit, to publish.sh prune (the entry keeps that record's value alone) (D18). A deleted
+record that could never have been published (its path and its zone or component disagree, or the
+contract refuses it) has nothing to prune and is skipped. Then the checkpoint (ConfigMap
 train-writer-<framework>, key state.json) advances to that commit and the commit's receipt enters
 its outbox, in one update. Commits are never squashed: an add then a remove are two receipts.
 A commit that is refused (the file, a 4xx answer other than 429, a read-back that differs) blocks the
 framework: the checkpoint stays on it, marked, and nothing is applied again until a later commit
-changes the file. A transport failure (no answer, a timeout, a 5xx or 429 from the TSPA, the token
+changes the file or a record. A transport failure (no answer, a timeout, a 5xx or 429 from the TSPA, the token
 endpoint or GitHub) is asked again inside the pass, with exponential backoff, at most
 TRAIN_WRITER_RETRY_ATTEMPTS times (5) and not past TRAIN_WRITER_RETRY_BUDGET seconds (120) of waiting
 and trying, starting at TRAIN_WRITER_RETRY_BASE seconds (2: then 4, 8, 16); still failing, the commit
@@ -80,6 +85,7 @@ from datetime import datetime, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 RECONCILE = os.path.join(ROOT, "scripts", "train-trust-list", "reconcile.sh")
+PUBLISH = os.path.join(ROOT, "scripts", "train-publish", "publish.sh")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
 from desired_state import TEMPLATE_PATH, entry_uuid, live_entries, render_entry  # noqa: E402
 
@@ -282,6 +288,9 @@ class Writer:
         self.branch = os.environ.get("UPSTREAM_BRANCH", "main")
         self.mirror = env("MIRROR_REPO")
         self.path = f"deployment/train/trust-lists/{self.fw}.json"
+        self.records = f"deployment/train/measurements/{self.fw}/"
+        self.record_path = re.compile(re.escape(self.records) + r"([a-z][a-z0-9-]{0,62})/([a-z][a-z0-9-]{0,62})\.json")
+        self.tar = (None, None)
         self.state_dir = os.environ.get("TRAIN_WRITER_STATE_DIR", "/tmp/train-writer")
         self.sec = secrets()
         self.gh = GitHub(os.environ.get("GITHUB_API", "https://api.github.com"), self.sec)
@@ -291,12 +300,14 @@ class Writer:
         # The mirror's installation token also lifts the anonymous rate limit on public reads.
         return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror)
 
-    def file_at(self, sha, dest):
-        """The framework file as the commit's archive has it, into dest; False when the commit has none."""
-        tgz = self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True)
-        with tarfile.open(fileobj=io.BytesIO(tgz), mode="r:gz") as tar:
+    def file_at(self, sha, dest, path=None):
+        """A file (default the framework's) as the commit's archive has it, into dest; False when the
+        commit has none. ponytail: the last archive is kept, one download per commit and parent."""
+        if self.tar[0] != sha:
+            self.tar = (sha, self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True))
+        with tarfile.open(fileobj=io.BytesIO(self.tar[1]), mode="r:gz") as tar:
             for m in tar.getmembers():
-                if m.isfile() and m.name.split("/", 1)[-1] == self.path:
+                if m.isfile() and m.name.split("/", 1)[-1] == (path or self.path):
                     with open(dest, "wb") as f:
                         f.write(tar.extractfile(m).read())
                     return True
@@ -324,8 +335,22 @@ class Writer:
     def head(self):
         return self.gh_get(f"/repos/{self.upstream}/commits/{urllib.parse.quote(self.branch, safe='')}")["sha"]
 
+    def changes(self, files):
+        """From a compare's files: whether the framework file changed, and the measurement records
+        changed as (path, deleted), additions and changes first, then deletions. A rename is the
+        deletion of the old path and the addition of the new."""
+        touched, records = False, set()
+        for f in files:
+            for name, deleted in ((f.get("filename"), f.get("status") == "removed"), (f.get("previous_filename"), True)):
+                if name == self.path:
+                    touched = True
+                elif name and name.startswith(self.records) and name.endswith(".json"):
+                    records.add((name, deleted))
+        return touched, sorted(records, key=lambda r: (r[1], r[0]))
+
     def new_commits(self, since, head):
-        """First-parent commits after since up to head, oldest first, with whether each changed the file."""
+        """First-parent commits after since up to head, oldest first: (sha, parent, framework file
+        changed, records changed)."""
         chain, sha = [], head
         while sha != since:
             if len(chain) >= WALK_LIMIT:
@@ -335,7 +360,7 @@ class Writer:
             if parent is None:
                 raise HistoryLost(f"checkpoint {since} is not on the first-parent history of {self.branch}")
             files = self.gh_get(f"/repos/{self.upstream}/compare/{parent}...{sha}").get("files") or []
-            chain.append((sha, any(self.path in (f.get("filename"), f.get("previous_filename")) for f in files)))
+            chain.append((sha, parent, *self.changes(files)))
             sha = parent
         return list(reversed(chain))
 
@@ -361,7 +386,7 @@ class Writer:
         meta["mirror_pr"] = int(meta["mirror_pr"])
         return meta, None
 
-    def receipt(self, sha, outcome, step, event, meta, why):
+    def receipt(self, sha, outcome, step, event, meta, why, measurements=()):
         rb = (event or {}).get("readBack") or {}
         issuer = (meta or {}).get("issuer_id")
         return {"framework": self.fw, "commit": sha, "outcome": outcome, "step": step,
@@ -370,26 +395,65 @@ class Writer:
                 "mirror_pr": (meta or {}).get("mirror_pr"), "mirror_commit": (meta or {}).get("mirror_commit"),
                 "writes": len(event["writes"]) if event and event.get("writes") is not None and outcome == "success" else None,
                 "list_sha256": rb.get("listSha256"), "vc_hash": rb.get("vcHash"),
-                "observed_at": now(), "mapped": meta is not None, "unmapped_reason": why}
+                "measurements": list(measurements), "observed_at": now(), "mapped": meta is not None, "unmapped_reason": why}
 
-    def process(self, sha, work):
+    def measure(self, sha, parent, path, deleted, work):
+        """D17/D18: one record's publication (added or changed) or prune (deleted, read at the parent)."""
+        action = "prune" if deleted else "publish"
+        out = {"path": path, "action": action, "outcome": None, "uuid": None, "values": None}
+        m = self.record_path.fullmatch(path)
+        dest = os.path.join(work, "record.json")
+        if not m:
+            out["outcome"] = "record-refused"
+            out["detail"] = f"not {self.records}<zone>/<component>.json"
+        elif not self.file_at(parent if deleted else sha, dest, path):
+            out["outcome"] = "record-missing"
+        else:
+            try:
+                rec = json.load(open(dest, encoding="utf-8"))
+                agrees = isinstance(rec, dict) and (rec.get("zone"), rec.get("component")) == m.groups()
+            except ValueError:
+                agrees = False
+            if not agrees:
+                out["outcome"] = "record-refused"
+                out["detail"] = "the record's zone and component are not its path's"
+            else:
+                code, event, err = self.script([PUBLISH, action, "--record", dest, "--out", os.path.join(self.state_dir, "publish")])
+                out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid"),
+                           values=(event or {}).get("after"))
+                if code != 0:
+                    out["detail"] = " ".join(err)
+        if deleted and out["outcome"] == "record-refused":
+            out["outcome"] = "skipped"   # never publishable, so nothing to prune
+        out["ok"] = out["outcome"] in ("published", "pruned", "skipped")
+        return out
+
+    def process(self, sha, parent, touched, records, work):
         """The commit's receipt, or None when a transport failure outlasted its retries (pending)."""
+        event, results = None, []
         try:
-            file = os.path.join(work, f"{self.fw}.json")
             meta, why = self.metadata(sha)
-            if not self.file_at(sha, file):
-                return self.receipt(sha, "failure", "file-missing", None, meta, why)
-            code, event, err = self.reconcile("apply", file)
+            if touched:
+                file = os.path.join(work, f"{self.fw}.json")
+                if not self.file_at(sha, file):
+                    return self.receipt(sha, "failure", "file-missing", None, meta, why)
+                code, event, err = self.reconcile("apply", file)
+                if code != 0:
+                    step = event["outcome"] if event else "file-refused"
+                    log("apply-failed", commit=sha, step=step, detail=err)
+                    return self.receipt(sha, "failure", step, event, meta, why)
+            for path, deleted in records:
+                results.append(self.measure(sha, parent, path, deleted, work))
+                if not results[-1]["ok"]:
+                    log("measurement-failed", commit=sha, **results[-1])
+                    return self.receipt(sha, "failure", results[-1]["outcome"], event, meta, why, results)
         except Exception as e:
             if not transient(e):
                 raise
             log("pending", commit=sha, error=str(e))
             return None
-        if code == 0:
-            return self.receipt(sha, "success", event["outcome"], event, meta, why)
-        step = event["outcome"] if event else "file-refused"
-        log("apply-failed", commit=sha, step=step, detail=err)
-        return self.receipt(sha, "failure", step, event, meta, why)
+        step = event["outcome"] if event else results[-1]["outcome"]
+        return self.receipt(sha, "success", step, event, meta, why, results)
 
     def bootstrap(self, work):
         head = self.head()
@@ -490,10 +554,10 @@ class Writer:
                     return 2
             head = self.head()
             pending = False
-            for sha, touches in self.new_commits(state["commit"], head):
-                if not touches:
+            for sha, parent, touched, records in self.new_commits(state["commit"], head):
+                if not (touched or records):
                     continue
-                r = self.process(sha, work)
+                r = self.process(sha, parent, touched, records, work)
                 if r is None:   # D13: not blocked; the checkpoint stays before it, the next pass takes it again
                     pending = True
                     break
@@ -504,7 +568,7 @@ class Writer:
                     state["outbox"].append(r)
                 self.cp.save(state)
             # Blocked, the checkpoint stays on the failed commit: nothing is applied again until a
-            # later commit changes the file, which the next walk from there finds.
+            # later commit changes the file or a record, which the next walk from there finds.
             if state["blocked"]:
                 log("blocked", **state["blocked"])
             elif not pending and state["commit"] != head:

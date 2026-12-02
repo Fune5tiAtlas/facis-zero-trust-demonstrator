@@ -15,7 +15,10 @@
 # refused commit blocks the framework with a failure receipt naming the step, a commit not touching the
 # file leaves it blocked, the next commit of the file unblocks it; an entry without the marker is never
 # touched; re-signing (D4) not before it is due, then the VC's expiry moving later with every entry as
-# before, an empty list included; transport failures of the TSPA (503 from a proxy in front of it) and of
+# before, an empty list included; a measurement record added, changed and deleted (D17, D18): published,
+# its value joining the entry's, then pruned to the deleted record's value alone; a record whose zone is
+# not its path's refused and blocking, its deletion skipped; another framework's record ignored;
+# transport failures of the TSPA (503 from a proxy in front of it) and of
 # GitHub retried inside the pass (D13), and, outlasting the retries, the commit left pending, not
 # blocked, and applied by the next pass; a checkpoint more than 200 first-parent commits back fails
 # loudly, exit 3 (D15); no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
@@ -305,6 +308,46 @@ wfw=$efw TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
 grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc "$efw")" \> "$exp0" ] \
   && [ "$(curl -fs "$api/$efw/trust-list" | jq '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | length')" = 0 ] \
   && pass "empty list re-published: VC expiry $exp0 -> $(vc "$efw"), still no entry" || fail "empty list: $(grep -E 'resign|bootstrap' "$work/pass.out")"
+
+echo "== measurement records (D17, D18)"
+mdir=deployment/train/measurements/$fw
+hex() { printf %s "$1" | shasum -a 256 | cut -c1-64; }
+rec() {  # rec SEED [ZONE]: a measurement-record.v1 of the gateway, as attestation-provision record prints one
+  jq -n --arg v "$(hex "value-$1")" --arg d "$(hex "image-$1")" --arg h "$(hex "half-$1")" --arg z "${2:-zone-b}" '{
+    component: "gateway", zone: $z, serviceTypeIdentifier: "spiffe://zone-b.trust.facis.cloud/gateway",
+    image: ("registry.example.invalid/gateway@sha256:" + $d),
+    measurement: {type: "TEEM-sha256", value: $v, configSha256: $h, rootfsSha256: $h},
+    source: {commit: "0123456789abcdef0123456789abcdef01234567", tool: "attestation-provision record (writer test)"}}'
+}
+m_uuid=$(python3 -c 'import uuid; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, "zone-b/gateway"))')
+certs() { entry "$m_uuid" | jq -c --arg t "$1" '[.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == $t) | .Value] | sort'; }
+last_receipt() { grep '^RECEIPT_JSON=' "$work/pass.out" | tail -1 | sed 's/^RECEIPT_JSON=//'; }
+mkdir -p "$work/upstream/$mdir/zone-b" "$work/upstream/deployment/train/measurements/other.example/zone-b"
+rec 1 > "$work/upstream/$mdir/zone-b/gateway.json"
+rec 9 > "$work/upstream/deployment/train/measurements/other.example/zone-b/gateway.json"
+git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Measure the gateway"; writer
+[ "$(certs TEEM-sha256)" = "[\"$(hex value-1)\"]" ] && [ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway ] \
+  && last_receipt | jq -e '.outcome == "success" and .step == "published" and (.measurements | length) == 1 and .measurements[0].action == "publish"' >/dev/null \
+  && pass "record added: entry $m_uuid published under its SPIFFE ID and read back; another framework's record ignored" || fail "record added: $(last_receipt)"
+rec 2 > "$work/upstream/$mdir/zone-b/gateway.json"
+git -C "$work/upstream" commit -q -am "Measure the gateway's new image"; writer
+[ "$(certs TEEM-sha256)" = "$(jq -cn --arg a "$(hex value-1)" --arg b "$(hex value-2)" '[$a, $b] | sort')" ] \
+  && [ "$(certs image-digest)" = "$(jq -cn --arg a "$(hex image-1)" --arg b "$(hex image-2)" '["sha256:" + $a, "sha256:" + $b] | sort')" ] \
+  && last_receipt | jq -e '.measurements[0].outcome == "published"' >/dev/null \
+  && pass "record changed: both values and both digests listed while the rollout runs" || fail "record changed: $(certs TEEM-sha256)"
+git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.json" && git -C "$work/upstream" commit -q -m "The gateway's rollout converged"; writer
+[ "$(certs TEEM-sha256)" = "[\"$(hex value-2)\"]" ] && [ "$(certs image-digest)" = "[\"sha256:$(hex image-2)\"]" ] \
+  && last_receipt | jq -e '.outcome == "success" and .measurements[0].action == "prune" and .measurements[0].outcome == "pruned"' >/dev/null \
+  && pass "record deleted: the entry pruned to the deleted record's value and digest alone" || fail "record deleted: $(certs TEEM-sha256)"
+mkdir -p "$work/upstream/$mdir/zone-a"; rec 3 zone-b > "$work/upstream/$mdir/zone-a/gateway.json"
+git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "A record under the wrong zone"; writer
+[ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] && [ "$(certs TEEM-sha256)" = "[\"$(hex value-2)\"]" ] \
+  && last_receipt | jq -e '.outcome == "failure" and .step == "record-refused"' >/dev/null \
+  && pass "a record whose zone is not its path's: refused, the framework blocked, nothing written" || fail "misplaced record: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-a/gateway.json" && git -C "$work/upstream" commit -q -m "Remove the misplaced record"; writer
+[ "$(state | jq -r .blocked)" = null ] && last_receipt | jq -e '.outcome == "success" and .measurements[0].outcome == "skipped"' >/dev/null \
+  && [ "$(certs TEEM-sha256)" = "[\"$(hex value-2)\"]" ] \
+  && pass "its deletion skipped (never publishable, nothing to prune); unblocked" || fail "misplaced record removed: $(last_receipt)"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)

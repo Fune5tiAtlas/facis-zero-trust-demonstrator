@@ -94,7 +94,10 @@ words for the pull request (exit 0 changed, 2 refused, 3 no change). `edit_test.
 - **One writer.** A single writer in the TRAIN namespace (`train-writer`, one replica, replaced
   never doubled) becomes the only component that writes the trust list: it applies each new commit
   touching a trust-list file in order, pinned to that commit, reads back and records its progress;
-  it publishes and prunes the measurement entries from measurement records committed here; and it
+  it publishes and prunes the measurement entries from measurement records committed here
+  (`deployment/train/measurements/<framework>/<zone>/<component>.json`: a record added or changed is
+  published beside the entry's earlier value, a record deleted prunes the entry to its value alone,
+  so a record is deleted only once the rollout of its latest digest has converged); and it
   re-signs the list on a timer, checking that the VC's expiry advances. TSPA writes carry no version
   precondition, so two writers could overwrite each other; one writer by construction removes that.
   The weekly re-signing job is retired on 15 December 2026, by a migration that never runs both.

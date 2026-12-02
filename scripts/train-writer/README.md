@@ -13,14 +13,15 @@ decisions D1 to D9 of the IF-06 issuer work).
    upstream head, the trust list exists in the TSPA and `reconcile.sh verify` finds the list follows
    the file; the checkpoint then starts at that head;
 2. walks the upstream branch's first-parent history back to the checkpoint and takes, oldest first,
-   every commit that changed `deployment/train/trust-lists/<framework>.json`. Each is **pinned**: the
-   file is read from that commit's archive and applied with `reconcile.sh apply` (validation, writes,
-   read-back). The checkpoint advances to the commit and its receipt enters the outbox in one update.
+   every commit that changed `deployment/train/trust-lists/<framework>.json` or a measurement record
+   (below). Each is **pinned**: the file is read from that commit's archive and applied with
+   `reconcile.sh apply` (validation, writes, read-back), then the commit's records are published or
+   pruned. The checkpoint advances to the commit and its receipt enters the outbox in one update.
    An add and a remove merged between two passes are two commits, two receipts;
 3. a **refused** commit gets a `failure` receipt naming the step (`file-refused` for a file the
    contract refuses, otherwise the reconciler's outcome: `write-rejected`, `conflict`, `not-converged`,
    ...) and **blocks** the framework: the checkpoint stays on it and nothing is applied until a later
-   commit changes the file. A refusal is an answer: the file, a 4xx other than 429, a read-back that
+   commit changes the file or a record. A refusal is an answer: the file, a 4xx other than 429, a read-back that
    differs. A **transport failure** is not (D13): no answer, a timeout, a 5xx or a 429 from the TSPA,
    the token endpoint or GitHub. It is asked again inside the pass, the reconciler run again as a
    whole (it plans from what it reads, so a second run is safe), with exponential backoff: at most 5
@@ -40,6 +41,23 @@ decisions D1 to D9 of the IF-06 issuer work).
    every entry reads back as before and the VC's `expirationDate` moved later (`resigned`, else
    `resign-failed` and another try next pass).
 
+**Measurement records (D2, D17, D18).** The pipeline commits one record per attested component and
+zone, `deployment/train/measurements/<framework>/<zone>/<component>.json`, each the
+[measurement-record.v1](../../docs/contracts/measurement-record.v1.schema.json) record that
+`attestation-provision record` prints (for example `serviceTypeIdentifier`
+`spiffe://zone-b.trust.facis.cloud/gateway`); `<zone>` and `<component>` must be the record's own
+`zone` and `component`. The writer reads only its own framework's directory. A record **added or
+changed** in a commit is published (`scripts/train-publish/publish.sh publish`): its value and image
+digest join the entry's, so the pods of the old and of the new image both verify during a rolling
+update. A record **deleted** in a commit is the pruning signal: the record as it was in the parent
+commit is pruned (`publish.sh prune`), and the entry keeps that record's value and digest alone. So
+an operator deletes a component's record **only once the rollout of its latest digest has
+converged**: the file present means a rollout in progress, the file absent the entry cut back to the
+last value it held. A record the contract refuses, or whose path disagrees with its zone or component,
+is a refusal (`record-refused`) that blocks like any other; its deletion has nothing to prune and is
+`skipped`. A rename is a deletion and an addition. Additions and changes run before deletions, in
+path order, after the trust-list file when the commit changed both.
+
 A receipt is **mapped** when the upstream pull request that merged the commit carries, one per line,
 
 ```
@@ -54,7 +72,10 @@ and that mirror pull request is merged as `mirror_commit` with the same `change_
 Otherwise the receipt is recorded with `mapped: false` and the reason, and no check run is posted.
 Every receipt is printed as `RECEIPT_JSON=`: `framework`, `commit`, `outcome` (`success`/`failure`),
 `step`, `change_id`, `operation`, `issuer_id`, `uuid`, `mirror_pr`, `mirror_commit`, `writes`,
-`list_sha256`, `vc_hash`, `observed_at`, `mapped`, `unmapped_reason`; a field not observed is null.
+`list_sha256`, `vc_hash`, `measurements` (per record: `path`, `action` `publish`/`prune`, `outcome`
+— `published`, `pruned`, `skipped`, or publish.sh's failure, `record-refused`, `record-missing` —,
+`uuid`, `values` read back, `ok`), `observed_at`, `mapped`, `unmapped_reason`; a field not observed
+is null.
 
 `writer_test.sh` proves it on kind against our patched TSPA (`kind/tspa-up.sh`; the image built from
 `deployment/docker/tspa`, default `ztd-tspa:patched`), with the checkpoint a real ConfigMap and GitHub
@@ -64,6 +85,8 @@ the mirror commit with every field; an add then a remove in one pass, two receip
 delivery kept in the outbox and delivered by the next start; an unmapped commit; a refused commit
 blocking the framework until the file changes again; re-signing not before it is due, then the VC's
 expiry moving later with every entry as before, on a list with entries and on an empty one;
+a measurement record added, changed and deleted, read back as published, joined and pruned; a
+misplaced record refused and blocking, its deletion skipped; another framework's record ignored;
 transport failures (a proxy in front of the TSPA answering 503, GitHub answering 503) asked again
 inside the pass, and, outlasting the five attempts, the commit pending, not blocked, then applied by
 the next pass; a checkpoint 201 commits back failing with exit 3; the entry without the marker
@@ -85,7 +108,8 @@ OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh
   Recovery is an operator's: note the outbox (`state.json` in the checkpoint) for any receipt still
   undelivered, apply the file at the head with `reconcile.sh apply`, empty the checkpoint
   (`kubectl -n ztd-train patch configmap train-writer-<framework> --type json -p '[{"op": "remove", "path": "/data"}]'`),
-  and the writer bootstraps at the head. The skipped commits get no receipt.
+  and the writer bootstraps at the head. The skipped commits get no receipt, and a measurement record
+  they changed is published or pruned by hand with `publish.sh`.
 
 ## OpenBao access (D7)
 
