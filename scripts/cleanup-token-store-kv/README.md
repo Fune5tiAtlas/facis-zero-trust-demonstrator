@@ -12,23 +12,23 @@ it at once, and works whatever build the store runs.
 
 ## What it deletes
 
-Exactly what the fixed sweep would delete, nothing else:
+Exactly what the store's own sweep deletes, by the same rule:
 
-- a value whose row is neither `active` nor `renewing` and has not changed for 10 minutes;
-- a value with no row at all, created more than 10 minutes ago.
+- it looks twice, `--wait` apart (600 s, the store's orphan age, and no less) by its own timer; a
+  value goes only if both looks found it with no live row: its row is `retired` or `failed` (both
+  terminal), or it has none;
+- immediately before each deletion it takes the token's advisory lock, the one an activation holds
+  until it commits, in a read-only transaction, checks again that no live row exists and deletes
+  while the lock is held. An activation that commits meanwhile keeps its value.
 
-A value whose row is live or changed in the last 10 minutes, a value without a row younger than 10
-minutes and anything under the prefix that is not a token id are kept. Deletion is of the metadata
-path, so every version and the metadata go. The rows stay: they are history.
+No timestamp is compared: not the rows' `updated_at`, not OpenBao's `created_time`, not this
+machine's clock against either, so clock skew between the operator's machine, the database and
+OpenBao changes nothing. Deletion is of the metadata path, so every version and the metadata go.
+The rows stay: they are history. Anything under the prefix that is not a token id is left alone.
 
 It never reads a `data/` path, so no token value is read, and it prints counts only, never an id or
 a value. The OpenBao token is read from a file per request and passed to curl in a header file,
-never on a command line. The database is only read, in a read-only transaction.
-
-The fixed sweep decides under the token's advisory lock; the script does not take it. For a `retired`
-or `failed` row it needs none, such a row never becomes live again. For a value without a row the
-10-minute age stands in for it: an activation transaction is bounded to seconds
-(`statement_timeout`, `idle_in_transaction_session_timeout`).
+never on a command line. The database is only read, in read-only transactions.
 
 ## Running it on zone B
 
@@ -54,16 +54,17 @@ scripts/cleanup-token-store-kv/cleanup.sh \
   --psql "kubectl -n ztd-m3-b exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -d requester"
 ```
 
-Check the counts, then run the same command with `--apply`. It prints one JSON line:
+Check the counts, then run the same command with `--apply`. The dry run prints one JSON line:
 
 ```json
-{"prefix":"ztd/m3/zone-b/upstream","values":3008,"kept_live_or_recent":3,"kept_young_without_row":5,"deletable_retired_or_failed":3000,"deletable_orphans":0,"apply":false}
+{"prefix":"ztd/m3/zone-b/upstream","apply":false,"first_look":{"values":3007,"live":1,"retired_or_failed":3001,"without_row":5}}
 ```
 
-With `--apply` it adds `deleted` and `delete_failed` and exits non-zero if any deletion failed; a
-rerun picks up what is left. Deletions run one at a time: about 25 ms each against a local OpenBao,
-more through a port-forward, so 30,000 values take some 15 to 30 minutes. A dry run afterwards shows
-what stays. Then check the storage, read-only:
+With `--apply` it adds the second look, how many were unused in both, `deleted`,
+`kept_live_at_recheck` and `failed`, and exits non-zero if anything failed; a rerun picks up what is
+left. Deletions run one at a time, a lock, a check and a delete each: about 55 ms against local
+containers, more through a port-forward and `kubectl exec`, so 30,000 values take roughly an hour
+after the 10-minute wait. A dry run afterwards shows what stays. Then check the storage, read-only:
 
 ```bash
 kubectl -n ztd-mgmt exec ztd-openbao-0 -c openbao -- df -i /openbao/data
@@ -72,8 +73,15 @@ kubectl -n ztd-mgmt exec ztd-openbao-0 -c openbao -- df -i /openbao/data
 ## Verified locally
 
 Against OpenBao 2.5.4 with file storage and PostgreSQL in containers, with a token from the policy
-above: 3,002 `retired` rows (two changed just now), one `active` row, a value for each and five
-values without a row. The dry run reported the line above; `--apply` deleted 3,000 values; the
-mount went from 6,186 files to 186, and the live and the two recent values stayed readable. Ten minutes later a dry run counted the two
-now-old retired values and the five values without a row as deletable; `--apply` deleted those 7 and
-left the live value alone.
+above: 3,000 `retired` rows, one `failed`, one `active`, a value for each and five values without a
+row (6,076 files in the mount). The dry run printed the line above. Then `--apply` with an 8-second
+wait (`CLEANUP_MIN_WAIT=1`, test runs only), while two of the values without a row got a live row:
+one committed during the wait, the other committed by a session that took that token's advisory lock
+before the deletion phase and held it 15 s. The run printed
+
+```json
+{"prefix":"ztd/m3/zone-b/upstream","apply":true,"first_look":{"values":3007,"live":1,"retired_or_failed":3001,"without_row":5},"second_look":{"values":3007,"live":2,"retired_or_failed":3001,"without_row":4},"unused_in_both":3005,"deleted":3004,"kept_live_at_recheck":1,"failed":0}
+```
+
+The first was excluded by the second look, the second kept at the locked re-check; both values were
+still readable. A dry run afterwards found 3 values, all live, and the mount held 158 files.
