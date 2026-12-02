@@ -1395,3 +1395,53 @@ func TestSweepDeletesOnlyValuesNoTokenCanUse(t *testing.T) {
 		t.Errorf("%d rows; want all 4 kept", n)
 	}
 }
+
+// TestSweepRestartsTheAgeWhenAValueChangesHowItIsUnused: the sweep first finds a value without a
+// row; its activation then commits and the token is retired before the next sweep, which finds the
+// row retired more than OrphanAge later. The token was live in between and a substitution may still
+// be reading its value, so the age starts again from that sweep: the value goes only after another
+// OrphanAge of being seen retired.
+func TestSweepRestartsTheAgeWhenAValueChangesHowItIsUnused(t *testing.T) {
+	e := newEnv(t)
+	key, err := LoadKey(e.ctx, e.poolA, e.kv, e.a.KeyName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, outcome := newUUID(), newUUID()
+	path := e.a.kvPrefix() + "/" + id
+	if err := e.kv.Create(e.ctx, path, []byte("v")); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	e.a.Now = func() time.Time { return now }
+	sweep := func(want int) {
+		t.Helper()
+		if n, err := e.a.SweepOrphans(e.ctx); err != nil || n != want {
+			t.Fatalf("sweep deleted %d, %v; want %d", n, err, want)
+		}
+	}
+	sweep(0) // the value without a row: recorded
+	// Activation, substitution and retirement, all between two sweeps.
+	if _, err := e.poolA.Exec(e.ctx, `INSERT INTO verified_outcome (outcome_id, issuer, client_id, challenge, audience, status, claims, verified_at, expires_at, consumed_at)
+		VALUES ($1, $2, 'c', 'challenge-challenge', $3, 'verified', '{}', now(), now() + interval '1 minute', now())`, outcome, vpIssuer, audience); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.poolA.Exec(e.ctx, `INSERT INTO upstream_token (token_id, peer_zone, audience, tenant, outcome_id, token_ref, key_ref, state, issued_at, expires_at, renew_after)
+		VALUES ($1, 'zone-b', $2, '', $3, $4, $5, 'retired', now(), now() + interval '5 minutes', now() + interval '4 minutes')`,
+		id, audience, outcome, path, key.Ref()); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(OrphanAge + time.Minute)
+	sweep(0) // retired now: the age starts again
+	if _, err := e.kv.Read(e.ctx, path); err != nil {
+		t.Fatalf("the value was deleted on its first sight retired: %v", err)
+	}
+	now = now.Add(OrphanAge + time.Minute)
+	sweep(1)
+	if _, err := e.kv.Read(e.ctx, path); !errors.Is(err, transit.ErrNotFound) {
+		t.Fatalf("the value outlived OrphanAge retired: %v", err)
+	}
+	if n := count(t, e.poolA, `SELECT count(*) FROM audit_event WHERE kind = 'upstream.orphan_deleted'`); n != 0 {
+		t.Error("a retired token's value audited as an orphan")
+	}
+}

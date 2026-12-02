@@ -107,10 +107,10 @@ type Acquirer struct {
 	// commit an activation there.
 	sweepPause func(tokenID string)
 
-	// sweepMu serialises sweeps; seen is when this process's sweep first found each value with no
-	// live row, by its own clock (SweepOrphans).
+	// sweepMu serialises sweeps; seen is when this process's sweeps first found each value unused,
+	// by its own clock, and how (SweepOrphans).
 	sweepMu sync.Mutex
-	seen    map[string]time.Time
+	seen    map[string]sighting
 }
 
 func (a *Acquirer) kvPrefix() string {
@@ -426,7 +426,7 @@ func (at *attempt) rolledBack(ctx context.Context, path, code string) (Token, er
 func (at *attempt) reconcile(ctx context.Context, path string, tok connectorclient.Issued) (Token, error) {
 	rctx, cancel := context.WithTimeout(ctx, settleWait+5*time.Second)
 	defer cancel()
-	deleted, _, err := at.a.deleteIfUnused(rctx, at.tokenID, path, true)
+	deleted, err := at.a.deleteIfUnused(rctx, at.tokenID, path, false)
 	switch {
 	case err != nil:
 		return Token{}, fail(CodeCommitUnknown, "activation outcome unknown; value kept for the orphan sweep")
@@ -437,41 +437,38 @@ func (at *attempt) reconcile(ctx context.Context, path string, tok connectorclie
 	}
 }
 
-// deleteIfUnused deletes the KV value at path only if token_id has no upstream_token row that
-// keeps it: a live row (active or renewing), or, with anyRow, any row at all (reconciliation: a row
-// means the activation committed). It decides under the token's advisory lock, the one activation
-// holds until it ends: the wait covers an activation still in flight, and the deletion happens
-// before the lock is released, so no activation of that token_id can commit between the check and
-// the deletion. READ COMMITTED is explicit and the lock and the check are separate statements, so
-// the check reads a snapshot taken after the wait, whatever the database's default isolation is.
-// No timestamp is compared: the decision holds whatever the clocks of the pod, the database and
-// OpenBao say.
-func (a *Acquirer) deleteIfUnused(ctx context.Context, tokenID, path string, anyRow bool) (deleted, orphan bool, err error) {
+// deleteIfUnused deletes the KV value at path only if token_id's row is as the caller last saw it
+// unused: with dead, a row that is neither active nor renewing (retired or failed, both terminal);
+// without, no row at all (reconciliation: a row means the activation committed). It decides under
+// the token's advisory lock, the one activation holds until it ends: the wait covers an activation
+// still in flight, and the deletion happens before the lock is released, so no activation of that
+// token_id can commit between the check and the deletion. READ COMMITTED is explicit and the lock
+// and the check are separate statements, so the check reads a snapshot taken after the wait,
+// whatever the database's default isolation is. No timestamp is compared.
+func (a *Acquirer) deleteIfUnused(ctx context.Context, tokenID, path string, dead bool) (deleted bool, err error) {
 	tx, err := a.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return false, false, err
+		return false, err
 	}
 	defer rollback(ctx, tx)
 	if _, err := tx.Exec(ctx, `SELECT set_config('lock_timeout', $1, true)`, ms(settleWait)); err != nil {
-		return false, false, err
+		return false, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))`, tokenID); err != nil {
-		return false, false, err
+		return false, err
 	}
-	var keep bool
-	err = tx.QueryRow(ctx, `SELECT $2 OR state IN ('active', 'renewing') FROM upstream_token WHERE token_id = $1`,
-		tokenID, anyRow).Scan(&keep)
-	orphan = errors.Is(err, pgx.ErrNoRows)
-	if err != nil && !orphan {
-		return false, false, err
+	var exists, live bool
+	if err := tx.QueryRow(ctx, `SELECT count(*) > 0, coalesce(bool_or(state IN ('active', 'renewing')), false)
+		FROM upstream_token WHERE token_id = $1`, tokenID).Scan(&exists, &live); err != nil {
+		return false, err
 	}
-	if keep {
-		return false, false, nil
+	if live || exists != dead {
+		return false, nil
 	}
 	if err := a.Secrets.Delete(ctx, path); err != nil {
-		return false, false, err
+		return false, err
 	}
-	return true, orphan, tx.Commit(ctx)
+	return true, tx.Commit(ctx)
 }
 
 func ms(d time.Duration) string { return strconv.FormatInt(d.Milliseconds(), 10) }
