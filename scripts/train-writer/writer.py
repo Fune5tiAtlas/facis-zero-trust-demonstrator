@@ -91,6 +91,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -245,12 +246,22 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         conn = HTTPSConnection(u.hostname, u.port, timeout=left(), context=ctx)
     else:
         conn = HTTPConnection(u.hostname, u.port, timeout=left())
-    resp = None
+    resp, timer, expired = None, None, threading.Event()
     try:
         conn.connect()
         if deadline is not None and time.monotonic() >= deadline:
             raise NotLeader("the write deadline passed before the request was sent")
         sock = conn.sock
+
+        def expire():   # at the total deadline: whatever read is under way (headers included) ends now
+            expired.set()
+            try:
+                sock.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        timer = threading.Timer(left(), expire)
+        timer.daemon = True
+        timer.start()
         sock.settimeout(left())
         conn.request(method, (u.path or "/") + (f"?{u.query}" if u.query else ""), body=data, headers=hdrs)
         sock.settimeout(left())
@@ -265,9 +276,16 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
             if not chunk:
                 break
             chunks.append(chunk)
-    except socket.timeout as e:   # one name for the timeout, whichever Python (3.9's is not TimeoutError)
-        raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}: {e}") from None
+        if expired.is_set():   # an answer cut short by the deadline is not an answer
+            raise TimeoutError("the total deadline passed")
+    except (OSError, HTTPException) as e:   # socket.timeout included (3.9's is not TimeoutError)
+        if expired.is_set() or isinstance(e, socket.timeout):
+            raise TimeoutError(f"no complete answer within {timeout} s from {u._replace(query='').geturl()}: {e}") from None
+        raise
     finally:
+        if timer is not None:   # nothing of the call outlives it
+            timer.cancel()
+            timer.join()
         if resp is not None:
             resp.close()
         conn.close()

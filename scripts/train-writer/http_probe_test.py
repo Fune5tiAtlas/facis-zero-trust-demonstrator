@@ -6,6 +6,9 @@
   2. a write whose deadline passes while the call is held between connecting and sending (a stall,
      played by a slow connect) is never sent: the server sees no request;
   3. a write before its deadline is sent;
+  5. a server that sends its status line and then its headers byte by byte is abandoned at the call's
+     total timeout too (the deadline holds while the headers are parsed), and nothing of the call
+     (no timer thread) outlives it;
   4. a receipt is bounded (RECEIPT_LIMIT) however many measurements it carries.
 
   python3 scripts/train-writer/http_probe_test.py
@@ -105,6 +108,32 @@ big = {"framework": "f", "commit": "c" * 40, "outcome": "failure", "step": "x", 
 bounded = writer.bound_receipt(big)
 size = len(json.dumps(bounded, separators=(",", ":")))
 check(size <= writer.RECEIPT_LIMIT and bounded["measurements_total"] == 200, f"a receipt with 200 measurements bounded to {size} bytes")
+
+# The headers byte by byte: a status line, then one header byte every 0.1 s for 5 s.
+import socketserver  # noqa: E402
+
+
+class SlowHeaders(socketserver.BaseRequestHandler):
+    def handle(self):
+        self.request.recv(65536)
+        try:
+            self.request.sendall(b"HTTP/1.1 200 OK\r\n")
+            for _ in range(50):
+                self.request.sendall(b"X")
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+
+slow = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlowHeaders)
+slow.daemon_threads = True
+threading.Thread(target=slow.serve_forever, daemon=True).start()
+start = time.monotonic()
+got = outcome(lambda: writer.http("GET", f"http://127.0.0.1:{slow.server_address[1]}/", raw=True, retry=False, timeout=0.5))
+took = time.monotonic() - start
+check(got == "timeout" and took < 1.0, f"headers sent byte by byte abandoned at the 0.5 s total timeout ({got} after {took:.2f} s)")
+timers = [t for t in threading.enumerate() if isinstance(t, threading.Timer) and t.is_alive()]
+check(not timers, f"no timer thread of the call outlives it ({len(timers)} left)")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
