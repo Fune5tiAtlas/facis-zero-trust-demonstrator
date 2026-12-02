@@ -232,19 +232,46 @@ def resolve(host, port, left):
     return got["infos"]
 
 
-def connect(host, port, left, secure, ctx):
-    """A socket connected to host:port within what is left of the call, TLS included for https."""
+def cut(sock):
+    """Shut the connection down under sock without touching sock itself: shutdown(2) acts on the
+    connection, so a duplicate descriptor reaches it. Never SSLSocket.shutdown(), which drops the TLS
+    state first: a send racing with it would go out in plain text. After this every read and write on
+    sock fails with an OSError."""
+    fd = os.dup(sock.fileno())
+    try:
+        dup = socket.socket(fileno=fd)
+    except BaseException:
+        os.close(fd)   # the wrapper never owned it
+        raise
+    try:
+        dup.shutdown(socket.SHUT_RDWR)
+    finally:
+        dup.close()
+
+
+def connect(host, port, left, secure, ctx, hold=lambda sock: None):
+    """A socket connected to host:port within what is left of the call, TLS included for https. Each
+    socket is handed to hold() before it is used, so the call's deadline timer can shut it down during
+    the TCP connect and the TLS handshake alike. A family the kernel refuses (no IPv6) moves on to the
+    next address."""
     error = OSError(f"no address for {host}")
     for family, kind, proto, _, address in resolve(host, port, left):
-        sock = socket.socket(family, kind, proto)
+        sock = None
         try:
+            sock = socket.socket(family, kind, proto)
+            hold(sock)
             sock.settimeout(left())
             sock.connect(address)
             if secure:
-                sock = (ctx or ssl.create_default_context()).wrap_socket(sock, server_hostname=host)
+                sock = (ctx or ssl.create_default_context()).wrap_socket(
+                    sock, server_hostname=host, do_handshake_on_connect=False)
+                hold(sock)
+                sock.settimeout(left())
+                sock.do_handshake()
             return sock
-        except OSError as e:
-            sock.close()
+        except OSError as e:   # ssl.SSLError included; the deadline's cut() leaves only OSErrors
+            if sock is not None:
+                sock.close()
             error = e
     raise error
 
@@ -313,14 +340,14 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
     def expire():   # at the total deadline: whatever is under way (connection, headers, body) ends now
         expired.set()
         try:
-            held["sock"].shutdown(socket.SHUT_RDWR)
-        except (KeyError, OSError):
+            cut(held["sock"])
+        except (KeyError, OSError, ValueError):
             pass
     timer = threading.Timer(left(), expire)   # armed first: resolution and connection are inside the timeout
     timer.daemon = True
     timer.start()
     try:
-        sock = held["sock"] = connect(u.hostname, port, left, secure, ctx)
+        sock = held["sock"] = connect(u.hostname, port, left, secure, ctx, hold=lambda s: held.__setitem__("sock", s))
         conn.sock = sock   # the connection sends on this socket and opens none of its own
         if deadline is not None and time.monotonic() >= deadline:
             raise NotLeader("the write deadline passed before the request was sent")
@@ -350,6 +377,8 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         if resp is not None:
             resp.close()
         conn.close()
+        if "sock" in held:   # a socket connect() registered but never handed to the connection
+            held["sock"].close()
     if resp.status in (301, 302, 303, 307, 308):
         # Followed only where asked (GitHub's archive answers with a redirect to codeload.github.com),
         # within what is left of the same timeout, only to https, and without any credential, whatever

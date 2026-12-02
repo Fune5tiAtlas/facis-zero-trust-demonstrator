@@ -94,8 +94,8 @@ check(closed, "the connection closed with the call: the server's next drop fails
 original = writer.connect
 
 
-def slow_connect(*a):
-    sock = original(*a)
+def slow_connect(*a, **k):
+    sock = original(*a, **k)
     time.sleep(1.0)
     return sock
 
@@ -248,6 +248,143 @@ got = outcome(lambda: writer.http("PUT", f"{base}/flaky", {}, retry=True, timeou
 writer.socket.getaddrinfo = real_getaddrinfo
 check(failures_left["n"] == 0 and got == "done" and "/flaky" in seen,
       f"EAI_AGAIN twice, then an answer: asked again, the call answered ({got})")
+
+# A TLS handshake that never completes, though every read gets a byte: a record header announcing 16 KiB,
+# then its body one byte every 0.1 s. Only the call's total deadline ends it.
+class SlowHandshake(socketserver.BaseRequestHandler):
+    def handle(self):
+        try:
+            self.request.recv(65536)   # the ClientHello
+            self.request.sendall(bytes([0x16, 0x03, 0x03, 0x40, 0x00]))
+            for _ in range(60):
+                self.request.sendall(b"\x00")
+                time.sleep(0.1)
+        except OSError:
+            pass
+
+
+class SlowConnect(writer.socket.socket):   # a TCP connect that takes 0.4 s of the 0.5 s budget
+    def connect(self, address):
+        time.sleep(0.4)
+        super().connect(address)
+
+
+hs = socketserver.ThreadingTCPServer(("127.0.0.1", 0), SlowHandshake)
+hs.daemon_threads = True
+threading.Thread(target=hs.serve_forever, daemon=True).start()
+plain_socket = writer.socket.socket
+writer.socket.socket = SlowConnect
+try:
+    start = time.monotonic()
+    got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{hs.server_address[1]}/", raw=True, retry=False, timeout=0.5))
+    took = time.monotonic() - start
+finally:
+    writer.socket.socket = plain_socket
+check(got == "timeout" and took < 0.7,
+      f"a slow TCP connect then a handshake fed byte by byte, together within the 0.5 s total timeout ({got} after {took:.2f} s)")
+
+# A kernel without IPv6: the first address's socket cannot be created; the IPv4 one is used.
+real_socket, real_resolve = writer.socket.socket, writer.resolve
+
+
+def no_ipv6(family=writer.socket.AF_INET, *a, **k):
+    if family == writer.socket.AF_INET6:
+        raise OSError(97, "Address family not supported by protocol")
+    return real_socket(family, *a, **k)
+
+
+def v6_first(host, port, left):
+    return [(writer.socket.AF_INET6, writer.socket.SOCK_STREAM, 6, "", ("::1", port, 0, 0))] + real_resolve(host, port, left)
+
+
+writer.socket.socket, writer.resolve = no_ipv6, v6_first
+try:
+    got = outcome(lambda: writer.http("PUT", f"{base}/v4", {}, retry=False, timeout=2))
+finally:
+    writer.socket.socket, writer.resolve = real_socket, real_resolve
+check(got == "done" and "/v4" in seen, f"an address family the kernel refuses moves on to the next address ({got})")
+
+# The deadline cutting a TLS connection while the call is about to send: after a verified handshake,
+# cut() and then the send. The send must fail, and the server must never see the request in plain text.
+# (SSLSocket.shutdown() drops the TLS state first, so a send after it went out unencrypted.)
+def plaintext_seen(cutter):
+    raw = []
+    lsock = socket_mod.socket()
+    lsock.bind(("127.0.0.1", 0))
+    lsock.listen(1)
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.load_cert_chain(f"{tls}/cert.pem", f"{tls}/key.pem")
+
+    def accept():
+        conn, _ = lsock.accept()
+        tconn = sctx.wrap_socket(conn, server_side=True)   # handshake done here
+        tconn.settimeout(2)
+        try:
+            while True:   # the bytes that reach the server, read below the TLS layer
+                data = socket_mod.socket.recv(tconn, 4096)
+                if not data:
+                    break
+                raw.append(data)
+        except Exception:   # noqa: BLE001 - whatever the TLS layer says, only raw bytes matter
+            pass
+    t = threading.Thread(target=accept, daemon=True)
+    t.start()
+    cctx = ssl.create_default_context(cafile=f"{tls}/cert.pem")
+    cctx.check_hostname = False   # the test certificate names 127.0.0.1 in its CN only; still CERT_REQUIRED
+    c = cctx.wrap_socket(socket_mod.create_connection(lsock.getsockname()), server_hostname="127.0.0.1")
+    cutter(c)
+    sent = "sent"
+    try:
+        c.sendall(b"GET / HTTP/1.1\r\nAuthorization: Bearer secret-token\r\n\r\n")
+    except (OSError, AttributeError, ValueError) as e:
+        sent = type(e).__name__
+    t.join(3)
+    c.close()
+    lsock.close()
+    return sent, b"secret-token" in b"".join(raw)
+
+
+import socket as socket_mod  # noqa: E402
+sent, leaked = plaintext_seen(writer.cut)
+check(sent != "sent" and not leaked, f"a send after the deadline's cut fails and nothing reaches the server in plain text ({sent}; leaked {leaked})")
+# Control: the window inside SSLSocket.shutdown(), which sets _sslobj = None before the socket-level
+# shutdown. A send landing there goes out in plain text: what the deadline must never cause.
+sent, leaked = plaintext_seen(lambda c: setattr(c, "_sslobj", None))
+check(leaked, f"control: a send inside SSLSocket.shutdown()'s window goes out unencrypted ({sent}; leaked {leaked})")
+
+# cut() when the wrapper for the duplicate cannot be built: the duplicate descriptor is closed anyway.
+pair = socket_mod.socketpair()
+made = {}
+real_dup, real_sock_cls = writer.os.dup, writer.socket.socket
+
+
+def recording_dup(fd):
+    made["fd"] = real_dup(fd)
+    return made["fd"]
+
+
+def refusing_socket(*a, **k):
+    if "fileno" in k:
+        raise OSError(88, "Socket operation on non-socket")
+    return real_sock_cls(*a, **k)
+
+
+writer.os.dup, writer.socket.socket = recording_dup, refusing_socket
+try:
+    try:
+        writer.cut(pair[0])
+    except OSError:
+        pass
+finally:
+    writer.os.dup, writer.socket.socket = real_dup, real_sock_cls
+try:
+    os.fstat(made["fd"])
+    still_open = True
+except OSError:
+    still_open = False
+pair[0].close()
+pair[1].close()
+check("fd" in made and not still_open, f"cut()'s duplicate descriptor is closed when its wrapper cannot be built (open: {still_open})")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
