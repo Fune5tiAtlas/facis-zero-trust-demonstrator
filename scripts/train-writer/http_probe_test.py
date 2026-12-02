@@ -15,6 +15,7 @@
   5. a server that sends its status line and then its headers byte by byte is abandoned at the call's
      total timeout too (the deadline holds while the headers are parsed), and nothing of the call
      (no timer thread) outlives it;
+  8. resolution is inside the total timeout: a resolver taking 3 s is abandoned at a 1 s timeout;;
   4. a receipt is bounded (RECEIPT_LIMIT) however many measurements it carries.
 
   python3 scripts/train-writer/http_probe_test.py
@@ -89,17 +90,18 @@ check(got == "timeout" and took < 2.5, f"a 10 s drip abandoned at the 2 s timeou
 check(closed, "the connection closed with the call: the server's next drop fails")
 
 # A stall between connecting and sending, longer than what is left before the deadline.
-original = writer.HTTPConnection.connect
+original = writer.connect
 
 
-def slow_connect(self):
-    original(self)
+def slow_connect(*a):
+    sock = original(*a)
     time.sleep(1.0)
+    return sock
 
 
-writer.HTTPConnection.connect = slow_connect
+writer.connect = slow_connect
 got = outcome(lambda: writer.http("PUT", f"{base}/late", {}, retry=False, timeout=5, deadline=time.monotonic() + 0.5))
-writer.HTTPConnection.connect = original
+writer.connect = original
 time.sleep(0.2)
 check(got == "refused" and "/late" not in seen, f"a write held past its deadline before the send is not sent ({got}; requests seen {seen})")
 
@@ -215,5 +217,20 @@ long_path = w.records + "x" * 2000 + ".json"
 key = w.changes([{"filename": long_path}])[1][0][0]
 check(len(json.dumps(key).encode()) <= 256, f"a misplaced file's key bounded to {len(json.dumps(key).encode())} bytes (its path {len(long_path)})")
 
+# The resolver: slow, then failing for now.
+real_getaddrinfo = writer.socket.getaddrinfo
+
+
+def slow_resolver(*a, **k):
+    time.sleep(3)
+    return real_getaddrinfo(*a, **k)
+
+
+writer.socket.getaddrinfo = slow_resolver
+start = time.monotonic()
+got = outcome(lambda: writer.http("GET", f"{base}/write", raw=True, retry=False, timeout=1))
+took = time.monotonic() - start
+writer.socket.getaddrinfo = real_getaddrinfo
+check(got == "timeout" and took < 1.3, f"a 3 s resolution abandoned at the 1 s total timeout ({got} after {took:.2f} s)")
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
