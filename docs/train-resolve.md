@@ -125,10 +125,10 @@ bounded (1024 entries); both are safety bounds, a zone talks to a handful of pee
 
 What the proofs do not show: an acceptance through the real Trust Content Resolver (the proofs above
 use the stand-in, which copies its API over the real list and DNS, see `scripts/train-resolve/README.md`;
-the real TCR now has a chart, [deployment/helm/tcr](../deployment/helm/tcr/README.md), and on kind
+the real TCR, built here from source, now has a chart, [deployment/helm/tcr](../deployment/helm/tcr/README.md), and on kind
 it validated the live zone `trust.facis.cloud` and answered the probe's refusal, but the zone does not
 yet publish what a TCR needs to reach its list:
-[record](evidences/tcr-kind-2026-12-02/README.md)), and the handshake itself: the probe hands the verifier the peer's identity and measurement as the channel
+[record](evidences/tcr-source-build-2026-12-02/README.md)), and the handshake itself: the probe hands the verifier the peer's identity and measurement as the channel
 would, it does not extract them from an attester's result.
 
 ## Status

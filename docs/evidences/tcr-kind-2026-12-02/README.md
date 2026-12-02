@@ -1,5 +1,9 @@
 # Trust Content Resolver on kind, against the live zone `trust.facis.cloud`: 2 Dec 2026
 
+Superseded the same day by [tcr-source-build-2026-12-02](../tcr-source-build-2026-12-02/README.md): the
+images below (`TCR_IMAGE` and `DID_WEB_DRIVER_IMAGE`, pinned in `scripts/tools/pins.env` until then) were
+not accepted on this scan; the chart now runs a TCR built here, without the driver container.
+
 The chart [deployment/helm/tcr](../../../deployment/helm/tcr/README.md) installed on a throwaway kind
 cluster (`KIND_NODE_IMAGE` of `scripts/tools/pins.env`, Kubernetes v1.35.8, Docker Desktop on arm64,
 the amd64 images under emulation; the Istio CRDs at `ISTIO_CRDS_VERSION` for the PeerAuthentication, no
