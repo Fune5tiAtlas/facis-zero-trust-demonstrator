@@ -80,5 +80,9 @@ spec:
   outboundTrafficPolicy:
     mode: REGISTRY_ONLY
   egress:
-    - hosts: ["./*"]
+    # its own namespace, and the cluster DNS Service for dnsjava's TCP retries (truncated DNSSEC
+    # answers); UDP is not captured by the sidecar.
+    - hosts:
+        - "./*"
+        - {{ printf "%s/kube-dns.%s.svc.cluster.local" $e.dns.namespace $e.dns.namespace | quote }}
 {{- end }}
