@@ -104,7 +104,8 @@ words for the pull request (exit 0 changed, 2 refused, 3 no change). `edit_test.
   refusal before anything is written. A field that was not observed is null. A commit merged here
   without the promotion's change metadata still gets a recorded receipt, marked unmapped, and no
   check run, since there is no submission commit to post it on. The credential that
-  posts check runs can do nothing else; the credential that opens pull requests never enters a
+  posts check runs can do nothing else but read pull requests, which it needs to check the
+  submission's; the credential that opens pull requests never enters a
   cluster.
 - **Network.** The writer reaches DNS, the Kubernetes API, the TSPA, the token endpoint, OpenBao and
   GitHub's API and archive hosts by name, and nothing else; it takes no inbound connection.
