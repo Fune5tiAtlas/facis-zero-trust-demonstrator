@@ -285,7 +285,7 @@ allowMatrix:
   # The aTLS gateway's lanes (IF-07, v0, not frozen): the label and account below are the contract
   # the gateway chart (deployment/helm/atls-gateway, release ztd-atls-gateway) and the attester chart
   # (deployment/helm/cmcd, release ztd-cmcd) honour; the TCR lane is the path of the gateway's
-  # `train` check (the TCR has no chart yet). They hold the ZT-55 design's Attestation and TRAIN
+  # `train` check (deployment/helm/tcr, release ztd-tcr, Service tcr on 8087). They hold the ZT-55 design's Attestation and TRAIN
   # (resolution) roles.
   # The source is the gateway's namespace (atlsGateway.namespace: zone B installs it beside its
   # entry, in ztd-m3-b), the data plane when the zone does not set one.

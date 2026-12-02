@@ -123,9 +123,12 @@ bounded (1024 entries); both are safety bounds, a zone talks to a handful of pee
 | `scripts/train-resolve/resolve_test.sh` | the `TRAIN resolution at the handshake` job of the CI workflow, every pull request; seconds | the publisher's real entries in the TSPA stand-in, read through the resolver stand-in: accepted, from the cache, mismatch, no measurement, unknown zone, not published, zero values, a rolling update accepted on both versions and pruned, a removal refused within a short TTL and never before the deletion, an unverified credential, a resolver failing or down; no secret in any output |
 | `scripts/verify-train-resolve/verify.sh` | `train-publish.yml` on kind (the TSPA image cached per upstream commit); locally, [`evidence.md`](../scripts/verify-train-resolve/evidence.md) is the last run | against upstream's real TSPA and real zone manager: the zones' PTR records walked, the publisher's entry under the peer's identity, every verdict with its code, the removal refused within the real 300 s window and never before the deletion, an issuer's entry found and refused as carrying no measurement, the resolver down, failing or unable to verify the credential |
 
-What the proofs do not show: the real Trust Content Resolver (no TCR runs in this repository; the
-stand-in copies its API over the real list and DNS, see `scripts/train-resolve/README.md`), and the
-handshake itself: the probe hands the verifier the peer's identity and measurement as the channel
+What the proofs do not show: an acceptance through the real Trust Content Resolver (the proofs above
+use the stand-in, which copies its API over the real list and DNS, see `scripts/train-resolve/README.md`;
+the real TCR now has a chart, [deployment/helm/tcr](../deployment/helm/tcr/README.md), and on kind
+it validated the live zone `trust.facis.cloud` and answered the probe's refusal, but the zone does not
+yet publish what a TCR needs to reach its list:
+[record](evidences/tcr-kind-2026-12-02/README.md)), and the handshake itself: the probe hands the verifier the peer's identity and measurement as the channel
 would, it does not extract them from an attester's result.
 
 ## Status

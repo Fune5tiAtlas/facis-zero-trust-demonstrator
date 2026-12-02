@@ -279,7 +279,8 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
 
 - **TRAIN at the handshake on two zones.** The check is in the gateway and held by its unit tests;
   the two-zone proof does not run it yet: it needs a resolver the gateway pods can reach, a stand-in
-  under the lane's label until the TCR has a chart, and the zones' measurements published to it.
+  under the lane's label or the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md)),
+  and the zones' measurements published where it resolves them.
 - **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
   rendered by both charts, checked by the policy checks and proven on two kind zones
   (`scripts/verify-connector-channel/`, its README; record
@@ -290,7 +291,8 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   peer's evidence end: that the attested gateway closes a channel at the end of the peer's evidence is
   tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
   observed on kind after the pod's cut only, not after a cut at the end of the evidence.
-- **The TCR** has no chart of its own yet; the `train` check reaches it over the umbrella's lane
-  `atls-gateway-to-tcr`, by Service name.
+- **The TCR** has its chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md), release
+  `ztd-tcr`, Service `tcr`), proven alone on kind; the zone installer does not install it yet. The
+  `train` check reaches it over the umbrella's lane `atls-gateway-to-tcr`, by Service name.
 - **Real measurement.** The attester signs a measurement log rendered from Git; nothing measures the
   running container.

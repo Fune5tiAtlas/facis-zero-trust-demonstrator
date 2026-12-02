@@ -119,6 +119,11 @@ and ORCE for orchestration. Versions are pinned at deployment and recorded with 
 |---|---|---|---|
 | TSA policy service ([eclipse-xfsc/custom-policy-agent](https://github.com/eclipse-xfsc/custom-policy-agent)) | v1.1.4, image `tsa/policy:1.1.4@sha256:0275b144…` (`TSA_POLICY_IMAGE` in `scripts/tools/pins.env`) | Apache-2.0 | deployed service, called through its HTTP API ([TSA policy evaluation](tsa-policy.md)) |
 
+| TRAIN Trust Content Resolver ([eclipse/xfsc/train/trusted-content-resolver](https://gitlab.eclipse.org/eclipse/xfsc/train/trusted-content-resolver)) | 1.0.5, image `train/trusted-content-resolver-service:1.0.5@sha256:e5fdb883…` (`TCR_IMAGE`) | Apache-2.0 | deployed service, called through its HTTP API ([deployment/helm/tcr](../deployment/helm/tcr/README.md)) |
+
+The TCR pod also runs the `did:web` driver it resolves DIDs through, as a separate process
+(`uport/uni-resolver-driver-did-uport:7.1.1`, Apache-2.0 per the LICENSE in the image, `DID_WEB_DRIVER_IMAGE`).
+
 The TSA pod also runs two runtime images, not linked into project code: the NATS server the TSA's
 event client needs (`nats:2.15.3`, Apache-2.0, `NATS_IMAGE`) and a git daemon for its start-up clone
 (`deployment/docker/tsa-git`: Alpine 3.22 with `git-daemon` 2.49.1, GPL-2.0, run unmodified as a
