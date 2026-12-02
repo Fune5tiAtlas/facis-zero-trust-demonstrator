@@ -16,7 +16,7 @@
 # is meant to stop it.
 #
 #   scripts/train-publish/publish.sh publish --record FILE [--out DIR]
-#   scripts/train-publish/publish.sh prune   --record FILE [--out DIR]
+#   scripts/train-publish/publish.sh prune   --record FILE [--keep FILE] [--out DIR]
 #   scripts/train-publish/publish.sh verify  --record FILE [--out DIR]
 #   scripts/train-publish/publish.sh remove  --record FILE [--out DIR]
 #
@@ -46,13 +46,14 @@ die() { local code=$1; shift; say "$*"; exit "$code"; }
 
 action=${1:-}
 [ $# -gt 0 ] && shift
-record=""; out=.dev/train-publish
+record=""; keep=""; out=.dev/train-publish
 while [ $# -gt 0 ]; do
   case "$1" in
-    --record|--out) if [ $# -lt 2 ] || [ -z "$2" ]; then die 2 "$1 needs a value"; fi ;;
+    --record|--keep|--out) if [ $# -lt 2 ] || [ -z "$2" ]; then die 2 "$1 needs a value"; fi ;;
   esac
   case "$1" in
     --record) record=$2; shift 2 ;;
+    --keep) keep=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) die 2 "unknown argument: $1" ;;
@@ -79,7 +80,13 @@ work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
 # ---- the record -------------------------------------------------------------------------------
-jq -e '
+# --keep (prune only): a second record of the same component whose value and digest the prune keeps
+# beside the record's, the previous record of a rollout (scripts/train-writer, D18).
+if [ -n "$keep" ]; then
+  [ "$action" = prune ] || die 2 "--keep is for prune only"
+  [ -f "$keep" ] || die 2 "--keep FILE must exist"
+fi
+valid() { jq -e '
   (.component | type == "string" and test("^[a-z][a-z0-9-]{0,62}$")) and
   (.zone | type == "string" and test("^[a-z][a-z0-9-]{0,62}$")) and
   (.serviceTypeIdentifier | type == "string" and length > 0) and
@@ -94,8 +101,15 @@ jq -e '
   ((keys - ["component", "zone", "serviceTypeIdentifier", "image", "measurement", "source"]) == []) and
   ((.measurement | keys) - ["type", "value", "configSha256", "rootfsSha256"] == []) and
   ((.source | keys) - ["commit", "tool", "producedAt"] == [])
-' "$record" >/dev/null 2>&1 \
-  || die 2 "record does not match docs/contracts/measurement-record.v1.schema.json: $record"
+' "$1" >/dev/null 2>&1; }
+valid "$record" || die 2 "record does not match docs/contracts/measurement-record.v1.schema.json: $record"
+keep_value=""; keep_digest=""
+if [ -n "$keep" ]; then
+  valid "$keep" || die 2 "record does not match docs/contracts/measurement-record.v1.schema.json: $keep"
+  [ "$(jq -c '[.zone, .component, .serviceTypeIdentifier]' "$keep")" = "$(jq -c '[.zone, .component, .serviceTypeIdentifier]' "$record")" ] \
+    || die 2 "--keep names another zone, component or serviceTypeIdentifier than --record"
+  keep_value=$(jq -r .measurement.value "$keep"); keep_digest=$(jq -r '.image | sub("^[^@]*@"; "")' "$keep")
+fi
 component=$(jq -r .component "$record")
 zone=$(jq -r .zone "$record")
 sti=$(jq -r .serviceTypeIdentifier "$record")
@@ -187,7 +201,8 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
   case "$action" in
     publish) after=$(jq -cn --argjson b "$before" --arg v "$value" '($b + [$v]) | unique')
              digests_after=$(jq -cn --argjson b "$digests_before" --arg d "$digest" '($b + [$d]) | unique') ;;
-    prune)   after=$(jq -cn --arg v "$value" '[$v]'); digests_after=$(jq -cn --arg d "$digest" '[$d]') ;;
+    prune)   after=$(jq -cn --arg v "$value" --arg k "$keep_value" '[$v, $k | select(. != "")] | unique')
+             digests_after=$(jq -cn --arg d "$digest" --arg k "$keep_digest" '[$d, $k | select(. != "")] | unique') ;;
     verify)  after=$before; digests_after=$digests_before ;;
     remove)  after='[]'; digests_after='[]' ;;
   esac

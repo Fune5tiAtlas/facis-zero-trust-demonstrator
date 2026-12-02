@@ -17,6 +17,7 @@ wrote, publishes its value, and proves the publication by reading the trust list
 |---|---|---|
 | `publish --record FILE` | the entry with the **union** of the values already there and the record's, so a rolling update is accepted on both versions | the entry exists once, its lookup key is the record's, its values are exactly the union, its image digest is the record's |
 | `prune --record FILE` | the entry with the record's value **alone**, once the rollout has converged | the same, with the single value |
+| `prune --record FILE --keep FILE` | the entry with the two records' values and digests only (the second the previous record of a rollout, same zone, component and lookup key), so values neither names leave without the kept one ever leaving | the same, with the two values |
 | `verify --record FILE` | nothing | the record's value is published under the record's lookup key |
 | `remove --record FILE` | a `DELETE` of the record's entry (the component no longer runs in the zone); nothing when it is already absent, or when another writer removed it since the read (`404`) | no entry carries the record's UUID |
 
