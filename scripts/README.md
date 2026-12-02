@@ -7,7 +7,7 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | Script | What |
 |---|---|
 | `lifecycle.sh` | deploy or uninstall one Helm release: server-side dry run, then upgrade with rollback; the ORCE lifecycle node runs it. With `LIFECYCLE_PUBLISH_RECORD` the TRAIN publication step gates the deploy: `publish` proven before the dry run, `prune` after the release is ready; `lifecycle_test.sh` holds it to that against stubs |
-| `install-zone/install.sh` | install, upgrade, render or uninstall a cluster from its zone file, each release through `lifecycle.sh`: a participant zone (ten releases, the telemetry collectors last) or the demonstrator cluster (the observability backends); `telemetry-client-certs` copies each zone's client certificate |
+| `install-zone/install.sh` | install, upgrade, render or uninstall a cluster from its zone file, each release through `lifecycle.sh`: a participant zone (ten releases, the telemetry collectors last) or the demonstrator cluster (the observability backends); `telemetry-client-certs` copies each zone's client certificate; `attestation-material` verifies a zone's signed attestation material and delivers it to the zone's attester (cases: `install-zone/attestation-material_test.sh`) |
 | `dev/kind-cilium-up.sh` | the local kind cluster with Cilium chained (`cni.exclusive=false`) |
 | `dev/kind-cert-manager-up.sh` | cert-manager on kind (pinned), for the demonstrator role that shares the cluster |
 | `verify-umbrella/verify.sh` | evidence for the umbrella chart alone on kind |
@@ -16,7 +16,7 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `supplychain/publish-tsa-bundle.sh` | pack, sign, push and sign a Rego bundle for the TSA; prints its digest reference |
 | `verify-mesh-identity/verify.sh` | evidence that the mesh identities are SPIRE's, the whole zone on kind |
 | `verify-plane-separation/verify.sh` | executes the plane-separation allow matrix against an installed zone and attributes every refusal to its layer (network, mesh); `verify-plane-separation/plan.sh` the part that reads no cluster (rows, cross-check, probe plan, per-row decision), sourced; `verify-plane-separation/verify_test.sh` its offline cases |
-| `verify-atls-gateway/verify.sh` | two kind zones, each a participant zone through `install-zone` with the attester (`ztd-cmcd`) and the attested-channel gateway (`ztd-atls-gateway`) built from the working tree and provisioned as the pipeline does: a call each way over the mutually attested channel with both ends' records compared, a plain-TLS stranger refused at the entry, the attester away and back, the configuration tampered and restored ([docs/atls-gateway.md](../docs/atls-gateway.md)) |
+| `verify-atls-gateway/verify.sh` | two kind zones, each a participant zone through `install-zone` with the enrolment server (`ztd-estserver`), the attester (`ztd-cmcd`) and the attested-channel gateway (`ztd-atls-gateway`) built from the working tree and provisioned as the pipeline does: a call each way over the mutually attested channel with both ends' records compared, a plain-TLS stranger refused at the entry, the attester away and back, the configuration tampered and restored ([docs/atls-gateway.md](../docs/atls-gateway.md)) |
 | `lib/` | sourced by the cluster proofs, never run: `proof.sh` (CI refusal, context guard, run directory, check accounting, redaction), `probe.sh` (placement, probes and outcome classes, denial log, Cilium reads, capture-rule lift, routing check), `doc-table.sh` (the heading-based reader of the architecture document's tables, shared with `check-plane-separation.sh`) |
 | `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
 | `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
@@ -78,9 +78,22 @@ templates the probe renders.
 `attestation-provision/prove.sh` provisions every zone's mock attestation evidence from its file in
 `deployment/attestation/`, from zero: the pinned `cmcd`, `estserver` and `metatool`, a throwaway
 PKI, one `estserver` and one `cmcd` per zone as plain processes, and the gateway's startup check
-against each `cmcd`. It then changes one measurement and shows the evidence change, and refuses
-reference values signed outside the metadata CA. Needs go, jq and openssl; `--out DIR` keeps the
-records and logs. See [docs/attestation-provisioning.md](../docs/attestation-provisioning.md).
+against each `cmcd`. It then changes one measurement and shows the evidence change, refuses
+reference values signed outside the metadata CA, shows that reference values signed with the
+`estserver`'s own key are refused by the other zone's `cmcd`, and that a `cmcd` started without its
+`estserver`, or without trust in its certificate, has no evidence that verifies. Needs Linux (it
+refuses to start elsewhere, exit status 125), go, jq and openssl; `--out DIR` keeps the records and
+logs. See [docs/attestation-provisioning.md](../docs/attestation-provisioning.md).
+
+`attestation-provision/sign.sh` is the signing step both that proof and the release pipeline run:
+for each zone file it renders, signs the reference values with CMC's `metatool` and the key it is
+given (`--key`, a file or `env://VAR`, an unencrypted ECDSA P-256 key that reaches `metatool` on
+standard input; `--cert`, `--ca`), verifies the result as delivery does, and leaves the zone's
+material under `--out DIR/<zone>/`. `sign.sh --build-tools DIR` builds the two tools it runs, which
+the pipeline does before any step holds the key. `attestation-provision/sign_test.sh` runs the step
+as the pipeline does and holds it to its refusals. The key's source in the pipeline, its check and
+the ceremony that creates one are `supplychain/metadata-key-source.sh`, `metadata-check-key.sh` and
+`metadata-key-ceremony.sh` (cases: `supplychain/metadata-keys_test.sh`).
 
 ## Attested channel proofs (`atls-probe/`)
 
