@@ -93,9 +93,10 @@ python3 "$here/fake_github.py" --port "$gh_port" --state "$work/gh" --app-key "$
 for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/up/demonstrator/commits/main" && break; sleep 0.3; done
 # The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0,
 # answers a DELETE 200 with an empty body (without forwarding it) while $work/empty-deletes does, and
-# delays every GET by the seconds $work/tspa-delay holds.
+# delays every GET by the seconds $work/tspa-delay holds, and answers a PUT or PATCH 403 while
+# $work/forbid-writes holds a count > 0.
 proxy_port=$(free_port)
-echo 0 > "$work/tspa-fail"; echo 0 > "$work/empty-deletes"; echo 0 > "$work/tspa-delay"
+echo 0 > "$work/tspa-fail"; echo 0 > "$work/empty-deletes"; echo 0 > "$work/tspa-delay"; echo 0 > "$work/forbid-writes"
 cat > "$work/proxy.py" <<'PY'
 import os, sys, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -114,6 +115,11 @@ class H(BaseHTTPRequestHandler):
             self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers(); return
         if self.command == "GET":
             time.sleep(float(open(knob("tspa-delay")).read()))
+        f = int(open(knob("forbid-writes")).read())
+        if self.command in ("PUT", "PATCH") and f > 0:
+            open(knob("forbid-writes"), "w").write(str(f - 1))
+            body = b'{"message": "Forbidden"}'
+            self.send_response(403); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body); return
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
         hdrs = {k: v for k, v in self.headers.items() if k.lower() in ("authorization", "content-type", "accept")}
         try:
@@ -311,16 +317,17 @@ lease_set another-writer 121; writer
 grep '"event":"lease"' "$work/pass.out" | head -1 | python3 -c 'import json, sys, datetime
 e = json.loads(sys.stdin.read())
 p = lambda s: datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ")
-sys.exit(0 if (p(e["writeDeadline"]) - p(e["renewTime"])).total_seconds() == 120 - 30 - 15 else 1)' \
-  && pass "the write deadline is renewal + lease (120) - skew margin (30) - request timeout (15) = 75 s" || fail "write deadline: $(grep '"event":"lease"' "$work/pass.out")"
+sys.exit(0 if (p(e["writeDeadline"]) - p(e["renewTime"])).total_seconds() == 120 - 30 - 15 - 5 else 1)' \
+  && pass "the write deadline is renewal + lease (120) - skew margin (30) - request timeout (15) - pause margin (5) = 70 s" || fail "write deadline: $(grep '"event":"lease"' "$work/pass.out")"
 change add "$issuer_c" chg-fenced-back; writer
 
 echo "== a TSPA write past the write deadline (round 3, item 2a)"
-# A 47 s lease with the 30 s margin and 15 s timeout leaves a 2 s window; the list's read takes 3 s.
+# A 52 s lease with the 30 s skew margin, 15 s timeout and 5 s pause margin leaves a 2 s window; the
+# list's read takes 3 s.
 cp_before=$(state | jq -r .commit)
 echo 3 > "$work/tspa-delay"
 change remove '{"id": "issuer-c"}' chg-late
-TRAIN_WRITER_LEASE_SECONDS=47 writer
+TRAIN_WRITER_LEASE_SECONDS=52 writer
 echo 0 > "$work/tspa-delay"
 [ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"reason":"the write deadline passed inside reconcile.sh"' "$work/pass.out" \
   && pass "reconcile.sh refused to start the write past the deadline: nothing written, the pass aborted" || fail "late write: $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | head -3)"
@@ -649,6 +656,59 @@ wfw=$efw writer
 [ "$(estate | jq -r .blocked)" = null ] && grep -q '"event":"outstanding-resolved"' "$work/pass.out" \
   && [ "$(curl -fs "$api/$efw/trust-list" | jq '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == "'"$m_uuid"'")] | length')" = 1 ] \
   && pass "without a new commit, the outstanding record is published on the next pass; unblocked" || fail "outstanding pass: $(estate | jq -c '{blocked, outstanding}')"
+
+echo "== the sizes a commit may bring (final round, B1)"
+long() { python3 -c 'import sys; print("t" * int(sys.argv[1]))' "$1"; }
+mkdir -p "$work/upstream/$mdir/zone-g"
+rec 16 zone-g | jq --arg t "$(long 17000)" '.source.tool = $t' > "$work/upstream/$mdir/zone-g/gateway.json"
+ucommit "A record over 16 KiB"
+[ -z "$(entry "$(certs_of zone-g/gateway)")" ] && last_receipt | jq -e '.step == "record-refused" and (.measurements[0].detail | test("16384-byte limit"))' >/dev/null \
+  && pass "a measurement record over 16 KiB refused, nothing published" || fail "large record: $(last_receipt | jq -c .measurements)"
+git -C "$work/upstream" rm -r -q "$mdir/zone-g"; ucommit "Remove the large record"
+[ "$(state | jq -r .blocked)" = null ] || fail "still blocked after removing the large record"
+cp "$work/upstream/$path" "$work/fw-before-padding.json"
+{ cat "$work/fw-before-padding.json"; long 270000 | tr t ' '; } > "$work/upstream/$path"
+ucommit "A framework file over 256 KiB (white space)"
+last_receipt | jq -e '.step == "file-refused"' >/dev/null && grep -q '262144-byte limit' "$work/pass.out" \
+  && pass "a framework file over 256 KiB refused" || fail "large framework file: $(last_receipt | jq -c '{outcome, step}')"
+cp "$work/fw-before-padding.json" "$work/upstream/$path"; ucommit "The framework file back to its size"
+[ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the framework file shrank"
+
+echo "== a checkpoint near its limit (final round, B2, B3)"
+# Twenty components whose ~15 KiB records the TSPA refuses to write (403): ~300 KiB of outstanding
+# work, made under a raised limit, as an older writer could have left it.
+big_batch() {  # big_batch PREFIX FIRST-SEED: twenty large records the TSPA will refuse
+  for i in $(seq 1 20); do
+    mkdir -p "$work/upstream/$mdir/$1$i"
+    rec "$(( $2 + i ))" "$1$i" | jq --arg t "$(long 15000)" '.source.tool = $t' > "$work/upstream/$mdir/$1$i/gateway.json"
+  done
+}
+outstanding_count() { state | jq '.outstanding.components | length'; }
+echo 100000 > "$work/forbid-writes"
+big_batch zone-h 100; git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Twenty large records the TSPA refuses"
+TRAIN_WRITER_CHECKPOINT_LIMIT=700000 writer
+[ "$(outstanding_count)" = 20 ] && [ "$(state | wc -c | tr -d ' ')" -gt 262144 ] \
+  || fail "setup: $(outstanding_count) outstanding, $(state | wc -c | tr -d ' ') bytes"
+git -C "$work/upstream" rm -r -q $(for i in $(seq 1 20); do echo "$mdir/zone-h$i"; done)
+ucommit "Withdraw the twenty records"
+[ "$(outstanding_count)" = 0 ] && [ "$(state | jq -r .blocked)" = null ] \
+  && pass "a corrective commit (only outstanding components) processed over the soft limit: outstanding cleared" || fail "corrective: $(outstanding_count) outstanding, $(last_receipt | jq -c '{outcome, step}')"
+big_batch zone-j 200; git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Twenty large records again"
+TRAIN_WRITER_CHECKPOINT_LIMIT=700000 writer
+cp_big=$(state | jq -r .commit)
+mkdir -p "$work/upstream/$mdir/zone-i"; rec 30 zone-i > "$work/upstream/$mdir/zone-i/gateway.json"
+ucommit "A new component while the checkpoint is near its limit"
+[ "$(state | jq -r .commit)" = "$cp_big" ] && [ -z "$(entry "$(certs_of zone-i/gateway)")" ] \
+  && last_receipt | jq -e '.outcome == "failure" and .step == "checkpoint-full"' >/dev/null && grep -q '"event":"checkpoint-full"' "$work/pass.out" \
+  && pass "new work that could pass the limit: not processed, a failure receipt and a loud error" || fail "prospective check: commit $(state | jq -r .commit), $(last_receipt | jq -c '{outcome, step}')"
+echo 0 > "$work/forbid-writes"; writer
+[ "$(outstanding_count)" = 0 ] && grep -q '"event":"outstanding-resolved"' "$work/pass.out" \
+  && pass "the outstanding work retried although new work waits: resolved" || fail "outstanding retry under the guard: $(outstanding_count) left"
+writer
+[ -n "$(entry "$(certs_of zone-i/gateway)")" ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "with room again, the waiting commit applied" || fail "waiting commit: $(last_receipt | jq -c '{outcome, step}')"
+git -C "$work/upstream" rm -r -q "$mdir/zone-i" $(for i in $(seq 1 20); do echo "$mdir/zone-j$i"; done); ucommit "Remove the batch"
+[ "$(outstanding_count)" = 0 ] || fail "batch removal left work outstanding"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)

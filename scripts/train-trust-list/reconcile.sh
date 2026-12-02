@@ -226,13 +226,14 @@ token
 started=$(clock)
 write() {  # write <method> <uuid> <body-file|-> : sets code; records the write
   local m=$1 uid=$2 bodyfile=$3 url
-  deadline_ok || fail lease-deadline "the writer's write deadline passed before $m $uid; no write started"
   case "$m" in
     PUT) url="$api/$fw/trust-list/tsp" ;;
     *) url="$api/$fw/trust-list/tsp/$uid" ;;
   esac
   local args=(-sS --max-time "$timeout_s" -o "$work/response.txt" -w '%{http_code}' -X "$m" -H @"$auth" "$url")
   [ "$bodyfile" != - ] && args+=(-H 'Content-Type: application/json' --data-binary @"$bodyfile")
+  # The deadline is checked last, immediately before the send: nothing slow in between.
+  deadline_ok || fail lease-deadline "the writer's write deadline passed before $m $uid; no write started"
   code=$(curl "${args[@]}" 2>"$work/curl.err") || { writes=$(jq -c --arg m "$m" --arg u "$uid" '. + [{method: $m, uuid: $u, status: null}]' <<<"$writes"); fail transport-failure "TSPA unreachable on $m $uid: $(head -c 200 "$work/curl.err")"; }
   writes=$(jq -c --arg m "$m" --arg u "$uid" --argjson s "$code" --arg b "$(sha "$work/response.txt")" '. + [{method: $m, uuid: $u, status: $s, bodySha256: $b}]' <<<"$writes")
   cp "$work/response.txt" "$out/last/response-$m-$uid.txt"

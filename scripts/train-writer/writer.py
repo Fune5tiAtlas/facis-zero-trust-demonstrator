@@ -68,9 +68,12 @@ Environment:
 One writer (P1-5), lease-based mutual exclusion, not fencing (README, "One writer"): the Lease
 train-writer-<framework> is taken at the start of a pass and renewed, by compare-and-swap, before every
 script run or retry, every re-signing write and every checkpoint write; a renewal that finds the Lease
-changed by anyone else ends the pass. No TSPA write starts after renew + LEASE - SKEW - REQUEST_TIMEOUT
-(the scripts get it as TRAIN_WRITE_DEADLINE), and each lasts at most REQUEST_TIMEOUT, so the writes end
-before any writer whose clock is at most SKEW ahead can take the Lease over.
+changed by anyone else ends the pass. No TSPA send starts after renew + LEASE - SKEW - REQUEST_TIMEOUT
+- PAUSE (checked right before each send; the scripts get it as TRAIN_WRITE_DEADLINE), and each request
+is abandoned at REQUEST_TIMEOUT, so the writes end before any writer whose clock is at most SKEW ahead
+can take the Lease over, provided the process stalls at most PAUSE between check and send and the
+TSPA executes or discards a request within REQUEST_TIMEOUT. Not fencing: the TSPA has none.
+  TRAIN_WRITER_PAUSE_SECONDS   the pause margin (5)
 Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
 failure, run logs it (pass-failed) and tries again at the next poll.
 No token, key or secret reaches any output. Standard library only.
@@ -87,6 +90,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -113,13 +117,18 @@ HOLDER = os.environ.get("TRAIN_WRITER_HOLDER") or socket.gethostname()
 LEASE_SECONDS = int(os.environ.get("TRAIN_WRITER_LEASE_SECONDS", "120"))
 SKEW_SECONDS = int(os.environ.get("TRAIN_WRITER_SKEW_SECONDS", "30"))          # the most two nodes' clocks may differ
 REQUEST_TIMEOUT = int(os.environ.get("TRAIN_WRITER_REQUEST_TIMEOUT", "15"))     # the longest one TSPA write may take
-# A write starts only before renew + WRITE_WINDOW and ends within REQUEST_TIMEOUT, so by renew + LEASE -
-# SKEW: before any other writer, whose clock is at most SKEW ahead, can see the lease expired.
-WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT
+PAUSE_SECONDS = int(os.environ.get("TRAIN_WRITER_PAUSE_SECONDS", "5"))          # the longest stall between check and send
+# The last send starts by renew + WRITE_WINDOW + PAUSE and ends within REQUEST_TIMEOUT, so by renew +
+# LEASE - SKEW: before any other writer, whose clock is at most SKEW ahead, can see the lease expired.
+WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT - PAUSE_SECONDS
 # The checkpoint is one ConfigMap (at most 1 MiB): the outbox is drained before new work, and new work
 # stops, loudly, while it holds OUTBOX_LIMIT receipts or the state passes CHECKPOINT_LIMIT bytes.
 OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "100"))
 CHECKPOINT_LIMIT = int(os.environ.get("TRAIN_WRITER_CHECKPOINT_LIMIT", str(256 * 1024)))
+SAVE_LIMIT = 900 * 1024        # a checkpoint above this is never written (the ConfigMap's hard limit is 1 MiB)
+RECORD_LIMIT = 16 * 1024       # the largest measurement record accepted, so stored outstanding work stays bounded
+FILE_LIMIT = 256 * 1024        # the largest framework file accepted
+RECEIPT_ESTIMATE = 8 * 1024    # what one receipt adds to the checkpoint, at most, with its measurements
 COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
 MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
@@ -188,24 +197,42 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60):
-    """One HTTP call; with retry, a transport failure is asked again (D13). By default only a read
-    (GET) is asked again: a write whose answer was lost may have run, so it is retried, if at all, by
-    a caller that can tell (retry=True for an idempotent one: a login, a token)."""
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None):
+    """One HTTP call, connection, request and the whole answer within timeout seconds (a server that
+    answers drop by drop is abandoned at timeout, not kept for a socket timeout per drop). With retry,
+    a transport failure is asked again (D13). By default only a read (GET) is asked again: a write
+    whose answer was lost may have run, so it is retried, if at all, by a caller that can tell
+    (retry=True for an idempotent one: a login, a token). deadline: a monotonic time checked right
+    before the request is sent; past it, NotLeader and nothing is sent (the lease's write deadline)."""
     if retry is None:
         retry = method == "GET"
     if retry:
-        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout))
+        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
         hdrs["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
-            payload = r.read()
-    except urllib.error.HTTPError as e:
-        raise HTTPFailure(e.code, url) from None
+    got = {}
+
+    def call():
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+                got["payload"] = r.read()
+        except BaseException as e:   # handed to the caller's thread
+            got["error"] = e
+    worker = threading.Thread(target=call, daemon=True)
+    if deadline is not None and time.monotonic() >= deadline:
+        raise NotLeader("the write deadline passed before the request was sent")
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():   # abandoned: the thread ends at its socket timeout and sends nothing more
+        raise TimeoutError(f"no complete answer within {timeout} s from {urllib.parse.urlsplit(url)._replace(query='').geturl()}")
+    if isinstance(got.get("error"), urllib.error.HTTPError):
+        raise HTTPFailure(got["error"].code, url) from None
+    if "error" in got:
+        raise got["error"]
+    payload = got["payload"]
     return payload if raw else json.loads(payload or b"null")
 
 
@@ -340,7 +367,7 @@ class Checkpoint:
         self.deadline = (mono + WRITE_WINDOW, t.timestamp() + WRITE_WINDOW)
         if holder != HOLDER or not continuing:
             log("lease", holder=HOLDER, renewTime=stamp, writeDeadline=datetime.fromtimestamp(self.deadline[1], timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
-                leaseSeconds=LEASE_SECONDS, skewSeconds=SKEW_SECONDS, requestTimeout=REQUEST_TIMEOUT)
+                leaseSeconds=LEASE_SECONDS, skewSeconds=SKEW_SECONDS, requestTimeout=REQUEST_TIMEOUT, pauseSeconds=PAUSE_SECONDS)
 
     def before_write(self):
         """Renewed just now; still raise when the write deadline has passed (a pause in between)."""
@@ -355,7 +382,7 @@ class Checkpoint:
 
     def save(self, state):
         raw = json.dumps(state, separators=(",", ":"))
-        if len(raw) > 4 * CHECKPOINT_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
+        if len(raw) > SAVE_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
             raise RuntimeError(f"the checkpoint would be {len(raw)} bytes; refused well below the ConfigMap's 1 MiB")
         if self.lease_rv is None:
             raise NotLeader("no lease held: the checkpoint is not written")
@@ -431,6 +458,8 @@ class Writer:
         """Why the writer refuses the framework file before reconcile.sh sees it, or None. reconcile.sh
         writes to the list the file names, so a file naming another framework would redirect this
         writer to a list it does not own."""
+        if os.path.getsize(file) > FILE_LIMIT:
+            return f"{self.path} is {os.path.getsize(file)} bytes, over the {FILE_LIMIT}-byte limit of a framework file"
         try:
             with open(file, encoding="utf-8") as f:
                 doc = json.load(f)
@@ -541,6 +570,8 @@ class Writer:
             if path not in files:
                 out.append(None)
                 continue
+            if len(files[path]) > RECORD_LIMIT:
+                raise ValueError(f"{path} is {len(files[path])} bytes, over the {RECORD_LIMIT}-byte limit of a measurement record")
             try:
                 rec = json.loads(files[path])
             except ValueError:
@@ -850,7 +881,8 @@ class Writer:
             # not run, and only the read-back proves the placeholder gone.
             auth = {"Authorization": f"Bearer {self.tspa_token()}"}
             self.fence()
-            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT)
+            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT,
+                          deadline=self.cp.deadline[0])
             if not answer or self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid) is not None:
                 log("resign-failed", step="placeholder cleanup", uuid=uid,
                     error="the TSPA answered with an empty body" if not answer else "the placeholder is still read back")
@@ -876,11 +908,12 @@ class Writer:
                 raise HTTPFailure(409, f"{api}/{self.fw}/trust-list/tsp/{uid}")
             if owned:
                 self.fence()
-                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT)
+                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT,
+                     deadline=self.cp.deadline[0])
                 writes.append("DELETE")
             for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
                 self.fence()
-                if not http(method, url, b, auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT):   # 200 with an empty body: the TSPA did not run it
+                if not http(method, url, b, auth, raw=True, retry=False, timeout=REQUEST_TIMEOUT, deadline=self.cp.deadline[0]):   # 200 with an empty body: the TSPA did not run it
                     raise HTTPFailure(200, url)
                 writes.append(method)
         try:
@@ -915,11 +948,23 @@ class Writer:
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
+                # Capacity, prospectively: the checkpoint after this commit holds at most one more
+                # receipt and, for each component it brings that is not outstanding already, one record
+                # (RECORD_LIMIT). A commit that only works on what is outstanding is corrective and always
+                # processed: it can only shrink the checkpoint.
+                out = state.get("outstanding") or {}
+                keys = {f"{z}/{c}" if c else z for z, c in records}
+                new_keys = keys - set(out.get("components") or {})
+                corrective = not new_keys and (not touched or bool(out.get("trust_list")))
                 size = len(json.dumps(state, separators=(",", ":")))
-                if len(state["outbox"]) >= OUTBOX_LIMIT or size > CHECKPOINT_LIMIT:
-                    # Refused loudly, on every pass, until deliveries drain the outbox: new work would
-                    # grow a checkpoint that must stay a ConfigMap.
-                    log("checkpoint-full", level="error", commit=sha, outbox=len(state["outbox"]), bytes=size,
+                estimate = size + RECEIPT_ESTIMATE + RECORD_LIMIT * len(new_keys)
+                if not corrective and (len(state["outbox"]) >= OUTBOX_LIMIT or estimate > CHECKPOINT_LIMIT):
+                    # Refused loudly, on every pass, until deliveries or outstanding work make room: a
+                    # failure receipt, the commit not processed and the checkpoint not moved.
+                    r = self.receipt(sha, "failure", "checkpoint-full", None, None,
+                                     f"not processed: the checkpoint ({size} bytes, {len(state['outbox'])} receipts) could pass its limits")
+                    print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
+                    log("checkpoint-full", level="error", commit=sha, outbox=len(state["outbox"]), bytes=size, estimate=estimate,
                         outboxLimit=OUTBOX_LIMIT, bytesLimit=CHECKPOINT_LIMIT)
                     pending = True
                     break
@@ -942,7 +987,8 @@ class Writer:
             # away by itself (a list recreated, a permission granted) must not wait for an unrelated
             # commit. It is reconciled as the checkpoint's commit has it.
             out = state.get("outstanding") or {}
-            if not (pending or processed) and (out.get("trust_list") or out.get("components")):
+            # Never held back by the capacity guard: retrying only shrinks the checkpoint.
+            if not processed and (out.get("trust_list") or out.get("components")):
                 sha = state["commit"]
                 parents = self.gh_get(f"/repos/{self.upstream}/commits/{sha}")["parents"]
                 r, left = self.process(sha, parents[0]["sha"] if parents else sha, False, [], work, out)
@@ -977,7 +1023,7 @@ def main(argv):
         return 2
     if WRITE_WINDOW <= 0:
         raise SystemExit(f"train-writer: TRAIN_WRITER_LEASE_SECONDS ({LEASE_SECONDS}) must exceed TRAIN_WRITER_SKEW_SECONDS "
-                         f"({SKEW_SECONDS}) + TRAIN_WRITER_REQUEST_TIMEOUT ({REQUEST_TIMEOUT})")
+                         f"({SKEW_SECONDS}) + TRAIN_WRITER_REQUEST_TIMEOUT ({REQUEST_TIMEOUT}) + TRAIN_WRITER_PAUSE_SECONDS ({PAUSE_SECONDS})")
     poll = int(os.environ.get("TRAIN_WRITER_POLL", "60"))
     while True:
         try:
