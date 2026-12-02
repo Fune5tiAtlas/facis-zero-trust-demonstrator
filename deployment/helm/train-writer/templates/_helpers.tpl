@@ -31,8 +31,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail "image.digest must be a sha256 digest; the writer is deployed by digest only" -}}
 {{- end -}}
 {{- range $k := list "tspa" "keycloak" -}}
-{{- if not (index $.Values.networkPolicy $k).namespace -}}
-{{- fail (printf "networkPolicy.%s.namespace and podSelector must name where the writer may connect" $k) -}}
+{{- if not (and (index $.Values.networkPolicy $k).namespace (index $.Values.networkPolicy $k).podSelector) -}}
+{{- fail (printf "networkPolicy.%s.namespace and podSelector must name where the writer may connect (an empty podSelector would open every pod of the namespace)" $k) -}}
 {{- end -}}
+{{- end -}}
+{{- if not .Values.networkPolicy.kubeApi.ports -}}
+{{- fail "networkPolicy.kubeApi.ports must name the API server's ports" -}}
 {{- end -}}
 {{- end -}}

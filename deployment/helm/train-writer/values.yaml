@@ -47,6 +47,7 @@ networkPolicy:
     namespace: kube-system
     podSelector: {k8s-app: kube-dns}
   # The TSPA and Keycloak run in the TRAIN namespace ztd-train (unmeshed); the writer in its own.
+  # Their podSelector is required: the zone's labels of those pods (an empty one is refused).
   tspa:
     namespace: ztd-train
     podSelector: {}
@@ -55,6 +56,10 @@ networkPolicy:
     namespace: ztd-train
     podSelector: {}
     port: 8080
+  # The Kubernetes API server (Cilium's kube-apiserver entity), on these ports only: the address the
+  # Service kubernetes.default forwards to listens on 443 or 6443, depending on the cluster.
+  kubeApi:
+    ports: [443, 6443]
   openbao:
     namespace: ztd-mgmt
     podSelector: {app.kubernetes.io/name: openbao}

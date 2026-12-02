@@ -61,6 +61,15 @@ Environment:
   TRAIN_WRITER_RETRY_ATTEMPTS, TRAIN_WRITER_RETRY_BASE, TRAIN_WRITER_RETRY_BUDGET
                            the retries of a transport failure (D13): 5 attempts, backoff from 2 s
                            doubling, no new attempt once 120 s would be passed
+  TRAIN_WRITER_HOLDER      the writer's identity in the Lease (default the host name: the pod's name)
+  TRAIN_WRITER_LEASE_SECONDS  the Lease's duration (default 120)
+Fencing (P1-5): the writer holds the Lease train-writer-<framework> of its namespace, taken or renewed
+by a compare-and-swap at the start of every pass and immediately before every TSPA write (each
+reconcile.sh and publish.sh run, each re-signing write); a writer that cannot prove it holds it writes
+nothing, neither the list nor the checkpoint. Limits: the TSPA takes no fencing token, so the guarantee
+holds while the hosts' clocks agree within the lease's duration and no single script run or write
+outlasts it after its renewal (a writer paused longer than that between its renewal and a write could
+overlap a successor's first write).
 Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
 failure, run logs it (pass-failed) and tries again at the next poll.
 No token, key or secret reaches any output. Standard library only.
@@ -88,14 +97,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
 RECONCILE = os.path.join(ROOT, "scripts", "train-trust-list", "reconcile.sh")
 PUBLISH = os.path.join(ROOT, "scripts", "train-publish", "publish.sh")
+MEASUREMENT_SCHEMA = os.path.join(ROOT, "docs", "contracts", "measurement-record.v1.schema.json")
+DATE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})")
 # publish.sh's UUID of a measurement entry: uuid5(PUBLISH_NS, "<zone>/<component>").
 PUBLISH_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
-from desired_state import TEMPLATE_PATH, entry_uuid, live_entries, render_entry  # noqa: E402
+from desired_state import TEMPLATE_PATH, entry_uuid, is_managed, live_entries, marker, render_entry, schema_errors, sti_of  # noqa: E402
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
 WALK_LIMIT = 200
+# P1-5: the writer holds the Lease train-writer-<framework> (coordination.k8s.io) while it writes.
+HOLDER = os.environ.get("TRAIN_WRITER_HOLDER") or socket.gethostname()
+LEASE_SECONDS = int(os.environ.get("TRAIN_WRITER_LEASE_SECONDS", "120"))
+COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
+MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
 RETRY_ATTEMPTS = int(os.environ.get("TRAIN_WRITER_RETRY_ATTEMPTS", "5"))
 RETRY_BASE = float(os.environ.get("TRAIN_WRITER_RETRY_BASE", "2"))
@@ -132,6 +148,10 @@ class Transient(Exception):
     """A script's transport failure (TRANSIENT_LINE)."""
 
 
+class NotLeader(Exception):
+    """This writer does not hold the framework's Lease: it writes nothing (P1-5)."""
+
+
 class HistoryLost(RuntimeError):
     """The checkpoint is not within WALK_LIMIT first-parent commits of the branch's head."""
 
@@ -158,9 +178,12 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=True):
-    """One HTTP call; with retry, a transport failure is asked again (D13). Writes that are not
-    idempotent pass retry=False and are retried, if at all, by their caller as a whole."""
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None):
+    """One HTTP call; with retry, a transport failure is asked again (D13). By default only a read
+    (GET) is asked again: a write whose answer was lost may have run, so it is retried, if at all, by
+    a caller that can tell (retry=True for an idempotent one: a login, a token)."""
+    if retry is None:
+        retry = method == "GET"
     if retry:
         return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
@@ -185,7 +208,7 @@ def secrets():
                 "client_id": os.environ.get("OIDC_CLIENT_ID"), "client_secret": os.environ.get("OIDC_CLIENT_SECRET")}
     addr = os.environ["BAO_ADDR"].rstrip("/")
     jwt = open(os.environ.get("BAO_JWT_FILE", "/var/run/secrets/openbao/token")).read().strip()
-    login = http("POST", f"{addr}/v1/auth/kubernetes/login", {"role": os.environ.get("BAO_ROLE", "train-writer"), "jwt": jwt})
+    login = http("POST", f"{addr}/v1/auth/kubernetes/login", {"role": os.environ.get("BAO_ROLE", "train-writer"), "jwt": jwt}, retry=True)
     tok = {"X-Vault-Token": login["auth"]["client_token"]}
     app = http("GET", f"{addr}/v1/secret/data/train/receipt-app", headers=tok)["data"]["data"]
     client = http("GET", f"{addr}/v1/secret/data/train/tspa-client", headers=tok)["data"]["data"]
@@ -248,7 +271,7 @@ class GitHub:
             return cached[0]
         app = {"Authorization": f"Bearer {self.app_jwt()}", "Accept": "application/vnd.github+json"}
         inst = http("GET", f"{self.api}/repos/{repo}/installation", headers=app)
-        got = http("POST", f"{self.api}/app/installations/{inst['id']}/access_tokens", {}, headers=app)
+        got = http("POST", f"{self.api}/app/installations/{inst['id']}/access_tokens", {}, headers=app, retry=True)
         exp = datetime.strptime(got["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
         self.tokens[repo] = (got["token"], exp)
         return got["token"]
@@ -272,6 +295,31 @@ class Checkpoint:
             self.headers["Authorization"] = "Bearer " + open(f"{SA_DIR}/token").read().strip()
         ns = os.environ.get("TRAIN_WRITER_NAMESPACE") or open(f"{SA_DIR}/namespace").read().strip()
         self.url = f"{self.api}/api/v1/namespaces/{ns}/configmaps/train-writer-{framework}"
+        self.lease_url = f"{self.api}/apis/coordination.k8s.io/v1/namespaces/{ns}/leases/train-writer-{framework}"
+
+    def hold(self):
+        """P1-5: take or renew the Lease train-writer-<framework> for HOLDER, by a compare-and-swap on
+        its resourceVersion. Raises NotLeader when another holder's lease has not expired, or when the
+        swap loses to another writer."""
+        lease = http("GET", self.lease_url, headers=self.headers, ctx=self.ctx)
+        spec = lease.get("spec") or {}
+        t = datetime.now(timezone.utc)
+        holder, renewed = spec.get("holderIdentity"), spec.get("renewTime")
+        if holder and holder != HOLDER and renewed:
+            until = datetime.fromisoformat(renewed.replace("Z", "+00:00")).timestamp() + int(spec.get("leaseDurationSeconds") or LEASE_SECONDS)
+            if t.timestamp() < until:
+                raise NotLeader(f"the lease is held by {holder} until {datetime.fromtimestamp(until, timezone.utc).isoformat()}")
+        stamp = t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        if holder != HOLDER:
+            spec.update(acquireTime=stamp, leaseTransitions=int(spec.get("leaseTransitions") or 0) + (1 if holder else 0))
+        spec.update(holderIdentity=HOLDER, leaseDurationSeconds=LEASE_SECONDS, renewTime=stamp)
+        lease["spec"] = spec
+        try:
+            http("PUT", self.lease_url, lease, headers=self.headers, ctx=self.ctx, retry=False)
+        except HTTPFailure as e:
+            if e.status == 409:
+                raise NotLeader("another writer swapped the lease first") from None
+            raise
 
     def load(self):
         self.cm = http("GET", self.url, headers=self.headers, ctx=self.ctx)
@@ -339,6 +387,26 @@ class Writer:
             return p.returncode, event, err
         return retrying(f"{os.path.basename(argv[0])} {argv[1]}", run)
 
+    def file_refusal(self, file):
+        """Why the writer refuses the framework file before reconcile.sh sees it, or None. reconcile.sh
+        writes to the list the file names, so a file naming another framework would redirect this
+        writer to a list it does not own."""
+        try:
+            with open(file, encoding="utf-8") as f:
+                doc = json.load(f)
+        except ValueError as e:
+            return f"{self.path} is not JSON: {e}"
+        if not isinstance(doc, dict) or doc.get("framework") != self.fw:
+            return f"{self.path} names framework {doc.get('framework') if isinstance(doc, dict) else None!r}, not {self.fw!r}"
+        if any(isinstance(i, dict) and i.get("id") == RESIGN_ID for i in doc.get("issuers") or []):
+            return f"issuer id {RESIGN_ID} is reserved for the writer's re-signing placeholder"
+        return None
+
+    def fence(self):
+        """P1-5: renew the Lease immediately before every TSPA write; a writer that cannot prove it holds
+        it raises NotLeader and writes nothing."""
+        self.cp.hold()
+
     def reconcile(self, action, file):
         return self.script([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")])
 
@@ -371,6 +439,12 @@ class Writer:
             if parent is None:
                 raise HistoryLost(f"checkpoint {since} is not on the first-parent history of {self.branch}")
             files = self.gh_get(f"/repos/{self.upstream}/compare/{parent}...{sha}").get("files") or []
+            if len(files) >= COMPARE_LIMIT:
+                # GitHub lists at most 300 files of a comparison and says nothing of the rest: the
+                # managed subtree is compared from the two commits' archives instead.
+                old, new = self.files_at(parent, MANAGED), self.files_at(sha, MANAGED)
+                files = [{"filename": p} for p in set(old) | set(new) if old.get(p) != new.get(p)]
+                log("compare-truncated", commit=sha, listed=COMPARE_LIMIT, managedChanged=len(files))
             chain.append((sha, parent, *self.changes(files)))
             sha = parent
         return list(reversed(chain))
@@ -424,7 +498,18 @@ class Writer:
                 raise ValueError(f"{path} is not JSON") from None
             if not isinstance(rec, dict) or (rec.get("zone"), rec.get("component")) != (zone, comp):
                 raise ValueError(f"{path}: the record's zone and component are not its path's")
+            # The contract, always: also when the entry already holds the record's values and nothing
+            # is written, and at bootstrap.
+            with open(MEASUREMENT_SCHEMA, encoding="utf-8") as f:
+                errs = schema_errors(json.load(f), rec)
+            produced = (rec.get("source") or {}).get("producedAt") if isinstance(rec.get("source"), dict) else None
+            if produced is not None and not (isinstance(produced, str) and DATE_TIME.fullmatch(produced)):
+                errs.append("$.source.producedAt: not a date-time")
+            if errs:
+                raise ValueError(f"{path} does not satisfy measurement-record.v1: " + "; ".join(errs[:5]))
             out.append(rec)
+        if out[0] and out[1] and out[0].get("serviceTypeIdentifier") != out[1].get("serviceTypeIdentifier"):
+            raise ValueError(f"{comp}.json and {comp}.previous.json name different serviceTypeIdentifiers")
         return tuple(out)
 
     def entry_values(self, lst, zone, comp):
@@ -447,10 +532,14 @@ class Writer:
     def read_list(self):
         return http("GET", env("TSPA_URL").rstrip("/") + f"/tspa/v1/{self.fw}/trust-list")
 
-    def measure(self, sha, parent, zone, comp, work):
-        """D18: make the component's entry follow its records at the commit."""
+    def measure(self, sha, parent, zone, comp, work, known=None):
+        """D18: make the component's entry follow its records at the commit. known: the last valid
+        record of the component an earlier, failed commit saw, to name the entry when both files are
+        gone and the parent has none either."""
         out = {"zone": zone, "component": comp, "actions": [], "outcome": None, "uuid": None, "values": None}
-        if comp is None:
+        if comp is None:   # a misplaced file: refused while it is there
+            if zone not in self.files_at(sha, zone):
+                return {**out, "zone": None, "path": zone, "outcome": "skipped", "ok": True}
             out.update(zone=None, path=zone, outcome="record-refused", detail=f"not {self.records}<zone>/<component>[.previous].json")
             return {**out, "ok": False}
 
@@ -462,6 +551,7 @@ class Writer:
                     with open(dest, "w", encoding="utf-8") as f:
                         json.dump(r, f)
                     argv += [flag, dest]
+            self.fence()
             code, event, err = self.script(argv + ["--out", os.path.join(self.state_dir, "publish")])
             out["actions"].append(action)
             out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid") or out["uuid"],
@@ -479,6 +569,7 @@ class Writer:
                 old = [r for r in self.records_at(parent, zone, comp) if r]
             except ValueError:
                 old = []
+            old = old or ([known] if known else [])
             if not old:
                 out["outcome"] = "skipped"   # never a valid record, so never an entry to remove
                 return {**out, "ok": True}
@@ -486,9 +577,6 @@ class Writer:
             return {**out, "ok": ok}
         if cur is None:
             out.update(outcome="record-refused", detail=f"{comp}.previous.json without {comp}.json")
-            return {**out, "ok": False}
-        if prev and prev.get("serviceTypeIdentifier") != cur.get("serviceTypeIdentifier"):
-            out.update(outcome="record-refused", detail="current and previous name different serviceTypeIdentifiers")
             return {**out, "ok": False}
         try:
             want = self.wanted((cur, prev))
@@ -500,8 +588,10 @@ class Writer:
         # added (publish: a union), then, when the entry holds a value or digest neither record names,
         # it is pruned to exactly the target (prune --keep). No value a record names is withdrawn at
         # any step, even for a moment.
+        # A lookup key that changed is a write too: publishing the current record sets the records' key.
         steps = [("publish", r, None) for r in (cur, prev)
-                 if r and (have is None or r["measurement"]["value"] not in have[0] or r["image"].split("@", 1)[-1] not in have[1])]
+                 if r and (have is None or r["measurement"]["value"] not in have[0] or r["image"].split("@", 1)[-1] not in have[1]
+                           or (r is cur and have[2] != want[2]))]
         if have and not (have[0] <= want[0] and have[1] <= want[1]):
             steps.append(("prune", cur, prev))
         for action, rec, keep in steps:
@@ -513,38 +603,79 @@ class Writer:
             return {**out, "ok": False}
         return {**out, "ok": True}
 
-    def process(self, sha, parent, touched, records, work):
-        """The commit's receipt, or None when a transport failure outlasted its retries (pending)."""
-        event, results = None, []
+    def last_record(self, sha, parent, zone, comp, known):
+        """The component's last valid record, at the commit, else at its parent, else known."""
+        for at in (sha, parent):
+            try:
+                found = [r for r in self.records_at(at, zone, comp) if r]
+            except ValueError:
+                found = []
+            if found:
+                return found[0]
+        return known
+
+    def process(self, sha, parent, touched, records, work, outstanding):
+        """The commit's receipt and the work it leaves unresolved, or None when a transport failure
+        outlasted its retries (pending). The work is what the commit changed and everything an earlier
+        failed commit left (P1-1): the framework file, when it or an earlier refusal is pending, is
+        applied as it is at this commit; each component, likewise, from its records at this commit.
+        Every item is attempted, each on its own; those that fail stay outstanding, so a later commit
+        that fixes one item never clears another."""
+        event, results, meta, why = None, [], None, "the change metadata was not read"
+        known = dict(outstanding.get("components") or {})
+        # A component is keyed zone/component; a misplaced file by its path (under the records directory).
+        components = sorted(set(records) | {(k, None) if k.startswith(self.records) else tuple(k.split("/", 1)) for k in known},
+                            key=lambda c: (c[0], c[1] or ""))
+        failed, left = None, {"trust_list": False, "components": {}}
         try:
             meta, why = self.metadata(sha)
-            if touched:
+            if touched or outstanding.get("trust_list"):
                 file = os.path.join(work, f"{self.fw}.json")
                 if not self.file_at(sha, file):
-                    return self.receipt(sha, "failure", "file-missing", None, meta, why)
-                code, event, err = self.reconcile("apply", file)
-                if code != 0:
-                    step = event["outcome"] if event else "file-refused"
-                    log("apply-failed", commit=sha, step=step, detail=err)
-                    return self.receipt(sha, "failure", step, event, meta, why)
-            for zone, comp in records:
-                results.append(self.measure(sha, parent, zone, comp, work))
+                    failed, left["trust_list"] = "file-missing", True
+                elif self.file_refusal(file):
+                    log("apply-failed", commit=sha, step="file-refused", detail=self.file_refusal(file))
+                    failed, left["trust_list"] = "file-refused", True
+                else:
+                    self.fence()
+                    code, event, err = self.reconcile("apply", file)
+                    if code != 0:
+                        failed, left["trust_list"] = (event["outcome"] if event else "file-refused"), True
+                        log("apply-failed", commit=sha, step=failed, detail=err)
+            for zone, comp in components:
+                key = f"{zone}/{comp}" if comp else zone
+                results.append(self.measure(sha, parent, zone, comp, work, known.get(key)))
                 if not results[-1]["ok"]:
                     log("measurement-failed", commit=sha, **results[-1])
-                    return self.receipt(sha, "failure", results[-1]["outcome"], event, meta, why, results)
+                    failed = failed or results[-1]["outcome"]
+                    left["components"][key] = self.last_record(sha, parent, zone, comp, known.get(key)) if comp else None
         except Exception as e:
+            if isinstance(e, HTTPFailure) and not transient(e):
+                # A definitive answer (a 4xx other than 429) to one of the writer's own calls: a
+                # refusal like any other (D13), a failure receipt and everything of this commit and
+                # before it left outstanding.
+                log("apply-failed", commit=sha, step=f"http-{e.status}", detail=str(e))
+                left = {"trust_list": bool(touched or outstanding.get("trust_list")),
+                        "components": {**{(f"{z}/{c}" if c else z): None for z, c in records}, **known}}
+                return self.receipt(sha, "failure", f"http-{e.status}", event, meta, why, results), left
             if not transient(e):
                 raise
             log("pending", commit=sha, error=str(e))
-            return None
+            return None, outstanding
+        if failed:
+            return self.receipt(sha, "failure", failed, event, meta, why, results), left
         step = event["outcome"] if event else results[-1]["outcome"]
-        return self.receipt(sha, "success", step, event, meta, why, results)
+        return self.receipt(sha, "success", step, event, meta, why, results), left
 
     def bootstrap(self, work):
         head = self.head()
         file = os.path.join(work, f"{self.fw}.json")
         if not self.file_at(head, file):
             log("bootstrap-refused", reason=f"{self.path} does not exist at {head}")
+            return None
+        refused = self.file_refusal(file)
+        if refused:
+            log("bootstrap-refused", commit=head, reason="file-refused", detail=refused)
             return None
         code, event, err = self.reconcile("verify", file)
         if code != 0:
@@ -568,7 +699,7 @@ class Writer:
                 log("bootstrap-refused", commit=head, reason="measurement-drift", zone=zone, component=comp,
                     published=sorted(have[0]) if have else None, records=sorted(want[0]))
                 return None
-        state = {"commit": head, "blocked": None, "outbox": []}
+        state = {"commit": head, "blocked": None, "outstanding": {"trust_list": False, "components": {}}, "outbox": []}
         self.cp.save(state)
         log("bootstrapped", commit=head, listSha256=event["readBack"]["listSha256"])
         return state
@@ -582,7 +713,17 @@ class Writer:
                                                                                  "outcome", "step", "commit", "list_sha256", "vc_hash", "observed_at")),
                                "text": "```json\n" + json.dumps(r, indent=2) + "\n```"}}
             try:
-                self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror)
+                # A check run is created once: one whose answer was lost is found by its external_id
+                # (the upstream commit) on the mirror commit, its id kept, and not created again.
+                if not r.get("check_run_id"):
+                    q = urllib.parse.urlencode({"check_name": body["name"], "filter": "all", "per_page": 100})
+                    found = self.gh.call("GET", f"/repos/{self.mirror}/commits/{r['mirror_commit']}/check-runs?{q}", auth_repo=self.mirror)
+                    mine = [c["id"] for c in (found or {}).get("check_runs") or [] if c.get("external_id") == r["commit"]]
+                    if mine:
+                        r["check_run_id"] = mine[0]
+                    else:
+                        r["check_run_id"] = (self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror) or {}).get("id")
+                    self.cp.save(state)
             except (HTTPFailure, urllib.error.URLError, OSError) as e:
                 log("delivery-failed", commit=r["commit"], change_id=r["change_id"], error=str(e))
                 return
@@ -593,30 +734,53 @@ class Writer:
     def tspa_token(self):
         form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": self.sec.get("client_id") or "",
                                        "client_secret": self.sec.get("client_secret") or ""}).encode()
-        got = http("POST", env("OIDC_TOKEN_URL"), form, {"Content-Type": "application/x-www-form-urlencoded"})
+        got = http("POST", env("OIDC_TOKEN_URL"), form, {"Content-Type": "application/x-www-form-urlencoded"}, retry=True)
         return got["access_token"]
+
+    def placeholder(self):
+        """The re-signing placeholder's body and UUID. Its id is reserved (file_refusal), and an entry
+        under its UUID is the writer's only with the reconciler's marker and the placeholder's own
+        lookup key: anything else there is not deleted."""
+        with open(TEMPLATE_PATH, encoding="utf-8") as f:
+            template = json.load(f)
+        body = render_entry({"framework": self.fw}, {"id": RESIGN_ID, "name": "train-writer re-signing placeholder",
+                                                    "serviceTypeIdentifier": f"urn:train-writer:resign:{self.fw}"}, template)
+        return body, body["TrustServiceProvider"]["UUID"]
+
+    def owned_placeholder(self, lst, uid):
+        """None when no entry sits at the placeholder's UUID, True when the one there is the writer's,
+        False when it is someone else's."""
+        found = [e for e in live_entries(lst) if e.get("UUID") == uid]
+        if not found:
+            return None
+        return all(is_managed(e, marker(self.fw)) and sti_of(e) == f"urn:train-writer:resign:{self.fw}" for e in found)
 
     def resign(self):
         """D4: re-publish the list when its VC was issued more than TRAIN_WRITER_RESIGN_AFTER seconds
         ago (six days), whether or not a commit changed it. The TSPA signs only on a publication and
         has no call that re-publishes a list as it is, so the writer adds a placeholder entry and
         removes it: two publications, the list as before, an empty list included, and no entry of
-        anyone's rewritten. The placeholder carries the reconciler's marker, so one left by a crash
-        is the next apply's to delete, and is deleted here first. Proven when the list's entries read
-        back as before and the VC's expirationDate moved later."""
+        anyone's rewritten. A placeholder left by a crash is deleted first, on every pass, before the
+        age is even looked at; an entry at the placeholder's UUID that is not the writer's is never
+        deleted, and re-signing is refused while it is there. Proven when the list's entries read back
+        as before and the VC's expirationDate moved later."""
         if os.environ.get("TRAIN_WRITER_RESIGN") != "1":
             return
         api = env("TSPA_URL").rstrip("/") + "/tspa/v1"
+        body, uid = self.placeholder()
+        owned = self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid)
+        if owned is False:
+            log("resign-refused", reason=f"an entry that is not the writer's placeholder sits at its UUID {uid}")
+            return
+        if owned:
+            self.fence()
+            http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers={"Authorization": f"Bearer {self.tspa_token()}"}, raw=True, retry=False)
+            log("resign-placeholder-removed", uuid=uid)
         vc = http("GET", f"{api}/{self.fw}/vc/trust-list")
         issued, expires = datetime.fromisoformat(vc["issuanceDate"]), datetime.fromisoformat(vc["expirationDate"])
         age = (datetime.now(timezone.utc) - issued).total_seconds()
         if age < int(os.environ.get("TRAIN_WRITER_RESIGN_AFTER", str(6 * 86400))):
             return
-        with open(TEMPLATE_PATH, encoding="utf-8") as f:
-            template = json.load(f)
-        body = render_entry({"framework": self.fw}, {"id": RESIGN_ID, "name": "train-writer re-signing placeholder",
-                                                    "serviceTypeIdentifier": f"urn:train-writer:resign:{self.fw}"}, template)
-        uid = body["TrustServiceProvider"]["UUID"]
 
         def entries(lst):
             return json.dumps(sorted((e for e in live_entries(lst) if e.get("UUID") != uid), key=lambda e: e.get("UUID") or ""), sort_keys=True)
@@ -627,10 +791,15 @@ class Writer:
 
         def publish_twice():
             # Read again on every attempt (D13): a write whose answer was lost may have run.
-            if any(e.get("UUID") == uid for e in live_entries(http("GET", f"{api}/{self.fw}/trust-list"))):
+            owned = self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid)
+            if owned is False:
+                raise HTTPFailure(409, f"{api}/{self.fw}/trust-list/tsp/{uid}")
+            self.fence()
+            if owned:
                 http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False)
                 writes.append("DELETE")
             for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
+                self.fence()
                 if not http(method, url, b, auth, raw=True, retry=False):   # 200 with an empty body: the TSPA did not run it
                     raise HTTPFailure(200, url)
                 writes.append(method)
@@ -650,6 +819,11 @@ class Writer:
     def once(self):
         os.makedirs(self.state_dir, exist_ok=True)
         with tempfile.TemporaryDirectory() as work:
+            try:
+                self.fence()   # no checkpoint write, no TSPA write, by a writer that does not hold the lease
+            except NotLeader as e:
+                log("not-leader", holder=HOLDER, reason=str(e))
+                return 0
             state = self.cp.load()
             if state is None:
                 state = self.bootstrap(work)
@@ -660,13 +834,17 @@ class Writer:
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
-                r = self.process(sha, parent, touched, records, work)
+                r, left = self.process(sha, parent, touched, records, work, state.get("outstanding") or {})
                 if r is None:   # D13: not blocked; the checkpoint stays before it, the next pass takes it again
                     pending = True
                     break
                 print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
                 state["commit"] = sha
-                state["blocked"] = {"commit": sha, "step": r["step"]} if r["outcome"] == "failure" else None
+                state["outstanding"] = left
+                if r["outcome"] == "failure":
+                    state["blocked"] = {"commit": sha, "step": r["step"]}
+                elif not (left["trust_list"] or left["components"]):
+                    state["blocked"] = None
                 if r["mapped"]:
                     state["outbox"].append(r)
                 self.cp.save(state)
@@ -696,6 +874,8 @@ def main(argv):
         except HistoryLost as e:   # D15: loud, never a pass that quietly fails for ever
             log("history-lost", error=str(e), limit=WALK_LIMIT)
             return 3
+        except NotLeader as e:     # P1-5: lost the lease mid-pass; nothing more is written
+            log("not-leader", holder=HOLDER, reason=str(e))
         except (HTTPFailure, Transient, urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
             if argv[1] == "once":
                 raise

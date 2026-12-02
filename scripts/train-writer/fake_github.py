@@ -5,14 +5,16 @@ repositories, for the writer's tests. Not a GitHub: only what the writer reads a
   fake_github.py --port N --state DIR --app-key PEM REPO=GITDIR [REPO=GITDIR ...]
 
   GET  /repos/{repo}/commits/{ref}            sha and parents (ref: a branch or a commit)
-  GET  /repos/{repo}/compare/{a}...{b}        files changed from a to b, with GitHub's status words
+  GET  /repos/{repo}/compare/{a}...{b}        files changed from a to b, with GitHub's status words, at most 300 as GitHub lists
   GET  /repos/{repo}/tarball/{sha}            git archive, gzip, under one top directory
   GET  /repos/{repo}/commits/{sha}/pulls      pull requests of DIR/pulls.json whose merge commit is sha
   GET  /repos/{repo}/pulls/{n}                one of them
   GET  /repos/{repo}/installation             with the App's JWT, checked against PEM's public half
   POST /app/installations/{id}/access_tokens  with the App's JWT: a token valid for an hour
-  POST /repos/{repo}/check-runs               with that token: appended to DIR/check-runs.jsonl;
-                                              refused with 502 while DIR/fail-check-runs holds a count > 0
+  POST /repos/{repo}/check-runs               with that token: appended to DIR/check-runs.jsonl with an id;
+                                              refused with 502 while DIR/fail-check-runs holds a count > 0;
+                                              stored and then answered 502 while DIR/lose-check-runs does
+  GET  /repos/{repo}/commits/{sha}/check-runs the check runs stored for that head_sha (check_name filter)
 While DIR/fail-requests holds a count > 0, any request is answered 503 and the count goes down.
 A request carrying an Authorization header that is not a token it issued is refused with 401.
 Every request line is appended to DIR/requests.log (method and path, never a header).
@@ -26,6 +28,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 args = sys.argv[1:]
@@ -111,11 +114,22 @@ class Handler(BaseHTTPRequestHandler):
                         open(fail, "w").write(str(n - 1))
                         return self.send(502, {"message": "Server Error"})
                     body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                    cid = int(time.time() * 1000000)
                     with open(os.path.join(STATE, "check-runs.jsonl"), "a") as f:
-                        f.write(json.dumps({"repo": repo, **body}) + "\n")
-                return self.send(201, {"id": int(time.time() * 1000)})
+                        f.write(json.dumps({"repo": repo, "id": cid, **body}) + "\n")
+                    lose = os.path.join(STATE, "lose-check-runs")
+                    n = int(open(lose).read()) if os.path.exists(lose) else 0
+                    if n > 0:   # stored, but the answer is lost
+                        open(lose, "w").write(str(n - 1))
+                        return self.send(502, {"message": "Server Error"})
+                return self.send(201, {"id": cid})
             if method != "GET":
                 return self.send(404, {"message": "Not Found"})
+            if rest[0] == "commits" and len(rest) == 3 and rest[2] == "check-runs":
+                q = dict(urllib.parse.parse_qsl(self.path.split("?", 1)[1] if "?" in self.path else ""))
+                runs = [json.loads(l) for l in open(os.path.join(STATE, "check-runs.jsonl"))] if os.path.exists(os.path.join(STATE, "check-runs.jsonl")) else []
+                runs = [r for r in runs if r["repo"] == repo and r.get("head_sha") == rest[1] and r.get("name") == q.get("check_name", r.get("name"))]
+                return self.send(200, {"total_count": len(runs), "check_runs": runs})
             if rest[0] == "commits" and len(rest) == 3 and rest[2] == "pulls":
                 pulls = json.load(open(os.path.join(STATE, "pulls.json"))).get(repo, []) if os.path.exists(os.path.join(STATE, "pulls.json")) else []
                 return self.send(200, [p for p in pulls if p.get("merge_commit_sha") == rest[1]])
@@ -127,7 +141,8 @@ class Handler(BaseHTTPRequestHandler):
                 a, b = rest[1].split("...")
                 out = git(repo, "diff", "--no-renames", "--name-status", a, b).decode().splitlines()
                 words = {"A": "added", "M": "modified", "D": "removed", "T": "changed"}
-                return self.send(200, {"files": [{"filename": l.split("\t")[1], "status": words.get(l.split("\t")[0], l.split("\t")[0])} for l in out]})
+                # GitHub lists at most 300 files of a comparison, silently.
+                return self.send(200, {"files": [{"filename": l.split("\t")[1], "status": words.get(l.split("\t")[0], l.split("\t")[0])} for l in out[:300]]})
             if rest[0] == "tarball" and len(rest) == 2:
                 data = git(repo, "archive", "--format=tar.gz", f"--prefix={repo.replace('/', '-')}-{rest[1][:7]}/", rest[1])
                 return self.send(200, raw=data, ctype="application/x-gzip")

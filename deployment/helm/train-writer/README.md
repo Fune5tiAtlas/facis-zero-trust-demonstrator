@@ -58,7 +58,8 @@ digest) like any other.
 | `pollSeconds` | seconds between passes (default 60) |
 | `resign.enabled`, `resign.afterSeconds` | re-sign the list once its VC is older than this (default off, 518400 s); see below |
 | `image.repository`, `image.digest` | the writer's image, by digest |
-| `networkPolicy.{tspa,keycloak,openbao}` | namespace, pod labels and port of each in-cluster destination |
+| `networkPolicy.{tspa,keycloak,openbao}` | namespace, pod labels and port of each in-cluster destination; the TSPA's and Keycloak's pod labels are required (an empty selector, every pod of `ztd-train`, is refused) |
+| `networkPolicy.kubeApi.ports` | the Kubernetes API server's ports the writer may reach (default 443 and 6443) |
 | `networkPolicy.dns` | the cluster DNS's namespace and pod labels |
 | `githubHosts` | the GitHub names the writer may reach |
 

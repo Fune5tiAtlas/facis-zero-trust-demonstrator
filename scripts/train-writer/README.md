@@ -106,6 +106,21 @@ untouched; no secret in any output.
 OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh
 ```
 
+## One writer: the Lease (P1-5)
+
+`Recreate` keeps a second pod from starting while the first runs, but not a pod the cluster believes
+gone that still runs (a partitioned node). The writer therefore holds the Lease
+`train-writer-<framework>` (coordination.k8s.io, created by the chart without a holder; the
+ServiceAccount may only `get` and `update` it). It takes or renews it by a compare-and-swap on its
+`resourceVersion` at the start of every pass and immediately before every TSPA write (each
+`reconcile.sh` and `publish.sh` run, each re-signing write); its duration is 120 s
+(`TRAIN_WRITER_LEASE_SECONDS`), its holder the pod's name. A writer that finds another holder's lease
+unexpired, or loses the swap, writes nothing, neither the list nor the checkpoint (event `not-leader`),
+and tries again next pass. **Limits:** the TSPA accepts no fencing token, so the guarantee holds while
+the clocks of the nodes agree within the lease's duration and no script run or write outlasts it after
+its renewal; a writer paused for longer than that between its renewal and a write could overlap the
+first write of the writer that took over.
+
 ## Limits (D15)
 
 - **One framework per release.** A release writes one framework's list; a second framework is a

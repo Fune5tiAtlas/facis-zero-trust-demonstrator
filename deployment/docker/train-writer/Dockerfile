@@ -8,7 +8,7 @@
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 RUN apk add --no-cache bash curl jq coreutils python3
 WORKDIR /app
-COPY docs/contracts/train-trust-list.v1.schema.json docs/contracts/
+COPY docs/contracts/train-trust-list.v1.schema.json docs/contracts/measurement-record.v1.schema.json docs/contracts/
 COPY scripts/train-trust-list/reconcile.sh scripts/train-trust-list/desired_state.py scripts/train-trust-list/edit.py \
      scripts/train-trust-list/entry.tmpl.json scripts/train-trust-list/
 COPY scripts/train-publish/publish.sh scripts/train-publish/entry.tmpl.json scripts/train-publish/

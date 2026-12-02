@@ -135,6 +135,14 @@ refused() {  # refused WHAT REASON-REGEX: the last install failed, the pod's log
   helm uninstall train-writer -n ztd-train-writer --wait >/dev/null 2>&1 || true
 }
 
+echo "== the egress the chart refuses to render (P2-6)"
+for k in tspa keycloak; do
+  helm template t "$chart" -f "$chart/ci/values.yaml" --set "networkPolicy.$k.podSelector=null" >/dev/null 2>&1 \
+    && fail "rendered with networkPolicy.$k.podSelector empty" || pass "refused: an empty networkPolicy.$k.podSelector (every pod of the namespace)"
+done
+helm template t "$chart" -f "$chart/ci/values.yaml" | grep -A1 'toEntities: \[kube-apiserver\]' | grep -q 'toPorts:' \
+  && pass "the Kubernetes API egress limited to its ports" || fail "the Kubernetes API egress has no port"
+
 echo "== bootstrap refusals"
 install "eclipse-xfsc/facis-zero-trust-demonstrator@main" 90s && fail "installed without the framework file upstream" || refused "without the framework file upstream" "does not exist at"
 install "$upstream@$branch" 90s && fail "installed without the trust list" || refused "without the trust list" "list-missing"
@@ -162,8 +170,12 @@ sa=system:serviceaccount:ztd-train-writer:train-writer
   && [ "$(kubectl auth can-i get configmap/other -n ztd-train-writer --as "$sa" || true)" = no ] \
   && [ "$(kubectl auth can-i create configmaps -n ztd-train-writer --as "$sa" || true)" = no ] \
   && [ "$(kubectl auth can-i get secrets -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i update "lease.coordination.k8s.io/train-writer-$fw" -n ztd-train-writer --as "$sa")" = yes ] \
+  && [ "$(kubectl auth can-i update lease.coordination.k8s.io/other -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i create leases.coordination.k8s.io -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ -n "$(kubectl -n ztd-train-writer get lease "train-writer-$fw" -o jsonpath='{.spec.holderIdentity}')" ] \
   && [ "$(kubectl auth can-i delete "configmap/train-writer-$fw" -n ztd-train-writer --as "$sa" || true)" = no ] \
-  && pass "the ServiceAccount gets and updates its checkpoint, nothing else" || fail "RBAC"
+  && pass "the ServiceAccount gets and updates its checkpoint and its Lease (held by the writer), nothing else" || fail "RBAC"
 
 echo "== egress and ingress"
 pod=$(kubectl -n ztd-train-writer get pod -l app.kubernetes.io/name=train-writer -o jsonpath='{.items[0].metadata.name}')

@@ -50,6 +50,11 @@ spec:
             dns:
               - matchPattern: "*"
     - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            {{- range .Values.networkPolicy.kubeApi.ports }}
+            - {port: {{ . | quote }}, protocol: TCP}
+            {{- end }}
     - toFQDNs:
         {{- range .Values.githubHosts }}
         - matchName: {{ . | quote }}
