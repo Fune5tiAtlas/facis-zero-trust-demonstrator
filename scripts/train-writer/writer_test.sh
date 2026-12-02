@@ -470,6 +470,15 @@ last_receipt | jq -e '.outcome == "failure" and .step == "record-refused" and (.
 git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
 [ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the revert: $(last_receipt | jq -c .measurements)"
 
+echo "== only the lookup key changes (P2-4)"
+for f in gateway.json gateway.previous.json; do
+  jq '.serviceTypeIdentifier = "spiffe://zone-b.trust.facis.cloud/gateway-v2"' "$g/$f" > "$work/sti.json" && cp "$work/sti.json" "$g/$f"
+done
+ucommit "The gateway's lookup key changes, its values do not"
+[ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway-v2 ] \
+  && [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-5)" "$(hex value-8)")" ] && last_receipt | jq -e '.outcome == "success"' >/dev/null \
+  && pass "the entry's lookup key follows the records, its values unchanged" || fail "lookup key: $(last_receipt | jq -c .measurements)"
+
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)
 for i in $(seq 1 201); do git -C "$work/upstream" commit -q --allow-empty -m "Filler $i"; done

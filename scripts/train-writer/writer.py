@@ -539,8 +539,10 @@ class Writer:
         # added (publish: a union), then, when the entry holds a value or digest neither record names,
         # it is pruned to exactly the target (prune --keep). No value a record names is withdrawn at
         # any step, even for a moment.
+        # A lookup key that changed is a write too: publishing the current record sets the records' key.
         steps = [("publish", r, None) for r in (cur, prev)
-                 if r and (have is None or r["measurement"]["value"] not in have[0] or r["image"].split("@", 1)[-1] not in have[1])]
+                 if r and (have is None or r["measurement"]["value"] not in have[0] or r["image"].split("@", 1)[-1] not in have[1]
+                           or (r is cur and have[2] != want[2]))]
         if have and not (have[0] <= want[0] and have[1] <= want[1]):
             steps.append(("prune", cur, prev))
         for action, rec, keep in steps:
