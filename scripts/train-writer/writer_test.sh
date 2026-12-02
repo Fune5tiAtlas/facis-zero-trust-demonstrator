@@ -479,6 +479,18 @@ ucommit "The gateway's lookup key changes, its values do not"
   && [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-5)" "$(hex value-8)")" ] && last_receipt | jq -e '.outcome == "success"' >/dev/null \
   && pass "the entry's lookup key follows the records, its values unchanged" || fail "lookup key: $(last_receipt | jq -c .measurements)"
 
+echo "== a definitive HTTP refusal to the writer's own read (P2-5)"
+# The empty framework's list is gone (404) when a record of that framework is committed.
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/trust-list"
+mkdir -p "$work/upstream/deployment/train/measurements/$efw/zone-b"
+rec 12 > "$work/upstream/deployment/train/measurements/$efw/zone-b/gateway.json"
+git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "A record for a framework whose list is gone"
+estate() { kubectl -n ztd-train-writer get configmap "train-writer-$efw" -o jsonpath='{.data.state\.json}'; }
+rc=0; wfw=$efw writer || rc=$?
+[ "$rc" = 0 ] && last_receipt | jq -e '.outcome == "failure" and .step == "http-404"' >/dev/null \
+  && [ "$(estate | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "a 404 from the TSPA: a failure receipt naming it, the framework blocked, the pass completed" || fail "404: rc $rc, $(last_receipt), $(tail -3 "$work/writer.err")"
+
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)
 for i in $(seq 1 201); do git -C "$work/upstream" commit -q --allow-empty -m "Filler $i"; done

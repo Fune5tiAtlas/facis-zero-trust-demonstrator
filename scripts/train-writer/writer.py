@@ -556,7 +556,7 @@ class Writer:
 
     def process(self, sha, parent, touched, records, work):
         """The commit's receipt, or None when a transport failure outlasted its retries (pending)."""
-        event, results = None, []
+        event, results, meta, why = None, [], None, "the change metadata was not read"
         try:
             meta, why = self.metadata(sha)
             if touched:
@@ -578,6 +578,11 @@ class Writer:
                     log("measurement-failed", commit=sha, **results[-1])
                     return self.receipt(sha, "failure", results[-1]["outcome"], event, meta, why, results)
         except Exception as e:
+            if isinstance(e, HTTPFailure) and not transient(e):
+                # A definitive answer (a 4xx other than 429) to one of the writer's own calls: a
+                # refusal like any other (D13), a failure receipt and the framework blocked.
+                log("apply-failed", commit=sha, step=f"http-{e.status}", detail=str(e))
+                return self.receipt(sha, "failure", f"http-{e.status}", event, meta, why, results)
             if not transient(e):
                 raise
             log("pending", commit=sha, error=str(e))
