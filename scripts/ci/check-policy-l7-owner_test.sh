@@ -7,8 +7,11 @@
 # zone-policy); a dns rule passes; the channel modes' hops pass with their owner; the composed render of
 # each zone passes, and fails with two owners on one path, with a hop out of the mesh in a channel mode,
 # or with an HTTP upstream port behind a TLS upstream; both sides of the entry hop are one path in zone B,
-# and rules are matched as one path by selector containment, pairwise, never chained (5d, 5e); the clean
-# renderings and the committed zone files pass. Every input is written to a temporary directory.
+# and rules are matched as one path by selector containment, pairwise, never chained (5d, 5e); the
+# attested ingress's upstream Service fails on a port or target that differs, a named target, other pods,
+# or, in a composed render, its absence, and is a SKIP line elsewhere, and a port whose appProtocol (read
+# before its name, as Istio does) or UDP protocol does not match the upstream protocol (5f); the clean renderings and the
+# committed zone files pass. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -319,6 +322,82 @@ expect_fails "rules in different namespaces are not merged" 0 0 'paths: 0 Cilium
   --manifest paths "$work/paths/other-namespace.yaml"
 expect_fails "rules on different ports are not merged" 0 0 'paths: 0 Cilium objects, 2 allow-matrix policies' '' \
   --manifest paths "$work/paths/other-port.yaml"
+
+# 5f. The attested ingress's upstream Service in zone B's composed render (ztd-edge, 8443 -> 8443, tls):
+# a port whose target differs or is named fails, one without targetPort passes; a Service without the
+# policy's port fails, and one selecting other pods; missing from a composed render (--composition) the
+# upstream fails, missing from any other rendering (--manifest) it is a SKIP line and passes; a TCP port
+# named opaque with appProtocol tcp is a tcp port of the mesh.
+mkdir -p "$work/upstream"
+# upstream_case <case> <one python statement on the Service document `svc`>
+upstream_case() {
+  mkdir -p "$work/upstream/$1"
+  plant "$cb/ztd-edge.yaml" "$work/upstream/$1/ztd-edge.yaml" '
+for svc in named("Service", "ztd-edge"):
+    '"$2"'
+    planted = True'
+  cp "$cb/ztd-atls-gateway.yaml" "$work/upstream/$1/ztd-atls-gateway.yaml"
+}
+upstream_case target 'svc["spec"]["ports"][0]["targetPort"] = 9443'
+expect "an upstream Service port whose targetPort differs fails, naming the Service, the port and its target" 1 \
+  'ztd-atls-gateway-upstream: the upstream Service ztd-m3-b/ztd-edge port 8443 targets 9443, not the port 8443 the policy opens' \
+  --composition composed "$work/upstream/target/ztd-atls-gateway.yaml" "$work/upstream/target/ztd-edge.yaml"
+upstream_case named 'svc["spec"]["ports"][0]["targetPort"] = "https"'
+expect "an upstream Service port with a named targetPort fails" 1 \
+  "the upstream Service ztd-m3-b/ztd-edge port 8443 has the named target port 'https', cannot be compared" \
+  --composition composed "$work/upstream/named/ztd-atls-gateway.yaml" "$work/upstream/named/ztd-edge.yaml"
+upstream_case untargeted 'svc["spec"]["ports"][0].pop("targetPort")'
+expect "an upstream Service port without targetPort passes" 0 'composed: .*ztd-atls-gateway-upstream \(entry-to-upstream\): sidecar' \
+  --composition composed "$work/upstream/untargeted/ztd-atls-gateway.yaml" "$work/upstream/untargeted/ztd-edge.yaml"
+upstream_case portless 'svc["spec"]["ports"][0].update({"port": 9443, "targetPort": 9443})'
+expect "an upstream Service without the policy's port fails, naming its ports" 1 \
+  'the upstream Service ztd-m3-b/ztd-edge has no port 8443 \(its ports: 9443\)' \
+  --composition composed "$work/upstream/portless/ztd-atls-gateway.yaml" "$work/upstream/portless/ztd-edge.yaml"
+upstream_case other-pods 'svc["spec"]["selector"] = {"app.kubernetes.io/name": "ztd-other"}'
+expect "an upstream Service selecting other pods fails, naming the Service and the policy" 1 \
+  'ztd-atls-gateway NetworkPolicy ztd-m3-b/ztd-atls-gateway-upstream: Service ztd-m3-b/ztd-edge does not select the pods the upstream policy opens' \
+  --composition composed "$work/upstream/other-pods/ztd-atls-gateway.yaml" "$work/upstream/other-pods/ztd-edge.yaml"
+expect "an upstream outside a rendering is a SKIP line and passes" 0 \
+  '^SKIP alone: ztd-atls-gateway NetworkPolicy ztd-m3-b/ztd-atls-gateway-upstream: upstream ztd-m3-b/ztd-edge is not in the rendering' \
+  --manifest alone "$cb/ztd-atls-gateway.yaml"
+expect "an upstream missing from a composed render fails" 1 \
+  'FAIL composed: ztd-atls-gateway NetworkPolicy ztd-m3-b/ztd-atls-gateway-upstream: the upstream Service ztd-m3-b/ztd-edge is not in the composed render' \
+  --composition composed "$cb/ztd-atls-gateway.yaml"
+upstream_case opaque 'svc["spec"]["ports"][0].update({"name": "opaque", "appProtocol": "tcp"})'
+plant "$cb/ztd-atls-gateway.yaml" "$work/upstream/opaque/ztd-atls-gateway.yaml" '
+for d in named("NetworkPolicy", "ztd-atls-gateway-upstream"):
+    d["metadata"]["annotations"]["ztd.facis.io/upstream-protocol"] = "tcp"
+    planted = True'
+expect "a TCP port named opaque with appProtocol tcp passes the protocol rule" 0 \
+  'composed: .*ztd-atls-gateway-upstream \(entry-to-upstream\): sidecar' \
+  --composition composed "$work/upstream/opaque/ztd-atls-gateway.yaml" "$work/upstream/opaque/ztd-edge.yaml"
+upstream_case https 'svc["spec"]["ports"][0].update({"name": "opaque", "appProtocol": "https"})'
+expect "a port with appProtocol https is a tls port of the mesh" 0 \
+  'composed: .*ztd-atls-gateway-upstream \(entry-to-upstream\): sidecar' \
+  --composition composed "$work/upstream/https/ztd-atls-gateway.yaml" "$work/upstream/https/ztd-edge.yaml"
+# Istio reads appProtocol before the port name: a port named tcp-… whose appProtocol is https or tls
+# is not a tcp port of the mesh, and one named tls-… whose appProtocol is tcp is not a tls port.
+tcp_policy() { # <case>: the attested ingress's rendering with the upstream protocol tcp
+  plant "$cb/ztd-atls-gateway.yaml" "$work/upstream/$1/ztd-atls-gateway.yaml" '
+for d in named("NetworkPolicy", "ztd-atls-gateway-upstream"):
+    d["metadata"]["annotations"]["ztd.facis.io/upstream-protocol"] = "tcp"
+    planted = True'
+}
+for app in https tls; do
+  upstream_case "tcp-$app" 'svc["spec"]["ports"][0].update({"name": "tcp-x", "appProtocol": "'"$app"'"})'
+  tcp_policy "tcp-$app"
+  expect "a port named tcp-x with appProtocol $app is not a tcp port of the mesh" 1 \
+    "the upstream Service ztd-m3-b/ztd-edge port 8443 is named 'tcp-x' \\(appProtocol $app\\), not a tcp port of the mesh" \
+    --composition composed "$work/upstream/tcp-$app/ztd-atls-gateway.yaml" "$work/upstream/tcp-$app/ztd-edge.yaml"
+done
+upstream_case tls-tcp 'svc["spec"]["ports"][0].update({"name": "tls-x", "appProtocol": "tcp"})'
+expect "a port named tls-x with appProtocol tcp is not a tls port of the mesh" 1 \
+  "the upstream Service ztd-m3-b/ztd-edge port 8443 is named 'tls-x' \\(appProtocol tcp\\), not a tls port of the mesh" \
+  --composition composed "$work/upstream/tls-tcp/ztd-atls-gateway.yaml" "$work/upstream/tls-tcp/ztd-edge.yaml"
+upstream_case udp 'svc["spec"]["ports"][0].update({"name": "tls-x", "protocol": "UDP"})'
+expect "a UDP port named tls-x is not a tls port of the mesh" 1 \
+  "the upstream Service ztd-m3-b/ztd-edge port 8443 is named 'tls-x' \\(protocol UDP\\), not a tls port of the mesh" \
+  --composition composed "$work/upstream/udp/ztd-atls-gateway.yaml" "$work/upstream/udp/ztd-edge.yaml"
 
 # 6. The clean renderings, and the committed zone files and the CI zone file.
 expect "the clean renderings pass, listing each owner" 0 \

@@ -17,14 +17,21 @@ checked for `ingress.peerIdentity` and its evidence verified by the zone's cmcd,
 forwarded as it is, bytes intact, to `ingress.upstream` (`name` is both the Service dialled and the
 pods' `app.kubernetes.io/name` label of the network lane; `port` the port of both), whose own rules
 must admit this release's identity (`<trust domain>/ns/<namespace>/sa/atls-gateway`). The upstream's
-Service port must be opaque to the sidecar: a TCP port (name `tcp-…`, or `appProtocol: tcp`) or a TLS port
-(name `tls-…` or `https…`), never an HTTP one (`http…`, `grpc…`, `appProtocol: http`): the bytes carry the
+Service port must be opaque to the sidecar: a TCP port (`tcp`, `tcp-…`) or a TLS port (`tls`, `tls-…`,
+`https`, `https-…`), by its `appProtocol` when set (it decides over the name, as in Istio) and by its name
+otherwise, never an HTTP one (`http…`, `grpc…`, `appProtocol: http`): the bytes carry the
 peer zone's Host header, and an HTTP port would make the ingress's sidecar route by that header; a TLS
 port is never decrypted by the sidecar. `ingress.upstream.protocol` says which the upstream is, `tcp`
 (default; plain streams) or `tls` (the peer's TLS end to end, as for the Connector's entry behind the
 channel, [Interface for the routing](../../../docs/atls-gateway.md#interface-for-the-routing)); the
 `<name>-upstream` policy carries it (`ztd.facis.io/upstream-protocol`) and the composed render of a zone
-checks it against the upstream's Service. Mesh mutual TLS
+checks it against the upstream's Service (`scripts/ci/check-policy-l7-owner.sh`): the Service must select
+the pods named `name`, and one of its ports must be `port` with a `targetPort` equal to it (an absent
+`targetPort` counts as equal). Since `appProtocol` decides, a port named `tcp-…` with
+`appProtocol: https` is a TLS port, not a TCP one; a UDP port is neither. A
+Service whose `targetPort` is named cannot be compared and is refused, so an application service
+(deployment/helm/application-service, `targetPort: http`) cannot be this upstream. An upstream Service
+missing from a zone's composed render fails the check; the chart's own CI renders report it as not checked. Mesh mutual TLS
 is off on the entry's port only (`<name>-tls`: the channel's own TLS 1.3 and attestation take its
 place); `<name>-public` admits that port; `<name>-entry` is the network lane from
 `ingress.sourceRanges`; `<name>-upstream` the lane to the upstream. A LoadBalancer Service also carries

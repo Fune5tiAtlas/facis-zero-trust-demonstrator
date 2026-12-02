@@ -36,11 +36,18 @@
 #     the protocol, and selectors that overlap on different keys without containing each other;
 #   - a release in a channel mode (a route policy annotated ztd.facis.io/connector-mode) that renders a
 #     hop leaving the mesh, gateway-to-peer or outside-to-entry, naming the release and the policy;
-#   - an attested ingress whose upstream protocol (ztd.facis.io/upstream-protocol, tcp or tls) does not
-#     match the upstream Service's port in the same rendering: tcp-… for tcp, tls-… or https… for tls,
-#     never with appProtocol http.
+#   - an attested ingress whose upstream (the app.kubernetes.io/name of its -upstream policy's egress peer)
+#     has a Service in the same rendering, in the policy's namespace, that does not select those pods, has
+#     no port equal to the policy's port, or whose matching port's targetPort differs from it or is named
+#     (an absent targetPort counts as equal), or whose port does not match the upstream protocol
+#     (ztd.facis.io/upstream-protocol), read as Istio reads it: a TCP port whose appProtocol, or without
+#     one whose name, is tcp or tcp-… for tcp, tls, tls-…, https or https-… for tls (appProtocol decides
+#     over the name: tcp-x with appProtocol https is not a tcp port; UDP never). An upstream Service missing
+#     from a zone's composed render fails; missing from any other rendering (a gateway chart's own CI
+#     render, --manifest) it is reported as a SKIP line, not checked, and does not fail.
 # Each finding names the zone file, the release, the policy's kind, namespace and name, and what it found.
-# On success it lists every rendered allow-matrix policy with its owner.
+# On success it lists every rendered allow-matrix policy with its owner. SKIP lines name what was not
+# checked; they are printed whatever the result.
 # Besides the zone files, it checks the composed render of each zone of the attested-channel composition
 # (deployment/helm/ztd/ci/composition/, render_composition of scripts/ci/render-zones.sh): the zone's
 # releases, the attested gateway and the Connector gateway beside it.
@@ -52,6 +59,8 @@
 #       the zone files given, or by default the shipped ones and the CI zone file
 #   scripts/ci/check-policy-l7-owner.sh --manifest <label> <rendered-file>...
 #       check rendered manifests as they stand, named <label> in the report (the test uses it)
+#   scripts/ci/check-policy-l7-owner.sh --composition <label> <rendered-file>...
+#       the same, checked as a zone's composed render (an upstream Service missing from them fails)
 #
 # Exit status: 0 when no Cilium object sends traffic to Cilium's L7 proxy and every allow-matrix policy
 # names its owner,
@@ -66,12 +75,14 @@ umbrella=$root/deployment/helm/ztd
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# scan <label> <file>...: one FAIL line per finding and one OWNER line per allow-matrix policy on
-# stdout, then a summary line "<n> Cilium objects, <m> allow-matrix policies"; exit 1 on a finding.
+# scan <label> <render kind> <file>...: one FAIL line per finding, one OWNER line per allow-matrix
+# policy and one SKIP line per upstream not checked on stdout, then a summary line "<n> Cilium objects,
+# <m> allow-matrix policies"; exit 1 on a finding. The render kind is composition (a zone's composed
+# render: an upstream Service missing from it fails) or rendering (any other: it is a SKIP).
 scan() {
   python3 - "$@" <<'PY'
 import sys, yaml
-label, files = sys.argv[1], sys.argv[2:]
+label, RENDER, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 CILIUM = {"CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
 ENVOY = {"CiliumEnvoyConfig", "CiliumClusterwideEnvoyConfig"}
 L7 = ("http", "kafka", "l7", "l7proto")
@@ -212,39 +223,84 @@ for i, k1 in enumerate(keys):
                   "overlap (one selector contains the other at both ends) and have more than one L7 owner: "
                   + ", ".join(f"{who} says {o!r}" for o, who in owners + paths[k2]))
             bad += 1
+# The attested ingress's upstream (D4 of the composition): the egress rule's peer names it by
+# app.kubernetes.io/name; its Service, of that name in the policy's namespace, must select those pods,
+# have a port equal to the policy's port whose targetPort is that port too (absent: equal, as Kubernetes
+# defaults it), and be opaque to the sidecar. A Service missing from the rendering fails a composed
+# render and is reported as SKIP otherwise.
+# The port's protocol is read as Istio reads it: a UDP port is never one of the mesh's; appProtocol, when
+# set, decides alone, and the port name only without it; of either, the part before the first "-".
+def opaque(want, sp):
+    if str(sp.get("protocol") or "TCP").upper() != "TCP":
+        return False
+    app = sp.get("appProtocol")
+    declared = str(app if app is not None else sp.get("name") or "").lower().split("-", 1)[0]
+    return declared == "tcp" if want == "tcp" else declared in ("tls", "https")
 for release, name, kind, ns, a, spec in routes:
     want = a.get("ztd.facis.io/upstream-protocol")
     if kind != "NetworkPolicy" or not want:
         continue
     for rule in spec.get("egress") or []:
+        ports = sorted({str((p or {}).get("port")) for p in (rule or {}).get("ports") or []})
         for peer in (rule or {}).get("to") or []:
             upstream = (((peer or {}).get("podSelector") or {}).get("matchLabels") or {}).get("app.kubernetes.io/name")
-            ports = {str((p or {}).get("port")) for p in (rule or {}).get("ports") or []}
-            for svc in services:
-                m = svc.get("metadata") or {}
-                if m.get("name") != upstream or m.get("namespace") != ns:
+            if not upstream:
+                print(f"FAIL {label}: {release} {name}: an upstream peer without app.kubernetes.io/name, the upstream cannot be checked")
+                bad += 1
+                continue
+            found = [v for v in services if (v.get("metadata") or {}).get("name") == upstream
+                     and (v.get("metadata") or {}).get("namespace") == ns]
+            if not found:
+                if RENDER == "composition":
+                    print(f"FAIL {label}: {release} {name}: the upstream Service {ns}/{upstream} is not in the composed render")
+                    bad += 1
+                else:
+                    print(f"SKIP {label}: {release} {name}: upstream {ns}/{upstream} is not in the rendering")
+                continue
+            svc = found[0]
+            if ((svc.get("spec") or {}).get("selector") or {}).get("app.kubernetes.io/name") != upstream:
+                print(f"FAIL {label}: {release} {name}: Service {ns}/{upstream} does not select the pods the upstream policy opens "
+                      f"(app.kubernetes.io/name {upstream})")
+                bad += 1
+                continue
+            sports = (svc.get("spec") or {}).get("ports") or []
+            for port in ports:
+                match = [sp for sp in sports if isinstance(sp, dict) and str(sp.get("port")) == port]
+                if not match:
+                    print(f"FAIL {label}: {release} {name}: the upstream Service {ns}/{upstream} has no port {port} "
+                          f"(its ports: {', '.join(str((sp or {}).get('port')) for sp in sports) or 'none'})")
+                    bad += 1
                     continue
-                for sp in (svc.get("spec") or {}).get("ports") or []:
-                    if str(sp.get("port")) not in ports:
-                        continue
-                    pname, app = str(sp.get("name") or ""), str(sp.get("appProtocol") or "")
-                    ok = (pname.startswith("tcp") if want == "tcp" else pname.startswith(("tls", "https"))) \
-                        and not app.startswith(("http", "grpc"))
-                    if not ok:
+                for sp in match:
+                    target = sp.get("targetPort")
+                    if target is not None and not str(target).isdigit():
+                        print(f"FAIL {label}: {release} {name}: the upstream Service {ns}/{upstream} port {port} has the named "
+                              f"target port {target!r}, cannot be compared with the port the policy opens")
+                        bad += 1
+                    elif target is not None and str(target) != port:
+                        print(f"FAIL {label}: {release} {name}: the upstream Service {ns}/{upstream} port {port} targets "
+                              f"{target}, not the port {port} the policy opens")
+                        bad += 1
+                    if not opaque(want, sp):
+                        pname, app = str(sp.get("name") or ""), str(sp.get("appProtocol") or "")
+                        proto = str(sp.get("protocol") or "TCP")
+                        notes = ([f"protocol {proto}"] if proto.upper() != "TCP" else []) + ([f"appProtocol {app}"] if app else [])
+                        noted = " (" + ", ".join(notes) + ")" if notes else ""
                         print(f"FAIL {label}: {release} {name}: the upstream Service {ns}/{upstream} port {sp.get('port')} "
-                              f"is named {pname!r}{f' (appProtocol {app})' if app else ''}, not a {want} port of the mesh")
+                              f"is named {pname!r}{noted}, not a {want} port of the mesh")
                         bad += 1
 print(f"{cilium} Cilium objects, {matrix} allow-matrix policies")
 sys.exit(1 if bad else 0)
 PY
 }
 
-# report <label> <mode text> <file>...: prints the findings, or the owners and a summary line; status of scan
+# report <label> <render kind> <mode text> <file>...: prints the findings and the upstreams not checked,
+# or the owners and a summary line; status of scan
 report() {
-  local label=$1 what=$2 out rc
-  shift 2
-  out=$(scan "$label" "$@"); rc=$?
-  grep '^FAIL' <<<"$out"
+  local label=$1 render=$2 what=$3 out rc
+  shift 3
+  out=$(scan "$label" "$render" "$@"); rc=$?
+  grep -E '^(FAIL|SKIP)' <<<"$out"
   if [ $rc -eq 0 ]; then
     grep '^OWNER' <<<"$out" | sed 's/^OWNER /  /'
     echo "$label$what: $(tail -1 <<<"$out"), none sends traffic to Cilium's L7 proxy, every allow-matrix policy names its L7 owner"
@@ -252,10 +308,11 @@ report() {
   return $rc
 }
 
-if [ "${1:-}" = --manifest ]; then
-  [ $# -ge 3 ] || { echo "usage: $0 --manifest <label> <rendered-file>..." >&2; exit 2; }
+if [ "${1:-}" = --manifest ] || [ "${1:-}" = --composition ]; then
+  [ $# -ge 3 ] || { echo "usage: $0 --manifest|--composition <label> <rendered-file>..." >&2; exit 2; }
+  render=rendering; [ "$1" = --manifest ] || render=composition
   label=$2; shift 2
-  report "$label" "" "$@"
+  report "$label" "$render" "" "$@"
   exit $?
 fi
 case ${1:-} in -*) echo "unknown option: $1" >&2; exit 2;; esac
@@ -273,7 +330,7 @@ for zone in "${zones[@]}"; do
     echo "FAIL $label: $render_error"
     failures=$((failures + 1)); continue
   fi
-  report "$label" " (mesh.mode $render_mode, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
+  report "$label" rendering " (mesh.mode $render_mode, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
 done
 # The composed render of each zone of the attested-channel composition: the releases of the zone with
 # the attested gateway and the Connector gateway beside it, checked together (one owner per path).
@@ -283,7 +340,7 @@ for zone in ${compositions[@]+"${compositions[@]}"}; do
     echo "FAIL $label: $render_error"
     failures=$((failures + 1)); continue
   fi
-  report "$label" " (composition, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
+  report "$label" composition " (composition, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
 done
 # The two gateway charts, one rendering per role (their CI values and each variant layered on them):
 # the Connector's zone gateway and the attested-channel gateway annotate their hops the same way; and
@@ -300,7 +357,7 @@ for chart in connector-gateway atls-gateway application-service; do
     if ! helm template "$chart" "$gw" -n "$ns" -f "$gw/ci/values.yaml" ${extra[@]+"${extra[@]}"} >"$work/$chart.yaml" 2>"$work/gateway.err"; then
       echo "FAIL $label: $(head -1 "$work/gateway.err")"; failures=$((failures + 1)); continue
     fi
-    report "$label" " ($chart)" "$work/$chart.yaml" || failures=$((failures + 1))
+    report "$label" rendering " ($chart)" "$work/$chart.yaml" || failures=$((failures + 1))
   done
 done
 if [ "$failures" -gt 0 ]; then
