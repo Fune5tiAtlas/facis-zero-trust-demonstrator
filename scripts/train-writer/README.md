@@ -134,17 +134,20 @@ request, connection, sending and the whole answer included, is abandoned at `T` 
 the writer's call bounds the request as a whole, a server answering drop by drop included). A writer
 refuses to start unless `L` > `S` + `T` + `P`.
 
-**The guarantee, exactly.** This is **mutual exclusion by lease, not fencing**. A renewal at *r* lets the
-writer start sends until *r* + `L` − `S` − `T` − `P`; another writer takes the Lease only when its own
-clock reads at least *r* + `L`. The TSPA therefore never receives two writers' requests in overlap,
-**provided**:
+**The guarantee, exactly.** This is **mutual exclusion by lease, not fencing**. A renewal at local time
+*r* (stamped into the Lease as its renewal time) lets the writer check the deadline until
+*r* + `L` − `S` − `T` − `P`; with a stall of at most `P` after the check, every request is sent by
+*r* + `L` − `S` − `T`, and with (3) it is executed or discarded at the TSPA by *r* + `L` − `S`, all on
+this writer's clock. Another writer takes the Lease only when its own clock reads at least *r* + `L`;
+with (1), that is not before *r* + `L` − `S` on this writer's clock. So the TSPA never executes two
+writers' requests in overlap, **provided**:
 
 1. no two nodes' clocks differ by more than `S`;
 2. the writer process is not suspended for longer than `P` between a deadline check and the send it
    guards;
-3. the TSPA executes or discards every request within `T` of receiving it. A client that gives up at
-   `T` does not cancel a request the server is still executing: abandoning it on the client side alone
-   is not enough.
+3. the TSPA executes or discards every request within `T` of the writer **sending** it, network
+   transit included. A request held in transit, or queued at the server, past `T` is outside the
+   guarantee: a client that gives up at `T` cancels nothing at the server.
 
 A clock that jumps, a longer stall, or a TSPA that holds a request longer than `T` falls outside the
 guarantee. **The only complete fix is fencing at the TSPA** (a version or precondition on its writes,
@@ -166,15 +169,24 @@ protected twice: by the renewal immediately before them and by the ConfigMap's o
   and the writer bootstraps at the head, which refuses until the measurement entries follow the
   records there too (`publish.sh`, by hand). The skipped commits get no receipt.
 
-- **The checkpoint's size.** It is one ConfigMap (1 MiB at most). A measurement record over 16 KiB and
-  a framework file over 256 KiB are refused, so what an outstanding item stores stays bounded. Before
-  a commit is processed, the checkpoint it could leave is estimated (now, plus one receipt of 8 KiB,
-  plus 16 KiB for each component it brings that is not already outstanding); over 256 KiB
-  (`TRAIN_WRITER_CHECKPOINT_LIMIT`), or with 100 receipts undelivered (`TRAIN_WRITER_OUTBOX_LIMIT`), the
-  commit is not processed: a failure receipt `checkpoint-full` and an error on every pass, until
-  deliveries or the outstanding work make room. Never held back: the retries of outstanding work, and
-  a commit that only works on what is outstanding (it can only shrink the checkpoint). A checkpoint
-  over 900 KiB is never written.
+- **The checkpoint's size, by counts.** It is one ConfigMap (1 MiB at most). A measurement record over
+  16 KiB (as a file, and serialised as the checkpoint stores it) and a framework file over 256 KiB are
+  refused. At most 24 components may be outstanding (`TRAIN_WRITER_OUTSTANDING_LIMIT`), each keeping
+  one record; at most 40 receipts may wait for delivery (`TRAIN_WRITER_OUTBOX_LIMIT`; a resolved
+  outstanding item may add one more), each stored in at most 8 KiB (past that its measurements keep
+  only zone, component and outcome, as many as fit, and its other strings are cut to 256 characters;
+  the full receipt is in the log). So the checkpoint is at most
+  24 × (16 KiB + its key) + 41 × 8 KiB + the rest (< 2 KiB) < 720 KiB, under the 900 KiB above which
+  it is never written. A commit is processed only if, were every component it brings to fail, the
+  outstanding components would stay within 24 (one already outstanding does not count again), and only
+  while fewer than 40 receipts wait; otherwise it is not processed, gets a failure receipt
+  `checkpoint-full`, and the writer logs an error on every pass.
+- **A refused commit holds back the later ones.** Commits are applied strictly in order, so a commit
+  refused for capacity holds back every later one, even one that would have cleared outstanding work:
+  applying commits around it would be riskier for a trust list. While it waits, the outstanding work is
+  still retried on every pass. To clear it: fix what makes the TSPA refuse the outstanding writes (the
+  retries then empty the list and the waiting commits go through in order), or deliberately raise
+  `TRAIN_WRITER_OUTSTANDING_LIMIT` (keeping the sum above under 900 KiB), or let the outbox drain.
 
 ## OpenBao access (D7)
 

@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
-"""In-memory probes of writer.http, the writer's one HTTP call (README, "One writer"):
+"""In-memory probes of the writer (README, "One writer", "Limits"):
 
-  1. a server that answers drop by drop (one byte every 0.25 s, 40 bytes) is abandoned at the call's
-     timeout, the whole answer included, not after a socket timeout per drop;
-  2. a write whose deadline has passed is not sent at all (the server sees no request).
+  1. its HTTP call abandons a server that answers drop by drop (one byte every 0.25 s, 40 bytes) at the
+     call's timeout, the whole answer included, and closes the connection: the server's next drop fails;
+  2. a write whose deadline passes while the call is held between connecting and sending (a stall,
+     played by a slow connect) is never sent: the server sees no request;
+  3. a write before its deadline is sent;
+  4. a receipt is bounded (RECEIPT_LIMIT) however many measurements it carries.
 
   python3 scripts/train-writer/http_probe_test.py
 """
+import json
 import os
 import sys
 import threading
@@ -16,14 +20,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import writer  # noqa: E402
 
-seen = []
+seen, drip = [], {"closed_at": None}
 
 
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *a):
         pass
 
-    def do_GET(self):   # the slow drip
+    def do_GET(self):   # the slow drip; notes when the client has closed the connection
         self.send_response(200)
         self.send_header("Content-Length", "40")
         self.end_headers()
@@ -33,7 +37,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 time.sleep(0.25)
         except (BrokenPipeError, ConnectionResetError):
-            pass
+            drip["closed_at"] = time.monotonic()
 
     def do_PUT(self):
         seen.append(self.path)
@@ -55,28 +59,52 @@ def check(ok, what):
     failures += 0 if ok else 1
 
 
+def outcome(fn):
+    try:
+        fn()
+        return "done"
+    except TimeoutError:
+        return "timeout"
+    except writer.NotLeader:
+        return "refused"
+    except Exception as e:   # noqa: BLE001
+        return f"{type(e).__name__}: {e}"
+
+
 start = time.monotonic()
-try:
-    writer.http("GET", f"{base}/drip", raw=True, retry=False, timeout=2)
-    outcome = "answered"
-except TimeoutError:
-    outcome = "timeout"
-except Exception as e:   # noqa: BLE001
-    outcome = f"{type(e).__name__}: {e}"
+got = outcome(lambda: writer.http("GET", f"{base}/drip", raw=True, retry=False, timeout=2))
 took = time.monotonic() - start
-check(outcome == "timeout" and took < 3, f"a 10 s drip abandoned at the 2 s timeout ({outcome} after {took:.1f} s)")
+time.sleep(1)   # the server's next drops, after the client gave up
+closed = drip["closed_at"] is not None and drip["closed_at"] - start < 3.5
+check(got == "timeout" and took < 2.5, f"a 10 s drip abandoned at the 2 s timeout ({got} after {took:.1f} s)")
+check(closed, "the connection closed with the call: the server's next drop fails")
 
-try:
-    writer.http("PUT", f"{base}/write", {}, retry=False, timeout=2, deadline=time.monotonic() - 1)
-    outcome = "sent"
-except writer.NotLeader:
-    outcome = "refused"
-except Exception as e:   # noqa: BLE001
-    outcome = f"{type(e).__name__}: {e}"
-check(outcome == "refused" and not seen, f"a write past its deadline not sent ({outcome}; the server saw {len(seen)} request(s))")
+# A stall between connecting and sending, longer than what is left before the deadline.
+original = writer.HTTPConnection.connect
 
-writer.http("PUT", f"{base}/write", {}, retry=False, timeout=2, deadline=time.monotonic() + 5)
-check(seen == ["/write"], "a write before its deadline is sent")
+
+def slow_connect(self):
+    original(self)
+    time.sleep(1.0)
+
+
+writer.HTTPConnection.connect = slow_connect
+got = outcome(lambda: writer.http("PUT", f"{base}/late", {}, retry=False, timeout=5, deadline=time.monotonic() + 0.5))
+writer.HTTPConnection.connect = original
+time.sleep(0.2)
+check(got == "refused" and "/late" not in seen, f"a write held past its deadline before the send is not sent ({got}; requests seen {seen})")
+
+got = outcome(lambda: writer.http("PUT", f"{base}/write", {}, retry=False, timeout=2, deadline=time.monotonic() + 5))
+check(got == "done" and "/write" in seen, f"a write before its deadline is sent ({got})")
+
+big = {"framework": "f", "commit": "c" * 40, "outcome": "failure", "step": "x", "change_id": "chg", "operation": "add",
+       "issuer_id": "i", "uuid": None, "mirror_pr": 1, "mirror_commit": "m" * 40, "writes": None, "list_sha256": None,
+       "vc_hash": None, "observed_at": "2026-12-02T00:00:00Z", "mapped": True, "unmapped_reason": None,
+       "measurements": [{"zone": f"zone-{i}", "component": "gateway", "actions": ["publish"], "outcome": "write-rejected",
+                         "values": ["a" * 64] * 4, "detail": "d" * 500, "ok": False} for i in range(200)]}
+bounded = writer.bound_receipt(big)
+size = len(json.dumps(bounded, separators=(",", ":")))
+check(size <= writer.RECEIPT_LIMIT and bounded["measurements_total"] == 200, f"a receipt with 200 measurements bounded to {size} bytes")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
