@@ -93,6 +93,9 @@ type jwk struct {
 
 var b64 = base64.RawURLEncoding
 
+// minRSABits is the smallest RSA key the crypto baseline (ZT-50) accepts.
+const minRSABits = 4096
+
 func toJWK(pub crypto.PublicKey) (jwk, error) {
 	switch k := pub.(type) {
 	case *ecdsa.PublicKey:
@@ -106,6 +109,9 @@ func toJWK(pub crypto.PublicKey) (jwk, error) {
 	case ed25519.PublicKey:
 		return jwk{Kty: "OKP", Crv: "Ed25519", X: b64.EncodeToString(k)}, nil
 	case *rsa.PublicKey:
+		if k.N.BitLen() < minRSABits {
+			return jwk{}, fmt.Errorf("RSA-%d is outside the crypto baseline (RSA-%d or more)", k.N.BitLen(), minRSABits)
+		}
 		return jwk{Kty: "RSA", N: b64.EncodeToString(k.N.Bytes()), E: b64.EncodeToString(big.NewInt(int64(k.E)).Bytes())}, nil
 	}
 	return jwk{}, fmt.Errorf("unsupported public key type %T", pub)

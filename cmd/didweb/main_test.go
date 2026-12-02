@@ -10,7 +10,6 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
-	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -48,16 +47,22 @@ func TestDIDWeb(t *testing.T) {
 // RFC 7638, section 3.1: the thumbprint of the example RSA key.
 func TestThumbprintRFC7638(t *testing.T) {
 	n := "0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc_BJECPebWKRXjBZCiFV4n3oknjhMstn64tZ_2W-5JsGY4Hc5n9yBXArwl93lqt7_RN5w6Cf0h4QyQ5v-65YGjQR0_FDW2QvzqY368QQMicAtaSqzs8KJZgnYb9c7d0zgdAZHzu6qMQvRL5hajrn1n91CbOpbISD08qNLyrdkt-bFTWhAI4vMQFh6WeZu0fM4lFd2NcRwr3XPksINHaQ-G_xBniIqbw0Ls1jF44-csFCur-kEgU8awapJzKnqDKgw"
-	raw, err := b64.DecodeString(n)
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := toJWK(&rsa.PublicKey{N: new(big.Int).SetBytes(raw), E: 65537})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := thumbprint(k); got != "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs" {
+	// The example key is RSA-2048, which toJWK refuses; its JWK is built directly.
+	if got := thumbprint(jwk{Kty: "RSA", N: n, E: "AQAB"}); got != "NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs" {
 		t.Fatalf("thumbprint %s", got)
+	}
+}
+
+// An RSA key below 4096 bits is outside the crypto baseline and refused; RSA-4096 is accepted.
+func TestRSABelowBaselineRefused(t *testing.T) {
+	for bits, ok := range map[int]bool{2048: false, 4096: true} {
+		k, err := rsa.GenerateKey(rand.Reader, bits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := toJWK(&k.PublicKey); (err == nil) != ok {
+			t.Errorf("RSA-%d: error %v, want accepted %v", bits, err, ok)
+		}
 	}
 }
 

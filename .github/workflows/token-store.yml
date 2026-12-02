@@ -127,6 +127,10 @@ jobs:
       - name: Run the token path with opaque and with signed access tokens
         run: |
           set -o pipefail
+          # The guard's fail-closed proof with the pinned Prometheus runs here too (it would skip
+          # without its image, and a skip fails this job); its gRPC path runs in policy-hook.yml.
+          . scripts/tools/pins.env
+          export PROMETHEUS_IMAGE="$PROMETHEUS_IMAGE"
           for tokens in opaque jwt; do
             CONNECTOR_TEST_TOKENS=$tokens go test -count=1 -race -timeout 20m -v \
               -skip '^(TestOpenBaoKubernetesAuth|TestAPIDockLive|TestGuardedGRPCThroughEnvoy|TestMutualHandshakeInProcess|TestCMCFinding1ServerDeadlineNotReset|TestCMCFinding2ClientAttestationPhaseUnbounded|TestCMCFinding4CallbackOnFailureBeforeReturn|TestCMCFinding4WarnIsSuccess|TestCMCFindingN1GoroutineLeakOnPeerError|TestCMCValidityFields)$' \
