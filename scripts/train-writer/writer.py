@@ -12,14 +12,24 @@ to itself: the file is read from that commit's archive and handed to reconcile.s
 validates, writes the difference and reads it back. Then the checkpoint (ConfigMap
 train-writer-<framework>, key state.json) advances to that commit and the commit's receipt enters
 its outbox, in one update. Commits are never squashed: an add then a remove are two receipts.
-A commit that is refused or fails blocks the framework: the checkpoint stays on it, marked, and
-nothing is applied again until a later commit changes the file. A receipt is mapped when the upstream pull request that merged
+A commit that is refused (the file, a 4xx answer other than 429, a read-back that differs) blocks the
+framework: the checkpoint stays on it, marked, and nothing is applied again until a later commit
+changes the file. A transport failure (no answer, a timeout, a 5xx or 429 from the TSPA, the token
+endpoint or GitHub) is asked again inside the pass, with exponential backoff, at most
+TRAIN_WRITER_RETRY_ATTEMPTS times (5) and not past TRAIN_WRITER_RETRY_BUDGET seconds (120) of waiting
+and trying, starting at TRAIN_WRITER_RETRY_BASE seconds (2: then 4, 8, 16); still failing, the commit
+stays pending, not blocked: the checkpoint does not move and the next pass takes it again. A receipt is mapped when the upstream pull request that merged
 the commit carries the change metadata (change_id, operation, issuer_id, mirror_pr, mirror_commit,
 one "key: value" line each) and the mirror's pull request it names was merged as mirror_commit with
 the same change_id; a mapped receipt is delivered as a check run on mirror_commit through the
 receipt App, and stays in the outbox until GitHub accepts it. Every receipt is printed as
 RECEIPT_JSON=<json>; nothing else of a pass is a record.
 With TRAIN_WRITER_RESIGN=1 a pass ends by re-signing the list when its VC is due (resign below).
+
+The walk back from the branch's head to the checkpoint is limited to WALK_LIMIT (200) first-parent
+commits: a checkpoint further back, or no longer on the first-parent history (a force push), is a
+history the writer cannot follow; it says so (event history-lost) and exits 3, in both modes, so the
+pod restarts and fails again until an operator acts (README, "Limits").
 
 Bootstrap, when the checkpoint holds no state: refused (exit 2, nothing written) unless the file
 exists at the upstream head, the trust list exists in the TSPA and reconcile.sh verify finds that
@@ -42,14 +52,21 @@ Environment:
   TRAIN_WRITER_POLL        seconds between passes (default 60)
   TRAIN_WRITER_RESIGN      1 to re-sign the list (D4) once its VC is older than TRAIN_WRITER_RESIGN_AFTER
                            seconds (default 518400, six days); off until the weekly job is retired
+  TRAIN_WRITER_RETRY_ATTEMPTS, TRAIN_WRITER_RETRY_BASE, TRAIN_WRITER_RETRY_BUDGET
+                           the retries of a transport failure (D13): 5 attempts, backoff from 2 s
+                           doubling, no new attempt once 120 s would be passed
+Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
+failure, run logs it (pass-failed) and tries again at the next poll.
 No token, key or secret reaches any output. Standard library only.
 """
 import base64
 import hashlib
+from http.client import HTTPException
 import io
 import json
 import os
 import re
+import socket
 import subprocess
 import sys
 import tarfile
@@ -70,6 +87,14 @@ SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
 WALK_LIMIT = 200
 RESIGN_ID = "train-writer-resign"
+RETRY_ATTEMPTS = int(os.environ.get("TRAIN_WRITER_RETRY_ATTEMPTS", "5"))
+RETRY_BASE = float(os.environ.get("TRAIN_WRITER_RETRY_BASE", "2"))
+RETRY_BUDGET = float(os.environ.get("TRAIN_WRITER_RETRY_BUDGET", "120"))
+# A line reconcile.sh or publish.sh writes on stderr for a transport failure, and only for one: no
+# answer, or a 5xx or 429 answer, from the token endpoint or the TSPA. Anchored at the scripts' own
+# prefix, so a plan line naming an issuer can never match.
+TRANSIENT_LINE = re.compile(r"^train-(?:trust-list|publish): (?:(?:token endpoint|TSPA) unreachable"
+                            r"|(?:token endpoint|reading the trust list(?: back)?|TSPA) answered (?:5\d\d|429)\b)", re.M)
 
 
 def env(name, default=None):
@@ -93,7 +118,41 @@ class HTTPFailure(Exception):
         self.status = status
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None):
+class Transient(Exception):
+    """A script's transport failure (TRANSIENT_LINE)."""
+
+
+class HistoryLost(RuntimeError):
+    """The checkpoint is not within WALK_LIMIT first-parent commits of the branch's head."""
+
+
+def transient(e):
+    """D13: a transport failure, worth asking again; anything else is an answer and is not."""
+    if isinstance(e, HTTPFailure):
+        return e.status >= 500 or e.status == 429
+    return isinstance(e, (Transient, urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, HTTPException))
+
+
+def retrying(what, fn):
+    """fn(), asked again on a transport failure with exponential backoff, within the attempts and the
+    time budget; the last failure, or any other, is raised."""
+    start = time.monotonic()
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        try:
+            return fn()
+        except Exception as e:
+            delay = RETRY_BASE * 2 ** (attempt - 1)
+            if not transient(e) or attempt == RETRY_ATTEMPTS or time.monotonic() - start + delay > RETRY_BUDGET:
+                raise
+            log("retry", what=what, attempt=attempt, error=str(e), delay=delay)
+            time.sleep(delay)
+
+
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=True):
+    """One HTTP call; with retry, a transport failure is asked again (D13). Writes that are not
+    idempotent pass retry=False and are retried, if at all, by their caller as a whole."""
+    if retry:
+        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
     if isinstance(body, (dict, list)):
@@ -211,7 +270,8 @@ class Checkpoint:
 
     def save(self, state):
         self.cm.setdefault("data", {})["state.json"] = json.dumps(state, separators=(",", ":"))
-        self.cm = http("PUT", self.url, self.cm, headers=self.headers, ctx=self.ctx)
+        # Not asked again: a PUT that ran but lost its answer would conflict on the resourceVersion.
+        self.cm = http("PUT", self.url, self.cm, headers=self.headers, ctx=self.ctx, retry=False)
 
 
 # ---- one framework ------------------------------------------------------------------------------
@@ -242,12 +302,24 @@ class Writer:
                     return True
         return False
 
+    def script(self, argv):
+        """Runs reconcile.sh or publish.sh: (exit code, its EVENT_JSON, its last stderr line). Both
+        plan from what they read, so running one again after a transport failure is safe; such a
+        failure is asked again (D13) and, still failing, raised as Transient."""
+        env_ = {**os.environ, "TSPA_FRAMEWORK": self.fw,
+                "OIDC_CLIENT_ID": self.sec.get("client_id") or "", "OIDC_CLIENT_SECRET": self.sec.get("client_secret") or ""}
+
+        def run():
+            p = subprocess.run(argv, capture_output=True, text=True, env=env_)
+            event = next((json.loads(l[len("EVENT_JSON="):]) for l in p.stdout.splitlines() if l.startswith("EVENT_JSON=")), None)
+            err = p.stderr.strip().splitlines()[-1:] if p.stderr.strip() else []
+            if p.returncode == 1 and TRANSIENT_LINE.search(p.stderr):
+                raise Transient(f"{os.path.basename(argv[0])} {argv[1]}: {(event or {}).get('outcome')}: {' '.join(err)}")
+            return p.returncode, event, err
+        return retrying(f"{os.path.basename(argv[0])} {argv[1]}", run)
+
     def reconcile(self, action, file):
-        env_ = {**os.environ, "OIDC_CLIENT_ID": self.sec.get("client_id") or "", "OIDC_CLIENT_SECRET": self.sec.get("client_secret") or ""}
-        p = subprocess.run([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")],
-                           capture_output=True, text=True, env=env_)
-        event = next((json.loads(l[len("EVENT_JSON="):]) for l in p.stdout.splitlines() if l.startswith("EVENT_JSON=")), None)
-        return p.returncode, event, p.stderr.strip().splitlines()[-1:] if p.stderr.strip() else []
+        return self.script([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")])
 
     def head(self):
         return self.gh_get(f"/repos/{self.upstream}/commits/{urllib.parse.quote(self.branch, safe='')}")["sha"]
@@ -257,11 +329,11 @@ class Writer:
         chain, sha = [], head
         while sha != since:
             if len(chain) >= WALK_LIMIT:
-                raise RuntimeError(f"checkpoint {since} is not within {WALK_LIMIT} first-parent commits of {self.branch}")
+                raise HistoryLost(f"checkpoint {since} is not within {WALK_LIMIT} first-parent commits of {self.branch}")
             c = self.gh_get(f"/repos/{self.upstream}/commits/{sha}")
             parent = c["parents"][0]["sha"] if c["parents"] else None
             if parent is None:
-                raise RuntimeError(f"checkpoint {since} is not on the first-parent history of {self.branch}")
+                raise HistoryLost(f"checkpoint {since} is not on the first-parent history of {self.branch}")
             files = self.gh_get(f"/repos/{self.upstream}/compare/{parent}...{sha}").get("files") or []
             chain.append((sha, any(self.path in (f.get("filename"), f.get("previous_filename")) for f in files)))
             sha = parent
@@ -279,6 +351,8 @@ class Writer:
         try:
             m = self.gh_get(f"/repos/{self.mirror}/pulls/{int(meta['mirror_pr'])}")
         except (ValueError, HTTPFailure) as e:
+            if transient(e):
+                raise
             return None, f"mirror pull request {meta['mirror_pr']} unreadable: {e}"
         mirror_change = re.search(r"(?m)^\s*change_id\s*:\s*(\S+)\s*$", m.get("body") or "")
         if not m.get("merged") or m.get("merge_commit_sha") != meta["mirror_commit"] \
@@ -299,11 +373,18 @@ class Writer:
                 "observed_at": now(), "mapped": meta is not None, "unmapped_reason": why}
 
     def process(self, sha, work):
-        file = os.path.join(work, f"{self.fw}.json")
-        meta, why = self.metadata(sha)
-        if not self.file_at(sha, file):
-            return self.receipt(sha, "failure", "file-missing", None, meta, why)
-        code, event, err = self.reconcile("apply", file)
+        """The commit's receipt, or None when a transport failure outlasted its retries (pending)."""
+        try:
+            file = os.path.join(work, f"{self.fw}.json")
+            meta, why = self.metadata(sha)
+            if not self.file_at(sha, file):
+                return self.receipt(sha, "failure", "file-missing", None, meta, why)
+            code, event, err = self.reconcile("apply", file)
+        except Exception as e:
+            if not transient(e):
+                raise
+            log("pending", commit=sha, error=str(e))
+            return None
         if code == 0:
             return self.receipt(sha, "success", event["outcome"], event, meta, why)
         step = event["outcome"] if event else "file-refused"
@@ -376,15 +457,21 @@ class Writer:
         before = http("GET", f"{api}/{self.fw}/trust-list")
         auth = {"Authorization": f"Bearer {self.tspa_token()}"}
         writes = []
-        try:
-            if any(e.get("UUID") == uid for e in live_entries(before)):
-                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True)
+
+        def publish_twice():
+            # Read again on every attempt (D13): a write whose answer was lost may have run.
+            if any(e.get("UUID") == uid for e in live_entries(http("GET", f"{api}/{self.fw}/trust-list"))):
+                http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False)
                 writes.append("DELETE")
             for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
-                if not http(method, url, b, auth, raw=True):   # 200 with an empty body: the TSPA did not run it
+                if not http(method, url, b, auth, raw=True, retry=False):   # 200 with an empty body: the TSPA did not run it
                     raise HTTPFailure(200, url)
                 writes.append(method)
-        except HTTPFailure as e:
+        try:
+            retrying("resign", publish_twice)
+        except Exception as e:
+            if not (isinstance(e, HTTPFailure) or transient(e)):
+                raise
             log("resign-failed", step=f"write {len(writes) + 1}", error=str(e), expiresBefore=vc["expirationDate"])
             return
         after = http("GET", f"{api}/{self.fw}/trust-list")
@@ -402,10 +489,14 @@ class Writer:
                 if state is None:
                     return 2
             head = self.head()
+            pending = False
             for sha, touches in self.new_commits(state["commit"], head):
                 if not touches:
                     continue
                 r = self.process(sha, work)
+                if r is None:   # D13: not blocked; the checkpoint stays before it, the next pass takes it again
+                    pending = True
+                    break
                 print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
                 state["commit"] = sha
                 state["blocked"] = {"commit": sha, "step": r["step"]} if r["outcome"] == "failure" else None
@@ -416,7 +507,7 @@ class Writer:
             # later commit changes the file, which the next walk from there finds.
             if state["blocked"]:
                 log("blocked", **state["blocked"])
-            elif state["commit"] != head:
+            elif not pending and state["commit"] != head:
                 state["commit"] = head
                 self.cp.save(state)
             self.deliver(state)
@@ -430,15 +521,20 @@ def main(argv):
     if len(argv) != 2 or argv[1] not in ("once", "run"):
         print(__doc__, file=sys.stderr)
         return 2
-    if argv[1] == "once":
-        return Writer().once()
     poll = int(os.environ.get("TRAIN_WRITER_POLL", "60"))
     while True:
         try:
             if Writer().once() == 2:
                 return 2
-        except (HTTPFailure, urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
+        except HistoryLost as e:   # D15: loud, never a pass that quietly fails for ever
+            log("history-lost", error=str(e), limit=WALK_LIMIT)
+            return 3
+        except (HTTPFailure, Transient, urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
+            if argv[1] == "once":
+                raise
             log("pass-failed", error=str(e))
+        if argv[1] == "once":
+            return 0
         time.sleep(poll)
 
 

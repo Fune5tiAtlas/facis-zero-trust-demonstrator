@@ -5,7 +5,7 @@ repositories, for the writer's tests. Not a GitHub: only what the writer reads a
   fake_github.py --port N --state DIR --app-key PEM REPO=GITDIR [REPO=GITDIR ...]
 
   GET  /repos/{repo}/commits/{ref}            sha and parents (ref: a branch or a commit)
-  GET  /repos/{repo}/compare/{a}...{b}        files changed from a to b (git diff --name-status)
+  GET  /repos/{repo}/compare/{a}...{b}        files changed from a to b, with GitHub's status words
   GET  /repos/{repo}/tarball/{sha}            git archive, gzip, under one top directory
   GET  /repos/{repo}/commits/{sha}/pulls      pull requests of DIR/pulls.json whose merge commit is sha
   GET  /repos/{repo}/pulls/{n}                one of them
@@ -13,6 +13,7 @@ repositories, for the writer's tests. Not a GitHub: only what the writer reads a
   POST /app/installations/{id}/access_tokens  with the App's JWT: a token valid for an hour
   POST /repos/{repo}/check-runs               with that token: appended to DIR/check-runs.jsonl;
                                               refused with 502 while DIR/fail-check-runs holds a count > 0
+While DIR/fail-requests holds a count > 0, any request is answered 503 and the count goes down.
 A request carrying an Authorization header that is not a token it issued is refused with 401.
 Every request line is appended to DIR/requests.log (method and path, never a header).
 """
@@ -77,6 +78,12 @@ class Handler(BaseHTTPRequestHandler):
     def handle_any(self, method):
         with LOCK, open(os.path.join(STATE, "requests.log"), "a") as f:
             f.write(f"{method} {self.path}\n")
+        fail_all = os.path.join(STATE, "fail-requests")
+        with LOCK:
+            n = int(open(fail_all).read()) if os.path.exists(fail_all) else 0
+            if n > 0:
+                open(fail_all, "w").write(str(n - 1))
+                return self.send(503, {"message": "Service Unavailable"})
         auth = self.headers.get("Authorization", "")
         parts = self.path.split("?")[0].strip("/").split("/")
         if parts[0] == "app" or parts[-1] == "installation":
@@ -119,7 +126,8 @@ class Handler(BaseHTTPRequestHandler):
             if rest[0] == "compare" and len(rest) == 2:
                 a, b = rest[1].split("...")
                 out = git(repo, "diff", "--no-renames", "--name-status", a, b).decode().splitlines()
-                return self.send(200, {"files": [{"filename": l.split("\t")[1], "status": l.split("\t")[0]} for l in out]})
+                words = {"A": "added", "M": "modified", "D": "removed", "T": "changed"}
+                return self.send(200, {"files": [{"filename": l.split("\t")[1], "status": words.get(l.split("\t")[0], l.split("\t")[0])} for l in out]})
             if rest[0] == "tarball" and len(rest) == 2:
                 data = git(repo, "archive", "--format=tar.gz", f"--prefix={repo.replace('/', '-')}-{rest[1][:7]}/", rest[1])
                 return self.send(200, raw=data, ctype="application/x-gzip")

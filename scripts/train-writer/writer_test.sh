@@ -15,7 +15,10 @@
 # refused commit blocks the framework with a failure receipt naming the step, a commit not touching the
 # file leaves it blocked, the next commit of the file unblocks it; an entry without the marker is never
 # touched; re-signing (D4) not before it is due, then the VC's expiry moving later with every entry as
-# before, an empty list included; no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
+# before, an empty list included; transport failures of the TSPA (503 from a proxy in front of it) and of
+# GitHub retried inside the pass (D13), and, outlasting the retries, the commit left pending, not
+# blocked, and applied by the next pass; a checkpoint more than 200 first-parent commits back fails
+# loudly, exit 3 (D15); no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
 # pass and fail always succeed, so `check && pass || fail` is an if-then-else here.
 # shellcheck disable=SC2015
 set -euo pipefail
@@ -32,7 +35,10 @@ path=deployment/train/trust-lists/$fw.json
 umask 077
 work="$(mktemp -d)"
 pids=()
-cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; cluster_down; }
+cleanup() {
+  [ -n "${verdict:-}" ] || { echo "stopped before the verdict; the writer's last errors:" >&2; tail -20 "$work/writer.err" >&2 2>/dev/null || true; }
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; cluster_down
+}
 trap cleanup EXIT
 failures=0
 pass() { echo "PASS  $*"; }
@@ -74,9 +80,36 @@ openssl genrsa -out "$work/app.pem" 2048 2>/dev/null
 python3 "$here/fake_github.py" --port "$gh_port" --state "$work/gh" --app-key "$work/app.pem" \
   up/demonstrator="$work/upstream" atlas/mirror="$work/mirror" 2>"$work/gh.err" & pids+=($!)
 for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/up/demonstrator/commits/main" && break; sleep 0.3; done
+# The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0.
+proxy_port=$(free_port)
+echo 0 > "$work/tspa-fail"
+cat > "$work/proxy.py" <<'PY'
+import sys, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+port, upstream, counter = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def any(self):
+        n = int(open(counter).read())
+        if n > 0:
+            open(counter, "w").write(str(n - 1))
+            self.send_response(503); self.send_header("Content-Length", "0"); self.end_headers(); return
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
+        hdrs = {k: v for k, v in self.headers.items() if k.lower() in ("authorization", "content-type", "accept")}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(upstream + self.path, body, hdrs, method=self.command), timeout=60) as r:
+                code, data = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            code, data = e.code, e.read()
+        self.send_response(code); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    do_GET = do_PUT = do_PATCH = do_DELETE = do_POST = any
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+python3 "$work/proxy.py" "$proxy_port" "http://127.0.0.1:$tspa_port" "$work/tspa-fail" & pids+=($!)
 
 writer() {  # one pass; its output appended to $work/writer.log, its status returned
   local rc=0
+  TSPA_URL="http://127.0.0.1:$proxy_port/tspa-service" TRAIN_WRITER_RETRY_BASE=0.2 \
   TRAIN_FRAMEWORK=${wfw:-$fw} UPSTREAM_REPO=up/demonstrator MIRROR_REPO=atlas/mirror GITHUB_API="http://127.0.0.1:$gh_port" \
     KUBERNETES_API="http://127.0.0.1:$k8s_port" TRAIN_WRITER_NAMESPACE=ztd-train TRAIN_WRITER_STATE_DIR="$work/state" \
     RECEIPT_APP_ID=placeholder-app-id RECEIPT_APP_KEY_FILE="$work/app.pem" \
@@ -195,7 +228,7 @@ change add "$issuer_c" chg-add2; change remove '{"id": "issuer-c"}' chg-remove2;
 
 echo "== a delivery that fails, then a restart"
 before=$(runs)
-echo 1 > "$work/gh/fail-check-runs"
+echo 5 > "$work/gh/fail-check-runs"   # five 502s: more than one pass's retries (D13)
 change add "$issuer_c" chg-crash; writer
 [ "$(runs)" = "$before" ] && [ "$(state | jq '.outbox | length')" = 1 ] && [ -n "$(entry "$c_uuid")" ] \
   && pass "applied, delivery refused: the receipt waits in the checkpoint's outbox" || fail "outbox after a failed delivery: $(state | jq -c .outbox)"
@@ -210,6 +243,25 @@ git -C "$work/upstream" commit -q -am "Direct edit"; writer
 grep '^RECEIPT_JSON=' "$work/pass.out" | sed 's/^RECEIPT_JSON=//' | jq -e '.mapped == false and .outcome == "success" and (.unmapped_reason | test("no pull request"))' >/dev/null \
   && [ "$(runs)" = "$before" ] && pass "unmapped receipt recorded, no check run" || fail "unmapped: $(cat "$work/pass.out")"
 git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+
+echo "== transport failures (D13)"
+echo 2 > "$work/tspa-fail"
+change remove '{"id": "issuer-c"}' chg-retry; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-retry success applied && [ "$(grep -c '"event":"retry"' "$work/pass.out")" = 2 ] \
+  && pass "two 503s from the TSPA asked again inside the pass, then applied; receipt" || fail "TSPA retry: $(grep -E 'retry|pending' "$work/pass.out")"
+cp_before=$(state | jq -r .commit); before=$(runs)
+echo 100 > "$work/tspa-fail"
+change add "$issuer_c" chg-pending; writer
+! grep -q '^RECEIPT_JSON=' "$work/pass.out" && grep -q '"event":"pending"' "$work/pass.out" && [ "$(grep -c '"event":"retry"' "$work/pass.out")" = 4 ] \
+  && [ "$(state | jq -r .commit)" = "$cp_before" ] && [ "$(state | jq -r .blocked)" = null ] && [ "$(runs)" = "$before" ] && [ -z "$(entry "$c_uuid")" ] \
+  && pass "outlasting five attempts: no receipt, the commit pending (checkpoint unmoved, not blocked)" || fail "pending: $(state | jq -c '{commit, blocked}')"
+echo 0 > "$work/tspa-fail"; writer
+[ -n "$(entry "$c_uuid")" ] && receipt_ok chg-pending success applied && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "the next pass applies the pending commit; receipt" || fail "pending commit not applied"
+echo 3 > "$work/gh/fail-requests"
+change remove '{"id": "issuer-c"}' chg-gh-retry; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-gh-retry success applied && [ "$(grep -c '"event":"retry"' "$work/pass.out")" = 3 ] \
+  && pass "three 503s from GitHub asked again inside the pass; applied; receipt" || fail "GitHub retry: $(grep -E 'retry|pending' "$work/pass.out")"
 
 echo "== a refused commit blocks the framework"
 list; sha_before=$(shasum -a 256 < "$work/list.json")
@@ -254,6 +306,13 @@ grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc "$efw")" \> "$exp0" ] \
   && [ "$(curl -fs "$api/$efw/trust-list" | jq '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | length')" = 0 ] \
   && pass "empty list re-published: VC expiry $exp0 -> $(vc "$efw"), still no entry" || fail "empty list: $(grep -E 'resign|bootstrap' "$work/pass.out")"
 
+echo "== a checkpoint beyond the walk-back limit (D15)"
+cp_before=$(state | jq -r .commit)
+for i in $(seq 1 201); do git -C "$work/upstream" commit -q --allow-empty -m "Filler $i"; done
+rc=0; writer || rc=$?
+[ "$rc" = 3 ] && grep -q '"event":"history-lost"' "$work/pass.out" && [ "$(state | jq -r .commit)" = "$cp_before" ] \
+  && pass "201 commits past the checkpoint: exit 3, history-lost, checkpoint unmoved" || fail "walk limit: rc $rc, $(cat "$work/pass.out")"
+
 echo "== what was never the writer's"
 [ "$(entry "$foreign_uuid")" = "$foreign" ] && pass "the entry without the marker is byte for byte unchanged" || fail "the unmarked entry changed"
 if grep -rqF -e "$OIDC_CLIENT_SECRET" -e "$(sed -n 2p "$work/app.pem")" "$work/writer.log" "$work/writer.err" "$work/state" "$work/gh/check-runs.jsonl" "$work/gh/requests.log"; then
@@ -262,4 +321,5 @@ else
   pass "no client secret and no App key in the writer's output, its records, the check runs or the requests"
 fi
 
+verdict=1
 [ "$failures" = 0 ] && echo "verdict: PASS" || { echo "verdict: FAIL ($failures)"; cat "$work/writer.err" >&2; exit 1; }

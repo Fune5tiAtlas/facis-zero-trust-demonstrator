@@ -17,10 +17,18 @@ decisions D1 to D9 of the IF-06 issuer work).
    file is read from that commit's archive and applied with `reconcile.sh apply` (validation, writes,
    read-back). The checkpoint advances to the commit and its receipt enters the outbox in one update.
    An add and a remove merged between two passes are two commits, two receipts;
-3. a refused or failed commit gets a `failure` receipt naming the step (`file-refused` for a file the
-   contract refuses, otherwise the reconciler's outcome: `write-rejected`, `conflict`, ...) and
-   **blocks** the framework: the checkpoint stays on it and nothing is applied until a later commit
-   changes the file;
+3. a **refused** commit gets a `failure` receipt naming the step (`file-refused` for a file the
+   contract refuses, otherwise the reconciler's outcome: `write-rejected`, `conflict`, `not-converged`,
+   ...) and **blocks** the framework: the checkpoint stays on it and nothing is applied until a later
+   commit changes the file. A refusal is an answer: the file, a 4xx other than 429, a read-back that
+   differs. A **transport failure** is not (D13): no answer, a timeout, a 5xx or a 429 from the TSPA,
+   the token endpoint or GitHub. It is asked again inside the pass, the reconciler run again as a
+   whole (it plans from what it reads, so a second run is safe), with exponential backoff: at most 5
+   attempts, 2, 4, 8 then 16 seconds apart, and no new attempt once 120 seconds would be passed
+   (`TRAIN_WRITER_RETRY_ATTEMPTS`, `TRAIN_WRITER_RETRY_BASE`, `TRAIN_WRITER_RETRY_BUDGET`; each
+   attempt is bounded by its own call timeout, 60 s for the writer's calls and 30 s per call of the
+   reconciler). Still failing, the commit stays **pending**, not blocked: no receipt, the checkpoint
+   does not move, and the next pass takes the commit again (event `pending`);
 4. delivers the outbox: each mapped receipt becomes a check run `train-writer / <framework>` on the
    mirror commit, through the receipt App; it leaves the outbox only once GitHub accepted it, so a
    receipt survives a crash and a failed delivery and is delivered by the next pass.
@@ -55,12 +63,29 @@ drift; add, update, suspend, remove and the revert of each, read back, each rece
 the mirror commit with every field; an add then a remove in one pass, two receipts; a failed
 delivery kept in the outbox and delivered by the next start; an unmapped commit; a refused commit
 blocking the framework until the file changes again; re-signing not before it is due, then the VC's
-expiry moving later with every entry as before, on a list with entries and on an empty one; the entry
-without the marker untouched; no secret in any output.
+expiry moving later with every entry as before, on a list with entries and on an empty one;
+transport failures (a proxy in front of the TSPA answering 503, GitHub answering 503) asked again
+inside the pass, and, outlasting the five attempts, the commit pending, not blocked, then applied by
+the next pass; a checkpoint 201 commits back failing with exit 3; the entry without the marker
+untouched; no secret in any output.
 
 ```sh
 OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh
 ```
+
+## Limits (D15)
+
+- **One framework per release.** A release writes one framework's list; a second framework is a
+  second release, with its own checkpoint `train-writer-<framework>`.
+- **200 commits of walk-back.** A pass walks the branch's first-parent history back from its head
+  to the checkpoint, at most 200 commits. A checkpoint further back (the writer was stopped while
+  more than 200 commits were merged), or no longer on that history (a force push), is a history the
+  writer cannot follow: it logs `history-lost` and exits 3, in `once` and in `run`, so the pod
+  restarts into the same failure (CrashLoopBackOff) instead of passing quietly. Nothing is written.
+  Recovery is an operator's: note the outbox (`state.json` in the checkpoint) for any receipt still
+  undelivered, apply the file at the head with `reconcile.sh apply`, empty the checkpoint
+  (`kubectl -n ztd-train patch configmap train-writer-<framework> --type json -p '[{"op": "remove", "path": "/data"}]'`),
+  and the writer bootstraps at the head. The skipped commits get no receipt.
 
 ## OpenBao access (D7)
 
@@ -69,7 +94,7 @@ nothing else:
 
 | Path | Fields | Put by |
 |---|---|---|
-| `secret/train/receipt-app` | `app_id`, `private_key` (the receipt App's PEM key; the installation is looked up per repository) | the administrator; rotated by Daniel |
+| `secret/train/receipt-app` | `app_id`, `private_key` (the receipt App's PEM key; the installation is looked up per repository; the App holds Checks: write and Pull requests: read, the latter to read the private mirror's pull request, D11) | the administrator; rotated by Daniel |
 | `secret/train/tspa-client` | `client_id`, `client_secret` (OIDC confidential client with realm role `enrolltf`) | the administrator |
 
 It logs in with the Kubernetes auth method, role `train-writer`: ServiceAccount `train-writer` of the
