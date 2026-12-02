@@ -8,3 +8,5 @@ node_modules
 specs
 docs
 **/test
+# The trust-list contract, which the train-writer image validates against (deployment/docker/train-writer)
+!docs/contracts/train-trust-list.v1.schema.json

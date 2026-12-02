@@ -3,7 +3,8 @@
 
   writer.py once     one pass: bootstrap if there is no checkpoint, process the new upstream commits,
                      deliver the receipts waiting in the outbox
-  writer.py run      a pass every TRAIN_WRITER_POLL seconds, for ever
+  writer.py run      a pass every TRAIN_WRITER_POLL seconds, for ever; exits 2 when the bootstrap is
+                     refused, so the pod never becomes ready and an install waiting for it fails
 
 A pass reads the upstream branch, walks its first-parent history back to the checkpoint and takes
 every commit that changed deployment/train/trust-lists/<framework>.json, oldest first, each pinned
@@ -364,6 +365,8 @@ class Writer:
                 state["commit"] = head
                 self.cp.save(state)
             self.deliver(state)
+        # The readiness probe's file: the checkpoint exists and one pass went through.
+        open(os.path.join(self.state_dir, "ready"), "w").close()
         return 0
 
 
