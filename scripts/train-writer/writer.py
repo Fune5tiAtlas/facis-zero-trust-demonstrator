@@ -230,6 +230,7 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
+    hdrs.setdefault("User-Agent", "train-writer")   # GitHub refuses a request without one
     if isinstance(body, (dict, list)):
         hdrs["Content-Type"] = "application/json"
     u = urllib.parse.urlsplit(url)
