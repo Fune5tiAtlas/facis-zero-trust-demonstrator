@@ -3,7 +3,9 @@
 # retries on `reset` or twice, or whose peer cluster has no max_connection_duration or no max_connections,
 # fails, naming the render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large
 # num_retries, a too long duration, a max_connections of 128, 1024 or 0 fails, and a render in a direct mode
-# is not checked. Every input is written to a temporary directory.
+# is not checked. The composition's three-part sibling of another chart (the Participant) is left out,
+# and a sibling naming a chart that does not exist fails the check and render_composition of
+# scripts/ci/render-zones.sh. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -96,6 +98,36 @@ expect "a cap of the high priority only fails" 1 'FAIL planted: .*no max_connect
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
 expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
 expect "a missing argument is refused" 2 'usage' --manifest
+
+# 4. The composition's siblings. The Participant (zone-b.application-service.ztd-participant.yaml) is not
+# a Connector gateway and is not rendered with this chart. A sibling naming a chart that does not exist
+# stops both this check and the composed render: a copy of the two scripts in a temporary repository
+# whose composition folder holds such a sibling (its charts link to this repository's).
+expect "a sibling of another chart is left out" 0 'composition/zone-b\.ztd-edge\.yaml: not in the channel mode'
+if grep -q 'application-service' "$work/log"; then fail "a sibling of another chart is left out" "the Participant was rendered as a Connector gateway"; fi
+fake=$work/repo
+mkdir -p "$fake/scripts/ci" "$fake/deployment/helm"
+cp "$here/check-channel-route.sh" "$here/render-zones.sh" "$fake/scripts/ci/"
+ln -s "$chart" "$fake/deployment/helm/connector-gateway"
+mkdir -p "$fake/deployment/helm/ztd/ci"
+cp -r "$root/deployment/helm/ztd/ci/composition" "$fake/deployment/helm/ztd/ci/"
+cp "$fake/deployment/helm/ztd/ci/composition/zone-b.ztd-edge.yaml" "$fake/deployment/helm/ztd/ci/composition/zone-b.no-such-chart.ztd-edge.yaml"
+check=$fake/scripts/ci/check-channel-route.sh
+expect "a sibling naming a chart that does not exist fails the check" 1 \
+  'FAIL .*zone-b\.no-such-chart\.ztd-edge\.yaml: names the chart no-such-chart, but deployment/helm/no-such-chart does not exist'
+check=$here/check-channel-route.sh
+# shellcheck source=scripts/ci/render-zones.sh
+. "$here/render-zones.sh"
+mkdir -p "$work/bogus"
+cp "$root/deployment/helm/ztd/ci/composition/zone-b.yaml" "$root/deployment/helm/ztd/ci/composition/zone-b.ztd-edge.yaml" "$work/bogus/"
+cp "$work/bogus/zone-b.ztd-edge.yaml" "$work/bogus/zone-b.no-such-chart.ztd-edge.yaml"
+if render_composition "$root" "$work/bogus/zone-b.yaml" "$work/bogus/out" >"$work/log" 2>&1; then
+  fail "a sibling naming a chart that does not exist fails render_composition" "it rendered"
+elif [[ "$render_error" != *"names the chart no-such-chart, but deployment/helm/no-such-chart does not exist"* ]]; then
+  echo "$render_error" >"$work/log"; fail "a sibling naming a chart that does not exist fails render_composition" "another error"
+else
+  echo "ok    a sibling naming a chart that does not exist fails render_composition"
+fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
 echo "every case passed"
