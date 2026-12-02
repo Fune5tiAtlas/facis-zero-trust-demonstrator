@@ -3,7 +3,7 @@
 # semantics (create-only PUT, PATCH with matching UUID, 404 without a list, 200 with an empty body
 # when the token is unusable, 401 malformed, 403 without enrolltf). Each case is one thing the
 # publisher must get right before a rollout is gated on it: no list, first publication as PUT,
-# second as PATCH with the union, verify, prune, a wrong secret, a token without the role, a token
+# second as PATCH with the union, verify, prune, remove (and its refusals), a wrong secret, a token without the role, a token
 # the TSPA ignores, stable UUIDs, an unreachable TSPA, bad records, missing configuration, and no
 # secret in any output. Needs bash 5, curl, jq, python3 and sha256sum; no network beyond localhost.
 #
@@ -249,6 +249,28 @@ TRAIN_PUBLISH_TEMPLATE="$work/broken.tmpl.json" run badtmpl publish "$work/r4.js
 check "a template missing a required field: exit 1" [ "$rc" = 1 ]
 check "a template missing a required field: outcome write-rejected (400 from the schema)" [ "$(field badtmpl .outcome)" = write-rejected ]
 check "a template missing a required field: list unchanged" [ "$(teems "$uuid")" = "[\"$v2\"]" ]
+
+echo "## remove: the component no longer runs in the zone"
+n=$(entries)
+OIDC_CLIENT_ID=ghost run rmghost remove "$work/r2.json"
+check "remove with a token the TSPA ignores: exit 1" [ "$rc" = 1 ]
+check "remove with a token the TSPA ignores: outcome write-unconfirmed" [ "$(field rmghost .outcome)" = write-unconfirmed ]
+check "remove with a token the TSPA ignores: the entry stays" [ "$(teems "$uuid")" = "[\"$v2\"]" ]
+OIDC_CLIENT_ID=weak run rmweak remove "$work/r2.json"
+check "remove without enrolltf: exit 1, write-rejected, status 403" [ "$rc:$(field rmweak .outcome):$(field rmweak .tspa.status)" = 1:write-rejected:403 ]
+check "remove without enrolltf: the entry stays" [ "$(teems "$uuid")" = "[\"$v2\"]" ]
+TSPA_URL="http://127.0.0.1:1/tspa-service" run rmdown remove "$work/r2.json"
+check "remove, unreachable TSPA: exit 1, transport-failure" [ "$rc:$(field rmdown .outcome)" = 1:transport-failure ]
+run rm1 remove "$work/r2.json"
+check "remove: exit 0" [ "$rc" = 0 ]
+check "remove: outcome removed, by a DELETE of the entry" [ "$(field rm1 .outcome):$(field rm1 .tspa.method):$(field rm1 .uuid)" = "removed:DELETE:$uuid" ]
+check "remove: the entry is gone, the other zone's stays" [ "$(teems "$uuid"):$(entries)" = "[]:$((n - 1))" ]
+check "remove: before recorded, after empty" [ "$(fieldc rm1 .before):$(fieldc rm1 .after)" = "[\"$v2\"]:[]" ]
+run rm2 remove "$work/r2.json"
+check "remove of an absent entry: exit 0, removed, nothing written" [ "$rc:$(field rm2 .outcome):$(field rm2 .tspa.method)" = 0:removed:null ]
+w=$(jq -r 'select(.method == "DELETE")' "$work/requests.jsonl" | jq -s length)
+run rmbad remove "$work/bad-image.json"
+check "remove with a refused record: exit 2, no request" [ "$rc:$(jq -r 'select(.method == "DELETE")' "$work/requests.jsonl" | jq -s length)" = "2:$w" ]
 
 echo "## nothing secret in any output"
 leaks=$(grep -rl -e "$secret" -e enrolltf-token -e plain-token -e ghost-token "$work"/out-* "$work"/*.out "$work"/*.err "$work/requests.jsonl" 2>/dev/null | grep -v -E '/(fake\.err|token\.txt)$' || true)

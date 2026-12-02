@@ -9,7 +9,8 @@
 # this script adds for traceability and the verifier ignores; both lists follow the same set rule.
 # `publish` writes the union of the values already there and the new one, so a rolling update is
 # accepted on both versions; `prune` writes the new one alone once the rollout has converged;
-# `verify` reads back without writing. The HTTP status is not the proof: after every write the
+# `verify` reads back without writing; `remove` deletes the entry (the component no longer runs in the
+# zone) and proves it absent. The HTTP status is not the proof: after every write the
 # trust list is read again and the entry, its lookup key and its values are asserted
 # (docs/tspa-publish-api.md, 2 and 7.1). Any doubt is a failure, and a failure before a rollout
 # is meant to stop it.
@@ -17,6 +18,7 @@
 #   scripts/train-publish/publish.sh publish --record FILE [--out DIR]
 #   scripts/train-publish/publish.sh prune   --record FILE [--out DIR]
 #   scripts/train-publish/publish.sh verify  --record FILE [--out DIR]
+#   scripts/train-publish/publish.sh remove  --record FILE [--out DIR]
 #
 # Environment:
 #   TSPA_URL             base URL of the TSPA up to its context path, e.g. http://host:16003/tspa-service
@@ -57,9 +59,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$action" in
-  publish|prune|verify) ;;
+  publish|prune|verify|remove) ;;
   ""|-h|--help) usage; exit 0 ;;
-  *) die 2 "unknown action '$action': publish, prune or verify" ;;
+  *) die 2 "unknown action '$action': publish, prune, verify or remove" ;;
 esac
 for tool in curl jq python3 sha256sum; do
   command -v "$tool" >/dev/null || die 2 "$tool is required"
@@ -187,9 +189,11 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
              digests_after=$(jq -cn --argjson b "$digests_before" --arg d "$digest" '($b + [$d]) | unique') ;;
     prune)   after=$(jq -cn --arg v "$value" '[$v]'); digests_after=$(jq -cn --arg d "$digest" '[$d]') ;;
     verify)  after=$before; digests_after=$digests_before ;;
+    remove)  after='[]'; digests_after='[]' ;;
   esac
   if [ "$count" = 1 ]; then m=PATCH; else m=PUT; fi
-  [ "$action" = verify ] && return 0
+  if [ "$action" = remove ]; then if [ "$count" = 1 ]; then m=DELETE; else m=""; fi; fi
+  [ "$action" = verify ] || [ "$action" = remove ] && return 0
   local start
   start=$(jq -r '.[0].TSPServices.TSPService[0].StatusStartingTime // empty' "$work/entry-before.json")
   [ -n "$start" ] || start=$(now)
@@ -206,19 +210,33 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
     | .TSPServices.TSPService[0].StatusStartingTime = $start
     | {TrustServiceProvider: .}' "$template" > "$out/last/request.json"
 }
-write() {  # write PUT|PATCH: sets code and method; the body lands in last/response.txt
-  local m=$1 url
-  if [ "$m" = PATCH ]; then url="$api/$fw/trust-list/tsp/$uuid"; else url="$api/$fw/trust-list/tsp"; fi
+write() {  # write PUT|PATCH|DELETE: sets code and method; the body lands in last/response.txt
+  local m=$1 url args=()
+  if [ "$m" = PUT ]; then url="$api/$fw/trust-list/tsp"; else url="$api/$fw/trust-list/tsp/$uuid"; fi
+  [ "$m" = DELETE ] || args=(-H 'Content-Type: application/json' --data-binary @"$out/last/request.json")
   method=$(jstr "$m")
   code=$(curl -sS --max-time "$timeout_s" -o "$out/last/response.txt" -w '%{http_code}' -X "$m" \
-      -H 'Content-Type: application/json' -H @"$auth" --data-binary @"$out/last/request.json" "$url" 2>"$work/curl.err") \
+      -H @"$auth" ${args[@]+"${args[@]}"} "$url" 2>"$work/curl.err") \
     || fail transport-failure "TSPA unreachable on $m: $(head -c 200 "$work/curl.err")"
   status=$code
   bodysha=$(jstr "$(sha "$out/last/response.txt")")
 }
 
 prepare
-if [ "$action" != verify ]; then
+if [ "$action" = remove ]; then
+  # Already absent: nothing to write, the read-back below proves it. A 404 on the DELETE is an entry
+  # another writer removed since the read: the same.
+  if [ -n "$m" ]; then
+    write DELETE
+    case "$code" in
+      200|201) [ -s "$out/last/response.txt" ] || fail write-unconfirmed "TSPA answered $code with an empty body on DELETE: the write did not run (the token was not usable), nothing was removed" ;;
+      404) ;;
+      401|403) fail write-rejected "TSPA refused the DELETE with $code: the token lacks the enrolltf realm role, or is invalid" ;;
+      400) fail write-rejected "TSPA rejected the DELETE with 400: $(head -c 300 "$out/last/response.txt" | tr '\n' ' ')" ;;
+      *) fail tspa-error "TSPA answered $code on DELETE" ;;
+    esac
+  fi
+elif [ "$action" != verify ]; then
   write "$m"
   # The read decided between PUT and PATCH a moment ago; a writer racing us can make it stale (the
   # entry appeared, or vanished). Once, as docs/tspa-publish-api.md 7.1 asks, start again from the
@@ -250,6 +268,15 @@ read_list "$out/last/list-after.json" || fail transport-failure "TSPA unreachabl
 listsha=$(jstr "$(sha "$out/last/list-after.json")")
 entry_of "$out/last/list-after.json" "$work/entry-after.json"
 count=$(jq length "$work/entry-after.json")
+if [ "$action" = remove ]; then
+  [ "$count" = 0 ] || fail not-removed "read-back: $count entries with UUID $uuid remain"
+  if vc=$(curl -sS --max-time "$timeout_s" -o "$out/last/vc.json" -w '%{http_code}' "$api/$fw/vc/trust-list" 2>/dev/null) && [ "$vc" = 200 ]; then
+    h=$(jq -r '.credentialSubject.hash // empty' "$out/last/vc.json" 2>/dev/null || true)
+    [ -n "$h" ] && vchash=$(jstr "$h")
+  fi
+  emit removed; say "removed $zone/$component ($uuid)"
+  exit 0
+fi
 [ "$count" = 1 ] || fail not-published "read-back: $count entries with UUID $uuid (expected exactly one)"
 got_sti=$(jq -r '.[0].TSPServices.TSPService[0].ServiceTypeIdentifier // empty' "$work/entry-after.json")
 [ "$got_sti" = "$sti" ] || fail not-published "read-back: ServiceTypeIdentifier is '$got_sti', not '$sti'; the TCR would never find this entry"

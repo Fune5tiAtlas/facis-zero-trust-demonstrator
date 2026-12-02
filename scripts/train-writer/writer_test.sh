@@ -1,0 +1,394 @@
+#!/usr/bin/env bash
+# The writer loop (writer.py) against our patched TSPA on kind, with its checkpoint as a real
+# ConfigMap of that cluster (reached through kubectl proxy) and GitHub played by fake_github.py over
+# two local repositories: the mirror, where each IF-06 change is the edit edit.py makes, merged; and
+# upstream, where each is promoted with the change metadata in its pull request. The writer runs on
+# the host, one pass per `writer.py once`.
+#
+#   scripts/train-writer/writer_test.sh            TSPA_IMAGE=ztd-tspa:patched by default (kind/tspa-up.sh)
+#
+# Checks: bootstrap refused without the list and on drift, accepted once the list follows the file;
+# add, update, suspend and remove, and the revert of each, each read back from the TSPA with its
+# receipt as a check run on the mirror commit carrying every receipt field; an add then a remove in one
+# pass give two receipts; a delivery that fails stays in the checkpoint's outbox and is delivered by
+# the next start; a commit without the change metadata gets an unmapped receipt and no check run; a
+# refused commit blocks the framework with a failure receipt naming the step, a commit not touching the
+# file leaves it blocked, the next commit of the file unblocks it; an entry without the marker is never
+# touched; re-signing (D4) not before it is due, then the VC's expiry moving later with every entry as
+# before, an empty list included; measurement records (D17, D18 revised): a current record published,
+# a rollout (previous + current) giving exactly both values, the previous deleted pruning to the
+# current, both deleted removing the entry, a previous without a current refused and blocking, a record
+# whose zone is not its path's refused, another framework's record ignored; a bootstrap refused while an
+# entry does not follow its records (D19);
+# transport failures of the TSPA (503 from a proxy in front of it) and of
+# GitHub retried inside the pass (D13), and, outlasting the retries, the commit left pending, not
+# blocked, and applied by the next pass; a checkpoint more than 200 first-parent commits back fails
+# loudly, exit 3 (D15); no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
+# pass and fail always succeed, so `check && pass || fail` is an if-then-else here.
+# shellcheck disable=SC2015
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+# shellcheck source=scripts/train-writer/kind/cluster.sh
+. "$here/kind/cluster.sh"
+# shellcheck source=scripts/train-writer/kind/tspa-up.sh
+. "$here/kind/tspa-up.sh"
+fw=facis-ztd.local
+path=deployment/train/trust-lists/$fw.json
+
+umask 077
+work="$(mktemp -d)"
+pids=()
+cleanup() {
+  [ -n "${verdict:-}" ] || { echo "stopped before the verdict; the writer's last errors:" >&2; tail -20 "$work/writer.err" >&2 2>/dev/null || true; }
+  for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; cluster_down
+}
+trap cleanup EXIT
+failures=0
+pass() { echo "PASS  $*"; }
+fail() { echo "FAIL  $*"; failures=$((failures + 1)); }
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+cluster_up
+tspa_up
+tspa_port=$(free_port) kc_port=$(free_port) k8s_port=$(free_port) gh_port=$(free_port)
+kubectl -n tspa port-forward svc/tspa "$tspa_port:16003" >/dev/null 2>&1 & pids+=($!)
+kubectl -n tspa port-forward svc/keycloak "$kc_port:8080" >/dev/null 2>&1 & pids+=($!)
+kubectl proxy --port "$k8s_port" >/dev/null 2>&1 & pids+=($!)
+export TSPA_URL="http://127.0.0.1:$tspa_port/tspa-service"
+export OIDC_TOKEN_URL="http://127.0.0.1:$kc_port/realms/gxfs-dev-test/protocol/openid-connect/token"
+export OIDC_CLIENT_ID=xfsctest
+OIDC_CLIENT_SECRET=$(tspa_client_secret); export OIDC_CLIENT_SECRET
+api="$TSPA_URL/tspa/v1"
+for _ in $(seq 1 60); do curl -fs -o /dev/null "$TSPA_URL/api/docs" && curl -fs -o /dev/null "http://127.0.0.1:$kc_port/realms/gxfs-dev-test" && break; sleep 1; done
+
+# The checkpoint, as the chart creates it: the ConfigMap without data.
+kubectl create namespace ztd-train-writer --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n ztd-train-writer delete configmap "train-writer-$fw" --ignore-not-found >/dev/null
+kubectl -n ztd-train-writer create configmap "train-writer-$fw" >/dev/null
+state() { kubectl -n ztd-train-writer get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}'; }
+
+# The two repositories, both starting from this repository's file.
+for r in upstream mirror; do
+  git init -q -b main "$work/$r"
+  git -C "$work/$r" config user.email writer-test@example.invalid
+  git -C "$work/$r" config user.name writer-test
+  mkdir -p "$work/$r/deployment/train/trust-lists"
+  cp "$root/$path" "$work/$r/$path"
+  git -C "$work/$r" add -A && git -C "$work/$r" commit -q -m initial
+done
+echo '{}' > "$work/pulls.json"
+mkdir -p "$work/gh"
+mv "$work/pulls.json" "$work/gh/pulls.json"
+openssl genrsa -out "$work/app.pem" 2048 2>/dev/null
+python3 "$here/fake_github.py" --port "$gh_port" --state "$work/gh" --app-key "$work/app.pem" \
+  up/demonstrator="$work/upstream" atlas/mirror="$work/mirror" 2>"$work/gh.err" & pids+=($!)
+for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/up/demonstrator/commits/main" && break; sleep 0.3; done
+# The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0.
+proxy_port=$(free_port)
+echo 0 > "$work/tspa-fail"
+cat > "$work/proxy.py" <<'PY'
+import sys, urllib.error, urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+port, upstream, counter = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def any(self):
+        n = int(open(counter).read())
+        if n > 0:
+            open(counter, "w").write(str(n - 1))
+            self.send_response(503); self.send_header("Content-Length", "0"); self.end_headers(); return
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
+        hdrs = {k: v for k, v in self.headers.items() if k.lower() in ("authorization", "content-type", "accept")}
+        try:
+            with urllib.request.urlopen(urllib.request.Request(upstream + self.path, body, hdrs, method=self.command), timeout=60) as r:
+                code, data = r.status, r.read()
+        except urllib.error.HTTPError as e:
+            code, data = e.code, e.read()
+        self.send_response(code); self.send_header("Content-Length", str(len(data))); self.end_headers(); self.wfile.write(data)
+    do_GET = do_PUT = do_PATCH = do_DELETE = do_POST = any
+ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
+PY
+python3 "$work/proxy.py" "$proxy_port" "http://127.0.0.1:$tspa_port" "$work/tspa-fail" & pids+=($!)
+
+writer() {  # one pass; its output appended to $work/writer.log, its status returned
+  local rc=0
+  TSPA_URL="http://127.0.0.1:$proxy_port/tspa-service" TRAIN_WRITER_RETRY_BASE=0.2 \
+  TRAIN_FRAMEWORK=${wfw:-$fw} UPSTREAM_REPO=up/demonstrator MIRROR_REPO=atlas/mirror GITHUB_API="http://127.0.0.1:$gh_port" \
+    KUBERNETES_API="http://127.0.0.1:$k8s_port" TRAIN_WRITER_NAMESPACE=ztd-train-writer TRAIN_WRITER_STATE_DIR="$work/state" \
+    RECEIPT_APP_ID=placeholder-app-id RECEIPT_APP_KEY_FILE="$work/app.pem" \
+    python3 "$here/writer.py" once > "$work/pass.out" 2>>"$work/writer.err" || rc=$?
+  cat "$work/pass.out" >> "$work/writer.log"
+  return $rc
+}
+token() {
+  curl -s -d grant_type=client_credentials -d client_id=xfsctest --data-urlencode "client_secret@-" "$OIDC_TOKEN_URL" \
+    < <(printf %s "$OIDC_CLIENT_SECRET") | jq -r .access_token
+}
+list() { curl -fs "$api/$fw/trust-list" > "$work/list.json"; }
+entry() {  # entry UUID: the entry as the TSPA serves it, or nothing
+  list; jq -c --arg u "$1" '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == $u)][0] // empty' "$work/list.json"
+}
+uuid_of() { python3 -c "import sys; sys.path.insert(0, '$root/scripts/train-trust-list'); from desired_state import entry_uuid; print(entry_uuid('$fw', sys.argv[1]))" "$1"; }
+pr_n=0
+add_pull() {  # add_pull REPO SHA BODY
+  pr_n=$((pr_n + 1))
+  python3 - "$work/gh/pulls.json" "$1" "$pr_n" "$2" "$3" <<'PY'
+import json, sys
+f, repo, n, sha, body = sys.argv[1:]
+d = json.load(open(f)); d.setdefault(repo, []).append({"number": int(n), "merged": True, "merge_commit_sha": sha, "body": body})
+json.dump(d, open(f, "w"))
+PY
+}
+# change OP ISSUER-JSON CHANGE-ID: the mirror's merged PR (edit.py), then its promotion upstream.
+# revert CHANGE-ID: the mirror's last change reverted, then promoted. Both set mirror_sha and up_sha.
+promote() {  # promote CHANGE-ID OPERATION ISSUER-ID
+  cp "$work/mirror/$path" "$work/upstream/$path"
+  git -C "$work/upstream" commit -q -am "Promote $1"
+  up_sha=$(git -C "$work/upstream" rev-parse HEAD)
+  add_pull up/demonstrator "$up_sha" "$(printf 'Promotes a change.\n\nchange_id: %s\noperation: %s\nissuer_id: %s\nmirror_pr: %s\nmirror_commit: %s\n' "$1" "$2" "$3" "$mirror_pr" "$mirror_sha")"
+}
+change() {
+  jq -n --arg fw "$fw" --arg op "$1" --argjson issuer "$2" --arg id "$3" \
+    '{change_id: $id, kind: "issuer", target: $fw, payload: {operation: $op, issuer: $issuer}}' > "$work/change.json"
+  python3 "$root/scripts/train-trust-list/edit.py" apply --change "$work/change.json" --dir "$work/mirror/deployment/train/trust-lists" >/dev/null
+  git -C "$work/mirror" commit -q -am "IF-06 $3"
+  mirror_sha=$(git -C "$work/mirror" rev-parse HEAD)
+  add_pull atlas/mirror "$mirror_sha" "$(printf 'change_id: %s\nrequested_by: test-operator\n' "$3")"; mirror_pr=$pr_n
+  promote "$3" "$1" "$(jq -r .id <<<"$2")"
+}
+revert() {  # revert CHANGE-ID ISSUER-ID
+  git -C "$work/mirror" revert --no-edit HEAD >/dev/null
+  mirror_sha=$(git -C "$work/mirror" rev-parse HEAD)
+  add_pull atlas/mirror "$mirror_sha" "$(printf 'change_id: %s\nrequested_by: test-operator\n' "$1")"; mirror_pr=$pr_n
+  promote "$1" revert "$2"
+}
+runs() { [ -f "$work/gh/check-runs.jsonl" ] && wc -l < "$work/gh/check-runs.jsonl" | tr -d ' ' || echo 0; }
+# receipt_ok CHANGE-ID CONCLUSION STEP-REGEX: the last check run is that change's, on the mirror commit,
+# with every receipt field present (vc_hash and list_sha256 non-null on success).
+receipt_ok() {
+  tail -1 "$work/gh/check-runs.jsonl" | jq -e --arg c "$1" --arg m "$mirror_sha" --arg u "$up_sha" --arg k "$2" --arg s "$3" '
+    (.output.text | ltrimstr("```json\n") | rtrimstr("\n```") | fromjson) as $r
+    | .repo == "atlas/mirror" and .head_sha == $m and .conclusion == $k and .external_id == $u
+    and ($r | has("change_id", "operation", "framework", "issuer_id", "uuid", "outcome", "step", "commit",
+                  "mirror_commit", "list_sha256", "vc_hash", "observed_at"))
+    and $r.change_id == $c and $r.commit == $u and $r.mirror_commit == $m and ($r.step | test($s))
+    and ($k == "failure" or ($r.list_sha256 != null and $r.vc_hash != null and $r.uuid != null))' >/dev/null
+}
+
+echo "== bootstrap"
+tok=$(token)
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $tok" "$api/$fw/trust-list" || true
+writer && fail "bootstrap accepted without a trust list" || { [ -z "$(state)" ] && pass "bootstrap refused without the trust list; no checkpoint written" || fail "a checkpoint was written"; }
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
+  --data-binary @"$root/scripts/verify-tspa-api/payloads/trustlist-init.json" "$api/init/json/$fw/trust-list")
+[ "$code" = 201 ] && pass "trust list created by the operator (201)" || fail "trust list creation answered $code"
+writer && fail "bootstrap accepted on drift" || { [ -z "$(state)" ] && pass "bootstrap refused while the list does not follow the file" || fail "a checkpoint was written on drift"; }
+# The operator's first apply, then an entry the file does not own (the publisher's), as on a zone.
+"$root/scripts/train-trust-list/reconcile.sh" apply --file "$work/upstream/$path" --out "$work/operator" >/dev/null 2>&1 \
+  && pass "operator's first apply" || fail "operator's first apply"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' \
+  --data-binary @"$root/scripts/verify-tspa-api/payloads/tsp-v1.json" "$api/$fw/trust-list/tsp")
+[ "$code" = 201 ] && pass "an entry without the marker added (201)" || fail "unmarked entry answered $code"
+foreign_uuid=$(jq -r .TrustServiceProvider.UUID "$root/scripts/verify-tspa-api/payloads/tsp-v1.json")
+foreign=$(entry "$foreign_uuid")
+writer && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "bootstrapped at the upstream head" || fail "bootstrap: $(state)"
+
+c_id=issuer-c; c_uuid=$(uuid_of $c_id); a_uuid=$(uuid_of issuer-a); b_uuid=$(uuid_of issuer-b)
+issuer_c='{"id": "issuer-c", "name": "Participant credential issuer C", "serviceTypeIdentifier": "did:web:issuer-c.facis-ztd.local", "credentialTypes": ["ParticipantCredential"], "zone": "a"}'
+
+echo "== the four operations and their reverts"
+change add "$issuer_c" chg-add; writer
+[ -n "$(entry "$c_uuid")" ] && receipt_ok chg-add success applied && pass "add: entry $c_uuid read back; receipt on the mirror commit" || fail "add"
+revert chg-add-revert $c_id; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-add-revert success applied && pass "revert of add: entry gone; receipt" || fail "revert of add"
+
+a_before=$(entry "$a_uuid" | jq -r .TSPName)
+change update "$(jq -c '.issuers[0] | .name = "Renamed issuer of zone a"' "$work/mirror/$path")" chg-update; writer
+[ "$(entry "$a_uuid" | jq -r .TSPName)" = "Renamed issuer of zone a" ] && receipt_ok chg-update success applied \
+  && pass "update: issuer-a renamed in the list; receipt" || fail "update"
+revert chg-update-revert issuer-a; writer
+[ "$(entry "$a_uuid" | jq -r .TSPName)" = "$a_before" ] && receipt_ok chg-update-revert success applied && pass "revert of update: name back" || fail "revert of update"
+
+change suspend '{"id": "issuer-b"}' chg-suspend; writer
+[ "$(entry "$b_uuid" | jq -r '.TSPServices.TSPService[0].ServiceCurrentStatus')" = suspended ] && receipt_ok chg-suspend success applied \
+  && pass "suspend: issuer-b's entry kept, marked suspended; receipt" || fail "suspend"
+revert chg-suspend-revert issuer-b; writer
+[ "$(entry "$b_uuid" | jq -r '.TSPServices.TSPService[0].ServiceCurrentStatus')" = active ] && receipt_ok chg-suspend-revert success applied \
+  && pass "revert of suspend: active again" || fail "revert of suspend"
+
+change remove '{"id": "issuer-a"}' chg-remove; writer
+[ -z "$(entry "$a_uuid")" ] && receipt_ok chg-remove success applied && pass "remove: issuer-a gone; receipt" || fail "remove"
+revert chg-remove-revert issuer-a; writer
+[ -n "$(entry "$a_uuid")" ] && receipt_ok chg-remove-revert success applied && pass "revert of remove: issuer-a back" || fail "revert of remove"
+
+echo "== add then remove, one pass"
+before=$(runs)
+change add "$issuer_c" chg-add2; change remove '{"id": "issuer-c"}' chg-remove2; writer
+[ "$(grep -c '^RECEIPT_JSON=' "$work/pass.out")" = 2 ] && [ "$(runs)" = $((before + 2)) ] && [ -z "$(entry "$c_uuid")" ] \
+  && [ "$(tail -2 "$work/gh/check-runs.jsonl" | head -1 | jq -r '.output.text | ltrimstr("```json\n") | rtrimstr("\n```") | fromjson | .change_id')" = chg-add2 ] \
+  && receipt_ok chg-remove2 success applied && pass "two receipts, in order; the entry absent at the end" || fail "add then remove: $(grep -c '^RECEIPT_JSON=' "$work/pass.out") receipts"
+
+echo "== a delivery that fails, then a restart"
+before=$(runs)
+echo 5 > "$work/gh/fail-check-runs"   # five 502s: more than one pass's retries (D13)
+change add "$issuer_c" chg-crash; writer
+[ "$(runs)" = "$before" ] && [ "$(state | jq '.outbox | length')" = 1 ] && [ -n "$(entry "$c_uuid")" ] \
+  && pass "applied, delivery refused: the receipt waits in the checkpoint's outbox" || fail "outbox after a failed delivery: $(state | jq -c .outbox)"
+writer
+[ "$(runs)" = $((before + 1)) ] && [ "$(state | jq '.outbox | length')" = 0 ] && receipt_ok chg-crash success 'applied|converged' \
+  && pass "the next start delivers it and empties the outbox" || fail "redelivery"
+
+echo "== a commit without change metadata"
+before=$(runs)
+jq '.issuers[0].name = "Edited without a promotion"' "$work/upstream/$path" > "$work/edit.json" && cp "$work/edit.json" "$work/upstream/$path"
+git -C "$work/upstream" commit -q -am "Direct edit"; writer
+grep '^RECEIPT_JSON=' "$work/pass.out" | sed 's/^RECEIPT_JSON=//' | jq -e '.mapped == false and .outcome == "success" and (.unmapped_reason | test("no pull request"))' >/dev/null \
+  && [ "$(runs)" = "$before" ] && pass "unmapped receipt recorded, no check run" || fail "unmapped: $(cat "$work/pass.out")"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+
+echo "== transport failures (D13)"
+echo 2 > "$work/tspa-fail"
+change remove '{"id": "issuer-c"}' chg-retry; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-retry success applied && [ "$(grep -c '"event":"retry"' "$work/pass.out")" = 2 ] \
+  && pass "two 503s from the TSPA asked again inside the pass, then applied; receipt" || fail "TSPA retry: $(grep -E 'retry|pending' "$work/pass.out")"
+cp_before=$(state | jq -r .commit); before=$(runs)
+echo 100 > "$work/tspa-fail"
+change add "$issuer_c" chg-pending; writer
+! grep -q '^RECEIPT_JSON=' "$work/pass.out" && grep -q '"event":"pending"' "$work/pass.out" && [ "$(grep -c '"event":"retry"' "$work/pass.out")" = 4 ] \
+  && [ "$(state | jq -r .commit)" = "$cp_before" ] && [ "$(state | jq -r .blocked)" = null ] && [ "$(runs)" = "$before" ] && [ -z "$(entry "$c_uuid")" ] \
+  && pass "outlasting five attempts: no receipt, the commit pending (checkpoint unmoved, not blocked)" || fail "pending: $(state | jq -c '{commit, blocked}')"
+echo 0 > "$work/tspa-fail"; writer
+[ -n "$(entry "$c_uuid")" ] && receipt_ok chg-pending success applied && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "the next pass applies the pending commit; receipt" || fail "pending commit not applied"
+echo 3 > "$work/gh/fail-requests"
+change remove '{"id": "issuer-c"}' chg-gh-retry; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-gh-retry success applied && [ "$(grep -c '"event":"retry"' "$work/pass.out")" = 3 ] \
+  && pass "three 503s from GitHub asked again inside the pass; applied; receipt" || fail "GitHub retry: $(grep -E 'retry|pending' "$work/pass.out")"
+
+echo "== a refused commit blocks the framework"
+list; sha_before=$(shasum -a 256 < "$work/list.json")
+jq '.issuers += [.issuers[0]]' "$work/mirror/$path" > "$work/bad.json" && cp "$work/bad.json" "$work/mirror/$path"
+git -C "$work/mirror" commit -q -am "Duplicate an issuer"; mirror_sha=$(git -C "$work/mirror" rev-parse HEAD)
+add_pull atlas/mirror "$mirror_sha" "change_id: chg-bad"; mirror_pr=$pr_n
+promote chg-bad add issuer-a
+writer
+list
+receipt_ok chg-bad failure file-refused && [ "$(state | jq -r .blocked.commit)" = "$up_sha" ] && [ "$(shasum -a 256 < "$work/list.json")" = "$sha_before" ] \
+  && pass "refused: failure receipt naming file-refused, framework blocked, nothing written" || fail "refused commit: $(state | jq -c .blocked)"
+echo docs > "$work/upstream/README.md"; git -C "$work/upstream" add README.md; git -C "$work/upstream" commit -q -m "Unrelated"; writer
+[ "$(state | jq -r .blocked.commit)" = "$up_sha" ] && pass "a commit not touching the file leaves it blocked" || fail "unblocked by an unrelated commit"
+revert chg-bad-revert issuer-a; writer
+[ "$(state | jq -r .blocked)" = null ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "the next commit of the file unblocks it" || fail "still blocked: $(state | jq -c .blocked)"
+
+echo "== re-signing (D4)"
+vc() { curl -fs "$api/${1:-$fw}/vc/trust-list" | jq -r .expirationDate; }
+list; entries_before=$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")
+exp0=$(vc)
+TRAIN_WRITER_RESIGN=1 writer
+[ "$(vc)" = "$exp0" ] && ! grep -q '"event":"resign' "$work/pass.out" && pass "not due (VC younger than six days): nothing written" || fail "re-signed before it was due"
+sleep 2
+TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
+list
+grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc)" \> "$exp0" ] \
+  && [ "$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")" = "$entries_before" ] \
+  && pass "due: VC expiry $exp0 -> $(vc), every entry as before" || fail "re-signing: $(grep resign "$work/pass.out")"
+# An empty list: a second framework with no issuer and no entry.
+efw=resign-empty.local
+sed "s/facis-ztd.local/$efw/g" "$root/scripts/verify-tspa-api/payloads/trustlist-init.json" > "$work/empty-init.json"
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/trust-list" || true
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/empty-init.json" "$api/init/json/$efw/trust-list"
+jq -n --arg f "$efw" '{schemaVersion: 1, framework: $f, issuers: []}' > "$work/upstream/deployment/train/trust-lists/$efw.json"
+git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "An empty framework"
+kubectl -n ztd-train-writer delete configmap "train-writer-$efw" --ignore-not-found >/dev/null
+kubectl -n ztd-train-writer create configmap "train-writer-$efw" >/dev/null
+exp0=$(vc "$efw"); sleep 2
+wfw=$efw TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
+grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc "$efw")" \> "$exp0" ] \
+  && [ "$(curl -fs "$api/$efw/trust-list" | jq '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | length')" = 0 ] \
+  && pass "empty list re-published: VC expiry $exp0 -> $(vc "$efw"), still no entry" || fail "empty list: $(grep -E 'resign|bootstrap' "$work/pass.out")"
+
+echo "== measurement records (D17, D18)"
+mdir=deployment/train/measurements/$fw
+hex() { printf %s "$1" | shasum -a 256 | cut -c1-64; }
+rec() {  # rec SEED [ZONE]: a measurement-record.v1 of the gateway, as attestation-provision record prints one
+  jq -n --arg v "$(hex "value-$1")" --arg d "$(hex "image-$1")" --arg h "$(hex "half-$1")" --arg z "${2:-zone-b}" '{
+    component: "gateway", zone: $z, serviceTypeIdentifier: "spiffe://zone-b.trust.facis.cloud/gateway",
+    image: ("registry.example.invalid/gateway@sha256:" + $d),
+    measurement: {type: "TEEM-sha256", value: $v, configSha256: $h, rootfsSha256: $h},
+    source: {commit: "0123456789abcdef0123456789abcdef01234567", tool: "attestation-provision record (writer test)"}}'
+}
+m_uuid=$(python3 -c 'import uuid; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, "zone-b/gateway"))')
+certs() { entry "$m_uuid" | jq -c --arg t "$1" '[.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == $t) | .Value] | sort'; }
+last_receipt() { grep '^RECEIPT_JSON=' "$work/pass.out" | tail -1 | sed 's/^RECEIPT_JSON=//'; }
+certs_of() { python3 -c 'import uuid,sys; ns = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish"); print(uuid.uuid5(ns, sys.argv[1]))' "$1"; }
+pair() { jq -cn --arg a "$1" --arg b "$2" '[$a, $b] | sort'; }
+one() { jq -cn --arg a "$1" '[$a]'; }
+ucommit() { git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "$1"; writer; }
+g=$work/upstream/$mdir/zone-b
+mkdir -p "$g" "$work/upstream/deployment/train/measurements/other.example/zone-b"
+rec 1 > "$g/gateway.json"
+rec 9 > "$work/upstream/deployment/train/measurements/other.example/zone-b/gateway.json"
+ucommit "Measure the gateway"
+[ "$(certs TEEM-sha256)" = "$(one "$(hex value-1)")" ] && [ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway ] \
+  && last_receipt | jq -e '.outcome == "success" and (.measurements | length) == 1 and .measurements[0].outcome == "published"' >/dev/null \
+  && pass "current record added: entry $m_uuid published under its SPIFFE ID and read back; another framework's record ignored" || fail "record added: $(last_receipt)"
+git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 2 > "$g/gateway.json"
+ucommit "Roll the gateway out: the old record kept as previous"
+[ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
+  && [ "$(certs image-digest)" = "$(pair "sha256:$(hex image-1)" "sha256:$(hex image-2)")" ] \
+  && last_receipt | jq -e '.measurements[0].actions == ["publish", "publish"]' >/dev/null \
+  && pass "rollout (previous + current): exactly both values and both digests, nothing withdrawn" || fail "rollout: $(certs TEEM-sha256) $(last_receipt | jq -c .measurements)"
+git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.previous.json"; ucommit "The gateway's rollout converged"
+[ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && [ "$(certs image-digest)" = "$(one "sha256:$(hex image-2)")" ] \
+  && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["prune"]' >/dev/null \
+  && pass "previous deleted: the entry pruned to the current value and digest alone" || fail "converged: $(certs TEEM-sha256)"
+mkdir -p "$work/upstream/$mdir/zone-c"; rec 4 zone-c | jq '.component = "gateway"' > "$work/upstream/$mdir/zone-c/gateway.previous.json"
+ucommit "A previous record without a current one"
+[ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] && [ -z "$(entry "$(certs_of zone-c/gateway)")" ] \
+  && last_receipt | jq -e '.outcome == "failure" and .step == "record-refused" and (.measurements[0].detail | test("without"))' >/dev/null \
+  && pass "a .previous.json without a current file: refused, the framework blocked, nothing written" || fail "previous alone: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-c/gateway.previous.json"; ucommit "Remove the lone previous record"
+[ "$(state | jq -r .blocked)" = null ] && last_receipt | jq -e '.outcome == "success" and .measurements[0].outcome == "removed"' >/dev/null \
+  && pass "its deletion: nothing left for the component, removal proven (no entry), unblocked" || fail "lone previous removed: $(last_receipt)"
+mkdir -p "$work/upstream/$mdir/zone-a"; rec 3 zone-b > "$work/upstream/$mdir/zone-a/gateway.json"
+ucommit "A record under the wrong zone"
+[ "$(state | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] && last_receipt | jq -e '.step == "record-refused"' >/dev/null \
+  && pass "a record whose zone is not its path's: refused, blocked" || fail "misplaced record: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-a/gateway.json"; ucommit "Remove the misplaced record"
+[ "$(state | jq -r .blocked)" = null ] && last_receipt | jq -e '.measurements[0].outcome == "skipped"' >/dev/null \
+  && [ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && pass "its deletion skipped (never a valid record); unblocked" || fail "misplaced record removed: $(last_receipt)"
+git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.json"; ucommit "The gateway leaves zone b"
+[ -z "$(entry "$m_uuid")" ] && last_receipt | jq -e '.measurements[0].actions == ["remove"] and .measurements[0].outcome == "removed"' >/dev/null \
+  && pass "both files deleted: the entry removed entirely" || fail "entry removal: $(last_receipt)"
+
+echo "== bootstrap checks the measurement records (D19)"
+mkdir -p "$g"; rec 5 > "$g/gateway.json"; ucommit "Measure the gateway again"
+rec 6 > "$g/gateway.json"; git -C "$work/upstream" commit -q -am "A record the list does not carry"
+kubectl -n ztd-train-writer patch configmap "train-writer-$fw" --type json -p '[{"op": "remove", "path": "/data"}]' >/dev/null
+writer && fail "bootstrap accepted on measurement drift" || { [ -z "$(state)" ] && grep -q '"reason":"measurement-drift"' "$work/pass.out" \
+  && pass "bootstrap refused: the gateway's entry does not carry its record's value; no checkpoint" || fail "measurement drift: $(cat "$work/pass.out")"; }
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null
+writer && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "bootstrap accepted once the records and the entries agree" || fail "bootstrap after the revert: $(cat "$work/pass.out")"
+
+echo "== a checkpoint beyond the walk-back limit (D15)"
+cp_before=$(state | jq -r .commit)
+for i in $(seq 1 201); do git -C "$work/upstream" commit -q --allow-empty -m "Filler $i"; done
+rc=0; writer || rc=$?
+[ "$rc" = 3 ] && grep -q '"event":"history-lost"' "$work/pass.out" && [ "$(state | jq -r .commit)" = "$cp_before" ] \
+  && pass "201 commits past the checkpoint: exit 3, history-lost, checkpoint unmoved" || fail "walk limit: rc $rc, $(cat "$work/pass.out")"
+
+echo "== what was never the writer's"
+[ "$(entry "$foreign_uuid")" = "$foreign" ] && pass "the entry without the marker is byte for byte unchanged" || fail "the unmarked entry changed"
+if grep -rqF -e "$OIDC_CLIENT_SECRET" -e "$(sed -n 2p "$work/app.pem")" "$work/writer.log" "$work/writer.err" "$work/state" "$work/gh/check-runs.jsonl" "$work/gh/requests.log"; then
+  fail "a secret reached an output"
+else
+  pass "no client secret and no App key in the writer's output, its records, the check runs or the requests"
+fi
+
+verdict=1
+[ "$failures" = 0 ] && echo "verdict: PASS" || { echo "verdict: FAIL ($failures)"; cat "$work/writer.err" >&2; exit 1; }

@@ -75,6 +75,7 @@ contract with the component charts:
 | `token-store-to-verification-service` | `ztd-token-store` (`app.kubernetes.io/component=server`) | `ztd-token-store` | `verification-service`, port 8080 only |
 | `connector-to-openbao` | `ztd-connector` | `ztd-connector` | `openbao` (`component=server`), port 8200 only |
 | `token-store-to-openbao` | `ztd-token-store` (`app.kubernetes.io/component=server`) | `ztd-token-store` | `openbao` (`component=server`), port 8200 only |
+| `train-writer-to-openbao` | `train-writer`, in `trainWriter.namespace` (`namespaceOf: trainWriter`; no row rendered when the zone does not set it) | `train-writer` | `openbao` (`component=server`), port 8200 only |
 
 The two `atls-gateway` lanes start in the gateway's namespace (`namespaceOf: atlsGateway`): the data
 plane, or the namespace the zone file gives in `atlsGateway.namespace` (zone B: `ztd-m3-b`, beside its
@@ -91,7 +92,7 @@ login and the pipeline ([Keycloak integration](keycloak.md#connector-boundary)).
 without a caller would only widen what the matrix exists to limit.
 
 Every row records its single L7 enforcement owner in `l7Owner`, `sidecar` (the destination's Envoy
-sidecar) or `none`, required by the schema; the five shipped rows are `sidecar`. `cilium` is not a
+sidecar) or `none`, required by the schema; every shipped row is `sidecar`. `cilium` is not a
 value: under the mesh-wide STRICT mTLS Cilium sees only ciphertext on these paths, and the
 `zone-policy` release refuses, in plane namespaces, Cilium policies that send traffic to Cilium's L7 proxy and Cilium Envoy configurations (`l7-owner-is-the-mesh`). Both
 NetworkPolicies of a row and its mesh rule `allow-<name>` carry the owner as the annotation

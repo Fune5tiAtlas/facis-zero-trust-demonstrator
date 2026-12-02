@@ -871,6 +871,14 @@
       "description": "Refused: the bootstrap moved to deployment/helm/ztd-openbao (bootstrap.image).",
       "not": {}
     },
+    "trainWriter": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The TRAIN trust list's single writer (deployment/helm/train-writer). Its allow-matrix lane renders only when the zone names its namespace.",
+      "properties": {
+        "namespace": { "anyOf": [{ "$ref": "#/$defs/namespaceName" }, { "const": "" }] }
+      }
+    },
     "openbaoExternal": {
       "description": "Refused: the external mode moved to deployment/helm/ztd-openbao (external.address, external.verifyTokenSecret).",
       "not": {}
@@ -1045,9 +1053,10 @@
         "namespaceOf": {
           "type": "string",
           "enum": [
-            "atlsGateway"
+            "atlsGateway",
+            "trainWriter"
           ],
-          "description": "The release block whose namespace the endpoint is in when the zone sets it (atlsGateway.namespace); the plane's namespace otherwise."
+          "description": "The release block whose namespace the endpoint is in when the zone sets it (atlsGateway.namespace, trainWriter.namespace); the plane's namespace otherwise, and for an endpoint without a plane none: the row renders nothing."
         }
       },
       "anyOf": [
@@ -1059,6 +1068,11 @@
         {
           "required": [
             "namespace"
+          ]
+        },
+        {
+          "required": [
+            "namespaceOf"
           ]
         }
       ]

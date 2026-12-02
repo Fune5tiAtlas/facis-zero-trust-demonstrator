@@ -352,7 +352,7 @@ uninstall or roll back this release; the `l7Owner` record is inert without the r
 | `checks.timeoutSeconds` | `180` | How long each check waits before it fails the release |
 
 `ci/values.yaml` is the kind zone, the file the CI chart job renders with: its trust domain, its
-plane namespaces, the five `allowMatrix` rows in the shape the installer hands over, and one
+plane namespaces, the six `allowMatrix` rows in the shape the installer hands over, and one
 intra-plane pair that exists only there, so the render shows a same-plane rule as well.
 
 ```bash

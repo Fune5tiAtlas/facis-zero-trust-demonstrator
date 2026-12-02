@@ -300,6 +300,8 @@ to a cluster directly.
 | `protected-resource` | no — read-only in this phase | | | |
 | `participant-backend` | no — read-only in this phase | | | |
 | `dns-record` | no — read-only in this phase | | | |
+| `issuer` | not yet — offered once the trust-list writer is live (planned for 15 December 2026) | a trust framework, e.g. `trust.facis.cloud` | `{"operation": "add" \| "update" \| "suspend" \| "remove", "issuer": {...}}`; suspend and remove carry the issuer's `id` only, e.g. `{"id": "issuer-a"}` | the payload against IF-06's per-operation shape (`$defs/issuerChange`), then the edited file against [train-trust-list.v1](contracts/train-trust-list.v1.schema.json) and its uniqueness rules ([TRAIN trust lists](train-trust-lists.md#from-the-ui-if-06-issuer-changes)) |
 
 The payload shapes above are fixed here for the UI and the pipeline; they become part of the IF-06
-contract when per-kind payload schemas are added to it.
+contract when per-kind payload schemas are added to it. The `issuer` kind already has its payload
+schema in the contract (`$defs/issuerChange`).
