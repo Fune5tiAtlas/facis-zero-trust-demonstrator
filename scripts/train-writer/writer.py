@@ -779,7 +779,13 @@ class Writer:
             return
         if owned:
             self.fence()
-            http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers={"Authorization": f"Bearer {self.tspa_token()}"}, raw=True, retry=False)
+            # Judged like the other re-signing writes: a 200 with an empty body is a write the TSPA did
+            # not run, and only the read-back proves the placeholder gone.
+            answer = http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers={"Authorization": f"Bearer {self.tspa_token()}"}, raw=True, retry=False)
+            if not answer or self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid) is not None:
+                log("resign-failed", step="placeholder cleanup", uuid=uid,
+                    error="the TSPA answered with an empty body" if not answer else "the placeholder is still read back")
+                return
             log("resign-placeholder-removed", uuid=uid)
         vc = http("GET", f"{api}/{self.fw}/vc/trust-list")
         issued, expires = datetime.fromisoformat(vc["issuanceDate"]), datetime.fromisoformat(vc["expirationDate"])

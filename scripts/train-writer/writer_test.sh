@@ -91,11 +91,13 @@ openssl genrsa -out "$work/app.pem" 2048 2>/dev/null
 python3 "$here/fake_github.py" --port "$gh_port" --state "$work/gh" --app-key "$work/app.pem" \
   up/demonstrator="$work/upstream" atlas/mirror="$work/mirror" 2>"$work/gh.err" & pids+=($!)
 for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/up/demonstrator/commits/main" && break; sleep 0.3; done
-# The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0.
+# The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0,
+# answers a DELETE 200 with an empty body (without forwarding it) while $work/empty-deletes does, and
+# delays every GET by the seconds $work/tspa-delay holds.
 proxy_port=$(free_port)
-echo 0 > "$work/tspa-fail"
+echo 0 > "$work/tspa-fail"; echo 0 > "$work/empty-deletes"; echo 0 > "$work/tspa-delay"
 cat > "$work/proxy.py" <<'PY'
-import sys, urllib.error, urllib.request
+import os, sys, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 port, upstream, counter = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 class H(BaseHTTPRequestHandler):
@@ -105,6 +107,13 @@ class H(BaseHTTPRequestHandler):
         if n > 0:
             open(counter, "w").write(str(n - 1))
             self.send_response(503); self.send_header("Content-Length", "0"); self.end_headers(); return
+        knob = lambda name: os.path.join(os.path.dirname(counter), name)
+        e = int(open(knob("empty-deletes")).read())
+        if self.command == "DELETE" and e > 0:
+            open(knob("empty-deletes"), "w").write(str(e - 1))
+            self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.command == "GET":
+            time.sleep(float(open(knob("tspa-delay")).read()))
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
         hdrs = {k: v for k, v in self.headers.items() if k.lower() in ("authorization", "content-type", "accept")}
         try:
@@ -377,6 +386,9 @@ TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
   && pass "an entry at the placeholder's UUID that is not the writer's: kept, re-signing refused" || fail "foreign placeholder: $(grep resign "$work/pass.out")"
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$fw/trust-list/tsp/$p_uuid"
 [ "$(plant "urn:train-writer:resign:$fw")" = 201 ] || fail "planting a leftover placeholder"
+echo 1 > "$work/empty-deletes"; TRAIN_WRITER_RESIGN=1 writer
+[ -n "$(entry "$p_uuid")" ] && ! grep -q '"event":"resign-placeholder-removed"' "$work/pass.out" && grep -q '"step":"placeholder cleanup"' "$work/pass.out" \
+  && pass "its DELETE answered 200 with an empty body: not taken as removed, the read-back still finds it" || fail "empty DELETE: $(grep resign "$work/pass.out")"
 TRAIN_WRITER_RESIGN=1 writer
 [ -z "$(entry "$p_uuid")" ] && grep -q '"event":"resign-placeholder-removed"' "$work/pass.out" \
   && pass "a placeholder left by a crash removed on the next pass, re-signing not due" || fail "leftover placeholder: $(entry "$p_uuid" | head -c 200)"
