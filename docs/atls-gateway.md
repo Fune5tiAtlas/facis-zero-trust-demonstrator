@@ -92,7 +92,20 @@ from the gateway's namespace to cmcd are the umbrella's and zone-policy's, not t
 source is `atlsGateway.namespace` when the zone sets it (`namespaceOf: atlsGateway` in the rows), the
 data plane otherwise. In `ztd-m3-b` the pods take that namespace's proxy runtime from the injector, as
 every pod there does; the chart refuses a `sidecar.istio.io/proxyImage` override, which zone-policy's
-capture rule would refuse at admission. What the gateway
+capture rule would refuse at admission. No chart and no installer creates `atlsGateway.namespace`, and
+none should: `ztd-m3-b` is the zone's own namespace, with its own proxy runtime and admission. The
+zone's operator creates it before the install, with the zone's mesh label (`istio-injection: enabled`
+in `mesh.mode: sidecar`, or `istio.io/rev` with `mesh.revision`) and a plane label `ztd.facis.io/plane`
+(zone-policy's ClusterSPIFFEID registers pods only in namespaces carrying it): the identity rules there
+(the entry's `-upstream`, the Participant's `-entry`) hold only for pods with a sidecar and an SVID
+under the zone's mesh-wide STRICT mutual TLS. The installer checks that the namespace exists, not its
+labels. Only the two-zone kind proof
+(`scripts/verify-connector-channel/kind.sh`) creates a stand-in for it on its throwaway cluster, from
+`scripts/verify-connector-routing/fixtures/m3-namespace.yaml`, in the operator's place. Because the umbrella renders `allow-atls-gateway-to-cmcd-egress`
+and `allow-atls-gateway-to-tcr-egress` there whenever `atlsGateway.namespace` is set, even with
+`atlsGateway.install: false`, `scripts/install-zone/install.sh install` checks it after rendering and stops
+before it changes the cluster, naming the namespace and the release, when it does not exist
+([Zone installer](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/install-zone)). What the gateway
 chart adds is its own two edges and their hops:
 
 | Hop | Policy | Layer | L7 owner |
@@ -100,7 +113,7 @@ chart adds is its own two edges and their hops:
 | caller-to-gateway (egress) | `<name>-callers` NetworkPolicy by the callers' labels; `<name>-callers` AuthorizationPolicy by their principals | mesh mutual TLS | sidecar |
 | gateway-to-peer (egress) | `<name>-peer` CiliumNetworkPolicy: the gateway's service account and the egress role (`app.kubernetes.io/component: egress`, so the ingress pods of the same account get no lane out) to the peer ingress's address/32 and port, the namespace's one lane out | the attested channel | none |
 | outside-to-entry (ingress) | `<name>-entry` NetworkPolicy from `ingress.sourceRanges` (and, on a LoadBalancer, the Service's `loadBalancerSourceRanges`); `<name>-tls` PeerAuthentication STRICT with the entry port DISABLE; `<name>-public` AuthorizationPolicy for that port | the attested channel | none |
-| entry-to-upstream (ingress) | `<name>-upstream` NetworkPolicy to the upstream's pods and port; the upstream's Service port is opaque to the sidecar, a TCP port (`tcp-…`) or a TLS port (`tls-…`, `https…`), never an HTTP one (`http…`, `grpc…`, `appProtocol: http`), since the bytes carry the peer zone's Host header and an HTTP port would have the sidecar route by it; `ingress.upstream.protocol` (`tcp` or `tls`) says which, and the composed render checks it against the upstream's Service | mesh mutual TLS | sidecar |
+| entry-to-upstream (ingress) | `<name>-upstream` NetworkPolicy to the upstream's pods and port; the upstream's Service port is opaque to the sidecar, a TCP port (`tcp`, `tcp-…`) or a TLS port (`tls`, `tls-…`, `https`, `https-…`), by its `appProtocol` when set (it decides over the name, as in Istio) and by its name otherwise, never an HTTP one (`http…`, `grpc…`, `appProtocol: http`) and never UDP, since the bytes carry the peer zone's Host header and an HTTP port would have the sidecar route by it; `ingress.upstream.protocol` (`tcp` or `tls`) says which, and the composed render checks it against the upstream's Service | mesh mutual TLS | sidecar |
 
 Mesh mutual TLS is off on the entry port because the peer's egress is not a workload of this mesh:
 the channel's own TLS 1.3, its mutual authentication under the zone PKI and its mutual attestation

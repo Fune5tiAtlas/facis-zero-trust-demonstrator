@@ -102,5 +102,6 @@ rehearses exactly this.
 `ci/values.yaml` (egress), `ci/ingress-values.yaml`, `ci/allowlist-values.yaml`, `ci/client-cert-values.yaml`,
 `ci/channel-values.yaml` (egress in the channel mode) and `ci/behind-channel-values.yaml` (the entry behind the
 channel, with the allow list) carry documentation addresses for rendering only; `ci/refused/` holds the values
-the chart refuses. The composed render of both charts per zone (`deployment/helm/ztd/ci/composition/`) is
-checked by `scripts/ci/check-policy-l7-owner.sh` and `scripts/ci/check-policy-addresses.sh`.
+the chart refuses. The composed render of each zone (`deployment/helm/ztd/ci/composition/`: both gateway
+charts, and in zone B the Participant from `deployment/helm/application-service`) is checked by
+`scripts/ci/check-policy-l7-owner.sh` and `scripts/ci/check-policy-addresses.sh`.
