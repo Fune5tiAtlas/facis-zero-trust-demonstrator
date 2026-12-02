@@ -41,22 +41,30 @@ decisions D1 to D9 of the IF-06 issuer work).
    every entry reads back as before and the VC's `expirationDate` moved later (`resigned`, else
    `resign-failed` and another try next pass).
 
-**Measurement records (D2, D17, D18).** The pipeline commits one record per attested component and
-zone, `deployment/train/measurements/<framework>/<zone>/<component>.json`, each the
-[measurement-record.v1](../../docs/contracts/measurement-record.v1.schema.json) record that
+**Measurement records (D2, D17, D18, D19): Git mirrors TRAIN.** The pipeline commits one record per
+attested component and zone, `deployment/train/measurements/<framework>/<zone>/<component>.json`,
+each the [measurement-record.v1](../../docs/contracts/measurement-record.v1.schema.json) record that
 `attestation-provision record` prints (for example `serviceTypeIdentifier`
 `spiffe://zone-b.trust.facis.cloud/gateway`); `<zone>` and `<component>` must be the record's own
-`zone` and `component`. The writer reads only its own framework's directory. A record **added or
-changed** in a commit is published (`scripts/train-publish/publish.sh publish`): its value and image
-digest join the entry's, so the pods of the old and of the new image both verify during a rolling
-update. A record **deleted** in a commit is the pruning signal: the record as it was in the parent
-commit is pruned (`publish.sh prune`), and the entry keeps that record's value and digest alone. So
-an operator deletes a component's record **only once the rollout of its latest digest has
-converged**: the file present means a rollout in progress, the file absent the entry cut back to the
-last value it held. A record the contract refuses, or whose path disagrees with its zone or component,
-is a refusal (`record-refused`) that blocks like any other; its deletion has nothing to prune and is
-`skipped`. A rename is a deletion and an addition. Additions and changes run before deletions, in
-path order, after the trust-list file when the commit changed both.
+`zone` and `component`. Beside it, during a rollout only, `<component>.previous.json` holds the
+record of the image being replaced. The component's entry accepts **exactly** the values (and image
+digests) of those two files, and the writer makes it so for every component a commit touches,
+reading the entry back:
+
+| In the commit | The files then | The entry |
+|---|---|---|
+| a component measured | `gateway.json` | its value alone (`publish.sh publish`) |
+| a rollout: the old record moved to `gateway.previous.json` and the new one written, in one commit | both | both values, added without withdrawing the old one |
+| the rollout converged: `gateway.previous.json` deleted | `gateway.json` | the current value alone (`publish.sh prune`) |
+| both deleted: the component no longer runs in the zone | none | removed (`publish.sh remove`, the entry named by the record of the parent commit) |
+
+So `.previous.json` is deleted **only once the rollout of the new digest has converged**. A
+`.previous.json` without a current file, a record the contract refuses, or one whose path disagrees
+with its zone or component is a refusal (`record-refused`) that blocks like any other; a component
+whose files were all invalid has no entry to remove and its deletion is `skipped`. The writer reads
+only its own framework's directory. At **bootstrap** (D19) every component's entry must already carry
+exactly its records' values, digests and lookup key, or the bootstrap is refused
+(`measurement-drift`, `record-refused`), as for the trust-list file.
 
 A receipt is **mapped** when the upstream pull request that merged the commit carries, one per line,
 
@@ -72,9 +80,10 @@ and that mirror pull request is merged as `mirror_commit` with the same `change_
 Otherwise the receipt is recorded with `mapped: false` and the reason, and no check run is posted.
 Every receipt is printed as `RECEIPT_JSON=`: `framework`, `commit`, `outcome` (`success`/`failure`),
 `step`, `change_id`, `operation`, `issuer_id`, `uuid`, `mirror_pr`, `mirror_commit`, `writes`,
-`list_sha256`, `vc_hash`, `measurements` (per record: `path`, `action` `publish`/`prune`, `outcome`
-— `published`, `pruned`, `skipped`, or publish.sh's failure, `record-refused`, `record-missing` —,
-`uuid`, `values` read back, `ok`), `observed_at`, `mapped`, `unmapped_reason`; a field not observed
+`list_sha256`, `vc_hash`, `measurements` (per component: `zone`, `component`, the `actions` run
+(`publish`, `prune`, `remove`), `outcome` — the last action's (`published`, `pruned`, `removed`),
+`skipped`, or why not: `record-refused`, `not-converged`, or publish.sh's failure —, `uuid`, `values`,
+`ok`), `observed_at`, `mapped`, `unmapped_reason`; a field not observed
 is null.
 
 `writer_test.sh` proves it on kind against our patched TSPA (`kind/tspa-up.sh`; the image built from
@@ -85,8 +94,9 @@ the mirror commit with every field; an add then a remove in one pass, two receip
 delivery kept in the outbox and delivered by the next start; an unmapped commit; a refused commit
 blocking the framework until the file changes again; re-signing not before it is due, then the VC's
 expiry moving later with every entry as before, on a list with entries and on an empty one;
-a measurement record added, changed and deleted, read back as published, joined and pruned; a
-misplaced record refused and blocking, its deletion skipped; another framework's record ignored;
+measurement records through a rollout (current, previous + current, current, none: published,
+both values, pruned, removed), a previous without a current refused and blocking, a misplaced record
+refused, another framework's record ignored, and a bootstrap refused on measurement drift;
 transport failures (a proxy in front of the TSPA answering 503, GitHub answering 503) asked again
 inside the pass, and, outlasting the five attempts, the commit pending, not blocked, then applied by
 the next pass; a checkpoint 201 commits back failing with exit 3; the entry without the marker
@@ -107,9 +117,9 @@ OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh
   restarts into the same failure (CrashLoopBackOff) instead of passing quietly. Nothing is written.
   Recovery is an operator's: note the outbox (`state.json` in the checkpoint) for any receipt still
   undelivered, apply the file at the head with `reconcile.sh apply`, empty the checkpoint
-  (`kubectl -n ztd-train patch configmap train-writer-<framework> --type json -p '[{"op": "remove", "path": "/data"}]'`),
-  and the writer bootstraps at the head. The skipped commits get no receipt, and a measurement record
-  they changed is published or pruned by hand with `publish.sh`.
+  (`kubectl -n ztd-train-writer patch configmap train-writer-<framework> --type json -p '[{"op": "remove", "path": "/data"}]'`),
+  and the writer bootstraps at the head, which refuses until the measurement entries follow the
+  records there too (`publish.sh`, by hand). The skipped commits get no receipt.
 
 ## OpenBao access (D7)
 
@@ -122,7 +132,7 @@ nothing else:
 | `secret/train/tspa-client` | `client_id`, `client_secret` (OIDC confidential client with realm role `enrolltf`) | the administrator |
 
 It logs in with the Kubernetes auth method, role `train-writer`: ServiceAccount `train-writer` of the
-namespace `ztd-train`, a projected token of audience `openbao`, an OpenBao token of 10 minutes with
+namespace `ztd-train-writer`, a projected token of audience `openbao`, an OpenBao token of 10 minutes with
 the policy [`openbao/train-writer.hcl`](openbao/train-writer.hcl) alone (read on those two paths). No
 Helm release changes for it; an administrator adds it once:
 
