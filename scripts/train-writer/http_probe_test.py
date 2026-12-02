@@ -304,5 +304,37 @@ finally:
     writer.socket.socket, writer.resolve = real_socket, real_resolve
 check(got == "done" and "/v4" in seen, f"an address family the kernel refuses moves on to the next address ({got})")
 
+# The deadline timer shutting a TLS socket down just before its handshake: the socket has lost its TLS
+# state and the handshake fails with AttributeError. That is a failed connection, not a crash, and the
+# socket is closed.
+class ClearedState:
+    def __init__(self, sock):
+        self.sock, self.closed = sock, False
+        stub["sockets"].append(self)
+
+    def settimeout(self, t):
+        pass
+
+    def do_handshake(self):
+        raise AttributeError("'NoneType' object has no attribute 'do_handshake'")
+
+    def shutdown(self, how):
+        pass
+
+    def close(self):
+        self.closed = True
+        self.sock.close()
+
+
+class ClearedContext:
+    def wrap_socket(self, sock, **k):
+        return ClearedState(sock)
+
+
+stub = {"sockets": []}
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{server.server_address[1]}/", raw=True, retry=False, timeout=1, ctx=ClearedContext()))
+check(got.startswith("OSError") and stub["sockets"] and all(x.closed for x in stub["sockets"]),
+      f"a TLS socket whose state the deadline cleared fails as a connection error, closed ({got})")
+
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)

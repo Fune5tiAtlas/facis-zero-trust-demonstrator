@@ -252,10 +252,12 @@ def connect(host, port, left, secure, ctx, hold=lambda sock: None):
                 sock.settimeout(left())
                 sock.do_handshake()
             return sock
-        except OSError as e:
+        except (OSError, ValueError, AttributeError) as e:
+            # A socket the deadline timer shut down can fail with something other than OSError (a TLS
+            # socket loses its state on shutdown); it is a failed connection all the same.
             if sock is not None:
                 sock.close()
-            error = e
+            error = e if isinstance(e, OSError) else OSError(f"connection to {host} ended: {type(e).__name__}: {e}")
     raise error
 
 
@@ -360,6 +362,8 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         if resp is not None:
             resp.close()
         conn.close()
+        if "sock" in held:   # a socket connect() registered but never handed to the connection
+            held["sock"].close()
     if resp.status in (301, 302, 303, 307, 308):
         # Followed only where asked (GitHub's archive answers with a redirect to codeload.github.com),
         # within what is left of the same timeout, only to https, and without any credential, whatever
