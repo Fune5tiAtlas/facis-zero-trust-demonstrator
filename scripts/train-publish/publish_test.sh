@@ -54,7 +54,7 @@ run() {  # run <name> <action> <record>: publish.sh with its own --out; rc, stdo
 event() { sed -n 's/^EVENT_JSON=//p' "$work/$1.out" | tail -1; }
 field() { event "$1" | jq -r "$2"; }
 fieldc() { event "$1" | jq -c "$2"; }
-writes() { jq -r 'select((.method == "PUT" or .method == "PATCH") and (.path | test("/trust-list/tsp"))) | .method' "$work/requests.jsonl" 2>/dev/null | wc -l; }
+writes() { jq -r 'select((.method == "PUT" or .method == "PATCH") and (.path | test("/trust-list/tsp"))) | .method' "$work/requests.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
 list() { curl -sS "$TSPA_URL/tspa/v1/$TSPA_FRAMEWORK/trust-list"; }   # the framework of the moment, so the race cases read theirs
 entries() { list | jq '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[]] | length'; }
 teems() {  # teems <uuid>: the TEEM values of that entry, sorted
@@ -91,7 +91,7 @@ uuid=$(field p1 .uuid)
 check "first publication: one entry in the list" [ "$(entries)" = 1 ]
 check "first publication: the list carries v1" [ "$(teems "$uuid")" = "[\"$v1\"]" ]
 check "first publication: the list carries the image digest" [ "$(digests "$uuid")" = "[\"$(digest_of_record "$work/r1.json")\"]" ]
-check "first publication: one evidence line" [ "$(wc -l < "$work/out-p1/publications.jsonl")" = 1 ]
+check "first publication: one evidence line" [ "$(wc -l < "$work/out-p1/publications.jsonl" | tr -d ' ')" = 1 ]
 check "first publication: stdout is the one EVENT_JSON line" [ "$(grep -c . "$work/p1.out")" = 1 ] 
 check "first publication: stdout starts with EVENT_JSON=" grep -q '^EVENT_JSON=' "$work/p1.out"
 check "first publication: readBack.listSha256 is a sha256" bash -c "[[ \"\$(sed -n 's/^EVENT_JSON=//p' '$work/p1.out' | jq -r .readBack.listSha256)\" =~ ^[0-9a-f]{64}\$ ]]"
@@ -271,6 +271,21 @@ check "remove of an absent entry: exit 0, removed, nothing written" [ "$rc:$(fie
 w=$(jq -r 'select(.method == "DELETE")' "$work/requests.jsonl" | jq -s length)
 run rmbad remove "$work/bad-image.json"
 check "remove with a refused record: exit 2, no request" [ "$rc:$(jq -r 'select(.method == "DELETE")' "$work/requests.jsonl" | jq -s length)" = "2:$w" ]
+
+echo "## prune keeping a second record (the previous of a rollout)"
+record "$work/k1.json" b connector k1; record "$work/k2.json" b connector k2; record "$work/k3.json" b connector k3
+for r in k1 k2 k3; do run "kp-$r" publish "$work/$r.json"; done
+kv() { jq -r .measurement.value "$work/$1.json"; }
+check "three values published (k1 stray, k2 previous, k3 current)" [ "$(teems "$uuid")" = "$(jq -cn --arg a "$(kv k1)" --arg b "$(kv k2)" --arg c "$(kv k3)" '[$a,$b,$c] | unique')" ]
+set +e; "$here/publish.sh" prune --record "$work/k3.json" --keep "$work/k2.json" --out "$work/out-pk" >"$work/pk.out" 2>"$work/pk.err"; rc=$?; set -e
+check "prune --keep: exit 0, pruned" [ "$rc:$(field pk .outcome)" = 0:pruned ]
+check "prune --keep: the stray value gone, the kept and the current stay" [ "$(teems "$uuid")" = "$(jq -cn --arg b "$(kv k2)" --arg c "$(kv k3)" '[$b,$c] | unique')" ]
+check "prune --keep: both digests stay" [ "$(digests "$uuid")" = "$(jq -cn --arg b "$(digest_of_record "$work/k2.json")" --arg c "$(digest_of_record "$work/k3.json")" '[$b,$c] | unique')" ]
+set +e; "$here/publish.sh" prune --record "$work/k3.json" --keep "$work/ra.json" --out "$work/out-pk2" >/dev/null 2>&1; rc=$?; set -e
+check "prune --keep with another zone's record: exit 2" [ "$rc" = 2 ]
+set +e; "$here/publish.sh" publish --record "$work/k3.json" --keep "$work/k2.json" --out "$work/out-pk3" >/dev/null 2>&1; rc=$?; set -e
+check "--keep with publish: exit 2" [ "$rc" = 2 ]
+run pkback prune "$work/r2.json"
 
 echo "## nothing secret in any output"
 leaks=$(grep -rl -e "$secret" -e enrolltf-token -e plain-token -e ghost-token "$work"/out-* "$work"/*.out "$work"/*.err "$work/requests.jsonl" 2>/dev/null | grep -v -E '/(fake\.err|token\.txt)$' || true)
