@@ -489,10 +489,14 @@ class Writer:
     def read_list(self):
         return http("GET", env("TSPA_URL").rstrip("/") + f"/tspa/v1/{self.fw}/trust-list")
 
-    def measure(self, sha, parent, zone, comp, work):
-        """D18: make the component's entry follow its records at the commit."""
+    def measure(self, sha, parent, zone, comp, work, known=None):
+        """D18: make the component's entry follow its records at the commit. known: the last valid
+        record of the component an earlier, failed commit saw, to name the entry when both files are
+        gone and the parent has none either."""
         out = {"zone": zone, "component": comp, "actions": [], "outcome": None, "uuid": None, "values": None}
-        if comp is None:
+        if comp is None:   # a misplaced file: refused while it is there
+            if zone not in self.files_at(sha, zone):
+                return {**out, "zone": None, "path": zone, "outcome": "skipped", "ok": True}
             out.update(zone=None, path=zone, outcome="record-refused", detail=f"not {self.records}<zone>/<component>[.previous].json")
             return {**out, "ok": False}
 
@@ -521,6 +525,7 @@ class Writer:
                 old = [r for r in self.records_at(parent, zone, comp) if r]
             except ValueError:
                 old = []
+            old = old or ([known] if known else [])
             if not old:
                 out["outcome"] = "skipped"   # never a valid record, so never an entry to remove
                 return {**out, "ok": True}
@@ -554,41 +559,68 @@ class Writer:
             return {**out, "ok": False}
         return {**out, "ok": True}
 
-    def process(self, sha, parent, touched, records, work):
-        """The commit's receipt, or None when a transport failure outlasted its retries (pending)."""
+    def last_record(self, sha, parent, zone, comp, known):
+        """The component's last valid record, at the commit, else at its parent, else known."""
+        for at in (sha, parent):
+            try:
+                found = [r for r in self.records_at(at, zone, comp) if r]
+            except ValueError:
+                found = []
+            if found:
+                return found[0]
+        return known
+
+    def process(self, sha, parent, touched, records, work, outstanding):
+        """The commit's receipt and the work it leaves unresolved, or None when a transport failure
+        outlasted its retries (pending). The work is what the commit changed and everything an earlier
+        failed commit left (P1-1): the framework file, when it or an earlier refusal is pending, is
+        applied as it is at this commit; each component, likewise, from its records at this commit.
+        Every item is attempted, each on its own; those that fail stay outstanding, so a later commit
+        that fixes one item never clears another."""
         event, results, meta, why = None, [], None, "the change metadata was not read"
+        known = dict(outstanding.get("components") or {})
+        # A component is keyed zone/component; a misplaced file by its path (under the records directory).
+        components = sorted(set(records) | {(k, None) if k.startswith(self.records) else tuple(k.split("/", 1)) for k in known},
+                            key=lambda c: (c[0], c[1] or ""))
+        failed, left = None, {"trust_list": False, "components": {}}
         try:
             meta, why = self.metadata(sha)
-            if touched:
+            if touched or outstanding.get("trust_list"):
                 file = os.path.join(work, f"{self.fw}.json")
                 if not self.file_at(sha, file):
-                    return self.receipt(sha, "failure", "file-missing", None, meta, why)
-                refused = self.file_refusal(file)
-                if refused:
-                    log("apply-failed", commit=sha, step="file-refused", detail=refused)
-                    return self.receipt(sha, "failure", "file-refused", None, meta, why)
-                code, event, err = self.reconcile("apply", file)
-                if code != 0:
-                    step = event["outcome"] if event else "file-refused"
-                    log("apply-failed", commit=sha, step=step, detail=err)
-                    return self.receipt(sha, "failure", step, event, meta, why)
-            for zone, comp in records:
-                results.append(self.measure(sha, parent, zone, comp, work))
+                    failed, left["trust_list"] = "file-missing", True
+                elif self.file_refusal(file):
+                    log("apply-failed", commit=sha, step="file-refused", detail=self.file_refusal(file))
+                    failed, left["trust_list"] = "file-refused", True
+                else:
+                    code, event, err = self.reconcile("apply", file)
+                    if code != 0:
+                        failed, left["trust_list"] = (event["outcome"] if event else "file-refused"), True
+                        log("apply-failed", commit=sha, step=failed, detail=err)
+            for zone, comp in components:
+                key = f"{zone}/{comp}" if comp else zone
+                results.append(self.measure(sha, parent, zone, comp, work, known.get(key)))
                 if not results[-1]["ok"]:
                     log("measurement-failed", commit=sha, **results[-1])
-                    return self.receipt(sha, "failure", results[-1]["outcome"], event, meta, why, results)
+                    failed = failed or results[-1]["outcome"]
+                    left["components"][key] = self.last_record(sha, parent, zone, comp, known.get(key)) if comp else None
         except Exception as e:
             if isinstance(e, HTTPFailure) and not transient(e):
                 # A definitive answer (a 4xx other than 429) to one of the writer's own calls: a
-                # refusal like any other (D13), a failure receipt and the framework blocked.
+                # refusal like any other (D13), a failure receipt and everything of this commit and
+                # before it left outstanding.
                 log("apply-failed", commit=sha, step=f"http-{e.status}", detail=str(e))
-                return self.receipt(sha, "failure", f"http-{e.status}", event, meta, why, results)
+                left = {"trust_list": bool(touched or outstanding.get("trust_list")),
+                        "components": {**{(f"{z}/{c}" if c else z): None for z, c in records}, **known}}
+                return self.receipt(sha, "failure", f"http-{e.status}", event, meta, why, results), left
             if not transient(e):
                 raise
             log("pending", commit=sha, error=str(e))
-            return None
+            return None, outstanding
+        if failed:
+            return self.receipt(sha, "failure", failed, event, meta, why, results), left
         step = event["outcome"] if event else results[-1]["outcome"]
-        return self.receipt(sha, "success", step, event, meta, why, results)
+        return self.receipt(sha, "success", step, event, meta, why, results), left
 
     def bootstrap(self, work):
         head = self.head()
@@ -622,7 +654,7 @@ class Writer:
                 log("bootstrap-refused", commit=head, reason="measurement-drift", zone=zone, component=comp,
                     published=sorted(have[0]) if have else None, records=sorted(want[0]))
                 return None
-        state = {"commit": head, "blocked": None, "outbox": []}
+        state = {"commit": head, "blocked": None, "outstanding": {"trust_list": False, "components": {}}, "outbox": []}
         self.cp.save(state)
         log("bootstrapped", commit=head, listSha256=event["readBack"]["listSha256"])
         return state
@@ -752,13 +784,17 @@ class Writer:
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
-                r = self.process(sha, parent, touched, records, work)
+                r, left = self.process(sha, parent, touched, records, work, state.get("outstanding") or {})
                 if r is None:   # D13: not blocked; the checkpoint stays before it, the next pass takes it again
                     pending = True
                     break
                 print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
                 state["commit"] = sha
-                state["blocked"] = {"commit": sha, "step": r["step"]} if r["outcome"] == "failure" else None
+                state["outstanding"] = left
+                if r["outcome"] == "failure":
+                    state["blocked"] = {"commit": sha, "step": r["step"]}
+                elif not (left["trust_list"] or left["components"]):
+                    state["blocked"] = None
                 if r["mapped"]:
                     state["outbox"].append(r)
                 self.cp.save(state)

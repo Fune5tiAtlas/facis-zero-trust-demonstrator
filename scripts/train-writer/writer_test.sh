@@ -479,6 +479,35 @@ ucommit "The gateway's lookup key changes, its values do not"
   && [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-5)" "$(hex value-8)")" ] && last_receipt | jq -e '.outcome == "success"' >/dev/null \
   && pass "the entry's lookup key follows the records, its values unchanged" || fail "lookup key: $(last_receipt | jq -c .measurements)"
 
+echo "== failed work stays outstanding until it is done (P1-1)"
+good=$work/good-trust-list.json; cp "$work/upstream/$path" "$good"
+e_uuid=$(certs_of zone-e/gateway)
+e_values() { entry "$e_uuid" | jq -c '[.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "TEEM-sha256") | .Value] | sort'; }
+blocked() { state | jq -r '.blocked.commit // "none"'; }
+# A refused framework file and a new record in one commit, then a commit fixing the file only.
+jq '.issuers += [.issuers[0]]' "$good" > "$work/upstream/$path"; mkdir -p "$work/upstream/$mdir/zone-e"; rec 13 zone-e > "$work/upstream/$mdir/zone-e/gateway.json"
+ucommit "A refused framework file and a new record"
+cp "$good" "$work/upstream/$path"; ucommit "Fix the framework file only"
+[ "$(e_values)" = "$(one "$(hex value-13)")" ] && [ "$(blocked)" = none ] \
+  && pass "the record of the refused commit applied; the fix of the file alone unblocks" || fail "record of a refused commit: $(e_values), blocked $(blocked)"
+# A refused framework file, then a commit changing a record only: still blocked.
+jq '.issuers += [.issuers[0]]' "$good" > "$work/upstream/$path"; ucommit "The framework file refused again"
+rec 14 zone-e > "$work/upstream/$mdir/zone-e/gateway.json"; ucommit "A record change only"
+[ "$(blocked)" != none ] && [ "$(e_values)" = "$(one "$(hex value-14)")" ] && last_receipt | jq -e '.outcome == "failure" and .step == "file-refused"' >/dev/null \
+  && pass "an unrelated record change applies but does not clear the refused file" || fail "record commit cleared the block: blocked $(blocked), $(last_receipt | jq -c '{outcome, step}')"
+cp "$good" "$work/upstream/$path"; ucommit "Fix the framework file again"
+[ "$(blocked)" = none ] || fail "not unblocked by the fix: $(last_receipt | jq -c '{outcome, step}')"
+# A refused record, then a commit changing the framework file only: still blocked.
+jq '. + {extra: 1}' "$work/upstream/$mdir/zone-e/gateway.json" > "$work/e.json" && cp "$work/e.json" "$work/upstream/$mdir/zone-e/gateway.json"
+ucommit "A refused record"
+jq '.issuers[1].name = "Renamed while a record is refused"' "$good" > "$work/upstream/$path"; ucommit "A framework file change only"
+[ "$(blocked)" != none ] && last_receipt | jq -e '.outcome == "failure" and .step == "record-refused"' >/dev/null \
+  && pass "a framework file change does not clear the refused record" || fail "file commit cleared the block: blocked $(blocked), $(last_receipt | jq -c '{outcome, step}')"
+rec 14 zone-e > "$work/upstream/$mdir/zone-e/gateway.json"; ucommit "Fix the record"
+[ "$(blocked)" = none ] || fail "not unblocked by the record fix: $(last_receipt | jq -c '{outcome, step, measurements}')"
+git -C "$work/upstream" rm -r -q "$mdir/zone-e"; ucommit "The zone-e gateway leaves"
+[ -z "$(entry "$e_uuid")" ] || fail "zone-e entry not removed"
+
 echo "== a definitive HTTP refusal to the writer's own read (P2-5)"
 # The empty framework's list is gone (404) when a record of that framework is committed.
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/trust-list"
