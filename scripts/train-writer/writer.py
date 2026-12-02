@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""The single writer of one framework's TRAIN trust list (docs/train-trust-lists.md, D1 to D4).
+
+  writer.py once     one pass: bootstrap if there is no checkpoint, process the new upstream commits,
+                     deliver the receipts waiting in the outbox
+  writer.py run      a pass every TRAIN_WRITER_POLL seconds, for ever
+
+A pass reads the upstream branch, walks its first-parent history back to the checkpoint and takes
+every commit that changed deployment/train/trust-lists/<framework>.json, oldest first, each pinned
+to itself: the file is read from that commit's archive and handed to reconcile.sh apply, which
+validates, writes the difference and reads it back. Then the checkpoint (ConfigMap
+train-writer-<framework>, key state.json) advances to that commit and the commit's receipt enters
+its outbox, in one update. Commits are never squashed: an add then a remove are two receipts.
+A commit that is refused or fails blocks the framework: the checkpoint stays on it, marked, and
+nothing is applied again until a later commit changes the file. A receipt is mapped when the upstream pull request that merged
+the commit carries the change metadata (change_id, operation, issuer_id, mirror_pr, mirror_commit,
+one "key: value" line each) and the mirror's pull request it names was merged as mirror_commit with
+the same change_id; a mapped receipt is delivered as a check run on mirror_commit through the
+receipt App, and stays in the outbox until GitHub accepts it. Every receipt is printed as
+RECEIPT_JSON=<json>; nothing else of a pass is a record.
+
+Bootstrap, when the checkpoint holds no state: refused (exit 2, nothing written) unless the file
+exists at the upstream head, the trust list exists in the TSPA and reconcile.sh verify finds that
+the list follows the file; the checkpoint then starts at that head.
+
+Environment:
+  TRAIN_FRAMEWORK          the framework
+  UPSTREAM_REPO            owner/name of the repository whose branch is applied; UPSTREAM_BRANCH (main)
+  MIRROR_REPO              owner/name of the submission repository the receipts are posted to
+  GITHUB_API               default https://api.github.com
+  TSPA_URL, OIDC_TOKEN_URL as reconcile.sh reads them
+  BAO_ADDR                 OpenBao: login with the role BAO_ROLE (train-writer) and the projected token
+                           BAO_JWT_FILE; reads secret/data/train/receipt-app {app_id, private_key} and
+                           secret/data/train/tspa-client {client_id, client_secret}. Without BAO_ADDR:
+                           RECEIPT_APP_ID, RECEIPT_APP_KEY_FILE, OIDC_CLIENT_ID, OIDC_CLIENT_SECRET
+  KUBERNETES_API           default https://kubernetes.default.svc, with the pod's ServiceAccount token
+                           and CA; an http:// address (kubectl proxy) is called without them
+  TRAIN_WRITER_NAMESPACE   the checkpoint's namespace (default: the pod's)
+  TRAIN_WRITER_STATE_DIR   reconcile.sh's records (default /tmp/train-writer)
+  TRAIN_WRITER_POLL        seconds between passes (default 60)
+No token, key or secret reaches any output. Standard library only.
+"""
+import base64
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.abspath(os.path.join(HERE, "..", ".."))
+RECONCILE = os.path.join(ROOT, "scripts", "train-trust-list", "reconcile.sh")
+sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
+from desired_state import entry_uuid  # noqa: E402
+
+SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
+META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
+WALK_LIMIT = 200
+
+
+def env(name, default=None):
+    v = os.environ.get(name, default)
+    if v is None or v == "":
+        raise SystemExit(f"train-writer: {name} must be set")
+    return v
+
+
+def now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def log(event, **fields):
+    print(json.dumps({"ts": now(), "event": event, **fields}, separators=(",", ":")), flush=True)
+
+
+class HTTPFailure(Exception):
+    def __init__(self, status, url):
+        super().__init__(f"HTTP {status} from {urllib.parse.urlsplit(url)._replace(query='').geturl()}")
+        self.status = status
+
+
+def http(method, url, body=None, headers=None, raw=False, ctx=None):
+    data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
+    hdrs = dict(headers or {})
+    if isinstance(body, (dict, list)):
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=60, context=ctx) as r:
+            payload = r.read()
+    except urllib.error.HTTPError as e:
+        raise HTTPFailure(e.code, url) from None
+    return payload if raw else json.loads(payload or b"null")
+
+
+# ---- secrets: OpenBao through Kubernetes auth, or the environment ---------------------------------
+def secrets():
+    if not os.environ.get("BAO_ADDR"):
+        key_file = os.environ.get("RECEIPT_APP_KEY_FILE")
+        return {"app_id": os.environ.get("RECEIPT_APP_ID"),
+                "private_key": open(key_file).read() if key_file else None,
+                "client_id": os.environ.get("OIDC_CLIENT_ID"), "client_secret": os.environ.get("OIDC_CLIENT_SECRET")}
+    addr = os.environ["BAO_ADDR"].rstrip("/")
+    jwt = open(os.environ.get("BAO_JWT_FILE", "/var/run/secrets/openbao/token")).read().strip()
+    login = http("POST", f"{addr}/v1/auth/kubernetes/login", {"role": os.environ.get("BAO_ROLE", "train-writer"), "jwt": jwt})
+    tok = {"X-Vault-Token": login["auth"]["client_token"]}
+    app = http("GET", f"{addr}/v1/secret/data/train/receipt-app", headers=tok)["data"]["data"]
+    client = http("GET", f"{addr}/v1/secret/data/train/tspa-client", headers=tok)["data"]["data"]
+    return {"app_id": app.get("app_id"), "private_key": app.get("private_key"),
+            "client_id": client.get("client_id"), "client_secret": client.get("client_secret")}
+
+
+# ---- GitHub: the receipt App's JWT and installation token ---------------------------------------
+def _der(b, i):
+    tag, length = b[i], b[i + 1]
+    i += 2
+    if length & 0x80:
+        n = length & 0x7F
+        length, i = int.from_bytes(b[i:i + n], "big"), i + n
+    return tag, b[i:i + length], i + length
+
+
+def rs256(pem, message):
+    """RSASSA-PKCS1-v1_5 with SHA-256 over a PKCS#1 or PKCS#8 PEM key, as GitHub's App JWT needs.
+    ponytail: Python's pow is not constant-time; the key signs one JWT per installation token (an
+    hour), inside the pod. A crypto library in the image is the upgrade if that ever matters."""
+    der = base64.b64decode("".join(l for l in pem.strip().splitlines() if not l.startswith("-----")))
+    _, seq, _ = _der(der, 0)
+    if "BEGIN PRIVATE KEY" in pem:  # PKCS#8: version, algorithm, then the PKCS#1 key in an OCTET STRING
+        _, _, i = _der(seq, 0)
+        _, _, i = _der(seq, i)
+        _, inner, _ = _der(seq, i)
+        _, seq, _ = _der(inner, 0)
+    ints, i = [], 0
+    while i < len(seq):
+        _, v, i = _der(seq, i)
+        ints.append(int.from_bytes(v, "big"))
+    n, d = ints[1], ints[3]
+    k = (n.bit_length() + 7) // 8
+    info = bytes.fromhex("3031300d060960864801650304020105000420") + hashlib.sha256(message).digest()
+    em = b"\x00\x01" + b"\xff" * (k - len(info) - 3) + b"\x00" + info
+    return pow(int.from_bytes(em, "big"), d, n).to_bytes(k, "big")
+
+
+def b64url(b):
+    return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+class GitHub:
+    def __init__(self, api, sec):
+        self.api, self.sec, self.tokens = api.rstrip("/"), sec, {}
+
+    def app_jwt(self):
+        t = int(time.time())
+        head = b64url(json.dumps({"alg": "RS256", "typ": "JWT"}).encode())
+        claims = b64url(json.dumps({"iat": t - 60, "exp": t + 540, "iss": str(self.sec["app_id"])}).encode())
+        return f"{head}.{claims}." + b64url(rs256(self.sec["private_key"], f"{head}.{claims}".encode()))
+
+    def token(self, repo):
+        """The installation token for repo, kept until five minutes before it expires."""
+        if not (self.sec.get("app_id") and self.sec.get("private_key")):
+            return None
+        cached = self.tokens.get(repo)
+        if cached and cached[1] > time.time() + 300:
+            return cached[0]
+        app = {"Authorization": f"Bearer {self.app_jwt()}", "Accept": "application/vnd.github+json"}
+        inst = http("GET", f"{self.api}/repos/{repo}/installation", headers=app)
+        got = http("POST", f"{self.api}/app/installations/{inst['id']}/access_tokens", {}, headers=app)
+        exp = datetime.strptime(got["expires_at"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+        self.tokens[repo] = (got["token"], exp)
+        return got["token"]
+
+    def call(self, method, path, body=None, repo=None, raw=False, auth_repo=None):
+        hdrs = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        tok = self.token(auth_repo) if auth_repo else None
+        if tok:
+            hdrs["Authorization"] = f"token {tok}"
+        return http(method, f"{self.api}{path}", body, hdrs, raw=raw)
+
+
+# ---- the checkpoint: one ConfigMap, read and replaced with its resourceVersion -------------------
+class Checkpoint:
+    def __init__(self, framework):
+        self.api = os.environ.get("KUBERNETES_API", "https://kubernetes.default.svc").rstrip("/")
+        self.headers, self.ctx = {}, None
+        if self.api.startswith("https://"):
+            import ssl
+            self.ctx = ssl.create_default_context(cafile=f"{SA_DIR}/ca.crt")
+            self.headers["Authorization"] = "Bearer " + open(f"{SA_DIR}/token").read().strip()
+        ns = os.environ.get("TRAIN_WRITER_NAMESPACE") or open(f"{SA_DIR}/namespace").read().strip()
+        self.url = f"{self.api}/api/v1/namespaces/{ns}/configmaps/train-writer-{framework}"
+
+    def load(self):
+        self.cm = http("GET", self.url, headers=self.headers, ctx=self.ctx)
+        raw = (self.cm.get("data") or {}).get("state.json")
+        return json.loads(raw) if raw else None
+
+    def save(self, state):
+        self.cm.setdefault("data", {})["state.json"] = json.dumps(state, separators=(",", ":"))
+        self.cm = http("PUT", self.url, self.cm, headers=self.headers, ctx=self.ctx)
+
+
+# ---- one framework ------------------------------------------------------------------------------
+class Writer:
+    def __init__(self):
+        self.fw = env("TRAIN_FRAMEWORK")
+        self.upstream = env("UPSTREAM_REPO")
+        self.branch = os.environ.get("UPSTREAM_BRANCH", "main")
+        self.mirror = env("MIRROR_REPO")
+        self.path = f"deployment/train/trust-lists/{self.fw}.json"
+        self.state_dir = os.environ.get("TRAIN_WRITER_STATE_DIR", "/tmp/train-writer")
+        self.sec = secrets()
+        self.gh = GitHub(os.environ.get("GITHUB_API", "https://api.github.com"), self.sec)
+        self.cp = Checkpoint(self.fw)
+
+    def gh_get(self, path, raw=False):
+        # The mirror's installation token also lifts the anonymous rate limit on public reads.
+        return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror)
+
+    def file_at(self, sha, dest):
+        """The framework file as the commit's archive has it, into dest; False when the commit has none."""
+        tgz = self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True)
+        with tarfile.open(fileobj=io.BytesIO(tgz), mode="r:gz") as tar:
+            for m in tar.getmembers():
+                if m.isfile() and m.name.split("/", 1)[-1] == self.path:
+                    with open(dest, "wb") as f:
+                        f.write(tar.extractfile(m).read())
+                    return True
+        return False
+
+    def reconcile(self, action, file):
+        env_ = {**os.environ, "OIDC_CLIENT_ID": self.sec.get("client_id") or "", "OIDC_CLIENT_SECRET": self.sec.get("client_secret") or ""}
+        p = subprocess.run([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")],
+                           capture_output=True, text=True, env=env_)
+        event = next((json.loads(l[len("EVENT_JSON="):]) for l in p.stdout.splitlines() if l.startswith("EVENT_JSON=")), None)
+        return p.returncode, event, p.stderr.strip().splitlines()[-1:] if p.stderr.strip() else []
+
+    def head(self):
+        return self.gh_get(f"/repos/{self.upstream}/commits/{urllib.parse.quote(self.branch, safe='')}")["sha"]
+
+    def new_commits(self, since, head):
+        """First-parent commits after since up to head, oldest first, with whether each changed the file."""
+        chain, sha = [], head
+        while sha != since:
+            if len(chain) >= WALK_LIMIT:
+                raise RuntimeError(f"checkpoint {since} is not within {WALK_LIMIT} first-parent commits of {self.branch}")
+            c = self.gh_get(f"/repos/{self.upstream}/commits/{sha}")
+            parent = c["parents"][0]["sha"] if c["parents"] else None
+            if parent is None:
+                raise RuntimeError(f"checkpoint {since} is not on the first-parent history of {self.branch}")
+            files = self.gh_get(f"/repos/{self.upstream}/compare/{parent}...{sha}").get("files") or []
+            chain.append((sha, any(self.path in (f.get("filename"), f.get("previous_filename")) for f in files)))
+            sha = parent
+        return list(reversed(chain))
+
+    def metadata(self, sha):
+        """The change the commit carries, or why it is unmapped."""
+        pulls = [p for p in self.gh_get(f"/repos/{self.upstream}/commits/{sha}/pulls") if p.get("merge_commit_sha") == sha]
+        if not pulls:
+            return None, "no pull request merged this commit"
+        meta = dict(re.findall(r"(?m)^\s*(" + "|".join(META_KEYS) + r")\s*:\s*(\S+)\s*$", pulls[0].get("body") or ""))
+        missing = [k for k in META_KEYS if k not in meta]
+        if missing:
+            return None, f"pull request #{pulls[0]['number']} lacks {', '.join(missing)}"
+        try:
+            m = self.gh_get(f"/repos/{self.mirror}/pulls/{int(meta['mirror_pr'])}")
+        except (ValueError, HTTPFailure) as e:
+            return None, f"mirror pull request {meta['mirror_pr']} unreadable: {e}"
+        mirror_change = re.search(r"(?m)^\s*change_id\s*:\s*(\S+)\s*$", m.get("body") or "")
+        if not m.get("merged") or m.get("merge_commit_sha") != meta["mirror_commit"] \
+                or not mirror_change or mirror_change.group(1) != meta["change_id"]:
+            return None, f"mirror pull request {meta['mirror_pr']} does not match (merged, merge commit, change_id)"
+        meta["mirror_pr"] = int(meta["mirror_pr"])
+        return meta, None
+
+    def receipt(self, sha, outcome, step, event, meta, why):
+        rb = (event or {}).get("readBack") or {}
+        issuer = (meta or {}).get("issuer_id")
+        return {"framework": self.fw, "commit": sha, "outcome": outcome, "step": step,
+                "change_id": (meta or {}).get("change_id"), "operation": (meta or {}).get("operation"),
+                "issuer_id": issuer, "uuid": entry_uuid(self.fw, issuer) if issuer else None,
+                "mirror_pr": (meta or {}).get("mirror_pr"), "mirror_commit": (meta or {}).get("mirror_commit"),
+                "writes": len(event["writes"]) if event and event.get("writes") is not None and outcome == "success" else None,
+                "list_sha256": rb.get("listSha256"), "vc_hash": rb.get("vcHash"),
+                "observed_at": now(), "mapped": meta is not None, "unmapped_reason": why}
+
+    def process(self, sha, work):
+        file = os.path.join(work, f"{self.fw}.json")
+        meta, why = self.metadata(sha)
+        if not self.file_at(sha, file):
+            return self.receipt(sha, "failure", "file-missing", None, meta, why)
+        code, event, err = self.reconcile("apply", file)
+        if code == 0:
+            return self.receipt(sha, "success", event["outcome"], event, meta, why)
+        step = event["outcome"] if event else "file-refused"
+        log("apply-failed", commit=sha, step=step, detail=err)
+        return self.receipt(sha, "failure", step, event, meta, why)
+
+    def bootstrap(self, work):
+        head = self.head()
+        file = os.path.join(work, f"{self.fw}.json")
+        if not self.file_at(head, file):
+            log("bootstrap-refused", reason=f"{self.path} does not exist at {head}")
+            return None
+        code, event, err = self.reconcile("verify", file)
+        if code != 0:
+            log("bootstrap-refused", commit=head, reason=(event or {}).get("outcome", "file-refused"), detail=err)
+            return None
+        state = {"commit": head, "blocked": None, "outbox": []}
+        self.cp.save(state)
+        log("bootstrapped", commit=head, listSha256=event["readBack"]["listSha256"])
+        return state
+
+    def deliver(self, state):
+        for r in list(state["outbox"]):
+            body = {"name": f"train-writer / {self.fw}", "head_sha": r["mirror_commit"], "status": "completed",
+                    "conclusion": r["outcome"], "completed_at": r["observed_at"], "external_id": r["commit"],
+                    "output": {"title": f"{r['operation']} {r['issuer_id']}: {r['outcome']} ({r['step']})",
+                               "summary": "\n".join(f"- {k}: {r[k]}" for k in ("change_id", "operation", "framework", "issuer_id", "uuid",
+                                                                                 "outcome", "step", "commit", "list_sha256", "vc_hash", "observed_at")),
+                               "text": "```json\n" + json.dumps(r, indent=2) + "\n```"}}
+            try:
+                self.gh.call("POST", f"/repos/{self.mirror}/check-runs", body, auth_repo=self.mirror)
+            except (HTTPFailure, urllib.error.URLError, OSError) as e:
+                log("delivery-failed", commit=r["commit"], change_id=r["change_id"], error=str(e))
+                return
+            state["outbox"].remove(r)
+            self.cp.save(state)
+            log("delivered", commit=r["commit"], change_id=r["change_id"], mirror_commit=r["mirror_commit"])
+
+    def once(self):
+        os.makedirs(self.state_dir, exist_ok=True)
+        with tempfile.TemporaryDirectory() as work:
+            state = self.cp.load()
+            if state is None:
+                state = self.bootstrap(work)
+                if state is None:
+                    return 2
+            head = self.head()
+            for sha, touches in self.new_commits(state["commit"], head):
+                if not touches:
+                    continue
+                r = self.process(sha, work)
+                print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
+                state["commit"] = sha
+                state["blocked"] = {"commit": sha, "step": r["step"]} if r["outcome"] == "failure" else None
+                if r["mapped"]:
+                    state["outbox"].append(r)
+                self.cp.save(state)
+            # Blocked, the checkpoint stays on the failed commit: nothing is applied again until a
+            # later commit changes the file, which the next walk from there finds.
+            if state["blocked"]:
+                log("blocked", **state["blocked"])
+            elif state["commit"] != head:
+                state["commit"] = head
+                self.cp.save(state)
+            self.deliver(state)
+        return 0
+
+
+def main(argv):
+    if len(argv) != 2 or argv[1] not in ("once", "run"):
+        print(__doc__, file=sys.stderr)
+        return 2
+    if argv[1] == "once":
+        return Writer().once()
+    poll = int(os.environ.get("TRAIN_WRITER_POLL", "60"))
+    while True:
+        try:
+            if Writer().once() == 2:
+                return 2
+        except (HTTPFailure, urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
+            log("pass-failed", error=str(e))
+        time.sleep(poll)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

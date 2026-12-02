@@ -3,6 +3,57 @@
 The single writer of a framework's TRAIN trust list ([TRAIN trust lists](../../docs/train-trust-lists.md),
 decisions D1 to D9 of the IF-06 issuer work).
 
+## The loop (D1, D3)
+
+`writer.py run` makes a pass every `TRAIN_WRITER_POLL` seconds; `writer.py once` makes one. A pass:
+
+1. reads the checkpoint, the ConfigMap `train-writer-<framework>` (key `state.json`: the last upstream
+   commit processed, whether the framework is blocked, the outbox of undelivered receipts). Without a
+   state it **bootstraps**: refused (exit 2, nothing written) unless the framework file exists at the
+   upstream head, the trust list exists in the TSPA and `reconcile.sh verify` finds the list follows
+   the file; the checkpoint then starts at that head;
+2. walks the upstream branch's first-parent history back to the checkpoint and takes, oldest first,
+   every commit that changed `deployment/train/trust-lists/<framework>.json`. Each is **pinned**: the
+   file is read from that commit's archive and applied with `reconcile.sh apply` (validation, writes,
+   read-back). The checkpoint advances to the commit and its receipt enters the outbox in one update.
+   An add and a remove merged between two passes are two commits, two receipts;
+3. a refused or failed commit gets a `failure` receipt naming the step (`file-refused` for a file the
+   contract refuses, otherwise the reconciler's outcome: `write-rejected`, `conflict`, ...) and
+   **blocks** the framework: the checkpoint stays on it and nothing is applied until a later commit
+   changes the file;
+4. delivers the outbox: each mapped receipt becomes a check run `train-writer / <framework>` on the
+   mirror commit, through the receipt App; it leaves the outbox only once GitHub accepted it, so a
+   receipt survives a crash and a failed delivery and is delivered by the next pass.
+
+A receipt is **mapped** when the upstream pull request that merged the commit carries, one per line,
+
+```
+change_id: <IF-06 change_id>
+operation: <add|update|suspend|remove|revert>
+issuer_id: <issuer id>
+mirror_pr: <number of the merged mirror pull request>
+mirror_commit: <its merge commit>
+```
+
+and that mirror pull request is merged as `mirror_commit` with the same `change_id` in its body.
+Otherwise the receipt is recorded with `mapped: false` and the reason, and no check run is posted.
+Every receipt is printed as `RECEIPT_JSON=`: `framework`, `commit`, `outcome` (`success`/`failure`),
+`step`, `change_id`, `operation`, `issuer_id`, `uuid`, `mirror_pr`, `mirror_commit`, `writes`,
+`list_sha256`, `vc_hash`, `observed_at`, `mapped`, `unmapped_reason`; a field not observed is null.
+
+`writer_test.sh` proves it on kind against our patched TSPA (`kind/tspa-up.sh`; the image built from
+`deployment/docker/tspa`, default `ztd-tspa:patched`), with the checkpoint a real ConfigMap and GitHub
+played by `fake_github.py` over two local repositories: bootstrap refused without the list and on
+drift; add, update, suspend, remove and the revert of each, read back, each receipt a check run on
+the mirror commit with every field; an add then a remove in one pass, two receipts; a failed
+delivery kept in the outbox and delivered by the next start; an unmapped commit; a refused commit
+blocking the framework until the file changes again; the entry without the marker untouched; no
+secret in any output.
+
+```sh
+OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh
+```
+
 ## OpenBao access (D7)
 
 The writer reads two secrets from the management plane's OpenBao (KV version 2 at `secret/`), and

@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# The writer loop (writer.py) against our patched TSPA on kind, with its checkpoint as a real
+# ConfigMap of that cluster (reached through kubectl proxy) and GitHub played by fake_github.py over
+# two local repositories: the mirror, where each IF-06 change is the edit edit.py makes, merged; and
+# upstream, where each is promoted with the change metadata in its pull request. The writer runs on
+# the host, one pass per `writer.py once`.
+#
+#   scripts/train-writer/writer_test.sh            TSPA_IMAGE=ztd-tspa:patched by default (kind/tspa-up.sh)
+#
+# Checks: bootstrap refused without the list and on drift, accepted once the list follows the file;
+# add, update, suspend and remove, and the revert of each, each read back from the TSPA with its
+# receipt as a check run on the mirror commit carrying every receipt field; an add then a remove in one
+# pass give two receipts; a delivery that fails stays in the checkpoint's outbox and is delivered by
+# the next start; a commit without the change metadata gets an unmapped receipt and no check run; a
+# refused commit blocks the framework with a failure receipt naming the step, a commit not touching the
+# file leaves it blocked, the next commit of the file unblocks it; an entry without the marker is never
+# touched; no secret in any output. Needs kind, kubectl, docker, curl, jq, git, python3, OpenSSL 3.
+# pass and fail always succeed, so `check && pass || fail` is an if-then-else here.
+# shellcheck disable=SC2015
+set -euo pipefail
+
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(cd "$here/../.." && pwd)"
+# shellcheck source=scripts/train-writer/kind/cluster.sh
+. "$here/kind/cluster.sh"
+# shellcheck source=scripts/train-writer/kind/tspa-up.sh
+. "$here/kind/tspa-up.sh"
+fw=facis-ztd.local
+path=deployment/train/trust-lists/$fw.json
+
+umask 077
+work="$(mktemp -d)"
+pids=()
+cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; rm -rf "$work"; cluster_down; }
+trap cleanup EXIT
+failures=0
+pass() { echo "PASS  $*"; }
+fail() { echo "FAIL  $*"; failures=$((failures + 1)); }
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+cluster_up
+tspa_up
+tspa_port=$(free_port) kc_port=$(free_port) k8s_port=$(free_port) gh_port=$(free_port)
+kubectl -n tspa port-forward svc/tspa "$tspa_port:16003" >/dev/null 2>&1 & pids+=($!)
+kubectl -n tspa port-forward svc/keycloak "$kc_port:8080" >/dev/null 2>&1 & pids+=($!)
+kubectl proxy --port "$k8s_port" >/dev/null 2>&1 & pids+=($!)
+export TSPA_URL="http://127.0.0.1:$tspa_port/tspa-service"
+export OIDC_TOKEN_URL="http://127.0.0.1:$kc_port/realms/gxfs-dev-test/protocol/openid-connect/token"
+export OIDC_CLIENT_ID=xfsctest
+OIDC_CLIENT_SECRET=$(tspa_client_secret); export OIDC_CLIENT_SECRET
+api="$TSPA_URL/tspa/v1"
+for _ in $(seq 1 60); do curl -fs -o /dev/null "$TSPA_URL/api/docs" && curl -fs -o /dev/null "http://127.0.0.1:$kc_port/realms/gxfs-dev-test" && break; sleep 1; done
+
+# The checkpoint, as the chart creates it: the ConfigMap without data.
+kubectl create namespace ztd-train --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+kubectl -n ztd-train delete configmap "train-writer-$fw" --ignore-not-found >/dev/null
+kubectl -n ztd-train create configmap "train-writer-$fw" >/dev/null
+state() { kubectl -n ztd-train get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}'; }
+
+# The two repositories, both starting from this repository's file.
+for r in upstream mirror; do
+  git init -q -b main "$work/$r"
+  git -C "$work/$r" config user.email writer-test@example.invalid
+  git -C "$work/$r" config user.name writer-test
+  mkdir -p "$work/$r/deployment/train/trust-lists"
+  cp "$root/$path" "$work/$r/$path"
+  git -C "$work/$r" add -A && git -C "$work/$r" commit -q -m initial
+done
+echo '{}' > "$work/pulls.json"
+mkdir -p "$work/gh"
+mv "$work/pulls.json" "$work/gh/pulls.json"
+openssl genrsa -out "$work/app.pem" 2048 2>/dev/null
+python3 "$here/fake_github.py" --port "$gh_port" --state "$work/gh" --app-key "$work/app.pem" \
+  up/demonstrator="$work/upstream" atlas/mirror="$work/mirror" 2>"$work/gh.err" & pids+=($!)
+for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/up/demonstrator/commits/main" && break; sleep 0.3; done
+
+writer() {  # one pass; its output appended to $work/writer.log, its status returned
+  local rc=0
+  TRAIN_FRAMEWORK=$fw UPSTREAM_REPO=up/demonstrator MIRROR_REPO=atlas/mirror GITHUB_API="http://127.0.0.1:$gh_port" \
+    KUBERNETES_API="http://127.0.0.1:$k8s_port" TRAIN_WRITER_NAMESPACE=ztd-train TRAIN_WRITER_STATE_DIR="$work/state" \
+    RECEIPT_APP_ID=placeholder-app-id RECEIPT_APP_KEY_FILE="$work/app.pem" \
+    python3 "$here/writer.py" once > "$work/pass.out" 2>>"$work/writer.err" || rc=$?
+  cat "$work/pass.out" >> "$work/writer.log"
+  return $rc
+}
+token() {
+  curl -s -d grant_type=client_credentials -d client_id=xfsctest --data-urlencode "client_secret@-" "$OIDC_TOKEN_URL" \
+    < <(printf %s "$OIDC_CLIENT_SECRET") | jq -r .access_token
+}
+list() { curl -fs "$api/$fw/trust-list" > "$work/list.json"; }
+entry() {  # entry UUID: the entry as the TSPA serves it, or nothing
+  list; jq -c --arg u "$1" '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == $u)][0] // empty' "$work/list.json"
+}
+uuid_of() { python3 -c "import sys; sys.path.insert(0, '$root/scripts/train-trust-list'); from desired_state import entry_uuid; print(entry_uuid('$fw', sys.argv[1]))" "$1"; }
+pr_n=0
+add_pull() {  # add_pull REPO SHA BODY
+  pr_n=$((pr_n + 1))
+  python3 - "$work/gh/pulls.json" "$1" "$pr_n" "$2" "$3" <<'PY'
+import json, sys
+f, repo, n, sha, body = sys.argv[1:]
+d = json.load(open(f)); d.setdefault(repo, []).append({"number": int(n), "merged": True, "merge_commit_sha": sha, "body": body})
+json.dump(d, open(f, "w"))
+PY
+}
+# change OP ISSUER-JSON CHANGE-ID: the mirror's merged PR (edit.py), then its promotion upstream.
+# revert CHANGE-ID: the mirror's last change reverted, then promoted. Both set mirror_sha and up_sha.
+promote() {  # promote CHANGE-ID OPERATION ISSUER-ID
+  cp "$work/mirror/$path" "$work/upstream/$path"
+  git -C "$work/upstream" commit -q -am "Promote $1"
+  up_sha=$(git -C "$work/upstream" rev-parse HEAD)
+  add_pull up/demonstrator "$up_sha" "$(printf 'Promotes a change.\n\nchange_id: %s\noperation: %s\nissuer_id: %s\nmirror_pr: %s\nmirror_commit: %s\n' "$1" "$2" "$3" "$mirror_pr" "$mirror_sha")"
+}
+change() {
+  jq -n --arg fw "$fw" --arg op "$1" --argjson issuer "$2" --arg id "$3" \
+    '{change_id: $id, kind: "issuer", target: $fw, payload: {operation: $op, issuer: $issuer}}' > "$work/change.json"
+  python3 "$root/scripts/train-trust-list/edit.py" apply --change "$work/change.json" --dir "$work/mirror/deployment/train/trust-lists" >/dev/null
+  git -C "$work/mirror" commit -q -am "IF-06 $3"
+  mirror_sha=$(git -C "$work/mirror" rev-parse HEAD)
+  add_pull atlas/mirror "$mirror_sha" "$(printf 'change_id: %s\nrequested_by: test-operator\n' "$3")"; mirror_pr=$pr_n
+  promote "$3" "$1" "$(jq -r .id <<<"$2")"
+}
+revert() {  # revert CHANGE-ID ISSUER-ID
+  git -C "$work/mirror" revert --no-edit HEAD >/dev/null
+  mirror_sha=$(git -C "$work/mirror" rev-parse HEAD)
+  add_pull atlas/mirror "$mirror_sha" "$(printf 'change_id: %s\nrequested_by: test-operator\n' "$1")"; mirror_pr=$pr_n
+  promote "$1" revert "$2"
+}
+runs() { [ -f "$work/gh/check-runs.jsonl" ] && wc -l < "$work/gh/check-runs.jsonl" | tr -d ' ' || echo 0; }
+# receipt_ok CHANGE-ID CONCLUSION STEP-REGEX: the last check run is that change's, on the mirror commit,
+# with every receipt field present (vc_hash and list_sha256 non-null on success).
+receipt_ok() {
+  tail -1 "$work/gh/check-runs.jsonl" | jq -e --arg c "$1" --arg m "$mirror_sha" --arg u "$up_sha" --arg k "$2" --arg s "$3" '
+    (.output.text | ltrimstr("```json\n") | rtrimstr("\n```") | fromjson) as $r
+    | .repo == "atlas/mirror" and .head_sha == $m and .conclusion == $k and .external_id == $u
+    and ($r | has("change_id", "operation", "framework", "issuer_id", "uuid", "outcome", "step", "commit",
+                  "mirror_commit", "list_sha256", "vc_hash", "observed_at"))
+    and $r.change_id == $c and $r.commit == $u and $r.mirror_commit == $m and ($r.step | test($s))
+    and ($k == "failure" or ($r.list_sha256 != null and $r.vc_hash != null and $r.uuid != null))' >/dev/null
+}
+
+echo "== bootstrap"
+tok=$(token)
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $tok" "$api/$fw/trust-list" || true
+writer && fail "bootstrap accepted without a trust list" || { [ -z "$(state)" ] && pass "bootstrap refused without the trust list; no checkpoint written" || fail "a checkpoint was written"; }
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' \
+  --data-binary @"$root/scripts/verify-tspa-api/payloads/trustlist-init.json" "$api/init/json/$fw/trust-list")
+[ "$code" = 201 ] && pass "trust list created by the operator (201)" || fail "trust list creation answered $code"
+writer && fail "bootstrap accepted on drift" || { [ -z "$(state)" ] && pass "bootstrap refused while the list does not follow the file" || fail "a checkpoint was written on drift"; }
+# The operator's first apply, then an entry the file does not own (the publisher's), as on a zone.
+"$root/scripts/train-trust-list/reconcile.sh" apply --file "$work/upstream/$path" --out "$work/operator" >/dev/null 2>&1 \
+  && pass "operator's first apply" || fail "operator's first apply"
+code=$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' \
+  --data-binary @"$root/scripts/verify-tspa-api/payloads/tsp-v1.json" "$api/$fw/trust-list/tsp")
+[ "$code" = 201 ] && pass "an entry without the marker added (201)" || fail "unmarked entry answered $code"
+foreign_uuid=$(jq -r .TrustServiceProvider.UUID "$root/scripts/verify-tspa-api/payloads/tsp-v1.json")
+foreign=$(entry "$foreign_uuid")
+writer && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "bootstrapped at the upstream head" || fail "bootstrap: $(state)"
+
+c_id=issuer-c; c_uuid=$(uuid_of $c_id); a_uuid=$(uuid_of issuer-a); b_uuid=$(uuid_of issuer-b)
+issuer_c='{"id": "issuer-c", "name": "Participant credential issuer C", "serviceTypeIdentifier": "did:web:issuer-c.facis-ztd.local", "credentialTypes": ["ParticipantCredential"], "zone": "a"}'
+
+echo "== the four operations and their reverts"
+change add "$issuer_c" chg-add; writer
+[ -n "$(entry "$c_uuid")" ] && receipt_ok chg-add success applied && pass "add: entry $c_uuid read back; receipt on the mirror commit" || fail "add"
+revert chg-add-revert $c_id; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-add-revert success applied && pass "revert of add: entry gone; receipt" || fail "revert of add"
+
+a_before=$(entry "$a_uuid" | jq -r .TSPName)
+change update "$(jq -c '.issuers[0] | .name = "Renamed issuer of zone a"' "$work/mirror/$path")" chg-update; writer
+[ "$(entry "$a_uuid" | jq -r .TSPName)" = "Renamed issuer of zone a" ] && receipt_ok chg-update success applied \
+  && pass "update: issuer-a renamed in the list; receipt" || fail "update"
+revert chg-update-revert issuer-a; writer
+[ "$(entry "$a_uuid" | jq -r .TSPName)" = "$a_before" ] && receipt_ok chg-update-revert success applied && pass "revert of update: name back" || fail "revert of update"
+
+change suspend '{"id": "issuer-b"}' chg-suspend; writer
+[ "$(entry "$b_uuid" | jq -r '.TSPServices.TSPService[0].ServiceCurrentStatus')" = suspended ] && receipt_ok chg-suspend success applied \
+  && pass "suspend: issuer-b's entry kept, marked suspended; receipt" || fail "suspend"
+revert chg-suspend-revert issuer-b; writer
+[ "$(entry "$b_uuid" | jq -r '.TSPServices.TSPService[0].ServiceCurrentStatus')" = active ] && receipt_ok chg-suspend-revert success applied \
+  && pass "revert of suspend: active again" || fail "revert of suspend"
+
+change remove '{"id": "issuer-a"}' chg-remove; writer
+[ -z "$(entry "$a_uuid")" ] && receipt_ok chg-remove success applied && pass "remove: issuer-a gone; receipt" || fail "remove"
+revert chg-remove-revert issuer-a; writer
+[ -n "$(entry "$a_uuid")" ] && receipt_ok chg-remove-revert success applied && pass "revert of remove: issuer-a back" || fail "revert of remove"
+
+echo "== add then remove, one pass"
+before=$(runs)
+change add "$issuer_c" chg-add2; change remove '{"id": "issuer-c"}' chg-remove2; writer
+[ "$(grep -c '^RECEIPT_JSON=' "$work/pass.out")" = 2 ] && [ "$(runs)" = $((before + 2)) ] && [ -z "$(entry "$c_uuid")" ] \
+  && [ "$(tail -2 "$work/gh/check-runs.jsonl" | head -1 | jq -r '.output.text | ltrimstr("```json\n") | rtrimstr("\n```") | fromjson | .change_id')" = chg-add2 ] \
+  && receipt_ok chg-remove2 success applied && pass "two receipts, in order; the entry absent at the end" || fail "add then remove: $(grep -c '^RECEIPT_JSON=' "$work/pass.out") receipts"
+
+echo "== a delivery that fails, then a restart"
+before=$(runs)
+echo 1 > "$work/gh/fail-check-runs"
+change add "$issuer_c" chg-crash; writer
+[ "$(runs)" = "$before" ] && [ "$(state | jq '.outbox | length')" = 1 ] && [ -n "$(entry "$c_uuid")" ] \
+  && pass "applied, delivery refused: the receipt waits in the checkpoint's outbox" || fail "outbox after a failed delivery: $(state | jq -c .outbox)"
+writer
+[ "$(runs)" = $((before + 1)) ] && [ "$(state | jq '.outbox | length')" = 0 ] && receipt_ok chg-crash success 'applied|converged' \
+  && pass "the next start delivers it and empties the outbox" || fail "redelivery"
+
+echo "== a commit without change metadata"
+before=$(runs)
+jq '.issuers[0].name = "Edited without a promotion"' "$work/upstream/$path" > "$work/edit.json" && cp "$work/edit.json" "$work/upstream/$path"
+git -C "$work/upstream" commit -q -am "Direct edit"; writer
+grep '^RECEIPT_JSON=' "$work/pass.out" | sed 's/^RECEIPT_JSON=//' | jq -e '.mapped == false and .outcome == "success" and (.unmapped_reason | test("no pull request"))' >/dev/null \
+  && [ "$(runs)" = "$before" ] && pass "unmapped receipt recorded, no check run" || fail "unmapped: $(cat "$work/pass.out")"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+
+echo "== a refused commit blocks the framework"
+list; sha_before=$(shasum -a 256 < "$work/list.json")
+jq '.issuers += [.issuers[0]]' "$work/mirror/$path" > "$work/bad.json" && cp "$work/bad.json" "$work/mirror/$path"
+git -C "$work/mirror" commit -q -am "Duplicate an issuer"; mirror_sha=$(git -C "$work/mirror" rev-parse HEAD)
+add_pull atlas/mirror "$mirror_sha" "change_id: chg-bad"; mirror_pr=$pr_n
+promote chg-bad add issuer-a
+writer
+list
+receipt_ok chg-bad failure file-refused && [ "$(state | jq -r .blocked.commit)" = "$up_sha" ] && [ "$(shasum -a 256 < "$work/list.json")" = "$sha_before" ] \
+  && pass "refused: failure receipt naming file-refused, framework blocked, nothing written" || fail "refused commit: $(state | jq -c .blocked)"
+echo docs > "$work/upstream/README.md"; git -C "$work/upstream" add README.md; git -C "$work/upstream" commit -q -m "Unrelated"; writer
+[ "$(state | jq -r .blocked.commit)" = "$up_sha" ] && pass "a commit not touching the file leaves it blocked" || fail "unblocked by an unrelated commit"
+revert chg-bad-revert issuer-a; writer
+[ "$(state | jq -r .blocked)" = null ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && pass "the next commit of the file unblocks it" || fail "still blocked: $(state | jq -c .blocked)"
+
+echo "== what was never the writer's"
+[ "$(entry "$foreign_uuid")" = "$foreign" ] && pass "the entry without the marker is byte for byte unchanged" || fail "the unmarked entry changed"
+if grep -rqF -e "$OIDC_CLIENT_SECRET" -e "$(sed -n 2p "$work/app.pem")" "$work/writer.log" "$work/writer.err" "$work/state" "$work/gh/check-runs.jsonl" "$work/gh/requests.log"; then
+  fail "a secret reached an output"
+else
+  pass "no client secret and no App key in the writer's output, its records, the check runs or the requests"
+fi
+
+[ "$failures" = 0 ] && echo "verdict: PASS" || { echo "verdict: FAIL ($failures)"; cat "$work/writer.err" >&2; exit 1; }
