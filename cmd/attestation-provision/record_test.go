@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -81,5 +83,37 @@ func TestRecordRefuses(t *testing.T) {
 		if err == nil || out != "" {
 			t.Errorf("%s: err %v, printed %q", name, err, out)
 		}
+	}
+}
+
+// A zone file may name a zone with a leading digit (a DNS label); the record contract may not, so
+// record refuses rather than print a record the publisher rejects.
+func TestRecordRefusesDigitLeadingZone(t *testing.T) {
+	raw, err := os.ReadFile(zoneA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	doc["zone"] = "1zone"
+	raw, err = json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "zone.json")
+	if err := os.WriteFile(file, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provision.Load(file); err != nil {
+		t.Fatalf("the zone file itself should load: %v", err)
+	}
+	out, err := stdoutOf(t, func() error {
+		return record([]string{"--zone", file, "--component", "atls-gateway", "--image", recordImage,
+			"--identity", "spiffe://zone-a/gateway", "--commit", "3394cbd4"}, time.Now())
+	})
+	if err == nil || out != "" {
+		t.Fatalf("err %v, printed %q", err, out)
 	}
 }
