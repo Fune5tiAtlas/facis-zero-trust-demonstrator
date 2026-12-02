@@ -63,10 +63,16 @@ OIDC_CLIENT_SECRET=$(tspa_client_secret); export OIDC_CLIENT_SECRET
 api="$TSPA_URL/tspa/v1"
 for _ in $(seq 1 60); do curl -fs -o /dev/null "$TSPA_URL/api/docs" && curl -fs -o /dev/null "http://127.0.0.1:$kc_port/realms/gxfs-dev-test" && break; sleep 1; done
 
-# The checkpoint, as the chart creates it: the ConfigMap without data.
+# The checkpoint and the Lease, as the chart creates them: the ConfigMap without data, the Lease
+# without a holder.
 kubectl create namespace ztd-train-writer --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-kubectl -n ztd-train-writer delete configmap "train-writer-$fw" --ignore-not-found >/dev/null
-kubectl -n ztd-train-writer create configmap "train-writer-$fw" >/dev/null
+checkpoint_for() {
+  kubectl -n ztd-train-writer delete configmap "train-writer-$1" --ignore-not-found >/dev/null
+  kubectl -n ztd-train-writer create configmap "train-writer-$1" >/dev/null
+  kubectl -n ztd-train-writer delete lease "train-writer-$1" --ignore-not-found >/dev/null
+  printf 'apiVersion: coordination.k8s.io/v1\nkind: Lease\nmetadata: {name: train-writer-%s}\nspec: {}\n' "$1" | kubectl -n ztd-train-writer apply -f - >/dev/null
+}
+checkpoint_for "$fw"
 state() { kubectl -n ztd-train-writer get configmap "train-writer-$fw" -o jsonpath='{.data.state\.json}'; }
 
 # The two repositories, both starting from this repository's file.
@@ -250,6 +256,23 @@ first=$(n_lost); writer
   && pass "the lost answer is not retried: one check run, found by its external_id on the next pass, outbox empty" || fail "check runs for $up_sha: $first then $(n_lost); outbox $(state | jq -c .outbox)"
 change add "$issuer_c" chg-lost-back; writer
 
+echo "== another writer holds the lease (P1-5)"
+lease_set() {  # lease_set HOLDER SECONDS-AGO: the Lease held by HOLDER, renewed that long ago, for 120 s
+  kubectl -n ztd-train-writer patch lease "train-writer-$fw" --type merge -p "$(jq -cn --arg h "$1" \
+    --arg t "$(python3 -c 'import sys, datetime; print((datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(seconds=int(sys.argv[1]))).strftime("%Y-%m-%dT%H:%M:%S.%fZ"))' "$2")" \
+    '{spec: {holderIdentity: $h, renewTime: $t, leaseDurationSeconds: 120}}')" >/dev/null
+}
+cp_before=$(state | jq -r .commit)
+lease_set another-writer 0
+change remove '{"id": "issuer-c"}' chg-fenced; writer
+[ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"event":"not-leader"' "$work/pass.out" && ! grep -q '^RECEIPT_JSON=' "$work/pass.out" \
+  && pass "a live lease of another writer: nothing written, neither the list nor the checkpoint" || fail "fenced: $(cat "$work/pass.out" | tail -3)"
+lease_set another-writer 600; writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-fenced success applied \
+  && [ "$(kubectl -n ztd-train-writer get lease "train-writer-$fw" -o jsonpath='{.spec.holderIdentity}')" != another-writer ] \
+  && pass "its lease expired: taken over, the change applied" || fail "take-over: $(tail -3 "$work/pass.out")"
+change add "$issuer_c" chg-fenced-back; writer
+
 echo "== a commit without change metadata"
 before=$(runs)
 jq '.issuers[0].name = "Edited without a promotion"' "$work/upstream/$path" > "$work/edit.json" && cp "$work/edit.json" "$work/upstream/$path"
@@ -353,8 +376,7 @@ curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/tr
 curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/empty-init.json" "$api/init/json/$efw/trust-list"
 jq -n --arg f "$efw" '{schemaVersion: 1, framework: $f, issuers: []}' > "$work/upstream/deployment/train/trust-lists/$efw.json"
 git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "An empty framework"
-kubectl -n ztd-train-writer delete configmap "train-writer-$efw" --ignore-not-found >/dev/null
-kubectl -n ztd-train-writer create configmap "train-writer-$efw" >/dev/null
+checkpoint_for "$efw"
 exp0=$(vc "$efw"); sleep 2
 wfw=$efw TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
 grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc "$efw")" \> "$exp0" ] \

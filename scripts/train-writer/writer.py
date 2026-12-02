@@ -61,6 +61,15 @@ Environment:
   TRAIN_WRITER_RETRY_ATTEMPTS, TRAIN_WRITER_RETRY_BASE, TRAIN_WRITER_RETRY_BUDGET
                            the retries of a transport failure (D13): 5 attempts, backoff from 2 s
                            doubling, no new attempt once 120 s would be passed
+  TRAIN_WRITER_HOLDER      the writer's identity in the Lease (default the host name: the pod's name)
+  TRAIN_WRITER_LEASE_SECONDS  the Lease's duration (default 120)
+Fencing (P1-5): the writer holds the Lease train-writer-<framework> of its namespace, taken or renewed
+by a compare-and-swap at the start of every pass and immediately before every TSPA write (each
+reconcile.sh and publish.sh run, each re-signing write); a writer that cannot prove it holds it writes
+nothing, neither the list nor the checkpoint. Limits: the TSPA takes no fencing token, so the guarantee
+holds while the hosts' clocks agree within the lease's duration and no single script run or write
+outlasts it after its renewal (a writer paused longer than that between its renewal and a write could
+overlap a successor's first write).
 Exit: 0 a pass done (once); 2 bootstrap refused; 3 history lost (WALK_LIMIT); once raises any other
 failure, run logs it (pass-failed) and tries again at the next poll.
 No token, key or secret reaches any output. Standard library only.
@@ -98,6 +107,9 @@ from desired_state import TEMPLATE_PATH, entry_uuid, is_managed, live_entries, m
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
 WALK_LIMIT = 200
+# P1-5: the writer holds the Lease train-writer-<framework> (coordination.k8s.io) while it writes.
+HOLDER = os.environ.get("TRAIN_WRITER_HOLDER") or socket.gethostname()
+LEASE_SECONDS = int(os.environ.get("TRAIN_WRITER_LEASE_SECONDS", "120"))
 COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
 MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
@@ -134,6 +146,10 @@ class HTTPFailure(Exception):
 
 class Transient(Exception):
     """A script's transport failure (TRANSIENT_LINE)."""
+
+
+class NotLeader(Exception):
+    """This writer does not hold the framework's Lease: it writes nothing (P1-5)."""
 
 
 class HistoryLost(RuntimeError):
@@ -279,6 +295,31 @@ class Checkpoint:
             self.headers["Authorization"] = "Bearer " + open(f"{SA_DIR}/token").read().strip()
         ns = os.environ.get("TRAIN_WRITER_NAMESPACE") or open(f"{SA_DIR}/namespace").read().strip()
         self.url = f"{self.api}/api/v1/namespaces/{ns}/configmaps/train-writer-{framework}"
+        self.lease_url = f"{self.api}/apis/coordination.k8s.io/v1/namespaces/{ns}/leases/train-writer-{framework}"
+
+    def hold(self):
+        """P1-5: take or renew the Lease train-writer-<framework> for HOLDER, by a compare-and-swap on
+        its resourceVersion. Raises NotLeader when another holder's lease has not expired, or when the
+        swap loses to another writer."""
+        lease = http("GET", self.lease_url, headers=self.headers, ctx=self.ctx)
+        spec = lease.get("spec") or {}
+        t = datetime.now(timezone.utc)
+        holder, renewed = spec.get("holderIdentity"), spec.get("renewTime")
+        if holder and holder != HOLDER and renewed:
+            until = datetime.fromisoformat(renewed.replace("Z", "+00:00")).timestamp() + int(spec.get("leaseDurationSeconds") or LEASE_SECONDS)
+            if t.timestamp() < until:
+                raise NotLeader(f"the lease is held by {holder} until {datetime.fromtimestamp(until, timezone.utc).isoformat()}")
+        stamp = t.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        if holder != HOLDER:
+            spec.update(acquireTime=stamp, leaseTransitions=int(spec.get("leaseTransitions") or 0) + (1 if holder else 0))
+        spec.update(holderIdentity=HOLDER, leaseDurationSeconds=LEASE_SECONDS, renewTime=stamp)
+        lease["spec"] = spec
+        try:
+            http("PUT", self.lease_url, lease, headers=self.headers, ctx=self.ctx, retry=False)
+        except HTTPFailure as e:
+            if e.status == 409:
+                raise NotLeader("another writer swapped the lease first") from None
+            raise
 
     def load(self):
         self.cm = http("GET", self.url, headers=self.headers, ctx=self.ctx)
@@ -362,7 +403,9 @@ class Writer:
         return None
 
     def fence(self):
-        """Called before every TSPA write (P1-5 fills it in)."""
+        """P1-5: renew the Lease immediately before every TSPA write; a writer that cannot prove it holds
+        it raises NotLeader and writes nothing."""
+        self.cp.hold()
 
     def reconcile(self, action, file):
         return self.script([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")])
@@ -508,6 +551,7 @@ class Writer:
                     with open(dest, "w", encoding="utf-8") as f:
                         json.dump(r, f)
                     argv += [flag, dest]
+            self.fence()
             code, event, err = self.script(argv + ["--out", os.path.join(self.state_dir, "publish")])
             out["actions"].append(action)
             out.update(outcome=(event or {}).get("outcome") or "record-refused", uuid=(event or {}).get("uuid") or out["uuid"],
@@ -593,6 +637,7 @@ class Writer:
                     log("apply-failed", commit=sha, step="file-refused", detail=self.file_refusal(file))
                     failed, left["trust_list"] = "file-refused", True
                 else:
+                    self.fence()
                     code, event, err = self.reconcile("apply", file)
                     if code != 0:
                         failed, left["trust_list"] = (event["outcome"] if event else "file-refused"), True
@@ -774,6 +819,11 @@ class Writer:
     def once(self):
         os.makedirs(self.state_dir, exist_ok=True)
         with tempfile.TemporaryDirectory() as work:
+            try:
+                self.fence()   # no checkpoint write, no TSPA write, by a writer that does not hold the lease
+            except NotLeader as e:
+                log("not-leader", holder=HOLDER, reason=str(e))
+                return 0
             state = self.cp.load()
             if state is None:
                 state = self.bootstrap(work)
@@ -824,6 +874,8 @@ def main(argv):
         except HistoryLost as e:   # D15: loud, never a pass that quietly fails for ever
             log("history-lost", error=str(e), limit=WALK_LIMIT)
             return 3
+        except NotLeader as e:     # P1-5: lost the lease mid-pass; nothing more is written
+            log("not-leader", holder=HOLDER, reason=str(e))
         except (HTTPFailure, Transient, urllib.error.URLError, OSError, RuntimeError, KeyError, ValueError) as e:
             if argv[1] == "once":
                 raise

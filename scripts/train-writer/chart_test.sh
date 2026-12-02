@@ -162,8 +162,12 @@ sa=system:serviceaccount:ztd-train-writer:train-writer
   && [ "$(kubectl auth can-i get configmap/other -n ztd-train-writer --as "$sa" || true)" = no ] \
   && [ "$(kubectl auth can-i create configmaps -n ztd-train-writer --as "$sa" || true)" = no ] \
   && [ "$(kubectl auth can-i get secrets -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i update "lease.coordination.k8s.io/train-writer-$fw" -n ztd-train-writer --as "$sa")" = yes ] \
+  && [ "$(kubectl auth can-i update lease.coordination.k8s.io/other -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ "$(kubectl auth can-i create leases.coordination.k8s.io -n ztd-train-writer --as "$sa" || true)" = no ] \
+  && [ -n "$(kubectl -n ztd-train-writer get lease "train-writer-$fw" -o jsonpath='{.spec.holderIdentity}')" ] \
   && [ "$(kubectl auth can-i delete "configmap/train-writer-$fw" -n ztd-train-writer --as "$sa" || true)" = no ] \
-  && pass "the ServiceAccount gets and updates its checkpoint, nothing else" || fail "RBAC"
+  && pass "the ServiceAccount gets and updates its checkpoint and its Lease (held by the writer), nothing else" || fail "RBAC"
 
 echo "== egress and ingress"
 pod=$(kubectl -n ztd-train-writer get pod -l app.kubernetes.io/name=train-writer -o jsonpath='{.items[0].metadata.name}')
