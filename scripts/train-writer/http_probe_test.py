@@ -5,7 +5,8 @@
      call's timeout, the whole answer included, and closes the connection: the server's next drop fails;
   2. a write whose deadline passes while the call is held between connecting and sending (a stall,
      played by a slow connect) is never sent: the server sees no request;
-  3. a write before its deadline is sent.
+  3. a write before its deadline is sent;
+  4. a receipt is bounded (RECEIPT_LIMIT) however many measurements it carries.
 
   python3 scripts/train-writer/http_probe_test.py
 """
@@ -95,6 +96,15 @@ check(got == "refused" and "/late" not in seen, f"a write held past its deadline
 
 got = outcome(lambda: writer.http("PUT", f"{base}/write", {}, retry=False, timeout=2, deadline=time.monotonic() + 5))
 check(got == "done" and "/write" in seen, f"a write before its deadline is sent ({got})")
+
+big = {"framework": "f", "commit": "c" * 40, "outcome": "failure", "step": "x", "change_id": "chg", "operation": "add",
+       "issuer_id": "i", "uuid": None, "mirror_pr": 1, "mirror_commit": "m" * 40, "writes": None, "list_sha256": None,
+       "vc_hash": None, "observed_at": "2026-12-02T00:00:00Z", "mapped": True, "unmapped_reason": None,
+       "measurements": [{"zone": f"zone-{i}", "component": "gateway", "actions": ["publish"], "outcome": "write-rejected",
+                         "values": ["a" * 64] * 4, "detail": "d" * 500, "ok": False} for i in range(200)]}
+bounded = writer.bound_receipt(big)
+size = len(json.dumps(bounded, separators=(",", ":")))
+check(size <= writer.RECEIPT_LIMIT and bounded["measurements_total"] == 200, f"a receipt with 200 measurements bounded to {size} bytes")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)

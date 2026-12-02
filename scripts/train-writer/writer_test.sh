@@ -674,40 +674,43 @@ last_receipt | jq -e '.step == "file-refused"' >/dev/null && grep -q '262144-byt
 cp "$work/fw-before-padding.json" "$work/upstream/$path"; ucommit "The framework file back to its size"
 [ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the framework file shrank"
 
-echo "== a checkpoint near its limit (final round, B2, B3)"
-# Twenty components whose ~15 KiB records the TSPA refuses to write (403): ~300 KiB of outstanding
-# work, made under a raised limit, as an older writer could have left it.
-big_batch() {  # big_batch PREFIX FIRST-SEED: twenty large records the TSPA will refuse
-  for i in $(seq 1 20); do
+echo "== the checkpoint bounded by counts (final round, item 3)"
+# Four batches of fifteen components whose ~15 KiB records the TSPA refuses to write (403), then a
+# commit withdrawing the first batch. With at most 24 outstanding components, the first batch is taken
+# (15 outstanding) and the second refused (30 > 24): checkpoint-full, every pass, the outstanding
+# retries still running; the later commits, the corrective one included, wait behind it (strict
+# order: a documented limitation). The checkpoint never passes its bound and every save succeeds.
+batch() {  # batch PREFIX FIRST-SEED: fifteen large records
+  for i in $(seq 1 15); do
     mkdir -p "$work/upstream/$mdir/$1$i"
     rec "$(( $2 + i ))" "$1$i" | jq --arg t "$(long 15000)" '.source.tool = $t' > "$work/upstream/$mdir/$1$i/gateway.json"
   done
+  git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Fifteen large records ($1)"
 }
 outstanding_count() { state | jq '.outstanding.components | length'; }
+max_bytes=0; note_size() { local n; n=$(state | wc -c | tr -d ' '); [ "$n" -gt "$max_bytes" ] && max_bytes=$n; true; }
 echo 100000 > "$work/forbid-writes"
-big_batch zone-h 100; git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Twenty large records the TSPA refuses"
-TRAIN_WRITER_CHECKPOINT_LIMIT=700000 writer
-[ "$(outstanding_count)" = 20 ] && [ "$(state | wc -c | tr -d ' ')" -gt 262144 ] \
-  || fail "setup: $(outstanding_count) outstanding, $(state | wc -c | tr -d ' ') bytes"
-git -C "$work/upstream" rm -r -q $(for i in $(seq 1 20); do echo "$mdir/zone-h$i"; done)
-ucommit "Withdraw the twenty records"
-[ "$(outstanding_count)" = 0 ] && [ "$(state | jq -r .blocked)" = null ] \
-  && pass "a corrective commit (only outstanding components) processed over the soft limit: outstanding cleared" || fail "corrective: $(outstanding_count) outstanding, $(last_receipt | jq -c '{outcome, step}')"
-big_batch zone-j 200; git -C "$work/upstream" add -A && git -C "$work/upstream" commit -q -m "Twenty large records again"
-TRAIN_WRITER_CHECKPOINT_LIMIT=700000 writer
-cp_big=$(state | jq -r .commit)
-mkdir -p "$work/upstream/$mdir/zone-i"; rec 30 zone-i > "$work/upstream/$mdir/zone-i/gateway.json"
-ucommit "A new component while the checkpoint is near its limit"
-[ "$(state | jq -r .commit)" = "$cp_big" ] && [ -z "$(entry "$(certs_of zone-i/gateway)")" ] \
-  && last_receipt | jq -e '.outcome == "failure" and .step == "checkpoint-full"' >/dev/null && grep -q '"event":"checkpoint-full"' "$work/pass.out" \
-  && pass "new work that could pass the limit: not processed, a failure receipt and a loud error" || fail "prospective check: commit $(state | jq -r .commit), $(last_receipt | jq -c '{outcome, step}')"
-echo 0 > "$work/forbid-writes"; writer
-[ "$(outstanding_count)" = 0 ] && grep -q '"event":"outstanding-resolved"' "$work/pass.out" \
-  && pass "the outstanding work retried although new work waits: resolved" || fail "outstanding retry under the guard: $(outstanding_count) left"
-writer
-[ -n "$(entry "$(certs_of zone-i/gateway)")" ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
-  && pass "with room again, the waiting commit applied" || fail "waiting commit: $(last_receipt | jq -c '{outcome, step}')"
-git -C "$work/upstream" rm -r -q "$mdir/zone-i" $(for i in $(seq 1 20); do echo "$mdir/zone-j$i"; done); ucommit "Remove the batch"
+batch zone-k 100; batch zone-l 200; batch zone-m 300; batch zone-n 400
+git -C "$work/upstream" rm -r -q $(for i in $(seq 1 15); do echo "$mdir/zone-k$i"; done)
+git -C "$work/upstream" commit -q -m "Withdraw the first batch"
+writer; note_size
+[ "$(outstanding_count)" = 15 ] && last_receipt | jq -e '.outcome == "failure" and .step == "checkpoint-full"' >/dev/null \
+  && grep -q '"event":"checkpoint-full"' "$work/pass.out" \
+  && pass "the first batch outstanding (15); the second refused: 30 would pass 24, a failure receipt and an error" || fail "first pass: $(outstanding_count) outstanding, $(last_receipt | jq -c '{outcome, step}')"
+writer; note_size
+grep -q '"event":"checkpoint-full"' "$work/pass.out" && grep -q '"event":"outstanding-retry-failed"' "$work/pass.out" \
+  && pass "every pass: the refusal logged again, the outstanding work retried" || fail "second pass: $(grep -E 'checkpoint-full|outstanding' "$work/pass.out" | cut -c1-120)"
+! grep -qE '"event":"pass-failed"|checkpoint would be' "$work/writer.log" "$work/writer.err" && [ "$max_bytes" -le 737280 ] \
+  && pass "the checkpoint stayed under its bound (largest $max_bytes bytes, bound 720 KiB) and every save succeeded" || fail "checkpoint size $max_bytes, or a save failed"
+# The operator's way out (README, "Limits"): the TSPA's refusal fixed; the retries clear the
+# outstanding work, then the waiting commits go through in order, the corrective one last.
+echo 0 > "$work/forbid-writes"; writer; note_size; writer; note_size
+[ "$(outstanding_count)" = 0 ] && [ "$(state | jq -r .commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
+  && [ -z "$(entry "$(certs_of zone-k1/gateway)")" ] && [ -n "$(entry "$(certs_of zone-n15/gateway)")" ] && [ "$max_bytes" -le 737280 ] \
+  && pass "refusal fixed: outstanding cleared, the three batches applied, the first withdrawn (largest checkpoint $max_bytes bytes)" \
+  || fail "after the fix: $(outstanding_count) outstanding, commit $(state | jq -r .commit), $(last_receipt | jq -c '{outcome, step}')"
+git -C "$work/upstream" rm -r -q $(for p in zone-l zone-m zone-n; do for i in $(seq 1 15); do echo "$mdir/$p$i"; done; done)
+ucommit "Remove the batches"
 [ "$(outstanding_count)" = 0 ] || fail "batch removal left work outstanding"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"

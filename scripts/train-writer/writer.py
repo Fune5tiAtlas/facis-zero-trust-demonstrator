@@ -121,14 +121,16 @@ PAUSE_SECONDS = int(os.environ.get("TRAIN_WRITER_PAUSE_SECONDS", "5"))          
 # The last send starts by renew + WRITE_WINDOW + PAUSE and ends within REQUEST_TIMEOUT, so by renew +
 # LEASE - SKEW: before any other writer, whose clock is at most SKEW ahead, can see the lease expired.
 WRITE_WINDOW = LEASE_SECONDS - SKEW_SECONDS - REQUEST_TIMEOUT - PAUSE_SECONDS
-# The checkpoint is one ConfigMap (at most 1 MiB): the outbox is drained before new work, and new work
-# stops, loudly, while it holds OUTBOX_LIMIT receipts or the state passes CHECKPOINT_LIMIT bytes.
-OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "100"))
-CHECKPOINT_LIMIT = int(os.environ.get("TRAIN_WRITER_CHECKPOINT_LIMIT", str(256 * 1024)))
+# The checkpoint is one ConfigMap (at most 1 MiB), bounded by counts: at most OUTSTANDING_LIMIT
+# outstanding components, each keeping one record of at most RECORD_LIMIT bytes, and at most
+# OUTBOX_LIMIT + 1 receipts of at most RECEIPT_LIMIT bytes: 24 x (16 KiB + its key) + 41 x 8 KiB
+# + the rest (< 2 KiB) < 720 KiB, under SAVE_LIMIT (README, "Limits").
+OUTSTANDING_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTSTANDING_LIMIT", "24"))
+OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "40"))
+RECEIPT_LIMIT = 8 * 1024       # a stored receipt, at most (bound_receipt)
 SAVE_LIMIT = 900 * 1024        # a checkpoint above this is never written (the ConfigMap's hard limit is 1 MiB)
-RECORD_LIMIT = 16 * 1024       # the largest measurement record accepted, so stored outstanding work stays bounded
+RECORD_LIMIT = 16 * 1024       # the largest measurement record accepted, file and stored form
 FILE_LIMIT = 256 * 1024        # the largest framework file accepted
-RECEIPT_ESTIMATE = 8 * 1024    # what one receipt adds to the checkpoint, at most, with its measurements
 COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
 MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
@@ -173,6 +175,22 @@ class NotLeader(Exception):
 
 class HistoryLost(RuntimeError):
     """The checkpoint is not within WALK_LIMIT first-parent commits of the branch's head."""
+
+
+def bound_receipt(r):
+    """The receipt as the outbox stores it, at most RECEIPT_LIMIT bytes: past that, the measurements
+    keep only zone, component and outcome (measurements_total counting them all), as many as fit, and
+    every other string is cut to 256 characters. The full receipt is in the writer's log."""
+    size = lambda x: len(json.dumps(x, separators=(",", ":")))
+    if size(r) <= RECEIPT_LIMIT:
+        return r
+    ms = r.get("measurements") or []
+    out = {k: (v[:256] if isinstance(v, str) else v) for k, v in r.items()}
+    out["measurements_total"] = len(ms)
+    out["measurements"] = [{k: (str(m.get(k))[:64] if m.get(k) is not None else None) for k in ("zone", "component", "outcome")} for m in ms]
+    while out["measurements"] and size(out) > RECEIPT_LIMIT:
+        out["measurements"].pop()
+    return out
 
 
 def transient(e):
@@ -412,7 +430,7 @@ class Checkpoint:
 
     def save(self, state):
         raw = json.dumps(state, separators=(",", ":"))
-        if len(raw) > SAVE_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
+        if len(raw) > SAVE_LIMIT:   # never reached within the count bounds above
             raise RuntimeError(f"the checkpoint would be {len(raw)} bytes; refused well below the ConfigMap's 1 MiB")
         if self.lease_rv is None:
             raise NotLeader("no lease held: the checkpoint is not written")
@@ -606,6 +624,8 @@ class Writer:
                 rec = json.loads(files[path])
             except ValueError:
                 raise ValueError(f"{path} is not JSON") from None
+            if len(json.dumps(rec, separators=(",", ":"))) > RECORD_LIMIT:   # as the checkpoint would store it
+                raise ValueError(f"{path} is over the {RECORD_LIMIT}-byte limit of a measurement record once serialised")
             if not isinstance(rec, dict) or (rec.get("zone"), rec.get("component")) != (zone, comp):
                 raise ValueError(f"{path}: the record's zone and component are not its path's")
             # The contract, always: also when the entry already holds the record's values and nothing
@@ -978,24 +998,22 @@ class Writer:
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
-                # Capacity, prospectively: the checkpoint after this commit holds at most one more
-                # receipt and, for each component it brings that is not outstanding already, one record
-                # (RECORD_LIMIT). A commit that only works on what is outstanding is corrective and always
-                # processed: it can only shrink the checkpoint.
+                # Capacity, by counts: a commit is processed only if, should every component it brings
+                # fail, the outstanding components stay within OUTSTANDING_LIMIT (one that is outstanding
+                # already does not count again), and only while fewer than OUTBOX_LIMIT receipts wait.
                 out = state.get("outstanding") or {}
-                keys = {f"{z}/{c}" if c else z for z, c in records}
-                new_keys = keys - set(out.get("components") or {})
-                corrective = not new_keys and (not touched or bool(out.get("trust_list")))
-                size = len(json.dumps(state, separators=(",", ":")))
-                estimate = size + RECEIPT_ESTIMATE + RECORD_LIMIT * len(new_keys)
-                if not corrective and (len(state["outbox"]) >= OUTBOX_LIMIT or estimate > CHECKPOINT_LIMIT):
-                    # Refused loudly, on every pass, until deliveries or outstanding work make room: a
-                    # failure receipt, the commit not processed and the checkpoint not moved.
+                outstanding_keys = set(out.get("components") or {})
+                after = len(outstanding_keys | {f"{z}/{c}" if c else z for z, c in records})
+                if after > OUTSTANDING_LIMIT or len(state["outbox"]) >= OUTBOX_LIMIT:
+                    # Refused loudly, on every pass, until deliveries or the outstanding retries make
+                    # room: a failure receipt, the commit not processed and the checkpoint not moved.
+                    # Later commits wait behind it: commits are applied strictly in order.
                     r = self.receipt(sha, "failure", "checkpoint-full", None, None,
-                                     f"not processed: the checkpoint ({size} bytes, {len(state['outbox'])} receipts) could pass its limits")
+                                     f"not processed: {after} outstanding components (limit {OUTSTANDING_LIMIT}), "
+                                     f"{len(state['outbox'])} receipts waiting (limit {OUTBOX_LIMIT})")
                     print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
-                    log("checkpoint-full", level="error", commit=sha, outbox=len(state["outbox"]), bytes=size, estimate=estimate,
-                        outboxLimit=OUTBOX_LIMIT, bytesLimit=CHECKPOINT_LIMIT)
+                    log("checkpoint-full", level="error", commit=sha, outstandingAfter=after, outstandingLimit=OUTSTANDING_LIMIT,
+                        outbox=len(state["outbox"]), outboxLimit=OUTBOX_LIMIT)
                     pending = True
                     break
                 processed = True
@@ -1011,7 +1029,7 @@ class Writer:
                 elif not (left["trust_list"] or left["components"]):
                     state["blocked"] = None
                 if r["mapped"]:
-                    state["outbox"].append(r)
+                    state["outbox"].append(bound_receipt(r))
                 self.cp.save(state)
             # Outstanding work is attempted on every pass, new commit or not (P1-1): a refusal that goes
             # away by itself (a list recreated, a permission granted) must not wait for an unrelated
@@ -1028,7 +1046,7 @@ class Writer:
                         print("RECEIPT_JSON=" + json.dumps(r, separators=(",", ":")), flush=True)
                         state["blocked"] = None
                         if r["mapped"]:
-                            state["outbox"].append(r)   # updates the check run its failure posted
+                            state["outbox"].append(bound_receipt(r))   # updates the check run its failure posted
                         log("outstanding-resolved", commit=sha)
                     else:
                         log("outstanding-retry-failed", commit=sha, step=r["step"])

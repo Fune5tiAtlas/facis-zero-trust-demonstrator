@@ -169,15 +169,24 @@ protected twice: by the renewal immediately before them and by the ConfigMap's o
   and the writer bootstraps at the head, which refuses until the measurement entries follow the
   records there too (`publish.sh`, by hand). The skipped commits get no receipt.
 
-- **The checkpoint's size.** It is one ConfigMap (1 MiB at most). A measurement record over 16 KiB and
-  a framework file over 256 KiB are refused, so what an outstanding item stores stays bounded. Before
-  a commit is processed, the checkpoint it could leave is estimated (now, plus one receipt of 8 KiB,
-  plus 16 KiB for each component it brings that is not already outstanding); over 256 KiB
-  (`TRAIN_WRITER_CHECKPOINT_LIMIT`), or with 100 receipts undelivered (`TRAIN_WRITER_OUTBOX_LIMIT`), the
-  commit is not processed: a failure receipt `checkpoint-full` and an error on every pass, until
-  deliveries or the outstanding work make room. Never held back: the retries of outstanding work, and
-  a commit that only works on what is outstanding (it can only shrink the checkpoint). A checkpoint
-  over 900 KiB is never written.
+- **The checkpoint's size, by counts.** It is one ConfigMap (1 MiB at most). A measurement record over
+  16 KiB (as a file, and serialised as the checkpoint stores it) and a framework file over 256 KiB are
+  refused. At most 24 components may be outstanding (`TRAIN_WRITER_OUTSTANDING_LIMIT`), each keeping
+  one record; at most 40 receipts may wait for delivery (`TRAIN_WRITER_OUTBOX_LIMIT`; a resolved
+  outstanding item may add one more), each stored in at most 8 KiB (past that its measurements keep
+  only zone, component and outcome, as many as fit, and its other strings are cut to 256 characters;
+  the full receipt is in the log). So the checkpoint is at most
+  24 × (16 KiB + its key) + 41 × 8 KiB + the rest (< 2 KiB) < 720 KiB, under the 900 KiB above which
+  it is never written. A commit is processed only if, were every component it brings to fail, the
+  outstanding components would stay within 24 (one already outstanding does not count again), and only
+  while fewer than 40 receipts wait; otherwise it is not processed, gets a failure receipt
+  `checkpoint-full`, and the writer logs an error on every pass.
+- **A refused commit holds back the later ones.** Commits are applied strictly in order, so a commit
+  refused for capacity holds back every later one, even one that would have cleared outstanding work:
+  applying commits around it would be riskier for a trust list. While it waits, the outstanding work is
+  still retried on every pass. To clear it: fix what makes the TSPA refuse the outstanding writes (the
+  retries then empty the list and the waiting commits go through in order), or deliberately raise
+  `TRAIN_WRITER_OUTSTANDING_LIMIT` (keeping the sum above under 900 KiB), or let the outbox drain.
 
 ## OpenBao access (D7)
 
