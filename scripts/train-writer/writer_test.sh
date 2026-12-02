@@ -319,6 +319,33 @@ list
 grep -q '"event":"resigned"' "$work/pass.out" && [ "$(vc)" \> "$exp0" ] \
   && [ "$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")" = "$entries_before" ] \
   && pass "due: VC expiry $exp0 -> $(vc), every entry as before" || fail "re-signing: $(grep resign "$work/pass.out")"
+# The placeholder's identity (P1-4, P2-1): its id reserved, an entry at its UUID deleted only when it is
+# the writer's own, and a leftover of the writer's own removed before the age is looked at.
+p_uuid=$(uuid_of train-writer-resign)
+plant() {  # plant LOOKUP-KEY: an entry with the reconciler's marker at the placeholder's UUID
+  python3 - "$1" > "$work/plant.json" <<PY
+import json, sys
+sys.path.insert(0, "$root/scripts/train-trust-list")
+from desired_state import TEMPLATE_PATH, render_entry
+print(json.dumps(render_entry({"framework": "$fw"}, {"id": "train-writer-resign", "name": "train-writer re-signing placeholder",
+                               "serviceTypeIdentifier": sys.argv[1]}, json.load(open(TEMPLATE_PATH)))))
+PY
+  curl -s -o /dev/null -w '%{http_code}' -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/plant.json" "$api/$fw/trust-list/tsp"
+}
+jq '.issuers += [{"id": "train-writer-resign", "name": "An issuer taking the reserved id", "serviceTypeIdentifier": "did:web:reserved.example"}]' "$work/upstream/$path" > "$work/reserved.json" \
+  && cp "$work/reserved.json" "$work/upstream/$path" && git -C "$work/upstream" commit -q -am "An issuer with the reserved id"; writer
+[ -z "$(entry "$p_uuid")" ] && last_receipt | jq -e '.step == "file-refused"' >/dev/null \
+  && pass "an issuer with the placeholder's id: refused, nothing written" || fail "reserved id: $(last_receipt)"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+[ "$(plant did:web:someone-else.example)" = 201 ] || fail "planting another's entry"
+TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
+[ "$(entry "$p_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = did:web:someone-else.example ] && grep -q '"event":"resign-refused"' "$work/pass.out" \
+  && pass "an entry at the placeholder's UUID that is not the writer's: kept, re-signing refused" || fail "foreign placeholder: $(grep resign "$work/pass.out")"
+curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$fw/trust-list/tsp/$p_uuid"
+[ "$(plant "urn:train-writer:resign:$fw")" = 201 ] || fail "planting a leftover placeholder"
+TRAIN_WRITER_RESIGN=1 writer
+[ -z "$(entry "$p_uuid")" ] && grep -q '"event":"resign-placeholder-removed"' "$work/pass.out" \
+  && pass "a placeholder left by a crash removed on the next pass, re-signing not due" || fail "leftover placeholder: $(entry "$p_uuid" | head -c 200)"
 # An empty list: a second framework with no issuer and no entry.
 efw=resign-empty.local
 sed "s/facis-ztd.local/$efw/g" "$root/scripts/verify-tspa-api/payloads/trustlist-init.json" > "$work/empty-init.json"

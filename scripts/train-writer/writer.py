@@ -91,7 +91,7 @@ PUBLISH = os.path.join(ROOT, "scripts", "train-publish", "publish.sh")
 # publish.sh's UUID of a measurement entry: uuid5(PUBLISH_NS, "<zone>/<component>").
 PUBLISH_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
-from desired_state import TEMPLATE_PATH, entry_uuid, live_entries, render_entry  # noqa: E402
+from desired_state import TEMPLATE_PATH, entry_uuid, is_managed, live_entries, marker, render_entry, sti_of  # noqa: E402
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
@@ -355,7 +355,12 @@ class Writer:
             return f"{self.path} is not JSON: {e}"
         if not isinstance(doc, dict) or doc.get("framework") != self.fw:
             return f"{self.path} names framework {doc.get('framework') if isinstance(doc, dict) else None!r}, not {self.fw!r}"
+        if any(isinstance(i, dict) and i.get("id") == RESIGN_ID for i in doc.get("issuers") or []):
+            return f"issuer id {RESIGN_ID} is reserved for the writer's re-signing placeholder"
         return None
+
+    def fence(self):
+        """Called before every TSPA write (P1-5 fills it in)."""
 
     def reconcile(self, action, file):
         return self.script([RECONCILE, action, "--file", file, "--out", os.path.join(self.state_dir, "reconcile")])
@@ -638,27 +643,50 @@ class Writer:
         got = http("POST", env("OIDC_TOKEN_URL"), form, {"Content-Type": "application/x-www-form-urlencoded"}, retry=True)
         return got["access_token"]
 
+    def placeholder(self):
+        """The re-signing placeholder's body and UUID. Its id is reserved (file_refusal), and an entry
+        under its UUID is the writer's only with the reconciler's marker and the placeholder's own
+        lookup key: anything else there is not deleted."""
+        with open(TEMPLATE_PATH, encoding="utf-8") as f:
+            template = json.load(f)
+        body = render_entry({"framework": self.fw}, {"id": RESIGN_ID, "name": "train-writer re-signing placeholder",
+                                                    "serviceTypeIdentifier": f"urn:train-writer:resign:{self.fw}"}, template)
+        return body, body["TrustServiceProvider"]["UUID"]
+
+    def owned_placeholder(self, lst, uid):
+        """None when no entry sits at the placeholder's UUID, True when the one there is the writer's,
+        False when it is someone else's."""
+        found = [e for e in live_entries(lst) if e.get("UUID") == uid]
+        if not found:
+            return None
+        return all(is_managed(e, marker(self.fw)) and sti_of(e) == f"urn:train-writer:resign:{self.fw}" for e in found)
+
     def resign(self):
         """D4: re-publish the list when its VC was issued more than TRAIN_WRITER_RESIGN_AFTER seconds
         ago (six days), whether or not a commit changed it. The TSPA signs only on a publication and
         has no call that re-publishes a list as it is, so the writer adds a placeholder entry and
         removes it: two publications, the list as before, an empty list included, and no entry of
-        anyone's rewritten. The placeholder carries the reconciler's marker, so one left by a crash
-        is the next apply's to delete, and is deleted here first. Proven when the list's entries read
-        back as before and the VC's expirationDate moved later."""
+        anyone's rewritten. A placeholder left by a crash is deleted first, on every pass, before the
+        age is even looked at; an entry at the placeholder's UUID that is not the writer's is never
+        deleted, and re-signing is refused while it is there. Proven when the list's entries read back
+        as before and the VC's expirationDate moved later."""
         if os.environ.get("TRAIN_WRITER_RESIGN") != "1":
             return
         api = env("TSPA_URL").rstrip("/") + "/tspa/v1"
+        body, uid = self.placeholder()
+        owned = self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid)
+        if owned is False:
+            log("resign-refused", reason=f"an entry that is not the writer's placeholder sits at its UUID {uid}")
+            return
+        if owned:
+            self.fence()
+            http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers={"Authorization": f"Bearer {self.tspa_token()}"}, raw=True, retry=False)
+            log("resign-placeholder-removed", uuid=uid)
         vc = http("GET", f"{api}/{self.fw}/vc/trust-list")
         issued, expires = datetime.fromisoformat(vc["issuanceDate"]), datetime.fromisoformat(vc["expirationDate"])
         age = (datetime.now(timezone.utc) - issued).total_seconds()
         if age < int(os.environ.get("TRAIN_WRITER_RESIGN_AFTER", str(6 * 86400))):
             return
-        with open(TEMPLATE_PATH, encoding="utf-8") as f:
-            template = json.load(f)
-        body = render_entry({"framework": self.fw}, {"id": RESIGN_ID, "name": "train-writer re-signing placeholder",
-                                                    "serviceTypeIdentifier": f"urn:train-writer:resign:{self.fw}"}, template)
-        uid = body["TrustServiceProvider"]["UUID"]
 
         def entries(lst):
             return json.dumps(sorted((e for e in live_entries(lst) if e.get("UUID") != uid), key=lambda e: e.get("UUID") or ""), sort_keys=True)
@@ -669,10 +697,15 @@ class Writer:
 
         def publish_twice():
             # Read again on every attempt (D13): a write whose answer was lost may have run.
-            if any(e.get("UUID") == uid for e in live_entries(http("GET", f"{api}/{self.fw}/trust-list"))):
+            owned = self.owned_placeholder(http("GET", f"{api}/{self.fw}/trust-list"), uid)
+            if owned is False:
+                raise HTTPFailure(409, f"{api}/{self.fw}/trust-list/tsp/{uid}")
+            self.fence()
+            if owned:
                 http("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", headers=auth, raw=True, retry=False)
                 writes.append("DELETE")
             for method, url, b in (("PUT", f"{api}/{self.fw}/trust-list/tsp", body), ("DELETE", f"{api}/{self.fw}/trust-list/tsp/{uid}", None)):
+                self.fence()
                 if not http(method, url, b, auth, raw=True, retry=False):   # 200 with an empty body: the TSPA did not run it
                     raise HTTPFailure(200, url)
                 writes.append(method)
