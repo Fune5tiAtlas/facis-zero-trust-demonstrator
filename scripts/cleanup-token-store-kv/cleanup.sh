@@ -2,9 +2,10 @@
 # One-off cleanup of upstream token values the token store left in OpenBao KV before its sweep took
 # retired rows' values. Dry run by default: prints counts only, never a value or an id (it never
 # reads a data/ path). With --apply it applies the store's own sweep rule: a value goes only if two
-# looks, --wait apart by this script's own timer, both found it with no live row, and a final check
-# under the token's advisory lock (the one activation holds) still finds none; the deletion is of
-# all versions and the metadata, made while that lock is held. No timestamp from the database,
+# looks, --wait apart by this script's own timer, both found it unused in the same way (both
+# without a row, or both with its row retired or failed), and a final check under the token's
+# advisory lock (the one activation holds) still finds it so; the deletion is of all versions and
+# the metadata, made while that lock is held. No timestamp from the database,
 # OpenBao or this machine is compared with another. See README.md.
 set -euo pipefail
 export LC_ALL=C
@@ -62,7 +63,7 @@ call() {
   cat "$work/body" 2>/dev/null || true
 }
 
-# look FILE: the ids under the prefix that have no live row, one per line, sorted; counts in
+# look FILE: "id dead|none" for each id under the prefix that has no live row, sorted; counts in
 # $work/counts. Every key, page by page (OpenBao's paginated list); the rows read-only.
 look() {
   : > "$work/keys"
@@ -89,7 +90,7 @@ COMMIT;
 SQL
   grep -E '^[0-9a-f-]{36} (live|dead)$' "$work/rows" | sort > "$work/state" || true
   join -a1 -e none -o 0,2.2 "$work/ids" "$work/state" > "$work/class"
-  awk '$2!="live"{print $1}' "$work/class" > "$1"
+  awk '$2!="live"' "$work/class" > "$1"
   printf '"values":%s,"live":%s,"retired_or_failed":%s,"without_row":%s' "$(wc -l < "$work/ids" | tr -d ' ')" \
     "$(awk '$2=="live"' "$work/class" | wc -l | tr -d ' ')" "$(awk '$2=="dead"' "$work/class" | wc -l | tr -d ' ')" \
     "$(awk '$2=="none"' "$work/class" | wc -l | tr -d ' ')" > "$work/counts"
@@ -107,20 +108,22 @@ look "$work/second"
 comm -12 "$work/first" "$work/second" > "$work/candidates"
 printf ',"second_look":{%s},"unused_in_both":%s' "$(cat "$work/counts")" "$(wc -l < "$work/candidates" | tr -d ' ')"
 
-# Each candidate: in one psql session, take the token's advisory lock in a read-only transaction,
-# check again that no live row exists, delete the value while the lock is held, then end the
-# transaction. An activation of that token_id waits on the lock and cannot commit in between.
+# Each candidate: in one psql session, take the token's advisory lock in a read-only READ COMMITTED
+# transaction (explicit: under REPEATABLE READ the snapshot would predate the wait), check in a
+# later statement that the row is still as both looks found it, delete the value while the lock is
+# held, then end the transaction. An activation of that token_id waits on the lock and cannot
+# commit in between.
 mkfifo "$work/to-psql" "$work/from-psql"
 $psql_cmd -qAt < "$work/to-psql" > "$work/from-psql" 2>/dev/null &
 exec 3> "$work/to-psql" 4< "$work/from-psql"
 q() { printf '%s\n\\echo __end\n' "$1" >&3; local l out=''; while IFS= read -r l <&4; do [ "$l" = __end ] && break; out=$l; done; printf '%s' "$out"; }
 deleted=0 kept=0 failed=0
-while read -r id; do
+while read -r id class; do
   [[ "$id" =~ $uuid ]] || continue
-  live=$(q "BEGIN READ ONLY; SET LOCAL lock_timeout = '30s'; SELECT pg_advisory_xact_lock(hashtextextended('$id'::text, 0)); SELECT count(*) FROM upstream_token WHERE token_id = '$id' AND state IN ('active', 'renewing');")
-  if [ "$live" != 0 ]; then
+  now=$(q "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; SET LOCAL lock_timeout = '30s'; SELECT pg_advisory_xact_lock(hashtextextended('$id'::text, 0)); SELECT coalesce((SELECT CASE WHEN state IN ('active', 'renewing') THEN 'live' ELSE 'dead' END FROM upstream_token WHERE token_id = '$id'), 'none');")
+  if [ "$now" != "$class" ]; then
     q "ROLLBACK;" >/dev/null
-    if [ "$live" = 1 ]; then kept=$((kept + 1)); else failed=$((failed + 1)); fi
+    case "$now" in live|dead|none) kept=$((kept + 1)) ;; *) failed=$((failed + 1)) ;; esac
     continue
   fi
   call DELETE "$meta/$id" >/dev/null
@@ -129,5 +132,5 @@ while read -r id; do
 done < "$work/candidates"
 exec 3>&- 4<&-
 wait
-printf ',"deleted":%s,"kept_live_at_recheck":%s,"failed":%s}\n' "$deleted" "$kept" "$failed"
+printf ',"deleted":%s,"kept_changed_at_recheck":%s,"failed":%s}\n' "$deleted" "$kept" "$failed"
 [ "$failed" = 0 ]

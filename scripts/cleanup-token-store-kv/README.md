@@ -15,11 +15,14 @@ it at once, and works whatever build the store runs.
 Exactly what the store's own sweep deletes, by the same rule:
 
 - it looks twice, `--wait` apart (600 s, the store's orphan age, and no less) by its own timer; a
-  value goes only if both looks found it with no live row: its row is `retired` or `failed` (both
-  terminal), or it has none;
+  value goes only if both looks found it unused in the same way: both times with its row `retired`
+  or `failed` (both terminal), or both times without a row. A value without a row at the first look
+  and retired at the second was live in between and is left for a later run;
 - immediately before each deletion it takes the token's advisory lock, the one an activation holds
-  until it commits, in a read-only transaction, checks again that no live row exists and deletes
-  while the lock is held. An activation that commits meanwhile keeps its value.
+  until it commits, in a read-only READ COMMITTED transaction (explicit: under a REPEATABLE READ
+  default the snapshot would predate the wait), checks in a later statement that the row is still
+  as both looks found it and deletes while the lock is held. An activation that commits meanwhile
+  keeps its value.
 
 No timestamp is compared: not the rows' `updated_at`, not OpenBao's `created_time`, not this
 machine's clock against either, so clock skew between the operator's machine, the database and
@@ -61,7 +64,7 @@ Check the counts, then run the same command with `--apply`. The dry run prints o
 ```
 
 With `--apply` it adds the second look, how many were unused in both, `deleted`,
-`kept_live_at_recheck` and `failed`, and exits non-zero if anything failed; a rerun picks up what is
+`kept_changed_at_recheck` and `failed`, and exits non-zero if anything failed; a rerun picks up what is
 left. Deletions run one at a time, a lock, a check and a delete each: about 55 ms against local
 containers, more through a port-forward and `kubectl exec`, so 30,000 values take roughly an hour
 after the 10-minute wait. A dry run afterwards shows what stays. Then check the storage, read-only:
@@ -72,16 +75,19 @@ kubectl -n ztd-mgmt exec ztd-openbao-0 -c openbao -- df -i /openbao/data
 
 ## Verified locally
 
-Against OpenBao 2.5.4 with file storage and PostgreSQL in containers, with a token from the policy
-above: 3,000 `retired` rows, one `failed`, one `active`, a value for each and five values without a
-row (6,076 files in the mount). The dry run printed the line above. Then `--apply` with an 8-second
-wait (`CLEANUP_MIN_WAIT=1`, test runs only), while two of the values without a row got a live row:
-one committed during the wait, the other committed by a session that took that token's advisory lock
-before the deletion phase and held it 15 s. The run printed
+Against OpenBao 2.5.4 with file storage and PostgreSQL in containers, the database's default
+isolation set to REPEATABLE READ, with a token limited to the prefix: 3,000 `retired` rows, one
+`failed`, one `active`, a value for each and six values without a row. `--apply` ran with an
+8-second wait (`CLEANUP_MIN_WAIT=1`, test runs only) while three of the values without a row
+changed: one got an active row during the wait, one a retired row during the wait, and the third,
+the first in sort order, was locked by another session from before the deletion phase for 15 s,
+which then committed an active row. The run printed
 
 ```json
-{"prefix":"ztd/m3/zone-b/upstream","apply":true,"first_look":{"values":3007,"live":1,"retired_or_failed":3001,"without_row":5},"second_look":{"values":3007,"live":2,"retired_or_failed":3001,"without_row":4},"unused_in_both":3005,"deleted":3004,"kept_live_at_recheck":1,"failed":0}
+{"prefix":"ztd/m3/demo/upstream","apply":true,"first_look":{"values":3008,"live":1,"retired_or_failed":3001,"without_row":6},"second_look":{"values":3008,"live":2,"retired_or_failed":3002,"without_row":4},"unused_in_both":3005,"deleted":3004,"kept_changed_at_recheck":1,"failed":0}
 ```
 
-The first was excluded by the second look, the second kept at the locked re-check; both values were
-still readable. A dry run afterwards found 3 values, all live, and the mount held 158 files.
+All three values were still readable; a dry run afterwards found 4 values, 3 live and the one
+retired during the run, left for a later run. The same race against a copy of the script whose
+locked check began with a plain `BEGIN READ ONLY` deleted the locked value although its row had
+gone active: that is why the isolation level is explicit.
