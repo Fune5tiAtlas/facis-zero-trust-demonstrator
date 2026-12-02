@@ -135,6 +135,14 @@ refused() {  # refused WHAT REASON-REGEX: the last install failed, the pod's log
   helm uninstall train-writer -n ztd-train-writer --wait >/dev/null 2>&1 || true
 }
 
+echo "== the egress the chart refuses to render (P2-6)"
+for k in tspa keycloak; do
+  helm template t "$chart" -f "$chart/ci/values.yaml" --set "networkPolicy.$k.podSelector=null" >/dev/null 2>&1 \
+    && fail "rendered with networkPolicy.$k.podSelector empty" || pass "refused: an empty networkPolicy.$k.podSelector (every pod of the namespace)"
+done
+helm template t "$chart" -f "$chart/ci/values.yaml" | grep -A1 'toEntities: \[kube-apiserver\]' | grep -q 'toPorts:' \
+  && pass "the Kubernetes API egress limited to its ports" || fail "the Kubernetes API egress has no port"
+
 echo "== bootstrap refusals"
 install "eclipse-xfsc/facis-zero-trust-demonstrator@main" 90s && fail "installed without the framework file upstream" || refused "without the framework file upstream" "does not exist at"
 install "$upstream@$branch" 90s && fail "installed without the trust list" || refused "without the trust list" "list-missing"
