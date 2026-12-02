@@ -45,7 +45,11 @@ func parseAcquire(name string, sweep bool, args []string, env func(string) strin
 	if !sweep {
 		fs.StringVar(&o.route, "route", "", "name of the route to acquire a token for")
 	}
-	fs.DurationVar(&o.timeout, "timeout", time.Minute, "deadline for the whole run")
+	timeout := time.Minute
+	if sweep {
+		timeout = acquire.OrphanAge + 5*time.Minute // two sweeps OrphanAge apart
+	}
+	fs.DurationVar(&o.timeout, "timeout", timeout, "deadline for the whole run")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -135,7 +139,19 @@ func acquireCmd(name string, args []string, stdout, stderr io.Writer) int {
 		Trusted: cfg.Trusted, Log: log, Prefix: cfg.KVPrefix}
 
 	if sweep {
+		// The first sweep only records what no token can use; the second, OrphanAge later by this
+		// process's clock, deletes what is still unused.
 		n, err := a.SweepOrphans(ctx)
+		if err == nil {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(acquire.OrphanAge + time.Second):
+				var m int
+				m, err = a.SweepOrphans(ctx)
+				n += m
+			}
+		}
 		if err != nil {
 			log.ErrorContext(ctx, "orphan sweep failed", "deleted", n, "err", err)
 			return exitFailed
