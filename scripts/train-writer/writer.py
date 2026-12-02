@@ -237,7 +237,12 @@ def cut(sock):
     connection, so a duplicate descriptor reaches it. Never SSLSocket.shutdown(), which drops the TLS
     state first: a send racing with it would go out in plain text. After this every read and write on
     sock fails with an OSError."""
-    dup = socket.socket(fileno=os.dup(sock.fileno()))
+    fd = os.dup(sock.fileno())
+    try:
+        dup = socket.socket(fileno=fd)
+    except BaseException:
+        os.close(fd)   # the wrapper never owned it
+        raise
     try:
         dup.shutdown(socket.SHUT_RDWR)
     finally:

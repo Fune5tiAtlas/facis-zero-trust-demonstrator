@@ -352,5 +352,39 @@ check(sent != "sent" and not leaked, f"a send after the deadline's cut fails and
 sent, leaked = plaintext_seen(lambda c: setattr(c, "_sslobj", None))
 check(leaked, f"control: a send inside SSLSocket.shutdown()'s window goes out unencrypted ({sent}; leaked {leaked})")
 
+# cut() when the wrapper for the duplicate cannot be built: the duplicate descriptor is closed anyway.
+pair = socket_mod.socketpair()
+made = {}
+real_dup, real_sock_cls = writer.os.dup, writer.socket.socket
+
+
+def recording_dup(fd):
+    made["fd"] = real_dup(fd)
+    return made["fd"]
+
+
+def refusing_socket(*a, **k):
+    if "fileno" in k:
+        raise OSError(88, "Socket operation on non-socket")
+    return real_sock_cls(*a, **k)
+
+
+writer.os.dup, writer.socket.socket = recording_dup, refusing_socket
+try:
+    try:
+        writer.cut(pair[0])
+    except OSError:
+        pass
+finally:
+    writer.os.dup, writer.socket.socket = real_dup, real_sock_cls
+try:
+    os.fstat(made["fd"])
+    still_open = True
+except OSError:
+    still_open = False
+pair[0].close()
+pair[1].close()
+check("fd" in made and not still_open, f"cut()'s duplicate descriptor is closed when its wrapper cannot be built (open: {still_open})")
+
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
