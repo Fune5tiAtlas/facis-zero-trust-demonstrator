@@ -102,7 +102,7 @@ DATE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\
 # publish.sh's UUID of a measurement entry: uuid5(PUBLISH_NS, "<zone>/<component>").
 PUBLISH_NS = uuid.uuid5(uuid.NAMESPACE_URL, "https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/train-publish")
 sys.path.insert(0, os.path.join(ROOT, "scripts", "train-trust-list"))
-from desired_state import TEMPLATE_PATH, entry_uuid, is_managed, live_entries, marker, render_entry, schema_errors, sti_of  # noqa: E402
+from desired_state import SCHEMA_PATH, TEMPLATE_PATH, entry_uuid, is_managed, live_entries, marker, render_entry, schema_errors, sti_of  # noqa: E402
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 META_KEYS = ("change_id", "operation", "issuer_id", "mirror_pr", "mirror_commit")
@@ -398,7 +398,12 @@ class Writer:
             return f"{self.path} is not JSON: {e}"
         if not isinstance(doc, dict) or doc.get("framework") != self.fw:
             return f"{self.path} names framework {doc.get('framework') if isinstance(doc, dict) else None!r}, not {self.fw!r}"
-        if any(isinstance(i, dict) and i.get("id") == RESIGN_ID for i in doc.get("issuers") or []):
+        # The contract first, so nothing below iterates a value of the wrong type.
+        with open(SCHEMA_PATH, encoding="utf-8") as f:
+            errs = schema_errors(json.load(f), doc)
+        if errs:
+            return f"{self.path} does not satisfy train-trust-list.v1: " + "; ".join(errs[:5])
+        if any(i.get("id") == RESIGN_ID for i in doc["issuers"]):
             return f"issuer id {RESIGN_ID} is reserved for the writer's re-signing placeholder"
         return None
 
