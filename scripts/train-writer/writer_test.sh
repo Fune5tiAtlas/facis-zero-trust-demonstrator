@@ -413,7 +413,7 @@ git -C "$work/upstream" commit -q -am "Issuers that are not a list"
 rc=0; writer || rc=$?
 [ "$rc" = 0 ] && last_receipt | jq -e '.outcome == "failure" and .step == "file-refused"' >/dev/null && [ "$(state | jq -r .outstanding.trust_list)" = true ] \
   && pass "refused with a failure receipt and left outstanding, the pass completed" || fail "malformed issuers: rc $rc, $(last_receipt)"
-git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer || fail "the pass after the revert failed"
 [ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the revert"
 
 echo "== re-signing (D4)"
