@@ -4,21 +4,19 @@
 # that reads it. Facts, not choices: change them only when the cluster changes. The API server's
 # address and the provider's project domain stay out of the repository.
 #
-# The trust domain is the one value here that is not read off the cluster, and it is INTERIM.
-# Convention: one name per zone under the DNS zone delegated to the trust framework, never a
-# delegated zone of its own; the final name is zone-b.<zone>, where <zone> is the delegated
-# trust-framework zone, confirmed by the Technical Design Authority. Until then the zone runs on
-# zone-b.trust.invalid: the .invalid top-level domain is reserved and can never resolve or be
-# delegated, so the interim name cannot be mistaken for a real one. The name is fixed in the SPIRE
-# root CA at install, so a zone installed with the interim value is re-installed with the final one
-# (a new SPIRE CA, new SVIDs) once the delegation lands.
+# The trust domain is the one value here that is not read off the cluster. Convention: one name per
+# zone under the DNS zone delegated to the trust framework, never a delegated zone of its own:
+# zone-b.<zone>, with <zone> the delegated trust-framework zone trust.facis.cloud (delegated and
+# DNSSEC-signed, DS published in facis.cloud). The zone was re-installed on this name on
+# 2 December 2026 (a new SPIRE CA, new SVIDs); it ran on the interim zone-b.trust.invalid before.
+# The name is fixed in the SPIRE root CA at install: changing it means re-installing SPIRE.
 zone:
   name: zone-b
   kubernetesVersion: v1.34.7      # kubectl version -o json | jq -r .serverVersion.gitVersion; 1.33 or later for native sidecars (ADR-0009)
   storageClass: default           # kubectl get storageclass: default (csi.onmetal.de), the cluster's default class
   loadBalancer:
     type: cloud                   # the provider provisions Services of type LoadBalancer; not yet exercised here
-  trustDomain: zone-b.trust.invalid   # INTERIM, see the header; re-installed with zone-b.<zone> when it is named
+  trustDomain: zone-b.trust.facis.cloud   # see the header
 
 # Istio in sidecar mode, the mesh decision of ADR-0009.
 mesh:
