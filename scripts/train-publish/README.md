@@ -67,7 +67,7 @@ printed to stdout as `EVENT_JSON=<json>`, the line form `scripts/lifecycle.sh` r
 
 | Field | Meaning |
 |---|---|
-| `action`, `outcome` | `publish`/`prune`/`verify`/`remove`; `published`, `pruned`, `verified`, `removed`, or why not: `list-missing` (no trust list), `token-failed`, `write-rejected` (400, 401, 403), `write-unconfirmed` (200 with an empty body: the TSPA did not run the write), `target-missing` (404 on the write), `transport-failure`, `tspa-error`, `duplicate-entry` (the list needs repair), `not-published` (the read-back differs), `not-removed` (the entry is still read back) |
+| `action`, `outcome` | `publish`/`prune`/`verify`/`remove`; `published`, `pruned`, `verified`, `removed`, or why not: `list-missing` (no trust list), `token-failed`, `write-rejected` (400, 401, 403), `write-unconfirmed` (200 with an empty body: the TSPA did not run the write), `target-missing` (404 on the write), `transport-failure`, `tspa-error`, `duplicate-entry` (the list needs repair), `not-published` (the read-back differs), `not-removed` (the entry is still read back), `lease-deadline` (`TRAIN_WRITE_DEADLINE`, epoch seconds the train-writer sets from its lease, has passed: no write was started) |
 | `uuid`, `serviceTypeIdentifier`, `image` | the entry, its lookup key and the image the value was measured for |
 | `before`, `after` | the `TEEM-sha256` values found before and written (or expected) after |
 | `tspa.method`, `tspa.status`, `tspa.bodySha256` | the write as the TSPA answered it |

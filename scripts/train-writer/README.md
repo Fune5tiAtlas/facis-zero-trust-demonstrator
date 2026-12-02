@@ -108,18 +108,36 @@ OPENSSL=/path/to/openssl3 scripts/train-writer/writer_test.sh
 
 ## One writer: the Lease (P1-5)
 
-`Recreate` keeps a second pod from starting while the first runs, but not a pod the cluster believes
-gone that still runs (a partitioned node). The writer therefore holds the Lease
-`train-writer-<framework>` (coordination.k8s.io, created by the chart without a holder; the
-ServiceAccount may only `get` and `update` it). It takes or renews it by a compare-and-swap on its
-`resourceVersion` at the start of every pass and immediately before every TSPA write (each
-`reconcile.sh` and `publish.sh` run, each re-signing write); its duration is 120 s
-(`TRAIN_WRITER_LEASE_SECONDS`), its holder the pod's name. A writer that finds another holder's lease
-unexpired, or loses the swap, writes nothing, neither the list nor the checkpoint (event `not-leader`),
-and tries again next pass. **Limits:** the TSPA accepts no fencing token, so the guarantee holds while
-the clocks of the nodes agree within the lease's duration and no script run or write outlasts it after
-its renewal; a writer paused for longer than that between its renewal and a write could overlap the
-first write of the writer that took over.
+This is **lease-based mutual exclusion, not fencing**: the TSPA accepts no fencing token, so a write is
+safe only because the writer stops writing before anyone else may start. `Recreate` alone does not do
+it (a pod the cluster believes gone may still run on a partitioned node).
+
+The writer holds the Lease `train-writer-<framework>` (coordination.k8s.io; the chart creates it
+without a holder; the ServiceAccount may only `get` and `update` it). It takes or renews it by a
+compare-and-swap on its `resourceVersion`:
+
+- at the start of every pass, and only there may it take the Lease; the pass then loads the checkpoint;
+- immediately before every `reconcile.sh` and `publish.sh` run and every retry of one, before every
+  re-signing write, and immediately before every checkpoint write. Each of these renewals also checks
+  that the Lease is exactly as this pass last wrote it: if anyone else wrote it in between, the pass
+  ends (`not-leader`) and its in-memory state is discarded; the next pass starts from the checkpoint as
+  the API serves it.
+
+Each renewal at local time *r* sets a **write deadline** *r* + `L` − `S` − `T`, where `L` is the lease
+duration (`TRAIN_WRITER_LEASE_SECONDS`, 120), `S` the clock-skew margin (`TRAIN_WRITER_SKEW_SECONDS`,
+30) and `T` the request timeout of one TSPA write (`TRAIN_WRITER_REQUEST_TIMEOUT`, 15): 75 s by
+default. No TSPA write starts at or after it: the writer passes it to the scripts as
+`TRAIN_WRITE_DEADLINE` (epoch seconds), and `reconcile.sh` and `publish.sh` refuse to start a write
+past it (outcome `lease-deadline`, which ends the pass); every call of theirs and every re-signing
+write is bounded by `T`. A writer refuses to start unless `L` > `S` + `T`.
+
+**The guarantee.** Every write of a writer ends before *r* + `L` − `S` on its clock. Another writer
+takes the Lease only when its own clock reads at least *r* + `L` (the renewal time it reads plus the
+duration). So no two writers' TSPA writes overlap, **provided** (1) no two nodes' clocks differ by more
+than `S`, and (2) every request completes, or is abandoned by its client, within `T`. A write that the
+network delivers to the TSPA after its client gave up (beyond `T`) is outside the guarantee; so is a
+clock that jumps. Checkpoint writes are protected twice: by the renewal before them and by the
+ConfigMap's own `resourceVersion`.
 
 ## Limits (D15)
 

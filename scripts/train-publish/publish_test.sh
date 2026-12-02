@@ -287,6 +287,17 @@ set +e; "$here/publish.sh" publish --record "$work/k3.json" --keep "$work/k2.jso
 check "--keep with publish: exit 2" [ "$rc" = 2 ]
 run pkback prune "$work/r2.json"
 
+echo "## the writer's write deadline passed: no write starts"
+w=$(writes)
+TRAIN_WRITE_DEADLINE=$(( $(date +%s) - 1 )) run late publish "$work/r3.json"
+check "publish past the deadline: exit 1, outcome lease-deadline, no write" [ "$rc:$(field late .outcome):$(writes)" = "1:lease-deadline:$w" ]
+TRAIN_WRITE_DEADLINE=$(( $(date +%s) - 1 )) run laterm remove "$work/r2.json"
+check "remove past the deadline: exit 1, outcome lease-deadline, the entry stays" [ "$rc:$(field laterm .outcome)" = "1:lease-deadline" ] 
+TRAIN_WRITE_DEADLINE=$(( $(date +%s) + 600 )) run early verify "$work/r2.json"
+check "a deadline still ahead: verify runs" [ "$rc" = 0 ]
+TRAIN_WRITE_DEADLINE=soon run baddl publish "$work/r3.json"
+check "a deadline that is not epoch seconds: exit 2" [ "$rc" = 2 ]
+
 echo "## nothing secret in any output"
 leaks=$(grep -rl -e "$secret" -e enrolltf-token -e plain-token -e ghost-token "$work"/out-* "$work"/*.out "$work"/*.err "$work/requests.jsonl" 2>/dev/null | grep -v -E '/(fake\.err|token\.txt)$' || true)
 check "no secret or token in records, stdout or stderr" [ -z "$leaks" ]

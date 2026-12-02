@@ -91,11 +91,13 @@ openssl genrsa -out "$work/app.pem" 2048 2>/dev/null
 python3 "$here/fake_github.py" --port "$gh_port" --state "$work/gh" --app-key "$work/app.pem" \
   up/demonstrator="$work/upstream" atlas/mirror="$work/mirror" 2>"$work/gh.err" & pids+=($!)
 for _ in $(seq 1 30); do curl -fs -o /dev/null "http://127.0.0.1:$gh_port/repos/up/demonstrator/commits/main" && break; sleep 0.3; done
-# The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0.
+# The writer reaches the TSPA through a proxy that answers 503 while $work/tspa-fail holds a count > 0,
+# answers a DELETE 200 with an empty body (without forwarding it) while $work/empty-deletes does, and
+# delays every GET by the seconds $work/tspa-delay holds.
 proxy_port=$(free_port)
-echo 0 > "$work/tspa-fail"
+echo 0 > "$work/tspa-fail"; echo 0 > "$work/empty-deletes"; echo 0 > "$work/tspa-delay"
 cat > "$work/proxy.py" <<'PY'
-import sys, urllib.error, urllib.request
+import os, sys, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 port, upstream, counter = int(sys.argv[1]), sys.argv[2], sys.argv[3]
 class H(BaseHTTPRequestHandler):
@@ -105,6 +107,13 @@ class H(BaseHTTPRequestHandler):
         if n > 0:
             open(counter, "w").write(str(n - 1))
             self.send_response(503); self.send_header("Content-Length", "0"); self.end_headers(); return
+        knob = lambda name: os.path.join(os.path.dirname(counter), name)
+        e = int(open(knob("empty-deletes")).read())
+        if self.command == "DELETE" and e > 0:
+            open(knob("empty-deletes"), "w").write(str(e - 1))
+            self.send_response(200); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if self.command == "GET":
+            time.sleep(float(open(knob("tspa-delay")).read()))
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
         hdrs = {k: v for k, v in self.headers.items() if k.lower() in ("authorization", "content-type", "accept")}
         try:
@@ -257,6 +266,29 @@ first=$(n_lost); writer
 [ "$first" = 1 ] && [ "$(n_lost)" = 1 ] && [ "$(state | jq '.outbox | length')" = 0 ] \
   && pass "the lost answer is not retried: one check run, found by its external_id on the next pass, outbox empty" || fail "check runs for $up_sha: $first then $(n_lost); outbox $(state | jq -c .outbox)"
 change add "$issuer_c" chg-lost-back; writer
+# The same, with a hundred other check runs of that name already on the mirror commit: the lost one
+# is on the second page (round 3, item 3).
+echo 1 > "$work/gh/lose-check-runs"
+change remove '{"id": "issuer-c"}' chg-paged
+for i in $(seq 1 100); do
+  jq -cn --arg s "$mirror_sha" --arg n "train-writer / $fw" --argjson i "$i" '{repo: "atlas/mirror", id: $i, name: $n, head_sha: $s, external_id: "other-\($i)"}'
+done >> "$work/gh/check-runs.jsonl"
+writer; writer
+[ "$(n_lost)" = 1 ] && [ "$(state | jq '.outbox | length')" = 0 ] \
+  && pass "found on the second page of a hundred others: still one check run" || fail "paged lookup: $(n_lost) check runs for $up_sha"
+change add "$issuer_c" chg-paged-back; writer
+
+echo "== the outbox full: new work waits until it drains (round 3, item 5)"
+echo 1 > "$work/gh/fail-check-runs"
+change remove '{"id": "issuer-c"}' chg-full-1; first_up=$up_sha
+change add "$issuer_c" chg-full-2
+TRAIN_WRITER_OUTBOX_LIMIT=1 writer
+[ -z "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$first_up" ] && [ "$(state | jq '.outbox | length')" = 1 ] \
+  && grep -q '"event":"checkpoint-full"' "$work/pass.out" \
+  && pass "one receipt undelivered at a limit of one: the second change waits, refused loudly" || fail "outbox full: commit $(state | jq -r .commit), outbox $(state | jq '.outbox | length')"
+TRAIN_WRITER_OUTBOX_LIMIT=1 writer
+[ -n "$(entry "$c_uuid")" ] && receipt_ok chg-full-2 success applied && [ "$(state | jq '.outbox | length')" = 0 ] \
+  && pass "delivered first, then the waiting change applied and delivered" || fail "after the drain: $(state | jq -c '{commit, outbox: (.outbox | length)}')"
 
 echo "== another writer holds the lease (P1-5)"
 lease_set() {  # lease_set HOLDER SECONDS-AGO: the Lease held by HOLDER, renewed that long ago, for 120 s
@@ -269,11 +301,54 @@ lease_set another-writer 0
 change remove '{"id": "issuer-c"}' chg-fenced; writer
 [ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"event":"not-leader"' "$work/pass.out" && ! grep -q '^RECEIPT_JSON=' "$work/pass.out" \
   && pass "a live lease of another writer: nothing written, neither the list nor the checkpoint" || fail "fenced: $(cat "$work/pass.out" | tail -3)"
-lease_set another-writer 600; writer
+lease_set another-writer 119; writer   # one second before its expiry on this clock
+[ -n "$(entry "$c_uuid")" ] && grep -q '"event":"not-leader"' "$work/pass.out" \
+  && pass "renewed 119 s ago, a 120 s lease: still another writer's" || fail "taken one second early: $(tail -3 "$work/pass.out")"
+lease_set another-writer 121; writer
 [ -z "$(entry "$c_uuid")" ] && receipt_ok chg-fenced success applied \
   && [ "$(kubectl -n ztd-train-writer get lease "train-writer-$fw" -o jsonpath='{.spec.holderIdentity}')" != another-writer ] \
-  && pass "its lease expired: taken over, the change applied" || fail "take-over: $(tail -3 "$work/pass.out")"
+  && pass "renewed 121 s ago: expired, taken over, the change applied" || fail "take-over: $(tail -3 "$work/pass.out")"
+grep '"event":"lease"' "$work/pass.out" | head -1 | python3 -c 'import json, sys, datetime
+e = json.loads(sys.stdin.read())
+p = lambda s: datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ")
+sys.exit(0 if (p(e["writeDeadline"]) - p(e["renewTime"])).total_seconds() == 120 - 30 - 15 else 1)' \
+  && pass "the write deadline is renewal + lease (120) - skew margin (30) - request timeout (15) = 75 s" || fail "write deadline: $(grep '"event":"lease"' "$work/pass.out")"
 change add "$issuer_c" chg-fenced-back; writer
+
+echo "== a TSPA write past the write deadline (round 3, item 2a)"
+# A 47 s lease with the 30 s margin and 15 s timeout leaves a 2 s window; the list's read takes 3 s.
+cp_before=$(state | jq -r .commit)
+echo 3 > "$work/tspa-delay"
+change remove '{"id": "issuer-c"}' chg-late
+TRAIN_WRITER_LEASE_SECONDS=47 writer
+echo 0 > "$work/tspa-delay"
+[ -n "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$cp_before" ] && grep -q '"reason":"the write deadline passed inside reconcile.sh"' "$work/pass.out" \
+  && pass "reconcile.sh refused to start the write past the deadline: nothing written, the pass aborted" || fail "late write: $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | head -3)"
+TRAIN_WRITER_LEASE_SECONDS=120 writer
+[ -z "$(entry "$c_uuid")" ] && receipt_ok chg-late success applied || fail "the late change not applied afterwards"
+change add "$issuer_c" chg-late-back; writer
+
+echo "== a pass that lost the lease never takes it back with the state it loaded (round 3, item 2b)"
+# Writer A applies C1, then pauses (its pull-request lookups take 6 s); meanwhile writer B, which took
+# the lease, applies up to C3 and saves its checkpoint, and its lease expires. A must not go on to C2.
+change remove '{"id": "issuer-c"}' chg-s1; s1=$up_sha
+change add "$issuer_c" chg-s2
+change remove '{"id": "issuer-c"}' chg-s3; s3=$up_sha
+cp "$work/upstream/$path" "$work/c3.json"
+echo 6 > "$work/gh/delay-pulls"
+lease_set this-host-before 600   # the lease this test's earlier passes held, expired, so A can take it
+TRAIN_WRITER_HOLDER=writer-a writer & a_pid=$!
+for _ in $(seq 1 200); do [ "$(state | jq -r .commit)" = "$s1" ] && break; sleep 0.2; done
+lease_set writer-b 600
+"$root/scripts/train-trust-list/reconcile.sh" apply --file "$work/c3.json" --out "$work/writer-b" >/dev/null 2>&1 || fail "writer B's apply"
+state | jq -c --arg c "$s3" '.commit = $c' > "$work/b-state.json"
+kubectl -n ztd-train-writer patch configmap "train-writer-$fw" --type merge -p "$(jq -cn --rawfile s "$work/b-state.json" '{data: {"state.json": ($s | rtrimstr("\n"))}}')" >/dev/null
+wait "$a_pid" || true
+echo 0 > "$work/gh/delay-pulls"
+[ -z "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$s3" ] && grep -q 'the lease changed since this pass renewed it' "$work/pass.out" \
+  && pass "A aborted: C2 not re-applied over B's C3, B's checkpoint kept" || fail "stale state: entry $(entry "$c_uuid" | head -c 60), commit $(state | jq -r .commit), $(grep -E 'not-leader|RECEIPT' "$work/pass.out" | cut -c1-120)"
+lease_set after-the-stale-pass 600   # whatever A did, the lease is free again for the next passes
+change add "$issuer_c" chg-stale-back; writer
 
 echo "== a commit without change metadata"
 before=$(runs)
@@ -332,6 +407,15 @@ git -C "$work/upstream" commit -q -am "The framework file names another framewor
 git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer
 [ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the revert"
 
+echo "== a framework file whose issuers are not a list (round 3, item 7)"
+jq '.issuers = 5' "$work/upstream/$path" > "$work/malformed.json" && cp "$work/malformed.json" "$work/upstream/$path"
+git -C "$work/upstream" commit -q -am "Issuers that are not a list"
+rc=0; writer || rc=$?
+[ "$rc" = 0 ] && last_receipt | jq -e '.outcome == "failure" and .step == "file-refused"' >/dev/null && [ "$(state | jq -r .outstanding.trust_list)" = true ] \
+  && pass "refused with a failure receipt and left outstanding, the pass completed" || fail "malformed issuers: rc $rc, $(last_receipt)"
+git -C "$work/upstream" revert --no-edit HEAD >/dev/null; writer || fail "the pass after the revert failed"
+[ "$(state | jq -r .blocked)" = null ] || fail "still blocked after the revert"
+
 echo "== re-signing (D4)"
 vc() { curl -fs "$api/${1:-$fw}/vc/trust-list" | jq -r .expirationDate; }
 list; entries_before=$(jq -cS '.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider | sort_by(.UUID)' "$work/list.json")
@@ -368,6 +452,9 @@ TRAIN_WRITER_RESIGN=1 TRAIN_WRITER_RESIGN_AFTER=0 writer
   && pass "an entry at the placeholder's UUID that is not the writer's: kept, re-signing refused" || fail "foreign placeholder: $(grep resign "$work/pass.out")"
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$fw/trust-list/tsp/$p_uuid"
 [ "$(plant "urn:train-writer:resign:$fw")" = 201 ] || fail "planting a leftover placeholder"
+echo 1 > "$work/empty-deletes"; TRAIN_WRITER_RESIGN=1 writer
+[ -n "$(entry "$p_uuid")" ] && ! grep -q '"event":"resign-placeholder-removed"' "$work/pass.out" && grep -q '"step":"placeholder cleanup"' "$work/pass.out" \
+  && pass "its DELETE answered 200 with an empty body: not taken as removed, the read-back still finds it" || fail "empty DELETE: $(grep resign "$work/pass.out")"
 TRAIN_WRITER_RESIGN=1 writer
 [ -z "$(entry "$p_uuid")" ] && grep -q '"event":"resign-placeholder-removed"' "$work/pass.out" \
   && pass "a placeholder left by a crash removed on the next pass, re-signing not due" || fail "leftover placeholder: $(entry "$p_uuid" | head -c 200)"
@@ -532,6 +619,19 @@ rec 14 zone-e > "$work/upstream/$mdir/zone-e/gateway.json"; ucommit "Fix the rec
 git -C "$work/upstream" rm -r -q "$mdir/zone-e"; ucommit "The zone-e gateway leaves"
 [ -z "$(entry "$e_uuid")" ] || fail "zone-e entry not removed"
 
+echo "== a deletion whose processing was refused is not forgotten (round 3, item 4)"
+f_uuid=$(certs_of zone-f/gateway)
+mkdir -p "$work/upstream/$mdir/zone-f"; rec 15 zone-f > "$work/upstream/$mdir/zone-f/gateway.json"; ucommit "Measure the zone-f gateway"
+[ -n "$(entry "$f_uuid")" ] || fail "zone-f entry not published"
+echo 1 > "$work/gh/forbid-pulls"
+git -C "$work/upstream" rm -r -q "$mdir/zone-f"; ucommit "The zone-f gateway leaves, its pass refused (403)"
+last_receipt | jq -e '.step == "http-403"' >/dev/null && [ "$(state | jq -r '.outstanding.components["zone-f/gateway"].zone')" = zone-f ] \
+  && pass "refused: the deleted record kept with the outstanding item" || fail "deletion refused: $(last_receipt | jq -c '{outcome, step}'), $(state | jq -c .outstanding)"
+jq '.issuers[1].name = "Renamed after a refused deletion"' "$work/upstream/$path" > "$work/n.json" && cp "$work/n.json" "$work/upstream/$path"
+ucommit "An unrelated framework file change"
+[ -z "$(entry "$f_uuid")" ] && [ "$(state | jq -r .blocked)" = null ] \
+  && pass "the next attempt removes the entry with the kept record; unblocked" || fail "deferred removal: entry $(entry "$f_uuid" | head -c 80), $(last_receipt | jq -c '{outcome, step, measurements}')"
+
 echo "== a definitive HTTP refusal to the writer's own read (P2-5)"
 # The empty framework's list is gone (404) when a record of that framework is committed.
 curl -s -o /dev/null -X DELETE -H "Authorization: Bearer $(token)" "$api/$efw/trust-list"
@@ -543,6 +643,12 @@ rc=0; wfw=$efw writer || rc=$?
 [ "$rc" = 0 ] && last_receipt | jq -e '.outcome == "failure" and .step == "http-404"' >/dev/null \
   && [ "$(estate | jq -r .blocked.commit)" = "$(git -C "$work/upstream" rev-parse HEAD)" ] \
   && pass "a 404 from the TSPA: a failure receipt naming it, the framework blocked, the pass completed" || fail "404: rc $rc, $(last_receipt), $(tail -3 "$work/writer.err")"
+# The list is recreated, and no commit follows (round 3, item 1): the next pass retries what is outstanding.
+curl -s -o /dev/null -X PUT -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/empty-init.json" "$api/init/json/$efw/trust-list"
+wfw=$efw writer
+[ "$(estate | jq -r .blocked)" = null ] && grep -q '"event":"outstanding-resolved"' "$work/pass.out" \
+  && [ "$(curl -fs "$api/$efw/trust-list" | jq '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == "'"$m_uuid"'")] | length')" = 1 ] \
+  && pass "without a new commit, the outstanding record is published on the next pass; unblocked" || fail "outstanding pass: $(estate | jq -c '{blocked, outstanding}')"
 
 echo "== a checkpoint beyond the walk-back limit (D15)"
 cp_before=$(state | jq -r .commit)
