@@ -45,7 +45,10 @@ spec:
             k8s:{{ $k }}: {{ $v | quote }}
             {{- end }}
       toPorts:
-        - ports: [{port: "53", protocol: ANY}]
+        - ports:
+            {{- range .Values.networkPolicy.dns.ports }}
+            - {port: {{ . | quote }}, protocol: ANY}
+            {{- end }}
           rules:
             dns:
               - matchPattern: "*"

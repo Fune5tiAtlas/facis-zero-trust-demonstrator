@@ -43,9 +43,13 @@ resources:
 # Egress: DNS, the Kubernetes API, the TSPA, the token endpoint, OpenBao and GitHub, nothing else;
 # no ingress. Each in-cluster destination is a namespace and the labels of its pods, with its port.
 networkPolicy:
+  # The cluster DNS pods and their pod port: Cilium matches the port after the Service's
+  # translation, so a cluster whose CoreDNS listens on 8053 (the zone file's networkPolicy.dns.ports)
+  # states it, or the lookups bypass Cilium's DNS proxy and the GitHub names are never learned.
   dns:
     namespace: kube-system
     podSelector: {k8s-app: kube-dns}
+    ports: [53]
   # The TSPA and Keycloak run in the TRAIN namespace ztd-train (unmeshed); the writer in its own.
   # Their podSelector is required: the zone's labels of those pods (an empty one is refused).
   tspa:
