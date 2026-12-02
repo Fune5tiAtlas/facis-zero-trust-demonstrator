@@ -6,8 +6,9 @@
 # and its kind, at both layers (a NetworkPolicy of the umbrella and an AuthorizationPolicy of
 # zone-policy); a dns rule passes; the channel modes' hops pass with their owner; the composed render of
 # each zone passes, and fails with two owners on one path, with a hop out of the mesh in a channel mode,
-# or with an HTTP upstream port behind a TLS upstream; the clean renderings and the committed zone files
-# pass. Every input is written to a temporary directory.
+# or with an HTTP upstream port behind a TLS upstream; both sides of the entry hop are one path in zone B,
+# and rules are matched as one path by selector containment, pairwise, never chained (5d, 5e); the clean
+# renderings and the committed zone files pass. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -184,7 +185,7 @@ expect "behind the channel the entry's admission is channel-to-entry, owned by t
   'NetworkPolicy ztd-m3-b/ztd-edge-entry \(channel-to-entry\): sidecar' \
   --manifest behind "$work/gateway/behind.yaml"
 
-# 5c. The composed render of each zone (both charts of the zone in one namespace): it passes as
+# 5c. The composed render of each zone (the zone's releases in one namespace): it passes as
 # rendered; a second owner on one path fails; a channel mode rendering a hop out of the mesh fails,
 # naming the release and the policy; an upstream Service port the sidecar would read as HTTP fails.
 # shellcheck source=scripts/ci/render-zones.sh
@@ -233,6 +234,91 @@ for d in named("Service", "ztd-edge"):
 expect "an attested ingress whose TLS upstream is an HTTP port of the mesh fails" 1 \
   "ztd-atls-gateway-upstream: the upstream Service ztd-m3-b/ztd-edge port 8443 is named 'http', not a tls port of the mesh" \
   --manifest composed "$cb/ztd-atls-gateway.yaml" "$work/http-upstream/ztd-edge.yaml"
+
+# 5d. Both sides of the entry hop (ztd-edge -> Participant 8080 in ztd-m3-b): the composed render of zone
+# B passes with ztd-edge-upstream and the Participant's -entry, both owned by the sidecar; a Participant
+# policy that claims another hop on that path (replacing its -entry, which selects the Participant by
+# name and instance where ztd-edge-upstream names it alone) fails once, naming both policies. Before
+# paths were matched by containment this passed.
+# expect_fails <case> <want-exit> <FAIL lines> <grep pattern> <pattern no FAIL line may hold, or ''> <check argument...>
+expect_fails() {
+  local name=$1 want=$2 lines=$3 pattern=$4 absent=$5 got n
+  shift 5
+  if "$check" "$@" >"$work/log" 2>&1; then got=0; else got=$?; fi
+  n=$(grep -c '^FAIL' "$work/log" || true)
+  if [ "$got" != "$want" ]; then fail "$name" "exit $got, want $want"
+  elif [ "$n" != "$lines" ]; then fail "$name" "$n FAIL lines, want $lines"
+  elif ! grep -qE -- "$pattern" "$work/log"; then fail "$name" "the output does not match /$pattern/"
+  elif [ -n "$absent" ] && grep '^FAIL' "$work/log" | grep -qE -- "$absent"; then fail "$name" "a FAIL line matches /$absent/"
+  else echo "ok    $name"; fi
+}
+expect "the composed render of zone B checks both sides of the entry hop" 0 \
+  'composed: ztd-participant NetworkPolicy ztd-m3-b/ztd-participant-entry \(entry-to-upstream\): sidecar' \
+  --manifest composed "$cb/ztd-atls-gateway.yaml" "$cb/ztd-participant.yaml" "$cb/ztd-edge.yaml"
+grep -q 'composed: ztd-edge NetworkPolicy ztd-m3-b/ztd-edge-upstream (entry-to-upstream): sidecar' "$work/log" \
+  || fail "the composed render of zone B lists ztd-edge-upstream" "not listed"
+mkdir -p "$work/entry-hop"
+plant "$cb/ztd-participant.yaml" "$work/entry-hop/ztd-participant.yaml" '
+for d in named("NetworkPolicy", "ztd-participant-entry"):
+    d["metadata"]["annotations"].update({"ztd.facis.io/connector-hop": "outside-to-entry", "ztd.facis.io/l7-owner": "none"})
+    planted = True'
+expect_fails "a Participant policy under another hop on the entry's path fails once, naming both policies" 1 1 \
+  "the paths ztd-m3-b \{'app.kubernetes.io/name': 'ztd-edge'\} -> \{'app.kubernetes.io/instance': 'ztd-participant', 'app.kubernetes.io/name': 'ztd-participant'\} and .* port 8080 overlap .*: ztd-participant NetworkPolicy ztd-m3-b/ztd-participant-entry says 'none', ztd-edge NetworkPolicy ztd-m3-b/ztd-edge-upstream says 'sidecar'" '' \
+  --manifest composed "$cb/ztd-atls-gateway.yaml" "$work/entry-hop/ztd-participant.yaml" "$cb/ztd-edge.yaml"
+
+# 5e. How rules are matched as one path, on route NetworkPolicies written for the case (ingress rules;
+# owner sidecar under entry-to-upstream, none under outside-to-entry).
+mkdir -p "$work/paths"
+python3 - "$work/paths" <<'PY2'
+import sys, yaml
+out = sys.argv[1]
+def np(name, owner, src, dst, port=8080, ns="ztd-m3-b"):
+    hop = {"sidecar": "entry-to-upstream", "none": "outside-to-entry"}[owner]
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+            "metadata": {"name": name, "namespace": ns, "annotations": {
+                "ztd.facis.io/connector-route": "ingress", "ztd.facis.io/connector-hop": hop, "ztd.facis.io/l7-owner": owner}},
+            "spec": {"podSelector": dst, "policyTypes": ["Ingress"],
+                     "ingress": [{"from": [{"podSelector": src}], "ports": [{"protocol": "TCP", "port": port}]}]}}
+edge = {"matchLabels": {"app.kubernetes.io/name": "ztd-edge"}}
+part = {"matchLabels": {"app.kubernetes.io/name": "ztd-participant"}}
+narrow = {"matchLabels": {"app.kubernetes.io/name": "ztd-participant", "app.kubernetes.io/instance": "p"}}
+exprs = {"matchExpressions": [{"key": "app.kubernetes.io/name", "operator": "In", "values": ["ztd-participant"]}]}
+labelled_exprs = {"matchLabels": {"app.kubernetes.io/name": "ztd-participant"},
+                  "matchExpressions": [{"key": "tier", "operator": "Exists"}]}
+cases = {
+    # podSelector: {} and an expressions selector are compared only with themselves, never with a narrower one.
+    "empty-and-expressions": [np("all", "sidecar", {}, part), np("by-name", "none", edge, part),
+                              np("expr", "sidecar", edge, exprs), np("narrow", "none", edge, narrow),
+                              np("labelled-expr", "sidecar", edge, labelled_exprs)],
+    # podSelector: {} and an expressions-only selector are two paths.
+    "empty-vs-expressions": [np("all", "sidecar", edge, {}), np("expr", "none", edge, exprs)],
+    # One key with two owners, and a broader key that contains it.
+    "inside-one-key": [np("one", "sidecar", edge, narrow), np("two", "none", edge, narrow), np("broad", "sidecar", edge, part)],
+    # Two disjoint selectors inside a broader third: role a and role b never join through it.
+    "disjoint": [np("role-a", "sidecar", edge, {"matchLabels": {"app.kubernetes.io/name": "ztd-participant", "role": "a"}}),
+                 np("role-b", "none", edge, {"matchLabels": {"app.kubernetes.io/name": "ztd-participant", "role": "b"}}),
+                 np("broad", "sidecar", edge, part)],
+    # Other namespace, other port.
+    "other-namespace": [np("here", "sidecar", edge, part), np("there", "none", edge, narrow, ns="ztd-data")],
+    "other-port": [np("here", "sidecar", edge, part), np("there", "none", edge, narrow, port=8081)],
+}
+for case, docs in cases.items():
+    yaml.safe_dump_all(docs, open(f"{out}/{case}.yaml", "w"), sort_keys=False)
+PY2
+expect_fails "podSelector: {} and expressions are not merged with a narrower selector" 0 0 \
+  'paths: 0 Cilium objects, 5 allow-matrix policies' '' --manifest paths "$work/paths/empty-and-expressions.yaml"
+expect_fails "podSelector: {} and an expressions-only selector with other owners are two paths" 0 0 \
+  'paths: 0 Cilium objects, 2 allow-matrix policies' '' --manifest paths "$work/paths/empty-vs-expressions.yaml"
+expect_fails "a conflict inside one key is reported once, not again for a key that contains it" 1 1 \
+  "has more than one L7 owner: inside-one-key NetworkPolicy ztd-m3-b/one says 'sidecar', inside-one-key NetworkPolicy ztd-m3-b/two says 'none'" \
+  'broad' --manifest paths "$work/paths/inside-one-key.yaml"
+expect_fails "two disjoint selectors inside a broader third are not reported as one path" 1 1 \
+  "disjoint NetworkPolicy ztd-m3-b/role-b says 'none', disjoint NetworkPolicy ztd-m3-b/broad says 'sidecar'|disjoint NetworkPolicy ztd-m3-b/broad says 'sidecar', disjoint NetworkPolicy ztd-m3-b/role-b says 'none'" \
+  'role-a' --manifest paths "$work/paths/disjoint.yaml"
+expect_fails "rules in different namespaces are not merged" 0 0 'paths: 0 Cilium objects, 2 allow-matrix policies' '' \
+  --manifest paths "$work/paths/other-namespace.yaml"
+expect_fails "rules on different ports are not merged" 0 0 'paths: 0 Cilium objects, 2 allow-matrix policies' '' \
+  --manifest paths "$work/paths/other-port.yaml"
 
 # 6. The clean renderings, and the committed zone files and the CI zone file.
 expect "the clean renderings pass, listing each owner" 0 \

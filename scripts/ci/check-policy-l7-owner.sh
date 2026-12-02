@@ -23,10 +23,17 @@
 #     and entry-to-upstream sidecar (the destination's sidecar decides), gateway-to-peer and
 #     outside-to-entry none (no proxy of the zone decides; docs/architecture.md, Zero Trust Connector routing),
 #     and in the attested-channel composition gateway-to-channel and channel-to-entry sidecar;
-#   - across the releases of one rendering (the composition: both charts of a zone in one namespace), a path
-#     that carries two L7 owners: a route NetworkPolicy's rule from or to pods by podSelector is the path
-#     (namespace, source pods' labels, destination pods' labels, port), and every route policy that opens
-#     it must name the same owner;
+#   - across the releases of one rendering (the composition: the releases of a zone in one namespace), a
+#     path that carries two L7 owners: a route NetworkPolicy's rule from or to pods by a bare podSelector
+#     is the path (namespace, source selector, destination selector, port), each selector canonical (its
+#     matchLabels and matchExpressions). Every route policy that opens it must name the same owner. Two
+#     rules are one path when namespace and port are equal and, at the source and at the destination,
+#     both selectors are plain (matchLabels only, not empty) and one contains the other (the Participant's
+#     -entry selects its pods by name and instance, ztd-edge-upstream by name alone); other selectors,
+#     podSelector: {} and expressions included, only when equal. Rules are compared pairwise, never
+#     chained through a broader third selector, and a conflict is reported once. Not covered: peers other
+#     than a bare podSelector, rules without ports (every port), a named port against a numeric one,
+#     the protocol, and selectors that overlap on different keys without containing each other;
 #   - a release in a channel mode (a route policy annotated ztd.facis.io/connector-mode) that renders a
 #     hop leaving the mesh, gateway-to-peer or outside-to-entry, naming the release and the policy;
 #   - an attested ingress whose upstream protocol (ztd.facis.io/upstream-protocol, tcp or tls) does not
@@ -150,28 +157,61 @@ for release, name, kind, ns, a, spec in routes:
     if release in channel and hop in OUT_OF_MESH:
         print(f"FAIL {label}: {release} {name}: the hop {hop} leaves the mesh, rendered in the {channel[release]} mode")
         bad += 1
-def labels(sel):
-    return tuple(sorted(((sel or {}).get("matchLabels") or {}).items()))
+# A path's key: (namespace, source end, destination end, port). An end is canonical: its sorted
+# matchLabels, its sorted matchExpressions (key, operator, sorted values), and whether it is plain (no
+# expressions, matchLabels not empty). Expressions are part of the key, so podSelector: {} and an
+# expressions-only selector are two paths.
+def end(sel):
+    sel = sel if isinstance(sel, dict) else {}
+    labels = tuple(sorted((str(k), str(v)) for k, v in (sel.get("matchLabels") or {}).items()))
+    exprs = tuple(sorted((str(e.get("key")), str(e.get("operator")), tuple(sorted(str(v) for v in e.get("values") or [])))
+                         for e in sel.get("matchExpressions") or [] if isinstance(e, dict)))
+    return (labels, exprs, bool(labels) and not exprs)
+def show(e):
+    labels, exprs, _ = e
+    return str(dict(labels)) + (f" with expressions {[list(x[:2]) + [list(x[2])] for x in exprs]}" if exprs else "")
+def contains(a, b):
+    return set(a[0]) <= set(b[0]) or set(b[0]) <= set(a[0])
 paths = {}
 for release, name, kind, ns, a, spec in routes:
     if kind != "NetworkPolicy":
         continue
-    own = labels(spec.get("podSelector"))
+    own = end(spec.get("podSelector"))
     for direction, peers in (("ingress", "from"), ("egress", "to")):
         for rule in spec.get(direction) or []:
             for peer in (rule or {}).get(peers) or []:
                 if not isinstance(peer, dict) or set(peer) != {"podSelector"}:
                     continue
-                other = labels(peer["podSelector"])
+                other = end(peer["podSelector"])
                 src, dst = (other, own) if direction == "ingress" else (own, other)
                 for port in (rule or {}).get("ports") or []:
                     key = (ns, src, dst, str((port or {}).get("port")))
                     paths.setdefault(key, []).append((a.get("ztd.facis.io/l7-owner"), f"{release} {name}"))
-for (ns, src, dst, port), owners in sorted(paths.items()):
+# Pairwise, never chained: a key with itself, and two keys of the same namespace and port whose ends are
+# all plain and, at the source and at the destination, one matchLabels set contains the other (the two
+# select overlapping pods). A key with two owners is reported once, as itself; a pair of two keys is
+# reported when each names one owner and the two differ, so a conflict inside one key is not reported
+# again for every key that contains it.
+keys = sorted(paths)
+for i, k1 in enumerate(keys):
+    ns, src, dst, port = k1
+    owners = paths[k1]
     if len({o for o, _ in owners}) > 1:
-        print(f"FAIL {label}: the path {ns} {dict(src)} -> {dict(dst)} port {port} has more than one L7 owner: "
+        print(f"FAIL {label}: the path {ns} {show(src)} -> {show(dst)} port {port} has more than one L7 owner: "
               + ", ".join(f"{who} says {o!r}" for o, who in owners))
         bad += 1
+    for k2 in keys[i + 1:]:
+        ns2, src2, dst2, port2 = k2
+        if (ns2, port2) != (ns, port) or not (src[2] and dst[2] and src2[2] and dst2[2]):
+            continue
+        if not (contains(src, src2) and contains(dst, dst2)):
+            continue
+        o1, o2 = {o for o, _ in owners}, {o for o, _ in paths[k2]}
+        if len(o1) == 1 and len(o2) == 1 and o1 != o2:
+            print(f"FAIL {label}: the paths {ns} {show(src)} -> {show(dst)} and {show(src2)} -> {show(dst2)} port {port} "
+                  "overlap (one selector contains the other at both ends) and have more than one L7 owner: "
+                  + ", ".join(f"{who} says {o!r}" for o, who in owners + paths[k2]))
+            bad += 1
 for release, name, kind, ns, a, spec in routes:
     want = a.get("ztd.facis.io/upstream-protocol")
     if kind != "NetworkPolicy" or not want:
