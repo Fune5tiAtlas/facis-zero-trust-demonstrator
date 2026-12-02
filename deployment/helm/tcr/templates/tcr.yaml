@@ -1,20 +1,21 @@
 {{- $v := .Values }}
 {{- if not (regexMatch "^ztd-[a-z0-9-]+$" $v.name) }}{{ fail "name must match ^ztd-[a-z0-9-]+$ (the zone's naming rule)" }}{{ end }}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (toString $v.image.digest)) }}{{ fail "image.digest must be a sha256 digest" }}{{ end }}
-{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (toString $v.didDriver.image.digest)) }}{{ fail "didDriver.image.digest must be a sha256 digest" }}{{ end }}
 {{- $p := toString $v.port }}
-{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $p)) (gt (atoi $p) 65535) (eq $p "8081") }}{{ fail "port must be one TCP port, 1-65535, other than the DID driver's 8081" }}{{ end }}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $p)) (gt (atoi $p) 65535) }}{{ fail "port must be one TCP port, 1-65535" }}{{ end }}
 {{- if not $v.dns.hosts }}{{ fail "dns.hosts is required: the resolvers the TCR asks, which must return DNSSEC records (a cluster DNS that drops RRSIGs fails every lookup)" }}{{ end }}
 {{- range $v.dns.hosts }}{{ if not (regexMatch "^[0-9a-fA-F.:]+$" (toString .)) }}{{ fail "dns.hosts must be resolver addresses (IPv4 or IPv6)" }}{{ end }}{{ end }}
 {{- if not (contains " DS " (toString $v.dns.rootAnchors)) }}{{ fail "dns.rootAnchors must hold the root zone's DS records: without them the TCR validates against its built-in KSK-2017 only" }}{{ end }}
 {{- if hasKey $v.podAnnotations "proxy.istio.io/config" }}{{ fail "podAnnotations: proxy.istio.io/config is refused at admission in a plane namespace (zone-policy)" }}{{ end }}
 {{- $sel := dict "app.kubernetes.io/name" "tcr" }}
-{{- /* TCR 1.0.5's configuration (service/src/main/resources/application.yml, ResolverConfig.java),
+{{- /* The TCR 1.0.5 configuration (service/src/main/resources/application.yml, ResolverConfig.java),
 passed whole as SPRING_APPLICATION_JSON over the image's defaults.
 
 - DNS: the pointer's _scheme._trust PTR and URI records are asked of dns.hosts and validated in the TCR by dnsjava's ValidatingResolver from the root anchors mounted here.
-- DID: base-uri `local` runs the Universal Resolver in process from uni-resolver-config.json, whose one
-  driver, did:web, is the uport driver on loopback in the same pod.
+- DID: base-uri `local` runs the Universal Resolver in process from uni-resolver-config.json. Its one
+  driver is the Universal Resolver's HTTP driver with a URL template: a did:web whose method-specific
+  identifier is a bare host name is fetched as https://<host>/.well-known/did.json, by the TCR itself.
+  Any other DID (another method, a port, a path) matches no driver and is not resolved.
 - Spring Cloud Kubernetes is off: the configuration is this ConfigMap's, read at start, and the pod
   holds no API token. Logs go to stdout only (logback.xml): upstream's logback-spring.xml also writes
   ./logs/, which a read-only root filesystem refuses. The actuator exposes health only, without details; upstream's default exposes
@@ -29,7 +30,7 @@ passed whole as SPRING_APPLICATION_JSON over the image's defaults.
     "did" (dict "base-uri" "local" "config-path" "/etc/tcr/uni-resolver-config.json" "cache" (dict "size" 0 "timeout" $v.cacheTimeout))
     "dns" (dict "hosts" (join "," $v.dns.hosts) "timeout" $v.dns.timeoutMs "doh" (dict "enabled" false) "dnssec" (dict "enabled" true "rootPath" "/etc/tcr/root-anchors"))
     "tl" (dict "cache" (dict "size" 0 "timeout" $v.cacheTimeout))) }}
-{{- $drivers := dict "drivers" (list (dict "pattern" "^(did:web:.+)$" "url" "http://127.0.0.1:8081/" "testIdentifiers" (list "did:web:tspa.facis.cloud"))) }}
+{{- $drivers := dict "drivers" (list (dict "pattern" "^did:web:((?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,63})$" "url" "https://$1/.well-known/did.json" "testIdentifiers" (list "did:web:tspa.facis.cloud"))) }}
 apiVersion: v1
 kind: ServiceAccount
 metadata:
@@ -102,7 +103,7 @@ spec:
             # The JVM's and Tomcat's scratch space; the root filesystem is read-only.
             - {name: JAVA_TOOL_OPTIONS, value: "-Djava.io.tmpdir=/tmp -XX:MaxRAMPercentage=60"}
           ports: [{name: http, containerPort: {{ $v.port }}}]
-          # Health is up when the DID driver answers for did:web and the DNS resolvers are set.
+          # Health: the DNS resolvers are set, and the DID resolver has a did:web driver configured.
           readinessProbe:
             httpGet: {path: /actuator/health, port: http}
             periodSeconds: 10
@@ -117,18 +118,6 @@ spec:
             - {name: tmp, mountPath: /tmp}
           resources:
             {{- toYaml $v.resources | nindent 12 }}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: [ALL]}
-        # The did:web driver, on the pod's port 8081, which the Service does not expose.
-        - name: did-web-driver
-          image: "{{ $v.didDriver.image.repository }}@{{ $v.didDriver.image.digest }}"
-          ports: [{name: did-driver, containerPort: 8081}]
-          readinessProbe:
-            tcpSocket: {port: did-driver}
-          resources:
-            {{- toYaml $v.didDriverResources | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
