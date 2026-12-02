@@ -1,0 +1,4 @@
+# The DID driver's image is pinned by digest too.
+# expect: didDriver.image.digest must be a sha256 digest
+didDriver:
+  image: {digest: latest}

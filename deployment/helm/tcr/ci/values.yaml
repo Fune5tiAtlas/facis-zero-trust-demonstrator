@@ -1,0 +1,3 @@
+# Render-only. The chart's defaults are the pinned upstream images and IANA's root anchors; the
+# resolver is a documentation address (RFC 5737).
+dns: {hosts: [192.0.2.53]}

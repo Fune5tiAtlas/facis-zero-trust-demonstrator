@@ -1,0 +1,165 @@
+{{- $v := .Values }}
+{{- if not (regexMatch "^ztd-[a-z0-9-]+$" $v.name) }}{{ fail "name must match ^ztd-[a-z0-9-]+$ (the zone's naming rule)" }}{{ end }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (toString $v.image.digest)) }}{{ fail "image.digest must be a sha256 digest" }}{{ end }}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (toString $v.didDriver.image.digest)) }}{{ fail "didDriver.image.digest must be a sha256 digest" }}{{ end }}
+{{- $p := toString $v.port }}
+{{- if or (not (regexMatch "^[1-9][0-9]{0,4}$" $p)) (gt (atoi $p) 65535) (eq $p "8081") }}{{ fail "port must be one TCP port, 1-65535, other than the DID driver's 8081" }}{{ end }}
+{{- if not $v.dns.hosts }}{{ fail "dns.hosts is required: the resolvers the TCR asks, which must return DNSSEC records (a cluster DNS that drops RRSIGs fails every lookup)" }}{{ end }}
+{{- range $v.dns.hosts }}{{ if not (regexMatch "^[0-9a-fA-F.:]+$" (toString .)) }}{{ fail "dns.hosts must be resolver addresses (IPv4 or IPv6)" }}{{ end }}{{ end }}
+{{- if not (contains " DS " (toString $v.dns.rootAnchors)) }}{{ fail "dns.rootAnchors must hold the root zone's DS records: without them the TCR validates against its built-in KSK-2017 only" }}{{ end }}
+{{- if hasKey $v.podAnnotations "proxy.istio.io/config" }}{{ fail "podAnnotations: proxy.istio.io/config is refused at admission in a plane namespace (zone-policy)" }}{{ end }}
+{{- $sel := dict "app.kubernetes.io/name" "tcr" }}
+{{- /* TCR 1.0.5's configuration (service/src/main/resources/application.yml, ResolverConfig.java),
+passed whole as SPRING_APPLICATION_JSON over the image's defaults.
+
+- DNS: the pointer's _scheme._trust PTR and URI records are asked of dns.hosts and validated in the TCR by dnsjava's ValidatingResolver from the root anchors mounted here.
+- DID: base-uri `local` runs the Universal Resolver in process from uni-resolver-config.json, whose one
+  driver, did:web, is the uport driver on loopback in the same pod.
+- Spring Cloud Kubernetes is off: the configuration is this ConfigMap's, read at start, and the pod
+  holds no API token. Logs go to stdout only (logback.xml): upstream's logback-spring.xml also writes
+  ./logs/, which a read-only root filesystem refuses. The actuator exposes health only, without details; upstream's default exposes
+  every endpoint, the environment's values included. */}}
+{{- $cfg := dict
+  "server" (dict "port" (atoi $p) "shutdown" "graceful")
+  "spring" (dict "application" (dict "name" "trusted-content-resolver") "cloud" (dict "kubernetes" (dict "enabled" false "config" (dict "enabled" false) "reload" (dict "enabled" false))) "mvc" (dict "log-request-details" false))
+  "management" (dict "endpoints" (dict "web" (dict "exposure" (dict "include" "health"))) "endpoint" (dict "health" (dict "show-details" "never" "probes" (dict "enabled" true))))
+  "springdoc" (dict "api-docs" (dict "enabled" false))
+  "logging" (dict "config" "/etc/tcr/logback.xml" "level" (dict "root" $v.logLevel "eu.xfsc.train.tcr" $v.logLevel))
+  "tcr" (dict
+    "did" (dict "base-uri" "local" "config-path" "/etc/tcr/uni-resolver-config.json" "cache" (dict "size" 0 "timeout" $v.cacheTimeout))
+    "dns" (dict "hosts" (join "," $v.dns.hosts) "timeout" $v.dns.timeoutMs "doh" (dict "enabled" false) "dnssec" (dict "enabled" true "rootPath" "/etc/tcr/root-anchors"))
+    "tl" (dict "cache" (dict "size" 0 "timeout" $v.cacheTimeout))) }}
+{{- $drivers := dict "drivers" (list (dict "pattern" "^(did:web:.+)$" "url" "http://127.0.0.1:8081/" "testIdentifiers" (list "did:web:tspa.facis.cloud"))) }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: tcr
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+data:
+  application.json: |
+    {{- toPrettyJson $cfg | nindent 4 }}
+  uni-resolver-config.json: |
+    {{- toPrettyJson $drivers | nindent 4 }}
+  logback.xml: |
+    <configuration>
+      <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+      <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+      <root level="INFO"><appender-ref ref="CONSOLE"/></root>
+    </configuration>
+  root-anchors: |
+    {{- $v.dns.rootAnchors | trim | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+  labels: {{ toJson $sel }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {{ toJson $sel }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: tcr
+        app.kubernetes.io/component: trust-content-resolver
+        app.kubernetes.io/part-of: facis-zero-trust-demonstrator
+        spiffe.io/spire-managed-identity: "true"
+      annotations:
+        ztd.facis.io/config-sha256: {{ printf "%s%s%s" (toJson $cfg) (toJson $drivers) $v.dns.rootAnchors | sha256sum }}
+        sidecar.istio.io/nativeSidecar: "true"
+        {{- with $v.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: tcr
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with $v.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: tcr
+          image: "{{ $v.image.repository }}@{{ $v.image.digest }}"
+          env:
+            - name: SPRING_APPLICATION_JSON
+              valueFrom: {configMapKeyRef: {name: {{ $v.name }}, key: application.json}}
+            # The JVM's and Tomcat's scratch space; the root filesystem is read-only.
+            - {name: JAVA_TOOL_OPTIONS, value: "-Djava.io.tmpdir=/tmp -XX:MaxRAMPercentage=60"}
+          ports: [{name: http, containerPort: {{ $v.port }}}]
+          # Health is up when the DID driver answers for did:web and the DNS resolvers are set.
+          readinessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /actuator/health/liveness, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 30
+            timeoutSeconds: 5
+          volumeMounts:
+            - {name: config, mountPath: /etc/tcr, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+          resources:
+            {{- toYaml $v.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+        # The did:web driver, on the pod's port 8081, which the Service does not expose.
+        - name: did-web-driver
+          image: "{{ $v.didDriver.image.repository }}@{{ $v.didDriver.image.digest }}"
+          ports: [{name: did-driver, containerPort: 8081}]
+          readinessProbe:
+            tcpSocket: {port: did-driver}
+          resources:
+            {{- toYaml $v.didDriverResources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
+      volumes:
+        - name: config
+          configMap: {name: {{ $v.name }}}
+        - name: tmp
+          emptyDir: {sizeLimit: 64Mi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: tcr
+  namespace: {{ .Release.Namespace }}
+spec:
+  type: ClusterIP
+  selector: {{ toJson $sel }}
+  ports:
+    - name: http
+      port: {{ $v.port }}
+      targetPort: {{ $v.port }}
+      protocol: TCP
+---
+# Mesh mutual TLS on every port: the gateway reaches the TCR through its sidecar, under the mesh's
+# identity rule of the lane atls-gateway-to-tcr (zone-policy renders the allow rule).
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata:
+  name: {{ $v.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  selector: {matchLabels: {{ toJson $sel }}}
+  mtls: {mode: STRICT}

@@ -1,0 +1,3 @@
+# The DID driver holds 8081 in the pod.
+# expect: port must be one TCP port
+port: 8081
