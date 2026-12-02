@@ -534,6 +534,12 @@ jobs:
       - name: Render zone A's tenant releases
         run: scripts/install-zone/tenants_test.sh
 
+      # The installer's namespace precondition: a namespace the run writes into that neither exists nor
+      # is created by the umbrella rendered in the same run (zone B's ztd-m3-b, the attested gateway's)
+      # stops the install before anything changes. Stub kubectl and helm, no cluster.
+      - name: Refuse a namespace nobody creates
+        run: scripts/install-zone/gateway-namespace_test.sh
+
       # The umbrella's admission release, rendered the way the zone installer installs it: the kind
       # zone with admission.install and the provider settings of ci/admission-values.yaml. Release
       # gatekeeper must carry Gatekeeper with both webhooks scoped by the ztd-webhook-scope

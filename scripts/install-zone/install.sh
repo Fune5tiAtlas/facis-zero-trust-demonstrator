@@ -139,9 +139,15 @@
 # management namespace, the Cilium switch) needs no repeating; a fact the umbrella leaves empty
 # (zone.trustDomain, zone.name, zone.storageClass) and the zone file does not state stops the run
 # before anything is rendered. ztd-openbao goes into the management namespace of the same merge.
-# Every namespace the releases install into is created by the umbrella; the one namespace this
-# script creates is the umbrella's own release namespace, which holds only the release record and
-# its verification job, and gatekeeper-system, the admission release's (Gatekeeper's own namespace).
+# The umbrella creates the plane namespaces the releases install into; this script creates only the
+# umbrella's own release namespace, which holds only the release record and its verification job,
+# and gatekeeper-system, the admission release's (Gatekeeper's own namespace), each when its release
+# is wanted, both before the first release. A namespace the zone owns, such as the attested gateway's
+# (atlsGateway.namespace, which the umbrella writes its lanes into even with atlsGateway.install
+# false), is created by the zone's operator before the install: install
+# checks, after rendering and before it changes the cluster, that every other namespace the run's
+# releases write into exists or is a Namespace of the umbrella rendered in this run, and otherwise
+# stops, naming the namespace and the release, with nothing changed.
 # The umbrella's dependencies are taken from deployment/helm/ztd/charts: run `helm dependency build
 # deployment/helm/ztd` after a change to deployment/helm/admission or admission-pool. Needs helm,
 # kubectl, jq, curl, python3 with PyYAML, and sha256sum or shasum.
@@ -1061,6 +1067,61 @@ deploy() {
   say "step $i/${#STEPS[@]}: $release deployed, revision $(jq -r '.revision' <<<"$line")"
 }
 
+# run_namespaces <release...>: every namespace the run's releases write into exists, or is created by
+# the umbrella rendered in this run; otherwise stop, before anything on the cluster changes. The
+# namespaces: each wanted step's, and, when the umbrella is wanted, every metadata.namespace of its
+# rendered manifest (render, this run's: $RENDER_DIR/<umbrella>.yaml or $work/<umbrella>.manifest.yaml).
+# Exempt: the two namespaces the installer creates itself, the umbrella's release namespace (only when
+# the umbrella is wanted now: install() creates it then) and $admission_ns. A rendering left by an
+# earlier run never counts: the umbrella's manifest is read only when the umbrella is wanted now. Each
+# namespace is looked up once, named with the first release that writes into it; a lookup that fails
+# for any reason but NotFound stops the run with kubectl's own error. Every name is taken literally (no
+# word splitting or globbing) and must be a DNS label before it reaches kubectl, so none can be read as
+# a flag.
+run_namespaces() {
+  local umbrella umbrella_ns manifest step release ns listed created="" pairs=() pair seen=" " err used=()
+  IFS='|' read -r umbrella umbrella_ns _ <<<"${STEPS[0]}"
+  for step in "${STEPS[@]}"; do
+    IFS='|' read -r release ns _ <<<"$step"
+    wanted "$release" "$@" || continue
+    pairs+=("$(step_ns "$ns") $release")
+    [ "$release" = "$umbrella" ] || continue
+    manifest=${RENDER_DIR:+$RENDER_DIR/$umbrella.yaml}
+    manifest=${manifest:-$work/$umbrella.manifest.yaml}
+    [ -f "$manifest" ] || die "the umbrella's rendering $manifest is missing; nothing was changed"
+    listed=$(python3 -c '
+import sys, yaml
+created, used = set(), set()
+for d in yaml.safe_load_all(open(sys.argv[1])):
+    if not isinstance(d, dict):
+        continue
+    meta = d.get("metadata") or {}
+    if d.get("kind") == "Namespace" and meta.get("name"):
+        created.add(str(meta["name"]))
+    elif meta.get("namespace"):
+        used.add(str(meta["namespace"]))
+print(" ".join(sorted(created)))
+print(" ".join(sorted(used)))' "$manifest") || die "the umbrella's rendering $manifest cannot be read; nothing was changed"
+    created=" $(head -1 <<<"$listed") "
+    read -r -a used <<<"$(tail -1 <<<"$listed")"
+    for ns in ${used[@]+"${used[@]}"}; do pairs+=("$ns $umbrella"); done
+  done
+  for pair in ${pairs[@]+"${pairs[@]}"}; do
+    read -r ns release <<<"$pair"
+    [[ "$ns" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] \
+      || die "namespace '$ns' (release $release) is not a DNS label; nothing was changed"
+    [[ "$seen" == *" $ns "* ]] && continue
+    seen="$seen$ns "
+    if { [ "$ns" = "$umbrella_ns" ] && wanted "$umbrella" "$@"; } || [ "$ns" = "$admission_ns" ] \
+      || [[ "$created" == *" $ns "* ]]; then continue; fi
+    err=$(kctx get namespace "$ns" 2>&1 >/dev/null) && continue
+    case $err in
+      *NotFound*) die "namespace $ns (release $release) does not exist and the umbrella does not create it; the zone's operator creates it (docs/environments/osc.md); nothing was changed" ;;
+      *) die "cannot look up namespace $ns (release $release): ${err:-kubectl failed without a message}; nothing was changed" ;;
+    esac
+  done
+}
+
 # admission_stage_ready <stage>: what stage <stage> needs is in place - 2: Gatekeeper's CRDs; 3: the
 # CRDs Gatekeeper generates from the constraint templates; 4: every constraint enforced by every
 # Ready webhook replica.
@@ -1239,10 +1300,18 @@ install() {
   grep '^pairs coupling:' "$work/render.log" || true
   plan
   [ "$ROLE" = demonstrator ] && cert_manager_present
-  local umbrella_ns
-  umbrella_ns=$(IFS='|' read -r _ ns _ <<<"${STEPS[0]}"; echo "$ns")
-  if wanted ztd ${want[@]+"${want[@]}"}; then
+  # Every namespace the run writes into exists, or the umbrella rendered now creates it (zone-owned
+  # namespaces, such as the attested gateway's, are the zone operator's).
+  run_namespaces ${want[@]+"${want[@]}"}
+  # The two namespaces the installer creates itself, both before the first release: the umbrella's
+  # release namespace when the umbrella is wanted, and the admission release's when it is.
+  local umbrella umbrella_ns
+  IFS='|' read -r umbrella umbrella_ns _ <<<"${STEPS[0]}"
+  if wanted "$umbrella" ${want[@]+"${want[@]}"}; then
     kctx get namespace "$umbrella_ns" >/dev/null 2>&1 || kctx create namespace "$umbrella_ns" >/dev/null
+  fi
+  if [[ " ${STEPS[*]} " == *" gatekeeper|"* ]] && wanted gatekeeper ${want[@]+"${want[@]}"}; then
+    kctx get namespace "$admission_ns" >/dev/null 2>&1 || kctx create namespace "$admission_ns" >/dev/null
   fi
   local i=0 step release ns chart values facts extra
   for step in "${STEPS[@]}"; do
