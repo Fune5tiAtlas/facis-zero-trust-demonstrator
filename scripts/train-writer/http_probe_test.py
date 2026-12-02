@@ -15,7 +15,8 @@
   5. a server that sends its status line and then its headers byte by byte is abandoned at the call's
      total timeout too (the deadline holds while the headers are parsed), and nothing of the call
      (no timer thread) outlives it;
-  8. resolution is inside the total timeout: a resolver taking 3 s is abandoned at a 1 s timeout;;
+  8. resolution is inside the total timeout: a resolver taking 3 s is abandoned at a 1 s timeout; a
+     resolver failing for now (EAI_AGAIN) twice, then answering, is asked again and the call succeeds;
   4. a receipt is bounded (RECEIPT_LIMIT) however many measurements it carries.
 
   python3 scripts/train-writer/http_probe_test.py
@@ -232,5 +233,21 @@ got = outcome(lambda: writer.http("GET", f"{base}/write", raw=True, retry=False,
 took = time.monotonic() - start
 writer.socket.getaddrinfo = real_getaddrinfo
 check(got == "timeout" and took < 1.3, f"a 3 s resolution abandoned at the 1 s total timeout ({got} after {took:.2f} s)")
+failures_left = {"n": 2}
+
+
+def flaky_resolver(*a, **k):
+    if failures_left["n"] > 0:
+        failures_left["n"] -= 1
+        raise writer.socket.gaierror(writer.socket.EAI_AGAIN, "Temporary failure in name resolution")
+    return real_getaddrinfo(*a, **k)
+
+
+writer.socket.getaddrinfo, writer.RETRY_BASE = flaky_resolver, 0.05
+got = outcome(lambda: writer.http("PUT", f"{base}/flaky", {}, retry=True, timeout=2))
+writer.socket.getaddrinfo = real_getaddrinfo
+check(failures_left["n"] == 0 and got == "done" and "/flaky" in seen,
+      f"EAI_AGAIN twice, then an answer: asked again, the call answered ({got})")
+
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)

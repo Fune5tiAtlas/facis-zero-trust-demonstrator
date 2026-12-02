@@ -250,7 +250,10 @@ def connect(host, port, left, secure, ctx):
 
 
 def transient(e):
-    """D13: a transport failure, worth asking again; anything else is an answer and is not."""
+    """D13: a transport failure, worth asking again; anything else is an answer and is not. A resolver
+    that fails for now (EAI_AGAIN) is one; a name that does not exist is not."""
+    if isinstance(e, socket.gaierror):
+        return e.errno == socket.EAI_AGAIN
     if isinstance(e, HTTPFailure):
         return e.status >= 500 or e.status == 429
     return isinstance(e, (Transient, urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError, HTTPException))
