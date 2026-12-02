@@ -730,18 +730,16 @@ func TestOrphanSweepDeletesOnlyOldValuesWithoutARow(t *testing.T) {
 	if err := e.kv.Create(e.ctx, oldOrphan, []byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	now := time.Now()
+	e.a.Now = func() time.Time { return now }
+	// The first sweep only records the old orphan; the young one is written after it.
+	if n, err := e.a.SweepOrphans(e.ctx); err != nil || n != 0 {
+		t.Fatalf("first sweep deleted %d, %v; want 0", n, err)
+	}
 	if err := e.kv.Create(e.ctx, youngOrphan, []byte("y")); err != nil {
 		t.Fatal(err)
 	}
-	cOld, err1 := e.kv.CreatedTime(e.ctx, oldOrphan)
-	cYoung, err2 := e.kv.CreatedTime(e.ctx, youngOrphan)
-	if err1 != nil || err2 != nil || !cOld.Before(cYoung) {
-		t.Fatalf("created times %v %v %v %v", cOld, cYoung, err1, err2)
-	}
-	// Now is past OrphanAge for the old orphan (and the referenced value), not for the young one.
-	now := cOld.Add(OrphanAge + cYoung.Sub(cOld)/2)
-	e.a.Now = func() time.Time { return now }
+	now = now.Add(OrphanAge + time.Minute)
 	n, err := e.a.SweepOrphans(e.ctx)
 	if err != nil || n != 1 {
 		t.Fatalf("sweep deleted %d, %v; want 1", n, err)
@@ -864,12 +862,12 @@ func TestOrphanSweepKeepsAValueWhoseActivationCommitsMeanwhile(t *testing.T) {
 	if err := e.kv.Create(e.ctx, path, []byte("v")); err != nil {
 		t.Fatal(err)
 	}
-	created, err := e.kv.CreatedTime(e.ctx, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := created.Add(OrphanAge + time.Minute)
+	now := time.Now()
 	e.a.Now = func() time.Time { return now }
+	if n, err := e.a.SweepOrphans(e.ctx); err != nil || n != 0 { // records the value without a row
+		t.Fatalf("first sweep deleted %d, %v; want 0", n, err)
+	}
+	now = now.Add(OrphanAge + time.Minute)
 	committed := make(chan error, 1)
 	e.a.sweepPause = func(tokenID string) {
 		tx, err := e.poolA.Begin(e.ctx)
@@ -1338,9 +1336,11 @@ func TestAcquisitionReplacesATokenOfARetiredKey(t *testing.T) {
 	}
 }
 
-// TestSweepDeletesOnlyValuesNoTokenCanUse: a retired or failed row's value goes once the row has
-// not changed for OrphanAge, all versions and metadata (the path can be created afresh); a live
-// row's value and a recently retired one stay, whatever their age.
+// TestSweepDeletesOnlyValuesNoTokenCanUse: a retired or failed row's value goes, all versions and
+// metadata (the path can be created afresh), once the store's own sweeps have found it unused for
+// OrphanAge by the store's clock; a live row's value stays, whatever the clocks say. The store's
+// clock runs an hour ahead of the database and OpenBao, which wrote the rows and values just now:
+// nothing is deleted on that account.
 func TestSweepDeletesOnlyValuesNoTokenCanUse(t *testing.T) {
 	e := newEnv(t)
 	live := e.mustAcquire()
@@ -1348,7 +1348,7 @@ func TestSweepDeletesOnlyValuesNoTokenCanUse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	row := func(state string, changed time.Duration) string {
+	row := func(state string) string {
 		id := newUUID()
 		path := e.a.kvPrefix() + "/" + id
 		outcome := newUUID()
@@ -1359,28 +1359,36 @@ func TestSweepDeletesOnlyValuesNoTokenCanUse(t *testing.T) {
 			VALUES ($1, $2, 'c', 'challenge-challenge', $3, 'verified', '{}', now(), now() + interval '1 minute', now())`, outcome, vpIssuer, audience); err != nil {
 			t.Fatal(err)
 		}
+		// updated_at from the database's clock, as rotation writes it.
 		if _, err := e.poolA.Exec(e.ctx, `INSERT INTO upstream_token (token_id, peer_zone, audience, tenant, outcome_id, token_ref, key_ref, state, issued_at, expires_at, renew_after, updated_at)
-			VALUES ($1, 'zone-b', $2, 'old', $3, $4, $5, $6, now(), now() + interval '5 minutes', now() + interval '4 minutes', $7)`,
-			id, audience, outcome, path, key.Ref(), state, time.Now().Add(changed)); err != nil {
+			VALUES ($1, 'zone-b', $2, 'old', $3, $4, $5, $6, now(), now() + interval '5 minutes', now() + interval '4 minutes', now())`,
+			id, audience, outcome, path, key.Ref(), state); err != nil {
 			t.Fatal(err)
 		}
 		return path
 	}
-	retiredOld, failedOld := row("retired", -time.Minute), row("failed", -time.Minute)
-	retiredRecent := row("retired", OrphanAge+30*time.Second) // retired just before the sweep's now
-	now := time.Now().Add(OrphanAge + time.Minute)
+	livePath := e.a.kvPrefix() + "/" + live.ID
+	retired, failed := row("retired"), row("failed")
+	now := time.Now().Add(time.Hour) // the store's clock, an hour ahead
 	e.a.Now = func() time.Time { return now }
+	for i := range 2 {
+		if n, err := e.a.SweepOrphans(e.ctx); err != nil || n != 0 {
+			t.Fatalf("sweep %d with the clock ahead deleted %d, %v; want 0", i, n, err)
+		}
+	}
+	retiredLater := row("retired") // retired after the store first looked
+	now = now.Add(OrphanAge + time.Minute)
 	n, err := e.a.SweepOrphans(e.ctx)
 	if err != nil || n != 2 {
 		t.Fatalf("sweep deleted %d, %v; want 2", n, err)
 	}
-	for path, wantKept := range map[string]bool{e.a.kvPrefix() + "/" + live.ID: true, retiredRecent: true, retiredOld: false, failedOld: false} {
+	for path, wantKept := range map[string]bool{livePath: true, retiredLater: true, retired: false, failed: false} {
 		_, err := e.kv.Read(e.ctx, path)
 		if kept := err == nil; kept != wantKept {
 			t.Errorf("%s kept=%v (%v); want %v", path, kept, err, wantKept)
 		}
 	}
-	if _, err := e.kv.CreatedTime(e.ctx, retiredOld); !errors.Is(err, transit.ErrNotFound) {
+	if _, err := e.kv.CreatedTime(e.ctx, retired); !errors.Is(err, transit.ErrNotFound) {
 		t.Errorf("metadata of a swept value left: %v", err)
 	}
 	if n := count(t, e.poolA, `SELECT count(*) FROM upstream_token`); n != 4 {

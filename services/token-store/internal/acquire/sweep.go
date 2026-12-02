@@ -2,54 +2,84 @@ package acquire
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"regexp"
+	"time"
 
-	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/transit"
+	"github.com/jackc/pgx/v5"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// SweepOrphans deletes the KV values under KVPrefix that were created more than OrphanAge ago,
-// longer than any activation transaction can stay open (D10), and that no token can use any more:
-// their token_id has no upstream_token row (an orphan), or its row is neither active nor renewing
-// and has not changed for OrphanAge, longer than any substitution that read it as live can still be
-// reading the value (a token retired by its renewal or by rotation, or failed). Age is checked
-// first; the row is then checked under the token's advisory lock in READ COMMITTED and the value
-// deleted, all versions and metadata, before the lock is released (deleteIfUnused), so an activation
-// that committed after the sweep first looked keeps its value. The row itself stays, for the audit
-// trail. It returns how many it deleted; an error names the operation and the path, never a value.
+// SweepOrphans deletes the KV values under KVPrefix that no token can use any more: their token_id
+// has no upstream_token row (an orphan), or its row is neither active nor renewing (a token retired
+// by its renewal or by rotation, or failed; both states are terminal). A value goes only once this
+// process's sweeps have found it so for longer than OrphanAge, measured by this process's own
+// clock between two sweeps, never by comparing its clock with a time the database or OpenBao wrote
+// (D10). OrphanAge is longer than any activation can take between writing its value and committing
+// its row, and longer than any substitution that read the row as live can still be reading the
+// value. At the deletion the row is checked again under the token's advisory lock (deleteIfUnused),
+// so an activation that committed meanwhile keeps its value. Deletion is of all versions and the
+// metadata; the row stays, for the audit trail. The first sweep of a process only records what it
+// finds. It returns how many values it deleted; an error names the operation and the path, never a
+// value.
 func (a *Acquirer) SweepOrphans(ctx context.Context) (int, error) {
+	a.sweepMu.Lock()
+	defer a.sweepMu.Unlock()
 	names, err := a.Secrets.List(ctx, a.kvPrefix())
 	if err != nil {
 		return 0, fmt.Errorf("list %s: %w", a.kvPrefix(), err)
 	}
-	deleted := 0
+	var ids []string
 	for _, id := range names {
-		if !uuidPattern.MatchString(id) {
-			continue // a sub-folder or a name that is not ours
+		if uuidPattern.MatchString(id) { // else a sub-folder or a name that is not ours
+			ids = append(ids, id)
 		}
-		path := a.kvPrefix() + "/" + id
-		created, err := a.Secrets.CreatedTime(ctx, path)
-		if errors.Is(err, transit.ErrNotFound) {
+	}
+	rows, err := a.DB.Query(ctx, `SELECT token_id::text FROM upstream_token
+		WHERE token_id = ANY($1::uuid[]) AND state IN ('active', 'renewing')`, ids)
+	if err != nil {
+		return 0, fmt.Errorf("live rows: %w", err)
+	}
+	live, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		return 0, fmt.Errorf("live rows: %w", err)
+	}
+	isLive := make(map[string]bool, len(live))
+	for _, id := range live {
+		isLive[id] = true
+	}
+	now := a.now()
+	seen := make(map[string]time.Time, len(ids)) // what this sweep keeps in mind; a vanished value is forgotten
+	defer func() { a.seen = seen }()
+	deleted := 0
+	for i, id := range ids {
+		first, ok := a.seen[id]
+		switch {
+		case isLive[id]:
 			continue
-		}
-		if err != nil {
-			return deleted, fmt.Errorf("%s: %w", path, err)
-		}
-		if a.now().Sub(created) <= OrphanAge {
+		case !ok:
+			seen[id] = now
+			continue
+		case now.Sub(first) <= OrphanAge:
+			seen[id] = first
 			continue
 		}
 		if a.sweepPause != nil {
 			a.sweepPause(id)
 		}
-		gone, orphan, err := a.deleteIfUnused(ctx, id, path, a.now().Add(-OrphanAge))
+		path := a.kvPrefix() + "/" + id
+		gone, orphan, err := a.deleteIfUnused(ctx, id, path, false)
 		if err != nil {
+			for _, rest := range ids[i:] { // what was not reached stays in mind
+				if t, ok := a.seen[rest]; ok && !isLive[rest] {
+					seen[rest] = t
+				}
+			}
 			return deleted, fmt.Errorf("%s: %w", path, err)
 		}
 		if !gone {
-			continue
+			continue // live after all: its row committed meanwhile
 		}
 		deleted++
 		if !orphan {

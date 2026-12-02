@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -105,6 +106,11 @@ type Acquirer struct {
 	// sweepPause runs in the sweep between the age check and the locked re-check; tests use it to
 	// commit an activation there.
 	sweepPause func(tokenID string)
+
+	// sweepMu serialises sweeps; seen is when this process's sweep first found each value with no
+	// live row, by its own clock (SweepOrphans).
+	sweepMu sync.Mutex
+	seen    map[string]time.Time
 }
 
 func (a *Acquirer) kvPrefix() string {
@@ -420,7 +426,7 @@ func (at *attempt) rolledBack(ctx context.Context, path, code string) (Token, er
 func (at *attempt) reconcile(ctx context.Context, path string, tok connectorclient.Issued) (Token, error) {
 	rctx, cancel := context.WithTimeout(ctx, settleWait+5*time.Second)
 	defer cancel()
-	deleted, _, err := at.a.deleteIfUnused(rctx, at.tokenID, path, time.Time{})
+	deleted, _, err := at.a.deleteIfUnused(rctx, at.tokenID, path, true)
 	switch {
 	case err != nil:
 		return Token{}, fail(CodeCommitUnknown, "activation outcome unknown; value kept for the orphan sweep")
@@ -432,14 +438,15 @@ func (at *attempt) reconcile(ctx context.Context, path string, tok connectorclie
 }
 
 // deleteIfUnused deletes the KV value at path only if token_id has no upstream_token row that
-// keeps it: a live row (active or renewing), or any row changed after changedBefore. The zero
-// changedBefore keeps the value for any row at all (reconciliation: a row means the activation
-// committed). It decides under the token's advisory lock, the one activation holds until it ends:
-// the wait covers an activation still in flight, and the deletion happens before the lock is
-// released, so no activation of that token_id can commit between the check and the deletion. READ
-// COMMITTED is explicit and the lock and the check are separate statements, so the check reads a
-// snapshot taken after the wait, whatever the database's default isolation is.
-func (a *Acquirer) deleteIfUnused(ctx context.Context, tokenID, path string, changedBefore time.Time) (deleted, orphan bool, err error) {
+// keeps it: a live row (active or renewing), or, with anyRow, any row at all (reconciliation: a row
+// means the activation committed). It decides under the token's advisory lock, the one activation
+// holds until it ends: the wait covers an activation still in flight, and the deletion happens
+// before the lock is released, so no activation of that token_id can commit between the check and
+// the deletion. READ COMMITTED is explicit and the lock and the check are separate statements, so
+// the check reads a snapshot taken after the wait, whatever the database's default isolation is.
+// No timestamp is compared: the decision holds whatever the clocks of the pod, the database and
+// OpenBao say.
+func (a *Acquirer) deleteIfUnused(ctx context.Context, tokenID, path string, anyRow bool) (deleted, orphan bool, err error) {
 	tx, err := a.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return false, false, err
@@ -452,8 +459,8 @@ func (a *Acquirer) deleteIfUnused(ctx context.Context, tokenID, path string, cha
 		return false, false, err
 	}
 	var keep bool
-	err = tx.QueryRow(ctx, `SELECT state IN ('active', 'renewing') OR updated_at >= $2 FROM upstream_token
-		WHERE token_id = $1`, tokenID, changedBefore).Scan(&keep)
+	err = tx.QueryRow(ctx, `SELECT $2 OR state IN ('active', 'renewing') FROM upstream_token WHERE token_id = $1`,
+		tokenID, anyRow).Scan(&keep)
 	orphan = errors.Is(err, pgx.ErrNoRows)
 	if err != nil && !orphan {
 		return false, false, err
