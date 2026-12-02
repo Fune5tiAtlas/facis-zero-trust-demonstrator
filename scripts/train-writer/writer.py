@@ -216,7 +216,10 @@ def retrying(what, fn):
             time.sleep(delay)
 
 
-def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None, hops=5):
+CREDENTIAL_HEADERS = ("authorization", "x-vault-token", "proxy-authorization", "cookie")
+
+
+def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, timeout=60, deadline=None, hops=5, follow=False):
     """One HTTP call, in the calling thread, connection, request and the whole answer within timeout
     seconds: the socket's timeout is what is left of it before the connection and before every read,
     and past it the connection is closed (a server answering drop by drop is abandoned at timeout).
@@ -224,11 +227,13 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
     only a read (GET) is: a write whose answer was lost may have run, so it is retried, if at all, by a
     caller that can tell (retry=True for an idempotent one: a login, a token). deadline: a monotonic
     time checked after the connection, immediately before the request is sent; past it, NotLeader and
-    nothing is sent (the lease's write deadline)."""
+    nothing is sent (the lease's write deadline). follow: a GET only, the archive download alone, may
+    follow a redirect, only to an https URL, and never with a credential header; any other redirect is
+    refused (HTTPFailure with its status)."""
     if retry is None:
         retry = method == "GET"
     if retry:
-        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline))
+        return retrying(f"{method} {urllib.parse.urlsplit(url).path}", lambda: http(method, url, body, headers, raw, ctx, False, timeout, deadline, hops, follow))
     data = json.dumps(body).encode() if isinstance(body, (dict, list)) else body
     hdrs = dict(headers or {})
     hdrs.setdefault("User-Agent", "train-writer")   # GitHub refuses a request without one
@@ -289,14 +294,15 @@ def http(method, url, body=None, headers=None, raw=False, ctx=None, retry=None, 
         if resp is not None:
             resp.close()
         conn.close()
-    location = resp.getheader("Location")
-    if method == "GET" and resp.status in (301, 302, 303, 307, 308) and location and hops > 0:
-        # Followed within what is left of the same timeout (GitHub's archive answers with a redirect to
-        # codeload.github.com); the credentials go only to the host they were meant for.
-        target = urllib.parse.urljoin(url, location)
-        same = urllib.parse.urlsplit(target).netloc == u.netloc
-        return http("GET", target, None, {k: v for k, v in hdrs.items() if same or k.lower() != "authorization"},
-                    raw, ctx, False, left(), deadline, hops - 1)
+    if resp.status in (301, 302, 303, 307, 308):
+        # Followed only where asked (GitHub's archive answers with a redirect to codeload.github.com),
+        # within what is left of the same timeout, only to https, and without any credential, whatever
+        # the host: the redirect's target is not the service the credentials were meant for.
+        target = urllib.parse.urljoin(url, resp.getheader("Location") or "")
+        if not (follow and method == "GET" and hops > 0 and urllib.parse.urlsplit(target).scheme == "https"):
+            raise HTTPFailure(resp.status, url)
+        return http("GET", target, None, {k: v for k, v in hdrs.items() if k.lower() not in CREDENTIAL_HEADERS},
+                    raw, ctx, False, left(), deadline, hops - 1, True)
     if resp.status >= 400:
         raise HTTPFailure(resp.status, url)
     payload = b"".join(chunks)
@@ -380,12 +386,12 @@ class GitHub:
         self.tokens[repo] = (got["token"], exp)
         return got["token"]
 
-    def call(self, method, path, body=None, repo=None, raw=False, auth_repo=None):
+    def call(self, method, path, body=None, repo=None, raw=False, auth_repo=None, follow=False):
         hdrs = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
         tok = self.token(auth_repo) if auth_repo else None
         if tok:
             hdrs["Authorization"] = f"token {tok}"
-        return http(method, f"{self.api}{path}", body, hdrs, raw=raw)
+        return http(method, f"{self.api}{path}", body, hdrs, raw=raw, follow=follow)
 
 
 # ---- the checkpoint: one ConfigMap, read and replaced with its resourceVersion -------------------
@@ -475,15 +481,15 @@ class Writer:
         self.gh = GitHub(os.environ.get("GITHUB_API", "https://api.github.com"), self.sec)
         self.cp = Checkpoint(self.fw)
 
-    def gh_get(self, path, raw=False):
+    def gh_get(self, path, raw=False, follow=False):
         # The mirror's installation token also lifts the anonymous rate limit on public reads.
-        return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror)
+        return self.gh.call("GET", path, raw=raw, auth_repo=self.mirror, follow=follow)
 
     def files_at(self, sha, prefix):
         """{path: bytes} of the commit's files whose path starts with prefix. ponytail: the last
         archive is kept, one download per commit and parent."""
         if self.tar[0] != sha:
-            self.tar = (sha, self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True))
+            self.tar = (sha, self.gh_get(f"/repos/{self.upstream}/tarball/{sha}", raw=True, follow=True))   # the one redirect followed
         with tarfile.open(fileobj=io.BytesIO(self.tar[1]), mode="r:gz") as tar:
             return {m.name.split("/", 1)[-1]: tar.extractfile(m).read() for m in tar.getmembers()
                     if m.isfile() and m.name.split("/", 1)[-1].startswith(prefix)}

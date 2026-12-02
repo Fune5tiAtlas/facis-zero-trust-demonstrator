@@ -6,6 +6,9 @@
   2. a write whose deadline passes while the call is held between connecting and sending (a stall,
      played by a slow connect) is never sent: the server sees no request;
   3. a write before its deadline is sent;
+  6. redirects: followed only where asked (the archive download), only to https, and without any
+     credential header (Authorization, X-Vault-Token), whatever the host; a redirect to http, or one
+     received without asking, is refused and its target sees nothing;
   5. a server that sends its status line and then its headers byte by byte is abandoned at the call's
      total timeout too (the deadline holds while the headers are parsed), and nothing of the call
      (no timer thread) outlives it;
@@ -134,6 +137,66 @@ took = time.monotonic() - start
 check(got == "timeout" and took < 1.0, f"headers sent byte by byte abandoned at the 0.5 s total timeout ({got} after {took:.2f} s)")
 timers = [t for t in threading.enumerate() if isinstance(t, threading.Timer) and t.is_alive()]
 check(not timers, f"no timer thread of the call outlives it ({len(timers)} left)")
+
+# Redirects, over https (a throw-away self-signed certificate for 127.0.0.1).
+import ssl  # noqa: E402
+import subprocess  # noqa: E402
+import tempfile  # noqa: E402
+
+tls = tempfile.mkdtemp()
+subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=127.0.0.1",
+                "-keyout", f"{tls}/key.pem", "-out", f"{tls}/cert.pem"], check=True, capture_output=True)
+heard = {"target": [], "plain": []}
+
+
+def serve(handler, secure):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    if secure:
+        sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        sctx.load_cert_chain(f"{tls}/cert.pem", f"{tls}/key.pem")
+        srv.socket = sctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv.server_address[1]
+
+
+class Target(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        heard["target" if isinstance(self.connection, ssl.SSLSocket) else "plain"].append(dict(self.headers))
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+
+target_port, plain_port = serve(Target, True), serve(Target, False)
+
+
+class Redirector(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        to = {"/cross": f"https://127.0.0.1:{target_port}/archive", "/down": f"http://127.0.0.1:{plain_port}/archive"}[self.path]
+        self.send_response(302)
+        self.send_header("Location", to)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+redir_port = serve(Redirector, True)
+cctx = ssl._create_unverified_context()
+creds = {"Authorization": "token secret-for-the-api", "X-Vault-Token": "secret-for-openbao"}
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/cross", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5, follow=True))
+leaked = [k for h in heard["target"] for k in h if k.lower() in ("authorization", "x-vault-token")]
+check(got == "done" and heard["target"] and not leaked, f"a followed redirect to another host carries no credential ({got}; leaked {leaked})")
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/down", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5, follow=True))
+check(got.startswith("HTTPFailure") and not heard["plain"], f"a redirect from https to http is refused, its target sees nothing ({got})")
+n = len(heard["target"])
+got = outcome(lambda: writer.http("GET", f"https://127.0.0.1:{redir_port}/cross", headers=creds, raw=True, ctx=cctx, retry=False, timeout=5))
+check(got.startswith("HTTPFailure") and len(heard["target"]) == n, f"a redirect not asked to be followed is refused ({got})")
 
 print("http_probe_test: " + ("all checks passed" if not failures else f"{failures} check(s) failed"))
 sys.exit(1 if failures else 0)
