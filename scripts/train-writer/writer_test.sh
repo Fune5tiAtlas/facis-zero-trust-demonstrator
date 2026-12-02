@@ -278,6 +278,18 @@ writer; writer
   && pass "found on the second page of a hundred others: still one check run" || fail "paged lookup: $(n_lost) check runs for $up_sha"
 change add "$issuer_c" chg-paged-back; writer
 
+echo "== the outbox full: new work waits until it drains (round 3, item 5)"
+echo 1 > "$work/gh/fail-check-runs"
+change remove '{"id": "issuer-c"}' chg-full-1; first_up=$up_sha
+change add "$issuer_c" chg-full-2
+TRAIN_WRITER_OUTBOX_LIMIT=1 writer
+[ -z "$(entry "$c_uuid")" ] && [ "$(state | jq -r .commit)" = "$first_up" ] && [ "$(state | jq '.outbox | length')" = 1 ] \
+  && grep -q '"event":"checkpoint-full"' "$work/pass.out" \
+  && pass "one receipt undelivered at a limit of one: the second change waits, refused loudly" || fail "outbox full: commit $(state | jq -r .commit), outbox $(state | jq '.outbox | length')"
+TRAIN_WRITER_OUTBOX_LIMIT=1 writer
+[ -n "$(entry "$c_uuid")" ] && receipt_ok chg-full-2 success applied && [ "$(state | jq '.outbox | length')" = 0 ] \
+  && pass "delivered first, then the waiting change applied and delivered" || fail "after the drain: $(state | jq -c '{commit, outbox: (.outbox | length)}')"
+
 echo "== another writer holds the lease (P1-5)"
 lease_set() {  # lease_set HOLDER SECONDS-AGO: the Lease held by HOLDER, renewed that long ago, for 120 s
   kubectl -n ztd-train-writer patch lease "train-writer-$fw" --type merge -p "$(jq -cn --arg h "$1" \

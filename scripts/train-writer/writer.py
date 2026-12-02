@@ -110,6 +110,10 @@ WALK_LIMIT = 200
 # P1-5: the writer holds the Lease train-writer-<framework> (coordination.k8s.io) while it writes.
 HOLDER = os.environ.get("TRAIN_WRITER_HOLDER") or socket.gethostname()
 LEASE_SECONDS = int(os.environ.get("TRAIN_WRITER_LEASE_SECONDS", "120"))
+# The checkpoint is one ConfigMap (at most 1 MiB): the outbox is drained before new work, and new work
+# stops, loudly, while it holds OUTBOX_LIMIT receipts or the state passes CHECKPOINT_LIMIT bytes.
+OUTBOX_LIMIT = int(os.environ.get("TRAIN_WRITER_OUTBOX_LIMIT", "100"))
+CHECKPOINT_LIMIT = int(os.environ.get("TRAIN_WRITER_CHECKPOINT_LIMIT", str(256 * 1024)))
 COMPARE_LIMIT = 300            # the most files GitHub's compare API lists
 MANAGED = "deployment/train/"  # the subtree holding every file the writer applies
 RESIGN_ID = "train-writer-resign"
@@ -327,7 +331,10 @@ class Checkpoint:
         return json.loads(raw) if raw else None
 
     def save(self, state):
-        self.cm.setdefault("data", {})["state.json"] = json.dumps(state, separators=(",", ":"))
+        raw = json.dumps(state, separators=(",", ":"))
+        if len(raw) > 4 * CHECKPOINT_LIMIT:   # never reached while new work stops at CHECKPOINT_LIMIT
+            raise RuntimeError(f"the checkpoint would be {len(raw)} bytes; refused well below the ConfigMap's 1 MiB")
+        self.cm.setdefault("data", {})["state.json"] = raw
         # Not asked again: a PUT that ran but lost its answer would conflict on the resourceVersion.
         self.cm = http("PUT", self.url, self.cm, headers=self.headers, ctx=self.ctx, retry=False)
 
@@ -866,11 +873,20 @@ class Writer:
                 state = self.bootstrap(work)
                 if state is None:
                     return 2
+            self.deliver(state)   # drain what waits before adding to it
             head = self.head()
             pending, processed = False, False
             for sha, parent, touched, records in self.new_commits(state["commit"], head):
                 if not (touched or records):
                     continue
+                size = len(json.dumps(state, separators=(",", ":")))
+                if len(state["outbox"]) >= OUTBOX_LIMIT or size > CHECKPOINT_LIMIT:
+                    # Refused loudly, on every pass, until deliveries drain the outbox: new work would
+                    # grow a checkpoint that must stay a ConfigMap.
+                    log("checkpoint-full", level="error", commit=sha, outbox=len(state["outbox"]), bytes=size,
+                        outboxLimit=OUTBOX_LIMIT, bytesLimit=CHECKPOINT_LIMIT)
+                    pending = True
+                    break
                 processed = True
                 r, left = self.process(sha, parent, touched, records, work, state.get("outstanding") or {})
                 if r is None:   # D13: not blocked; the checkpoint stays before it, the next pass takes it again
