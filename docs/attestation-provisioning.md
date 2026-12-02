@@ -91,8 +91,10 @@ refusals.
 
 The key is chosen by the repository variable `METADATA_KEY_SOURCE`
 (`scripts/supplychain/metadata-key-source.sh`); its two certificates are to be committed, the way the
-image signing key's public key is ([CI/CD, Key source](ci-cd.md#key-source)). Today no source's
-certificates are in the repository: the key ceremony has not been run yet.
+image signing key's public key is ([CI/CD, Key source](ci-cd.md#key-source)). The `interim` ceremony
+was run on 2 December 2026: its two certificates are in `docs/contracts/keys/`, valid until
+31 May 2027, so the pipeline stops signing with them 30 days earlier. No `client` ceremony has been
+run: that source waits for a key the client holds.
 
 | `METADATA_KEY_SOURCE` | Key | Certificates, in Git once its ceremony is run |
 |---|---|---|
