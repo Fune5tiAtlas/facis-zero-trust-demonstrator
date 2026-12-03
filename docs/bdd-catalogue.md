@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 43 implemented, 51 pending.
+94 rows: 45 implemented, 49 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -48,7 +48,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-29](#zt-29) | Attestation Request | G4 | implemented | godog |
 | [ZT-30](#zt-30) | Attestation Response | G4 | implemented | godog |
 | [ZT-31](#zt-31) | Attestation Report Format | G4 | pending | godog |
-| [ZT-32](#zt-32) | Verification Result Message | G4 | pending | godog |
+| [ZT-32](#zt-32) | Verification Result Message | G4 | implemented | godog |
 | [ZT-33](#zt-33) | Error Message | G4 | pending | godog |
 | [ZT-34](#zt-34) | Proxy Integration | G4 | pending | godog |
 | [ZT-35](#zt-35) | Hash Management/TRAIN Integration | G4 | pending | godog |
@@ -84,7 +84,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-65](#zt-65) | Connection Start | G4 | implemented | godog |
 | [ZT-66](#zt-66) | Remote Attestation | G4 | implemented | godog |
 | [ZT-67](#zt-67) | Attestation Report Verification | G4 | pending | godog |
-| [ZT-68](#zt-68) | Verification Result | G4 | pending | godog |
+| [ZT-68](#zt-68) | Verification Result | G4 | implemented | godog |
 | [ZT-69](#zt-69) | Established Connection | G4 | implemented | godog |
 | [ZT-70](#zt-70) | Refused Connection | G4 | implemented | godog |
 | [ZT-71](#zt-71) | Image Signing and mock Attestation | G2 | pending | godog |
@@ -805,8 +805,8 @@ Then the report signature is cryptographically verifiable, required supporting i
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-032/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -1597,8 +1597,8 @@ Then the observed and expected values plus cryptographic/channel-binding checks 
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-068/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 

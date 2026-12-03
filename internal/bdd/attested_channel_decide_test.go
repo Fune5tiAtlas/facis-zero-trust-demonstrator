@@ -12,6 +12,9 @@ import (
 const (
 	gatewayRecordDir = "docs/evidences/attestation-provisioning-kind-2026-11-30"
 	tamperRecordDir  = "docs/evidences/atls-train-tamper-kind-2026-12-04"
+	// verdictRecordDir is the first tamper record with zone B's side of the refused handshakes
+	// (ZT-68), its two-zone proof in gateway/.
+	verdictRecordDir = "docs/evidences/atls-verdict-on-wire-kind-2026-12-03"
 )
 
 // mutated copies a record to a temporary directory and replaces every old with new in one file.
@@ -23,6 +26,9 @@ func mutated(t *testing.T, src, file, old, new string) string {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
 		raw, err := os.ReadFile(filepath.Join(repoPath(src), e.Name()))
 		if err != nil {
 			t.Fatal(err)
@@ -65,7 +71,7 @@ func tamperDecides(dir string) error {
 }
 
 func TestGatewayRecordDecider(t *testing.T) {
-	for _, dir := range []string{gatewayRecordDir, "docs/evidences/atls-gateway-kind-2026-11-25"} {
+	for _, dir := range []string{gatewayRecordDir, "docs/evidences/atls-gateway-kind-2026-11-25", verdictRecordDir + "/gateway"} {
 		if err := gatewayDecides(repoPath(dir)); err != nil {
 			t.Fatalf("%s: %v", dir, err)
 		}
@@ -105,6 +111,36 @@ func TestTamperRecordDecider(t *testing.T) {
 		"no TRAIN on the channel":   {"established-restored.json", `,"train":{`, `,"untrained":{`},
 	} {
 		if err := tamperDecides(mutated(t, tamperRecordDir, m[0], m[1], m[2])); err == nil {
+			t.Errorf("accepted a record with %s", name)
+		}
+	}
+}
+
+// ZT-68: the record is accepted only where both of zone B's roles were refused as not attested,
+// with no channel. The record from before the verdict was sent on the wire holds no such refusal.
+func TestToldRecordDecider(t *testing.T) {
+	told := func(dir string) error {
+		r, err := readTamperRecord(dir)
+		if err != nil {
+			return err
+		}
+		return r.told()
+	}
+	if err := tamperDecides(repoPath(verdictRecordDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := told(repoPath(verdictRecordDir)); err != nil {
+		t.Fatal(err)
+	}
+	if err := told(repoPath(tamperRecordDir)); err == nil {
+		t.Error("accepted the record from before the verdict was sent on the wire")
+	}
+	for name, m := range map[string][3]string{
+		"zone B's ingress established":      {"refused-tampered-b-ingress.json", `"decision":"refused"`, `"decision":"established"`},
+		"zone B's egress refused otherwise": {"refused-tampered-b-egress.json", "atls: peer not attested", "atls: peer left before the attestation exchange completed"},
+		"zone B's channel not checked":      {"verdict.txt", "PASS  tamper: zone B's egress", "PASS  tamper: zone b's egress"},
+	} {
+		if err := told(mutated(t, verdictRecordDir, m[0], m[1], m[2])); err == nil {
 			t.Errorf("accepted a record with %s", name)
 		}
 	}

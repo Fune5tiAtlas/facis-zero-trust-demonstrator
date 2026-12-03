@@ -38,7 +38,7 @@ Feature: Attested channel
     When the peer verifies it
     Then the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected.
 
-  @ZT-32 @BDD-ZT-032 @pending
+  @ZT-32 @BDD-ZT-032
   Scenario: Verification Result Message
     Given a peer has completed attestation-report verification
     When it sends the verification-result message
@@ -80,7 +80,7 @@ Feature: Attested channel
     When verification is executed
     Then the observed and expected values plus cryptographic/channel-binding checks are validated AND any mismatch causes verification failure.
 
-  @ZT-68 @BDD-ZT-068 @pending
+  @ZT-68 @BDD-ZT-068 @cluster
   Scenario: Verification Result
     Given Connector 1 has completed verification of Connector 2's attestation report
     When it issues the verification-result message
