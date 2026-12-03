@@ -105,4 +105,5 @@ The ORCE then reads `https://ztd-feed-bridge.ztd-observability.svc:8443` (`FACIS
 
 `scripts/verify-if01-central-feed/kind.sh` installs this exposure on kind with cert-manager and
 proves the reads, the refusals and the restart
-([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03/README.md)).
+([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03-stamp/README.md));
+`scripts/verify-if01-central-feed/stamp.sh` proves the stamp with the pinned collector.
