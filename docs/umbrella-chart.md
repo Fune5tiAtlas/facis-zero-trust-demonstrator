@@ -108,18 +108,24 @@ identity](workload-identity.md#mesh-authorization)). Anything else from the data
 management plane is denied by both layers, which is the negative case the evidence script proves.
 
 **The demonstrator role.** With `zone.role: demonstrator` (the IONOS cluster,
-`deployment/helm/ztd/zones/ionos.yaml`; on kind `ci/demonstrator-values.yaml`) the chart renders no
-plane namespace, no allow matrix and no control-plane opening: the demonstrator cluster sits outside
-both trust domains. It renders the backends' namespace (`observabilityBackends.namespace`,
-`ztd-observability`), labelled `ztd.facis.io/role: observability-backends` and without plane or mesh
-label, with `default-deny`, `allow-dns-egress`, `allow-between-backends` (the entry to Prometheus and
+`deployment/helm/ztd/zones/ionos.yaml`; on kind `ci/demonstrator-values.yaml`) the chart renders the
+backends' namespace, and the plane namespaces only when the cluster runs a mesh. Without a mesh
+(`mesh.mode: none`, the kind demonstrator) it renders no plane namespace, no allow matrix and no
+control-plane opening. In ambient mode (IONOS, [ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md))
+it renders the planes, the allow matrix and the derogation's openings of the ambient path as for a
+participant zone, and the backends' namespace beside them; the backends stay outside both
+participant trust domains and outside the mesh. The backends' namespace is
+`observabilityBackends.namespace` (`ztd-observability`), labelled `ztd.facis.io/role:
+observability-backends` and without plane or mesh label, with `default-deny`, `allow-dns-egress`, `allow-between-backends` (the entry to Prometheus and
 Jaeger, inside the namespace), and `allow-telemetry-entry-ingress`: the
 entry's pods, on the per-zone listener ports only, from the zones' egress addresses
 (`observabilityBackends.entry.sourceRanges`; on kind from the in-cluster sources). Prometheus
-and Jaeger get no opening from outside. The schema refuses a demonstrator with a mesh,
-and one without a zone listener; the installer refuses one with a LoadBalancer and no source ranges.
-The verification job checks the backends' namespace, its role label, no plane or mesh label, and its
-default deny. The release is named `ztd-demonstrator`, so on kind both roles share the cluster.
+and Jaeger get no opening from outside. The schema refuses a demonstrator in sidecar mode (`none`
+and `ambient` are allowed) and one without a zone listener; the installer refuses one with a
+LoadBalancer and no source ranges. The verification job checks the backends' namespace, its role
+label, no plane or mesh label, and its default deny, after the plane namespaces in ambient mode.
+Without a mesh the release is named `ztd-demonstrator`, so on kind both roles share the cluster; in
+ambient mode it is the ambient path's umbrella `ztd`, the release the IONOS cluster holds.
 
 ## The mesh mode is one label
 

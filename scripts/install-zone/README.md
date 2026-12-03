@@ -112,18 +112,19 @@ except the umbrella:
 
 | # | Release | Chart | Values |
 |---|---|---|---|
-| 1 | `ztd-demonstrator` (in `ztd-system`) | `deployment/helm/ztd`, demonstrator role: the backends' namespace and its policies only | the zone file |
+| 1 | `ztd-demonstrator` (in `ztd-system`; `ztd` in ambient mode, below) | `deployment/helm/ztd`, demonstrator role: the backends' namespace and its policies only | the zone file |
 | 2 | `telemetry-issuers` | `deployment/helm/telemetry-issuers` (cert-manager resources) | zone facts: the zones, the server name |
 | 3 | `otel-entry` | `opentelemetry-collector` 0.176.1 | `deployment/helm/values/otel-entry.yaml` + derived values: one mutual-TLS listener and its pipelines per zone, one log file per zone on the volume `otel-entry-logs`, the Service's ports and source ranges |
 | 4 | `prometheus` | `prometheus` 29.37.0 | `deployment/helm/values/prometheus.yaml` + zone facts (retention, size bound, volume, storage class) + one silent-zone rule per zone |
 | 5 | `jaeger` | `jaeger` 4.16.1 | `deployment/helm/values/jaeger.yaml` + derived values (volume) |
 
 With `mesh.mode: ambient` (IONOS, [ADR-0018](../../docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md))
-the demonstrator cluster also runs the ambient mesh: its one umbrella release `ztd-demonstrator`
-renders the plane namespaces and openings of the ambient path as well as the backends' namespace,
-and the ambient path's releases 2 to 6 (`istio-base`, `istiod`, `istio-cni`, `ztunnel`,
-`zone-policy`) are installed between it and `telemetry-issuers`. `mesh.mode` is `none` or `ambient`
-there, never `sidecar`.
+the demonstrator cluster also runs the ambient mesh: the ambient path's six releases come first,
+its umbrella named `ztd` (the release the IONOS cluster holds, so an install upgrades it in place),
+rendering the plane namespaces and openings of the ambient path as well as the backends' namespace,
+then `istio-base`, `istiod`, `istio-cni`, `ztunnel` and `zone-policy`, then releases 2 to 5 above.
+`ztd-demonstrator` is the name without a mesh only, where on kind the demonstrator shares the cluster
+with the kind zone's `ztd`. `mesh.mode` is `none` or `ambient` there, never `sidecar`.
 
 Then, when `TELEMETRY_ZONES` names the zones, the step **`telemetry-client-certs`** (also a command of
 its own): for each `<zone>=<context>` it waits for the zone's client certificate, and creates or
@@ -204,13 +205,13 @@ zone file's mesh settings it therefore accepts only:
 rendered or installed, exit non-zero and name the key, its value and the reason, for example:
 
 ```text
-install-zone: the zone file sets mesh.revision "canary" with mesh.mode "ambient", but this installer installs the default, unrevisioned istiod in sidecar mode (the zones) or in ambient mode (the demonstrator cluster, ADR-0018) only; a revisioned mesh needs its own installer support
+install-zone: the zone file sets mesh.revision "canary" with mesh.mode "ambient", but this installer installs the default, unrevisioned istiod in sidecar mode (the zones) or in ambient mode (ADR-0018) only; a revisioned mesh needs its own installer support
 ```
 
 A revisioned zone would otherwise be labelled by the umbrella for an injector that is never
-installed, and the install would report success with no proxy in any plane namespace. A zone
-without a mesh (`mesh.mode: none`) is not installed by this installer: it installs the umbrella alone
-through `scripts/lifecycle.sh`. CI runs the refusals (a revision in either mode, and an unknown
+installed, and the install would report success with no proxy in any plane namespace. A
+participant zone without a mesh (`mesh.mode: none`) is not installed by this installer: it installs
+the umbrella alone through `scripts/lifecycle.sh`. The demonstrator role takes `none` or `ambient`. CI runs the refusals (a revision in either mode, and an unknown
 mode) against copies of the kind zone file.
 
 On the sidecar path the installer also refuses a `zone-policy` whose proxy image or status port

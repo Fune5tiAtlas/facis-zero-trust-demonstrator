@@ -57,7 +57,7 @@ object is rendered.
 | `zone.kubernetesVersion` | none, required | Server version recorded at stand-up; `scripts/verify-umbrella` asserts it |
 | `zone.storageClass` | none, required | Storage class the zone provides to persistent components |
 | `zone.loadBalancer.type` | none, required | `cloud`, `metallb` or `none` |
-| `zone.role` | `participant` | `participant` (a zone: planes, mesh, collectors) or `demonstrator` (the demonstrator cluster: the backends' namespace only, no planes, no mesh); `scripts/install-zone/install.sh` chooses the releases by it. Any other value is refused |
+| `zone.role` | `participant` | `participant` (a zone: planes, mesh, collectors) or `demonstrator` (the demonstrator cluster: the backends' namespace, and with `mesh.mode: ambient` (IONOS, ADR-0018) also the planes of the ambient mesh; with `mesh.mode: none` (the kind demonstrator) the backends' namespace only; never sidecar mode); `scripts/install-zone/install.sh` chooses the releases by it. Any other value is refused |
 | `zone.trustDomain` | none; required where `mesh.mode` is not `none` | The zone's SPIFFE trust domain: a name under the DNS zone delegated to the trust framework, one per zone (`kind.facis-ztd.local` on kind; `zone-a.trust.invalid` and `zone-b.trust.invalid`, interim, on the participant clusters). Read by the installer for SPIRE and the mesh; fixed at the first SPIRE install |
 | `planes.management.namespace` | `ztd-mgmt` | Management-plane namespace |
 | `planes.data.namespace` | `ztd-data` | Data-plane namespace |

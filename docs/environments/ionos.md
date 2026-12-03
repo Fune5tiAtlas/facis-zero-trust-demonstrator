@@ -232,6 +232,15 @@ its own pin, 1.31.4. Installed on 2026-11-15 and proven the same day; the proof 
 passed ([evidence](../evidences/ambient-mesh-demonstrator/2026-11-23.md)). The record names the
 commit it ran on.
 
+Since the observability backends joined this cluster's zone file (`zone.role: demonstrator`, below),
+one installer run installs both: the six releases above, the umbrella still named `ztd` (the release
+the cluster holds, so the next install upgrades it in place) and now also holding the backends'
+namespace, then the backends' releases. `zone-policy` also renders the zones' mesh authorization
+there: the mesh default deny, enforced by ztunnel, one allow rule per allow-matrix row (L7 owner
+`none`: no sidecar, no waypoint) and the denial-log `Telemetry`, whose provider
+`deployment/helm/values/istiod-ambient.yaml` defines. The install and the proof above predate that;
+they are rerun with it.
+
 The cluster facts that shaped it (read-only, 2026-11-14):
 
 - One node, Kubernetes v1.35.6. Calico v3.30.7 managed by IONOS (iptables dataplane on the nft
@@ -329,8 +338,8 @@ zone file; if the probe check fails, the probe lane is; then install and run the
 mesh is down until istio-cni and ztunnel start on the new node; the DaemonSets bring them back
 without intervention. This is accepted for a tooling cluster.
 
-**Teardown** with the same zone copy: `scripts/install-zone/install.sh uninstall` removes the six
-releases in reverse order. To return to the earlier state, the zone file then sets `mesh.mode: none`
+**Teardown** with the same zone copy: `scripts/install-zone/install.sh uninstall` removes the
+releases in reverse order (the backends' releases, then the six of the mesh). To return to the earlier state, the zone file then sets `mesh.mode: none`
 and drops the derogation.
 
 ## Planned: runner, registry access and visualization
@@ -351,8 +360,10 @@ The cluster is the demonstrator cluster of the observability stack
 ([ADR-0017](../adr/0017-central-observability-backends.md)): its zone file sets `zone.role:
 demonstrator`, and `scripts/install-zone/install.sh` installs, into `ztd-observability`, the
 receiving collector (the entry), Prometheus with the alert rules, and Jaeger, with the telemetry CA as
-cert-manager resources (cert-manager runs here already, v1.21.2). The cluster takes no plane and no
-mesh: it sits outside both trust domains. The Prometheus and Jaeger interfaces are
+cert-manager resources (cert-manager runs here already, v1.21.2). The backends' namespace takes no
+plane and no mesh label: it sits outside the mesh and outside both participant trust domains, beside
+the plane namespaces of the ambient mesh (section 7), which the same umbrella release `ztd` renders.
+The installer installs the mesh's releases first, then the backends'. The Prometheus and Jaeger interfaces are
 ClusterIP Services, reached with cluster access only (`kubectl port-forward`), until the demonstrator
 UI defines its own access; they are the visualization of the observability data on IONOS (ZT-15).
 
