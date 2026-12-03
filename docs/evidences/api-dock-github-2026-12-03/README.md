@@ -26,9 +26,7 @@ The interface and the journey are described in [API dock](../../api-dock.md).
 
 ## Limits
 
-No cluster, guard or mesh: the journey runs on local services. The demonstrator's long-lived token
-will be a fine-grained personal access token with read-only access to public repositories, mounted
-as the adapter's token file.
+The local runs above have no cluster, guard or mesh; the zone B run below has all three.
 
 ## On zone B
 
