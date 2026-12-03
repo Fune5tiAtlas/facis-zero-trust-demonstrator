@@ -223,8 +223,9 @@ in `TestPeerVerifierRejects`, the listener's `Accept` returns a channel that the
 refused, and the next read on it ends. The message therefore reports CMC's verification, not the
 channel's final decision.
 
-These tests decide ZT-29 to ZT-31 as BDD rows, and with the two-zone kind records ZT-63, ZT-65,
-ZT-66, ZT-69 and ZT-70; ZT-32 and ZT-68 stay pending for the reason above
+These tests decide ZT-29 and ZT-30 as BDD rows, and with the two-zone kind records ZT-63, ZT-65,
+ZT-66, ZT-69 and ZT-70; ZT-32 and ZT-68 stay pending for the reason above, and ZT-31 until the
+attested channel runs on the zones ([specification changes](specifications.md))
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md)).
 
 ## Refusals

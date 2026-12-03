@@ -7,7 +7,7 @@ created or touched for this run.
 
 | Rows | Mode | Decided from |
 |---|---|---|
-| ZT-29, ZT-30, ZT-31 | strict (every pull request) | the wire tests of `internal/atls`, run by the steps with `go test -json`: CMC v0.9.15 through a stand-in `cmcd` over gRPC, and a hand-made peer that reads and writes the attestation messages itself |
+| ZT-29, ZT-30, ZT-31 (ZT-31 since put back to pending, see below) | strict (every pull request) | the wire tests of `internal/atls`, run by the steps with `go test -json`: CMC v0.9.15 through a stand-in `cmcd` over gRPC, and a hand-made peer that reads and writes the attestation messages itself |
 | ZT-63, ZT-65, ZT-66, ZT-69, ZT-70 | `cluster`, target `kind-records` | the records of the two-zone runs on kind, named by `BDD_ATLS_GATEWAY_RECORD` and `BDD_ATLS_TAMPER_RECORD`, and the same wire tests where a record cannot show a message |
 
 ```bash
@@ -45,6 +45,7 @@ missing, a tampered call in an echo log, a channel without its TRAIN entry).
 
 | Row | Why |
 |---|---|
+| ZT-31 Attestation Report Format | Its wire tests passed in this run (row table above) and stay in `internal/atls`, but [specification changes](../../specifications.md) lists ZT-31 under "the zones joined by the attested channel", closed only once that composition runs on the zones, which it does not yet. The row's step bindings were removed and the row put back to `@pending` |
 | ZT-32 Verification Result Message, ZT-68 Verification Result | CMC's handshake-complete message is the only verification-result message on the wire: `{"version":"1.2.0","success":…,"error":…}`, JSON. CMC sets `success` from its own exchange and verification (`attestedtls/attestation.go`, `aTlsHandshakeComplete`), and counts a `warn` verdict as success (`grpc.go`, `verifyAR`). The wrapper's refusals of a `warn` verdict, of evidence past its validity and of the `PeerVerifier` (the TRAIN measurement check) come after the message is sent. A hand-made peer refused by a `PeerVerifier` received `{"version":"1.2.0","success":true}` (a probe run for this record, not committed); `TestPeerVerifierRejects` shows the listener's `Accept` returning a channel the dialler refused. So "a failed verification never produces an affirmative result" does not hold for those three failures. Closing the rows needs CMC to send the message after the caller's decision (upstream), or a declared reading that the message covers CMC's report verification only |
 
 ## Limits
@@ -54,10 +55,7 @@ missing, a tampered call in an echo log, a channel without its TRAIN entry).
   stand-ins. Their own limits are in their READMEs. No zone runs the attested channel yet.
 - The cluster rows decide from records of earlier runs; they rerun nothing on a cluster. A cluster
   job reruns them by pointing the two variables at the directories of a fresh run.
-- [Specification changes](../../specifications.md) lists ZT-31 with ZT-26, ZT-25 and ZT-35 under "the
-  zones joined by the attested channel", closed once the composition runs on the zones. The Annex
-  wording of ZT-31 (signature, supporting information, exporter binding, refusals) is what this row
-  decides; whether that entry also holds ZT-31 open until the rollout is open.
+- ZT-31 is pending again: see [Left pending](#left-pending).
 - G4 asks for the zones. Whether these kind runs are accepted for G4, as ZT-19 was accepted on the
   component for M3, is open.
 - Five full runs of `go test ./internal/atls` on this busy workstation: three passed, one failed

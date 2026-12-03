@@ -32,7 +32,7 @@ Feature: Attested channel
     When the peer creates its response
     Then the response contains the required attestation report (or an empty/null report where none was requested) and respects the specified size constraint AND malformed responses are rejected by the receiving protocol flow.
 
-  @ZT-31 @BDD-ZT-031
+  @ZT-31 @BDD-ZT-031 @pending
   Scenario: Attestation Report Format
     Given an attestation report received during the TLS handshake
     When the peer verifies it

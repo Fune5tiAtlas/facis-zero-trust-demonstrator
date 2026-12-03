@@ -557,7 +557,7 @@
       "then": "the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "implemented",
+      "status": "pending",
       "cluster": false
     },
     {

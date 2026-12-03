@@ -18,7 +18,7 @@ import (
 
 // The attested-channel rows (docs/attested-channel.md).
 //
-// ZT-29, ZT-30 and ZT-31 are the handshake's messages and the report's checks. They run in the strict
+// ZT-29 and ZT-30 are the handshake's messages. They run in the strict
 // mode: the steps run the wire tests of internal/atls, which drive CMC v0.9.15 through a stand-in
 // cmcd over gRPC and a hand-made peer that reads and writes the attestation messages itself. No
 // cluster is involved, and none is needed to see a message on the wire.
@@ -36,7 +36,6 @@ const pkgATLS = "internal/atls"
 var (
 	zt29Tests = []string{"TestClientModeOnTheWire", "TestModeOnTheWire", "TestModesMustMatch", "TestMalformedRequestDoesNotAdvance"}
 	zt30Tests = []string{"TestModeOnTheWire", "TestClientModeOnTheWire", "TestMalformedResponseRejected"}
-	zt31Tests = []string{"TestMutualHandshake", "TestHandshakeInEachMode", "TestRelayedReportRefused", "TestReportWithInvalidSignatureRefused"}
 	zt65Tests = []string{"TestClientModeOnTheWire"}
 	zt66Tests = []string{"TestModeOnTheWire", "TestHandshakeInEachMode"}
 	zt70Tests = []string{"TestRelayedReportRefused", "TestReportWithInvalidSignatureRefused", "TestMalformedResponseRejected"}
@@ -419,14 +418,10 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	ctx.Step(exact("the response contains the required attestation report (or an empty/null report where none was requested) and respects the specified size constraint AND malformed responses are rejected by the receiving protocol flow."),
 		func() error { return c.decide(passed(zt30Tests)) })
 
-	// ZT-31: the report verifies through the zone's cmcd and both ends hold the same 32-byte exporter
-	// binding; a report bound to another TLS session is refused as a binding mismatch, and one whose
-	// signature is changed in one bit as not attested (the control with the bit restored passes).
-	// The nonce is sha256(exporter || prover's leaf), a declared reading (docs/specifications.md).
-	ctx.Step(exact("an attestation report received during the TLS handshake"), setUp("bdd-zt-031"))
-	ctx.Step(exact("the peer verifies it"), tests(zt31Tests))
-	ctx.Step(exact("the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected."),
-		func() error { return c.decide(passed(zt31Tests)) })
+	// ZT-31 stays pending until the attested channel runs on the zones (docs/specifications.md, "the
+	// zones joined by the attested channel"). Its wire tests stay in internal/atls and run there:
+	// TestMutualHandshake, TestHandshakeInEachMode, TestRelayedReportRefused,
+	// TestReportWithInvalidSignatureRefused.
 
 	// ZT-63: every gateway role started only on its zone's mock evidence verified against Git; that
 	// material carried mutually attested channels both ways; evidence that no longer matches the
