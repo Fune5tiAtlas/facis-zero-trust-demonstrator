@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 41 implemented, 53 pending.
+94 rows: 42 implemented, 52 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -69,7 +69,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-50](#zt-50) | Cryptographic Standards (BSI TR-02102) | G6 | pending | godog |
 | [ZT-51](#zt-51) | Credential Revocation | G6 | pending | godog |
 | [ZT-52](#zt-52) | Fail-Secure (Fail-Closed) Behavior | G6 | pending | godog |
-| [ZT-53](#zt-53) | Multi-Tenancy and Tenant Isolation | G6 | pending | godog |
+| [ZT-53](#zt-53) | Multi-Tenancy and Tenant Isolation | G6 | implemented | godog |
 | [ZT-54](#zt-54) | Software Bill of Materials (SBOM) | G6 | pending | godog |
 | [ZT-55](#zt-55) | Management Plane / Data Plane Separation | G6 | implemented | godog |
 | [ZT-56](#zt-56) | CI/CD Pipeline Security (Zero Trust for the Pipeline) | G6 | pending | godog |
@@ -1267,8 +1267,8 @@ Then access is denied, the failure is detected within 30 seconds and an alert/ev
 | Test type | Technical BDD / inspection |
 | Gate | G6 - Quality readiness |
 | Evidence | `evidence/bdd-zt-053/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/plane-separation.feature` |
 

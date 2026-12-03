@@ -959,8 +959,8 @@
       "then": "own-tenant access follows authorization policy AND cross-tenant access is denied and evidenced.",
       "family": "plane-separation",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-54",
