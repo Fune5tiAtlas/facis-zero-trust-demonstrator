@@ -62,7 +62,10 @@ func cloudStandIn(t *testing.T, token, state string) (string, string, *atomic.In
 		default:
 			pull := func(number int, title string) map[string]any {
 				return map[string]any{"id": 1000 + number, "number": number, "state": state, "title": title,
-					"html_url": "https://" + r.Host + "/pull/" + fmt.Sprint(number), "user": map[string]any{"login": "stand-in"}}
+					"html_url": "https://" + r.Host + "/eclipse-xfsc/facis-zero-trust-demonstrator/pull/" + fmt.Sprint(number),
+					"user":     map[string]any{"login": "stand-in"},
+					"head":     map[string]any{"sha": strings.Repeat("a", 40), "ref": "stand-in"},
+					"base":     map[string]any{"sha": strings.Repeat("b", 40), "ref": "main"}}
 			}
 			_ = json.NewEncoder(w).Encode([]any{pull(78, "stand-in one"), pull(77, "stand-in two")})
 		}

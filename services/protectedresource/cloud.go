@@ -89,7 +89,7 @@ func readCloudToken(path string) (string, error) {
 	}
 	for _, c := range token {
 		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', strings.ContainsRune("-._~+/=_", c):
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', strings.ContainsRune("-._~+/=", c):
 		default:
 			return "", errors.New("CLOUD_CREDENTIAL_INVALID")
 		}
@@ -128,21 +128,42 @@ func (a *CloudAdapter) list(ctx context.Context) (int, Outcome, string) {
 		return 0, OutcomeUnavailable, "CLOUD_UPSTREAM_UNAVAILABLE"
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1048577))
-	// The documented answer is a JSON array of pull requests, each with a positive number and the state
-	// open; anything else is another interface.
+	// The documented answer is a JSON array of at most 100 pull requests. Each is open, has a positive
+	// number, an html_url naming that pull request, and head and base commits by 40-hex SHA; anything
+	// else is another interface. This checks the interface, not the provider: TLS and the base URL do.
 	var pulls []struct {
-		Number int64  `json:"number"`
-		State  string `json:"state"`
+		Number  int64  `json:"number"`
+		State   string `json:"state"`
+		HTMLURL string `json:"html_url"`
+		Head    struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Base struct {
+			SHA string `json:"sha"`
+		} `json:"base"`
 	}
 	if err != nil || len(body) > 1048576 || json.Unmarshal(body, &pulls) != nil || pulls == nil || len(pulls) > 100 {
 		return 0, OutcomeUnavailable, "CLOUD_RESPONSE_INVALID"
 	}
 	for _, pull := range pulls {
-		if pull.Number <= 0 || pull.State != "open" {
+		if pull.Number <= 0 || pull.State != "open" || !strings.HasPrefix(pull.HTMLURL, "https://") ||
+			!strings.HasSuffix(pull.HTMLURL, fmt.Sprintf("/pull/%d", pull.Number)) || !isCommitSHA(pull.Head.SHA) || !isCommitSHA(pull.Base.SHA) {
 			return 0, OutcomeUnavailable, "CLOUD_RESPONSE_INVALID"
 		}
 	}
 	return len(pulls), OutcomeSuccess, ""
+}
+
+func isCommitSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *CloudAdapter) Request(ctx context.Context, input ResourceRequest) (ResourceResult, error) {

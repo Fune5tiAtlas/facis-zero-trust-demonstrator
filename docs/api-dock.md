@@ -35,8 +35,9 @@ project's public repository,
 `X-GitHub-Api-Version: 2022-11-28`
 ([provider reference](https://docs.github.com/en/rest/pulls/pulls#list-pull-requests): server
 `https://api.github.com`, query parameters `state` and `per_page`, answer a JSON array of pull
-requests). The answer must be an array of at most 100 pull requests, each with a positive `number`
-and the state `open`. The token is a fine-grained personal access token with read-only access to
+requests). The answer must be an array of at most 100 pull requests, each open, with a positive `number`, an
+`html_url` ending in `/pull/<number>` and `head` and `base` commits by 40-hex SHA. This checks the
+interface, not who answers: the provider is fixed by the base URL and TLS. The token is a fine-grained personal access token with read-only access to
 public repositories, so it can read nothing that is not already public and can change nothing. It
 returns the documented report with the number of open pull requests on that first page; no provider string, identifier or metadata is forwarded or logged. The
 token is read from the mounted file on every call (rotation; a lost file fails closed), never from an

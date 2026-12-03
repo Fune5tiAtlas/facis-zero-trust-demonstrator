@@ -51,7 +51,7 @@ func TestCloudDock(t *testing.T) {
 		status       int
 		body, reason string
 	}{
-		{"success", 200, `[{"id":1,"number":78,"state":"open","title":"cloud-test-canary","user":{"login":"cloud-test-canary"}},{"number":77,"state":"open"}]`, ReasonReportReturned},
+		{"success", 200, `[{"number":78,"state":"open","html_url":"https://github.com/o/r/pull/78","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},"title":"cloud-test-canary","user":{"login":"cloud-test-canary"}},{"number":77,"state":"open","html_url":"https://github.com/o/r/pull/77","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]`, ReasonReportReturned},
 		{"empty", 200, `[]`, ReasonReportReturned},
 		{"unauthorized", 401, "cloud-test-canary", "CLOUD_ACCESS_DENIED"},
 		{"forbidden", 403, "cloud-test-canary", "CLOUD_ACCESS_DENIED"},
@@ -59,10 +59,13 @@ func TestCloudDock(t *testing.T) {
 		{"redirect", 302, "cloud-test-canary", "CLOUD_UPSTREAM_UNAVAILABLE"},
 		{"malformed", 200, "cloud-test-canary", "CLOUD_RESPONSE_INVALID"},
 		{"wrong interface", 200, `[{"name":"cloud-test-canary"}]`, "CLOUD_RESPONSE_INVALID"},
-		{"closed pull request", 200, `[{"number":5,"state":"closed"}]`, "CLOUD_RESPONSE_INVALID"},
+		{"closed pull request", 200, `[{"number":5,"state":"closed","html_url":"https://github.com/o/r/pull/5","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]`, "CLOUD_RESPONSE_INVALID"},
+		{"a list of tickets", 200, `[{"number":1,"state":"open","type":"ticket"}]`, "CLOUD_RESPONSE_INVALID"},
+		{"another pull request's url", 200, `[{"number":5,"state":"open","html_url":"https://github.com/o/r/pull/6","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]`, "CLOUD_RESPONSE_INVALID"},
+		{"short head sha", 200, `[{"number":5,"state":"open","html_url":"https://github.com/o/r/pull/5","head":{"sha":"abc"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]`, "CLOUD_RESPONSE_INVALID"},
 		{"an object, not a list", 200, `{"items":[{"number":5,"state":"open"}]}`, "CLOUD_RESPONSE_INVALID"},
 		{"null", 200, `null`, "CLOUD_RESPONSE_INVALID"},
-		{"more than a page", 200, "[" + strings.TrimSuffix(strings.Repeat(`{"number":1,"state":"open"},`, 101), ",") + "]", "CLOUD_RESPONSE_INVALID"},
+		{"more than a page", 200, "[" + strings.TrimSuffix(strings.Repeat(`{"number":1,"state":"open","html_url":"https://github.com/o/r/pull/1","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},`, 101), ",") + "]", "CLOUD_RESPONSE_INVALID"},
 		{"oversized", 200, strings.Repeat("x", 1048577), "CLOUD_RESPONSE_INVALID"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -188,7 +191,7 @@ func TestCloudInterfaceCheck(t *testing.T) {
 		body   string
 		cause  string
 	}{
-		{"documented interface", 200, `[{"number":78,"state":"open"}]`, ""},
+		{"documented interface", 200, `[{"number":78,"state":"open","html_url":"https://github.com/o/r/pull/78","head":{"sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},"base":{"sha":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]`, ""},
 		{"another list", 200, `[{"id":"1","type":"datacenter"}]`, "CLOUD_RESPONSE_INVALID"},
 		{"not the API", 200, `<html>cloud-test-canary</html>`, "CLOUD_RESPONSE_INVALID"},
 		{"no such operation", 404, `{}`, "CLOUD_UPSTREAM_UNAVAILABLE"},
