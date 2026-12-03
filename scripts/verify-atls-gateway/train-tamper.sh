@@ -19,7 +19,8 @@
 #              TTL the next A -> B call gets no 200, zone A's egress records `refused`
 #              CHAN-MEASUREMENT-MISMATCH for spiffe://zone-b/gateway, and zone B's echo has no line of
 #              that call; a B -> A call is refused the same way at zone A's ingress, and zone A's echo
-#              has no line of it
+#              has no line of it; zone B's ingress and egress, the ends zone A refused, record `refused`
+#              (atls: peer not attested) and no channel: zone A's handshake-complete message said failure
 #   restore    the baseline set back (prune), after the TTL the next A -> B call is answered 200
 #
 #   scripts/verify-atls-gateway/train-tamper.sh --out DIR
@@ -240,6 +241,14 @@ echo "$ref" >"$out/refused-tampered.json"
   && jq -e '.reason == "atls: peer rejected by verifier" and .code == "CHAN-MEASUREMENT-MISMATCH" and .peer == "spiffe://zone-b/gateway"' <<<"$ref" >/dev/null
 check $? "tamper: the next A -> B call got no answer, zone A's egress recorded refused CHAN-MEASUREMENT-MISMATCH (atls: peer rejected by verifier) for spiffe://zone-b/gateway and no channel, and zone B's echo logged nothing of the call" \
   "result $result, echo lines $(echo_has "$n"), refused $ref, established $est"
+# Zone B's ingress verified zone A's genuine gateway; it refuses only because zone A's
+# handshake-complete message said the attestation failed (docs/attested-channel.md, ZT-32).
+told=$(decisions b ingress "$t" | jq -c 'select(.decision == "refused")' | tail -1)
+est=$(decisions b ingress "$t" | jq -c 'select(.decision == "established")' | tail -1)
+echo "$told" >"$out/refused-tampered-b-ingress.json"
+[ -z "$est" ] && jq -e '.reason == "atls: peer not attested"' <<<"$told" >/dev/null
+check $? "tamper: zone B's ingress, the peer zone A refused, was told so on the wire: it recorded refused (atls: peer not attested, from zone A's failed handshake-complete message) and no channel" \
+  "refused $told, established $est"
 t=$(now); sleep 1; n=reverse-tampered-$(nonce)
 result=$(call b "$n"); echo "zone b -> zone a, zone B's value tampered: $result" | tee -a "$out/calls.txt"
 sleep 3
@@ -249,6 +258,12 @@ echo "$ref" >"$out/refused-tampered-ingress.json"
   && jq -e '.code == "CHAN-MEASUREMENT-MISMATCH" and .peer == "spiffe://zone-b/gateway"' <<<"$ref" >/dev/null
 check $? "tamper: a B -> A call got no answer either: zone A's ingress, checking the same peer, recorded refused CHAN-MEASUREMENT-MISMATCH for spiffe://zone-b/gateway, and zone A's echo logged nothing of it" \
   "result $result, echo lines $(echo_in a "$n"), refused $ref"
+told=$(decisions b egress "$t" | jq -c 'select(.decision == "refused")' | tail -1)
+est=$(decisions b egress "$t" | jq -c 'select(.decision == "established")' | tail -1)
+echo "$told" >"$out/refused-tampered-b-egress.json"
+[ -z "$est" ] && jq -e '.reason == "atls: peer not attested"' <<<"$told" >/dev/null
+check $? "tamper: zone B's egress was told the same on the wire: it recorded refused (atls: peer not attested) and no channel" \
+  "refused $told, established $est"
 
 step "Restore: the baseline set back"
 publish prune "$out/record-b-baseline.json"
@@ -266,7 +281,7 @@ check $? "restore: with the baseline back in the list, the next A -> B call was 
   "publish.sh exit $rc, set $set_after, result $result, egress $est"
 
 # --- records ----------------------------------------------------------------------------------------------
-for role in egress ingress; do decisions a "$role" "$started" >"$out/decisions-a-$role.jsonl"; done
+for z in a b; do for role in egress ingress; do decisions "$z" "$role" "$started" >"$out/decisions-$z-$role.jsonl"; done; done
 k b -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -E 'accepted-|control-|tampered-|restored-' >"$out/echo-b.log" || true
 k a -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -E 'control-|tampered-' >"$out/echo-a.log" || true
 k a -n ztd-mgmt exec deploy/tcr -c tcr -- cat /logs/tcr.jsonl >"$out/tcr.jsonl" 2>/dev/null || true

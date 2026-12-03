@@ -324,11 +324,14 @@ func TestTrainRefusalInsideAHandshake(t *testing.T) {
 	if reached.Load() {
 		t.Fatal("a refused peer reached the upstream")
 	}
-	// The refusing end establishes nothing. The egress, which runs no check of its own, may record
-	// the channel its side of the handshake completed before the ingress closed it: nothing crossed it.
+	// Neither end establishes anything: the ingress told the egress its attestation failed (ZT-32),
+	// so the egress, which runs no check of its own, refuses the channel too.
+	if told := ev.wait(t, "egress", "refused"); told.Reason != atls.ErrNotAttested.Error() {
+		t.Fatalf("the egress must be refused as not attested by its peer's failure message: %+v", told)
+	}
 	for _, e := range ev.snapshot() {
-		if e.Role == "ingress" && e.Decision == "established" {
-			t.Fatalf("the ingress may establish no channel with the refused peer: %+v", e)
+		if e.Decision == "established" {
+			t.Fatalf("no end may establish a channel the ingress refused: %+v", e)
 		}
 	}
 }

@@ -575,7 +575,7 @@
       "then": "the message is machine-readable and affirmative only after successful verification AND a failed verification never produces an affirmative result.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
+      "status": "implemented",
       "cluster": false
     },
     {
@@ -1229,8 +1229,8 @@
       "then": "Connector 2 receives a machine-readable result reflecting the actual outcome AND a failed verification is reported as failure, never as success.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-69",

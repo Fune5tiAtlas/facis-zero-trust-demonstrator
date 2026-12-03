@@ -18,16 +18,16 @@ import (
 
 // The attested-channel rows (docs/attested-channel.md).
 //
-// ZT-29 and ZT-30 are the handshake's messages. They run in the strict
+// ZT-29, ZT-30 and ZT-32 are the handshake's messages. They run in the strict
 // mode: the steps run the wire tests of internal/atls, which drive CMC v0.9.15 through a stand-in
 // cmcd over gRPC and a hand-made peer that reads and writes the attestation messages itself. No
 // cluster is involved, and none is needed to see a message on the wire.
 //
-// ZT-63, ZT-65, ZT-66, ZT-69 and ZT-70 are between two Connectors in two clusters. They run in the
+// ZT-63, ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70 are between two Connectors in two clusters. They run in the
 // cluster mode and are decided from the records of the two-zone runs on kind, named by
 //
 //	BDD_ATLS_GATEWAY_RECORD  the --out directory of scripts/verify-atls-gateway/verify.sh --kind
-//	BDD_ATLS_TAMPER_RECORD   the records of scripts/verify-atls-gateway/train-tamper.sh (ZT-69, ZT-70)
+//	BDD_ATLS_TAMPER_RECORD   the records of scripts/verify-atls-gateway/train-tamper.sh (ZT-68, ZT-69, ZT-70)
 //
 // and, where the record cannot show a message, by the same wire tests. A missing record fails the
 // scenario and is named; in the cluster dry run every step is skipped.
@@ -36,6 +36,8 @@ const pkgATLS = "internal/atls"
 var (
 	zt29Tests = []string{"TestClientModeOnTheWire", "TestModeOnTheWire", "TestModesMustMatch", "TestMalformedRequestDoesNotAdvance"}
 	zt30Tests = []string{"TestModeOnTheWire", "TestClientModeOnTheWire", "TestMalformedResponseRejected"}
+	zt32Tests = []string{"TestListenerVerdictOnTheWire", "TestDialerVerdictOnTheWire", "TestMalformedRequestDoesNotAdvance", "TestMalformedResponseRejected"}
+	zt68Tests = []string{"TestDialerVerdictOnTheWire", "TestListenerVerdictOnTheWire"}
 	zt65Tests = []string{"TestClientModeOnTheWire"}
 	zt66Tests = []string{"TestModeOnTheWire", "TestHandshakeInEachMode"}
 	zt70Tests = []string{"TestRelayedReportRefused", "TestReportWithInvalidSignatureRefused", "TestMalformedResponseRejected"}
@@ -319,6 +321,36 @@ func (r *tamperRecord) carried() error {
 	return nil
 }
 
+// told: the ends zone A refused, zone B's ingress (the A -> B call) and egress (the B -> A call),
+// verified zone A's genuine gateway and were refused anyway, as not attested, with no channel: zone
+// A's handshake-complete message told them the attestation failed. Before the verdict was sent on
+// the wire they recorded a channel that zone A then closed.
+func (r *tamperRecord) told() error {
+	for _, name := range []string{"refused-tampered-b-ingress.json", "refused-tampered-b-egress.json"} {
+		e, err := r.event(name)
+		if err != nil {
+			return err
+		}
+		if e.Decision != "refused" || e.Reason != "atls: peer not attested" {
+			return fmt.Errorf("%s/%s: %+v is not zone B refused as not attested", r.dir, name, e)
+		}
+	}
+	verdict, err := readLines(filepath.Join(r.dir, "verdict.txt"))
+	if err != nil {
+		return err
+	}
+	n := 0
+	for _, line := range verdict {
+		if strings.HasPrefix(line, "PASS  tamper: zone B's") {
+			n++
+		}
+	}
+	if n != 2 {
+		return fmt.Errorf("%s: the proof did not check that both of zone B's roles recorded no channel", r.dir)
+	}
+	return nil
+}
+
 // channelRows holds one scenario's state: its test runs and the records it reads.
 type channelRows struct {
 	servicesProof
@@ -418,6 +450,15 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	ctx.Step(exact("the response contains the required attestation report (or an empty/null report where none was requested) and respects the specified size constraint AND malformed responses are rejected by the receiving protocol flow."),
 		func() error { return c.decide(passed(zt30Tests)) })
 
+	// ZT-32: a listener and a dialer that refuse a peer after CMC's verification passed (a warn
+	// verdict, evidence past its validity, a TRAIN measurement mismatch) send a handshake-complete
+	// message with success false and an error, and keep no channel; a peer they accept gets success
+	// true. A malformed request or response gets success false too. The message is JSON.
+	ctx.Step(exact("a peer has completed attestation-report verification"), setUp("bdd-zt-032"))
+	ctx.Step(exact("it sends the verification-result message"), tests(zt32Tests))
+	ctx.Step(exact("the message is machine-readable and affirmative only after successful verification AND a failed verification never produces an affirmative result."),
+		func() error { return c.decide(passed(zt32Tests)) })
+
 	// ZT-31 stays pending until the attested channel runs on the zones (docs/specifications.md, "the
 	// zones joined by the attested channel"). Its wire tests stay in internal/atls and run there:
 	// TestMutualHandshake, TestHandshakeInEachMode, TestRelayedReportRefused,
@@ -445,6 +486,15 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	ctx.Step(exact("it performs remote attestation"), tests(zt66Tests))
 	ctx.Step(exact("it creates the required attestation report and sends it to Connector 1 in the protocol response."),
 		func() error { return c.decide(passed(zt66Tests), c.gateway.channels) })
+
+	// ZT-68: the dialling Connector's handshake-complete message carries its verdict (the wire tests);
+	// in the two-zone run the Connectors that accepted each other recorded the channel at both ends,
+	// and with zone B's measurement tampered, zone B's gateway, refused by zone A's, recorded the
+	// refusal it was told and no channel.
+	ctx.Step(exact("Connector 1 has completed verification of Connector 2's attestation report"), setUp("bdd-zt-068", c.loadGateway, c.loadTamper))
+	ctx.Step(exact("it issues the verification-result message"), tests(zt68Tests))
+	ctx.Step(exact("Connector 2 receives a machine-readable result reflecting the actual outcome AND a failed verification is reported as failure, never as success."),
+		func() error { return c.decide(passed(zt68Tests), c.gateway.channels, c.tamper.told) })
 
 	// ZT-69: requests both ways answered by the peer zone over one recorded channel; with the
 	// handshake refused after attestation (tampered measurement) the calls offered got no answer and
