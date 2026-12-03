@@ -153,8 +153,7 @@ the zones run it, installs each as a participant zone through `scripts/install-z
 SPIRE, Istio sidecar mode, zone-policy), provisions each zone's evidence as the pipeline does (the
 signing step, `scripts/attestation-provision/sign.sh`, under a metadata CA created for the run), has
 the installer verify and deliver it, installs `ztd-cmcd` and `ztd-atls-gateway` (both roles) from
-the zone file, and runs the checks below. The recorded run under `docs/evidences/` predates the
-installer's delivery step: it handed the signed material to each zone as a Secret directly.
+the zone file, and runs the checks below.
 
 | Check | Shows |
 |---|---|
@@ -169,8 +168,10 @@ The peer is reached at the peer zone's worker node and the entry's NodePort over
 network; the entry's network lane admits that network, and `externalTrafficPolicy: Local` keeps the
 source address the lane sees. The run's records (the gateways' decisions, the installer and tool logs,
 `environment.json`, `verdict.txt`) go to `--out`; the committed evidence is
+[docs/evidences/train-handshake-kind-2026-12-03](evidences/train-handshake-kind-2026-12-03/README.md)
+(45 checks, all passed). The first recorded run,
 [docs/evidences/atls-gateway-kind-2026-11-25](evidences/atls-gateway-kind-2026-11-25/README.md) (17
-checks, all passed, ten and a half minutes from two empty clusters).
+checks), predates the installer's delivery step, the enrolment server and the TRAIN check.
 On the zones the same releases take the peer's entry address and the zone PKI's certificates as zone
 facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
 
