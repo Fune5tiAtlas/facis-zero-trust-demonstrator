@@ -4,8 +4,9 @@
 # too; each port field that sends traffic to Cilium's L7 proxy without a rule (listener, serverNames,
 # terminatingTLS, originatingTLS), and an Envoy configuration of Cilium, fail too; an allow-matrix policy whose owner annotation is removed fails, naming the policy, its namespace
 # and its kind, at both layers (a NetworkPolicy of the umbrella and an AuthorizationPolicy of
-# zone-policy); a dns rule passes; the clean renderings and the committed zone files pass. Every input is
-# written to a temporary directory.
+# zone-policy); a dns rule passes; the clean renderings and the committed zone files pass, the
+# demonstrator cluster's ambient render with every owner none. Every input is written to a temporary
+# directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -153,6 +154,17 @@ expect "the clean renderings pass, listing each owner" 0 \
   'ztd-mgmt/allow-pdp-adapter-to-tsa \(pdp-adapter-to-tsa\): sidecar' \
   --manifest clean "$work/ztd.yaml" "$work/zone-policy.yaml"
 expect "every committed zone file passes" 0 "no Cilium object of any zone sends traffic to Cilium's L7 proxy"
+
+# 6. The demonstrator cluster in ambient mode (zones/ionos.yaml, rendered with its overlay as the
+#    installer renders it): no sidecar, so every allow-matrix policy names none, the umbrella's, the
+#    pair rules of zone-policy and its lane-port policy alike.
+ionos=$root/deployment/helm/ztd/zones/ionos.yaml
+expect "the ambient zone passes, its pair rules owned by none" 0 \
+  'ionos.yaml: zone-policy AuthorizationPolicy ztd-mgmt/allow-pdp-adapter-to-tsa \(pdp-adapter-to-tsa\): none' "$ionos"
+expect "the ambient zone passes, its lane-port policy owned by none" 0 \
+  'ionos.yaml: zone-policy AuthorizationPolicy ztd-mgmt/lane-ports-workloads-to-otel-collector \(workloads-to-otel-collector\): none' "$ionos"
+expect "the ambient zone passes, the umbrella's lanes owned by none" 0 \
+  'ionos.yaml: ztd NetworkPolicy ztd-mgmt/allow-pdp-adapter-to-tsa-ingress \(pdp-adapter-to-tsa\): none' "$ionos"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"
