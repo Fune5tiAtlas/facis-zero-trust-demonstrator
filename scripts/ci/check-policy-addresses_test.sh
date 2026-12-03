@@ -4,7 +4,8 @@
 # the umbrella, an ipBlock to the API server's address) is reported, naming the zone file and the
 # policy; an address with a port, an IPv6 address starting with "::" and Istio's negated block keys
 # (notIpBlocks, notRemoteIpBlocks) fail, while host names and SPIFFE principals pass; the committed
-# zone files pass. Every input is written to a temporary directory.
+# zone files pass; the demonstrator cluster's declared addresses pass, and an address anywhere else
+# in its rendering fails. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -119,6 +120,73 @@ expect "a host name with a port and a SPIFFE principal pass" 0 'planted: 2 polic
 
 # 4. The committed zone files and the CI zone file.
 expect "every committed zone file passes" 0 'no policy of any zone names an address'
+
+# 5. The declared addresses. The demonstrator cluster's zone file, rendered with its overlay as the
+#    installer renders it, passes with the API lane and the probe opening under its derogation and the
+#    entry's source ranges reported as DECLARED. An address anywhere else fails: a planted ipBlock in
+#    an allow-matrix lane of the same rendering; an ipBlock in a derogated policy whose opening is not
+#    one that uses an address (controlPlaneWebhooks); an ipBlock's except list in a declared one; a
+#    declared-bypass annotation on an allow-matrix policy; and the same annotations on an
+#    AuthorizationPolicy.
+ionos=$root/deployment/helm/ztd/zones/ionos.yaml
+expect "the demonstrator cluster passes, its API lane declared under the derogation" 0 \
+  "DECLARED [^ ]*ionos.yaml: ztd NetworkPolicy ztd-mgmt/allow-kube-api-egress: key ipBlock at spec\.egress\.0\.to\.0\.ipBlock, declared opening kubeApi under the derogation calico-ambient" \
+  "$ionos"
+expect "the demonstrator cluster passes, its probe opening declared under the derogation" 0 \
+  "DECLARED [^ ]*ionos.yaml: ztd NetworkPolicy ztd-data/allow-ambient-hostprobes: address 169\.254\.7\.127/32 at spec\.ingress\.0\.from\.0\.ipBlock\.cidr" \
+  "$ionos"
+expect "the demonstrator cluster passes, the entry's source ranges declared as the observability bypass" 0 \
+  "DECLARED [^ ]*ionos.yaml: ztd NetworkPolicy ztd-observability/allow-telemetry-entry-ingress: key ipBlock .*declared bypass observability-export" \
+  "$ionos"
+helm template ztd "$root/deployment/helm/ztd" -n ztd-system -f "$ionos" \
+  -f "$root/deployment/helm/ztd/ci/ionos.overlay.yaml" >"$work/ionos.yaml"
+# plant <output> <case>: the ionos rendering with one case planted.
+plant() {
+  python3 - "$work/ionos.yaml" "$1" "$2" <<'PY'
+import sys, yaml
+src, out, case = sys.argv[1:]
+docs = [d for d in yaml.safe_load_all(open(src)) if d]
+def find(kind, ns, name):
+    for d in docs:
+        if d["kind"] == kind and d["metadata"].get("namespace") == ns and d["metadata"]["name"] == name:
+            return d
+    sys.exit(f"the test found no {kind} {ns}/{name} to plant in")
+if case == "lane":
+    find("NetworkPolicy", "ztd-mgmt", "allow-pdp-adapter-to-tsa-ingress")["spec"]["ingress"][0]["from"].append({"ipBlock": {"cidr": "10.0.0.0/8"}})
+elif case == "webhook":
+    find("NetworkPolicy", "istio-system", "allow-control-plane-webhooks-istiod")["spec"]["ingress"][0]["from"].append({"ipBlock": {"cidr": "10.0.0.0/8"}})
+elif case == "except":
+    find("NetworkPolicy", "ztd-mgmt", "allow-kube-api-egress")["spec"]["egress"][0]["to"][0]["ipBlock"]["except"] = ["192.0.2.12/32"]
+elif case == "matrix-bypass":
+    d = find("NetworkPolicy", "ztd-mgmt", "allow-pdp-adapter-to-tsa-ingress")
+    d["metadata"]["annotations"]["ztd.facis.io/declared-bypass"] = "observability-export"
+    d["spec"]["ingress"][0]["from"].append({"ipBlock": {"cidr": "10.0.0.0/8"}})
+elif case == "authorization":
+    docs.append({"apiVersion": "security.istio.io/v1", "kind": "AuthorizationPolicy",
+                 "metadata": {"name": "planted", "namespace": "ztd-mgmt", "annotations": {
+                     "ztd.facis.io/derogation": "calico-ambient", "ztd.facis.io/declared-opening": "kubeApi",
+                     "ztd.facis.io/declared-bypass": "observability-export"}},
+                 "spec": {"action": "ALLOW", "rules": [{"from": [{"source": {"ipBlocks": ["10.0.0.0/8"]}}]}]}})
+yaml.safe_dump_all(docs, open(out, "w"), sort_keys=False)
+PY
+}
+plant "$work/lane.yaml" lane
+expect "an ipBlock planted in an allow-matrix lane of the demonstrator cluster fails" 1 \
+  'FAIL planted: lane NetworkPolicy ztd-mgmt/allow-pdp-adapter-to-tsa-ingress: key ipBlock' --manifest planted "$work/lane.yaml"
+plant "$work/webhook.yaml" webhook
+expect "an ipBlock in a derogated opening that names no address fails" 1 \
+  'FAIL planted: webhook NetworkPolicy istio-system/allow-control-plane-webhooks-istiod: key ipBlock' --manifest planted "$work/webhook.yaml"
+plant "$work/except.yaml" except
+expect "an except list in the declared API lane fails" 1 \
+  'FAIL planted: except NetworkPolicy ztd-mgmt/allow-kube-api-egress: address 192\.0\.2\.12/32 at spec\.egress\.0\.to\.0\.ipBlock\.except\.0' --manifest planted "$work/except.yaml"
+plant "$work/matrix-bypass.yaml" matrix-bypass
+expect "a declared-bypass annotation on an allow-matrix policy declares nothing" 1 \
+  'FAIL planted: matrix-bypass NetworkPolicy ztd-mgmt/allow-pdp-adapter-to-tsa-ingress: key ipBlock' --manifest planted "$work/matrix-bypass.yaml"
+plant "$work/authorization.yaml" authorization
+expect "the declaring annotations on an AuthorizationPolicy declare nothing" 1 \
+  'FAIL planted: authorization AuthorizationPolicy ztd-mgmt/planted: key ipBlocks' --manifest planted "$work/authorization.yaml"
+expect "the same rendering without a planted address passes" 0 'planted: [0-9]+ policies, no address but the declared ones' \
+  --manifest planted "$work/ionos.yaml"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"
