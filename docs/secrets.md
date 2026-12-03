@@ -7,7 +7,7 @@ else holds a credential: not a ConfigMap, not a chart value, not an image, not t
 
 OpenBao is MPL-2.0. It is deployed as a separate, unmodified service and used through its API; the
 written licence exception for it (Licence Exception Notice v1.0, follow-up requirement F-07) is
-**open** — submitted, not yet decided. See [OSS dependencies](dependencies.md#licence-exceptions).
+**confirmed** by FACIS on 23 October 2026. See [OSS dependencies](dependencies.md#licence-exceptions).
 
 ## OpenBao as a release of its own
 
