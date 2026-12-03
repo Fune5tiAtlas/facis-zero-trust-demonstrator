@@ -62,12 +62,20 @@ namespace (`ztd-observability`), whose lane between the backends lets its other 
 port too (to read, never to write), and on a ReadWriteOnce volume the pod must run on the entry's
 node (the IONOS cluster has one).
 
-The forwarder posts an event only when its `source` is approved for the zone of the file it was found
-in; the zone is the entry's (the listener the zone's client certificate opened), never the event's.
-Refused events are counted by reason in its JSON log line `feed forwarder counters`:
-`zone_mismatch` (a source approved for another zone only), `unapproved_source`, `namespace_mismatch`
-(approved here from another namespace), `zone_attribute_mismatch` (the record's resource zone is not
-the file's). `retried` counts failed posts (retried with backoff up to 30 s), `replays` restarts of the
+The forwarder posts an event only from a record the zone's node collector read from a pod's log file,
+and only when its `source` is approved for the zone of the file it was found in and, for
+`source@namespace`, for the namespace of that pod; the zone is the entry's (the listener the zone's
+client certificate opened), never the event's. The node collector stamps its log records
+`ztd.source=collector` and takes their namespace from the log file's path; the zone gateway's OTLP
+logs pipeline, open to every data-plane workload, removes any `ztd.source` a client sent and sets
+`workload` (`deployment/helm/values/otel-node.yaml`, `otel-gateway.yaml`). Refused events are counted
+by reason in its JSON log line `feed forwarder counters`: `unstamped` (the record does not carry
+`ztd.source=collector` exactly once, or carries `zone` or `k8s.namespace.name` more than once: a
+record a workload pushed over OTLP), `zone_mismatch` (a source approved for another zone only),
+`unapproved_source`, `namespace_mismatch` (approved here from another namespace),
+`zone_attribute_mismatch` (the record's resource zone is not the file's). The namespace is the
+binding: any pod of an approved namespace can write a line claiming a source approved for it, and
+`source` without `@namespace` is taken from any namespace of the zone. `retried` counts failed posts (retried with backoff up to 30 s), `replays` restarts of the
 bridge (every zone read again; the bridge drops what it holds by run_id and seq).
 
 | Value | Meaning |
