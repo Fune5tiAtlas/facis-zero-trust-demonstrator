@@ -170,6 +170,7 @@ paths.
 | `profile` | `ambient` | Istio's ambient profile: `PILOT_ENABLE_AMBIENT`, HBONE for the proxies istiod configures |
 | `meshConfig.trustDomain` | zone fact | the mesh's trust domain; on the demonstrator cluster the interim `ionos.trust.invalid`, not federated with any zone |
 | `meshConfig.meshMTLS.minProtocolVersion` | `TLSV1_3` | as in `istiod.yaml` (ADR 005) |
+| `meshConfig.extensionProviders` | `denial-log`, the same provider as in `istiod.yaml` | `zone-policy`'s `Telemetry` `mesh-default` enables it by name (`denialLog.provider`) on this path too, as the ambient path adopts the zones' mesh authorization (default deny, one rule per pair, the denial log). ztunnel enforces the authorization on L4; whether its denials reach this provider is not shown by a render and is left to the cluster proof. No tracing provider: the demonstrator cluster has no zone gateway, and the installer turns `zone-policy`'s tracing off on this path |
 | `global.proxy.image`, `global.proxy_init.image`, `pilot.image` | the 1.31.4 images by digest | every image by digest; the full references make the ambient profile's `distroless` variant irrelevant |
 | `base.validationFailurePolicy` | `Fail` | as in `istiod.yaml` |
 
@@ -209,7 +210,8 @@ facts, and never installs:
 scripts/install-zone/install.sh render            # all eight releases of a sidecar zone, no cluster
 scripts/install-zone/install.sh render spire      # one release
 ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml ZONE_OVERLAY=deployment/helm/ztd/ci/ionos.overlay.yaml \
-  scripts/install-zone/install.sh render          # the six releases of the ambient path
+  scripts/install-zone/install.sh render          # the demonstrator cluster: the six releases of the
+                                                  # ambient path, then the four backends' releases
 ```
 
 ## The observability releases

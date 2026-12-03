@@ -15,7 +15,10 @@
 #     Cilium's Envoy proxy; the charts render none);
 #   - a rendered allow-matrix policy (a NetworkPolicy annotated ztd.facis.io/allow-matrix, or an
 #     AuthorizationPolicy annotated ztd.facis.io/pair) without the annotation ztd.facis.io/l7-owner, or with
-#     a value other than sidecar or none.
+#     a value other than sidecar or none. Under mesh.mode sidecar the rows record sidecar; under mesh.mode
+#     ambient (the demonstrator cluster, zones/ionos.yaml, rendered as the installer renders it) there is
+#     no sidecar and no waypoint, ztunnel decides on L4 only, and every allow-matrix policy, the
+#     umbrella's, zone-policy's allow-<name> and its lane-port policies, records none.
 # Each finding names the zone file, the release, the policy's kind, namespace and name, and what it found.
 # On success it lists every rendered allow-matrix policy with its owner.
 # The zone's admission rule l7-owner-is-the-mesh (zone-policy) refuses the same fields on the cluster,

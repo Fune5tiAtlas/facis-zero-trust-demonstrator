@@ -8,12 +8,16 @@ restriction where ztunnel decides: one DENY policy per destination of the lanes 
 refusing a connection from the lane's source namespace to any other port of the destination pods.
 ztunnel enforces it (L4 only: source namespace and destination port, no targetRef, no waypoint).
 
-DENY, not ALLOW: an ALLOW policy would make the destination pods default-deny for every other
-caller the network layer admits (the intra-plane lane of their own namespace among them), which the
-allow matrix does not ask for. The source is the lane's namespace, since an AuthorizationPolicy
-cannot select pods by label; which pods of that namespace may call stays the network policy's
-(its pod selectors still see the source pod's address under HBONE). Lanes with the same source
-namespace and the same destination selector are one policy, whose ports are their union.
+DENY, not ALLOW: the mesh default deny (authorizationpolicy-default-deny.yaml) and the lane's own
+allow rule (authorizationpolicy-pairs.yaml, on the same ports) already admit the lane on its ports
+only; the DENY holds the source namespace to those ports whatever else admits it, as an ALLOW
+cannot (ALLOW rules add up: any other rule that admits the same caller, on any port, would widen
+the lane). On a pair's destination the two together give the lane's ports and nothing else. The
+source is the lane's namespace, since an AuthorizationPolicy cannot select pods by label; which pods
+of that namespace may call stays the network policy's (its pod selectors still see the source pod's
+address under HBONE). Lanes with the same source namespace and the same destination selector are
+one policy, whose ports are their union. Each carries ztd.facis.io/l7-owner none, as the allow
+rules of a zone without SPIRE do: ztunnel decides on L4 only.
 
 Since DENY rules add up and the source is a whole namespace, the render refuses (fails) a matrix
 whose policies would hold another lane to the wrong ports:
@@ -101,6 +105,7 @@ metadata:
     {{- include "zone-policy.labels" $ | nindent 4 }}
   annotations:
     ztd.facis.io/allow-matrix: {{ join "," $g.lanes | quote }}
+    ztd.facis.io/l7-owner: "none"
 spec:
   {{- with $g.selector }}
   selector:
