@@ -18,7 +18,7 @@
           "maxLength": 255,
           "pattern": "^$|^[a-z0-9]([-a-z0-9_]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9_]*[a-z0-9])?)*$"
         },
-        "role": { "type": "string", "enum": ["participant", "demonstrator"], "description": "participant (a zone: planes, mesh, identity path, collectors) or demonstrator (the demonstrator cluster: the central observability backends only); scripts/install-zone/install.sh chooses the releases by it" },
+        "role": { "type": "string", "enum": ["participant", "demonstrator"], "description": "participant (a zone: planes, mesh, identity path, collectors) or demonstrator (the demonstrator cluster: the central observability backends, and with mesh.mode ambient (ADR-0018) also the planes of the ambient mesh; mesh.mode none or ambient, never sidecar); scripts/install-zone/install.sh chooses the releases by it" },
         "loadBalancer": {
           "type": "object",
           "required": ["type"],

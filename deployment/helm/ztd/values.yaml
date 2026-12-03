@@ -21,9 +21,11 @@ zone:
   # What the cluster is for (scripts/install-zone/install.sh reads it to choose the releases):
   #   participant   a participant zone (zone A, zone B, kind): the plane namespaces, the allow matrix,
   #                 the identity path, the mesh and the zone's telemetry collectors (telemetryExport)
-  #   demonstrator  the demonstrator cluster (IONOS): no planes and no mesh, only the namespace of the
-  #                 central observability backends and its entry (observabilityBackends); the cluster
-  #                 sits outside both trust domains (docs/adr/0017-central-observability-backends.md)
+  #   demonstrator  the demonstrator cluster: the namespace of the central observability backends
+  #                 and its entry (observabilityBackends), outside both participant trust domains
+  #                 (docs/adr/0017-central-observability-backends.md); mesh.mode none or ambient, never
+  #                 sidecar. With ambient (IONOS, ADR-0018) also the planes of the ambient mesh; with
+  #                 none (the kind demonstrator) the backends' namespace only
   role: participant
 
 # --------------------------------------------------------------------------------------------

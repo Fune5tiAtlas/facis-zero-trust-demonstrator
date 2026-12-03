@@ -41,7 +41,8 @@ which runs, on the sidecar path of the participant zones, eight Helm releases in
 secret store, last, so it is created with its mesh identity) — each through the deployment lifecycle
 step, and exits 0 only when every pod of the zone is Ready. A zone file with `mesh.mode: ambient`
 (the IONOS cluster) selects the ambient path instead: the umbrella, `istio-base`, `istiod`,
-`istio-cni`, `ztunnel` and `zone-policy`, with no SPIRE and no OpenBao ([IONOS
+`istio-cni`, `ztunnel` and `zone-policy`, with no SPIRE and no OpenBao, followed there by the
+observability backends' releases, as the cluster is also the demonstrator cluster ([IONOS
 guide](ionos.md#7-the-service-mesh-ambient-no-spire)). The zone file records the cluster's facts (Kubernetes version, storage class, load
 balancer) and, where the mesh runs, the zone's trust domain (a name under the DNS zone delegated to
 the trust framework, one per zone) and the API server's port; the releases after the umbrella read
