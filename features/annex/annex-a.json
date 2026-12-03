@@ -1649,8 +1649,8 @@
       "then": "the required Keycloak and trust endpoints are reachable and their expected interfaces respond.",
       "family": "environments",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "TDR-BDD-11",

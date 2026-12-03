@@ -109,9 +109,6 @@ var pendingSteps = []string{
 	"^a successful release deployment$",
 	"^the Kubernetes resources are inspected$",
 	"^the required namespace, ingress, service and deployment objects exist and are ready\\.$",
-	"^the target deployment$",
-	"^dependency health/connectivity checks are executed$",
-	"^the required Keycloak and trust endpoints are reachable and their expected interfaces respond\\.$",
 }
 
 func registerPending(ctx *godog.ScenarioContext) {
