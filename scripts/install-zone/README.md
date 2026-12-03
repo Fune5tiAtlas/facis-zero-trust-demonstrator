@@ -225,14 +225,14 @@ injects no proxy and renders no admission policy, so that check does not run the
 operator installs from a local, uncommitted copy of the file with the two addresses filled in:
 
 ```bash
-mkdir -p .dev && cp deployment/helm/ztd/zones/ionos.yaml .dev/ionos.local.yaml   # .dev/ is git-ignored; add the two /32 cidrs
+mkdir -p .dev && cp deployment/helm/ztd/zones/ionos.yaml .dev/ionos.local.yaml   # .dev/ is git-ignored; add the two /32 cidrs and the zones' egress ranges
 ZONE_VALUES=.dev/ionos.local.yaml KUBE_CONTEXT=<ionos-context> \
   scripts/install-zone/install.sh install
 ```
 
 Then `scripts/verify-ambient-mesh/verify.sh` proves the mesh (`docs/environments/ionos.md`). CI
 renders the committed file with `ZONE_OVERLAY=deployment/helm/ztd/ci/ionos.overlay.yaml`, whose
-addresses are from the documentation range 192.0.2.0/24.
+API addresses and zones' egress range are from the documentation ranges of RFC 5737.
 
 ## The facts a zone file must carry
 

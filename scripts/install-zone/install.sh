@@ -94,9 +94,10 @@
 #   ZONE_VALUES   zone file             (default: deployment/helm/ztd/ci/values.yaml, the kind zone)
 #   ZONE_OVERLAY  a second file deep-merged over the zone file (its lists replace the zone file's),
 #                 for facts kept out of the repository: CI renders zones/ionos.yaml with
-#                 deployment/helm/ztd/ci/ionos.overlay.yaml (documentation-range addresses); the
+#                 deployment/helm/ztd/ci/ionos.overlay.yaml (documentation-range addresses, the
+#                 API endpoints' and the zones' egress range); the
 #                 operator installs the demonstrator cluster from a local, uncommitted copy of
-#                 zones/ionos.yaml that holds the API endpoint addresses
+#                 zones/ionos.yaml that holds the API endpoint addresses and the zones' egress ranges
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml

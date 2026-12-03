@@ -9,8 +9,9 @@
 # PeerAuthentication; no SPIRE, no OpenBao), then the backends' releases; and
 # scripts/verify-ambient-mesh/verify.sh proves the mesh. The API endpoint addresses are kept out of the
 # repository: networkPolicy.kubeApi.cidrs is empty here, so this file does not render on its own.
-# The operator installs from a local, uncommitted copy that holds the two addresses; CI renders it
-# with deployment/helm/ztd/ci/ionos.overlay.yaml (documentation-range addresses).
+# The operator installs from a local, uncommitted copy that holds the two addresses and the zones'
+# egress addresses (observabilityBackends.entry.sourceRanges, below); CI renders it with
+# deployment/helm/ztd/ci/ionos.overlay.yaml (documentation-range addresses for both).
 zone:
   name: ionos
   role: demonstrator

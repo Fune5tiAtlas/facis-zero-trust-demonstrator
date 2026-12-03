@@ -294,7 +294,8 @@ volumes) and access to the node.
 **The local zone copy.** The API endpoint addresses are kept out of the repository; the committed
 zone file has `networkPolicy.kubeApi.cidrs: []` and the umbrella refuses it as it stands. Copy it
 to `.dev/` (git-ignored, so it is never committed) and add the two addresses as `/32` entries, read
-from the cluster. In the commands below `<ionos-context>` is the kubectl context of the IONOS kubeconfig:
+from the cluster, and the zones' egress addresses as `observabilityBackends.entry.sourceRanges` (the
+installer refuses the file while they are empty; see the observability backends below). In the commands below `<ionos-context>` is the kubectl context of the IONOS kubeconfig:
 
 ```bash
 mkdir -p .dev && cp deployment/helm/ztd/zones/ionos.yaml .dev/ionos.local.yaml
