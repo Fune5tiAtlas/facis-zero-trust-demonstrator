@@ -606,19 +606,24 @@ jobs:
             grep -q "mesh\.$key" "$out.err" || { echo "the refusal does not name mesh.$key" >&2; exit 1; }
             [ -z "$(ls -A "$out")" ] || { echo "install-zone rendered into $out before refusing" >&2; exit 1; }
           done
-          # The ambient path (ADR-0018): the demonstrator cluster's zone file with the overlay plans
-          # the six releases in order, with no SPIRE or OpenBao release; istiod names no SPIRE
-          # socket or certificate provider and runs in the zone's trust domain; istio-cni has
-          # ambient on; ztunnel and istio-cni are DaemonSets at system-node-critical, by digest, and
-          # istiod is by digest;
-          # zone-policy is the STRICT PeerAuthentication, the lane-port DENY AuthorizationPolicy of the
-          # OTel lane (every port but 4317 and 4318 from the data plane, enforced by ztunnel) and the
-          # no-sidecar admission policy with its binding (refusing what the injector leaves behind),
-          # and nothing of SPIRE.
+          # The ambient path (ADR-0018): the demonstrator cluster's zone file (zone.role demonstrator,
+          # mesh.mode ambient) with the overlay plans the six releases of the ambient path in order,
+          # its umbrella named ztd, then the four backends' releases, with no SPIRE or OpenBao
+          # release; the umbrella holds the plane namespaces and the backends' namespace together;
+          # istiod names no SPIRE socket or certificate provider, runs in the zone's trust domain and
+          # defines the denial-log provider; istio-cni has ambient on; ztunnel and istio-cni are
+          # DaemonSets at system-node-critical, by digest, and istiod is by digest;
+          # zone-policy is the STRICT PeerAuthentication, the mesh authorization (the mesh default
+          # deny, one allow rule per pair with the L7 owner none, the denial-log Telemetry without
+          # tracing), the lane-port DENY AuthorizationPolicy of the OTel lane (every port but 4317
+          # and 4318 from the data plane, enforced by ztunnel; with the lane's allow rule on the same
+          # ports, the lane gets those ports and nothing else), the no-sidecar admission policy with
+          # its binding (refusing what the injector leaves behind) and the L7 owner rule, and nothing
+          # of SPIRE.
           plan=$(ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml scripts/install-zone/install.sh plan)
           echo "$plan"
           got=$(awk '$1 ~ /^[0-9]+\/[0-9]+$/ {print $2}' <<<"$plan" | paste -sd' ')
-          [ "$got" = "ztd istio-base istiod istio-cni ztunnel zone-policy" ] \
+          [ "$got" = "ztd istio-base istiod istio-cni ztunnel zone-policy telemetry-issuers otel-entry prometheus jaeger" ] \
             || { echo "ambient plan lists: $got" >&2; exit 1; }
           RENDER_DIR="$RUNNER_TEMP/render-ionos" ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml \
             ZONE_OVERLAY=deployment/helm/ztd/ci/ionos.overlay.yaml scripts/install-zone/install.sh render
@@ -628,8 +633,15 @@ jobs:
           def docs(name):
               return [x for x in yaml.safe_load_all(open(os.path.join(d, name + ".yaml"))) if x]
           if sorted(os.listdir(d)) != sorted(f + ".yaml" for f in
-                  ["ztd", "istio-base", "istiod", "istio-cni", "ztunnel", "zone-policy"]):
+                  ["ztd", "istio-base", "istiod", "istio-cni", "ztunnel", "zone-policy",
+                   "telemetry-issuers", "otel-entry", "prometheus", "jaeger"]):
               sys.exit(f"ambient render: releases {sorted(os.listdir(d))}")
+          # The umbrella: the planes of the ambient path and the backends' namespace, together.
+          ns = {x["metadata"]["name"]: x["metadata"].get("labels") or {} for x in docs("ztd") if x["kind"] == "Namespace"}
+          if (sorted(ns) != ["istio-system", "ztd-data", "ztd-mgmt", "ztd-observability"]
+                  or any(ns[n].get("istio.io/dataplane-mode") != "ambient" for n in ("ztd-mgmt", "ztd-data"))
+                  or ns["ztd-observability"].get("ztd.facis.io/role") != "observability-backends"):
+              sys.exit(f"ambient render: the umbrella's namespaces are {ns}")
           istiod = open(os.path.join(d, "istiod.yaml")).read()
           # Istio's own sidecar template mounts an emptyDir at workload-spiffe-uds; the SPIRE
           # socket is the csi.spiffe.io volume of the zones' `spire` injection template.
@@ -644,6 +656,9 @@ jobs:
               sys.exit("ambient render: meshMTLS.minProtocolVersion is not TLSV1_3 (ADR 005)")
           if "trustDomainAliases" in mesh:
               sys.exit("ambient render: a trust-domain alias is set")
+          providers = {p["name"]: p for p in mesh.get("extensionProviders") or []}
+          if sorted(providers) != ["denial-log"] or "envoyFileAccessLog" not in providers["denial-log"]:
+              sys.exit(f"ambient render: istiod's extension providers are {sorted(providers)}, not the denial-log provider alone")
           cni_cm = [x for x in docs("istio-cni") if x["kind"] == "ConfigMap"][0]
           if cni_cm["data"].get("AMBIENT_ENABLED") != "true":
               sys.exit("ambient render: istio-cni has ambient off")
@@ -662,16 +677,45 @@ jobs:
                   if "@sha256:" not in c["image"]:
                       sys.exit(f"ambient render: istiod image {c['image']} not by digest")
           zp = docs("zone-policy")
-          kinds = sorted(x["kind"] for x in zp)
-          if kinds != ["AuthorizationPolicy", "PeerAuthentication", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"]:
+          def named(kind, name):
+              found = [x for x in zp if x["kind"] == kind and x["metadata"]["name"] == name]
+              if len(found) != 1:
+                  sys.exit(f"ambient render: zone-policy renders {len(found)} {kind} {name}")
+              return found[0]
+          kinds = sorted({x["kind"] for x in zp})
+          if kinds != ["AuthorizationPolicy", "PeerAuthentication", "Telemetry", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"]:
               sys.exit(f"ambient render: zone-policy renders {kinds}")
+          vaps = sorted(x["metadata"]["name"] for x in zp if x["kind"] == "ValidatingAdmissionPolicy")
+          if vaps != ["l7-owner-is-the-mesh", "no-sidecar-in-planes"]:
+              sys.exit(f"ambient render: zone-policy's admission policies are {vaps}")
           if [x for x in zp if x["kind"] == "PeerAuthentication"][0]["spec"]["mtls"]["mode"] != "STRICT":
               sys.exit("ambient render: the PeerAuthentication is not STRICT")
-          ap = [x for x in zp if x["kind"] == "AuthorizationPolicy"][0]
+          ap = named("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector")
           if (ap["metadata"]["namespace"], ap["spec"].get("action"), ap["spec"]["selector"]["matchLabels"],
                   ap["spec"]["rules"]) != ("ztd-mgmt", "DENY", {"app.kubernetes.io/name": "otel-collector"},
                   [{"from": [{"source": {"namespaces": ["ztd-data"]}}], "to": [{"operation": {"notPorts": ["4317", "4318"]}}]}]):
               sys.exit(f"ambient render: lane-port policy {ap['metadata']['name']} is {ap['spec']}")
+          # The mesh authorization of the zones, enforced by ztunnel: the mesh default deny, and the
+          # OTel lane's allow rule on the lane's ports, which the lane-port DENY bounds to the same
+          # ports: the lane gets 4317 and 4318 from the data plane and nothing else. Every allow-matrix
+          # rule records the L7 owner none (no sidecar, no waypoint).
+          dd = named("AuthorizationPolicy", "default-deny")
+          if dd["metadata"]["namespace"] != "istio-system" or dd.get("spec") != {}:
+              sys.exit(f"ambient render: the mesh default deny is {dd['metadata']['namespace']}/{dd.get('spec')}")
+          allow = named("AuthorizationPolicy", "allow-workloads-to-otel-collector")
+          if (allow["metadata"]["namespace"], allow["spec"].get("action", "ALLOW"), allow["spec"]["selector"], allow["spec"]["rules"]) != (
+                  "ztd-mgmt", "ALLOW", ap["spec"]["selector"],
+                  [{"from": [{"source": {"namespaces": ["ztd-data"]}}], "to": [{"operation": {"ports": ["4317", "4318"]}}]}]):
+              sys.exit(f"ambient render: the OTel lane's allow rule is {allow['spec']}")
+          if sorted(allow["spec"]["rules"][0]["to"][0]["operation"]["ports"]) != sorted(ap["spec"]["rules"][0]["to"][0]["operation"]["notPorts"]):
+              sys.exit("ambient render: the OTel lane's allow rule and its lane-port DENY name different ports")
+          owners = {x["metadata"]["name"]: (x["metadata"].get("annotations") or {}).get("ztd.facis.io/l7-owner")
+                    for x in zp if x["kind"] == "AuthorizationPolicy" and x["metadata"]["name"] != "default-deny"}
+          if len(owners) < 2 or set(owners.values()) != {"none"}:
+              sys.exit(f"ambient render: the L7 owners of the allow rules are {owners}")
+          tel = named("Telemetry", "mesh-default")["spec"]
+          if [p["name"] for a in tel.get("accessLogging") or [] for p in a["providers"]] != ["denial-log"] or "tracing" in tel:
+              sys.exit(f"ambient render: the mesh Telemetry is {tel}")
           # no-sidecar-in-planes refuses what the injector leaves behind, whatever asked for the
           # injection (a pod label istio.io/rev, a namespace label), and spares ztunnel's own
           # istio-proxy container in the mesh root namespace. In a namespace enrolled in the ambient
@@ -681,7 +725,7 @@ jobs:
           # Unconfined, procMount, hostProcess, SELinux, unsafe sysctls, a host in a probe or a hook),
           # on every write path of a pod; each of those rules holds only in an enrolled namespace, so
           # istio-system (not enrolled) is untouched. The kind job checks how they behave.
-          vap = [x for x in zp if x["kind"] == "ValidatingAdmissionPolicy"][0]
+          vap = named("ValidatingAdmissionPolicy", "no-sidecar-in-planes")
           exprs = " ".join(v["expression"] for v in vap["spec"]["validations"])
           if vap["spec"]["matchConstraints"]["resourceRules"][0]["resources"] != ["pods", "pods/status", "pods/ephemeralcontainers"]:
               sys.exit(f"ambient render: no-sidecar-in-planes matches {vap['spec']['matchConstraints']['resourceRules'][0]['resources']}")
@@ -707,7 +751,7 @@ jobs:
               sys.exit("ambient render: zone-policy names SPIRE")
           if any(x["kind"].startswith("Cilium") for x in docs("ztd")):
               sys.exit("ambient render: the umbrella renders a Cilium object")
-          print("ambient render: six releases, istiod's CA in ionos.trust.invalid, ztunnel and istio-cni by digest at system-node-critical, STRICT, lane ports, no sidecar")
+          print("ambient render: the six releases of the ambient path and the four backends', the planes and the backends' namespace in one umbrella, istiod's CA in ionos.trust.invalid with the denial-log provider, ztunnel and istio-cni by digest at system-node-critical, STRICT, the mesh default deny with the pairs (L7 owner none) and the denial log, lane ports, no sidecar")
           PY
           # The lane-port policies refuse to render a matrix whose DENY policies would hold another
           # lane to the wrong ports, or ports istiod cannot take; each refusal must name its cause.
