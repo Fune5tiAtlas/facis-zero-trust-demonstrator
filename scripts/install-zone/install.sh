@@ -71,7 +71,8 @@
 #   6 zone-policy  istio-system  the STRICT PeerAuthentication, no injected proxy in the planes, the
 #                                allow-matrix lanes' ports enforced by ztunnel (spire.enabled false;
 #                                the zone's allow matrix as lanePorts), the mesh default deny, one
-#                                allow rule per allow-matrix row and intra-plane pair, the denial log
+#                                allow rule per allow-matrix row and intra-plane pair (L7 owner
+#                                none), the denial log; no mesh tracing (tracing.enabled false)
 #
 # Usage:
 #   scripts/install-zone/install.sh install [release...]
@@ -210,14 +211,16 @@ DEMONSTRATOR_STEPS=(
 )
 # The ambient path: no SPIRE, no OpenBao; Istio from the ambient pin, with ztunnel. zone-policy gets
 # the pairs of the allow matrix as on the sidecar path (its mesh default deny holds in ambient mode
-# too, enforced by ztunnel) and the lane ports.
+# too, enforced by ztunnel; every allow rule's L7 owner is none) and the lane ports, and no mesh
+# tracing: the path has no zone gateway, and istiod-ambient.yaml defines the denial-log provider
+# only.
 AMBIENT_STEPS=(
   "ztd|ztd-system|umbrella|zone||"
   "istio-base|istio-system|istio-base|$VALUES_DIR/istio-base.yaml||"
   "istiod|istio-system|istiod|$VALUES_DIR/istiod-ambient.yaml|meshConfig.trustDomain=zone.trustDomain|"
   "istio-cni|istio-system|istio-cni|$VALUES_DIR/istio-cni-ambient.yaml||"
   "ztunnel|istio-system|ztunnel|$VALUES_DIR/ztunnel.yaml||"
-  "zone-policy|istio-system|zone-policy||trustDomain=zone.trustDomain,spire.enabled=!false,planes.management.namespace=planes.management.namespace,planes.data.namespace=planes.data.namespace,pairs=allowMatrix+intraPlanePairs,lanePorts.allowMatrix=allowMatrix,lanePorts.namespaces.management=planes.management.namespace,lanePorts.namespaces.data=planes.data.namespace|"
+  "zone-policy|istio-system|zone-policy||trustDomain=zone.trustDomain,spire.enabled=!false,tracing.enabled=!false,planes.management.namespace=planes.management.namespace,planes.data.namespace=planes.data.namespace,pairs=allowMatrix+intraPlanePairs,lanePorts.allowMatrix=allowMatrix,lanePorts.namespaces.management=planes.management.namespace,lanePorts.namespaces.data=planes.data.namespace|"
 )
 # The releases of the zone file's role and mesh mode (zone_mesh, once the zone file is known).
 STEPS=()

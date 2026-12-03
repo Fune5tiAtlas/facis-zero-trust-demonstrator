@@ -102,9 +102,11 @@ layers; a denied row is denied at both.
 On the path of every permitted row the **mesh's L7 proxy** is the single L7 enforcement owner, and
 the NetworkPolicy layer is held to L3/L4 for that path. Under sidecar mode, the current baseline
 ([ADR-0009](adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md)), that proxy is the
-destination's Envoy sidecar. Ambient mode is parked: the excursion that keeps it renderable deploys
-no waypoint, so no proxy owns L7 there and the record reads `none`; a return to ambient brings its
-waypoints and their owner value in its own change. A zone whose `mesh.mode` is `none` has no mesh
+destination's Envoy sidecar. Ambient mode runs on the IONOS demonstrator cluster only, under its
+declared derogation ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md); parked with
+Cilium on the zones): it deploys no waypoint and ztunnel decides on L4 only, so no proxy owns L7
+there and the record reads `none` on both layers; waypoints and their owner value would come in
+their own change. A zone whose `mesh.mode` is `none` has no mesh
 layer and so no L7 proxy; it does not meet ZT-55's rule that both layers enforce the separation, and
 is outside this matrix. Two L7 decision points on one path would make the fail-closed behaviour
 ZT-55 depends on non-deterministic (SRS 2.3.3, Table 4: L7 policies must not be enforced by Istio
@@ -116,7 +118,8 @@ the path's row in the umbrella's `allowMatrix` (`sidecar` or `none`, required by
 `ztd.facis.io/l7-owner`: the NetworkPolicy pair the umbrella renders and the `AuthorizationPolicy`
 `allow-<row>` the `zone-policy` release renders from the same row, which the installer's coupling
 check keeps equal to the pair. The annotation reads `none` in a zone whose `mesh.mode` is `none` or
-the parked `ambient`. The other layer is held to L3/L4 at admission: the `zone-policy` rule
+`ambient` (the demonstrator cluster: there `zone-policy` runs without SPIRE and writes `none` on
+every `allow-<row>` and on its lane-port policies). The other layer is held to L3/L4 at admission: the `zone-policy` rule
 `l7-owner-is-the-mesh` refuses any Cilium policy in a plane namespace, and any cluster-wide one,
 that sends traffic to Cilium's L7 proxy (an HTTP, Kafka or generic L7 rule, a custom Envoy listener,
 an SNI allow-list, TLS termination or origination), and any Cilium Envoy configuration in a plane

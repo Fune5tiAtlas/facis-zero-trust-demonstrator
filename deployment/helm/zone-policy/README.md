@@ -75,7 +75,10 @@ naming a path, a method, a host or an address:
   default `sidecar`), the record of the path's single L7 decision point: the installer copies it from
   the umbrella's `allowMatrix` row, and an intra-plane pair, which names none, records `sidecar`. The
   rules themselves take no L7 decision (no path, method or host); the owner is the destination's
-  sidecar, and [the L7 owner rule](#the-l7-owner-rule) keeps Cilium from adding a second one.
+  sidecar, and [the L7 owner rule](#the-l7-owner-rule) keeps Cilium from adding a second one. In a
+  zone without SPIRE (`spire.enabled: false`, the ambient mesh) every rule records `none`, whatever
+  the pair says, as the umbrella's policies do under `mesh.mode: ambient`: no proxy is injected
+  there and ztunnel enforces the rules on L4 only ([A zone without SPIRE](#a-zone-without-spire)).
 - **The denial log.** `mesh-default`, a `Telemetry` in the mesh root namespace, enables the
   access-log provider `denialLog.provider` (`denial-log`, defined by the `istiod` release in
   `deployment/helm/values/istiod.yaml`) with the filter
@@ -86,7 +89,10 @@ naming a path, a method, a host or an address:
   caller's SPIFFE ID (`source`), its own (`destination`), the authority, the code and the decision
   detail (`rbac_access_denied_matched_policy[none]`); read it with
   `kubectl logs <pod> -c istio-proxy`. A workload refused during the mutual TLS handshake (no
-  SPIRE entry) presents no identity, so it leaves no such line.
+  SPIRE entry) presents no identity, so it leaves no such line. On the ambient path the provider is
+  defined in `deployment/helm/values/istiod-ambient.yaml` under the same name and the `Telemetry`
+  is rendered alike; ztunnel enforces the authorization there, and whether its denials reach this
+  provider has not been shown yet (a render does not show it; the cluster proof will).
 
 The pairs come from three places, rendered by one template here or by the release that owns them:
 
@@ -241,7 +247,11 @@ two proxy images or two status ports differ, and CI runs that check with every r
 
 On every path between plane namespaces the L7 enforcement owner is the mesh: the destination's Envoy
 sidecar, recorded per path as the annotation `ztd.facis.io/l7-owner` on the umbrella's NetworkPolicy
-pair and on the rule `allow-<name>` of this chart (the umbrella's `allowMatrix` field `l7Owner`). SRS
+pair and on the rule `allow-<name>` of this chart (the umbrella's `allowMatrix` field `l7Owner`). In
+ambient mode (a zone without SPIRE, ADR-0018) there is no sidecar and no waypoint: ztunnel enforces
+on L4 only, nothing takes an L7 decision, and the owner recorded on every path is `none` (on the
+umbrella's policies, on `allow-<name>` and on the lane-port policies). The rule below is the same
+there: Cilium's proxy may still not take an L7 decision on a path whose owner is `none`. SRS
 2.3.3 (Table 4) forbids the mesh and Cilium to enforce L7 policy on the same traffic. Anything that
 sends a meshed path's traffic to Cilium's own Envoy proxy, a `CiliumNetworkPolicy` with HTTP rules
 or a `CiliumEnvoyConfig`, applied by hand or by another release, would be a second L7 decision point
@@ -319,11 +329,15 @@ uninstall or roll back this release; the `l7Owner` record is inert without the r
 
 `spire.enabled: false` is the zone without SPIRE: the demonstrator cluster, which runs the mesh in
 ambient mode with istiod's CA as the only certificate source (`docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md`).
-The chart then renders the `PeerAuthentication`, the admission policy `no-sidecar-in-planes` and the
-lane-port policies. The `ClusterSPIFFEID`, the admission policy `proxy-takes-spire-socket` (there is
-no injected proxy and no SPIRE socket) and the identity-band checks are left out.
-`scripts/install-zone/install.sh` sets `spire.enabled: false` on its ambient path; a sidecar zone
-keeps the default `true` and renders exactly as before.
+The chart then renders the `PeerAuthentication`, the admission policy `no-sidecar-in-planes`, the
+lane-port policies, and, as in a sidecar zone, [the mesh authorization](#mesh-authorization) (the
+mesh default deny, enforced by ztunnel, one `allow-<name>` per pair, every one with the L7 owner
+`none`, and the denial log) and [the L7 owner rule](#the-l7-owner-rule). The `ClusterSPIFFEID`, the
+admission policy `proxy-takes-spire-socket` (there is no injected proxy and no SPIRE socket) and the
+identity-band checks are left out. `scripts/install-zone/install.sh` sets `spire.enabled: false`
+and `tracing.enabled: false` (the path has no zone gateway, and `istiod-ambient.yaml` defines no
+tracing provider) on its ambient path; a sidecar zone keeps the defaults and renders exactly as
+before.
 
 - `no-sidecar-in-planes` (`templates/validatingadmissionpolicy-no-sidecar.yaml`): in a namespace with
   the plane label, a pod may not choose its injection templates (`inject.istio.io/templates`) and may
@@ -377,8 +391,11 @@ keeps the default `true` and renders exactly as before.
   the umbrella's allow matrix that names ports also opens the HBONE port 15008 at the network layer,
   where ztunnel then delivers the connection to any port of the destination pod. One DENY
   `AuthorizationPolicy` per destination of those lanes, enforced by ztunnel, refuses every other port
-  from the lane's source namespace. DENY rather than ALLOW, so other callers the network layer admits
-  (the destination's own intra-plane lane) are not refused. Because DENY rules add up and the source
+  from the lane's source namespace. The mesh default deny and the lane's own `allow-<name>` (on the
+  same ports) already admit the lane on its ports only; the DENY holds the source namespace to those
+  ports whatever other ALLOW rule admits it, which an ALLOW cannot (ALLOW rules add up). Together
+  they give the lane's ports and nothing else; each carries `ztd.facis.io/l7-owner: none`, as it
+  belongs to an allow-matrix lane (`ztd.facis.io/allow-matrix`). Because DENY rules add up and the source
   is a whole namespace, the render fails on a matrix whose policies would hold another lane to the
   wrong ports: a lane that names ports without a destination `podSelector`; lanes between the same
   namespaces and to the same destination of which only some name ports, or whose source
@@ -402,14 +419,14 @@ keeps the default `true` and renders exactly as before.
 | `registration.identityLabel` | `spiffe.io/spire-managed-identity: "true"` | The switch a workload carries to get an identity |
 | `registration.planeLabel` | `ztd.facis.io/plane` | The umbrella's plane label; namespaces that carry it are selected |
 | `peerAuthentication.mode` | `STRICT` | The only value accepted |
-| `tracing.enabled`, `tracing.provider`, `tracing.randomSamplingPercentage` | `true`, `ztd-otel-gateway`, `100` | A mesh-wide `Telemetry` resource in the mesh root namespace that enables istiod's OpenTelemetry provider (`deployment/helm/values/istiod.yaml`, same name): every proxy reports a span per request to the zone gateway and propagates `traceparent` |
+| `tracing.enabled`, `tracing.provider`, `tracing.randomSamplingPercentage` | `true`, `ztd-otel-gateway`, `100` | A mesh-wide `Telemetry` resource in the mesh root namespace that enables istiod's OpenTelemetry provider (`deployment/helm/values/istiod.yaml`, same name): every proxy reports a span per request to the zone gateway and propagates `traceparent`. The installer sets `false` on the ambient path |
 | `proxySocketPolicy.name` | `proxy-takes-spire-socket` | Name of the admission policy and its binding |
 | `proxySocketPolicy.volume`, `proxySocketPolicy.mountPath`, `proxySocketPolicy.driver` | `workload-socket`, `/var/run/secrets/workload-spiffe-uds`, `csi.spiffe.io` | The volume, mount path and CSI driver every mesh proxy must have; those of Istio's `sidecar` template and the istiod values file |
 | `proxySocketPolicy.statusPort` | `15020` | The proxy's status port, the one inbound port the capture rule lets the injector exclude; must equal the `istiod` release's `global.proxy.statusPort` (integer, required) |
 | `proxySocketPolicy.proxyImage` | `docker.io/istio/proxyv2:1.31.1@sha256:d86c…` | The injected proxy's whole image reference, by digest; the proxy rule admits no other image for a mesh proxy; must equal the `istiod` release's `global.proxy.image` (string, required) |
-| `pairs` | `[]` | The declared pairs, each `{name, from: {plane\|namespace, serviceAccount \| wholePlane: true}, to: {plane\|namespace, podSelector, ports?}, l7Owner?}` (`l7Owner`: `sidecar` or `none`, default `sidecar`, rendered as the annotation `ztd.facis.io/l7-owner`); each renders `allow-<name>` in the destination's namespace. Filled by the installer from the umbrella's `allowMatrix` and `intraPlanePairs` |
+| `pairs` | `[]` | The declared pairs, each `{name, from: {plane\|namespace, serviceAccount \| wholePlane: true}, to: {plane\|namespace, podSelector, ports?}, l7Owner?}` (`l7Owner`: `sidecar` or `none`, default `sidecar`, rendered as the annotation `ztd.facis.io/l7-owner`; `none` on every pair when `spire.enabled` is `false`); each renders `allow-<name>` in the destination's namespace. Filled by the installer from the umbrella's `allowMatrix` and `intraPlanePairs` |
 | `planes.management.namespace`, `planes.data.namespace` | `""` | The namespaces a pair's `plane` resolves to (zone facts; required when a pair names that plane) |
-| `denialLog.provider` | `denial-log` | The `istiod` release's access-log provider the `Telemetry` `mesh-default` enables for denials; must equal the provider's name in `deployment/helm/values/istiod.yaml` |
+| `denialLog.provider` | `denial-log` | The `istiod` release's access-log provider the `Telemetry` `mesh-default` enables for denials; must equal the provider's name in `deployment/helm/values/istiod.yaml` and, on the ambient path, `istiod-ambient.yaml` |
 | `l7OwnerPolicy.enabled` | `true` | The L7 owner rule ([The L7 owner rule](#the-l7-owner-rule)) |
 | `l7OwnerPolicy.name` | `l7-owner-is-the-mesh` | Name of the admission policy and its namespaced binding; the cluster-wide binding is `<name>-clusterwide` |
 | `noSidecarPolicy.name` | `no-sidecar-in-planes` | Name of the no-sidecar admission policy and its binding (zone without SPIRE) |

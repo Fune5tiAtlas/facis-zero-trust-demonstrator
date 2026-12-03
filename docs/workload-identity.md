@@ -534,6 +534,18 @@ before authorization, so no denial line names it. The line is evidence in Envoy'
 IF-01 event; its form as a security-state event is pending the observability work
 ([IF-04](api-docs.md#if-04-observability-and-evidence)).
 
+**On the ambient mesh.** The IONOS demonstrator cluster
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)) adopts the same authorization:
+the same `default-deny`, one `allow-<name>` per pair (by the principals istiod's CA issues in its
+trust domain) and the same `Telemetry`, with the `denial-log` provider defined in
+`deployment/helm/values/istiod-ambient.yaml` under the same name. ztunnel enforces them, on L4
+only: no proxy is injected and no waypoint is deployed, so every allow rule there records the L7
+owner `none`, as the umbrella's policies do under `mesh.mode: ambient`. A lane that names ports gets
+a ztunnel-enforced DENY policy on top (`lane-ports-<lane>`, also owner `none`), which holds its
+source namespace to those ports: the pair's ALLOW and that DENY together give the lane's ports and
+nothing else. Whether ztunnel's denials reach the `denial-log` provider, and in which form, is not
+shown by a render; the cluster proof will show it.
+
 ## Telemetry
 
 The `spire` release switches on the Prometheus endpoint of the server and of the agents. The ports

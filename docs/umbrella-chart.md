@@ -92,8 +92,9 @@ sidecar) or `none`, required by the schema; the five shipped rows are `sidecar`.
 value: under the mesh-wide STRICT mTLS Cilium sees only ciphertext on these paths, and the
 `zone-policy` release refuses, in plane namespaces, Cilium policies that send traffic to Cilium's L7 proxy and Cilium Envoy configurations (`l7-owner-is-the-mesh`). Both
 NetworkPolicies of a row and its mesh rule `allow-<name>` carry the owner as the annotation
-`ztd.facis.io/l7-owner`, written `none` when `mesh.mode` is `none` or the parked `ambient`, which has
-no per-pod proxy and deploys no waypoint ([Architecture](architecture.md#allow-matrix-data-plane-management-plane)).
+`ztd.facis.io/l7-owner`, written `none` when `mesh.mode` is `none` or `ambient` (the demonstrator
+cluster, ADR-0018), which has no per-pod proxy and deploys no waypoint: ztunnel decides on L4 only
+([Architecture](architecture.md#allow-matrix-data-plane-management-plane)).
 
 Every row is enforced at both layers (`enforcedBy` documents the layer the architecture holds
 responsible, not a choice between them). The network layer opens the L3/L4 lane here. The mesh
