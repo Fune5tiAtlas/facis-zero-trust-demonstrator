@@ -15,6 +15,7 @@ route. It creates no cluster-scoped objects.
 | `resources` | Defaults fit the OSC shared namespace's LimitRange |
 | `networkPolicy.ingressFrom` | Peers allowed to reach `port`; empty denies all inbound traffic |
 | `networkPolicy.egress` | Egress rules besides DNS; empty denies all other egress |
+| `egressHttps.hosts` | HTTPS (443) to these external DNS names only, for a docked real-world API; empty renders nothing. A CiliumNetworkPolicy opens the names (`toFQDNs`, with DNS through Cilium's proxy on `egressHttps.dns.ports`, the cluster DNS pod port where it differs from 53), and an Istio ServiceEntry with a `REGISTRY_ONLY` Sidecar holds the TLS server name to the same list. Wildcards and an endpoint without a podSelector are refused |
 | `trustDomain`, `callers` | Mesh callers admitted on `port` by the AuthorizationPolicy `<name>-callers`, each `{namespace, name}` of a service account; empty renders none |
 | `connectorRoute` | The Connector route hop the service is the upstream of; off while `hop` is empty ([Connector route hop](#connector-route-hop)) |
 | `ingress.enabled`, `ingress.host`, `ingress.className` | Route through the ingress controller |

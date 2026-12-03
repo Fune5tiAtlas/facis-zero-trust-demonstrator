@@ -67,6 +67,17 @@ networkPolicy:
   ingressFrom: []
   # NetworkPolicyEgressRules besides DNS, which is always allowed. Empty denies all other egress.
   egress: []
+# HTTPS to named external hosts (a docked real-world API), off while hosts is empty. Renders a
+# CiliumNetworkPolicy (DNS through Cilium's proxy on dns.ports, toFQDNs on 443) and an Istio
+# ServiceEntry with a REGISTRY_ONLY Sidecar, so the TLS server name is held to the same hosts.
+# endpoints: in-cluster pods to open as well ({namespace, podSelector, port}).
+egressHttps:
+  hosts: []
+  endpoints: []
+  dns:
+    namespace: kube-system
+    podSelector: {k8s-app: kube-dns}
+    ports: [53]
 ingress:
   enabled: false
   className: nginx
