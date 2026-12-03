@@ -29,3 +29,14 @@ The interface and the journey are described in [API dock](../../api-dock.md).
 No cluster, guard or mesh: the journey runs on local services. The demonstrator's long-lived token
 will be a fine-grained personal access token with read-only access to public repositories, mounted
 as the adapter's token file.
+
+## On zone B
+
+Release `ztd-resource` (namespace `ztd-m3-b`) now runs the `cloud-api` adapter on image
+`protected-resource@sha256:b1f70eb8…` with egress to `api.github.com` only (`egressHttps`, DNS on the
+CoreDNS pod port 8053). The token is a fine-grained personal access token with read-only access to
+public repositories, in Secret `protected-resource-cloud-api`. The Resource started, so its
+configuration-time interface check passed against the live API. The hosted Participant's
+`POST /demo` (11:56 UTC) returned `200 RESOURCE_REPORT_RETURNED` with report `CLOUD-PULL-REQUESTS`
+("33 open pull requests on the first page of at most 100"), and the Resource logged
+`"adapter":"cloud-api"` for the request.
