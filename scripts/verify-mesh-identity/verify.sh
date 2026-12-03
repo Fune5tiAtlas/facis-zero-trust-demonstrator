@@ -1707,6 +1707,21 @@ out=$(helm template ztd "$CHART" -f "$ZONE_VALUES" --set-string cni.cilium.versi
 out=$(helm template ztd "$CHART" -f "$CHART/zones/ionos.yaml" 2>&1); rc=$?
 [ $rc -ne 0 ] && grep -q "/networkPolicy/kubeApi/cidrs" <<<"$out"; check $? "the umbrella refuses zones/ionos.yaml alone, on its missing API endpoint addresses (networkPolicy.kubeApi.cidrs)" "$(grep -o "at '/networkPolicy/kubeApi/cidrs'.*" <<<"$out" | head -1)"
 helm template ztd "$CHART" -f "$CHART/zones/ionos.yaml" -f "$CHART/ci/ionos.overlay.yaml" >/dev/null 2>&1; check $? "the umbrella renders zones/ionos.yaml with the overlay ci/ionos.overlay.yaml"
+# zones/ionos.yaml is the demonstrator role in ambient mode: one umbrella render holds the plane
+# namespaces of the ambient mesh (enrolled, the control plane not) and the backends' namespace (its
+# role label, no plane or mesh label).
+out=$(helm template ztd "$CHART" -f "$CHART/zones/ionos.yaml" -f "$CHART/ci/ionos.overlay.yaml" 2>&1 | python3 -c '
+import sys, yaml
+ns = {d["metadata"]["name"]: d["metadata"].get("labels") or {} for d in yaml.safe_load_all(sys.stdin) if d and d.get("kind") == "Namespace"}
+mesh = "istio.io/dataplane-mode"
+ok = (sorted(ns) == ["istio-system", "ztd-data", "ztd-mgmt", "ztd-observability"]
+      and all(ns[n].get(mesh) == "ambient" and "ztd.facis.io/plane" in ns[n] for n in ("ztd-mgmt", "ztd-data"))
+      and mesh not in ns["istio-system"]
+      and ns["ztd-observability"].get("ztd.facis.io/role") == "observability-backends"
+      and not any(k in ns["ztd-observability"] for k in ("ztd.facis.io/plane", mesh, "istio-injection", "istio.io/rev")))
+role, unlabelled = "ztd.facis.io/role", "no mesh or role label"
+print(" ".join(f"{n}({ns[n].get(mesh) or ns[n].get(role) or unlabelled})" for n in sorted(ns)))
+sys.exit(0 if ok else 1)' 2>&1); check $? "the umbrella renders zones/ionos.yaml with the overlay (demonstrator role, ambient mode) with the plane namespaces of the ambient mesh and the backends' namespace together" "$out"
 out=$(helm template ztd "$CHART" -f "$ZONE_VALUES" --set zone.kubernetesVersion=v1.32.0 2>&1); rc=$?
 [ $rc -ne 0 ] && grep -q 'native sidecar' <<<"$out"; check $? "the umbrella refuses sidecar mode below Kubernetes 1.33" "$(grep -o 'mesh.mode sidecar needs.*' <<<"$out")"
 out=$(helm template ztd "$CHART" -f "$ZONE_VALUES" --set cni.cilium.enabled=false 2>&1); rc=$?
