@@ -325,6 +325,38 @@ ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml KUBE_CONTEXT=cluster-admin@Zero
   scripts/install-zone/install.sh plan
 ```
 
+## The IF-01 feed
+
+The ORCE reads the IF-01 v2 security feed (`/v2/snapshot`, `/v2/events`) over HTTPS: it verifies the
+server certificate and sends no client credential. This cluster has no mesh, so the feed bridge runs
+in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README), in
+`ztd-observability`, beside the entry. The route of an event:
+
+1. A producer in a zone writes its IF-01 line to stdout; the zone's node collector reads it from the
+   pod's log file and keeps the line verbatim as the record's body.
+2. The collector exports it over mutual TLS to the entry's listener of its zone (zone A 4317, zone B
+   4417). The entry sets the record's `zone` from the listener and writes it to
+   `/var/lib/ztd-logs/<zone>.jsonl` on the volume `otel-entry-logs`.
+3. The forwarder, a container of the bridge's pod, reads those files (backups oldest first, then the
+   current file), keeps each event whose `source` is approved for the zone of its file
+   (`forwarder.zones`), and posts it to the bridge's `/ingest` on the pod's loopback. An event claiming
+   another zone's producer, or from a source approved nowhere, is refused and counted.
+4. Envoy in the same pod terminates TLS 1.3 with a certificate from the chart's own cert-manager CA
+   and passes only `GET` of the feed's paths to the bridge. The NetworkPolicy admits the ORCE's pods
+   (`tlsProxy.readers`: namespace `xfsc-orce-dev` and the ORCE's pod labels) to port 8443, and no
+   egress.
+5. The ORCE reads `https://ztd-feed-bridge.ztd-observability.svc:8443` with the CA's `ca.crt` among
+   its trusted CAs.
+
+The bridge keeps its state in memory. A restart of the pod starts it empty, and the forwarder fills it
+again from the oldest file the entry still retains. A run older than the retained files is gone, and
+a run beyond the bridge's budget is answered 410.
+
+Proved on kind (`scripts/verify-if01-central-feed/kind.sh`,
+[evidence](../evidences/if01-central-feed-kind-2026-12-03/README.md)). Not installed on this cluster
+yet: it waits for the entry, and the ORCE's pod labels in `xfsc-orce-dev` are still to be read from
+that release.
+
 ## Teardown
 
 ```bash
