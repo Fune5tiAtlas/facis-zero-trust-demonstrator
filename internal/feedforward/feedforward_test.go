@@ -41,35 +41,90 @@ func events(source, run string, n int) []string {
 	return strings.Split(strings.TrimSpace(buf.String()), "\n")
 }
 
-// record is one record line of the entry's file: the bodies as log records of one resource.
+// record is one record line of the entry's file as the node collector stamps it: the bodies as log
+// records of one resource.
 func record(zone, namespace string, bodies ...string) string {
+	attrs := [][2]string{{"k8s.namespace.name", namespace}, {StampKey, StampValue}}
+	if zone != "" {
+		attrs = append(attrs, [2]string{"zone", zone})
+	}
+	return resource(attrs, bodies...)
+}
+
+// resource is one record line of the entry's file: the bodies as log records of one resource with
+// these string attributes, in order.
+func resource(attributes [][2]string, bodies ...string) string {
 	str := func(s string) map[string]any { return map[string]any{"stringValue": s} }
 	var lrs []any
 	for _, b := range bodies {
 		lrs = append(lrs, map[string]any{"timeUnixNano": "1796292000123456789", "body": str(b)})
 	}
-	attrs := []any{map[string]any{"key": "k8s.namespace.name", "value": str(namespace)}}
-	if zone != "" {
-		attrs = append(attrs, map[string]any{"key": "zone", "value": str(zone)})
+	var attrs []any
+	for _, kv := range attributes {
+		attrs = append(attrs, map[string]any{"key": kv[0], "value": str(kv[1])})
 	}
 	raw, _ := json.Marshal(map[string]any{"resourceLogs": []any{map[string]any{
 		"resource": map[string]any{"attributes": attrs}, "scopeLogs": []any{map[string]any{"scope": map[string]any{}, "logRecords": lrs}}}}})
 	return string(raw) + "\n"
 }
 
-func TestTheCollectorsRecordYieldsTheProducersLineVerbatim(t *testing.T) {
-	// One record line of the pinned collector (0.162.0): the node collector's filelog and json_parser
-	// operators, and the entry's zone transform and file exporter, as configured in this repository.
-	line, err := os.ReadFile("testdata/collector-0.162.0-zone-a.jsonl")
+func TestTheCollectorsRecordsPassOnlyWhenReadFromAPodsLogFile(t *testing.T) {
+	// The entry's file of zone A as the pinned collector (0.162.0) wrote it, with the rendered
+	// pipelines of this repository chained as on the route (scripts/verify-if01-central-feed/stamp.sh):
+	// line 1, three guard-a events pushed over OTLP to the zone gateway, each claiming namespace
+	// ztd-data (one with ztd.source=collector, one with it twice and the namespace twice, one without);
+	// line 2, a guard-a event the node collector read from a pod's log file in ztd-data.
+	raw, err := os.ReadFile("testdata/collector-0.162.0-zone-a.jsonl")
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, refused, err := approvals(t, "zone-a=guard-a@ztd-data").Extract("zone-a", bytes.TrimSpace(line))
-	if err != nil || len(refused) != 0 || len(got) != 1 {
-		t.Fatalf("events %d, refused %v, err %v", len(got), refused, err)
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	if len(lines) != 2 {
+		t.Fatalf("%d lines", len(lines))
 	}
-	if !bytes.HasPrefix(got[0], []byte(`{"version":2,"run_id":"run-1","seq":0,"ts":"2026-12-03T10:00:00.123Z","source":"guard-a"`)) {
+	a := approvals(t, "zone-a=guard-a@ztd-data")
+	got, refused, err := a.Extract("zone-a", lines[0])
+	if err != nil || len(got) != 0 || len(refused) != 3 {
+		t.Fatalf("pushed: events %q, refused %v, err %v", got, refused, err)
+	}
+	for _, r := range refused {
+		if r.Reason != Unstamped || r.Source != "guard-a" {
+			t.Fatalf("pushed: refused %+v", r)
+		}
+	}
+	got, refused, err = a.Extract("zone-a", lines[1])
+	if err != nil || len(refused) != 0 || len(got) != 1 {
+		t.Fatalf("read from the log file: events %d, refused %v, err %v", len(got), refused, err)
+	}
+	if !bytes.HasPrefix(got[0], []byte(`{"version":2,"run_id":"stamp-node","seq":0,"ts":"2026-12-03T10:00:00.000Z","source":"guard-a"`)) {
 		t.Fatalf("event %s", got[0])
+	}
+}
+
+func TestARecordWithoutTheCollectorsStampIsRefused(t *testing.T) {
+	a := approvals(t, "zone-a=guard-a@ztd-data,verification")
+	guardA, verif := events("guard-a", "ra", 1)[0], events("verification", "rv", 1)[0]
+	ns, zone := [2]string{"k8s.namespace.name", "ztd-data"}, [2]string{"zone", "zone-a"}
+	stamp := [2]string{StampKey, StampValue}
+	for _, c := range []struct {
+		name  string
+		attrs [][2]string
+		body  string
+	}{
+		{"no stamp", [][2]string{ns, zone}, guardA},
+		{"no stamp, approved from any namespace", [][2]string{zone}, verif},
+		{"stamped workload", [][2]string{ns, zone, {StampKey, "workload"}}, guardA},
+		{"stamp twice", [][2]string{stamp, ns, zone, stamp}, guardA},
+		{"workload stamp, then the collector's", [][2]string{{StampKey, "workload"}, ns, zone, stamp}, guardA},
+		{"namespace twice", [][2]string{{"k8s.namespace.name", "ztd-apps"}, ns, zone, stamp}, guardA},
+		{"zone twice", [][2]string{ns, zone, stamp, zone}, guardA},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			got, refused, err := a.Extract("zone-a", []byte(strings.TrimSpace(resource(c.attrs, c.body))))
+			if err != nil || len(got) != 0 || len(refused) != 1 || refused[0].Reason != Unstamped {
+				t.Fatalf("want %s, got %q, refused %v, err %v", Unstamped, got, refused, err)
+			}
+		})
 	}
 }
 
@@ -231,14 +286,15 @@ func TestOnlyApprovedEventsReachTheBridgeAndRefusalsAreCounted(t *testing.T) {
 	a := events("guard-a", "run-a", 3)
 	r.append("zone-a.jsonl", record("zone-a", "ztd-data", a[0], a[1])+record("zone-a", "ztd-data", a[2]))
 	r.append("zone-b.jsonl", record("zone-b", "ztd-data", events("guard-a", "impostor", 1)[0], events("connector-b", "unapproved", 1)[0]))
+	r.append("zone-a.jsonl", resource([][2]string{{"k8s.namespace.name", "ztd-data"}, {"zone", "zone-a"}, {StampKey, "workload"}}, events("guard-a", "pushed", 1)[0]))
 	f := r.forwarder()
 	r.cycle(f)
 	want(t, r.seqs("run-a"), 3)
-	if r.seqs("impostor") != nil || r.seqs("unapproved") != nil {
+	if r.seqs("impostor") != nil || r.seqs("unapproved") != nil || r.seqs("pushed") != nil {
 		t.Fatal("a refused event reached the bridge")
 	}
 	c := f.Counts()
-	if c.Accepted != 3 || c.Refused[ZoneMismatch] != 1 || c.Refused[UnapprovedSource] != 1 {
+	if c.Accepted != 3 || c.Refused[ZoneMismatch] != 1 || c.Refused[UnapprovedSource] != 1 || c.Refused[Unstamped] != 1 {
 		t.Fatalf("counters %+v", c)
 	}
 }

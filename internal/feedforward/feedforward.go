@@ -8,8 +8,16 @@
 // event is a record whose body is the producer's JSON line, kept verbatim by the zone's node
 // collector; the forwarder posts that line as it is, so its ts, run_id and seq are the producer's.
 //
-// An event is posted only when its source is approved for the zone of the file it was found in:
+// An event is posted only from a record the zone's node collector read from a pod's log file, and
+// only when its source is approved for the zone of the file it was found in and, where the approval
+// names one, for the namespace of that pod:
 //
+//   - unstamped: the record's resource does not carry ztd.source=collector exactly once, or carries
+//     zone or k8s.namespace.name more than once. The node collector stamps what it reads from the
+//     pods' log files on its node, whose namespace, pod and container come from the file's path; the
+//     zone gateway's OTLP logs pipeline, open to every data-plane workload, removes any ztd.source a
+//     client sent and sets workload (deployment/helm/values/otel-node.yaml, otel-gateway.yaml). So a
+//     workload cannot push a record that claims another pod's namespace and passes;
 //   - zone_attribute_mismatch: the record's resource zone is not the file's zone;
 //   - zone_mismatch: the source is approved for another zone only (an event claiming that zone);
 //   - unapproved_source: the source is approved for no zone;
@@ -55,6 +63,14 @@ const (
 	ZoneMismatch          = "zone_mismatch"
 	UnapprovedSource      = "unapproved_source"
 	NamespaceMismatch     = "namespace_mismatch"
+	Unstamped             = "unstamped"
+)
+
+// Stamp is the resource attribute, and its value, of a record read from a pod's log file by the
+// zone's node collector.
+const (
+	StampKey   = "ztd.source"
+	StampValue = "collector"
 )
 
 // Approvals is, per zone, the approved sources and the namespace each must come from ("" for any).
@@ -133,18 +149,26 @@ func (a Approvals) Extract(zone string, line []byte) (events [][]byte, refused [
 		return nil, nil, err
 	}
 	for _, rl := range req.ResourceLogs {
-		var resZone, ns string
+		// A client can send a key twice, and the collectors' set overwrites the first only: a key read
+		// here more than once makes the record unstamped, whatever its values.
+		var resZone, ns, stamp string
+		seen := map[string]int{}
 		for _, at := range rl.Resource.Attributes {
-			if at.Value.StringValue == nil {
-				continue
+			seen[at.Key]++
+			v := ""
+			if at.Value.StringValue != nil {
+				v = *at.Value.StringValue
 			}
 			switch at.Key {
 			case "zone":
-				resZone = *at.Value.StringValue
+				resZone = v
 			case "k8s.namespace.name":
-				ns = *at.Value.StringValue
+				ns = v
+			case StampKey:
+				stamp = v
 			}
 		}
+		stamped := stamp == StampValue && seen[StampKey] == 1 && seen["zone"] <= 1 && seen["k8s.namespace.name"] <= 1
 		for _, sl := range rl.ScopeLogs {
 			for _, lr := range sl.LogRecords {
 				if lr.Body.StringValue == nil {
@@ -160,7 +184,9 @@ func (a Approvals) Extract(zone string, line []byte) (events [][]byte, refused [
 					continue
 				}
 				reason := ""
-				if resZone != zone {
+				if !stamped {
+					reason = Unstamped
+				} else if resZone != zone {
 					reason = ZoneAttributeMismatch
 				} else {
 					reason = a.check(zone, ev.Source, ns)
