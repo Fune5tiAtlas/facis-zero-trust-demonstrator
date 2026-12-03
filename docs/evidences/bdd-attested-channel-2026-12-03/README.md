@@ -54,6 +54,10 @@ missing, a tampered call in an echo log, a channel without its TRAIN entry).
   stand-ins. Their own limits are in their READMEs. No zone runs the attested channel yet.
 - The cluster rows decide from records of earlier runs; they rerun nothing on a cluster. A cluster
   job reruns them by pointing the two variables at the directories of a fresh run.
+- [Specification changes](../../specifications.md) lists ZT-31 with ZT-26, ZT-25 and ZT-35 under "the
+  zones joined by the attested channel", closed once the composition runs on the zones. The Annex
+  wording of ZT-31 (signature, supporting information, exporter binding, refusals) is what this row
+  decides; whether that entry also holds ZT-31 open until the rollout is open.
 - G4 asks for the zones. Whether these kind runs are accepted for G4, as ZT-19 was accepted on the
   component for M3, is open.
 - Five full runs of `go test ./internal/atls` on this busy workstation: three passed, one failed
