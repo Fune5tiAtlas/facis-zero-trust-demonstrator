@@ -549,7 +549,7 @@ under the destination's AuthorizationPolicy, every hop is admitted by a NetworkP
 | zone A caller → zone gateway | `spiffe://zone-a.trust.invalid/ns/ztd-data/sa/backend` | `ztd-connector-gateway.ztd-data`, 8080 (HTTP) | `ztd-connector-gateway-callers` (that principal, port 8080) | `ztd-connector-gateway-callers` ingress from the caller's pods (`app.kubernetes.io/name: backend`); `allow-intra-plane` |
 | zone gateway → zone B entry | `ztd-connector-gateway` (TLS client; verifies the entry's CA and its address) | the zone B entry's address, 443 | none: outside the mesh | `ztd-connector-gateway-peer` (CiliumNetworkPolicy): the gateway's service account to that address and port only |
 | outside → zone B entry | any client the entry's `sourceRanges` admit (TLS, server-authenticated) | `ztd-edge.ztd-m3-b`, 443 → 8443 | `ztd-edge-public` (port 8443; mutual TLS off on that port only, `ztd-edge-tls`) | `ztd-edge-entry` ingress from `sourceRanges` on 8443 |
-| entry → Participant backend | `spiffe://zone-b.trust.invalid/ns/ztd-m3-b/sa/ztd-edge` | `ztd-participant.ztd-m3-b`, 8080 | `ztd-participant-identities` (that principal) | `ztd-edge-upstream` egress, `ztd-participant` ingress from the entry's pods |
+| entry → Participant backend | `spiffe://zone-b.trust.invalid/ns/ztd-m3-b/sa/ztd-edge` | `ztd-participant.ztd-m3-b`, 8080 | zone B's own `ztd-participant-identities` (that principal); released from `deployment/helm/application-service` with `connectorRoute`, the `-entry` AuthorizationPolicy (`ztd-participant-entry`, that principal, port 8080) | `ztd-edge-upstream` egress; zone B's own `ztd-participant` ingress from the entry's pods, or, from the chart, the `-entry` NetworkPolicy (`ztd-participant-entry`, ingress from the entry's pods on 8080) |
 | Participant backend → guard | `.../ns/ztd-m3-b/sa/ztd-participant` | `ztd-guard.ztd-m3-b`, 8080, `POST /demo` | `ztd-guard-caller` | `ztd-participant` egress, `ztd-guard-guard-path` ingress |
 | guard → protected resource | `.../ns/ztd-m3-b/sa/ztd-guard` | `ztd-protected-resource.ztd-m3-b`, 8080, `POST /demo` | `ztd-protected-resource-caller` | `ztd-guard-guard-path` egress, `ztd-protected-resource-guard-path` ingress (the guard only) |
 
@@ -591,17 +591,23 @@ egress: the A → B direction only, in six hops.
 | 3 | attested egress → zone B's attested ingress (`gateway-to-peer`) | `spiffe://zone-a/gateway` (zone PKI certificate, mutual attestation through cmcd) | zone B's attested ingress address, 443 | none: outside the mesh | `ztd-atls-gateway-peer` (CiliumNetworkPolicy): the account `atls-gateway` and the egress role to that address and port only | none |
 | 4 | outside → attested ingress (`outside-to-entry`) | the peer's attested egress, checked for `spiffe://zone-a/gateway` | `ztd-atls-gateway-ingress.ztd-m3-b`, 443 → 8443 (`tcp-atls`) | `ztd-atls-gateway-public` (mesh mutual TLS off on that port only, `ztd-atls-gateway-tls`) | `ztd-atls-gateway-entry` from `sourceRanges` | none |
 | 5 | attested ingress → zone B entry (`entry-to-upstream` on the attested side, `channel-to-entry` on the entry's) | `spiffe://zone-b.trust.invalid/ns/ztd-m3-b/sa/atls-gateway`; the bytes, intact, are the zone gateway's TLS | `ztd-edge.ztd-m3-b`, 8443 (`https`, ClusterIP), mesh mutual TLS STRICT | `ztd-edge-channel` (that principal, no HTTP field) | `ztd-atls-gateway-upstream` egress, `ztd-edge-entry` ingress from the attested ingress's pods | sidecar |
-| 6 | entry → Participant backend (`entry-to-upstream`) | `.../ns/ztd-m3-b/sa/ztd-edge` | `ztd-participant.ztd-m3-b`, 8080 | `ztd-participant-identities` (zone B's own, unchanged) | `ztd-edge-upstream` | sidecar |
+| 6 | entry → Participant backend (`entry-to-upstream`) | `.../ns/ztd-m3-b/sa/ztd-edge` | `ztd-participant.ztd-m3-b`, 8080 | `ztd-participant-identities` (zone B's own, unchanged); from the chart, `ztd-participant-entry` AuthorizationPolicy | `ztd-edge-upstream` egress; from the chart, `ztd-participant-entry` NetworkPolicy ingress. The hop is carried by `ztd-edge-upstream` and, when the Participant is released from `deployment/helm/application-service` with `connectorRoute`, by its `<name>-entry` NetworkPolicy and AuthorizationPolicy | sidecar |
 
 The entry decides on the zone gateway's client certificate as without the channel, the TRAIN allow
 list (ZT-18) included ([TRAIN allow list](connector.md#train-allow-list-of-the-zone-entry-zt-18));
 the attested gateways' checks come on top. Zone A's zone gateway has no lane out of the cluster: its
 one lane is to the attested egress pods, and the attested egress's lane out selects its role, so the
 ingress pods of the same account get none. Zone B's public address is the attested ingress's;
-`ztd-edge` has none. Hops 2 and 5 are each opened by two releases, and both name the same owner:
-`scripts/ci/check-policy-l7-owner.sh` renders both charts of each zone together
-(`deployment/helm/ztd/ci/composition/`) and fails a path with two owners or a channel mode that
-renders a hop out of the mesh; `scripts/ci/check-policy-addresses.sh` excuses no address in a channel
+`ztd-edge` has none. Hops 2, 5 and 6 are each opened by two releases, and both name the same owner:
+`scripts/ci/check-policy-l7-owner.sh` renders the releases of each zone together
+(`deployment/helm/ztd/ci/composition/`; zone B's includes the Participant from
+`deployment/helm/application-service`) and fails a path with two owners or a channel mode that
+renders a hop out of the mesh. Two rules are one path when namespace and port are equal and, at each
+end, one plain label selector contains the other, as the Participant's `-entry` (name and instance) and
+`ztd-edge-upstream` (name) do; other selectors only when equal. Only the repository's chart carries
+hop 6 on the Participant's side: zone B's own Participant policies (`ztd-participant-identities` and
+its `ztd-participant` lane) are deployed by the zone, not rendered from this repository, and not
+checked; the composition's Participant is a CI stand-in. `scripts/ci/check-policy-addresses.sh` excuses no address in a channel
 mode. Each gateway leaves one record per request: the zone gateway's access record (`peer`, the
 entry's server name), the two attested gateways' channel decisions, and the entry's record. The proof
 on two kind zones is `scripts/verify-connector-channel/` (its README; record

@@ -22,8 +22,21 @@ on failure), each waiting on the previous:
 | 10 | `otel-gateway` | the management namespace | `opentelemetry-collector` 0.176.1 | `deployment/helm/values/otel-gateway.yaml` + derived values |
 | 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
-The umbrella creates every namespace the later releases install into; the lifecycle step never
-creates one. `ztd-openbao` and the zone gateway come after istiod and the registration rule of
+The umbrella creates the plane namespaces the later releases install into; the lifecycle step never
+creates one, and the installer creates only the umbrella's release namespace (`ztd-system`) and
+`gatekeeper-system`. A namespace the zone owns, such as the attested gateway's `atlsGateway.namespace`
+(`ztd-m3-b` on zone B, where the umbrella renders the gateway's lanes even with `atlsGateway.install:
+false`), is created by the zone's operator before the install, with the zone's mesh label (zone B,
+`mesh.mode: sidecar`: `istio-injection: enabled`, or `istio.io/rev: <mesh.revision>`) and a plane label
+`ztd.facis.io/plane`, so that its pods run a sidecar with an SVID under the zone's STRICT mutual TLS;
+`install` checks only that it exists. After rendering and before it changes
+the cluster, `install` checks every namespace the run's releases write into: each must exist, or be a
+`Namespace` of the umbrella rendered in the same run. Otherwise it stops, naming the namespace and the
+release, and changes nothing (`gateway-namespace_test.sh`); a name that is not a DNS label stops it
+the same way before it reaches kubectl. Each namespace is looked up once; a lookup
+that fails for another reason than a missing namespace (no permission, a timeout) stops the run with
+kubectl's error. The umbrella's release namespace is exempt only when the umbrella (`ztd`, or
+`ztd-demonstrator` in the demonstrator role) is in the run, which then creates it. `ztd-openbao` and the zone gateway come after istiod and the registration rule of
 `zone-policy`, so their pods are created with a sidecar, a SPIRE entry and an SVID
 (`docs/secrets.md`). The two telemetry releases (the node collectors and the zone gateway,
 `docs/adr/0017-central-observability-backends.md`) export to the demonstrator cluster's entry with
@@ -45,9 +58,9 @@ and the same material does not; with `ATTESTATION_MATERIAL`, installing one of `
 are already running. Without `ATTESTATION_MATERIAL`, `install` takes the material already in the zone
 as it is, without verifying it again: it says what the Secret records, and stops before
 `ztd-estserver` when the Secret or the metadata ConfigMap is missing (it prints the command), cannot be
-read, was delivered for another zone or has passed the end of its validity. The installer creates two namespaces: the umbrella's release namespace, `ztd-system`, which holds
-the release record and its verification job, and, for release 11, `gatekeeper-system`, Gatekeeper's
-own. Release 11 renders the admission policy (constraint templates, constraints, exemptions) only where
+read, was delivered for another zone or has passed the end of its validity. The installer creates two namespaces, both before its first release: the umbrella's release
+namespace, `ztd-system`, which holds the release record and its verification job, when the umbrella is
+in the run, and, when release 11 is, `gatekeeper-system`, Gatekeeper's own. Release 11 renders the admission policy (constraint templates, constraints, exemptions) only where
 the zone file leaves `admission.policy.managedBy` at `helm` (kind, IONOS); on zone A and zone B
 (`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11, its stages, and the adoption of an admission stack that `scripts/admission/install.sh`
 installed (`ADMISSION_ADOPT=1`) are described in

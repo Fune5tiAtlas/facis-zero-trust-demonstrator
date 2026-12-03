@@ -29,6 +29,24 @@ identity:
 # every caller.
 trustDomain: ""
 callers: []   # - {namespace: ztd-data, name: ztd-edge}
+# The Connector route hop this service is the upstream of (docs/architecture.md, Zero Trust Connector
+# routing); off while hop is empty. Set, it renders two more policies, both named <name>-entry and
+# annotated with the route, the hop and the hop's L7 owner (derived from the hop, never a value): a
+# NetworkPolicy admitting `from` on `port` (Ingress only) and an AuthorizationPolicy admitting
+# `principal` (<trustDomain>/ns/<namespace>/sa/<serviceAccount>, Istio's form) on `port`. They open access,
+# adding to networkPolicy.ingressFrom and <name>-callers, so `principal` must be one of `callers` and in
+# the release namespace. The only hop accepted is entry-to-upstream (owner sidecar): the service behind
+# the Participant's entry, ztd-edge. The NetworkPolicy <name> and <name>-callers carry no hop.
+connectorRoute:
+  hop: ""
+  # The route the hop belongs to: ingress, the route of the entry's side (connector-gateway).
+  route: ingress
+  # A bare podSelector peer by a non-empty matchLabels only: the entry's pods in the release namespace,
+  # e.g. {podSelector: {matchLabels: {app.kubernetes.io/name: ztd-edge}}}. An empty selector and
+  # matchExpressions (DoesNotExist, NotIn or Exists can match every pod of the namespace) are refused.
+  from: {}
+  # The entry's mesh identity, one of `callers`: {namespace: <release namespace>, serviceAccount: ztd-edge}.
+  principal: {}
 podAnnotations: {}
 nodeSelector: {}
 # NAME: {name: existing-secret, key: secret-key}; values never contain credentials.
