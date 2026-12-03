@@ -35,7 +35,7 @@ RUN set -eux; \
         -X helm.sh/helm/v4/internal/version.gitTreeState=clean" \
       -o /out/helm ./cmd/helm
 
-FROM ecofacis/xfsc-orce:2.0.13@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80 AS orce
+FROM ecofacis/xfsc-orce:2.0.15@sha256:cd1ca5f52fb3f907daebc5e1de0dc2032b14d1541b246cedde79b03a47a30973 AS orce
 
 ARG KUBECTL_VERSION=v1.35.10
 ARG KUBECTL_SHA256=c49a28f1f4efc4d475ed05f47f2ce8e563bf7bef69ed77fe1b924ea6d83b6327
@@ -49,14 +49,13 @@ RUN set -eux; \
     install -m 0755 kubectl /usr/local/bin/kubectl; \
     rm -f /tmp/kubectl; \
     apk upgrade --no-cache; \
-    # Alpine 3.21 has no fixed jq (CVE-2025-48060); take 1.8.2 from the 3.22 repository. The build
-    # fails if that changes any other package; lifecycle.sh depends on jq.
-    before="$(apk info -v)"; \
-    apk add --no-cache --repository https://dl-cdn.alpinelinux.org/alpine/v3.22/main jq=1.8.2-r0; \
-    after="$(apk info -v)"; \
-    [ -n "$before" ]; [ -n "$after" ]; \
-    [ "$(printf '%s\n' "$before" | grep -v '^jq-[0-9]' | sort)" = "$(printf '%s\n' "$after" | grep -v '^jq-[0-9]' | sort)" ]; \
+    # lifecycle.sh depends on jq; the Alpine 3.23 base ships the fixed 1.8.2 (CVE-2025-48060).
+    apk info -e jq; \
     rm -rf /usr/local/bin/filebrowser /data/filebrowser; \
+    # The upstream image also copies in a Docker engine (not an Alpine package) that nothing in ORCE
+    # uses; it goes, with its vulnerable Go binaries.
+    rm -rf /usr/bin/docker /usr/bin/dockerd /usr/bin/docker-proxy /usr/bin/containerd \
+           /usr/bin/containerd-shim-runc-v2 /usr/bin/runc /usr/libexec/docker; \
     # The upstream demo flows carry a live cloud API token, and their encrypted credentials ship
     # with the key that decrypts them (.config.runtime.json). This image loads its own flow file,
     # and ORCE generates a fresh runtime key at first start. Upstream sessions, user settings and

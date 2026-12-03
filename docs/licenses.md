@@ -21,7 +21,7 @@ licence.
 
 | Component | Version | Licence | Where |
 |---|---|---|---|
-| ORCE (upstream image `ecofacis/xfsc-orce`) and Node-RED | 2.0.13 / 4.0.9 | Apache-2.0 | base of the ORCE image, `deployment/docker/orce` |
+| ORCE (upstream image `ecofacis/xfsc-orce`) and Node-RED | 2.0.15 / 4.0.9 | Apache-2.0 | base of the ORCE image, `deployment/docker/orce` |
 | Helm | v4.3.2 (ORCE image), v4.3.0 (chart QA in CI) | Apache-2.0 | inside the ORCE image, and chart QA in CI |
 | kubectl | v1.35.10 | Apache-2.0 | inside the ORCE image |
 | `pause` image (Kubernetes) | pinned by digest | Apache-2.0 | the lifecycle fixture chart (test data) |
