@@ -15,7 +15,7 @@ A participant zone, or the demonstrator cluster in ambient mode (ADR-0018); the 
 cluster without a mesh has no planes.
 */ -}}
 {{- $hbone := eq .Values.mesh.mode "ambient" }}
-{{- if or (ne (include "ztd.role" .) "demonstrator") (ne (toString .Values.mesh.mode) "none") }}
+{{- if include "ztd.hasPlanes" . }}
 {{- range .Values.intraPlanePairs }}
 {{- $fromNs := include "ztd.endpointNamespace" (dict "root" $ "endpoint" .from) }}
 {{- $toNs := include "ztd.endpointNamespace" (dict "root" $ "endpoint" .to) }}
