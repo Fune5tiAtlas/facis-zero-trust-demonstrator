@@ -682,12 +682,19 @@ jobs:
               if len(found) != 1:
                   sys.exit(f"ambient render: zone-policy renders {len(found)} {kind} {name}")
               return found[0]
-          kinds = sorted({x["kind"] for x in zp})
-          if kinds != ["AuthorizationPolicy", "PeerAuthentication", "Telemetry", "ValidatingAdmissionPolicy", "ValidatingAdmissionPolicyBinding"]:
-              sys.exit(f"ambient render: zone-policy renders {kinds}")
-          vaps = sorted(x["metadata"]["name"] for x in zp if x["kind"] == "ValidatingAdmissionPolicy")
-          if vaps != ["l7-owner-is-the-mesh", "no-sidecar-in-planes"]:
-              sys.exit(f"ambient render: zone-policy's admission policies are {vaps}")
+          # Exactly these objects: the pairs' allow rules (one per allow-matrix row), the lane-port
+          # DENY, the default deny, STRICT, the denial log and the two admission policies.
+          pairs = sorted(("AuthorizationPolicy", "allow-" + r) for r in ("atls-gateway-to-cmcd", "atls-gateway-to-tcr",
+                         "backend-to-verification-service", "pdp-adapter-to-tsa", "workloads-to-otel-collector"))
+          want = sorted(pairs + [("AuthorizationPolicy", "default-deny"), ("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector"),
+                                 ("PeerAuthentication", "default"), ("Telemetry", "mesh-default"),
+                                 ("ValidatingAdmissionPolicy", "l7-owner-is-the-mesh"), ("ValidatingAdmissionPolicy", "no-sidecar-in-planes"),
+                                 ("ValidatingAdmissionPolicyBinding", "l7-owner-is-the-mesh"),
+                                 ("ValidatingAdmissionPolicyBinding", "l7-owner-is-the-mesh-clusterwide"),
+                                 ("ValidatingAdmissionPolicyBinding", "no-sidecar-in-planes")])
+          got = sorted((x["kind"], x["metadata"]["name"]) for x in zp)
+          if got != want:
+              sys.exit(f"ambient render: zone-policy renders {got}")
           if [x for x in zp if x["kind"] == "PeerAuthentication"][0]["spec"]["mtls"]["mode"] != "STRICT":
               sys.exit("ambient render: the PeerAuthentication is not STRICT")
           ap = named("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector")
