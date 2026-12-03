@@ -56,7 +56,10 @@ d, w = sys.argv[1], sys.argv[2]
 def docs(name):
     return [x for x in yaml.safe_load_all(open(os.path.join(d, name + ".yaml"))) if x]
 ns = [x for x in docs("ztd") if x["kind"] == "Namespace"]
-vap = [x for x in docs("zone-policy") if x["kind"].startswith("ValidatingAdmissionPolicy")]
+# The no-sidecar policy and its binding only: zone-policy also renders the L7 owner rule, which
+# matches Cilium's kinds and is not what this job tests.
+vap = [x for x in docs("zone-policy") if x["kind"].startswith("ValidatingAdmissionPolicy")
+       and x["metadata"]["name"] == "no-sidecar-in-planes"]
 sas, shapes = [], []
 for rel in ("istiod", "istio-cni", "ztunnel"):
     for x in docs(rel):
