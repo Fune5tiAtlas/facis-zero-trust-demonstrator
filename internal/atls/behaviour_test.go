@@ -375,19 +375,20 @@ func TestConfigValidation(t *testing.T) {
 	})
 }
 
-// 5.5 A warn verdict is refused as not attested, and the connection is closed.
+// 5.5 A warn verdict is refused as not attested. The refusing end tells its peer the attestation
+// failed (ZT-32), so neither end keeps a channel.
 func TestWarnVerdictRefused(t *testing.T) {
 	f := newFixture(t)
 	t.Run("server judges warn", func(t *testing.T) {
 		ln := listen(t, atlstest.ForceVerdict(f.b.Config(t, f.a), "warn"))
 		acc := acceptOne(ln, 15*time.Second)
 		cli, err := dial(t, ln.Addr().String(), f.a.Config(t, f.b))
-		if err != nil {
-			t.Fatalf("client side: %v", err) // CMC reports success to the client
+		if cli != nil {
+			_ = cli.Close()
+			t.Fatal("the client got a channel from a server that refused it")
 		}
-		defer func() { _ = cli.Close() }()
+		assertRefusal(t, err, atls.ErrNotAttested)
 		assertRefusal(t, (<-acc).err, atls.ErrNotAttested)
-		expectClosed(t, cli)
 	})
 	t.Run("client judges warn", func(t *testing.T) {
 		ln := listen(t, f.b.Config(t, f.a))
@@ -395,11 +396,11 @@ func TestWarnVerdictRefused(t *testing.T) {
 		_, err := dial(t, ln.Addr().String(), atlstest.ForceVerdict(f.a.Config(t, f.b), "warn"))
 		assertRefusal(t, err, atls.ErrNotAttested)
 		srv := <-acc
-		if srv.err != nil {
-			t.Fatalf("server side: %v", srv.err)
+		if srv.conn != nil {
+			_ = srv.conn.Close()
+			t.Fatal("the server got a channel from a client that refused it")
 		}
-		defer func() { _ = srv.conn.Close() }()
-		expectClosed(t, srv.conn)
+		assertRefusal(t, srv.err, atls.ErrNotAttested)
 	})
 }
 
@@ -498,12 +499,13 @@ func TestPeerVerifierRejects(t *testing.T) {
 		if seen.Verdict != atls.VerdictSuccess || seen.PeerID != certFingerprint(f.b.Cert) {
 			t.Fatalf("verifier saw %+v", seen)
 		}
+		// The dialer told the server its attestation failed (ZT-32): no channel at either end.
 		srv := <-acc
-		if srv.err != nil {
-			t.Fatal(srv.err)
+		if srv.conn != nil {
+			_ = srv.conn.Close()
+			t.Fatal("the server got a channel from a client that refused it")
 		}
-		defer func() { _ = srv.conn.Close() }()
-		expectClosed(t, srv.conn)
+		assertRefusal(t, srv.err, atls.ErrNotAttested)
 	})
 	t.Run("listener", func(t *testing.T) {
 		sc := f.b.Config(t, f.a)
@@ -511,16 +513,16 @@ func TestPeerVerifierRejects(t *testing.T) {
 		ln := listen(t, sc)
 		acc := acceptOne(ln, 15*time.Second)
 		cli, err := dial(t, ln.Addr().String(), f.a.Config(t, f.b))
-		if err != nil {
-			t.Fatal(err)
+		if cli != nil {
+			_ = cli.Close()
+			t.Fatal("the client got a channel from a server that refused it")
 		}
-		defer func() { _ = cli.Close() }()
+		assertRefusal(t, err, atls.ErrNotAttested)
 		err = (<-acc).err
 		assertRefusal(t, err, atls.ErrPeerRejected)
 		if !errors.Is(err, errTrust) {
 			t.Fatal("the verifier's error is not inspectable")
 		}
-		expectClosed(t, cli)
 	})
 }
 

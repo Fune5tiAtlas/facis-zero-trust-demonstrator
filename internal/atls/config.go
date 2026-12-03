@@ -314,6 +314,7 @@ func (p *prepared) connTLS(rec *recorder) *tls.Config {
 				return err
 			}
 		}
+		rec.setLeaf(cs.PeerCertificates[0])
 		return nil
 	}
 	return cfg
