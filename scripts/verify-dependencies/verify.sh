@@ -223,6 +223,6 @@ check $? "every object labelled $PART removed" "${left:-none left}"
 } | jq . >"$EVID/environment.json"
 grep -E '^- (PASS|\*\*FAIL\*\*)' "$OUT" | sed 's/\*\*//g' >"$EVID/verdict.txt"
 if [ "$failures" -eq 0 ]; then echo "verdict: all checks passed" >>"$EVID/verdict.txt"; else echo "verdict: $failures failed" >>"$EVID/verdict.txt"; fi
-for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/responses/*.json; do proof_mask "$f"; done
+for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/responses/*.json; do proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"; done
 echo "$EVID"
 proof_exit
