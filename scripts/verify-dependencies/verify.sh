@@ -52,12 +52,10 @@ if [ -n "$(k get pods,serviceaccounts,networkpolicies -A -l "$PART" -o name 2>/d
   echo "$PROOF_NAME: refusing to start: objects labelled $PART remain from an earlier run" >&2; exit 125
 fi
 
-created=()
+# Every object of the run carries the label; the cleanup deletes by it.
 cleanup() {
   trap '' INT TERM
-  local o
-  for o in "${created[@]}"; do k delete "$o" --ignore-not-found --wait=false >/dev/null 2>&1; done
-  k delete pods -A -l "$PART" --ignore-not-found --timeout=120s >/dev/null 2>&1
+  k delete pods,networkpolicies,serviceaccounts -A -l "$PART" --ignore-not-found --timeout=120s >/dev/null 2>&1
 }
 trap cleanup EXIT
 apply() { k apply -f - >/dev/null; }
@@ -95,7 +93,6 @@ spec:
     command: [sleep, "1700"]
     securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
 EOF
-created+=("pod/$pod -n $EXT_NS")
 k -n "$EXT_NS" wait --for=condition=Ready "pod/$pod" --timeout=180s >/dev/null 2>&1
 check $? "probe pod $EXT_NS/$pod Running (image \`$CURL_IMAGE\`, no proxy)"
 
@@ -110,21 +107,32 @@ r=$(fetch "$EXT_NS" "$pod" keycloak-jwks "${jwks:-$KC_ISSUER/protocol/openid-con
 check $? "Keycloak JWKS \`${jwks:-none}\`: HTTP 200, at least one signing key" "status and curl exit: $r; keys: $(jq -c '[.keys[]? | {kid, kty, alg, use}]' "$EVID/responses/keycloak-jwks.json" 2>/dev/null)"
 
 section "TSPA (TRAIN trust list)"
+# The zone that hosts the TSPA (zone B: ztd-train/tspa-public, a LoadBalancer) admits outside callers and
+# its own TCR only (NetworkPolicies tspa-public, ztd-tcr-to-tspa-public). A pod of that zone calling the
+# public name hairpins to the balancer and arrives as itself, so the probe pod is dropped there by
+# design: on that zone the TSPA's interface is read through the TCR (section TCR), and the probe pod's
+# outcome is recorded without being counted.
+TSPA_HOSTED=""
+k -n ztd-train get service tspa-public >/dev/null 2>&1 && TSPA_HOSTED="this zone hosts the TSPA behind ztd-train/tspa-public"
+tspa_check() {
+  if [ -z "$TSPA_HOSTED" ]; then check "$@"; return; fi
+  say "- recorded, not counted ($TSPA_HOSTED): $2"; [ $# -gt 2 ] && say "  $3"; return 0
+}
 did_url="https://${TSPA_DID#did:web:}/.well-known/did.json"
 r=$(fetch "$EXT_NS" "$pod" tspa-did "$did_url")
 f=$EVID/responses/tspa-did.json
 [ "$r" = "200 0" ] && jcheck "$f" ".id == \"$TSPA_DID\" and ([.service[]? | select(.type == \"gx-trust-list-issuer\")] | length >= 1) and (.verificationMethod | length >= 1)"
-check $? "TSPA DID document \`$did_url\`: HTTP 200, id \`$TSPA_DID\`, a verification method and a gx-trust-list-issuer service" "status and curl exit: $r"
+tspa_check $? "TSPA DID document \`$did_url\`: HTTP 200, id \`$TSPA_DID\`, a verification method and a gx-trust-list-issuer service" "status and curl exit: $r"
 vc_url=$(jq -r '[.service[]? | select(.type == "gx-trust-list-issuer") | .serviceEndpoint][0] // empty' "$f" 2>/dev/null)
 r=$(fetch "$EXT_NS" "$pod" tspa-vc "${vc_url:-$did_url}")
 f=$EVID/responses/tspa-vc.json
 [ -n "$vc_url" ] && [ "$r" = "200 0" ] && jcheck "$f" ".issuer == \"$TSPA_DID\" and (.proof.verificationMethod | startswith(\"$TSPA_DID#\")) and (.credentialSubject.trustlistURI | startswith(\"https://\"))"
-check $? "TSPA trust-list credential \`${vc_url:-none}\`: HTTP 200, issued by \`$TSPA_DID\`, a proof by one of its keys, a trustlistURI" "status and curl exit: $r"
+tspa_check $? "TSPA trust-list credential \`${vc_url:-none}\`: HTTP 200, issued by \`$TSPA_DID\`, a proof by one of its keys, a trustlistURI" "status and curl exit: $r"
 tl_url=$(jq -r '.credentialSubject.trustlistURI // empty' "$f" 2>/dev/null)
 r=$(fetch "$EXT_NS" "$pod" tspa-trust-list "${tl_url:-$did_url}")
 f=$EVID/responses/tspa-trust-list.json
 [ -n "$tl_url" ] && [ "$r" = "200 0" ] && jcheck "$f" '[.. | .TSPName? // empty] | length >= 1'
-check $? "TSPA trust list \`${tl_url:-none}\`: HTTP 200, at least one trust service provider entry" "status and curl exit: $r; entries: $(jq -c '[.. | .TSPName? // empty]' "$f" 2>/dev/null)"
+tspa_check $? "TSPA trust list \`${tl_url:-none}\`: HTTP 200, at least one trust service provider entry" "status and curl exit: $r; entries: $(jq -c '[.. | .TSPName? // empty]' "$f" 2>/dev/null)"
 
 section "TCR"
 if ! k -n "$TCR_NS" get service tcr >/dev/null 2>&1; then
@@ -137,7 +145,8 @@ else
   netfrom=$(k -n "$TCR_NS" get networkpolicy allow-atls-gateway-to-tcr-ingress -o jsonpath='{.spec.ingress[0].from[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name}' 2>/dev/null)
   say "- The zone's lane atls-gateway-to-tcr: mesh rule principal \`${principal:-none}\`; network ingress from namespace \`${netfrom:-none}\`."
   [[ $principal == */ns/*/sa/* ]] && { TCR_CALLER_NS=${principal#*/ns/}; TCR_CALLER_NS=${TCR_CALLER_NS%%/*}; TCR_CALLER_SA=${principal##*/sa/}; }
-  [ "$netfrom" = "$TCR_CALLER_NS" ] || say "- The two layers of the lane name different namespaces: no caller passes both today; this run opens the network layer for its stand-in only."
+  [ "$netfrom" = "$TCR_CALLER_NS" ] || say "- The two layers of the lane name different namespaces: no caller passes both of them as deployed."
+  say "- The stand-in takes the mesh rule's principal; a probe-scoped NetworkPolicy pair admits it, and nothing else, to the TCR on 8087 for this run."
   sa_created=0
   if ! k -n "$TCR_CALLER_NS" get serviceaccount "$TCR_CALLER_SA" >/dev/null 2>&1; then
     apply <<EOF
@@ -145,7 +154,7 @@ apiVersion: v1
 kind: ServiceAccount
 metadata: {name: $TCR_CALLER_SA, namespace: $TCR_CALLER_NS, labels: {app.kubernetes.io/part-of: verify-dependencies}}
 EOF
-    created+=("serviceaccount/$TCR_CALLER_SA -n $TCR_CALLER_NS"); sa_created=1
+    sa_created=1
   fi
   caller=tcr-caller-$RUN
   apply <<EOF
@@ -169,11 +178,10 @@ spec:
   - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $TCR_CALLER_NS}}, podSelector: {matchLabels: {ztd.facis.io/run: $RUN}}}]
     ports: [{port: 8087, protocol: TCP}]
 EOF
-  created+=("networkpolicy/opening-$RUN -n $TCR_CALLER_NS" "networkpolicy/opening-$RUN -n $TCR_NS")
   apply <<EOF
 apiVersion: v1
 kind: Pod
-metadata: {name: $caller, namespace: $TCR_CALLER_NS, labels: {app.kubernetes.io/part-of: verify-dependencies, ztd.facis.io/run: $RUN}}
+metadata: {name: $caller, namespace: $TCR_CALLER_NS, labels: {app.kubernetes.io/part-of: verify-dependencies, ztd.facis.io/run: $RUN, spiffe.io/spire-managed-identity: "true"}}
 spec:
   activeDeadlineSeconds: 1800
   terminationGracePeriodSeconds: 2
@@ -184,7 +192,6 @@ spec:
     command: [sleep, "1700"]
     securityContext: {runAsNonRoot: true, runAsUser: 100, allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}}
 EOF
-  created+=("pod/$caller -n $TCR_CALLER_NS")
   k -n "$TCR_CALLER_NS" wait --for=condition=Ready "pod/$caller" --timeout=240s >/dev/null 2>&1
   check $? "meshed stand-in $TCR_CALLER_NS/$caller Running with service account \`$TCR_CALLER_SA\` (created by this run: $sa_created)" \
     "containers: $(k -n "$TCR_CALLER_NS" get pod "$caller" -o jsonpath='{.spec.containers[*].name} {.spec.initContainers[*].name}' 2>/dev/null)"
