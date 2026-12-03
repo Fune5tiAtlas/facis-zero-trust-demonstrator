@@ -352,7 +352,7 @@ again from the oldest file the entry still retains. A run older than the retaine
 a run beyond the bridge's budget is answered 410.
 
 Proved on kind (`scripts/verify-if01-central-feed/kind.sh`,
-[evidence](../evidences/if01-central-feed-kind-2026-12-04/README.md)). Not installed on this cluster
+[evidence](../evidences/if01-central-feed-kind-2026-12-03/README.md)). Not installed on this cluster
 yet: it waits for the entry, and the ORCE's pod labels in `xfsc-orce-dev` are still to be read from
 that release.
 
