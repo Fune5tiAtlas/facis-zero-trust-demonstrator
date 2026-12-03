@@ -70,8 +70,10 @@ the IONOS demonstrator cluster: Istio in ambient mode on the provider's Calico, 
 interim trust domain `ionos.trust.invalid`, the derogation `calico-ambient`, the API port 15700 and
 the webhook source `kube-system`/`k8s-app: konnectivity-agent`. The API endpoint addresses stay out
 of the repository: the file keeps `networkPolicy.kubeApi.cidrs: []` and does not render on its own.
-The operator installs from a local, uncommitted copy that holds the two addresses; CI renders the
-file with `../ci/ionos.overlay.yaml`, which holds documentation-range addresses (192.0.2.0/24).
+The zones' egress addresses (`observabilityBackends.entry.sourceRanges`) stay out too, and the
+installer refuses the file while they are empty. The operator installs from a local, uncommitted copy
+that holds both; CI renders the file with `../ci/ionos.overlay.yaml`, which holds documentation-range
+addresses (RFC 5737: 192.0.2.0/24 for the API, 198.51.100.0/24 for the zones).
 Its installation and proof are described in `docs/environments/ionos.md`.
 
 `zone-a.yaml` and `zone-b.yaml` record the two participant clusters on the Open Sovereign Cloud
