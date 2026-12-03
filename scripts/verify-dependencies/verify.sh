@@ -20,7 +20,7 @@
 #
 # The probe for Keycloak and the TSPA runs in ztd-network-check, the zone's diagnostics namespace
 # (no injection, no default deny). The record is evidence.md, verdict.txt, environment.json and the
-# answers under responses/ (public documents only); every address is masked.
+# answers as <name>.json (public documents only); every address is masked.
 # Exit: 0 all checks passed; 1-124 failed checks; 125 refused, nothing created.
 set -uo pipefail
 PROOF_NAME=verify-dependencies
@@ -35,7 +35,7 @@ PROOF_OTHER_CONTEXT="the probes run inside a zone"
 proof_guard_context
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 proof_run_dir verify-dependencies; proof_run_dir_new
-mkdir -p "$EVID/responses" || exit 125
+mkdir -p "$EVID" || exit 125
 OUT=$EVID/evidence.md; : >"$OUT"; failures=0
 
 PART=app.kubernetes.io/part-of=verify-dependencies
@@ -60,12 +60,12 @@ cleanup() {
 trap cleanup EXIT
 apply() { k apply -f - >/dev/null; }
 
-# fetch <ns> <pod> <name> <url> [curl args...]: the body to responses/<name>.json, the status on stdout
+# fetch <ns> <pod> <name> <url> [curl args...]: the body to <name>.json, the status on stdout
 fetch() {
   local ns=$1 pod=$2 name=$3 url=$4; shift 4
   local out rc
   out=$(k -n "$ns" exec "$pod" -c app -- curl -sS -m 20 -o "/tmp/$name" -w '%{http_code} %{exitcode}' "$@" "$url" 2>&1); rc=$?
-  k -n "$ns" exec "$pod" -c app -- cat "/tmp/$name" >"$EVID/responses/$name.json" 2>/dev/null || : >"$EVID/responses/$name.json"
+  k -n "$ns" exec "$pod" -c app -- cat "/tmp/$name" >"$EVID/$name.json" 2>/dev/null || : >"$EVID/$name.json"
   [ $rc -eq 0 ] || out="error: $out"
   printf '%s' "$out"
 }
@@ -73,7 +73,8 @@ fetch() {
 jcheck() { jq -e "$2" "$1" >/dev/null 2>&1; }
 
 say "# Dependency reachability from \`$CONTEXT\`" ''
-say "Run \`$RUN\`, started $started; commit \`$(git rev-parse --short HEAD)\`, dirty: $([ -n "$(git status --porcelain)" ] && echo true || echo false)."
+dirty=false; [ -n "$(git status --porcelain)" ] && dirty=true
+say "Run \`$RUN\`, started $started; commit \`$(git rev-parse --short HEAD)\`, dirty: $dirty."
 say "Zone file \`${ZONE_VALUES#"$REPO"/}\`, trust domain \`${TD:-none}\`. Every address is written as \`<address>\`."
 
 section "Probe pod in $EXT_NS"
@@ -98,13 +99,13 @@ check $? "probe pod $EXT_NS/$pod Running (image \`$CURL_IMAGE\`, no proxy)"
 
 section "Keycloak"
 r=$(fetch "$EXT_NS" "$pod" keycloak-discovery "$KC_ISSUER/.well-known/openid-configuration")
-f=$EVID/responses/keycloak-discovery.json
+f=$EVID/keycloak-discovery.json
 [ "$r" = "200 0" ] && jcheck "$f" ".issuer == \"$KC_ISSUER\" and (.authorization_endpoint|startswith(\"$KC_ISSUER\")) and (.token_endpoint|startswith(\"$KC_ISSUER\")) and (.jwks_uri|startswith(\"$KC_ISSUER\"))"
 check $? "Keycloak OIDC discovery \`$KC_ISSUER/.well-known/openid-configuration\`: HTTP 200 over verified TLS, issuer equal to the configured realm, authorization, token and JWKS endpoints under it" "status and curl exit: $r"
 jwks=$(jq -r '.jwks_uri // empty' "$f" 2>/dev/null)
 r=$(fetch "$EXT_NS" "$pod" keycloak-jwks "${jwks:-$KC_ISSUER/protocol/openid-connect/certs}")
-[ "$r" = "200 0" ] && jcheck "$EVID/responses/keycloak-jwks.json" '[.keys[] | select(.use == "sig" and .kid != null)] | length >= 1'
-check $? "Keycloak JWKS \`${jwks:-none}\`: HTTP 200, at least one signing key" "status and curl exit: $r; keys: $(jq -c '[.keys[]? | {kid, kty, alg, use}]' "$EVID/responses/keycloak-jwks.json" 2>/dev/null)"
+[ "$r" = "200 0" ] && jcheck "$EVID/keycloak-jwks.json" '[.keys[] | select(.use == "sig" and .kid != null)] | length >= 1'
+check $? "Keycloak JWKS \`${jwks:-none}\`: HTTP 200, at least one signing key" "status and curl exit: $r; keys: $(jq -c '[.keys[]? | {kid, kty, alg, use}]' "$EVID/keycloak-jwks.json" 2>/dev/null)"
 
 section "TSPA (TRAIN trust list)"
 # The zone that hosts the TSPA (zone B: ztd-train/tspa-public, a LoadBalancer) admits outside callers and
@@ -120,17 +121,17 @@ tspa_check() {
 }
 did_url="https://${TSPA_DID#did:web:}/.well-known/did.json"
 r=$(fetch "$EXT_NS" "$pod" tspa-did "$did_url")
-f=$EVID/responses/tspa-did.json
+f=$EVID/tspa-did.json
 [ "$r" = "200 0" ] && jcheck "$f" ".id == \"$TSPA_DID\" and ([.service[]? | select(.type == \"gx-trust-list-issuer\")] | length >= 1) and (.verificationMethod | length >= 1)"
 tspa_check $? "TSPA DID document \`$did_url\`: HTTP 200, id \`$TSPA_DID\`, a verification method and a gx-trust-list-issuer service" "status and curl exit: $r"
 vc_url=$(jq -r '[.service[]? | select(.type == "gx-trust-list-issuer") | .serviceEndpoint][0] // empty' "$f" 2>/dev/null)
 r=$(fetch "$EXT_NS" "$pod" tspa-vc "${vc_url:-$did_url}")
-f=$EVID/responses/tspa-vc.json
+f=$EVID/tspa-vc.json
 [ -n "$vc_url" ] && [ "$r" = "200 0" ] && jcheck "$f" ".issuer == \"$TSPA_DID\" and (.proof.verificationMethod | startswith(\"$TSPA_DID#\")) and (.credentialSubject.trustlistURI | startswith(\"https://\"))"
 tspa_check $? "TSPA trust-list credential \`${vc_url:-none}\`: HTTP 200, issued by \`$TSPA_DID\`, a proof by one of its keys, a trustlistURI" "status and curl exit: $r"
 tl_url=$(jq -r '.credentialSubject.trustlistURI // empty' "$f" 2>/dev/null)
 r=$(fetch "$EXT_NS" "$pod" tspa-trust-list "${tl_url:-$did_url}")
-f=$EVID/responses/tspa-trust-list.json
+f=$EVID/tspa-trust-list.json
 [ -n "$tl_url" ] && [ "$r" = "200 0" ] && jcheck "$f" '[.. | .TSPName? // empty] | length >= 1'
 tspa_check $? "TSPA trust list \`${tl_url:-none}\`: HTTP 200, at least one trust service provider entry" "status and curl exit: $r; entries: $(jq -c '[.. | .TSPName? // empty]' "$f" 2>/dev/null)"
 
@@ -201,7 +202,7 @@ EOF
     r=$(fetch "$TCR_CALLER_NS" "$caller" tcr-resolve "http://tcr.$TCR_NS.svc.cluster.local:8087/tcr/v1/resolve" -X POST -H 'Content-Type: application/json' -d "$body")
     [ "$r" = "200 0" ] && break; sleep 5
   done
-  f=$EVID/responses/tcr-resolve.json
+  f=$EVID/tcr-resolve.json
   [ "$r" = "200 0" ] && jcheck "$f" "([.trustSchemePointers[] | select(.pointer == \"$TD\" and .error == null and (.dids | index(\"$TSPA_DID\")))] | length == 1)
       and ([.resolvedResults[] | select(.did == \"$TSPA_DID\" and .resolvedDoc.didVerified == true)
             | .resolvedDoc.endpoints[] | select(.vcVerified == true and .trustList != null)] | length >= 1)"
@@ -218,11 +219,11 @@ check $? "every object labelled $PART removed" "${left:-none left}"
 
 {
   echo "{\"proof\":\"verify-dependencies\",\"run\":\"$RUN\",\"context\":\"$CONTEXT\",\"started\":\"$started\",\"finished\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\","
-  echo "\"commit\":\"$(git rev-parse HEAD)\",\"dirty\":$([ -n "$(git status --porcelain)" ] && echo true || echo false),\"failures\":$failures,"
+  echo "\"commit\":\"$(git rev-parse HEAD)\",\"dirty\":$dirty,\"failures\":$failures,"
   echo "\"kubernetes\":$(k version -o json 2>/dev/null | jq -c '.serverVersion.gitVersion'),\"keycloakIssuer\":\"$KC_ISSUER\",\"tspaDid\":\"$TSPA_DID\",\"trustDomain\":\"$TD\"}"
 } | jq . >"$EVID/environment.json"
 grep -E '^- (PASS|\*\*FAIL\*\*)' "$OUT" | sed 's/\*\*//g' >"$EVID/verdict.txt"
 if [ "$failures" -eq 0 ]; then echo "verdict: all checks passed" >>"$EVID/verdict.txt"; else echo "verdict: $failures failed" >>"$EVID/verdict.txt"; fi
-for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/responses/*.json; do proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"; done
+for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/*.json; do proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"; done
 echo "$EVID"
 proof_exit
