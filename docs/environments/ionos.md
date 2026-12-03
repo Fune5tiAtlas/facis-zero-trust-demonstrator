@@ -125,8 +125,9 @@ another ORCE in `xfsc-orce-dev`; those paths stay there.
 
 **Adopting the hand-installed ORCE.** A cluster installed before the chart runs ORCE from the
 former `orce.yaml` manifest, and a `NetworkPolicy/orce-allow-edge` applied by hand. The chart keeps
-the names and the selector; the first install adopts them with `--take-ownership` (or the
-`take_ownership` input of the deploy workflow), after which
+the names and the selector; the first install adopts them with `--take-ownership --force-conflicts` (or the
+`take_ownership` input of the deploy workflow, which passes both: the hand-applied fields belong to
+`kubectl`, and server-side apply refuses to move them to Helm without force), after which
 `kubectl -n ztd-orce delete networkpolicy orce-allow-edge` removes the opening the chart's
 `orce-ingress` now carries.
 

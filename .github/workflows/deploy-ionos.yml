@@ -175,11 +175,12 @@ jobs:
           CHART: ${{ steps.verify.outputs.chart }}
           REPOSITORY: ${{ steps.verify.outputs.repository }}
           DIGEST: ${{ steps.verify.outputs.digest }}
-          TAKE_OWNERSHIP: ${{ inputs.take_ownership && '--take-ownership' || '' }}
+          TAKE_OWNERSHIP: ${{ inputs.take_ownership && '--take-ownership --force-conflicts' || '' }}
         run: |
           # --reset-then-reuse-values keeps site values set at install (imagePullSecrets, ingress.host)
           # while the verified image below replaces the previous one.
-          # shellcheck disable=SC2086 # TAKE_OWNERSHIP is one flag or nothing
+          # shellcheck disable=SC2086 # TAKE_OWNERSHIP is the adoption flags or nothing: the hand-applied
+          # fields belong to kubectl, so server-side apply must force them over to Helm once
           helm upgrade --install orce "$CHART" --namespace "$NAMESPACE" \
             --rollback-on-failure --wait --timeout 10m --reset-then-reuse-values \
             --set-string image.repository="$REPOSITORY" --set-string image.digest="$DIGEST" $TAKE_OWNERSHIP
