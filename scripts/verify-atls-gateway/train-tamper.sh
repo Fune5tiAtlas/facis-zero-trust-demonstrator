@@ -7,17 +7,19 @@
 #   resolver   the TSPA and TCR stand-ins (scripts/train-publish/fake_tspa.py,
 #              scripts/train-resolve/fake_tcr.py) as one pod, ztd-mgmt/tcr in zone A, under the
 #              umbrella lane atls-gateway-to-tcr's labels and account; nothing of the zones' own TRAIN
-#   baseline   each zone's gateway measurement, `attestation-provision record` over
-#              deployment/attestation/<zone>.json (the TemplateHash), published by
+#   baseline   zone B's gateway measurement, `attestation-provision record` over
+#              deployment/attestation/zone-b.json (the TemplateHash), published by
 #              scripts/train-publish/publish.sh through a port-forward
 #   train on   zone A's ztd-atls-gateway upgraded through scripts/install-zone with
 #              train {tcr: http://tcr.ztd-mgmt.svc.cluster.local:8087, ttlSeconds: TTL}
 #   accepted   an A -> B call is answered 200, the echo in zone B logs it, and zone A's egress records
-#              `established` with the TRAIN entry (expectedCount 1); a B -> A call is answered too
+#              `established` with the TRAIN entry (expectedCount 1); a B -> A call is answered too, and
+#              zone A's ingress, which checks the same peer, records the same entry
 #   tamper     zone B's set replaced by a digest outside it (publish.sh prune), read back; after the
 #              TTL the next A -> B call gets no 200, zone A's egress records `refused`
 #              CHAN-MEASUREMENT-MISMATCH for spiffe://zone-b/gateway, and zone B's echo has no line of
-#              that call; the B -> A call (zone A's value untouched) is still answered
+#              that call; a B -> A call is refused the same way at zone A's ingress, and zone A's echo
+#              has no line of it
 #   restore    the baseline set back (prune), after the TTL the next A -> B call is answered 200
 #
 #   scripts/verify-atls-gateway/train-tamper.sh --out DIR
@@ -70,15 +72,14 @@ fw=train-tamper.kind.local
 tcr=http://tcr.ztd-mgmt.svc.cluster.local:8087
 
 # --- 1. the records -----------------------------------------------------------------------------------
-step "Each zone's gateway measurement record, from deployment/attestation/<zone>.json; a tampered value for zone B"
+step "Zone B's gateway measurement record, from deployment/attestation/zone-b.json, and a tampered value"
 scripts/attestation-provision/sign.sh --build-tools "$work/bin" >/dev/null
 gateway_ref="kind-registry-atls:5000/atls-gateway@$(jq -r '.images["atls-gateway"]' "$dir/environment.json")"
 commit=$(git rev-parse HEAD)
-for z in a b; do
-  "$work/bin/attestation-provision" record --zone "deployment/attestation/zone-$z.json" --component atls-gateway \
-    --image "$gateway_ref" --identity "spiffe://zone-$z/gateway" --commit "$commit" >"$out/record-$z-baseline.json" \
-    || die "attestation-provision record failed for zone $z"
-done
+# Only zone A checks its peers, so only zone B's gateway is looked up; both of zone A's roles have it as peer.
+"$work/bin/attestation-provision" record --zone deployment/attestation/zone-b.json --component atls-gateway \
+  --image "$gateway_ref" --identity spiffe://zone-b/gateway --commit "$commit" >"$out/record-b-baseline.json" \
+  || die "attestation-provision record failed"
 tampered=$(printf 'facis-ztd train-tamper %s' "$(openssl rand -hex 8)" | sha256sum | cut -c1-64)
 jq --arg v "$tampered" '.measurement.value = $v' "$out/record-b-baseline.json" >"$out/record-b-tampered.json"
 baseline_b=$(jq -r .measurement.value "$out/record-b-baseline.json")
@@ -121,7 +122,7 @@ spec:
         - name: tcr
           image: $PYTHON_IMAGE
           command: [python3, /app/fake_tcr.py, --bind, 0.0.0.0, --port, "8087", --tspa, "http://127.0.0.1:16003/tspa-service",
-                    --pointer, "zone-a=$fw", --pointer, "zone-b=$fw", --log, /logs/tcr.jsonl]
+                    --pointer, "zone-b=$fw", --log, /logs/tcr.jsonl]
           env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
           ports: [{name: http, containerPort: 8087}]
           readinessProbe: {httpGet: {path: /actuator/health, port: 8087}}
@@ -161,11 +162,9 @@ published() {
     | .TSPInformation.TSPCertificationList.TSPCertification[]? | select(.Type == "TEEM-sha256") | .Value]'
 }
 
-step "The baseline: each zone's gateway measurement published"
-for z in a b; do
-  publish publish "$out/record-$z-baseline.json"
-  [ "$rc" = 0 ] || die "zone $z: the baseline was not published (publish.sh exit $rc)"
-done
+step "The baseline: zone B's gateway measurement published"
+publish publish "$out/record-b-baseline.json"
+[ "$rc" = 0 ] || die "the baseline was not published (publish.sh exit $rc)"
 [ "$(published)" = "[\"$baseline_b\"]" ] || die "zone B's published set is not the baseline: $(published)"
 
 # --- 3. zone A's TRAIN check on -------------------------------------------------------------------------
@@ -202,7 +201,8 @@ decisions() {
   k "$1" -n ztd-data logs -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=$2" -c atls-gateway \
     --since-time="$3" --tail=-1 2>/dev/null | grep '^{' || true
 }
-echo_has() { k b -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -c -- "$1" || true; }
+echo_has() { echo_in b "$1"; }
+echo_in() { k "$1" -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -c -- "$2" || true; }
 nonce() { openssl rand -hex 6; }
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -220,8 +220,8 @@ t=$(now); sleep 1; n=control-$(nonce)
 result=$(call b "$n"); echo "zone b -> zone a, baseline published: $result" | tee -a "$out/calls.txt"
 sleep 3
 est=$(decisions a ingress "$t" | jq -c 'select(.decision == "established")' | tail -1)
-[[ "$result" == 200\ * ]] && [[ "$result" == *"$n"* ]] && jq -e '.peer == "spiffe://zone-a/gateway" and .train.expectedCount == 1' <<<"$est" >/dev/null
-check $? "accepted: the B -> A call was answered 200, and zone A's ingress recorded established with the TRAIN entry of zone A's gateway" "result $result, ingress $est"
+[[ "$result" == 200\ * ]] && [[ "$result" == *"$n"* ]] && jq -e '.peer == "spiffe://zone-b/gateway" and .train.expectedCount == 1' <<<"$est" >/dev/null
+check $? "accepted: the B -> A call was answered 200, and zone A's ingress recorded established with the TRAIN entry of its peer, zone B's gateway" "result $result, ingress $est"
 
 step "Tamper: zone B's published set replaced by a digest outside it"
 publish prune "$out/record-b-tampered.json"
@@ -240,10 +240,15 @@ echo "$ref" >"$out/refused-tampered.json"
   && jq -e '.reason == "atls: peer rejected by verifier" and .code == "CHAN-MEASUREMENT-MISMATCH" and .peer == "spiffe://zone-b/gateway"' <<<"$ref" >/dev/null
 check $? "tamper: the next A -> B call got no answer, zone A's egress recorded refused CHAN-MEASUREMENT-MISMATCH (atls: peer rejected by verifier) for spiffe://zone-b/gateway and no channel, and zone B's echo logged nothing of the call" \
   "result $result, echo lines $(echo_has "$n"), refused $ref, established $est"
-t=$(now); sleep 1; n=control-tampered-$(nonce)
+t=$(now); sleep 1; n=reverse-tampered-$(nonce)
 result=$(call b "$n"); echo "zone b -> zone a, zone B's value tampered: $result" | tee -a "$out/calls.txt"
-[[ "$result" == 200\ * ]] && [[ "$result" == *"$n"* ]]
-check $? "tamper: the B -> A call (zone A's published value untouched) was still answered 200" "result $result"
+sleep 3
+ref=$(decisions a ingress "$t" | jq -c 'select(.decision == "refused")' | tail -1)
+echo "$ref" >"$out/refused-tampered-ingress.json"
+[[ "$result" != 200\ * ]] && [ "$(echo_in a "$n")" = 0 ] \
+  && jq -e '.code == "CHAN-MEASUREMENT-MISMATCH" and .peer == "spiffe://zone-b/gateway"' <<<"$ref" >/dev/null
+check $? "tamper: a B -> A call got no answer either: zone A's ingress, checking the same peer, recorded refused CHAN-MEASUREMENT-MISMATCH for spiffe://zone-b/gateway, and zone A's echo logged nothing of it" \
+  "result $result, echo lines $(echo_in a "$n"), refused $ref"
 
 step "Restore: the baseline set back"
 publish prune "$out/record-b-baseline.json"
@@ -263,6 +268,7 @@ check $? "restore: with the baseline back in the list, the next A -> B call was 
 # --- records ----------------------------------------------------------------------------------------------
 for role in egress ingress; do decisions a "$role" "$started" >"$out/decisions-a-$role.jsonl"; done
 k b -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -E 'accepted-|control-|tampered-|restored-' >"$out/echo-b.log" || true
+k a -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -E 'control-|tampered-' >"$out/echo-a.log" || true
 k a -n ztd-mgmt exec deploy/tcr -c tcr -- cat /logs/tcr.jsonl >"$out/tcr.jsonl" 2>/dev/null || true
 cp "$out/publish/publications.jsonl" "$out/publications.jsonl" 2>/dev/null || true
 rm -rf "$out/publish"
