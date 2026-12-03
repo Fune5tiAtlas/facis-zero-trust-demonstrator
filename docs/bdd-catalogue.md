@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 33 implemented, 61 pending.
+94 rows: 41 implemented, 53 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -45,9 +45,9 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-26](#zt-26) | Ingress and Egress | G3 | implemented | godog |
 | [ZT-27](#zt-27) | Observability | G3 | implemented | godog |
 | [ZT-28](#zt-28) | Attested TLS | G4 | pending | godog |
-| [ZT-29](#zt-29) | Attestation Request | G4 | pending | godog |
-| [ZT-30](#zt-30) | Attestation Response | G4 | pending | godog |
-| [ZT-31](#zt-31) | Attestation Report Format | G4 | pending | godog |
+| [ZT-29](#zt-29) | Attestation Request | G4 | implemented | godog |
+| [ZT-30](#zt-30) | Attestation Response | G4 | implemented | godog |
+| [ZT-31](#zt-31) | Attestation Report Format | G4 | implemented | godog |
 | [ZT-32](#zt-32) | Verification Result Message | G4 | pending | godog |
 | [ZT-33](#zt-33) | Error Message | G4 | pending | godog |
 | [ZT-34](#zt-34) | Proxy Integration | G4 | pending | godog |
@@ -79,14 +79,14 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-60](#zt-60) | Unsuccessful Identification | G3 | implemented | godog |
 | [ZT-61](#zt-61) | Traffic routed via Service Mesh | G3 | implemented | godog |
 | [ZT-62](#zt-62) | Limited Communication within Mesh | G3 | implemented | godog |
-| [ZT-63](#zt-63) | TEE Mock Setup | G4 | pending | godog |
+| [ZT-63](#zt-63) | TEE Mock Setup | G4 | implemented | godog |
 | [ZT-64](#zt-64) | Expected Measurement Retrieval | G4 | pending | godog |
-| [ZT-65](#zt-65) | Connection Start | G4 | pending | godog |
-| [ZT-66](#zt-66) | Remote Attestation | G4 | pending | godog |
+| [ZT-65](#zt-65) | Connection Start | G4 | implemented | godog |
+| [ZT-66](#zt-66) | Remote Attestation | G4 | implemented | godog |
 | [ZT-67](#zt-67) | Attestation Report Verification | G4 | pending | godog |
 | [ZT-68](#zt-68) | Verification Result | G4 | pending | godog |
-| [ZT-69](#zt-69) | Established Connection | G4 | pending | godog |
-| [ZT-70](#zt-70) | Refused Connection | G4 | pending | godog |
+| [ZT-69](#zt-69) | Established Connection | G4 | implemented | godog |
+| [ZT-70](#zt-70) | Refused Connection | G4 | implemented | godog |
 | [ZT-71](#zt-71) | Image Signing and mock Attestation | G2 | pending | godog |
 | [ZT-72](#zt-72) | Secure Pod Startup | G2 | implemented | godog |
 | [ZT-73](#zt-73) | Authorized Upstreaming over the Zero Trust Connector | G3 | implemented | godog |
@@ -739,8 +739,8 @@ Then the channel uses mutually attested TLS with TLS 1.3 or later and certificat
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-029/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -761,8 +761,8 @@ Then the request is machine-readable and states the requested server-side, clien
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-030/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -783,8 +783,8 @@ Then the response contains the required attestation report (or an empty/null rep
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-031/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -1487,8 +1487,8 @@ Then the permitted identity communicates successfully AND the non-permitted iden
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-063/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -1531,8 +1531,8 @@ Then it retrieves the expected measurement from TRAIN and uses it for comparison
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-065/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -1553,8 +1553,8 @@ Then Connector 1 sends the required machine-readable attestation request and the
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-066/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -1619,8 +1619,8 @@ Then Connector 2 receives a machine-readable result reflecting the actual outcom
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-069/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 
@@ -1641,8 +1641,8 @@ Then the traffic is carried end to end over that channel AND traffic offered bef
 | Test type | Negative-path BDD |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-070/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 

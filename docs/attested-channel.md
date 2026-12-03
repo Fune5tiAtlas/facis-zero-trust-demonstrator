@@ -205,6 +205,24 @@ the report smaller than it); `TestModesMustMatch` refuses each of the six
 ordered pairs of different modes at both ends; `TestUnattestedRefusesAnyResult` refuses an
 attestation result on an end that does not attest its peer.
 
+A hand-made peer also sends what a listener must not accept. `TestMalformedRequestDoesNotAdvance`
+sends a request that is not JSON, of another version, of an unknown mode or asking for no
+attestation: the listener presents no report, answers with a handshake-complete message whose
+`success` is false, and returns no channel. `TestMalformedResponseRejected` does the same with a
+response that is not JSON, of another version, without the report the mode requires, or whose
+report is not one. `TestReportWithInvalidSignatureRefused` presents a report bound to the session
+whose evidence signature is changed in one bit: it is refused as `ErrNotAttested`, and the same
+report with the bit restored is accepted.
+
+The handshake-complete message is CMC's own: `{"version":"1.2.0","success":…}`, written with
+`success: true` whenever CMC's exchange and its verification of the report returned without
+error. CMC counts a `warn` verdict as such; and the wrapper's own checks — the verdict rules,
+the evidence's validity at return time and the `PeerVerifier` — run after that message is sent.
+A peer refused by them has already been told `success: true` and only sees the connection close:
+in `TestPeerVerifierRejects`, the listener's `Accept` returns a channel that the dialer's verifier
+refused, and the next read on it ends. The message therefore reports CMC's verification, not the
+channel's final decision.
+
 ## Refusals
 
 Each refusal matches exactly one sentinel and states its reason in words. `Decided from` tells how

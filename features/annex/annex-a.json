@@ -521,7 +521,7 @@
       "then": "the request is machine-readable and states the requested server-side, client-side or mutual attestation mode AND malformed requests or unsupported required attestation information do not advance the handshake.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
+      "status": "implemented",
       "cluster": false
     },
     {
@@ -539,7 +539,7 @@
       "then": "the response contains the required attestation report (or an empty/null report where none was requested) and respects the specified size constraint AND malformed responses are rejected by the receiving protocol flow.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
+      "status": "implemented",
       "cluster": false
     },
     {
@@ -557,7 +557,7 @@
       "then": "the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
+      "status": "implemented",
       "cluster": false
     },
     {
@@ -1139,8 +1139,8 @@
       "then": "it produces the defined mock measurement/attestation material in the format required by the attested-TLS flow AND malformed/unavailable mock attestation material is not accepted as trusted evidence.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-64",
@@ -1175,8 +1175,8 @@
       "then": "Connector 1 sends the required machine-readable attestation request and the handshake enters the attestation flow.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-66",
@@ -1193,8 +1193,8 @@
       "then": "it creates the required attestation report and sends it to Connector 1 in the protocol response.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-67",
@@ -1247,8 +1247,8 @@
       "then": "the traffic is carried end to end over that channel AND traffic offered before the handshake completes is not carried.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-70",
@@ -1265,8 +1265,8 @@
       "then": "the protocol terminates and no application-layer communication is possible.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-71",

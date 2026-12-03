@@ -10,7 +10,9 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"strings"
@@ -144,6 +146,53 @@ func TestRelayedReportRefused(t *testing.T) {
 	c(t, victim, relayed)
 	a := <-acc
 	assertRefusal(t, a.err, atls.ErrBindingMismatch)
+	expectClosed(t, victim)
+}
+
+// withBrokenSignature returns report with the signature of its first evidence changed in one bit:
+// the report still parses, names the same nonce and carries the same collateral.
+func withBrokenSignature(t *testing.T, report []byte) []byte {
+	t.Helper()
+	var r map[string]json.RawMessage
+	var evidences []map[string]json.RawMessage
+	var raw []byte
+	var jws map[string]string
+	if json.Unmarshal(report, &r) != nil || json.Unmarshal(r["evidences"], &evidences) != nil || len(evidences) == 0 ||
+		json.Unmarshal(evidences[0]["evidence"], &raw) != nil || json.Unmarshal(raw, &jws) != nil || jws["signature"] == "" {
+		t.Fatalf("the report does not have the expected shape: %.200s", report)
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(jws["signature"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	sig[0] ^= 0x01
+	jws["signature"] = base64.RawURLEncoding.EncodeToString(sig)
+	raw, _ = json.Marshal(jws)
+	evidences[0]["evidence"], _ = json.Marshal(raw)
+	r["evidences"], _ = json.Marshal(evidences)
+	out, _ := json.Marshal(r)
+	return out
+}
+
+// ZT-31: a report bound to this session whose signature does not verify is refused as not
+// attested, not as a binding mismatch; the control with the signature intact is accepted.
+func TestReportWithInvalidSignatureRefused(t *testing.T) {
+	f := newFixture(t)
+	ln := listen(t, f.b.Config(t, f.a))
+
+	acc := acceptOne(ln, 15*time.Second)
+	own := fakeTLSClient(t, ln.Addr().String(), f.a)
+	fakeATLSClient(t, own, withBrokenSignature(t, withBrokenSignature(t, f.a.Report(t, bindNonce(exporter(t, own), f.a.Cert.Leaf.Raw)))))
+	if a := <-acc; a.err != nil {
+		t.Fatalf("control: the report with its signature restored was refused: %v", a.err)
+	} else {
+		_ = a.conn.Close()
+	}
+
+	acc = acceptOne(ln, 15*time.Second)
+	victim := fakeTLSClient(t, ln.Addr().String(), f.a)
+	fakeATLSClient(t, victim, withBrokenSignature(t, f.a.Report(t, bindNonce(exporter(t, victim), f.a.Cert.Leaf.Raw))))
+	assertRefusal(t, (<-acc).err, atls.ErrNotAttested)
 	expectClosed(t, victim)
 }
 
