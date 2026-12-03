@@ -9,6 +9,7 @@ stand-in trust list.
 | File | Purpose |
 |---|---|
 | `fake_tcr.py` | `POST /tcr/v1/resolve` and `GET /actuator/health` as upstream's resolver answers them, with the trust list read live from a TSPA (`--tspa`); pointers resolved through DNS (`--dns-server`, the PTR at `_scheme._trust.<pointer>`) or given (`--pointer DOMAIN=FRAMEWORK`); `--vc-unverified` and `--fail STATUS` induce the outcomes a verifier must refuse; `--bind` listens beyond loopback (`0.0.0.0` when run as a pod) |
+| `../verify-atls-gateway/verify.sh` | runs the stand-in as a pod beside the gateways of two zones, for the check inside real handshakes |
 | `resolve_test.sh` | the fast cases, in seconds and without a cluster: the TSPA stand-in of the publisher, the publisher writing and pruning real entries, this stand-in over it, and the probe (`cmd/train-resolve-probe`) verifying peers against them |
 
 ## What the stand-in copies, and what it leaves out
