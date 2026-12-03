@@ -82,6 +82,7 @@ helm upgrade --install ztd-openbao deployment/helm/ztd-openbao -n ztd-mgmt \
 | `kubernetesAuth.enabled` | `false` | The bootstrap enables `auth/kubernetes/` against the in-cluster API server and writes the roles; under Cilium the server's API lane is opened ([Secrets: Kubernetes auth](../../../docs/secrets.md#kubernetes-auth)) |
 | `kubernetesAuth.roles` | `[]` | Per entry (`name`, `namespace`, `serviceAccount`, `audience`, `ttl`, `policy`): a policy and a role admitting only that ServiceAccount of that namespace with a token for that audience; applied only while the bootstrap holds the root token, an upgrade that changes them on a configured store fails |
 | `bootstrap.image` | `curlimages/curl` by digest | Image of the bootstrap Job and the verification hook |
+| `bootstrap.serviceTokens[]` | `[]` | Zone fact `openbaoServiceTokens`: the components that sign with OpenBao transit, `name`, `transitMount`, `period` (default `768h`); the bootstrap creates `<transitMount>` and `<transitMount>-storage`, the policy `ztd-svc-<name>` and a periodic token in Secret `ztd-openbao-<name>`; bundled server only; see [Secrets, service tokens](../../../docs/secrets.md#service-tokens) |
 | `external.address` | `""` | An OpenBao the zone does not own, `https://` only (the hook sends its token there); exclusive with `openbao.server.enabled` |
 | `external.verifyTokenSecret` | `""` | Secret in the management namespace with its `verify-token`; required with `external.address` |
 

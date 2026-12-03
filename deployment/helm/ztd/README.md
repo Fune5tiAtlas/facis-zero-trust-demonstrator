@@ -93,6 +93,7 @@ declared derogation of the preferred stack first (`docs/workload-identity.md`).
 | `cmcd.install`, `cmcd.namespace`, `cmcd.values` | `false`, `""`, `{}` | The zone installer installs the attester release `ztd-cmcd` ([deployment/helm/cmcd](../cmcd/README.md)) into `cmcd.namespace` (the management plane) with `cmcd.values`; the umbrella renders nothing from the block |
 | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `false`, `""`, `{}` | The zone installer installs the attested-channel gateway release `ztd-atls-gateway` ([deployment/helm/atls-gateway](../atls-gateway/README.md)) into `atlsGateway.namespace` (the data plane) with `atlsGateway.values`, `zone.trustDomain` and the zone's attestation configuration from Git; the umbrella renders nothing from the block |
 | `openbao.*`, `openbaoBootstrap`, `openbaoExternal` | unset | Refused by the schema: the chart installs no OpenBao (below), and no zone file places the release `ztd-openbao` on a node |
+| `openbaoServiceTokens[]` | `[]` | Not rendered here: the installer passes it to `ztd-openbao` as `bootstrap.serviceTokens`, the components that sign with OpenBao transit (`name`, `transitMount`, `period`); see [Secrets, service tokens](../../../docs/secrets.md#service-tokens) |
 
 The chart installs no OpenBao. The secret store is the release `ztd-openbao`, the last of a zone,
 from [deployment/helm/ztd-openbao](../ztd-openbao/README.md); its placement, bootstrap, manual unseal
