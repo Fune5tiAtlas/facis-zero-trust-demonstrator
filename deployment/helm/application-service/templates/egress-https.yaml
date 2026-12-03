@@ -80,9 +80,13 @@ spec:
   outboundTrafficPolicy:
     mode: REGISTRY_ONLY
   egress:
-    # its own namespace, and the cluster DNS Service for TCP retries of truncated DNS
-    # answers; UDP is not captured by the sidecar.
+    # The namespace's Kubernetes Services, the listed hosts and the cluster DNS Service (TCP retries
+    # of truncated answers; UDP is not captured). A wider import (./*) would also take in any other
+    # ServiceEntry here, whose TLS name could share an allowed host's address.
     - hosts:
-        - "./*"
+        - "./*.svc.cluster.local"
+        {{- range $e.hosts }}
+        - {{ printf "./%s" . | quote }}
+        {{- end }}
         - {{ printf "%s/kube-dns.%s.svc.cluster.local" $e.dns.namespace $e.dns.namespace | quote }}
 {{- end }}
