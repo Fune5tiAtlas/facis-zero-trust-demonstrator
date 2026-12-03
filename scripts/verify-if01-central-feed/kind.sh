@@ -9,7 +9,10 @@
 #     default deny both ways, and the lane between the backends (every pod of the namespace to every
 #     other); the entry's log volume otel-entry-logs, written by a stand-in for the entry, as user
 #     10001 with owner-only files, in the format the pinned collector writes (one OTLP JSON logs
-#     request per line, internal/feedforward/testdata), with a rotated backup of zone A;
+#     request per line, internal/feedforward/testdata), with a rotated backup of zone A; each record
+#     stamped ztd.source=collector as the node collector stamps what it reads from a pod's log file,
+#     except two that stand for records a workload pushed over OTLP to the zone gateway
+#     (scripts/verify-if01-central-feed/stamp.sh proves the stamping with the pinned collector);
 #   3 the bridge from the working tree in tls-proxy mode, with the forwarder approving guard-a and
 #     policy-a for zone A, guard-b for zone B, all from ztd-data;
 #   4 the checks below, then everything of this run removed (KEEP=1 keeps the cluster and registry).
@@ -25,6 +28,9 @@
 #   reader-cannot-write       POST /ingest, POST /v2/snapshot and GET /healthz from the reader: 404 from Envoy
 #   impostor-refused          zone B's event claiming guard-a is not in the feed, counted zone_mismatch
 #   unapproved-refused        zone A's connector-a event is not in the feed, counted unapproved_source
+#   pushed-refused            two guard-a events in zone A's file claiming namespace ztd-data, one
+#                             stamped workload (as the gateway stamps OTLP), one without a stamp, are
+#                             not in the feed, counted unstamped 2
 #   restart-no-duplicates     the forwarder's container killed and restarted; one event appended; the
 #                             restarted forwarder posts that event only, and the feed holds 0..3 once each
 #
@@ -158,7 +164,8 @@ EOF
 k -n "$ns" wait --for=condition=Ready pod/entry-writer --timeout=180s >/dev/null || die "entry writer not ready"
 
 # entry_lines <zone> <spec>...: record lines of the entry's file of that zone, one per spec
-# "namespace|source|run|seq" (an IF-01 v2 decision event) or "namespace|text" (a plain line).
+# "namespace|source|run|seq[|stamp]" (an IF-01 v2 decision event; ztd.source is stamp, collector by
+# default, "-" for none) or "namespace|text" (a plain line, stamped collector).
 entry_lines() {
   python3 - "$@" <<'PY'
 import json, sys
@@ -166,7 +173,7 @@ zone = sys.argv[1]
 s = lambda v: {"stringValue": v}
 for spec in sys.argv[2:]:
     parts = spec.split("|")
-    ns = parts[0]
+    ns, stamp = parts[0], parts[4] if len(parts) > 4 else "collector"
     if len(parts) == 2:
         body, attrs = parts[1], []
     else:
@@ -176,9 +183,11 @@ for spec in sys.argv[2:]:
             "payload": {"state": "allowed", "rule_id": "allow-reader", "caller_spiffe_id": "spiffe://%s.trust.invalid/ns/ztd-data/sa/caller" % zone,
                         "token_subject": "not_evaluated", "resource": "GET /demo", "bundle_revision": "r1"}}, separators=(",", ":"))
         attrs = [{"key": "ztd.if01", "value": {"boolValue": True}}, {"key": "run_id", "value": s(run)}, {"key": "seq", "value": {"doubleValue": seq}}]
-    print(json.dumps({"resourceLogs": [{"resource": {"attributes": [
-        {"key": "k8s.namespace.name", "value": s(ns)}, {"key": "k8s.pod.name", "value": s("producer")},
-        {"key": "k8s.container.name", "value": s("producer")}, {"key": "zone", "value": s(zone)}]},
+    res = [{"key": "k8s.namespace.name", "value": s(ns)}, {"key": "k8s.pod.name", "value": s("producer")},
+        {"key": "k8s.container.name", "value": s("producer")}, {"key": "zone", "value": s(zone)}]
+    if stamp != "-":
+        res.append({"key": "ztd.source", "value": s(stamp)})
+    print(json.dumps({"resourceLogs": [{"resource": {"attributes": res},
         "scopeLogs": [{"scope": {}, "logRecords": [{"timeUnixNano": "1796374800000000000", "body": s(body),
             "attributes": attrs + [{"key": "log.iostream", "value": s("stdout")}]}]}]}]}, separators=(",", ":")))
 PY
@@ -188,7 +197,8 @@ write() { # write <file> : stdin appended to the entry's file, as the entry's us
   k -n "$ns" exec -i entry-writer -- sh -c 'umask 077; cat >> "/var/lib/ztd-logs/$1"' sh "$1"
 }
 entry_lines zone-a "ztd-data|guard-a|kind-guard-a|0" "ztd-data|guard-a|kind-guard-a|1" | write zone-a-2026-12-04T09-00-00.000.jsonl
-entry_lines zone-a "ztd-data|plain text line" "ztd-data|guard-a|kind-guard-a|2" "ztd-data|connector-a|kind-unapproved|0" | write zone-a.jsonl
+entry_lines zone-a "ztd-data|plain text line" "ztd-data|guard-a|kind-guard-a|2" "ztd-data|connector-a|kind-unapproved|0" \
+  "ztd-data|guard-a|kind-pushed|0|workload" "ztd-data|guard-a|kind-unstamped|0|-" | write zone-a.jsonl
 entry_lines zone-b "ztd-data|guard-b|kind-guard-b|0" "ztd-data|guard-a|kind-impostor|0" "ztd-data|guard-b|kind-guard-b|1" | write zone-b.jsonl
 k -n "$ns" exec entry-writer -- ls -ln /var/lib/ztd-logs >"$EVID/entry-files.txt"
 
@@ -278,12 +288,17 @@ counters() { # the forwarder's last counters line
   k -n "$ns" logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null | jq -c 'select(.msg == "feed forwarder counters") | .counters' | tail -1
 }
 c=$(counters)
-for pair in "impostor-refused kind-impostor zone_mismatch" "unapproved-refused kind-unapproved unapproved_source"; do
-  read -r check runid reason <<<"$pair"
-  status=$(as xfsc-orce-dev/orce curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$runid" 2>/dev/null || echo error)
+for spec in "impostor-refused zone_mismatch 1 kind-impostor" "unapproved-refused unapproved_source 1 kind-unapproved" \
+            "pushed-refused unstamped 2 kind-pushed kind-unstamped"; do
+  read -r check reason count runids <<<"$spec"
+  statuses=""
+  for runid in $runids; do
+    statuses="$statuses $(as xfsc-orce-dev/orce curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$runid" 2>/dev/null || echo error)"
+  done
   n=$(echo "$c" | jq -r --arg r "$reason" '.refused[$r] // 0')
-  if [ "$status" = 404 ] && [ "$n" = 1 ]; then verdict "$check" PASS "/v2/snapshot of $runid: 404; forwarder refused.$reason = $n"
-  else verdict "$check" FAIL "/v2/snapshot of $runid: $status; counters $c"; fi
+  if [ -z "$(echo "$statuses" | tr -d ' 404')" ] && [ "$n" = "$count" ]; then
+    verdict "$check" PASS "/v2/snapshot of $runids:$statuses; forwarder refused.$reason = $n"
+  else verdict "$check" FAIL "/v2/snapshot of $runids:$statuses; counters $c"; fi
 done
 
 # Restart: SIGTERM to the forwarder's process from an ephemeral container in its process namespace,
