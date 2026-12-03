@@ -8,7 +8,7 @@ Feature: Management and data plane separation
     When authorized and unauthorized east-west connections are attempted
     Then permitted zone-to-zone traffic is inspected and authorized AND unauthorized lateral movement is blocked and logged.
 
-  @ZT-53 @BDD-ZT-053 @pending
+  @ZT-53 @BDD-ZT-053 @cluster
   Scenario: Multi-Tenancy and Tenant Isolation
     Given two organizational tenants represented by separate Kubernetes namespaces
     When each tenant accesses its own and the other tenant's data, credentials or policy configuration
