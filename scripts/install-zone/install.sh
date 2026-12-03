@@ -6,9 +6,9 @@
 #   participant, mesh.mode sidecar (or absent)   the sidecar path below (zone A, zone B, kind)
 #   participant, mesh.mode ambient               the ambient path below
 #   demonstrator, mesh.mode none                 the demonstrator releases below (kind)
-#   demonstrator, mesh.mode ambient              the demonstrator cluster (IONOS, ADR-0018): its
-#                                                umbrella (ztd-demonstrator), then the ambient path's
-#                                                releases 2-6, then the demonstrator releases 2-5
+#   demonstrator, mesh.mode ambient              the demonstrator cluster (IONOS, ADR-0018): the
+#                                                ambient path's releases 1-6 (its umbrella is ztd),
+#                                                then the demonstrator releases 2-5
 #
 # The sidecar path (mesh.mode sidecar, or absent: the participant zones and the kind zone, ADR-0009),
 # ten releases:
@@ -56,11 +56,13 @@
 #
 # The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
 # the same cluster as the kind zone) without a mesh is five releases and one step, all into the
-# backends' namespace (observabilityBackends.namespace) except the umbrella; in ambient mode its
-# umbrella also renders the planes and the ambient path's releases 2-6 follow it:
+# backends' namespace (observabilityBackends.namespace) except the umbrella. In ambient mode (IONOS)
+# the ambient path's six releases come first, its umbrella `ztd` rendering the plane namespaces and
+# the backends' namespace together, and releases 2-5 below follow them:
 #   1 ztd-demonstrator  ztd-system   the umbrella in its demonstrator role: the backends' namespace,
-#                                    its default deny and the entry's listeners (and, in ambient
-#                                    mode, the plane namespaces and openings of the ambient path)
+#                                    its default deny and the entry's listeners. Named so only
+#                                    without a mesh, where on kind it shares the cluster with the kind
+#                                    zone's `ztd`; in ambient mode the umbrella is `ztd`
 #   2 telemetry-issuers              the telemetry CA as cert-manager resources: root, server
 #                                    certificate, one intermediate and one client certificate per zone
 #                                    (project chart deployment/helm/telemetry-issuers; needs
@@ -75,9 +77,9 @@
 # rotated by size); no log query service is installed.
 #
 # The ambient path (mesh.mode ambient: the demonstrator cluster on Calico, without SPIRE, ADR-0018),
-# six releases, Istio from its own pin (ISTIO_AMBIENT_VERSION), no SPIRE and no OpenBao (on the
-# demonstrator cluster, release 1 is its umbrella ztd-demonstrator):
-#   1 ztd          ztd-system    the umbrella, with the declared CNI derogation (cni.derogation)
+# six releases, Istio from its own pin (ISTIO_AMBIENT_VERSION), no SPIRE and no OpenBao:
+#   1 ztd          ztd-system    the umbrella, with the declared CNI derogation (cni.derogation); on
+#                                the demonstrator cluster also the backends' namespace
 #   2 istio-base   istio-system  Istio's CRDs
 #   3 istiod       istio-system  the mesh control plane, ambient profile, istiod's own CA
 #   4 istio-cni    istio-system  the Istio CNI agent, ambient on, chained behind the cluster's CNI
@@ -222,8 +224,8 @@ PARTICIPANT_STEPS=(
   "otel-node|ztd-otel-node|otel-collector|$VALUES_DIR/otel-node.yaml||"
   "otel-gateway|=planes.management.namespace|otel-collector|$VALUES_DIR/otel-gateway.yaml||"
 )
-# The demonstrator role: the backends. With mesh.mode ambient, the ambient path's releases 2-6 go
-# between the umbrella and the backends (select_path).
+# The demonstrator role: the backends. With mesh.mode ambient, the ambient path's six releases,
+# umbrella `ztd` first, replace the umbrella ztd-demonstrator (select_path).
 DEMONSTRATOR_STEPS=(
   "ztd-demonstrator|ztd-system|umbrella|zone||"
   "telemetry-issuers|=observabilityBackends.namespace|telemetry-issuers||serverName=observabilityBackends.entry.serverName,zones=observabilityBackends.entry.zones|"
@@ -410,8 +412,9 @@ select_path() {
   case "$ROLE/$MESH_PATH" in
     participant/ambient) STEPS=("${AMBIENT_STEPS[@]}") ;;
     participant/*) STEPS=("${PARTICIPANT_STEPS[@]}") ;;
-    # One umbrella release (the demonstrator's), the ambient mesh, then the backends.
-    demonstrator/ambient) STEPS=("${DEMONSTRATOR_STEPS[0]}" "${AMBIENT_STEPS[@]:1}" "${DEMONSTRATOR_STEPS[@]:1}") ;;
+    # The ambient path, its umbrella `ztd` holding the planes and the backends' namespace (the
+    # release the demonstrator cluster already holds, upgraded in place), then the backends.
+    demonstrator/ambient) STEPS=("${AMBIENT_STEPS[@]}" "${DEMONSTRATOR_STEPS[@]:1}") ;;
     # A demonstrator without the ambient mesh runs none (a mode it does not take is refused by zone_mesh).
     demonstrator/*) STEPS=("${DEMONSTRATOR_STEPS[@]}"); MESH_PATH=none ;;
   esac
