@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 42 implemented, 52 pending.
+94 rows: 44 implemented, 50 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -57,7 +57,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-38](#zt-38) | Container Signing Pipeline | G2 | pending | godog |
 | [ZT-39](#zt-39) | Participant Backend Mockup | G5 | pending | godog |
 | [ZT-40](#zt-40) | Credential-Based Access Control (CrBAC) | G5 | pending | godog |
-| [ZT-41](#zt-41) | Protected Resource Mockup | G5 | pending | godog |
+| [ZT-41](#zt-41) | Protected Resource Mockup | G5 | implemented | godog |
 | [ZT-42](#zt-42) | UX Concept | G2 | pending | Cucumber.js |
 | [ZT-43](#zt-43) | ORCE Usage | G5 | pending | Cucumber.js |
 | [ZT-44](#zt-44) | Value Visualization | G5 | pending | Cucumber.js |
@@ -67,7 +67,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-48](#zt-48) | Least Privilege Access Control | G6 | pending | godog |
 | [ZT-49](#zt-49) | Micro-Segmentation | G6 | pending | godog |
 | [ZT-50](#zt-50) | Cryptographic Standards (BSI TR-02102) | G6 | pending | godog |
-| [ZT-51](#zt-51) | Credential Revocation | G6 | pending | godog |
+| [ZT-51](#zt-51) | Credential Revocation | G6 | implemented | godog |
 | [ZT-52](#zt-52) | Fail-Secure (Fail-Closed) Behavior | G6 | pending | godog |
 | [ZT-53](#zt-53) | Multi-Tenancy and Tenant Isolation | G6 | implemented | godog |
 | [ZT-54](#zt-54) | Software Bill of Materials (SBOM) | G6 | pending | godog |
@@ -1003,8 +1003,8 @@ Then the Connector obtains/maintains the counter-side access token via OCM/OID4V
 | Test type | BDD / integration |
 | Gate | G5 - Code ready for QA + ORCE user journey and visualization |
 | Evidence | `evidence/bdd-zt-041/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/policy.feature` |
 
@@ -1223,8 +1223,8 @@ Then only BSI TR-02102-compliant algorithms/strengths are present and auditable 
 | Test type | Negative-path BDD |
 | Gate | G6 - Quality readiness |
 | Evidence | `evidence/bdd-zt-051/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/credential-lifecycle.feature` |
 

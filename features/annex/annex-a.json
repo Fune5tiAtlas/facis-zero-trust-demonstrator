@@ -737,8 +737,8 @@
       "then": "each role receives its configured response AND a token carrying no permitted role receives no protected content.",
       "family": "policy",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-42",
@@ -923,8 +923,8 @@
       "then": "verification fails closed and the protected resource is not reached.",
       "family": "credential-lifecycle",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-52",
