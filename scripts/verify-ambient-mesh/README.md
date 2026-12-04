@@ -71,8 +71,8 @@ The run stops at the first check that fails.
 6. **Denied lanes**: the unlabelled data-plane pod's call to the management stand-in is refused (at
    the network layer); its call to the data-plane target, a lane `allow-intra-plane` opens at the
    network layer and no mesh rule admits (the umbrella's `intraPlanePairs` are empty), is refused
-   with a reset by the mesh's default deny, and ztunnel's log must hold that denial, naming
-   `proof-data-plain` and `proof-data-target` with an error. On the ambient path the mesh's denials
+   with a reset by the mesh's default deny, and ztunnel's log must hold that denial: an access line
+   at level `error` naming `src.workload="proof-data-plain"` and `dst.workload="proof-data-target"`. On the ambient path the mesh's denials
    are read there: the `denial-log` provider of the `Telemetry` `mesh-default` is an Envoy file
    access log, for proxies, and that ztunnel's denials reach it is not assumed.
 7. **Lane ports**: a lane that names ports opens the HBONE port 15008 at the network layer, and
