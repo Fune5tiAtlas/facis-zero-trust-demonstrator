@@ -294,18 +294,60 @@ expect "an export egress to another address than the entry's fails" 1 \
   "$F NetworkPolicy ztd-mgmt/allow-telemetry-export-egress: address 192\.0\.2\.21/32" \
   --manifest planted --zone "$work/participant/zone.yaml" "$work/participant/ztd.yaml"
 
-# 6. A render overlay sets only the two address keys: one that also sets mesh.mode is refused, by the
-#    check's --overlay and by the installer's ZONE_OVERLAY.
-cat "$overlay" >"$work/mode.overlay.yaml"
-printf 'mesh:\n  mode: sidecar\n' >>"$work/mode.overlay.yaml"
-expect "an overlay that sets mesh.mode is refused by the check" 2 'sets mesh\.mode; an overlay may set only' \
-  --manifest planted --zone "$ionos" --overlay "$work/mode.overlay.yaml" "$work/ionos/ztd.yaml"
-if ZONE_VALUES=$ionos ZONE_OVERLAY=$work/mode.overlay.yaml RENDER_DIR=$work/mode-render \
-    "$root/scripts/install-zone/install.sh" render zone-policy >"$work/log" 2>&1; then
-  fail "an overlay that sets mesh.mode is refused by the installer" "rendered"
-elif ! grep -q 'sets mesh\.mode; an overlay may set only' "$work/log"; then
-  fail "an overlay that sets mesh.mode is refused by the installer" "refused, but not on the overlay's keys"
-else echo "ok    an overlay that sets mesh.mode is refused by the installer"; fi
+# 6. A render overlay sets only the two address keys. The list is held once
+#    (scripts/install-zone/overlay-keys.py) and both of its readers refuse the same overlays: the
+#    check's --overlay (render-zones.sh's overlay_keys) and the installer's ZONE_OVERLAY, before it
+#    renders anything. Refused: a key outside the list (zone.role), mesh.mode, the allowed path written
+#    as one dotted key, mesh.mode brought in by a YAML merge key, and a second document.
+mkdir -p "$work/overlays"
+cat "$overlay" >"$work/overlays/other.yaml"
+printf 'zone:\n  role: participant\n' >>"$work/overlays/other.yaml"
+cat "$overlay" >"$work/overlays/mode.yaml"
+printf 'mesh:\n  mode: sidecar\n' >>"$work/overlays/mode.yaml"
+printf '%s\n' "networkPolicy.kubeApi.cidrs: ['0.0.0.0/0']" >"$work/overlays/dotted.yaml"
+cat "$overlay" >"$work/overlays/merge.yaml"
+printf '%s\n' '<<: {mesh: {mode: sidecar}}' >>"$work/overlays/merge.yaml"
+cat "$overlay" >"$work/overlays/second.yaml"
+printf -- '---\nmesh:\n  mode: sidecar\n' >>"$work/overlays/second.yaml"
+# refused <case> <title> <pattern>: both readers refuse the overlay, naming why.
+refused() {
+  local file=$work/overlays/$1.yaml title=$2 pattern=$3
+  expect "$title: refused by the check" 2 "$pattern" \
+    --manifest planted --zone "$ionos" --overlay "$file" "$work/ionos/ztd.yaml"
+  if ZONE_VALUES=$ionos ZONE_OVERLAY=$file RENDER_DIR=$work/overlays/$1-render \
+      "$root/scripts/install-zone/install.sh" render zone-policy >"$work/log" 2>&1; then
+    fail "$title: refused by the installer" "rendered"
+  elif ! grep -qE -- "$pattern" "$work/log"; then
+    fail "$title: refused by the installer" "refused, but the output does not match /$pattern/"
+  elif [ -e "$work/overlays/$1-render" ] && [ -n "$(ls -A "$work/overlays/$1-render")" ]; then
+    fail "$title: refused by the installer" "it rendered into the render directory before refusing"
+  else echo "ok    $title: refused by the installer"; fi
+}
+only='an overlay may set only networkPolicy\.kubeApi\.cidrs, observabilityBackends\.entry\.sourceRanges'
+refused other "an overlay that sets a key outside the list" "sets zone\.role; $only"
+refused mode "an overlay that sets mesh.mode" "sets mesh\.mode; $only"
+refused dotted "an overlay that writes an allowed path as one dotted key" \
+  "sets the key 'networkPolicy\.kubeApi\.cidrs' at the top \(a key may not hold a \"\.\"\)"
+refused merge "an overlay that brings mesh.mode in through a merge key" "sets mesh\.mode; $only"
+refused second "an overlay of two YAML documents" "holds 2 YAML documents"
+expect "the CI overlay itself is accepted by the check" 0 'planted: [0-9]+ policies, no address but the declared ones' \
+  --manifest planted --zone "$ionos" --overlay "$overlay" "$work/ionos/ztd.yaml"
+
+# 7. The usage errors of --manifest: --overlay without --zone.
+expect "--overlay without --zone is refused" 2 '^--overlay needs --zone$' \
+  --manifest planted --overlay "$overlay" "$work/ionos/ztd.yaml"
+
+# 8. The render overlay of zones/ionos.yaml missing: the zone is reported, naming the overlay, on a copy
+#    of the tree without it (the committed overlay is never touched).
+mkdir -p "$work/tree/scripts" "$work/tree/deployment/helm"
+cp -r "$root/scripts/ci" "$root/scripts/install-zone" "$root/scripts/tools" "$work/tree/scripts/"
+cp -r "$root/deployment/helm/ztd" "$work/tree/deployment/helm/"
+rm "$work/tree/deployment/helm/ztd/ci/ionos.overlay.yaml"
+if "$work/tree/scripts/ci/check-policy-addresses.sh" "$work/tree/deployment/helm/ztd/zones/ionos.yaml" >"$work/log" 2>&1; then
+  fail "a missing render overlay fails the zone, naming it" "exit 0"
+elif ! grep -q 'FAIL deployment/helm/ztd/zones/ionos\.yaml: the render overlay deployment/helm/ztd/ci/ionos\.overlay\.yaml is missing' "$work/log"; then
+  fail "a missing render overlay fails the zone, naming it" "the output does not name the missing overlay"
+else echo "ok    a missing render overlay fails the zone, naming it"; fi
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"

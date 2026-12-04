@@ -13,39 +13,30 @@
 #                                 ztd-openbao in sidecar mode, zone-policy in ambient mode (the demonstrator
 #                                 cluster, zones/ionos.yaml: no SPIRE, no OpenBao, ADR-0018); a zone without
 #                                 a mesh (ci/demonstrator-values.yaml, mesh.mode none) is the umbrella alone.
-#                                 One zone file has a render overlay, named here and nowhere else:
+#                                 One zone file has a render overlay, named here (and, for the CI
+#                                 steps and tests that render it, in their own commands):
 #                                 <umbrella>/zones/ionos.yaml with <umbrella>/ci/ionos.overlay.yaml (the facts
 #                                 kept out of the repository, as documentation-range addresses), rendered
 #                                 on top as helm -f and as the installer's ZONE_OVERLAY. The overlay may
-#                                 set only the keys of OVERLAY_KEYS (overlay_keys refuses any other, and
-#                                 so does the installer), so the mesh mode and every other choice is the
-#                                 zone file's own. Sets render_files (the rendered files), render_releases
+#                                 set only the keys scripts/install-zone/overlay-keys.py allows
+#                                 (overlay_keys runs it, and so does the installer), so the mesh mode
+#                                 and every other choice is the zone file's own. Sets render_files (the rendered files), render_releases
 #                                 (their names, comma-separated), render_mode, render_overlay (the
 #                                 overlay used, or empty) and render_values (the umbrella's values.yaml
 #                                 with the zone file and the overlay deep-merged on top, lists replaced,
 #                                 as the installer merges them: the zone facts the checks read); on a
 #                                 failure sets render_error (one line) and returns 1.
-#   overlay_keys <overlay>        exit 1, naming them, when the overlay sets a key outside OVERLAY_KEYS
+#   overlay_keys <overlay>        non-zero, naming them on stderr, when the overlay sets a key outside
+#                                 those scripts/install-zone/overlay-keys.py allows (or is not one YAML
+#                                 document, or holds a dotted key)
 #   merge_values <out> <file>...  deep-merges the files in order into <out> (dicts merged, lists replaced)
 
-# The only keys a render overlay may set: the facts zones/ionos.yaml keeps out of the repository.
-OVERLAY_KEYS="networkPolicy.kubeApi.cidrs observabilityBackends.entry.sourceRanges"
+# The keys a render overlay may set are held once, in scripts/install-zone/overlay-keys.py, which the
+# installer runs on its ZONE_OVERLAY too.
+RENDER_ZONES_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 overlay_keys() {
-  python3 - "$1" "$OVERLAY_KEYS" <<'PY'
-import sys, yaml
-allowed = set(sys.argv[2].split())
-doc = yaml.safe_load(open(sys.argv[1])) or {}
-def leaves(node, path):
-    if isinstance(node, dict) and node and ".".join(path) not in allowed:
-        for k, v in node.items():
-            yield from leaves(v, path + [str(k)])
-    else:
-        yield ".".join(path)
-bad = sorted(p or "<the whole document>" for p in leaves(doc, []) if p not in allowed)
-if bad:
-    sys.exit(f"the overlay {sys.argv[1]} sets {', '.join(bad)}; an overlay may set only {', '.join(sorted(allowed))}")
-PY
+  python3 "$RENDER_ZONES_ROOT/scripts/install-zone/overlay-keys.py" "$1"
 }
 
 merge_values() {

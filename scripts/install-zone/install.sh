@@ -250,23 +250,15 @@ zone_file() {
   ZONE_LABEL=${ZONE_VALUES#"$REPO"/}
   if [ -n "${ZONE_OVERLAY:-}" ]; then
     [ -f "$ZONE_OVERLAY" ] || die "zone overlay not found: $ZONE_OVERLAY"
+    # The only keys an overlay may set (scripts/install-zone/overlay-keys.py, which the policy checks'
+    # render path runs too): the facts zones/ionos.yaml keeps out of the repository, so the mesh mode
+    # and every other choice stay the zone file's own, and the path chosen here (mesh_mode) and the
+    # zone file agree.
+    local refusal
+    refusal=$(python3 "$REPO/scripts/install-zone/overlay-keys.py" "$ZONE_OVERLAY" 2>&1) \
+      || die "$refusal (the facts kept out of the repository). Nothing was rendered or installed."
     python3 - "$ZONE_VALUES" "$ZONE_OVERLAY" "$work/zone.yaml" <<'PY' || exit 1
 import sys, yaml
-# The only keys an overlay may set, the facts zones/ionos.yaml keeps out of the repository (as
-# OVERLAY_KEYS in scripts/ci/render-zones.sh): the mesh mode and every other choice stay the zone
-# file's own, so the path chosen here (mesh_mode) and the zone file agree.
-ALLOWED = {"networkPolicy.kubeApi.cidrs", "observabilityBackends.entry.sourceRanges"}
-def leaves(node, path):
-    if isinstance(node, dict) and node and ".".join(path) not in ALLOWED:
-        for k, v in node.items():
-            yield from leaves(v, path + [str(k)])
-    else:
-        yield ".".join(path)
-overlay = yaml.safe_load(open(sys.argv[2])) or {}
-bad = sorted(p or "<the whole document>" for p in leaves(overlay, []) if p not in ALLOWED)
-if bad:
-    sys.exit(f"install-zone: the zone overlay {sys.argv[2]} sets {', '.join(bad)}; an overlay may set only "
-             f"{', '.join(sorted(ALLOWED))} (the facts kept out of the repository). Nothing was rendered or installed.")
 def merge(base, top):
     if isinstance(base, dict) and isinstance(top, dict):
         out = dict(base)
