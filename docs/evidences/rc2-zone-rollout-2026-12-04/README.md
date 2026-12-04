@@ -140,3 +140,19 @@ Checks on the edited files: `helm lint` and `helm template` of the umbrella with
 from the plan still applies: `install.sh install ztd-guard` with the repository's guard chart (which
 probes `/readyz`) is not a path to zone A's guard. Zone A has no connector or token store, and the
 rc.2 guard reports ready only when they are up.
+
+## Follow-up: `ztd-edge` on zone B, 4 Dec 2026
+
+Approved separately after the rollout. The release's stored chart, its stored values and only the new
+Envoy digest (`envoy-runtime@sha256:2f4c63ba…`), with `--force-conflicts` so the image field moves from
+the `kubectl-create` manager of 27 Oct to Helm; the server dry run had shown no other change. Rollback
+target was revision 5. The admission provider was warmed with server-side dry runs first.
+
+| | Result |
+|---|---|
+| Release | `ztd-edge` revision 5 → 6, `deployed` |
+| Deployment | rolled out; pod 2/2 Running, 0 restarts; Envoy on `2f4c63ba…` |
+| Public address | unchanged, `160.44.12.245` |
+| Route | `/health` 200, `/state` 200; `POST /demo` with the documented body: `success`, `RESOURCE_REPORT_RETURNED`, report `CLOUD-PULL-REQUESTS` |
+
+With this, 13 of the 23 rc.2 images run on the zones by their release digest.
