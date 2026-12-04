@@ -1,6 +1,7 @@
 package bdd
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -9,10 +10,14 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/cucumber/godog"
 )
 
-// ZT-49 (Micro-Segmentation), decided from the records of scripts/verify-plane-separation/verify.sh run
-// on installed zones (evidence.md, matrix.csv, environment.json per run).
+// ZT-49 (Micro-Segmentation) in the cluster mode, decided from the records of
+// scripts/verify-plane-separation/verify.sh run on installed zones, named by
+//
+//	BDD_PLANE_RECORDS  the runs' directories (evidence.md, matrix.csv, environment.json), comma-separated
 //
 // The trust zones are the plane namespaces (ztd.facis.io/plane=data and =management). Each record must
 // come from a clean tree on a final trust domain, with every check of the run passed and its matrix held
@@ -25,9 +30,8 @@ import (
 //     carries the proxy's denial line or, for a caller without an identity, the reset under STRICT; the
 //     same attempt without the opening is a network-layer refusal with its Hubble drop.
 //
-// The row stays pending: no record of 4 Dec holds (docs/evidences/plane-separation-zones-2026-12-04).
-// Once one does, the row's steps read it (readPlaneRecord) and its Then joins authorized and
-// blockedAndLogged.
+// Each record is decided on its own: one zone's plane namespaces are the trust zones. In the cluster
+// dry run every step is skipped.
 
 type planeRecord struct {
 	dir   string
@@ -170,4 +174,48 @@ func (r *planeRecord) blockedAndLogged() error {
 		errs = append(errs, fmt.Errorf("%s: %d unlabelled caller(s), %d management -> data drop(s), %d mesh refusal(s): each is needed", r.dir, unlabelled, reverse, mesh))
 	}
 	return errors.Join(errs...)
+}
+
+func readPlaneRecords(list string) ([]*planeRecord, error) {
+	if list == "" {
+		return nil, errors.New("the row needs BDD_PLANE_RECORDS, the run directories of scripts/verify-plane-separation/verify.sh")
+	}
+	var records []*planeRecord
+	for _, dir := range strings.Split(list, ",") {
+		if dir = strings.TrimSpace(dir); !filepath.IsAbs(dir) {
+			dir = repoPath(dir)
+		}
+		r, err := readPlaneRecord(dir)
+		if err != nil {
+			return nil, err
+		}
+		records = append(records, r)
+	}
+	return records, nil
+}
+
+func registerMicroSegmentationRows(ctx *godog.ScenarioContext, dryRun bool) {
+	var records []*planeRecord
+	skip := func(f func() error) func() error {
+		return func() error {
+			if dryRun {
+				return godog.ErrSkip
+			}
+			return f()
+		}
+	}
+	ctx.Before(func(c context.Context, _ *godog.Scenario) (context.Context, error) { records = nil; return c, nil })
+	ctx.Step(exact("workloads in separate policy-defined trust zones"), skip(func() (err error) {
+		records, err = readPlaneRecords(os.Getenv("BDD_PLANE_RECORDS"))
+		return err
+	}))
+	// readPlaneRecord holds each matrix to both directions, authorized and unauthorized attempts alike.
+	ctx.Step(exact("authorized and unauthorized east-west connections are attempted"), skip(func() error { return nil }))
+	ctx.Step(exact("permitted zone-to-zone traffic is inspected and authorized AND unauthorized lateral movement is blocked and logged."), skip(func() error {
+		var errs []error
+		for _, r := range records {
+			errs = append(errs, r.authorized(), r.blockedAndLogged())
+		}
+		return errors.Join(errs...)
+	}))
 }

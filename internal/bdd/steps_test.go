@@ -264,6 +264,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	registerAttestedGateway(ctx, dryRun)
 	registerAttestedChannelRows(ctx, dryRun)
 	registerTenantRows(ctx, dryRun)
+	registerMicroSegmentationRows(ctx, dryRun)
 	registerRevocationAndResourceRows(ctx, dryRun)
 	registerDependencyRows(ctx, dryRun)
 	registerAPIDockProofs(ctx, dryRun)

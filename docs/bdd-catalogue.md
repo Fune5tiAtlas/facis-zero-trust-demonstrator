@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 46 implemented, 48 pending.
+94 rows: 47 implemented, 47 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -65,7 +65,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-46](#zt-46) | User Journey Scenario | G5 | pending | Cucumber.js |
 | [ZT-47](#zt-47) | Continuous Authentication Enforcement | G6 | pending | godog |
 | [ZT-48](#zt-48) | Least Privilege Access Control | G6 | pending | godog |
-| [ZT-49](#zt-49) | Micro-Segmentation | G6 | pending | godog |
+| [ZT-49](#zt-49) | Micro-Segmentation | G6 | implemented | godog |
 | [ZT-50](#zt-50) | Cryptographic Standards (BSI TR-02102) | G6 | pending | godog |
 | [ZT-51](#zt-51) | Credential Revocation | G6 | implemented | godog |
 | [ZT-52](#zt-52) | Fail-Secure (Fail-Closed) Behavior | G6 | pending | godog |
@@ -1179,8 +1179,8 @@ Then each receives only the minimum permitted access and any privileged entitlem
 | Test type | Negative-path BDD |
 | Gate | G6 - Quality readiness |
 | Evidence | `evidence/bdd-zt-049/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/plane-separation.feature` |
 
