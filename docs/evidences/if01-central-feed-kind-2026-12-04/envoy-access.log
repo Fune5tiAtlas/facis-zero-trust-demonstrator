@@ -1,0 +1,12 @@
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-04T22:42:42.457Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-04T22:42:42.660Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/events?run_id=kind-guard-a&from_seq=0","status":200,"time":"2026-12-04T22:42:42.764Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-04T22:42:45.992Z"}
+{"client":"10.244.0.12","method":"POST","path":"/ingest","status":404,"time":"2026-12-04T22:43:03.737Z"}
+{"client":"10.244.0.12","method":"POST","path":"/v2/snapshot?run_id=kind-guard-a","status":404,"time":"2026-12-04T22:43:03.842Z"}
+{"client":"10.244.0.12","method":"GET","path":"/healthz","status":404,"time":"2026-12-04T22:43:04.009Z"}
+{"client":"10.244.0.12","method":"GET","path":"/ingest","status":404,"time":"2026-12-04T22:43:04.118Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-impostor","status":404,"time":"2026-12-04T22:43:04.514Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-unapproved","status":404,"time":"2026-12-04T22:43:04.652Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-pushed","status":404,"time":"2026-12-04T22:43:04.737Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-unstamped","status":404,"time":"2026-12-04T22:43:04.811Z"}

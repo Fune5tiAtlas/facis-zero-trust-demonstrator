@@ -346,7 +346,8 @@ in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README)
    approved nowhere, is refused and counted.
 4. Envoy in the same pod terminates TLS 1.3 with a certificate from the chart's own cert-manager CA
    and passes only `GET` of the feed's paths to the bridge. The NetworkPolicy admits the ORCE's pods
-   (`tlsProxy.readers`: namespace `xfsc-orce-dev` and the ORCE's pod labels) to port 8443, and no
+   (`tlsProxy.readers`: namespace `ztd-orce` and the pod labels of the release `orce`,
+   `app.kubernetes.io/name: orce` and `app.kubernetes.io/instance: orce`) to port 8443, and no
    egress.
 5. The ORCE reads `https://ztd-feed-bridge.ztd-observability.svc:8443` with the CA's `ca.crt` among
    its trusted CAs.
@@ -370,9 +371,13 @@ a run beyond the bridge's budget is answered 410.
 Proved on kind (`scripts/verify-if01-central-feed/kind.sh`,
 [evidence](../evidences/if01-central-feed-kind-2026-12-03/README.md); with the stamp, and the stamp
 itself with the pinned collector (`stamp.sh`):
-[evidence](../evidences/if01-central-feed-kind-2026-12-03-stamp/README.md)). Not installed on this cluster
-yet: it waits for the entry, and the ORCE's pod labels in `xfsc-orce-dev` are still to be read from
-that release.
+[evidence](../evidences/if01-central-feed-kind-2026-12-03-stamp/README.md); with the reader below, and
+a pod carrying one of its two labels refused:
+[evidence](../evidences/if01-central-feed-kind-2026-12-04/README.md)). Not installed on this cluster
+yet. It waits for the entry, and for the reader's side: the reader is the ORCE this repository
+deploys, release `orce` in `ztd-orce` (the pod labels are those the chart sets, read from the running
+pod on 4 Dec 2026), and that chart has no value yet for the feed's address or for mounting the feed's
+CA, nor does a flow of the image read the feed. Step 5 above needs both.
 
 ## Teardown
 

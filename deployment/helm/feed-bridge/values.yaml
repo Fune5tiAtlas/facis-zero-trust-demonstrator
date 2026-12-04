@@ -24,7 +24,8 @@ tlsProxy:
   image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394"}
   port: 8443
   # The pods admitted to the feed port, each by namespace and pod labels (both required), e.g. the
-  # shared ORCE: [{namespace: xfsc-orce-dev, podLabels: {app.kubernetes.io/name: orce}}].
+  # demonstrator's ORCE (release orce of deployment/helm/orce in ztd-orce):
+  # [{namespace: ztd-orce, podLabels: {app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}}].
   readers: []
   # Lifetimes of the chart's private CA and of the server certificate (cert-manager renews it at two
   # thirds; Envoy reloads it from the mounted Secret).
