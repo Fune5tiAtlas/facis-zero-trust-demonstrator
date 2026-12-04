@@ -4,8 +4,9 @@ The declared openings of the ambient mesh without Cilium, under the CNI derogati
 whose mesh runs in ambient mode without SPIRE. Rendered only with that derogation; every opening is
 a Kubernetes NetworkPolicy under the default deny of the baseline, its source named by a namespace
 and pod selector wherever the source is a pod, and each carries ztd.facis.io/declared-opening as
-a label and as an annotation, and the annotation ztd.facis.io/derogation: calico-ambient (by which
-scripts/ci/check-policy-addresses.sh tells the declared address of ambientHostProbes from any other):
+a label and as an annotation, and the annotation ztd.facis.io/derogation: calico-ambient
+(scripts/ci/check-policy-addresses.sh declares the address of allow-ambient-hostprobes, 169.254.7.127/32,
+only with these annotations, that name, a meshed plane namespace and a zone with the derogation):
 
   controlPlaneWebhooks  the API server -> istiod's webhook port (15017). The managed API server
                         reaches the pods through the provider's agent pods (fromPods: on the
