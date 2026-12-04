@@ -53,8 +53,8 @@ Where the mesh runs (`mesh.mode` other than `none`) the file must also state:
 - `cni.cilium.enabled: true`: the control-plane openings are Cilium policies by entity; a zone on
   another CNI needs a declared derogation first. The one declared is `cni.derogation:
   calico-ambient` (ADR-0018), for `mesh.mode: ambient` without SPIRE on the provider's Calico: it
-  also needs the API endpoint addresses (`networkPolicy.kubeApi.cidrs`) and the webhook source pods
-  (`networkPolicy.controlPlaneWebhooks.fromPods`).
+  also needs the API endpoint addresses (`networkPolicy.kubeApi.cidrs`, each a single `/32`) and
+  the webhook source pods (`networkPolicy.controlPlaneWebhooks.fromPods`).
 - `zone.kubernetesVersion` 1.33 or later in sidecar mode (native sidecar containers).
 - `planes.extra` with `spire-system` and `istio-system` as management-plane namespaces with
   `mesh: false`, and the openings `meshControlPlane`, `controlPlaneWebhooks` and `identityServer`
@@ -70,8 +70,8 @@ the IONOS demonstrator cluster: Istio in ambient mode on the provider's Calico, 
 interim trust domain `ionos.trust.invalid`, the derogation `calico-ambient`, the API port 15700 and
 the webhook source `kube-system`/`k8s-app: konnectivity-agent`. The API endpoint addresses stay out
 of the repository: the file keeps `networkPolicy.kubeApi.cidrs: []` and does not render on its own.
-The zones' egress addresses (`observabilityBackends.entry.sourceRanges`) stay out too, and the
-installer refuses the file while they are empty. The operator installs from a local, uncommitted copy
+The zones' egress addresses (`observabilityBackends.entry.sourceRanges`, IPv4 ranges of prefix `/16`
+to `/32`, never `0.0.0.0/0`) stay out too, and the installer refuses the file while they are empty. The operator installs from a local, uncommitted copy
 that holds both; CI renders the file with `../ci/ionos.overlay.yaml`, which holds documentation-range
 addresses (RFC 5737: 192.0.2.0/24 for the API, 198.51.100.0/24 for the zones).
 Its installation and proof are described in `docs/environments/ionos.md`.
