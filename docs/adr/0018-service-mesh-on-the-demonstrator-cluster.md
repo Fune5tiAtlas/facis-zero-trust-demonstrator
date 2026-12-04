@@ -203,9 +203,11 @@ decision, and the accepted text above is unchanged; where it reads otherwise, th
   the ambient render) and on the cluster by the admission policy `l7-owner-is-the-mesh`; the allow
   matrix stays at L4.
 - **The openings by address of item 3 are declared under a recorded reading of ZT-25**
-  ([Specification changes](../specifications.md)): `scripts/ci/check-policy-addresses.sh` accepts the
-  API lane (each address a `/32`) and the probe opening (`169.254.7.127/32`) only as exact entries
-  read against the zone's facts, and fails every other address.
+  ([Specification changes](../specifications.md); the reading was proposed on 2026-12-03, and its
+  approval by the Project Leader is pending, on the pull request): `scripts/ci/check-policy-addresses.sh`
+  accepts the API lane (each address a `/32`, on the API ports) and the probe opening
+  (`169.254.7.127/32`, on every port) only as exact entries read against the zone's facts, and fails
+  every other address.
 
 ## References
 
