@@ -97,7 +97,9 @@
 #                 deployment/helm/ztd/ci/ionos.overlay.yaml (documentation-range addresses, the
 #                 API endpoints' and the zones' egress range); the
 #                 operator installs the demonstrator cluster from a local, uncommitted copy of
-#                 zones/ionos.yaml that holds the API endpoint addresses and the zones' egress ranges
+#                 zones/ionos.yaml that holds the API endpoint addresses and the zones' egress ranges.
+#                 It may set networkPolicy.kubeApi.cidrs and observabilityBackends.entry.sourceRanges
+#                 only; an overlay that sets any other key (mesh.mode among them) is refused
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml
@@ -250,6 +252,21 @@ zone_file() {
     [ -f "$ZONE_OVERLAY" ] || die "zone overlay not found: $ZONE_OVERLAY"
     python3 - "$ZONE_VALUES" "$ZONE_OVERLAY" "$work/zone.yaml" <<'PY' || exit 1
 import sys, yaml
+# The only keys an overlay may set, the facts zones/ionos.yaml keeps out of the repository (as
+# OVERLAY_KEYS in scripts/ci/render-zones.sh): the mesh mode and every other choice stay the zone
+# file's own, so the path chosen here (mesh_mode) and the zone file agree.
+ALLOWED = {"networkPolicy.kubeApi.cidrs", "observabilityBackends.entry.sourceRanges"}
+def leaves(node, path):
+    if isinstance(node, dict) and node and ".".join(path) not in ALLOWED:
+        for k, v in node.items():
+            yield from leaves(v, path + [str(k)])
+    else:
+        yield ".".join(path)
+overlay = yaml.safe_load(open(sys.argv[2])) or {}
+bad = sorted(p or "<the whole document>" for p in leaves(overlay, []) if p not in ALLOWED)
+if bad:
+    sys.exit(f"install-zone: the zone overlay {sys.argv[2]} sets {', '.join(bad)}; an overlay may set only "
+             f"{', '.join(sorted(ALLOWED))} (the facts kept out of the repository). Nothing was rendered or installed.")
 def merge(base, top):
     if isinstance(base, dict) and isinstance(top, dict):
         out = dict(base)
