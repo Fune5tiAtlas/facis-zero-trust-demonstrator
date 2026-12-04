@@ -17,11 +17,15 @@ const (
 	verdictRecordDir = "docs/evidences/atls-verdict-on-wire-kind-2026-12-03"
 )
 
-// mutated copies a record to a temporary directory and replaces every old with new in one file.
+// mutated copies a record (a repository path, or an absolute one) to a temporary directory and
+// replaces every old with new in one file.
 func mutated(t *testing.T, src, file, old, new string) string {
 	t.Helper()
 	dir := t.TempDir()
-	entries, err := os.ReadDir(repoPath(src))
+	if !filepath.IsAbs(src) {
+		src = repoPath(src)
+	}
+	entries, err := os.ReadDir(src)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -29,7 +33,7 @@ func mutated(t *testing.T, src, file, old, new string) string {
 		if e.IsDir() {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(repoPath(src), e.Name()))
+		raw, err := os.ReadFile(filepath.Join(src, e.Name()))
 		if err != nil {
 			t.Fatal(err)
 		}
