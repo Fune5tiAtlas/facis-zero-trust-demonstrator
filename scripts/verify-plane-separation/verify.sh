@@ -373,14 +373,19 @@ denials_new() { local ns=$1 p; shift; for p in "$@"; do new_denials "$work/den-0
 # probe_start <dest ns> <dest pods> <caller node>: taken just before a network-layer probe: the denial log
 # so far of every destination pod (space-separated) and the caller node's clock (T0, for drop_flow)
 probe_start() { local pods; read -ra pods <<<"$2"; denials_start "$1" "${pods[@]}"; T0=$(node_now "$3"); }
-# probe_denial <dest ns> <dest pods> <source SPIFFE ID or empty>: after the probe (and the few seconds Envoy
-# takes to flush its log), the first denial line one of the destination pods' proxies wrote since
-# probe_start, of <source> when one is given (a proxy-less probe has no identity, so then any new line counts)
+# probe_denial <dest ns> <dest pods> <source SPIFFE ID or empty> [<caller address>]: after the probe (and
+# the few seconds Envoy takes to flush its log), the first denial line one of the destination pods' proxies
+# wrote since probe_start, of <source> when one is given. A proxy-less probe has no identity: its line is
+# the one whose address (the caller's, which the denial log carries for a connection without mutual TLS)
+# is <caller address>. Envoy can flush the line of the previous probe after probe_start, so a new line from
+# another address is not this probe's. A line without an address (a denial log that does not carry it)
+# still counts.
 probe_denial() {
   local pods; read -ra pods <<<"$2"
   # One read: these are network-layer probes, where no line is the expected result.
   sleep 3
   if [ -n "$3" ]; then denials_new "$1" "${pods[@]}" | jq -c --arg s "$3" 'select(.source == $s)' | head -1
+  elif [ -n "${4:-}" ]; then denials_new "$1" "${pods[@]}" | jq -c --arg a "$4" 'select((.address // "") == "" or .address == $a)' | head -1
   else denials_new "$1" "${pods[@]}" | head -1; fi
 }
 # other_node <node>: an agent node other than <node> (the first in name order), or <node> when none
@@ -860,7 +865,9 @@ probe_destinations() {
         probe_line "$v" "$drow" "$ns" "TCP to istiod's xDS port" "$prober" "$dns/$dsvc ($pod)" "$port" "open, declared opening (proposed): docs/specifications.md, ZT-55 xDS entry" "$o" "network" "the meshControlPlane opening admits the meshed plane namespaces to 15012; cited, not counted" "$dkind"
         continue
       fi
-      if [ "$meshed" = true ]; then line=$(probe_denial "$dns" "$pod" ""); seen="no new denial line in the destination's proxy"
+      if [ "$meshed" = true ]; then
+        paddr=$(k -n "$ns" get pod "$prober" -o jsonpath='{.status.podIP}' 2>/dev/null)
+        line=$(probe_denial "$dns" "$pod" "" "$paddr"); seen="no new denial line from the prober's address in the destination's proxy"
       else line=""; seen="the destination has no proxy to write a denial line"; fi
       network_layer "$o" "$(network_evidence "$pnode" "$ns/$prober" "$ip" "$port" "$T0" "$seen")" "$line"
       probe_line "$v" "$drow" "$ns" "TCP, proxy-less" "$prober" "$dns/$dsvc ($pod)" "$port" "dropped" "$o" "network" "$ev$readdr" "$dkind"

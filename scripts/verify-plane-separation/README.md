@@ -112,8 +112,11 @@ attempt that carries an exit code, whatever it is, is never run again. A probe t
   policy denial is a silent drop, so a refusal (`denied(7)`, any other `503`) means the connection reached
   the destination's host: it counts as a network denial only when Hubble recorded a policy drop for the
   flow, and fails the probe otherwise. Every network-layer probe also reads the destination proxy's
-  denial log before and after it: a new denial line naming the caller (any new line, for a proxy-less
-  probe) means the mesh refused the call, and the probe fails. When the node's Cilium agent answers
+  denial log before and after it: a new denial line naming the caller means the mesh refused the call,
+  and the probe fails. A proxy-less probe has no identity, so its line is the one whose `address` is the
+  prober's pod address (the denial log carries the caller's address for a connection without mutual TLS;
+  a line without an `address` counts). Envoy can flush the line of the previous probe after this probe
+  started, and that line names another address. When the node's Cilium agent answers
   `hubble observe`, the first drop it recorded for the flow since the probe started (read on the node's
   clock) is cited. Otherwise the record says that the outcome's class and the denial log are the
   evidence.
@@ -136,7 +139,10 @@ attempt that carries an exit code, whatever it is, is never run again. A probe t
 For each row's destination, the verifier first looks for pods that match the row's selector and service
 account and that it did not create. It uses such a pod (`real`) through the Service that selects it.
 Otherwise it creates the stand-in from `fixtures/rows/<row>.yaml`: agnhost `porter` with exactly the row's
-labels and service account, answering on the row's ports. TSPA has its stand-in in `fixtures/tspa.yaml`.
+labels and service account, answering on the row's ports. Its Service selects the row's labels and
+`app.kubernetes.io/part-of: verify-plane-separation`, so that a zone pod with the row's labels but another
+service account (not taken as the real destination) is never one of its endpoints. TSPA has its stand-in
+in `fixtures/tspa.yaml`, selected the same way.
 
 Callers are always stand-ins, so that a probe never execs into a production workload. A row with a real
 destination gets no stand-in destination. The run never applies over an object the zone already has,
