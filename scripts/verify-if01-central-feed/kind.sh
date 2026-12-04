@@ -26,7 +26,7 @@
 #   outsider-refused          a pod with the ORCE's labels in another namespace cannot connect
 #   unlabelled-refused        a pod of ztd-orce without the ORCE's labels cannot connect
 #   partial-refused           a pod of ztd-orce with the first of the ORCE's two labels only cannot connect
-#   reader-cannot-write       POST /ingest, POST /v2/snapshot and GET /healthz from the reader: 404 from Envoy
+#   reader-cannot-write       POST /ingest, POST /v2/snapshot, GET /healthz and GET /ingest from the reader: 404 from Envoy
 #   impostor-refused          zone B's event claiming guard-a is not in the feed, counted zone_mismatch
 #   unapproved-refused        zone A's connector-a event is not in the feed, counted unapproved_source
 #   pushed-refused            two guard-a events in zone A's file claiming namespace ztd-data, one
@@ -193,14 +193,14 @@ for spec in sys.argv[2:]:
             "attributes": attrs + [{"key": "log.iostream", "value": s("stdout")}]}]}]}]}, separators=(",", ":")))
 PY
 }
-# write <file>: stdin appended to the entry's file, as the entry's user, owner-only. The lines travel
-# as an argument, base64, not over the exec's stdin: a kubectl client may close that stream before
-# its bytes arrive and leave the file empty without an error (seen with kubectl 1.37). The file must
-# then have grown by exactly the bytes sent, or the run stops here instead of failing a later check.
 entry_size() { # entry_size <file>: its size in bytes, 0 when it does not exist
   # shellcheck disable=SC2016 # expanded by the pod's shell
   k -n "$ns" exec entry-writer -- sh -c 'f="/var/lib/ztd-logs/$1"; if [ -f "$f" ]; then wc -c <"$f"; else echo 0; fi' sh "$1" | tr -d ' \r\n'
 }
+# write <file>: stdin appended to the entry's file, as the entry's user, owner-only. The lines travel
+# as an argument, base64, not over the exec's stdin: a kubectl client may close that stream before
+# its bytes arrive and leave the file empty without an error (seen with kubectl 1.37). The file must
+# then have grown by exactly the bytes sent, or the run stops here instead of failing a later check.
 write() {
   local bytes before after
   cat >"$work/lines"
@@ -273,34 +273,34 @@ until_true 30 at_seq 2 || true
 snapshot kind-guard-a >"$EVID/snapshot-kind-guard-a.json" 2>&1 || true
 as ztd-orce/orce curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-kind-guard-a.txt" 2>/dev/null || true
 as ztd-orce/orce curl -sS -v -o /dev/null --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>"$EVID/tls-handshake.txt" || true
-ids=$(grep '^id: ' "$EVID/events-kind-guard-a.txt" | cut -d' ' -f2 | paste -sd, -)
+ids=$({ grep '^id: ' "$EVID/events-kind-guard-a.txt" || true; } | cut -d' ' -f2 | paste -sd, -)
 if jq -e '.version == 2 and .as_of_seq == 2 and .panels["guard-a"].state == "allowed"' "$EVID/snapshot-kind-guard-a.json" >/dev/null 2>&1 \
    && [ "$ids" = "0,1,2" ] && grep -q 'SSL connection using TLSv1.3' "$EVID/tls-handshake.txt"; then
   verdict reader-reads-snapshot PASS "as_of_seq 2, panel guard-a allowed; /v2/events ids $ids; $(grep -o 'SSL connection using [^ ]*' "$EVID/tls-handshake.txt" | head -1)"
 else verdict reader-reads-snapshot FAIL "snapshot $(head -c 300 "$EVID/snapshot-kind-guard-a.json"); ids '$ids'"; fi
 
-# A refusal counts only as curl's own error (60 certificate, 35 handshake, 28 or 7 no connection):
-# an exec that failed for another reason, such as a pod that does not exist, is not a refusal.
-refused_with() { # refused_with <output> <curl exit code>...
-  local out=$1 code; shift
-  for code in "$@"; do case $out in *"curl: ($code)"*) return 0;; esac; done
+# A refusal counts only as curl's own error (60 certificate, 35 handshake, 28 with "Failed to connect":
+# the connection timed out, not the name lookup): an exec that failed for another reason, such as a
+# pod that does not exist, is not a refusal.
+refused_with() { # refused_with <output> <the start of curl's error line>
+  case $1 in *"$2"*) return 0;; esac
   return 1
 }
 if code=$(as ztd-orce/orce curl -sS -o /dev/null "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
   verdict certificate-verified FAIL "accepted without the CA: $code"
-elif refused_with "$code" 60; then verdict certificate-verified PASS "without the CA: $(echo "$code" | tr '\n' ' ' | head -c 160)"
+elif refused_with "$code" "curl: (60)"; then verdict certificate-verified PASS "without the CA: $(echo "$code" | tr '\n' ' ' | head -c 160)"
 else verdict certificate-verified FAIL "not curl's certificate error: $(echo "$code" | tr '\n' ' ' | head -c 160)"; fi
 
 if out=$(as ztd-orce/orce curl -sS -o /dev/null --tls-max 1.2 --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
   verdict tls12-refused FAIL "a TLS 1.2 handshake succeeded"
-elif refused_with "$out" 35; then verdict tls12-refused PASS "TLS 1.2 at most: $(echo "$out" | tr '\n' ' ' | head -c 160)"
+elif refused_with "$out" "curl: (35)"; then verdict tls12-refused PASS "TLS 1.2 at most: $(echo "$out" | tr '\n' ' ' | head -c 160)"
 else verdict tls12-refused FAIL "not curl's handshake error: $(echo "$out" | tr '\n' ' ' | head -c 160)"; fi
 
 for pair in "outsider-refused if01feed-outsider/outsider" "unlabelled-refused ztd-orce/unlabelled" "partial-refused ztd-orce/name-only"; do
   name=${pair% *} pod=${pair#* }
   if out=$(as "$pod" curl -sS -k -o /dev/null --connect-timeout 5 --max-time 8 "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
     verdict "$name" FAIL "$pod reached the feed"
-  elif refused_with "$out" 28 7; then verdict "$name" PASS "$pod: $(echo "$out" | tr '\n' ' ' | head -c 160)"
+  elif refused_with "$out" "curl: (28) Failed to connect"; then verdict "$name" PASS "$pod: $(echo "$out" | tr '\n' ' ' | head -c 160)"
   else verdict "$name" FAIL "$pod: not curl's connection error: $(echo "$out" | tr '\n' ' ' | head -c 160)"; fi
 done
 
@@ -315,7 +315,7 @@ else verdict reader-cannot-write FAIL "${codes# }"; fi
 counters() { # the forwarder's last counters line
   k -n "$ns" logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null | jq -c 'select(.msg == "feed forwarder counters") | .counters' | tail -1
 }
-c=$(counters)
+c=$(counters) || c=""
 for spec in "impostor-refused zone_mismatch 1 kind-impostor" "unapproved-refused unapproved_source 1 kind-unapproved" \
             "pushed-refused unstamped 2 kind-pushed kind-unstamped"; do
   read -r check reason count runids <<<"$spec"
@@ -343,9 +343,9 @@ if until_true 60 restarted; then
   entry_lines zone-a "ztd-data|guard-a|kind-guard-a|3" | write zone-a.jsonl
   until_true 30 at_seq 3 || true
   sleep 2
-  after=$(counters)
+  after=$(counters) || after=""
   as ztd-orce/orce curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-after-restart.txt" 2>/dev/null || true
-  ids=$(grep '^id: ' "$EVID/events-after-restart.txt" | cut -d' ' -f2 | paste -sd, -)
+  ids=$({ grep '^id: ' "$EVID/events-after-restart.txt" || true; } | cut -d' ' -f2 | paste -sd, -)
   if [ "$ids" = "0,1,2,3" ] && [ "$(echo "$after" | jq -r '.accepted')" = 1 ] && [ "$(echo "$after" | jq -r '.replays')" = 0 ] \
      && ! grep -q '"kind":"gap"' "$EVID/events-after-restart.txt"; then
     verdict restart-no-duplicates PASS "restart count $before -> $((before + 1)); after the restart the forwarder posted 1 event (counters $after); /v2/events ids $ids, no gap"
@@ -357,11 +357,13 @@ fi
 # --- evidence ----------------------------------------------------------------------------------------
 k -n "$ns" logs "$pod" -c forwarder >"$EVID/forwarder.log" 2>&1 || true
 k -n "$ns" logs "$pod" -c envoy >"$EVID/envoy-access.log" 2>&1 || true
-k -n "$ns" get pods,certificates,networkpolicies -o wide >"$EVID/objects.txt" 2>&1 || true
+{ k -n "$ns" get pods,certificates,networkpolicies -o wide; echo; k get pods -n ztd-orce --show-labels; k get pods -n if01feed-outsider --show-labels; } >"$EVID/objects.txt" 2>&1 || true
 {
   echo "run: $run (cluster $cluster)"
   echo "commit: $(git rev-parse HEAD)$(git diff --quiet HEAD -- . || echo ' (with uncommitted changes)')"
   echo "kind: $(kind version)"
+  echo "kubectl: $(kubectl version --client -o json | jq -r .clientVersion.gitVersion)"
+  echo "docker: $(docker version --format '{{.Server.Version}} {{.Server.Arch}}')"
   echo "node image: $KIND_NODE_IMAGE"
   echo "cert-manager chart: $CERT_MANAGER_CHART_VERSION"
   echo "envoy: $ENVOY_IMAGE"

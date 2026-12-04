@@ -107,5 +107,6 @@ CA.
 
 `scripts/verify-if01-central-feed/kind.sh` installs this exposure on kind with cert-manager and
 proves the reads, the refusals and the restart
-([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03-stamp/README.md));
+([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03-stamp/README.md); with the
+reader above: [evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-04/README.md));
 `scripts/verify-if01-central-feed/stamp.sh` proves the stamp with the pinned collector.

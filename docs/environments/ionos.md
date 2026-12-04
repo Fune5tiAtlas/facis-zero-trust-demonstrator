@@ -377,7 +377,7 @@ a pod carrying one of its two labels refused:
 yet. It waits for the entry, and for the reader's side: the reader is the ORCE this repository
 deploys, release `orce` in `ztd-orce` (the pod labels are those the chart sets, read from the running
 pod on 4 Dec 2026), and that chart has no value yet for the feed's address or for mounting the feed's
-CA, nor does a flow of the image read the feed. Step 5 above needs both.
+CA, nor does a flow of the image read the feed. Step 5 above needs all three.
 
 ## Teardown
 
