@@ -291,6 +291,10 @@ The first run on a cluster that still holds the hand-installed ORCE is started b
 `take_ownership` set (see stage 3). The token does not expire; deleting the Secret
 `ztd-orce/ztd-ionos-deployer-token` revokes it.
 
+The adoption (`v0.1.0-rc.1`, 3 Dec 2026) and the first automatic deploy after it (`v0.1.0-rc.2`,
+4 Dec 2026) are recorded, with the release's manifest and the ORCE image verified again and the
+cluster read back: [evidence](../evidences/rc2-ionos-deploy-2026-12-04/README.md).
+
 ## Planned: runner, registry access and visualization
 
 Not installed on this cluster yet. Each gets its stage and its check when it is.

@@ -1,0 +1,4 @@
+NetworkPolicy/orce-ingress: every rendered field is on the live object; field managers: before-first-apply/Update, helm/Apply
+Service/orce: every rendered field is on the live object; field managers: helm/Apply, kubectl-create/Update
+Deployment/orce: every rendered field is on the live object; field managers: before-first-apply/Update, helm/Apply, kube-controller-manager/Update
+Ingress/orce: every rendered field is on the live object; field managers: helm/Apply, traefik/Update
