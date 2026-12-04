@@ -16,12 +16,15 @@
 #                     only: the client stand-in runs under the ServiceAccount pdp-adapter) succeeds, and
 #                     ztunnel's access log shows it over HBONE between the two stand-ins' istiod-issued
 #                     identities, spiffe://<zone.trustDomain>/ns/<namespace>/sa/<service account>
-#   5 STRICT          a plaintext call from the throwaway namespace's stand-in, outside the mesh, to
+#   5 STRICT          the mesh-wide PeerAuthentication in the mesh root namespace sets mTLS mode
+#                     STRICT (none there sets another); a plaintext call from the throwaway
+#                     namespace's stand-in, outside the mesh, to
 #                     the management stand-in of that lane is refused by its ztunnel: a stand-in
 #                     NetworkPolicy opens the network lane from that namespace to that stand-in only, so
 #                     the mesh refuses it (a reset, not a timeout; a call without an mTLS identity
-#                     meets STRICT and the mesh authorization alike, and ztunnel's log line of the
-#                     refusal, when there is one, is recorded); the allowed call of check 4 to the same
+#                     meets STRICT and the mesh authorization alike, and ztunnel's access line at
+#                     level error for the refusal, when there is one, is recorded as found, not as a
+#                     check); the allowed call of check 4 to the same
 #                     stand-in succeeds again as the control
 #   6 denied lanes    calls outside the allow matrix are refused: an unlabelled data-plane pod to the
 #                     management stand-in (at the network layer), and the same pod to the data-plane
@@ -67,8 +70,10 @@
 # Every object the run creates carries the label ztd.facis.io/proof-run=<a nonce of this run>, and only
 # those are removed on exit; the run refuses to start while a pod, Service, ServiceAccount or
 # NetworkPolicy named proof-* or labelled ztd.facis.io/proof=ambient-mesh exists in the plane
-# namespaces (left by an earlier run still terminating, or someone else's), and while a ServiceAccount
-# pdp-adapter exists in the data plane (the client stand-in of check 4 runs under that name).
+# namespaces (left by an earlier run still terminating, or someone else's), while a ServiceAccount
+# pdp-adapter exists in the data plane (the client stand-in of check 4 runs under that name), and when
+# any of these reads fails. The stand-ins are created with kubectl create, never applied, so an object
+# of the same name is never adopted, and never removed on exit.
 # A passing run writes its dated record to docs/evidences/ambient-mesh-demonstrator/<UTC date>.md in
 # the repository, the only file it writes there, to be committed as the evidence; a failing run
 # writes the record to a temporary directory and prints its path. Never run by CI.
