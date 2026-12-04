@@ -1,6 +1,6 @@
 # Facts of the workflow runs, read from the GitHub API of the fork on 2026-12-04T22:42Z (gh api, gh run view --log).
 
-## Release run 47233314780 (tag v0.1.0-rc.2): attempt, started, ended, conclusion
+## Release run 47233314780 (tag v0.1.0-rc.2, commit 005164e5faa8969de9e1d0e4297e39a91bf49de1): attempt, started, ended, conclusion
 1	2026-12-04T00:06:01Z	2026-12-04T00:51:35Z	failure	push	v0.1.0-rc.2
 2	2026-12-04T09:37:57Z	2026-12-04T09:38:11Z	success	push	v0.1.0-rc.2
 
@@ -11,7 +11,8 @@
 47167173788	workflow_dispatch	success	2026-12-03T17:51:32Z	2026-12-03T17:52:43Z	3b3f03df	1
 47308377013	workflow_run	success	2026-12-04T09:38:15Z	2026-12-04T09:39:19Z	3b3f03df	1
 
-## Run 47308377013, job "Deploy ORCE to IONOS": step, conclusion, started, ended
+## Run 47308377013, job "Deploy ORCE to IONOS": the job, then each step: conclusion, started, ended
+Deploy ORCE to IONOS	success	2026-12-04T09:38:25Z	2026-12-04T09:39:19Z
 Set up job	success	2026-12-04T09:38:26Z	2026-12-04T09:38:26Z
 Write the deployer kubeconfig	success	2026-12-04T09:38:26Z	2026-12-04T09:38:26Z
 Checkout repository	success	2026-12-04T09:38:26Z	2026-12-04T09:38:27Z
