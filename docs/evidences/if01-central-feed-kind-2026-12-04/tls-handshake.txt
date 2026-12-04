@@ -1,7 +1,7 @@
 * Host ztd-feed-bridge.ztd-observability.svc:8443 was resolved.
 * IPv6: (none)
-* IPv4: 10.96.178.101
-*   Trying 10.96.178.101:8443...
+* IPv4: 10.96.210.203
+*   Trying 10.96.210.203:8443...
 * ALPN: curl offers h2,http/1.1
 } [5 bytes data]
 * TLSv1.3 (OUT), TLS handshake, Client hello (1):
@@ -14,7 +14,7 @@
 * TLSv1.3 (IN), TLS handshake, Encrypted Extensions (8):
 { [15 bytes data]
 * TLSv1.3 (IN), TLS handshake, Certificate (11):
-{ [597 bytes data]
+{ [598 bytes data]
 * TLSv1.3 (IN), TLS handshake, CERT verify (15):
 { [79 bytes data]
 * TLSv1.3 (IN), TLS handshake, Finished (20):
@@ -27,15 +27,15 @@
 * ALPN: server accepted h2
 * Server certificate:
 *  subject: CN=ztd-feed-bridge.ztd-observability.svc
-*  start date: Dec  4 22:41:58 2026 GMT
-*  expire date: Dec  4 22:41:58 2027 GMT
+*  start date: Dec  4 23:08:50 2026 GMT
+*  expire date: Dec  4 23:08:50 2027 GMT
 *  subjectAltName: host "ztd-feed-bridge.ztd-observability.svc" matched cert's "ztd-feed-bridge.ztd-observability.svc"
 *  issuer: CN=ztd-feed-bridge-ca
 *  SSL certificate verify ok.
 *   Certificate level 0: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
 *   Certificate level 1: Public key type EC/prime256v1 (256/128 Bits/secBits), signed using ecdsa-with-SHA256
 } [5 bytes data]
-* Connected to ztd-feed-bridge.ztd-observability.svc (10.96.178.101) port 8443
+* Connected to ztd-feed-bridge.ztd-observability.svc (10.96.210.203) port 8443
 * using HTTP/2
 * [HTTP/2] [1] OPENED stream for https://ztd-feed-bridge.ztd-observability.svc:8443/v2/snapshot?run_id=kind-guard-a
 * [HTTP/2] [1] [:method: GET]
@@ -58,7 +58,7 @@
 { [230 bytes data]
 < HTTP/2 200 
 < content-type: application/json
-< date: Fri, 04 Dec 2026 22:42:45 GMT
+< date: Fri, 04 Dec 2026 23:09:21 GMT
 < content-length: 125
 < server: envoy
 < 

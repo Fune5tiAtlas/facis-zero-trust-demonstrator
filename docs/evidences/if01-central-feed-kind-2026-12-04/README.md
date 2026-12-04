@@ -8,8 +8,8 @@ admitted by its two pod labels, `app.kubernetes.io/name: orce` and `app.kubernet
 [with the stamp](../if01-central-feed-kind-2026-12-03-stamp/README.md)) used a stand-in reader in a
 namespace named `xfsc-orce-dev` with the first label only; what they show of the route is unchanged.
 
-Verdict: **11 of 11** ([`verdict.txt`](verdict.txt)). The run's set-up and versions are in
-[`run.txt`](run.txt).
+Verdict: **11 of 11** ([`verdict.txt`](verdict.txt)). The run's commit and versions are in
+[`run.txt`](run.txt), and the readers' pods with their labels at the end of [`objects.txt`](objects.txt).
 
 ## What is new in this run
 
@@ -29,10 +29,12 @@ The other seven checks are those of 3 Dec.
   file each time, the unchanged script of the day before included); the run then failed later, on
   checks that have nothing to do with the cause.
 - A refusal counts only when it is curl's own error (60 for the certificate, 35 for the handshake,
-  28 or 7 for no connection). Before, any failure of the `kubectl exec` counted, so a check aimed at
+  28 with "Failed to connect" for no connection). Before, any failure of the `kubectl exec` counted, so a check aimed at
   a pod that does not exist would have passed.
 - The three checks on refused sources compare each status with 404. Before, 400, 440 or 000 passed
   too.
+- An event stream without an `id:` line, or a failed read of the forwarder's counters, ends in a
+  FAIL verdict. Before, either stopped the run without one.
 
 ## What this record does not show
 
