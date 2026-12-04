@@ -6,7 +6,8 @@ lane is a CiliumNetworkPolicy by entity (ciliumnetworkpolicy-control-planes.yaml
 form below: Cilium does not select an API server that runs on a cluster node by its address. Under
 the declared CNI derogation (ADR-0018) that address form is the zone's API lane, and the policy also
 carries the annotation ztd.facis.io/derogation: calico-ambient (scripts/ci/check-policy-addresses.sh
-admits its addresses on that annotation only).
+declares its addresses only with that annotation, in a management-plane namespace of a zone with the
+derogation, each an egress /32 listed in networkPolicy.kubeApi.cidrs).
 */ -}}
 {{- $cilium := .Values.cni.cilium.enabled }}
 {{- $derogated := include "ztd.derogated" . }}

@@ -11,27 +11,45 @@
 # string holding an IPv4 or IPv6 address (with or without a port: 10.0.0.1:8080, [::1]:8080) or a
 # CIDR, naming the zone file, the release, the policy and what it found.
 #
-# Declared addresses. Three openings use an address by an accepted decision, outside the mesh's
-# interactions between services (ZT-25), and their ipBlock (the key and its cidr, nothing else of the
-# policy) is reported as DECLARED instead of failing, in a NetworkPolicy only, never in an
-# AuthorizationPolicy, a Cilium kind or a policy of the allow matrix (ztd.facis.io/allow-matrix or
-# ztd.facis.io/pair):
-#   - under the CNI derogation calico-ambient (ADR-0018: the demonstrator cluster, zones/ionos.yaml),
-#     a policy annotated ztd.facis.io/derogation: calico-ambient and ztd.facis.io/declared-opening
-#     kubeApi (the API server's endpoint addresses) or ambientHostProbes (169.254.7.127, the address
-#     Istio SNATs the node's connections to);
-#   - the observability export, a declared ZT-26 bypass (ADR-0017; docs/specifications.md): a policy
-#     annotated ztd.facis.io/declared-bypass: observability-export (the entry's listeners open to the
-#     zones' egress addresses, a zone's egress to the entry's address).
+# Declared addresses. ZT-25 reads: "These policies MUST NOT use insecure and unstable identifiers
+# like an IP address"; docs/specifications.md records the reading this check holds (approved on
+# 2026-12-03): the rule governs the policies between the mesh's services, and an exact set of
+# openings to endpoints that have no workload identity uses an address by an accepted decision. Their
+# ipBlock entries (the key and its cidr, nothing else of the policy, no except list) are reported as
+# DECLARED instead of failing, and only when every term of one entry below holds: a NetworkPolicy
+# (never an AuthorizationPolicy, a Cilium kind or a policy of the allow matrix, ztd.facis.io/allow-matrix
+# or ztd.facis.io/pair) of the release ztd, of that name, in that namespace, carrying those annotations,
+# the ipBlock in a rule of that direction, its cidr equal to the zone's fact, and the zone fact itself as
+# stated. The zone facts are the umbrella's values.yaml with the zone file and its overlay on top
+# (scripts/ci/render-zones.sh):
+#   - allow-ambient-hostprobes, ingress, in a meshed plane namespace, on a zone that declares
+#     cni.derogation calico-ambient, annotated ztd.facis.io/derogation: calico-ambient and
+#     ztd.facis.io/declared-opening: ambientHostProbes: the cidr 169.254.7.127/32 only (the address
+#     Istio SNATs the node's connections to; ADR-0018);
+#   - allow-kube-api-egress, egress, in a management-plane namespace, on a zone that declares
+#     cni.derogation calico-ambient, annotated ztd.facis.io/derogation: calico-ambient and
+#     ztd.facis.io/declared-opening: kubeApi: an IPv4 /32 listed in networkPolicy.kubeApi.cidrs (the API
+#     server's endpoint addresses; ADR-0018);
+#   - allow-telemetry-entry-ingress, ingress, in observabilityBackends.namespace, on a zone of role
+#     demonstrator, annotated ztd.facis.io/declared-bypass: observability-export: a range listed in
+#     observabilityBackends.entry.sourceRanges of prefix /16 to /32 (the zones' egress addresses; the
+#     declared ZT-26 bypass of ADR-0017);
+#   - allow-telemetry-export-egress, egress, in the management-plane namespace, on a participant zone,
+#     annotated ztd.facis.io/declared-bypass: observability-export: the IPv4 /32
+#     telemetryExport.entry.address (the entry's address; ADR-0017).
 # Every other address fails, the API lane without Cilium included when the zone declares no
-# derogation: this check proves that no shipped zone renders it outside the derogation. The parked
-# ambient host-probe address with Cilium renders only with scripts/verify-umbrella/ambient-values.yaml,
-# which is not a zone file and so not an input here.
+# derogation: this check proves that no shipped zone renders it outside the derogation. A rendered
+# manifest checked without its zone file (--manifest without --zone) has no zone facts, so nothing in it
+# is declared. The parked ambient host-probe address with Cilium renders only with
+# scripts/verify-umbrella/ambient-values.yaml, which is not a zone file and so not an input here.
 #
 #   scripts/ci/check-policy-addresses.sh [zone-file...]
 #       the zone files given, or by default the shipped ones and the CI zone file; one line per zone
-#   scripts/ci/check-policy-addresses.sh --manifest <label> <rendered-file>...
-#       check rendered manifests as they stand, named <label> in the report (the test uses it)
+#   scripts/ci/check-policy-addresses.sh --manifest <label> [--zone <zone-file> [--overlay <file>]] <rendered-file>...
+#       check rendered manifests as they stand, named <label> in the report (the test uses it); the
+#       release of a document is its file's name without .yaml. With --zone (and --overlay), the
+#       declared entries are read against that zone file's facts, merged as render_zone merges them;
+#       without it nothing is declared
 #
 # Exit status: 0 when no policy names an address but the declared ones, 1 when one does or a render fails, 2 for a bad
 # argument. Needs helm, python3 with PyYAML, and what scripts/install-zone/install.sh needs.
@@ -44,12 +62,13 @@ umbrella=$root/deployment/helm/ztd
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# scan <label> <file>...: the policies of the rendered files; one FAIL line per finding on stdout,
-# then a summary line "<n> policies" on the last line; exit 1 when anything was found.
+# scan <label> <zone facts or -> <file>...: the policies of the rendered files; one FAIL or DECLARED
+# line per finding on stdout, then a summary line "<n> policies" on the last line; exit 1 when
+# anything failed. The zone facts are a merged values file (render_values), or - for none.
 scan() {
   python3 - "$@" <<'PY'
 import ipaddress, re, sys, yaml
-label, files = sys.argv[1], sys.argv[2:]
+label, facts_file, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 KINDS = {"NetworkPolicy", "CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy", "AuthorizationPolicy"}
 KEYS = {"ipBlock", "ipBlocks", "notIpBlocks", "remoteIpBlocks", "notRemoteIpBlocks",
         "toCIDR", "toCIDRSet", "fromCIDR", "fromCIDRSet"}
@@ -104,21 +123,85 @@ def walk(node, path, found):
         a = address(node)
         if a:
             found.append(f"address {a} at {path.rstrip('.')}")
-# The declared addresses (the header): the policy's annotations that admit its ipBlock.
-DEROGATED_OPENINGS = {"kubeApi", "ambientHostProbes"}
-DECLARED_BYPASSES = {"observability-export"}
-def declared(d):
+# The declared addresses (the header): the exact entries, each read against the zone facts.
+facts = (yaml.safe_load(open(facts_file)) or {}) if facts_file != "-" else None
+def get(d, path, default=None):
+    for k in path.split("."):
+        if not isinstance(d, dict) or k not in d:
+            return default
+        d = d[k]
+    return d
+def net(cidr):
+    try:
+        return ipaddress.ip_network(cidr, strict=True)
+    except (TypeError, ValueError):
+        return None
+def host32(cidr):
+    n = net(cidr)
+    return n is not None and n.version == 4 and n.prefixlen == 32
+MIN_SOURCE_PREFIX = 16   # as the schema's bound on observabilityBackends.entry.sourceRanges
+def source_range(cidr):
+    n = net(cidr)
+    return n is not None and n.version == 4 and MIN_SOURCE_PREFIX <= n.prefixlen <= 32
+DEROGATION = {"ztd.facis.io/derogation": "calico-ambient"}
+BYPASS = {"ztd.facis.io/declared-bypass": "observability-export"}
+def entries(f):
+    """(release, namespaces, name, direction, annotations, admits(cidr), why) of the zone."""
+    if f is None:
+        return []
+    out = []
+    planes = [{"name": get(f, "planes.management.namespace"), "plane": "management", "mesh": True},
+              {"name": get(f, "planes.data.namespace"), "plane": "data", "mesh": True}]
+    planes += [{"name": e.get("name"), "plane": e.get("plane"), "mesh": str(e.get("mesh")).lower() != "false"}
+               for e in (get(f, "planes.extra") or []) if isinstance(e, dict)]
+    meshed = {p["name"] for p in planes if p["mesh"] and p["name"]}
+    management = {p["name"] for p in planes if p["plane"] == "management" and p["name"]}
+    role = get(f, "zone.role") or "participant"
+    if get(f, "cni.derogation") == "calico-ambient":
+        out.append(("ztd", meshed, "allow-ambient-hostprobes", "ingress",
+                    dict(DEROGATION, **{"ztd.facis.io/declared-opening": "ambientHostProbes"}),
+                    lambda c: c == "169.254.7.127/32",
+                    "declared opening ambientHostProbes under the derogation calico-ambient (ADR-0018)"))
+        api = [str(c) for c in (get(f, "networkPolicy.kubeApi.cidrs") or [])]
+        out.append(("ztd", management, "allow-kube-api-egress", "egress",
+                    dict(DEROGATION, **{"ztd.facis.io/declared-opening": "kubeApi"}),
+                    lambda c, api=api: c in api and host32(c),
+                    "declared opening kubeApi under the derogation calico-ambient (ADR-0018)"))
+    if role == "demonstrator":
+        ranges = [str(c) for c in (get(f, "observabilityBackends.entry.sourceRanges") or [])]
+        out.append(("ztd", {get(f, "observabilityBackends.namespace")}, "allow-telemetry-entry-ingress", "ingress",
+                    BYPASS, lambda c, ranges=ranges: c in ranges and source_range(c),
+                    "declared bypass observability-export (ADR-0017)"))
+    elif role == "participant":
+        address = str(get(f, "telemetryExport.entry.address") or "")
+        out.append(("ztd", {get(f, "planes.management.namespace")}, "allow-telemetry-export-egress", "egress",
+                    BYPASS, lambda c, address=address: c == address and host32(c),
+                    "declared bypass observability-export (ADR-0017)"))
+    return out
+ENTRIES = entries(facts)
+def declared(release, d):
+    """{path of an ipBlock: why} for the ipBlock entries of the document that an entry admits."""
     if d.get("kind") != "NetworkPolicy":
-        return None
-    a = (d.get("metadata") or {}).get("annotations") or {}
+        return {}
+    meta = d.get("metadata") or {}
+    a = meta.get("annotations") or {}
     if "ztd.facis.io/allow-matrix" in a or "ztd.facis.io/pair" in a:
-        return None
-    if a.get("ztd.facis.io/derogation") == "calico-ambient" and a.get("ztd.facis.io/declared-opening") in DEROGATED_OPENINGS:
-        return f"declared opening {a['ztd.facis.io/declared-opening']} under the derogation calico-ambient (ADR-0018)"
-    if a.get("ztd.facis.io/declared-bypass") in DECLARED_BYPASSES:
-        return f"declared bypass {a['ztd.facis.io/declared-bypass']} (ADR-0017)"
-    return None
-IPBLOCK = re.compile(r"^spec\.(ingress|egress)\.[0-9]+\.(from|to)\.[0-9]+\.ipBlock(\.cidr)?$")
+        return {}
+    spec = d.get("spec") or {}
+    ok = {}
+    for rel, namespaces, name, direction, annotations, admits, why in ENTRIES:
+        if release != rel or meta.get("name") != name or meta.get("namespace") not in namespaces:
+            continue
+        if any(a.get(k) != v for k, v in annotations.items()):
+            continue
+        peers = "from" if direction == "ingress" else "to"
+        for i, rule in enumerate(spec.get(direction) or []):
+            for j, peer in enumerate((rule or {}).get(peers) or []):
+                block = peer.get("ipBlock") if isinstance(peer, dict) else None
+                if (isinstance(block, dict) and set(peer) == {"ipBlock"} and set(block) == {"cidr"}
+                        and isinstance(block["cidr"], str) and admits(block["cidr"])):
+                    ok[f"spec.{direction}.{i}.{peers}.{j}.ipBlock"] = why
+    return ok
 policies, bad = 0, 0
 for f in files:
     release = f.rsplit("/", 1)[-1].removesuffix(".yaml")
@@ -136,11 +219,13 @@ for f in files:
         name = f"{d['kind']} {meta.get('namespace', '<cluster>')}/{meta.get('name')}"
         found = []
         walk(d, "", found)
-        why = declared(d)
+        ok = declared(release, d)
         for what in found:
-            # Only the ipBlock of an ingress or egress rule and its cidr; never an address in a key.
-            if why and " in the key " not in what and IPBLOCK.match(what.rsplit(" at ", 1)[-1]):
-                print(f"DECLARED {label}: {release} {name}: {what}, {why}")
+            # Only an admitted ipBlock and its cidr; never an address in a key.
+            at = what.rsplit(" at ", 1)[-1]
+            block = at.removesuffix(".cidr")
+            if " in the key " not in what and block in ok:
+                print(f"DECLARED {label}: {release} {name}: {what}, {ok[block]}")
                 continue
             print(f"FAIL {label}: {release} {name}: {what}")
             bad += 1
@@ -150,9 +235,27 @@ PY
 }
 
 if [ "${1:-}" = --manifest ]; then
-  [ $# -ge 3 ] || { echo "usage: $0 --manifest <label> <rendered-file>..." >&2; exit 2; }
+  usage="usage: $0 --manifest <label> [--zone <zone-file> [--overlay <file>]] <rendered-file>..."
+  [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
   label=$2; shift 2
-  out=$(scan "$label" "$@"); rc=$?
+  zone=""; overlay=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --zone) [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }; zone=$2; shift 2 ;;
+      --overlay) [ $# -ge 2 ] || { echo "$usage" >&2; exit 2; }; overlay=$2; shift 2 ;;
+      *) break ;;
+    esac
+  done
+  [ $# -ge 1 ] || { echo "$usage" >&2; exit 2; }
+  [ -z "$overlay" ] || [ -n "$zone" ] || { echo "--overlay needs --zone" >&2; exit 2; }
+  facts=-
+  if [ -n "$zone" ]; then
+    [ -f "$zone" ] || { echo "no such zone file: $zone" >&2; exit 2; }
+    if [ -n "$overlay" ]; then overlay_keys "$overlay" >&2 || exit 2; fi
+    facts=$work/facts.yaml
+    merge_values "$facts" "$umbrella/values.yaml" "$zone" ${overlay:+"$overlay"} || exit 2
+  fi
+  out=$(scan "$label" "$facts" "$@"); rc=$?
   grep -E '^(FAIL|DECLARED)' <<<"$out"
   [ $rc -eq 0 ] && echo "$label: $(tail -1 <<<"$out"), no address$(grep -q '^DECLARED' <<<"$out" && echo ' but the declared ones')"
   exit $rc
@@ -170,7 +273,7 @@ for zone in "${zones[@]}"; do
     echo "FAIL $label: $render_error"
     failures=$((failures + 1)); continue
   fi
-  out=$(scan "$label" "${render_files[@]}"); rc=$?
+  out=$(scan "$label" "$render_values" "${render_files[@]}"); rc=$?
   grep -E '^(FAIL|DECLARED)' <<<"$out"
   if [ $rc -eq 0 ]; then
     echo "$label (mesh.mode $render_mode${render_overlay:+, with ${render_overlay#"$root"/}}): $(tail -1 <<<"$out") rendered by $render_releases, no address$(grep -q '^DECLARED' <<<"$out" && echo ' but the declared ones')"
