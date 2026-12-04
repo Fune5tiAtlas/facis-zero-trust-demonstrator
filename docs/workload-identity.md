@@ -543,8 +543,12 @@ only: no proxy is injected and no waypoint is deployed, so every allow rule ther
 owner `none`, as the umbrella's policies do under `mesh.mode: ambient`. A lane that names ports gets
 a ztunnel-enforced DENY policy on top (`lane-ports-<lane>`, also owner `none`), which holds its
 source namespace to those ports: the pair's ALLOW and that DENY together give the lane's ports and
-nothing else. Whether ztunnel's denials reach the `denial-log` provider, and in which form, is not
-shown by a render; the cluster proof will show it.
+nothing else. A denial on this path is read in **ztunnel's own log** (`kubectl -n istio-system logs
+-l app=ztunnel`): ztunnel writes one access line per connection, naming the source and destination
+workloads and, for a refused one, the error (`src.workload=`, `dst.workload=`, `error=`). The
+`denial-log` provider is an Envoy file access log, for proxies; that ztunnel's denials reach it is not
+assumed. The cluster proof (`scripts/verify-ambient-mesh/verify.sh`, check 6) requires a default-deny
+refusal's line in ztunnel's log, and check 7 a lane-port refusal's line naming its policy.
 
 ## Telemetry
 

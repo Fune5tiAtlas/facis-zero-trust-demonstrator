@@ -308,7 +308,7 @@ kubectl --context <ionos-context> get endpointslices -n default \
 **Install** (idempotent):
 
 ```bash
-# the six steps of the ambient path
+# the six releases of the ambient path, then the four backends' releases
 ZONE_VALUES=.dev/ionos.local.yaml KUBE_CONTEXT=<ionos-context> \
   scripts/install-zone/install.sh plan
 ZONE_VALUES=.dev/ionos.local.yaml KUBE_CONTEXT=<ionos-context> \
@@ -324,9 +324,12 @@ ZONE_VALUES=.dev/ionos.local.yaml KUBE_CONTEXT=<ionos-context> ZTD_CONFIRM_CLUST
 ```
 
 It checks the control plane on every node, the stand-ins' probes under the default deny, their
-enrolment by ztunnel, an allowed call between istiod-issued identities in `ionos.trust.invalid`, a
-plaintext call refused under STRICT, a lane outside the allow matrix refused, a port outside a lane
-that names ports refused, a webhook call that reaches istiod, a plane pod that would carry an
+enrolment by ztunnel, an allowed call between istiod-issued identities in `ionos.trust.invalid` (the
+client stand-in under the ServiceAccount `pdp-adapter` that the mesh rule of the lane names), a
+plaintext call to that lane's destination refused by the mesh while the allowed call succeeds, lanes
+outside the allow matrix refused, the mesh's default-deny refusal among them with its line in
+ztunnel's log (where the ambient path's denials are read), a port outside a lane that names ports
+refused, a webhook call that reaches istiod, a plane pod that would carry an
 injected proxy refused, and a plane pod that would leave the mesh, use the host network or reach the
 node's network another way refused, also through `pods/status` and ephemeral containers, while the
 mesh's own pods in `istio-system` are admitted. A passing run writes its dated record under

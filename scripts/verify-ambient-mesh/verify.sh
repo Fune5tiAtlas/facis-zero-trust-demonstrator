@@ -11,16 +11,26 @@
 #   3 enrolment       both plane namespaces carry istio.io/dataplane-mode=ambient (the label every
 #                     in-the-mesh refusal of check 10 hangs on); ztunnel lists every enrolled
 #                     stand-in with protocol HBONE, and the outside stand-in without it
-#   4 identity        an allowed call (the allow-matrix lane pdp-adapter-to-tsa) succeeds, and
+#   4 identity        an allowed call (the allow-matrix lane pdp-adapter-to-tsa, whose mesh rule
+#                     allow-pdp-adapter-to-tsa admits the principal <trust domain>/ns/<data>/sa/pdp-adapter
+#                     only: the client stand-in runs under the ServiceAccount pdp-adapter) succeeds, and
 #                     ztunnel's access log shows it over HBONE between the two stand-ins' istiod-issued
 #                     identities, spiffe://<zone.trustDomain>/ns/<namespace>/sa/<service account>
 #   5 STRICT          a plaintext call from the throwaway namespace's stand-in, outside the mesh, to
-#                     the data-plane target is refused by the target's ztunnel: a stand-in
-#                     NetworkPolicy opens the network lane from that namespace to that target only, so
-#                     only mTLS refuses it (a reset, not a timeout); an enrolled pod's call to the same
-#                     target succeeds as the control
-#   6 denied lane     a call outside the allow matrix (an unlabelled data-plane pod to the
-#                     management stand-in) is refused
+#                     the management stand-in of that lane is refused by its ztunnel: a stand-in
+#                     NetworkPolicy opens the network lane from that namespace to that stand-in only, so
+#                     the mesh refuses it (a reset, not a timeout; a call without an mTLS identity
+#                     meets STRICT and the mesh authorization alike, and ztunnel's log line of the
+#                     refusal, when there is one, is recorded); the allowed call of check 4 to the same
+#                     stand-in succeeds again as the control
+#   6 denied lanes    calls outside the allow matrix are refused: an unlabelled data-plane pod to the
+#                     management stand-in (at the network layer), and the same pod to the data-plane
+#                     target, a lane the network layer opens (allow-intra-plane) and no mesh rule
+#                     admits (the umbrella's intraPlanePairs are empty), so the mesh's default deny
+#                     refuses it in the target's ztunnel (a reset, not a timeout); ztunnel's own log
+#                     must hold that denial, naming both workloads with an error: on the ambient path
+#                     denials are read there, not through the denial-log provider of the Telemetry
+#                     mesh-default, which only Envoy proxies use
 #   7 lane ports      a lane that names ports (workloads-to-otel-collector, 4317 and 4318) opens the
 #                     HBONE port 15008 at the network layer: a data-plane pod reaches a collector
 #                     stand-in on 4317, and is refused on another port the stand-in serves (8080),
@@ -56,7 +66,8 @@
 # Every object the run creates carries the label ztd.facis.io/proof-run=<a nonce of this run>, and only
 # those are removed on exit; the run refuses to start while a pod, Service, ServiceAccount or
 # NetworkPolicy named proof-* or labelled ztd.facis.io/proof=ambient-mesh exists in the plane
-# namespaces (left by an earlier run still terminating, or someone else's).
+# namespaces (left by an earlier run still terminating, or someone else's), and while a ServiceAccount
+# pdp-adapter exists in the data plane (the client stand-in of check 4 runs under that name).
 # A passing run writes its dated record to docs/evidences/ambient-mesh-demonstrator/<UTC date>.md in
 # the repository, the only file it writes there, to be committed as the evidence; a failing run
 # writes the record to a temporary directory and prints its path. Never run by CI.
@@ -151,6 +162,11 @@ for ns in "$MGMT" "$DATA"; do
          kubectl --context "$CONTEXT" -n "$ns" get pod,service,serviceaccount,networkpolicy -l ztd.facis.io/proof=ambient-mesh -o name 2>/dev/null)
   [ -z "$left" ] || refuse "$ns holds objects of the proof's names or label (an earlier run's, still terminating, or someone else's): $(sort -u <<<"$left" | paste -sd' '); remove them, then rerun"
 done
+# The client stand-in of the lane pdp-adapter-to-tsa runs under the ServiceAccount the mesh rule names,
+# pdp-adapter, which is not a proof-* name: the run creates it and removes it on exit, so it refuses to
+# start while one exists (the component's own, or someone else's), never adopting or deleting it.
+k8s_sa=$(kubectl --context "$CONTEXT" -n "$DATA" get serviceaccount pdp-adapter -o name 2>/dev/null)
+[ -z "$k8s_sa" ] || refuse "$DATA holds a ServiceAccount pdp-adapter (the pdp-adapter component's, or an earlier run's still terminating): the proof's client stand-in needs that name for the mesh rule allow-pdp-adapter-to-tsa and would adopt and then delete it; run the proof before the component is installed, or remove it, then rerun"
 
 # Stand-in images, pinned by digest; nothing here is consumed by the cluster's workloads.
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.53@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85
@@ -260,12 +276,12 @@ spec:
   ports: [{port: 8080, targetPort: 8080}]
 YAML
 }
-client_pod() { # client_pod <namespace> <name> <labels as a flow map>
+client_pod() { # client_pod <namespace> <name> <labels as a flow map> [<service account>, default <name>]
   cat <<YAML
 ---
 apiVersion: v1
 kind: ServiceAccount
-metadata: {name: $2, namespace: $1, labels: {ztd.facis.io/proof: ambient-mesh, ztd.facis.io/proof-run: $RUN}}
+metadata: {name: ${4:-$2}, namespace: $1, labels: {ztd.facis.io/proof: ambient-mesh, ztd.facis.io/proof-run: $RUN}}
 ---
 apiVersion: v1
 kind: Pod
@@ -274,7 +290,7 @@ metadata:
   namespace: $1
   labels: {ztd.facis.io/proof: ambient-mesh, ztd.facis.io/proof-run: $RUN$3}
 spec:
-  serviceAccountName: $2
+  serviceAccountName: ${4:-$2}
   containers:
     - name: client
       image: $CURL
@@ -333,10 +349,10 @@ YAML
   server_pod "$MGMT" proof-tsa tsa-policy-engine
   collector_pod "$MGMT" proof-otel-collector
   server_pod "$DATA" proof-data-target proof-data-target
-  client_pod "$DATA" proof-pdp-adapter ', app.kubernetes.io/name: pdp-adapter'
+  client_pod "$DATA" proof-pdp-adapter ', app.kubernetes.io/name: pdp-adapter' pdp-adapter
   client_pod "$DATA" proof-data-plain ''
   client_pod "$PLAIN" proof-outsider ''
-  plain_lane "$DATA" proof-data-target "$PLAIN"
+  plain_lane "$MGMT" proof-tsa "$PLAIN"
 } >"$work/standins.yaml"
 # The ServiceAccounts first: a pod is refused while its ServiceAccount does not exist yet.
 python3 - "$work/standins.yaml" "$work/accounts.yaml" "$work/workloads.yaml" <<'PY'
@@ -377,7 +393,7 @@ say '' '## 4. An allowed call, over mTLS with istiod-issued identities' ''
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$DATA" proof-pdp-adapter "http://proof-tsa.$MGMT.svc:8080/hostname")
 [ "$r" = 200 ]; check $? "pdp-adapter -> tsa-policy-engine (the allow-matrix lane pdp-adapter-to-tsa): allowed" "-> $r"
-src="spiffe://$TD/ns/$DATA/sa/proof-pdp-adapter"; dst="spiffe://$TD/ns/$MGMT/sa/proof-tsa"
+src="spiffe://$TD/ns/$DATA/sa/pdp-adapter"; dst="spiffe://$TD/ns/$MGMT/sa/proof-tsa"
 line=
 for _ in 1 2 3 4 5 6; do
   line=$(k -n "$MESH_NS" logs -l app=ztunnel --since-time="$since" --tail=-1 --max-log-requests=20 2>/dev/null \
@@ -387,18 +403,42 @@ done
 [ -n "$line" ]; check $? "ztunnel's access log shows the call between $src and $dst (istiod's CA, the zone's trust domain)" "${line:0:400}"
 istioctl --context "$CONTEXT" ztunnel-config certificates -o json >"$work/certs.json" 2>/dev/null
 grep -qF "$src" "$work/certs.json" && grep -qF "$dst" "$work/certs.json"
-check $? "ztunnel holds a certificate for each of the two identities" "$(grep -oE "spiffe://$TD/ns/[a-z0-9-]+/sa/proof-[a-z-]+" "$work/certs.json" | sort -u | paste -sd' ')"
+check $? "ztunnel holds a certificate for each of the two identities" "$(grep -oE "spiffe://$TD/ns/[a-z0-9-]+/sa/(proof-[a-z-]+|pdp-adapter)" "$work/certs.json" | sort -u | paste -sd' ')"
+
+# ztunnel_line <since> <grep -F pattern>...: the last line of ztunnel's log since then holding every
+# pattern, waiting up to 30 s for it; empty when there is none.
+ztunnel_line() {
+  local since=$1 line='' p out
+  shift
+  for _ in 1 2 3 4 5 6; do
+    out=$(k -n "$MESH_NS" logs -l app=ztunnel --since-time="$since" --tail=-1 --max-log-requests=20 2>/dev/null)
+    for p in "$@"; do out=$(grep -F -- "$p" <<<"$out"); done
+    line=$(tail -1 <<<"$out")
+    [ -n "$line" ] && break; sleep 5
+  done
+  printf '%s' "$line"
+}
 
 say '' '## 5. STRICT: plaintext is refused' ''
-r=$(call "$DATA" proof-data-plain "http://proof-data-target.$DATA.svc:8080/hostname")
-[ "$r" = 200 ]; check $? "control: an enrolled data-plane pod -> the data-plane target (intra-plane lane): allowed" "-> $r"
-r=$(call "$PLAIN" proof-outsider "http://proof-data-target.$DATA.svc:8080/hostname")
+r=$(call "$DATA" proof-pdp-adapter "http://proof-tsa.$MGMT.svc:8080/hostname")
+[ "$r" = 200 ]; check $? "control: pdp-adapter -> tsa-policy-engine over the allow-matrix lane pdp-adapter-to-tsa, as in check 4: allowed" "-> $r"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+r=$(call "$PLAIN" proof-outsider "http://proof-tsa.$MGMT.svc:8080/hostname")
 [[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
-check $? "a pod of the throwaway namespace outside the mesh -> the same target, in plaintext over a network lane the stand-in NetworkPolicy proof-plain-lane opens: refused by the target's ztunnel (a reset, not a timeout)" "-> $r"
+check $? "a pod of the throwaway namespace outside the mesh -> the same stand-in, in plaintext over a network lane the stand-in NetworkPolicy proof-plain-lane opens: refused by the stand-in's ztunnel (a reset, not a timeout)" "-> $r"
+line=$(ztunnel_line "$since" 'dst.workload="proof-tsa"' 'error=')
+line=${line:0:400}
+pass "ztunnel's log line of that refusal, recorded as found (STRICT and the mesh authorization both refuse a call without an mTLS identity)" "${line:-no line of the ztunnel log names proof-tsa with an error}"
 
-say '' '## 6. A lane outside the allow matrix' ''
+say '' '## 6. Lanes outside the allow matrix' ''
 r=$(call "$DATA" proof-data-plain "http://proof-tsa.$MGMT.svc:8080/hostname")
 [[ "$r" == failed* ]]; check $? "an unlabelled data-plane pod -> tsa-policy-engine (management): refused" "-> $r"
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+r=$(call "$DATA" proof-data-plain "http://proof-data-target.$DATA.svc:8080/hostname")
+[[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
+check $? "the same pod -> the data-plane target, a lane allow-intra-plane opens at the network layer and no mesh rule admits (intraPlanePairs is empty): refused by the mesh's default deny in the target's ztunnel (a reset, not a timeout)" "-> $r"
+line=$(ztunnel_line "$since" 'src.workload="proof-data-plain"' 'dst.workload="proof-data-target"' 'error=')
+[ -n "$line" ]; check $? "ztunnel's log holds that denial, naming both workloads with an error: on the ambient path the mesh's denials are read in ztunnel's log (ztunnel writes its own access log; the denial-log provider of the Telemetry mesh-default is an Envoy file access log, for proxies)" "${line:0:400}"
 
 say '' "## 7. The ports of a lane that names them" ''
 r=$(call "$DATA" proof-data-plain "http://proof-otel-collector.$MGMT.svc:4317/hostname")

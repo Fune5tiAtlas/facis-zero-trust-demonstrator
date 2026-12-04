@@ -24,8 +24,10 @@ meshConfig:
     minProtocolVersion: TLSV1_3
   # The denial log of the mesh authorization, as in istiod.yaml and under the same name, so that
   # zone-policy's Telemetry `mesh-default` (denialLog.provider) names a provider istiod defines on this
-  # path too. ztunnel enforces the authorization here (L4); whether its denials reach this provider
-  # is not shown by a render and stays to be proven on the cluster. No tracing provider: the
+  # path too. ztunnel enforces the authorization here (L4) and logs its denials in its own log, where
+  # they are read on this path (kubectl -n istio-system logs -l app=ztunnel; docs/workload-identity.md);
+  # that they also reach this Envoy provider is not assumed, and scripts/verify-ambient-mesh/verify.sh
+  # looks for a denial in ztunnel's log. No tracing provider: the
   # demonstrator cluster has no zone gateway, and the installer turns zone-policy's tracing off on
   # this path.
   extensionProviders:
