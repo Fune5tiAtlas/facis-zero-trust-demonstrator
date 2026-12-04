@@ -158,12 +158,16 @@ SPIRE and Istio control planes are not meshed
 entry of the umbrella's `intraPlanePairs` (none today), and a release whose own pods call one
 another declares those pairs in its own chart (`ztd-openbao`: its bootstrap Job and verification
 hook to its server). No policy at either layer names an address; CI renders every shipped zone and
-fails on one (`scripts/ci/check-policy-addresses.sh`). The check reports three openings outside the
-mesh's interactions as declared rather than failing, each a NetworkPolicy's `ipBlock` only: under
-the IONOS cluster's CNI derogation ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md),
-annotation `ztd.facis.io/derogation: calico-ambient`) the API lane by the API server's addresses and
-the probe opening from `169.254.7.127`, and the observability export's declared bypass (ADR-0017:
-the entry's listeners open to the zones' egress addresses, a zone's egress to the entry's address).
+fails on one (`scripts/ci/check-policy-addresses.sh`). Under the reading of ZT-25 recorded in
+[Specification changes](specifications.md) (approved on 2026-12-03), the check reports three
+openings outside the mesh's interactions as declared rather than failing, each a NetworkPolicy's
+`ipBlock` accepted only as an exact entry (policy name, namespace, direction and cidr) read against
+the zone's facts: under the IONOS cluster's CNI derogation
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)) the API lane to the API server's
+addresses, each a `/32`, and the probe opening from `169.254.7.127/32`; and the observability export's
+declared bypass ([ADR-0017](adr/0017-central-observability-backends.md): the entry's listeners open
+to the zones' egress ranges on the demonstrator cluster, a participant zone's egress to the entry's
+`/32`).
 
 **Mesh authorization** — the default deny, how a pair is declared, the coupling check that keeps
 the two layers' rows equal, and how to read a denial — is described in
