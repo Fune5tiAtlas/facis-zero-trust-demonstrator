@@ -70,6 +70,11 @@ helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n ztd-mgmt \
   -f <zone values> --wait --wait-for-jobs
 ```
 
+On a zone whose `mesh.mode` is `sidecar` both take `mesh.enabled=true` and
+`trustDomain=<zone.trustDomain>`, set on the command line or in a values file of the lane (the zone
+file carries neither key): the charts then bring the allow rules of the lane's pairs
+([OCM wallet](ocm-wallet.md#on-a-meshed-zone)).
+
 They uninstall in the reverse order; the backbone keeps its Cassandra claim across uninstalls by
 design. What the lane is, how the DID document is served and what survives a restart are in
 [OCM wallet](ocm-wallet.md) and the charts' READMEs under `deployment/helm/ocm-*/`.

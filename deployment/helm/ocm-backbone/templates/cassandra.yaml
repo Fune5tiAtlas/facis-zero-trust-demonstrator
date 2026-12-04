@@ -48,8 +48,12 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "backbone.labels" . | nindent 8 }}
+        {{- include "backbone.podLabels" . | nindent 8 }}
         app.kubernetes.io/component: cassandra
+      {{- with include "backbone.meshAnnotations" . }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "backbone.cassandra" . }}
       automountServiceAccountToken: false

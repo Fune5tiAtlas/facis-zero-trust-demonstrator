@@ -25,6 +25,17 @@ spiffe.io/spire-managed-identity: "true"
 {{- end }}
 {{- end -}}
 
+{{/*
+Pod annotations under the zone's mesh: the proxy as a native sidecar, so that it is up before the
+pod's own init containers call out and exits with a one-shot pod. The zone's istiod injects it that
+way for every pod; the annotation keeps a pod of the lane from depending on that default.
+*/}}
+{{- define "wallet.meshAnnotations" -}}
+{{- if .Values.mesh.enabled -}}
+sidecar.istio.io/nativeSidecar: "true"
+{{- end -}}
+{{- end -}}
+
 {{/* A component's resource name: <release>-<component>. */}}
 {{- define "wallet.component" -}}{{ printf "%s-%s" .Release.Name .component }}{{- end -}}
 
@@ -91,10 +102,51 @@ capabilities:
 {{- end -}}
 {{- if not (kindIs "bool" .Values.mesh.enabled) -}}{{- fail "mesh.enabled must be a boolean, not a string" -}}{{- end -}}
 {{- if not (kindIs "bool" .Values.identity.spireManagedIdentity) -}}{{- fail "identity.spireManagedIdentity must be a boolean, not a string" -}}{{- end -}}
+{{- if .Values.mesh.enabled -}}
+{{- if or (not (kindIs "string" .Values.trustDomain)) (not (regexMatch "^[a-z0-9]([-a-z0-9_]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9_]*[a-z0-9])?)*$" (.Values.trustDomain | toString))) (not .Values.trustDomain) -}}
+{{- fail "trustDomain must be the zone's SPIFFE trust domain (zone.trustDomain: lowercase DNS labels, without a scheme) with mesh.enabled: the allow rules name each caller by its identity" -}}
+{{- end -}}
+{{- if not .Values.identity.spireManagedIdentity -}}
+{{- fail "identity.spireManagedIdentity must be true with mesh.enabled: a pod without the label gets no identity from the zone, and its sidecar holds it back" -}}
+{{- end -}}
+{{- if not (hasPrefix "http://" (.Values.openbao.address | toString)) -}}
+{{- fail "openbao.address must be http:// with mesh.enabled: the mesh carries the call as mutual TLS, and the signer's LIST translator forwards plain HTTP to its sidecar (an OpenBao outside the zone's mesh is not supported on a meshed zone)" -}}
+{{- end -}}
+{{- if regexMatch "^http://(\\[|((0[xX][0-9A-Fa-f]+|[0-9]+)\\.?)+(:[0-9]+)?$)" (.Values.openbao.address | toString) -}}
+{{- fail "openbao.address must name the zone's OpenBao Service with mesh.enabled, not an address: a sidecar routes by name, and a call to an address leaves in the clear and is refused" -}}
+{{- end -}}
+{{- if not (and (kindIs "map" .Values.networkPolicy.openbaoSelector) .Values.networkPolicy.openbaoSelector) -}}
+{{- fail "networkPolicy.openbaoSelector must be a non-empty label map with mesh.enabled: the OpenBao allow rule selects the server pods by it" -}}
+{{- end -}}
+{{- end -}}
+{{- if kindIs "map" .Values.networkPolicy.openbaoSelector -}}
+{{- range $k, $v := .Values.networkPolicy.openbaoSelector -}}
+{{- if not (kindIs "string" $v) -}}{{- fail (printf "networkPolicy.openbaoSelector.%s must be a string: label values are strings" $k) -}}{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (kindIs "bool" .Values.retrieval.disableTLS) -}}{{- fail "retrieval.disableTLS must be a boolean, not a string" -}}{{- end -}}
 {{- if .Values.networkPolicy.enabled -}}
-{{- if not (and (kindIs "slice" .Values.networkPolicy.edgeIngress.cidrs) .Values.networkPolicy.edgeIngress.cidrs) -}}
-{{- fail "networkPolicy.edgeIngress.cidrs must be a non-empty list of CIDRs; an empty peer list would admit every source" -}}
+{{- if not (kindIs "slice" .Values.networkPolicy.edgeIngress.cidrs) -}}
+{{- fail "networkPolicy.edgeIngress.cidrs must be a list of CIDRs; empty, the default, admits every source to the document's TLS port" -}}
+{{- end -}}
+{{- /*
+A CIDR: an IPv4 address, or an IPv6 address written in full (eight groups, or six and an IPv4
+tail) or with one "::", which stands for at least one group: with i groups before it, at most 6-i
+after it, or at most 4-i and an IPv4 tail.
+*/ -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- $v4 := printf "%s(\\.%s){3}" $octet $octet -}}
+{{- $h := "[0-9A-Fa-f]{1,4}" -}}
+{{- $v6 := list (printf "(%s:){7}%s" $h $h) (printf "(%s:){6}%s" $h $v4) -}}
+{{- range $i := until 8 -}}
+{{- $left := ternary "" (printf "%s(:%s){%d}" $h $h (sub $i 1)) (eq $i 0) -}}
+{{- $v6 = append $v6 (printf "%s::%s" $left (ternary "" (printf "(%s(:%s){0,%d})?" $h $h (sub 6 $i)) (eq $i 7))) -}}
+{{- if le $i 5 -}}
+{{- $v6 = append $v6 (printf "%s::(%s:){0,%d}%s" $left $h (sub 5 $i) $v4) -}}
+{{- end -}}
+{{- end -}}
+{{- range $cidr := .Values.networkPolicy.edgeIngress.cidrs -}}
+{{- if not (and (kindIs "string" $cidr) (regexMatch (printf "^(%s/([0-9]|[12][0-9]|3[0-2])|(%s)/([0-9]|[1-9][0-9]|1[01][0-9]|12[0-8]))$" $v4 (join "|" $v6)) ($cidr | toString))) -}}{{- fail (printf "networkPolicy.edgeIngress.cidrs entries must be CIDRs, an address and a prefix length (got %v)" $cidr) -}}{{- end -}}
 {{- end -}}
 {{- if not (and (kindIs "map" .Values.networkPolicy.openbaoSelector) .Values.networkPolicy.openbaoSelector) -}}
 {{- fail "networkPolicy.openbaoSelector must be a non-empty label map; an empty selector would admit every pod" -}}

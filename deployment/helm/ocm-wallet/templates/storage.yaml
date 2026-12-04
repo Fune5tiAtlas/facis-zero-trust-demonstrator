@@ -40,6 +40,10 @@ spec:
     metadata:
       labels:
         {{- include "wallet.podLabels" $c | nindent 8 }}
+      {{- with include "wallet.meshAnnotations" . }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "wallet.component" $c }}
       automountServiceAccountToken: false

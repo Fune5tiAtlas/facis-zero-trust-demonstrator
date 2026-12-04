@@ -21,7 +21,10 @@
 #                  and is identical again once scripts/secrets/unseal.sh has run
 #   6 reinstall    helm uninstall of the wallets and the backbone keeps the Cassandra claim; a
 #                  reinstall from the same values finds the credential and serves the same document
-#   7 gates        the repository's chart gate passes both charts; the mesh variant renders
+#   7 gates        the repository's chart gate passes both charts with their variants and refused
+#                  cases; the mesh variant of each renders what the mesh needs (allow rules, native
+#                  sidecars, the LIST translator), passes the address and L7-owner checks, and
+#                  nginx accepts the translator's configuration. The mesh itself is not run here.
 #
 # Records go to --out (default .dev/ocm-wallet-evidence, git-ignored): the documents, the JWKS, the
 # in-cluster resolution, the credential ids before the restarts, the test CA certificate, the case
@@ -459,12 +462,70 @@ fi
 
 # ---------------------------------------------------------------- 7 gates
 step "7 gates"
-if scripts/ci/check-charts.sh "$backbone_chart" "$wallet_chart" >"$work/gate.log" 2>&1; then pass "7a the chart gate (lint, render) passes both charts"; else fail "7a the chart gate failed:"; tail -5 "$work/gate.log" | sed 's/^/      /'; fi
-# The mesh and LoadBalancer paths render (no Istio on this cluster, so a render, not an install).
-if helm template mesh "$wallet_chart" -f "$wallet_chart/ci/values.yaml" --set mesh.enabled=true --set edge.service.type=LoadBalancer >"$work/mesh.yaml" 2>"$work/mesh.err" && [ "$(grep -c '^kind: PeerAuthentication' "$work/mesh.yaml")" = 4 ]; then
-  pass "7b the mesh variant renders four PeerAuthentications and a LoadBalancer edge"
+if scripts/ci/check-charts.sh "$backbone_chart" "$wallet_chart" >"$work/gate.log" 2>&1; then pass "7a the chart gate (lint, render, every variant and refused case) passes both charts"; else fail "7a the chart gate failed:"; tail -5 "$work/gate.log" | sed 's/^/      /'; fi
+# The mesh variant of both charts, rendered (this cluster runs no mesh): each thing the variant adds is
+# asserted on its own, so a case that fails says what it found.
+mesh_render() { helm template mesh "$1" -n "$mgmt" -f "$1/ci/values.yaml" -f "$1/ci/mesh-values.yaml" "${@:3}" >"$2" 2>"$work/mesh.err"; }
+# native_sidecar FILE KIND NAME -> 0 when that object's pod template (the annotation after its
+# `template:` line, not the object's own metadata) carries the native-sidecar annotation
+native_sidecar() { awk -v kind="$2" -v name="$3" 'function flush() { if (k == kind && n == name && ns) hit = 1; k = n = ""; ns = t = 0 }
+  /^---/ { flush() } /^kind: / { k = $2 } /^  name: / && n == "" { n = $2 } /^ +template:$/ { t = 1 }
+  t && /sidecar\.istio\.io\/nativeSidecar: "true"/ { ns = 1 }
+  END { flush(); exit !hit }' "$1"; }
+if mesh_render "$wallet_chart" "$work/mesh.yaml" --set edge.service.type=LoadBalancer; then
+  problems=""
+  rules=$(sed -n 's/^  name: \(allow-mesh-.*\)$/\1/p' "$work/mesh.yaml" | sort | tr '\n' ' ')
+  want_rules="allow-mesh-storage-to-engine allow-mesh-to-cassandra allow-mesh-to-nats allow-mesh-to-openbao allow-mesh-to-signer allow-mesh-world-to-edge "
+  [ "$rules" = "$want_rules" ] || problems="$problems allow rules: '$rules';"
+  pa=$(grep -c '^kind: PeerAuthentication' "$work/mesh.yaml" || true)
+  [ "$pa" = 4 ] || problems="$problems $pa PeerAuthentications, not 4;"
+  grep -q '^  type: LoadBalancer$' "$work/mesh.yaml" || problems="$problems no LoadBalancer Service;"
+  for o in "Job mesh-key" "CronJob mesh-renew" "Deployment mesh-signer" "Deployment mesh-storage" "Deployment mesh-retrieval" "Deployment mesh-edge"; do
+    # shellcheck disable=SC2086
+    native_sidecar "$work/mesh.yaml" $o || problems="$problems $o without the native-sidecar annotation;"
+  done
+  if grep -qE '^ +sidecar\.istio\.io/inject:' "$work/mesh.yaml"; then problems="$problems a pod opts out of injection;"; fi
+  grep -q 'name: openbao-list$' "$work/mesh.yaml" && grep -q 'value: "http://127.0.0.1:8201"' "$work/mesh.yaml" || problems="$problems the engine does not go through the LIST translator;"
+  grep -q 'notPrincipals: \["\*"\]' "$work/mesh.yaml" || problems="$problems the edge's rule does not exclude mesh identities;"
+  if [ -z "$problems" ]; then
+    pass "7b the wallet's mesh variant renders four PeerAuthentications, its six allow rules, the edge's rule for callers without a mesh identity, native sidecars on its six pod templates, the LIST translator and a LoadBalancer edge"
+  else
+    fail "7b the wallet's mesh variant renders, but:$problems"
+  fi
 else
-  fail "7b the mesh variant does not render: $(tail -2 "$work/mesh.err" | tr '\n' ' ')"
+  fail "7b the wallet's mesh variant does not render: $(tail -2 "$work/mesh.err" | tr '\n' ' ')"
+fi
+if mesh_render "$backbone_chart" "$work/mesh-backbone.yaml"; then
+  problems=""
+  rules=$(sed -n 's/^  name: \(allow-.*\)$/\1/p' "$work/mesh-backbone.yaml" | sort | tr '\n' ' ')
+  [ "$rules" = "allow-ocm-cassandra-keyspace-to-node " ] || problems="$problems allow rules: '$rules';"
+  native_sidecar "$work/mesh-backbone.yaml" Job ocm-cassandra-keyspace || problems="$problems the keyspace Job without the native-sidecar annotation;"
+  [ "$(grep -c 'spiffe.io/spire-managed-identity: "true"' "$work/mesh-backbone.yaml" || true)" = 3 ] || problems="$problems not every pod carries the identity label;"
+  if [ -z "$problems" ]; then pass "7c the backbone's mesh variant renders its one allow rule, a native sidecar on the keyspace Job and the identity label on its three pods"; else fail "7c the backbone's mesh variant renders, but:$problems"; fi
+else
+  fail "7c the backbone's mesh variant does not render: $(tail -2 "$work/mesh.err" | tr '\n' ' ')"
+fi
+# The repository's policy checks on the two mesh renders: no address in a policy, and one L7 owner on
+# every rule that declares a pair (the checks' own runs cover the charts' default renders only).
+if scripts/ci/check-policy-addresses.sh --manifest ocm-mesh "$work/mesh.yaml" "$work/mesh-backbone.yaml" >"$work/policy.log" 2>&1 \
+   && scripts/ci/check-policy-l7-owner.sh --manifest ocm-mesh "$work/mesh.yaml" "$work/mesh-backbone.yaml" >>"$work/policy.log" 2>&1; then
+  pass "7d the mesh variants carry no address in a policy and one L7 owner on each of their $(cat "$work/mesh.yaml" "$work/mesh-backbone.yaml" | grep -c 'ztd.facis.io/pair:') allow rules"
+else
+  fail "7d a policy check does not pass the mesh variants (its FAIL lines, or the end of its output when it stopped for another reason):"
+  { grep -E '^FAIL' "$work/policy.log" || tail -3 "$work/policy.log"; } | head -5 | sed 's/^/      /' || true
+fi
+# The translator's configuration, as rendered, in the image that runs it: nginx parses it (the
+# upstream's name is given an address, as the cluster's resolver would).
+awk '/^  default.conf: \|/ { on = 1; next } on && /^---/ { exit } on { sub(/^    /, ""); print }' \
+  <(helm template mesh "$wallet_chart" -n "$mgmt" -f "$wallet_chart/ci/values.yaml" -f "$wallet_chart/ci/mesh-values.yaml" --show-only templates/signer.yaml) >"$work/openbao-list.conf"
+chmod 644 "$work/openbao-list.conf"
+if [ ! -s "$work/openbao-list.conf" ]; then
+  fail "7e the LIST translator's configuration was not found in the signer's rendered ConfigMap (tool failure)"
+elif docker run --rm --add-host ztd-openbao.ztd-mgmt.svc:127.0.0.1 --tmpfs /tmp \
+     -v "$work/openbao-list.conf:/etc/nginx/conf.d/default.conf:ro" "$OCM_EDGE_IMAGE" nginx -t >"$work/nginx-t.log" 2>&1; then
+  pass "7e the LIST translator's configuration is accepted by nginx in the pinned image ($(grep -c . "$work/openbao-list.conf") lines)"
+else
+  fail "7e nginx refuses the LIST translator's configuration: $(tail -2 "$work/nginx-t.log" 2>/dev/null | tr '\n' ' ')"
 fi
 
 cat > "$out/environment.json" <<JSON

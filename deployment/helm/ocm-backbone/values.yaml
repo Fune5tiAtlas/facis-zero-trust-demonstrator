@@ -41,6 +41,19 @@ nats:
 hooks:
   weight: 45
 
+# Mesh layer: with the zone's sidecar mesh, every pod is annotated for a native sidecar and takes
+# its SPIFFE identity (the keyspace Job's sidecar exits with it) and the chart brings the one allow rule of
+# its own pair, the keyspace Job to the node on CQL, by identity under `trustDomain` (the zone fact
+# zone.trustDomain). The wallets bring their own rules to the stores (ocm-wallet). Off on a plain
+# kind cluster.
+mesh:
+  enabled: false
+trustDomain: ""
+
+# Every pod carries the SPIRE-managed-identity label the zone's policy selects.
+identity:
+  spireManagedIdentity: true
+
 # Network layer. The umbrella's default deny covers the namespace; this chart opens CQL (9042) and
 # NATS (4222) to the pods of the OCM lane, the ones labelled app.kubernetes.io/part-of=ocm in this
 # namespace, and nothing to any other namespace. Inside the namespace it narrows nothing while the

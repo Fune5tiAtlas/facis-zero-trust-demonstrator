@@ -21,11 +21,14 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "backbone.labels" . | nindent 8 }}
+        {{- include "backbone.podLabels" . | nindent 8 }}
         app.kubernetes.io/component: keyspace
+      {{- with include "backbone.meshAnnotations" . }}
+      # Under the zone's mesh the pod takes the native sidecar, which exits with it: the node admits
+      # mesh identities only.
       annotations:
-        # A one-shot pod: a sidecar would keep it from completing under a sidecar mesh.
-        sidecar.istio.io/inject: "false"
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "backbone.cassandra" . }}
       automountServiceAccountToken: false

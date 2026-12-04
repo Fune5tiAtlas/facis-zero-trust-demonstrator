@@ -116,7 +116,10 @@ spec:
       labels:
         {{- include "wallet.podLabels" $c | nindent 8 }}
       annotations:
-        checksum/config: {{ include "wallet.edgeConf" . | sha256sum | trunc 16 }}
+        checksum/config: {{ include "wallet.edgeConf" . | sha256sum | trunc 16 | quote }}
+        {{- with include "wallet.meshAnnotations" . }}
+        {{- . | nindent 8 }}
+        {{- end }}
     spec:
       serviceAccountName: {{ include "wallet.component" $c }}
       automountServiceAccountToken: false

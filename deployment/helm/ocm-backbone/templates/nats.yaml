@@ -15,6 +15,8 @@ spec:
     - name: client
       port: 4222
       targetPort: client
+      # NATS speaks first (INFO): a sidecar must not wait for the client to detect the protocol.
+      appProtocol: tcp
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -34,8 +36,12 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "backbone.labels" . | nindent 8 }}
+        {{- include "backbone.podLabels" . | nindent 8 }}
         app.kubernetes.io/component: nats
+      {{- with include "backbone.meshAnnotations" . }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "backbone.nats" . }}
       automountServiceAccountToken: false

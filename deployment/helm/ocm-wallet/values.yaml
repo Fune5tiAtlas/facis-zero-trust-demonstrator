@@ -14,6 +14,8 @@ tenant:
 
 # Every image by digest only - the chart refuses a tag. The W-Stack images from the XFSC Harbor on
 # the client's registry host, the edge and the hook image from Docker Hub (tags in the comments).
+# The edge image, nginx, also runs the signer's LIST translator under the mesh; its probes need sh
+# and nc in the image (the alpine variant has both).
 images:
   signer:
     repository: node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/tsa/signer                                    # 2.3.9
@@ -36,7 +38,8 @@ images:
 
 # The zone's OpenBao and this release's token: the Secret the umbrella's bootstrap wrote for the
 # matching serviceTokens entry (ztd-openbao-<name>, key openbao-token). Only the signer's engine
-# container reads it; the chart never carries a token.
+# container, the key Job and the renewal CronJob read it, and under the mesh the signer's LIST
+# translator passes it on as a request header; the chart never carries a token.
 openbao:
   address: http://ztd-openbao.ztd-mgmt.svc:8200
   existingSecret: ""
@@ -82,9 +85,16 @@ retrieval:
   trustedCAConfigMap: ""
 
 # Mesh layer: with the zone's sidecar mesh, PeerAuthentication STRICT for every workload except the
-# edge's TLS port, which the world reaches without a sidecar. Off on a plain kind cluster.
+# edge's TLS port, which the world reaches without a sidecar, and the allow rules of the release's
+# pairs, each caller by its SPIFFE identity under `trustDomain` (the zone fact zone.trustDomain):
+# inside the release, to the zone's OpenBao (the pods `networkPolicy.openbaoSelector` selects) and
+# to the zone's stores. Every pod is then annotated for a native sidecar, with which the key and
+# renewal Jobs complete, and the signer reaches OpenBao through its LIST translator. For a zone
+# whose mesh.mode is sidecar; off on a cluster without the mesh. Left off on a meshed zone, the
+# lane's calls are refused by the mesh default deny.
 mesh:
   enabled: false
+trustDomain: ""
 
 # Every pod carries the SPIRE-managed-identity label the zone's policy selects (its SPIFFE ID ends in
 # its own ServiceAccount, <release>-<component>).
@@ -99,15 +109,20 @@ identity:
 # inside the cluster). `openbaoSelector` selects the zone's OpenBao pods in this namespace. Inside the
 # namespace these policies narrow nothing while the umbrella's intra-plane lane is on
 # (networkPolicy.intraPlane, the default): they take effect for traffic from outside the namespace
-# and in a zone that turns that lane off. With `cilium`, a `edgeIngress.cidrs` narrower than the
-# any-address default is rendered as a CIDR set in the Cilium policy too.
+# and in a zone that turns that lane off. `edgeIngress.cidrs` is empty by default: the document is
+# public, and the edge's TLS port takes the world without a policy of the lane naming an address
+# (ZT-25): with `cilium` by entity (the world and the nodes, no pod outside the lane), without it
+# by a rule that names the port and no peer (every source, pods included). A zone that narrows the
+# world lists its CIDRs there, also rendered as a CIDR set with `cilium`: those are addresses in a
+# policy, which the repository's address check refuses, so a zone that does it records why.
 networkPolicy:
   enabled: true
   cilium: false
   openbaoSelector:
     app.kubernetes.io/name: openbao
+    component: server
   edgeIngress:
-    cidrs: ["0.0.0.0/0", "::/0"]
+    cidrs: []
   issuerEgress:
     cidrs: []
     port: 443

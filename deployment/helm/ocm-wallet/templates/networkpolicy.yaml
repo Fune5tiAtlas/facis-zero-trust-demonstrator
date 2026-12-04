@@ -201,8 +201,8 @@ spec:
       {{- include "wallet.selector" $edge | nindent 6 }}
   policyTypes: [Ingress, Egress]
   ingress:
-    # From the world (ipBlocks never match Cilium-managed pods) and from the lane's pods of this
-    # namespace, which resolve DIDs in-cluster.
+    # The lane's pods of this namespace, which resolve DIDs in-cluster, and, for a zone that narrows
+    # the world, its CIDRs (an ipBlock never matches a Cilium-managed pod).
     - from:
         {{- range .Values.networkPolicy.edgeIngress.cidrs }}
         - ipBlock: { cidr: {{ . | quote }} }
@@ -212,6 +212,14 @@ spec:
               app.kubernetes.io/part-of: ocm
       ports:
         - { port: 8443, protocol: TCP }
+    {{- if and (not .Values.networkPolicy.edgeIngress.cidrs) (not .Values.networkPolicy.cilium) }}
+    # The world, on a CNI other than Cilium: a NetworkPolicy can name it only by address, which no
+    # policy of the lane carries, so the rule names the port and no peer. That admits every source,
+    # pods included, as an any-address ipBlock does on such a CNI. With Cilium the world is admitted
+    # by entity, below, and no pod outside the lane is.
+    - ports:
+        - { port: 8443, protocol: TCP }
+    {{- end }}
   egress:
     {{- include "wallet.dnsEgress" . | nindent 4 }}
     - to:
@@ -222,11 +230,11 @@ spec:
         - { port: 8080, protocol: TCP }
 {{- if .Values.networkPolicy.cilium }}
 ---
-# Cilium does not match cluster nodes by address: a request a LoadBalancer or NodePort lands on
-# another node arrives source-translated to that node's address and is dropped by the ipBlock
-# above. This admits the TLS port from the node entities, and from the world only when
-# edgeIngress.cidrs is the any-address default (Cilium policies are additive: a narrower CIDR list
-# is kept by rendering the CIDRs here instead of the world entity).
+# With Cilium the world is an entity, not an address, and so are the cluster's nodes: a request a
+# LoadBalancer or NodePort lands on another node arrives source-translated to that node. This
+# admits the TLS port from the node entities, and from the world when edgeIngress.cidrs is empty,
+# the default; a zone that narrows the world gets its CIDRs here instead of the world entity
+# (Cilium policies are additive).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -243,7 +251,7 @@ spec:
       toPorts:
         - ports:
             - { port: "8443", protocol: TCP }
-    {{- if has "0.0.0.0/0" .Values.networkPolicy.edgeIngress.cidrs }}
+    {{- if not .Values.networkPolicy.edgeIngress.cidrs }}
     - fromEntities: [world]
       toPorts:
         - ports:
