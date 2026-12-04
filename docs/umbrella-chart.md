@@ -159,7 +159,7 @@ The IONOS cluster's CNI is the provider's Calico, which cannot be replaced, and 
 ambient mode without SPIRE ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)). Its
 zone file declares `cni.derogation: calico-ambient`. The schema allows the value only with
 `mesh.mode: ambient` and `cni.cilium.enabled: false`, and then requires the API endpoint addresses
-(`networkPolicy.kubeApi.cidrs`) and the webhook source pods
+(`networkPolicy.kubeApi.cidrs`, each a single `/32`) and the webhook source pods
 (`networkPolicy.controlPlaneWebhooks.fromPods`); a sidecar zone without Cilium is refused even with
 it, and every other meshed zone without Cilium is still refused, naming the derogation. Under the
 derogation nothing Cilium-shaped is rendered, and the openings are Kubernetes NetworkPolicies under

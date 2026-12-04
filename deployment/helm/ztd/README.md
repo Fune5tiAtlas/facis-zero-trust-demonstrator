@@ -44,7 +44,7 @@ The one declared derogation is `cni.derogation: calico-ambient`
 ([ADR-0018](../../../docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md)): the demonstrator
 cluster (`zones/ionos.yaml`), whose CNI is its provider's Calico, runs the mesh in ambient mode
 without SPIRE. The schema allows it only with `mesh.mode: ambient` and `cni.cilium.enabled: false`,
-and then requires `networkPolicy.kubeApi.cidrs` and `networkPolicy.controlPlaneWebhooks.fromPods`;
+and then requires `networkPolicy.kubeApi.cidrs` (each a single `/32`) and `networkPolicy.controlPlaneWebhooks.fromPods`;
 a sidecar zone without Cilium is refused even with it. Under the derogation the openings are plain
 Kubernetes NetworkPolicies (`templates/networkpolicy-ambient-calico.yaml`, below) and no Cilium
 object is rendered.
@@ -82,7 +82,7 @@ object is rendered.
 | `telemetryExport.gateway.podSelector` | the release `otel-gateway`'s labels | The zone gateway's pods: source of the export egress and of the SPIRE metrics lane |
 | `telemetryExport.revocationStatusListUrl` | `""` | The status list the zone gateway probes every 5 s; read by the installer, required with the telemetry releases |
 | `telemetryExport.clientSecret` | `ztd-telemetry-client` | The Secret holding the zone's client certificate, in `ztd-otel-node` and the management namespace; read by the installer |
-| `observabilityBackends.*` | `ztd-observability`; no zone; no source range; 30 d, 9 GB | Demonstrator role: the backends' namespace, the entry's per-zone listeners (`entry.zones`), its sources (`entry.sourceRanges`, or `entry.inClusterSources` on kind), Prometheus's retention, its size bound and the volume sizes |
+| `observabilityBackends.*` | `ztd-observability`; no zone; no source range; 30 d, 9 GB | Demonstrator role: the backends' namespace, the entry's per-zone listeners (`entry.zones`), its sources (`entry.sourceRanges`, IPv4 ranges of prefix `/16` to `/32`, or `entry.inClusterSources` on kind), Prometheus's retention, its size bound and the volume sizes |
 | `allowMatrix` | the lanes of architecture §6 | Data-plane → management-plane lanes, as data, each with the caller's `serviceAccount` (see below) |
 | `intraPlanePairs` | `[]` | Pairs inside one plane namespace between components of different releases, enforced at the mesh layer only (see below) |
 | `verification.enabled` | `true` | Post-install job that reads the layout back and fails the release if it is wrong |
