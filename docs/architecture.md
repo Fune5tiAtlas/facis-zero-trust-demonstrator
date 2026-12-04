@@ -159,9 +159,11 @@ entry of the umbrella's `intraPlanePairs` (none today), and a release whose own 
 another declares those pairs in its own chart (`ztd-openbao`: its bootstrap Job and verification
 hook to its server). No policy at either layer names an address; CI renders every shipped zone and
 fails on one (`scripts/ci/check-policy-addresses.sh`). Under the reading of ZT-25 recorded in
-[Specification changes](specifications.md) (approved on 2026-12-03), the check reports three
+[Specification changes](specifications.md) (proposed on 2026-12-03; its approval by the Project
+Leader is pending, on the pull request), the check reports three
 openings outside the mesh's interactions as declared rather than failing, each a NetworkPolicy's
-`ipBlock` accepted only as an exact entry (policy name, namespace, direction and cidr) read against
+`ipBlock` accepted only as an exact entry (policy name, namespace, annotations, pod selector,
+direction, the rule's ports and cidr) read against
 the zone's facts: under the IONOS cluster's CNI derogation
 ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)) the API lane to the API server's
 addresses, each a `/32`, and the probe opening from `169.254.7.127/32`; and the observability export's
