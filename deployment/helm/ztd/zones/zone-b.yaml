@@ -44,6 +44,7 @@ planes:
     - { name: spire-system, plane: management, mesh: false }
     - { name: istio-system, plane: management, mesh: false }
     - { name: ztd-otel-node, plane: management, mesh: false }   # the node collectors: host network, no sidecar
+    - { name: ztd-train-writer, plane: management, mesh: true }  # the TRAIN trust list's writer (deployment/helm/train-writer)
   # The provider's webhook kubernetes-service-host.resources.gardener.cloud (kubectl get
   # mutatingwebhookconfiguration gardener-resource-manager-shoot) sets KUBERNETES_SERVICE_HOST in
   # every new pod to the API server's public name, which Cilium sees as world, not as the
@@ -168,3 +169,8 @@ cmcd:
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/cmcd, digest: "sha256:0139c2bc017f00952e6abd1fd1ab68434478f6f72384fbd2163b68705851f830"}
+
+# The TRAIN trust list's single writer (deployment/helm/train-writer) runs on this zone, in its own
+# meshed management-plane namespace (planes.extra above); its lane to OpenBao renders from this.
+trainWriter:
+  namespace: ztd-train-writer
