@@ -1,4 +1,4 @@
-read at 2026-12-04T23:07:37Z; HELM_DRIVER=configmap, TZ=UTC
+read at 2026-12-04T23:33:31Z; HELM_DRIVER=configmap, TZ=UTC
 kubectl v1.37.2, helm v4.3.1+gc0d08d0, server v1.35.6
 
 $ helm -n ztd-orce history orce
@@ -153,20 +153,20 @@ $ diff <(grep -v '^#' work/stored.yaml | sed '/^---$/d;/^$/d') <(grep -v '^#' wo
 no difference (comment lines, separators and blank lines aside)
 
 $ python3 verify/live-objects.py work/rendered.yaml ztd-orce
-NetworkPolicy/orce-ingress: on the live object as rendered: spec (3 field(s)), labels (4 field(s))
+NetworkPolicy/orce-ingress: on the live object as rendered: spec (3 field(s)), metadata.labels (4 field(s))
   field managers (last write): before-first-apply/Update 2026-12-03T17:52:03Z, helm/Apply 2026-12-03T17:52:03Z
-Service/orce: on the live object as rendered: spec (2 field(s)), labels (4 field(s))
+Service/orce: on the live object as rendered: spec (2 field(s)), metadata.labels (4 field(s))
   field managers (last write): helm/Apply 2026-12-03T17:52:04Z, kubectl-create/Update 2026-12-03T17:50:53Z
-Deployment/orce: on the live object as rendered: spec (3 field(s)), labels (4 field(s))
+Deployment/orce: on the live object as rendered: spec (3 field(s)), metadata.labels (4 field(s))
   field managers (last write): before-first-apply/Update 2026-12-03T17:52:04Z, helm/Apply 2026-12-04T09:38:39Z, kube-controller-manager/Update 2026-12-04T11:49:25Z
-Ingress/orce: on the live object as rendered: spec (3 field(s)), labels (4 field(s)), annotations (3 field(s))
+Ingress/orce: on the live object as rendered: spec (3 field(s)), metadata.labels (4 field(s)), metadata.annotations (3 field(s))
   field managers (last write): helm/Apply 2026-12-03T17:52:05Z, traefik/Update 2026-12-03T17:52:05Z
 4 object(s) of the render compared
 
 $ curl -sS -o /dev/null -w 'HTTP %{http_code}, certificate verification %{ssl_verify_result} (0 = accepted)\n' --proto '=https' https://orce.85-215-131-155.sslip.io/
 HTTP 200, certificate verification 0 (0 = accepted)
 
-$ curl -sS -o /dev/null -w 'TLS 1.2 at most: HTTP %{http_code}\n' --tls-max 1.2 --proto '=https' https://orce.85-215-131-155.sslip.io/ || echo 'TLS 1.2 at most: refused'
+$ curl -sS -o /dev/null -w 'TLS 1.2 at most: HTTP %{http_code}\n' --tls-max 1.2 --proto '=https' https://orce.85-215-131-155.sslip.io/ || { [ $? -eq 35 ] && echo 'TLS 1.2 at most: refused (curl 35, the handshake failed)'; }
 TLS 1.2 at most: HTTP 200
 
-finished at 2026-12-04T23:07:50Z
+finished at 2026-12-04T23:33:45Z

@@ -2,12 +2,15 @@
 # Read the ORCE release of the IONOS cluster back, read-only (get and list; `helm history`, `get
 # values`, `get manifest` and `get hooks` read the release's ConfigMaps). Every command is printed
 # before its output, and the output is what the command wrote; a command that fails stops the script.
+# One printed line is a label: the live-object check is shown as `python3 verify/live-objects.py`,
+# the script beside this one, whatever the directory the read-back is run from.
 #
 #   KUBECONFIG=<cluster kubeconfig> verify/readback.sh <release dir> <work dir>
 #
 # <release dir> holds release-manifest.json and orce-<version>.tgz as downloaded from the release and
-# verified (cosign.txt); <work dir> receives values.json, stored.yaml and rendered.yaml. Both are
-# printed as given, so relative names keep the output free of local paths; neither may hold a blank.
+# verified (cosign.txt); <work dir> receives values.json, stored.yaml, hooks.yaml and rendered.yaml.
+# Both are printed as given, so relative names keep the output free of local paths; they may hold
+# letters, digits, dot, underscore, hyphen and slash only.
 # The stored values are printed whole: the release sets the image only (check before publishing the
 # output of a release that sets more).
 # Needs kubectl, helm, jq, curl and python3 with PyYAML. Times are UTC.
@@ -16,7 +19,7 @@ set -euo pipefail
 : "${KUBECONFIG:?set KUBECONFIG to the one kubeconfig file of the cluster}"
 case $KUBECONFIG in *:*) echo "KUBECONFIG must name one file" >&2; exit 2;; esac
 release=$1 work=$2 ns=ztd-orce here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-case "$release$work" in *[[:space:]]*) echo "the directories may not hold a blank" >&2; exit 2;; esac
+[[ $release =~ ^[A-Za-z0-9._/-]+$ && $work =~ ^[A-Za-z0-9._/-]+$ ]] || { echo "a directory name holds a character other than letters, digits, . _ - /" >&2; exit 2; }
 export TZ=UTC HELM_DRIVER=configmap
 mkdir -p "$work"
 run() { printf '\n$ %s\n' "$*"; "$@"; }
@@ -50,6 +53,6 @@ python3 "$here/live-objects.py" "$work/rendered.yaml" "$ns"
 
 host=$(kubectl -n "$ns" get ingress orce -o jsonpath='{.spec.rules[0].host}')
 sh_run "curl -sS -o /dev/null -w 'HTTP %{http_code}, certificate verification %{ssl_verify_result} (0 = accepted)\n' --proto '=https' https://$host/"
-sh_run "curl -sS -o /dev/null -w 'TLS 1.2 at most: HTTP %{http_code}\n' --tls-max 1.2 --proto '=https' https://$host/ || echo 'TLS 1.2 at most: refused'"
+sh_run "curl -sS -o /dev/null -w 'TLS 1.2 at most: HTTP %{http_code}\n' --tls-max 1.2 --proto '=https' https://$host/ || { [ \$? -eq 35 ] && echo 'TLS 1.2 at most: refused (curl 35, the handshake failed)'; }"
 echo
 echo "finished at $(date -u +%Y-%m-%dT%H:%M:%SZ)"

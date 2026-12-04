@@ -11,14 +11,14 @@ neither touched nor read the IONOS cluster, and its image table lists `orce` as 
 cluster read.
 
 Nothing on the cluster was changed for this record. The cluster was read with `get` and `list` only,
-at 23:07 UTC on 4 Dec, thirteen hours after the deploy.
+at 23:33 UTC on 4 Dec, fourteen hours after the deploy.
 
 | File | What it holds |
 |---|---|
 | [`runs.txt`](runs.txt) | the runs' facts from the GitHub API: attempts, times, steps, the environment's protection, and the deciding log lines of the adoption on 3 Dec |
 | [`deploy-run.log`](deploy-run.log) | the output of the deploy run's verify, deploy and smoke-test steps |
 | [`verify/cosign.txt`](verify/cosign.txt) | the manifest and image verification repeated for this record |
-| [`verify/readback.txt`](verify/readback.txt) | the cluster read back: the unedited output of [`verify/readback.sh`](verify/readback.sh), which calls [`verify/live-objects.py`](verify/live-objects.py) |
+| [`verify/readback.txt`](verify/readback.txt) | the cluster read back: the unedited standard output of [`verify/readback.sh`](verify/readback.sh) (its standard error held one line, kubectl's warning that client 1.37 and server 1.35 are more than one minor version apart), which calls [`verify/live-objects.py`](verify/live-objects.py) |
 
 ## Release and image trust
 
@@ -26,7 +26,7 @@ The same checks twice: by the pipeline before it deployed, and again for this re
 workstation at 22:02 UTC, with cosign v2.6.2 from `scripts/tools/pins.env` (binary checked against
 its pinned SHA-256) and the committed key `docs/contracts/keys/interim-cosign.pub`.
 
-| Check | Pipeline, 09:38 UTC | Repeated, 22:02 UTC |
+| Check | Pipeline, 09:38 UTC | Repeated, 22:02 UTC (the manifest's fields read at 22:41 from the file hashed at 22:02) |
 |---|---|---|
 | `release-manifest.json.sig` verifies for `release-manifest.json` (`cosign verify-blob`) | `Verified OK` | `Verified OK` |
 | The manifest is for tag `v0.1.0-rc.2`, and its revision is the commit the release run built | passed (the step fails otherwise) | tag `v0.1.0-rc.2`, key `docs/contracts/keys/interim-cosign.pub`, and revision `005164e5faa8969de9e1d0e4297e39a91bf49de1`, the commit of the release run in `runs.txt` |
@@ -52,7 +52,7 @@ key does.
 
 Rollback target: revision 1. It was not needed.
 
-## Read-back, 23:07 UTC
+## Read-back, 23:33 UTC
 
 | | Result |
 |---|---|
@@ -94,7 +94,7 @@ NetworkPolicy's `.spec.ingress` and on the Deployment's image, and `--take-owner
 take a field from another manager. The objects were also changed by hand between the dispatches,
 which the runs do not show: the conflicting manager's name differs from the first failure to the
 second, and `Service/orce` was created at 17:50:53, after the second failure and with `kubectl
-create`, so a failed run's rollback had removed the Service. The workflow then gained `--force-conflicts` for the adoption
+create`; a failed run's rollback removing the Service fits that, and is not shown. The workflow then gained `--force-conflicts` for the adoption
 (`3b3f03df`), and the third dispatch (17:51, run 47167173788) installed revision 1 after the same
 manifest and image verification. Revision 2 above needed neither flag.
 
