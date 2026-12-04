@@ -28,9 +28,10 @@
 #                     target, a lane the network layer opens (allow-intra-plane) and no mesh rule
 #                     admits (the umbrella's intraPlanePairs are empty), so the mesh's default deny
 #                     refuses it in the target's ztunnel (a reset, not a timeout); ztunnel's own log
-#                     must hold that denial, naming both workloads with an error: on the ambient path
-#                     denials are read there, not through the denial-log provider of the Telemetry
-#                     mesh-default, which only Envoy proxies use
+#                     must hold that denial, an access line at level error naming both workloads: on
+#                     the ambient path denials are read there (the denial-log provider of the
+#                     Telemetry mesh-default is an Envoy file access log, and that ztunnel's denials
+#                     reach it is not assumed)
 #   7 lane ports      a lane that names ports (workloads-to-otel-collector, 4317 and 4318) opens the
 #                     HBONE port 15008 at the network layer: a data-plane pod reaches a collector
 #                     stand-in on 4317, and is refused on another port the stand-in serves (8080),
@@ -426,9 +427,9 @@ since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$PLAIN" proof-outsider "http://proof-tsa.$MGMT.svc:8080/hostname")
 [[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
 check $? "a pod of the throwaway namespace outside the mesh -> the same stand-in, in plaintext over a network lane the stand-in NetworkPolicy proof-plain-lane opens: refused by the stand-in's ztunnel (a reset, not a timeout)" "-> $r"
-line=$(ztunnel_line "$since" 'dst.workload="proof-tsa"' 'error=')
+line=$(ztunnel_line "$since" 'dst.workload="proof-tsa"' 'error')
 line=${line:0:400}
-pass "ztunnel's log line of that refusal, recorded as found (STRICT and the mesh authorization both refuse a call without an mTLS identity)" "${line:-no line of the ztunnel log names proof-tsa with an error}"
+pass "ztunnel's log line of that refusal, recorded as found (STRICT and the mesh authorization both refuse a call without an mTLS identity)" "${line:-no line of the ztunnel log at level error names proof-tsa}"
 
 say '' '## 6. Lanes outside the allow matrix' ''
 r=$(call "$DATA" proof-data-plain "http://proof-tsa.$MGMT.svc:8080/hostname")
@@ -437,8 +438,8 @@ since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$DATA" proof-data-plain "http://proof-data-target.$DATA.svc:8080/hostname")
 [[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
 check $? "the same pod -> the data-plane target, a lane allow-intra-plane opens at the network layer and no mesh rule admits (intraPlanePairs is empty): refused by the mesh's default deny in the target's ztunnel (a reset, not a timeout)" "-> $r"
-line=$(ztunnel_line "$since" 'src.workload="proof-data-plain"' 'dst.workload="proof-data-target"' 'error=')
-[ -n "$line" ]; check $? "ztunnel's log holds that denial, naming both workloads with an error: on the ambient path the mesh's denials are read in ztunnel's log (ztunnel writes its own access log; the denial-log provider of the Telemetry mesh-default is an Envoy file access log, for proxies)" "${line:0:400}"
+line=$(ztunnel_line "$since" 'src.workload="proof-data-plain"' 'dst.workload="proof-data-target"' 'error')
+[ -n "$line" ]; check $? "ztunnel's log holds that denial, an access line at level error naming both workloads: on the ambient path the mesh's denials are read in ztunnel's log (ztunnel writes its own access log; the denial-log provider of the Telemetry mesh-default is an Envoy file access log, for proxies)" "${line:0:400}"
 
 say '' "## 7. The ports of a lane that names them" ''
 r=$(call "$DATA" proof-data-plain "http://proof-otel-collector.$MGMT.svc:4317/hostname")
