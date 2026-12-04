@@ -226,6 +226,20 @@ elif case == "api-ingress":
     d["spec"]["ingress"] = [{"from": [{"ipBlock": {"cidr": "10.0.0.0/8"}}]}]
 elif case == "entry-wide":
     find("NetworkPolicy", "ztd-observability", "allow-telemetry-entry-ingress")["spec"]["ingress"][0]["from"].append(WIDE)
+elif case == "api-no-ports":
+    find("NetworkPolicy", "ztd-mgmt", "allow-kube-api-egress")["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "192.0.2.10/32"}}]})
+elif case == "api-other-port":
+    find("NetworkPolicy", "ztd-mgmt", "allow-kube-api-egress")["spec"]["egress"][0]["ports"].append({"port": 22, "protocol": "TCP"})
+elif case == "api-end-port":
+    find("NetworkPolicy", "ztd-mgmt", "allow-kube-api-egress")["spec"]["egress"][0]["ports"][0]["endPort"] = 65535
+elif case == "api-selector":
+    find("NetworkPolicy", "ztd-mgmt", "allow-kube-api-egress")["spec"]["podSelector"] = {"matchLabels": {"app": "x"}}
+elif case == "probe-ports":
+    find("NetworkPolicy", "ztd-data", "allow-ambient-hostprobes")["spec"]["ingress"][0]["ports"] = [{"port": 8080, "protocol": "TCP"}]
+elif case == "entry-no-ports":
+    del find("NetworkPolicy", "ztd-observability", "allow-telemetry-entry-ingress")["spec"]["ingress"][0]["ports"]
+elif case == "entry-selector":
+    find("NetworkPolicy", "ztd-observability", "allow-telemetry-entry-ingress")["spec"]["podSelector"] = {}
 elif case == "api-foreign-ns":
     d = copy.deepcopy(find("NetworkPolicy", "ztd-mgmt", "allow-kube-api-egress"))
     d["metadata"]["namespace"] = "ztd-data"
@@ -263,6 +277,20 @@ planted api-ingress "an ingress ipBlock on the egress-only API lane fails" \
   "$F NetworkPolicy ztd-mgmt/allow-kube-api-egress: address 10\.0\.0\.0/8 at spec\.ingress\.0\.from\.0\.ipBlock\.cidr"
 planted entry-wide "0.0.0.0/0 among the entry's source ranges fails" \
   "$F NetworkPolicy ztd-observability/allow-telemetry-entry-ingress: address 0\.0\.0\.0/0 at spec\.ingress\.0\.from\.1\.ipBlock\.cidr"
+planted api-no-ports "a second egress rule of the API lane to an API address on every port fails" \
+  "$F NetworkPolicy ztd-mgmt/allow-kube-api-egress: address 192\.0\.2\.10/32 at spec\.egress\.1\.to\.0\.ipBlock\.cidr"
+planted api-other-port "the API lane on a port beside networkPolicy.kubeApi.ports fails" \
+  "$F NetworkPolicy ztd-mgmt/allow-kube-api-egress: address 192\.0\.2\.10/32 at spec\.egress\.0\.to\.0\.ipBlock\.cidr"
+planted api-end-port "the API lane widened to a port range (endPort) fails" \
+  "$F NetworkPolicy ztd-mgmt/allow-kube-api-egress: address 192\.0\.2\.10/32 at spec\.egress\.0\.to\.0\.ipBlock\.cidr"
+planted api-selector "the API lane with another podSelector than the chart's fails" \
+  "$F NetworkPolicy ztd-mgmt/allow-kube-api-egress: key ipBlock at spec\.egress\.0\.to\.0\.ipBlock"
+planted probe-ports "the probe opening's rule naming ports is not the chart's (it is on every port, ADR-0018) and fails" \
+  "$F NetworkPolicy ztd-data/allow-ambient-hostprobes: address 169\.254\.7\.127/32 at spec\.ingress\.0\.from\.0\.ipBlock\.cidr"
+planted entry-no-ports "the entry's ingress on every port, not its listeners, fails" \
+  "$F NetworkPolicy ztd-observability/allow-telemetry-entry-ingress: address 198\.51\.100\.0/24 at spec\.ingress\.0\.from\.0\.ipBlock\.cidr"
+planted entry-selector "the entry's ingress to every pod of the namespace, not the entry's, fails" \
+  "$F NetworkPolicy ztd-observability/allow-telemetry-entry-ingress: address 198\.51\.100\.0/24 at spec\.ingress\.0\.from\.0\.ipBlock\.cidr"
 planted api-foreign-ns "the API lane copied into a data-plane namespace fails there" \
   "$F NetworkPolicy ztd-data/allow-kube-api-egress: key ipBlock at spec\.egress\.0\.to\.0\.ipBlock"
 expect "the entry's ingress read against a participant zone's facts fails" 1 \
@@ -289,6 +317,27 @@ expect "a participant zone's export egress to the entry's /32 is declared agains
 expect "the same export egress read against the demonstrator cluster's facts fails" 1 \
   "$F NetworkPolicy ztd-mgmt/allow-telemetry-export-egress: address 192\.0\.2\.20/32" \
   --manifest planted "${facts[@]}" "$work/participant/ztd.yaml"
+# exportcase <name> <python statement on d, the export policy>: the participant rendering of the release
+# ztd with it changed, into $work/participant/<name>/ztd.yaml.
+exportcase() {
+  mkdir -p "$work/participant/$1"
+  python3 - "$work/participant/ztd.yaml" "$work/participant/$1/ztd.yaml" "$2" <<'PY'
+import sys, yaml
+src, out, change = sys.argv[1:]
+docs = [d for d in yaml.safe_load_all(open(src)) if d]
+d = next(x for x in docs if x["kind"] == "NetworkPolicy" and x["metadata"]["name"] == "allow-telemetry-export-egress")
+exec(change)
+yaml.safe_dump_all(docs, open(out, "w"), sort_keys=False)
+PY
+}
+exportcase other-port 'd["spec"]["egress"][0]["ports"] = [{"port": 4318, "protocol": "TCP"}]'
+expect "an export egress on another port than the entry's fails" 1 \
+  "$F NetworkPolicy ztd-mgmt/allow-telemetry-export-egress: address 192\.0\.2\.20/32" \
+  --manifest planted --zone "$work/participant/zone.yaml" "$work/participant/other-port/ztd.yaml"
+exportcase selector 'd["spec"]["podSelector"] = {}'
+expect "an export egress from every pod of the namespace, not the gateway's, fails" 1 \
+  "$F NetworkPolicy ztd-mgmt/allow-telemetry-export-egress: address 192\.0\.2\.20/32" \
+  --manifest planted --zone "$work/participant/zone.yaml" "$work/participant/selector/ztd.yaml"
 sed -i 's#192\.0\.2\.20/32#192.0.2.21/32#' "$work/participant/ztd.yaml"
 expect "an export egress to another address than the entry's fails" 1 \
   "$F NetworkPolicy ztd-mgmt/allow-telemetry-export-egress: address 192\.0\.2\.21/32" \
