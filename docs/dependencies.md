@@ -103,8 +103,8 @@ A licence exception notice states:
 **Licence Exception Notice v1.0** (8 September 2026, submitted with Project Plan v1.7) covers
 OpenBao, MPL-2.0, prescribed by ZT-11, and Grafana, AGPL-3.0, for optional internal use. OpenBao is
 deployed as a cluster-internal service and consumed unmodified through its API, so its file-level
-copyleft does not reach newly developed components, which stay Apache-2.0. The FACIS decision is
-open and tracked as follow-up requirement F-07.
+copyleft does not reach newly developed components, which stay Apache-2.0. The FACIS decision,
+tracked as follow-up requirement F-07, was confirmed on 23 October 2026.
 
 The reasoning, the consequences if the exception is declined, and the references are recorded in
 [ADR-0004](adr/0004-openbao-as-x509-key-value-store.md).

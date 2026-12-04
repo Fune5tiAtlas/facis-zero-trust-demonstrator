@@ -1,0 +1,8 @@
+# Render-only: the feed on a cluster without a mesh (layered on values.yaml).
+exposure: tls-proxy
+tlsProxy:
+  readers: [{namespace: xfsc-orce-dev, podLabels: {app.kubernetes.io/name: orce}}]
+forwarder:
+  zones:
+    zone-a: [guard-a@ztd-data, policy-a@ztd-data]
+    zone-b: [guard-b@ztd-data, policy-b@ztd-data, verification]

@@ -125,8 +125,9 @@ another ORCE in `xfsc-orce-dev`; those paths stay there.
 
 **Adopting the hand-installed ORCE.** A cluster installed before the chart runs ORCE from the
 former `orce.yaml` manifest, and a `NetworkPolicy/orce-allow-edge` applied by hand. The chart keeps
-the names and the selector; the first install adopts them with `--take-ownership` (or the
-`take_ownership` input of the deploy workflow), after which
+the names and the selector; the first install adopts them with `--take-ownership --force-conflicts` (or the
+`take_ownership` input of the deploy workflow, which passes both: the hand-applied fields belong to
+`kubectl`, and server-side apply refuses to move them to Helm without force), after which
 `kubectl -n ztd-orce delete networkpolicy orce-allow-edge` removes the opening the chart's
 `orce-ingress` now carries.
 
@@ -323,6 +324,55 @@ evidence wait for the go-ahead on the shared clusters.
 ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml KUBE_CONTEXT=cluster-admin@ZeroTrustDemonstrator \
   scripts/install-zone/install.sh plan
 ```
+
+## The IF-01 feed
+
+The ORCE reads the IF-01 v2 security feed (`/v2/snapshot`, `/v2/events`) over HTTPS: it verifies the
+server certificate and sends no client credential. This cluster has no mesh, so the feed bridge runs
+in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README), in
+`ztd-observability`, beside the entry. The route of an event:
+
+1. A producer in a zone writes its IF-01 line to stdout; the zone's node collector reads it from the
+   pod's log file, keeps the line verbatim as the record's body, takes the namespace, pod and
+   container from the file's path and stamps the record `ztd.source=collector`.
+2. The collector exports it over mutual TLS to the entry's listener of its zone (zone A 4317, zone B
+   4417). The entry sets the record's `zone` from the listener and writes it to
+   `/var/lib/ztd-logs/<zone>.jsonl` on the volume `otel-entry-logs`.
+3. The forwarder, a container of the bridge's pod, reads those files (backups oldest first, then the
+   current file), keeps each event of a stamped record whose `source` is approved for the zone of its
+   file and, where the approval names one, for the record's namespace (`forwarder.zones`,
+   `source@namespace`), and posts it to the bridge's `/ingest` on the pod's loopback. An event from an
+   unstamped record, claiming another zone's producer, from another namespace, or from a source
+   approved nowhere, is refused and counted.
+4. Envoy in the same pod terminates TLS 1.3 with a certificate from the chart's own cert-manager CA
+   and passes only `GET` of the feed's paths to the bridge. The NetworkPolicy admits the ORCE's pods
+   (`tlsProxy.readers`: namespace `xfsc-orce-dev` and the ORCE's pod labels) to port 8443, and no
+   egress.
+5. The ORCE reads `https://ztd-feed-bridge.ztd-observability.svc:8443` with the CA's `ca.crt` among
+   its trusted CAs.
+
+The zone gateway's OTLP receiver is open to every data-plane workload, and its logs reach the same
+file as the node collector's. So the gateway's logs pipeline removes every `ztd.source` a client
+sent (a key sent twice included) and sets `workload`, and the forwarder refuses a record that does not
+carry `ztd.source=collector` exactly once, or carries `zone` or `k8s.namespace.name` more than once
+(`unstamped`). A workload therefore cannot push a record that claims another component's namespace
+and passes; the namespace the forwarder checks is the one of the log file the node collector read.
+What this does not cover: any pod of an approved namespace can write a line claiming a source
+approved for that namespace (the binding is the namespace, not the pod or container), and an approval
+without `@namespace` takes the source from any namespace of its zone. Whoever holds a zone's client
+certificate (the node collectors and the gateway) can write stamped records to the entry; the stamp
+is only as strong as that certificate and the nodes.
+
+The bridge keeps its state in memory. A restart of the pod starts it empty, and the forwarder fills it
+again from the oldest file the entry still retains. A run older than the retained files is gone, and
+a run beyond the bridge's budget is answered 410.
+
+Proved on kind (`scripts/verify-if01-central-feed/kind.sh`,
+[evidence](../evidences/if01-central-feed-kind-2026-12-03/README.md); with the stamp, and the stamp
+itself with the pinned collector (`stamp.sh`):
+[evidence](../evidences/if01-central-feed-kind-2026-12-03-stamp/README.md)). Not installed on this cluster
+yet: it waits for the entry, and the ORCE's pod labels in `xfsc-orce-dev` are still to be read from
+that release.
 
 ## Teardown
 

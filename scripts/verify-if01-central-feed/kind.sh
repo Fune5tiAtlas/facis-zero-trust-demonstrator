@@ -1,0 +1,343 @@
+#!/usr/bin/env bash
+# The IF-01 feed on a cluster without a mesh, as on the IONOS demonstrator cluster, proved on a
+# throwaway kind cluster (deployment/helm/feed-bridge, exposure tls-proxy; docs/environments/ionos.md,
+# "The IF-01 feed").
+#
+#   1 a kind cluster (kindnet, which enforces NetworkPolicy) and a local registry, both named for this
+#     run (if01feed-<random>); cert-manager from scripts/dev/kind-cert-manager-up.sh;
+#   2 the backends' namespace ztd-observability as the ztd chart renders it on the demonstrator role:
+#     default deny both ways, and the lane between the backends (every pod of the namespace to every
+#     other); the entry's log volume otel-entry-logs, written by a stand-in for the entry, as user
+#     10001 with owner-only files, in the format the pinned collector writes (one OTLP JSON logs
+#     request per line, internal/feedforward/testdata), with a rotated backup of zone A; each record
+#     stamped ztd.source=collector as the node collector stamps what it reads from a pod's log file,
+#     except two that stand for records a workload pushed over OTLP to the zone gateway
+#     (scripts/verify-if01-central-feed/stamp.sh proves the stamping with the pinned collector);
+#   3 the bridge from the working tree in tls-proxy mode, with the forwarder approving guard-a and
+#     policy-a for zone A, guard-b for zone B, all from ztd-data;
+#   4 the checks below, then everything of this run removed (KEEP=1 keeps the cluster and registry).
+#
+# Checks (verdict.txt, PASS or FAIL each):
+#   reader-reads-snapshot     a pod of xfsc-orce-dev labelled as the ORCE, with the chart's CA only,
+#                             reads /v2/snapshot of zone A's guard run over TLS 1.3 and the events
+#                             0..2 in order from /v2/events (the backup first, then the current file)
+#   certificate-verified      the same request without the CA is refused by the client
+#   tls12-refused             the same request limited to TLS 1.2 fails the handshake
+#   outsider-refused          a pod with the ORCE's labels in another namespace cannot connect
+#   unlabelled-refused        a pod of xfsc-orce-dev without the ORCE's labels cannot connect
+#   reader-cannot-write       POST /ingest, POST /v2/snapshot and GET /healthz from the reader: 404 from Envoy
+#   impostor-refused          zone B's event claiming guard-a is not in the feed, counted zone_mismatch
+#   unapproved-refused        zone A's connector-a event is not in the feed, counted unapproved_source
+#   pushed-refused            two guard-a events in zone A's file claiming namespace ztd-data, one
+#                             stamped workload (as the gateway stamps OTLP), one without a stamp, are
+#                             not in the feed, counted unstamped 2
+#   restart-no-duplicates     the forwarder's container killed and restarted; one event appended; the
+#                             restarted forwarder posts that event only, and the feed holds 0..3 once each
+#
+# Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository).
+# Needs docker, kind, kubectl, helm, jq, openssl, python3 (with PyYAML). Exit status: the number of
+# failed checks, or 125 when the set-up is refused or fails.
+set -euo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+cd "$root"
+# shellcheck source=scripts/tools/pins.env disable=SC1091
+. scripts/tools/pins.env
+
+die() { echo "kind.sh: $*" >&2; exit 125; }
+[ -n "${ZTD_EVIDENCE_DIR:-}" ] || die "ZTD_EVIDENCE_DIR is required"
+mkdir -p "$ZTD_EVIDENCE_DIR"
+EVID=$(cd "$ZTD_EVIDENCE_DIR" && pwd)
+case $EVID/ in "$root"/*) die "the run directory is inside the repository";; esac
+[ -z "$(ls -A "$EVID")" ] || die "$EVID is not empty"
+for tool in docker kind kubectl helm jq openssl python3; do
+  command -v "$tool" >/dev/null || die "$tool is required"
+done
+
+run=$(openssl rand -hex 3)
+cluster=if01feed-$run reg_name=if01feed-registry-$run
+host_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+host_reg=127.0.0.1:$host_port reg=$reg_name:5000
+work=$(mktemp -d)
+export KUBECONFIG=$work/kubeconfig
+owned=false
+# shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
+cleanup() {
+  if [ "$owned" = true ] && [ -z "${KEEP:-}" ]; then
+    kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
+    docker rm -f "$reg_name" >/dev/null 2>&1 || true
+  elif [ "$owned" = true ]; then
+    echo "kept: cluster $cluster (kubeconfig $work/kubeconfig), registry $reg_name"
+    return
+  fi
+  rm -rf "$work"
+}
+trap cleanup EXIT
+step() { echo; echo "== $*"; }
+k() { kubectl "$@"; }
+failures=0
+verdict() { # verdict <check> <PASS|FAIL> <detail>
+  echo "$2  $1  $3" | tee -a "$EVID/verdict.txt"
+  [ "$2" = PASS ] || failures=$((failures + 1))
+}
+until_true() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 1; done; return 1; }
+
+# --- 1. cluster, registry, image, cert-manager --------------------------------------------------------
+step "Cluster $cluster and registry $reg_name"
+for c in $(kind get clusters 2>/dev/null); do [ "$c" != "$cluster" ] || die "kind cluster $cluster exists"; done
+docker inspect "$reg_name" >/dev/null 2>&1 && die "registry $reg_name exists"
+owned=true
+kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --kubeconfig "$KUBECONFIG" --wait 120s --config - >/dev/null <<'EOF'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+EOF
+docker run -d --name "$reg_name" --network kind -p "$host_reg:5000" "$REGISTRY_IMAGE" >/dev/null
+for node in $(kind get nodes --name "$cluster"); do
+  docker exec "$node" mkdir -p "/etc/containerd/certs.d/$reg"
+  printf '[host."http://%s"]\n' "$reg" | docker exec -i "$node" cp /dev/stdin "/etc/containerd/certs.d/$reg/hosts.toml"
+done
+until_true 20 curl -sf -o /dev/null "http://$host_reg/v2/" || die "registry not answering"
+
+step "The feed-bridge image (bridge and forwarder) from the working tree"
+docker build -q -f deployment/docker/feed-bridge/Dockerfile -t "$host_reg/feed-bridge:if01feed" . >/dev/null || die "the image does not build"
+docker push -q "$host_reg/feed-bridge:if01feed" >/dev/null
+digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$host_reg/feed-bridge:if01feed" | sed 's/.*@//')
+
+step "cert-manager $CERT_MANAGER_CHART_VERSION"
+KUBE_CONTEXT=kind-$cluster scripts/dev/kind-cert-manager-up.sh >"$EVID/cert-manager.txt" 2>&1 || { tail -3 "$EVID/cert-manager.txt" >&2; die "cert-manager"; }
+
+# --- 2. the backends' namespace, the entry's volume and files, the readers ---------------------------
+step "ztd-observability with the demonstrator's policies, the entry's volume and its files"
+ns=ztd-observability
+k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Namespace
+metadata: {name: $ns}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: xfsc-orce-dev}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: if01feed-outsider}
+---
+# As deployment/helm/ztd/templates/observability.yaml renders them on the demonstrator role.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: $ns}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-between-backends, namespace: $ns}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress: [{from: [{podSelector: {}}]}]
+  egress: [{to: [{podSelector: {}}]}]
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: otel-entry-logs, namespace: $ns}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 100Mi}}}
+---
+# The entry's stand-in: writes the files as the entry's user, owner-only.
+apiVersion: v1
+kind: Pod
+metadata: {name: entry-writer, namespace: $ns}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: writer
+      image: $CURL_IMAGE
+      command: [sleep, "86400"]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumeMounts: [{name: logs, mountPath: /var/lib/ztd-logs}]
+  volumes: [{name: logs, persistentVolumeClaim: {claimName: otel-entry-logs}}]
+EOF
+k -n "$ns" wait --for=condition=Ready pod/entry-writer --timeout=180s >/dev/null || die "entry writer not ready"
+
+# entry_lines <zone> <spec>...: record lines of the entry's file of that zone, one per spec
+# "namespace|source|run|seq[|stamp]" (an IF-01 v2 decision event; ztd.source is stamp, collector by
+# default, "-" for none) or "namespace|text" (a plain line, stamped collector).
+entry_lines() {
+  python3 - "$@" <<'PY'
+import json, sys
+zone = sys.argv[1]
+s = lambda v: {"stringValue": v}
+for spec in sys.argv[2:]:
+    parts = spec.split("|")
+    ns, stamp = parts[0], parts[4] if len(parts) > 4 else "collector"
+    if len(parts) == 2:
+        body, attrs = parts[1], []
+    else:
+        source, run, seq = parts[1], parts[2], int(parts[3])
+        body = json.dumps({"version": 2, "run_id": run, "seq": seq, "ts": "2026-12-04T09:00:%02d.000Z" % seq,
+            "source": source, "kind": "decision", "correlation_id": "corr-%s-%d" % (run, seq),
+            "payload": {"state": "allowed", "rule_id": "allow-reader", "caller_spiffe_id": "spiffe://%s.trust.invalid/ns/ztd-data/sa/caller" % zone,
+                        "token_subject": "not_evaluated", "resource": "GET /demo", "bundle_revision": "r1"}}, separators=(",", ":"))
+        attrs = [{"key": "ztd.if01", "value": {"boolValue": True}}, {"key": "run_id", "value": s(run)}, {"key": "seq", "value": {"doubleValue": seq}}]
+    res = [{"key": "k8s.namespace.name", "value": s(ns)}, {"key": "k8s.pod.name", "value": s("producer")},
+        {"key": "k8s.container.name", "value": s("producer")}, {"key": "zone", "value": s(zone)}]
+    if stamp != "-":
+        res.append({"key": "ztd.source", "value": s(stamp)})
+    print(json.dumps({"resourceLogs": [{"resource": {"attributes": res},
+        "scopeLogs": [{"scope": {}, "logRecords": [{"timeUnixNano": "1796374800000000000", "body": s(body),
+            "attributes": attrs + [{"key": "log.iostream", "value": s("stdout")}]}]}]}]}, separators=(",", ":")))
+PY
+}
+write() { # write <file> : stdin appended to the entry's file, as the entry's user, owner-only
+  # shellcheck disable=SC2016 # expanded by the pod's shell
+  k -n "$ns" exec -i entry-writer -- sh -c 'umask 077; cat >> "/var/lib/ztd-logs/$1"' sh "$1"
+}
+entry_lines zone-a "ztd-data|guard-a|kind-guard-a|0" "ztd-data|guard-a|kind-guard-a|1" | write zone-a-2026-12-04T09-00-00.000.jsonl
+entry_lines zone-a "ztd-data|plain text line" "ztd-data|guard-a|kind-guard-a|2" "ztd-data|connector-a|kind-unapproved|0" \
+  "ztd-data|guard-a|kind-pushed|0|workload" "ztd-data|guard-a|kind-unstamped|0|-" | write zone-a.jsonl
+entry_lines zone-b "ztd-data|guard-b|kind-guard-b|0" "ztd-data|guard-a|kind-impostor|0" "ztd-data|guard-b|kind-guard-b|1" | write zone-b.jsonl
+k -n "$ns" exec entry-writer -- ls -ln /var/lib/ztd-logs >"$EVID/entry-files.txt"
+
+# --- 3. the bridge in tls-proxy mode -----------------------------------------------------------------
+step "The bridge, its Envoy and the forwarder (exposure tls-proxy)"
+cat >"$EVID/values.yaml" <<EOF
+exposure: tls-proxy
+image: {repository: $reg/feed-bridge, digest: "$digest"}
+tlsProxy:
+  image: {repository: docker.io/envoyproxy/envoy, digest: "${ENVOY_IMAGE##*@}"}
+  readers: [{namespace: xfsc-orce-dev, podLabels: {app.kubernetes.io/name: orce}}]
+forwarder:
+  zones:
+    zone-a: [guard-a@ztd-data, policy-a@ztd-data]
+    zone-b: [guard-b@ztd-data]
+EOF
+helm install ztd-feed-bridge deployment/helm/feed-bridge -n "$ns" -f "$EVID/values.yaml" --wait --timeout 5m >"$EVID/install.txt" 2>&1 \
+  || { k -n "$ns" get pods,certificates >&2 || true; tail -3 "$EVID/install.txt" >&2; die "the bridge did not become ready"; }
+k -n "$ns" get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d >"$EVID/ca.crt"
+
+step "Readers: the ORCE stand-in, an unlabelled pod beside it, an outsider with the ORCE's labels"
+k -n xfsc-orce-dev create configmap feed-ca --from-file=ca.crt="$EVID/ca.crt" >/dev/null
+client() { # client <name> <namespace> <labels as JSON>
+  k apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: $1, namespace: $2, labels: $3}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 100, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: c
+      image: $CURL_IMAGE
+      command: [sleep, "86400"]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumeMounts: [{name: ca, mountPath: /ca}]
+  volumes: [{name: ca, configMap: {name: feed-ca, optional: true}}]
+EOF
+}
+client orce xfsc-orce-dev '{app.kubernetes.io/name: orce}'
+client unlabelled xfsc-orce-dev '{}'
+client outsider if01feed-outsider '{app.kubernetes.io/name: orce}'
+for p in xfsc-orce-dev/orce xfsc-orce-dev/unlabelled if01feed-outsider/outsider; do
+  k -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=120s >/dev/null || die "pod $p not ready"
+done
+feed=https://ztd-feed-bridge.$ns.svc:8443
+as() { local p=$1; shift; k -n "${p%/*}" exec "${p#*/}" -- "$@"; }
+
+# --- 4. the checks -----------------------------------------------------------------------------------
+step "Checks"
+snapshot() { as xfsc-orce-dev/orce curl -sS --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$1"; }
+at_seq() { snapshot kind-guard-a 2>/dev/null | grep -q "\"as_of_seq\":$1"; }
+until_true 30 at_seq 2 || true
+snapshot kind-guard-a >"$EVID/snapshot-kind-guard-a.json" 2>&1 || true
+as xfsc-orce-dev/orce curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-kind-guard-a.txt" 2>/dev/null || true
+as xfsc-orce-dev/orce curl -sS -v -o /dev/null --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>"$EVID/tls-handshake.txt" || true
+ids=$(grep '^id: ' "$EVID/events-kind-guard-a.txt" | cut -d' ' -f2 | paste -sd, -)
+if jq -e '.version == 2 and .as_of_seq == 2 and .panels["guard-a"].state == "allowed"' "$EVID/snapshot-kind-guard-a.json" >/dev/null 2>&1 \
+   && [ "$ids" = "0,1,2" ] && grep -q 'SSL connection using TLSv1.3' "$EVID/tls-handshake.txt"; then
+  verdict reader-reads-snapshot PASS "as_of_seq 2, panel guard-a allowed; /v2/events ids $ids; $(grep -o 'SSL connection using [^ ]*' "$EVID/tls-handshake.txt" | head -1)"
+else verdict reader-reads-snapshot FAIL "snapshot $(head -c 300 "$EVID/snapshot-kind-guard-a.json"); ids '$ids'"; fi
+
+if code=$(as xfsc-orce-dev/orce curl -sS -o /dev/null "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
+  verdict certificate-verified FAIL "accepted without the CA: $code"
+else verdict certificate-verified PASS "without the CA: $(echo "$code" | tr '\n' ' ' | head -c 160)"; fi
+
+if out=$(as xfsc-orce-dev/orce curl -sS -o /dev/null --tls-max 1.2 --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
+  verdict tls12-refused FAIL "a TLS 1.2 handshake succeeded"
+else verdict tls12-refused PASS "TLS 1.2 at most: $(echo "$out" | tr '\n' ' ' | head -c 160)"; fi
+
+for pair in "outsider-refused if01feed-outsider/outsider" "unlabelled-refused xfsc-orce-dev/unlabelled"; do
+  name=${pair% *} pod=${pair#* }
+  if out=$(as "$pod" curl -sS -k -o /dev/null --connect-timeout 5 --max-time 8 "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
+    verdict "$name" FAIL "$pod reached the feed"
+  else verdict "$name" PASS "$pod: $(echo "$out" | tr '\n' ' ' | head -c 160)"; fi
+done
+
+codes=""
+for req in "POST /ingest" "POST /v2/snapshot?run_id=kind-guard-a" "GET /healthz" "GET /ingest"; do
+  c=$(as xfsc-orce-dev/orce curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt -X "${req% *}" "$feed${req#* }" 2>/dev/null || echo error)
+  codes="$codes ${req%%\?*}=$c"
+done
+if [ "$(echo "$codes" | grep -o '=404' | wc -l | tr -d ' ')" = 4 ]; then verdict reader-cannot-write PASS "${codes# }"
+else verdict reader-cannot-write FAIL "${codes# }"; fi
+
+counters() { # the forwarder's last counters line
+  k -n "$ns" logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null | jq -c 'select(.msg == "feed forwarder counters") | .counters' | tail -1
+}
+c=$(counters)
+for spec in "impostor-refused zone_mismatch 1 kind-impostor" "unapproved-refused unapproved_source 1 kind-unapproved" \
+            "pushed-refused unstamped 2 kind-pushed kind-unstamped"; do
+  read -r check reason count runids <<<"$spec"
+  statuses=""
+  for runid in $runids; do
+    statuses="$statuses $(as xfsc-orce-dev/orce curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$runid" 2>/dev/null || echo error)"
+  done
+  n=$(echo "$c" | jq -r --arg r "$reason" '.refused[$r] // 0')
+  if [ -z "$(echo "$statuses" | tr -d ' 404')" ] && [ "$n" = "$count" ]; then
+    verdict "$check" PASS "/v2/snapshot of $runids:$statuses; forwarder refused.$reason = $n"
+  else verdict "$check" FAIL "/v2/snapshot of $runids:$statuses; counters $c"; fi
+done
+
+# Restart: SIGTERM to the forwarder's process from an ephemeral container in its process namespace,
+# as the forwarder's user; the container restarts, its emptyDir checkpoint stays.
+pod=$(k -n "$ns" get pod -l app.kubernetes.io/name=ztd-feed-bridge -o jsonpath='{.items[0].metadata.name}')
+before=$(k -n "$ns" get pod "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="forwarder")].restartCount}')
+echo '{"securityContext": {"runAsUser": 10001, "runAsGroup": 10001, "runAsNonRoot": true, "allowPrivilegeEscalation": false, "capabilities": {"drop": ["ALL"]}}}' >"$work/debug.json"
+k -n "$ns" debug "pod/$pod" --target=forwarder --image="$CURL_IMAGE" --profile=restricted --custom="$work/debug.json" -c stopper -- kill -TERM 1 >"$EVID/restart.txt" 2>&1 || true
+restarted() { [ "$(k -n "$ns" get pod "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="forwarder")].restartCount}')" -gt "$before" ] \
+  && [ "$(k -n "$ns" get pod "$pod" -o jsonpath='{.status.containerStatuses[?(@.name=="forwarder")].ready}')" = true ]; }
+if until_true 60 restarted; then
+  k -n "$ns" logs "$pod" -c forwarder --previous >"$EVID/forwarder-before-restart.log" 2>&1 || true
+  entry_lines zone-a "ztd-data|guard-a|kind-guard-a|3" | write zone-a.jsonl
+  until_true 30 at_seq 3 || true
+  sleep 2
+  after=$(counters)
+  as xfsc-orce-dev/orce curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-after-restart.txt" 2>/dev/null || true
+  ids=$(grep '^id: ' "$EVID/events-after-restart.txt" | cut -d' ' -f2 | paste -sd, -)
+  if [ "$ids" = "0,1,2,3" ] && [ "$(echo "$after" | jq -r '.accepted')" = 1 ] && [ "$(echo "$after" | jq -r '.replays')" = 0 ] \
+     && ! grep -q '"kind":"gap"' "$EVID/events-after-restart.txt"; then
+    verdict restart-no-duplicates PASS "restart count $before -> $((before + 1)); after the restart the forwarder posted 1 event (counters $after); /v2/events ids $ids, no gap"
+  else verdict restart-no-duplicates FAIL "ids '$ids'; counters after the restart $after"; fi
+else
+  verdict restart-no-duplicates FAIL "the forwarder did not restart ($(tail -2 "$EVID/restart.txt" | tr '\n' ' '))"
+fi
+
+# --- evidence ----------------------------------------------------------------------------------------
+k -n "$ns" logs "$pod" -c forwarder >"$EVID/forwarder.log" 2>&1 || true
+k -n "$ns" logs "$pod" -c envoy >"$EVID/envoy-access.log" 2>&1 || true
+k -n "$ns" get pods,certificates,networkpolicies -o wide >"$EVID/objects.txt" 2>&1 || true
+{
+  echo "run: $run (cluster $cluster)"
+  echo "commit: $(git rev-parse HEAD)$(git diff --quiet HEAD -- . || echo ' (with uncommitted changes)')"
+  echo "kind: $(kind version)"
+  echo "node image: $KIND_NODE_IMAGE"
+  echo "cert-manager chart: $CERT_MANAGER_CHART_VERSION"
+  echo "envoy: $ENVOY_IMAGE"
+  echo "feed-bridge image: $digest (built from the working tree)"
+} >"$EVID/run.txt"
+echo
+echo "$failures failed check(s); evidence in $EVID"
+exit "$failures"

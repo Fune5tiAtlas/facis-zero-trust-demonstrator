@@ -163,6 +163,15 @@ closes the connection and returns a refusal.
 
 A returned connection has no read or write deadline left over from the handshake.
 
+Points 4 to 6 are decided before the peer is told the outcome. CMC hands each attestation result to
+the wrapper's result callback and reads the result's status only after the callback returns, then
+sends its handshake-complete message (`attestedtls/grpc.go:134-148` and `libapi.go:110-124` in CMC
+v0.9.15). The wrapper applies the verdict rules, the evidence validity and the `PeerVerifier` inside
+that callback; when any of them refuses, it sets the result's status to `fail`, so CMC fails the
+handshake and sends `success: false` with an error. Only a peer this end accepts is told
+`success: true` (see [the verification result on the wire](#the-verification-result-on-the-wire)).
+Point 5 is checked again when the connection is returned.
+
 ## Attestation modes
 
 ZT-29 lets the attestation request state one of three modes. Both ends set the same `Mode`; CMC
@@ -204,6 +213,56 @@ dialer (JSON, the mode stated, a report exactly where the mode asks for one, and
 the report smaller than it); `TestModesMustMatch` refuses each of the six
 ordered pairs of different modes at both ends; `TestUnattestedRefusesAnyResult` refuses an
 attestation result on an end that does not attest its peer.
+
+A hand-made peer also sends what a listener must not accept. `TestMalformedRequestDoesNotAdvance`
+sends a request that is not JSON, of another version, of an unknown mode or asking for no
+attestation: the listener presents no report, answers with a handshake-complete message whose
+`success` is false, and returns no channel. `TestMalformedResponseRejected` does the same with a
+response that is not JSON, of another version, without the report the mode requires, or whose
+report is not one. `TestReportWithInvalidSignatureRefused` presents a report bound to the session
+whose evidence signature is changed in one bit: it is refused as `ErrNotAttested`, and the same
+report with the bit restored is accepted.
+
+### The verification result on the wire
+
+The handshake-complete message is CMC's own: `{"version":"1.2.0","success":…,"error":…}`, JSON. Its
+`success` is the end's whole verdict on its peer: CMC's exchange and verification, then the
+wrapper's verdict rules (a `warn` verdict, which CMC alone would count as a pass, is refused), the
+evidence validity and the `PeerVerifier` (the TRAIN measurement check of the gateway), all run in
+CMC's result callback before the message is sent. A peer refused by any of them is told
+`success: false` with the error `verifier …: failed to attest …: attestation report verification
+failed`; the wrapper's reason is not sent, it stays in the refusing end's `*atls.Error`. The peer's
+CMC then fails its own handshake, and the peer's wrapper refuses the channel as `ErrNotAttested`
+("the peer reported a failed attestation"), so neither end keeps a channel.
+`TestListenerVerdictOnTheWire` and `TestDialerVerdictOnTheWire` read the message a hand-made peer
+receives from a real listener and from a real dialer: `success: true` and no error for a peer they
+accept, `success: false` and an error for a warn verdict, evidence past its validity and a refusal by
+the `PeerVerifier`, each with no channel. `TestTrainRefusalInsideAHandshake`
+(`internal/connectorgateway`) shows the same for the gateway's TRAIN check: the refused egress
+records `refused` (`atls: peer not attested`) and neither end records a channel.
+
+This uses no hook CMC documents for vetoes: it rests on the order of CMC v0.9.15, callback first,
+status read second, which the wire tests pin. CMC is unmodified. Before commit `5bb70055` the
+wrapper ran these checks after the message, and a peer they refused had been told `success: true`.
+
+A peer can still be told `success: true` before this end refuses it in these cases, none of them a
+failed verification of the peer:
+
+- the evidence validity ends between the callback and the return of the connection (it is checked
+  again then; the window is the binding export and the deadline reset, microseconds);
+- the handshake deadline passes after the message was sent, or the channel binding cannot be
+  exported, or the handshake deadline cannot be cleared;
+- on a listener, the connection's `ValidUntil` passes before `Accept` takes it;
+- the test seam `atlstest.DropResult`, which hides CMC's result from the wrapper: CMC v0.9.15 always
+  calls the callback before it reads the status, so outside the seam no handshake passes without one.
+
+In each case the peer sees the connection close without application data.
+
+These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
+ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 stays pending until the attested channel runs on the
+zones ([specification changes](specifications.md))
+([record](evidences/bdd-attested-channel-2026-12-03/README.md),
+[verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md)).
 
 ## Refusals
 
@@ -287,9 +346,12 @@ sw-driver evidence is signed with a bare key and has no certificate.
   across all `Dial` calls of the process.
 - The handshake slot and the handshake deadline cover the whole handshake: TLS, the attestation
   exchange, the verdict rules, the `PeerVerifier` and the channel binding. A `PeerVerifier` therefore
-  never runs more often at once than the cap allows. When the deadline passes while it runs, the
-  connection is closed at once and the handshake is refused with `ErrHandshakeTimeout`, also when
-  the verifier ignores its context and accepts the peer later. On the listener the slot stays
+  never runs more often at once than the cap allows. It runs inside CMC's attestation exchange,
+  before the handshake-complete message. When the deadline passes while it runs, the handshake is
+  refused with `ErrHandshakeTimeout`, also when the verifier ignores its context and accepts the
+  peer later: that verdict is a refusal and the peer is told `success: false`. The listener closes
+  the connection at the deadline. The dialer returns at the deadline, but CMC holds its connection,
+  so the peer learns the outcome when the verifier returns (or at its own deadline). The slot stays
   taken until the verifier returns.
 - A listener takes a handshake slot before it accepts a TCP connection. While every slot is busy it
   stops accepting, and further connections wait in the operating system's backlog: the process
@@ -302,8 +364,8 @@ sw-driver evidence is signed with a bare key and has no certificate.
   `ErrHandshakeTimeout`; the listener never refuses for want of a slot.
 - `Dial` returns within the context deadline or `HandshakeTimeout`, whichever is sooner, peer
   verification included. If CMC is still blocked in the peer exchange at that point, the
-  connection it returns later is closed; a connection whose `PeerVerifier` is still running is
-  closed at the deadline. The goroutine keeps its handshake slot until CMC and the verifier have
+  connection it returns later is closed; a `PeerVerifier` still running then can only end in a
+  refusal. The goroutine keeps its handshake slot until CMC and the verifier have
   returned, so stalled peers and slow verifiers cannot exceed the cap.
 - The listener closes a connection whose handshake outlives `HandshakeTimeout`.
 

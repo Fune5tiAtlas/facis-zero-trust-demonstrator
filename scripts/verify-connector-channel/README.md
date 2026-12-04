@@ -9,7 +9,16 @@ allow list on, and the Participant.
 
 ```bash
 ZTD_EVIDENCE_DIR=<an empty directory outside the repository> scripts/verify-connector-channel/kind.sh
+DIRECTION=b-a ZTD_EVIDENCE_DIR=<another empty directory> scripts/verify-connector-channel/kind.sh
 ```
+
+`DIRECTION=b-a` runs the mirror, B → A: the same steps and checks with the zones swapped. Zone A then
+holds the M3 namespace `ztd-m3-a`, the trust list and the entry; zone B the zone gateways and the
+attested egress they send into. The two-zone proof under `atls-gateway/` is the same in both directions.
+`verify.sh` takes the swap as `CALLER_ZONE`/`ENTRY_ZONE` (default `a`/`b`); the decision records are
+named after the zone that wrote them (`decisions-b-egress.jsonl`, `decisions-a-ingress.jsonl` for B → A).
+One direction per run: both use the same clusters, registry and host port. The steps below are written for
+A → B.
 
 `kind.sh` sets the composition up and runs `verify.sh` on it:
 
@@ -46,9 +55,9 @@ the number of failed checks, or 125 when the set-up is refused or fails. It need
 `scripts/verify-atls-gateway/verify.sh` needs, curl, network access for the images and Keycloak's test realm,
 and room for two zones with the TRAIN stand-ins (several GiB of memory beyond the host's own load).
 
-Limits: B → A and an entry for zone A are not part of the composition. The zones' evidence is the two-zone
+Limits: one direction per run; each direction is its own run (`DIRECTION`). The zones' evidence is the two-zone
 proof's (mock evidence rendered from Git). The trust list is the run's own, published by our TSPA image,
-not zone B's. The entry's server name is its cluster-local name, a zone fact on the zones. `channel-recovers` cuts the
+not the zone's. The entry's server name is its cluster-local name, a zone fact on the zones. `channel-recovers` cuts the
 channel by replacing zone A's attested egress pod, not by letting the peer's evidence end: that the attested
 gateway closes a channel at the end of the peer's evidence is tested in Go (`TestChannelExpires`,
 `internal/connectorgateway`); the zone gateway's next request is observed here after the pod's cut only.

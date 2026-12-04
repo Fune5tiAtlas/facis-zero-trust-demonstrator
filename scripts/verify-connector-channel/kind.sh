@@ -18,7 +18,11 @@
 #     each capped at 60 connections to the one attested egress (egress.channel.maxConnections), below its 128;
 #   5 verify.sh, then everything removed (KEEP=1 keeps the clusters and the registry).
 #
-# Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository).
+# DIRECTION=b-a runs the mirror, B -> A: the same steps with the zones swapped (zone A holds the M3
+# namespace ztd-m3-a, the entry and the trust list; zone B the zone gateways). One direction per run.
+#
+# Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository); DIRECTION
+# (a-b, the default, or b-a).
 # Needs what scripts/verify-atls-gateway/verify.sh needs, and curl. Exit status: verify.sh's (the number
 # of failed checks), or 125 when the set-up is refused or fails.
 set -euo pipefail
@@ -34,6 +38,12 @@ mkdir -p "$ZTD_EVIDENCE_DIR"
 EVID=$(cd "$ZTD_EVIDENCE_DIR" && pwd)
 case $EVID/ in "$root"/*) die "the run directory is inside the repository";; esac
 [ -z "$(ls -A "$EVID")" ] || die "$EVID is not empty"
+case ${DIRECTION:-a-b} in
+  a-b) from=a to=b ;;
+  b-a) from=b to=a ;;
+  *) die "DIRECTION must be a-b or b-a" ;;
+esac
+F=$(tr '[:lower:]' '[:upper:]' <<<"$from") T=$(tr '[:lower:]' '[:upper:]' <<<"$to")
 for tool in docker kind kubectl helm cilium jq openssl go python3 curl; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
@@ -75,7 +85,7 @@ install_zone() { # ZONE ZONE-FILE RELEASE...
     scripts/install-zone/install.sh install "$@" >>"$EVID/install-$z.txt" 2>&1 \
     || { tail -5 "$EVID/install-$z.txt" >&2; die "zone $z: install.sh install $*"; }
 }
-td=$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["zone"]["trustDomain"])' "$atls/zone-b.yaml")
+td=$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["zone"]["trustDomain"])' "$atls/zone-$to.yaml")
 node_ip() { docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "ztd-atls-$1-worker"; }
 
 # --- 2. the images the composition adds -----------------------------------------------------------------
@@ -101,10 +111,10 @@ leaf() { # CA NAME SAN
   openssl x509 -req -in "$pki/$2.csr" -CA "$pki/$1.crt" -CAkey "$pki/$1.key" -CAcreateserial -days 2 \
     -extfile <(printf 'subjectAltName=%s\nextendedKeyUsage=serverAuth,clientAuth\n' "$3") -out "$pki/$2.crt" 2>/dev/null
 }
-server_name=ztd-edge.ztd-m3-b.svc.cluster.local
+server_name=ztd-edge.ztd-m3-$to.svc.cluster.local
 did_host=ztd-did.ztd-train.svc.cluster.local
 did=did:web:$did_host key_id=trust-list-1 framework=facis-ztd.local
-listed=did:web:connector-a.facis-ztd.local unlisted=did:web:connector-x.facis-ztd.local
+listed=did:web:connector-$from.facis-ztd.local unlisted=did:web:connector-x.facis-ztd.local
 ca edge-ca; ca peers-ca; ca trust-ca
 leaf edge-ca edge "DNS:$server_name"
 leaf peers-ca listed "URI:$listed"
@@ -121,38 +131,38 @@ jq -n --arg did "$did" --arg vm "$did#$key_id" --arg x "$x" \
     assertionMethod: [$vm]}' >"$pki/did.json"
 unset d
 
-# --- 4. zone B: the M3 namespace, the attested ingress beside the entry, the trust list, the entry ------------
-step "Zone B: ztd-m3-b with its stand-in Participant; the attested gateway moved there, ingress only"
+# --- 4. zone $to (B; A with DIRECTION=b-a): the M3 namespace, the attested ingress beside the entry, the trust list, the entry ------------
+step "Zone $T: ztd-m3-$to with its stand-in Participant; the attested gateway moved there, ingress only"
 # The gateway's zone certificate moves with it: the Secret, read before the release is removed.
-k b -n ztd-data get secret atls-gateway-tls -o json \
-  | jq '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: "ztd-m3-b"}}' >"$work/gateway-b-tls.json" \
-  || die "zone B: no gateway certificate to move"
-helm --kubeconfig "$atls/kubeconfig-b" -n ztd-data uninstall ztd-atls-gateway --wait >/dev/null
+k "$to" -n ztd-data get secret atls-gateway-tls -o json \
+  | jq --arg ns "ztd-m3-$to" '{apiVersion, kind, type, data, metadata: {name: .metadata.name, namespace: $ns}}' >"$work/gateway-$to-tls.json" \
+  || die "zone $T: no gateway certificate to move"
+helm --kubeconfig "$atls/kubeconfig-$to" -n ztd-data uninstall ztd-atls-gateway --wait >/dev/null
 # The entry Service is kept on uninstall (resource-policy keep); its node port moves with the release.
-k b -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev/null
-sed -e 's/__NS__/ztd-m3-b/g' -e "s#__TD__#$td#g" scripts/verify-connector-routing/fixtures/m3-namespace.yaml | k b apply -f - >/dev/null
-k b -n ztd-m3-b rollout status deploy/ztd-participant --timeout=240s >/dev/null || die "zone B: the stand-in Participant is not ready"
-k b apply -f "$work/gateway-b-tls.json" >/dev/null
-k b -n ztd-data delete secret atls-gateway-tls --ignore-not-found >/dev/null
-python3 - "$atls/zone-b.yaml" "$work/zone-b.yaml" <<'PY'
+k "$to" -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev/null
+sed -e "s/__NS__/ztd-m3-$to/g" -e "s#__TD__#$td#g" scripts/verify-connector-routing/fixtures/m3-namespace.yaml | k "$to" apply -f - >/dev/null
+k "$to" -n "ztd-m3-$to" rollout status deploy/ztd-participant --timeout=240s >/dev/null || die "zone $T: the stand-in Participant is not ready"
+k "$to" apply -f "$work/gateway-$to-tls.json" >/dev/null
+k "$to" -n ztd-data delete secret atls-gateway-tls --ignore-not-found >/dev/null
+python3 - "$atls/zone-$to.yaml" "$work/zone-$to.yaml" "ztd-m3-$to" <<'PY'
 import sys, yaml
 zone = yaml.safe_load(open(sys.argv[1]))
 g = zone["atlsGateway"]
-g["namespace"] = "ztd-m3-b"
+g["namespace"] = sys.argv[3]
 g["values"]["egress"] = {"enabled": False}
 g["values"]["ingress"]["upstream"] = {"name": "ztd-edge", "port": 8443, "protocol": "tls"}
 yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
 PY
-cp "$work/zone-b.yaml" "$EVID/zone-b.yaml"
-install_zone b "$work/zone-b.yaml" ztd zone-policy ztd-atls-gateway
+cp "$work/zone-$to.yaml" "$EVID/zone-$to.yaml"
+install_zone "$to" "$work/zone-$to.yaml" ztd zone-policy ztd-atls-gateway
 
-step "Zone B: a trust list naming one counter-connector, published by the run's TSPA (ztd-train)"
+step "Zone $T: a trust list naming one counter-connector, published by the run's TSPA (ztd-train)"
 curl -fsSL https://raw.githubusercontent.com/eclipse-xfsc/train-trust-framework-manager/ecd5fdc1b01d4aac2e0cbcb1d44dff1ac0202c17/keycloak/realm-export.json \
   -o "$work/realm-export.json" || die "the Keycloak test realm cannot be fetched"
 uuid=7d3c1e2a-5b6f-4c8d-9e0f-facis0000zt18
-jq --arg id "$listed" --arg uuid "$uuid" '.TrustServiceProvider.UUID = $uuid
-  | .TrustServiceProvider.TSPName = "ZT Connector A - counter-connector of the zone B entry"
-  | .TrustServiceProvider.TSPTradeName = "zt-connector-a"
+jq --arg id "$listed" --arg uuid "$uuid" --arg name "ZT Connector $F - counter-connector of the zone $T entry" --arg trade "zt-connector-$from" '.TrustServiceProvider.UUID = $uuid
+  | .TrustServiceProvider.TSPName = $name
+  | .TrustServiceProvider.TSPTradeName = $trade
   | .TrustServiceProvider.TSPServices.TSPService[0] |= (.ServiceName = "zero-trust-connector" | .ServiceTypeIdentifier = $id
       | .ServiceDigitalIdentity.DigitalId.DID = $id)' scripts/verify-tspa-api/payloads/tsp-v1.json >"$work/tsp.json"
 tspa_api=http://tspa.ztd-train.svc.cluster.local:16003/tspa-service/tspa/v1
@@ -165,12 +175,12 @@ props=$(jq -nc --arg did "$did" --arg key "$key_id" --arg api "$tspa_api/" '{
   "well-known": {signer: {type: "INTERNAL", key: $key}},
   storage: {type: {trustlist: "INTERNAL"}},
   request: {get: {mapping: $api}}}')
-k b create namespace ztd-train >/dev/null
-k b -n ztd-train create configmap keycloak-realm --from-file=realm-export.json="$work/realm-export.json" >/dev/null
-k b -n ztd-train create secret generic tspa-signing-key --from-file=signing-key.jwk="$pki/signing-key.jwk" >/dev/null
-k b -n ztd-train create secret tls ztd-did-tls --cert="$pki/did-host.crt" --key="$pki/did-host.key" >/dev/null
-k b -n ztd-train create configmap ztd-did --from-file=did.json="$pki/did.json" >/dev/null
-k b -n ztd-train create configmap tspa-payloads --from-file=init.json=scripts/verify-tspa-api/payloads/trustlist-init.json \
+k "$to" create namespace ztd-train >/dev/null
+k "$to" -n ztd-train create configmap keycloak-realm --from-file=realm-export.json="$work/realm-export.json" >/dev/null
+k "$to" -n ztd-train create secret generic tspa-signing-key --from-file=signing-key.jwk="$pki/signing-key.jwk" >/dev/null
+k "$to" -n ztd-train create secret tls ztd-did-tls --cert="$pki/did-host.crt" --key="$pki/did-host.key" >/dev/null
+k "$to" -n ztd-train create configmap ztd-did --from-file=did.json="$pki/did.json" >/dev/null
+k "$to" -n ztd-train create configmap tspa-payloads --from-file=init.json=scripts/verify-tspa-api/payloads/trustlist-init.json \
   --from-file=tsp.json="$work/tsp.json" >/dev/null
 cat >"$work/did-envoy.yaml" <<'EOF'
 static_resources:
@@ -198,8 +208,8 @@ static_resources:
                           direct_response: {status: 200, body: {filename: /static/did.json}}
                 http_filters: [{name: envoy.filters.http.router, typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}}]
 EOF
-k b -n ztd-train create configmap ztd-did-envoy --from-file=envoy.yaml="$work/did-envoy.yaml" >/dev/null
-k b -n ztd-train apply -f - >/dev/null <<EOF
+k "$to" -n ztd-train create configmap ztd-did-envoy --from-file=envoy.yaml="$work/did-envoy.yaml" >/dev/null
+k "$to" -n ztd-train apply -f - >/dev/null <<EOF
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: keycloak}
@@ -270,11 +280,11 @@ metadata: {name: ztd-did}
 spec: {selector: {app.kubernetes.io/name: ztd-did}, ports: [{name: https, port: 443, targetPort: 8443}]}
 EOF
 for d in keycloak tspa ztd-did; do
-  k b -n ztd-train rollout status "deploy/$d" --timeout=600s >/dev/null || die "zone B: $d is not ready"
+  k "$to" -n ztd-train rollout status "deploy/$d" --timeout=600s >/dev/null || die "zone $T: $d is not ready"
 done
 secret=$(jq -r '.clients[] | select(.clientId == "xfsctest") | .secret' "$work/realm-export.json")
 # The publication: a token of the realm's client, the list created, the counter-connector's entry added.
-k b -n ztd-train apply -f - >/dev/null <<EOF
+k "$to" -n ztd-train apply -f - >/dev/null <<EOF
 apiVersion: v1
 kind: Pod
 metadata: {name: publish}
@@ -300,18 +310,18 @@ spec:
       volumeMounts: [{name: p, mountPath: /p}]
   volumes: [{name: p, configMap: {name: tspa-payloads}}]
 EOF
-k b -n ztd-train wait --for=jsonpath='{.status.phase}'=Succeeded pod/publish --timeout=600s >/dev/null || die "zone B: the trust list was not published"
-k b -n ztd-train logs publish >"$EVID/publish.txt"
+k "$to" -n ztd-train wait --for=jsonpath='{.status.phase}'=Succeeded pod/publish --timeout=600s >/dev/null || die "zone $T: the trust list was not published"
+k "$to" -n ztd-train logs publish >"$EVID/publish.txt"
 if ! grep -qx 'init 201' "$EVID/publish.txt" || ! grep -qx 'tsp 201' "$EVID/publish.txt"; then
-  die "zone B: the trust list was not published: $(tr '\n' ' ' <"$EVID/publish.txt")"
+  die "zone $T: the trust list was not published: $(tr '\n' ' ' <"$EVID/publish.txt")"
 fi
 
-step "Zone B: the entry ztd-edge behind the channel, with the TRAIN allow list"
-k b -n ztd-m3-b create secret tls ztd-edge-tls --cert="$pki/edge.crt" --key="$pki/edge.key" >/dev/null
+step "Zone $T: the entry ztd-edge behind the channel, with the TRAIN allow list"
+k "$to" -n "ztd-m3-$to" create secret tls ztd-edge-tls --cert="$pki/edge.crt" --key="$pki/edge.key" >/dev/null
 python3 - "$work/ztd-edge.yaml" "$td" "$envoy_repo" "$envoy_digest" "$connector_ref" "$tspa_api" "$framework" "$did" \
-  "$pki/trust-ca.crt" "$pki/peers-ca.crt" <<'PY'
+  "$pki/trust-ca.crt" "$pki/peers-ca.crt" "$to" <<'PY'
 import sys, yaml
-out, td, envoy_repo, envoy_digest, connector, api, framework, did, trust_ca, peers_ca = sys.argv[1:]
+out, td, envoy_repo, envoy_digest, connector, api, framework, did, trust_ca, peers_ca, zone = sys.argv[1:]
 train = lambda name, port: {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ztd-train"}},
                                     "podSelector": {"matchLabels": {"app.kubernetes.io/name": name}}}],
                             "ports": [{"protocol": "TCP", "port": port}]}
@@ -320,17 +330,17 @@ yaml.safe_dump({
     "ingress": {"enabled": True, "tlsSecret": "ztd-edge-tls", "service": {"type": "ClusterIP"},
                 "upstream": {"name": "ztd-participant", "port": 8080}, "behindChannel": {"enabled": True},
                 "peerAllowList": {"enabled": True, "image": {"repository": connector.split("@")[0], "digest": connector.split("@")[1]},
-                                  "zone": "b", "tspaUrl": api, "framework": framework, "issuerDid": did,
+                                  "zone": zone, "tspaUrl": api, "framework": framework, "issuerDid": did,
                                   "caCert": open(trust_ca).read(), "clientCaCert": open(peers_ca).read(), "refresh": "10s",
                                   "egress": [train("tspa", 16003), train("ztd-did", 8443)]}}}, open(out, "w"), sort_keys=False)
 PY
 cp "$work/ztd-edge.yaml" "$EVID/ztd-edge-values.yaml"
-helm --kubeconfig "$atls/kubeconfig-b" upgrade --install ztd-edge deployment/helm/connector-gateway -n ztd-m3-b \
-  -f "$work/ztd-edge.yaml" --wait --timeout 5m >>"$EVID/install-b.txt" 2>&1 || die "zone B: ztd-edge did not install"
+helm --kubeconfig "$atls/kubeconfig-$to" upgrade --install ztd-edge deployment/helm/connector-gateway -n "ztd-m3-$to" \
+  -f "$work/ztd-edge.yaml" --wait --timeout 5m >>"$EVID/install-$to.txt" 2>&1 || die "zone $T: ztd-edge did not install"
 
-# --- 5. zone A: the attested egress for the zone gateways, and the zone gateways in the channel mode --------
-step "Zone A: the attested gateway's egress admitting the zone gateways; two zone gateways in the channel mode"
-python3 - "$atls/zone-a.yaml" "$work/zone-a.yaml" <<'PY'
+# --- 5. zone $from: the attested egress for the zone gateways, and the zone gateways in the channel mode --------
+step "Zone $F: the attested gateway's egress admitting the zone gateways; two zone gateways in the channel mode"
+python3 - "$atls/zone-$from.yaml" "$work/zone-$from.yaml" <<'PY'
 import sys, yaml
 zone = yaml.safe_load(open(sys.argv[1]))
 v = zone["atlsGateway"]["values"]
@@ -339,18 +349,19 @@ v["egress"]["callers"] = [{"serviceAccount": n, "podSelector": {"app.kubernetes.
                           for n in ("ztd-connector-gateway", "ztd-unlisted-gateway")]
 yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
 PY
-cp "$work/zone-a.yaml" "$EVID/zone-a.yaml"
+cp "$work/zone-$from.yaml" "$EVID/zone-$from.yaml"
 # The two-zone proof's tamper step patched this ConfigMap (and restored it) with kubectl, which then owns
-# its data: Helm's server-side apply would conflict on it. Removed, the release recreates it.
+# its data: Helm's server-side apply would conflict on it. Removed, the release recreates it. Zone A
+# in both directions: the tamper is zone A's; with DIRECTION=b-a its gateway was uninstalled before, and this is defensive only.
 k a -n ztd-data delete configmap ztd-atls-gateway-attestation --ignore-not-found >/dev/null
-install_zone a "$work/zone-a.yaml" ztd-atls-gateway
-k a -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev/null
+install_zone "$from" "$work/zone-$from.yaml" ztd-atls-gateway
+k "$from" -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev/null
 for gw in ztd-connector-gateway:listed ztd-unlisted-gateway:unlisted; do
   name=${gw%%:*} cert=${gw#*:}
-  k a -n ztd-data create secret tls "$name-client-tls" --cert="$pki/$cert.crt" --key="$pki/$cert.key" >/dev/null
-  python3 - "$work/$name.yaml" "$name" "$td" "$envoy_repo" "$envoy_digest" "$server_name" "$pki/edge-ca.crt" <<'PY'
+  k "$from" -n ztd-data create secret tls "$name-client-tls" --cert="$pki/$cert.crt" --key="$pki/$cert.key" >/dev/null
+  python3 - "$work/$name.yaml" "$name" "$td" "$envoy_repo" "$envoy_digest" "$server_name" "$pki/edge-ca.crt" "zone-$to" <<'PY'
 import sys, yaml
-out, name, td, repo, digest, server_name, edge_ca = sys.argv[1:]
+out, name, td, repo, digest, server_name, edge_ca, peer = sys.argv[1:]
 yaml.safe_dump({
     "name": name, "trustDomain": td, "image": {"repository": repo, "digest": digest},
     "egress": {"enabled": True,
@@ -358,19 +369,20 @@ yaml.safe_dump({
                # Two zone gateways send into the one attested egress, which accepts 128 connections: their
                # caps, plus Envoy's overshoot of one per worker (two each), stay at or below it (124).
                "channel": {"enabled": True, "maxConnections": 60},
-               "peer": {"name": "zone-b", "serverName": server_name, "caCert": open(edge_ca).read(),
+               "peer": {"name": peer, "serverName": server_name, "caCert": open(edge_ca).read(),
                         "clientTlsSecret": f"{name}-client-tls"}}}, open(out, "w"), sort_keys=False)
 PY
   cp "$work/$name.yaml" "$EVID/$name-values.yaml"
-  helm --kubeconfig "$atls/kubeconfig-a" upgrade --install "$name" deployment/helm/connector-gateway -n ztd-data \
-    -f "$work/$name.yaml" --wait --timeout 5m >>"$EVID/install-a.txt" 2>&1 || die "zone A: $name did not install"
+  helm --kubeconfig "$atls/kubeconfig-$from" upgrade --install "$name" deployment/helm/connector-gateway -n ztd-data \
+    -f "$work/$name.yaml" --wait --timeout 5m >>"$EVID/install-$from.txt" 2>&1 || die "zone $F: $name did not install"
 done
 
 # --- 6. the proof ---------------------------------------------------------------------------------------
 step "The proof"
 rc=0
-ZONE_A_KUBECONFIG="$atls/kubeconfig-a" ZONE_B_KUBECONFIG="$atls/kubeconfig-b" ZTD_EVIDENCE_DIR="$EVID" \
-  PEER_ADDRESS="$(node_ip b)" PEER_PORT=30443 SERVER_NAME="$server_name" LISTED="$listed" UNLISTED="$unlisted" \
+ZONE_A_KUBECONFIG="$atls/kubeconfig-$from" ZONE_B_KUBECONFIG="$atls/kubeconfig-$to" ZTD_EVIDENCE_DIR="$EVID" \
+  CALLER_ZONE="$from" ENTRY_ZONE="$to" \
+  PEER_ADDRESS="$(node_ip "$to")" PEER_PORT=30443 SERVER_NAME="$server_name" LISTED="$listed" UNLISTED="$unlisted" \
   IMAGES="connector=$connector_ref tspa=$tspa_ref" \
   scripts/verify-connector-channel/verify.sh || rc=$?
 exit "$rc"

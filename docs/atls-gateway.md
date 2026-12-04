@@ -290,17 +290,24 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
 
 ## Not covered here
 
-- **TRAIN at the handshake on two zones.** The check is in the gateway and held by its unit tests;
-  the two-zone proof does not run it yet: it needs a resolver the gateway pods can reach, a stand-in
-  under the lane's label or the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md)),
-  and the zones' measurements published where it resolves them.
+- **TRAIN at the handshake on two zones, with the real resolver.** On kind the check runs on two
+  zones through the repository's stand-ins (`scripts/verify-atls-gateway/train-tamper.sh` on the kept
+  clusters of the two-zone proof; record
+  [docs/evidences/atls-train-tamper-kind-2026-12-04](evidences/atls-train-tamper-kind-2026-12-04/README.md),
+  six checks): zone A's gateway accepted zone B's with its `TemplateHash` published, refused it with
+  `CHAN-MEASUREMENT-MISMATCH` in both directions once the published value was replaced, and accepted it
+  again once restored. Not run: the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md))
+  and the zones' own lists in that place, the 300 s window (the run used 10 s), and zone B checking
+  zone A.
 - **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
   rendered by both charts, checked by the policy checks and proven on two kind zones
   (`scripts/verify-connector-channel/`, its README; record
   [docs/evidences/connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md),
   six checks); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
-  rollout installs it ([Specifications](specifications.md)). B → A, and an entry for zone A, are not
-  part of it. The proof cuts the channel by replacing zone A's attested egress pod, not by letting the
+  rollout installs it ([Specifications](specifications.md)). B → A, with an entry for zone A, is the
+  same proof run with `DIRECTION=b-a`, on kind only (record
+  [docs/evidences/connector-channel-b2a-kind-2026-12-04](evidences/connector-channel-b2a-kind-2026-12-04/README.md),
+  six checks). The proof cuts the channel by replacing zone A's attested egress pod, not by letting the
   peer's evidence end: that the attested gateway closes a channel at the end of the peer's evidence is
   tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
   observed on kind after the pod's cut only, not after a cut at the end of the evidence.
