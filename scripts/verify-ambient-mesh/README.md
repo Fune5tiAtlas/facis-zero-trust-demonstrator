@@ -20,9 +20,11 @@ equal to the context, a zone file outside the repository (the local copy goes un
 `.dev/`), and a zone file that does not set `mesh.mode: ambient` with
 `cni.derogation: calico-ambient`. It also refuses to start while a pod, Service, ServiceAccount or
 NetworkPolicy named `proof-*` or labelled `ztd.facis.io/proof=ambient-mesh` exists in the plane
-namespaces (an earlier run's, still terminating, or someone else's), and while a ServiceAccount
-`pdp-adapter` exists in the data plane (the client stand-in needs that name, below, and would
-otherwise adopt it and delete it on exit).
+namespaces (an earlier run's, still terminating, or someone else's), while a ServiceAccount
+`pdp-adapter` exists in the data plane (the client stand-in needs that name, below), and when any of
+these reads fails: a failed read is a refusal, never "nothing there". The stand-ins are then created
+with `kubectl create`, never applied, so an object of the same name that appears after those checks
+fails the run instead of being adopted, and the cleanup by the run's nonce never deletes it.
 
 ## Stand-ins
 
@@ -63,16 +65,20 @@ The run stops at the first check that fails.
    between `spiffe://<zone.trustDomain>/ns/<data>/sa/pdp-adapter` and
    `spiffe://<zone.trustDomain>/ns/<management>/sa/proof-tsa`: identities that istiod's CA issued in
    the zone's trust domain. `istioctl ztunnel-config certificates` must hold both.
-5. **STRICT**: the outside pod's plaintext call to `proof-tsa` is refused with a reset (not a
+5. **STRICT**: the mesh-wide `PeerAuthentication` in the mesh root namespace (`zone-policy`'s
+   `default`) is read and must set `mtls.mode: STRICT`, with no `PeerAuthentication` there setting
+   another mode. The outside pod's plaintext call to `proof-tsa` is refused with a reset (not a
    timeout) although `proof-plain-lane` opens the network lane to it, while the allowed call of
    check 4 to the same stand-in succeeds again as the control. A call without an mTLS identity meets
    STRICT and the mesh's default deny alike, so the check shows that the mesh refuses plaintext; the
-   line of ztunnel's log for the refusal, when there is one, is recorded beside it.
+   access line at level `error` of ztunnel's log for the refusal, when there is one, is recorded
+   beside it as found, not as a check.
 6. **Denied lanes**: the unlabelled data-plane pod's call to the management stand-in is refused (at
    the network layer); its call to the data-plane target, a lane `allow-intra-plane` opens at the
    network layer and no mesh rule admits (the umbrella's `intraPlanePairs` are empty), is refused
    with a reset by the mesh's default deny, and ztunnel's log must hold that denial: an access line
-   at level `error` naming `src.workload="proof-data-plain"` and `dst.workload="proof-data-target"`. On the ambient path the mesh's denials
+   at level `error` (the tab-separated fields `error` and `access` that follow the timestamp, as
+   ztunnel writes them, not the word `error` anywhere in the line) naming `src.workload="proof-data-plain"` and `dst.workload="proof-data-target"`. On the ambient path the mesh's denials
    are read there: the `denial-log` provider of the `Telemetry` `mesh-default` is an Envoy file
    access log, for proxies, and that ztunnel's denials reach it is not assumed.
 7. **Lane ports**: a lane that names ports opens the HBONE port 15008 at the network layer, and

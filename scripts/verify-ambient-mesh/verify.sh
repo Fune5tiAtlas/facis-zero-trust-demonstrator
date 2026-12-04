@@ -158,16 +158,35 @@ else
   ZONE_SOURCE="read from a local copy of its zone file, which is not in the repository"
 fi
 kubectl --context "$CONTEXT" version --request-timeout=10s >/dev/null 2>&1 || refuse "context '$CONTEXT' cannot be reached"
+# Nothing of the proof's names or label may exist already. A failed read is a refusal, never "none".
+# kget <what> <kubectl get argument...>: the names it lists on stdout, its errors (a warning among them)
+# kept apart from them; refuses, naming <what> and the first error line, when kubectl fails.
+kget() {
+  local what=$1 out err rc
+  shift
+  err=$(mktemp)
+  out=$(kubectl --context "$CONTEXT" get "$@" -o name 2>"$err"); rc=$?
+  if [ $rc -ne 0 ]; then
+    what="$what cannot be read: $(head -1 "$err")"; rm -f "$err"; refuse "$what"
+  fi
+  rm -f "$err"
+  printf '%s' "$out"
+}
 for ns in "$MGMT" "$DATA"; do
-  left=$(kubectl --context "$CONTEXT" -n "$ns" get pod,service,serviceaccount,networkpolicy -o name 2>/dev/null | grep '/proof-'
-         kubectl --context "$CONTEXT" -n "$ns" get pod,service,serviceaccount,networkpolicy -l ztd.facis.io/proof=ambient-mesh -o name 2>/dev/null)
+  listed=$(kget "the objects of $ns" -n "$ns" pod,service,serviceaccount,networkpolicy) || exit 125
+  labelled=$(kget "the objects of $ns labelled ztd.facis.io/proof=ambient-mesh" -n "$ns" pod,service,serviceaccount,networkpolicy -l ztd.facis.io/proof=ambient-mesh) || exit 125
+  left=$(grep '/proof-' <<<"$listed"; printf '%s' "$labelled")
   [ -z "$left" ] || refuse "$ns holds objects of the proof's names or label (an earlier run's, still terminating, or someone else's): $(sort -u <<<"$left" | paste -sd' '); remove them, then rerun"
 done
 # The client stand-in of the lane pdp-adapter-to-tsa runs under the ServiceAccount the mesh rule names,
-# pdp-adapter, which is not a proof-* name: the run creates it and removes it on exit, so it refuses to
-# start while one exists (the component's own, or someone else's), never adopting or deleting it.
-k8s_sa=$(kubectl --context "$CONTEXT" -n "$DATA" get serviceaccount pdp-adapter -o name 2>/dev/null)
-[ -z "$k8s_sa" ] || refuse "$DATA holds a ServiceAccount pdp-adapter (the pdp-adapter component's, or an earlier run's still terminating): the proof's client stand-in needs that name for the mesh rule allow-pdp-adapter-to-tsa and would adopt and then delete it; run the proof before the component is installed, or remove it, then rerun"
+# pdp-adapter (allow-pdp-adapter-to-tsa admits that principal only), which is not a proof-* name. The
+# run refuses to start while one exists (the component's own, or someone else's), and a failed read
+# is a refusal too, never "none". It then creates its ServiceAccounts (and every other stand-in) with
+# kubectl create, which fails on an object that already exists instead of adopting it: one that
+# appears after this check stops the run and never gets the run's label, so the cleanup, which deletes
+# by that label, removes only what this run created.
+k8s_sa=$(kget "the ServiceAccount pdp-adapter in $DATA" -n "$DATA" serviceaccount pdp-adapter --ignore-not-found) || exit 125
+[ -z "$k8s_sa" ] || refuse "$DATA holds a ServiceAccount pdp-adapter (the pdp-adapter component's, or an earlier run's still terminating): the proof's client stand-in needs that name for the mesh rule allow-pdp-adapter-to-tsa and never takes over an existing one; run the proof before the component is installed, or remove it, then rerun"
 
 # Stand-in images, pinned by digest; nothing here is consumed by the cluster's workloads.
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.53@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85
@@ -355,15 +374,18 @@ YAML
   client_pod "$PLAIN" proof-outsider ''
   plain_lane "$MGMT" proof-tsa "$PLAIN"
 } >"$work/standins.yaml"
-# The ServiceAccounts first: a pod is refused while its ServiceAccount does not exist yet.
+# The ServiceAccounts first: a pod is refused while its ServiceAccount does not exist yet. Created, never
+# applied: kubectl create fails on an object that exists already (AlreadyExists), so the run adopts
+# nothing, neither the ServiceAccount pdp-adapter nor a proof-* object, and the cleanup by the run's
+# label removes only what this run created.
 python3 - "$work/standins.yaml" "$work/accounts.yaml" "$work/workloads.yaml" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 yaml.safe_dump_all([d for d in docs if d["kind"] == "ServiceAccount"], open(sys.argv[2], "w"))
 yaml.safe_dump_all([d for d in docs if d["kind"] != "ServiceAccount"], open(sys.argv[3], "w"))
 PY
-{ k apply -f "$work/accounts.yaml" && k apply -f "$work/workloads.yaml"; } >/dev/null 2>"$work/apply.err" \
-  || fail "the stand-ins could not be created" "$(head -3 "$work/apply.err")"
+{ k create -f "$work/accounts.yaml" && k create -f "$work/workloads.yaml"; } >/dev/null 2>"$work/create.err" \
+  || fail "the stand-ins could not be created (an object of the same name that exists already is refused, never adopted)" "$(head -3 "$work/create.err")"
 k -n "$MGMT" wait --for=condition=Ready pod/proof-tsa pod/proof-otel-collector --timeout="${TIMEOUT}s" >/dev/null 2>&1 \
   && k -n "$DATA" wait --for=condition=Ready pod/proof-data-target pod/proof-pdp-adapter pod/proof-data-plain --timeout="${TIMEOUT}s" >/dev/null 2>&1 \
   && k -n "$PLAIN" wait --for=condition=Ready pod/proof-outsider --timeout="${TIMEOUT}s" >/dev/null 2>&1
@@ -408,6 +430,11 @@ check $? "ztunnel holds a certificate for each of the two identities" "$(grep -o
 
 # ztunnel_line <since> <grep -F pattern>...: the last line of ztunnel's log since then holding every
 # pattern, waiting up to 30 s for it; empty when there is none.
+# ztunnel writes an access line as tab-separated fields, the timestamp, the level, the target "access",
+# then the message and its key=value fields (docs/evidences/ambient-mesh-demonstrator/2026-11-23.md,
+# check 7). A denial is such a line at level error: the level and the target as their own fields, never
+# the bare word "error" anywhere in the line.
+DENIAL=$'\terror\taccess\t'
 ztunnel_line() {
   local since=$1 line='' p out
   shift
@@ -421,15 +448,22 @@ ztunnel_line() {
 }
 
 say '' '## 5. STRICT: plaintext is refused' ''
+modes=$(k -n "$MESH_NS" get peerauthentication -o jsonpath='{..mtls.mode}' 2>&1); rc=$?
+other=$(tr ' ' '\n' <<<"$modes" | grep -vx STRICT)
+[ $rc -eq 0 ] && [ -n "$modes" ] && [ -z "$other" ]
+check $? "the mesh-wide PeerAuthentication in $MESH_NS (zone-policy's default) sets mTLS mode STRICT, and no PeerAuthentication there sets another" "mtls.mode: ${modes:-none found}"
 r=$(call "$DATA" proof-pdp-adapter "http://proof-tsa.$MGMT.svc:8080/hostname")
 [ "$r" = 200 ]; check $? "control: pdp-adapter -> tsa-policy-engine over the allow-matrix lane pdp-adapter-to-tsa, as in check 4: allowed" "-> $r"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$PLAIN" proof-outsider "http://proof-tsa.$MGMT.svc:8080/hostname")
 [[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
 check $? "a pod of the throwaway namespace outside the mesh -> the same stand-in, in plaintext over a network lane the stand-in NetworkPolicy proof-plain-lane opens: refused by the stand-in's ztunnel (a reset, not a timeout)" "-> $r"
-line=$(ztunnel_line "$since" 'dst.workload="proof-tsa"' 'error')
+line=$(ztunnel_line "$since" "$DENIAL" 'dst.workload="proof-tsa"')
 line=${line:0:400}
-pass "ztunnel's log line of that refusal, recorded as found (STRICT and the mesh authorization both refuse a call without an mTLS identity)" "${line:-no line of the ztunnel log at level error names proof-tsa}"
+# Recorded, not checked: a plaintext call that ztunnel resets may leave no access line, so the check
+# above is the refusal itself; the line, when there is one, is kept beside it as found.
+say "- Recorded, not a check: ztunnel's access line at level error for that refusal, as found (STRICT and the mesh authorization both refuse a call without an mTLS identity)" \
+  "  ${line:-no access line at level error names dst.workload=\"proof-tsa\"}"
 
 say '' '## 6. Lanes outside the allow matrix' ''
 r=$(call "$DATA" proof-data-plain "http://proof-tsa.$MGMT.svc:8080/hostname")
@@ -438,7 +472,7 @@ since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$DATA" proof-data-plain "http://proof-data-target.$DATA.svc:8080/hostname")
 [[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
 check $? "the same pod -> the data-plane target, a lane allow-intra-plane opens at the network layer and no mesh rule admits (intraPlanePairs is empty): refused by the mesh's default deny in the target's ztunnel (a reset, not a timeout)" "-> $r"
-line=$(ztunnel_line "$since" 'src.workload="proof-data-plain"' 'dst.workload="proof-data-target"' 'error')
+line=$(ztunnel_line "$since" "$DENIAL" 'src.workload="proof-data-plain"' 'dst.workload="proof-data-target"')
 [ -n "$line" ]; check $? "ztunnel's log holds that denial, an access line at level error naming both workloads: on the ambient path the mesh's denials are read in ztunnel's log (ztunnel writes its own access log; the denial-log provider of the Telemetry mesh-default is an Envoy file access log, for proxies)" "${line:0:400}"
 
 say '' "## 7. The ports of a lane that names them" ''
