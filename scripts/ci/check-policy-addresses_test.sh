@@ -5,8 +5,11 @@
 # policy; an address with a port, an IPv6 address starting with "::" and Istio's negated block keys
 # (notIpBlocks, notRemoteIpBlocks) fail, while host names and SPIFFE principals pass; the committed
 # zone files pass; the demonstrator cluster's declared addresses pass, and an address anywhere else
-# in its rendering fails, whatever its annotations; an overlay that sets more than the two address
-# keys is refused. Every input is written to a temporary directory.
+# in its rendering fails, whatever its annotations, and a declared address in a rule of other ports or
+# in a policy of another pod selector than the chart's fails too; an overlay that sets more than the
+# two address keys, writes one as a dotted key, brings a key in by a merge key or holds a second
+# document is refused by the check and by the installer; --overlay without --zone is refused; a
+# missing render overlay fails its zone. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -125,15 +128,20 @@ expect "every committed zone file passes" 0 'no policy of any zone names an addr
 # 5. The declared addresses. The demonstrator cluster's zone file, rendered with its overlay as the
 #    installer renders it, passes with the API lane and the probe opening under its derogation and the
 #    entry's source ranges reported as DECLARED, and exactly those. Each declared entry is an exact
-#    (release, namespace, name, direction, cidr) read against the zone facts, so an address anywhere
+#    (release, namespace, name, annotations, podSelector, direction, the rule's ports, cidr) read
+#    against the zone facts, so an address anywhere
 #    else fails, whatever its annotations: a planted ipBlock in an allow-matrix lane; one in a
 #    derogated opening that names no address (controlPlaneWebhooks); an except list in a declared
 #    one; a declared-bypass annotation on an allow-matrix policy; the same annotations on an
 #    AuthorizationPolicy; 0.0.0.0/0 under a declared-bypass or a probe annotation in a policy of
 #    another name (the security review's repro), as the probe opening's cidr, as an extra egress entry
 #    of the API lane and among the entry's source ranges; an ingress ipBlock on the egress-only API
-#    lane; the API lane copied into a data-plane namespace; the entry's ingress read against a
-#    participant zone; and a rendered manifest checked without its zone file.
+#    lane; a second, port-less rule of the API lane, an extra port, an endPort and another
+#    podSelector there; ports on the probe opening, whose rule names none (every port, ADR-0018); the
+#    entry's ingress without its listeners' ports or to every pod; the API lane copied into a
+#    data-plane namespace; the entry's ingress read against a participant zone; a rendered manifest
+#    checked without its zone file; and a participant's export egress on another port or from every
+#    pod of its namespace.
 ionos=$root/deployment/helm/ztd/zones/ionos.yaml
 overlay=$root/deployment/helm/ztd/ci/ionos.overlay.yaml
 facts=(--zone "$ionos" --overlay "$overlay")
