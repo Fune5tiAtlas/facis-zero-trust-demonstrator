@@ -173,6 +173,40 @@ its own and applies to the participant zones.
 upstream check as ADR-0009), or when the client refuses the deviation; the zone file then returns to
 `mesh.mode: none` and the derogation is removed until the next decision.
 
+## Note — what the ambient path installs since the mesh authorization was merged (2026-12-03)
+
+This note records decisions taken on 2026-12-03, when the ambient path was brought onto the main
+branch's mesh authorization, and stated in the pull request that applies them. It does not reopen the
+decision, and the accepted text above is unchanged; where it reads otherwise, this note holds.
+
+- **The demonstrator cluster runs the mesh beside its backends.** The zone file keeps `zone.role:
+  demonstrator` with `mesh.mode: ambient`; one installer run installs the six releases of the
+  ambient path, then the backends' four releases (ten in all), and the installer refuses sidecar
+  mode on that cluster.
+- **The umbrella release stays `ztd`.** On the ambient path the umbrella is installed as the release
+  `ztd` (in `ztd-system`), the release the cluster already holds, upgraded in place: it renders the
+  plane namespaces and the backends' namespace together.
+- **The main branch's mesh authorization is adopted.** Beside what item 1 lists, `zone-policy`
+  renders on this cluster the zones' mesh authorization: the mesh-wide `default-deny`
+  `AuthorizationPolicy` in `istio-system`, enforced by ztunnel; one `allow-<name>` per pair of the
+  allow matrix, by the principals istiod's CA issues in `ionos.trust.invalid` (the umbrella's
+  `intraPlanePairs` are empty, so no same-plane pair is admitted); the lane-port DENY policies of
+  item 3; and the `Telemetry` `mesh-default` with the `denial-log` provider, defined in
+  `istiod-ambient.yaml` under the same name. ztunnel's denials are read in ztunnel's own log; that
+  they reach that Envoy provider is not assumed, and the cluster proof requires a default-deny
+  refusal's line in ztunnel's log ([Workload identity](../workload-identity.md#mesh-authorization)).
+- **The L7 owner on this path is `none`.** Every allow-matrix policy of the umbrella and every pair
+  and lane-port rule of `zone-policy` records `ztd.facis.io/l7-owner: none`: ztunnel decides on L4
+  only and no waypoint is installed. The Consequences line "The L7 owner rule of ADR-0009 is not
+  exercised here" is corrected accordingly: the rule applies, with one owner per path recorded as
+  `none`, and is checked offline by `scripts/ci/check-policy-l7-owner.sh` (which requires `none` on
+  the ambient render) and on the cluster by the admission policy `l7-owner-is-the-mesh`; the allow
+  matrix stays at L4.
+- **The openings by address of item 3 are declared under a recorded reading of ZT-25**
+  ([Specification changes](../specifications.md)): `scripts/ci/check-policy-addresses.sh` accepts the
+  API lane (each address a `/32`) and the probe opening (`169.254.7.127/32`) only as exact entries
+  read against the zone's facts, and fails every other address.
+
 ## References
 
 - [ADR-0005](0005-three-cluster-reading-of-the-target-environment.md),
