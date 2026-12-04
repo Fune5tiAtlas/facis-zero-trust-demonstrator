@@ -83,8 +83,11 @@ entry); the umbrella, the installer's copy to zone-policy and its pairs check re
 
 `intraPlanePairs` takes entries of the same shape for a pair inside one plane namespace between
 components of different releases. The chart renders nothing for them, as `allow-intra-plane` already
-opens the namespace at L3/L4, and refuses one whose endpoints are not in one namespace. The list is
-empty; the component task that brings a same-plane caller adds its pair there.
+opens the namespace at L3/L4, and refuses one whose endpoints are not in one namespace. The list
+holds one entry, `cmcd-to-estserver`; the component task that brings a same-plane caller adds its
+pair there. Two kinds of pair are declared by the release itself instead, in its own chart: those
+between its own pods, and those from a release whose service accounts carry its release name to
+another release's pods ([Workload identity](workload-identity.md#mesh-authorization)).
 
 The identity provider's token endpoint is not a lane. No data-plane workload calls it: the
 participant backend obtains its authorization from the connector, and Keycloak serves the viewer's

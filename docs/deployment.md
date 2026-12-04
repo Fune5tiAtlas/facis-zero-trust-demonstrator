@@ -61,7 +61,9 @@ Each component installs into the plane the layout gives it, with its own chart a
 under `deployment/helm/`. The OCM W-Stack wallet lane installs into the management plane: the
 zone's stores once, then one wallet per organisation of the zone. The zone file must already name
 the wallet's service token (`openbaoServiceTokens`, which the installer passes to `ztd-openbao`;
-[Secrets](secrets.md#service-tokens)), and the zone supplies the wallet's TLS certificate Secret:
+[Secrets](secrets.md#service-tokens)), and the zone supplies the wallet's TLS certificate Secret.
+The lane is not installed on a participant zone until its edge has left the management-plane
+namespace ([OCM wallet](ocm-wallet.md#open-points)):
 
 ```bash
 helm upgrade --install ocm-backbone deployment/helm/ocm-backbone -n ztd-mgmt \
