@@ -2,7 +2,7 @@
 
 ORCE (the first-party image built from `deployment/docker/orce`) on the IONOS visualization
 cluster. It replaces the interim `orce.yaml` manifest and keeps its names and its selector, so a
-release can adopt the hand-installed objects (`--take-ownership`, once). `deploy-ionos.yml`
+release can adopt the hand-installed objects (`--take-ownership --force-conflicts`, once). `deploy-ionos.yml`
 installs it from each release; the steps are in
 [docs/environments/ionos.md](../../../docs/environments/ionos.md#3-orce).
 
