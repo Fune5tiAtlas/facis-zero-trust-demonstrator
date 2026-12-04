@@ -20,12 +20,15 @@ equal to the context, a zone file outside the repository (the local copy goes un
 `.dev/`), and a zone file that does not set `mesh.mode: ambient` with
 `cni.derogation: calico-ambient`. It also refuses to start while a pod, Service, ServiceAccount or
 NetworkPolicy named `proof-*` or labelled `ztd.facis.io/proof=ambient-mesh` exists in the plane
-namespaces (an earlier run's, still terminating, or someone else's).
+namespaces (an earlier run's, still terminating, or someone else's), and while a ServiceAccount
+`pdp-adapter` exists in the data plane (the client stand-in needs that name, below, and would
+otherwise adopt it and delete it on exit).
 
 ## Stand-ins
 
 All are labelled `ztd.facis.io/proof=ambient-mesh` and `ztd.facis.io/proof-run=<a nonce of the
-run>`, each with its own ServiceAccount, so that each has its own identity, and all images are
+run>`, each with its own ServiceAccount (its own name, but `proof-pdp-adapter`'s), so that each has
+its own identity, and all images are
 pinned by digest. On exit the run removes only the objects carrying its own nonce, and the
 throwaway namespace when it created it:
 
@@ -34,10 +37,10 @@ throwaway namespace when it created it:
 | `proof-tsa` | management plane | HTTP server with a readiness probe, labelled as `tsa-policy-engine` (the destination of the allow-matrix lane `pdp-adapter-to-tsa`) |
 | `proof-otel-collector` | management plane | two HTTP servers in one pod with readiness probes, on 4317 (a port of the lane `workloads-to-otel-collector`) and on 8080 (a port outside it), labelled as `otel-collector` |
 | `proof-data-target` | data plane | HTTP server with a readiness probe |
-| `proof-pdp-adapter` | data plane | client labelled as `pdp-adapter` (the source of that lane) |
+| `proof-pdp-adapter` | data plane | client labelled as `pdp-adapter`, under the ServiceAccount `pdp-adapter` (the source of that lane: its mesh rule `allow-pdp-adapter-to-tsa` admits the principal `<trust domain>/ns/<data>/sa/pdp-adapter` only) |
 | `proof-data-plain` | data plane | enrolled client without a matrix label |
 | `proof-outsider` | `ztd-proof-plain` | client in a throwaway namespace outside the mesh and the planes, created and deleted by the run |
-| `proof-plain-lane` | data plane | a NetworkPolicy, not a pod: ingress from `ztd-proof-plain` to `proof-data-target` on 8080 only, so that check 5's plaintext call meets an open network lane |
+| `proof-plain-lane` | management plane | a NetworkPolicy, not a pod: ingress from `ztd-proof-plain` to `proof-tsa` on 8080 only, so that check 5's plaintext call meets an open network lane |
 
 A pod opted out of the mesh in a plane namespace is no longer possible as a stand-in:
 `no-sidecar-in-planes` refuses it (check 10).
@@ -57,13 +60,21 @@ The run stops at the first check that fails.
    enrols them and that every refusal of check 10 hangs on; `istioctl ztunnel-config workloads`
    lists every enrolled stand-in with protocol `HBONE`, and the outside stand-in without it.
 4. **Identity**: the call over the allow-matrix lane succeeds, and ztunnel's access log records it
-   between `spiffe://<zone.trustDomain>/ns/<data>/sa/proof-pdp-adapter` and
+   between `spiffe://<zone.trustDomain>/ns/<data>/sa/pdp-adapter` and
    `spiffe://<zone.trustDomain>/ns/<management>/sa/proof-tsa`: identities that istiod's CA issued in
    the zone's trust domain. `istioctl ztunnel-config certificates` must hold both.
-5. **STRICT**: the outside pod's plaintext call to the data-plane target is refused with a reset
-   (not a timeout) although `proof-plain-lane` opens the network lane to it, while an enrolled
-   pod's call to the same target succeeds.
-6. **Denied lane**: the unlabelled data-plane pod's call to the management stand-in is refused.
+5. **STRICT**: the outside pod's plaintext call to `proof-tsa` is refused with a reset (not a
+   timeout) although `proof-plain-lane` opens the network lane to it, while the allowed call of
+   check 4 to the same stand-in succeeds again as the control. A call without an mTLS identity meets
+   STRICT and the mesh's default deny alike, so the check shows that the mesh refuses plaintext; the
+   line of ztunnel's log for the refusal, when there is one, is recorded beside it.
+6. **Denied lanes**: the unlabelled data-plane pod's call to the management stand-in is refused (at
+   the network layer); its call to the data-plane target, a lane `allow-intra-plane` opens at the
+   network layer and no mesh rule admits (the umbrella's `intraPlanePairs` are empty), is refused
+   with a reset by the mesh's default deny, and ztunnel's log must hold that denial, naming
+   `proof-data-plain` and `proof-data-target` with an error. On the ambient path the mesh's denials
+   are read there: the `denial-log` provider of the `Telemetry` `mesh-default` is an Envoy file
+   access log, for proxies, and that ztunnel's denials reach it is not assumed.
 7. **Lane ports**: a lane that names ports opens the HBONE port 15008 at the network layer, and
    ztunnel delivers a connection on 15008 to any port of the destination pod. The enrolled data-plane
    pod's call to the collector stand-in on 4317 succeeds; its call on 8080, a port the stand-in
