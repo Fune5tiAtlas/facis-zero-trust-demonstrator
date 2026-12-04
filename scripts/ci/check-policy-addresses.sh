@@ -12,31 +12,37 @@
 # CIDR, naming the zone file, the release, the policy and what it found.
 #
 # Declared addresses. ZT-25 reads: "These policies MUST NOT use insecure and unstable identifiers
-# like an IP address"; docs/specifications.md records the reading this check holds (approved on
-# 2026-12-03): the rule governs the policies between the mesh's services, and an exact set of
+# like an IP address"; docs/specifications.md records the reading this check holds (proposed on
+# 2026-12-03; its approval by the Project Leader is pending, on the pull request): the rule governs the policies between the mesh's services, and an exact set of
 # openings to endpoints that have no workload identity uses an address by an accepted decision. Their
 # ipBlock entries (the key and its cidr, nothing else of the policy, no except list) are reported as
 # DECLARED instead of failing, and only when every term of one entry below holds: a NetworkPolicy
 # (never an AuthorizationPolicy, a Cilium kind or a policy of the allow matrix, ztd.facis.io/allow-matrix
 # or ztd.facis.io/pair) of the release ztd, of that name, in that namespace, carrying those annotations,
-# the ipBlock in a rule of that direction, its cidr equal to the zone's fact, and the zone fact itself as
-# stated. The zone facts are the umbrella's values.yaml with the zone file and its overlay on top
+# with the podSelector the chart renders from the zone facts, the ipBlock in a rule of that direction
+# that holds its peers and exactly the ports stated (each {port, protocol: TCP}, no endPort, no named
+# port; a rule without ports only where stated), its cidr equal to the zone's fact, and the zone fact
+# itself as stated. The zone facts are the umbrella's values.yaml with the zone file and its overlay on top
 # (scripts/ci/render-zones.sh):
 #   - allow-ambient-hostprobes, ingress, in a meshed plane namespace, on a zone that declares
 #     cni.derogation calico-ambient, annotated ztd.facis.io/derogation: calico-ambient and
-#     ztd.facis.io/declared-opening: ambientHostProbes: the cidr 169.254.7.127/32 only (the address
-#     Istio SNATs the node's connections to; ADR-0018);
+#     ztd.facis.io/declared-opening: ambientHostProbes, podSelector {}: the cidr 169.254.7.127/32 only
+#     (the address Istio SNATs the node's connections to; ADR-0018), in a rule without ports: the
+#     opening is on every port by ADR-0018 (the kubelet's probes name any port);
 #   - allow-kube-api-egress, egress, in a management-plane namespace, on a zone that declares
 #     cni.derogation calico-ambient, annotated ztd.facis.io/derogation: calico-ambient and
-#     ztd.facis.io/declared-opening: kubeApi: an IPv4 /32 listed in networkPolicy.kubeApi.cidrs (the API
-#     server's endpoint addresses; ADR-0018);
+#     ztd.facis.io/declared-opening: kubeApi, podSelector {}: an IPv4 /32 listed in
+#     networkPolicy.kubeApi.cidrs (the API server's endpoint addresses; ADR-0018), on exactly the ports
+#     networkPolicy.kubeApi.ports;
 #   - allow-telemetry-entry-ingress, ingress, in observabilityBackends.namespace, on a zone of role
-#     demonstrator, annotated ztd.facis.io/declared-bypass: observability-export: a range listed in
+#     demonstrator, annotated ztd.facis.io/declared-bypass: observability-export, podSelector the
+#     matchLabels observabilityBackends.entry.podSelector: a range listed in
 #     observabilityBackends.entry.sourceRanges of prefix /16 to /32 (the zones' egress addresses; the
-#     declared ZT-26 bypass of ADR-0017);
+#     declared ZT-26 bypass of ADR-0017), on exactly the listeners' ports observabilityBackends.entry.zones;
 #   - allow-telemetry-export-egress, egress, in the management-plane namespace, on a participant zone,
-#     annotated ztd.facis.io/declared-bypass: observability-export: the IPv4 /32
-#     telemetryExport.entry.address (the entry's address; ADR-0017).
+#     annotated ztd.facis.io/declared-bypass: observability-export, podSelector the matchLabels
+#     telemetryExport.gateway.podSelector: the IPv4 /32 telemetryExport.entry.address (the entry's
+#     address; ADR-0017), on exactly the port telemetryExport.entry.port.
 # Every other address fails, the API lane without Cilium included when the zone declares no
 # derogation: this check proves that no shipped zone renders it outside the derogation. A rendered
 # manifest checked without its zone file (--manifest without --zone) has no zone facts, so nothing in it
@@ -145,8 +151,34 @@ def source_range(cidr):
     return n is not None and n.version == 4 and MIN_SOURCE_PREFIX <= n.prefixlen <= 32
 DEROGATION = {"ztd.facis.io/derogation": "calico-ambient"}
 BYPASS = {"ztd.facis.io/declared-bypass": "observability-export"}
+def tcp(ports):
+    """The rule's ports as the chart renders them, {port: <integer>, protocol: TCP} each, as a set; None
+    for no ports at all; False for anything else (a named port, an endPort, another protocol)."""
+    if not isinstance(ports, list) or not ports:
+        return False
+    out = set()
+    for p in ports:
+        if (not isinstance(p, dict) or set(p) != {"port", "protocol"} or p["protocol"] != "TCP"
+                or not isinstance(p["port"], int) or isinstance(p["port"], bool)):
+            return False
+        out.add(p["port"])
+    return out
+def want_ports(values):
+    """The port set the facts give, or None when they give none: then no rule is admitted."""
+    values = list(values)
+    if not values or any(isinstance(v, bool) or not isinstance(v, (int, str)) for v in values):
+        return None
+    try:
+        return {int(v) for v in values}
+    except ValueError:
+        return None
+def selector(labels):
+    return {"matchLabels": dict(labels)} if isinstance(labels, dict) and labels else None
 def entries(f):
-    """(release, namespaces, name, direction, annotations, admits(cidr), why) of the zone."""
+    """(release, namespaces, name, direction, annotations, podSelector, ports, admits(cidr), why) of the
+    zone. podSelector is the policy's spec.podSelector as the chart renders it from the facts; ports is
+    the set of TCP ports the rule holding the ipBlock must name, exactly, or "all" for a rule without
+    ports (the probe opening only)."""
     if f is None:
         return []
     out = []
@@ -158,29 +190,40 @@ def entries(f):
     management = {p["name"] for p in planes if p["plane"] == "management" and p["name"]}
     role = get(f, "zone.role") or "participant"
     if get(f, "cni.derogation") == "calico-ambient":
+        # The probe opening is on every port (ADR-0018: Istio SNATs every connection from the node's
+        # network namespace, the kubelet's probes on whatever port they name, to that one address), so
+        # its rule names no ports, and a rule that names some is not the chart's.
         out.append(("ztd", meshed, "allow-ambient-hostprobes", "ingress",
                     dict(DEROGATION, **{"ztd.facis.io/declared-opening": "ambientHostProbes"}),
-                    lambda c: c == "169.254.7.127/32",
+                    {}, "all", lambda c: c == "169.254.7.127/32",
                     "declared opening ambientHostProbes under the derogation calico-ambient (ADR-0018)"))
         api = [str(c) for c in (get(f, "networkPolicy.kubeApi.cidrs") or [])]
         out.append(("ztd", management, "allow-kube-api-egress", "egress",
                     dict(DEROGATION, **{"ztd.facis.io/declared-opening": "kubeApi"}),
+                    {}, want_ports(get(f, "networkPolicy.kubeApi.ports") or []),
                     lambda c, api=api: c in api and host32(c),
                     "declared opening kubeApi under the derogation calico-ambient (ADR-0018)"))
     if role == "demonstrator":
         ranges = [str(c) for c in (get(f, "observabilityBackends.entry.sourceRanges") or [])]
+        zones = get(f, "observabilityBackends.entry.zones") or []
         out.append(("ztd", {get(f, "observabilityBackends.namespace")}, "allow-telemetry-entry-ingress", "ingress",
-                    BYPASS, lambda c, ranges=ranges: c in ranges and source_range(c),
+                    BYPASS, selector(get(f, "observabilityBackends.entry.podSelector")),
+                    want_ports([z.get("port") if isinstance(z, dict) else None for z in zones]),
+                    lambda c, ranges=ranges: c in ranges and source_range(c),
                     "declared bypass observability-export (ADR-0017)"))
     elif role == "participant":
         address = str(get(f, "telemetryExport.entry.address") or "")
         out.append(("ztd", {get(f, "planes.management.namespace")}, "allow-telemetry-export-egress", "egress",
-                    BYPASS, lambda c, address=address: c == address and host32(c),
+                    BYPASS, selector(get(f, "telemetryExport.gateway.podSelector")),
+                    want_ports([get(f, "telemetryExport.entry.port")]),
+                    lambda c, address=address: c == address and host32(c),
                     "declared bypass observability-export (ADR-0017)"))
     return out
 ENTRIES = entries(facts)
 def declared(release, d):
-    """{path of an ipBlock: why} for the ipBlock entries of the document that an entry admits."""
+    """{path of an ipBlock: why} for the ipBlock entries of the document that an entry admits: the
+    policy's podSelector as the facts render it, and the ipBlock in a rule holding only its peers and
+    exactly the entry's ports (no ports at all for the probe opening)."""
     if d.get("kind") != "NetworkPolicy":
         return {}
     meta = d.get("metadata") or {}
@@ -189,14 +232,23 @@ def declared(release, d):
         return {}
     spec = d.get("spec") or {}
     ok = {}
-    for rel, namespaces, name, direction, annotations, admits, why in ENTRIES:
+    for rel, namespaces, name, direction, annotations, pods, ports, admits, why in ENTRIES:
         if release != rel or meta.get("name") != name or meta.get("namespace") not in namespaces:
             continue
         if any(a.get(k) != v for k, v in annotations.items()):
             continue
+        if pods is None or spec.get("podSelector") != pods or ports is None:
+            continue
         peers = "from" if direction == "ingress" else "to"
         for i, rule in enumerate(spec.get(direction) or []):
-            for j, peer in enumerate((rule or {}).get(peers) or []):
+            if not isinstance(rule, dict):
+                continue
+            if ports == "all":
+                if set(rule) != {peers}:
+                    continue
+            elif set(rule) != {peers, "ports"} or tcp(rule["ports"]) != ports:
+                continue
+            for j, peer in enumerate(rule.get(peers) or []):
                 block = peer.get("ipBlock") if isinstance(peer, dict) else None
                 if (isinstance(block, dict) and set(peer) == {"ipBlock"} and set(block) == {"cidr"}
                         and isinstance(block["cidr"], str) and admits(block["cidr"])):
