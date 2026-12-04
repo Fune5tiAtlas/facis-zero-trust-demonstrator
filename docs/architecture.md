@@ -380,7 +380,7 @@ there as everywhere in the plane namespaces.
 
 | Path | L7 owner | Why |
 |---|---|---|
-| intra-plane lane: two meshed pods of one plane namespace (`allow-intra-plane`; the umbrella's `intraPlanePairs`, the secret store's own `allow-ztd-openbao-bootstrap-to-server` and `allow-ztd-verify-openbao-to-server`, and on a zone that runs the OCM wallet lane its charts' `allow-<release>-…` rules to the signer, its engine, OpenBao, NATS and Cassandra) | `sidecar` | mesh traffic under STRICT mTLS; the destination's sidecar decides alone, its rule carries `ztd.facis.io/l7-owner: sidecar` |
+| intra-plane lane: two meshed pods of one plane namespace (`allow-intra-plane`; the umbrella's `intraPlanePairs`, the secret store's own `allow-ztd-openbao-bootstrap-to-server` and `allow-ztd-verify-openbao-to-server`, and on a zone that runs the OCM wallet lane each wallet's `allow-<release>-…` rules to the signer, its engine, OpenBao, NATS and Cassandra and the stores' `allow-ocm-cassandra-keyspace-to-node`) | `sidecar` | mesh traffic under STRICT mTLS; the destination's sidecar decides alone, its rule carries `ztd.facis.io/l7-owner: sidecar` |
 | control-plane openings: `meshControlPlane` (istiod xDS), `controlPlaneWebhooks`, `identityServer` ([Declared openings](#declared-openings-of-the-network-baseline)) | `none` | istiod and the SPIRE server run without a proxy, the webhook callers and the SPIRE agents are not meshed: the network layer imposes the restriction at L3/L4 |
 | the API lane (`kubeApi`) | `none` | the API server is outside the mesh; a Cilium L3/L4 policy to the `kube-apiserver` entity |
 | workloads → DNS ([Supporting services](#supporting-services-outside-the-management-plane)) | `none` | plaintext DNS to a resolver without a proxy; `allow-dns-egress` carries `ztd.facis.io/l7-owner: none`, and a DNS-aware Cilium rule stays admitted (ZT-26 bypass) |
@@ -431,11 +431,12 @@ Every declared pair appears once above, apart from those that serve no interface
 store's own `allow-ztd-openbao-bootstrap-to-server` and `allow-ztd-verify-openbao-to-server` (the
 release's jobs to its server, `docs/secrets.md`), which are internal to that release; the guard →
 token store (`ztd-token-store-callers`, the store's own API); the store's and the connector's
-database (`ztd-token-store-database`); the OpenBao lanes `connector-to-openbao` and
-`token-store-to-openbao`; and, on a zone that runs the OCM wallet lane, the rules its two charts
+database (`ztd-token-store-database`); the OpenBao lanes `connector-to-openbao`,
+`token-store-to-openbao` and `train-writer-to-openbao`; the attester's `cmcd-to-estserver`, the one
+`intraPlanePairs` entry; and, on a zone that runs the OCM wallet lane, the rules its two charts
 bring ([OCM wallet](ocm-wallet.md#on-a-meshed-zone)): `allow-<release>-to-signer`,
 `-storage-to-engine`, `-to-openbao`, `-to-nats` and `-to-cassandra` of each wallet,
-`allow-<release>-cassandra-keyspace-to-node` of the stores' release, and the wallet's
+`allow-ocm-cassandra-keyspace-to-node` of the stores (a fixed name), and the wallet's
 `allow-<release>-world-to-edge`, which is not a pair (its L7 owner is `none`).
 
 ### Declared openings of the network baseline

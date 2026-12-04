@@ -25,7 +25,8 @@ cilium:
 # the zone-policy release denies every mesh request by default, so the bootstrap Job
 # (spiffe://<trust domain>/ns/<management namespace>/sa/ztd-openbao-bootstrap) and the verification
 # hook (.../sa/ztd-verify-openbao) are admitted to the server on its API port by their SPIFFE
-# identities, and no other identity reaches it. Without a mesh (the secrets baseline on kind's own
+# identities, and this release admits no other identity to it (other callers: zone-policy's rules
+# from the umbrella's rows, or the caller's own chart, as the OCM wallet's). Without a mesh (the secrets baseline on kind's own
 # CNI, scripts/secrets/baseline.sh) nothing is rendered: there is no AuthorizationPolicy CRD there.
 # The trust domain is required when mode is not none.
 mesh:

@@ -7,6 +7,9 @@ serves the organisation's `did:web` document over TLS. Installed into the manage
 namespace the [umbrella chart](../ztd/README.md) laid down, after the backbone. The design, the
 identity model and the proof are in [OCM wallet](../../../docs/ocm-wallet.md).
 
+Not on a participant zone yet: the wallet's edge first moves out of the management-plane
+namespace ([OCM wallet, open points](../../../docs/ocm-wallet.md#open-points)).
+
 ```bash
 helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n ztd-mgmt \
   -f <zone values> --wait --wait-for-jobs

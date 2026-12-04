@@ -94,7 +94,8 @@ edge exposes `did.json` and `jwks.json`. On a real zone one wallet runs per clus
 ## Installing on a zone
 
 Not on a participant zone yet: the edge first moves out of the management-plane namespace
-([Open points](#open-points)). The steps below are those of the kind proofs.
+([Open points](#open-points)). Until then the steps below are run on kind only, where the proofs
+stand in for the zone's certificate and DNS record.
 
 1. In the zone file: an `openbaoServiceTokens` entry per wallet (`name`, `transitMount`), the plane's
    storage class, and the wallet's host. On a zone that is already bootstrapped, the recovery in
@@ -182,7 +183,7 @@ README under `scripts/verify-ocm-wallet/` lists what it stands in for.
   when the zone's OpenBao port is declared as TCP in the mesh.
 - **A public entry in the management plane.** The edge is reached from outside the zone and lives
   in the management-plane namespace; the plane-separation proof and the list of paths into a zone
-  ([Architecture](architecture.md)) do not know it. Decided on 4 Dec 2026: the edge moves to a
+  ([Architecture](architecture.md)) do not know it. Decided on 4 Dec 2026, in its final form: the edge moves to a
   namespace of its own, outside the two planes and the mesh, and serves copies of the two
   documents that a Job of the lane publishes after the key Job, so that the public entry has no
   path into the zone. The lane is installed on no participant zone before that.
