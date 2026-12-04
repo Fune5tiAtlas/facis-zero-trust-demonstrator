@@ -374,7 +374,9 @@ trainWriter:
 # `from.podSelector`); scripts/install-zone copies them to zone-policy after the matrix rows, and
 # each renders an AuthorizationPolicy allow-<name> there. The component that brings a same-plane
 # caller adds its pair here. A release whose own pods call one another declares
-# those pairs in its own chart (ztd-openbao does), not here.
+# those pairs in its own chart (ztd-openbao does), not here; so does a release whose service
+# accounts carry its release name, for the pairs from its pods to another release's pods in the
+# same plane (ocm-wallet: to the OpenBao server, NATS and Cassandra).
 # --------------------------------------------------------------------------------------------
 intraPlanePairs:
   # The zone's attester fetches its signed reference metadata from the zone's enrolment server when it

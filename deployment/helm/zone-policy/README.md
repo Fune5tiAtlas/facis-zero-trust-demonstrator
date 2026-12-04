@@ -96,13 +96,14 @@ naming a path, a method, a host or an address:
   SPIRE entry) presents no identity, so no line names it: the listener logs its closed connection
   with an empty `source`, the detail `filter_chain_not_found` and the caller's `address`.
 
-The pairs come from three places, rendered by one template here or by the release that owns them:
+The pairs come from four places, rendered by one template here or by the release that owns them:
 
 | Where a pair is declared | How it reaches a rule |
 |---|---|
 | a row of the umbrella's `allowMatrix` (data plane → management plane), with the caller's `serviceAccount`, or a whole-plane source (`podSelector: {}`) | `scripts/install-zone/install.sh` copies the merged rows into `pairs`; the umbrella renders the network-policy lane of the same row |
 | an entry of the umbrella's `intraPlanePairs` (two components of different releases in one plane) | copied after the rows into `pairs`; the umbrella renders nothing for it, as the network layer is open inside a plane |
 | a release whose own pods call one another (the secret store's jobs → its server) | that release's chart renders its own `AuthorizationPolicy` (`deployment/helm/ztd-openbao`), not this one |
+| a release whose service accounts carry its release name, calling another release's pods in the same plane (the OCM wallet → the OpenBao server, NATS, Cassandra) | the caller's chart renders the `AuthorizationPolicy`, by its principal and the destination's port (`deployment/helm/ocm-wallet`), not this one: the umbrella cannot name an account it does not know |
 
 The installer refuses a zone whose rendered `allow-*` rules are not exactly one per row and
 intra-plane pair, with the row's namespaces, selector, principal or source namespace and ports

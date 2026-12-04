@@ -171,7 +171,10 @@ entry whose two endpoints are not in one namespace; the installer copies the ent
 `zone-policy` after the matrix rows, where each becomes an allow rule by identity. One entry today,
 `cmcd-to-estserver`: the attester fetching its metadata from the zone's enrolment server. A component
 that brings another same-plane caller adds its pair here. A release whose own pods call
-one another (the secret store's jobs and its server) declares those pairs in its own chart.
+one another (the secret store's jobs and its server) declares those pairs in its own chart. So does
+a release whose service accounts carry its release name, for the pairs from its pods to another
+release's pods in the same plane: this chart cannot name an account it does not know (the OCM
+wallet, `deployment/helm/ocm-wallet`, to the OpenBao server, NATS and Cassandra).
 
 ## Hook-weight scheme
 
