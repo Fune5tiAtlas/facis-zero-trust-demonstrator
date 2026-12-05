@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Perform the explicitly approved, bounded OpenBao recovery without emitting secrets."""
+"""Perform the explicitly approved, bounded OpenBao recovery without emitting secrets.
+
+self-test runs every mode against a throwaway server of the exact image; plan only reads the
+cluster and writes the plan directory a run needs; run changes the cluster, in one mode."""
 import argparse
 import base64
 import datetime as dt
+import functools
 import hashlib
 import json
 import os
 from pathlib import Path
 import secrets
+import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -42,14 +48,19 @@ LISTENER = 'listener "tcp" {'
 LISTENER_OPTION = 'disable_unauthed_generate_root_endpoints'
 
 
+@functools.lru_cache(maxsize=None)
 def wallet_policy():
-    """The reviewed policy text as the chart renders it (comment lines of the file left out)."""
+    """The reviewed policy text as the chart renders it (comment lines of the file left out). Read
+    once: a run checks it before it changes anything and uses that text to the end."""
     lines = (REPO / 'deployment/m3/openbao-ocm-wallet.hcl').read_text().splitlines()
-    return '\n'.join(line for line in lines if not line.startswith('#'))
+    text = '\n'.join(line for line in lines if not line.startswith('#'))
+    if not text.strip() or any(not line.startswith('path "') for line in text.splitlines()):
+        raise RuntimeError('the reviewed wallet policy file is empty or holds a line that is not a path rule')
+    return text
 
 
 def wallet_policy_hash():
-    """What the chart records and compares: the first 16 hex digits of the text's SHA-256."""
+    """What the chart's bootstrap records and compares: the first 16 hex digits of the text's SHA-256."""
     return hashlib.sha256(wallet_policy().encode()).hexdigest()[:16]
 
 
@@ -60,6 +71,16 @@ def wallet_policy_document():
 
 def now():
     return dt.datetime.now(dt.timezone.utc).isoformat()
+
+
+def safe(error):
+    """What of an error may be recorded: this script's own messages, else only the error's type."""
+    return str(error) if isinstance(error, RuntimeError) else type(error).__name__
+
+
+# The API is always on loopback (a port-forward or a local container): never through a proxy the
+# operator's environment names, which would be handed the tokens and the unseal share.
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
 def run(command, data=None):
@@ -91,7 +112,7 @@ class API:
         request = urllib.request.Request(self.address + '/v1/' + path, method=method,
             headers=headers, data=json.dumps(data).encode() if data is not None else None)
         try:
-            with urllib.request.urlopen(request, timeout=15) as response:
+            with OPENER.open(request, timeout=15) as response:
                 status, body = response.status, response.read()
         except urllib.error.HTTPError as error:
             status, body = error.code, error.read()
@@ -117,12 +138,14 @@ class API:
 
 
 class Record:
-    def __init__(self, out, mode):
+    def __init__(self, out, mode, variant=None):
         out.mkdir(parents=True, exist_ok=False)
         self.path = out / 'recovery.json'
+        # uncommittedChanges: the commit alone does not say which script ran when the tree differs.
         self.data = {'head': run(['git', '-C', str(REPO), 'rev-parse', 'HEAD']).strip(),
             'branch': run(['git', '-C', str(REPO), 'branch', '--show-current']).strip(),
-            'started': now(), 'mode': mode, 'status': 'RUNNING', 'events': []}
+            'uncommittedChanges': bool(run(['git', '-C', str(REPO), 'status', '--porcelain']).strip()),
+            'started': now(), 'mode': mode, 'variant': variant, 'status': 'RUNNING', 'events': []}
         self.save()
 
     def save(self):
@@ -147,16 +170,19 @@ def kube_role(role):
 
 class Provision:
     def __init__(self, api, share, private, record, tokens_only=False, kube_auth=False, wallet=False,
-                 store=None, unstore=None):
+                 store=None, unstore=None, check_stored=None):
         self.api, self.share, self.private, self.record = api, share, private, record
         self.tokens_only = tokens_only
         self.kube_auth = kube_auth
         # wallet: issue the OCM wallet's service token. store(token, policy hash) puts it where the
-        # wallet reads it (the Secret) and unstore() takes it away again; the token is never written
-        # to a file or a record.
-        self.wallet, self.store, self.unstore = wallet, store, unstore
+        # wallet reads it (the Secret), check_stored() reads it back and unstore() takes it away
+        # again; the token is never written to a file or a record.
+        self.wallet, self.store, self.unstore, self.check_stored = wallet, store, unstore, check_stored
         self.wallet_token = None
         self.created_mounts = []
+        # A store that fails may still have happened (a timeout can hide a successful write), so
+        # cleanup goes by the attempt, not by the answer.
+        self.store_attempted = False
         self.stored = False
         self.auth_enabled = False
         self.roles_written = []
@@ -174,6 +200,7 @@ class Provision:
             'tokenAccessors': self.accessors, 'attemptNonce': self.nonce,
             'kubernetesAuthEnabled': self.auth_enabled, 'kubernetesRoles': self.roles_written,
             'createdMounts': self.created_mounts, 'walletSecretStored': self.stored,
+            'walletSecretStoreAttempted': self.store_attempted,
         }, indent=2) + '\n')
 
     def generate(self):
@@ -260,11 +287,24 @@ class Provision:
         status, _ = self.api.call('GET', 'sys/policies/acl/' + WALLET_POLICY, token=self.root, accepted=(200, 404))
         if status == 200:
             raise RuntimeError('refusing pre-existing policy: ' + WALLET_POLICY)
+        # The names were free a moment ago. A write that gets no answer (OSError: a timeout, a lost
+        # connection) may still have happened, so the name is recorded for the undo all the same; a
+        # write the server refuses (RuntimeError) made nothing and records nothing.
         for mount in WALLET_MOUNTS:
-            self.api.call('POST', 'sys/mounts/' + mount, {'type': 'transit'}, self.root)
+            try:
+                self.api.call('POST', 'sys/mounts/' + mount, {'type': 'transit'}, self.root)
+            except OSError:
+                self.created_mounts.append(mount)
+                self.checkpoint()
+                raise
             self.created_mounts.append(mount)
             self.checkpoint()
-        self.api.call('PUT', 'sys/policies/acl/' + WALLET_POLICY, {'policy': wallet_policy_document()}, self.root)
+        try:
+            self.api.call('PUT', 'sys/policies/acl/' + WALLET_POLICY, {'policy': wallet_policy_document()}, self.root)
+        except OSError:
+            self.policies.append(WALLET_POLICY)
+            self.checkpoint()
+            raise
         self.policies.append(WALLET_POLICY)
         self.checkpoint()
         _, response = self.api.call('POST', 'auth/token/create-orphan', {
@@ -274,9 +314,13 @@ class Provision:
         auth = response['auth']
         self.wallet_token, self.accessors['ocm-wallet'] = auth['client_token'], auth['accessor']
         self.checkpoint()
+        self.store_attempted = True
         self.store(self.wallet_token, wallet_policy_hash())
         self.stored = True
         self.checkpoint()
+        # Before the attempt counts as a success: a failure from here on still undoes everything.
+        if self.check_stored:
+            self.check_stored()
         self.record.event('wallet-service-token-issued', engines=list(WALLET_MOUNTS), policy=WALLET_POLICY,
             policySha256=wallet_policy_hash(), secret=WALLET_NAMESPACE + '/' + WALLET_SECRET, period=WALLET_PERIOD,
             renewable=auth['renewable'])
@@ -431,33 +475,48 @@ class Provision:
                         self.api.call('DELETE', 'sys/auth/kubernetes', token=self.root)
                     except Exception:
                         failures.append('auth-method-removal')
-            if not self.success and self.stored:
+            if not self.success and self.store_attempted:
                 try:
                     self.unstore()
-                    self.stored = False
+                    self.store_attempted = self.stored = False
                 except Exception:
                     failures.append('wallet-secret-removal')
             if not self.success:
+                # Each list shrinks as its entries are undone, so the residual-state file and a
+                # second call (after a lost connection) carry only what is still there.
+                undone = []
                 for role, accessor in list(self.accessors.items()):
                     if role == 'temporary-root':
                         continue
                     try:
                         self.api.call('POST', 'auth/token/revoke-accessor', {'accessor': accessor}, self.root)
                         (self.private / (role + '-openbao-token')).unlink(missing_ok=True)
+                        del self.accessors[role]
+                        undone.append('token:' + role)
                     except Exception:
                         failures.append('workload-token-revocation:' + role)
-                for name in self.policies:
+                for name in list(self.policies):
                     try:
                         self.api.call('DELETE', 'sys/policies/acl/' + name, token=self.root)
+                        self.policies.remove(name)
+                        undone.append('policy:' + name)
                     except Exception:
                         failures.append('policy-removal:' + name)
                 # Engines this attempt created hold no key yet: the wallet creates its keys later.
+                # One that does hold a key is in use and stays, reported.
                 for mount in list(self.created_mounts):
                     try:
+                        _, listing = self.api.call('GET', mount + '/keys?list=true', token=self.root, accepted=(200, 404))
+                        if listing.get('data', {}).get('keys'):
+                            failures.append('engine-removal:' + mount + ':holds-keys')
+                            continue
                         self.api.call('DELETE', 'sys/mounts/' + mount, token=self.root)
                         self.created_mounts.remove(mount)
+                        undone.append('engine:' + mount)
                     except Exception:
                         failures.append('engine-removal:' + mount)
+                if undone:
+                    self.record.event('failed-attempt-undone', removed=undone)
             try:
                 self.api.call('POST', 'auth/token/revoke-self', token=self.root)
                 self.api.call('GET', 'auth/token/lookup-self', token=self.root, accepted=(403,))
@@ -473,6 +532,10 @@ class Provision:
                     self.record.event('owned-generation-attempt-cancelled')
             except Exception:
                 failures.append('generation-attempt-cleanup')
+        try:
+            self.checkpoint()
+        except Exception:
+            failures.append('residual-state-file')
         if failures:
             self.record.event('cleanup-failed', operations=failures)
             raise RuntimeError('administrator cleanup incomplete')
@@ -576,25 +639,29 @@ def self_test(args, record):
             reissue.verify()
             record.event('exact-image-kubernetes-auth-test-passed', image=IMAGE)
             # Fourth pass: the wallet's service token with a temporary administrator. The Secret is
-            # stood in for by memory; a second attempt must refuse the names the first one took and
-            # leave them, and the first token must still work once the endpoint is closed again.
+            # stood in for by memory. Attempt 0 fails at the store and must undo its engines, policy
+            # and token on the real server, or attempt 1 would refuse their names; attempt 2 must
+            # refuse the names attempt 1 took and leave them, and the first token must still work
+            # once the endpoint is closed again.
             kept = {}
             def keep(token, digest):
                 kept.update(token=token, digest=digest)
+            def lose(token, digest):
+                raise RuntimeError('injected store failure')
             wallets = []
-            for attempt in (1, 2):
+            for attempt in (0, 1, 2):
                 private_write(config, enabled)
                 run(['docker', 'restart', name])
                 api.address = 'http://' + run(['docker', 'port', name, '8200/tcp']).strip()
                 api.unseal(share)
                 wallet = Provision(api, share, temp / ('wallet-' + str(attempt)), record, wallet=True,
-                    store=keep, unstore=kept.clear)
+                    store=keep if attempt else lose, unstore=kept.clear)
                 refused = False
                 try:
                     wallet.create()
                 except RuntimeError as error:
                     refused = attempt == 2 and 'refusing pre-existing' in str(error)
-                    if not refused:
+                    if not refused and not (attempt == 0 and 'injected store failure' in str(error)):
                         raise
                 finally:
                     wallet.cleanup()
@@ -602,11 +669,14 @@ def self_test(args, record):
                     run(['docker', 'restart', name])
                     api.address = 'http://' + run(['docker', 'port', name, '8200/tcp']).strip()
                     api.unseal(share)
-                if refused != (attempt == 2) or wallet.root is not None:
+                if refused != (attempt == 2) or wallet.root is not None or wallet.success != (attempt == 1):
                     raise RuntimeError('wallet attempt ' + str(attempt) + ' did not end as expected')
                 api.call('GET', 'sys/generate-root/attempt', accepted=(405,))
                 wallets.append(wallet)
-            first, second = wallets
+            undone, first, second = wallets
+            if undone.created_mounts or undone.policies or 'ocm-wallet' in undone.accessors or not undone.wallet_token:
+                raise RuntimeError('the failed wallet attempt was not undone')
+            api.call('GET', 'auth/token/lookup-self', token=undone.wallet_token, accepted=(403,))
             if second.created_mounts or second.policies or second.wallet_token or second.stored:
                 raise RuntimeError('the refused wallet attempt changed something')
             if kept.get('token') != first.wallet_token or kept.get('digest') != wallet_policy_hash():
@@ -647,8 +717,16 @@ class Cluster:
                 raise RuntimeError('reviewed patch changed')
         cm = self.get('configmap', 'ztd-openbao-config')
         enable = json.loads((self.args.plan / 'enable.patch.json').read_text())
+        # The restore goes by the manifest's two hashes: they must be those of the patch's own texts,
+        # or a manifest that differs from its patches would leave the temporary setting in place.
+        sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+        if sha(enable[2]['value']) != self.plan['beforeSHA256'] or sha(enable[3]['value']) != self.plan['temporarySHA256']:
+            raise RuntimeError('plan manifest does not match its patches')
         if cm['metadata']['uid'] != enable[0]['value'] or cm['metadata']['resourceVersion'] != enable[1]['value'] or cm['data'][self.plan['field']] != enable[2]['value']:
             raise RuntimeError('reviewed configuration drifted')
+        if getattr(self.args, 'wallet_service_token', False):
+            # Read the reviewed policy now, before anything is changed.
+            self.record.event('wallet-policy-read', policySha256=wallet_policy_hash())
         sts = self.get('statefulset', 'ztd-openbao')
         if sts['spec'].get('replicas') != 1 or sts['status'].get('readyReplicas') != 1:
             raise RuntimeError('expected one healthy OpenBao replica')
@@ -738,7 +816,19 @@ class Cluster:
         self.record.event('wallet-secret-created', secret=WALLET_NAMESPACE + '/' + WALLET_SECRET)
 
     def unstore_wallet(self):
-        # Delete only the Secret this run created, by its recorded UID.
+        # Delete only the Secret this run created, by its recorded UID. Without one (the create did
+        # not answer), the Secret is this run's only if it holds the token this run issued; another
+        # owner's Secret is left alone.
+        if not self.wallet_secret_uid:
+            found = run(self.base + ['get', 'secret', WALLET_SECRET, '-n', WALLET_NAMESPACE, '--ignore-not-found', '-o', 'json'])
+            if not found.strip():
+                return
+            secret = json.loads(found)
+            held = base64.b64decode(secret.get('data', {}).get('openbao-token', '')).decode(errors='replace')
+            if not self.provision or not self.provision.wallet_token or held != self.provision.wallet_token:
+                self.record.event('wallet-secret-of-another-owner-left')
+                return
+            self.wallet_secret_uid = secret['metadata']['uid']
         options = {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': self.wallet_secret_uid}}
         run(self.base + ['delete', '--raw', '/api/v1/namespaces/' + WALLET_NAMESPACE + '/secrets/' + WALLET_SECRET,
             '-f', '-'], json.dumps(options))
@@ -793,19 +883,25 @@ class Cluster:
             wallet = getattr(self.args, 'wallet_service_token', False)
             self.provision = Provision(self.api, self.share, self.args.private_dir, self.record,
                 tokens_only=self.args.tokens_only, kube_auth=self.args.configure_kubernetes_auth,
-                wallet=wallet, store=self.store_wallet, unstore=self.unstore_wallet)
+                wallet=wallet, store=self.store_wallet, unstore=self.unstore_wallet,
+                check_stored=self.verify_wallet_secret)
             self.provision.create()
             if self.args.configure_kubernetes_auth:
                 self.verify_kubernetes_login()
-            if wallet:
-                self.verify_wallet_secret()
         finally:
+            CLEANING['active'] = True
             cleanup_errors = []
+            cleanup_pending = False
             if self.provision:
                 try:
+                    # The undo and the administrator's revocation need the API: a port-forward that
+                    # died takes them with it unless it is opened again.
+                    if self.forward is None or self.forward.poll() is not None:
+                        self.connect()
                     self.provision.cleanup()
                 except Exception as error:
-                    cleanup_errors.append(str(error))
+                    cleanup_errors.append(safe(error))
+                    cleanup_pending = self.provision.root is not None
             if self.modified:
                 try:
                     cm = self.get('configmap', 'ztd-openbao-config')
@@ -818,6 +914,12 @@ class Cluster:
                         raise RuntimeError('unexpected concurrent configuration change; refusing overwrite')
                     if self.restart_attempted:
                         self.restart()
+                    if cleanup_pending:
+                        # The administrator is still alive: once more, over the new connection.
+                        self.provision.cleanup()
+                        cleanup_pending = False
+                        cleanup_errors.clear()
+                        self.record.event('cleanup-completed-on-second-attempt')
                     cm = self.get('configmap', 'ztd-openbao-config')
                     if hashlib.sha256(cm['data'][self.plan['field']].encode()).hexdigest() != self.plan['beforeSHA256']:
                         raise RuntimeError('original configuration hash not restored')
@@ -837,12 +939,25 @@ class Cluster:
                     self.record.event('original-configuration-health-and-endpoint-restored')
                     self.modified = False
                 except Exception as error:
-                    cleanup_errors.append(str(error))
+                    cleanup_errors.append(safe(error))
             self.disconnect()
             self.share = self.verify_token = None
             if cleanup_errors:
                 self.record.event('restoration-or-revocation-unverified', failures=cleanup_errors)
                 raise RuntimeError('manual recovery required; see safe residual-state record')
+
+
+# A closed terminal or a dropped session must not end a run with the listener open and the
+# administrator alive: the signal becomes an error, so the run's own cleanup happens. Once the
+# cleanup has begun, further signals are ignored.
+CLEANING = {'active': False}
+
+
+def interrupted(signum, frame):
+    if CLEANING['active']:
+        return
+    CLEANING['active'] = True
+    raise RuntimeError('interrupted by signal ' + str(signum))
 
 
 def temporary_config(before):
@@ -874,16 +989,26 @@ def plan(args, record):
     restore = [{'op': 'test', 'path': '/metadata/uid', 'value': cm['metadata']['uid']},
         {'op': 'test', 'path': path, 'value': temporary},
         {'op': 'replace', 'path': path, 'value': before}]
-    args.plan.mkdir(mode=0o700, parents=True)
+    # Written beside its place and moved there whole: a plan directory is complete or absent.
+    args.plan.parent.mkdir(parents=True, exist_ok=True)
+    partial = args.plan.with_name(args.plan.name + '.partial-' + uuid.uuid4().hex[:8])
+    partial.mkdir(mode=0o700)
     files = {}
-    for name, patch in (('enable.patch.json', enable), ('restore.patch.json', restore)):
-        text = json.dumps(patch, indent=2) + '\n'
-        (args.plan / name).write_text(text)
-        files[name] = hashlib.sha256(text.encode()).hexdigest()
     sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
-    (args.plan / 'manifest.json').write_text(json.dumps({'clusterUID': UID, 'field': CONFIG_FIELD,
-        'configMapUID': cm['metadata']['uid'], 'resourceVersion': cm['metadata']['resourceVersion'],
-        'beforeSHA256': sha(before), 'temporarySHA256': sha(temporary), 'patchFiles': files}, indent=2) + '\n')
+    try:
+        for name, patch in (('enable.patch.json', enable), ('restore.patch.json', restore)):
+            text = json.dumps(patch, indent=2) + '\n'
+            (partial / name).write_text(text)
+            files[name] = sha(text)
+        (partial / 'manifest.json').write_text(json.dumps({'clusterUID': UID, 'field': CONFIG_FIELD,
+            'configMapUID': cm['metadata']['uid'], 'resourceVersion': cm['metadata']['resourceVersion'],
+            'beforeSHA256': sha(before), 'temporarySHA256': sha(temporary), 'patchFiles': files}, indent=2) + '\n')
+        if args.plan.exists():
+            raise RuntimeError('the plan directory already exists; refusing to overwrite a reviewed plan')
+        os.rename(partial, args.plan)
+    except BaseException:
+        shutil.rmtree(partial, ignore_errors=True)
+        raise
     record.event('plan-written', plan=str(args.plan), resourceVersion=cm['metadata']['resourceVersion'],
         beforeSHA256=sha(before), temporarySHA256=sha(temporary), patchFiles=files)
 
@@ -891,9 +1016,10 @@ def plan(args, record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['self-test', 'plan', 'run'])
-    parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--private-dir', type=Path)
-    parser.add_argument('--plan', type=Path)
+    parser.add_argument('--out', type=Path, required=True, help='the record directory; must not exist')
+    parser.add_argument('--private-dir', type=Path, help='run: the directory for private residual state; must not exist')
+    parser.add_argument('--plan', type=Path,
+        help='plan: the directory to write, which must not exist; run: the reviewed plan directory to read')
     parser.add_argument('--kubectl', type=Path)
     parser.add_argument('--kubeconfig', type=Path)
     parser.add_argument('--approved-zone-b-recovery', action='store_true')
@@ -904,6 +1030,13 @@ def main():
     parser.add_argument('--wallet-service-token', action='store_true',
         help="issue the OCM wallet's service token: its two engines, policy, periodic token and Secret")
     args = parser.parse_args()
+    modes = [flag for flag, on in (('--tokens-only', args.tokens_only),
+        ('--configure-kubernetes-auth', args.configure_kubernetes_auth),
+        ('--wallet-service-token', args.wallet_service_token)) if on]
+    if modes and args.action != 'run':
+        parser.error(modes[0] + ' is a mode of run; ' + args.action + ' takes none')
+    if args.out.exists():
+        parser.error('the record directory already exists; refusing to overwrite a record')
     if sum([args.tokens_only, args.configure_kubernetes_auth, args.wallet_service_token]) > 1:
         parser.error('--tokens-only, --configure-kubernetes-auth and --wallet-service-token are exclusive')
     if args.action == 'plan':
@@ -917,7 +1050,9 @@ def main():
         if args.private_dir.exists():
             parser.error('private output already exists; refusing credential overwrite')
         args.private_dir.mkdir(mode=0o700, parents=True)
-    record = Record(args.out, args.action)
+    record = Record(args.out, args.action, modes[0] if modes else None)
+    for number in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(number, interrupted)
     try:
         if args.action == 'self-test':
             self_test(args, record)
@@ -929,7 +1064,7 @@ def main():
         return 0
     except Exception as error:
         # Deliberately do not print exception tracebacks, private data or HTTP bodies.
-        record.event('operation-failed', error=str(error) if isinstance(error, RuntimeError) else type(error).__name__)
+        record.event('operation-failed', error=safe(error))
         record.finish(False)
         return 1
 

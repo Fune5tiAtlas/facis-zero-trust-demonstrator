@@ -1,6 +1,6 @@
 # Applied by the OpenBao owner. The text below, without these comment lines, is what the ztd-openbao
 # chart renders for a service token of the engine ocm/zone-b (its helper ztd-openbao.servicePolicy);
-# the first 16 hex digits of its SHA-256 are what the chart's verification compares.
+# the first 16 hex digits of its SHA-256 are what the chart's bootstrap compares.
 path "sys/mounts" { capabilities = ["read"] }
 path "sys/mounts/ocm/zone-b/tune" { capabilities = ["read"] }
 path "ocm/zone-b/keys" { capabilities = ["list"] }
