@@ -63,6 +63,12 @@
 # the zone as it is, without verifying it again: it says what the Secret records (zone, signing time,
 # end of validity), and stops before ztd-estserver when the Secret or the metadata ConfigMap is
 # missing, cannot be read, was delivered for another zone, or its material has expired.
+#     ztd-tcr      tcr.namespace    only when the zone file sets tcr.install (participant role): the
+#                                zone's TRAIN Trust Content Resolver (deployment/helm/tcr), from
+#                                tcr.values, in the management plane (tcr.namespace must be its
+#                                namespace: the destination of the lane atls-gateway-to-tcr), before
+#                                the gateway; while it is installed, a gateway whose train check is on
+#                                must ask it, at http://tcr.<tcr.namespace>.svc.cluster.local:<port>
 #     ztd-atls-gateway  atlsGateway.namespace  only when the zone file sets atlsGateway.install
 #                                (participant role): the attested-channel gateway, its roles, policies
 #                                and startup check (deployment/helm/atls-gateway), from
@@ -331,6 +337,27 @@ PY
   if [ "$ROLE" = participant ] && [ "$(zone_fact cmcd.install)" = true ]; then
     STEPS+=("ztd-cmcd|=cmcd.namespace|cmcd|cmcd||")
   fi
+  # The zone's TRAIN resolver, before the gateway whose train check asks it. The lane
+  # atls-gateway-to-tcr ends in the management plane, so the resolver goes there and nowhere else; and
+  # a gateway that checks TRAIN in a zone that installs the resolver asks this one, by its Service:
+  # another origin would install, and every handshake would then be refused as TRAIN unreachable.
+  if [ "$ROLE" = participant ] && [ "$(zone_fact tcr.install)" = true ]; then
+    local tcr_check
+    tcr_check=$(zone_py <<'PY'
+doc = zone_doc()
+ns, mgmt = fact(doc, "tcr.namespace") or "", fact(doc, "planes.management.namespace") or ""
+port = (fact(doc, "tcr.values") or {}).get("port") or 8087
+origin = f"http://tcr.{ns}.svc.cluster.local:{port}"
+train = (fact(doc, "atlsGateway.values") or {}).get("train") or {}
+if ns != mgmt:
+    print(f"tcr.namespace ({ns}) must be the management plane's namespace ({mgmt}): the lane atls-gateway-to-tcr ends there, and the mesh would refuse every resolution")
+elif train.get("enabled") is True and str(train.get("tcr") or "").rstrip("/") != origin:
+    print(f"atlsGateway.values.train.tcr is \"{train.get('tcr') or ''}\", but the zone's resolver answers at {origin} (tcr.namespace, tcr.values.port): every handshake would be refused as TRAIN unreachable")
+PY
+    ) || exit 1
+    [ -z "$tcr_check" ] || die "$tcr_check"
+    STEPS+=("ztd-tcr|=tcr.namespace|tcr|tcr||")
+  fi
   if [ "$ROLE" = participant ] && [ "$(zone_fact atlsGateway.install)" = true ]; then
     STEPS+=("ztd-atls-gateway|=atlsGateway.namespace|atls-gateway|atls-gateway|trustDomain=zone.trustDomain|")
   fi
@@ -523,6 +550,7 @@ chart_label() {
     estserver) echo "deployment/helm/estserver" ;;
     cmcd) echo "deployment/helm/cmcd" ;;
     atls-gateway) echo "deployment/helm/atls-gateway" ;;
+    tcr) echo "deployment/helm/tcr" ;;
     spire-crds) echo "spire-crds $SPIRE_CRDS_VERSION" ;;
     spire) echo "spire $SPIRE_VERSION" ;;
     istio-base) echo "base $ISTIO_VERSION" ;;
@@ -626,6 +654,7 @@ chart_path() {
     estserver) echo "$REPO/deployment/helm/estserver" ;;
     cmcd) echo "$REPO/deployment/helm/cmcd" ;;
     atls-gateway) echo "$REPO/deployment/helm/atls-gateway" ;;
+    tcr) echo "$REPO/deployment/helm/tcr" ;;
     spire-crds) fetch_spire_chart spire-crds "$SPIRE_CRDS_VERSION" "$SPIRE_CRDS_SHA256" ;;
     spire) fetch_spire_chart spire "$SPIRE_VERSION" "$SPIRE_SHA256" ;;
     istio-base) echo "$(fetch_istio)/base" ;;
@@ -660,6 +689,28 @@ merged_values() {
 yaml.safe_dump(fact(zone_doc(), "guard.values") or {}, open(ARGS[0], "w"), sort_keys=False)
 PY
     merged_values "$1" "$work/$1.guard-values.yaml" "$3" "$4"
+    return
+  fi
+  if [ "$2" = tcr ]; then
+    # The resolver's values, and the resolvers it asks (dns.hosts) when they do not give them: the
+    # cluster DNS Service's address, read from the zone's cluster, so that no cluster address is kept
+    # in the zone file. The Service is the one whose pods the resolver's egress rule names (kube-system,
+    # k8s-app=kube-dns, the chart's egress.dns default); it must return DNSSEC records.
+    local dns_ip=""
+    if [ -z "$(zone_py <<'PY'
+print(" ".join(((fact(zone_doc(), "tcr.values") or {}).get("dns") or {}).get("hosts") or []))
+PY
+    )" ]; then
+      dns_ip=$(kctx -n kube-system get service kube-dns -o jsonpath='{.spec.clusterIP}' 2>"$work/$1.dns.err") && [ -n "$dns_ip" ] \
+        || die "tcr.values.dns.hosts is empty and the cluster DNS Service kube-system/kube-dns could not be read from $KUBE_CONTEXT ($(head -1 "$work/$1.dns.err")): give the resolvers in the zone file or a context that reaches the zone"
+    fi
+    zone_py "$work/$1.tcr-values.yaml" "$dns_ip" <<'PY'
+values = dict(fact(zone_doc(), "tcr.values") or {})
+if ARGS[1]:
+    values["dns"] = dict(values.get("dns") or {}, hosts=[ARGS[1]])
+yaml.safe_dump(values, open(ARGS[0], "w"), sort_keys=False)
+PY
+    merged_values "$1" "$work/$1.tcr-values.yaml" "$3" "$4"
     return
   fi
   if [ "$2" = cmcd ] || [ "$2" = estserver ]; then

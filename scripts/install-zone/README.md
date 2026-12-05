@@ -43,7 +43,10 @@ kubectl's error. The umbrella's release namespace is exempt only when the umbrel
 the zone's client certificate, the Secret `ztd-telemetry-client` in `ztd-otel-node` and the management
 namespace, which the demonstrator role's step `telemetry-client-certs` creates. `install` stops before
 `otel-node` when that Secret is missing, says so and prints the command; the releases before it stay
-installed. The attester (`ztd-cmcd`, when the zone file installs it) fetches its signed metadata
+installed. The zone's TRAIN resolver (`ztd-tcr`, when the zone file sets `tcr.install`) goes into the
+management plane before the attested gateway; its resolvers (`dns.hosts`), when the zone file gives
+none, are the cluster DNS Service's address read from the zone, and a gateway whose `train` check is on
+must ask it by its Service, or the run is refused (`tcr_test.sh`). The attester (`ztd-cmcd`, when the zone file installs it) fetches its signed metadata
 from the zone's enrolment server (`ztd-estserver`, which a zone file that installs the attester must
 install too, in the same namespace, before it). Both run over what the step **`attestation-material`**
 (also a command of its own) writes: it verifies the zone's directory under `ATTESTATION_MATERIAL`

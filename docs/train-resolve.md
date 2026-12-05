@@ -122,6 +122,7 @@ bounded (1024 entries); both are safety bounds, a zone talks to a handful of pee
 | `go test ./internal/connectorgateway ./cmd/connector-gateway` | the `gateway` job of `atls-gateway.yml` | the gateway's adapter and `train` block: every refusal with its code and the outcome kept for the record, a block the gateway cannot honour refused before anything is recorded, and the order inside a real handshake: the test attesters present no container measurement, so the peer is refused as a mismatch after the attestation verdict and before TRAIN is asked, with the code, the cause and the peer in the ingress's record and nothing at the upstream |
 | `scripts/train-resolve/resolve_test.sh` | the `TRAIN resolution at the handshake` job of the CI workflow, every pull request; seconds | the publisher's real entries in the TSPA stand-in, read through the resolver stand-in: accepted, from the cache, mismatch, no measurement, unknown zone, not published, zero values, a rolling update accepted on both versions and pruned, a removal refused within a short TTL and never before the deletion, an unverified credential, a resolver failing or down; no secret in any output |
 | `scripts/verify-atls-gateway/train-tamper.sh` | locally, on the kept clusters of `scripts/verify-atls-gateway/verify.sh --kind`; [record](evidences/atls-train-tamper-kind-2026-12-04/README.md) | inside real handshakes on two kind zones, with the TSPA and resolver stand-ins as a pod under the lane `atls-gateway-to-tcr`: zone B's gateway accepted by both of zone A's roles with the `TemplateHash` of `deployment/attestation/zone-b.json` published (the value the gateway extracted from the attester's evidence), refused with `CHAN-MEASUREMENT-MISMATCH` in both directions after the published set was replaced, nothing at the upstream, and accepted again after the restore; a 10 s cache window |
+| `scripts/train-resolve/zone-read.sh` | locally, against a zone, with the zone's kubectl context; reads only; [record, zone B](evidences/train-read-zone-b-2026-12-05/README.md) | on the zones (see "On the zones" below): the zone's real resolver, from the zone's network, through the gateway's verifier with the DID configuration check required, accepts the peer zone's gateway with the measurement the repository records for it, from the cache the second time, and refuses a measurement of another gateway, none, an unpublished identity and an unknown zone, each with its code |
 | `scripts/verify-train-resolve/verify.sh` | `train-publish.yml` on kind (the TSPA image cached per upstream commit); locally, [`evidence.md`](../scripts/verify-train-resolve/evidence.md) is the last run | against upstream's real TSPA and real zone manager: the zones' PTR records walked, the publisher's entry under the peer's identity, every verdict with its code, the removal refused within the real 300 s window and never before the deletion, an issuer's entry found and refused as carrying no measurement, the resolver down, failing or unable to verify the credential |
 
 What the proofs do not show: an acceptance through the real Trust Content Resolver (the proofs above
@@ -132,6 +133,27 @@ yet publish what a TCR needs to reach its list:
 [record](evidences/tcr-source-build-2026-12-02/README.md)), and the handshake itself: the probe hands the verifier the peer's identity and measurement as the channel
 would, it does not extract them from an attester's result. The handshake is covered on kind by
 `train-tamper.sh`, through the stand-ins only.
+
+## On the zones
+
+Each participant zone runs its own resolver, release `ztd-tcr` in the management plane
+([deployment/helm/tcr](../deployment/helm/tcr/README.md)), which the zone files install
+(`tcr.install`) and which the gateway's `train` block asks at
+`http://tcr.ztd-mgmt.svc.cluster.local:8087` over the lane `atls-gateway-to-tcr`. Both zone files turn
+the check on for both roles, with `requireDidVerified`: zone A's gateways verify zone B's gateway, and
+zone B's verify zone A's, each through its own zone's resolver, so a zone never depends on the other
+zone's resolver to decide about it. The resolver reads only: DNS (DNSSEC-validated from the root),
+the TSPA's DID document and the trust-list credential; the writer is elsewhere
+([TRAIN publication](train-publish.md)).
+
+| Zone | Resolver | Read proven |
+|---|---|---|
+| B | running since 2 Dec 2026 (release v0.1.0-rc.2 image) | 5 Dec 2026: zone A's gateway accepted with its recorded measurement, the four refusals with their codes ([record](evidences/train-read-zone-b-2026-12-05/README.md)) |
+| A | in the zone file, not installed yet | after its install: `KUBE_CONTEXT=<zone A> ZONE=a scripts/train-resolve/zone-read.sh --out <dir>` |
+
+`zone-read.sh` reaches the resolver through a port-forward and runs the verifier on the operator's
+workstation: it proves what the zone's resolver answers from inside the zone, not the lane from the
+gateway through the mesh, which the rollout of the gateways exercises.
 
 ## Status
 

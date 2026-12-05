@@ -606,6 +606,12 @@ jobs:
       - name: Refuse a namespace nobody creates
         run: scripts/install-zone/gateway-namespace_test.sh
 
+      # The zone's TRAIN resolver (release ztd-tcr) as the installer renders it from zone A's and zone
+      # B's files: in the management plane, its resolvers read from the cluster DNS Service, and refused
+      # when its namespace or the gateway's train origin would not meet the lane. Stub kubectl, no cluster.
+      - name: Render the zones' TRAIN resolver
+        run: scripts/install-zone/tcr_test.sh
+
       # The umbrella's admission release, rendered the way the zone installer installs it: the kind
       # zone with admission.install and the provider settings of ci/admission-values.yaml. Release
       # gatekeeper must carry Gatekeeper with both webhooks scoped by the ztd-webhook-scope

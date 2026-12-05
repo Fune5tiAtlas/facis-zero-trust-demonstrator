@@ -460,6 +460,14 @@ committed:
 | B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `externalTrafficPolicy: Local` with one ingress pod on every node (`ingress.perNode`); `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`, which the zone gateway then checks; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released (the IP subject alternative name of that address is dropped at the certificate's next reissue) |
 | A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
 
+Each zone's gateway checks the peer against TRAIN inside the handshake: both zone files turn its
+`train` check on, asking the zone's own TRAIN resolver, release `ztd-tcr` in `ztd-mgmt`
+([deployment/helm/tcr](../../deployment/helm/tcr/README.md)), which both zone files install
+(`scripts/install-zone/install.sh install ztd-tcr`). Zone B runs it since 2 Dec 2026; zone A installs it
+before step 3. Before step 2, each zone's resolver is asked for the other zone's gateway, through the
+gateway's own verifier, and must accept the published measurement and refuse an unpublished identity
+and an unknown zone ([docs/train-resolve.md](../train-resolve.md), "On the zones").
+
 The order, agreed with the attested gateway's owner:
 
 1. Zone B reissues `ztd-edge-tls` with the DNS subject alternative name
