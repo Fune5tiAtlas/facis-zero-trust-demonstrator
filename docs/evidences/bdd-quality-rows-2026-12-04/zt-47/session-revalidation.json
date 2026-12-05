@@ -1,0 +1,90 @@
+{
+  "interval": "12s",
+  "interval_seconds": 12,
+  "served_while_verified": 71,
+  "tokens": [
+    {
+      "verified_at": "2026-12-04T13:38:58Z",
+      "issued_at": "2026-12-04T13:38:58Z",
+      "expires_at": "2026-12-04T13:39:10Z"
+    },
+    {
+      "verified_at": "2026-12-04T13:39:07Z",
+      "issued_at": "2026-12-04T13:39:07Z",
+      "expires_at": "2026-12-04T13:39:19Z"
+    },
+    {
+      "verified_at": "2026-12-04T13:39:16Z",
+      "issued_at": "2026-12-04T13:39:16Z",
+      "expires_at": "2026-12-04T13:39:28Z"
+    },
+    {
+      "verified_at": "2026-12-04T13:39:25Z",
+      "issued_at": "2026-12-04T13:39:25Z",
+      "expires_at": "2026-12-04T13:39:37Z"
+    }
+  ],
+  "revoked_at": "2026-12-04T13:39:34.32358Z",
+  "last_verified_at": "2026-12-04T13:39:25Z",
+  "access_ends_at": "2026-12-04T13:39:37Z",
+  "after_revocation": [
+    {
+      "sent_at": "2026-12-04T13:39:34.32358Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-04T13:39:34.95115Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-04T13:39:35.452728Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-04T13:39:35.954353Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-04T13:39:36.456851Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-04T13:39:36.95876Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-04T13:39:37.460886Z",
+      "status": 502,
+      "data": false
+    },
+    {
+      "sent_at": "2026-12-04T13:39:37.961921Z",
+      "status": 502,
+      "data": false
+    },
+    {
+      "sent_at": "2026-12-04T13:39:38.463092Z",
+      "status": 502,
+      "data": false
+    }
+  ],
+  "revoked_renewals": [
+    {
+      "status": 400,
+      "reason": "CRED-OUTCOME-NOT-VERIFIED",
+      "token_issued": false
+    }
+  ],
+  "direct_token": {
+    "expires_at": "2026-12-04T13:39:51Z",
+    "status_before_expiry": 200,
+    "status_after_expiry": 401,
+    "reason_after_expiry": "token_expired"
+  }
+}

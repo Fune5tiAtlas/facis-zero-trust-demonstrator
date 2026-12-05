@@ -111,6 +111,52 @@ func (g *grantRecorder) all() []exchange {
 	return append([]exchange(nil), g.exchanges...)
 }
 
+// sessionRecord is what one run of TestSessionRevalidation observed, written to the file named by
+// SESSION_REVALIDATION_RECORD when it is set. It holds times, statuses and reason codes only: no
+// token, proof or secret.
+type sessionRecord struct {
+	Interval        string  `json:"interval"`
+	IntervalSeconds float64 `json:"interval_seconds"`
+	// ServedWhileVerified counts the requests of the first three intervals, every one served with data.
+	ServedWhileVerified int `json:"served_while_verified"`
+	// Tokens are the tokens the Resource saw in those intervals, in the order of their first use.
+	Tokens         []tokenLife `json:"tokens"`
+	RevokedAt      time.Time   `json:"revoked_at"`
+	LastVerifiedAt time.Time   `json:"last_verified_at"`
+	AccessEndsAt   time.Time   `json:"access_ends_at"`
+	// AfterRevocation is every request sent once the verifier answered revoked.
+	AfterRevocation []sessionRequest `json:"after_revocation"`
+	// RevokedRenewals are the Participant's own grants that presented a revoked outcome.
+	RevokedRenewals []revokedRenewal `json:"revoked_renewals"`
+	Direct          directToken      `json:"direct_token"`
+}
+
+type tokenLife struct {
+	VerifiedAt time.Time `json:"verified_at"`
+	IssuedAt   time.Time `json:"issued_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+}
+
+type sessionRequest struct {
+	SentAt time.Time `json:"sent_at"`
+	Status int       `json:"status"`
+	Data   bool      `json:"data"`
+}
+
+type revokedRenewal struct {
+	Status      int    `json:"status"`
+	Reason      string `json:"reason"`
+	TokenIssued bool   `json:"token_issued"`
+}
+
+// directToken is a token used at the Resource with a fresh proof before and after its expiry.
+type directToken struct {
+	ExpiresAt          time.Time `json:"expires_at"`
+	StatusBeforeExpiry int       `json:"status_before_expiry"`
+	StatusAfterExpiry  int       `json:"status_after_expiry"`
+	ReasonAfterExpiry  string    `json:"reason_after_expiry"`
+}
+
 // TestSessionRevalidation runs a Participant's session against the real connector with a short
 // re-validation interval (the access-token lifespan) and the real Protected Resource verifier.
 // While the credential verifies, the session goes on across several intervals, each interval a new
@@ -121,13 +167,15 @@ func (g *grantRecorder) all() []exchange {
 //
 // The verifier is the fixture signer: the test proves the enforcement of the interval, not a real
 // source of credential status. The Participant calls the Resource directly; the guard's per-request
-// policy decision is not on this path.
+// policy decision is not on this path. With SESSION_REVALIDATION_RECORD set, what the run observed is
+// written to that file.
 func TestSessionRevalidation(t *testing.T) {
 	addr, token := os.Getenv("TRANSIT_TEST_ADDR"), os.Getenv("TRANSIT_TEST_TOKEN")
 	if addr == "" || token == "" {
 		t.Skip("TRANSIT_TEST_ADDR and TRANSIT_TEST_TOKEN not set")
 	}
 	const interval = 12 * time.Second
+	record := sessionRecord{Interval: interval.String(), IntervalSeconds: interval.Seconds()}
 	dsn := pgtest.MigratedURL(t, "revalidation")
 
 	verifierKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -210,6 +258,7 @@ func TestSessionRevalidation(t *testing.T) {
 		if _, status, data := call(); status != http.StatusOK || !data {
 			t.Fatalf("a request was refused while the credential verified: %d\nparticipant logs:\n%s\nresource logs:\n%s", status, plogs.String(), resourceLogs.String())
 		}
+		record.ServedWhileVerified++
 		time.Sleep(500 * time.Millisecond)
 	}
 	// Every token the Resource saw, with the verification of the outcome it was granted on.
@@ -235,6 +284,7 @@ func TestSessionRevalidation(t *testing.T) {
 			t.Fatal(err)
 		}
 		iat, exp := time.Unix(claims.Iat, 0), time.Unix(claims.Exp, 0)
+		record.Tokens = append(record.Tokens, tokenLife{VerifiedAt: verified.UTC(), IssuedAt: iat.UTC(), ExpiresAt: exp.UTC()})
 		if exp.Sub(iat) > interval || exp.After(verified.Add(interval)) {
 			t.Errorf("a token lives from %s to %s; the interval is %s from its verification at %s", iat, exp, interval, verified)
 		}
@@ -246,6 +296,7 @@ func TestSessionRevalidation(t *testing.T) {
 	// The credential is revoked. Requests go on; access ends by itself, at the latest one interval
 	// after the last verification a token was granted on.
 	outcomes.revoked.Store(true)
+	record.RevokedAt = time.Now().UTC()
 	var lastVerified time.Time
 	for _, e := range grants.all() {
 		if e.status == http.StatusOK && e.verifiedAt.After(lastVerified) {
@@ -253,12 +304,14 @@ func TestSessionRevalidation(t *testing.T) {
 		}
 	}
 	accessEnds := lastVerified.Add(interval)
+	record.LastVerifiedAt, record.AccessEndsAt = lastVerified.UTC(), accessEnds.UTC()
 	refused := 0
 	for refused < 3 {
 		if time.Now().After(accessEnds.Add(40 * time.Second)) {
 			t.Fatalf("only %d requests were sent after access ended at %s", refused, accessEnds)
 		}
 		sent, status, data := call()
+		record.AfterRevocation = append(record.AfterRevocation, sessionRequest{SentAt: sent.UTC(), Status: status, Data: data})
 		if !sent.Before(accessEnds) {
 			if status == http.StatusOK || data {
 				t.Fatalf("a request sent at %s, after access ended at %s, was served", sent, accessEnds)
@@ -271,6 +324,7 @@ func TestSessionRevalidation(t *testing.T) {
 	automatic := false
 	for _, e := range grants.all() {
 		if e.outcomeStatus == "revoked" {
+			record.RevokedRenewals = append(record.RevokedRenewals, revokedRenewal{Status: e.status, Reason: e.reason, TokenIssued: e.accessToken != ""})
 			if e.status != http.StatusBadRequest || e.reason != "CRED-OUTCOME-NOT-VERIFIED" || e.accessToken != "" {
 				t.Fatalf("a revoked outcome was answered %d %q", e.status, e.reason)
 			}
@@ -341,16 +395,30 @@ func TestSessionRevalidation(t *testing.T) {
 		_ = json.NewDecoder(resp.Body).Decode(&body)
 		return resp.StatusCode, len(body.SafeData) > 0
 	}
-	if status, data := direct(); status != http.StatusOK || !data {
+	status, data := direct()
+	if status != http.StatusOK || !data {
 		t.Fatalf("the token was refused before its expiry: %d", status)
 	}
+	record.Direct = directToken{ExpiresAt: time.Unix(claims.Exp, 0).UTC(), StatusBeforeExpiry: status}
 	time.Sleep(time.Until(time.Unix(claims.Exp, 0)) + 100*time.Millisecond)
 	before := strings.Count(resourceLogs.String(), `"reasonCode":"token_expired"`)
-	if status, data := direct(); status != http.StatusUnauthorized || data {
+	status, data = direct()
+	if status != http.StatusUnauthorized || data {
 		t.Fatalf("the token was answered with %d after its expiry", status)
 	}
 	if strings.Count(resourceLogs.String(), `"reasonCode":"token_expired"`) != before+1 {
 		t.Fatalf("the refusal after the expiry was not for the expiry:\n%s", resourceLogs.String())
+	}
+	record.Direct.StatusAfterExpiry, record.Direct.ReasonAfterExpiry = status, "token_expired"
+
+	if path := os.Getenv("SESSION_REVALIDATION_RECORD"); path != "" {
+		raw, err := json.MarshalIndent(record, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(raw, '\n'), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

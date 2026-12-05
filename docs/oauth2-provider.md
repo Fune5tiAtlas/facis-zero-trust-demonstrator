@@ -317,7 +317,9 @@ answering `revoked`, the Participant's own renewal is refused with `CRED-OUTCOME
 every request sent from one interval after the last granted verification is refused without data,
 with no action. A token used directly at the Resource after its `exp`, with a fresh proof, is refused
 `token_expired`. The connector's tests cover the deadline arithmetic and its refusal inside the
-transaction and after signing.
+transaction and after signing. With `SESSION_REVALIDATION_RECORD` naming a file, the test writes what
+the run observed to it (times, statuses and reason codes; no token): the Annex A row ZT-47 is decided
+from that record ([run of 4 Dec](evidences/bdd-quality-rows-2026-12-04/README.md)).
 
 What it does not show: the verifier is the fixture signer (`internal/if03/if03fixture`), so this is
 the enforcement of the interval, not a real source of credential status, and the Annex row for

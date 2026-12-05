@@ -266,6 +266,8 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	registerTenantRows(ctx, dryRun)
 	registerMicroSegmentationRows(ctx, dryRun)
 	registerRevocationAndResourceRows(ctx, dryRun)
+	registerSessionRevalidationRow(ctx, dryRun)
+	registerLeastPrivilegeRow(ctx, dryRun)
 	registerDependencyRows(ctx, dryRun)
 	registerAPIDockProofs(ctx, dryRun)
 	registerObservabilityProof(ctx, dryRun)
