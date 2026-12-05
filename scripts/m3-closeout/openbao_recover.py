@@ -28,6 +28,34 @@ KUBE_AUDIENCE = 'openbao'
 KUBE_TTL_SECONDS = 3600
 KUBE_CONFIG = {'kubernetes_host': 'https://kubernetes.default.svc'}
 REPO = Path(__file__).resolve().parents[2]
+# The OCM wallet's service token: what the ztd-openbao chart's bootstrap issues for an entry of
+# bootstrap.serviceTokens (name ocm-wallet, transitMount ocm/zone-b) while it holds a root token.
+# Here the temporary administrator does it, so no root token passes through the bootstrap Secret.
+WALLET_NAMESPACE = 'ztd-mgmt'
+WALLET_MOUNTS = ('ocm/zone-b', 'ocm/zone-b-storage')
+WALLET_POLICY = 'ztd-svc-ocm-wallet'
+WALLET_SECRET = 'ztd-openbao-ocm-wallet'
+WALLET_PERIOD = '768h'
+WALLET_PERIOD_SECONDS = 768 * 3600
+CONFIG_FIELD = 'extraconfig-from-values.hcl'
+LISTENER = 'listener "tcp" {'
+LISTENER_OPTION = 'disable_unauthed_generate_root_endpoints'
+
+
+def wallet_policy():
+    """The reviewed policy text as the chart renders it (comment lines of the file left out)."""
+    lines = (REPO / 'deployment/m3/openbao-ocm-wallet.hcl').read_text().splitlines()
+    return '\n'.join(line for line in lines if not line.startswith('#'))
+
+
+def wallet_policy_hash():
+    """What the chart records and compares: the first 16 hex digits of the text's SHA-256."""
+    return hashlib.sha256(wallet_policy().encode()).hexdigest()[:16]
+
+
+def wallet_policy_document():
+    """What the chart's bootstrap writes to OpenBao: the lines joined by one blank."""
+    return wallet_policy().replace('\n', ' ')
 
 
 def now():
@@ -118,10 +146,18 @@ def kube_role(role):
 
 
 class Provision:
-    def __init__(self, api, share, private, record, tokens_only=False, kube_auth=False):
+    def __init__(self, api, share, private, record, tokens_only=False, kube_auth=False, wallet=False,
+                 store=None, unstore=None):
         self.api, self.share, self.private, self.record = api, share, private, record
         self.tokens_only = tokens_only
         self.kube_auth = kube_auth
+        # wallet: issue the OCM wallet's service token. store(token, policy hash) puts it where the
+        # wallet reads it (the Secret) and unstore() takes it away again; the token is never written
+        # to a file or a record.
+        self.wallet, self.store, self.unstore = wallet, store, unstore
+        self.wallet_token = None
+        self.created_mounts = []
+        self.stored = False
         self.auth_enabled = False
         self.roles_written = []
         self.root = None
@@ -137,6 +173,7 @@ class Provision:
             'createdKeys': self.created_keys, 'createdPolicies': self.policies,
             'tokenAccessors': self.accessors, 'attemptNonce': self.nonce,
             'kubernetesAuthEnabled': self.auth_enabled, 'kubernetesRoles': self.roles_written,
+            'createdMounts': self.created_mounts, 'walletSecretStored': self.stored,
         }, indent=2) + '\n')
 
     def generate(self):
@@ -171,6 +208,10 @@ class Provision:
                 raise RuntimeError('required existing mount differs: ' + mount)
         if self.kube_auth:
             self.configure_kubernetes_auth()
+            self.success = True
+            return
+        if self.wallet:
+            self.wallet_service_token()
             self.success = True
             return
         # Check every name before creating anything; never overwrite a pre-existing owner.
@@ -209,6 +250,79 @@ class Provision:
                 renewable=auth['renewable'], leaseDuration=auth['lease_duration'], maximumLifetimeHours=168)
         self.verify()
         self.success = True
+
+    def wallet_service_token(self):
+        # Check every name before creating anything; never take over an engine or a policy that exists.
+        for mount in WALLET_MOUNTS:
+            status, _ = self.api.call('GET', 'sys/mounts/' + mount, token=self.root, accepted=(200, 400, 404))
+            if status == 200:
+                raise RuntimeError('refusing pre-existing engine: ' + mount)
+        status, _ = self.api.call('GET', 'sys/policies/acl/' + WALLET_POLICY, token=self.root, accepted=(200, 404))
+        if status == 200:
+            raise RuntimeError('refusing pre-existing policy: ' + WALLET_POLICY)
+        for mount in WALLET_MOUNTS:
+            self.api.call('POST', 'sys/mounts/' + mount, {'type': 'transit'}, self.root)
+            self.created_mounts.append(mount)
+            self.checkpoint()
+        self.api.call('PUT', 'sys/policies/acl/' + WALLET_POLICY, {'policy': wallet_policy_document()}, self.root)
+        self.policies.append(WALLET_POLICY)
+        self.checkpoint()
+        _, response = self.api.call('POST', 'auth/token/create-orphan', {
+            'policies': [WALLET_POLICY], 'period': WALLET_PERIOD, 'display_name': WALLET_POLICY,
+            'no_default_policy': True,
+        }, self.root)
+        auth = response['auth']
+        self.wallet_token, self.accessors['ocm-wallet'] = auth['client_token'], auth['accessor']
+        self.checkpoint()
+        self.store(self.wallet_token, wallet_policy_hash())
+        self.stored = True
+        self.checkpoint()
+        self.record.event('wallet-service-token-issued', engines=list(WALLET_MOUNTS), policy=WALLET_POLICY,
+            policySha256=wallet_policy_hash(), secret=WALLET_NAMESPACE + '/' + WALLET_SECRET, period=WALLET_PERIOD,
+            renewable=auth['renewable'])
+        self.verify_wallet_objects()
+        self.verify_wallet()
+
+    def verify_wallet_objects(self):
+        # With the administrator: the engines and the policy are what was asked for.
+        for mount in WALLET_MOUNTS:
+            _, response = self.api.call('GET', 'sys/mounts/' + mount, token=self.root)
+            if response.get('data', response).get('type') != 'transit':
+                raise RuntimeError('engine is not transit: ' + mount)
+        _, body = self.api.call('GET', 'sys/policies/acl/' + WALLET_POLICY, token=self.root)
+        if body.get('data', body).get('policy') != wallet_policy_document():
+            raise RuntimeError('stored policy differs from the reviewed text: ' + WALLET_POLICY)
+
+    def verify_wallet(self):
+        # With the token itself, so it also runs once the administrator is gone: what it is, what it
+        # may and may not do, and one renewal (nothing else renews it until the wallet's own job runs).
+        token = self.wallet_token
+        _, lookup = self.api.call('GET', 'auth/token/lookup-self', token=token)
+        data = lookup['data']
+        if data.get('policies') != [WALLET_POLICY] or not data.get('orphan'):
+            raise RuntimeError('unexpected service token policy or parent')
+        if data.get('period') != WALLET_PERIOD_SECONDS or not data.get('renewable') or data.get('explicit_max_ttl'):
+            raise RuntimeError('unexpected service token period, renewability or maximum lifetime')
+        allowed = {WALLET_MOUNTS[0] + '/keys/probe': {'create', 'read', 'update', 'list'},
+            WALLET_MOUNTS[0] + '/sign/probe': {'update'},
+            WALLET_MOUNTS[1] + '/keys/probe': {'create', 'read', 'update', 'list'},
+            WALLET_MOUNTS[1] + '/encrypt/probe': {'update'}, 'auth/token/renew-self': {'update'}}
+        denied = [WALLET_MOUNTS[0] + '/keys/probe/config', WALLET_MOUNTS[0] + '/export/signing-key/probe',
+            WALLET_MOUNTS[1] + '/export/encryption-key/probe', 'sys/policies/acl/' + WALLET_POLICY,
+            'auth/token/create', 'transit/keys/' + ROLES['connector'], 'transit/sign/' + ROLES['token-store'],
+            'secret/data/' + PREFIX + '/probe', 'sys/mounts/' + WALLET_MOUNTS[0]]
+        _, caps = self.api.call('POST', 'sys/capabilities-self', {'paths': list(allowed) + denied}, token)
+        of = lambda path: caps.get(path, caps.get('data', {}).get(path))
+        if any(set(of(path) or []) != want for path, want in allowed.items()):
+            raise RuntimeError('service token lacks a capability its policy gives')
+        if any(of(path) != ['deny'] for path in denied):
+            raise RuntimeError('service token has a capability outside its policy')
+        _, renewed = self.api.call('POST', 'auth/token/renew-self', {}, token)
+        lease = renewed['auth']['lease_duration']
+        if not WALLET_PERIOD_SECONDS - 300 <= lease <= WALLET_PERIOD_SECONDS:
+            raise RuntimeError('renewal did not restore the token to its period')
+        self.record.event('wallet-service-token-verified-and-renewed', policies=[WALLET_POLICY], orphan=True,
+            periodSeconds=WALLET_PERIOD_SECONDS, leaseSecondsAfterRenewal=lease, deniedPaths=len(denied))
 
     def configure_kubernetes_auth(self):
         # The roles name the reviewed policies; they must exist with the reviewed text.
@@ -317,6 +431,12 @@ class Provision:
                         self.api.call('DELETE', 'sys/auth/kubernetes', token=self.root)
                     except Exception:
                         failures.append('auth-method-removal')
+            if not self.success and self.stored:
+                try:
+                    self.unstore()
+                    self.stored = False
+                except Exception:
+                    failures.append('wallet-secret-removal')
             if not self.success:
                 for role, accessor in list(self.accessors.items()):
                     if role == 'temporary-root':
@@ -331,6 +451,13 @@ class Provision:
                         self.api.call('DELETE', 'sys/policies/acl/' + name, token=self.root)
                     except Exception:
                         failures.append('policy-removal:' + name)
+                # Engines this attempt created hold no key yet: the wallet creates its keys later.
+                for mount in list(self.created_mounts):
+                    try:
+                        self.api.call('DELETE', 'sys/mounts/' + mount, token=self.root)
+                        self.created_mounts.remove(mount)
+                    except Exception:
+                        failures.append('engine-removal:' + mount)
             try:
                 self.api.call('POST', 'auth/token/revoke-self', token=self.root)
                 self.api.call('GET', 'auth/token/lookup-self', token=self.root, accepted=(403,))
@@ -448,6 +575,47 @@ def self_test(args, record):
                     raise RuntimeError('temporary administrator not revoked')
             reissue.verify()
             record.event('exact-image-kubernetes-auth-test-passed', image=IMAGE)
+            # Fourth pass: the wallet's service token with a temporary administrator. The Secret is
+            # stood in for by memory; a second attempt must refuse the names the first one took and
+            # leave them, and the first token must still work once the endpoint is closed again.
+            kept = {}
+            def keep(token, digest):
+                kept.update(token=token, digest=digest)
+            wallets = []
+            for attempt in (1, 2):
+                private_write(config, enabled)
+                run(['docker', 'restart', name])
+                api.address = 'http://' + run(['docker', 'port', name, '8200/tcp']).strip()
+                api.unseal(share)
+                wallet = Provision(api, share, temp / ('wallet-' + str(attempt)), record, wallet=True,
+                    store=keep, unstore=kept.clear)
+                refused = False
+                try:
+                    wallet.create()
+                except RuntimeError as error:
+                    refused = attempt == 2 and 'refusing pre-existing' in str(error)
+                    if not refused:
+                        raise
+                finally:
+                    wallet.cleanup()
+                    private_write(config, original)
+                    run(['docker', 'restart', name])
+                    api.address = 'http://' + run(['docker', 'port', name, '8200/tcp']).strip()
+                    api.unseal(share)
+                if refused != (attempt == 2) or wallet.root is not None:
+                    raise RuntimeError('wallet attempt ' + str(attempt) + ' did not end as expected')
+                api.call('GET', 'sys/generate-root/attempt', accepted=(405,))
+                wallets.append(wallet)
+            first, second = wallets
+            if second.created_mounts or second.policies or second.wallet_token or second.stored:
+                raise RuntimeError('the refused wallet attempt changed something')
+            if kept.get('token') != first.wallet_token or kept.get('digest') != wallet_policy_hash():
+                raise RuntimeError('the stored token or policy hash is not what was issued')
+            if list((temp / 'wallet-1').glob('*-openbao-token')):
+                raise RuntimeError('the wallet token was written to a file')
+            first.verify_wallet()
+            reissue.verify()
+            record.event('exact-image-wallet-service-token-test-passed', image=IMAGE)
         finally:
             if started:
                 run(['docker', 'rm', '-f', '-v', name])
@@ -465,6 +633,7 @@ class Cluster:
         self.restart_attempted = False
         self.plan = json.loads((args.plan / 'manifest.json').read_text())
         self.provision = None
+        self.wallet_secret_uid = None
 
     def get(self, kind, name, namespace='ztd-mgmt'):
         return json.loads(run(self.base + ['get', kind, name, '-n', namespace, '-o', 'json']))
@@ -498,6 +667,10 @@ class Cluster:
         self.api.call('GET', 'auth/token/lookup-self', token=self.verify_token)
         _, fixture = self.api.call('GET', 'secret/data/ztd-fixture/canary', token=self.verify_token)
         self.fixture_hash = hashlib.sha256(json.dumps(fixture['data'], sort_keys=True).encode()).hexdigest()
+        if getattr(self.args, 'wallet_service_token', False):
+            found = run(self.base + ['get', 'secret', WALLET_SECRET, '-n', WALLET_NAMESPACE, '--ignore-not-found', '-o', 'name'])
+            if found.strip():
+                raise RuntimeError('refusing pre-existing Secret: ' + WALLET_SECRET)
         self.record.event('zone-b-identity-configuration-and-health-verified')
 
     def disconnect(self):
@@ -551,6 +724,37 @@ class Cluster:
         run(self.base + ['wait', '-n', 'ztd-mgmt', '--for=condition=Ready', 'pod/ztd-openbao-0', '--timeout=120s'])
         self.record.event('replacement-openbao-pod-unsealed-and-ready')
 
+    def store_wallet(self, token, digest):
+        # The Secret the chart's bootstrap would create, with its labels and keys. `create` refuses a
+        # Secret that exists; the manifest goes over stdin and nothing of it is printed.
+        manifest = {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
+            'metadata': {'name': WALLET_SECRET, 'namespace': WALLET_NAMESPACE, 'labels': {
+                'app.kubernetes.io/name': 'ztd-openbao-bootstrap', 'ztd.facis.io/service-token': 'ocm-wallet'}},
+            'stringData': {'openbao-token': token, 'policy-sha256': digest}}
+        uid = run(self.base + ['create', '-f', '-', '-o', 'jsonpath={.metadata.uid}'], json.dumps(manifest)).strip()
+        if not uid:
+            raise RuntimeError('the Secret was not created: ' + WALLET_SECRET)
+        self.wallet_secret_uid = uid
+        self.record.event('wallet-secret-created', secret=WALLET_NAMESPACE + '/' + WALLET_SECRET)
+
+    def unstore_wallet(self):
+        # Delete only the Secret this run created, by its recorded UID.
+        options = {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': self.wallet_secret_uid}}
+        run(self.base + ['delete', '--raw', '/api/v1/namespaces/' + WALLET_NAMESPACE + '/secrets/' + WALLET_SECRET,
+            '-f', '-'], json.dumps(options))
+        self.record.event('wallet-secret-removed')
+
+    def verify_wallet_secret(self):
+        # What the wallet will read: the token that was issued and the hash the chart compares.
+        data = self.get('secret', WALLET_SECRET, WALLET_NAMESPACE)['data']
+        if set(data) != {'openbao-token', 'policy-sha256'}:
+            raise RuntimeError('the Secret holds other keys than the two expected')
+        if base64.b64decode(data['openbao-token']).decode() != self.provision.wallet_token:
+            raise RuntimeError('the Secret does not hold the issued token')
+        if base64.b64decode(data['policy-sha256']).decode() != wallet_policy_hash():
+            raise RuntimeError('the Secret does not hold the reviewed policy hash')
+        self.record.event('wallet-secret-verified', policySha256=wallet_policy_hash())
+
     def verify_kubernetes_login(self):
         # Real logins with short-lived tokens of the two ServiceAccounts, minted by the API server:
         # each role admits its own account for the OpenBao audience only and issues a token with
@@ -586,11 +790,15 @@ class Cluster:
                 '--type=json', '--patch-file', str(self.args.plan / 'enable.patch.json')])
             self.record.event('approved-temporary-listener-setting-applied')
             self.restart()
+            wallet = getattr(self.args, 'wallet_service_token', False)
             self.provision = Provision(self.api, self.share, self.args.private_dir, self.record,
-                tokens_only=self.args.tokens_only, kube_auth=self.args.configure_kubernetes_auth)
+                tokens_only=self.args.tokens_only, kube_auth=self.args.configure_kubernetes_auth,
+                wallet=wallet, store=self.store_wallet, unstore=self.unstore_wallet)
             self.provision.create()
             if self.args.configure_kubernetes_auth:
                 self.verify_kubernetes_login()
+            if wallet:
+                self.verify_wallet_secret()
         finally:
             cleanup_errors = []
             if self.provision:
@@ -621,6 +829,9 @@ class Cluster:
                     if self.provision and self.provision.success:
                         if self.args.configure_kubernetes_auth:
                             self.verify_kubernetes_login()
+                        elif getattr(self.args, 'wallet_service_token', False):
+                            self.provision.verify_wallet()
+                            self.verify_wallet_secret()
                         else:
                             self.provision.verify()
                     self.record.event('original-configuration-health-and-endpoint-restored')
@@ -634,9 +845,52 @@ class Cluster:
                 raise RuntimeError('manual recovery required; see safe residual-state record')
 
 
+def temporary_config(before):
+    """The listener configuration with the generate-root endpoints opened, or an error."""
+    if before.count(LISTENER) != 1:
+        raise RuntimeError('expected exactly one TCP listener in the configuration')
+    if LISTENER_OPTION in before:
+        raise RuntimeError('the configuration already names the generate-root option; refusing to plan over it')
+    return before.replace(LISTENER, LISTENER + '\n ' + LISTENER_OPTION + ' = false')
+
+
+def plan(args, record):
+    """Write the plan a run needs, from reads only: the two patches pinned to the ConfigMap as it
+    is now, and the manifest that names them. Nothing on the cluster is changed."""
+    base = [str(args.kubectl), '--kubeconfig', str(args.kubeconfig), '--request-timeout=20s']
+    ns = json.loads(run(base + ['get', 'namespace', 'kube-system', '-o', 'json']))
+    if ns['metadata']['uid'] != UID:
+        raise RuntimeError('cluster identity mismatch')
+    cm = json.loads(run(base + ['get', 'configmap', 'ztd-openbao-config', '-n', 'ztd-mgmt', '-o', 'json']))
+    if CONFIG_FIELD not in cm.get('data', {}):
+        raise RuntimeError('the configuration field is missing: ' + CONFIG_FIELD)
+    before = cm['data'][CONFIG_FIELD]
+    temporary = temporary_config(before)
+    path = '/data/' + CONFIG_FIELD.replace('~', '~0').replace('/', '~1')
+    enable = [{'op': 'test', 'path': '/metadata/uid', 'value': cm['metadata']['uid']},
+        {'op': 'test', 'path': '/metadata/resourceVersion', 'value': cm['metadata']['resourceVersion']},
+        {'op': 'test', 'path': path, 'value': before},
+        {'op': 'replace', 'path': path, 'value': temporary}]
+    restore = [{'op': 'test', 'path': '/metadata/uid', 'value': cm['metadata']['uid']},
+        {'op': 'test', 'path': path, 'value': temporary},
+        {'op': 'replace', 'path': path, 'value': before}]
+    args.plan.mkdir(mode=0o700, parents=True)
+    files = {}
+    for name, patch in (('enable.patch.json', enable), ('restore.patch.json', restore)):
+        text = json.dumps(patch, indent=2) + '\n'
+        (args.plan / name).write_text(text)
+        files[name] = hashlib.sha256(text.encode()).hexdigest()
+    sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
+    (args.plan / 'manifest.json').write_text(json.dumps({'clusterUID': UID, 'field': CONFIG_FIELD,
+        'configMapUID': cm['metadata']['uid'], 'resourceVersion': cm['metadata']['resourceVersion'],
+        'beforeSHA256': sha(before), 'temporarySHA256': sha(temporary), 'patchFiles': files}, indent=2) + '\n')
+    record.event('plan-written', plan=str(args.plan), resourceVersion=cm['metadata']['resourceVersion'],
+        beforeSHA256=sha(before), temporarySHA256=sha(temporary), patchFiles=files)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['self-test', 'run'])
+    parser.add_argument('action', choices=['self-test', 'plan', 'run'])
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--private-dir', type=Path)
     parser.add_argument('--plan', type=Path)
@@ -647,9 +901,16 @@ def main():
         help='reuse the existing reviewed keys and policies; issue new scoped tokens only')
     parser.add_argument('--configure-kubernetes-auth', action='store_true',
         help='enable auth/kubernetes and the two reviewed workload roles; issue no token')
+    parser.add_argument('--wallet-service-token', action='store_true',
+        help="issue the OCM wallet's service token: its two engines, policy, periodic token and Secret")
     args = parser.parse_args()
-    if args.tokens_only and args.configure_kubernetes_auth:
-        parser.error('--tokens-only and --configure-kubernetes-auth are exclusive')
+    if sum([args.tokens_only, args.configure_kubernetes_auth, args.wallet_service_token]) > 1:
+        parser.error('--tokens-only, --configure-kubernetes-auth and --wallet-service-token are exclusive')
+    if args.action == 'plan':
+        if not all([args.plan, args.kubectl, args.kubeconfig]):
+            parser.error('plan needs --plan (a new directory), --kubectl and --kubeconfig')
+        if args.plan.exists():
+            parser.error('the plan directory already exists; refusing to overwrite a reviewed plan')
     if args.action == 'run':
         if not all([args.approved_zone_b_recovery, args.private_dir, args.plan, args.kubectl, args.kubeconfig]):
             parser.error('run needs explicit approved scope and all named input paths')
@@ -660,6 +921,8 @@ def main():
     try:
         if args.action == 'self-test':
             self_test(args, record)
+        elif args.action == 'plan':
+            plan(args, record)
         else:
             Cluster(args, record).execute()
         record.finish(True)

@@ -228,5 +228,240 @@ class KubernetesAuthTests(unittest.TestCase):
             self.assertFalse(api.roles)
 
 
+class WalletAPI:
+    """An OpenBao that holds what is written to it: engines, one policy, one orphan token."""
+    def __init__(self, existing_mount=None, existing_policy=False, wrong_period=False, extra_capability=False):
+        self.calls, self.mounts, self.policy, self.token = [], {}, None, None
+        if existing_mount:
+            self.mounts[existing_mount] = {'type': 'transit'}
+        if existing_policy:
+            self.policy = 'path "x" {}'
+        self.wrong_period, self.extra_capability, self.revoked, self.renewals = wrong_period, extra_capability, [], 0
+
+    def call(self, method, path, data=None, token=None, accepted=(200, 204)):
+        self.calls.append((method, path))
+        if path.startswith('sys/mounts/'):
+            mount = path[len('sys/mounts/'):]
+            if method == 'GET':
+                return (200, {'data': self.mounts[mount]}) if mount in self.mounts else (400, {})
+            if method == 'POST':
+                self.mounts[mount] = data
+                return 204, {}
+            if method == 'DELETE':
+                del self.mounts[mount]
+                return 204, {}
+        if path == 'sys/policies/acl/' + recover.WALLET_POLICY:
+            if method == 'GET':
+                return (200, {'data': {'policy': self.policy}}) if self.policy is not None else (404, {})
+            if method == 'PUT':
+                self.policy = data['policy']
+                return 204, {}
+            if method == 'DELETE':
+                self.policy = None
+                return 204, {}
+        if path == 'auth/token/create-orphan':
+            self.token = dict(data)
+            return 200, {'auth': {'client_token': 'issued-token', 'accessor': 'issued-accessor', 'renewable': True}}
+        if path == 'auth/token/lookup-self' and token == 'issued-token':
+            return 200, {'data': {'policies': self.token['policies'], 'orphan': True, 'renewable': True,
+                'period': 3600 if self.wrong_period else recover.WALLET_PERIOD_SECONDS, 'explicit_max_ttl': 0}}
+        if path == 'sys/capabilities-self':
+            caps = {}
+            for item in data['paths']:
+                if item.endswith('/keys/probe'):
+                    caps[item] = ['create', 'list', 'read', 'update']
+                elif item.endswith('/sign/probe') or item.endswith('/encrypt/probe') or item == 'auth/token/renew-self':
+                    caps[item] = ['update']
+                else:
+                    caps[item] = ['read'] if self.extra_capability and item == 'auth/token/create' else ['deny']
+            return 200, caps
+        if path == 'auth/token/renew-self':
+            self.renewals += 1
+            return 200, {'auth': {'lease_duration': recover.WALLET_PERIOD_SECONDS}}
+        if path == 'auth/token/revoke-accessor':
+            self.revoked.append(data['accessor'])
+            return 204, {}
+        return (403 if accepted == (403,) else 200), {}
+
+
+class WalletTests(unittest.TestCase):
+    def provision(self, api, directory, store=None):
+        self.stored, self.removed = [], []
+        p = recover.Provision(api, 'test-share', Path(directory), Record(), wallet=True,
+            store=store or (lambda token, digest: self.stored.append((token, digest))),
+            unstore=lambda: self.removed.append(True))
+        p.root = 'test-only'
+        return p
+
+    def test_policy_file_is_the_reviewed_text_and_its_hash_is_sixteen_hex(self):
+        text = recover.wallet_policy()
+        self.assertNotIn('#', text)
+        self.assertEqual(len(text.splitlines()), 25)
+        for mount in recover.WALLET_MOUNTS:
+            self.assertIn('path "' + mount + '/export/*" { capabilities = ["deny"] }', text)
+        self.assertRegex(recover.wallet_policy_hash(), '^[0-9a-f]{16}$')
+        self.assertEqual(recover.wallet_policy_hash(), hashlib.sha256(text.encode()).hexdigest()[:16])
+        self.assertNotIn('\n', recover.wallet_policy_document())
+
+    def test_policy_file_equals_what_the_chart_renders(self):
+        # The chart's verification refuses a Secret whose hash is not its own, so the reviewed file
+        # must be the chart's text. The chart with the service tokens is not on every branch.
+        chart = Path(os.environ.get('M3_OPENBAO_CHART', recover.REPO / 'deployment/helm/ztd-openbao'))
+        helpers = chart / 'templates/_helpers.tpl'
+        if not helpers.exists() or 'ztd-openbao.servicePolicy' not in helpers.read_text():
+            self.skipTest('this branch has no ztd-openbao.servicePolicy; set M3_OPENBAO_CHART to a chart that has it')
+        body = helpers.read_text().split('{{- define "ztd-openbao.servicePolicy" -}}\n', 1)[1].split('\n{{- end }}', 1)[0]
+        mount = recover.WALLET_MOUNTS[0]
+        self.assertEqual(body.replace('{{ .mount }}', mount), recover.wallet_policy())
+
+    def test_issues_engines_policy_token_and_secret_then_verifies_and_renews(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WalletAPI()
+            p = self.provision(api, directory)
+            p.wallet_service_token()
+            self.assertEqual(sorted(api.mounts), sorted(recover.WALLET_MOUNTS))
+            self.assertTrue(all(m == {'type': 'transit'} for m in api.mounts.values()))
+            self.assertEqual(api.policy, recover.wallet_policy_document())
+            self.assertEqual(api.token, {'policies': [recover.WALLET_POLICY], 'period': '768h',
+                'display_name': recover.WALLET_POLICY, 'no_default_policy': True})
+            self.assertEqual(self.stored, [('issued-token', recover.wallet_policy_hash())])
+            self.assertEqual(api.renewals, 1)
+            self.assertIn('wallet-service-token-verified-and-renewed', p.record.steps)
+            # The token is in the Secret only: no file of the private directory holds it.
+            for item in Path(directory).rglob('*'):
+                if item.is_file():
+                    self.assertNotIn('issued-token', item.read_text())
+
+    def test_a_name_that_exists_is_refused_before_anything_is_created(self):
+        for api in (WalletAPI(existing_mount=recover.WALLET_MOUNTS[1]), WalletAPI(existing_policy=True)):
+            with tempfile.TemporaryDirectory() as directory:
+                before = (dict(api.mounts), api.policy)
+                p = self.provision(api, directory)
+                with self.assertRaisesRegex(RuntimeError, 'refusing pre-existing'):
+                    p.wallet_service_token()
+                p.cleanup()
+                self.assertEqual((api.mounts, api.policy), before)
+                self.assertFalse(self.stored)
+                self.assertFalse(any(m in ('POST', 'PUT') and not path.startswith('auth/token/revoke') for m, path in api.calls))
+
+    def test_a_failed_store_revokes_the_token_and_removes_policy_and_engines(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WalletAPI()
+            def refuse(token, digest):
+                raise RuntimeError('injected store failure')
+            p = self.provision(api, directory, store=refuse)
+            with self.assertRaisesRegex(RuntimeError, 'injected store failure'):
+                p.wallet_service_token()
+            p.cleanup()
+            self.assertEqual(api.revoked, ['issued-accessor'])
+            self.assertIsNone(api.policy)
+            self.assertEqual(api.mounts, {})
+            self.assertFalse(self.removed)  # nothing was stored, so nothing is taken away
+            self.assertIsNone(p.root)
+
+    def test_a_failed_verification_takes_the_secret_away_again(self):
+        for api in (WalletAPI(wrong_period=True), WalletAPI(extra_capability=True)):
+            with tempfile.TemporaryDirectory() as directory:
+                p = self.provision(api, directory)
+                with self.assertRaises(RuntimeError):
+                    p.wallet_service_token()
+                p.cleanup()
+                self.assertEqual(self.removed, [True])
+                self.assertEqual(api.revoked, ['issued-accessor'])
+                self.assertEqual(api.mounts, {})
+
+
+class PlanTests(unittest.TestCase):
+    CONFIG = 'ui = false\nlistener "tcp" {\n  address = "[::]:8200"\n  tls_disable = 1\n}\nstorage "file" { path = "/openbao/data" }\n'
+
+    def args(self, directory):
+        return SimpleNamespace(plan=Path(directory) / 'plan', kubectl='kubectl', kubeconfig='config')
+
+    def reads(self, config, uid=None):
+        def command(argv, data=None):
+            self.assertNotIn('patch', argv)
+            self.assertNotIn('delete', argv)
+            if 'namespace' in argv:
+                return json.dumps({'metadata': {'uid': uid or recover.UID}})
+            if 'configmap' in argv:
+                return json.dumps({'metadata': {'uid': 'cm-uid', 'resourceVersion': '42'}, 'data': {recover.CONFIG_FIELD: config}})
+            raise AssertionError('unexpected command')
+        return command
+
+    def test_plan_is_what_a_run_checks_and_only_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            args, record = self.args(directory), Record()
+            with patch.object(recover, 'run', self.reads(self.CONFIG)):
+                recover.plan(args, record)
+            manifest = json.loads((args.plan / 'manifest.json').read_text())
+            enable = json.loads((args.plan / 'enable.patch.json').read_text())
+            restore = json.loads((args.plan / 'restore.patch.json').read_text())
+            # What Cluster.preflight reads from the plan.
+            self.assertEqual(manifest['clusterUID'], recover.UID)
+            self.assertEqual([enable[0]['value'], enable[1]['value'], enable[2]['value']], ['cm-uid', '42', self.CONFIG])
+            for name, digest in manifest['patchFiles'].items():
+                self.assertEqual(hashlib.sha256((args.plan / name).read_bytes()).hexdigest(), digest)
+            temporary = enable[3]['value']
+            self.assertEqual(manifest['beforeSHA256'], hashlib.sha256(self.CONFIG.encode()).hexdigest())
+            self.assertEqual(manifest['temporarySHA256'], hashlib.sha256(temporary.encode()).hexdigest())
+            self.assertEqual(temporary.count(recover.LISTENER_OPTION + ' = false'), 1)
+            self.assertEqual(temporary.replace('\n ' + recover.LISTENER_OPTION + ' = false', ''), self.CONFIG)
+            # The restore patch applies only to the temporary text and puts the original back.
+            self.assertEqual([restore[1]['value'], restore[2]['value']], [temporary, self.CONFIG])
+            self.assertEqual([op['op'] for op in enable], ['test', 'test', 'test', 'replace'])
+            self.assertIn('plan-written', record.steps)
+
+    def test_plan_refuses_another_cluster_an_open_endpoint_and_an_unexpected_listener(self):
+        cases = [(self.CONFIG, 'another-cluster', 'identity mismatch'),
+                 (self.CONFIG.replace('tls_disable', recover.LISTENER_OPTION + ' = false\n  tls_disable'), None, 'already names'),
+                 (self.CONFIG.replace('listener "tcp" {', 'listener "unix" {'), None, 'exactly one TCP listener'),
+                 (self.CONFIG + 'listener "tcp" {\n}\n', None, 'exactly one TCP listener')]
+        for config, uid, message in cases:
+            with tempfile.TemporaryDirectory() as directory:
+                args = self.args(directory)
+                with patch.object(recover, 'run', self.reads(config, uid)):
+                    with self.assertRaisesRegex(RuntimeError, message):
+                        recover.plan(args, Record())
+                self.assertFalse(args.plan.exists())
+
+
+class WalletClusterTests(unittest.TestCase):
+    def cluster(self):
+        obj = recover.Cluster.__new__(recover.Cluster)
+        obj.base, obj.record, obj.wallet_secret_uid = ['kubectl'], Record(), None
+        obj.provision = SimpleNamespace(wallet_token='issued-token')
+        return obj
+
+    def test_secret_is_created_as_the_bootstrap_would_and_removed_by_its_uid(self):
+        obj, seen = self.cluster(), []
+        def command(argv, data=None):
+            seen.append((argv, json.loads(data)))
+            return 'secret-uid' if 'create' in argv else ''
+        with patch.object(recover, 'run', command):
+            obj.store_wallet('issued-token', 'abcdef0123456789')
+            obj.unstore_wallet()
+        (create, manifest), (delete, options) = seen
+        self.assertEqual(create[1:4], ['create', '-f', '-'])
+        self.assertEqual(manifest['metadata'], {'name': 'ztd-openbao-ocm-wallet', 'namespace': 'ztd-mgmt', 'labels': {
+            'app.kubernetes.io/name': 'ztd-openbao-bootstrap', 'ztd.facis.io/service-token': 'ocm-wallet'}})
+        self.assertEqual(manifest['stringData'], {'openbao-token': 'issued-token', 'policy-sha256': 'abcdef0123456789'})
+        self.assertEqual(manifest['type'], 'Opaque')
+        self.assertIn('/api/v1/namespaces/ztd-mgmt/secrets/ztd-openbao-ocm-wallet', delete)
+        self.assertEqual(options['preconditions'], {'uid': 'secret-uid'})
+        self.assertNotIn('issued-token', json.dumps(obj.record.steps))
+
+    def test_secret_read_back_must_hold_the_issued_token_and_the_hash(self):
+        import base64
+        enc = lambda v: base64.b64encode(v.encode()).decode()
+        obj = self.cluster()
+        good = {'openbao-token': enc('issued-token'), 'policy-sha256': enc(recover.wallet_policy_hash())}
+        obj.get = lambda *_: {'data': good}
+        obj.verify_wallet_secret()
+        for bad in ({**good, 'openbao-token': enc('other')}, {**good, 'policy-sha256': enc('0' * 16)}, {**good, 'extra': enc('x')}):
+            obj.get = lambda *_, bad=bad: {'data': bad}
+            with self.assertRaises(RuntimeError):
+                obj.verify_wallet_secret()
+
+
 if __name__ == '__main__':
     unittest.main()
