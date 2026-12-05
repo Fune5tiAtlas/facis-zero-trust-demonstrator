@@ -43,7 +43,7 @@ key does.
 |---|---|
 | Trigger | `workflow_run`: the `Release` run for the pushed tag `v0.1.0-rc.2` ended in success at 09:38:11, and the deploy run started at 09:38:15. That release run was its second attempt: the first, started when the tag was pushed at 00:06, failed at 00:51, and the run was started again by hand at 09:37:57. A re-run of a release run that then succeeds deploys, as a first attempt does |
 | Run | `Deploy to IONOS` 47308377013, from the fork's `main` at `3b3f03df`; job `Deploy ORCE to IONOS` 09:38:25 to 09:39:19, every step passed |
-| Identity | the deployer kubeconfig of the GitHub environment `ionos` (`deployment/ci/ionos-deployer.yaml`). The environment's only protection is its deployment branch policy (`main`); it has no required reviewers, so no person approved this deploy. `docs/environments/ionos.md` names required reviewers when it describes how the environment is created |
+| Identity | the deployer kubeconfig of the GitHub environment `ionos` (`deployment/ci/ionos-deployer.yaml`). The environment's only protection is its deployment branch policy (`main`); it has no required reviewers, so no person approved this deploy. |
 | Tools | Helm 4.3.0, release storage in ConfigMaps |
 | Command | `helm upgrade --install orce orce-0.1.0-rc.2.tgz --namespace ztd-orce --rollback-on-failure --wait --timeout 10m --reset-then-reuse-values --set-string image.repository=… --set-string image.digest=…`, repository and digest taken from the verified manifest. No `--take-ownership`, no `--force-conflicts` |
 | Result | `Release "orce" has been upgraded`, revision 1 (`orce-0.1.0-rc.1`) → 2 (`orce-0.1.0-rc.2`), `deployed`, 38 s |

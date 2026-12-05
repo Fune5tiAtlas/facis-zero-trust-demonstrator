@@ -276,8 +276,8 @@ To switch it on:
 
 3. The administrator builds a kubeconfig from the token in `ztd-orce/ztd-ionos-deployer-token` (as
    in stage 5, with that token instead of a short-lived one) and hands it to a maintainer.
-4. A maintainer creates the GitHub environment `ionos` (required reviewers and the deployment
-   branch `main`, since `workflow_run` runs on the default branch), stores the kubeconfig as its
+4. A maintainer creates the GitHub environment `ionos` (the deployment branch `main`, since
+   `workflow_run` runs on the default branch, and no required reviewers), stores the kubeconfig as its
    secret `IONOS_DEPLOY_KUBECONFIG`, and sets the repository variable `IONOS_DEPLOY_ENABLED` to `true`.
 5. If the release's GHCR package is private, a docker-registry Secret in `ztd-orce` and
    `imagePullSecrets` in the chart's values, or the package made public.
@@ -296,7 +296,8 @@ with the release's manifest and the ORCE image verified again and the cluster re
 also gives the deciding log lines of the adoption (`v0.1.0-rc.1`, 3 Dec 2026):
 [evidence](../evidences/rc2-ionos-deploy-2026-12-04/README.md). A release run that fails and is
 started again deploys when the new attempt succeeds, as that one did. The environment `ionos` holds
-the deployment branch policy only today; no reviewers are required on it.
+the deployment branch policy only, by decision: no reviewers are required on it, so a release tag
+deploys without a person approving the run.
 
 ## Planned: runner, registry access and visualization
 
