@@ -468,6 +468,17 @@ before step 3. Before step 2, each zone's resolver is asked for the other zone's
 gateway's own verifier, and must accept the published measurement and refuse an unpublished identity
 and an unknown zone ([docs/train-resolve.md](../train-resolve.md), "On the zones").
 
+On zone B the gateway's two lanes into the management plane do not admit it yet. The mesh rules
+`allow-atls-gateway-to-tcr` and `allow-atls-gateway-to-cmcd`, as deployed (release `zone-policy`, last
+rolled on 4 Dec 2026), admit the gateway's identity in `ztd-data`, and the zone file places the gateway
+in `ztd-m3-b`, which the lanes' NetworkPolicies already name
+([dependency record of 3 Dec 2026](../evidences/dependencies-zones-2026-12-03/README.md), "Limits").
+Before step 2, zone B installs `zone-policy` again from its zone file
+(`scripts/install-zone/install.sh install zone-policy`), which renders both rules for `ztd-m3-b`. Without
+it the mesh refuses the gateway's calls to the resolver, and the gateway's verifier turns a resolver it
+cannot ask into `CHAN-TRUST-UNREACHABLE` for every peer. Zone A's rules name `ztd-data`, where its
+gateway goes.
+
 The order, agreed with the attested gateway's owner:
 
 1. Zone B reissues `ztd-edge-tls` with the DNS subject alternative name

@@ -125,14 +125,13 @@ bounded (1024 entries); both are safety bounds, a zone talks to a handful of pee
 | `scripts/train-resolve/zone-read.sh` | locally, against a zone, with the zone's kubectl context; reads only; [record, zone B](evidences/train-read-zone-b-2026-12-05/README.md) | on the zones (see "On the zones" below): the zone's real resolver, from the zone's network, through the gateway's verifier with the DID configuration check required, accepts the peer zone's gateway with the measurement the repository records for it, from the cache the second time, and refuses a measurement of another gateway, none, an unpublished identity and an unknown zone, each with its code |
 | `scripts/verify-train-resolve/verify.sh` | `train-publish.yml` on kind (the TSPA image cached per upstream commit); locally, [`evidence.md`](../scripts/verify-train-resolve/evidence.md) is the last run | against upstream's real TSPA and real zone manager: the zones' PTR records walked, the publisher's entry under the peer's identity, every verdict with its code, the removal refused within the real 300 s window and never before the deletion, an issuer's entry found and refused as carrying no measurement, the resolver down, failing or unable to verify the credential |
 
-What the proofs do not show: an acceptance through the real Trust Content Resolver (the proofs above
-use the stand-in, which copies its API over the real list and DNS, see `scripts/train-resolve/README.md`;
-the real TCR, built here from source, now has a chart, [deployment/helm/tcr](../deployment/helm/tcr/README.md), and on kind
-it validated the live zone `trust.facis.cloud` and answered the probe's refusal, but the zone does not
-yet publish what a TCR needs to reach its list:
-[record](evidences/tcr-source-build-2026-12-02/README.md)), and the handshake itself: the probe hands the verifier the peer's identity and measurement as the channel
-would, it does not extract them from an attester's result. The handshake is covered on kind by
-`train-tamper.sh`, through the stand-ins only.
+What the proofs do not show: the real Trust Content Resolver inside a handshake. The kind proofs use
+the stand-in, which copies its API over the real list and DNS (see `scripts/train-resolve/README.md`).
+The real TCR, built here from source ([record](evidences/tcr-source-build-2026-12-02/README.md)), has a
+chart, [deployment/helm/tcr](../deployment/helm/tcr/README.md), and runs on the zones: `zone-read.sh`
+shows the verifier accepting and refusing through it there (see "On the zones" below), with the probe
+handing the verifier the peer's identity and measurement as the channel would, not extracting them from
+an attester's result. The handshake is covered on kind by `train-tamper.sh`, through the stand-ins only.
 
 ## On the zones
 
@@ -159,7 +158,7 @@ gateway through the mesh, which the rollout of the gateways exercises.
 
 | Done when | Proven where | Still needs |
 |---|---|---|
-| The handshake succeeds only when TRAIN vouches for the peer's anchor and measurement | the measurement: the verifier accepts only a presented digest equal to a published `TEEM-sha256` value, on kind against the real list through the resolver stand-in | the verifier is the gateway's `PeerVerifier` (`internal/connectorgateway/train.go`, the `train` block), held by its unit tests; on two kind zones through the stand-ins, accepted and refused inside the handshake ([record](evidences/atls-train-tamper-kind-2026-12-04/README.md)); still needed: the peer's anchor, for which the trust list has no agreed carrier yet, and a real TCR |
+| The handshake succeeds only when TRAIN vouches for the peer's anchor and measurement | the measurement: the verifier accepts only a presented digest equal to a published `TEEM-sha256` value, on kind against the real list through the resolver stand-in | the verifier is the gateway's `PeerVerifier` (`internal/connectorgateway/train.go`, the `train` block), held by its unit tests; on two kind zones through the stand-ins, accepted and refused inside the handshake ([record](evidences/atls-train-tamper-kind-2026-12-04/README.md)); still needed: the peer's anchor, for which the trust list has no agreed carrier yet, and the real TCR inside a handshake (on zone B it answers the verifier, [record](evidences/train-read-zone-b-2026-12-05/README.md)) |
 | A peer presenting a measurement absent from TRAIN is rejected with a specific error | `CHAN-MEASUREMENT-UNPUBLISHED` (no entry, or none with a value) and `CHAN-MEASUREMENT-MISMATCH` (a value that differs), each with a reason naming what was compared; inside a real handshake, the mismatch of a peer without a measurement, recorded by the gateway with its code | `CHAN-MEASUREMENT-MISMATCH` of a peer whose published value was replaced is observed inside handshakes on two kind zones ([record](evidences/atls-train-tamper-kind-2026-12-04/README.md)); the other refusals inside a real handshake, on two zones |
 | A trust-list change takes effect within the cache window (tested) | on kind: an entry deleted while a verifier keeps verifying with the 300 s cache; the refusal timed, within the window and never before the deletion | nothing on this side |
 | A TRAIN outage denies rather than allows | a resolver down, answering 502, or whose TSPA is down: `CHAN-TRUST-UNREACHABLE` within the handshake budget; a failure never cached | nothing on this side |
