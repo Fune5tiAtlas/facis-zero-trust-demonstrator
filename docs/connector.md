@@ -254,7 +254,11 @@ request.
 `scripts/verify-train-allow-list/verify.sh` proves it on local Docker services with our TSPA image:
 a listed counter-connector served, an unlisted one refused, a withdrawn one refused, and every one
 refused while the TSPA is stopped. It has not run on a zone: the entry of zone B does not demand a
-client certificate today.
+client certificate today. On the zones both entries are to run it, in both directions, reading the list
+from TRAIN's public read-only entry (`tspa.facis.cloud`): zone B's entry inside its own cluster, zone A's
+over one declared edge lane to that entry's address on 443
+([Through the attested channel](architecture.md#through-the-attested-channel)); the runbook switches it
+on once both channels are proven ([OSC](environments/osc.md)).
 
 ## Verification
 
