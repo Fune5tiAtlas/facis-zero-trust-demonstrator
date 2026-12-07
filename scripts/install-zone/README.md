@@ -263,6 +263,8 @@ by the zone file:
 | `ztd-openbao` | `cilium.enabled` | `cni.cilium.enabled` |
 | `ztd-openbao` | `trustDomain`, `mesh.mode` | `zone.trustDomain`, `mesh.mode` (its own pairs' rules render only under a mesh) |
 | `ztd-openbao` | `bootstrap.serviceTokens` | `openbaoServiceTokens` (the umbrella's default is none) |
+| `ztd-openbao` | `kubernetesAuth` (`enabled`, `signingKeys`, `roles`) | `openbaoKubernetesAuth` (the umbrella's default is off, with none) |
+| `ztd-openbao` | `openbao.server.authDelegator.enabled`, the server's cluster-wide binding to `system:auth-delegator` | `openbaoKubernetesAuth.enabled` |
 | `otel-node`, `otel-gateway` | the exporter's endpoint and server name; the client certificate's Secret | `telemetryExport.entry` (`address` or `inCluster.host`, `port`, `serverName`), `telemetryExport.clientSecret` |
 | `otel-gateway` | the revocation probe's URL | `telemetryExport.revocationStatusListUrl` |
 | `telemetry-issuers` | `zones`, `serverName` | `observabilityBackends.entry.zones`, `.serverName` |

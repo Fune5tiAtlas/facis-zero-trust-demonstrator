@@ -167,7 +167,8 @@ before live use. `runtime.replayCallers` lists allowed SPIFFE service accounts;
 acquisition route callers remain in the acquisition configuration. The mesh layer's rule for the
 same callers is `runtime.callers` with `trustDomain` (namespace and service account each): the
 AuthorizationPolicy `ztd-token-store-callers` admits them to `POST /internal/substitute` and
-`/internal/replay-check` on port 8080; none listed, none renders, and the mesh default deny refuses
+`/internal/replay-check` on port 8080 and to `GET /readyz` there, which a caller's own readiness
+asks; none listed, none renders, and the mesh default deny refuses
 every caller. `runtime.retireCallers` (namespace and service account each, with `trustDomain`) is the
 scenario-hook runner: the store's own list for `POST /internal/retire` (`TOKEN_STORE_RETIRE_CALLERS`)
 and a rule in the same policy admitting it to that path only. When the database runs in the mesh, `database.mesh.selector` (its pod labels) and

@@ -775,7 +775,8 @@ path "transit/keys/<signing_key>/config"  { capabilities = ["update"] }
 
 Startup creates the key only when it is missing, which needs `update` on
 `transit/keys/<signing_key>` (transit creates a key on an update of its path; `create` alone is
-refused); a key pre-provisioned with `keys ensure` keeps the service's token read-only there.
+refused); a key pre-provisioned with `keys ensure`, or by the `ztd-openbao` bootstrap from the zone
+file's `openbaoKubernetesAuth.signingKeys`, keeps the service's token read-only there.
 Readiness reads the key and never creates one.
 
 **Limits, by choice.** Startup keeps provisioning a missing key, as the build before this one did,

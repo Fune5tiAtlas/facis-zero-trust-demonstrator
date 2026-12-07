@@ -97,6 +97,12 @@
       "description": "The Kubernetes auth method and its roles (docs/secrets.md#kubernetes-auth); needs openbao.server.authDelegator.enabled.",
       "properties": {
         "enabled": { "type": "boolean" },
+        "signingKeys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/name" },
+          "description": "Transit signing keys (ECDSA P-256) the bootstrap creates with the roles, when missing."
+        },
         "roles": {
           "type": "array",
           "items": {
@@ -125,18 +131,25 @@
       }
     }
   },
-  "if": {
-    "properties": {
-      "openbao": { "properties": { "server": { "properties": { "enabled": { "const": true } } } } },
-      "external": { "properties": { "address": { "minLength": 1 } } }
+  "allOf": [
+    {
+      "if": {
+        "required": ["openbao", "external"],
+        "properties": {
+          "openbao": { "required": ["server"], "properties": { "server": { "required": ["enabled"], "properties": { "enabled": { "const": true } } } } },
+          "external": { "required": ["address"], "properties": { "address": { "minLength": 1 } } }
+        }
+      },
+      "then": {
+        "$comment": "Both modes at once are refused. The required name is the message Helm prints: either the release installs OpenBao or it verifies an existing one.",
+        "required": ["openbao.server.enabled and external.address are exclusive"]
+      }
+    },
+    {
+      "if": { "properties": { "mesh": { "properties": { "mode": { "not": { "const": "none" } } } } } },
+      "then": { "properties": { "trustDomain": { "minLength": 1 } } }
     }
-  },
-  "then": {
-    "$comment": "Both modes at once are refused. The required name is the message Helm prints: either the release installs OpenBao or it verifies an existing one.",
-    "required": ["openbao.server.enabled and external.address are exclusive"]
-  },
-  "if": { "properties": { "mesh": { "properties": { "mode": { "not": { "const": "none" } } } } } },
-  "then": { "properties": { "trustDomain": { "minLength": 1 } } },
+  ],
   "$defs": {
     "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 }
   }

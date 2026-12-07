@@ -183,6 +183,38 @@ tenants:
       networkPolicy: {istiod: {enabled: true}}
       podAnnotations: {sidecar.istio.io/nativeSidecar: "true"}
 
+# The token path's two services log in to OpenBao with their own service-account identity
+# (docs/secrets.md, Kubernetes auth): the connector and the token store of the data plane, each with
+# its least-privilege policy and its signing key in the shared transit engine. The bootstrap writes
+# this while it holds the root token, so it takes effect at the first install of ztd-openbao on the
+# zone. Ahead of the zone until then: zone A's store was bootstrapped earlier, without it, and is
+# used by nothing, so it is started over for this block (docs/secrets.md, Teardown, "The store
+# alone"). Before that reset an install of ztd-openbao from this file stops its bootstrap at the
+# recorded hash, and the releases after it are installed by name.
+openbaoKubernetesAuth:
+  enabled: true
+  signingKeys: [connector-at, ztd-token-store]
+  roles:
+    - name: ztd-connector
+      namespace: ztd-data
+      serviceAccount: ztd-connector
+      audience: openbao
+      ttl: 1h
+      policy: |
+        path "transit/keys/connector-at" { capabilities = ["read"] }
+        path "transit/sign/connector-at" { capabilities = ["update"] }
+    - name: ztd-token-store
+      namespace: ztd-data
+      serviceAccount: ztd-token-store
+      audience: openbao
+      ttl: 1h
+      policy: |
+        path "transit/keys/ztd-token-store" { capabilities = ["read"] }
+        path "transit/sign/ztd-token-store" { capabilities = ["update"] }
+        path "secret/data/ztd/token-store/upstream/*" { capabilities = ["create", "read"] }
+        path "secret/metadata/ztd/token-store/upstream" { capabilities = ["list"] }
+        path "secret/metadata/ztd/token-store/upstream/*" { capabilities = ["read", "list", "delete"] }
+
 # The attested-channel gateway (docs/atls-gateway.md): zone A originates the channel to zone B, in the
 # data plane beside the Connector's zone gateway, which sends its TLS into it in its channel mode
 # (deployment/helm/connector-gateway, egress.channel). Installed at the rollout of the composition, not

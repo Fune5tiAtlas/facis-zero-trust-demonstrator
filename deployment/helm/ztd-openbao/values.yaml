@@ -126,6 +126,14 @@ kubernetesAuth:
   #   policy: |
   #     path "transit/keys/connector-at" { capabilities = ["read"] }
   #     path "transit/sign/connector-at" { capabilities = ["update"] }
+  # The signing keys the roles' policies name, in the shared transit engine: the bootstrap creates
+  # each one that is missing (ECDSA P-256, not exportable) together with the roles, while it holds
+  # the root token, since a role signs with its key and reads it but may not create it. Part of
+  # the configuration whose hash the bootstrap records: adding one to a configured store needs an
+  # administrator, as a role does.
+  signingKeys: []
+  # - connector-at
+  # - ztd-token-store
 
 # An OpenBao the zone does not own, such as the one the XFSC ArgoCD deployment installs. When
 # `address` is set, openbao.server.enabled must be false: nothing is installed or initialised, and
