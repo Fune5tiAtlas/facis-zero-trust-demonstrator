@@ -1147,6 +1147,11 @@ prove() {
       pass "$id $name: the /readyz of its pod $pod answers ready: $(jq -c '.[1]' <<<"$checks"), and its Deployment has $ready replicas ready"
     elif [ -z "$checks" ] && [ "${ready%/*}" = "${ready#*/}" ] && [ "${ready%/*}" -ge 1 ] && [ "$probe" = /readyz ]; then
       pass "$id $name: $ready replicas ready and the container's readiness probe is GET /readyz; the body could not be read through the API server's pod proxy (pod $pod), so its checks are not shown"
+    elif [ -z "$checks" ] && [ "${ready%/*}" = "${ready#*/}" ] && [ "${ready%/*}" -ge 1 ] && [ -n "$probe" ] && [ "$probe" != none ]; then
+      # A deployed build whose readiness probe is another path (an earlier guard build probes
+      # /healthz): the Deployment is ready, and the sentence says that this readiness does not ask
+      # the container's dependencies. That they answer is then shown by the path's own cases only.
+      pass "$id $name: $ready replicas ready; the container's readiness probe as deployed is GET $probe, not /readyz, so this readiness does not ask its dependencies, and the body could not be read through the API server's pod proxy (pod $pod): that its dependencies answer is shown by cases A2 to A5 only"
     else
       fail "$id $name readiness: /readyz of pod $pod '${checks:-not read}', replicas ready '$ready', readiness probe '${probe:-not read}'"
     fi
