@@ -290,7 +290,12 @@ mesh identity:
 In zone B's `ztd-m3-b`, which denies by default, the network drops a pod with the egress role's labels at
 the entry. In zone A's `ztd-data` the umbrella's `allow-intra-plane` opens the network between the plane's
 pods, so at zone A's entry neither layer separates the two roles: on kind, a pod with the shared account
-and the egress role's labels is answered there. The egress role's gateway opens
+and the egress role's labels is answered there. With the allow list on, that pod needs a listed client
+certificate (the kind run measured this case: 200 with one). Without the allow list the entry asks for no
+client certificate, so the pod is answered 200 whatever it holds; this follows from the chart and has not
+been measured. The roles' shared account is accepted for zone A on one condition: zone A's entry takes no
+cross-zone traffic before its allow list is on, which the rollout meets by installing the entry with the
+list on ([OSC](environments/osc.md)). The egress role's gateway opens
 no connection to its own namespace's entry. The kind proof's `role-isolation` shows the drop at zone B's
 entry and records zone A's outcome as this limit. If the account changes, the two umbrella lanes (to cmcd
 and to the TCR) and every other policy that names the account are reviewed together.

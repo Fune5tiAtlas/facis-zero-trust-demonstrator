@@ -9,8 +9,8 @@
 # lane (an edge hop, docs/architecture.md; recorded like the peers' addresses, docs/environments/osc.md,
 # "The addresses").
 #
-# Until the allow list is switched on (S10 of docs/environments/osc.md), the release is installed with
-# --set ingress.peerAllowList.enabled=false added to the command below; S10 is the same command without it.
+# The release is installed with the allow list on from its first install (S5 of docs/environments/osc.md)
+# and never runs without it: the entry takes no cross-zone traffic before the list is on.
 #
 #   helm -n ztd-data upgrade --install ztd-edge deployment/helm/connector-gateway \
 #     -f deployment/helm/connector-gateway/zones/zone-a.ztd-edge.yaml \

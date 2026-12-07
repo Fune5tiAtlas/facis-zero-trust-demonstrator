@@ -528,7 +528,8 @@ B → A) adds to each zone the role of the attested gateway it does not run yet:
 behind its own zone gateway `ztd-connector-gateway` in the channel mode. Both roles run under the one
 account `atls-gateway`, so the roles of one namespace are told apart by pod label at the network layer, not
 by mesh identity ([the limit](../atls-gateway.md#the-two-roles-of-one-namespace)). B → A is proven on kind first (`scripts/verify-connector-channel/`,
-`--direction b-a`). Both entries then run the TRAIN allow list (ZT-18), switched on at S10 once both
+`--direction b-a`). Both entries run the TRAIN allow list (ZT-18): zone A's entry from its first install
+(S5), so that it takes no cross-zone traffic before the list is on, and zone B's entry from S10, once both
 channels are proven (below). The values: the zone files' `atlsGateway` blocks
 (`deployment/helm/ztd/zones/zone-a.yaml`, `zone-b.yaml`), and one file per new release under the chart's
 `zones/` folder: `deployment/helm/connector-gateway/zones/zone-a.ztd-edge.yaml`,
@@ -549,15 +550,20 @@ inside its own cluster, where the name resolves to zone B's balancer, by a selec
 `ztd-train/tspa-public` on 8443, with the labels read on the zone before the window. Each zone gateway
 presents its client certificate, minted outside the repository: zone A's `ztd-connector-gateway` the name
 `did:web:connector-a.trust.facis.cloud`, zone B's `did:web:connector-b.trust.facis.cloud`
-(`egress.peer.clientTlsSecret`, a `kubernetes.io/tls` Secret applied beside the release). Both names must
-be active services of the list before S10. Zone A's name ships with this direction's charts, as the entry
+(`egress.peer.clientTlsSecret`, a `kubernetes.io/tls` Secret applied beside the release). Zone B's name
+must be an active service of the list before S5, since zone A's entry admits by the list from its first
+install, and zone A's name before S10. Zone A's name ships with this direction's charts, as the entry
 `connector-a` of `deployment/train/trust-lists/trust.facis.cloud.json`; zone B's trust-list writer
 (`train-writer`) applies it after the merge, from the branch the writer follows. Confirm it before S10 in two
 places: the writer's log, where the receipt of that commit (`RECEIPT_JSON=`) reads `"outcome":"success"` with
 no `apply-failed` event before it, and the public list
 (`https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/trust-list`), which then names
-`did:web:connector-a.trust.facis.cloud` as an active service. Zone B's name is not in that file. Until S10 both entries run with the allow list off
-(`--set ingress.peerAllowList.enabled=false` on zone A's entry; zone B's entry keeps its current values).
+`did:web:connector-a.trust.facis.cloud` as an active service. Zone B's name is not in that file: confirm on the public list, before S5, that it names
+`did:web:connector-b.trust.facis.cloud` as an active service. Zone A's entry is installed with the allow
+list on and never runs without it: without the list the entry asks for no client certificate, and in
+`ztd-data` a pod with the gateways' shared account would be answered there
+([the limit](../atls-gateway.md#the-two-roles-of-one-namespace)). Zone B's entry keeps its current values
+until S10.
 
 Every step runs with the operator's go-ahead, from the candidate commit that carries this direction's charts
 and zone values. Before the window: a read-only
@@ -571,12 +577,12 @@ configuration, each zone's gateway certificate) and a server-side dry run of eve
 | S1-S2 | zone B's attested ingress, as for A → B (steps 1 and 2 above) | as above |
 | S3 | zone A's `ztd-atls-gateway`, both roles, a first install (if a zone fact is missing on the day: the egress only, and S3b adds the ingress later by an upgrade that touches `ingress.*` only, from the same commit) | Gate 1 |
 | S4 | the A → B channel (step 4 above) | as above |
-| S5 | (a) zone A's `ztd-edge` and `ztd-participant`; (b) zone B's egress role, its one caller `ztd-connector-gateway`, by an upgrade from zone B's committed file, which keeps the A → B ingress block (the release takes no earlier values: a file without it would remove the ingress), with every install-time value of the release given again: the material, `ingress.sourceRanges` while not committed, zone B's own `ingress.service.loadBalancerIP`, and as `egress.peer.address` zone A's ingress address recorded at S3 | zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), zone B's ingress Service the same object with the same `status.loadBalancer.ingress` address, A → B still answered; the releases ready |
+| S5 | (a) zone A's `ztd-edge`, with the allow list on (the connector digest, `clientCaCert` and the public entry's address given at install, as the file's header shows), and `ztd-participant`; (b) zone B's egress role, its one caller `ztd-connector-gateway`, by an upgrade from zone B's committed file, which keeps the A → B ingress block (the release takes no earlier values: a file without it would remove the ingress), with every install-time value of the release given again: the material, `ingress.sourceRanges` while not committed, zone B's own `ingress.service.loadBalancerIP`, and as `egress.peer.address` zone A's ingress address recorded at S3 | zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), zone B's ingress Service the same object with the same `status.loadBalancer.ingress` address, A → B still answered; the releases ready (a ready entry does not show that it read the list: S9 does) |
 | S6 | zone B's `ztd-connector-gateway` in the channel mode, after its attested egress, never before (touches no live path) | the release ready |
 | S7 | the B → A channel, from zone B's stand-in caller `ztd-backend` through `ztd-connector-gateway` to its attested egress (the stand-in has no lane of its own into the channel) | for each zone A ingress pod, an `established` record whose binding matches one of zone B's egress, both `mutual_attestation`, TLS 1.3; then Gate 2 |
 | S8 | the A → B cutover (step 5 above) | step 6 above |
-| S9 | A → B end to end; B → A from `ztd-backend`, through `ztd-connector-gateway`, through every zone A node; A → B again | each B → A call answered **502** by `ztd-participant`, with zone A's guard recording the same request as `denied` / `TOK-MISSING` (zone A has no Connector, so the call carries no token); a 503 `TOKEN_SESSION_NOT_READY`, or no guard decision, fails it |
-| S10 | the TRAIN allow list switched on, by one upgrade per entry with the values above: zone B's entry first, then zone A's; A → B and B → A again, then one call presenting a certificate of the same CA whose name is not on the list | each entry records an `allowed` decision naming the calling zone gateway and answers as at S9; the unlisted certificate is refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Rollback: switch the allow list off again, one upgrade per entry (a 503 `CHAN-TRUST-UNREACHABLE` on every call means the entry cannot read or verify the list) |
+| S9 | A → B end to end; B → A from `ztd-backend`, through `ztd-connector-gateway`, through every zone A node; A → B again | each B → A call answered **502** by `ztd-participant`, with zone A's guard recording the same request as `denied` / `TOK-MISSING` (zone A has no Connector, so the call carries no token), and zone A's entry recording an `allowed` decision naming zone B's zone gateway; a 503 `TOKEN_SESSION_NOT_READY`, a 503 `CHAN-TRUST-UNREACHABLE` (the entry cannot read or verify the list), or no guard decision, fails it |
+| S10 | the TRAIN allow list switched on at zone B's entry, by one upgrade with the values above (zone A's entry has run it since S5); A → B and B → A again, then, at each entry, one call presenting a certificate of the same CA whose name is not on the list | each entry records an `allowed` decision naming the calling zone gateway and answers as at S9; the unlisted certificate is refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Rollback: switch zone B's allow list off again, by one upgrade (a 503 `CHAN-TRUST-UNREACHABLE` on every call means the entry cannot read or verify the list). Zone A's allow list is not switched off while B → A traffic can reach its entry: to stop the direction, disable zone B's egress role by an upgrade |
 
 **Gate 1** (after S3 or S3b): node taints read before; the pods and their logs watched during; after the
 ingress's startup check reports `ok: true`, the DaemonSet's ready count equals the node count, one ready pod

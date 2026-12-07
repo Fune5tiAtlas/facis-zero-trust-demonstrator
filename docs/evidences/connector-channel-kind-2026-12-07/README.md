@@ -72,7 +72,11 @@ listed client certificate, a meshed pod with the egress role's labels got no ans
 recorded. The network drops the egress-labelled pod; the entry's mesh rule admits the shared account. Zone
 A's entry, recorded as the limit and not counted: in `ztd-data`, where the intra-plane lane opens the
 network, the egress-labelled probe got 200 and was recorded, as did the control
-([the limit](../../atls-gateway.md#the-two-roles-of-one-namespace)).
+([the limit](../../atls-gateway.md#the-two-roles-of-one-namespace)). (Later note: this run had the allow
+list on and the probe held a listed client certificate. Without the allow list the entry asks for no client
+certificate, so a pod with the egress role's labels reaches zone A's entry with 200 whatever it holds; that
+case follows from the chart and was not measured in this run. Zone A's entry therefore takes no cross-zone
+traffic before its allow list is on.)
 
 The allow list's decisions (`*/decisions-allow-list.jsonl`): eleven `allowed`, four for
 `did:web:connector-a.facis-ztd.local` at zone B's entry and seven for `did:web:connector-b.facis-ztd.local` at

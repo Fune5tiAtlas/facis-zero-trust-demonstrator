@@ -257,8 +257,9 @@ refused while the TSPA is stopped. It has not run on a zone: the entry of zone B
 client certificate today. On the zones both entries are to run it, in both directions, reading the list
 from TRAIN's public read-only entry (`tspa.facis.cloud`): zone B's entry inside its own cluster, zone A's
 over one declared edge lane to that entry's address on 443
-([Through the attested channel](architecture.md#through-the-attested-channel)); the runbook switches it
-on once both channels are proven ([OSC](environments/osc.md)).
+([Through the attested channel](architecture.md#through-the-attested-channel)); the runbook installs zone
+A's entry with it on and switches it on at zone B's entry once both channels are proven
+([OSC](environments/osc.md)).
 
 ## Verification
 
