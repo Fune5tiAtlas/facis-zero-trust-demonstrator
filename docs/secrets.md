@@ -324,6 +324,27 @@ short-lived ServiceAccount tokens (wrong audience and the other account refused)
 administrator revoked and refused. Zone B ran it on 21 November 2026
 ([evidence](evidences/m3-t6-openbao-kubernetes-auth/zone-b-live-step.md)).
 
+**The script's actions and modes** (`scripts/m3-closeout/openbao_recover.py`, bound to zone B by the
+cluster's identity). `self-test` runs every mode against a throwaway server of the exact OpenBao
+image. `plan` only reads the cluster: it writes a new plan directory (the two patches that open and
+close the listener option, pinned to the ConfigMap as it is, and the manifest naming them), which is
+reviewed before a run and serves one run. `run --approved-zone-b-recovery` changes the cluster, in
+one mode: the scoped keys, policies and tokens (no flag), `--tokens-only`,
+`--configure-kubernetes-auth`, or `--wallet-service-token`.
+
+`--wallet-service-token` issues the OCM wallet's service token with the temporary administrator, so
+that no root token has to be put back into the bootstrap Secret: the transit engines `ocm/zone-b`
+and `ocm/zone-b-storage`, the policy `ztd-svc-ocm-wallet` (the reviewed text in
+`deployment/m3/openbao-ocm-wallet.hcl`), a periodic orphan token (768 h, without the default
+policy) and the Secret `ztd-openbao-ocm-wallet` with the token and the first 16 hex digits of the
+policy's SHA-256. The token goes to the Secret only. The run refuses an engine, a policy or a Secret
+that exists; it reads the Secret back, checks the token's policies, period and capabilities and
+renews it once before it counts as a success, and repeats the checks after the listener is closed
+again. A failure before that point removes what the run created (the Secret by the identity it was
+created with; an engine that already holds a key stays and is reported). A failure of the checks
+after the administrator is revoked leaves the objects in place and ends the run as failed: the
+Secret is then deleted by hand, and the engines, policy and token need an administrator again.
+
 **The workload side** (`openbao.auth` in the `connector` and `token-store` charts). `method: token`
 (the default) keeps the token file. `method: kubernetes` with `role` mounts a projected
 service-account token for `audience` (`expirationSeconds`, 600 by default, rotated by the kubelet
