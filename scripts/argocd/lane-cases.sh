@@ -28,7 +28,7 @@
 #   dns-ports     the lane's DNS rule names every port the cluster DNS pods listen on (Cilium applies a
 #                 policy to the pods' port, not the Service's; a rule that misses it opens nothing)
 #   puller        the puller itself has read the registry since the lane was created: a verified digest
-#                 on the parent Application and no refusal, or a scheduled run that succeeded
+#                 on the parent Application and no refusal, or a run of the CronJob that succeeded
 #
 #   KUBE_CONTEXT=<context> OTHER_HOST=<host> [OTHER_PORT=<port>] scripts/argocd/lane-cases.sh [--no-application] --out <dir>
 #
@@ -201,7 +201,8 @@ fi
 
 # The puller itself, since the lane was created. A run reads the tag's manifest and the signature from
 # the registry whether or not the digest changed; the digest's verification time moves only when the
-# digest does, so a scheduled run that succeeded counts as well. RFC 3339 UTC times compare as text.
+# digest does, so the CronJob's last successful run counts as well (a run of the schedule, or a Job
+# created from the CronJob, as the installer's first pull is). RFC 3339 UTC times compare as text.
 if [ "$application" = true ]; then
   if kc -n "$ns" get applications.argoproj.io "$app_name" -o json >"$work/app.json" 2>/dev/null; then
     digest=$(jq -r '.metadata.annotations["facis.ztd/policy-digest"] // ""' "$work/app.json")
@@ -210,11 +211,11 @@ if [ "$application" = true ]; then
     succeeded=$(jq -r '.status.lastSuccessfulTime // ""' "$work/cronjob.json")
     since=""
     [ -z "$verified" ] || [[ $verified < $lane_created ]] || since="verified $verified"
-    [ -z "$succeeded" ] || [[ $succeeded < $lane_created ]] || since="${since:+$since, }last scheduled run that succeeded $succeeded"
+    [ -z "$succeeded" ] || [[ $succeeded < $lane_created ]] || since="${since:+$since, }the CronJob's last successful run $succeeded"
     if [[ $digest =~ ^sha256:[0-9a-f]{64}$ ]] && [ -z "$refused" ] && [ -n "$since" ]; then
       pass puller "the puller has read the registry through the lane: $app_name follows $digest, $since, no refusal"
     else
-      fail puller "$app_name: digest '${digest:-none}', verified '${verified:-never}', last scheduled run that succeeded '${succeeded:-none}', refusal '${refused:-none}'; nothing since the lane was created ($lane_created) shows the puller reading the registry"
+      fail puller "$app_name: digest '${digest:-none}', verified '${verified:-never}', the CronJob's last successful run '${succeeded:-none}', refusal '${refused:-none}'; nothing since the lane was created ($lane_created) shows the puller reading the registry"
     fi
   else
     fail puller "no Application $app_name in $ns"
