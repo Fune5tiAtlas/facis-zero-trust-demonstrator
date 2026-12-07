@@ -26,12 +26,22 @@
 #   tamper      zone A's attestation configuration changed in place (a different rootfs digest):
 #               the restarted ingress's new pod refuses to serve (exit status 2, evidence_rejected)
 #               and is never Ready, so the rollout keeps the verified pod; restored, it serves again
+#   TRAIN       both gateways carry the train block: each zone's resolver (scripts/train-resolve/fake_tcr.py
+#               over the publisher's TSPA stand-in, one pod under the lane atls-gateway-to-tcr) holds the
+#               peer gateway's measurement, published by scripts/train-publish/publish.sh; both ends of
+#               the A -> B and B -> A channels record that entry for their peer. Then, with zone B's
+#               resolver changed: another value (CHAN-MEASUREMENT-MISMATCH), no entry
+#               (CHAN-MEASUREMENT-UNPUBLISHED, and the removal served from the cache until the window
+#               ends), no trust list behind the pointer (CHAN-ZONE-UNKNOWN), the resolver away
+#               (CHAN-TRUST-UNREACHABLE): zone B's ingress refuses A -> B and its egress refuses
+#               B -> A, each recording the code, and nothing reaches the echo; restored, both ways
+#               go through again
 #
 #   scripts/verify-atls-gateway/verify.sh --kind [--out DIR]
 #       DIR (default .dev/verify-atls-gateway) receives verdict.txt, the gateways' decision records,
 #       the installer logs and environment.json. KEEP=1 keeps the two clusters and the registry.
 #
-# Needs docker, kind, kubectl, helm, cilium, jq, openssl, go, python3 with PyYAML. The two clusters
+# Needs docker, kind, kubectl, helm, cilium, jq, openssl, curl, sha256sum, go, python3 with PyYAML. The two clusters
 # (ztd-atls-a, ztd-atls-b) and the registry (kind-registry-atls) are this run's; an existing one
 # refuses the run. Exit status: the number of failed checks; 125 refused.
 set -euo pipefail
@@ -54,7 +64,7 @@ out=${out:-.dev/verify-atls-gateway}
 [ ! -e "$out" ] || [ -z "$(ls -A "$out")" ] || { echo "refused: $out is not empty" >&2; exit 125; }
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-for tool in docker kind kubectl helm cilium jq openssl go python3; do
+for tool in docker kind kubectl helm cilium jq openssl curl sha256sum go python3; do
   command -v "$tool" >/dev/null || { echo "refused: $tool is required" >&2; exit 125; }
 done
 python3 -c 'import yaml' 2>/dev/null || { echo "refused: python3 with PyYAML is required" >&2; exit 125; }
@@ -64,17 +74,22 @@ zones=(a b)
 cluster_of() { echo "ztd-atls-$1"; }
 reg_name=kind-registry-atls host_reg=${ATLS_HOST_REGISTRY:-127.0.0.1:5007}
 ingress_node_port=30443
+# The resolver stand-in's image (the one deployment/helm/tspa-republish pins), port and framework. The
+# cache window is short here; the documented 300 s is measured by scripts/verify-train-resolve.
+tcr_image=docker.io/library/python@sha256:e5fa639e49b85986c4481e28faa2564b45aa8021413f31026c3856e5911618b1
+tcr_port=8087 train_framework=train.test train_ttl=20
 work="$(mktemp -d)"
 failures=0
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 pass() { echo "PASS  $*" | tee -a "$out/verdict.txt"; }
 fail() { echo "FAIL  $*" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); }
 step() { echo; echo "== $*"; }
-owned_clusters=() registry_owned=false
+owned_clusters=() registry_owned=false tspa_pf=""
 
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   local z
+  if [ -n "$tspa_pf" ]; then kill "$tspa_pf" 2>/dev/null || true; fi
   for z in "${zones[@]}"; do
     [ -f "$work/kubeconfig-$z" ] || continue
     kubectl --kubeconfig "$work/kubeconfig-$z" -n ztd-data logs -l app.kubernetes.io/name=atls-gateway --all-containers --prefix --tail=-1 \
@@ -232,9 +247,9 @@ zone_file() {
   peer=$(peer_of "$z")
   python3 - deployment/helm/ztd/ci/values.yaml "$work/zone-$z.yaml" "$z" "$peer" "$(node_ip "$peer")" "$ingress_node_port" "$kind_subnet" \
     "$reg_name:5000/atls-gateway@$digest_gateway" "$reg_name:5000/cmcd@$digest_cmcd" "$pki/zone-ca.pem" "$pki/metadata-ca.pem" \
-    "$reg_name:5000/estserver@$digest_estserver" <<'PY'
+    "$reg_name:5000/estserver@$digest_estserver" "$tcr_port" "$train_ttl" <<'PY'
 import sys, yaml
-src, dst, z, peer, peer_ip, node_port, subnet, gw_image, cmcd_image, zone_ca, metadata_ca, est_image = sys.argv[1:]
+src, dst, z, peer, peer_ip, node_port, subnet, gw_image, cmcd_image, zone_ca, metadata_ca, est_image, tcr_port, train_ttl = sys.argv[1:]
 zone = yaml.safe_load(open(src))
 zone["zone"]["name"] = f"zone-{z}"
 image = lambda ref: {"repository": ref.split("@")[0], "digest": ref.split("@")[1]}
@@ -244,6 +259,7 @@ zone["cmcd"] = {"install": True, "namespace": "ztd-mgmt", "values": {"image": im
 zone["atlsGateway"] = {"install": True, "namespace": "ztd-data", "values": {
     "image": image(gw_image), "tlsSecret": "atls-gateway-tls", "trustCaCert": open(zone_ca).read(),
     "attestation": {"metadataCaCert": open(metadata_ca).read(), "timeoutSeconds": 60},
+    "train": {"enabled": True, "tcr": f"http://tcr.ztd-mgmt.svc.cluster.local:{tcr_port}", "ttlSeconds": int(train_ttl), "resolveTimeoutSeconds": 5},
     # The entry on the zone's worker, its source address kept: the peer's egress leaves its node with
     # that node's address, and the lane admits the kind network the two zones share.
     "nodeSelector": {"kubernetes.io/hostname": f"ztd-atls-{z}-worker"},
@@ -265,6 +281,118 @@ for z in "${zones[@]}"; do
     pass "zone $z: base releases installed (umbrella, SPIRE, Istio sidecar mode, zone-policy)"
   else
     fail "zone $z: base releases: $(tail -3 "$out/install-base-$z.txt")"; exit "$failures"
+  fi
+done
+
+# --- 5b. each zone's TRAIN resolver -------------------------------------------------------------------
+# One pod in the management plane under the label and account the umbrella's lane atls-gateway-to-tcr
+# names: the TCR stand-in (port 8087, what the gateway asks) and, on the pod's loopback, the TSPA
+# stand-in whose list it reads. The list is the pod's memory, so a replaced pod starts empty.
+train_secret=$(openssl rand -hex 16)
+tcr_up() {
+  local z=$1
+  k "$z" -n ztd-mgmt create configmap train-stand-in --from-file=scripts/train-resolve/fake_tcr.py \
+    --from-file=scripts/train-publish/fake_tspa.py --from-file=scripts/train-publish/tsp-schema.json >/dev/null
+  k "$z" -n ztd-mgmt create secret generic train-stand-in --from-literal=secret="$train_secret" >/dev/null
+  k "$z" -n ztd-mgmt apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: tcr}
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tcr}
+spec: {selector: {app.kubernetes.io/name: tcr}, ports: [{name: http, port: $tcr_port, targetPort: $tcr_port}]}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: ztd-tcr}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app.kubernetes.io/name: tcr}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: tcr, spiffe.io/spire-managed-identity: "true"}
+      annotations: {sidecar.istio.io/nativeSidecar: "true"}
+    spec:
+      serviceAccountName: tcr
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 2
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: tcr
+          image: $tcr_image
+          env: [{name: POINTER, value: zone-$(peer_of "$z")}]
+          command: [python3, /srv/fake_tcr.py, --bind, 0.0.0.0, --port, "$tcr_port", --tspa, "http://127.0.0.1:16003/tspa-service", --pointer, "\$(POINTER)=$train_framework", --log, /tmp/tcr.jsonl]
+          ports: [{name: http, containerPort: $tcr_port}]
+          readinessProbe: {httpGet: {path: /actuator/health, port: $tcr_port}}
+          volumeMounts: [{name: srv, mountPath: /srv, readOnly: true}, {name: tmp, mountPath: /tmp}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+        - name: tspa
+          image: $tcr_image
+          env: [{name: FAKE_TSPA_SECRET, valueFrom: {secretKeyRef: {name: train-stand-in, key: secret}}}]
+          command: [python3, /srv/fake_tspa.py, --port, "16003"]
+          volumeMounts: [{name: srv, mountPath: /srv, readOnly: true}]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumes:
+        - {name: srv, configMap: {name: train-stand-in}}
+        - {name: tmp, emptyDir: {}}
+EOF
+  k "$z" -n ztd-mgmt rollout status deploy/ztd-tcr --timeout=240s >/dev/null \
+    || { k "$z" -n ztd-mgmt describe pods -l app.kubernetes.io/name=tcr >"$out/tcr-pods-$z.txt" 2>&1 || true; return 1; }
+}
+# tspa_open ZONE: a port-forward to the zone's TSPA stand-in, with the publisher's environment; the
+# trust list is created when the pod's is new. tspa_close ends it.
+tspa_open() {
+  local z=$1 port=""
+  : >"$work/pf.log"
+  kubectl --kubeconfig "$work/kubeconfig-$z" -n ztd-mgmt port-forward deploy/ztd-tcr :16003 >"$work/pf.log" 2>&1 &
+  tspa_pf=$!
+  for _ in $(seq 1 60); do
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$work/pf.log" | head -1)
+    [ -n "$port" ] && curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$port/tspa-service/actuator/health" && break
+    sleep 1
+  done
+  [ -n "$port" ] || { echo "no port-forward to zone $z's TSPA stand-in: $(cat "$work/pf.log")" >&2; tspa_close; return 1; }
+  export TSPA_URL="http://127.0.0.1:$port/tspa-service" TSPA_FRAMEWORK=$train_framework OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$train_secret
+  export OIDC_TOKEN_URL="http://127.0.0.1:$port/realms/test/protocol/openid-connect/token"
+  if [ "$(curl -s -o /dev/null -w '%{http_code}' "$TSPA_URL/tspa/v1/$train_framework/trust-list")" = 404 ]; then
+    curl -sS -o /dev/null -X PUT -H 'Authorization: Bearer enrolltf-token' -H 'Content-Type: application/json' \
+      --data-binary '{"TrustServiceStatusList":{"FrameworkInformation":{"FrameworkName":{"Name":"'"$train_framework"'"}}}}' \
+      "$TSPA_URL/tspa/v1/init/json/$train_framework/trust-list"
+  fi
+}
+tspa_close() { kill "$tspa_pf" 2>/dev/null || true; wait "$tspa_pf" 2>/dev/null || true; tspa_pf=""; }
+# record ZONE FILE [VALUE]: the measurement record of ZONE's gateway, from the material the signing
+# step made of the zone file, or with VALUE in place of its template hash.
+record() {
+  jq -n --slurpfile m "$work/material/zone-$1/measurements.json" --slurpfile e "$work/material/zone-$1/expected.json" \
+    --arg z "zone-$1" --arg img "$reg_name:5000/atls-gateway@$digest_gateway" --arg commit "$(git rev-parse HEAD)" --arg v "${3:-}" '
+    ($m[0].events[] | select(.name == "atls-gateway") | .ctrData) as $c
+    | {component: "atls-gateway", zone: $z, serviceTypeIdentifier: "spiffe://\($z)/gateway", image: $img,
+       measurement: {type: "TEEM-sha256", value: (if $v == "" then $e[0].template_hashes["atls-gateway"] else $v end),
+                     configSha256: $c.configSha256, rootfsSha256: $c.rootfsSha256},
+       source: {commit: $commit, tool: "scripts/attestation-provision/sign.sh"}}' >"$2"
+}
+# published ZONE: the UUID of the entry the publisher last wrote in ZONE's list (the peer gateway's).
+published() { sed -n 's/^EVENT_JSON=//p' "$out/train-publish-$1.txt" | tail -1 | jq -r .uuid; }
+# train_write ZONE ACTION [VALUE]: the publisher's ACTION on the peer gateway's entry in ZONE's list.
+train_write() {
+  local z=$1 action=$2 rc=0
+  record "$(peer_of "$z")" "$work/record.json" "${3:-}"
+  tspa_open "$z" || return 1
+  scripts/train-publish/publish.sh "$action" --record "$work/record.json" --out "$work/train-publish-$z" >>"$out/train-publish-$z.txt" 2>&1 || rc=$?
+  tspa_close
+  return "$rc"
+}
+step "Each zone's TRAIN resolver (the TCR stand-in) and, published to it, the peer gateway's measurement"
+for z in "${zones[@]}"; do
+  tcr_up "$z"
+  if train_write "$z" publish; then
+    pass "zone $z: the publisher wrote and read back zone $(peer_of "$z")'s gateway measurement ($(jq -r '.measurement.value[:12]' "$work/record.json")…) under $(jq -r .serviceTypeIdentifier "$work/record.json")"
+  else
+    fail "zone $z: the measurement was not published: $(tail -3 "$out/train-publish-$z.txt")"; exit "$failures"
   fi
 done
 
@@ -449,6 +577,22 @@ for z in "${zones[@]}"; do
   else
     fail "zone $z -> zone $peer: the two ends' records differ: $left | $right"
   fi
+  # Both ends asked their own resolver and recorded the entry the publisher wrote in its list.
+  vouched() { jq -e --arg u "$(published "$2")" '$u != "" and .train.entryUUID == $u and .train.expectedCount == 1' <<<"$1" >/dev/null 2>&1; }
+  if vouched "$left" "$z" && vouched "$right" "$peer"; then
+    pass "zone $z -> zone $peer: both ends recorded the TRAIN entry that vouched for their peer ($(jq -r '.train.entryUUID[:8]' <<<"$left")…, $(jq -r '.train.entryUUID[:8]' <<<"$right")…)"
+  else
+    fail "zone $z -> zone $peer: an end established the channel without a TRAIN entry: $left | $right"
+  fi
+done
+for z in "${zones[@]}"; do
+  peer=$(peer_of "$z")
+  k "$z" -n ztd-mgmt exec deploy/ztd-tcr -c tcr -- cat /tmp/tcr.jsonl >"$out/tcr-$z.jsonl" 2>/dev/null || true
+  if jq -e --arg i "spiffe://zone-$peer/gateway" --arg p "zone-$peer" 'select(.path == "/tcr/v1/resolve" and .body.issuer == $i and .body.trustSchemePointers == [$p])' "$out/tcr-$z.jsonl" >/dev/null 2>&1; then
+    pass "zone $z: its resolver was asked for spiffe://zone-$peer/gateway behind the pointer zone-$peer"
+  else
+    fail "zone $z: its resolver saw no such request: $(tail -2 "$out/tcr-$z.jsonl")"
+  fi
 done
 
 # --- 9. a plain TLS client at B's entry -----------------------------------------------------------------
@@ -585,6 +729,107 @@ if [[ "$result" == 200\ * ]] && [[ "$result" == *after-restore* ]]; then
 else
   fail "zone A ingress: did not serve after the restore: $result"
 fi
+
+# --- 12. TRAIN does not vouch for the peer ---------------------------------------------------------------
+# Zone B's resolver is the one changed, so that both roles refuse: its ingress the channel A -> B, its
+# egress the channel B -> A. Every case starts after the cache window of the case before it.
+# echo_saw ZONE TEXT: "yes" or "no", and "unread" when the log could not be read (never a "no").
+echo_saw() {
+  local log
+  log=$(k "$1" -n ztd-data logs deploy/ztd-echo -c echo --tail=-1 2>/dev/null) || { echo unread; return; }
+  case "$log" in *"$2"*) echo yes ;; *) echo no ;; esac
+}
+refusals() { events b "$1" | jq -c --arg c "$2" 'select(.decision == "refused" and .code == $c)' | wc -l | tr -d ' '; }
+# refused_both CODE LABEL: a call each way; zone B's role refuses with CODE, records the peer and
+# establishes nothing, the caller gets no answer and the echo behind the channel sees no request.
+refused_both() {
+  local code=$1 label=$2 dir z role target before est result rec
+  for dir in "a ingress b" "b egress a"; do
+    read -r z role target <<<"$dir"
+    before=$(refusals "$role" "$code")
+    est=$(events b "$role" | jq -c 'select(.decision == "established")' | wc -l | tr -d ' ')
+    result=$(call "$z" "/echo?msg=train-$label-from-$z")
+    echo "zone $z -> zone $target, $label: $result" | tee -a "$out/calls.txt"
+    rec=""
+    for _ in $(seq 1 15); do
+      [ "$(refusals "$role" "$code")" -gt "$before" ] && { rec=$(events b "$role" | jq -c --arg c "$code" 'select(.decision == "refused" and .code == $c)' | tail -1); break; }
+      sleep 2
+    done
+    echo "$rec" >>"$out/train-refusals.jsonl"
+    if [[ "$result" == 000\ * ]] && [ -n "$rec" ] \
+        && [ "$(jq -r .reason <<<"$rec")" = "atls: peer rejected by verifier" ] && [ "$(jq -r .peer <<<"$rec")" = "spiffe://zone-a/gateway" ] \
+        && [ "$(events b "$role" | jq -c 'select(.decision == "established")' | wc -l | tr -d ' ')" = "$est" ] \
+        && [ "$(echo_saw "$target" "train-$label-from-$z")" = no ]; then
+      pass "zone $z -> zone $target, $label: zone B's $role refused ($code), established nothing, the caller got no answer and the echo no request"
+    else
+      fail "zone $z -> zone $target, $label: not refused as recorded ($code): call '$result', record '$rec'"
+    fi
+  done
+}
+# The negative checks read the echo's log for a request that must be absent: a request that must be
+# there is looked for first.
+step "TRAIN negatives: the echo's log names the requests it answered"
+if [ "$(echo_saw b "from-zone-a")" = yes ] && [ "$(echo_saw a "from-zone-b")" = yes ]; then
+  pass "the echo logs show the accepted calls' requests, so an absent one is a request that never came"
+else
+  fail "the echo logs do not show the accepted calls: the negative checks below would prove nothing"
+fi
+window() { sleep $((train_ttl + 2)); }
+
+step "TRAIN negatives: zone B's list holds another value for zone A's gateway"
+other=$(printf 'another gateway' | openssl dgst -sha256 -r | cut -d' ' -f1)
+train_write b prune "$other" || fail "zone B: the other value was not written: $(tail -2 "$out/train-publish-b.txt")"
+window
+refused_both CHAN-MEASUREMENT-MISMATCH mismatch
+
+step "TRAIN negatives: zone B's list loses the entry; a cached resolution is served until its window ends"
+train_write b prune || fail "zone B: the published value was not restored: $(tail -2 "$out/train-publish-b.txt")"
+window
+uuid=$(published b) del=none
+# The forward is opened first: the window measured below is the cache's, not the forward's start.
+if [ -n "$uuid" ] && tspa_open b; then
+  call b "/echo?msg=warm" >/dev/null   # zone B's egress resolves now
+  del=$(curl -sS -o /dev/null -w '%{http_code}' -X DELETE -H 'Authorization: Bearer enrolltf-token' "$TSPA_URL/tspa/v1/$train_framework/trust-list/tsp/$uuid") || true
+  tspa_close
+fi
+result=$(call b "/echo?msg=inside-window")
+echo "zone b -> zone a inside the window after the deletion ($del): $result" | tee -a "$out/calls.txt"
+cached=$(events b egress | jq -c 'select(.decision == "established")' | tail -1)
+if [ "$del" = 200 ] && [[ "$result" == 200\ * ]] && [ "$(jq -r .train.fromCache <<<"$cached")" = true ]; then
+  pass "zone B egress: the entry deleted, a call inside the $train_ttl s window is still served, from the cache"
+else
+  fail "zone B egress: the deletion or the call inside the window is not as expected ($del, $result): $cached"
+fi
+window
+refused_both CHAN-MEASUREMENT-UNPUBLISHED unpublished
+
+step "TRAIN negatives: no trust list behind zone A's pointer in zone B's resolver"
+k b -n ztd-mgmt set env deploy/ztd-tcr -c tcr POINTER=zone-elsewhere >/dev/null
+k b -n ztd-mgmt rollout status deploy/ztd-tcr --timeout=240s >/dev/null
+window
+refused_both CHAN-ZONE-UNKNOWN zone-unknown
+
+step "TRAIN negatives: zone B's resolver away"
+k b -n ztd-mgmt scale deploy/ztd-tcr --replicas=0 >/dev/null
+k b -n ztd-mgmt wait --for=delete pod -l app.kubernetes.io/name=tcr --timeout=120s >/dev/null 2>&1 || true
+window
+refused_both CHAN-TRUST-UNREACHABLE unreachable
+
+step "Zone B's resolver back, the measurement published again: both ways go through"
+k b -n ztd-mgmt set env deploy/ztd-tcr -c tcr POINTER=zone-a >/dev/null
+k b -n ztd-mgmt scale deploy/ztd-tcr --replicas=1 >/dev/null
+k b -n ztd-mgmt rollout status deploy/ztd-tcr --timeout=240s >/dev/null
+train_write b publish || fail "zone B: the measurement was not published again: $(tail -2 "$out/train-publish-b.txt")"
+window
+for z in "${zones[@]}"; do
+  result=$(call "$z" "/echo?msg=train-restored-$z")
+  echo "zone $z -> zone $(peer_of "$z") after the restore: $result" | tee -a "$out/calls.txt"
+  if [[ "$result" == 200\ * ]] && [[ "$result" == *train-restored-$z* ]]; then
+    pass "zone $z -> zone $(peer_of "$z"): with the measurement published again the call went through"
+  else
+    fail "zone $z -> zone $(peer_of "$z"): the call did not recover: $result"
+  fi
+done
 
 # --- records ------------------------------------------------------------------------------------------
 for z in "${zones[@]}"; do
