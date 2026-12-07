@@ -6,20 +6,20 @@ together with the record of the privileged-operations runner's proof, run on kin
 
 | Row | Steps | Target, commit, run | Result |
 |---|---|---|---|
-| ZT-47 Continuous Authentication Enforcement | `internal/bdd/session_revalidation_rows_test.go` | `local-services`, run `quality-rows-20261207T094328Z-dirty`; Docker `postgres:16.10-alpine@sha256:0296606…`, `openbao/openbao:2.7.0@sha256:71156a1…` (dev mode, transit mounted); the verification service built from the tree of the run | passed: GIVEN, WHEN (192 s), THEN |
-| ZT-48 Least Privilege Access Control | `internal/bdd/least_privilege_rows_test.go` | `local-services`, the same run and containers; the runner's proof `scripts/verify-access-runner/verify.sh` run on 4 Dec at 23:06Z on its own throwaway kind cluster (`kindest/node:v1.35.8`) with `quay.io/keycloak/keycloak:26.7.4@sha256:82a7788…` and `adorsys/keycloak-config-cli:6.5.1-26@sha256:1b22dfa…` | passed: GIVEN, WHEN (132 s), THEN |
+| ZT-47 Continuous Authentication Enforcement | `internal/bdd/session_revalidation_rows_test.go` | `local-services`, commit `c402820d` with a clean tree, run `quality-rows-20261207T100128Z-c402820d`; Docker `postgres:16.10-alpine@sha256:0296606…`, `openbao/openbao:2.7.0@sha256:71156a1…` (dev mode, transit mounted); the verification service built from that commit | passed: GIVEN, WHEN (192 s), THEN |
+| ZT-48 Least Privilege Access Control | `internal/bdd/least_privilege_rows_test.go` | `local-services`, the same commit, run and containers; the runner's proof `scripts/verify-access-runner/verify.sh` run on the same commit just before the rows, on 7 Dec from 10:01:28Z to 10:02:36Z, on its own throwaway kind cluster (`kindest/node:v1.35.8`) with `quay.io/keycloak/keycloak:26.7.4@sha256:82a7788…` and `adorsys/keycloak-config-cli:6.5.1-26@sha256:1b22dfa…` | passed: GIVEN, WHEN (130 s), THEN |
 
-No run is on a commit: the tree of the run held this change, uncommitted, on `3faf0c13`. The rows
-are to be run again on the commit that carries them.
+Both rows ran in one run on the commit `c402820d`: the tree had no changed path before the run or
+after it. The runner's proof ran first and its output is the one the row was given. ZT-51, whose
+token store test starts the verification service through the same helper as ZT-47's session, ran
+in the same run and passed (WHEN 15 s). The [cucumber report](cucumber-report.json) of the run
+holds the three rows.
 
 ```bash
-TOKEN_STORE_TEST_DATABASE_URL=postgres://... TRANSIT_TEST_ADDR=http://127.0.0.1:<port> TRANSIT_TEST_TOKEN=... \
-  BDD_TARGET=local-services BDD_RUN_ID=<run> BDD_MODE=cluster GODOG_CUCUMBER_OUT=bundles/bdd/zt47-cluster.json \
-  go test -count=1 -timeout 30m ./internal/bdd -godog.tags=@ZT-47
-scripts/verify-access-runner/verify.sh | tee <log>
+scripts/verify-access-runner/verify.sh > <log>
 BDD_ACCESS_RUNNER_LOG=<log> TOKEN_STORE_TEST_DATABASE_URL=postgres://... TRANSIT_TEST_ADDR=http://127.0.0.1:<port> TRANSIT_TEST_TOKEN=... \
-  BDD_TARGET=local-services BDD_RUN_ID=<run> BDD_MODE=cluster GODOG_CUCUMBER_OUT=bundles/bdd/zt48-cluster.json \
-  go test -count=1 ./internal/bdd -godog.tags=@ZT-48
+  BDD_TARGET=local-services BDD_RUN_ID=<run> BDD_MODE=cluster GODOG_CUCUMBER_OUT=bundles/bdd/quality-rows-cluster.json \
+  go test -count=1 -timeout 30m ./internal/bdd -godog.tags='@ZT-47,@ZT-48,@ZT-51'
 ```
 
 The repository checks with the two rows in: `go run ./cmd/bddpack -check`; `go test ./internal/bdd`
@@ -36,18 +36,18 @@ a file this change does not touch. Not run here: the JavaScript scenarios.
 
 ## ZT-47: the run
 
-The session of run `quality-rows-20261207T094328Z-dirty` ([record](zt-47/session-revalidation.json)):
+The session of run `quality-rows-20261207T100128Z-c402820d` ([record](zt-47/session-revalidation.json)):
 
 - the verifier is the verification service's binary (`services/verification-service`), signing outcomes as
-  `https://verification.zone-a.test` with the key `vs-e2e-9e6036d7f9be-v1` of the run;
+  `https://verification.zone-a.test` with the key `vs-e2e-6b500ad9e169-v1` of the run;
 - interval 12 s; 71 requests served over three intervals, by five tokens granted on verifications
-  at 09:46:01Z, 09:46:10Z, 09:46:19Z, 09:46:28Z and 09:46:37Z, none ending later than 12 s after its verification;
+  at 10:05:09Z, 10:05:18Z, 10:05:27Z, 10:05:36Z and 10:05:45Z, none ending later than 12 s after its verification;
 - the credential is revoked in its issuer's status list, and the service answers `revoked`
-  (`CRED-REVOKED`) from 09:46:38.250Z; the last verification a token was granted on is
-  09:46:37Z, so access ends at 09:46:49Z;
-- 22 requests sent between the revocation and 09:46:49Z are still served, on the last verified
-  token; the last of them at 09:46:48.952Z;
-- the 3 requests sent from 09:46:49.455Z on are answered `502` without data; the session's own
+  (`CRED-REVOKED`) from 10:05:46.229Z; the last verification a token was granted on is
+  10:05:45Z, so access ends at 10:05:57Z;
+- 22 requests sent between the revocation and 10:05:57Z are still served, on the last verified
+  token; the last of them at 10:05:56.914Z;
+- the 3 requests sent from 10:05:57.416Z on are answered `502` without data; the session's own
   renewal presented the revoked outcome and was answered `400 CRED-OUTCOME-NOT-VERIFIED`, no token;
 - a token used directly at the Resource: `200` before its expiry, `401 token_expired` after it.
 
@@ -59,7 +59,7 @@ by rule `m3-scope-required`.
 
 The row has two kinds of identity, each with its own proof.
 
-**Participants** (run `quality-rows-20261207T094328Z-dirty`, real connector, PostgreSQL and OpenBao). The
+**Participants** (the same run, real connector, PostgreSQL and OpenBao). The
 Resource's lines of the feed the participant test wrote:
 
 ```text
@@ -75,7 +75,7 @@ insufficient scope `403 POL-RULE-DENY` by rule `m3-scope-required`.
 **Operators.** The privileged entitlement is an operation of the
 [privileged-operations runner](../../privileged-access.md): it runs only with an approval signed by
 someone other than the caller, naming the caller, for operations of one role, valid for at most
-eight hours. Its rules passed live in the run. Its end-to-end proof was run once on 4 Dec at 23:06Z, on a
+eight hours. Its rules passed live in the run. Its end-to-end proof was run once for this run, on 7 Dec at 10:01Z on a
 throwaway kind cluster with Keycloak, and its [output](zt-48/access-runner.log) is the record the
 row [decides](zt-48/decision.txt) from. The seven parts, all passed:
 
@@ -122,6 +122,8 @@ row [decides](zt-48/decision.txt) from. The seven parts, all passed:
   ZT-51 is. ZT-48 is accepted for the participants at the Resource and for the operations made
   through the runner, with the exclusions above.
 
-The cucumber reports (`bundles/bdd/zt47-cluster.json`, `bundles/bdd/zt48-cluster.json`) and each row's
-`go test -json` logs (`bundles/bdd/evidence/bdd-zt-047/`, `bundles/bdd/evidence/bdd-zt-048/`) are
-git-ignored.
+Saved here from the run: the [cucumber report](cucumber-report.json), ZT-47's
+[session record](zt-47/session-revalidation.json), and ZT-48's [runner output](zt-48/access-runner.log)
+and [decision](zt-48/decision.txt). Each row's `go test -json` logs, the guard's catalogues and the
+feed stay in the run's evidence directories (`bundles/bdd/evidence/bdd-zt-047/`,
+`bundles/bdd/evidence/bdd-zt-048/`), which are git-ignored.
