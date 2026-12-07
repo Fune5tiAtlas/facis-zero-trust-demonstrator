@@ -158,7 +158,7 @@ The recorded run is in [evidences/verified-presentation](evidences/verified-pres
 
 The live revocation hooks place one verification service on zone A
 ([scenario-hook runner](scenario-hooks.md)); the configuration is
-`deployment/helm/verification-service/ci/values-zone-a.yaml`, installed in `ztd-mgmt`:
+`deployment/helm/verification-service/ci/zone-a-values.yaml`, installed in `ztd-mgmt`:
 
 - **Placement.** The management plane, `ztd-mgmt`. Its two callers are in the data plane, the token store
   (the presentation hook of its route) and the scenario-hook runner (the revocation probe): data -> management

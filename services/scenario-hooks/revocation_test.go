@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,9 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorclient"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03/if03fixture"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/jose"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/sdjwt"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/sdjwt/sdjwtfixture"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/statuslist"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/statuslist/statuslistfixture"
 )
@@ -95,14 +100,62 @@ func (z *zone) handler() http.Handler {
 type revHarness struct {
 	*harness
 	z        *zone
-	verifier *if03fixture.Fixture
+	verifier *refVerifier
+	rev      *revocation
+	key      *ecdsa.PrivateKey
 }
 
-// fixtureVerifier reads the fixture at each call, so a test can switch its status.
-type fixtureVerifier struct{ f *if03fixture.Fixture }
+// refVerifier stands in for the verification service: it signs an IF-03 outcome for the challenge,
+// with the status, reason and credential_refs the test sets.
+type refVerifier struct {
+	key        *ecdsa.PrivateKey
+	status     string // "verified" or "revoked"
+	reasonCode string
+	refs       []string
+}
 
-func (v fixtureVerifier) Outcome(ctx context.Context, ch connectorclient.Challenge) (string, error) {
-	return v.f.Outcome(ctx, ch)
+func (v *refVerifier) Outcome(ctx context.Context, ch connectorclient.Challenge) (string, error) {
+	at := time.Now().UTC().Truncate(time.Second)
+	fields := map[string]any{
+		"iss": outcomeIss, "outcome_id": if03fixture.NewUUID(), "client_id": ch.ClientID, "challenge": ch.Value,
+		"audience": ch.Audience, "claims": if03.Claims{Role: "participant", Entitlement: "read"}, "status": v.status,
+		"verified_at": at.Format(time.RFC3339), "expires_at": at.Add(90 * time.Second).Format(time.RFC3339),
+	}
+	if v.status != "verified" {
+		fields["reason_code"] = v.reasonCode
+		fields["claims"] = if03.Claims{Role: if03.RoleUnverified}
+	}
+	if len(v.refs) > 0 {
+		fields["credential_refs"] = v.refs
+	}
+	payload, _ := json.Marshal(fields)
+	return jose.Sign(ctx, jose.Header{Typ: if03.Typ, Kid: outcomeKid}, payload, func(_ context.Context, in []byte) ([]byte, error) {
+		return if03fixture.SignES256(v.key, in)
+	})
+}
+
+const seededJTI = "urn:uuid:00000000-0000-4000-8000-0000000000aa"
+
+var seededRef = testIssuer + "#" + seededJTI
+
+// writeCredential issues a credential with the issuer key and writes it to a file, as the seed Job
+// writes it into the holder Secret.
+func writeCredential(t *testing.T, key *ecdsa.PrivateKey, issuer, statusURI string, idx int) string {
+	t.Helper()
+	holder, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	cred, err := sdjwtfixture.Issue(context.Background(), sdjwtfixture.IssueOptions{IssuerKey: key, Kid: testKid,
+		Issuer: issuer, VCT: "https://facis.example/credentials/participant", JTI: seededJTI,
+		Claims: []sdjwtfixture.Claim{{Name: "role", Value: "participant"}, {Name: "entitlement", Value: "read"}},
+		Holder: &holder.PublicKey, Status: &sdjwt.StatusRef{URI: statusURI, Index: idx},
+		IssuedAt: time.Now().Add(-time.Minute), ExpiresAt: time.Now().Add(time.Hour)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "credential.sdjwt")
+	if err := os.WriteFile(path, []byte(cred.SDJWT), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func newRevHarness(t *testing.T) *revHarness {
@@ -113,8 +166,8 @@ func newRevHarness(t *testing.T) *revHarness {
 	up := httptest.NewServer(z.handler())
 	t.Cleanup(up.Close)
 	z.base = up.URL
-	v := &if03fixture.Fixture{Issuer: outcomeIss, Kid: outcomeKid, Key: outcomeKey, Claims: if03.Claims{Role: "participant", Entitlement: "read"}}
-	h := &revHarness{harness: &harness{t: t, led: newMemLedger(), be: &backends{}}, z: z, verifier: v}
+	v := &refVerifier{key: outcomeKey, status: "verified", refs: []string{seededRef}}
+	h := &revHarness{harness: &harness{t: t, led: newMemLedger(), be: &backends{}}, z: z, verifier: v, key: issuerKey}
 	s := &server{
 		ledger: h.led, logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now,
 		bearer: func() (string, error) { return testBearer, nil },
@@ -124,10 +177,12 @@ func newRevHarness(t *testing.T) *revHarness {
 				profile: testRoute, statusBase: up.URL, listName: "participant", listIndex: 0, issuer: testIssuer,
 				issuerKeys:  if03.Issuers{testIssuer: {testKid: &issuerKey.PublicKey}},
 				outcomeKeys: if03.Issuers{outcomeIss: {outcomeKid: &outcomeKey.PublicKey}},
-				verifier:    fixtureVerifier{v}, probeAudience: testAudience, tokenStore: up.URL, route: testRoute,
+				verifier:    v, probeAudience: testAudience, tokenStore: up.URL, route: testRoute,
 				newChallenge: randomChallenge, now: time.Now,
+				credential: writeCredential(t, issuerKey, testIssuer, up.URL+"/lists/participant.jwt", 0),
 			}},
 	}
+	h.rev = s.steps.(steps).revocation
 	h.srv = httptest.NewServer(s.routes())
 	t.Cleanup(h.srv.Close)
 	return h
@@ -152,7 +207,7 @@ func TestRevokeSequence(t *testing.T) {
 	if len(h.z.retired) != 1 || h.z.retired[0] != "op1/scn-1/v3" {
 		t.Fatalf("retirement carried %v, want the operator, scenario and request ids", h.z.retired)
 	}
-	h.verifier.Status, h.verifier.ReasonCode = "revoked", if03.CodeRevoked
+	h.verifier.status, h.verifier.reasonCode = "revoked", if03.CodeRevoked
 	if s, a := h.post("verify-revocation", envelope("v9", 1, ""), testBearer); s != 200 || a.Value != "revoked" {
 		t.Fatalf("verify-revocation: %d %+v", s, a)
 	}
@@ -168,21 +223,40 @@ func TestVerifyRevocationAnswers(t *testing.T) {
 	if s, a := h.post("verify-revocation", envelope("w1", 1, ""), testBearer); s != 200 || a.Value != "verified" {
 		t.Fatalf("verified outcome: %d %+v", s, a)
 	}
-	h.verifier.Status, h.verifier.ReasonCode = "revoked", "CRED-EXPIRED"
-	if s, a := h.post("verify-revocation", envelope("w2", 1, ""), testBearer); s != 502 || a.Error.Code != codeFailed {
-		t.Fatalf("not verified for another cause: %d %+v, want 502 failure", s, a)
+	fail := func(id, why string) {
+		t.Helper()
+		if s, a := h.post("verify-revocation", envelope(id, 1, ""), testBearer); s != 502 || a.Error.Code != codeFailed {
+			t.Fatalf("%s: %d %+v, want 502 %s", why, s, a, codeFailed)
+		}
 	}
-	other, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	h.verifier.Status, h.verifier.ReasonCode, h.verifier.Key = "revoked", if03.CodeRevoked, other
-	if s, a := h.post("verify-revocation", envelope("w3", 1, ""), testBearer); s != 502 || a.Error.Code != codeFailed {
-		t.Fatalf("outcome signed by another key: %d %+v, want 502 failure", s, a)
+	h.verifier.status, h.verifier.reasonCode = "revoked", "CRED-EXPIRED"
+	fail("w2", "not verified for another cause")
+	h.verifier.reasonCode, h.verifier.refs = if03.CodeRevoked, nil
+	fail("w3", "a revoked outcome that names no credential")
+	h.verifier.refs = []string{testIssuer + "#urn:uuid:another"}
+	fail("w4", "a revoked outcome about another credential")
+	h.verifier.refs = []string{seededRef}
+	h.verifier.key, _ = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	fail("w5", "an outcome signed by another key")
+}
+
+func TestProbeRefusesAHolderCredentialThatIsNotTheSeed(t *testing.T) {
+	h := newRevHarness(t)
+	h.verifier.status, h.verifier.reasonCode = "revoked", if03.CodeRevoked
+	h.rev.credential = writeCredential(t, h.key, "https://issuer.elsewhere.test", h.rev.statusURI(), 0)
+	if s, a := h.post("verify-revocation", envelope("p1", 1, ""), testBearer); s != 502 || !strings.Contains(a.Error.Detail, "not the seeded one") {
+		t.Fatalf("credential of another issuer: %d %+v", s, a)
+	}
+	h.rev.credential = writeCredential(t, h.key, testIssuer, h.rev.statusURI(), 3)
+	if s, a := h.post("verify-revocation", envelope("p2", 1, ""), testBearer); s != 502 || !strings.Contains(a.Error.Detail, "not the seeded one") {
+		t.Fatalf("credential at another status index: %d %+v", s, a)
 	}
 }
 
 func TestRevocationInputsAreFixed(t *testing.T) {
 	h := newRevHarness(t)
 	for i, c := range []struct{ step, value string }{
-		{"publish-status", "2"}, {"publish-status", `"1"`}, {"retire-fixture-token", `"participant-writer"`},
+		{"publish-status", "2"}, {"publish-status", `"1"`}, {"publish-status", "null"}, {"retire-fixture-token", `"participant-writer"`},
 		{"retire-fixture-token", `1`},
 	} {
 		if s, a := h.post(c.step, envelope("x"+mustJSON(i), 1, c.value), testBearer); s != 400 || a.Error.Code != codeInvalid {

@@ -291,6 +291,7 @@ func newRevocation(o revocationOptions, client *http.Client) (*revocation, error
 		profile: o.profile, statusBase: strings.TrimRight(o.statusURL, "/"), listName: o.listName, listIndex: o.listIndex,
 		issuer: o.issuer, issuerKeys: issuerKeys, outcomeKeys: outcomeKeys, probeAudience: o.probeAudience,
 		tokenStore: strings.TrimRight(o.tokenStoreURL, "/"), route: o.route, newChallenge: randomChallenge, now: time.Now,
+		credential: o.credentialFile,
 		verifier: &verificationclient.Client{BaseURL: o.verificationURL, HTTP: client,
 			Holder: fixtureholder.Files{CredentialFile: o.credentialFile, KeyFile: o.holderKeyFile}},
 	}, nil

@@ -10,11 +10,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorclient"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/sdjwt"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/statuslist"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient"
 )
@@ -36,6 +39,28 @@ type revocation struct {
 	route         string        // the seeded profile's token-store route
 	newChallenge  func() string // a fresh challenge per probe
 	now           func() time.Time
+	credential    string // the holder's credential file: the seeded credential the probe presents
+}
+
+// seededRef reads the credential the probe will present and returns its reference, refusing one that
+// is not the seeded credential this runner is configured for: another issuer, or another status entry.
+func (r *revocation) seededRef() (string, error) {
+	raw, err := os.ReadFile(r.credential)
+	if err != nil {
+		return "", errors.New("the holder's credential cannot be read")
+	}
+	held, err := sdjwt.Inspect(strings.TrimSpace(string(raw)), r.now())
+	if err != nil {
+		return "", errors.New("the holder's credential is not a usable SD-JWT VC")
+	}
+	if held.Issuer != r.issuer || held.Status == nil || held.Status.URI != r.statusURI() || held.Status.Index != r.listIndex {
+		return "", errors.New("the holder's credential is not the seeded one (issuer or status entry differs)")
+	}
+	id := held.JTI
+	if id == "" {
+		id = held.VCT
+	}
+	return if03.CredentialRef(held.Issuer, id), nil
 }
 
 type outcomeSource interface {
@@ -51,10 +76,11 @@ func (r *revocation) statusURI() string {
 // its write.
 func (s steps) publishStatus(ctx context.Context, value json.RawMessage) (any, *stepError) {
 	r := s.revocation
-	var v int
-	if err := json.Unmarshal(value, &v); err != nil || (v != 0 && v != 1) {
+	var p *int
+	if err := json.Unmarshal(value, &p); err != nil || p == nil || (*p != 0 && *p != 1) {
 		return nil, fail(http.StatusBadRequest, codeInvalid, "value must be 0 or 1")
 	}
+	v := *p
 	url := fmt.Sprintf("%s/lists/%s/entries/%d", r.statusBase, r.listName, r.listIndex)
 	var out struct {
 		Index int `json:"index"`
@@ -164,6 +190,10 @@ func (s steps) acquireRoute(ctx context.Context, c call) (any, *stepError) {
 // touches no token-store state.
 func (s steps) verifyRevocation(ctx context.Context) (any, *stepError) {
 	r := s.revocation
+	ref, err := r.seededRef()
+	if err != nil {
+		return nil, fail(http.StatusBadGateway, codeFailed, "%v", err)
+	}
 	now := r.now()
 	ch := connectorclient.Challenge{Value: r.newChallenge(), ClientID: "scenario-hooks-probe",
 		Audience: r.probeAudience, ExpiresAt: now.Add(60 * time.Second)}
@@ -173,16 +203,23 @@ func (s steps) verifyRevocation(ctx context.Context) (any, *stepError) {
 	}
 	_, err = if03.Verify(compact, r.outcomeKeys, if03.Expect{ClientID: ch.ClientID, Challenge: ch.Value, Audience: ch.Audience}, r.now())
 	var ifErr *if03.Error
+	var answer string
 	switch {
 	case err == nil:
-		return "verified", nil
+		answer = "verified"
 	case errors.As(err, &ifErr) && ifErr.Code == if03.CodeNotVerified && ifErr.Cause == if03.CodeRevoked:
-		return "revoked", nil
+		answer = "revoked"
 	case errors.As(err, &ifErr):
 		return nil, fail(http.StatusBadGateway, codeFailed, "outcome refused: %s %s", ifErr.Code, ifErr.Cause)
 	default:
 		return nil, fail(http.StatusBadGateway, codeFailed, "outcome refused")
 	}
+	// Verify has checked this outcome's signature, so its credential_refs are the signer's: the
+	// outcome must be about the seeded credential, not merely some revoked one.
+	if !slices.Contains(if03.UnverifiedCredentialRefs(compact), ref) {
+		return nil, fail(http.StatusBadGateway, codeFailed, "the outcome does not name the seeded credential")
+	}
+	return answer, nil
 }
 
 // send posts a body and decodes a 200 JSON answer, mapping failures as call does.
