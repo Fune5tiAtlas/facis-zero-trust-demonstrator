@@ -851,8 +851,8 @@
       "then": "authentication and authorization are re-evaluated at the configured interval AND access is revoked automatically when the session becomes non-compliant.",
       "family": "fail-secure",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-48",
@@ -869,8 +869,8 @@
       "then": "each receives only the minimum permitted access and any privileged entitlement is time-bound/explicitly approved AND requests beyond the granted privilege are denied.",
       "family": "authorization",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-49",

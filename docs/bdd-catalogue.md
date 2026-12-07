@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 47 implemented, 47 pending.
+94 rows: 49 implemented, 45 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -63,8 +63,8 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-44](#zt-44) | Value Visualization | G5 | pending | Cucumber.js |
 | [ZT-45](#zt-45) | Demonstrator Configuration | G5 | pending | Cucumber.js |
 | [ZT-46](#zt-46) | User Journey Scenario | G5 | pending | Cucumber.js |
-| [ZT-47](#zt-47) | Continuous Authentication Enforcement | G6 | pending | godog |
-| [ZT-48](#zt-48) | Least Privilege Access Control | G6 | pending | godog |
+| [ZT-47](#zt-47) | Continuous Authentication Enforcement | G6 | implemented | godog |
+| [ZT-48](#zt-48) | Least Privilege Access Control | G6 | implemented | godog |
 | [ZT-49](#zt-49) | Micro-Segmentation | G6 | implemented | godog |
 | [ZT-50](#zt-50) | Cryptographic Standards (BSI TR-02102) | G6 | pending | godog |
 | [ZT-51](#zt-51) | Credential Revocation | G6 | implemented | godog |
@@ -1135,8 +1135,8 @@ Then the journey is shown step by step, including credential issuance/presentati
 | Test type | Negative-path BDD |
 | Gate | G6 - Quality readiness |
 | Evidence | `evidence/bdd-zt-047/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/fail-secure.feature` |
 
@@ -1157,8 +1157,8 @@ Then authentication and authorization are re-evaluated at the configured interva
 | Test type | BDD / integration |
 | Gate | G6 - Quality readiness |
 | Evidence | `evidence/bdd-zt-048/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/authorization.feature` |
 
