@@ -153,3 +153,28 @@ The recorded run is in [evidences/verified-presentation](evidences/verified-pres
   re-published with it.
 - Rotation of the outcome key: the service pins the version at start, so a rotation needs a
   restart and the consumers' trust sets must carry the new key first.
+
+## Zone A
+
+The live revocation hooks place one verification service on zone A
+([scenario-hook runner](scenario-hooks.md)); the configuration is
+`deployment/helm/verification-service/ci/values-zone-a.yaml`, installed in `ztd-mgmt`:
+
+- **Placement.** The management plane, `ztd-mgmt`. Its two callers are in the data plane, the token store
+  (the presentation hook of its route) and the scenario-hook runner (the revocation probe): data -> management
+  paths, each a declared pair. The chart renders an AuthorizationPolicy admitting exactly the `callers` on the
+  API port, the same list the service checks itself.
+- **Database.** Its own PostgreSQL in `ztd-mgmt`, reached through `database.podSelector`; the connection URL
+  comes from an existing Secret. The chart refuses `database.namespace` other than the release's: a database
+  in the data plane would be a management -> data path, which the zone denies.
+- **Trust: FIXTURE.** A pinned trust list (`trust.fixtureTrustListKey`) naming the demonstrator issuer, with
+  the issuer's key in `issuer-keys.json`. Neither the list's signature nor its hash is checked: this is a
+  limit of the demonstration, not TRAIN trust of record. With the FIXTURE the chart refuses any egress
+  `ipBlock`: the service reaches only DNS, OpenBao, its PostgreSQL and the status-list service.
+- **Status lists.** `statusPrefixes` is the status-list service's in-zone URL,
+  `http://status-list.ztd-mgmt.svc.cluster.local:8080/lists/`: plain HTTP inside the mesh, which carries it
+  as mutual TLS (`internal/statuslist` accepts an http or https prefix).
+- **OpenBao.** Token auth from an existing Secret, as on every zone; the service has no Kubernetes-auth
+  login yet.
+
+Not installed on zone A yet.
