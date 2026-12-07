@@ -549,7 +549,13 @@ inside its own cluster, where the name resolves to zone B's balancer, by a selec
 presents its client certificate, minted outside the repository: zone A's `ztd-connector-gateway` the name
 `did:web:connector-a.trust.facis.cloud`, zone B's `did:web:connector-b.trust.facis.cloud`
 (`egress.peer.clientTlsSecret`, a `kubernetes.io/tls` Secret applied beside the release). Both names must
-be active services of the list before S10. Until S10 both entries run with the allow list off
+be active services of the list before S10. Zone A's name ships with this direction's charts, as the entry
+`connector-a` of `deployment/train/trust-lists/trust.facis.cloud.json`; zone B's trust-list writer
+(`train-writer`) applies it after the merge, from the branch the writer follows. Confirm it before S10 in two
+places: the writer's log, where the receipt of that commit (`RECEIPT_JSON=`) reads `"outcome":"success"` with
+no `apply-failed` event before it, and the public list
+(`https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/trust-list`), which then names
+`did:web:connector-a.trust.facis.cloud` as an active service. Zone B's name is not in that file. Until S10 both entries run with the allow list off
 (`--set ingress.peerAllowList.enabled=false` on zone A's entry; zone B's entry keeps its current values).
 
 Every step runs with the operator's go-ahead, from the candidate commit that carries this direction's charts
