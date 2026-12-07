@@ -105,14 +105,15 @@ if [ "$cni" = cilium ]; then
     --set socketLB.hostNamespaceOnly=true --wait --timeout 10m >/dev/null
   kubectl wait --for=condition=Ready node --all --timeout=180s >/dev/null
   kubectl -n kube-system rollout status deployment/coredns --timeout=5m >/dev/null
-  # The cluster DNS pods on 8053 behind the Service's 53, as on a zone.
+  # The cluster DNS pods on 8053 behind the Service's 53, as on a zone, over UDP and over TCP. The
+  # Service is replaced, not applied: an apply changes only one of its two ports that share 53.
   kubectl -n kube-system get configmap coredns -o json | jq '.data.Corefile |= sub("\\.:53 \\{"; ".:8053 {")' \
     | kubectl apply -f - >/dev/null 2>&1
   kubectl -n kube-system get service kube-dns -o json \
-    | jq '(.spec.ports[] | select(.name == "dns" or .name == "dns-tcp") | .targetPort) = 8053' | kubectl apply -f - >/dev/null 2>&1
+    | jq '(.spec.ports[] | select(.name == "dns" or .name == "dns-tcp") | .targetPort) = 8053' | kubectl replace -f - >/dev/null 2>&1
   kubectl -n kube-system rollout restart deployment/coredns >/dev/null
   kubectl -n kube-system rollout status deployment/coredns --timeout=5m >/dev/null
-  echo "Cilium $CILIUM_CHART_VERSION in place of kube-proxy; cluster DNS: Service $(kubectl -n kube-system get service kube-dns -o jsonpath='{range .spec.ports[?(@.name=="dns")]}{.port} -> pods {.targetPort}{end}')"
+  echo "Cilium $CILIUM_CHART_VERSION in place of kube-proxy; cluster DNS: Service $(kubectl -n kube-system get service kube-dns -o json | jq -r '[.spec.ports[] | select(.name | test("^dns")) | "\(.port)/\(.protocol) -> pods \(.targetPort)"] | join(", ")')"
 fi
 docker rm -f "$reg_name" "$other_name" >/dev/null 2>&1 || true
 docker run -d --name "$reg_name" --network kind -p "$host_reg:5000" "$REGISTRY_IMAGE" >/dev/null
