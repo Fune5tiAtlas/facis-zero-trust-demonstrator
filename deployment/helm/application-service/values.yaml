@@ -29,6 +29,10 @@ identity:
 # every caller.
 trustDomain: ""
 callers: []   # - {namespace: ztd-data, name: ztd-edge}
+# The scenario-hook runner, the only caller of POST /reset (docs/scenario-hooks.md): each
+# {namespace, name} of its service account, also its pods' app.kubernetes.io/name for the
+# NetworkPolicy. <name>-callers and <name>-entry exclude /reset, so empty means no caller reaches it.
+resetCallers: []   # - {namespace: ztd-data, name: scenario-hooks}
 # The Connector route hop this service is the upstream of (docs/architecture.md, Zero Trust Connector
 # routing); off while hop is empty. Set, it renders two more policies, both named <name>-entry and
 # annotated with the route, the hop and the hop's L7 owner (derived from the hop, never a value): a
