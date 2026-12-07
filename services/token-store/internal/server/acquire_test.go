@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,5 +85,14 @@ func TestAcquireEndpointMapsOutcomesAndAdmitsOnlyItsCallers(t *testing.T) {
 		if _, leaked := out["tokenId"]; leaked {
 			t.Fatalf("%v: a refusal carried a token id", c.err)
 		}
+	}
+}
+
+// TestWriteDeadlineCoversAnExplicitAcquisition: an acquisition may activate a token up to its own
+// deadline, so the server must still be able to send that answer.
+func TestWriteDeadlineCoversAnExplicitAcquisition(t *testing.T) {
+	s := &Server{cfg: Config{ReadinessTimeout: 2 * time.Second}, log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	if got := s.httpServer(http.NotFoundHandler()).WriteTimeout; got <= acquireOpTimeout || got <= retireOpTimeout {
+		t.Fatalf("write deadline %s does not exceed the acquisition (%s) and retirement (%s) deadlines", got, acquireOpTimeout, retireOpTimeout)
 	}
 }

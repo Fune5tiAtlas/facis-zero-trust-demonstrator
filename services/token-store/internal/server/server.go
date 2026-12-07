@@ -190,7 +190,9 @@ func (s *Server) httpServer(h http.Handler) *http.Server {
 		ReadTimeout:       10 * time.Second,
 		// A /readyz answer may take the whole readiness budget, a substitution its own; the write
 		// deadline sits above both.
-		WriteTimeout: max(s.cfg.ReadinessTimeout, substituteTimeout) + 5*time.Second,
+		// Above the longest handler deadline, so a handler's answer is never cut off after its side
+		// effect committed: an explicit acquisition (acquireOpTimeout) may activate a token.
+		WriteTimeout: max(s.cfg.ReadinessTimeout, substituteTimeout, retireOpTimeout, acquireOpTimeout) + 5*time.Second,
 		IdleTimeout:  60 * time.Second,
 		ErrorLog:     slog.NewLogLogger(s.log.Handler(), slog.LevelWarn),
 	}
