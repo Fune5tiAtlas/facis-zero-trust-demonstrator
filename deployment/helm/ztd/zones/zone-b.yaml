@@ -174,3 +174,15 @@ cmcd:
 # meshed management-plane namespace (planes.extra above); its lane to OpenBao renders from this.
 trainWriter:
   namespace: ztd-train-writer
+
+# The OCM wallet of the zone signs with its own transit engine (docs/ocm-wallet.md): the installer
+# passes this to ztd-openbao as bootstrap.serviceTokens. Ahead of the zone: the zone's ztd-openbao
+# release has not been upgraded with it. The zone was bootstrapped before the entry existed and
+# holds no root token, so the engines, the policy, the token and the Secret ztd-openbao-ocm-wallet
+# are issued once by the recovery's wallet mode (docs/secrets.md, service tokens), with the policy
+# text and the hash this chart renders for this name and mount; the release's next upgrade then
+# finds its own objects and changes nothing. Name and mount are fixed in that recovery: changing
+# either here changes the hash, and the bootstrap of that upgrade stops.
+openbaoServiceTokens:
+  - name: ocm-wallet
+    transitMount: ocm/zone-b
