@@ -60,6 +60,10 @@ runtime:
   # POST /internal/substitute and /internal/replay-check of port 8080, by namespace and service
   # account in trustDomain. Empty: no rule, and the mesh default deny refuses every caller.
   callers: []      # - {namespace: ztd-data, name: ztd-guard}
+  # The callers of POST /internal/retire (the scenario-hook runner), by namespace and service account
+  # in trustDomain: the store's own allow-list (TOKEN_STORE_RETIRE_CALLERS) and a mesh rule for that
+  # path only. Empty: the endpoint refuses every caller and no rule is rendered.
+  retireCallers: []  # - {namespace: ztd-data, name: scenario-hooks}
 
 # The zone's trust domain: the callers' SPIFFE IDs are spiffe://<trustDomain>/ns/<namespace>/sa/<name>.
 trustDomain: ""

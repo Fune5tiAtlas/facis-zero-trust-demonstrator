@@ -98,7 +98,7 @@ func New(ctx context.Context, cfg Config, log *slog.Logger) (*Server, error) {
 	}
 	callers := cfg.Callers
 	if callers == nil {
-		if callers, err = meshcaller.NewXFCC(slices.Concat(cfg.ReplayCallers, routes.Callers())); err != nil {
+		if callers, err = meshcaller.NewXFCC(slices.Concat(cfg.ReplayCallers, cfg.RetireCallers, routes.Callers())); err != nil {
 			pool.Close()
 			return nil, err
 		}
@@ -176,6 +176,7 @@ func (s *Server) apiRoutes() http.Handler {
 	mux.HandleFunc("GET /readyz", s.handleReadyz)
 	mux.HandleFunc("POST /internal/replay-check", s.handleReplayCheck)
 	mux.HandleFunc("POST /internal/substitute", s.handleSubstitute)
+	mux.HandleFunc("POST /internal/retire", s.handleRetire)
 	return s.correlate(mux)
 }
 

@@ -92,6 +92,7 @@ wins. Neither URL is ever logged.
 | `--shutdown-timeout` | `TOKEN_STORE_SHUTDOWN_TIMEOUT` | `10s` | Drain of the listeners after that delay |
 | `--log-level` | `TOKEN_STORE_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error` |
 | `--replay-callers` | `TOKEN_STORE_REPLAY_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/replay-check` (the connector's, the guard's); with none, every call is refused |
+| `--retire-callers` | `TOKEN_STORE_RETIRE_CALLERS` | none | Comma-separated SPIFFE IDs allowed to call `/internal/retire` (the scenario-hook runner's); with none, every call is refused |
 | `--acquire-config` | `TOKEN_STORE_ACQUIRE_CONFIG` | none | The routes file ([below](#acquisition-of-upstream-tokens)), read at start: the routes `/internal/substitute` authorizes and acquires for, and with it the [renewal](#renewal) worker. Without it every substitution caller is refused and nothing is renewed |
 | `--openbao-token-file` | `TOKEN_STORE_OPENBAO_TOKEN_FILE` | none | The OpenBao token, read on every call; required with `--acquire-config` |
 
@@ -626,6 +627,7 @@ that a routes file gives a route an outcome source only through one of the two b
 ```bash
 token-store acquire --route NAME   # acquire and activate one token; prints {"route","token_id","expires_at"}, never the token
 token-store sweep-orphans          # sweep twice, 10 minutes apart; prints {"deleted": N}
+token-store retire --route NAME    # retire the route's live token ([Retirement](#retirement)); prints {"route","retired":[ids]}; needs the database and the routes file only
 ```
 
 Both take `--database-url`, `--openbao-url`, `--openbao-token-file` (the OpenBao token, read on every
@@ -871,6 +873,36 @@ and no advisory lock left, and the route acquires once the fault is gone; inject
 and KV failures answer 503 and a peer refusing the outcome 409; the
 `no-store` header; and a canary that no token, proof or client secret reaches a record or a refusal.
 `internal/caller` tests the router and the canonical-target rule on their own.
+
+## Retirement
+
+The revocation hook ([Scenarios](scenarios.md#revocation), step 3) takes a route's live upstream token
+out of service, so the next use of the route acquires again and presents the credential anew. Code:
+`acquire.RetireRoute` (`services/token-store/internal/acquire/retire.go`); callers: `token-store retire
+--route NAME [--actor NAME]` and `POST /internal/retire`.
+
+- **What it changes.** The route's row in state `active` or `renewing` becomes `retired`, by the
+  route's `(peer_zone, audience, tenant)` from the routes file; an `audit_event` of kind
+  `upstream.retired` (route, tuple, actor, scenario and request ids, the retired token ids) is written in
+  the same transaction, so a failed record retires nothing. Signing keys, token values (the orphan
+  sweep removes them later, as for any retired row), `proof_jti`, `replay_epoch` and `verified_outcome`
+  are untouched. A route with no live row is retired already: success with no ids. An unknown route
+  name is refused (CLI exit 2, HTTP 404 `TOK-ROUTE-UNKNOWN`).
+- **Ordering.** Activation (an acquisition, or a renewal's replacement) and retirement take the same
+  transaction-scoped advisory lock on the route (`route:<peer_zone>|<audience>|<tenant>`), after
+  activation's lock on its token id. A renewal claimed before the retirement loses its claim: its
+  fence needs the old row still `renewing`. An activation whose receipt was received at or before a
+  committed retirement of its route (`verified_outcome.received_at` against the record's `at`, both by
+  the database's clock) is refused `ACQ-ACTIVATION-REFUSED`, so a receipt obtained before the operator
+  retired the route never brings a token back.
+- **`POST /internal/retire`.** Body `{"route", "actor", "scenarioId", "requestId"}` (route required,
+  each at most 256 characters, no other field); 200 `{"route","retired":[token ids]}`. Admitted only to
+  `--retire-callers`, its own list: a replay or substitution caller is refused 403 `TOK-CALLER-DENIED`.
+  The chart's `runtime.retireCallers` sets the list and a mesh rule for that path only.
+- **Tests.** `internal/acquire/retire_test.go` (PostgreSQL): the route's row retired and the other
+  tenant's kept, replay and consumption records untouched, idempotence, the unknown route, a renewal
+  claim ended, the rollback when the record fails, the receipt fence, the route lock;
+  `internal/server/retire_test.go`: the caller list, the unknown route, the request shape.
 
 ## Renewal
 

@@ -372,6 +372,16 @@ func (at *attempt) stage(ctx context.Context, tx pgx.Tx, key *Key, path string, 
 		at.tokenID, ms(statementTimeout), ms(idleTimeout)); err != nil {
 		return CodeActivationFailed, err
 	}
+	// The route's lock, which a retirement holds too (RetireRoute): a retirement committed before
+	// this point is seen below, one that comes later waits and retires this row.
+	if err := lockRoute(ctx, tx, at.r); err != nil {
+		return CodeActivationFailed, err
+	}
+	if retired, err := retiredSince(ctx, tx, at.r, at.outcomeID); err != nil {
+		return CodeActivationFailed, err
+	} else if retired {
+		return CodeActivationRefused, errors.New("route retired after the receipt was received")
+	}
 	// The key that signed the proof is held active for the rest of the transaction, before any
 	// token row is touched: the same order a rotation takes (the key's row, then the tokens bound
 	// to it), so the two never wait for each other in a cycle. A rotation that retires the key
