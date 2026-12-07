@@ -199,17 +199,22 @@ zone that read the package goes back to Git.
   Application put back by the parent, and the sync status in the metrics. Then the package: the
   catalogue published with the release scripts and an ephemeral key to a registry on the kind
   network, the zone re-installed with `POLICY_REPOSITORY`, every child reading the package by digest
-  with the same content, and the puller's lane going to the registry's address and port only; a
+  with the same content, the puller's lane going to the registry and its port only, and pods with
+  the puller's labels reaching the registry and not another host on the same network and port; a
   tampered package at the channel tag refused and the zone unchanged; a
   release signed with the trusted key applied, with its change visible in the cluster; the channel
   tag moved back to the older release refused as a rollback; a stopped registry changing nothing;
   and the zone re-installed without `POLICY_REPOSITORY` reading Git again with nothing of the
   package left. The `admission-gitops` job of `.github/workflows/ci.yml` runs it against the revision under
-  test, fetched from the repository it came from.
-- The puller's lane by name, which the proof above does not render (kind's CNI is not Cilium): on kind
-  with Cilium a pod with the puller's labels reaches the registry by its name and port, and neither
-  another host, nor another port, nor the registry without those labels
-  ([record](../../docs/evidences/policy-puller-registry-lane-kind-2026-12-07/README.md), seven cases).
+  test, fetched from the repository it came from, on kind's own CNI: the lanes to the API server and
+  to the registry are then by address. `CNI=cilium` runs the same proof on Cilium as a zone has it
+  (in place of kube-proxy, the cluster DNS pods on 8053 behind the Service's 53) with the installer
+  given `CILIUM=1`: the API server as an entity and the registry by its name, the lanes a zone gets.
+- The puller's lane by name, case by case, on kind with Cilium as a zone has it: a pod with the
+  puller's labels reaches the registry by its name and port, and neither another host, nor another
+  port, nor the registry without those labels; and under a lane whose DNS rule misses the port the
+  DNS pods listen on, not the registry either
+  ([record](../../docs/evidences/policy-puller-registry-lane-kind-2026-12-07/README.md), eight cases).
 - `go test ./cmd/policypuller`: the puller against a registry and an API server in the test: a
   verified package applied, one already followed not written again, another key's signature, no
   signature, an older package, a missing `created`, a manifest that is not a policy package and an
