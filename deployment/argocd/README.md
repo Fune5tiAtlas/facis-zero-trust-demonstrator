@@ -206,6 +206,10 @@ zone that read the package goes back to Git.
   and the zone re-installed without `POLICY_REPOSITORY` reading Git again with nothing of the
   package left. The `admission-gitops` job of `.github/workflows/ci.yml` runs it against the revision under
   test, fetched from the repository it came from.
+- The puller's lane by name, which the proof above does not render (kind's CNI is not Cilium): on kind
+  with Cilium a pod with the puller's labels reaches the registry by its name and port, and neither
+  another host, nor another port, nor the registry without those labels
+  ([record](../../docs/evidences/policy-puller-registry-lane-kind-2026-12-07/README.md), seven cases).
 - `go test ./cmd/policypuller`: the puller against a registry and an API server in the test: a
   verified package applied, one already followed not written again, another key's signature, no
   signature, an older package, a missing `created`, a manifest that is not a policy package and an
