@@ -29,7 +29,8 @@ commit, not a released digest. The zone files take the image of release v0.1.0-r
 attested handshake-complete message carries the wrapper's whole verdict). The measurement it presents is
 the one TRAIN already holds, since the value comes from the zone's attestation configuration with a mock
 rootfs, not from the image; only the `image-digest` of the records in `deployment/train/measurements/`,
-which the resolver ignores, still names the 2 Dec build and is to be updated for coherence.
+which the resolver ignores, still names the 2 Dec build and is to be updated for coherence. (Later note:
+the records now name the rc.2 image; the measurement values are unchanged.)
 
 ## What the run set up
 

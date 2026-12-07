@@ -187,9 +187,9 @@ atlsGateway:
 # digest. The gateway above takes the image of release v0.1.0-rc.2 instead, the most recent release
 # (docs/evidences/rc2-zone-rollout-2026-12-04/verify/images.tsv). The value the gateway presents is
 # unchanged: the TEEM-sha256 comes from deployment/attestation/zone-b.json, whose rootfs value is a mock,
-# not from the image, so the rc.2 image presents the value the 2026-12-02 build did. Only the record's
-# image-digest in deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json, which the
-# resolver ignores, still names the 2026-12-02 build; it is to be updated for coherence.
+# not from the image, so the rc.2 image presents the value the 2026-12-02 build did. The record's image
+# in deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json, which the resolver ignores,
+# names the rc.2 image too.
 estserver:
   install: false
   namespace: ztd-mgmt
