@@ -464,20 +464,22 @@ Each zone's gateway checks the peer against TRAIN inside the handshake: both zon
 `train` check on, asking the zone's own TRAIN resolver, release `ztd-tcr` in `ztd-mgmt`
 ([deployment/helm/tcr](../../deployment/helm/tcr/README.md)), which both zone files install
 (`scripts/install-zone/install.sh install ztd-tcr`). Zone B runs it since 2 Dec 2026; zone A installs it
-before step 3. Before step 2, each zone's resolver is asked for the other zone's gateway, through the
-gateway's own verifier, and must accept the published measurement and refuse an unpublished identity
-and an unknown zone ([docs/train-resolve.md](../train-resolve.md), "On the zones").
+before step 2, because the proof of both resolvers comes before that step: each zone's resolver is asked
+for the other zone's gateway, through the gateway's own verifier, and must accept the published
+measurement and refuse an unpublished identity and an unknown zone
+([docs/train-resolve.md](../train-resolve.md), "On the zones").
 
-On zone B the gateway's two lanes into the management plane do not admit it yet. The mesh rules
-`allow-atls-gateway-to-tcr` and `allow-atls-gateway-to-cmcd`, as deployed (release `zone-policy`, last
-rolled on 4 Dec 2026), admit the gateway's identity in `ztd-data`, and the zone file places the gateway
-in `ztd-m3-b`, which the lanes' NetworkPolicies already name
+The gateway's two lanes into the management plane admit it only where the zone's `zone-policy` release
+follows the zone file. Until 7 Dec 2026 zone B's mesh rules `allow-atls-gateway-to-tcr` and
+`allow-atls-gateway-to-cmcd` admitted the gateway's identity in `ztd-data`, while the zone file places
+the gateway in `ztd-m3-b`, which the lanes' NetworkPolicies already named
 ([dependency record of 3 Dec 2026](../evidences/dependencies-zones-2026-12-03/README.md), "Limits").
-Before step 2, zone B installs `zone-policy` again from its zone file
-(`scripts/install-zone/install.sh install zone-policy`), which renders both rules for `ztd-m3-b`. Without
-it the mesh refuses the gateway's calls to the resolver, and the gateway's verifier turns a resolver it
-cannot ask into `CHAN-TRUST-UNREACHABLE` for every peer. Zone A's rules name `ztd-data`, where its
-gateway goes.
+`zone-policy` was installed again from the zone files on both zones on 7 Dec 2026
+(`scripts/install-zone/install.sh install zone-policy`): zone B's two rules now name `ztd-m3-b`, zone
+A's name `ztd-data`, where its gateway goes, and both zones gained `allow-cmcd-to-estserver`. It must
+hold before step 2 on zone B and before step 3 on zone A: where the mesh rule names another namespace than
+the gateway's, the mesh refuses the gateway's calls to the resolver, and the gateway's verifier turns a
+resolver it cannot ask into `CHAN-TRUST-UNREACHABLE` for every peer.
 
 The order, agreed with the attested gateway's owner:
 
