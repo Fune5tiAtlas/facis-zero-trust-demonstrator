@@ -31,6 +31,7 @@ nav:
   - Application service verification: application-services-verification.md
   - Orchestrated flows: flows.md
   - Scenario decisions: scenarios.md
+  - Scenario-hook runner: scenario-hooks.md
   - Keycloak integration: keycloak.md
   - Demonstrator UI and identity: demonstrator-handoff.md
   - Identity model: identity-model.md

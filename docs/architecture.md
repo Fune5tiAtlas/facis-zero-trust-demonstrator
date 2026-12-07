@@ -570,6 +570,16 @@ The guard's own calls (the policy evaluator's `POST /decision`, the token store'
 replay check, the Connector's JWKS) and the Participant backend's token calls to the Connector stay
 inside zone B and are listed with the guard chart (`deployment/helm/guard`).
 
+**The scenario-hook entry (zone A).** A second public entry, not a Connector path: the
+[scenario-hook runner](scenario-hooks.md) in `ztd-data`, which ORCE (on the IONOS cluster) calls to reset the
+demonstrator and to revoke the seeded credential. It is an administrative endpoint under ZT-26, listed here
+with its own controls: a `LoadBalancer` admitted only from ORCE's egress range (`loadBalancerSourceRanges`,
+never `0.0.0.0/0`), TLS 1.3 terminated by the runner, a bearer token, mesh mutual TLS off on that port only
+(`scenario-hooks` PeerAuthentication), and an AuthorizationPolicy for that port alone. The runner's own calls
+stay in the plane or go to the management plane through declared rows: to the Participant's and the
+Protected Resource's `POST /reset` (admitted to its identity alone, `resetCallers`), and, once deployed, to
+the token store, the status list and the verification service. It is not installed on any zone yet.
+
 **The direct paths, refused.** A data-plane workload of zone A that calls the peer entry itself,
 around the gateway, is dropped by the network layer: the namespace's default deny has no egress out
 of the cluster except the gateway's lane. A workload with the caller's labels and another identity is
