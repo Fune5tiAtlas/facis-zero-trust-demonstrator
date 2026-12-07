@@ -6,7 +6,9 @@
 #
 #   resolver   the TSPA and TCR stand-ins (scripts/train-publish/fake_tspa.py,
 #              scripts/train-resolve/fake_tcr.py) as one pod, ztd-mgmt/tcr in zone A, under the
-#              umbrella lane atls-gateway-to-tcr's labels and account; nothing of the zones' own TRAIN
+#              umbrella lane atls-gateway-to-tcr's labels and account; nothing of the zones' own TRAIN.
+#              A kept run that already carries the `train` block has its own resolver in each zone
+#              (deploy/ztd-tcr): zone A's is removed first, zone B's stays and holds zone A's gateway
 #   baseline   zone B's gateway measurement, `attestation-provision record` over
 #              deployment/attestation/zone-b.json (the TemplateHash), published by
 #              scripts/train-publish/publish.sh through a port-forward
@@ -77,7 +79,8 @@ step "Zone B's gateway measurement record, from deployment/attestation/zone-b.js
 scripts/attestation-provision/sign.sh --build-tools "$work/bin" >/dev/null
 gateway_ref="kind-registry-atls:5000/atls-gateway@$(jq -r '.images["atls-gateway"]' "$dir/environment.json")"
 commit=$(git rev-parse HEAD)
-# Only zone A checks its peers, so only zone B's gateway is looked up; both of zone A's roles have it as peer.
+# Only zone A's resolver is this scenario's, so only zone B's gateway is published to it; both of zone
+# A's roles have it as peer.
 "$work/bin/attestation-provision" record --zone deployment/attestation/zone-b.json --component atls-gateway \
   --image "$gateway_ref" --identity spiffe://zone-b/gateway --commit "$commit" >"$out/record-b-baseline.json" \
   || die "attestation-provision record failed"
@@ -88,6 +91,12 @@ echo "zone b baseline ${baseline_b:0:16}…, tampered ${tampered:0:16}…"
 
 # --- 2. the resolver in zone A ------------------------------------------------------------------------
 step "The TSPA and TCR stand-ins in zone A (ztd-mgmt/tcr, the lane atls-gateway-to-tcr's labels and account)"
+# The kept run's own resolver, when it has one, carries the label this scenario's pod carries: with
+# both, the Service and a port-forward by Deployment reach either pod. It goes before this one comes.
+if k a -n ztd-mgmt get deployment ztd-tcr >/dev/null 2>&1; then
+  k a -n ztd-mgmt delete deployment ztd-tcr --cascade=foreground --wait --timeout=120s >/dev/null \
+    || die "zone A: the kept run's resolver was not removed"
+fi
 secret=$(openssl rand -hex 16)
 k a -n ztd-mgmt create secret generic train-standins --from-literal=secret="$secret" >/dev/null
 k a -n ztd-mgmt create configmap train-standins --from-file=scripts/train-publish/fake_tspa.py \

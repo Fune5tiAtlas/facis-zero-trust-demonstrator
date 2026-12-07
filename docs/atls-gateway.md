@@ -305,9 +305,10 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   six checks) ran on the kept clusters of the two-zone proof as it was before it carried the `train`
   block, zone A alone checking: zone A's gateway accepted zone B's with its `TemplateHash` published,
   refused it with `CHAN-MEASUREMENT-MISMATCH` in both directions once the published value was
-  replaced, and accepted it again once restored. Both prove what the gateways do with a resolver's
-  answer over the lane, not DNSSEC, DID resolution or the credential's signature, which are the
-  resolver's. Not run: the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md))
+  replaced, and accepted it again once restored. On a kept run that carries the block, the scenario
+  first removes zone A's resolver of that run and brings its own. Both prove what the gateways do
+  with a resolver's answer over the lane, not DNSSEC, DID resolution or the credential's signature,
+  which are the resolver's. Not run: the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md))
   and the zones' own lists in that place, and the 300 s window (the runs used 20 s and 10 s).
 - **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
   rendered by both charts, checked by the policy checks and proven on two kind zones
