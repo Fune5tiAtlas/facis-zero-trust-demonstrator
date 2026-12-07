@@ -98,7 +98,7 @@ the endpoint ready and the mesh routes to it. Its state lives in the Kubernetes 
 | initialised, no Secret | fails: it never re-initialises |
 | sealed | unseals with the stored key |
 | `state=initialized` | enables kv-v2 and transit, creates the fixture transit key `ztd-fixture` and the fixture KV value `secret/ztd-fixture/canary`, the policy `ztd-verify` and a periodic verification token (768 h); checks the token; sets `state=configured` |
-| `state=initialized`, with `kubernetesAuth` | enables `auth/kubernetes/`, configures it, creates the signing keys of `kubernetesAuth.signingKeys` that are missing (and refuses one that exists as another type, exportable or imported), writes each role's policy and role, and records the hash of that configuration in the Secret key `kubernetes-auth` (see [Kubernetes auth](#kubernetes-auth)) |
+| `state=initialized`, with `kubernetesAuth` | enables `auth/kubernetes/`, configures it, creates the signing keys of `kubernetesAuth.signingKeys` that are missing (and refuses one that exists as another type, exportable, or not stated as not imported), writes each role's policy and role, and records the hash of that configuration in the Secret key `kubernetes-auth` (see [Kubernetes auth](#kubernetes-auth)) |
 | `state=initialized`, continued | for every entry of `bootstrap.serviceTokens`: enables that entry's two transit engines (`<transitMount>` and `<transitMount>-storage`), writes its policy and issues its periodic token into its own Secret (see [Service tokens](#service-tokens)) |
 | `state=configured`, root token still present | issues the service tokens still missing, then revokes the root token if it is still valid and removes it from the Secret |
 | `state=configured`, a rendered Kubernetes auth configuration whose hash is not the recorded one | fails: the configuration is applied only before the root token is revoked |
@@ -309,7 +309,8 @@ with that policy (and OpenBao's `default`) whose `token_ttl` and `token_max_ttl`
 ([Token store: key custody](token-store.md#key-custody)). A role signs with its key and reads it
 but may not create it, so the bootstrap also creates each key of `kubernetesAuth.signingKeys` that
 is missing in the shared transit engine (ECDSA P-256, not exportable); one that exists is left as
-it is when it is such a key, and stops the bootstrap when it is of another type, exportable or imported. The bootstrap records the hash of what it applied, the keys' names included, in the Secret
+it is when it is such a key, and stops the bootstrap when it is of another type, exportable, or not stated by the store as not
+imported. The bootstrap records the hash of what it applied, the keys' names included, in the Secret
 key `kubernetes-auth`.
 
 On a zone the configuration is stated in the zone file as `openbaoKubernetesAuth` (`enabled`,
@@ -501,17 +502,33 @@ reverse order; the umbrella's uninstall deletes the plane namespaces, and with t
 and the bootstrap Secret. It is a destructive reset: the next install initialises a new, empty store.
 
 **The store alone.** To start one zone's store over without touching the rest of the zone (a store
-bootstrapped before its zone file stated `openbaoKubernetesAuth`, and used by nothing yet): keep a
-copy of the Secret `ztd-openbao-bootstrap` outside the cluster, `helm uninstall ztd-openbao`, then
-delete the two things that hold the store's state and that the uninstall leaves, the claim
-`data-ztd-openbao-0` and the Secret `ztd-openbao-bootstrap`, and install the release again
-(`install.sh install ztd-openbao`). One without the other stops the bootstrap: the Secret alone left,
-it refuses to initialise ("the Secret is never overwritten"); the claim alone left, it refuses to
-re-initialise a store whose Secret is missing; both left, it finds a configured store and stops at
-the hash. The uninstall also leaves the verification hook's objects, which the next install
-replaces, and the Secrets `ztd-openbao-<name>` of `openbaoServiceTokens`, whose tokens died with the
-store and which the new bootstrap overwrites. Everything the old store held is gone: never on a
-store a workload uses.
+bootstrapped before its zone file stated `openbaoKubernetesAuth`, and used by nothing yet). Every
+command names the zone's context and the management namespace; none relies on the current context:
+
+```bash
+CTX=<the zone's context>      # zone A: zerotrust-a
+# 1. The store's state, kept outside the cluster (the unseal key is in it: a private place).
+kubectl --context "$CTX" -n ztd-mgmt get secret ztd-openbao-bootstrap -o yaml > <private file>
+# 2. The release, and only it.
+helm --kube-context "$CTX" -n ztd-mgmt uninstall ztd-openbao --wait
+# 3. The two things that hold the store's state, which the uninstall leaves.
+kubectl --context "$CTX" -n ztd-mgmt delete persistentvolumeclaim data-ztd-openbao-0
+kubectl --context "$CTX" -n ztd-mgmt delete secret ztd-openbao-bootstrap
+# 4. The release again, from the zone file: the bootstrap initialises a new store.
+KUBE_CONTEXT="$CTX" ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml \
+  scripts/install-zone/install.sh install ztd-openbao
+```
+
+Never `scripts/install-zone/install.sh uninstall` for this: that command takes no release name,
+ignores one given to it and removes the whole zone, the plane namespaces with it.
+
+One of the two left without the other stops the bootstrap: the Secret alone left, it refuses to
+initialise ("the Secret is never overwritten"); the claim alone left, it refuses to re-initialise a
+store whose Secret is missing; both left, it finds a configured store and stops at the hash. The
+uninstall also leaves the verification hook's objects, which the next install replaces, and the
+Secrets `ztd-openbao-<name>` of `openbaoServiceTokens`, whose tokens died with the store and which
+the new bootstrap overwrites. Everything the old store held is gone: never on a store a workload
+uses.
 
 ### An existing OpenBao
 

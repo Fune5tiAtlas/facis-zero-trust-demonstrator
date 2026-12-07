@@ -75,6 +75,9 @@
 #   TOKEN_PATH_REGISTRY_NAME          the registry container's name (default kind-registry-token-path)
 #   TOKEN_PATH_HOST_REGISTRY          the registry's address on the host (default 127.0.0.1:5008)
 #   CILIUM_VERSION                    the Cilium chart, from its Helm repository (default 1.20.2)
+#   TOKEN_PATH_STOP_AFTER_ZONE=1      not the proof: stop after group 1 and keep the cluster and the
+#                                     registry, as the ground on which scripts/install-token-path/
+#                                     install.sh is rehearsed (see the block after case 1c)
 #
 # An existing cluster or registry container of those names, or a taken host port, is refused before
 # anything is built or written.
@@ -171,7 +174,12 @@ finish() {
   rm -rf "$secret"   # also when the cluster is kept
   # Whenever the exit is not 0: the cases after this line never ran.
   if [ "$rc" != 0 ]; then say "FAIL  the proof stopped early (exit $rc) during: $(grep '^== ' "$out/cases.md" | tail -1 | sed 's/^== //')"; failed=1; fi
-  { echo "token path on a zone: $([ "$failed" = 0 ] && echo PASS || echo FAIL) ($passed case(s) passed) at $(date -u +%FT%TZ)"; grep -E '^(PASS|FAIL) ' "$out/cases.md"; } > "$out/verdict.txt"
+  if [ "${rehearsal:-false}" = true ] && [ "$rc" = 0 ]; then
+    # Stopped on purpose after group 1 (TOKEN_PATH_STOP_AFTER_ZONE): no verdict on the token path.
+    { echo "token path on a zone: NOT A PROOF RUN: stopped after group 1 (TOKEN_PATH_STOP_AFTER_ZONE) at $(date -u +%FT%TZ); the zone is the ground of scripts/install-token-path/install.sh. Group 1 only: $passed case(s) passed, $([ "$failed" = 0 ] && echo none || echo some) failed; no case of the token path ran"; grep -E '^(PASS|FAIL) ' "$out/cases.md"; } > "$out/verdict.txt"
+  else
+    { echo "token path on a zone: $([ "$failed" = 0 ] && echo PASS || echo FAIL) ($passed case(s) passed) at $(date -u +%FT%TZ)"; grep -E '^(PASS|FAIL) ' "$out/cases.md"; } > "$out/verdict.txt"
+  fi
   if [ "$keep" = true ] && { [ "$cluster_owned" = true ] || [ "$registry_owned" = true ]; }; then
     echo "kept:$([ "$cluster_owned" = true ] && echo " cluster $cluster (KUBECONFIG=$KUBECONFIG)")$([ "$registry_owned" = true ] && echo " registry $reg_name")"
   else
@@ -531,6 +539,33 @@ if [ "$tokens" = 0 ] && [ "$delegates" = "$mgmt/ztd-openbao" ]; then
   pass "1c the bootstrap issued no service token (no Secret of $mgmt carries the label ztd.facis.io/service-token), and over every ClusterRoleBinding system:auth-delegator is bound to $mgmt/ztd-openbao alone"
 else
   fail "1c $tokens service-token Secret(s) in $mgmt; system:auth-delegator bound to: '$delegates'"
+fi
+
+# ---------------------------------------------------------------- rehearsal switch
+# TOKEN_PATH_STOP_AFTER_ZONE (set, and not 0): the proof stops here and leaves the zone as a real one
+# is found before scripts/install-token-path/install.sh: the installer's eight releases, OpenBao
+# bootstrapped with the two roles, and the guard deployed and not yet ready (installed here without
+# waiting: what it depends on is not there). The cluster and the registry are kept. --out then holds
+# what that script takes (and a verdict.txt that says "NOT A PROOF RUN"): values/ with the five values files of the slice, written from this
+# script's own text (every `cat > "$values/ztd-<release>.yaml" <<EOF` below, to its EOF, evaluated
+# here, so they are the files the proof writes), values/slice.json (the roles, scopes and routes of
+# the proof, which no values file holds) and cluster-uid.txt. Without the variable nothing here runs.
+if [ -n "${TOKEN_PATH_STOP_AFTER_ZONE:-}" ] && [ "$TOKEN_PATH_STOP_AFTER_ZONE" != 0 ]; then
+  eval "$(awk '/^cat > "\$values\/ztd-[a-z-]+\.yaml" <<EOF$/ { p = 1 } p { print } p && /^EOF$/ { p = 0 }' "$root/scripts/verify-token-path-zone/verify.sh")"
+  for name in ztd-postgres ztd-connector ztd-token-store ztd-resource ztd-participant; do keep_values "$name"; done
+  jq -n --arg zone "zone-$zone" '{peer_zone: $zone,
+    store: {signing_key: "ztd-token-store", kv_prefix: "ztd/token-store/upstream", outcome_key: "issuer-private.pem", validity_seconds: 90},
+    scope_map: [{role: "viewer", scopes: ["report:summary"]}],
+    routes: [{name: "report-summary", tenant: "report-summary", role: "viewer", scope: "report:summary", client_name: "store-route", client_secret_key: "client-secret"}],
+    participant: {client_name: "participant", scope: "report:summary"}}' > "$out/values/slice.json"
+  chmod 644 "$out/values/slice.json"
+  ZONE_VALUES="$work/zone.yaml" RENDER_DIR="$work/render" scripts/install-zone/install.sh render ztd-guard > "$out/install-guard.log" 2>&1
+  helm upgrade --install ztd-guard deployment/helm/guard -n "$ns" -f "$work/render/ztd-guard.values.yaml" >> "$out/install-guard.log" 2>&1
+  k get namespace kube-system -o jsonpath='{.metadata.uid}' > "$out/cluster-uid.txt"
+  keep=true
+  rehearsal=true   # finish writes verdict.txt as "NOT A PROOF RUN"
+  say "# stopped after group 1 (TOKEN_PATH_STOP_AFTER_ZONE): not a run of the proof. The zone is left for scripts/install-token-path/install.sh --values $out/values, context kind-$cluster, EXPECTED_CLUSTER_UID=$(cat "$out/cluster-uid.txt")"
+  exit 0
 fi
 
 # The operator's pod: the one identity that registers clients at the connector and asks the

@@ -434,7 +434,9 @@ if [ "$state" = initialized ]; then
              key=$(tr -d '\n ' < "$W/bbody")
              case "$key" in *'"type":"ecdsa-p256"'*) ;; *) die "signing key $n exists and is not an ecdsa-p256 key" ;; esac
              case "$key" in *'"exportable":false'*) ;; *) die "signing key $n exists and is exportable" ;; esac
-             case "$key" in *'"imported_key":true'*) die "signing key $n exists and was imported" ;; esac
+             # Stated, not absent: a store that does not say whether a key was imported is not
+             # taken to mean that it was not.
+             case "$key" in *'"imported_key":false'*) ;; *) die "signing key $n exists and is not stated as not imported" ;; esac
              say "signing key $n exists" ;;
         404) code=$(bao POST "transit/keys/$n" "$f") || die "creating signing key $n: OpenBao did not answer"
              case "$code" in 200|204) say "signing key $n created" ;; *) die "signing key $n: HTTP $code" ;; esac ;;
