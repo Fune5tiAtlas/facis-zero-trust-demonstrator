@@ -326,7 +326,10 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
   observed on kind after the pod's cut only, not after a cut at the end of the evidence.
 - **The TCR** has its chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md), release
-  `ztd-tcr`, Service `tcr`), proven alone on kind; the zone installer does not install it yet. The
-  `train` check reaches it over the umbrella's lane `atls-gateway-to-tcr`, by Service name.
+  `ztd-tcr`, Service `tcr`), proven alone on kind, and the zone installer installs it where the zone
+  file sets `tcr.install` (`scripts/install-zone/install.sh install ztd-tcr`): zone B runs it and
+  answers the gateway's verifier there, zone A's is in its zone file and not installed yet
+  ([TRAIN resolution at the handshake](train-resolve.md), "On the zones"). The `train` check reaches
+  it over the umbrella's lane `atls-gateway-to-tcr`, by Service name.
 - **Real measurement.** The attester signs a measurement log rendered from Git; nothing measures the
   running container.

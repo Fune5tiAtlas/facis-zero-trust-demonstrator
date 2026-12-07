@@ -165,8 +165,9 @@ gateway through the mesh, which the rollout of the gateways exercises.
 | A trust-list change takes effect within the cache window (tested) | on kind: an entry deleted while a verifier keeps verifying with the 300 s cache; the refusal timed, within the window and never before the deletion | nothing on this side |
 | A TRAIN outage denies rather than allows | a resolver down, answering 502, or whose TSPA is down: `CHAN-TRUST-UNREACHABLE` within the handshake budget; a failure never cached | nothing on this side |
 
-After the merge the ticket stays blocked, not done: a real resolver, the client's TSPA and the
-partner's trust content are not here.
+After the merge the ticket stays blocked, not done: no handshake has gone through a real resolver yet
+(zone B's answers the verifier, zone A's is not installed), and the client's TSPA and the partner's
+trust content are not here.
 
 ## For the client
 
