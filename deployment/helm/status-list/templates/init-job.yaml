@@ -1,0 +1,69 @@
+{{- include "status-list.validate" . -}}
+# Creates each list's state once, every entry 0, and the signing key if missing. On every later
+# install or upgrade an existing list of the same size is kept as it is (its entries are the
+# scenario's state); one of another size fails the hook. The Job runs in the mesh like the server:
+# OpenBao admits mesh identities only. Its sidecar is native, so the Job completes.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "status-list.name" . }}-init
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "status-list.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        {{- include "status-list.labels" . | nindent 8 }}
+        spiffe.io/spire-managed-identity: "true"
+      annotations:
+        sidecar.istio.io/nativeSidecar: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Values.serviceAccount.name | quote }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- range $i, $l := .Values.lists }}
+        - name: init-{{ $i }}
+          image: "{{ $.Values.image.repository }}@{{ $.Values.image.digest }}"
+          args: [init, --list, {{ $l.name | quote }}, --size, {{ $l.size | quote }}, --keep-existing]
+          env:
+            {{- include "status-list.env" $ | nindent 12 }}
+          volumeMounts:
+            - {name: credentials, mountPath: /var/run/status-list/credentials, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+        {{- end }}
+      containers:
+        - name: done
+          image: "{{ .Values.image.repository }}@{{ .Values.image.digest }}"
+          args: [issuer-key]
+          env:
+            {{- include "status-list.env" . | nindent 12 }}
+          volumeMounts:
+            - {name: credentials, mountPath: /var/run/status-list/credentials, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+      volumes:
+        - name: credentials
+          secret:
+            secretName: {{ .Values.openbao.existingSecret | quote }}
+            defaultMode: 0440
