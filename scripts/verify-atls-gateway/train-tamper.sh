@@ -29,6 +29,12 @@
 #       DIR is the kept run's directory (its kubeconfig-a/b, zone-a.yaml, environment.json); the records
 #       go to DIR/train-tamper/. TTL (default 10) is the gateway's cache window in seconds.
 #
+# Only for the kept kind clusters. Before anything is written or changed the script refuses (125) unless
+# DIR is a verify-atls-gateway run's and, for each zone, kubeconfig-<zone> has the context
+# kind-ztd-atls-<zone> and every node the API server lists is that kind cluster's (its provider ID). It
+# refuses too when a resolver named ztd-tcr is managed by Helm: that one is a zone's own
+# (deployment/helm/tcr), under the label this scenario's pod carries, and not this script's to remove.
+#
 # Needs kubectl, helm 4, jq, go, curl, openssl, python3 with PyYAML, sha256sum. Leaves zone A's gateway
 # with the train block on and the stand-in pod running; the clusters are the caller's to remove.
 # Exit status: the number of failed checks; 125 refused or the set-up failed.
@@ -55,6 +61,32 @@ dir=$(cd "$dir" && pwd)
 out=$dir/train-tamper
 [ ! -e "$out" ] || die "$out exists"
 for tool in kubectl helm jq go curl openssl python3 sha256sum; do command -v "$tool" >/dev/null || die "$tool is required"; done
+k() { local z=$1; shift; kubectl --kubeconfig "$dir/kubeconfig-$z" "$@"; }
+
+# --- 0. refuse to touch what is not a kept run ------------------------------------------------------------
+# Nothing is written and nothing is changed before this holds, and what cannot be read is refused.
+[ "$(jq -r '.proof // empty' "$dir/environment.json" 2>/dev/null)" = verify-atls-gateway ] \
+  || die "refused: $dir/environment.json is not a verify-atls-gateway run's"
+for z in a b; do
+  cluster=ztd-atls-$z
+  context=$(k "$z" config current-context 2>/dev/null) || context=""
+  [ "$context" = "kind-$cluster" ] || die "refused: kubeconfig-$z has the context '${context:-none}', not kind-$cluster"
+  nodes=$(k "$z" get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.providerID}{"\n"}{end}' 2>/dev/null) \
+    && [ -n "$nodes" ] || die "refused: zone $z's nodes could not be read through kubeconfig-$z"
+  while read -r node id; do
+    [[ "$id" =~ ^kind://[a-z]+/$cluster/ ]] \
+      || die "refused: kubeconfig-$z reaches the node $node (provider ID '${id:-none}'), not one of kind cluster $cluster"
+  done <<<"$nodes"
+  # The kept run's own resolver is applied by kubectl; one that Helm manages is a zone's (deployment/helm/tcr).
+  owner=$(k "$z" -n ztd-mgmt get deployment ztd-tcr --ignore-not-found \
+    -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null) \
+    || die "refused: zone $z's resolver could not be read"
+  [ -z "$owner" ] || die "refused: zone $z's ztd-mgmt/ztd-tcr is managed by Helm ($owner)"
+  releases=$(k "$z" get secrets --all-namespaces -l owner=helm,name=ztd-tcr -o name 2>/dev/null) \
+    || die "refused: zone $z's Helm releases could not be read"
+  [ -z "$releases" ] || die "refused: zone $z has a Helm release named ztd-tcr"
+done
+
 ttl=${TTL:-10}
 mkdir -p "$out"
 work=$(mktemp -d)
@@ -63,7 +95,6 @@ pf=""
 cleanup() { [ -z "$pf" ] || kill "$pf" 2>/dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-k() { local z=$1; shift; kubectl --kubeconfig "$dir/kubeconfig-$z" "$@"; }
 step() { echo; echo "== $*"; }
 failures=0
 check() { # STATUS NAME DETAIL
