@@ -74,6 +74,9 @@ containerdConfigPatches:
 EOF
 docker rm -f "$reg_name" >/dev/null 2>&1 || true
 docker run -d --name "$reg_name" --network kind -p "$host_reg:5000" "$REGISTRY_IMAGE" >/dev/null
+# The registry's address on the kind network: the puller's lane names it, since kind's CNI selects a
+# destination outside the cluster by address only.
+reg_ip=$(docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "$reg_name")
 for node in $(kind get nodes --name "$cluster"); do
   docker exec "$node" mkdir -p "/etc/containerd/certs.d/$reg"
   printf '[host."http://%s"]\n' "$reg" | docker exec -i "$node" cp /dev/stdin "/etc/containerd/certs.d/$reg/hosts.toml"
@@ -202,10 +205,14 @@ echo "$reg/ztd/policy-puller@$puller_digest"
 step "The zone re-installed to read the package (scripts/argocd/install.sh with POLICY_REPOSITORY)"
 # The installer runs the puller once and proves every child reads oci://$reg/$policy_repo at the digest.
 env "${install_env[@]}" POLICY_REPOSITORY="$reg/$policy_repo" PULLER_IMAGE="$reg/ztd/policy-puller@$puller_digest" \
-  TRUST_KEY="$work/key/cosign.pub" PLAIN_HTTP_REGISTRY="$reg" scripts/argocd/install.sh
+  TRUST_KEY="$work/key/cosign.pub" PLAIN_HTTP_REGISTRY="$reg" POLICY_REGISTRY_CIDRS="$reg_ip/32" scripts/argocd/install.sh
 pinned() { kubectl -n argocd get application ztd-admission -o jsonpath='{.metadata.annotations.facis\.ztd/policy-digest}'; }
 refused() { kubectl -n argocd get application ztd-admission -o jsonpath='{.metadata.annotations.facis\.ztd/policy-refused}'; }
 if [ "$(pinned)" = "$digest_a" ]; then pass "the parent follows release A"; else fail "the parent follows '$(pinned)', not $digest_a"; fi
+# The lane the puller read release A through: the registry's address on the registry's port, in one
+# rule, and no other destination.
+lane=$(kubectl -n argocd get networkpolicy ztd-policy-puller-registry-egress -o jsonpath='{.spec.egress[*].to[*].ipBlock.cidr} {.spec.egress[*].ports[*].port}/{.spec.egress[*].ports[*].protocol}')
+if [ "$lane" = "$reg_ip/32 5000/TCP" ]; then pass "the puller's lane goes to the registry's address and port only"; else fail "the puller's lane is '$lane', not $reg_ip/32 5000/TCP"; fi
 catalogue_is deployment/admission
 
 # One run of the puller, now: 0 when it applied or confirmed a package, 1 when it refused or could not.

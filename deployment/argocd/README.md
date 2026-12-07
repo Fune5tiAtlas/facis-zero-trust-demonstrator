@@ -79,10 +79,14 @@ last refusal, cleared by the next success), and an Event per change or failure
 (`PolicyPackageApplied`, `PolicyPackageRefused`, `PolicyPackageUnavailable`).
 
 The puller runs with a ServiceAccount that may `get` and `patch` the one parent Application and
-create Events, and reaches the registry through its own egress lane (the registry's port, any
-address, as the repo server's Git lane); the lanes to the API server and to DNS it shares with the
-namespace. The repo server reads the package over its existing HTTPS lane; a test registry on another
-port gets a lane from the installer.
+create Events, and reaches the registry through its own egress lane: the registry, on its port, and
+nothing else. Under Cilium (`CILIUM=1`) the lane is by the registry's name, a CiliumNetworkPolicy
+(`toFQDNs`) that writes no address and opens the ones the name resolves to, learnt from the puller's
+own lookups through Cilium's DNS proxy; elsewhere it goes to the addresses given as
+`POLICY_REGISTRY_CIDRS`, one `/32` each (kind's CNI, with a test registry on its network). The chart
+refuses to render a lane to every address. The lanes to the API server and to DNS the puller shares
+with the namespace. The repo server reads the package over its existing HTTPS lane, to any address as
+for Git; a test registry on another port gets a lane from the installer.
 
 The package is a second source, not a replacement of the chart: the parent still renders
 `deployment/helm/admission-gitops` from Git, so the layout of the children is changed by a pull
@@ -114,6 +118,7 @@ the umbrella chart is, with these lanes:
 | egress, within the namespace | `allow-intra-namespace-egress` | the same, from the other side |
 | egress, DNS | `allow-dns-egress` | to CoreDNS in `kube-system`, ports 53 and 8053 |
 | egress, Git | `allow-git-egress` | the repo server only, HTTPS only, anywhere: the repository is on a public host |
+| egress, the registry | `ztd-policy-puller-registry-egress`, from the puller's chart | the puller only, the registry's port only, on a zone that reads the package: by the registry's name under Cilium, to the addresses of `POLICY_REGISTRY_CIDRS` elsewhere |
 | egress, the Kubernetes API | written by the installer | under Cilium (`CILIUM=1`) a CiliumNetworkPolicy to the `kube-apiserver` entity, the only form that selects the API server there; elsewhere a NetworkPolicy to the addresses given (`KUBE_API_CIDRS`: the endpoint of the `kubernetes` Service and its cluster address; kind's CNI enforces policy and needs it, as the e2e script shows). Both open `KUBE_API_PORTS` (default `443,6443`: the Service port and the endpoint port, as the umbrella's lane). On a cluster with Cilium the installer refuses to run without a lane |
 
 On a Gardener cluster the namespace also carries `apiserver-proxy.networking.gardener.cloud/inject=disable`,
@@ -159,7 +164,9 @@ scripts/argocd/install.sh
 
 `POLICY_REPOSITORY` is the repository `policy-publish.yml` pushes to (`POLICY_REGISTRY/admission`);
 `POLICY_TAG` (default `main`) the channel tag, `TRUST_KEY` (default the committed interim public key)
-the key the package must be signed by. The installer declares the repository to Argo CD, installs the
+the key the package must be signed by. Where the CNI is not Cilium, `POLICY_REGISTRY_CIDRS` (the
+registry's addresses, one `/32` each) is required as well: the puller's lane goes to those, since
+only Cilium can open it by name. The installer declares the repository to Argo CD, installs the
 puller, runs it once and finishes only when every child reads the package at the verified digest; a
 re-run keeps the digest the zone follows. Without `POLICY_REPOSITORY` the children read Git, and a
 zone that read the package goes back to Git.
@@ -192,7 +199,8 @@ zone that read the package goes back to Git.
   Application put back by the parent, and the sync status in the metrics. Then the package: the
   catalogue published with the release scripts and an ephemeral key to a registry on the kind
   network, the zone re-installed with `POLICY_REPOSITORY`, every child reading the package by digest
-  with the same content; a tampered package at the channel tag refused and the zone unchanged; a
+  with the same content, and the puller's lane going to the registry's address and port only; a
+  tampered package at the channel tag refused and the zone unchanged; a
   release signed with the trusted key applied, with its change visible in the cluster; the channel
   tag moved back to the older release refused as a rollback; a stopped registry changing nothing;
   and the zone re-installed without `POLICY_REPOSITORY` reading Git again with nothing of the
