@@ -24,6 +24,9 @@ spec:
 {{- end }}
 {{- with .Values.resetCallers }}
 {{- if not $.Values.trustDomain }}{{ fail "trustDomain is required with resetCallers" }}{{ end }}
+{{- if or (gt (len (toString $.Values.trustDomain)) 255) (not (regexMatch "^[a-z0-9._-]+$" (toString $.Values.trustDomain))) }}
+{{- fail (printf "trustDomain %q must be a SPIFFE trust domain name (lowercase letters, digits, ., -, _; no wildcard, no /) with resetCallers" (toString $.Values.trustDomain)) }}
+{{- end }}
 {{- range $c := . }}
 {{- range $k := list "namespace" "name" }}
 {{- $v := toString (index $c $k) }}
@@ -34,7 +37,8 @@ spec:
 {{- end }}
 ---
 # POST /reset, unauthenticated in the service, admitted to the scenario-hook runner's identity only
-# (docs/scenario-hooks.md); no other caller reaches it.
+# (docs/scenario-hooks.md); no other caller reaches it. The runner also reads GET /state, to observe
+# the bootstrap after a reset; that, and nothing else, is its second rule.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -56,4 +60,12 @@ spec:
             ports: [{{ $.Values.port | quote }}]
             methods: ["POST"]
             paths: ["/reset"]
+    - from:
+        - source:
+            principals: [{{ range $i, $c := . }}{{ if $i }}, {{ end }}{{ printf "%s/ns/%s/sa/%s" $.Values.trustDomain $c.namespace $c.name | quote }}{{ end }}]
+      to:
+        - operation:
+            ports: [{{ $.Values.port | quote }}]
+            methods: ["GET"]
+            paths: ["/state"]
 {{- end }}

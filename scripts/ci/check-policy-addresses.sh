@@ -23,6 +23,12 @@
 # attested channel) has no edge hop: nothing in it is excused. The composed render of each zone of the
 # attested-channel composition (deployment/helm/ztd/ci/composition/, render_composition of
 # scripts/ci/render-zones.sh) is checked as a zone is, the attested gateway's release as an edge chart.
+# One administrative entry is declared the same way: in the render of the scenario-hooks chart (and
+# with --admin-manifest), the runner's public port admits only ORCE's egress range(s), and the two
+# policies that say so carry ztd.facis.io/admin-entry: scenario-hooks. Only their address fields are
+# excused, and only in the exact shape the chart renders: the NetworkPolicy's single ingress rule
+# (ipBlock sources, the one TCP port 8443) and the AuthorizationPolicy's single ALLOW rule
+# (source ipBlocks, operation port 8443); each block an IPv4 CIDR no wider than /16.
 # The component charts the
 # zone render does not cover (every chart under deployment/helm/ with a ci/values.yaml, except ztd,
 # zone-policy and ztd-openbao) are scanned too, rendered with ci/values.yaml and with each
@@ -37,6 +43,8 @@
 #       the zone files given, or by default the shipped ones and the CI zone file; one line per zone
 #   scripts/ci/check-policy-addresses.sh --manifest <label> <rendered-file>...
 #   scripts/ci/check-policy-addresses.sh --edge-manifest <label> <rendered-file>...
+#   scripts/ci/check-policy-addresses.sh --admin-manifest <label> <rendered-file>...
+#       the same, as a scenario-hooks render: its administrative entry may be declared
 #       the same, as a connector-gateway render: its two edge hops may be declared
 #       check rendered manifests as they stand, named <label> in the report (the test uses it)
 #
@@ -157,6 +165,49 @@ def edge_fields(d, channel=False):
             allowed |= {f"key ipBlock at spec.ingress.0.from.{i}.ipBlock", f"address {src['ipBlock']['cidr']} at spec.ingress.0.from.{i}.ipBlock.cidr"}
         return allowed
     return set()
+ADMIN = "ztd.facis.io/admin-entry"
+def admin_fields(d):
+    """The address findings the scenario-hook runner's public entry may carry, and only those; empty
+    unless this scan is of that chart's render (ADMIN_ENTRY=1) and the policy, annotated as the entry,
+    has exactly the shape the chart renders: ORCE's egress range(s) to the one port 8443."""
+    if os.environ.get("ADMIN_ENTRY") != "1":
+        return set()
+    if ((d.get("metadata") or {}).get("annotations") or {}).get(ADMIN) != "scenario-hooks":
+        return set()
+    def narrow(c):
+        try:
+            n = ipaddress.IPv4Network(c)
+        except (ValueError, TypeError):
+            return False
+        return n.prefixlen >= 16
+    spec, kind = d.get("spec") or {}, d.get("kind")
+    if kind == "NetworkPolicy":
+        ing = spec.get("ingress")
+        if not (isinstance(ing, list) and len(ing) == 1 and isinstance(ing[0], dict) and set(ing[0]) == {"from", "ports"}
+                and ing[0]["ports"] == [{"port": 8443, "protocol": "TCP"}] and ing[0]["from"]):
+            return set()
+        allowed = set()
+        for i, src in enumerate(ing[0]["from"]):
+            if not (isinstance(src, dict) and set(src) == {"ipBlock"} and set(src["ipBlock"] or {}) == {"cidr"}
+                    and narrow(src["ipBlock"]["cidr"])):
+                return set()
+            allowed |= {f"key ipBlock at spec.ingress.0.from.{i}.ipBlock", f"address {src['ipBlock']['cidr']} at spec.ingress.0.from.{i}.ipBlock.cidr"}
+        return allowed
+    if kind == "AuthorizationPolicy":
+        rules = spec.get("rules")
+        if not (spec.get("action") == "ALLOW" and isinstance(rules, list) and len(rules) == 1 and isinstance(rules[0], dict)
+                and set(rules[0]) == {"from", "to"} and rules[0]["to"] == [{"operation": {"ports": ["8443"]}}]):
+            return set()
+        frm = rules[0]["from"]
+        if not (isinstance(frm, list) and len(frm) == 1 and isinstance(frm[0], dict) and set(frm[0]) == {"source"}
+                and set(frm[0]["source"] or {}) == {"ipBlocks"}):
+            return set()
+        blocks = frm[0]["source"]["ipBlocks"]
+        if not (isinstance(blocks, list) and blocks and all(narrow(b) for b in blocks)):
+            return set()
+        return {"key ipBlocks at spec.rules.0.from.0.source.ipBlocks"} | {
+            f"address {b} at spec.rules.0.from.0.source.ipBlocks.{i}" for i, b in enumerate(blocks)}
+    return set()
 policies, bad = 0, 0
 for f in files:
     release = f.rsplit("/", 1)[-1].removesuffix(".yaml")
@@ -176,9 +227,13 @@ for f in files:
         name = f"{d['kind']} {meta.get('namespace', '<cluster>')}/{meta.get('name')}"
         found = []
         walk(d, "", found)
-        found = [w for w in found if w not in edge_fields(d, channel)]
+        excused = edge_fields(d, channel) | admin_fields(d)
+        found = [w for w in found if w not in excused]
         if not found and edge_fields(d, channel):
             print(f"EDGE {label}: {release} {name}: declared Connector edge hop {hop_of(d)}")
+            continue
+        if not found and admin_fields(d):
+            print(f"ADMIN {label}: {release} {name}: declared administrative entry scenario-hooks")
             continue
         for what in found:
             print(f"FAIL {label}: {release} {name}: {what}")
@@ -188,13 +243,14 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-edge_hops=
+edge_hops= admin_entry=
 if [ "${1:-}" = --edge-manifest ]; then shift; set -- --manifest "$@"; edge_hops=1; fi
+if [ "${1:-}" = --admin-manifest ]; then shift; set -- --manifest "$@"; admin_entry=1; fi
 if [ "${1:-}" = --manifest ]; then
   [ $# -ge 3 ] || { echo "usage: $0 --manifest <label> <rendered-file>..." >&2; exit 2; }
   label=$2; shift 2
-  out=$(EDGE_HOPS=$edge_hops scan "$label" "$@"); rc=$?
-  grep -E '^(FAIL|EDGE)' <<<"$out"
+  out=$(EDGE_HOPS=$edge_hops ADMIN_ENTRY=$admin_entry scan "$label" "$@"); rc=$?
+  grep -E '^(FAIL|EDGE|ADMIN)' <<<"$out"
   [ $rc -eq 0 ] && echo "$label: $(tail -1 <<<"$out"), no undeclared address"
   exit $rc
 fi
@@ -251,10 +307,10 @@ if [ $# -eq 0 ]; then
         echo "FAIL $label: render failed: $(head -1 "$file.err")"
         failures=$((failures + 1)); continue
       fi
-      edge=
-      case $name in connector-gateway | atls-gateway) edge=1 ;; esac
-      out=$(EDGE_HOPS=$edge scan "$label" "$file"); rc=$?
-      grep -E '^(FAIL|EDGE)' <<<"$out"
+      edge= admin=
+      case $name in connector-gateway | atls-gateway) edge=1 ;; scenario-hooks) admin=1 ;; esac
+      out=$(EDGE_HOPS=$edge ADMIN_ENTRY=$admin scan "$label" "$file"); rc=$?
+      grep -E '^(FAIL|EDGE|ADMIN)' <<<"$out"
       if [ $rc -eq 0 ]; then echo "$label: $(tail -1 <<<"$out"), no undeclared address"; else failures=$((failures + 1)); fi
     done
   done

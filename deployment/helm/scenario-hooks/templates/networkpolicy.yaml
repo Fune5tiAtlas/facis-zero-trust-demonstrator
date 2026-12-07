@@ -7,6 +7,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "scenario-hooks.labels" . | nindent 4 }}
+  # The ingress ipBlocks are a declared administrative entry (scripts/ci/check-policy-addresses.sh).
+  annotations:
+    ztd.facis.io/admin-entry: scenario-hooks
 spec:
   podSelector:
     matchLabels:

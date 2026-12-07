@@ -217,6 +217,40 @@ expect "a public entry in a behind-channel render fails, even as a gateway rende
   'FAIL channel: behind-entry NetworkPolicy ztd-data/edge: key ipBlock' \
   --edge-manifest channel "$work/behind-entry.yaml"
 
+# 4d. The scenario-hook runner's public entry: declared only as the chart renders it (annotated, one
+#     port 8443, IPv4 blocks no wider than /16) and only in a scenario-hooks render.
+sh_chart=$root/deployment/helm/scenario-hooks
+helm template scenario-hooks "$sh_chart" -n ztd-data -f "$sh_chart/ci/values.yaml" >"$work/hooks.yaml"
+expect "the runner's entry is a declared administrative entry" 0 'hooks: 2 policies, no undeclared address' \
+  --admin-manifest hooks "$work/hooks.yaml"
+expect "the same render outside its chart's scan fails" 1 'FAIL hooks: hooks NetworkPolicy ztd-data/scenario-hooks: key ipBlock' \
+  --manifest hooks "$work/hooks.yaml"
+python3 - "$work" <<'PY'
+import copy, sys, yaml
+w = sys.argv[1]
+docs = [d for d in yaml.safe_load_all(open(f"{w}/hooks.yaml")) if d]
+def save(name, f):
+    ds = copy.deepcopy(docs)
+    f(ds)
+    yaml.safe_dump_all(ds, open(f"{w}/{name}.yaml", "w"), sort_keys=False)
+np = lambda ds: next(d for d in ds if d["kind"] == "NetworkPolicy")
+ap = lambda ds: next(d for d in ds if d["kind"] == "AuthorizationPolicy")
+save("hooks-other-port", lambda ds: np(ds)["spec"]["ingress"][0].__setitem__("ports", [{"port": 9090, "protocol": "TCP"}]))
+save("hooks-wide", lambda ds: np(ds)["spec"]["ingress"][0]["from"].append({"ipBlock": {"cidr": "10.0.0.0/8"}}))
+save("hooks-ap-port", lambda ds: ap(ds)["spec"]["rules"][0]["to"][0]["operation"].__setitem__("ports", ["9090"]))
+def extra(ds):
+    e = copy.deepcopy(np(ds)); e["metadata"]["name"] = "extra"; e["metadata"]["annotations"] = {}; ds.append(e)
+save("hooks-extra", extra)
+PY
+expect "the entry on another port is not declared" 1 'FAIL hooks: hooks-other-port NetworkPolicy ztd-data/scenario-hooks: key ipBlock' \
+  --admin-manifest hooks "$work/hooks-other-port.yaml"
+expect "a range wider than /16 is not declared" 1 'FAIL hooks: hooks-wide NetworkPolicy ztd-data/scenario-hooks: key ipBlock' \
+  --admin-manifest hooks "$work/hooks-wide.yaml"
+expect "the mesh rule on another port is not declared" 1 'FAIL hooks: hooks-ap-port AuthorizationPolicy ztd-data/scenario-hooks-public: key ipBlocks' \
+  --admin-manifest hooks "$work/hooks-ap-port.yaml"
+expect "an unannotated policy with an address fails beside the entry" 1 'FAIL hooks: hooks-extra NetworkPolicy ztd-data/extra: key ipBlock' \
+  --admin-manifest hooks "$work/hooks-extra.yaml"
+
 # 5. The committed zone files, the CI zone file and the component charts.
 expect "every committed zone file and component chart passes" 0 'no policy of any zone or component chart names an undeclared address'
 

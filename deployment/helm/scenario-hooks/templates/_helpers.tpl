@@ -22,7 +22,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 {{- end -}}
 {{- if lt (int .Values.statusListSeconds) 1 -}}{{ fail "statusListSeconds must be a positive integer" }}{{- end -}}
-{{- if not (regexMatch "^[0-9]+(ms|s|m)$" (.Values.bootstrapTimeout | toString)) -}}{{ fail "bootstrapTimeout must be a duration such as 120s" }}{{- end -}}
+{{- if not (regexMatch "^[1-9][0-9]*(ms|s|m)$" (.Values.bootstrapTimeout | toString)) -}}{{ fail "bootstrapTimeout must be a positive duration such as 120s" }}{{- end -}}
 {{- if not (and .Values.database.existingSecret .Values.database.secretKey) -}}
 {{- fail "database.existingSecret and database.secretKey must name the connection URL's Secret; the chart never carries the credential" -}}
 {{- end -}}
@@ -42,7 +42,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- fail (printf "service.sourceRanges: %s must be an IPv4 CIDR no wider than /16 (ORCE's egress address, e.g. 192.0.2.10/32); 0.0.0.0/0 and ::/0 are refused" $r) -}}
 {{- end -}}
 {{- end -}}
-{{- if ne (int .Values.replicas) 1 -}}
+{{- if ne (toString .Values.replicas) "1" -}}
 {{- fail "replicas must be 1: the runner waits out caches and polls one Participant per call" -}}
 {{- end -}}
 {{- end -}}
