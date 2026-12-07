@@ -1,0 +1,27 @@
+# The composition's zone A, direction B -> A: the zone's entry (deployment/helm/connector-gateway, ingress
+# role) behind the attested channel, installed in atlsGateway.namespace of zone-a.yaml beside the attested
+# ingress, with the TRAIN allow list read from the TRAIN public entry in zone B: its one trust-list lane is
+# an edge hop to the public entry's address on 443 (a documentation address here; given at install on the
+# zones). Render-only.
+name: ztd-edge
+trustDomain: kind.facis-ztd.local
+ingress:
+  enabled: true
+  tlsSecret: ztd-edge-tls
+  service: {type: ClusterIP}
+  upstream: {name: ztd-participant, port: 8080}
+  behindChannel: {enabled: true}
+  peerAllowList:
+    enabled: true
+    image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    zone: a
+    tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
+    framework: trust.facis.cloud
+    issuerDid: did:web:tspa.facis.cloud
+    clientCaCert: |
+      -----BEGIN CERTIFICATE-----
+      MIIBfake
+      -----END CERTIFICATE-----
+    egress:
+      - to: [{ipBlock: {cidr: 192.0.2.20/32}}]
+        ports: [{protocol: TCP, port: 443}]
