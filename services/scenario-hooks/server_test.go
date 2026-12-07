@@ -72,6 +72,8 @@ func (l *memLedger) finish(_ context.Context, id string, status int, body []byte
 
 func (l *memLedger) ping(context.Context) error { return nil }
 
+func (l *memLedger) exclusive(context.Context) (func(), error) { return func() {}, nil }
+
 // backends stands in for the Participant and the Protected Resource.
 type backends struct {
 	mu            sync.Mutex
@@ -267,6 +269,10 @@ func TestInvalidEnvelope(t *testing.T) {
 		`{"requestId":"a","scenarioId":"s","generation":1,"operator":{"preferredUsername":"","subject":"s"}}`,
 		`{"requestId":"a","scenarioId":"s","generation":1,"operator":{"preferredUsername":"o","subject":"s"},"extra":1}`,
 		`not json`,
+		envelope("a", 1, "") + `}`,
+		envelope("a", 1, "") + `]`,
+		envelope("a", 1, "") + ` trailing`,
+		envelope("a", 1, "") + envelope("b", 1, ""),
 	} {
 		if s, a := h.post("reset-resource", body, testBearer); s != 400 || a.Error.Code != codeBadRequest {
 			t.Fatalf("%s: %d %+v, want 400 %s", body, s, a.Error, codeBadRequest)
@@ -311,6 +317,71 @@ func TestAnswerNotSentWhenItCannotBeKept(t *testing.T) {
 	h.led.failFinish = false
 	if s, a := h.post("reset-resource", envelope("k1", 1, ""), testBearer); s != 409 || a.Error.Code != codeInFlight {
 		t.Fatalf("retry of an interrupted call: %d %+v, want 409 %s", s, a.Error, codeInFlight)
+	}
+}
+
+// TestOlderGenerationCannotRunAfterNewer is the race the execution slot closes: a call admitted at
+// generation 1 whose backend is slow, and a generation-2 call arriving meanwhile. The second waits for
+// the first to finish, and a generation-1 call arriving after the second is refused, not run.
+func TestOlderGenerationCannotRunAfterNewer(t *testing.T) {
+	h := newHarness(t)
+	release := make(chan struct{})
+	entered := make(chan struct{})
+	var order []string
+	var mu sync.Mutex
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		order = append(order, r.Header.Get("X-Test-Order"))
+		first := len(order) == 1
+		mu.Unlock()
+		if first {
+			close(entered)
+			<-release
+		}
+		_, _ = io.WriteString(w, `{"status":"reset","seedVersion":"v1"}`)
+	}))
+	t.Cleanup(slow.Close)
+	s := &server{ledger: h.led, logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now,
+		bearer: func() (string, error) { return testBearer, nil },
+		steps: steps{client: slow.Client(), resourceURL: slow.URL, participantURL: slow.URL, minStatusSeconds: 1,
+			bootstrapTimeout: time.Second, poll: time.Millisecond, sleep: sleepCtx}}
+	ts := httptest.NewServer(s.routes())
+	t.Cleanup(ts.Close)
+	send := func(id string, gen int64) int {
+		req, _ := http.NewRequest(http.MethodPost, ts.URL+"/steps/reset-resource", strings.NewReader(envelope(id, gen, "")))
+		req.Header.Set("Authorization", "Bearer "+testBearer)
+		req.Header.Set("X-Test-Order", id)
+		resp, err := ts.Client().Do(req)
+		if err != nil {
+			t.Error(err)
+			return 0
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	done := make(chan int, 2)
+	go func() { done <- send("old", 1) }()
+	<-entered
+	go func() { done <- send("new", 2) }()
+	time.Sleep(50 * time.Millisecond)
+	mu.Lock()
+	if len(order) != 1 {
+		t.Fatalf("the generation-2 call reached the backend while generation 1 was still running: %v", order)
+	}
+	mu.Unlock()
+	close(release)
+	if a, b := <-done, <-done; a != 200 || b != 200 {
+		t.Fatalf("statuses %d, %d", a, b)
+	}
+	if got := send("late-old", 1); got != http.StatusConflict {
+		t.Fatalf("a generation-1 call after generation 2 ran: %d, want 409", got)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	// The runner does not forward the caller's headers, so the backend counts calls: two ran (old,
+	// then new, which waited above), and the late generation-1 call did not reach it.
+	if len(order) != 2 {
+		t.Fatalf("backend reached %d times, want 2", len(order))
 	}
 }
 

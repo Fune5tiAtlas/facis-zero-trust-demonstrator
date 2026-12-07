@@ -56,6 +56,9 @@ type ledger interface {
 	begin(ctx context.Context, c call, now time.Time) (*recorded, error)
 	finish(ctx context.Context, requestID string, status int, body []byte, now time.Time) error
 	ping(ctx context.Context) error
+	// exclusive holds the runner's one execution slot until release: begin, the step and finish run
+	// inside it, so a call admitted at a generation cannot run after a newer one has run.
+	exclusive(ctx context.Context) (release func(), err error)
 }
 
 type pgLedger struct{ db *pgxpool.Pool }
@@ -67,8 +70,32 @@ func (l pgLedger) migrate(ctx context.Context) error {
 
 func (l pgLedger) ping(ctx context.Context) error { return l.db.Ping(ctx) }
 
-// lockKey serialises begin across connections (and replicas, though one runs).
-const lockKey = 0x5ce4a710
+// lockKey serialises begin across connections; execKey is the execution slot, held for a whole
+// call on one session, so it also excludes a second runner process (the chart runs one replica).
+const (
+	lockKey = 0x5ce4a710
+	execKey = 0x5ce4a711
+)
+
+func (l pgLedger) exclusive(ctx context.Context) (func(), error) {
+	conn, err := l.db.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, execKey); err != nil {
+		conn.Release()
+		return nil, err
+	}
+	return func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := conn.Exec(ctx, `SELECT pg_advisory_unlock($1)`, execKey); err != nil {
+			// A session whose unlock failed must not go back to the pool still holding the slot.
+			_ = conn.Conn().Close(ctx)
+		}
+		conn.Release()
+	}, nil
+}
 
 func (l pgLedger) begin(ctx context.Context, c call, now time.Time) (*recorded, error) {
 	tx, err := l.db.Begin(ctx)

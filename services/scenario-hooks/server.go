@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -65,6 +66,7 @@ type runner interface {
 }
 
 type server struct {
+	mu     sync.Mutex // the execution slot within this process; the ledger's covers other processes
 	ledger ledger
 	steps  runner
 	bearer func() (string, error)
@@ -111,7 +113,7 @@ func (s *server) handleStep(w http.ResponseWriter, r *http.Request) {
 	var req request
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil || dec.More() || !valid(req) {
+	if err := dec.Decode(&req); err != nil || dec.Decode(&struct{}{}) != io.EOF || !valid(req) {
 		s.reply(w, http.StatusBadRequest, answer{Step: name, Error: &errorBody{codeBadRequest,
 			"body must be {requestId, scenarioId, generation >= 1, operator{preferredUsername, subject}, value?}"}}, nil)
 		return
@@ -120,6 +122,12 @@ func (s *server) handleStep(w http.ResponseWriter, r *http.Request) {
 	c := call{requestID: req.RequestID, digest: hex.EncodeToString(sum[:]), scenarioID: req.ScenarioID,
 		step: name, generation: req.Generation, operator: req.Operator.PreferredUsername, subject: req.Operator.Subject}
 
+	release, err := s.exclusive(r.Context())
+	if err != nil {
+		s.reply(w, http.StatusServiceUnavailable, answer{RequestID: c.requestID, Step: name, Error: &errorBody{codeRecord, "the execution slot could not be taken"}}, &c)
+		return
+	}
+	defer release()
 	kept, err := s.ledger.begin(r.Context(), c, s.now())
 	switch {
 	case errors.Is(err, errDigestMismatch):
@@ -160,6 +168,17 @@ func (s *server) handleStep(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
+}
+
+// exclusive takes the process slot, then the ledger's. Both are held from begin to finish.
+func (s *server) exclusive(ctx context.Context) (func(), error) {
+	s.mu.Lock()
+	release, err := s.ledger.exclusive(ctx)
+	if err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	return func() { release(); s.mu.Unlock() }, nil
 }
 
 func valid(r request) bool {
