@@ -5,9 +5,10 @@ name: Deploy to IONOS
 # release's signed manifest is verified against the committed interim key; the chart package and the
 # ORCE image are taken from it, the chart by its SHA-256 and the image by its digest after its
 # signature is verified. The deploy is one `helm upgrade --install --rollback-on-failure` (Helm 4's
-# name for --atomic) with the namespaced deployer identity of the protected environment `ionos`,
-# then a smoke test: the rollout completes, the running image is the release's digest, and the
-# public host answers 2xx over HTTPS with a certificate curl accepts.
+# name for --atomic) with the namespaced deployer identity of the environment `ionos` (deployment
+# branch `main` only, no required reviewers), then a smoke test: the rollout completes, the running
+# image is the release's digest, and the public host answers 2xx over HTTPS with a certificate curl
+# accepts.
 #
 # Off until the repository variable IONOS_DEPLOY_ENABLED is "true" and the environment secret
 # IONOS_DEPLOY_KUBECONFIG is set (docs/environments/ionos.md, "Deploying from the pipeline"); until

@@ -8,9 +8,9 @@ failure in the pipeline cannot be mistaken for a failure in the demonstrator.
     The cluster was provided on 23 September 2026. Of what this guide installs, ORCE and the BDD
     pool are there today; stages 1 to 5 below describe them and were checked against the cluster,
     except where a stage says otherwise. The runner, registry access and visualization stages are
-    planned and marked so. The ORCE chart and the pipeline deploy (stage 3 and
-    [Deploying from the pipeline](#deploying-from-the-pipeline)) are not applied yet: ORCE still runs
-    from the former interim manifest, without an Ingress of its own. The cluster also serves a
+    planned and marked so. ORCE runs from its chart since 3 December 2026, deployed by the pipeline
+    from each release (stage 3 and [Deploying from the pipeline](#deploying-from-the-pipeline)),
+    with an Ingress of its own. The cluster also serves a
     Keycloak and the demonstrator UI on two public hosts that this guide does not install
     ([TLS 1.3 on the public ingress](#tls-13-on-the-public-ingress)).
 
@@ -276,8 +276,8 @@ To switch it on:
 
 3. The administrator builds a kubeconfig from the token in `ztd-orce/ztd-ionos-deployer-token` (as
    in stage 5, with that token instead of a short-lived one) and hands it to a maintainer.
-4. A maintainer creates the GitHub environment `ionos` (required reviewers and the deployment
-   branch `main`, since `workflow_run` runs on the default branch), stores the kubeconfig as its
+4. A maintainer creates the GitHub environment `ionos` (the deployment branch `main`, since
+   `workflow_run` runs on the default branch, and no required reviewers), stores the kubeconfig as its
    secret `IONOS_DEPLOY_KUBECONFIG`, and sets the repository variable `IONOS_DEPLOY_ENABLED` to `true`.
 5. If the release's GHCR package is private, a docker-registry Secret in `ztd-orce` and
    `imagePullSecrets` in the chart's values, or the package made public.
@@ -290,6 +290,14 @@ To switch it on:
 The first run on a cluster that still holds the hand-installed ORCE is started by hand with
 `take_ownership` set (see stage 3). The token does not expire; deleting the Secret
 `ztd-orce/ztd-ionos-deployer-token` revokes it.
+
+The first deploy that followed a release without a dispatch (`v0.1.0-rc.2`, 4 Dec 2026) is recorded,
+with the release's manifest and the ORCE image verified again and the cluster read back; the record
+also gives the deciding log lines of the adoption (`v0.1.0-rc.1`, 3 Dec 2026):
+[evidence](../evidences/rc2-ionos-deploy-2026-12-04/README.md). A release run that fails and is
+started again deploys when the new attempt succeeds, as that one did. The environment `ionos` holds
+the deployment branch policy only, by decision: no reviewers are required on it, so a release tag
+deploys without a person approving the run.
 
 ## Planned: runner, registry access and visualization
 
@@ -388,8 +396,8 @@ kubectl delete -f deployment/orce-minimal/base.yaml --ignore-not-found
 
 ## TLS 1.3 on the public ingress
 
-The ORCE of stages 2 and 3 has no ingress. The cluster also serves two public hosts that those
-stages do not install: the Keycloak whose realm `deployment/helm/facis-ztd-keycloak` manages, and
+The ORCE of stage 3 has an Ingress of its own, on the same edge. The cluster also serves two public
+hosts that the stages above do not install: the Keycloak whose realm `deployment/helm/facis-ztd-keycloak` manages, and
 the demonstrator UI that realm names as its origin. Both come in through the ingress class
 `ztd-public`, a Traefik that this repository does not install. As its chart ships it, Traefik
 accepts TLS 1.2, and on 18 Nov 2026 both hosts did. One object in the controller's namespace sets
