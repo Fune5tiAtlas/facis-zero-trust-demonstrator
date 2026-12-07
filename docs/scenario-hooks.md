@@ -6,9 +6,9 @@ when an operator resets the demonstrator or revokes the seeded credential
 executes one named step per call against the zone's own services. The scenario lock, the operator's
 role check (`ztd-operator`) and the run record stay in ORCE; the runner keeps every call it received.
 
-Status (7 December 2026): the contract and the reset steps exist; the status-list, retirement,
-verification and acquisition steps answer `503 HOOK-STEP-UNAVAILABLE` until their backends are deployed.
-Not installed on any zone yet.
+Status (7 December 2026): every step exists. The status-list, retirement, verification and acquisition
+steps run when the runner has its revocation configuration (`--profile` and the flags below); without it they
+answer `503 HOOK-STEP-UNAVAILABLE`. Not installed on any zone yet.
 
 ## Access
 
@@ -54,10 +54,11 @@ A backend's non-200 answer, a malformed body or a timeout is `502`/`504 HOOK-STE
 | `reset-resource` | none | `{status: "reset", seedVersion: "v1"}` | Protected Resource `POST /reset` |
 | `reset-participant` | none | `{state: "idle", history: [{state: "idle", reason: "reset"}]}` | Participant `POST /reset`; `503 reset_wait_timeout` fails the step |
 | `observe-bootstrap` | none | `"ready"` | Participant `GET /state` until `mode=token, state=ready`; `failed_*`, sample mode or the timeout fail |
-| `publish-status`, `read-status` | `0`/`1`, none | none, `0`/`1` | status-list service (not deployed: 503) |
-| `retire-fixture-token` (alias `retire-token`) | profile | `true` | token store `POST /internal/retire` (not wired: 503) |
-| `verify-revocation` | none | `"revoked"` | verification service (not deployed: 503) |
-| `acquire-route` | none | the refusal | token store explicit acquisition (not deployed: 503) |
+| `publish-status` | `0`/`1` | the value the status-list service acknowledged after its write | status-list `PUT /lists/{name}/entries/{idx}` (the seeded entry only) |
+| `read-status` | none | `0`/`1` | the list at its canonical URI, checked as the verifier checks it (issuer, kid, signature, `sub`, expiry) |
+| `retire-fixture-token` (alias `retire-token`) | the seeded profile | `true` | token store `POST /internal/retire` for the seeded route, carrying operator, scenario and request ids |
+| `verify-revocation` | none | `"revoked"` or `"verified"` | presents the seeded credential under a fresh challenge and checks the signed IF-03 outcome against the verification service's key; `"revoked"` only for not-verified with cause `CRED-REVOKED`, any other refusal fails the step |
+| `acquire-route` | none | `{outcome: "activated"}` or `{outcome: "refused", code, cause}` | token store `POST /internal/acquire` for the seeded route |
 
 Unknown step names are `404`.
 
@@ -65,4 +66,7 @@ Unknown step names are `404`.
 
 Flags or `SCENARIO_HOOKS_*`: `--addr` (`:8443`), `--ops-addr` (`:9090`, `/healthz`, `/readyz` with a
 database ping), `--tls-cert-file`, `--tls-key-file`, `--bearer-file`, `--database-url`, `--participant-url`,
-`--resource-url`, `--status-list-seconds` (60), `--bootstrap-timeout` (120s). One replica.
+`--resource-url`, `--status-list-seconds` (60), `--bootstrap-timeout` (120s). Revocation, all or none:
+`--profile`, `--status-list-url`, `--status-list-name`, `--status-list-index`, `--issuer`, `--issuer-keys-file`,
+`--verification-url`, `--outcome-keys-file`, `--holder-credential-file`, `--holder-key-file`, `--probe-audience`,
+`--token-store-url`, `--route`; the two key files are read at start. One replica.

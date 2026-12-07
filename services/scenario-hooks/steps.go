@@ -42,10 +42,12 @@ type steps struct {
 	minStatusSeconds            int
 	bootstrapTimeout, poll      time.Duration
 	sleep                       func(context.Context, time.Duration) error
+	revocation                  *revocation // nil until the zone's revocation backends are configured
 }
 
 // notYet are the steps whose backends (status list, token-store retirement and acquisition, the
-// verification probe) are not deployed: they fail closed rather than answer as the fixture did.
+// verification probe) a runner without revocation configuration does not have: they fail closed
+// rather than answer as the fixture did.
 var notYet = map[string]bool{
 	"publish-status": true, "read-status": true, "retire-fixture-token": true, "retire-token": true,
 	"verify-revocation": true, "acquire-route": true,
@@ -60,9 +62,23 @@ func known(name string) bool {
 	return notYet[name]
 }
 
-func (s steps) run(ctx context.Context, name string, value json.RawMessage) (any, *stepError) {
+func (s steps) run(ctx context.Context, name string, value json.RawMessage, c call) (any, *stepError) {
 	if notYet[name] {
-		return nil, fail(http.StatusServiceUnavailable, codeUnavailable, "%s has no backend on this zone yet", name)
+		if s.revocation == nil {
+			return nil, fail(http.StatusServiceUnavailable, codeUnavailable, "%s has no backend on this zone yet", name)
+		}
+		switch name {
+		case "publish-status":
+			return s.publishStatus(ctx, value)
+		case "read-status":
+			return s.readStatus(ctx)
+		case "retire-fixture-token", "retire-token":
+			return s.retireToken(ctx, value, c)
+		case "verify-revocation":
+			return s.verifyRevocation(ctx)
+		case "acquire-route":
+			return s.acquireRoute(ctx, c)
+		}
 	}
 	switch name {
 	case "cache-expiry", "fixture-cache-expiry":

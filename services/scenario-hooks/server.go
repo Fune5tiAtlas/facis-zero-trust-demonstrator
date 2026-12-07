@@ -62,7 +62,7 @@ type errorBody struct {
 }
 
 type runner interface {
-	run(ctx context.Context, name string, value json.RawMessage) (any, *stepError)
+	run(ctx context.Context, name string, value json.RawMessage, c call) (any, *stepError)
 }
 
 type server struct {
@@ -150,7 +150,7 @@ func (s *server) handleStep(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	value, stepErr := s.steps.run(r.Context(), name, req.Value)
+	value, stepErr := s.steps.run(r.Context(), name, req.Value, c)
 	status, out := http.StatusOK, answer{RequestID: c.requestID, Step: name, Value: value}
 	if stepErr != nil {
 		status, out = stepErr.status, answer{RequestID: c.requestID, Step: name, Error: &errorBody{stepErr.code, stepErr.detail}}
