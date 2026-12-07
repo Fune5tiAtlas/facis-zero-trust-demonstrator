@@ -79,20 +79,27 @@ before and after. The transcripts are `guard-without-resolver.txt` and `guard-wi
 
 | Case | What was altered | The script's message | Both runs |
 |---|---|---|---|
-| `not-a-run` | `environment.json` names another proof | `…/environment.json is not a verify-atls-gateway run's` | refused, nothing changed |
-| `wrong-context` | `kubeconfig-a`'s context renamed | `kubeconfig-a has the context 'kind-elsewhere', not kind-ztd-atls-a` | refused, nothing changed |
-| `wrong-cluster` | `kubeconfig-a` is zone B's with the context named `kind-ztd-atls-a` | `kubeconfig-a reaches the node ztd-atls-b-control-plane (provider ID 'kind://docker/ztd-atls-b/ztd-atls-b-control-plane'), not one of kind cluster ztd-atls-a` | refused, nothing changed |
-| `unreachable` | `kubeconfig-b`'s API server set to a port nothing listens on | `zone b's nodes could not be read through kubeconfig-b` | refused, nothing changed |
-| `helm-resolver` | zone A's `ztd-tcr` labelled `app.kubernetes.io/managed-by=Helm` | `zone a's ztd-mgmt/ztd-tcr is managed by Helm (Helm)` | refused, nothing changed (run with a resolver only) |
-| `helm-resolver-annotation` | zone A's `ztd-tcr` annotated `meta.helm.sh/release-name=ztd-tcr` | `zone a's ztd-mgmt/ztd-tcr is managed by Helm (ztd-tcr)` | refused, nothing changed (run with a resolver only) |
-| `helm-release` | a Secret with Helm's release labels for `ztd-tcr` in zone B's `default` namespace | `zone b has a Helm release named ztd-tcr` | refused, nothing changed |
+| `not-a-run` | `environment.json` names another proof | `…/environment.json is not a verify-atls-gateway run's` | refused, digest equal |
+| `wrong-context` | `kubeconfig-a`'s context renamed | `kubeconfig-a has the context 'kind-elsewhere', not kind-ztd-atls-a` | refused, digest equal |
+| `wrong-cluster` | `kubeconfig-a` is zone B's with the context named `kind-ztd-atls-a` | `kubeconfig-a reaches the node ztd-atls-b-control-plane (provider ID 'kind://docker/ztd-atls-b/ztd-atls-b-control-plane'), not one of kind cluster ztd-atls-a` | refused, digest equal |
+| `unreachable` | `kubeconfig-b`'s API server set to a port nothing listens on | `zone b's nodes could not be read through kubeconfig-b` | refused, digest equal |
+| `helm-resolver` | zone A's `ztd-tcr` labelled `app.kubernetes.io/managed-by=Helm` | `zone a's ztd-mgmt/ztd-tcr is managed by Helm (Helm)` | refused, digest equal (run with a resolver only) |
+| `helm-resolver-annotation` | zone A's `ztd-tcr` annotated `meta.helm.sh/release-name=ztd-tcr` | `zone a's ztd-mgmt/ztd-tcr is managed by Helm (ztd-tcr)` | refused, digest equal (run with a resolver only) |
+| `helm-release` | a Secret with Helm's release labels for `ztd-tcr` in zone B's `default` namespace | `zone b has a Helm release named ztd-tcr` | refused, digest equal |
 
-Every case: exit status 125, no `train-tamper` directory made, the digest equal before and after. The
+Every case: exit status 125, no `train-tamper` directory made, the digest equal before and after
+(the three things the transcripts' line `nothing changed: yes` stands for). The
 digest differs between some cases of the second run because the annotation case's own mark, put on and
 taken off around the case, raises the Deployment's generation; inside each case it does not move.
 
 ## What it does not show
 
+- That a refused run left the content of every object as it was. The digest covers the kind, name, UID
+  and generation of the objects listed above: it shows an object made, removed or recreated, and a
+  Deployment whose spec or annotations were edited; it does not show an edit that leaves those four as
+  they are, such as the data of a ConfigMap or a Secret edited in place, or a label changed. What keeps
+  the objects as they were is that the script exits at its guard, before its first write; the digest is
+  a second look at that, not the proof of it.
 - A cluster that is not kind. None was at hand to refuse: the `wrong-cluster` case reached the other
   kind zone under the right context name, which shows the comparison of the nodes' provider IDs with the
   cluster's name. A participant zone's nodes carry their own provider's IDs; that refusal was not run.
