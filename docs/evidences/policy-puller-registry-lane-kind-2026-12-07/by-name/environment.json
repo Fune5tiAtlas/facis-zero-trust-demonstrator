@@ -1,6 +1,6 @@
 {
   "proof": "policy-puller-registry-lane",
-  "commit": "3779e09a7419745fc966d28059fb11ffa30c3ded",
+  "commit": "873731faa7c098d6f9155f3d43decb7d8eb18e42",
   "tree": "clean",
   "nodeImage": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
   "ciliumChart": "1.20.2",

@@ -1,13 +1,16 @@
+kube API lane: NetworkPolicy to <address>,<address>, ports 443,6443
 PASS  deployment/admission/templates/ equal in the cluster
 PASS  deployment/admission/exemptions.yaml equal in the cluster
 PASS  deployment/admission/constraints/image-digest.yaml equal in the cluster
 PASS  deployment/admission/constraints/naming.yaml equal in the cluster
 PASS  deployment/admission/constraints/verified-images.yaml equal in the cluster
 PASS  allowed-repositories carries the zone's prefix registry.ztd.test/zone-e2e and nothing else differs
-PASS  k8sztdnaming/ztd-naming: '^(ztd|drift)-[a-z0-9-]+$' put back to '^ztd-[a-z0-9-]+$' after 1s (admission-constraints Synced/Healthy)
+PASS  k8sztdnaming/ztd-naming: '^(ztd|drift)-[a-z0-9-]+$' put back to '^ztd-[a-z0-9-]+$' after 2s (admission-constraints Synced/Healthy)
 PASS  drift check
 PASS  admission-templates sync policy put back by the parent
 PASS  release A published and signed: sha256:566530cebfd1fec78178ba366348cacfaefd5f63ba6fc0442dd51be7f7ab383c
+kube API lane: NetworkPolicy to <address>,<address>, ports 443,6443
+registry lane of the puller: NetworkPolicy to <address>, port 5000
 PASS  the parent follows release A
 PASS  the puller's lane goes to the registry's address and port only
 PASS  deployment/admission/templates/ equal in the cluster
@@ -16,6 +19,9 @@ PASS  deployment/admission/constraints/image-digest.yaml equal in the cluster
 PASS  deployment/admission/constraints/naming.yaml equal in the cluster
 PASS  deployment/admission/constraints/verified-images.yaml equal in the cluster
 PASS  allowed-repositories carries the zone's prefix registry.ztd.test/zone-e2e and nothing else differs
+PASS  a pod with the puller's labels (app.kubernetes.io/instance=policy-puller,app.kubernetes.io/managed-by=Helm,app.kubernetes.io/name=ztd-policy-puller) reaches the registry: 200 200 200 200 200 200 200 200 (the last three count)
+PASS  a pod with the puller's labels does not reach another host on the registry's port: 200 000 000 000 000 000 000 000 (the last three count)
+PASS  the other host answers a pod outside the namespace: 200 200 200 200 200 200 200 200 (the last three count)
 PASS  the puller refused the tampered package
 PASS  the zone still reads release A
 PASS  the refusal is on the Application: unsigned: ADM-UNSIGNED: no valid signature by a trusted key for ztd-gitops-registry:5000/ztd/policy/admission@sha256:2872fa0b5442e121e3862bae702473bf77d42cb5edbce5f8008977bcdcef9b41
@@ -25,18 +31,19 @@ PASS  the puller applied release B
 PASS  every child reads release B
 PASS  the naming constraint in the cluster is release B's
 PASS  the refusal was cleared by the success
-PASS  /var/folders/13/wkt2bjy555s4687skpyx_ksw0000gn/T/tmp.eVS1u9TPOz/release-b/templates/ equal in the cluster
-PASS  /var/folders/13/wkt2bjy555s4687skpyx_ksw0000gn/T/tmp.eVS1u9TPOz/release-b/exemptions.yaml equal in the cluster
-PASS  /var/folders/13/wkt2bjy555s4687skpyx_ksw0000gn/T/tmp.eVS1u9TPOz/release-b/constraints/image-digest.yaml equal in the cluster
-PASS  /var/folders/13/wkt2bjy555s4687skpyx_ksw0000gn/T/tmp.eVS1u9TPOz/release-b/constraints/naming.yaml equal in the cluster
-PASS  /var/folders/13/wkt2bjy555s4687skpyx_ksw0000gn/T/tmp.eVS1u9TPOz/release-b/constraints/verified-images.yaml equal in the cluster
+PASS  <work>/release-b/templates/ equal in the cluster
+PASS  <work>/release-b/exemptions.yaml equal in the cluster
+PASS  <work>/release-b/constraints/image-digest.yaml equal in the cluster
+PASS  <work>/release-b/constraints/naming.yaml equal in the cluster
+PASS  <work>/release-b/constraints/verified-images.yaml equal in the cluster
 PASS  allowed-repositories carries the zone's prefix registry.ztd.test/zone-e2e and nothing else differs
 PASS  the puller refused the rollback
 PASS  the refusal names the rollback
 PASS  the zone still reads release B
 PASS  the puller reported the registry unavailable
-PASS  the unavailability is on the Application: registry ztd-gitops-registry:5000: Get "http://ztd-gitops-registry:5000/v2/ztd/policy/admission/manifests/main": dial tcp <registry address>:5000: connect: no route to host
+PASS  the unavailability is on the Application: registry ztd-gitops-registry:5000: Get "http://ztd-gitops-registry:5000/v2/ztd/policy/admission/manifests/main": dial tcp <address>: i/o timeout
 PASS  the zone still holds release B
+kube API lane: NetworkPolicy to <address>,<address>, ports 443,6443
 PASS  the puller release is gone
 PASS  the CronJob, the repository Secret and the registry lane are gone
 PASS  the parent carries no package values
