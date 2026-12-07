@@ -506,19 +506,6 @@ jq -n --arg iss "$vs_issuer" --arg aud "$upstream" --arg url "$connector_url" --
   > "$work/acquisition.json"
 kubectl -n "$data" create configmap ztd-token-store-acquisition --from-file="$work/acquisition.json" --from-file=outcome.pem="$work/outcome.pem" >/dev/null
 if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then pass "keys ensure created the store's signing key"; else fail "keys ensure: $(tail -3 "$out/keys-ensure.txt")"; fi
-runner_caller="[{\"namespace\":\"$data\",\"name\":\"scenario-hooks\"}]"
-if helm install ztd-token-store deployment/helm/token-store -n "$data" --set runtime.enabled=true --set trustDomain=$td \
-  --set runtime.existingConfigMap=ztd-token-store-acquisition --set runtime.credentialsSecret=ztd-token-store-credentials \
-  --set-json "runtime.retireCallers=$runner_caller" --set-json "runtime.acquireCallers=$runner_caller" --set networkPolicy.enabled=true \
-  --set-json 'networkPolicy.ingressFrom=[{"podSelector":{}}]' --set-json 'networkPolicy.egress=[{}]' \
-  --set-json 'networkPolicy.schemaEgress=[{"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"ztd-postgres"}}}],"ports":[{"port":5432,"protocol":"TCP"}]},{}]' \
-  --set "image.repository=$reg/token-store" --set "image.digest=${digest[token-store]}" --set database.existingSecret=token-store-database \
-  --set "openbao.address=http://ztd-openbao.$mgmt.svc:8200" --wait --wait-for-jobs --timeout 5m > "$out/token-store-install.txt" 2>&1; then
-  pass "the token store is ready; the runner is its only retire and acquire caller"
-else
-  fail "token store install: $(tail -3 "$out/token-store-install.txt")"
-fi
-
 step "The seeded credential, issued through transit into the store's holder Secret"
 kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$bao_root" >/dev/null
 # shellcheck disable=SC2046
@@ -533,6 +520,31 @@ if [ "$(kubectl -n "$data" get secret ztd-token-store-credentials -o json | jq -
   pass "the holder Secret carries the credential and its holder key (contents not printed)"
 else
   fail "the holder Secret has no credential"
+fi
+
+runner_caller="[{\"namespace\":\"$data\",\"name\":\"scenario-hooks\"}]"
+if helm install ztd-token-store deployment/helm/token-store -n "$data" --set runtime.enabled=true --set trustDomain=$td \
+  --set runtime.existingConfigMap=ztd-token-store-acquisition --set runtime.credentialsSecret=ztd-token-store-credentials \
+  --set-json "runtime.retireCallers=$runner_caller" --set-json "runtime.acquireCallers=$runner_caller" --set networkPolicy.enabled=true \
+  --set-json 'networkPolicy.ingressFrom=[{"podSelector":{}}]' --set-json 'networkPolicy.egress=[{}]' \
+  --set-json 'networkPolicy.schemaEgress=[{"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"ztd-postgres"}}}],"ports":[{"port":5432,"protocol":"TCP"}]},{}]' \
+  --set "image.repository=$reg/token-store" --set "image.digest=${digest[token-store]}" --set database.existingSecret=token-store-database \
+  --set "openbao.address=http://ztd-openbao.$mgmt.svc:8200" --wait --wait-for-jobs --timeout 5m > "$out/token-store-install.txt" 2>&1; then
+  pass "the token store is ready; the runner is its only retire and acquire caller"
+else
+  fail "token store install: $(tail -3 "$out/token-store-install.txt")"
+fi
+
+# The store reads its holder files at every presentation, but a running pod sees a Secret's new keys
+# only after the kubelet's next sync (up to a minute or more): a store started before the seed Job
+# wrote the credential refuses at the holder until then (ACQ-OUTCOME-UNAVAILABLE). So the seed comes
+# first, and the store's pod must have started after the seed Job completed.
+seeded=$(kubectl -n "$mgmt" get job ztd-seed-credential-seed -o jsonpath='{.status.completionTime}')
+started=$(kubectl -n "$data" get pods -l app.kubernetes.io/name=ztd-token-store -o jsonpath='{.items[0].status.startTime}')
+if [ -n "$seeded" ] && [ -n "$started" ] && [[ "$started" > "$seeded" ]]; then
+  pass "the token store started after the seed Job wrote its holder Secret ($started > $seeded)"
+else
+  fail "the token store started ($started) before the seed Job completed ($seeded): its holder files may lag the Secret"
 fi
 
 step "The Participant and the Protected Resource, POST /reset admitted to the runner only"

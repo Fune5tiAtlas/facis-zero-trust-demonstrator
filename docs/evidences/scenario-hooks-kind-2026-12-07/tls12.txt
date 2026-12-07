@@ -18,7 +18,7 @@ SSL-Session:
     Session-ID: 
     Session-ID-ctx: 
     Master-Key: 
-    Start Time: 1796658773
+    Start Time: 1796660587
     Timeout   : 7200 (sec)
     Verify return code: 0 (ok)
 ---

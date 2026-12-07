@@ -7,9 +7,10 @@ PASS  the schema is applied to the connector's and the store's databases
 PASS  the connector is ready
 PASS  two clients registered: the store's route (upstream audience) and the Participant (inbound audience)
 PASS  keys ensure created the store's signing key
-PASS  the token store is ready; the runner is its only retire and acquire caller
 PASS  the seed Job issued the participant-reader credential into ztd-data/ztd-token-store-credentials
 PASS  the holder Secret carries the credential and its holder key (contents not printed)
+PASS  the token store is ready; the runner is its only retire and acquire caller
+PASS  the token store started after the seed Job wrote its holder Secret (2026-12-07T16:20:46Z > 2026-12-07T16:20:37Z)
 PASS  the participant is running in token mode from the application-service chart
 PASS  the resource is running in token mode from the application-service chart
 PASS  the runner is ready with its revocation configuration

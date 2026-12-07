@@ -50,3 +50,13 @@ type, holder binding, validity), carries the configured `jti` and status referen
 `credential.minRemaining` (default 7 days) from now. Otherwise, or with `--rotate`, it issues a new one with
 a new holder key. The credential and the holder key are never logged; the log names the action, issuer,
 kid, jti and status reference.
+
+## Order on a zone
+
+The token store reads its holder files at every presentation, so a credential issued again is presented
+from the next acquisition on. But a running pod sees a Secret's new or changed keys only after the
+kubelet's next sync, which can take a minute or more. A token store already running when the seed Job
+first writes the holder Secret refuses at its holder until then: the acquisition answers
+`ACQ-OUTCOME-UNAVAILABLE` (stage `holder`), not the verifier's outcome. Run the seed Job before the token
+store starts, or restart the token store once the Job has completed (`kubectl rollout restart`), before the
+first acquisition or scenario hook.
