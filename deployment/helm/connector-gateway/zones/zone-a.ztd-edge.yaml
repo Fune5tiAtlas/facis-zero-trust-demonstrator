@@ -21,7 +21,7 @@ name: ztd-edge
 # zone.trustDomain of deployment/helm/ztd/zones/zone-a.yaml.
 trustDomain: zone-a.trust.facis.cloud
 # The signed Envoy runtime zone B's ztd-edge and guard run.
-image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/envoy-runtime, digest: "sha256:0cd70a69172bb144ba70ed7cad61f3f5172f971c5e130ef48116e60e5fa815c1"}
+image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/envoy-runtime, digest: "sha256:2f4c63bae7a5b3ece12c315e3bd49a90f7eae15e791227b973ebadb024f8eb51"}
 ingress:
   enabled: true
   tlsSecret: ztd-edge-tls
