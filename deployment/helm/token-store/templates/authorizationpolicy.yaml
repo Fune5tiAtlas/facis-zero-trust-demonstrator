@@ -4,7 +4,7 @@
 {{- define "token-store.retireIDs" -}}
 {{ range $i, $c := .callers }}{{ if $i }},{{ end }}{{ printf "spiffe://%s/ns/%s/sa/%s" $.td $c.namespace $c.name }}{{ end }}
 {{- end -}}
-{{- if and .Values.runtime.enabled (or .Values.runtime.callers .Values.runtime.retireCallers) }}
+{{- if and .Values.runtime.enabled (or .Values.runtime.callers .Values.runtime.retireCallers .Values.runtime.acquireCallers) }}
 {{- if not .Values.trustDomain }}{{ fail "trustDomain is required with runtime.callers" }}{{ end }}
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -37,6 +37,17 @@ spec:
             ports: ["8080"]
             methods: ["POST"]
             paths: ["/internal/retire"]
+    {{- end }}
+    {{- with .Values.runtime.acquireCallers }}
+    # The scenario-hook runner: POST /internal/acquire only, and nothing else of the API.
+    - from:
+        - source:
+            principals: {{ include "token-store.principals" (dict "td" $.Values.trustDomain "callers" .) }}
+      to:
+        - operation:
+            ports: ["8080"]
+            methods: ["POST"]
+            paths: ["/internal/acquire"]
     {{- end }}
 {{- end }}
 {{- with .Values.database.mesh.selector }}

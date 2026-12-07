@@ -116,6 +116,9 @@ type Acquirer struct {
 
 	// commit settles the activation transaction; tests replace it to lose an acknowledgement.
 	commit func(context.Context, pgx.Tx) error
+	// iso is the activation transaction's isolation; zero is READ COMMITTED, which the route-generation
+	// fence needs. A test sets SERIALIZABLE to provoke a real serialization failure at COMMIT.
+	iso pgx.TxIsoLevel
 	// sweepPause runs in the sweep between the age check and the locked re-check; tests use it to
 	// commit an activation there.
 	sweepPause func(tokenID string)
@@ -193,6 +196,9 @@ type attempt struct {
 	detail    string // the failed response check, for the audit row
 	cause     string // the producer's reason of an outcome the store refused, for the audit row
 	fence     *Fence // set for a renewal
+	// generation is the route's retirement counter read before the outcome was asked for: a
+	// retirement committed since then refuses the activation (stage).
+	generation int64
 }
 
 func (at *attempt) run(ctx context.Context) (Token, error) {
@@ -217,6 +223,9 @@ func (at *attempt) run(ctx context.Context) (Token, error) {
 		return Token{}, fail(CodeStore, "store key unavailable ("+reason+")")
 	}
 	b := &connectorclient.Client{BaseURL: base, ClientID: r.ClientID, ClientSecret: secret, HTTP: a.HTTPClient, Now: a.now}
+	if at.generation, err = routeGeneration(ctx, a.DB, r); err != nil {
+		return Token{}, fail(CodeStore, "route generation unreadable")
+	}
 
 	// 1. Challenge from B.
 	ch, err := b.Challenge(ctx, r.Audience)
@@ -329,7 +338,13 @@ func (at *attempt) mapped(err error) error {
 // reconciliation can wait for it to settle.
 func (at *attempt) activate(ctx context.Context, key *Key, path string, tok connectorclient.Issued) (Token, error) {
 	a := at.a
-	tx, err := a.DB.Begin(ctx)
+	// READ COMMITTED whatever the session default: the route's generation, read after the route lock,
+	// must include a retirement that committed while this transaction waited for that lock.
+	iso := a.iso
+	if iso == "" {
+		iso = pgx.ReadCommitted
+	}
+	tx, err := a.DB.BeginTx(ctx, pgx.TxOptions{IsoLevel: iso})
 	if err != nil {
 		return at.rolledBack(ctx, path, CodeActivationFailed)
 	}
@@ -373,14 +388,14 @@ func (at *attempt) stage(ctx context.Context, tx pgx.Tx, key *Key, path string, 
 		return CodeActivationFailed, err
 	}
 	// The route's lock, which a retirement holds too (RetireRoute): a retirement committed before
-	// this point is seen below, one that comes later waits and retires this row.
+	// this point raised the generation, seen below; one that comes later waits and retires this row.
 	if err := lockRoute(ctx, tx, at.r); err != nil {
 		return CodeActivationFailed, err
 	}
-	if retired, err := retiredSince(ctx, tx, at.r, at.outcomeID); err != nil {
+	if g, err := routeGeneration(ctx, tx, at.r); err != nil {
 		return CodeActivationFailed, err
-	} else if retired {
-		return CodeActivationRefused, errors.New("route retired after the receipt was received")
+	} else if g != at.generation {
+		return CodeActivationRefused, errors.New("route retired since this acquisition started")
 	}
 	// The key that signed the proof is held active for the rest of the transaction, before any
 	// token row is touched: the same order a rotation takes (the key's row, then the tokens bound

@@ -3,6 +3,7 @@ package acquire
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -190,28 +191,21 @@ func TestRetireRouteRollsBackWhenItsRecordFails(t *testing.T) {
 	}
 }
 
-// A receipt received before the retirement activates nothing afterwards; one received later does.
-func TestARetirementFencesReceiptsReceivedBeforeIt(t *testing.T) {
+// Each retirement raises the route's generation, by primary key, also when nothing was live.
+func TestARetirementRaisesTheRouteGeneration(t *testing.T) {
 	e := newRetireEnv(t)
 	r := e.routes["reader"]
-	before := e.outcome()
-	if _, err := e.retire("reader"); err != nil {
-		t.Fatal(err)
-	}
-	after := e.outcome() // a later transaction: received_at is after the retirement's time
-	for _, c := range []struct {
-		outcome string
-		want    bool
-	}{{before, true}, {after, false}} {
-		tx, err := e.pool.Begin(e.ctx)
-		if err != nil {
+	for want := int64(0); want < 3; want++ {
+		g, err := routeGeneration(e.ctx, e.pool, r)
+		if err != nil || g != want {
+			t.Fatalf("generation %d, %v; want %d", g, err, want)
+		}
+		if _, err := e.retire("reader"); err != nil {
 			t.Fatal(err)
 		}
-		got, err := retiredSince(e.ctx, tx, r, c.outcome)
-		_ = tx.Rollback(e.ctx)
-		if err != nil || got != c.want {
-			t.Fatalf("retiredSince = %v, %v; want %v", got, err, c.want)
-		}
+	}
+	if g, err := routeGeneration(e.ctx, e.pool, e.routes["other"]); err != nil || g != 0 {
+		t.Fatalf("the other tenant's generation is %d, %v; want 0", g, err)
 	}
 }
 
@@ -243,5 +237,97 @@ func TestRetireRouteWaitsForTheRouteLock(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("retirement did not finish after the lock was released")
+	}
+}
+
+// retireDuringGrant makes the next grant's answer retire the route first: the acquisition read the
+// generation before the retirement and activates after it.
+func (e *env) retireDuringGrant(pool *pgxpool.Pool) {
+	var once sync.Once
+	e.hook.set(func(h *hook) {
+		h.onResponse = func(b []byte) ([]byte, error) {
+			once.Do(func() {
+				if _, err := RetireRoute(e.ctx, pool, map[string]Route{e.route.Name: e.route},
+					RetireRequest{Route: e.route.Name, Actor: "op", ScenarioID: "s", RequestID: "r"}, time.Now()); err != nil {
+					e.t.Errorf("retire during the grant: %v", err)
+				}
+			})
+			return b, nil
+		}
+	})
+}
+
+func (e *env) liveRows() int {
+	e.t.Helper()
+	return count(e.t, e.poolA, `SELECT count(*) FROM upstream_token WHERE peer_zone = $1 AND audience = $2 AND tenant = $3
+		AND state IN ('active', 'renewing')`, e.route.PeerZone, e.route.Audience, e.route.Tenant)
+}
+
+// The paused-retirement interleaving: an acquisition that started before a retirement committed is
+// refused at activation, and one started after it activates.
+func TestAnAcquisitionStartedBeforeARetirementDoesNotActivate(t *testing.T) {
+	e := newEnv(t)
+	e.retireDuringGrant(e.poolA)
+	_, err := e.acquire()
+	e.wantCode(err, CodeActivationRefused)
+	if n := e.liveRows(); n != 0 {
+		t.Fatalf("%d live rows after the refused activation; want 0", n)
+	}
+	e.hook.set(func(h *hook) { h.onResponse = nil })
+	e.mustAcquire()
+	if n := e.liveRows(); n != 1 {
+		t.Fatalf("%d live rows after the fresh acquisition; want 1", n)
+	}
+}
+
+// The fence orders by the generation, not by any clock: an application clock far ahead or behind
+// changes neither outcome.
+func TestTheFenceIgnoresTheApplicationClock(t *testing.T) {
+	for _, skew := range []time.Duration{-30 * time.Second, 30 * time.Second} { // inside the outcome's validity, beyond the old timestamp fence
+		t.Run(skew.String(), func(t *testing.T) {
+			e := newEnv(t)
+			e.clock.Advance(skew)
+			e.retireDuringGrant(e.poolA)
+			_, err := e.acquire()
+			e.wantCode(err, CodeActivationRefused)
+			e.hook.set(func(h *hook) { h.onResponse = nil })
+			e.mustAcquire()
+		})
+	}
+}
+
+// Both transactions pin READ COMMITTED: with REPEATABLE READ as the sessions' default, the
+// activation still sees the retirement that committed while it waited.
+func TestTheFenceHoldsUnderARepeatableReadDefault(t *testing.T) {
+	e := newEnv(t)
+	rr := e.poolWith("repeatable read")
+	e.a.DB = rr
+	e.retireDuringGrant(rr)
+	_, err := e.acquire()
+	e.wantCode(err, CodeActivationRefused)
+	e.hook.set(func(h *hook) { h.onResponse = nil })
+	e.mustAcquire()
+	if n := e.liveRows(); n != 1 {
+		t.Fatalf("%d live rows; want 1", n)
+	}
+}
+
+// A renewal's replacement racing a retirement through the real Replace path brings nothing back.
+func TestARenewalRacingARetirementActivatesNothing(t *testing.T) {
+	e := newEnv(t)
+	tok := e.mustAcquire()
+	var f Fence
+	if err := e.poolA.QueryRow(e.ctx, `UPDATE upstream_token SET state = 'renewing', claimed_by = 'worker-1', claimed_at = now()
+		WHERE token_id = $1 RETURNING token_id::text, claimed_by, claimed_at`, tok.ID).Scan(&f.TokenID, &f.ClaimedBy, &f.ClaimedAt); err != nil {
+		t.Fatal(err)
+	}
+	e.retireDuringGrant(e.poolA)
+	_, err := e.a.Replace(e.ctx, e.route, f)
+	var ae *Error
+	if !errors.As(err, &ae) || (ae.Code != CodeActivationRefused && ae.Code != CodeClaimLost) {
+		t.Fatalf("replace racing a retirement: %v; want %s or %s", err, CodeActivationRefused, CodeClaimLost)
+	}
+	if n := e.liveRows(); n != 0 {
+		t.Fatalf("%d live rows after the race; want 0", n)
 	}
 }

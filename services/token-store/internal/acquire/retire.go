@@ -28,22 +28,30 @@ type Retirement struct {
 // RetireRoute takes the route's live upstream token (active or renewing) out of service, so the
 // next substitution finds none and acquires again, presenting the credential anew (the revocation
 // hook, docs/scenarios.md). It holds the route lock activation holds (lockRoute), so it never
-// interleaves with an acquisition or a renewal of the route; and it records the retirement in
-// audit_event in the same transaction, which is what stops an acquisition whose receipt predates
-// it from activating afterwards (stage). It changes upstream_token rows only: signing keys, token
-// values, proof_jti, replay_epoch and verified_outcome are untouched. A route with no live row is
-// retired already: success with no ids.
+// interleaves with an acquisition or a renewal of the route, and in the same transaction it raises
+// the route's generation (route_generation) and records the retirement in audit_event. An
+// acquisition that read the generation before this commit is refused at activation (stage), one
+// that starts after it activates. It changes upstream_token rows only: signing keys, token values,
+// proof_jti, replay_epoch and verified_outcome are untouched. A route with no live row has nothing to
+// retire: success with no ids, and the generation is raised all the same.
 func RetireRoute(ctx context.Context, db *pgxpool.Pool, routes map[string]Route, req RetireRequest, now time.Time) (Retirement, error) {
 	r, ok := routes[req.Route]
 	if !ok {
 		return Retirement{}, ErrUnknownRoute
 	}
-	tx, err := db.Begin(ctx)
+	// READ COMMITTED whatever the session default: each statement after the route lock must see what
+	// committed while this transaction waited for it.
+	tx, err := db.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return Retirement{}, err
 	}
 	defer rollback(ctx, tx)
 	if err := lockRoute(ctx, tx, r); err != nil {
+		return Retirement{}, err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO route_generation (peer_zone, audience, tenant, generation) VALUES ($1, $2, $3, 1)
+		ON CONFLICT (peer_zone, audience, tenant) DO UPDATE SET generation = route_generation.generation + 1`,
+		r.PeerZone, r.Audience, r.Tenant); err != nil {
 		return Retirement{}, err
 	}
 	rows, err := tx.Query(ctx, `UPDATE upstream_token SET state = 'retired', updated_at = $4
@@ -85,18 +93,16 @@ func lockRoute(ctx context.Context, tx pgx.Tx, r Route) error {
 	return err
 }
 
-// retiredSince is true when the route was retired at or after the receipt was received, both by
-// the database's clock: such a receipt was obtained for a token the operator has since taken out
-// of service, so it activates nothing.
-//
-// ponytail: scans audit_event's retirements by detail; an index on (kind, at) if retirements
-// become frequent.
-func retiredSince(ctx context.Context, tx pgx.Tx, r Route, outcomeID string) (bool, error) {
-	var retired bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit_event
-		WHERE kind = 'upstream.retired' AND detail->>'peer_zone' = $1 AND detail->>'audience' = $2
-		  AND detail->>'tenant' = $3
-		  AND at >= (SELECT received_at FROM verified_outcome WHERE outcome_id = $4))`,
-		r.PeerZone, r.Audience, r.Tenant, outcomeID).Scan(&retired)
-	return retired, err
+// rowQuerier is a pool or a transaction.
+type rowQuerier interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// routeGeneration is the route's retirement counter, 0 for a route never retired, read by primary
+// key.
+func routeGeneration(ctx context.Context, q rowQuerier, r Route) (int64, error) {
+	var g int64
+	err := q.QueryRow(ctx, `SELECT coalesce((SELECT generation FROM route_generation
+		WHERE peer_zone = $1 AND audience = $2 AND tenant = $3), 0)`, r.PeerZone, r.Audience, r.Tenant).Scan(&g)
+	return g, err
 }

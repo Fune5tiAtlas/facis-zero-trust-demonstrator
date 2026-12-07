@@ -46,6 +46,7 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	fs.DurationVar(&opts.cfg.ShutdownTimeout, "shutdown-timeout", 10*time.Second, "drain of the listeners on SIGTERM ($TOKEN_STORE_SHUTDOWN_TIMEOUT)")
 	replayCallers := fs.String("replay-callers", "", "comma-separated SPIFFE IDs allowed to call /internal/replay-check ($TOKEN_STORE_REPLAY_CALLERS)")
 	retireCallers := fs.String("retire-callers", "", "comma-separated SPIFFE IDs allowed to call /internal/retire ($TOKEN_STORE_RETIRE_CALLERS)")
+	acquireCallers := fs.String("acquire-callers", "", "comma-separated SPIFFE IDs allowed to call /internal/acquire ($TOKEN_STORE_ACQUIRE_CALLERS)")
 	level := fs.String("log-level", "info", "debug, info, warn or error ($TOKEN_STORE_LOG_LEVEL)")
 	fs.StringVar(&opts.acquireConfig, "acquire-config", "", "routes file, JSON: enables /internal/substitute and renewal ($TOKEN_STORE_ACQUIRE_CONFIG)")
 	fs.StringVar(&opts.openBaoTokenFile, "openbao-token-file", "", "file holding the OpenBao token, read on every call ($TOKEN_STORE_OPENBAO_TOKEN_FILE)")
@@ -74,6 +75,7 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	fromEnv("log-level", "TOKEN_STORE_LOG_LEVEL", level)
 	fromEnv("replay-callers", "TOKEN_STORE_REPLAY_CALLERS", replayCallers)
 	fromEnv("retire-callers", "TOKEN_STORE_RETIRE_CALLERS", retireCallers)
+	fromEnv("acquire-callers", "TOKEN_STORE_ACQUIRE_CALLERS", acquireCallers)
 	fromEnv("acquire-config", "TOKEN_STORE_ACQUIRE_CONFIG", &opts.acquireConfig)
 	fromEnv("openbao-token-file", "TOKEN_STORE_OPENBAO_TOKEN_FILE", &opts.openBaoTokenFile)
 	fromEnv("openbao-auth-role", "TOKEN_STORE_OPENBAO_AUTH_ROLE", &opts.openBaoAuthRole)
@@ -87,6 +89,11 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	for _, id := range strings.Split(*retireCallers, ",") {
 		if id = strings.TrimSpace(id); id != "" {
 			opts.cfg.RetireCallers = append(opts.cfg.RetireCallers, id)
+		}
+	}
+	for _, id := range strings.Split(*acquireCallers, ",") {
+		if id = strings.TrimSpace(id); id != "" {
+			opts.cfg.AcquireCallers = append(opts.cfg.AcquireCallers, id)
 		}
 	}
 	for _, d := range []struct {

@@ -67,6 +67,7 @@ flags of serve (each defaults to the TOKEN_STORE_* variable of the same name):
   --log-level LEVEL             debug, info, warn or error (default info)
   --replay-callers IDS          comma-separated SPIFFE IDs allowed to call /internal/replay-check
   --retire-callers IDS          comma-separated SPIFFE IDs allowed to call /internal/retire
+  --acquire-callers IDS         comma-separated SPIFFE IDs allowed to call /internal/acquire
   --acquire-config PATH         routes file, JSON: enables /internal/substitute and renewal
   --openbao-token-file PATH     file holding the OpenBao token, read on every call (with --acquire-config)
   --openbao-auth-role ROLE      OpenBao Kubernetes auth role: log in with the projected service-account token instead of a token file

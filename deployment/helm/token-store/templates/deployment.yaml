@@ -80,6 +80,11 @@ spec:
             - name: TOKEN_STORE_RETIRE_CALLERS
               value: {{ include "token-store.retireIDs" (dict "td" $.Values.trustDomain "callers" .) | quote }}
             {{- end }}
+            {{- with .Values.runtime.acquireCallers }}
+            {{- if not $.Values.trustDomain }}{{ fail "trustDomain is required with runtime.acquireCallers" }}{{ end }}
+            - name: TOKEN_STORE_ACQUIRE_CALLERS
+              value: {{ include "token-store.retireIDs" (dict "td" $.Values.trustDomain "callers" .) | quote }}
+            {{- end }}
             {{- end }}
           {{- if .Values.runtime.enabled }}
           volumeMounts:

@@ -64,6 +64,9 @@ runtime:
   # in trustDomain: the store's own allow-list (TOKEN_STORE_RETIRE_CALLERS) and a mesh rule for that
   # path only. Empty: the endpoint refuses every caller and no rule is rendered.
   retireCallers: []  # - {namespace: ztd-data, name: scenario-hooks}
+  # Callers of POST /internal/acquire (the revocation run's explicit acquisition of a named route), as
+  # retireCallers: the store's allow-list (TOKEN_STORE_ACQUIRE_CALLERS) and a mesh rule for that path only.
+  acquireCallers: []  # - {namespace: ztd-data, name: scenario-hooks}
 
 # The zone's trust domain: the callers' SPIFFE IDs are spiffe://<trustDomain>/ns/<namespace>/sa/<name>.
 trustDomain: ""
