@@ -624,6 +624,12 @@ jobs:
       - name: Render zone A's tenant releases
         run: scripts/install-zone/tenants_test.sh
 
+      # The live revocation and reset releases of zone A as the zone installer renders them: one
+      # issuer, one key version and one status list for the status list, the verification service,
+      # the seeded credential and the scenario-hook runner; none planned while their blocks are off.
+      - name: Render zone A's revocation releases
+        run: scripts/install-zone/revocation_test.sh
+
       # The delivery of a zone's attestation material by the zone installer, against a kubectl that
       # records: verified first, delivered byte for byte, refused material writing nothing.
       - name: Deliver a zone's attestation material
