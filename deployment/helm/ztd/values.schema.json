@@ -112,6 +112,7 @@
       "properties": {
         "issuer": { "type": "string", "pattern": "^(https://.+)?$" },
         "signingKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]*$" },
+        "keyVersion": { "type": "integer", "minimum": 1 },
         "profile": { "type": "string" },
         "route": { "type": "string" },
         "statusList": {

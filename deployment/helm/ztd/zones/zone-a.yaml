@@ -226,6 +226,7 @@ cmcd:
 demonstrator:
   issuer: https://issuer.zone-a.trust.facis.cloud
   signingKey: demonstrator-issuer
+  keyVersion: 1   # pinned for the status list and the seeded credential alike
   profile: participant-reader
   route: participant-reader
   statusList: {name: participant, size: 1024, index: 0}

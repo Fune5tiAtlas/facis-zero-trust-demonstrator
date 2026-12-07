@@ -746,6 +746,7 @@ if chart == "status-list":
     values["issuer"] = demo["issuer"]
     values["lists"] = [{"name": lst["name"], "size": lst.get("size", 1024)}]
     sub("openbao")["signingKey"] = demo.get("signingKey", "demonstrator-issuer")
+    sub("openbao")["keyVersion"] = demo.get("keyVersion", 1)
     sub("mesh")["trustDomain"] = td
 elif chart == "verification-service":
     values["statusPrefixes"] = [f"{base}/lists/"]
@@ -753,6 +754,9 @@ elif chart == "verification-service":
 elif chart == "seed-credential":
     values["issuer"] = demo["issuer"]
     sub("openbao")["signingKey"] = demo.get("signingKey", "demonstrator-issuer")
+    # One pinned version for the list and the credential: a rotated key must not reissue the
+    # credential under a kid the list and the verifiers' issuer keys do not carry.
+    sub("openbao")["keyVersion"] = demo.get("keyVersion", 1)
     c = sub("credential")
     c["statusURI"], c["statusIndex"] = uri, lst.get("index", 0)
     sub("mesh")["trustDomain"] = td
