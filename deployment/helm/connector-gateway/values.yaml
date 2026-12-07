@@ -102,6 +102,11 @@ ingress:
     caCert: ""         # PEM CA for those HTTPS fetches; empty: the image's public roots
     clientCaCert: ""   # PEM of the CA that issued the counter-connectors' client certificates
     refresh: 5m        # how long a verified list is kept, never past its VC's expiry
-    # NetworkPolicy egress rules of the lane to the TSPA and the DID document's host (selectors, no
-    # addresses: ZT-25).
+    # NetworkPolicy egress rules of the lane to the TSPA and the DID document's host (selectors, or the
+    # one declared trust-list address: an edge hop, one ipBlock /32 on TCP 443; ZT-25). The render refuses
+    # a rule without destinations or ports, and a lane by address in any other shape, or to an unroutable
+    # or private address (the cluster's own ranges are private).
     egress: []
+    # The edge hop's port, and whether its address may be private: kind alone changes them (its stand-in's
+    # node port on a node of Docker's private network); the zones keep 443 and false.
+    edgeHop: {port: 443, privateAddress: false}

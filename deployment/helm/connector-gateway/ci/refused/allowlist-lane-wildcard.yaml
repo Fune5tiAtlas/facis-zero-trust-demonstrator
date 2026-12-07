@@ -1,0 +1,22 @@
+# The trust-list lane by address is one /32: a wider range would open the entry to every address on 443.
+# expect: ingress.peerAllowList.egress: the trust-list lane by address is one rule to one IPv4 /32 without except, on TCP 443
+egress: {enabled: false}
+ingress:
+  enabled: true
+  tlsSecret: ztd-edge-tls
+  sourceRanges: [0.0.0.0/0]
+  upstream: {name: ztd-participant}
+  peerAllowList:
+    enabled: true
+    image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    zone: a
+    tspaUrl: https://tspa.example/tspa-service/tspa/v1
+    framework: facis-ztd.example
+    issuerDid: did:web:tspa.example
+    clientCaCert: |
+      -----BEGIN CERTIFICATE-----
+      MIIBfake
+      -----END CERTIFICATE-----
+    egress:
+      - to: [{ipBlock: {cidr: 0.0.0.0/0}}]
+        ports: [{protocol: TCP, port: 443}]

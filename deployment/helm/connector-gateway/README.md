@@ -26,7 +26,9 @@ which carries the bytes, unread, to the peer zone's attested ingress, which deli
 The `peer` cluster is `STRICT_DNS` to `egress.channel.service` (default `ztd-atls-gateway-egress`) on
 `egress.channel.port` (8080); `egress.peer.address` and `egress.peer.port` are not used. `egress.peer.serverName`
 is required, a DNS name: the SNI, the Host sent and the DNS subject alternative name checked on the entry's
-certificate (zone B's entry: `ztd-edge.ztd-m3-b.svc.cluster.local`). `egress.peer.connectTimeout` defaults to
+certificate (zone B's entry, for A → B: `ztd-edge.ztd-m3-b.svc.cluster.local`; zone A's entry, for B → A:
+`ztd-edge.ztd-data.svc.cluster.local`). `egress.peer.clientTlsSecret` is optional in the chart; on the zones
+both zone gateways present one, since both entries run the TRAIN allow list. `egress.peer.connectTimeout` defaults to
 15 s in this mode (5 s in the direct mode), above the attested handshake's 10 s, which runs before the
 gateway's TLS handshake can complete; the route retries once, only when the request never reached the entry:
 a connect failure (a channel refused or not yet open) or a reset before the request was sent
@@ -75,7 +77,12 @@ connector image), before forwarding each request. The peer is admitted only when
 name of its certificate is an active service of the framework's trust list, retrieved from `tspaUrl` and
 verified under `issuerDid`; refused otherwise (403 `CHAN-ZONE-UNKNOWN`, or 503 `CHAN-TRUST-UNREACHABLE`
 while the list cannot be retrieved or verified). `<name>-trust-list` is the pod's lane to the TSPA and the
-DID document's host, given as NetworkPolicy rules in `egress` (selectors, no addresses). The egress role
+DID document's host, given as NetworkPolicy rules in `egress` (selectors, or the one declared trust-list
+address: an edge hop, one `ipBlock` /32 on TCP 443, for an entry whose trust list is published outside its
+cluster). The chart renders that lane in that shape only, at install: one rule to one IPv4 /32 without
+`except`, on TCP `edgeHop.port` (443), never an unroutable address and never a private one (the cluster's
+own ranges are private) unless `edgeHop.privateAddress`, which kind alone sets; every rule names its
+destinations and ports. `scripts/ci/check-policy-addresses.sh` accepts the lane in the same shape. The egress role
 presents its certificate with `egress.peer.clientTlsSecret`. See
 [TRAIN allow list of the zone entry](../../../docs/connector.md#train-allow-list-of-the-zone-entry-zt-18).
 
