@@ -171,7 +171,7 @@ atlsGateway:
     ingress:
       enabled: true
       perNode: true
-      peerIdentity: spiffe://zone-a/gateway
+      peerIdentity: spiffe://zone-a.trust.facis.cloud/gateway
       upstream: {name: ztd-edge, port: 8443, protocol: tls}
       service: {type: LoadBalancer, port: 443, externalTrafficPolicy: Local}
     # B -> A: the egress, admitting the zone gateway in its channel mode only.
@@ -179,15 +179,17 @@ atlsGateway:
       enabled: true
       callers:
         - {serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name: ztd-connector-gateway}}
-      peer: {name: zone-a, port: 443, identity: spiffe://zone-a/gateway}
+      peer: {name: zone-a, port: 443, identity: spiffe://zone-a.trust.facis.cloud/gateway}
 
 # The zone's attester and its enrolment server (docs/attestation-provisioning.md), in the management
 # plane, installed at the rollout of the composition, before the gateway above (its startup check asks
 # cmcd for the zone's evidence), not earlier. Images are the signed candidate build of 2026-12-02, by
 # digest. The gateway above takes the image of release v0.1.0-rc.2 instead, the most recent release
-# (docs/evidences/rc2-zone-rollout-2026-12-04/verify/images.tsv): the measurement record for TRAIN in
-# deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json is still the 2026-12-02 build's,
-# and the rc.2 image's measurements are taken and published before the gateway is installed.
+# (docs/evidences/rc2-zone-rollout-2026-12-04/verify/images.tsv). The value the gateway presents is
+# unchanged: the TEEM-sha256 comes from deployment/attestation/zone-b.json, whose rootfs value is a mock,
+# not from the image, so the rc.2 image presents the value the 2026-12-02 build did. Only the record's
+# image-digest in deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json, which the
+# resolver ignores, still names the 2026-12-02 build; it is to be updated for coherence.
 estserver:
   install: false
   namespace: ztd-mgmt

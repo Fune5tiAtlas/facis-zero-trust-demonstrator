@@ -450,7 +450,8 @@ journey, and confirm the second one aborts the handshake before any application 
 The composition of the Connector's zone gateway with the attested-channel gateway
 ([Through the attested channel](../architecture.md#through-the-attested-channel)) is rendered by the
 charts and proven on two kind zones, in both directions (`scripts/verify-connector-channel/`, record
-[connector-channel-kind-2026-11-30](../evidences/connector-channel-kind-2026-11-30/README.md) for A → B), not yet installed here; B → A is
+[connector-channel-kind-2026-11-30](../evidences/connector-channel-kind-2026-11-30/README.md) for A → B,
+[connector-channel-kind-2026-12-07](../evidences/connector-channel-kind-2026-12-07/README.md) for both directions with the allow list), not yet installed here; B → A is
 [below](#b-a-on-the-zones). The zone files hold the attested gateway's block
 with `install: false`, its image and the values of its roles, and its namespace: zone A `ztd-data`, beside the zone gateway; zone B `ztd-m3-b`,
 beside its entry `ztd-edge`. At the rollout these values move, each given at install; the addresses

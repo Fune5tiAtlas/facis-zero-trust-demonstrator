@@ -156,7 +156,7 @@ enrolment server's certificate) and the enrolment server's metadata ConfigMap an
 the installer's step `attestation-material` writes from the pipeline's signed material once it
 verifies,
 [Delivery to a zone](attestation-provisioning.md#delivery-to-a-zone)) in the management plane, and the
-`kubernetes.io/tls` Secret of the gateway's zone certificate (URI SAN `spiffe://<zone>/gateway`,
+`kubernetes.io/tls` Secret of the gateway's zone certificate (URI SAN `spiffe://<zone>.trust.facis.cloud/gateway` on the zones, `spiffe://<zone>/gateway` on kind,
 issued by the zone PKI) in the data plane. Both zones' gateway CAs are the trust anchors each
 gateway is given.
 
@@ -340,7 +340,7 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   six checks); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
   rollout installs it ([Specifications](specifications.md)). The kind proof runs A → B, then B → A
   (zone A's entry `ztd-edge` behind the channel, zone B's zone gateway in the channel mode, with the
-  TRAIN allow list; both directions, in one run).
+  TRAIN allow list; record [docs/evidences/connector-channel-kind-2026-12-07](evidences/connector-channel-kind-2026-12-07/README.md), both directions, in one run).
   An earlier B → A run, one direction per run with the mode `DIRECTION=b-a` and zone A's entry in `ztd-m3-a`,
   is recorded as run at its own commit `86086231` in
   [docs/evidences/connector-channel-b2a-kind-2026-12-04](evidences/connector-channel-b2a-kind-2026-12-04/README.md)

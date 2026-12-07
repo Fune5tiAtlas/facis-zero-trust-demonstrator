@@ -22,7 +22,7 @@ atlsGateway:
         -----END CERTIFICATE-----
     ingress:
       enabled: true
-      peerIdentity: spiffe://zone-a/gateway
+      peerIdentity: spiffe://zone-a.trust.facis.cloud/gateway
       upstream: {name: ztd-edge, port: 8443, protocol: tls}
       # Zone B's intended setting: Local, one ingress pod on every node.
       service: {type: LoadBalancer, port: 443, externalTrafficPolicy: Local}
@@ -32,4 +32,4 @@ atlsGateway:
       enabled: true
       callers:
         - { serviceAccount: ztd-connector-gateway, podSelector: { app.kubernetes.io/name: ztd-connector-gateway } }
-      peer: {name: zone-a, address: 203.0.113.10, identity: spiffe://zone-a/gateway}
+      peer: {name: zone-a, address: 203.0.113.10, identity: spiffe://zone-a.trust.facis.cloud/gateway}
