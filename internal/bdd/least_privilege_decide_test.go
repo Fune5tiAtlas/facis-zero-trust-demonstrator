@@ -7,7 +7,7 @@ import (
 )
 
 // runnerLogFile is the output of the runner's proof of the ZT-48 run kept in the repository.
-const runnerLogFile = "docs/evidences/bdd-quality-rows-2026-12-04/zt-48/access-runner.log"
+const runnerLogFile = "docs/evidences/bdd-quality-rows-2026-12-07/zt-48/access-runner.log"
 
 // The operators' half of ZT-48 accepts the committed output of the runner's proof and refuses a copy
 // of it in which a part failed, was skipped or did not run, or whose run did not end ok.

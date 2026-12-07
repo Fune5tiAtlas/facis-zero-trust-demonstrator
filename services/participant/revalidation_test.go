@@ -3,9 +3,6 @@ package participant_test
 import (
 	"bytes"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -19,7 +16,6 @@ import (
 	"os"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,25 +23,32 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectortest"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/dpopproof"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03"
-	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03/if03fixture"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/pgtest"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient/fixtureholder"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationtest"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/services/participant"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/services/protectedresource"
 )
 
-// revocableOutcomes is the fixture verifier with a switch: once revoked, every outcome it answers
-// with has the status revoked, as a verifier answers for a credential that was revoked.
-type revocableOutcomes struct {
-	fixture if03fixture.Fixture
-	revoked atomic.Bool
-}
+// The verification service of the session: the issuer of its outcomes and the identity it answers,
+// which the mesh's sidecars would carry and verificationtest.Sidecar sets here.
+const (
+	sessionVerifier = "https://verification.zone-a.test"
+	sessionCaller   = "spiffe://zone-a.test/ns/ztd-data/sa/ztd-participant"
+)
 
-func (r *revocableOutcomes) Outcome(ctx context.Context, ch connectorclient.Challenge) (string, error) {
-	f := r.fixture
-	if r.revoked.Load() {
-		f.Status, f.ReasonCode = "revoked", "CRED-REVOKED" // as the contract fixture valid-revoked.json
+// outcomeClaims are the status and the reason code of a signed IF-03 outcome.
+func outcomeClaims(t *testing.T, outcome string) (status, reason string) {
+	t.Helper()
+	var claims struct {
+		Status     string `json:"status"`
+		ReasonCode string `json:"reason_code"`
 	}
-	return f.Outcome(ctx, ch)
+	if err := json.Unmarshal(jwtPayload(t, outcome), &claims); err != nil {
+		t.Fatal(err)
+	}
+	return claims.Status, claims.ReasonCode
 }
 
 // exchange is one grant the Participant made, as it crossed the wire: the outcome it presented
@@ -129,6 +132,18 @@ type sessionRecord struct {
 	// RevokedRenewals are the Participant's own grants that presented a revoked outcome.
 	RevokedRenewals []revokedRenewal `json:"revoked_renewals"`
 	Direct          directToken      `json:"direct_token"`
+	// Verifier is what answered the session's presentations.
+	Verifier verifierRecord `json:"verifier"`
+}
+
+// verifierRecord names the verifier of a run: the service, the issuer and key id of its outcomes,
+// and the status and reason code of the outcome it signed once the credential was revoked.
+type verifierRecord struct {
+	Service       string `json:"service"`
+	Issuer        string `json:"issuer"`
+	Kid           string `json:"kid"`
+	RevokedStatus string `json:"revoked_status"`
+	RevokedReason string `json:"revoked_reason"`
 }
 
 type tokenLife struct {
@@ -165,10 +180,15 @@ type directToken struct {
 // any action, within one interval of the last verification. A token used directly after its expiry,
 // with a fresh proof, is refused as expired.
 //
-// The verifier is the fixture signer: the test proves the enforcement of the interval, not a real
-// source of credential status. The Participant calls the Resource directly; the guard's per-request
-// policy decision is not on this path. With SESSION_REVALIDATION_RECORD set, what the run observed is
-// written to that file.
+// The verifier is the deployable verification service, started as the token store's end-to-end test
+// starts it (verificationtest.StartService): its binary with its own database, its outcome key in
+// OpenBao transit, a pinned FIXTURE trust list and a credential issuer, holder and status list
+// generated for the run. The session's credential is revoked in the issuer's status list, and the
+// service signs the revoked outcome itself. The Participant is given the service's client as its
+// outcome source and is the service's one allowed caller here; the Participant binary's own token
+// mode signs outcomes with a fixture key. The Participant calls the Resource directly; the guard's
+// per-request policy decision is not on this path. With SESSION_REVALIDATION_RECORD set, what the
+// run observed is written to that file.
 func TestSessionRevalidation(t *testing.T) {
 	addr, token := os.Getenv("TRANSIT_TEST_ADDR"), os.Getenv("TRANSIT_TEST_TOKEN")
 	if addr == "" || token == "" {
@@ -178,11 +198,24 @@ func TestSessionRevalidation(t *testing.T) {
 	record := sessionRecord{Interval: interval.String(), IntervalSeconds: interval.Seconds()}
 	dsn := pgtest.MigratedURL(t, "revalidation")
 
-	verifierKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	// The credential side, generated for this run, and the verification service that judges it. The
+	// connector trusts the service's outcome key, as the consumers' trust set names it.
+	kit := verificationtest.Provision(t, "https://issuer.zone-a.test")
+	vsURL, vsKey, trustSet, _ := verificationtest.StartService(t, kit, sessionVerifier, sessionCaller, addr, token)
+	trusted, err := if03.ParseIssuers(trustSet)
+	if err != nil {
+		t.Fatalf("trust-set output: %v", err)
+	}
+	kid := vsKey + "-v1"
+	_, outcomeKey, ok := trusted.Key(kid)
+	if !ok {
+		t.Fatalf("trust-set names no key %s: %s", kid, trustSet)
+	}
+	record.Verifier = verifierRecord{Service: "services/verification-service", Issuer: sessionVerifier, Kid: kid}
 	c := connectortest.Start(t, dsn, addr, token, connectortest.Options{
-		Issuer: cIssuer, VPIssuer: vpIssuer, VPKid: vpKid, VPKey: &verifierKey.PublicKey,
+		Issuer: cIssuer, VPIssuer: sessionVerifier, VPKid: kid, VPKey: outcomeKey,
 		Audiences: []string{resourceAud},
-		ScopeMap:  []connectortest.Scope{{Role: "report-reader", Scopes: []string{protectedresource.ScopeReportRead}}},
+		ScopeMap:  []connectortest.Scope{{Role: "report-reader", Entitlement: "read", Scopes: []string{protectedresource.ScopeReportRead}}},
 
 		AccessTokenLifespan: interval,
 	})
@@ -220,9 +253,13 @@ func TestSessionRevalidation(t *testing.T) {
 	go func() { _ = frontSrv.Serve(front) }()
 	t.Cleanup(func() { _ = frontSrv.Close() })
 
-	// The Participant, with the switchable verifier as its outcome source.
-	outcomes := &revocableOutcomes{fixture: if03fixture.Fixture{Issuer: vpIssuer, Kid: vpKid, Key: verifierKey,
-		Claims: if03.Claims{Role: "report-reader"}}}
+	// The Participant, with the verification service as its outcome source: it presents the run's
+	// credential to the service on every renewal.
+	holder, err := fixtureholder.New(kit.Credential(t, "report-reader", "read", verificationtest.CredentialOptions{}), kit.HolderKey, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes := &verificationclient.Client{BaseURL: vsURL, Holder: holder, HTTP: &http.Client{Transport: verificationtest.Sidecar{ID: sessionCaller}}}
 	grants := &grantRecorder{}
 	connectorHTTP := &http.Client{Transport: grants, Timeout: 10 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -293,32 +330,70 @@ func TestSessionRevalidation(t *testing.T) {
 		t.Fatalf("%d tokens served three intervals; the session was not re-validated", len(used))
 	}
 
-	// The credential is revoked. Requests go on; access ends by itself, at the latest one interval
-	// after the last verification a token was granted on.
-	outcomes.revoked.Store(true)
-	record.RevokedAt = time.Now().UTC()
-	var lastVerified time.Time
-	for _, e := range grants.all() {
-		if e.status == http.StatusOK && e.verifiedAt.After(lastVerified) {
-			lastVerified = e.verifiedAt
+	// The credential is revoked in the issuer's status list. The service reads the list again within
+	// its lifetime (one second here); the revocation is counted from the first outcome the service
+	// signs as revoked, asked for by a client of the test's own so that the session's is left alone.
+	kit.Revoke(true)
+	probeID, probeSecret := c.Register(t, "revocation probe", protectedresource.ScopeReportRead, resourceAud)
+	probe := connectorclient.Client{BaseURL: c.Base, ClientID: probeID, ClientSecret: probeSecret}
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		ch, err := probe.Challenge(t.Context(), resourceAud)
+		if err != nil {
+			t.Fatal(err)
+		}
+		outcome, err := outcomes.Outcome(t.Context(), ch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if status, reason := outcomeClaims(t, outcome); status == if03.StatusRevoked {
+			record.Verifier.RevokedStatus, record.Verifier.RevokedReason = status, reason
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the verification service never answered revoked for the revoked credential")
 		}
 	}
-	accessEnds := lastVerified.Add(interval)
-	record.LastVerifiedAt, record.AccessEndsAt = lastVerified.UTC(), accessEnds.UTC()
-	refused := 0
-	for refused < 3 {
+	record.RevokedAt = time.Now().UTC()
+	// Requests go on; access ends by itself, at the latest one interval after the last verification
+	// a token was granted on. A grant is recorded when its answer arrives, so the last verification
+	// is read again at every request.
+	lastVerified := func() time.Time {
+		var last time.Time
+		for _, e := range grants.all() {
+			if e.status == http.StatusOK && e.verifiedAt.After(last) {
+				last = e.verifiedAt
+			}
+		}
+		return last
+	}
+	for refused := 0; refused < 3; time.Sleep(500 * time.Millisecond) {
+		accessEnds := lastVerified().Add(interval)
 		if time.Now().After(accessEnds.Add(40 * time.Second)) {
 			t.Fatalf("only %d requests were sent after access ended at %s", refused, accessEnds)
 		}
 		sent, status, data := call()
 		record.AfterRevocation = append(record.AfterRevocation, sessionRequest{SentAt: sent.UTC(), Status: status, Data: data})
 		if !sent.Before(accessEnds) {
-			if status == http.StatusOK || data {
-				t.Fatalf("a request sent at %s, after access ended at %s, was served", sent, accessEnds)
-			}
 			refused++
 		}
-		time.Sleep(500 * time.Millisecond)
+	}
+	accessEnds := lastVerified().Add(interval)
+	record.LastVerifiedAt, record.AccessEndsAt = lastVerified().UTC(), accessEnds.UTC()
+	if record.LastVerifiedAt.After(record.RevokedAt) {
+		t.Fatalf("a token was granted on a verification at %s, after the service answered revoked at %s", record.LastVerifiedAt, record.RevokedAt)
+	}
+	refused := 0
+	for _, req := range record.AfterRevocation {
+		if req.SentAt.Before(accessEnds) {
+			continue
+		}
+		if req.Status == http.StatusOK || req.Data {
+			t.Fatalf("a request sent at %s, after access ended at %s, was served", req.SentAt, accessEnds)
+		}
+		refused++
+	}
+	if refused < 3 {
+		t.Fatalf("%d requests were sent after access ended at %s", refused, accessEnds)
 	}
 	// The renewal after the revocation was the Participant's own, and the connector refused it.
 	automatic := false
@@ -358,14 +433,21 @@ func TestSessionRevalidation(t *testing.T) {
 
 	// A token of the test's own key, used directly at the Resource with a fresh proof each time:
 	// served before its expiry, refused as expired after it.
-	outcomes.revoked.Store(false)
-	ch, err = client.Challenge(t.Context(), resourceAud)
-	if err != nil {
-		t.Fatal(err)
-	}
-	verified, err := outcomes.Outcome(t.Context(), ch)
-	if err != nil {
-		t.Fatal(err)
+	kit.Revoke(false)
+	var verified string
+	for deadline := time.Now().Add(15 * time.Second); ; time.Sleep(200 * time.Millisecond) {
+		if ch, err = client.Challenge(t.Context(), resourceAud); err != nil {
+			t.Fatal(err)
+		}
+		if verified, err = outcomes.Outcome(t.Context(), ch); err != nil {
+			t.Fatal(err)
+		}
+		if status, _ := outcomeClaims(t, verified); status == if03.StatusVerified {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the verification service never answered verified again")
+		}
 	}
 	issued, err := client.Grant(t.Context(), key, verified, ch.Value, resourceAud)
 	if err != nil {

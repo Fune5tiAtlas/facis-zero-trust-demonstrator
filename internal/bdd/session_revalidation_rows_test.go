@@ -23,10 +23,11 @@ import (
 //   - the connector's configuration, which takes the interval from a flag or the environment and
 //     refuses one above 15 minutes, and its deadline rule (a token ends one lifespan after the
 //     verification it was granted on);
-//   - the record of one Participant session against the real connector (SESSION_REVALIDATION_RECORD):
-//     requests served across three intervals by tokens granted on a fresh verification each, then,
-//     once the verifier answers revoked, the session's own renewal refused and every request sent
-//     after the last verified interval refused, with no action by anyone;
+//   - the record of one Participant session against the real connector and the deployable
+//     verification service (SESSION_REVALIDATION_RECORD): requests served across three intervals by
+//     tokens granted on a fresh verification each, then, once the service answers revoked for the
+//     credential revoked in its issuer's status list, the session's own renewal refused and every
+//     request sent after the last verified interval refused, with no action by anyone;
 //   - the guard's catalogue: every request is authenticated and decided by the policy, and a request
 //     with no token, an expired token or a scope the policy does not accept is denied.
 //
@@ -36,6 +37,9 @@ const (
 	testSession = "TestSessionRevalidation"
 	// maxRevalidation is the longest re-validation interval Annex A accepts.
 	maxRevalidation = 15 * time.Minute
+	// sessionVerifier is the verifier a session record must name: the deployable service, not a
+	// signer of the test's own.
+	sessionVerifier = "services/verification-service"
 )
 
 var (
@@ -73,6 +77,13 @@ type sessionRun struct {
 		StatusAfterExpiry  int       `json:"status_after_expiry"`
 		ReasonAfterExpiry  string    `json:"reason_after_expiry"`
 	} `json:"direct_token"`
+	Verifier struct {
+		Service       string `json:"service"`
+		Issuer        string `json:"issuer"`
+		Kid           string `json:"kid"`
+		RevokedStatus string `json:"revoked_status"`
+		RevokedReason string `json:"revoked_reason"`
+	} `json:"verifier"`
 }
 
 // decideSessionRecord decides ZT-47's session from its record. Re-evaluation at the interval: the
@@ -81,7 +92,8 @@ type sessionRun struct {
 // one interval or beyond one interval after its verification. Automatic revocation: the session's own
 // renewal presented the revoked outcome and was refused with no token, access ends one interval after
 // the last verification, and no request sent from then on is served (at least three were sent). A
-// token is served before its expiry and refused as expired after it.
+// token is served before its expiry and refused as expired after it. The verifier of the run is the
+// verification service, and the outcome it signed for the revoked credential is revoked, CRED-REVOKED.
 func decideSessionRecord(raw []byte) error {
 	var r sessionRun
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -144,6 +156,14 @@ func decideSessionRecord(raw []byte) error {
 	}
 	if refused < 3 {
 		fail("%d request(s) were sent after access ended: too few to show that it stays ended", refused)
+	}
+
+	v := r.Verifier
+	if v.Service != sessionVerifier || v.Issuer == "" || v.Kid == "" {
+		fail("the verifier of the run is %q (issuer %q, key %q), not %s with its outcome key", v.Service, v.Issuer, v.Kid, sessionVerifier)
+	}
+	if v.RevokedStatus != "revoked" || v.RevokedReason != "CRED-REVOKED" {
+		fail("the verifier answered %q %q for the revoked credential", v.RevokedStatus, v.RevokedReason)
 	}
 
 	d := r.Direct

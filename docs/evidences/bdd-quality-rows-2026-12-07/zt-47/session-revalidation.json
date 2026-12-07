@@ -1,0 +1,182 @@
+{
+  "interval": "12s",
+  "interval_seconds": 12,
+  "served_while_verified": 71,
+  "tokens": [
+    {
+      "verified_at": "2026-12-07T09:46:01Z",
+      "issued_at": "2026-12-07T09:46:01Z",
+      "expires_at": "2026-12-07T09:46:13Z"
+    },
+    {
+      "verified_at": "2026-12-07T09:46:10Z",
+      "issued_at": "2026-12-07T09:46:10Z",
+      "expires_at": "2026-12-07T09:46:22Z"
+    },
+    {
+      "verified_at": "2026-12-07T09:46:19Z",
+      "issued_at": "2026-12-07T09:46:19Z",
+      "expires_at": "2026-12-07T09:46:31Z"
+    },
+    {
+      "verified_at": "2026-12-07T09:46:28Z",
+      "issued_at": "2026-12-07T09:46:28Z",
+      "expires_at": "2026-12-07T09:46:40Z"
+    },
+    {
+      "verified_at": "2026-12-07T09:46:37Z",
+      "issued_at": "2026-12-07T09:46:37Z",
+      "expires_at": "2026-12-07T09:46:49Z"
+    }
+  ],
+  "revoked_at": "2026-12-07T09:46:38.250568Z",
+  "last_verified_at": "2026-12-07T09:46:37Z",
+  "access_ends_at": "2026-12-07T09:46:49Z",
+  "after_revocation": [
+    {
+      "sent_at": "2026-12-07T09:46:38.250569Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:38.751473Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:39.255711Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:39.759732Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:40.263765Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:40.768678Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:41.272794Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:41.77557Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:42.279343Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:42.78179Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:43.284884Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:43.78903Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:44.293141Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:44.795529Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:45.299371Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:45.802804Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:46.307072Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:46.939771Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:47.44262Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:47.944102Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:48.448576Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:48.952026Z",
+      "status": 200,
+      "data": true
+    },
+    {
+      "sent_at": "2026-12-07T09:46:49.45528Z",
+      "status": 502,
+      "data": false
+    },
+    {
+      "sent_at": "2026-12-07T09:46:49.956355Z",
+      "status": 502,
+      "data": false
+    },
+    {
+      "sent_at": "2026-12-07T09:46:50.457334Z",
+      "status": 502,
+      "data": false
+    }
+  ],
+  "revoked_renewals": [
+    {
+      "status": 400,
+      "reason": "CRED-OUTCOME-NOT-VERIFIED",
+      "token_issued": false
+    }
+  ],
+  "direct_token": {
+    "expires_at": "2026-12-07T09:47:04Z",
+    "status_before_expiry": 200,
+    "status_after_expiry": 401,
+    "reason_after_expiry": "token_expired"
+  },
+  "verifier": {
+    "service": "services/verification-service",
+    "issuer": "https://verification.zone-a.test",
+    "kid": "vs-e2e-9e6036d7f9be-v1",
+    "revoked_status": "revoked",
+    "revoked_reason": "CRED-REVOKED"
+  }
+}

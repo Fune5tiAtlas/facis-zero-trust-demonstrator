@@ -8,7 +8,7 @@ import (
 )
 
 // sessionRecordFile is the session record of the ZT-47 run kept in the repository.
-const sessionRecordFile = "docs/evidences/bdd-quality-rows-2026-12-04/zt-47/session-revalidation.json"
+const sessionRecordFile = "docs/evidences/bdd-quality-rows-2026-12-07/zt-47/session-revalidation.json"
 
 // The ZT-47 decider accepts the committed session record and refuses a copy of it with any one of
 // the facts the row rests on changed.
@@ -73,6 +73,11 @@ func TestSessionRecordDecider(t *testing.T) {
 			after := list(r, "after_revocation")
 			r["after_revocation"] = after[:len(after)-1]
 		},
+		"a verifier that is not the verification service": func(r map[string]any) { r["verifier"].(map[string]any)["service"] = "fixture signer" },
+		"no verifier named":                         func(r map[string]any) { delete(r, "verifier") },
+		"no outcome key named":                      func(r map[string]any) { r["verifier"].(map[string]any)["kid"] = "" },
+		"a revoked credential answered verified":    func(r map[string]any) { r["verifier"].(map[string]any)["revoked_status"] = "verified" },
+		"a revocation signed with another reason":   func(r map[string]any) { r["verifier"].(map[string]any)["revoked_reason"] = "CRED-INVALID" },
 		"an expired token served":                   func(r map[string]any) { r["direct_token"].(map[string]any)["status_after_expiry"] = 200.0 },
 		"an expired token refused for another fact": func(r map[string]any) { r["direct_token"].(map[string]any)["reason_after_expiry"] = "token_invalid" },
 		"a token refused before its expiry":         func(r map[string]any) { r["direct_token"].(map[string]any)["status_before_expiry"] = 401.0 },
