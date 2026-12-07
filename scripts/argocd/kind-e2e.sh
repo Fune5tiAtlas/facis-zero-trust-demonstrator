@@ -27,7 +27,8 @@
 # as a zone has it - in place of kube-proxy, with the cluster DNS pods on 8053 behind the Service's
 # 53 - and the installer is given CILIUM=1, as on a zone: the API server as an entity, the registry by
 # its name. In both, pods carrying the puller's labels then show what the puller's lane holds: the
-# registry answers, another host on the same network and port does not.
+# registry answers, another host on the same network and port does not - on Cilium from the pod's
+# first request, on kind's CNI once it holds the pod, a moment after the pod starts.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -280,26 +281,39 @@ catalogue_is deployment/admission
 step "The puller's lane reaches the registry and no other host"
 # Pods carrying the puller's labels, in its namespace, ask the registry and then another host on the
 # same network and port; a pod outside the namespace's policies shows that the other host was there
-# to be reached. One pod, one request: the HTTP status, 000 when nothing answered within 10 s.
-reach() { # name namespace labels url
+# to be reached. Each pod asks eight times, a second apart: the HTTP status, 000 when nothing
+# answered within 2 s. kind's CNI starts to hold a pod a moment after the pod starts - the first
+# request of a new pod passes whatever the policies say - so there the verdict is on what the lane
+# holds once it does, the last three answers. Cilium holds a pod from its start: every answer counts.
+asks() { # name namespace labels url -> the eight answers, in order
   local phase=
-  kubectl -n "$2" run "$1" --restart=Never --image "$CURL_IMAGE" --labels "$3" --command -- \
-    curl -s -o /dev/null -w '%{http_code}' --connect-timeout 10 --max-time 15 "$4" >/dev/null || return 0
+  kubectl -n "$2" run "$1" --restart=Never --image "$CURL_IMAGE" --labels "$3" --command -- sh -c \
+    'for i in 1 2 3 4 5 6 7 8; do curl -s -o /dev/null -w "%{http_code} " --connect-timeout 2 --max-time 3 "$0"; sleep 1; done' "$4" >/dev/null || return 0
   for _ in $(seq 90); do
     phase=$(kubectl -n "$2" get pod "$1" -o jsonpath='{.status.phase}' 2>/dev/null) || true
     case "$phase" in Succeeded | Failed) break ;; esac
     sleep 2
   done
-  kubectl -n "$2" logs "$1" 2>/dev/null || true
+  kubectl -n "$2" logs "$1" 2>/dev/null | sed 's/ *$//' || true
   kubectl -n "$2" delete pod "$1" --wait=false >/dev/null 2>&1 || true
 }
+all_are() { # want answers...: eight answers, and those that count are all want
+  local want=$1 answer; shift
+  [ "$#" -eq 8 ] || return 1
+  [ "$cni" = cilium ] || shift 5
+  for answer in "$@"; do [ "$answer" = "$want" ] || return 1; done
+}
+if [ "$cni" = cilium ]; then counted="every answer counts"; else counted="the last three count"; fi
 puller_labels=$(kubectl -n argocd get cronjob ztd-policy-puller -o json | jq -r '.spec.jobTemplate.spec.template.metadata.labels | to_entries | map("\(.key)=\(.value)") | join(",")')
-got=$(reach lane-registry argocd "$puller_labels" "http://$reg/v2/")
-if [ "$got" = 200 ]; then pass "a pod with the puller's labels ($puller_labels) reaches the registry"; else fail "a pod with the puller's labels ($puller_labels) does not reach the registry: '$got'"; fi
-got=$(reach lane-other-host argocd "$puller_labels" "http://$other_name:5000/v2/")
-if [ "$got" = 000 ]; then pass "a pod with the puller's labels does not reach another host on the registry's port"; else fail "a pod with the puller's labels reached another host on the registry's port: '$got'"; fi
-got=$(reach lane-control default "app.kubernetes.io/name=lane-control" "http://$other_name:5000/v2/")
-if [ "$got" = 200 ]; then pass "the other host answers a pod outside the namespace"; else fail "the other host does not answer a pod outside the namespace: '$got'"; fi
+answers=$(asks lane-registry argocd "$puller_labels" "http://$reg/v2/")
+# shellcheck disable=SC2086 # the answers, one word each
+if all_are 200 $answers; then pass "a pod with the puller's labels ($puller_labels) reaches the registry: $answers ($counted)"; else fail "a pod with the puller's labels ($puller_labels) does not reach the registry: '$answers' ($counted)"; fi
+answers=$(asks lane-other-host argocd "$puller_labels" "http://$other_name:5000/v2/")
+# shellcheck disable=SC2086
+if all_are 000 $answers; then pass "a pod with the puller's labels does not reach another host on the registry's port: $answers ($counted)"; else fail "a pod with the puller's labels reaches another host on the registry's port: '$answers' ($counted)"; fi
+answers=$(asks lane-control default "app.kubernetes.io/name=lane-control" "http://$other_name:5000/v2/")
+# shellcheck disable=SC2086
+if all_are 200 $answers; then pass "the other host answers a pod outside the namespace: $answers ($counted)"; else fail "the other host does not answer a pod outside the namespace: '$answers' ($counted)"; fi
 
 # One run of the puller, now: 0 when it applied or confirmed a package, 1 when it refused or could not.
 run_puller() {

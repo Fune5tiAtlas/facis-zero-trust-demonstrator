@@ -200,7 +200,9 @@ zone that read the package goes back to Git.
   catalogue published with the release scripts and an ephemeral key to a registry on the kind
   network, the zone re-installed with `POLICY_REPOSITORY`, every child reading the package by digest
   with the same content, the puller's lane going to the registry and its port only, and pods with
-  the puller's labels reaching the registry and not another host on the same network and port; a
+  the puller's labels reaching the registry and not another host on the same network and port (on
+  kind's CNI once it holds the pod: the first request of a new pod passes whatever the policies
+  say; on Cilium from the first request); a
   tampered package at the channel tag refused and the zone unchanged; a
   release signed with the trusted key applied, with its change visible in the cluster; the channel
   tag moved back to the older release refused as a rollback; a stopped registry changing nothing;
