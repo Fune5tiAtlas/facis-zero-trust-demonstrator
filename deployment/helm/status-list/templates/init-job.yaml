@@ -3,7 +3,7 @@
 # install or upgrade an existing list of the same size is kept as it is (its entries are the
 # scenario's state); one of another size fails the hook. The Job runs in the mesh like the server:
 # OpenBao admits mesh identities only. Its sidecar is native, so the Job completes.
-# A pre-install/pre-upgrade hook (after its account and network policy, weight -10): the server
+# A pre-install/pre-upgrade hook (after its own account, OpenBao rule and network policy, weight -10): the server
 # cannot become ready without the signing key, so a post-install hook would wait on --wait forever.
 apiVersion: batch/v1
 kind: Job
@@ -29,7 +29,7 @@ spec:
         sidecar.istio.io/nativeSidecar: "true"
     spec:
       restartPolicy: Never
-      serviceAccountName: {{ .Values.serviceAccount.name | quote }}
+      serviceAccountName: {{ include "status-list.initAccount" . | quote }}
       automountServiceAccountToken: false
       enableServiceLinks: false
       securityContext:

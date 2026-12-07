@@ -42,6 +42,11 @@ identity:
 
 mesh:
   trustDomain: ""
+  # The zone's OpenBao server pods, which this release's identities (the server and the init Job) are
+  # admitted to on 8200.
+  openbaoSelector:
+    app.kubernetes.io/name: openbao
+    component: server
 
 networkPolicy:
   enabled: false

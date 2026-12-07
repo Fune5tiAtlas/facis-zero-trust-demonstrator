@@ -35,11 +35,13 @@ names and what the verification service's `statusPrefixes` admits.
 - Each list's entries are kept in OpenBao KV v2 at `status-list/<name>` and written check-and-set, so
   replicas and restarts agree. A write is acknowledged only after OpenBao accepted it.
 - `status-list init --list NAME --size N` creates a list's state, every entry 0, with a create-only write;
-  it refuses an existing list. The chart's `pre-install,pre-upgrade` hook runs it with `--keep-existing`
-  (before the server, which cannot become ready without the key; its account and network policy are hooks
-  one weight earlier, since the release's own resources do not exist yet):
-  an existing list of the same size is kept (its entries are the scenario's state), one of another size
-  fails the hook. The hook also creates the signing key if missing and prints the issuer key to its log.
+  it refuses an existing list. The chart's `pre-install,pre-upgrade` hook runs it with `--keep-existing`,
+  before the server, which cannot become ready without the key: an existing list of the same size is kept
+  (its entries are the scenario's state), one of another size fails the hook. The hook also creates the
+  signing key if missing and prints the issuer key to its log. The Job runs as its own account,
+  `<serviceAccount.name>-init`; that account, its network policy and its rule to OpenBao are hooks one
+  weight earlier, since the release's own resources do not exist yet. The server's account and its rule to
+  OpenBao are ordinary release resources, so an upgrade never recreates the account the running pods hold.
 
 ## Configuration
 

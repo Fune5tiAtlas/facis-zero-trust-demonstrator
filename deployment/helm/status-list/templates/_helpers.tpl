@@ -84,3 +84,7 @@ http://{{ include "status-list.name" . }}.{{ .Release.Namespace }}.svc.cluster.l
 {{- fail "replicas must be an integer, 1 or more (entries are written check-and-set, so replicas agree)" -}}
 {{- end -}}
 {{- end -}}
+
+{{- define "status-list.initAccount" -}}
+{{ printf "%s-init" .Values.serviceAccount.name }}
+{{- end -}}
