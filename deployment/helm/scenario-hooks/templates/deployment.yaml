@@ -59,9 +59,29 @@ spec:
             - {name: SCENARIO_HOOKS_RESOURCE_URL, value: {{ .Values.resourceURL | quote }}}
             - {name: SCENARIO_HOOKS_STATUS_LIST_SECONDS, value: {{ .Values.statusListSeconds | quote }}}
             - {name: SCENARIO_HOOKS_BOOTSTRAP_TIMEOUT, value: {{ .Values.bootstrapTimeout | quote }}}
+            {{- if include "scenario-hooks.revocation" . }}
+            {{- $r := .Values.revocation }}
+            - {name: SCENARIO_HOOKS_PROFILE, value: {{ $r.profile | quote }}}
+            - {name: SCENARIO_HOOKS_ROUTE, value: {{ $r.route | quote }}}
+            - {name: SCENARIO_HOOKS_STATUS_LIST_URL, value: {{ $r.statusListURL | quote }}}
+            - {name: SCENARIO_HOOKS_STATUS_LIST_NAME, value: {{ $r.statusListName | quote }}}
+            - {name: SCENARIO_HOOKS_STATUS_LIST_INDEX, value: {{ $r.statusListIndex | quote }}}
+            - {name: SCENARIO_HOOKS_ISSUER, value: {{ $r.issuer | quote }}}
+            - {name: SCENARIO_HOOKS_VERIFICATION_URL, value: {{ $r.verificationURL | quote }}}
+            - {name: SCENARIO_HOOKS_TOKEN_STORE_URL, value: {{ $r.tokenStoreURL | quote }}}
+            - {name: SCENARIO_HOOKS_PROBE_AUDIENCE, value: {{ $r.probeAudience | quote }}}
+            - {name: SCENARIO_HOOKS_ISSUER_KEYS_FILE, value: {{ printf "/var/run/scenario-hooks/trust/%s" $r.issuerKeysKey | quote }}}
+            - {name: SCENARIO_HOOKS_OUTCOME_KEYS_FILE, value: {{ printf "/var/run/scenario-hooks/trust/%s" $r.outcomeKeysKey | quote }}}
+            - {name: SCENARIO_HOOKS_HOLDER_CREDENTIAL_FILE, value: {{ printf "/var/run/scenario-hooks/holder/%s" $r.credentialKey | quote }}}
+            - {name: SCENARIO_HOOKS_HOLDER_KEY_FILE, value: {{ printf "/var/run/scenario-hooks/holder/%s" $r.holderKeyKey | quote }}}
+            {{- end }}
           volumeMounts:
             - {name: bearer, mountPath: /var/run/scenario-hooks/bearer, readOnly: true}
             - {name: tls, mountPath: /var/run/scenario-hooks/tls, readOnly: true}
+            {{- if include "scenario-hooks.revocation" . }}
+            - {name: trust, mountPath: /var/run/scenario-hooks/trust, readOnly: true}
+            - {name: holder, mountPath: /var/run/scenario-hooks/holder, readOnly: true}
+            {{- end }}
           ports:
             - name: tcp-hooks
               containerPort: 8443
@@ -94,3 +114,12 @@ spec:
           secret:
             secretName: {{ .Values.tls.existingSecret | quote }}
             defaultMode: 0440
+        {{- if include "scenario-hooks.revocation" . }}
+        - name: trust
+          configMap:
+            name: {{ .Values.revocation.trustConfigMap | quote }}
+        - name: holder
+          secret:
+            secretName: {{ .Values.revocation.holderSecret | quote }}
+            defaultMode: 0440
+        {{- end }}

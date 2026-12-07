@@ -516,6 +516,21 @@ A transition mode, in which the entry keeps its public address and also admits t
 8443 so that the direct path stays during the proof, was considered and set aside: it needs a new mode of
 the `connector-gateway` chart and its own proof.
 
+### Live revocation and reset on zone A
+
+The scenario hooks' backend on zone A ([Scenario-hook runner](../scenario-hooks.md)) is four optional
+releases of the zone file, installed after the zone's OpenBao, in this order: `statusList` (its init Job
+creates the demonstrator issuer's key and the list), `verificationService`, `seedCredential` (signs the
+one `participant-reader` credential and writes it into the token store's holder Secret) and
+`scenarioHooks` (the runner, in `ztd-data`, behind its own entry). The zone file's `demonstrator` block
+holds the issuer, its key and the list once; the installer derives the canonical status-list URI from it
+and gives it to the three releases that need it (`scripts/install-zone/revocation_test.sh` checks they
+agree). All four are `install: false` on zone A until the Participant chain runs there, the verification
+service has its database in `ztd-mgmt` and the runner its own, the entry has its DNS name and certificate,
+and ORCE's egress range is known. Out of band, before the install: the OpenBao token Secrets, the
+verifier's trust ConfigMap (issuer keys and the FIXTURE trust list), the runner's trust ConfigMap (issuer
+keys and the verifier's outcome key) and its database, bearer and TLS Secrets.
+
 ## Teardown
 
 Components uninstall in the reverse order of their installation; the layout goes last. The

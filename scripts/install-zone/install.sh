@@ -68,6 +68,14 @@
 #                                and startup check (deployment/helm/atls-gateway), from
 #                                atlsGateway.values, with zone.trustDomain and the zone's attestation
 #                                configuration from deployment/attestation/<zone.name>.json
+#     ztd-status-list, ztd-verification-service, ztd-seed-credential, ztd-scenario-hooks
+#                                <block>.namespace  each only when the zone file sets statusList,
+#                                verificationService, seedCredential or scenarioHooks .install
+#                                (participant role), in that order: the live revocation and reset of the
+#                                scenario hooks (docs/scenario-hooks.md), from each block's values with the
+#                                zone's one demonstrator issuer, key and list (demonstrator) and the
+#                                canonical status-list URI derived from them; stops without
+#                                demonstrator.issuer and demonstrator.statusList
 #  12 gatekeeper   gatekeeper-system  only when the zone file sets admission.install (either role, after
 #                                its last release): the admission release of the umbrella chart -
 #                                Gatekeeper, the image-verification provider, the admission policy and
@@ -334,6 +342,20 @@ PY
   if [ "$ROLE" = participant ] && [ "$(zone_fact atlsGateway.install)" = true ]; then
     STEPS+=("ztd-atls-gateway|=atlsGateway.namespace|atls-gateway|atls-gateway|trustDomain=zone.trustDomain|")
   fi
+  # The live revocation and reset of the scenario hooks (docs/scenario-hooks.md), each when the zone
+  # file opts in, in this order: the status list (its init Job creates the issuer's key and the
+  # lists), the verification service, the seeded credential (signed with that key, naming that list),
+  # then the runner. "revocation:<chart>" as values file is the block's values with the zone's one
+  # demonstrator issuer, its key and the canonical status-list URI derived in (merged_values).
+  local block release
+  for block in statusList:status-list verificationService:verification-service seedCredential:seed-credential scenarioHooks:scenario-hooks; do
+    release=${block#*:}
+    if [ "$ROLE" = participant ] && [ "$(zone_fact "${block%%:*}.install")" = true ]; then
+      [ -n "$(zone_fact demonstrator.issuer)" ] && [ -n "$(zone_fact demonstrator.statusList.name)" ] \
+        || die "the zone file installs ${block%%:*} without demonstrator.issuer and demonstrator.statusList: the releases would not share one issuer and list"
+      STEPS+=("ztd-$release|=${block%%:*}.namespace|$release|revocation:$release||")
+    fi
+  done
   # One release per tenant (ZT-53), into the tenant's namespace, which the zone file declares as a
   # data-plane entry of planes.extra; "tenant:<name>" as values file is the zone file's tenants.values
   # for that tenant (merged_values).
@@ -523,6 +545,7 @@ chart_label() {
     estserver) echo "deployment/helm/estserver" ;;
     cmcd) echo "deployment/helm/cmcd" ;;
     atls-gateway) echo "deployment/helm/atls-gateway" ;;
+    status-list|verification-service|seed-credential|scenario-hooks) echo "deployment/helm/$1" ;;
     spire-crds) echo "spire-crds $SPIRE_CRDS_VERSION" ;;
     spire) echo "spire $SPIRE_VERSION" ;;
     istio-base) echo "base $ISTIO_VERSION" ;;
@@ -626,6 +649,7 @@ chart_path() {
     estserver) echo "$REPO/deployment/helm/estserver" ;;
     cmcd) echo "$REPO/deployment/helm/cmcd" ;;
     atls-gateway) echo "$REPO/deployment/helm/atls-gateway" ;;
+    status-list|verification-service|seed-credential|scenario-hooks) echo "$REPO/deployment/helm/$1" ;;
     spire-crds) fetch_spire_chart spire-crds "$SPIRE_CRDS_VERSION" "$SPIRE_CRDS_SHA256" ;;
     spire) fetch_spire_chart spire "$SPIRE_VERSION" "$SPIRE_SHA256" ;;
     istio-base) echo "$(fetch_istio)/base" ;;
@@ -699,6 +723,46 @@ if ARGS[2] == "cmcd":
 yaml.safe_dump(values, open(ARGS[0], "w"), sort_keys=False)
 PY
     merged_values "$1" "$work/$1.$2-values.yaml" "$3" "$4"
+    return
+  fi
+  if [[ $2 == revocation:* ]]; then
+    # The block's values, and what the four releases must share, from the zone file's demonstrator
+    # block and zone.trustDomain: one issuer, one signing key, one list and its canonical URI.
+    zone_py "$work/$1.revocation-values.yaml" "${2#revocation:}" <<'PY' || return 1
+doc, chart = zone_doc(), ARGS[1]
+block = {"status-list": "statusList", "verification-service": "verificationService",
+         "seed-credential": "seedCredential", "scenario-hooks": "scenarioHooks"}[chart]
+values = dict(fact(doc, f"{block}.values") or {})
+demo = fact(doc, "demonstrator") or {}
+lst = demo.get("statusList") or {}
+ns = fact(doc, "statusList.namespace") or fact(doc, "planes.management.namespace")
+base = f"http://status-list.{ns}.svc.cluster.local:8080"
+uri = f"{base}/lists/{lst['name']}.jwt"
+td = fact(doc, "zone.trustDomain")
+def sub(key):
+    values[key] = dict(values.get(key) or {})
+    return values[key]
+if chart == "status-list":
+    values["issuer"] = demo["issuer"]
+    values["lists"] = [{"name": lst["name"], "size": lst.get("size", 1024)}]
+    sub("openbao")["signingKey"] = demo.get("signingKey", "demonstrator-issuer")
+    sub("mesh")["trustDomain"] = td
+elif chart == "verification-service":
+    values["statusPrefixes"] = [f"{base}/lists/"]
+    sub("mesh")["trustDomain"] = td
+elif chart == "seed-credential":
+    values["issuer"] = demo["issuer"]
+    sub("openbao")["signingKey"] = demo.get("signingKey", "demonstrator-issuer")
+    c = sub("credential")
+    c["statusURI"], c["statusIndex"] = uri, lst.get("index", 0)
+    sub("mesh")["trustDomain"] = td
+else:
+    r = sub("revocation")
+    r.update(profile=demo["profile"], route=demo["route"], issuer=demo["issuer"], statusListURL=base,
+             statusListName=lst["name"], statusListIndex=lst.get("index", 0))
+yaml.safe_dump(values, open(ARGS[0], "w"), sort_keys=False)
+PY
+    merged_values "$1" "$work/$1.revocation-values.yaml" "$3" "$4"
     return
   fi
   if [ "$2" = atls-gateway ]; then

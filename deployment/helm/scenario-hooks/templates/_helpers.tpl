@@ -6,6 +6,8 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end -}}
 
+{{- define "scenario-hooks.revocation" -}}{{ if .Values.revocation.profile }}true{{ end }}{{- end -}}
+
 {{- define "scenario-hooks.selector" -}}
 app.kubernetes.io/name: {{ include "scenario-hooks.name" . }}
 app.kubernetes.io/instance: {{ .Release.Name }}
@@ -41,6 +43,23 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if not (regexMatch (printf "^%s(\\.%s){3}/(1[6-9]|2[0-9]|3[0-2])$" $octet $octet) $r) -}}
 {{- fail (printf "service.sourceRanges: %s must be an IPv4 CIDR no wider than /16 (ORCE's egress address, e.g. 192.0.2.10/32); 0.0.0.0/0 and ::/0 are refused" $r) -}}
 {{- end -}}
+{{- end -}}
+{{- $r := .Values.revocation -}}
+{{- $req := list "profile" "route" "statusListURL" "statusListName" "issuer" "verificationURL" "tokenStoreURL" "probeAudience" "trustConfigMap" "holderSecret" -}}
+{{- $given := 0 -}}
+{{- range $k := $req }}{{ if index $r $k }}{{ $given = add1 $given }}{{ end }}{{ end -}}
+{{- if and (gt $given 0) (lt $given (len $req)) -}}
+{{- fail (printf "revocation is all or none: set %s" (join ", " $req)) -}}
+{{- end -}}
+{{- if gt $given 0 -}}
+{{- range $k := list "statusListURL" "verificationURL" "tokenStoreURL" -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (index $r $k | toString)) -}}
+{{- fail (printf "revocation.%s must be http(s)://host[:port] of the zone's service" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (regexMatch "^https://" ($r.issuer | toString)) -}}{{ fail "revocation.issuer must be an https URI" }}{{- end -}}
+{{- if not (regexMatch "^https?://" ($r.probeAudience | toString)) -}}{{ fail "revocation.probeAudience must be an absolute URL" }}{{- end -}}
+{{- if lt (int $r.statusListIndex) 0 -}}{{ fail "revocation.statusListIndex must be >= 0" }}{{- end -}}
 {{- end -}}
 {{- if ne (toString .Values.replicas) "1" -}}
 {{- fail "replicas must be 1: the runner waits out caches and polls one Participant per call" -}}

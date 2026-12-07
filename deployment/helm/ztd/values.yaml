@@ -322,6 +322,30 @@ allowMatrix:
         - { port: 8080, protocol: TCP }
     enforcedBy: mesh
     l7Owner: sidecar
+  # The scenario-hook runner's lanes (docs/scenario-hooks.md): it publishes and reads back the seeded
+  # status-list entry, and probes the verification service with the seeded credential, on their API
+  # ports. The runner is in the data plane, so both lanes go data -> management; nothing in the
+  # management plane calls it back.
+  - name: scenario-hooks-to-status-list
+    from: { plane: data, podSelector: { app.kubernetes.io/name: scenario-hooks }, serviceAccount: scenario-hooks }
+    to:
+      plane: management
+      podSelector: { app.kubernetes.io/name: status-list }
+      serviceAccount: status-list
+      ports:
+        - { port: 8080, protocol: TCP }
+    enforcedBy: mesh
+    l7Owner: sidecar
+  - name: scenario-hooks-to-verification-service
+    from: { plane: data, podSelector: { app.kubernetes.io/name: scenario-hooks }, serviceAccount: scenario-hooks }
+    to:
+      plane: management
+      podSelector: { app.kubernetes.io/name: verification-service }
+      serviceAccount: verification-service
+      ports:
+        - { port: 8080, protocol: TCP }
+    enforcedBy: mesh
+    l7Owner: sidecar
   # The connector's and the token store's OpenBao lanes: transit, KV and the Kubernetes auth login
   # (docs/secrets.md#kubernetes-auth), on the API port only.
   - name: connector-to-openbao

@@ -28,6 +28,29 @@ service:
   loadBalancerIP: ""
   annotations: {}
 
+# The revocation steps (publish/read status, retire, verify-revocation, acquire-route), all or none:
+# without them those steps answer 503. Every value names the one seeded profile, credential, list
+# entry and route; nothing in a request can name another (docs/scenario-hooks.md).
+revocation:
+  profile: ""            # participant-reader
+  route: ""              # the profile's token-store route
+  statusListURL: ""      # e.g. http://status-list.ztd-mgmt.svc.cluster.local:8080
+  statusListName: ""     # participant
+  statusListIndex: 0
+  issuer: ""             # the seeded credential's issuer, as the status list's iss
+  verificationURL: ""    # e.g. http://verification-service.ztd-mgmt.svc.cluster.local:8080
+  tokenStoreURL: ""      # e.g. http://ztd-token-store.ztd-data.svc:8080
+  probeAudience: ""      # absolute URL, the audience of the probe's challenge
+  # ConfigMap in the release namespace: issuerKeysKey = the issuer's keys (`status-list issuer-key`),
+  # outcomeKeysKey = the verification service's outcome key (`verification-service trust-set`).
+  trustConfigMap: ""
+  issuerKeysKey: issuer-keys.json
+  outcomeKeysKey: outcome-keys.json
+  # The token store's holder Secret, which seed-credential writes (same namespace).
+  holderSecret: ""
+  credentialKey: credential.sdjwt
+  holderKeyKey: holder-key.pem
+
 replicas: 1
 
 serviceAccount:
