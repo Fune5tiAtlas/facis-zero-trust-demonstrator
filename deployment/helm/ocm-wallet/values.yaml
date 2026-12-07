@@ -137,9 +137,14 @@ identity:
 # over the cluster network (NetworkPolicyPeer objects with selectors): for kind, where a pod
 # resolves the DID through the edge's Service; on a zone a pod reaches the public address and
 # arrives as a node.
+# `kubeApi.ports` is the port the API server listens on behind the `kubernetes` Service (the
+# zone's networkPolicy.kubeApi.ports: 6443 on kind, 443 on zone B): with `cilium` the publisher's
+# lane opens the Service port 443 and these ports only.
 networkPolicy:
   enabled: true
   cilium: false
+  kubeApi:
+    ports: [6443]
   openbaoSelector:
     app.kubernetes.io/name: openbao
     component: server

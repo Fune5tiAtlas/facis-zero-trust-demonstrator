@@ -53,4 +53,4 @@ refusal by identity is read with the destination sidecar's denial line, so a tim
 count as one. Records: `cases.md`, `verdict.txt`, the document, the JWKS, the test CA,
 `objects.txt` (pods, allow rules, releases) and `environment.json`. It is run by hand, never by CI: the
 meshed zone beside Cassandra needs more memory than a hosted runner's kind cluster has. The last
-record is [`docs/evidences/ocm-wallet-mesh-kind-2026-12-05`](../../docs/evidences/ocm-wallet-mesh-kind-2026-12-05/README.md).
+record is [`docs/evidences/ocm-wallet-mesh-kind-2026-12-07`](../../docs/evidences/ocm-wallet-mesh-kind-2026-12-07/README.md).

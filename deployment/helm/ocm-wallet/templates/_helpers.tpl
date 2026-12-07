@@ -127,6 +127,15 @@ namespace, and never one that carries a plane, a mesh or an admission label. */ 
 {{- range $k := list "enabled" "cilium" -}}
 {{- if not (kindIs "bool" (index $.Values.networkPolicy $k)) -}}{{- fail (printf "networkPolicy.%s must be a boolean, not a string" $k) -}}{{- end -}}
 {{- end -}}
+{{- $apiPorts := .Values.networkPolicy.kubeApi.ports -}}
+{{- if not (and (kindIs "slice" $apiPorts) $apiPorts) -}}
+{{- fail "networkPolicy.kubeApi.ports must list the API server's ports (the zone's networkPolicy.kubeApi.ports): without them the publisher's lane would open every port of the API server's node" -}}
+{{- end -}}
+{{- range $apiPorts -}}
+{{- if not (regexMatch "^([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$" (toString .)) -}}
+{{- fail (printf "networkPolicy.kubeApi.ports: %v is not a port (1 to 65535)" .) -}}
+{{- end -}}
+{{- end -}}
 {{- if not (kindIs "bool" .Values.mesh.enabled) -}}{{- fail "mesh.enabled must be a boolean, not a string" -}}{{- end -}}
 {{- if not (kindIs "bool" .Values.identity.spireManagedIdentity) -}}{{- fail "identity.spireManagedIdentity must be a boolean, not a string" -}}{{- end -}}
 {{- if .Values.mesh.enabled -}}

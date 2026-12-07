@@ -1,5 +1,8 @@
 # The OCM wallet lane with the static edge, on kind
 
+Superseded by the [record of 7 December](../ocm-wallet-kind-2026-12-07/README.md): the same cases,
+run again after the Cilium rules to the API server took ports.
+
 Run of 2026-12-05 on a workstation (Docker 28.5.1 on arm64), from 21:43 to 21:57 UTC:
 `scripts/verify-ocm-wallet/verify.sh`, from the working tree this record was committed with. 39
 cases, all passed ([`verdict.txt`](verdict.txt), [`cases.md`](cases.md)).

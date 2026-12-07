@@ -221,7 +221,9 @@ spec:
 ---
 # Under Cilium a NetworkPolicy ipBlock does not select the API server (Cilium treats it as the
 # kube-apiserver entity, not as an address), so the publisher's lane to it is a Cilium policy to
-# that entity, for this Job's pods only.
+# that entity, for this Job's pods only, on the `kubernetes` Service port and the zone's API port
+# (networkPolicy.kubeApi.ports), as the umbrella's lane: without ports the rule would open every
+# port of the node the API server runs on.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -236,5 +238,13 @@ spec:
   egress:
     - toEntities:
         - kube-apiserver
+      toPorts:
+        - ports:
+            {{- $ports := list "443" }}
+            {{- range .Values.networkPolicy.kubeApi.ports }}{{ $ports = append $ports (toString .) }}{{ end }}
+            {{- range (uniq $ports) }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
 {{- end }}
 {{- end }}

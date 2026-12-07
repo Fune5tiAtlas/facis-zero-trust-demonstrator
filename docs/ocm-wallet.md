@@ -134,7 +134,9 @@ owner. The order follows from the certificate: the chart issues none, nginx does
 one, and a public certificate needs the name to resolve, which needs the edge's address.
 
 1. In the zone file: an `openbaoServiceTokens` entry per wallet (`name`, `transitMount`), the plane's
-   storage class, and the wallet's host. On a zone that is already bootstrapped, the recovery in
+   storage class, and the wallet's host. The wallet's values repeat the zone's API port
+   (`networkPolicy.kubeApi.ports`, as the zone file's `networkPolicy.kubeApi.ports`: `[443]` on
+   zone B), which the publisher's lane to the API server opens. On a zone that is already bootstrapped, the recovery in
    [Secrets](secrets.md#service-tokens) issues the new token once.
 2. The zone installer (`scripts/install-zone/install.sh install`; the `ztd-openbao` bootstrap issues
    the tokens), then `ocm-backbone`, as in [Deployment](deployment.md#components-after-the-umbrella).
@@ -194,7 +196,7 @@ wallet, its document and JWKS published by the meshed publisher Job and fetched 
 node, the edge outside the mesh (no sidecar, no rule naming it), the renewal Job, a credential
 stored through the storage subject into Cassandra, another identity of the lane refused by NATS's
 sidecar, and `LIST` answered 400 by a sidecar
-([record of 5 December 2026](evidences/ocm-wallet-mesh-kind-2026-12-05/README.md)). It is run by
+([record of 7 December 2026](evidences/ocm-wallet-mesh-kind-2026-12-07/README.md)). It is run by
 hand: the meshed zone beside Cassandra needs more memory than the CI runner's kind cluster has.
 
 ## Proving it
@@ -211,7 +213,7 @@ reinstall from the same values, then the chart gate. The CI workflow
 `OCM wallet lane` runs it on every change to the lane and publishes the records (`cases.md`,
 `verdict.txt`, the documents, `environment.json`) as the artifact `ocm-wallet-lane`; the proof's
 README under `scripts/verify-ocm-wallet/` lists what it stands in for. The run that followed the
-edge's move is recorded: [record of 5 December 2026](evidences/ocm-wallet-kind-2026-12-05/README.md).
+edge's move is recorded: [record of 7 December 2026](evidences/ocm-wallet-kind-2026-12-07/README.md).
 
 ## Open points
 

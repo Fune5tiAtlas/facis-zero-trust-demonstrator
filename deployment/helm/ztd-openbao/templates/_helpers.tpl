@@ -473,3 +473,17 @@ service_tokens_check
 rm -f "$W/bbody" "$W/btoken" "$W/secret" "$W/svcsecret"
 say "done: initialised, unsealed, kv-v2 at secret/, transit at transit/, service tokens checked, root token revoked"
 {{- end }}
+
+{{/*
+The ports of the API server under Cilium: the `kubernetes` Service port, 443, and the zone's endpoint
+ports (cilium.kubeApi.ports, zone fact networkPolicy.kubeApi.ports), as the umbrella's kubeApi lane
+renders them. With kube-proxy Cilium sees the Service port before it is translated, without it the
+endpoint port; a rule without ports would open every port of the node the API server runs on.
+*/}}
+{{- define "ztd-openbao.kubeApiPorts" -}}
+{{- $ports := list "443" -}}
+{{- range .Values.cilium.kubeApi.ports }}{{ $ports = append $ports (toString .) }}{{ end -}}
+{{- $rules := list -}}
+{{- range (uniq $ports) }}{{ $rules = append $rules (dict "port" . "protocol" "TCP") }}{{ end -}}
+{{- toYaml $rules -}}
+{{- end -}}

@@ -144,7 +144,8 @@ subjects:
 ---
 # Under Cilium a NetworkPolicy ipBlock does not select the API server - Cilium treats it as the
 # kube-apiserver entity, not as an address - so networkPolicy.kubeApi does not open this lane there.
-# The bootstrap's lane is a Cilium policy to that entity, for this Job's pods only.
+# The bootstrap's lane is a Cilium policy to that entity, for this Job's pods only, on the
+# `kubernetes` Service port and the zone's API port (cilium.kubeApi.ports), as the umbrella's lane.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -159,6 +160,9 @@ spec:
   egress:
     - toEntities:
         - kube-apiserver
+      toPorts:
+        - ports:
+            {{- include "ztd-openbao.kubeApiPorts" . | nindent 12 }}
 {{- end }}
 {{- if $auth.enabled }}
 ---
@@ -177,7 +181,8 @@ data:
   {{- end }}
 {{- if .Values.cilium.enabled }}
 ---
-# The server's lane to the API server under Cilium: each login is checked with a TokenReview.
+# The server's lane to the API server under Cilium: each login is checked with a TokenReview. The
+# same ports as the bootstrap's lane.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
@@ -194,6 +199,9 @@ spec:
   egress:
     - toEntities:
         - kube-apiserver
+      toPorts:
+        - ports:
+            {{- include "ztd-openbao.kubeApiPorts" . | nindent 12 }}
 {{- end }}
 {{- end }}
 ---

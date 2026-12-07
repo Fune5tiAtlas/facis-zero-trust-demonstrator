@@ -61,6 +61,7 @@ helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n ztd-mgmt \
 | `mesh.enabled` | for a zone whose `mesh.mode` is `sidecar`: render the PeerAuthentications, the allow rules and the signer's `LIST` translator, and annotate every pod of the release namespace for a native sidecar (the key, renewal and publisher Jobs complete with theirs). Left off on such a zone, the lane's calls are refused by the mesh default deny | `false` |
 | `trustDomain` | the zone's SPIFFE trust domain (`zone.trustDomain`), which the allow rules name each caller under; required with `mesh.enabled` | empty |
 | `identity.spireManagedIdentity` | the `spiffe.io/spire-managed-identity` label on every pod of the release namespace (never on the edge's); must stay on with `mesh.enabled` | `true` |
+| `networkPolicy.kubeApi.ports` | the API server's port behind the `kubernetes` Service (the zone's `networkPolicy.kubeApi.ports`): with `cilium` the publisher's lane to the API server opens 443 and these ports only | `[6443]` (kind); `[443]` on zone B |
 | `networkPolicy.enabled`, `.cilium`, `.openbaoSelector`, `.edgeIngress.{cidrs,inCluster}`, `.issuerEgress.{cidrs,port,peers}` | the lane's policies; `cilium` adds the node entities a LoadBalancer's traffic arrives from, renders a narrowed `edgeIngress.cidrs` as a CIDR set and opens the publisher's lane to the Kubernetes API; an empty `edgeIngress.cidrs`, the default, admits the world to the public TLS port without naming an address (a narrowed list is addresses in a policy, which the repository's address check refuses: a zone that sets it records why); `edgeIngress.inCluster` names pods admitted over the cluster network (kind, where a pod resolves the DID through the edge's Service); `peers` and `inCluster` are NetworkPolicyPeer objects; an empty `openbaoSelector` is refused | `true`, `false`, `{app.kubernetes.io/name: openbao, component: server}`, empty, none |
 | `tokenRenewal.schedule` | when the renewal CronJob runs | `17 3 * * *` |
 | `hooks.weight` | the key Job's hook weight; the publisher Job runs one step later, both inside the platform band 40–59, so 40 to 58 | `45` |
@@ -102,7 +103,7 @@ The pinned digests the proof installs are in `scripts/tools/pins.env` (`OCM_*_IM
 ## Proving it
 
 Under a zone's mesh: `scripts/verify-ocm-wallet/mesh.sh`, on a kind zone installed by the zone
-installer ([record](../../../docs/evidences/ocm-wallet-mesh-kind-2026-12-05/README.md)); it is run by
+installer ([record](../../../docs/evidences/ocm-wallet-mesh-kind-2026-12-07/README.md)); it is run by
 hand, not by CI. Without the mesh:
 
 `scripts/verify-ocm-wallet/verify.sh` installs the umbrella with two service tokens, the backbone

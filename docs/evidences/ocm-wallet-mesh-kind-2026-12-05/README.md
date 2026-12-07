@@ -1,5 +1,8 @@
 # The OCM wallet lane under a zone's mesh, with the edge outside it, on kind
 
+Superseded by the [record of 7 December](../ocm-wallet-mesh-kind-2026-12-07/README.md): the same
+cases, run again after the Cilium rules to the API server took ports.
+
 Run of 2026-12-05 on a workstation (Docker 28.5.1 on arm64), from 21:57 to 22:12 UTC:
 `scripts/verify-ocm-wallet/mesh.sh`, from the working tree this record was committed with. 19 cases,
 all passed ([`verdict.txt`](verdict.txt), [`cases.md`](cases.md)). It replaces the
