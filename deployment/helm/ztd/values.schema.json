@@ -136,6 +136,37 @@
         }
       }
     },
+    "tcr": {
+      "type": "object",
+      "description": "The zone's TRAIN Trust Content Resolver release (deployment/helm/tcr), installed by the installer into the management plane before the attested-channel gateway when install is true; the gateway's train check asks it over the lane atls-gateway-to-tcr. The umbrella renders nothing from it.",
+      "additionalProperties": false,
+      "properties": {
+        "install": {
+          "type": "boolean"
+        },
+        "namespace": {
+          "type": "string",
+          "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$"
+        },
+        "values": {
+          "type": "object"
+        }
+      },
+      "if": {
+        "properties": {
+          "install": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "namespace": {
+            "minLength": 1
+          }
+        }
+      }
+    },
     "zone": {
       "type": "object",
       "description": "Recorded per zone from the cluster baseline; no defaults on purpose.",

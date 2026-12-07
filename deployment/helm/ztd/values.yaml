@@ -538,3 +538,15 @@ atlsGateway:
   install: false
   namespace: ""
   values: {}
+
+# The zone's TRAIN Trust Content Resolver (deployment/helm/tcr), the destination of the lane
+# atls-gateway-to-tcr above: installed by scripts/install-zone/install.sh as release ztd-tcr into
+# tcr.namespace, which must be the management plane's namespace (the lane's destination), before the
+# attested-channel gateway, when tcr.install is true. tcr.values are the chart's values
+# (deployment/helm/tcr/README.md). A gateway whose train check is on asks it at
+# http://tcr.<tcr.namespace>.svc.cluster.local:<port>; the installer refuses any other origin while it
+# installs the resolver. The umbrella renders nothing from this block.
+tcr:
+  install: false
+  namespace: ""
+  values: {}

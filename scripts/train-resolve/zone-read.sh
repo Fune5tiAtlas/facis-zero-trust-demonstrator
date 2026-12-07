@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+# The read side of TRAIN on a live zone: the zone's own Trust Content Resolver (release ztd-tcr, the one
+# the attested gateway's train check asks) is asked for the PEER zone's gateway through the gateway's
+# own verifier (cmd/train-resolve-probe, internal/trainresolve), with the resolver's DID configuration
+# check required as the zone files set it. The expected measurement is the committed record of the
+# peer's gateway (deployment/train/measurements/<framework>/zone-<peer>/atls-gateway.json), so the run
+# also shows that what the zone reads from TRAIN is what the repository says was published.
+#
+# Cases, each one verification (a fresh verifier per case, so no case answers from another's cache):
+#   accepted      the peer's gateway identity with the recorded measurement: accepted, then a second
+#                 verification from the cache
+#   mismatch      the same identity with this zone's own gateway measurement (a published value, of the
+#                 other gateway): CHAN-MEASUREMENT-MISMATCH
+#   no-digest     the same identity without a measurement: CHAN-MEASUREMENT-MISMATCH
+#   unpublished   an identity in the peer's zone that TRAIN has no entry for: CHAN-MEASUREMENT-UNPUBLISHED
+#   unknown-zone  a gateway identity in a zone TRAIN has no pointer for: CHAN-ZONE-UNKNOWN
+#
+# The resolver is reached through a kubectl port-forward to its Deployment: the run proves what the
+# resolver in the zone answers (its own DNS, DNSSEC, DID and credential checks, from the zone's
+# network), not the lane atls-gateway-to-tcr through the mesh, which the gateway uses. Reads only:
+# nothing in the zone is changed.
+#
+#   KUBE_CONTEXT=<context> ZONE=a|b scripts/train-resolve/zone-read.sh --out <dir>
+#
+# Environment: KUBE_CONTEXT (required; KUBECONFIG as usual), ZONE (this zone, a or b; the peer is the
+# other), FRAMEWORK (default trust.facis.cloud), TCR_NAMESPACE (default ztd-mgmt), TCR_DEPLOYMENT
+# (default ztd-tcr), TCR_PORT (default 8087). Writes into --out: probe.jsonl (every record),
+# verdict.txt (one PASS or FAIL line per check), environment.json. Needs kubectl, go, jq, curl.
+# Exit status: the number of failed checks.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out) out=$2; shift 2 ;;
+    *) echo "zone-read: unknown argument $1" >&2; exit 64 ;;
+  esac
+done
+[ -n "$out" ] || { echo 'zone-read: --out <dir> is required' >&2; exit 64; }
+[ -n "${KUBE_CONTEXT:-}" ] || { echo 'zone-read: KUBE_CONTEXT names the kubectl context of the zone' >&2; exit 64; }
+case ${ZONE:-} in
+  a) peer=b ;;
+  b) peer=a ;;
+  *) echo 'zone-read: ZONE is a or b' >&2; exit 64 ;;
+esac
+framework=${FRAMEWORK:-trust.facis.cloud}
+ns=${TCR_NAMESPACE:-ztd-mgmt}
+deploy=${TCR_DEPLOYMENT:-ztd-tcr}
+port=${TCR_PORT:-8087}
+records=$root/deployment/train/measurements/$framework
+peer_record=$records/zone-$peer/atls-gateway.json
+own_record=$records/zone-$ZONE/atls-gateway.json
+for f in "$peer_record" "$own_record"; do [ -f "$f" ] || { echo "zone-read: no measurement record $f" >&2; exit 1; }; done
+peer_id=$(jq -er .serviceTypeIdentifier "$peer_record")
+peer_digest=$(jq -er .measurement.value "$peer_record")
+own_digest=$(jq -er .measurement.value "$own_record")
+peer_domain=${peer_id#spiffe://}; peer_domain=${peer_domain%%/*}
+
+mkdir -p "$out"
+work=$(mktemp -d)
+pf=""
+# shellcheck disable=SC2329 # run by the EXIT trap
+cleanup() { [ -z "$pf" ] || kill "$pf" 2>/dev/null || true; rm -rf "$work"; }
+trap cleanup EXIT
+kc() { kubectl --context "$KUBE_CONTEXT" "$@"; }
+
+# The resolver as it runs in the zone: its image and the release revision Helm recorded.
+image=$(kc -n "$ns" get deployment "$deploy" -o jsonpath='{.spec.template.spec.containers[?(@.name=="tcr")].image}')
+ready=$(kc -n "$ns" get deployment "$deploy" -o jsonpath='{.status.readyReplicas}/{.spec.replicas}')
+release=$(kc -n "$ns" get deployment "$deploy" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')
+
+(cd "$root" && go build -o "$work/probe" ./cmd/train-resolve-probe)
+
+# A free local port, then the port-forward, waited for until the resolver's health answers.
+local_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+kc -n "$ns" port-forward "deployment/$deploy" "$local_port:$port" >"$work/pf.log" 2>&1 &
+pf=$!
+for _ in $(seq 1 30); do
+  curl -fsS -m 2 "http://127.0.0.1:$local_port/actuator/health" >/dev/null 2>&1 && break
+  sleep 1
+done
+curl -fsS -m 2 "http://127.0.0.1:$local_port/actuator/health" >/dev/null \
+  || { echo "zone-read: the resolver did not answer through the port-forward" >&2; cat "$work/pf.log" >&2; exit 1; }
+
+: >"$out/probe.jsonl"; : >"$out/verdict.txt"
+failures=0
+# probe <case> <identity> <digest> [extra flags]: one verifier, its records appended under the case
+probe() {
+  local name=$1 identity=$2 digest=$3
+  shift 3
+  "$work/probe" -tcr "http://127.0.0.1:$local_port" -identity "$identity" -digest "$digest" \
+    -require-did-verified "$@" >"$work/$name.jsonl" 2>"$work/$name.err" || true
+  jq -c --arg c "$name" '{case: $c} + .' "$work/$name.jsonl" >>"$out/probe.jsonl"
+}
+# verdict <description> <case> <jq test on the case's records, as an array>
+verdict() {
+  if jq -se "$3" "$work/$2.jsonl" >/dev/null 2>&1; then echo "PASS  $1" | tee -a "$out/verdict.txt"
+  else echo "FAIL  $1: $(tr '\n' ' ' <"$work/$2.jsonl" "$work/$2.err" | cut -c1-300)" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); fi
+}
+
+probe accepted "$peer_id" "$peer_digest" -repeat 2
+verdict "zone $ZONE reads zone $peer's gateway ($peer_id) with the recorded measurement: accepted" accepted \
+  '.[0].outcome == "accepted" and .[0].fromCache == false and .[0].expectedCount >= 1 and (.[0].entryUUID | length) > 0'
+verdict "  the second verification is served from the verifier's cache" accepted '.[1].outcome == "accepted" and .[1].fromCache == true'
+probe mismatch "$peer_id" "$own_digest"
+verdict "zone $ZONE's own gateway measurement presented as zone $peer's: CHAN-MEASUREMENT-MISMATCH" mismatch '.[0].outcome == "refused" and .[0].code == "CHAN-MEASUREMENT-MISMATCH"'
+probe no-digest "$peer_id" ""
+verdict "zone $peer's gateway without a measurement: CHAN-MEASUREMENT-MISMATCH" no-digest '.[0].outcome == "refused" and .[0].code == "CHAN-MEASUREMENT-MISMATCH"'
+probe unpublished "spiffe://$peer_domain/not-published" "$peer_digest"
+verdict "an identity in zone $peer's domain without an entry: CHAN-MEASUREMENT-UNPUBLISHED" unpublished '.[0].outcome == "refused" and .[0].code == "CHAN-MEASUREMENT-UNPUBLISHED"'
+probe unknown-zone "spiffe://zone-unknown.$framework/gateway" "$peer_digest"
+verdict "a gateway in a zone TRAIN has no pointer for: CHAN-ZONE-UNKNOWN" unknown-zone '.[0].outcome == "refused" and .[0].code == "CHAN-ZONE-UNKNOWN"'
+
+jq -n --arg zone "$ZONE" --arg peer "$peer" --arg framework "$framework" --arg image "$image" --arg ready "$ready" \
+  --arg release "$release" --arg ns "$ns" --arg commit "$(git -C "$root" rev-parse HEAD)" \
+  --arg dirty "$(git -C "$root" status --porcelain | wc -l | tr -d ' ')" --arg go "$(go version)" \
+  --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg peerRecord "${peer_record#"$root"/}" \
+  '{zone: $zone, peer: $peer, framework: $framework, resolver: {release: $release, namespace: $ns, image: $image, ready: $ready},
+    peerRecord: $peerRecord, commit: $commit, uncommittedFiles: ($dirty | tonumber), go: $go, finishedAt: $at,
+    reached: "kubectl port-forward to the resolver Deployment; the verifier runs on the operator workstation"}' >"$out/environment.json"
+echo "$failures check(s) failed" | tee -a "$out/verdict.txt"
+exit "$failures"

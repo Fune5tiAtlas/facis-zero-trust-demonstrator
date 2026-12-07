@@ -154,6 +154,27 @@ atlsGateway:
   namespace: ztd-m3-b
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/atls-gateway, digest: "sha256:a23205b9d5d35bce0e1eba09bc4d63f740836186a52c620592e460da43b280bd"}
+    # The TRAIN check inside the handshake (docs/train-resolve.md): both roles verify the peer zone's
+    # gateway against the measurement TRAIN publishes for it, through this zone's resolver (tcr below,
+    # over the lane atls-gateway-to-tcr); the resolver's DID configuration check is required too.
+    train: {enabled: true, tcr: "http://tcr.ztd-mgmt.svc.cluster.local:8087", requireDidVerified: true}
+
+# The zone's TRAIN Trust Content Resolver (deployment/helm/tcr), release ztd-tcr in the management
+# plane, which the gateway's train check above asks. Installed before the gateway, on its own: it only
+# reads TRAIN. dns.hosts is left out: the installer gives the cluster DNS Service's address, read from
+# the zone. Image: the release v0.1.0-rc.2 build, by digest.
+tcr:
+  install: true
+  namespace: ztd-mgmt
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/tcr, digest: "sha256:2b98fe1abd68b833f42b861da38cf700f12968d6e7fa6221bdb20afc046497ff"}
+    egress:
+      dns: {ports: [8053]}   # the pod port of the cluster DNS, as networkPolicy.dns above
+      # The names the resolver reaches over HTTPS, and nothing else:
+      httpsHosts: [tspa.facis.cloud, www.w3.org, w3id.org, w3c.github.io, digitalbazaar.github.io, identity.foundation]
+      # tspa.facis.cloud is served from this cluster (ztd-train's public front): reached at its pods.
+      endpoints:
+        - {namespace: ztd-train, podSelector: {app.kubernetes.io/name: tspa-public}, port: 8443}
 
 # The zone's attester and its enrolment server (docs/attestation-provisioning.md), in the management
 # plane, installed with the gateway above at the rollout of the composition, not before. Images are the

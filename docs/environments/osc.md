@@ -460,6 +460,27 @@ committed:
 | B | the zone's public address is `ztd-edge`'s Service (`LoadBalancer`, kept on uninstall); `ztd-edge-tls` carries an IP subject alternative name only | the attested ingress's Service (`ztd-atls-gateway-ingress`) has its own public address, fixed with `ingress.service.loadBalancerIP`, and `ingress.sourceRanges` = zone A's egress address; `externalTrafficPolicy: Local` with one ingress pod on every node (`ingress.perNode`); `ztd-edge-tls` also carries the DNS name `ztd-edge.ztd-m3-b.svc.cluster.local`, which the zone gateway then checks; `ztd-edge` takes `ingress.behindChannel` and a `ClusterIP` Service, and its old address is released (the IP subject alternative name of that address is dropped at the certificate's next reissue) |
 | A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
 
+Each zone's gateway checks the peer against TRAIN inside the handshake: both zone files turn its
+`train` check on, asking the zone's own TRAIN resolver, release `ztd-tcr` in `ztd-mgmt`
+([deployment/helm/tcr](../../deployment/helm/tcr/README.md)), which both zone files install
+(`scripts/install-zone/install.sh install ztd-tcr`). Zone B runs it since 2 Dec 2026; zone A installs it
+before step 2, because the proof of both resolvers comes before that step: each zone's resolver is asked
+for the other zone's gateway, through the gateway's own verifier, and must accept the published
+measurement and refuse an unpublished identity and an unknown zone
+([docs/train-resolve.md](../train-resolve.md), "On the zones").
+
+The gateway's two lanes into the management plane admit it only where the zone's `zone-policy` release
+follows the zone file. Until 7 Dec 2026 zone B's mesh rules `allow-atls-gateway-to-tcr` and
+`allow-atls-gateway-to-cmcd` admitted the gateway's identity in `ztd-data`, while the zone file places
+the gateway in `ztd-m3-b`, which the lanes' NetworkPolicies already named
+([dependency record of 3 Dec 2026](../evidences/dependencies-zones-2026-12-03/README.md), "Limits").
+`zone-policy` was installed again from the zone files on both zones on 7 Dec 2026
+(`scripts/install-zone/install.sh install zone-policy`): zone B's two rules now name `ztd-m3-b`, zone
+A's name `ztd-data`, where its gateway goes, and both zones gained `allow-cmcd-to-estserver`. It must
+hold before step 2 on zone B and before step 3 on zone A: where the mesh rule names another namespace than
+the gateway's, the mesh refuses the gateway's calls to the resolver, and the gateway's verifier turns a
+resolver it cannot ask into `CHAN-TRUST-UNREACHABLE` for every peer.
+
 The order, agreed with the attested gateway's owner:
 
 1. Zone B reissues `ztd-edge-tls` with the DNS subject alternative name

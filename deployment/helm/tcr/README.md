@@ -89,6 +89,13 @@ fetched at run time; bundling them in the image would drop the last five.
 
 ## From the zone file
 
-No installer step yet: the zone installer does not install this chart. `ci/values.yaml` is a
+The zone installer installs this chart as release `ztd-tcr` when the zone file sets `tcr.install`
+(`scripts/install-zone/install.sh`; zone A's and zone B's files do), into `tcr.namespace`, which it
+requires to be the management plane's namespace (the lane `atls-gateway-to-tcr` ends there), before the
+attested gateway, with `tcr.values` as the values. Where `tcr.values` gives no `dns.hosts`, the installer
+gives the cluster DNS Service's address (`kube-system/kube-dns`, read from the zone's cluster), so that no
+cluster address is kept in the zone file. While it installs the resolver, a gateway whose `train` check is
+on must ask it at `http://tcr.<tcr.namespace>.svc.cluster.local:<port>`; the installer refuses another
+origin (`scripts/install-zone/tcr_test.sh`). `ci/values.yaml` is a
 render-only placeholder (a zero digest, a documentation address as resolver); `ci/refused/` holds the values the chart
 refuses.
