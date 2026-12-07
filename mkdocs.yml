@@ -32,6 +32,7 @@ nav:
   - Orchestrated flows: flows.md
   - Scenario decisions: scenarios.md
   - Scenario-hook runner: scenario-hooks.md
+  - Seeded credential: seed-credential.md
   - Status-list service: status-list.md
   - Keycloak integration: keycloak.md
   - Demonstrator UI and identity: demonstrator-handoff.md

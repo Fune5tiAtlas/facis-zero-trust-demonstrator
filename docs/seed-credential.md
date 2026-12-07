@@ -1,0 +1,50 @@
+# Seeded credential
+
+The live revocation hook acts on one seeded credential ([Scenario decisions](scenarios.md#revocation)):
+the `participant-reader` profile's SD-JWT VC, issued by the demonstrator issuer, presented by the token
+store's file holder. `cmd/seed-credential` issues it; the chart `deployment/helm/seed-credential` runs it
+as a Job. It is demonstration issuance, not OCM W-Stack issuance, and the publicly known fixture issuer
+(`https://issuer.fixture.invalid`) is never used for it.
+
+## The issuer
+
+- A transit key in the zone's OpenBao (`openbao.signingKey`, default `demonstrator-issuer`), created
+  `ecdsa-p256` and not exportable if missing. The Job pins the latest version for one run; the kid is
+  `<name>-v<version>`.
+- `seed-credential issuer-key` prints `{"<issuer>": {"keys": [<JWK with kid>]}}`, the trust-set entry for
+  the verification service's issuer-keys file. On zone A that file and a pinned FIXTURE trust list naming
+  the issuer are the verifier's trust (a declared limit), not TRAIN.
+
+## The credential
+
+| Claim | Value |
+|---|---|
+| `iss` | `issuer` (e.g. `https://issuer.zone-a.trust.facis.cloud`) |
+| `vct` | `https://facis.example/credentials/participant` |
+| `jti` | `credential.jti`, stable |
+| `role`, `entitlement`, `organisation` | `participant`, `read`, `Zone A GmbH`, selectively disclosable, all disclosed |
+| `cnf` | the holder key the Job generates (P-256) |
+| `status.status_list` | `{uri: credential.statusURI, idx: credential.statusIndex}` (default 0) |
+| `iat`, `nbf`, `exp` | now, now, now + `credential.validity` (default 90 days) |
+
+The credential reference the verifier records is `<issuer>#<jti>`.
+
+## Where it goes
+
+The Job writes two keys of one Secret in the token store's namespace (`secret.namespace`, `secret.name`):
+the credential (`credential.sdjwt`) and the holder key as a PEM `EC PRIVATE KEY` (`holder-key.pem`), the
+files the store's `verification_outcomes` holder reads (`credential_file`, `key_file`; list them in the
+store's `runtime.credentialKeys` with Kubernetes auth). The chart creates that Secret empty and keeps it on
+uninstall (`secret.create`), or names an existing one; the Job merge-patches only its two keys.
+
+The Job runs in the management plane, where OpenBao and the API lane are. Its Role in the store's namespace
+grants `get` and `patch` on that one Secret name, never `create`; the write is an API call, not a mesh path
+into the data plane. Its one mesh pair is to OpenBao on 8200 (`mesh.enabled`).
+
+## Kept or reissued
+
+A run keeps the stored credential when it still verifies as a verifier would (issuer signature and kid,
+type, holder binding, validity), carries the configured `jti` and status reference, and expires later than
+`credential.minRemaining` (default 7 days) from now. Otherwise, or with `--rotate`, it issues a new one with
+a new holder key. The credential and the holder key are never logged; the log names the action, issuer,
+kid, jti and status reference.
