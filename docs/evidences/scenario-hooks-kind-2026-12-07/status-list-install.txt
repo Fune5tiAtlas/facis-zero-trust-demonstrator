@@ -1,0 +1,7 @@
+NAME: ztd-status-list
+LAST DEPLOYED: Mon Dec  7 14:49:24 2026
+NAMESPACE: ztd-mgmt
+STATUS: deployed
+REVISION: 1
+DESCRIPTION: Install complete
+TEST SUITE: None

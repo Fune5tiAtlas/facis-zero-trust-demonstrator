@@ -1,0 +1,18 @@
+{
+  "commit": "3ef6a3ff651b816d9b2cbf7c85b80c060b6d08b9",
+  "tree": "the working tree also held this proof's script and README, uncommitted",
+  "kind_node": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
+  "istio": "1.31.1",
+  "postgres": "postgres:16.10-alpine@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297",
+  "openbao": "openbao/openbao:2.7.0@sha256:71156a1c6623a5fa3f5e61b0c6a8ead0faf0df29a778339188443551995d1315",
+  "images": {
+    "connector": "sha256:7e5bddacc4e4b99f57c87dea0d46ab3d24f8536dd16faa57d792643a2652da36",
+    "token-store": "sha256:dae934f3d418282ccf099e222f8e8107af01ab439eba096107ebc9e214b7831e",
+    "participant": "sha256:59d7560efdfb5817fd785bd10e33fb76faddf5d9b5b77b8c44476e9863e0a09b",
+    "protected-resource": "sha256:e25cecc332e90061b32d4c41b8fe55828fa3de52de542bb3a2adea6e7c610d89",
+    "verification-service": "sha256:2029e8a02672bfc615ccbd73d2b2dc9d568dc52da484a582ded59da80dd43b6d",
+    "status-list": "sha256:fea69e137e944ae98fd5c463e82b363447c13700e341d719ed1827d680a19ecd",
+    "seed-credential": "sha256:a0636b7ba73835683cca633fd6107ae126efa6bae27aa978d7301726ee6b85f4",
+    "scenario-hooks": "sha256:5cdc78c1df62e9236d9ff8a3e8b0ef336518161ec6b4b4f23d18b7e5089243c5"
+  }
+}
