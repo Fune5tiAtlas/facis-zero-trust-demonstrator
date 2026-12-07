@@ -50,7 +50,11 @@ cert-manager and ExternalDNS, none of which the zones run.
    engine, so an engine is one identity and is never shared; the storage service's per-account
    encryption keys live in a second engine beside it (engines cannot nest), out of the document. The edge (nginx) terminates TLS and
    sets the identity headers the W-Stack's gateway would set; it serves the DID document and the
-   JWKS and nothing else. The document carries no `service` section: the W-Stack fills it
+   JWKS and nothing else. *Amended on 4 December 2026:* the edge no longer reaches the signer. It
+   runs in a namespace of its own, outside the planes and the mesh, and serves copies of the two
+   documents; a Job of the release asks the signer for them with those headers, checks them against
+   the engine's public keys and publishes them ([OCM wallet](../ocm-wallet.md#the-public-documents)).
+   The public entry then has no path into the zone. The document carries no `service` section: the W-Stack fills it
    from a TSA policy the demonstrator does not run, and the W-Stack's `did-configuration.json` is a
    signing request with a body rather than a servable document, so it is not exposed.
 4. **Keys in the zone's OpenBao, under service tokens its bootstrap issues.** Each

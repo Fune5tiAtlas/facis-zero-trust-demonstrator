@@ -1,3 +1,4 @@
+{{- if not .Values.edge.serviceOnly }}
 {{- /*
 The release renews its own OpenBao token (renew-self) once a day, so a zone left without upgrades
 keeps its wallet: the token is periodic (768 h by default) and only the bootstrap's reruns renewed it
@@ -79,3 +80,4 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 1Mi
+{{- end }}

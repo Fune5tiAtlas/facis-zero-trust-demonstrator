@@ -39,6 +39,9 @@ sidecar.istio.io/nativeSidecar: "true"
 {{/* A component's resource name: <release>-<component>. */}}
 {{- define "wallet.component" -}}{{ printf "%s-%s" .Release.Name .component }}{{- end -}}
 
+{{/* The ConfigMap in the edge's namespace that holds the published pair. */}}
+{{- define "wallet.documents" -}}{{ printf "%s-edge-documents" .Release.Name }}{{- end -}}
+
 {{- define "wallet.did" -}}did:web:{{ .Values.tenant.host }}{{- end -}}
 {{- define "wallet.key" -}}{{ .Values.tenant.key | default (printf "wallet-%s" .Values.tenant.id) }}{{- end -}}
 {{- define "wallet.mount" -}}{{ .Values.tenant.transitMount | default (printf "ocm/%s" .Values.tenant.id) }}{{- end -}}
@@ -97,6 +100,30 @@ capabilities:
 {{- if not (regexMatch "^https?://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?$" (.Values.openbao.address | toString)) -}}
 {{- fail "openbao.address must be the key-value store's base URL, http(s)://host[:port], without a path or a trailing slash" -}}
 {{- end -}}
+{{- if not (and (kindIs "string" .Values.edge.namespace) (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (.Values.edge.namespace | toString))) -}}
+{{- fail "edge.namespace must be a namespace name: the edge runs in its own namespace, which exists before the install" -}}
+{{- end -}}
+{{- if eq (.Values.edge.namespace | toString) .Release.Namespace -}}
+{{- fail (printf "edge.namespace must not be the release namespace (%s): the edge runs outside the planes and the mesh, in a namespace without a plane label or sidecar injection" .Release.Namespace) -}}
+{{- end -}}
+{{- /* The release lays a default deny over every pod of the edge's namespace: never a system
+namespace, and never one that carries a plane, a mesh or an admission label. */ -}}
+{{- if or (regexMatch "^(kube-.*|default|istio-.*|spire-.*|cilium.*|gatekeeper-.*|cert-manager|argocd)$" (.Values.edge.namespace | toString)) -}}
+{{- fail (printf "edge.namespace must be a namespace of the edge's own, not a system namespace (%s): the release lays a default deny over every pod in it" .Values.edge.namespace) -}}
+{{- end -}}
+{{- $edgeNamespace := lookup "v1" "Namespace" "" (.Values.edge.namespace | toString) -}}
+{{- if $edgeNamespace -}}
+{{- range $label, $_ := ($edgeNamespace.metadata.labels | default dict) -}}
+{{- if or (hasPrefix "ztd.facis.io/" $label) (hasPrefix "facis.ztd/" $label) (hasPrefix "istio.io/" $label) (eq $label "istio-injection") -}}
+{{- fail (printf "edge.namespace %s carries the label %s: the edge runs outside the planes and the mesh, in a namespace without a plane, mesh or admission label" $.Values.edge.namespace $label) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if not (kindIs "bool" .Values.edge.serviceOnly) -}}{{- fail "edge.serviceOnly must be a boolean, not a string" -}}{{- end -}}
+{{- /* The Service-only step is the first one. On an installed wallet it would remove everything else. */ -}}
+{{- if and .Values.edge.serviceOnly (lookup "apps/v1" "Deployment" .Release.Namespace (printf "%s-signer" .Release.Name)) -}}
+{{- fail (printf "edge.serviceOnly on an installed wallet would remove it: the Deployment %s-signer exists in %s. Upgrade without edge.serviceOnly; to take the wallet down, uninstall the release" .Release.Name .Release.Namespace) -}}
+{{- end -}}
 {{- range $k := list "enabled" "cilium" -}}
 {{- if not (kindIs "bool" (index $.Values.networkPolicy $k)) -}}{{- fail (printf "networkPolicy.%s must be a boolean, not a string" $k) -}}{{- end -}}
 {{- end -}}
@@ -151,6 +178,13 @@ after it, or at most 4-i and an IPv4 tail.
 {{- if not (and (kindIs "map" .Values.networkPolicy.openbaoSelector) .Values.networkPolicy.openbaoSelector) -}}
 {{- fail "networkPolicy.openbaoSelector must be a non-empty label map; an empty selector would admit every pod" -}}
 {{- end -}}
+{{- if not (kindIs "slice" .Values.networkPolicy.edgeIngress.inCluster) -}}{{- fail "networkPolicy.edgeIngress.inCluster must be a list of NetworkPolicyPeer objects" -}}{{- end -}}
+{{- range $peer := .Values.networkPolicy.edgeIngress.inCluster -}}
+{{- if not (and (kindIs "map" $peer) (or (hasKey $peer "podSelector") (hasKey $peer "namespaceSelector")) (not (hasKey $peer "ipBlock"))) -}}{{- fail "networkPolicy.edgeIngress.inCluster entries select pods (podSelector / namespaceSelector); addresses go in edgeIngress.cidrs" -}}{{- end -}}
+{{- range $sel := list "podSelector" "namespaceSelector" -}}
+{{- if hasKey $peer $sel -}}{{- $v := index $peer $sel -}}{{- if not (and (kindIs "map" $v) (or (hasKey $v "matchLabels") (hasKey $v "matchExpressions"))) -}}{{- fail (printf "networkPolicy.edgeIngress.inCluster: %s must hold matchLabels or matchExpressions (an empty selector admits every pod)" $sel) -}}{{- end -}}{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (kindIs "slice" .Values.networkPolicy.issuerEgress.cidrs) -}}{{- fail "networkPolicy.issuerEgress.cidrs must be a list" -}}{{- end -}}
 {{- range $peer := .Values.networkPolicy.issuerEgress.peers -}}
 {{- if not (or (hasKey $peer "podSelector") (hasKey $peer "namespaceSelector") (hasKey $peer "ipBlock")) -}}{{- fail "networkPolicy.issuerEgress.peers entries are NetworkPolicyPeer objects (podSelector / namespaceSelector / ipBlock)" -}}{{- end -}}
@@ -178,8 +212,8 @@ after it, or at most 4-i and an IPv4 tail.
 {{- fail "messaging.prefix must be a NATS subject prefix: dot-separated tokens of lowercase letters, digits and hyphens, no empty token" -}}
 {{- end -}}
 {{- $w := int .Values.hooks.weight -}}
-{{- if or (lt $w 40) (gt $w 59) -}}
-{{- fail "hooks.weight must be inside the platform band, 40 to 59" -}}
+{{- if or (lt $w 40) (gt $w 58) -}}
+{{- fail "hooks.weight must be 40 to 58: the key Job runs at it and the publisher one step later, both inside the platform band (40 to 59)" -}}
 {{- end -}}
 {{- if not (has (.Values.logLevel | toString) (list "debug" "info" "warn" "error")) -}}
 {{- fail "logLevel must be debug, info, warn or error" -}}

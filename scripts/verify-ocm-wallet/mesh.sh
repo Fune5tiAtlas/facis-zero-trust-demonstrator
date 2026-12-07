@@ -16,14 +16,16 @@
 #                  with the ConfigMap put back and the unfinished bootstrap Job deleted, the install's
 #                  Job issues the wallet's token and removes the root token; the running server still
 #                  accepts root generation until one more restart, after which it is refused again
-#   3 lane         ocm-backbone and ocm-wallet install with mesh.enabled: the keyspace and key Jobs
-#                  complete, and every pod of the lane carries the proxy as a native sidecar
-#   4 identity     the did:web document and the JWKS are served over TLS to a caller outside the
-#                  mesh (the node), with the wallet's one key; a caller that presents a mesh identity
-#                  is refused by the edge's sidecar
+#   3 lane         ocm-backbone and ocm-wallet install with mesh.enabled, the wallet's edge Service
+#                  first and alone: the keyspace, key and publisher Jobs complete, and every pod of
+#                  the lane in the management plane carries the proxy as a native sidecar
+#   4 identity     the did:web document and the JWKS, published by the meshed publisher Job, are
+#                  served over TLS to the node, with the wallet's one key; the edge that serves them
+#                  is outside the mesh: its namespace has no plane or injection label, its pod no
+#                  sidecar, and no mesh rule names it
 #   5 calls        the renewal Job renews the token; a credential published on the storage subject
-#                  by the retrieval service's identity is in Cassandra; the edge's identity is
-#                  refused by NATS's sidecar
+#                  by the retrieval service's identity is in Cassandra; the key Job's identity,
+#                  behind the same network rule, is refused by NATS's sidecar
 #   6 LIST         a mesh sidecar answers the HTTP method LIST with 400 and passes GET ?list=true to
 #                  OpenBao: why the signer reaches OpenBao through its translator
 #
@@ -64,6 +66,7 @@ rm -f "$out/verdict.txt" "$out/did.json" "$out/jwks.json" "$out/objects.txt" "$o
 
 cluster=ztd-ocm-wallet-mesh
 mgmt=ztd-mgmt
+edge_ns=ztd-wallet   # the edge's namespace: outside the planes, created here as the zone's owner would
 host=wallet.kind.facis-ztd.local
 CILIUM_VERSION=${CILIUM_VERSION:-1.20.2}
 work="$(mktemp -d)"
@@ -280,40 +283,58 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -su
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout "$work/ca.key" -out "$work/ca.crt" >/dev/null 2>&1
 openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$host" -addext "subjectAltName=DNS:$host" -keyout "$work/t.key" -out "$work/t.csr" >/dev/null 2>&1
 openssl x509 -req -in "$work/t.csr" -CA "$work/ca.crt" -CAkey "$work/ca.key" -CAcreateserial -days 2 -copy_extensions copy -out "$work/t.crt" >/dev/null 2>&1
-k -n "$mgmt" create secret tls ocm-wallet-tls --cert="$work/t.crt" --key="$work/t.key" >/dev/null
+k create namespace "$edge_ns" >/dev/null
 k -n "$mgmt" create configmap ocm-test-ca --from-file=ca.crt="$work/ca.crt" >/dev/null
 cp "$work/ca.crt" "$out/test-ca.crt"; chmod 644 "$out/test-ca.crt"
 docker exec -i "$cluster-control-plane" sh -c 'cat > /root/ocm-test-ca.crt' < "$work/ca.crt"
-if helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n "$mgmt" \
+install_wallet() {
+  helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n "$mgmt" \
      --set images.signer.repository="$(image_repo "$OCM_SIGNER_IMAGE")" --set images.signer.digest="$(image_digest "$OCM_SIGNER_IMAGE")" \
      --set images.vaultPlugin.repository="$(image_repo "$OCM_VAULT_PLUGIN_IMAGE")" --set images.vaultPlugin.digest="$(image_digest "$OCM_VAULT_PLUGIN_IMAGE")" \
      --set images.storage.repository="$(image_repo "$OCM_STORAGE_IMAGE")" --set images.storage.digest="$(image_digest "$OCM_STORAGE_IMAGE")" \
      --set images.retrieval.repository="$(image_repo "$OCM_RETRIEVAL_IMAGE")" --set images.retrieval.digest="$(image_digest "$OCM_RETRIEVAL_IMAGE")" \
      --set images.edge.repository="$(image_repo "$OCM_EDGE_IMAGE")" --set images.edge.digest="$(image_digest "$OCM_EDGE_IMAGE")" \
      --set images.hook.repository="$(image_repo "$OCM_HOOK_IMAGE")" --set images.hook.digest="$(image_digest "$OCM_HOOK_IMAGE")" \
+     --set images.publisher.repository="$(image_repo "$PYTHON_IMAGE")" --set images.publisher.digest="$(image_digest "$PYTHON_IMAGE")" \
      --set retrieval.trustedCAConfigMap=ocm-test-ca --set networkPolicy.cilium=true \
      --set tenant.id=zone-b --set tenant.host="$host" --set openbao.existingSecret=ztd-openbao-ocm-wallet --set edge.tls.existingSecret=ocm-wallet-tls \
-     --set mesh.enabled=true --set trustDomain="$td" --wait --wait-for-jobs --timeout 10m >"$work/wallet.log" 2>&1; then
-  pass "3b ocm-wallet installed under the mesh; $(k -n "$mgmt" logs job/ocm-wallet-key -c key 2>/dev/null | tail -1 || true)"
+     --set mesh.enabled=true --set trustDomain="$td" --wait --wait-for-jobs --timeout 10m "$@"
+}
+# The order on a zone: the edge's Service alone (its address is what the DNS record and the
+# certificate are made for), then the certificate in the edge's namespace, then the wallet.
+if install_wallet --set edge.serviceOnly=true >"$work/wallet-service.log" 2>&1 \
+   && [ -n "$(k -n "$edge_ns" get svc ocm-wallet-edge -o jsonpath='{.spec.clusterIP}' 2>/dev/null)" ] \
+   && [ "$(k -n "$mgmt" get pods,jobs -l app.kubernetes.io/instance=ocm-wallet -o name | wc -l | tr -d ' ' || echo failed)" = 0 ]; then
+  pass "3d with edge.serviceOnly the release holds the edge's Service in $edge_ns and runs nothing in $mgmt: no certificate is needed yet"
+else
+  fail "3d the edge's Service did not install alone:"; tail -5 "$work/wallet-service.log" | sed 's/^/      /' || true
+fi
+k -n "$edge_ns" create secret tls ocm-wallet-tls --cert="$work/t.crt" --key="$work/t.key" >/dev/null
+if install_wallet >"$work/wallet.log" 2>&1; then
+  pass "3b ocm-wallet installed under the mesh; $(k -n "$mgmt" logs job/ocm-wallet-key -c key 2>/dev/null | tail -1 || true); $(k -n "$mgmt" logs job/ocm-wallet-publisher -c publisher 2>/dev/null | tail -1 || true)"
 else
   fail "3b ocm-wallet install failed:"; tail -6 "$work/wallet.log" | sed 's/^/      /' || true; k -n "$mgmt" get pods | sed 's/^/      /' || true
+  k -n "$mgmt" logs job/ocm-wallet-publisher -c publisher --tail=5 2>/dev/null | sed 's/^/      publisher: /' || true
 fi
-# Every pod of the lane, the key Job's completed one included, carries the proxy as a native sidecar
-# (an init container that restarts); the keyspace Job's pod is gone with its hook.
+# Every pod of the lane in the management plane, the key and publisher Jobs' completed ones included,
+# carries the proxy as a native sidecar (an init container that restarts); the keyspace Job's pod is
+# gone with its hook.
 pods=$(k -n "$mgmt" get pods -l app.kubernetes.io/part-of=ocm -o json)
 unmeshed=$(jq -r '[.items[] | select([.spec.initContainers[]? | select(.name == "istio-proxy" and .restartPolicy == "Always")] | length == 0) | .metadata.name] | join(" ")' <<<"$pods")
 running=$(jq -r '[.items[] | select(.status.phase == "Running")] | length' <<<"$pods")
 keydone=$(jq -r '[.items[] | select(.metadata.labels["app.kubernetes.io/component"] == "key" and .status.phase == "Succeeded")] | length' <<<"$pods")
-if [ "$running" = 6 ] && [ "$keydone" = 1 ] && [ -z "$unmeshed" ]; then
-  pass "3c the lane's six running pods and the key Job's completed pod each carry the mesh proxy as a native sidecar"
+pubdone=$(jq -r '[.items[] | select(.metadata.labels["app.kubernetes.io/component"] == "publisher" and .status.phase == "Succeeded")] | length' <<<"$pods")
+if [ "$running" = 5 ] && [ "$keydone" = 1 ] && [ "$pubdone" = 1 ] && [ -z "$unmeshed" ]; then
+  pass "3c the lane's five running pods in $mgmt and the completed pods of the key and publisher Jobs each carry the mesh proxy as a native sidecar"
 else
-  fail "3c $running running pods of the lane, $keydone completed key Job pod; without a native-sidecar proxy: '$unmeshed'"
+  fail "3c $running running pods of the lane in $mgmt, $keydone completed key Job pod, $pubdone completed publisher pod; without a native-sidecar proxy: '$unmeshed'"
 fi
 
 # ---------------------------------------------------------------- 4 identity
 step "4 identity: the document from outside the mesh"
-edge_ip=$(k -n "$mgmt" get svc ocm-wallet-edge -o jsonpath='{.spec.clusterIP}')
-code=000; for _ in $(seq 1 20); do code=$(from_node /.well-known/did.json "$out/did.json"); [ "$code" = 200 ] && [ "$(jq '.verificationMethod | length' "$out/did.json" 2>/dev/null)" = 1 ] && break; sleep 3; done
+edge_ip=$(k -n "$edge_ns" get svc ocm-wallet-edge -o jsonpath='{.spec.clusterIP}')
+# The publisher has written the pair; the kubelet brings it to the edge within its sync period.
+code=000; for _ in $(seq 1 40); do code=$(from_node /.well-known/did.json "$out/did.json"); [ "$code" = 200 ] && [ "$(jq '.verificationMethod | length' "$out/did.json" 2>/dev/null)" = 1 ] && break; sleep 3; done
 if [ "$code" = 200 ] && [ "$(jq -r .id "$out/did.json" 2>/dev/null)" = "did:web:$host" ] && [ "$(jq '.verificationMethod | length' "$out/did.json")" = 1 ]; then
   pass "4a https://$host/.well-known/did.json answers 200 over TLS to a caller without a mesh identity, id did:web:$host, one key ($(jq -r '.verificationMethod[0].publicKeyJwk.kid' "$out/did.json"))"
 else
@@ -329,18 +350,19 @@ else
 fi
 code=$(from_node /v1/sign "$work/null")
 [ "$code" = 404 ] && pass "4c the edge answers 404 for anything but the two documents (/v1/sign)" || fail "4c /v1/sign through the edge: HTTP $code"
-# A caller that presents a mesh identity, here one of the lane's and behind the lane's network rule,
-# is refused by the edge's sidecar: the port's rule admits callers without a mesh identity only.
-t0=$(cluster_now)
-meshed=$(as_identity edge-probe ocm-wallet-retrieval retrieval "$OCM_HOOK_IMAGE" sh -c \
-  "curl -sS -k --max-time 10 --resolve $host:443:$edge_ip -o /dev/null -w 'served %{http_code}' https://$host/.well-known/did.json 2>/dev/null || echo refused")
-denial=$(denials deploy/ocm-wallet-edge "$t0")
-case "$meshed" in
-  pod-not-run) fail "4d the meshed caller's pod never ran (tool failure)" ;;
-  *refused*) if [ "${denial:-0}" -ge 1 ]; then pass "4d a caller that presents a mesh identity (the retrieval service's, through the edge's Service) is refused by the edge's sidecar, which logs the denial during the call"
-             else fail "4d the meshed caller did not reach the edge, but its sidecar logged no denial: not shown to be the mesh"; fi ;;
-  *) fail "4d a meshed caller reached the edge: '$meshed'" ;;
-esac
+# The edge is outside the mesh: its namespace carries no plane or injection label, its pod is the
+# one nginx container without a proxy, an identity label or an account token, and no mesh rule
+# exists in its namespace or names it.
+ns_labels=$(k get namespace "$edge_ns" -o json | jq -r '.metadata.labels | keys | join(" ")')
+edge_pod=$(k -n "$edge_ns" get pod -l app.kubernetes.io/instance=ocm-wallet,app.kubernetes.io/component=edge -o json | jq -c '.items[0] | {containers: [.spec.containers[].name], init: [(.spec.initContainers // [])[].name], automount: .spec.automountServiceAccountToken, identity: (.metadata.labels["spiffe.io/spire-managed-identity"] // "none")}')
+edge_rules=$(k -n "$edge_ns" get authorizationpolicy,peerauthentication -o name | wc -l | tr -d ' ') || edge_rules=failed
+named=$(k get authorizationpolicy -A -o json | jq -r '[.items[] | select((.spec | tostring) | test("ocm-wallet-edge|ztd-wallet")) | .metadata.name] | join(" ")')
+case "$ns_labels" in *istio*|*ztd.facis.io*|*facis.ztd*) ns_ok=no ;; *) ns_ok=yes ;; esac
+if [ "$ns_ok" = yes ] && [ "$edge_pod" = '{"containers":["edge"],"init":[],"automount":false,"identity":"none"}' ] && [ "$edge_rules" = 0 ] && [ -z "$named" ]; then
+  pass "4d the edge is outside the mesh: namespace $edge_ns has the labels [$ns_labels] only, the pod is the one nginx container without a proxy, an identity label or an account token, and no AuthorizationPolicy or PeerAuthentication is in its namespace or names it"
+else
+  fail "4d edge outside the mesh: namespace labels [$ns_labels]; pod $edge_pod; $edge_rules mesh rule(s) in $edge_ns; rules naming it: '$named'"
+fi
 
 # ---------------------------------------------------------------- 5 calls
 step "5 calls between the lane's identities"
@@ -374,13 +396,13 @@ else
   fail "5b credential not found in Cassandra ($pub_log)"; k -n "$mgmt" logs deploy/ocm-wallet-storage -c storage --tail=8 2>/dev/null | cut -c1-240 | sed 's/^/      /' || true
 fi
 t0=$(cluster_now)
-deny_log=$(as_identity nats-deny ocm-wallet-edge retrieval "$NATS_BOX_IMAGE" nats --server nats://ocm-nats:4222 --timeout 8s pub zone-b.storage refused | tail -1)
+deny_log=$(as_identity nats-deny ocm-wallet-key retrieval "$NATS_BOX_IMAGE" nats --server nats://ocm-nats:4222 --timeout 8s pub zone-b.storage refused | tail -1)
 denial=$(denials deploy/ocm-nats "$t0")
 case "$deny_log" in
-  pod-not-run) fail "5c the pod with the edge's identity never ran (tool failure)" ;;
-  *Published*) fail "5c the edge's identity published on NATS: '$deny_log'" ;;
-  *) if [ "${denial:-0}" -ge 1 ]; then pass "5c the edge's identity, behind the same network rule, is refused by NATS's sidecar, which logs the denial during the call (the client reports: ${deny_log:-nothing})"
-     else fail "5c the edge's identity did not publish ('$deny_log'), but NATS's sidecar logged no denial: not shown to be the mesh"; fi ;;
+  pod-not-run) fail "5c the pod with the key Job's identity never ran (tool failure)" ;;
+  *Published*) fail "5c the key Job's identity published on NATS: '$deny_log'" ;;
+  *) if [ "${denial:-0}" -ge 1 ]; then pass "5c the key Job's identity, which is not a caller of NATS, behind the same network rule, is refused by NATS's sidecar, which logs the denial during the call (the client reports: ${deny_log:-nothing})"
+     else fail "5c the key Job's identity did not publish ('$deny_log'), but NATS's sidecar logged no denial: not shown to be the mesh"; fi ;;
 esac
 
 # ---------------------------------------------------------------- 6 LIST
@@ -392,7 +414,7 @@ case "$codes" in
   *) fail "6a LIST and GET through the mesh: '$codes'" ;;
 esac
 
-{ k -n "$mgmt" get pods; echo; k -n "$mgmt" get authorizationpolicy,peerauthentication; echo; k -n istio-system get authorizationpolicy,peerauthentication; echo; TZ=UTC helm list -A | cut -c1-140; } > "$out/objects.txt" 2>&1 || true
+{ k -n "$mgmt" get pods; echo; k -n "$edge_ns" get pods,service,configmap,networkpolicy,ciliumnetworkpolicy,role,rolebinding; echo; k -n "$mgmt" get authorizationpolicy,peerauthentication; echo; k -n istio-system get authorizationpolicy,peerauthentication; echo; TZ=UTC helm list -A | cut -c1-140; } > "$out/objects.txt" 2>&1 || true
 cat > "$out/environment.json" <<JSON
 {
   "kubernetes": "$(k version -o json | jq -r .serverVersion.gitVersion)",
@@ -405,7 +427,7 @@ cat > "$out/environment.json" <<JSON
   "credential": "$cred_id",
   "images": {
     "signer": "$OCM_SIGNER_IMAGE", "vaultPlugin": "$OCM_VAULT_PLUGIN_IMAGE", "storage": "$OCM_STORAGE_IMAGE", "retrieval": "$OCM_RETRIEVAL_IMAGE",
-    "cassandra": "$OCM_CASSANDRA_IMAGE", "nats": "$OCM_NATS_IMAGE", "edge": "$OCM_EDGE_IMAGE", "hook": "$OCM_HOOK_IMAGE", "natsBox": "$NATS_BOX_IMAGE"
+    "cassandra": "$OCM_CASSANDRA_IMAGE", "nats": "$OCM_NATS_IMAGE", "edge": "$OCM_EDGE_IMAGE", "hook": "$OCM_HOOK_IMAGE", "publisher": "$PYTHON_IMAGE", "natsBox": "$NATS_BOX_IMAGE"
   }
 }
 JSON

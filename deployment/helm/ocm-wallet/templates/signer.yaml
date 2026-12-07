@@ -37,6 +37,7 @@ server {
   }
 }
 {{- end -}}
+{{- if not .Values.edge.serviceOnly }}
 {{- $c := dict "Release" .Release "Values" .Values "Chart" .Chart "component" "signer" -}}
 ---
 apiVersion: v1
@@ -54,7 +55,7 @@ spec:
     - name: http
       port: 8080
       targetPort: http
-      # Opaque to a mesh sidecar: the edge forwards the tenant's host name as the Host header, which
+      # Opaque to a mesh sidecar: the publisher Job sends the tenant's host name as the Host header, which
       # names no route of the mesh, and a caller's sidecar would send such a request on in the clear.
       appProtocol: tcp
     - name: crypto
@@ -230,3 +231,4 @@ spec:
             medium: Memory
             sizeLimit: 16Mi
       {{- end }}
+{{- end }}

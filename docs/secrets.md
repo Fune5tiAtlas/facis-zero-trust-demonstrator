@@ -241,10 +241,21 @@ out before step 4, revoke the token (`bao token revoke -self` with it), remove `
 the Secret, take the line out of the ConfigMap, and restart and unseal the server.
 
 `scripts/verify-ocm-wallet/mesh.sh` runs the five steps on a kind zone with their checks, by way of
-the refused install of step 3 ([record](evidences/ocm-wallet-mesh-kind-2026-12-04/README.md)); the
+the refused install of step 3 ([record](evidences/ocm-wallet-mesh-kind-2026-12-05/README.md)); the
 back-out is not part of that run. The participant zones
 have run their recoveries so far with the reviewed procedure named under
 [Kubernetes auth](#kubernetes-auth), which makes the same listener change.
+
+On a participant zone the wallet's token is not issued by these five steps, which put a root token
+into the bootstrap Secret: that procedure's script has a mode for it,
+`openbao_recover.py run --approved-zone-b-recovery --wallet-service-token` (the script is kept on the
+recovery's own branch and is reviewed there before each use; it is not part of this tree). A temporary
+administrator creates the two engines, the policy and the token and writes the Secret
+`ztd-openbao-ocm-wallet` with the hash this chart renders for the zone file's entry, checks and
+renews the token, and is revoked; the release's next upgrade finds the Secret's hash equal to its
+own and issues nothing. The mode refuses names that exist and removes what it created when it
+fails. It is bound to one name and mount (`ocm-wallet`, `ocm/zone-b`): the zone file's entry must
+be the same.
 
 **Removing an entry.** Deleting an entry from `openbaoServiceTokens` does not revoke its token or
 delete its policy, engines or Secret (the chart cannot without the root token). Decommission by hand

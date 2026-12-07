@@ -6,8 +6,8 @@ Installed once per zone into the management-plane namespace the [umbrella chart]
 laid down, before the first [`ocm-wallet`](../ocm-wallet/README.md) release. The design and the
 proof are in [OCM wallet](../../../docs/ocm-wallet.md).
 
-Not on a participant zone yet: the wallet's edge first moves out of the management-plane
-namespace ([OCM wallet, open points](../../../docs/ocm-wallet.md#open-points)).
+Not on a participant zone yet: the lane's first install is zone B's
+([OCM wallet, installing on a zone](../../../docs/ocm-wallet.md#installing-on-a-zone)).
 
 ```bash
 helm upgrade --install ocm-backbone deployment/helm/ocm-backbone -n ztd-mgmt \

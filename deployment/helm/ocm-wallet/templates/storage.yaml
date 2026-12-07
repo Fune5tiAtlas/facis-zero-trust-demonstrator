@@ -1,3 +1,4 @@
+{{- if not .Values.edge.serviceOnly }}
 {{- /*
 The credential storage service: the wallet's store in the zone's Cassandra, its tables created by
 its own migrations at start (the keyspace is ocm-backbone's), store requests from NATS and the
@@ -135,3 +136,4 @@ spec:
             {{- toYaml .Values.resources.storage | nindent 12 }}
           securityContext:
             {{- include "wallet.containerSecurity" . | nindent 12 }}
+{{- end }}

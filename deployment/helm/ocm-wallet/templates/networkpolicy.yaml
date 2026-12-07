@@ -1,12 +1,12 @@
-{{- if .Values.networkPolicy.enabled }}
+{{- if and .Values.networkPolicy.enabled (not .Values.edge.serviceOnly) }}
 {{- $signer := dict "Release" .Release "component" "signer" -}}
 {{- $storage := dict "Release" .Release "component" "storage" -}}
 {{- $retrieval := dict "Release" .Release "component" "retrieval" -}}
-{{- $edge := dict "Release" .Release "component" "edge" -}}
+{{- $publisher := dict "Release" .Release "component" "publisher" -}}
 {{- $key := dict "Release" .Release "component" "key" -}}
 {{- $renew := dict "Release" .Release "component" "renew" -}}
 ---
-# The signer's pod: its HTTP from the edge and the retrieval service, its engine from the storage
+# The signer's pod: its HTTP from the publisher Job and the retrieval service, its engine from the storage
 # service; out to OpenBao, NATS and the resolver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -24,7 +24,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "wallet.selector" $edge | nindent 14 }}
+              {{- include "wallet.selector" $publisher | nindent 14 }}
         - podSelector:
             matchLabels:
               {{- include "wallet.selector" $retrieval | nindent 14 }}
@@ -187,41 +187,30 @@ spec:
         - { port: 443, protocol: TCP }
     {{- end }}
 ---
-# The edge: TLS from the world, out to the signer and the resolver only.
+# The publisher Job: out to OpenBao (the engine's public keys), the signer (the two documents) and
+# the resolver, in from nobody. Its update of the edge's ConfigMap goes to the Kubernetes API: with
+# Cilium by the policy below, with another CNI through the umbrella's networkPolicy.kubeApi lane.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "wallet.component" $edge }}
+  name: {{ include "wallet.component" $publisher }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "wallet.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "wallet.selector" $edge | nindent 6 }}
+      {{- include "wallet.selector" $publisher | nindent 6 }}
   policyTypes: [Ingress, Egress]
-  ingress:
-    # The lane's pods of this namespace, which resolve DIDs in-cluster, and, for a zone that narrows
-    # the world, its CIDRs (an ipBlock never matches a Cilium-managed pod).
-    - from:
-        {{- range .Values.networkPolicy.edgeIngress.cidrs }}
-        - ipBlock: { cidr: {{ . | quote }} }
-        {{- end }}
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/part-of: ocm
-      ports:
-        - { port: 8443, protocol: TCP }
-    {{- if and (not .Values.networkPolicy.edgeIngress.cidrs) (not .Values.networkPolicy.cilium) }}
-    # The world, on a CNI other than Cilium: a NetworkPolicy can name it only by address, which no
-    # policy of the lane carries, so the rule names the port and no peer. That admits every source,
-    # pods included, as an any-address ipBlock does on such a CNI. With Cilium the world is admitted
-    # by entity, below, and no pod outside the lane is.
-    - ports:
-        - { port: 8443, protocol: TCP }
-    {{- end }}
+  ingress: []
   egress:
     {{- include "wallet.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.openbaoSelector | nindent 14 }}
+      ports:
+        - { port: 8200, protocol: TCP }
     - to:
         - podSelector:
             matchLabels:
@@ -230,40 +219,22 @@ spec:
         - { port: 8080, protocol: TCP }
 {{- if .Values.networkPolicy.cilium }}
 ---
-# With Cilium the world is an entity, not an address, and so are the cluster's nodes: a request a
-# LoadBalancer or NodePort lands on another node arrives source-translated to that node. This
-# admits the TLS port from the node entities, and from the world when edgeIngress.cidrs is empty,
-# the default; a zone that narrows the world gets its CIDRs here instead of the world entity
-# (Cilium policies are additive).
+# Under Cilium a NetworkPolicy ipBlock does not select the API server (Cilium treats it as the
+# kube-apiserver entity, not as an address), so the publisher's lane to it is a Cilium policy to
+# that entity, for this Job's pods only.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: {{ include "wallet.component" $edge }}
+  name: {{ printf "%s-kube-api" (include "wallet.component" $publisher) }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "wallet.labels" . | nindent 4 }}
 spec:
   endpointSelector:
     matchLabels:
-      {{- include "wallet.selector" $edge | nindent 6 }}
-  ingress:
-    - fromEntities: [remote-node, host]
-      toPorts:
-        - ports:
-            - { port: "8443", protocol: TCP }
-    {{- if not .Values.networkPolicy.edgeIngress.cidrs }}
-    - fromEntities: [world]
-      toPorts:
-        - ports:
-            - { port: "8443", protocol: TCP }
-    {{- else }}
-    - fromCIDRSet:
-        {{- range .Values.networkPolicy.edgeIngress.cidrs }}
-        - cidr: {{ . | quote }}
-        {{- end }}
-      toPorts:
-        - ports:
-            - { port: "8443", protocol: TCP }
-    {{- end }}
+      {{- include "wallet.selector" $publisher | nindent 6 }}
+  egress:
+    - toEntities:
+        - kube-apiserver
 {{- end }}
 {{- end }}

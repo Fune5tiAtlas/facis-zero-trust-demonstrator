@@ -1,5 +1,9 @@
 # The OCM wallet lane under a zone's mesh, on kind
 
+Superseded by the [record of 5 December](../ocm-wallet-mesh-kind-2026-12-05/README.md): the edge has
+since left the management plane and the mesh, so cases 4d and 5c below describe a design that is
+no longer the chart's.
+
 Run of 2026-12-04 on a workstation (Docker 28.5.1 on arm64), ending 19:48 UTC:
 `scripts/verify-ocm-wallet/mesh.sh`, from the working tree this record was committed with. 18 cases,
 all passed ([`verdict.txt`](verdict.txt), [`cases.md`](cases.md)).

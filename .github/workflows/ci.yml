@@ -221,6 +221,9 @@ jobs:
       - name: Run the train-writer's HTTP probes (whole-request timeout, write deadline)
         run: python3 scripts/train-writer/http_probe_test.py
 
+      - name: Run the wallet publisher's cases (what it checks before it writes)
+        run: python3 scripts/verify-ocm-wallet/publish_test.py
+
   # The TRAIN resolution at the handshake: the gateway's resolver (internal/trainresolve) through
   # its probe, against the publisher's entries in the TSPA stand-in and the resolver stand-in that
   # answers the TCR's API over them; one case per outcome a verdict can have (accepted, cache,

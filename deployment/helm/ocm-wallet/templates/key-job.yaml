@@ -1,3 +1,4 @@
+{{- if not .Values.edge.serviceOnly }}
 {{- /*
 The tenant's key: created in its transit engine once the release's pods are up (post-install and
 post-upgrade, platform band: a pre-install hook would run before the ServiceAccount and the policy
@@ -97,3 +98,4 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+{{- end }}
