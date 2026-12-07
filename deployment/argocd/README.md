@@ -235,7 +235,8 @@ zone that read the package goes back to Git.
   `registry` and `every-address` under a lane whose DNS rule misses the port the DNS pods listen
   on; and they fail on `other-host` once a second policy opens another host to the puller's labels.
   `CNI=cilium LANE_CASES_OUT=<dir> scripts/argocd/kind-e2e.sh` runs the same cases where the puller
-  itself has read a package through the lane. Neither is run by CI.
+  itself has read a package through the lane. Neither is run by CI
+  ([record](../../docs/evidences/policy-puller-lane-cases-kind-2026-12-07/README.md)).
 - `go test ./cmd/policypuller`: the puller against a registry and an API server in the test: a
   verified package applied, one already followed not written again, another key's signature, no
   signature, an older package, a missing `created`, a manifest that is not a policy package and an
