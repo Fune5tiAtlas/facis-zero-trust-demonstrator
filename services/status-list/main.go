@@ -128,20 +128,21 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		_ = json.NewEncoder(stdout).Encode(map[string]any{o.issuer: map[string]any{"keys": []jose.JWK{jwk}}})
 		return 0
 	}
-	key, err := kv.LatestKey(ctx, o.signingKey)
-	if err == nil {
-		key, err = pin(ctx, kv, o, key)
-	}
-	if err != nil {
-		log.Error("signing key not available", "err", err)
-		return 1
-	}
 	writers, err := meshcaller.NewXFCC(o.writers)
 	if err != nil {
 		log.Error("writers", "err", err)
 		return 2
 	}
-	s := &server{kv: kv, key: key, kid: kidOf(key), issuer: o.issuer, base: strings.TrimRight(o.publicBase, "/"),
+	// The key is resolved on first use, not here: on a fresh install the server starts before the
+	// init Job created it, and reports not ready (and answers 503) until it exists.
+	resolve := func(ctx context.Context) (transit.KeyVersion, error) {
+		k, err := kv.LatestKey(ctx, o.signingKey)
+		if err != nil {
+			return transit.KeyVersion{}, err
+		}
+		return pin(ctx, kv, o, k)
+	}
+	s := &server{kv: kv, resolve: resolve, issuer: o.issuer, base: strings.TrimRight(o.publicBase, "/"),
 		lists: o.lists, writers: writers, log: log, now: time.Now}
 	return serve(ctx, o, s)
 }
@@ -170,7 +171,7 @@ func serve(ctx context.Context, o options, s *server) int {
 	errs := make(chan error, 2)
 	go func() { errs <- api.ListenAndServe() }()
 	go func() { errs <- ops.ListenAndServe() }()
-	s.log.Info("status-list serving", "addr", o.addr, "kid", s.kid, "lists", len(s.lists))
+	s.log.Info("status-list serving", "addr", o.addr, "lists", len(s.lists))
 	code := 0
 	select {
 	case <-ctx.Done():

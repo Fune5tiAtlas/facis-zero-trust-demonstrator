@@ -9,8 +9,10 @@ as a Job. It is demonstration issuance, not OCM W-Stack issuance, and the public
 ## The issuer
 
 - A transit key in the zone's OpenBao (`openbao.signingKey`, default `demonstrator-issuer`), created
-  `ecdsa-p256` and not exportable if missing. The Job pins the latest version for one run; the kid is
-  `<name>-v<version>`.
+  `ecdsa-p256` and not exportable if missing. The version is `openbao.keyVersion` (`--key-version`; 0 = the
+  latest for that run), the same setting as the status list's: with a pinned version a rotation of the key
+  does not make the next run reissue the credential under a version the list and the verifier do not use.
+  The kid is `<name>-v<version>`; issuance, `issuer-key` and the keep check all use that version.
 - `seed-credential issuer-key` prints `{"<issuer>": {"keys": [<JWK with kid>]}}`, the trust-set entry for
   the verification service's issuer-keys file. On zone A that file and a pinned FIXTURE trust list naming
   the issuer are the verifier's trust (a declared limit), not TRAIN.

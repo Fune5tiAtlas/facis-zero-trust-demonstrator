@@ -12,6 +12,10 @@ openbao:
   existingSecret: ""  # Secret with the token in tokenKey; the token needs the transit key's create/read/sign
   tokenKey: openbao-token
   signingKey: demonstrator-issuer
+  # Pins the issuer key's version, as status-list's openbao.keyVersion (0: the latest). Set both from
+  # one zone setting: a rotation then cannot move the credential off the version the list and the
+  # verifier's issuer-keys file use.
+  keyVersion: 0
 
 # The demonstrator issuer and the credential it issues.
 issuer: ""            # e.g. https://issuer.zone-a.trust.facis.cloud

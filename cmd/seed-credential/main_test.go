@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/sdjwt/sdjwtfixture"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/statuslist"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/statuslist/statuslistfixture"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/transit"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient/fixtureholder"
 )
 
@@ -199,3 +201,35 @@ func TestParseRequiresTheSeedInputs(t *testing.T) {
 type discard struct{}
 
 func (*discard) Write(p []byte) (int, error) { return len(p), nil }
+
+// TestPinnedVersionSurvivesRotation: the transit key rotated to v2 while the status list and the
+// verifier's issuer-keys stay on v1. With --key-version 1 the rerun selects v1 again and keeps the v1
+// credential; unpinned it would select v2 and reissue.
+func TestPinnedVersionSurvivesRotation(t *testing.T) {
+	latest := transit.KeyVersion{Name: "demonstrator-issuer", Version: 2}
+	if k, err := pinVersion(latest, 1); err != nil || k.Version != 1 || k.Name != latest.Name {
+		t.Fatalf("pinned to 1 after rotation: %+v %v", k, err)
+	}
+	if k, _ := pinVersion(latest, 0); k.Version != 2 {
+		t.Fatalf("unpinned: %+v, want the latest", k)
+	}
+	if _, err := pinVersion(latest, 3); err == nil {
+		t.Fatal("a version the key does not have was accepted")
+	}
+	v1, _ := testIssuer(t) // kid demonstrator-issuer-v1: the v1 key the pinned run selects again
+	o := testOptions("https://status.zone-a.test/lists/participant.jwt")
+	store := &memSecret{}
+	ctx, now := context.Background(), time.Now()
+	if a, err := seed(ctx, o, v1, store, now); err != nil || a != "issued" {
+		t.Fatalf("first run: %q %v", a, err)
+	}
+	if a, err := seed(ctx, o, v1, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != 1 {
+		t.Fatalf("rerun after rotation, pinned: %q %v, %d writes", a, err, store.writes)
+	}
+	o.keyVersion = 1
+	if _, err := parse("issue", []string{"--openbao-url=http://b:8200", "--openbao-token-file=/t", "--signing-key=demonstrator-issuer",
+		"--issuer=https://issuer.zone-a.test", "--key-version=1", "--jti=j", "--status-uri=http://s/l.jwt", "--namespace=n",
+		"--secret=s"}, func(string) string { return "" }, io.Discard); err != nil {
+		t.Fatalf("--key-version not parsed: %v", err)
+	}
+}

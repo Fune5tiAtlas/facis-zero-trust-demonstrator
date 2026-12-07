@@ -231,3 +231,51 @@ func TestCheckAndSetRetriesThenGivesUp(t *testing.T) {
 		t.Fatalf("write after %d conflicts: %d, want 409 and no change", casAttempts, got)
 	}
 }
+
+// TestStartsBeforeTheKeyExists is the fresh install: the server starts before the init Job created
+// the signing key, is not ready and answers 503, then serves once the key exists.
+func TestStartsBeforeTheKeyExists(t *testing.T) {
+	kv := newFakeVault(t)
+	if err := initList(context.Background(), kv, "participant", 16); err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	exists := false
+	writers, _ := meshcaller.NewXFCC([]string{writer})
+	s := &server{kv: kv, issuer: issuer, base: base, lists: map[string]int{"participant": 16}, writers: writers,
+		log: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now,
+		resolve: func(context.Context) (transit.KeyVersion, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			if !exists {
+				return transit.KeyVersion{}, transit.ErrNotFound
+			}
+			return transit.KeyVersion{Name: "demonstrator-issuer", Version: 1}, nil
+		}}
+	api, ops := httptest.NewServer(s.routes()), httptest.NewServer(s.opsRoutes())
+	t.Cleanup(api.Close)
+	t.Cleanup(ops.Close)
+	status := func(url string) int {
+		resp, err := http.Get(url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode
+	}
+	if got := status(ops.URL + "/readyz"); got != http.StatusServiceUnavailable {
+		t.Fatalf("ready before the key exists: %d", got)
+	}
+	if got := status(api.URL + "/lists/participant.jwt"); got != http.StatusServiceUnavailable {
+		t.Fatalf("list served before the key exists: %d", got)
+	}
+	mu.Lock()
+	exists = true
+	mu.Unlock()
+	if got := status(ops.URL + "/readyz"); got != http.StatusOK {
+		t.Fatalf("not ready once the key exists: %d", got)
+	}
+	if got := status(api.URL + "/lists/participant.jwt"); got != http.StatusOK {
+		t.Fatalf("list not served once the key exists: %d", got)
+	}
+}

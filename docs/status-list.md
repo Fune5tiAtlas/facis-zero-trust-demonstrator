@@ -28,12 +28,16 @@ names and what the verification service's `statusPrefixes` admits.
 ## Keys and state
 
 - The signing key is a transit key (`openbao.signingKey`, default `demonstrator-issuer`); its version is
-  pinned at start (`openbao.keyVersion`, 0 = the latest then), and the `kid` is `<name>-v<version>`.
+  pinned (`openbao.keyVersion`, 0 = the latest when the server first finds it), and the `kid` is
+  `<name>-v<version>`. Pin the same version in the seed credential's chart. The server resolves the key on
+  first use: until it exists it is not ready and answers 503, it does not exit.
   `status-list issuer-key` prints `{"<issuer>": {"keys": [<JWK>]}}` for the verifier's issuer-keys file.
 - Each list's entries are kept in OpenBao KV v2 at `status-list/<name>` and written check-and-set, so
   replicas and restarts agree. A write is acknowledged only after OpenBao accepted it.
 - `status-list init --list NAME --size N` creates a list's state, every entry 0, with a create-only write;
-  it refuses an existing list. The chart's `post-install,post-upgrade` hook runs it with `--keep-existing`:
+  it refuses an existing list. The chart's `pre-install,pre-upgrade` hook runs it with `--keep-existing`
+  (before the server, which cannot become ready without the key; its account and network policy are hooks
+  one weight earlier, since the release's own resources do not exist yet):
   an existing list of the same size is kept (its entries are the scenario's state), one of another size
   fails the hook. The hook also creates the signing key if missing and prints the issuer key to its log.
 

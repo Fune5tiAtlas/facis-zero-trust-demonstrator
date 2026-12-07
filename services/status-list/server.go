@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/meshcaller"
@@ -90,7 +91,11 @@ func initList(ctx context.Context, kv vault, name string, size int) error {
 }
 
 type server struct {
-	kv      vault
+	kv vault
+	// resolve finds the signing key (latest or pinned version) when it is not known yet: the server
+	// starts before the init Job has created the key, and is not ready until it exists.
+	resolve func(context.Context) (transit.KeyVersion, error)
+	mu      sync.Mutex
 	key     transit.KeyVersion
 	kid     string
 	issuer  string
@@ -114,13 +119,35 @@ func (s *server) opsRoutes() http.Handler {
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		if _, err := s.kv.PublicKey(ctx, s.key); err != nil {
+		key, _, err := s.signingKey(ctx)
+		if err == nil {
+			_, err = s.kv.PublicKey(ctx, key)
+		}
+		if err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)
 	})
 	return mux
+}
+
+// signingKey returns the key once it is known, resolving it on first use.
+func (s *server) signingKey(ctx context.Context) (transit.KeyVersion, string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.kid == "" {
+		if s.resolve == nil {
+			return transit.KeyVersion{}, "", errors.New("status-list: no signing key")
+		}
+		k, err := s.resolve(ctx)
+		if err != nil {
+			return transit.KeyVersion{}, "", err
+		}
+		s.key, s.kid = k, kidOf(k)
+		s.log.InfoContext(ctx, "signing key resolved", "kid", s.kid)
+	}
+	return s.key, s.kid, nil
 }
 
 func (s *server) uri(name string) string { return s.base + "/lists/" + name + ".jwt" }
@@ -143,10 +170,16 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 			set[i] = statuslist.Invalid
 		}
 	}
+	key, kid, err := s.signingKey(r.Context())
+	if err != nil {
+		s.log.ErrorContext(r.Context(), "signing key not available", "err", err)
+		answer(w, http.StatusServiceUnavailable, map[string]string{"error": "signer unavailable"})
+		return
+	}
 	now := s.now()
 	jwt, err := statuslistfixture.Sign(r.Context(), statuslistfixture.Options{
-		Signer: func(ctx context.Context, in []byte) ([]byte, error) { return s.kv.Sign(ctx, s.key, in) },
-		Kid:    s.kid, Issuer: s.issuer, Subject: s.uri(name), Bits: 1, Size: st.Size, Set: set,
+		Signer: func(ctx context.Context, in []byte) ([]byte, error) { return s.kv.Sign(ctx, key, in) },
+		Kid:    kid, Issuer: s.issuer, Subject: s.uri(name), Bits: 1, Size: st.Size, Set: set,
 		IssuedAt: now, ExpiresAt: now.Add(listLifetime), TTL: listTTL,
 	})
 	if err != nil {

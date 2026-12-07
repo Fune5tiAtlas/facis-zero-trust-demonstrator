@@ -45,6 +45,7 @@ flags (each defaults to SEED_CREDENTIAL_<NAME>):
   --openbao-url URL           OpenBao, http(s)://host[:port]
   --openbao-token-file PATH   file holding the OpenBao token, read on every call
   --signing-key NAME          transit key of the demonstrator issuer (created if missing)
+  --key-version N             pin that key version, as the status list's --key-version (default 0: the latest)
   --issuer URI                iss of the credential
   --vct URI                   credential type (default the participant type)
   --jti ID                    the credential's stable id
@@ -70,7 +71,7 @@ const (
 type options struct {
 	openBaoURL, openBaoTokenFile, signingKey, issuer, vct, jti, organisation, statusURI string
 	namespace, secret, credentialKey, holderKeyKey                                      string
-	statusIndex                                                                         int
+	statusIndex, keyVersion                                                             int
 	validity, minRemaining                                                              time.Duration
 	rotate                                                                              bool
 }
@@ -97,9 +98,14 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		log.Error("openbao", "err", err)
 		return 1
 	}
-	key, err := kv.EnsureKey(ctx, o.signingKey)
+	latest, err := kv.EnsureKey(ctx, o.signingKey)
 	if err != nil {
 		log.Error("issuer key not available", "err", err)
+		return 1
+	}
+	key, err := pinVersion(latest, o.keyVersion)
+	if err != nil {
+		log.Error("issuer key version", "err", err)
 		return 1
 	}
 	pub, err := kv.PublicKey(ctx, key)
@@ -128,6 +134,20 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	log.Info("seeded credential", "action", action, "issuer", o.issuer, "kid", iss.kid, "jti", o.jti,
 		"status_uri", o.statusURI, "status_index", o.statusIndex, "secret", o.namespace+"/"+o.secret)
 	return 0
+}
+
+// pinVersion is the key version to issue, export and check with: the latest, or the one --key-version
+// pins, so a rotation of the transit key does not move the credential off the version the status list
+// and the verifier's issuer-keys file are pinned to. A pinned version the key does not have yet is an
+// error; one it has is read back (PublicKey) by the caller.
+func pinVersion(latest transit.KeyVersion, pinned int) (transit.KeyVersion, error) {
+	if pinned == 0 {
+		return latest, nil
+	}
+	if pinned > latest.Version {
+		return transit.KeyVersion{}, fmt.Errorf("--key-version %d is newer than the key's latest %d", pinned, latest.Version)
+	}
+	return transit.KeyVersion{Name: latest.Name, Version: pinned}, nil
 }
 
 // issuer is the demonstrator issuer: its name, the pinned key version's kid and public key, and
@@ -225,10 +245,11 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		return fallback
 	}
 	var o options
-	var index, validity, remaining, rotate string
+	var index, validity, remaining, rotate, version string
 	fs.StringVar(&o.openBaoURL, "openbao-url", def("openbao-url", ""), "")
 	fs.StringVar(&o.openBaoTokenFile, "openbao-token-file", def("openbao-token-file", ""), "")
 	fs.StringVar(&o.signingKey, "signing-key", def("signing-key", ""), "")
+	fs.StringVar(&version, "key-version", def("key-version", "0"), "")
 	fs.StringVar(&o.issuer, "issuer", def("issuer", ""), "")
 	fs.StringVar(&o.vct, "vct", def("vct", defaultVCT), "")
 	fs.StringVar(&o.jti, "jti", def("jti", ""), "")
@@ -247,6 +268,9 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	}
 	if _, err := fmt.Sscanf(index, "%d", &o.statusIndex); err != nil || o.statusIndex < 0 {
 		return o, errors.New("--status-index must be a non-negative integer")
+	}
+	if _, err := fmt.Sscanf(version, "%d", &o.keyVersion); err != nil || o.keyVersion < 0 {
+		return o, errors.New("--key-version must be a non-negative integer")
 	}
 	var err error
 	if o.validity, err = time.ParseDuration(validity); err != nil || o.validity <= 0 {

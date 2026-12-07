@@ -105,6 +105,7 @@ spec:
             - {name: SEED_CREDENTIAL_OPENBAO_URL, value: {{ .Values.openbao.address | quote }}}
             - {name: SEED_CREDENTIAL_OPENBAO_TOKEN_FILE, value: {{ printf "/openbao/%s" .Values.openbao.tokenKey | quote }}}
             - {name: SEED_CREDENTIAL_SIGNING_KEY, value: {{ .Values.openbao.signingKey | quote }}}
+            - {name: SEED_CREDENTIAL_KEY_VERSION, value: {{ .Values.openbao.keyVersion | quote }}}
             - {name: SEED_CREDENTIAL_ISSUER, value: {{ .Values.issuer | quote }}}
             - {name: SEED_CREDENTIAL_VCT, value: {{ .Values.credential.vct | quote }}}
             - {name: SEED_CREDENTIAL_JTI, value: {{ .Values.credential.jti | quote }}}

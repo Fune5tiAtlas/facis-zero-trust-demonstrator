@@ -6,6 +6,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 
 {{/* Fail early on values the Job cannot run with. */}}
 {{- define "seed-credential.validate" -}}
+{{- if not (regexMatch "^[0-9]+$" (.Values.openbao.keyVersion | toString)) -}}
+{{- fail "openbao.keyVersion must be a non-negative integer" -}}
+{{- end -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.image.digest | toString)) -}}
 {{- fail "image.digest must be a sha256 digest; the Job runs by digest only" -}}
 {{- end -}}
