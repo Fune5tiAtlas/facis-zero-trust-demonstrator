@@ -73,6 +73,10 @@ identity:
 # that reaches another workload under this name refuses it.
 mesh:
   trustDomain: ""
+  # The zone's OpenBao server pods, which the service's identity is admitted to on 8200.
+  openbaoSelector:
+    app.kubernetes.io/name: openbao
+    component: server
 
 networkPolicy:
   enabled: false
