@@ -10,6 +10,7 @@ asks it.
 | File | Purpose |
 |---|---|
 | `fake_tcr.py` | `POST /tcr/v1/resolve` and `GET /actuator/health` as upstream's resolver answers them, with the trust list read live from a TSPA (`--tspa`); pointers resolved through DNS (`--dns-server`, the PTR at `_scheme._trust.<pointer>`) or given (`--pointer DOMAIN=FRAMEWORK`); `--vc-unverified` and `--fail STATUS` induce the outcomes a verifier must refuse; `--bind` listens beyond loopback (`0.0.0.0` when run as a pod) |
+| `../verify-atls-gateway/verify.sh` | runs the stand-in as a pod beside the gateways of two zones, for the check inside real handshakes |
 | `resolve_test.sh` | the fast cases, in seconds and without a cluster: the TSPA stand-in of the publisher, the publisher writing and pruning real entries, this stand-in over it, and the probe (`cmd/train-resolve-probe`) verifying peers against them |
 | `zone-read.sh` | the read side on a live zone: the zone's own resolver (`ztd-tcr`) asked, through a port-forward and the probe with the DID configuration check required, for the peer zone's gateway; the expected value is the peer's committed measurement record; accepted, from the cache, mismatch, no measurement, unpublished, unknown zone. Reads only |
 

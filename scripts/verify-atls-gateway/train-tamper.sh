@@ -6,7 +6,9 @@
 #
 #   resolver   the TSPA and TCR stand-ins (scripts/train-publish/fake_tspa.py,
 #              scripts/train-resolve/fake_tcr.py) as one pod, ztd-mgmt/tcr in zone A, under the
-#              umbrella lane atls-gateway-to-tcr's labels and account; nothing of the zones' own TRAIN
+#              umbrella lane atls-gateway-to-tcr's labels and account; nothing of the zones' own TRAIN.
+#              A kept run that already carries the `train` block has its own resolver in each zone
+#              (deploy/ztd-tcr): zone A's is removed first, zone B's stays and holds zone A's gateway
 #   baseline   zone B's gateway measurement, `attestation-provision record` over
 #              deployment/attestation/zone-b.json (the TemplateHash), published by
 #              scripts/train-publish/publish.sh through a port-forward
@@ -26,6 +28,12 @@
 #   scripts/verify-atls-gateway/train-tamper.sh --out DIR
 #       DIR is the kept run's directory (its kubeconfig-a/b, zone-a.yaml, environment.json); the records
 #       go to DIR/train-tamper/. TTL (default 10) is the gateway's cache window in seconds.
+#
+# Only for the kept kind clusters. Before anything is written or changed the script refuses (125) unless
+# DIR is a verify-atls-gateway run's and, for each zone, kubeconfig-<zone> has the context
+# kind-ztd-atls-<zone> and every node the API server lists is that kind cluster's (its provider ID). It
+# refuses too when a resolver named ztd-tcr is managed by Helm: that one is a zone's own
+# (deployment/helm/tcr), under the label this scenario's pod carries, and not this script's to remove.
 #
 # Needs kubectl, helm 4, jq, go, curl, openssl, python3 with PyYAML, sha256sum. Leaves zone A's gateway
 # with the train block on and the stand-in pod running; the clusters are the caller's to remove.
@@ -53,6 +61,32 @@ dir=$(cd "$dir" && pwd)
 out=$dir/train-tamper
 [ ! -e "$out" ] || die "$out exists"
 for tool in kubectl helm jq go curl openssl python3 sha256sum; do command -v "$tool" >/dev/null || die "$tool is required"; done
+k() { local z=$1; shift; kubectl --kubeconfig "$dir/kubeconfig-$z" "$@"; }
+
+# --- 0. refuse to touch what is not a kept run ------------------------------------------------------------
+# Nothing is written and nothing is changed before this holds, and what cannot be read is refused.
+[ "$(jq -r '.proof // empty' "$dir/environment.json" 2>/dev/null)" = verify-atls-gateway ] \
+  || die "refused: $dir/environment.json is not a verify-atls-gateway run's"
+for z in a b; do
+  cluster=ztd-atls-$z
+  context=$(k "$z" config current-context 2>/dev/null) || context=""
+  [ "$context" = "kind-$cluster" ] || die "refused: kubeconfig-$z has the context '${context:-none}', not kind-$cluster"
+  nodes=$(k "$z" get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.providerID}{"\n"}{end}' 2>/dev/null) \
+    && [ -n "$nodes" ] || die "refused: zone $z's nodes could not be read through kubeconfig-$z"
+  while read -r node id; do
+    [[ "$id" =~ ^kind://[a-z]+/$cluster/ ]] \
+      || die "refused: kubeconfig-$z reaches the node $node (provider ID '${id:-none}'), not one of kind cluster $cluster"
+  done <<<"$nodes"
+  # The kept run's own resolver is applied by kubectl; one that Helm manages is a zone's (deployment/helm/tcr).
+  owner=$(k "$z" -n ztd-mgmt get deployment ztd-tcr --ignore-not-found \
+    -o jsonpath='{.metadata.labels.app\.kubernetes\.io/managed-by}{.metadata.annotations.meta\.helm\.sh/release-name}' 2>/dev/null) \
+    || die "refused: zone $z's resolver could not be read"
+  [ -z "$owner" ] || die "refused: zone $z's ztd-mgmt/ztd-tcr is managed by Helm ($owner)"
+  releases=$(k "$z" get secrets --all-namespaces -l owner=helm,name=ztd-tcr -o name 2>/dev/null) \
+    || die "refused: zone $z's Helm releases could not be read"
+  [ -z "$releases" ] || die "refused: zone $z has a Helm release named ztd-tcr"
+done
+
 ttl=${TTL:-10}
 mkdir -p "$out"
 work=$(mktemp -d)
@@ -61,7 +95,6 @@ pf=""
 cleanup() { [ -z "$pf" ] || kill "$pf" 2>/dev/null || true; rm -rf "$work"; }
 trap cleanup EXIT
 
-k() { local z=$1; shift; kubectl --kubeconfig "$dir/kubeconfig-$z" "$@"; }
 step() { echo; echo "== $*"; }
 failures=0
 check() { # STATUS NAME DETAIL
@@ -77,7 +110,8 @@ step "Zone B's gateway measurement record, from deployment/attestation/zone-b.js
 scripts/attestation-provision/sign.sh --build-tools "$work/bin" >/dev/null
 gateway_ref="kind-registry-atls:5000/atls-gateway@$(jq -r '.images["atls-gateway"]' "$dir/environment.json")"
 commit=$(git rev-parse HEAD)
-# Only zone A checks its peers, so only zone B's gateway is looked up; both of zone A's roles have it as peer.
+# Only zone A's resolver is this scenario's, so only zone B's gateway is published to it; both of zone
+# A's roles have it as peer.
 "$work/bin/attestation-provision" record --zone deployment/attestation/zone-b.json --component atls-gateway \
   --image "$gateway_ref" --identity spiffe://zone-b/gateway --commit "$commit" >"$out/record-b-baseline.json" \
   || die "attestation-provision record failed"
@@ -88,6 +122,12 @@ echo "zone b baseline ${baseline_b:0:16}…, tampered ${tampered:0:16}…"
 
 # --- 2. the resolver in zone A ------------------------------------------------------------------------
 step "The TSPA and TCR stand-ins in zone A (ztd-mgmt/tcr, the lane atls-gateway-to-tcr's labels and account)"
+# The kept run's own resolver, when it has one, carries the label this scenario's pod carries: with
+# both, the Service and a port-forward by Deployment reach either pod. It goes before this one comes.
+if k a -n ztd-mgmt get deployment ztd-tcr >/dev/null 2>&1; then
+  k a -n ztd-mgmt delete deployment ztd-tcr --cascade=foreground --wait --timeout=120s >/dev/null \
+    || die "zone A: the kept run's resolver was not removed"
+fi
 secret=$(openssl rand -hex 16)
 k a -n ztd-mgmt create secret generic train-standins --from-literal=secret="$secret" >/dev/null
 k a -n ztd-mgmt create configmap train-standins --from-file=scripts/train-publish/fake_tspa.py \

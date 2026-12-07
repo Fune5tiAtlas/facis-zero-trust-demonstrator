@@ -67,7 +67,11 @@ resolution (`resolveTimeoutSeconds`, 5 by default, below the channel's 10 s hand
 gateway does not change). A block the gateway cannot honour refuses the role before anything is
 recorded, as the `attestation` block does. A refusal is recorded with the channel's sentinel, the
 check's reason code, its cause and the peer; an established channel records the entry that vouched
-for its peer. The check runs inside the handshake deadline: a resolution still in progress when the
+for its peer. Each end runs its own check, after the handshake both ends completed: the end whose
+check passes records `established` and learns of the other end's refusal only as the connection
+closing. A channel one end refused can therefore carry an `established` record at the other end,
+with a binding no record of the refusing end has; no application answer crosses it, and the request
+reaches no upstream. The check runs inside the handshake deadline: a resolution still in progress when the
 deadline ends refuses this handshake while it completes and warms the cache for the next one, and a
 failure to consult TRAIN is never cached. Without the block the decision rests on the attestation
 verdict alone, as before.
@@ -268,8 +272,7 @@ the zones run it, installs each as a participant zone through `scripts/install-z
 SPIRE, Istio sidecar mode, zone-policy), provisions each zone's evidence as the pipeline does (the
 signing step, `scripts/attestation-provision/sign.sh`, under a metadata CA created for the run), has
 the installer verify and deliver it, installs `ztd-cmcd` and `ztd-atls-gateway` (both roles) from
-the zone file, and runs the checks below. The recorded run under `docs/evidences/` predates the
-installer's delivery step: it handed the signed material to each zone as a Secret directly.
+the zone file, and runs the checks below.
 
 | Check | Shows |
 |---|---|
@@ -278,27 +281,38 @@ installer's delivery step: it handed the signed material to each zone as a Secre
 | plain TLS | a TLS client outside the zone PKI, speaking no attestation, at zone B's entry from outside the mesh: no application answer, the refusal recorded |
 | attester | zone A's cmcd scaled to zero: the next channel is refused (`atls: local attester unavailable`), the caller gets no answer; the attester back, the next call goes through |
 | tamper | zone A's attestation configuration changed in place (another rootfs digest) and the ingress restarted: the new pod exits 2 with `evidence_rejected` and is never Ready, so the rollout keeps the verified pod serving; restored, the new pod serves and zone B's call is answered again |
+| TRAIN | both gateways carry the `train` block, each zone's resolver being the stand-in of `scripts/train-resolve` over the publisher's TSPA stand-in, one pod under the lane's label and account, the peer gateway's measurement published to it by `scripts/train-publish/publish.sh`: every channel of the A → B and B → A calls records at both ends the entry that vouched for the peer, and each resolver was asked for the peer's identity behind its zone's pointer. Then, with zone B's resolver changed, zone B's ingress refuses A → B and its egress refuses B → A, with the code recorded, the caller unanswered and no request at the echo: another value (`CHAN-MEASUREMENT-MISMATCH`), the entry removed (`CHAN-MEASUREMENT-UNPUBLISHED`; until the cache window ends a call is still served from the cache), no trust list behind the pointer (`CHAN-ZONE-UNKNOWN`), the resolver away (`CHAN-TRUST-UNREACHABLE`). Zone A's roles, whose own check passes, record these channels as established until zone B closes them. Restored, both ways go through again |
 
 The peer is reached at the peer zone's worker node and the entry's NodePort over kind's Docker
 network; the entry's network lane admits that network, and `externalTrafficPolicy: Local` keeps the
 source address the lane sees. The run's records (the gateways' decisions, the installer and tool logs,
 `environment.json`, `verdict.txt`) go to `--out`; the committed evidence is
+[docs/evidences/train-handshake-kind-2026-12-03](evidences/train-handshake-kind-2026-12-03/README.md)
+(45 checks, all passed). The first recorded run,
 [docs/evidences/atls-gateway-kind-2026-11-25](evidences/atls-gateway-kind-2026-11-25/README.md) (17
-checks, all passed, ten and a half minutes from two empty clusters).
+checks), predates the installer's delivery step, the enrolment server and the TRAIN check.
 On the zones the same releases take the peer's entry address and the zone PKI's certificates as zone
 facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
 
 ## Not covered here
 
-- **TRAIN at the handshake on two zones, with the real resolver.** On kind the check runs on two
-  zones through the repository's stand-ins (`scripts/verify-atls-gateway/train-tamper.sh` on the kept
-  clusters of the two-zone proof; record
+- **TRAIN at the handshake with the real resolver.** On kind the check runs between two zones
+  through the repository's stand-ins. The two-zone proof above runs it in both zones: both ends of
+  every accepted channel record the entry that vouched for their peer, and the refusals are induced
+  in zone B's resolver only, at both of zone B's roles; zone A's roles accept. The
+  tampered-measurement scenario (`scripts/verify-atls-gateway/train-tamper.sh`; record
   [docs/evidences/atls-train-tamper-kind-2026-12-04](evidences/atls-train-tamper-kind-2026-12-04/README.md),
-  six checks): zone A's gateway accepted zone B's with its `TemplateHash` published, refused it with
-  `CHAN-MEASUREMENT-MISMATCH` in both directions once the published value was replaced, and accepted it
-  again once restored. Not run: the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md))
-  and the zones' own lists in that place, the 300 s window (the run used 10 s), and zone B checking
-  zone A.
+  six checks) ran on the kept clusters of the two-zone proof as it was before it carried the `train`
+  block, zone A alone checking: zone A's gateway accepted zone B's with its `TemplateHash` published,
+  refused it with `CHAN-MEASUREMENT-MISMATCH` in both directions once the published value was
+  replaced, and accepted it again once restored. On a kept run that carries the block, the scenario
+  first removes zone A's resolver of that run and brings its own; it passed on a kept run of each
+  kind, and it refuses to run anywhere but on the kept kind clusters or over a resolver that Helm
+  manages ([docs/evidences/atls-train-tamper-kind-2026-12-07](evidences/atls-train-tamper-kind-2026-12-07/README.md),
+  eight checks each). Both prove what the gateways do
+  with a resolver's answer over the lane, not DNSSEC, DID resolution or the credential's signature,
+  which are the resolver's. Not run: the TCR's chart ([deployment/helm/tcr](../deployment/helm/tcr/README.md))
+  and the zones' own lists in that place, and the 300 s window (the runs used 20 s and 10 s).
 - **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
   rendered by both charts, checked by the policy checks and proven on two kind zones
   (`scripts/verify-connector-channel/`, its README; record

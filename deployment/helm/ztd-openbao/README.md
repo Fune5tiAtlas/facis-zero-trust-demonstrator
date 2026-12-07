@@ -15,7 +15,8 @@ The chart wraps the upstream `openbao` chart 0.28.3 (OpenBao v2.5.4), a dependen
 - **the bootstrap Job** `ztd-openbao-bootstrap-<hash>`, a regular Job (not a hook: a sealed server is
   not ready, and with `--wait` Helm runs post-install hooks only once every regular resource is
   ready), with its ServiceAccount, Role and RoleBinding, and under Cilium a `CiliumNetworkPolicy` to
-  the `kube-apiserver` entity for its pods. It initialises the server once, keeps the unseal key in
+  the `kube-apiserver` entity for its pods, on port 443 and the zone's API port
+  (`cilium.kubeApi.ports`). It initialises the server once, keeps the unseal key in
   the Secret `ztd-openbao-bootstrap`, unseals, enables KV version 2 at `secret/` and transit at
   `transit/`, issues a narrow periodic verification token and revokes the root token. It first
   waits until the server pod runs the StatefulSet's update revision, read once the StatefulSet's
@@ -39,8 +40,11 @@ The chart wraps the upstream `openbao` chart 0.28.3 (OpenBao v2.5.4), a dependen
   `allow-ztd-verify-openbao-to-server`, which select the server pods (`app.kubernetes.io/name:
   openbao`, this release's instance, `component: server`) and admit
   `<trustDomain>/ns/<management namespace>/sa/ztd-openbao-bootstrap` and
-  `…/sa/ztd-verify-openbao` on the API port 8200 only. No other identity reaches the server, and
-  the release needs no rule written elsewhere to install under the default deny (its
+  `…/sa/ztd-verify-openbao` on the API port 8200 only. This release admits no other identity to
+  the server: other callers are admitted by the zone's rules (`zone-policy`, from the umbrella's
+  rows `connector-to-openbao`, `token-store-to-openbao` and `train-writer-to-openbao`) or by the
+  caller's own chart (the OCM wallet, `deployment/helm/ocm-wallet`: its signer, its key and
+  renewal Jobs and its publisher Job). The release needs no rule written elsewhere to install under the default deny (its
   `--wait-for-jobs` waits for both jobs). Without a mesh (the chart's default `mesh.mode: none`,
   the secrets baseline on kind's own CNI) nothing is rendered: there is no `AuthorizationPolicy`
   CRD there. Nor with an external OpenBao, which is not in the zone's mesh;
@@ -82,6 +86,7 @@ helm upgrade --install ztd-openbao deployment/helm/ztd-openbao -n ztd-mgmt \
 | `kubernetesAuth.enabled` | `false` | The bootstrap enables `auth/kubernetes/` against the in-cluster API server and writes the roles; under Cilium the server's API lane is opened ([Secrets: Kubernetes auth](../../../docs/secrets.md#kubernetes-auth)) |
 | `kubernetesAuth.roles` | `[]` | Per entry (`name`, `namespace`, `serviceAccount`, `audience`, `ttl`, `policy`): a policy and a role admitting only that ServiceAccount of that namespace with a token for that audience; applied only while the bootstrap holds the root token, an upgrade that changes them on a configured store fails |
 | `bootstrap.image` | `curlimages/curl` by digest | Image of the bootstrap Job and the verification hook |
+| `bootstrap.serviceTokens[]` | `[]` | Zone fact `openbaoServiceTokens`: the components that sign with OpenBao transit, `name`, `transitMount`, `period` (default `768h`); the bootstrap creates `<transitMount>` and `<transitMount>-storage`, the policy `ztd-svc-<name>` and a periodic token in Secret `ztd-openbao-<name>`; bundled server only; see [Secrets, service tokens](../../../docs/secrets.md#service-tokens) |
 | `external.address` | `""` | An OpenBao the zone does not own, `https://` only (the hook sends its token there); exclusive with `openbao.server.enabled` |
 | `external.verifyTokenSecret` | `""` | Secret in the management namespace with its `verify-token`; required with `external.address` |
 
