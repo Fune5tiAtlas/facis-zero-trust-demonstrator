@@ -166,8 +166,18 @@ on (`ba0181ae`), since they were on no remote: `deployment/admission` and
 `deployment/helm/admission-gitops`, the two paths the cluster reads from Git and the proof compares
 with the checkout, are the same in both
 (`git diff --quiet ba0181ae 873731fa -- deployment/admission deployment/helm/admission-gitops`).
-`REVISION` was the full commit, as CI gives it. In the two verdicts the repository URL is written
-`<REPO_URL>`, an address on kind's network `<address>` and the run's temporary directory `<work>`.
+In the two verdicts the repository URL is written `<REPO_URL>`, an address on kind's network
+`<address>` and the run's temporary directory `<work>`.
+
+`REVISION` was the full commit, as CI gives it, and the proof needs it so. Given the commit as eight
+characters, it fails two checks of its last step, on Cilium and on kind's CNI alike (53 of 55, at
+18:19 and at 20:35 UTC), and the lane has no part in it: the step wants each child's revision as the
+forty-character commit, and Argo CD reports an abbreviated revision in full only when its repo server
+has just checked the commit out. When the repo server answers from its manifest cache, whose key holds
+the revision as it was given, the Application reports it as given. Which one a child shows depends on
+which came last. [`argocd-revision-form.txt`](argocd-revision-form.txt) has every run of the day with
+what it was given and what it printed, and a hard and a normal refresh of each child beside the repo
+server's log.
 
 ## The chart gate
 
@@ -211,15 +221,10 @@ and port 0.
   public host, and the package), and a test registry's port from the installer.
 - CI: the branch has no pull request, so no workflow ran on it. The `admission-gitops` job runs the
   proof on kind's CNI; `CNI=cilium` is not in a workflow and ran on this workstation only.
-- Why Argo CD reported an abbreviated revision once. A trial of the Cilium run given `REVISION` as
-  eight characters failed two checks of the last step, which want the forty-character commit: two of
-  the three children reported the revision as given. Runs on kind's CNI given the same eight
-  characters reported forty every time. The cause was not looked for; with the full commit, which CI
-  gives, both runs pass.
 
 The records: `by-name/` and `by-name-cilium-1.19.6/` (`transcript.txt`, `verdict.txt`,
 `cilium-config.txt`, `environment.json`; in `by-name/` also `lane.yaml`, `lane-dns-53-only.yaml`,
 `namespace-policies.yaml` and `policies-in-cluster.txt`); `by-name-argocd/verdict.txt`;
-`by-address/verdict.txt` and `kind-cni-start-window.txt`; and the two outputs of
-`scripts/ci/check-policy-addresses.sh`, before and after. No secret is in any of them: the Argo CD
+`by-address/verdict.txt` and `kind-cni-start-window.txt`; `argocd-revision-form.txt`; and the two
+outputs of `scripts/ci/check-policy-addresses.sh`, before and after. No secret is in any of them: the Argo CD
 proof signs with keys generated for the run.

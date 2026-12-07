@@ -19,7 +19,9 @@
 #   [CNI=cilium] scripts/argocd/kind-e2e.sh
 #
 # REPO_URL and REVISION are what the cluster's Argo CD fetches; the checkout must be that revision, or
-# the comparison is meaningless. Needs docker and helm. KEEP=1 leaves the cluster for inspection.
+# the comparison is meaningless. Give REVISION as the full commit, as CI does: an abbreviated one is
+# fetched all the same, but Argo CD then reports the revision now in full, now as given, and the last
+# step wants it in full. Needs docker and helm. KEEP=1 leaves the cluster for inspection.
 #
 # The cluster's CNI decides the form of the two lanes the installer writes for a destination outside
 # the cluster. By default it is kind's own, which selects by address: the API server and the registry
