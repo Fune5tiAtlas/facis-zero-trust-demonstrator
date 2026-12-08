@@ -17,7 +17,9 @@
 #     maximum is 1.2 unless set);
 #   - a trust-list tunnel route (a connect_matcher, docs/connector.md, "The proxy") targets `peer`, does not end
 #     the tunnel (no connect_config) and rewrites nothing (no host, prefix, path or regex rewrite), matches
-#     exactly one authority (one :authority header matcher, exact), and takes the high priority, whose pool
+#     exactly one authority (a connect_matcher and one :authority header matcher of `exact` alone, nothing
+#     else in the match: no invert_match, no second header), is the one tunnel route of the configuration and
+#     the one route of its listener, and takes the high priority, whose pool
 #     the `peer` cluster caps with a threshold of its own (max_connections from 1 to 127): on the default
 #     priority a CONNECT would take an idle connection of the application route, one attested channel;
 #   - the port of a listener with a tunnel route admits one caller at both layers, and no rule of the render
@@ -32,12 +34,35 @@
 #     rule when it has no `to`, or an operation without ports (whatever its notPorts) or with that number.
 #     What cannot be read fails rather than being left out: a port name that no container port of the
 #     render carries, a range from a name or to no number, a mesh port that is not a number, ports that are
-#     not a list, an action that is not ALLOW, DENY, AUDIT or CUSTOM. Only these two kinds are read.
+#     not a list, a spec that is not a mapping, an action that is not ALLOW, DENY, AUDIT or CUSTOM.
+#   - the network layer refuses every other pod of the gateway's namespace by a deny of the CNI, since a plane
+#     namespace's allow-intra-plane admits them all and Kubernetes policies only add: one CiliumNetworkPolicy
+#     of that namespace selects the pods the caller's rule selects and has an ingressDeny rule of exactly
+#     fromEndpoints, one selector per label of the caller (matchExpressions, NotIn its value), and toPorts,
+#     that port alone over TCP. No Cilium policy has an ingress rule that covers the port (the deny goes
+#     before an allow of the namespace's pods only, and the check reads no entity, address or namespace of
+#     such a rule). The caller's labels name a workload (app.kubernetes.io/name).
+#   - with the policies of the composition's other releases (--with; the default run gives each composition
+#     release the rest of its zone's composed render), a rule of another release counts where it can select
+#     the gateway's pods: a NetworkPolicy or CiliumNetworkPolicy of the gateway's namespace, a cluster-wide
+#     Cilium policy, an AuthorizationPolicy of that namespace or of the mesh's root namespace (istio-system).
+#     Such a network rule is left out, as overridden by the deny, only when the deny holds and the rule
+#     admits pods of that namespace alone (every `from` a podSelector and nothing else: the umbrella's
+#     allow-intra-plane); one open to another namespace or an address fails, and so does every rule of the
+#     render's own that is not the caller's. The items of a `kind: List` are read as documents.
 # An entry behind the channel (a policy annotated ztd.facis.io/connector-mode: behind-channel) is checked too:
 #   - its listener accepts TLS 1.3 only (minimum TLSv1_3);
-#   - a tunnel route ends the tunnel (connect_config) at one fixed cluster of one endpoint, which is neither
-#     the TSPA's API Service (tspa, tspa-service) nor its API port (16003), matches exactly one authority,
-#     and is rendered only with the allow list on (a required client certificate and the ext_authz check).
+#   - a tunnel route ends the tunnel (connect_config) at one fixed cluster of one endpoint, the Service of
+#     TRAIN's public read-only entry and no other (tspa-public.ztd-train.svc.cluster.local; never the TSPA's
+#     API Service tspa or tspa-service, nor its API port 16003), matches exactly one authority, is the one
+#     tunnel route, and is rendered only with the allow list on: a required client certificate and the
+#     ext_authz check before the router, once, which nothing lets pass without a decision (no
+#     failure_mode_allow, no disabled or sampled filter, no typed_per_filter_config that names ext_authz
+#     anywhere in the configuration);
+#   - with a tunnel route, every lane of the render out of the entry's namespace (a NetworkPolicy egress
+#     destination that is more than a podSelector) is the pods of that public entry: the namespace ztd-train
+#     by kubernetes.io/metadata.name and a podSelector of matchLabels, on single TCP ports by number, never
+#     16003.
 # A tunnel route in a render of neither mode fails: outside the channel the read would leave it.
 # Renders the chart with ci/values.yaml and with each ci/<variant>-values.yaml layered on it, as
 # scripts/ci/check-charts.sh does, and each Connector gateway release of the attested-channel
@@ -51,11 +76,14 @@
 #
 #   scripts/ci/check-channel-route.sh [--chart DIR]
 #       the renders of DIR (default deployment/helm/connector-gateway); one line per render
-#   scripts/ci/check-channel-route.sh --manifest <label> <rendered-file>...
-#       check rendered manifests as they stand, named <label> in the report (the test uses it)
+#   scripts/ci/check-channel-route.sh --manifest <label> <rendered-file>... [--with <rendered-file>...]
+#       check rendered manifests as they stand, named <label> in the report (the test uses it); the files
+#       after --with are other releases of the same cluster, of which only the policies are read
 #
 # Exit status: 0 when every render holds all of these, 1 when one does not, a render fails or no
-# render is in the channel mode, 2 for a bad argument. Needs helm and python3 with PyYAML.
+# render is in the channel mode, 2 for a bad argument. A render the check cannot read ends in a FAIL line,
+# never in a traceback. Needs helm, python3 with PyYAML, and what scripts/install-zone/install.sh needs to
+# render (the composed render of each composition zone).
 set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -72,6 +100,14 @@ scan() {
   python3 - "$@" <<'PY'
 import re, sys, yaml
 label, files = sys.argv[1], sys.argv[2:]
+def unread(kind, value, tb):
+    print(f"FAIL {label}: the render cannot be read ({kind.__name__}: {value}): nothing of it counts as checked")
+    sys.exit(1)
+sys.excepthook = unread
+context_files = []
+if "--with" in files:
+    at = files.index("--with")
+    files, context_files = files[:at], files[at + 1:]
 ALLOWED = {"connect-failure", "reset-before-request"}
 LIMIT = 870
 MAX_CONNECTIONS = 127
@@ -79,19 +115,45 @@ TSPA_API = {"tspa", "tspa-service"}
 TSPA_API_PORT = 16003
 REWRITES = ("host_rewrite_literal", "host_rewrite_header", "host_rewrite_path_regex", "auto_host_rewrite",
             "prefix_rewrite", "regex_rewrite", "path_rewrite_policy")
-docs = []
-for f in files:
-    docs += [d for d in yaml.safe_load_all(open(f)) if isinstance(d, dict)]
+FIXED_END = "tspa-public.ztd-train.svc.cluster.local"
+FIXED_END_NAMESPACE = {"matchLabels": {"kubernetes.io/metadata.name": "ztd-train"}}
+MESH_ROOT = "istio-system"
+CILIUM = ("CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy")
+def load(paths):
+    """The documents of the files, the items of a `kind: List` in their place."""
+    out = []
+    for f in paths:
+        for d in yaml.safe_load_all(open(f)):
+            if isinstance(d, dict) and str(d.get("kind", "")).endswith("List") and isinstance(d.get("items"), list):
+                out += [i for i in d["items"] if isinstance(i, dict)]
+            elif isinstance(d, dict):
+                out.append(d)
+    return out
+def spec_of(d):
+    """A document's spec, {} when it is not a mapping."""
+    return d.get("spec") if isinstance(d.get("spec"), dict) else {}
+def namespace_of(d):
+    return (d.get("metadata") or {}).get("namespace") if isinstance(d.get("metadata"), dict) else None
+docs = load(files)
+# The composition's other releases (--with): their policies only, never their modes or configurations.
+context = [d for d in load(context_files) if d.get("kind") in ("NetworkPolicy", "AuthorizationPolicy") + CILIUM]
+for d in docs + context:
+    if d.get("kind") in ("NetworkPolicy", "AuthorizationPolicy") + CILIUM and d.get("spec") is not None \
+            and not isinstance(d.get("spec"), dict):
+        print(f"FAIL {label}: {d.get('kind')} {(d.get('metadata') or {}).get('name')} cannot be read: its spec is not a mapping")
+        sys.exit(1)
 modes = {((d.get("metadata") or {}).get("annotations") or {}).get("ztd.facis.io/connector-mode") for d in docs}
 channel, behind = "channel" in modes, "behind-channel" in modes
 found = []
 configs = []
+config_namespace = {}
 for d in docs:
     if d.get("kind") != "ConfigMap":
         continue
     for key, text in (d.get("data") or {}).items():
         if key.endswith(".yaml") and "static_resources" in str(text):
             configs.append((f"ConfigMap {d['metadata'].get('name')} {key}", yaml.safe_load(text)))
+            config_namespace[configs[-1][0]] = namespace_of(d)
 
 def managers(cfg):
     """(listener name, its transport socket, the http_connection_manager config) of every listener."""
@@ -120,7 +182,7 @@ def named_ports():
     """Container port name -> its numbers, over every pod template of the render."""
     out = {}
     for d in docs:
-        spec = d.get("spec") or {}
+        spec = spec_of(d)
         if d.get("kind") == "CronJob":
             spec = ((spec.get("jobTemplate") or {}).get("spec") or {})
         if d.get("kind") != "Pod":
@@ -202,16 +264,47 @@ def mesh_covers(rule, port):
                     covers = True
     return covers, unread
 
+def cilium_covers(rule, port):
+    """Whether a Cilium ingress rule covers the port: without toPorts, or with a port entry of the number, of
+    0, of a name, or of a range (endPort) that holds it. What is not a list or a mapping counts as covering."""
+    tp = rule.get("toPorts")
+    if tp is None or tp == []:
+        return True
+    if not isinstance(tp, list):
+        return True
+    for t in tp:
+        ports = t.get("ports") if isinstance(t, dict) else None
+        if not isinstance(ports, list) or not ports:
+            return True
+        for q in ports:
+            n = number(q.get("port")) if isinstance(q, dict) else None
+            end = number(q.get("endPort")) if isinstance(q, dict) and q.get("endPort") is not None else None
+            if n is None or n == 0 or n == port or (end is not None and n <= port <= end) \
+                    or (isinstance(q, dict) and q.get("endPort") is not None and end is None):
+                return True
+    return False
+
 def tunnel_callers(where, port):
-    """One caller of the tunnel port at the network layer and one at the mesh layer, none besides."""
+    """One caller of the tunnel port at the network layer and one at the mesh layer, none besides, and the
+    CNI's deny of the port to every other pod of the gateway's namespace."""
     def name(d):
         return f"{d.get('kind')} {(d.get('metadata') or {}).get('name')}"
+    ns = config_namespace.get(where)
+    def here(d):
+        return namespace_of(d) in (None, ns)
+    # The render's own policies count whatever their namespace or selector; a policy of the composition's
+    # other releases counts where it can select the gateway's pods: in the gateway's namespace, cluster-wide,
+    # or, a mesh rule, in the mesh's root namespace.
+    network = [d for d in docs if d.get("kind") == "NetworkPolicy"] \
+        + [d for d in context if d.get("kind") == "NetworkPolicy" and here(d)]
+    cilium = [d for d in docs if d.get("kind") in CILIUM] \
+        + [d for d in context if d.get("kind") == "CiliumClusterwideNetworkPolicy" or (d.get("kind") == "CiliumNetworkPolicy" and here(d))]
+    meshed = [d for d in docs if d.get("kind") == "AuthorizationPolicy"] \
+        + [d for d in context if d.get("kind") == "AuthorizationPolicy" and (here(d) or namespace_of(d) == MESH_ROOT)]
     names = named_ports()
     net = []
-    for d in docs:
-        if d.get("kind") != "NetworkPolicy":
-            continue
-        rules = (d.get("spec") or {}).get("ingress") or []
+    for d in network:
+        rules = spec_of(d).get("ingress") or []
         if not isinstance(rules, list):
             found.append(f"{where}: {name(d)} cannot be read: its ingress is not a list")
             continue
@@ -222,32 +315,96 @@ def tunnel_callers(where, port):
                 found.append(f"{where}: {name(d)} cannot be read for the tunnel port {port}: {u}")
             if covers:
                 net.append((d, r))
-    if len(net) != 1:
-        found.append(f"{where}: {len(net)} NetworkPolicy ingress rules cover the tunnel port {port} "
-                     f"({', '.join(name(d) for d, _ in net) or 'none'}); exactly one admits its one caller")
-    for d, r in net:
+    # What each covering rule lacks to be the one caller's rule.
+    def shape(d, r):
+        out = []
         ports, peers = r.get("ports") or [], r.get("from") or []
         q = ports[0] if isinstance(ports, list) and len(ports) == 1 and isinstance(ports[0], dict) else None
         if (q is None or isinstance(q.get("port"), bool) or q.get("port") != port or "endPort" in q
                 or q.get("protocol", "TCP") != "TCP"):
-            found.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports too "
-                         "(not that port alone, by its number, over TCP)")
+            out.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports too "
+                       "(not that port alone, by its number, over TCP)")
         peer = peers[0] if isinstance(peers, list) and len(peers) == 1 and isinstance(peers[0], dict) else None
         sel = peer.get("podSelector") if peer else None
         if (peer is None or set(peer) != {"podSelector"} or not isinstance(sel, dict)
-                or set(sel) != {"matchLabels"} or not sel["matchLabels"]):
-            found.append(f"{where}: {name(d)} does not admit one caller to the tunnel port {port}: its `from` "
-                         f"is not one pod selector with labels ({peers!r})")
+                or set(sel) != {"matchLabels"} or not isinstance(sel["matchLabels"], dict) or not sel["matchLabels"]
+                or "app.kubernetes.io/name" not in sel["matchLabels"]
+                or not all(isinstance(v, str) and v for v in sel["matchLabels"].values())):
+            out.append(f"{where}: {name(d)} does not admit one caller to the tunnel port {port}: its `from` "
+                       f"is not one pod selector with labels that name a workload (app.kubernetes.io/name) ({peers!r})")
+        return out
+    shapes = [shape(d, r) for d, r in net]
+    callers = [(d, r) for (d, r), sh in zip(net, shapes) if not sh]
+    # The deny: with exactly one caller's rule, a CiliumNetworkPolicy of the gateway's namespace that selects
+    # the pods that rule's policy selects and denies that port, over TCP, to the pods lacking a label of the
+    # caller: one fromEndpoints selector per label, NotIn its value, nothing else in the rule.
+    deny = None
+    if len(callers) == 1:
+        d0, r0 = callers[0]
+        gateway = spec_of(d0).get("podSelector")
+        labels = r0["from"][0]["podSelector"]["matchLabels"]
+        want_from = sorted(([{"key": k, "operator": "NotIn", "values": [v]}] for k, v in labels.items()), key=repr)
+        want_ports = [{"ports": [{"port": str(port), "protocol": "TCP"}]}]
+        for c in cilium:
+            sp = c.get("spec")
+            if c.get("kind") != "CiliumNetworkPolicy" or not here(c) or not isinstance(sp, dict) or "specs" in c:
+                continue
+            if sp.get("endpointSelector") != gateway or not isinstance(gateway, dict) or not gateway.get("matchLabels"):
+                continue
+            for dr in (sp.get("ingressDeny") if isinstance(sp.get("ingressDeny"), list) else []):
+                if not isinstance(dr, dict) or set(dr) != {"fromEndpoints", "toPorts"}:
+                    continue
+                fe = dr["fromEndpoints"]
+                got = sorted((e.get("matchExpressions") for e in fe if isinstance(e, dict) and set(e) == {"matchExpressions"}), key=repr) \
+                    if isinstance(fe, list) else None
+                tp = dr["toPorts"]
+                same_ports = (isinstance(tp, list) and len(tp) == 1 and isinstance(tp[0], dict) and set(tp[0]) == {"ports"}
+                              and isinstance(tp[0]["ports"], list) and len(tp[0]["ports"]) == 1
+                              and isinstance(tp[0]["ports"][0], dict) and set(tp[0]["ports"][0]) == {"port", "protocol"}
+                              and str(tp[0]["ports"][0]["port"]) == str(port) and tp[0]["ports"][0]["protocol"] == "TCP")
+                if isinstance(fe, list) and len(got) == len(fe) and got == want_from and same_ports:
+                    deny = c
+        if deny is None:
+            found.append(f"{where}: no CiliumNetworkPolicy denies the tunnel port {port} to the namespace's other pods "
+                         f"(selecting the gateway's pods {gateway!r}, one ingressDeny rule from the pods lacking a label of "
+                         f"the caller {labels!r}, one fromEndpoints NotIn per label, to that port alone over TCP): "
+                         "a plane namespace's allow-intra-plane admits every pod of the namespace to every port")
+    # A rule of another release (never one of the render's own) that is not the caller's is overridden by the
+    # deny, and only then left out, when it lies in the gateway's namespace and admits pods of that namespace
+    # alone (every `from` a podSelector and nothing else): the deny reaches those pods and no others.
+    own = {id(d) for d in docs}
+    def overridden(d, r):
+        peers = r.get("from")
+        return (deny is not None and id(d) not in own and here(d) and isinstance(peers, list) and bool(peers)
+                and all(isinstance(q, dict) and set(q) == {"podSelector"} for q in peers))
+    counted = [(d, r, sh) for (d, r), sh in zip(net, shapes) if not sh or not overridden(d, r)]
+    if len(counted) != 1:
+        found.append(f"{where}: {len(counted)} NetworkPolicy ingress rules cover the tunnel port {port} "
+                     f"({', '.join(name(d) for d, _, _ in counted) or 'none'}); exactly one admits its one caller")
+    for _, _, sh in counted:
+        found.extend(sh)
+    # No Cilium rule admits to the port: the deny goes before an allow of the namespace's pods, but not
+    # before one of an entity, an address or another namespace, and the check reads none of them.
+    for c in cilium:
+        specs = [c.get("spec")] if "specs" not in c else c.get("specs")
+        for sp in (specs if isinstance(specs, list) else [None]):
+            if not isinstance(sp, dict):
+                found.append(f"{where}: {name(c)} cannot be read: its spec or specs is not a mapping or a list of them")
+                continue
+            rules = sp.get("ingress")
+            if rules is None:
+                continue
+            if not isinstance(rules, list) or any(not isinstance(r, dict) or cilium_covers(r, port) for r in rules):
+                found.append(f"{where}: {name(c)} has a Cilium ingress rule that covers the tunnel port {port}: only "
+                             "the one NetworkPolicy rule admits its caller")
     mesh = []
-    for d in docs:
-        if d.get("kind") != "AuthorizationPolicy":
-            continue
-        action = (d.get("spec") or {}).get("action", "ALLOW")
+    for d in meshed:
+        action = spec_of(d).get("action", "ALLOW")
         if action in ("DENY", "AUDIT", "CUSTOM"):
             continue
         if action != "ALLOW":
             found.append(f"{where}: {name(d)} cannot be read: its action is {action!r}")
-        rules = (d.get("spec") or {}).get("rules") or []
+        rules = spec_of(d).get("rules") or []
         if not isinstance(rules, list):
             found.append(f"{where}: {name(d)} cannot be read: its rules are not a list")
             continue
@@ -286,12 +443,42 @@ def tunnel_routes(cfg):
                     yield name, r
 
 def authority(where, listener, r):
-    hs = (r.get("match") or {}).get("headers") or []
-    exact = [h for h in hs if isinstance(h, dict) and h.get("name") == ":authority"
-             and isinstance((h.get("string_match") or {}).get("exact"), str) and len(h["string_match"]) == 1]
-    if len(hs) != 1 or len(exact) != 1 or not re.fullmatch(r"[a-z0-9.-]+:[0-9]+", exact[0]["string_match"]["exact"]):
+    """The route's match is a CONNECT for one exact authority and nothing else: a connect_matcher without a
+    field and one header matcher of two fields, the name :authority and a string_match of `exact` alone (an
+    invert_match, a prefix, a regex, a second header or another field of the match is another set of
+    requests)."""
+    match = r.get("match") or {}
+    hs = match.get("headers") or []
+    exact = [h for h in hs if isinstance(h, dict) and set(h) == {"name", "string_match"} and h.get("name") == ":authority"
+             and isinstance(h.get("string_match"), dict) and set(h["string_match"]) == {"exact"}
+             and isinstance(h["string_match"]["exact"], str)]
+    if (set(match) != {"connect_matcher", "headers"} or match.get("connect_matcher") not in ({}, None)
+            or not isinstance(hs, list) or len(hs) != 1 or len(exact) != 1
+            or not re.fullmatch(r"[a-z0-9.-]+:[0-9]+", exact[0]["string_match"]["exact"])):
         found.append(f"{where}: the tunnel route of listener {listener} does not match exactly one authority "
-                     "(one :authority header, exact host:port)")
+                     "(a connect_matcher and one :authority header of an exact host:port, nothing else in the match)")
+
+def one_tunnel_route(where, cfg):
+    """One tunnel route in the configuration: a second one is a second authority, or a second end."""
+    n = len(list(tunnel_routes(cfg)))
+    if n > 1:
+        found.append(f"{where}: {n} tunnel routes (connect_matcher); exactly one, for the one authority")
+
+def routes_of(cfg, listener):
+    return [r for name, _, hcm in managers(cfg) if name == listener
+            for vh in (((hcm.get("route_config") or {}).get("virtual_hosts")) or []) for r in (vh.get("routes") or [])]
+
+def per_route(node, path=""):
+    """Every typed_per_filter_config of the configuration, as (path, value)."""
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "typed_per_filter_config":
+                yield path + "." + k, v
+            else:
+                yield from per_route(v, path + "." + k)
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from per_route(v, f"{path}[{i}]")
 
 def connect_config(r):
     return any(isinstance(u, dict) and u.get("upgrade_type") == "CONNECT" and "connect_config" in u
@@ -323,6 +510,7 @@ if behind:
             if p.get("tls_minimum_protocol_version") != "TLSv1_3":
                 found.append(f"{where}: listener {listener} accepts TLS below 1.3 behind the channel "
                              f"(tls_minimum_protocol_version {p.get('tls_minimum_protocol_version')!r})")
+        one_tunnel_route(where, cfg)
         for listener, r in tunnel_routes(cfg):
             authority(where, listener, r)
             if not connect_config(r):
@@ -341,13 +529,65 @@ if behind:
                 if host.split(".")[0] in TSPA_API or sa.get("port_value") == TSPA_API_PORT:
                     found.append(f"{where}: the tunnel route of listener {listener} ends at the TSPA's API "
                                  f"({host}:{sa.get('port_value')}): only TRAIN's public read-only entry")
+                elif host != FIXED_END or number(sa.get("port_value")) is None:
+                    found.append(f"{where}: the tunnel route of listener {listener} ends at {host}:{sa.get('port_value')}, "
+                                 f"not at the fixed end {FIXED_END} (TRAIN's public read-only entry) on a port of it")
             l = next((h for n, _, h in managers(cfg) if n == listener), {})
             sock = next((s for n, s, _ in managers(cfg) if n == listener), None)
-            authz = any(f.get("name") == "envoy.filters.http.ext_authz" for f in (l.get("http_filters") or []))
+            filters = [f if isinstance(f, dict) else {} for f in (l.get("http_filters") or [])]
+            at = next((i for i, f in enumerate(filters) if f.get("name") == "envoy.filters.http.ext_authz"), None)
+            router = next((i for i, f in enumerate(filters) if f.get("name") == "envoy.filters.http.router"), len(filters))
+            authz = at is not None and at < router
             client = ((sock or {}).get("typed_config") or {}).get("require_client_certificate") is True
             if not (authz and client):
                 found.append(f"{where}: the tunnel route of listener {listener} without the allow list (a "
                              "required client certificate and the ext_authz check)")
+            # The check decides on every request and a failure of it refuses: nothing switches it off, for
+            # the listener, for a share of the requests, on its error or for a route.
+            if authz:
+                f, tc = filters[at], filters[at].get("typed_config") or {}
+                off = [k for k in ("disabled", "is_optional") if f.get(k)] \
+                    + [k for k in ("failure_mode_allow", "failure_mode_allow_header_add") if tc.get(k)] \
+                    + [k for k in ("filter_enabled", "filter_enabled_metadata", "deny_at_disable") if k in tc]
+                if off or sum(1 for x in filters if x.get("name") == "envoy.filters.http.ext_authz") != 1:
+                    found.append(f"{where}: the allow list's check (ext_authz) of listener {listener} can be passed "
+                                 f"without a decision ({', '.join(off) or 'the filter twice'}): a failed or skipped "
+                                 "check must refuse the tunnel")
+        for path, value in per_route(cfg):
+            if "ext_authz" in repr(value):
+                found.append(f"{where}: {path.lstrip('.')} overrides the allow list's check (ext_authz) for a route or a "
+                             "virtual host: the check decides on every request of the entry")
+    # With the tunnel, the entry's lanes out of its namespace carry the peer's read: each leads to the pods of
+    # TRAIN's public read-only entry in ztd-train, by their labels, on a port that is not the TSPA's API.
+    if any(True for _, cfg in configs for _ in tunnel_routes(cfg)):
+        for d in docs:
+            if d.get("kind") != "NetworkPolicy":
+                continue
+            who = f"NetworkPolicy {(d.get('metadata') or {}).get('name')}"
+            rules = spec_of(d).get("egress") or []
+            for r in (rules if isinstance(rules, list) else [None]):
+                tos = r.get("to") if isinstance(r, dict) else None
+                if not isinstance(tos, list) or not tos:
+                    found.append(f"{where}: {who} has an egress rule without destinations on an entry that ends the tunnel")
+                    continue
+                outside = False
+                for t in tos:
+                    if isinstance(t, dict) and set(t) == {"podSelector"}:
+                        continue  # a pod of the entry's own namespace (its upstream): not a lane out
+                    outside = True
+                    sel = t.get("podSelector") if isinstance(t, dict) else None
+                    if (not isinstance(t, dict) or set(t) != {"namespaceSelector", "podSelector"}
+                            or t["namespaceSelector"] != FIXED_END_NAMESPACE or not isinstance(sel, dict)
+                            or set(sel) != {"matchLabels"} or not isinstance(sel["matchLabels"], dict) or not sel["matchLabels"]):
+                        found.append(f"{where}: {who} has a lane wider than the pods of TRAIN's public read-only entry on "
+                                     f"an entry that ends the tunnel ({t!r}): the namespace ztd-train by its name and "
+                                     "a podSelector of matchLabels, nothing else")
+                ports = r.get("ports")
+                if outside and (not isinstance(ports, list) or not ports or any(
+                        not isinstance(q, dict) or number(q.get("port")) in (None, TSPA_API_PORT) or "endPort" in q
+                        or q.get("protocol", "TCP") != "TCP" for q in ports)):
+                    found.append(f"{where}: {who} has a lane out of the namespace on ports that are not single TCP "
+                                 f"ports by number, or on the TSPA's API port {TSPA_API_PORT} ({ports!r})")
     for f in found:
         print(f"FAIL {label}: {f}")
     if found:
@@ -414,9 +654,14 @@ for where, cfg in configs:
         if p.get("tls_minimum_protocol_version") != "TLSv1_3" or p.get("tls_maximum_protocol_version") != "TLSv1_3":
             found.append(f"{where}: the peer cluster's TLS to the entry is not TLS 1.3 only (minimum "
                          f"{p.get('tls_minimum_protocol_version')!r}, maximum {p.get('tls_maximum_protocol_version')!r})")
+    one_tunnel_route(where, cfg)
     for listener, r in tunnel_routes(cfg):
         authority(where, listener, r)
         route = r.get("route") or {}
+        others = len(routes_of(cfg, listener)) - 1
+        if others:
+            found.append(f"{where}: the tunnel's listener {listener} has {others} more route(s): it carries the "
+                         "tunnel route alone, so that nothing but a CONNECT for the one authority finds a route")
         if route.get("cluster") != "peer":
             found.append(f"{where}: the tunnel route of listener {listener} targets {route.get('cluster')!r}, not peer")
         if connect_config(r):
@@ -450,7 +695,9 @@ PY
 }
 
 if [ "${1:-}" = --manifest ]; then
-  [ $# -ge 3 ] || { echo "usage: $0 --manifest <label> <rendered-file>..." >&2; exit 2; }
+  if [ $# -lt 3 ] || [ "$3" = --with ]; then
+    echo "usage: $0 --manifest <label> <rendered-file>... [--with <rendered-file>...]" >&2; exit 2
+  fi
   shift
   scan "$@"; rc=$?
   case $rc in 3|4) rc=0;; esac
@@ -460,20 +707,24 @@ if [ "${1:-}" = --chart ]; then
   if [ $# -ne 2 ] || [ ! -d "$2" ]; then echo "usage: $0 [--chart DIR]" >&2; exit 2; fi
   chart=$(cd "$2" && pwd)
 elif [ $# -gt 0 ]; then
-  echo "usage: $0 [--chart DIR] | --manifest <label> <rendered-file>..." >&2; exit 2
+  echo "usage: $0 [--chart DIR] | --manifest <label> <rendered-file>... [--with <rendered-file>...]" >&2; exit 2
 fi
 
 status=0 channels=0 n=0
+# The namespace a render is made in, and the rendered files whose policies are read with it (the
+# composition's other releases); a render of the chart's own ci values has none.
+namespace=ztd-data
+with=()
 # check <label> <helm template arguments...>
 check() {
   local label=$1 rc
   shift
   n=$((n + 1))
-  if ! helm template ztd-connector-gateway "$chart" -n ztd-data "$@" >"$work/$n.yaml" 2>"$work/$n.err"; then
+  if ! helm template ztd-connector-gateway "$chart" -n "$namespace" "$@" >"$work/$n.yaml" 2>"$work/$n.err"; then
     echo "FAIL $label: does not render: $(grep -v '^$' "$work/$n.err" | head -3 | tr '\n' ' ')"
     status=1; return
   fi
-  scan "$label" "$work/$n.yaml"; rc=$?
+  scan "$label" "$work/$n.yaml" ${with[@]+--with "${with[@]}"}; rc=$?
   case $rc in 0) channels=$((channels + 1));; 3|4) ;; *) status=1;; esac
 }
 
@@ -483,15 +734,35 @@ for f in "$chart"/ci/*-values.yaml; do
   check "ci/$(basename "$f")" -f "$chart/ci/values.yaml" -f "$f"
 done
 # The composition's Connector gateway releases, rendered with $chart (so --chart applies to them too).
+# Each is read with the policies of its zone's composed render (render_composition: the umbrella, with its
+# allow-intra-plane of every plane namespace, zone-policy, ztd-openbao, the attested gateway and the other
+# siblings), in the namespace the composition installs it in: a rule of another release that admits to the
+# tunnel port fails the check as one of the chart's own would.
 mapfile -t zones < <(composition_zones "$root/deployment/helm/ztd")
 for zone in ${zones[@]+"${zones[@]}"}; do
   mapfile -t releases < <(composition_releases "$zone")
+  broken=0
   for line in ${releases[@]+"${releases[@]}"}; do
-    case $line in FAIL\ *) echo "$line"; status=1; continue;; esac
-    read -r sibling_chart _ f <<<"$line"
+    case $line in FAIL\ *) echo "$line"; status=1; broken=1;; esac
+  done
+  [ "$broken" = 0 ] || continue
+  composed=$work/composed-$(basename "$zone" .yaml)
+  if ! render_composition "$root" "$zone" "$composed"; then
+    echo "FAIL composition/$(basename "$zone"): the composed render fails: $render_error"
+    status=1; continue
+  fi
+  namespace=$(python3 -c 'import sys,yaml
+print(((yaml.safe_load(open(sys.argv[1])) or {}).get("atlsGateway") or {}).get("namespace") or "")' "$composed/zone.yaml")
+  for line in ${releases[@]+"${releases[@]}"}; do
+    read -r sibling_chart release f <<<"$line"
     [ "$sibling_chart" = connector-gateway ] || continue
+    with=()
+    for other in "${render_files[@]}"; do
+      [ "$other" = "$composed/mesh/$release.yaml" ] || with+=("$other")
+    done
     check "composition/$(basename "$f")" -f "$f"
   done
+  namespace=ztd-data with=()
 done
 if [ "$channels" = 0 ] && [ "$status" = 0 ]; then
   echo "FAIL no render is in the channel mode: nothing was checked"

@@ -7,9 +7,18 @@
 # tunnel, targets another cluster, rewrites, matches no or more than one exact authority, is of the default
 # priority, or whose high-priority pool is not capped fails on a zone gateway, and so does a tunnel port
 # that admits more or other than one caller at the mesh layer or at the network layer (by the number, a
-# container port's name, a range, a rule or a policy of any selector), whose policies cannot be read, or has no policy; one that does not end the tunnel, ends it at the TSPA's API Service or port, at a cluster of
-# two endpoints, without the allow list, or matches two authorities fails on an entry behind the channel,
-# whose listener must accept TLS 1.3 only; a tunnel route outside the channel modes fails; both
+# container port's name, a range, a rule or a policy of any selector), whose policies cannot be read, or has no policy,
+# and one without the CNI's deny of the port to the namespace's other pods (dropped, of another port, of
+# other pods, of another label, or beside a Cilium rule that admits); with the composition's other releases
+# (--with), allow-intra-plane of the gateway's namespace is overridden by that deny and fails without it,
+# a rule of another namespace is left out and a rule open to other namespaces fails; a second tunnel
+# route, a second route on the tunnel's listener or a match that is more than one exact authority fails;
+# one that does not end the tunnel, ends it at the TSPA's API Service or port, at another Service than
+# TRAIN's public read-only entry, at a cluster of two endpoints, without the allow list, with a check that
+# can be passed without a decision (failure_mode_allow, a per-route override) or with a lane wider than the
+# public entry's pods, or matches two authorities fails on an entry behind the channel,
+# whose listener must accept TLS 1.3 only; a policy that cannot be read gives a FAIL line and a policy
+# inside a List is read; a tunnel route outside the channel modes fails; both
 # directions' Connector gateways and both entries behind the channel of the composition pass. The composition's three-part sibling of another chart (the Participant) is left out,
 # and a sibling naming a chart that does not exist fails the check and render_composition of
 # scripts/ci/render-zones.sh. Every input is written to a temporary directory.
@@ -270,6 +279,109 @@ second_policy "a mesh policy whose action is in another case fails" ztd-data 'ac
 plant "a network policy of every pod covering the tunnel port fails" tunnel \
   's + "---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: second, namespace: ztd-data}\nspec:\n  podSelector: {}\n  policyTypes: [Ingress]\n  ingress:\n    - from: [{namespaceSelector: {}}]\n      ports: [{protocol: TCP, port: 8081}]\n"' \
   '2 NetworkPolicy ingress rules cover the tunnel port 8081 .*NetworkPolicy second'
+# The CNI's deny of the tunnel port to the namespace's other pods (<name>-tunnel-others), one fault each.
+deny() { # <case> <python expression on s> <pattern>
+  plant "$1" tunnel "$2" "$3"
+}
+no_deny='no CiliumNetworkPolicy denies the tunnel port 8081 to the namespace.s other pods'
+deny "a tunnel port whose deny is of another port fails" \
+  's.replace("toPorts: [{ports: [{port: \"8081\", protocol: TCP}]}]", "toPorts: [{ports: [{port: \"8080\", protocol: TCP}]}]")' "$no_deny"
+deny "a tunnel port whose deny is over UDP fails" \
+  's.replace("toPorts: [{ports: [{port: \"8081\", protocol: TCP}]}]", "toPorts: [{ports: [{port: \"8081\", protocol: UDP}]}]")' "$no_deny"
+deny "a tunnel port whose deny selects other pods fails" \
+  's.replace("  endpointSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-connector-gateway\"}}\n  enableDefaultDeny", "  endpointSelector: {matchLabels: {\"app.kubernetes.io/name\":\"other\"}}\n  enableDefaultDeny")' "$no_deny"
+deny "a tunnel port whose deny spares another workload fails" \
+  's.replace("operator: NotIn, values: [\"ztd-edge\"]", "operator: NotIn, values: [\"ztd-edge\", \"other\"]")' "$no_deny"
+deny "a tunnel port whose deny is of the caller instead of the others fails" \
+  's.replace("operator: NotIn, values: [\"ztd-edge\"]", "operator: In, values: [\"ztd-edge\"]")' "$no_deny"
+deny "a tunnel port whose deny is of another label fails" \
+  's.replace("matchExpressions: [{key: \"app.kubernetes.io/name\", operator: NotIn", "matchExpressions: [{key: \"app.kubernetes.io/part-of\", operator: NotIn")' "$no_deny"
+deny "a tunnel port whose deny is an allow fails" 's.replace("  ingressDeny:\n", "  ingress:\n")' "$no_deny"
+deny "a tunnel port whose deny is in another namespace fails" \
+  's.replace("  name: ztd-connector-gateway-tunnel-others\n  namespace: ztd-data", "  name: ztd-connector-gateway-tunnel-others\n  namespace: other")' "$no_deny"
+cilium_rule() { # <case> <the ingress rule of a second CiliumNetworkPolicy> <want-exit: 1 fails, 0 passes>
+  cp "$work/tunnel.yaml" "$work/planted.yaml"
+  printf -- '---\napiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata: {name: second, namespace: ztd-data}\nspec:\n  endpointSelector: {}\n  ingress:\n    - %s\n' "$2" >>"$work/planted.yaml"
+  if [ "$3" = 1 ]; then
+    expect "$1" 1 'FAIL planted: .*CiliumNetworkPolicy second has a Cilium ingress rule that covers the tunnel port 8081' --manifest planted "$work/planted.yaml"
+  else
+    expect "$1" 0 'planted: channel mode, .*its one caller hold' --manifest planted "$work/planted.yaml"
+  fi
+}
+cilium_rule "a Cilium rule admitting an entity to every port fails" '{fromEntities: [cluster]}' 1
+cilium_rule "a Cilium rule admitting to the tunnel port fails" '{fromEndpoints: [{}], toPorts: [{ports: [{port: "8081", protocol: TCP}]}]}' 1
+cilium_rule "a Cilium rule admitting to a named port fails" '{fromEndpoints: [{}], toPorts: [{ports: [{port: tcp-tunnel, protocol: TCP}]}]}' 1
+cilium_rule "a Cilium rule admitting to a range holding the tunnel port fails" '{fromEndpoints: [{}], toPorts: [{ports: [{port: "8000", endPort: 9000, protocol: TCP}]}]}' 1
+cilium_rule "a Cilium rule admitting to another port passes" '{fromEndpoints: [{}], toPorts: [{ports: [{port: "8080", protocol: TCP}]}]}' 0
+plant "the tunnel's network rule selecting its caller by a label many workloads carry fails" tunnel \
+  's.replace("- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}]", "- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/part-of\":\"facis-zero-trust-demonstrator\"}}}]")' \
+  'is not one pod selector with labels that name a workload'
+plant "a policy whose spec is not a mapping fails with a line" tunnel \
+  's + "---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: second, namespace: ztd-data}\nspec: [ingress]\n"' \
+  'NetworkPolicy second cannot be read: its spec is not a mapping'
+plant "a workload whose spec is not a mapping fails with a line, not a traceback" tunnel \
+  's + "---\napiVersion: apps/v1\nkind: Deployment\nmetadata: {name: second, namespace: ztd-data}\nspec: {template: [x]}\n"' \
+  'the render cannot be read'
+if grep -q Traceback "$work/log"; then fail "a workload whose spec is not a mapping fails with a line, not a traceback" "a traceback"; fi
+plant "a policy inside a List is read" tunnel \
+  's + "---\napiVersion: v1\nkind: List\nitems:\n  - apiVersion: networking.k8s.io/v1\n    kind: NetworkPolicy\n    metadata: {name: listed, namespace: ztd-data}\n    spec:\n      podSelector: {}\n      ingress:\n        - from: [{namespaceSelector: {}}]\n          ports: [{protocol: TCP, port: 8081}]\n"' \
+  '2 NetworkPolicy ingress rules cover the tunnel port 8081 .*NetworkPolicy listed'
+plant "a second route on the tunnel's listener fails" tunnel \
+  's.replace("                              route: {cluster: peer, timeout: 0s, priority: HIGH}\n", "                              route: {cluster: peer, timeout: 0s, priority: HIGH}\n                            - match: {prefix: \"/\"}\n                              route: {cluster: peer}\n")' \
+  'the tunnel.s listener tunnel has 1 more route'
+plant "a zone gateway's second tunnel route for another authority fails" tunnel \
+  's.replace("                              route: {cluster: peer, timeout: 0s, priority: HIGH}\n", "                              route: {cluster: peer, timeout: 0s, priority: HIGH}\n                            - match:\n                                connect_matcher: {}\n                                headers: [{name: \":authority\", string_match: {exact: \"other.example:443\"}}]\n                              route: {cluster: peer, timeout: 0s, priority: HIGH}\n")' \
+  '2 tunnel routes \(connect_matcher\); exactly one'
+plant "a zone gateway's tunnel route matching every authority but one fails" tunnel \
+  's.replace("headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}]", "headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}, invert_match: true}]")' \
+  'does not match exactly one authority'
+plant "a zone gateway's tunnel route matching an authority by prefix fails" tunnel \
+  's.replace("string_match: {exact: \"tspa.example:443\"}", "string_match: {prefix: \"tspa\"}")' 'does not match exactly one authority'
+
+# 4d. With the composition's other releases (--with): zone A's zone gateway beside the umbrella's baseline,
+# whose allow-intra-plane of the gateway's namespace admits every pod of it to every port.
+# shellcheck source=scripts/ci/render-zones.sh
+. "$here/render-zones.sh"
+if ! render_composition "$root" "$root/deployment/helm/ztd/ci/composition/zone-a.yaml" "$work/zone-a" >"$work/log" 2>&1; then
+  echo "${render_error:-}" >>"$work/log"; fail "the composition's zone A renders" "render_composition failed"
+fi
+gw=$work/zone-a/mesh/ztd-connector-gateway.yaml
+others=()
+for f in ${render_files[@]+"${render_files[@]}"}; do [ "$f" = "$gw" ] || others+=("$f"); done
+if ! grep -q 'name: allow-intra-plane' "$work/zone-a/ztd.yaml"; then : >"$work/log"; fail "the composition's zone A has allow-intra-plane" "not in the umbrella's render"; fi
+expect "zone A's zone gateway beside the composition's other releases passes" 0 'composed: channel mode, .*its one caller hold' \
+  --manifest composed "$gw" --with "${others[@]}"
+python3 - "$gw" "$work/gw-no-deny.yaml" <<'PY'
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+kept = [d for d in docs if d["kind"] != "CiliumNetworkPolicy"]
+if len(docs) - len(kept) != 1:
+    sys.exit("the test did not find the gateway's one CiliumNetworkPolicy")
+yaml.safe_dump_all(kept, open(sys.argv[2], "w"), sort_keys=False)
+PY
+expect "without the deny, allow-intra-plane of the gateway's namespace fails the composed check" 1 \
+  'FAIL composed: .*2 NetworkPolicy ingress rules cover the tunnel port 8081 \(NetworkPolicy ztd-connector-gateway-tunnel, NetworkPolicy allow-intra-plane\)' \
+  --manifest composed "$work/gw-no-deny.yaml" --with "${others[@]}"
+expect "without the deny, the composed check names the missing deny" 1 "FAIL composed: .*$no_deny" \
+  --manifest composed "$work/gw-no-deny.yaml" --with "${others[@]}"
+expect "without the deny, the gateway's render alone fails too" 1 "FAIL alone: .*$no_deny" --manifest alone "$work/gw-no-deny.yaml"
+context_policy() { # <case> <file name> <namespace> <from> <want-exit> <pattern>
+  printf 'apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: other-release, namespace: %s}\nspec:\n  podSelector: {}\n  policyTypes: [Ingress]\n  ingress:\n    - from: %s\n' "$3" "$4" >"$work/$2.yaml"
+  expect "$1" "$5" "$6" --manifest composed "$gw" --with "${others[@]}" "$work/$2.yaml"
+}
+context_policy "another release's rule open to every namespace fails the composed check" open ztd-data '[{namespaceSelector: {}}]' 1 \
+  'FAIL composed: .*2 NetworkPolicy ingress rules cover the tunnel port 8081 .*NetworkPolicy other-release'
+context_policy "another release's rule open to an address range fails the composed check" range ztd-data '[{ipBlock: {cidr: 10.0.0.0/8}}]' 1 \
+  'FAIL composed: .*2 NetworkPolicy ingress rules cover the tunnel port 8081 .*NetworkPolicy other-release'
+context_policy "another release's rule for the namespace's own pods is overridden by the deny" own ztd-data '[{podSelector: {matchLabels: {app.kubernetes.io/name: other}}}]' 0 \
+  'composed: channel mode, .*its one caller hold'
+context_policy "another release's rule of another namespace is left out" far ztd-mgmt '[{namespaceSelector: {}}]' 0 \
+  'composed: channel mode, .*its one caller hold'
+printf 'apiVersion: security.istio.io/v1\nkind: AuthorizationPolicy\nmetadata: {name: mesh-wide, namespace: istio-system}\nspec:\n  rules:\n    - from: [{source: {namespaces: [ztd-data]}}]\n' >"$work/root.yaml"
+expect "a rule of the mesh's root namespace fails the composed check" 1 \
+  'FAIL composed: .*2 AuthorizationPolicy rules cover the tunnel port 8081 .*AuthorizationPolicy mesh-wide' \
+  --manifest composed "$gw" --with "${others[@]}" "$work/root.yaml"
+
 python3 - "$work/tunnel.yaml" "$work/no-policies.yaml" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
@@ -294,6 +406,34 @@ plant "an entry's tunnel ending at the TSPA's API Service fails" entry \
 plant "an entry's tunnel ending on the TSPA's API port fails" entry \
   's.replace("tspa-public.ztd-train.svc.cluster.local\", port_value: 443", "tspa-public.ztd-train.svc.cluster.local\", port_value: 16003")' \
   "ends at the TSPA's API"
+plant "an entry's tunnel ending at the cluster's API Service fails" entry \
+  's.replace("tspa-public.ztd-train.svc.cluster.local", "kubernetes.default.svc.cluster.local")' \
+  'ends at kubernetes.default.svc.cluster.local:443, not at the fixed end tspa-public.ztd-train.svc.cluster.local'
+plant "an entry's tunnel ending at a workload of the data plane fails" entry \
+  's.replace("tspa-public.ztd-train.svc.cluster.local\", port_value: 443", "ztd-participant.ztd-data.svc.cluster.local\", port_value: 8080")' \
+  'ends at ztd-participant.ztd-data.svc.cluster.local:8080, not at the fixed end'
+plant "an entry's tunnel ending at a Service of that name in another namespace fails" entry \
+  's.replace("tspa-public.ztd-train.svc.cluster.local", "tspa-public.ztd-data.svc.cluster.local")' 'not at the fixed end'
+plant "an entry ending the tunnel with a lane to every namespace fails" entry \
+  's.replace("      - namespaceSelector:\n          matchLabels:\n            kubernetes.io/metadata.name: ztd-train\n", "      - namespaceSelector: {}\n")' \
+  'NetworkPolicy ztd-edge-trust-list has a lane wider than the pods of TRAIN.s public read-only entry'
+plant "an entry ending the tunnel with a lane to the TSPA's API port fails" entry \
+  's.replace("      - port: 8443\n        protocol: TCP\n", "      - port: 16003\n        protocol: TCP\n")' \
+  "NetworkPolicy ztd-edge-trust-list has a lane out of the namespace on ports .*the TSPA's API port 16003"
+plant "an entry whose allow list's check lets a failure pass fails" entry \
+  's.replace("failure_mode_allow: false", "failure_mode_allow: true")' 'can be passed without a decision \(failure_mode_allow\)'
+plant "an entry whose allow list's check is switched off for the tunnel route fails" entry \
+  's.replace("                                upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]\n", "                                upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]\n                              typed_per_filter_config:\n                                envoy.filters.http.ext_authz:\n                                  \"@type\": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute\n                                  disabled: true\n")' \
+  'typed_per_filter_config overrides the allow list.s check \(ext_authz\)'
+plant "an entry whose allow list's check is disabled on the listener fails" entry \
+  's.replace("                      - name: envoy.filters.http.ext_authz\n", "                      - name: envoy.filters.http.ext_authz\n                        disabled: true\n")' \
+  'can be passed without a decision \(disabled\)'
+plant "an entry's second tunnel route for another authority fails" entry \
+  's.replace("                            - match: {prefix: \"/\"}\n", "                            - match:\n                                connect_matcher: {}\n                                headers: [{name: \":authority\", string_match: {exact: \"other.example:443\"}}]\n                              route:\n                                cluster: tunnel\n                                upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]\n                            - match: {prefix: \"/\"}\n")' \
+  '2 tunnel routes \(connect_matcher\); exactly one'
+plant "an entry's tunnel route matching every authority but one fails" entry \
+  's.replace("headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}]", "headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}, invert_match: true}]")' \
+  'does not match exactly one authority'
 plant "an entry's tunnel ending at a cluster of two endpoints fails" entry \
   's.replace("                  - endpoint: {address: {socket_address: {address: \"tspa-public.ztd-train.svc.cluster.local\", port_value: 443}}}\n", "                  - endpoint: {address: {socket_address: {address: \"tspa-public.ztd-train.svc.cluster.local\", port_value: 443}}}\n                  - endpoint: {address: {socket_address: {address: \"other.example\", port_value: 443}}}\n")' \
   'no fixed cluster of one endpoint'
