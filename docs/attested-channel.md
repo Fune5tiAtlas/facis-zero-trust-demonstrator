@@ -249,7 +249,7 @@ the report holds against the parts openssl verified, and fails on a part of anot
 algorithm, a certificate in the context or the collateral, a metadata item named but not carried) or
 on a report with no evidence or no signed metadata item. `TestOpenSSLCheckBounds` shows that guard,
 and that a certificate issued by a CA planted in the default CA directory is refused by the chain
-command and accepted without its two flags. It also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
+command and accepted without its two flags. `TestReportSignaturesVerifyWithOpenSSL` also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
 evidence's signed nonce. It fails, and never skips, when `openssl` is not on `PATH`; the Go image the
 tests run in and the hosted runners have it. What it does not show: that the zones' own attester key
 and metadata verify the same way, since no report of a zone is captured; the stand-in signs in the
