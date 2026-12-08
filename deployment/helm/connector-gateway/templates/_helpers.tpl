@@ -58,7 +58,8 @@
 {{- if $a.enabled -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $a.image.digest) -}}{{ fail "ingress.peerAllowList.image.digest must be a sha256 digest" }}{{- end -}}
 {{- if not (has $a.zone (list "a" "b")) -}}{{ fail "ingress.peerAllowList.zone must be a or b" }}{{- end -}}
-{{- if not (regexMatch "^https?://[^/]+" $a.tspaUrl) -}}{{ fail "ingress.peerAllowList.tspaUrl must be the TSPA's http(s) URL" }}{{- end -}}
+{{- /* https only, as the reader: `connector admit-peers` refuses to start with any other scheme. */ -}}
+{{- if not (regexMatch "^https://[^/]+" (toString $a.tspaUrl)) -}}{{ fail "ingress.peerAllowList.tspaUrl must be an https URL: the trust-list reader fetches https only and refuses to start with another scheme" }}{{- end -}}
 {{- if and $a.proxy (not (regexMatch "^http://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*:[1-9][0-9]{0,4}$" (toString $a.proxy))) -}}{{ fail "ingress.peerAllowList.proxy must be http://host:port, the zone gateway's tunnel port" }}{{- end -}}
 {{- if or (not $a.framework) (not (hasPrefix "did:web:" $a.issuerDid)) -}}{{ fail "ingress.peerAllowList.framework and a did:web issuerDid are required" }}{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $a.clientCaCert) -}}{{ fail "ingress.peerAllowList.clientCaCert must hold the PEM CA certificate of the counter-connectors" }}{{- end -}}
