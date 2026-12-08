@@ -8,16 +8,18 @@
 #
 # a-b: the caller ztd-caller in zone A's ztd-data, the entry ztd-edge in zone B's ztd-m3-b. b-a: the caller
 # ztd-backend in zone B's ztd-m3-b, the entry ztd-edge in zone A's ztd-data. Both entries run the TRAIN allow
-# list, reading it from the stand-in of TRAIN's public entry (zone B's by selector, zone A's by one address).
+# list, reading it from the stand-in of TRAIN's public entry: zone B's in its own cluster, by selector; zone
+# A's through its zone gateway's tunnel port, the attested channel and zone B's entry, which ends the tunnel
+# at the stand-in (docs/connector.md, "The proxy").
 #
 #   request-through-channel  a caller's request through ztd-connector-gateway (channel mode), the attested
 #                            egress, the channel, the peer zone's attested ingress and ztd-edge (behind
 #                            the channel) is answered by the Participant
 #   records-per-hop          that request left the zone gateway's record (with `peer`, the entry's server
-#                            name, and the local attested egress as upstream), one channel at both attested
-#                            gateways (same binding, mutual attestation, TLS 1.3), the allow list's allowed
-#                            decision for the listed peer, and the entry's record (upstream the
-#                            Participant's Service)
+#                            name, the local attested egress as upstream, and TLS 1.3 to the entry), one
+#                            channel at both attested gateways (same binding, mutual attestation, TLS 1.3),
+#                            the allow list's allowed decision for the listed peer, and the entry's record
+#                            (upstream the Participant's Service, TLS 1.3 from the zone gateway)
 #   host-rewritten           the Participant's sidecar received the request with Host rewritten to the
 #                            upstream Service name, from the entry's identity
 #   allow-list-refuses       through ztd-unlisted-gateway, whose client certificate the trust list does not
@@ -37,7 +39,9 @@
 # b-a only, after the set-up of B -> A on the zones A -> B had run on:
 #   other-role-unchanged     zone A's attested egress pods and zone B's attested ingress pods are the ones of
 #                            the baseline kind.sh took before it added B -> A (same UIDs, same generation),
-#                            and the A -> B channels open at the baseline still carry A -> B (no new channel)
+#                            and the A -> B channels open at the baseline still carry A -> B (no new channel
+#                            but the reader's: a channel established at zone A's egress during one of zone
+#                            A's trust-list reads, one per read, is the reader's own)
 #   ingress-no-lane-out      a meshed pod with the shared account atls-gateway and zone B's attested ingress
 #                            role's labels does not reach zone A's attested ingress; with the egress role's
 #                            labels, the control, it does
@@ -51,6 +55,26 @@
 #                            role's labels is dropped by the network (no answer, no record), and with the
 #                            ingress role's labels it is answered; zone A's entry, which the plane's
 #                            allow-intra-plane opens, is recorded as the limit, not counted
+#   trust-list-through-channel  over a window longer than one refresh interval of zone A's reader: its
+#                            verified refresh record, a tunnel record at zone A's zone gateway and one at zone
+#                            B's entry (TLS 1.3 at both), an established channel at zone A's attested egress
+#                            matched at zone B's attested ingress (same binding), reads at the stand-in from
+#                            zone B's entry pod only, and an allowed B -> A call; then, with the tunnel route
+#                            removed from zone B's entry, the same check fails (-detects)
+#   entry-no-lane-out        a pod like zone A's entry (its account and labels) reaches the stand-in by its
+#                            address on zone B's node with no answer (its nonce never in the stand-in's log),
+#                            through the tunnel port it is answered (the control), the host reaches the same
+#                            address (the host control), and no live ztd-edge* policy of zone A names an address
+#   trust-list-refusals      another authority at zone A's tunnel port (404 there), another authority at zone
+#                            B's entry with a listed certificate (404 there, the peer admitted), an http://
+#                            list location and a stand-in capped at TLS 1.2 (both refused by a reader, its
+#                            records giving the cause; the TLS 1.2 stand-in answers a TLS 1.2 client)
+#   public-entry-limits      through the tunnel, with the listed certificate, another path and a POST are
+#                            refused 404 by the stand-in and recorded there
+#   read-fails-channel-down  zone B's attested ingress scaled to zero: once the held list lapses zone A's
+#                            reader records the failure with its cause, zone A's entry answers 503
+#                            CHAN-TRUST-UNREACHABLE, and no tunnelled read reaches the stand-in; restored, the
+#                            read recovers and both directions answer
 #   a-b-again                after B -> A, a request A -> B is still answered through the channel
 #   other-role-unchanged-detects  last: the comparison of other-role-unchanged reports the A -> B connections
 #                            dropped (zone A's zone gateway pod replaced) and zone B's attested ingress pod replaced
@@ -64,7 +88,8 @@
 # gateways' certificate identities, of the caller zone's two zone gateways); PUBLIC_ENTRY (https://<name>:<port>
 # of the public entry's stand-in), PUBLIC_ADDRESS (zone B's node, where the name leads from outside zone B),
 # PUBLIC_CA (its certificate's CA) and FRAMEWORK; b-a: BASELINE (the baseline file kind.sh wrote before
-# adding B -> A).
+# adding B -> A), LISTED_A (zone A's listed gateway), READ_REFRESH (zone A's refresh interval, seconds),
+# ISSUER (the list's did:web) and TUNNEL_END_NAME (zone B's entry's name, where the tunnel ends).
 # Exit status: the number of failed checks; 125 refused.
 # Each check passes the status of the condition just before it (SC2319).
 # shellcheck disable=SC2319
@@ -87,7 +112,7 @@ case $direction in
   a-b) cz=a cns=ztd-data ez=b ens=ztd-m3-b peer=zone-b caller=ztd-caller gateways=(ztd-connector-gateway ztd-unlisted-gateway)
        required=(LISTED UNLISTED) ;;
   b-a) cz=b cns=ztd-m3-b ez=a ens=ztd-data peer=zone-a caller=ztd-backend gateways=(ztd-connector-gateway ztd-unlisted-gateway)
-       required=(LISTED UNLISTED BASELINE) ;;
+       required=(LISTED UNLISTED BASELINE LISTED_A READ_REFRESH ISSUER TUNNEL_END_NAME) ;;
   *) echo "verify.sh: --direction must be a-b or b-a, not '$direction'" >&2; exit 125 ;;
 esac
 CZ=${cz^^} EZ=${ez^^}
@@ -118,6 +143,12 @@ cleanup() {
   "$ez" -n "$ens" delete secret ztd-probe-client-tls --ignore-not-found >/dev/null 2>&1
   "$ez" -n "$ens" delete networkpolicy ztd-probe-to-entry ztd-probe-into-entry --ignore-not-found >/dev/null 2>&1
   "$cz" -n "$cns" delete networkpolicy ztd-probe-backend-to-egress ztd-probe-backend-into-egress --ignore-not-found >/dev/null 2>&1
+  if [ "$direction" = b-a ]; then
+    a -n ztd-data delete pod ztd-entry-probe ztd-gwid-probe --ignore-not-found --wait=false >/dev/null 2>&1
+    a -n ztd-data delete configmap ztd-probe-public-ca --ignore-not-found >/dev/null 2>&1
+    b -n ztd-train delete pod ztd-reader-tls12 ztd-reader-http-list ztd-tls12-control --ignore-not-found --wait=false >/dev/null 2>&1
+    b -n ztd-train delete configmap ztd-probe-public-ca --ignore-not-found >/dev/null 2>&1
+  fi
 }
 trap cleanup EXIT
 
@@ -169,8 +200,53 @@ redact() {
   [ -n "$egress_ip" ] && args+=(-e "s/${egress_ip//./[.]}:/<ztd-atls-gateway-egress>:/g")
   [ -n "$participant_ip" ] && args+=(-e "s/${participant_ip//./[.]}:/<ztd-participant>:/g")
   args+=(-e "s/${PEER_ADDRESS//./[.]}/<peer>/g" -e 's/"upstream":"[0-9]+([.][0-9]+){3}:/"upstream":"<cluster-address>:/g')
+  # b-a: the stand-in's readers (zone B's entry pod), zone B's node, then every other address left (pods,
+  # Services, in the reader's causes too).
+  for ip in ${standin_ips:-}; do args+=(-e "s/${ip//./[.]}/<zone-b-entry-pod>/g"); done
+  for ip in ${tspa_pod_ips:-}; do args+=(-e "s/${ip//./[.]}/<tspa-pod>/g"); done
+  [ "$direction" = b-a ] && args+=(-e "s/${PUBLIC_ADDRESS//./[.]}/<zone-b-node>/g")
+  # Twice: one pass leaves the second of two addresses one character apart (the character is consumed).
+  args+=(-e 's/(^|[^0-9.])[0-9]{1,3}([.][0-9]{1,3}){3}([^0-9.]|$)/\1<cluster-address>\3/g')
+  args+=(-e 's/(^|[^0-9.])[0-9]{1,3}([.][0-9]{1,3}){3}([^0-9.]|$)/\1<cluster-address>\3/g')
   for f in "$@"; do [ -f "$f" ] && sed -E -i "${args[@]}" "$f"; done
   return 0
+}
+
+# attested_ts ZONE NAMESPACE ROLE SINCE: the attested decisions as attested() reads them, each with the time
+# the container runtime received it, as .ts.
+attested_ts() {
+  "$1" -n "$2" logs -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=$3,!ztd.facis.io/probe" -c atls-gateway \
+    --since-time="$4" --tail=-1 --timestamps 2>/dev/null \
+    | sed -n 's/^\([0-9][^ ]*\) \({.*\)$/\1\t\2/p' | jq -R -c 'split("\t") | (.[1] | fromjson) + {ts: .[0]}' 2>/dev/null || true
+}
+# reader_split DECISIONS READS: "<the reader's channels> <every other decision>": DECISIONS from attested_ts
+# (established, refused and started), READS the reader's refresh records; each read claims at most one
+# established decision inside its span.
+reader_split() {
+  python3 - "$1" "$2" <<'PY' 2>/dev/null || echo "unknown unknown"
+import datetime, json, re, sys
+def ts(s):
+    m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)$", s)
+    frac = (m.group(2) or ".0")[1:7].ljust(6, "0")
+    t = datetime.datetime.fromisoformat(m.group(1) + "." + frac + ("+00:00" if m.group(3) == "Z" else m.group(3)))
+    return t.timestamp()
+def took(s):
+    unit = {"h": 3600, "m": 60, "s": 1, "ms": 1e-3, "us": 1e-6, "\u00b5s": 1e-6, "ns": 1e-9}
+    return sum(float(n) * unit[u] for n, u in re.findall(r"([0-9.]+)(h|ms|us|\u00b5s|ns|m|s)", s))
+lines = lambda f: [json.loads(l) for l in open(f) if l.strip()]
+spans = [(ts(r["time"]) - took(r.get("took", "0s")) - 1, ts(r["time"]) + 1) for r in lines(sys.argv[2])]
+used, reader, other = set(), 0, 0
+for d in sorted(lines(sys.argv[1]), key=lambda d: ts(d["ts"])):
+    if d.get("decision") not in ("established", "refused", "started"):
+        continue
+    hit = next((i for i, (a, b) in enumerate(spans) if i not in used and a <= ts(d["ts"]) <= b), None) \
+        if d["decision"] == "established" else None
+    if hit is None:
+        other += 1
+    else:
+        used.add(hit); reader += 1
+print(reader, other)
+PY
 }
 
 # --- other-role-unchanged (b-a, first: nothing of this run touches A -> B before it) -----------------------
@@ -183,7 +259,13 @@ if [ "$direction" = b-a ]; then
   base_t=$(jq -r '.at' "$BASELINE" 2>/dev/null)
   # other_role_state: compares the A -> B roles with the baseline; sets orc_detail, returns 0 when unchanged.
   # The A -> B calls of zone A's caller, as many as the baseline's warm-up opened channels for: each is
-  # carried by a channel Envoy holds in its pool since the baseline, so zone A's egress records no new one.
+  # carried by a channel Envoy holds in its pool since the baseline, so zone A's egress records no new one
+  # but the reader's. Zone A's entry reads its trust list through the channel in the background, each read
+  # through one tunnel of its own pool at the zone gateway, so each read opens one channel: a channel
+  # established at zone A's egress during a read (between its start, its record's time less the time it
+  # took, and its record, a second either side) is that read's, one per read; every other decision since
+  # the baseline counts. The reads are taken from the entry's own records, which outlive a replaced zone
+  # gateway pod.
   other_role_state() {
     local now_a now_b now_ga now_gb ab_ok=0 new_channels ingress_refused n
     now_a=$(uids a ztd-data egress) now_b=$(uids b ztd-m3-b ingress)
@@ -194,9 +276,12 @@ if [ "$direction" = b-a ]; then
         "http://ztd-connector-gateway:8080/echo?msg=open-$n" 2>/dev/null | grep -qx 200 && ab_ok=$((ab_ok + 1))
     done
     sleep 2
-    new_channels=$(attested a ztd-data egress "$base_t" | jq -c 'select(.decision == "established" or .decision == "refused" or .decision == "started")' | wc -l | tr -d ' ')
+    attested_ts a ztd-data egress "$base_t" >"$EVID/.orc-egress"
+    a -n ztd-data logs deploy/ztd-edge -c admit-peers --since-time="$base_t" 2>/dev/null | grep '^{' \
+      | jq -c 'select(.msg == "trust-list refresh")' >"$EVID/.orc-reads" 2>/dev/null
+    read -r reader_channels new_channels < <(reader_split "$EVID/.orc-egress" "$EVID/.orc-reads")
     ingress_refused=$(attested b ztd-m3-b ingress "$base_t" | jq -c 'select(.decision == "refused" or .decision == "started")' | wc -l | tr -d ' ')
-    orc_detail="zone A egress pods '$base_a' -> '$now_a' (generation $base_ga -> $now_ga), zone B ingress pods '$base_b' -> '$now_b' (generation $base_gb -> $now_gb), A -> B answered $ab_ok of 4, new decisions at zone A's egress $new_channels, at zone B's ingress $ingress_refused"
+    orc_detail="zone A egress pods '$base_a' -> '$now_a' (generation $base_ga -> $now_ga), zone B ingress pods '$base_b' -> '$now_b' (generation $base_gb -> $now_gb), A -> B answered $ab_ok of 4, new decisions at zone A's egress ${new_channels:-unknown} (the reader's channels left out: ${reader_channels:-unknown}, of $(wc -l <"$EVID/.orc-reads" | tr -d ' ') reads), at zone B's ingress $ingress_refused"
     [ -n "$base_a" ] && [ -n "$base_b" ] && [ "$now_a" = "$base_a" ] && [ "$now_b" = "$base_b" ] \
       && [ -n "$base_ga" ] && [ "$now_ga" = "$base_ga" ] && [ -n "$base_gb" ] && [ "$now_gb" = "$base_gb" ] \
       && [ "$ab_ok" = 4 ] && [ "$new_channels" = 0 ] && [ "$ingress_refused" = 0 ]
@@ -223,14 +308,15 @@ right=$(attested "$ez" "$ens" ingress "$t1" | jq -c 'select(.decision == "establ
 allowed=$(settle allowed_event "$t1")
 { echo "$gw_rec"; echo "$left"; echo "$right"; echo "$allowed"; echo "$edge_rec"; } >"$EVID/records-through-channel.jsonl"
 [ -n "$gw_rec" ] && [ -n "$egress_ip" ] && jq -e --arg s "$SERVER_NAME" --arg u "$egress_ip:8080" --arg r "egress:$peer" \
-    '(.status | tostring) == "200" and .peer == $s and .role == $r and .upstream == $u' <<<"$gw_rec" >/dev/null \
+    '(.status | tostring) == "200" and .peer == $s and .role == $r and .upstream == $u and .tls == "TLSv1.3"' <<<"$gw_rec" >/dev/null \
   && [ -n "$left" ] && [ -n "$right" ] && [ "$(jq -r .binding <<<"$left")" = "$(jq -r .binding <<<"$right")" ] \
   && [ "$(jq -r .reason <<<"$left")" = mutual_attestation ] && [ "$(jq -r .reason <<<"$right")" = mutual_attestation ] \
   && [ "$(jq -r .tlsVersion <<<"$left")" = 772 ] && [ "$(jq -r .tlsVersion <<<"$right")" = 772 ] \
   && [ -n "$allowed" ] && [ -n "$edge_rec" ] && [ -n "$participant_ip" ] \
-  && jq -e --arg p "$participant_ip:$participant_port" '(.status | tostring) == "200" and .role == "ingress" and .upstream == $p' <<<"$edge_rec" >/dev/null
-check $? "records-per-hop: the zone gateway's record (peer $SERVER_NAME, upstream the local attested egress Service), one channel at both attested gateways (same binding, mutual attestation, TLS 1.3), the allow list's allowed decision for $LISTED, the entry's record (upstream the Participant's Service)" \
+  && jq -e --arg p "$participant_ip:$participant_port" '(.status | tostring) == "200" and .role == "ingress" and .upstream == $p and .tls == "TLSv1.3"' <<<"$edge_rec" >/dev/null
+check $? "records-per-hop: the zone gateway's record (peer $SERVER_NAME, upstream the local attested egress Service, TLS $(jq -r '.tls // "none"' <<<"${gw_rec:-{\}}" 2>/dev/null) to the entry), one channel at both attested gateways (same binding, mutual attestation, TLS 1.3), the allow list's allowed decision for $LISTED, the entry's record (upstream the Participant's Service, TLS $(jq -r '.tls // "none"' <<<"${edge_rec:-{\}}" 2>/dev/null) from the zone gateway)" \
   "gateway $gw_rec | egress $left | ingress $right | allow list $allowed | entry $edge_rec"
+echo "gateway-hop-tls: zone $CZ's zone gateway -> zone $EZ's entry, a $direction call: zone gateway $(jq -r '.tls // "none"' <<<"${gw_rec:-{\}}" 2>/dev/null), entry $(jq -r '.tls // "none"' <<<"${edge_rec:-{\}}" 2>/dev/null)" >>"$EVID/calls.txt"
 
 # --- host-rewritten ------------------------------------------------------------------------------------------
 # The Host the Participant receives, read from its sidecar: for this check only, a Telemetry of the entry's
@@ -561,6 +647,348 @@ EOF
     "ztd-backend pod ${backend_pod:-none}, temporary objects found at the start $found_before, left after removing them $left_before, left at the end $left_after; 1 ztd-backend, own lanes: $d1_out; 2 gateway identity, own lanes: $d2_out; 3 gateway identity, lane at both ends: $d3_out, entry record ${d3_rec:+recorded}; 4 ztd-backend, lane at both ends: $d4_out"
 fi
 
+# --- the trust-list read through the channel (b-a) ------------------------------------------------------------
+# Zone A's entry reads its list through the zone gateway's tunnel port, the attested channel and zone B's entry,
+# which ends the tunnel at the stand-in of TRAIN's public entry. Zone A's records: the entry's reader (stderr,
+# beside the allow list's decisions), the zone gateway's tunnel records (role tunnel:zone-b, a CONNECT has no
+# path: told apart by its authority); zone B's: the entry's CONNECT records, the stand-in's access records (the
+# direct peer of each read). Zone B's entry reads the same stand-in for itself, so the source address alone
+# does not tell zone A's reads from zone B's: the tunnel records and the window do.
+if [ "$direction" = b-a ]; then
+  auth=${PUBLIC_ENTRY#https://} pub_name=${auth%%:*} pub_port=${auth##*:}
+  connector_image=$(tr ' ' '\n' <<<"${IMAGES:-}" | sed -n 's/^connector=//p')
+  reader_records() { a -n ztd-data logs deploy/ztd-edge -c admit-peers --since-time="$1" 2>/dev/null | grep '^{' | jq -c 'select(.msg != null)' 2>/dev/null || true; }
+  tunnel_records() { a -n ztd-data logs deploy/ztd-connector-gateway -c envoy --since-time="$1" 2>/dev/null | grep '^{' | jq -c 'select(.role == "tunnel:zone-b")' 2>/dev/null || true; }
+  tunnel_ends() { b -n ztd-m3-b logs deploy/ztd-edge -c envoy --since-time="$1" 2>/dev/null | grep '^{' | jq -c 'select(.method == "CONNECT")' 2>/dev/null || true; }
+  standin_records() { b -n ztd-train logs deploy/tspa-public --since-time="$1" 2>/dev/null | grep '^{' || true; }
+  entry_b_ips() { b -n ztd-m3-b get pods -l 'app.kubernetes.io/name=ztd-edge,!ztd.facis.io/probe' -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' 2>/dev/null | sort -u | paste -sd' ' -; }
+  # The TSPA reads the list it publishes back from the public entry (its request.get.mapping), so its pod is
+  # the stand-in's other reader in zone B.
+  tspa_ips() { b -n ztd-train get pods -l app.kubernetes.io/name=tspa -o jsonpath='{range .items[*]}{.status.podIP}{"\n"}{end}' 2>/dev/null | sort -u | paste -sd' ' -; }
+  # readers_ok PEERS ENTRY_IPS: every reader of the stand-in is zone B's entry pod or the TSPA's.
+  readers_ok() { local p; for p in $1; do [[ " $2 $(tspa_ips) " == *" $p "* ]] || return 1; done; }
+  # read_verified SINCE TIMEOUT: waits for a verified refresh record of zone A's reader after SINCE.
+  read_verified() {
+    local i
+    for i in $(seq 1 $(($2 / 5))); do
+      reader_records "$1" | jq -e 'select(.msg == "trust-list refresh" and .outcome == "verified")' >/dev/null 2>&1 && return 0
+      sleep 5
+    done
+    return 1
+  }
+  # The stand-in's CA, for the probes that read it.
+  for z in "a ztd-data" "b ztd-train"; do
+    read -r zz zns <<<"$z"
+    "$zz" -n "$zns" create configmap ztd-probe-public-ca --from-file=ca.crt="$PUBLIC_CA" --dry-run=client -o yaml 2>/dev/null | "$zz" apply -f - >/dev/null 2>&1
+  done
+
+  # through_channel SINCE: sets tc_detail; 0 when, since SINCE, zone A's read went through the channel.
+  through_channel() {
+    local since=$1 refresh_rec tunnel_a tunnel_b reads peers ips eg ig match n
+    refresh_rec=$(reader_records "$since" | jq -c 'select(.msg == "trust-list refresh" and .outcome == "verified")' | tail -1)
+    tunnel_a=$(tunnel_records "$since" | jq -c --arg au "$auth" 'select(.method == "CONNECT" and .authority == $au and (.status | tostring) == "200")' | tail -1)
+    tunnel_b=$(tunnel_ends "$since" | jq -c --arg au "$auth" 'select(.authority == $au and (.status | tostring) == "200")' | tail -1)
+    ips=$(entry_b_ips)
+    reads=$(standin_records "$since")
+    peers=$(jq -r '.peer' <<<"$reads" 2>/dev/null | sort -u | paste -sd' ' -)
+    eg=$(attested a ztd-data egress "$since" | jq -r 'select(.decision == "established") | .binding' | sort -u)
+    ig=$(attested b ztd-m3-b ingress "$since" | jq -r 'select(.decision == "established") | .binding' | sort -u)
+    match=$(comm -12 <(printf '%s\n' "$eg") <(printf '%s\n' "$ig") | grep -m1 . || true)
+    n=$(nonce)
+    call ztd-connector-gateway "/echo?msg=read-window-$n"
+    allowed=$(settle allowed_event "$since")
+    tc_detail="reader ${refresh_rec:-none} | zone A tunnel ${tunnel_a:-none} | zone B tunnel end ${tunnel_b:-none} | channel ${match:-none} at both attested gateways | stand-in reads $(grep -c . <<<"$reads") from '${peers:-none}' (zone B's entry pod '${ips:-none}', the TSPA's '$(tspa_ips)') | B -> A call ${status:-000}, decision ${allowed:-none}"
+    echo "trust-list-read-tls: zone A's zone gateway -> zone B's entry, a trust-list read: zone gateway $(jq -r '.tls // "none"' <<<"${tunnel_a:-{\}}" 2>/dev/null), entry $(jq -r '.tls // "none"' <<<"${tunnel_b:-{\}}" 2>/dev/null)" >>"$EVID/calls.txt"
+    [ -n "$refresh_rec" ] && [ -n "$tunnel_a" ] && [ -n "$tunnel_b" ] \
+      && [ "$(jq -r .tls <<<"$tunnel_a")" = TLSv1.3 ] && [ "$(jq -r .tls <<<"$tunnel_b")" = TLSv1.3 ] \
+      && [ -n "$match" ] && [ -n "$reads" ] && [ -n "$ips" ] && [[ " $peers " == *" $ips "* ]] && readers_ok "$peers" "$ips" \
+      && [ "$status" = 200 ] && [ -n "$allowed" ]
+  }
+  tt=$(now); sleep 1
+  sleep $((READ_REFRESH + 15))   # longer than one refresh interval: at least one read in the window
+  through_channel "$tt"
+  rc=$?
+  echo "trust-list-through-channel: $tc_detail" >>"$EVID/calls.txt"
+  check $rc "trust-list-through-channel: over a window longer than one refresh interval, zone A's reader verified the list read through the zone gateway's tunnel port (tunnel records at zone A's zone gateway and at zone B's entry, TLS 1.3), over a channel established at zone A's attested egress and zone B's attested ingress (same binding), the stand-in read from zone B's entry pod (and the TSPA's) only, and a B -> A call allowed" \
+    "$tc_detail"
+  # -detects: zone B's entry without its tunnel route (its configuration edited, the pod restarted), the same
+  # check over a new window fails; the route restored, zone A's read recovers before the next check.
+  b -n ztd-m3-b get configmap ztd-edge -o json 2>/dev/null \
+    | jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.managedFields)' >"$EVID/.entry-b-config.json"
+  python3 - "$EVID/.entry-b-config.json" "$EVID/.entry-b-config-cut.json" <<'PY'
+import json, sys, yaml
+cm = json.load(open(sys.argv[1]))
+conf = yaml.safe_load(cm["data"]["envoy.yaml"])
+for l in conf["static_resources"]["listeners"]:
+    for c in l["filter_chains"]:
+        for f in c["filters"]:
+            for vh in f["typed_config"]["route_config"]["virtual_hosts"]:
+                vh["routes"] = [r for r in vh["routes"] if "connect_matcher" not in r["match"]]
+cm["data"]["envoy.yaml"] = yaml.safe_dump(conf, sort_keys=False)
+json.dump(cm, open(sys.argv[2], "w"))
+PY
+  restart_entry_b() { b replace -f "$1" >/dev/null 2>&1 && b -n ztd-m3-b rollout restart deploy/ztd-edge >/dev/null 2>&1 \
+    && b -n ztd-m3-b rollout status deploy/ztd-edge --timeout=240s >/dev/null 2>&1; }
+  cut_ok=0; restart_entry_b "$EVID/.entry-b-config-cut.json" && cut_ok=1
+  td=$(now); sleep 1
+  sleep $((READ_REFRESH + 15))
+  through_channel "$td"
+  detect_rc=$?
+  echo "trust-list-through-channel-detects: route cut $cut_ok: $tc_detail" >>"$EVID/calls.txt"
+  restored=0; restart_entry_b "$EVID/.entry-b-config.json" && restored=1
+  tr_=$(now)
+  recovered=0; read_verified "$tr_" 150 && recovered=1
+  rm -f "$EVID/.entry-b-config.json" "$EVID/.entry-b-config-cut.json"
+  [ "$cut_ok" = 1 ] && [ "$detect_rc" -ne 0 ] && [ "$restored" = 1 ] && [ "$recovered" = 1 ]
+  check $? "trust-list-through-channel-detects: with the tunnel route removed from zone B's entry the same check fails; restored, zone A's read is verified again" \
+    "route removed $cut_ok, check failed $([ "$detect_rc" -ne 0 ] && echo yes || echo no), restored $restored, read verified again $recovered: $tc_detail"
+
+  # --- entry-no-lane-out -------------------------------------------------------------------------------------
+  # A pod like zone A's entry (its account ztd-edge and its labels, so the entry's own lanes apply; never Ready,
+  # so no Service routes to it) reads the stand-in by its address on zone B's node, where the host reaches it:
+  # no answer, and its nonce is never in the stand-in's log. The control, the same pod through the tunnel port,
+  # is answered and recorded; the host control reaches the address. Then every live policy of zone A named
+  # ztd-edge* is read for an address.
+  a -n ztd-data apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ztd-entry-probe
+  labels: {app.kubernetes.io/name: ztd-edge, ztd.facis.io/probe: lane, spiffe.io/spire-managed-identity: "true"}
+  annotations: {sidecar.istio.io/nativeSidecar: "true"}
+spec:
+  restartPolicy: Never
+  serviceAccountName: ztd-edge
+  readinessGates: [{conditionType: ztd.facis.io/never-an-endpoint}]
+  containers:
+    - name: probe
+      image: $CURL_IMAGE
+      command: [sleep, "1200"]
+      volumeMounts: [{name: ca, mountPath: /ca, readOnly: true}]
+  volumes: [{name: ca, configMap: {name: ztd-probe-public-ca}}]
+EOF
+  entry_probe_up=0
+  a -n ztd-data wait --for=condition=ContainersReady pod/ztd-entry-probe --timeout=180s >/dev/null 2>&1 && entry_probe_up=1
+  # ep ARGS...: a request of the entry-like probe; prints connect=<CONNECT status> status=<status> exit=<curl's>
+  ep() { local out rc=0; out=$(a -n ztd-data exec ztd-entry-probe -c probe -- curl -s -m 30 -o /dev/null --cacert /ca/ca.crt \
+    -w 'connect=%{http_connect} status=%{http_code}' "$@" 2>/dev/null) || rc=$?; echo "${out:-connect=000 status=000} exit=$rc"; }
+  tl=$(now); sleep 1
+  nl=$(nonce) nc_=$(nonce) nh=$(nonce)
+  by_address="probe not running" via_tunnel="probe not running"
+  if [ "$entry_probe_up" = 1 ]; then
+    by_address=$(ep --resolve "$pub_name:$pub_port:$PUBLIC_ADDRESS" "https://$auth/.well-known/did.json?lane=$nl")
+    via_tunnel=$(ep --proxy http://ztd-connector-gateway:8081 "https://$auth/.well-known/did.json?lane=$nc_")
+  fi
+  host_rc=0
+  host_out=$(curl -s -m 20 -o /dev/null -w 'status=%{http_code}' --cacert "$PUBLIC_CA" --resolve "$pub_name:$pub_port:$PUBLIC_ADDRESS" \
+    "https://$auth/.well-known/did.json?lane=$nh" 2>/dev/null) || host_rc=$?
+  sleep 12   # the stand-in's access log is flushed on an interval
+  lane_reads=$(standin_records "$tl")
+  seen() { grep -q "lane=$1" <<<"$lane_reads" && echo yes || echo no; }
+  lane_policies=$(a -n ztd-data get networkpolicy,ciliumnetworkpolicy -o json 2>/dev/null | jq -c '[.items[] | select(.metadata.name | startswith("ztd-edge"))]')
+  lane_addressed=$(jq -r '[.[] | select(tostring | test("toCIDR|ipBlock|fromCIDR|toEntities|toFQDNs|toServices")) | .metadata.name] | join(" ")' <<<"$lane_policies")
+  lane_detail="by address: $by_address, its nonce in the stand-in's log $(seen "$nl"); through the tunnel port: $via_tunnel, logged $(seen "$nc_"); the host by address: ${host_out:-status=000} exit=$host_rc, logged $(seen "$nh"); live ztd-edge* policies $(jq -r '[.[].metadata.name] | join(" ")' <<<"$lane_policies"), naming an address '${lane_addressed}'"
+  echo "entry-no-lane-out: $lane_detail" >>"$EVID/calls.txt"
+  [ "$entry_probe_up" = 1 ] && [[ "$by_address" == *"status=000"* ]] && [ "$(seen "$nl")" = no ] \
+    && [[ "$via_tunnel" == *"connect=200 status=200"* ]] && [ "$(seen "$nc_")" = yes ] \
+    && [ "$host_out" = status=200 ] && [ "$(seen "$nh")" = yes ] \
+    && [ "$(jq length <<<"$lane_policies")" -ge 1 ] && [ -z "$lane_addressed" ]
+  check $? "entry-no-lane-out: a pod with zone A's entry's account and labels gets no answer from the stand-in by its address (its nonce never reaches it) but is answered through the tunnel port; the host reaches the address; no live ztd-edge* policy of zone A names an address" \
+    "$lane_detail"
+
+  # --- public-entry-limits -----------------------------------------------------------------------------------
+  # Through the tunnel (zone A's zone gateway presents the listed certificate at zone B's entry), another path
+  # and a POST: the stand-in answers 404 to both and records them, as the zone's public entry does
+  # (docs/environments/osc.md: GET and HEAD of the list, its VC and the DID document only).
+  tlim=$(now); sleep 1
+  nlp=$(nonce) nlw=$(nonce)
+  lim_path="probe not running" lim_post="probe not running"
+  if [ "$entry_probe_up" = 1 ]; then
+    lim_path=$(ep --proxy http://ztd-connector-gateway:8081 "https://$auth/tspa-service/api/docs?limit=$nlp")
+    lim_post=$(ep --proxy http://ztd-connector-gateway:8081 -X POST --data '{}' "https://$auth/tspa-service/tspa/v1/$FRAMEWORK/vc/trust-list?limit=$nlw")
+  fi
+  sleep 12
+  lim_reads=$(standin_records "$tlim")
+  lim_seen() { jq -c --arg n "limit=$1" 'select((.path // "") | contains($n))' <<<"$lim_reads" 2>/dev/null | tail -1; }
+  lp=$(lim_seen "$nlp") lw=$(lim_seen "$nlw")
+  echo "public-entry-limits: another path $lim_path, recorded ${lp:-none}; POST $lim_post, recorded ${lw:-none}" >>"$EVID/calls.txt"
+  [[ "$lim_path" == *"connect=200 status=404"* ]] && [[ "$lim_post" == *"connect=200 status=404"* ]] \
+    && jq -e '(.status | tostring) == "404" and .method == "GET"' <<<"${lp:-{\}}" >/dev/null 2>&1 \
+    && jq -e '(.status | tostring) == "404" and .method == "POST"' <<<"${lw:-{\}}" >/dev/null 2>&1
+  check $? "public-entry-limits: through the tunnel with the listed certificate, the stand-in refuses another path and a POST (404) and records both" \
+    "another path $lim_path, record ${lp:-none}; POST $lim_post, record ${lw:-none}"
+
+  # --- trust-list-refusals -------------------------------------------------------------------------------------
+  # 1. Another authority at zone A's tunnel port, from the entry-like pod: no route (404) at the zone gateway.
+  # 2. Another authority at zone B's entry, directly, with zone A's listed certificate: a pod with zone A's zone
+  #    gateway's account and labels (never Ready), its client certificate and the CA of zone B's entry, speaks
+  #    TLS to zone B's entry through zone A's attested egress and sends a CONNECT: the allow list admits the
+  #    peer, the route refuses the authority (404); the control, the public entry's authority, is answered.
+  # 3. An http:// list location and 4. a stand-in capped at TLS 1.2: a reader of the run's connector image in
+  #    ztd-train (the public name a host alias of the stand-in's Service), its first read refused, its records
+  #    giving the cause; the TLS 1.2 stand-in answers a TLS 1.2 client (the control) and refuses TLS 1.3.
+  tref=$(now); sleep 1
+  other_tunnel="probe not running"
+  [ "$entry_probe_up" = 1 ] && other_tunnel=$(ep --proxy http://ztd-connector-gateway:8081 "https://other.kind.invalid:$pub_port/.well-known/did.json")
+  egress_a=$(a -n ztd-data get service ztd-atls-gateway-egress -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+  a -n ztd-data apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ztd-gwid-probe
+  labels: {app.kubernetes.io/name: ztd-connector-gateway, ztd.facis.io/probe: authority, spiffe.io/spire-managed-identity: "true"}
+  annotations: {sidecar.istio.io/nativeSidecar: "true"}
+spec:
+  restartPolicy: Never
+  serviceAccountName: ztd-connector-gateway
+  readinessGates: [{conditionType: ztd.facis.io/never-an-endpoint}]
+  containers:
+    - name: probe
+      image: $CURL_IMAGE
+      command: [sleep, "900"]
+      volumeMounts:
+        - {name: tls, mountPath: /tls, readOnly: true}
+        - {name: peer, mountPath: /peer, readOnly: true}
+        - {name: ca, mountPath: /ca, readOnly: true}
+  volumes:
+    - {name: tls, secret: {secretName: ztd-connector-gateway-client-tls}}
+    - {name: peer, configMap: {name: ztd-connector-gateway, items: [{key: peer-ca.crt, path: ca.crt}]}}
+    - {name: ca, configMap: {name: ztd-probe-public-ca}}
+EOF
+  gp() { local out rc=0; out=$(a -n ztd-data exec ztd-gwid-probe -c probe -- curl -s -m 40 -o /dev/null --cacert /ca/ca.crt \
+    --proxy "https://$TUNNEL_END_NAME:8080" --resolve "$TUNNEL_END_NAME:8080:$egress_a" --proxy-cacert /peer/ca.crt \
+    --proxy-cert /tls/tls.crt --proxy-key /tls/tls.key -w 'connect=%{http_connect} status=%{http_code}' "$1" 2>/dev/null) || rc=$?
+    echo "${out:-connect=000 status=000} exit=$rc"; }
+  other_entry="probe not running" entry_control="probe not running"
+  if a -n ztd-data wait --for=condition=ContainersReady pod/ztd-gwid-probe --timeout=180s >/dev/null 2>&1; then
+    other_entry=$(gp "https://other.kind.invalid:$pub_port/.well-known/did.json")
+    entry_control=$(gp "https://$auth/.well-known/did.json")
+  fi
+  a -n ztd-data delete pod ztd-gwid-probe --ignore-not-found --wait=false >/dev/null 2>&1
+  sleep 12
+  other_rec_a=$(tunnel_records "$tref" | jq -c 'select(.authority == "other.kind.invalid:'"$pub_port"'")' | tail -1)
+  other_rec_b=$(tunnel_ends "$tref" | jq -c 'select(.authority == "other.kind.invalid:'"$pub_port"'")' | tail -1)
+  admitted=$(b -n ztd-m3-b logs deploy/ztd-edge -c admit-peers --since-time="$tref" 2>/dev/null | grep '^{' \
+    | jq -c --arg id "$LISTED_A" 'select(.payload.state == "allowed" and ((.payload.detail // "") | contains("peer=" + $id)))' | tail -1)
+  # reader_probe NAME SERVICE: a reader of the connector image, the public name an alias of SERVICE's address;
+  # prints its records (one JSON object per line) after its first read.
+  reader_probe() {
+    local ip
+    ip=$(b -n ztd-train get service "$2" -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+    b -n ztd-train apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: $1, labels: {ztd.facis.io/probe: reader}}
+spec:
+  restartPolicy: Never
+  hostAliases: [{ip: "$ip", hostnames: ["$pub_name"]}]
+  securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+  containers:
+    - name: reader
+      image: $connector_image
+      args: [admit-peers, --zone=b, --addr=127.0.0.1:50051, "--tspa-url=$PUBLIC_ENTRY/tspa-service/tspa/v1", "--trust-framework=$FRAMEWORK",
+             "--trust-list-issuer=$ISSUER", --trust-ca-file=/ca/ca.crt, --refresh=1m]
+      securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+      volumeMounts: [{name: ca, mountPath: /ca, readOnly: true}]
+  volumes: [{name: ca, configMap: {name: ztd-probe-public-ca}}]
+EOF
+    b -n ztd-train wait --for=condition=Ready "pod/$1" --timeout=180s >/dev/null 2>&1
+    for _ in $(seq 1 12); do
+      b -n ztd-train logs "$1" 2>/dev/null | grep -q '"msg":"trust-list refresh"' && break
+      sleep 5
+    done
+    b -n ztd-train logs "$1" 2>/dev/null | grep '^{' | jq -c 'select(.msg != null)' 2>/dev/null
+    b -n ztd-train delete pod "$1" --ignore-not-found --wait=false >/dev/null 2>&1
+  }
+  http_recs=$(reader_probe ztd-reader-http-list tspa-http-list)
+  tls12_recs=$(reader_probe ztd-reader-tls12 tspa-tls12)
+  http_refused=$(jq -c 'select(.msg == "trust-list fetch" and .outcome == "refused" and ((.url // "") | startswith("http://")))' <<<"$http_recs" 2>/dev/null | head -1)
+  http_failed=$(jq -c 'select(.msg == "trust-list refresh" and .outcome == "failed")' <<<"$http_recs" 2>/dev/null | head -1)
+  # The refresh record names the document that failed; the fetch record the TLS refusal.
+  tls12_failed=$(jq -c 'select(.msg == "trust-list refresh" and .outcome == "failed")' <<<"$tls12_recs" 2>/dev/null | head -1)
+  tls12_fetch=$(jq -c 'select(.msg == "trust-list fetch" and .outcome == "failed" and ((.cause // "") | test("protocol version")))' <<<"$tls12_recs" 2>/dev/null | head -1)
+  ip12=$(b -n ztd-train get service tspa-tls12 -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+  b -n ztd-train apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: v1
+kind: Pod
+metadata: {name: ztd-tls12-control, labels: {ztd.facis.io/probe: reader}}
+spec:
+  restartPolicy: Never
+  hostAliases: [{ip: "$ip12", hostnames: ["$pub_name"]}]
+  containers:
+    - name: probe
+      image: $CURL_IMAGE
+      command: [sleep, "600"]
+      volumeMounts: [{name: ca, mountPath: /ca, readOnly: true}]
+  volumes: [{name: ca, configMap: {name: ztd-probe-public-ca}}]
+EOF
+  tls12_control="not running" tls13_control="not running"
+  if b -n ztd-train wait --for=condition=Ready pod/ztd-tls12-control --timeout=180s >/dev/null 2>&1; then
+    tls12_control=$(b -n ztd-train exec ztd-tls12-control -- curl -s -m 20 -o /dev/null --cacert /ca/ca.crt --tlsv1.2 --tls-max 1.2 \
+      -w 'status=%{http_code}' "https://$auth/.well-known/did.json" 2>/dev/null; echo " exit=$?")
+    tls13_control=$(b -n ztd-train exec ztd-tls12-control -- curl -s -m 20 -o /dev/null --cacert /ca/ca.crt --tlsv1.3 \
+      -w 'status=%{http_code}' "https://$auth/.well-known/did.json" 2>/dev/null; echo " exit=$?")
+  fi
+  b -n ztd-train delete pod ztd-tls12-control --ignore-not-found --wait=false >/dev/null 2>&1
+  ref_detail="1 another authority at zone A's tunnel port: $other_tunnel, zone A's record ${other_rec_a:-none}; 2 another authority at zone B's entry, listed certificate: $other_entry, zone B's record ${other_rec_b:-none}, decision ${admitted:-none}, control (the public entry's authority) $entry_control; 3 http:// list location: fetch ${http_refused:-none}, read ${http_failed:-none}; 4 TLS 1.2 stand-in: read ${tls12_failed:-none}, fetch ${tls12_fetch:-none}, a TLS 1.2 client $tls12_control, a TLS 1.3 client $tls13_control"
+  echo "trust-list-refusals: $ref_detail" >>"$EVID/calls.txt"
+  [[ "$other_tunnel" == *"connect=404"* ]] && jq -e '(.status | tostring) == "404" and .flags == "NR"' <<<"${other_rec_a:-{\}}" >/dev/null 2>&1 \
+    && [[ "$other_entry" == *"connect=404"* ]] && jq -e '(.status | tostring) == "404" and .flags == "NR"' <<<"${other_rec_b:-{\}}" >/dev/null 2>&1 \
+    && [ -n "$admitted" ] && [[ "$entry_control" == *"connect=200 status=200"* ]] \
+    && [ -n "$http_refused" ] && [ -n "$http_failed" ] \
+    && [ -n "$tls12_failed" ] && [ -n "$tls12_fetch" ] && [[ "$tls12_control" == "status=200 exit=0" ]] && [[ "$tls13_control" != *"status=200"* ]]
+  check $? "trust-list-refusals: another authority is refused at zone A's tunnel port and at zone B's entry (whose allow list admits the listed peer), a reader refuses an http:// list location and a stand-in capped at TLS 1.2 (which answers a TLS 1.2 client), each with its cause recorded" \
+    "$ref_detail"
+  a -n ztd-data delete pod ztd-entry-probe --ignore-not-found --wait=false >/dev/null 2>&1
+
+  # --- read-fails-channel-down ---------------------------------------------------------------------------------
+  # Zone B's attested ingress scaled to zero: no channel reaches zone B. Once zone A's held list lapses (a
+  # failed read with nothing held), the reader's records give the cause, zone A's entry answers 503
+  # CHAN-TRUST-UNREACHABLE, and the stand-in receives no read but zone B's entry pod's own (no tunnel end at
+  # zone B's entry): no other path. Restored, the read is verified again, and both directions answer.
+  replicas=$(b -n ztd-m3-b get deploy/ztd-atls-gateway-ingress -o jsonpath='{.spec.replicas}' 2>/dev/null)
+  down=0
+  if b -n ztd-m3-b scale deploy/ztd-atls-gateway-ingress --replicas=0 >/dev/null 2>&1; then
+    for _ in $(seq 1 24); do
+      left_pods=$(b -n ztd-m3-b get pods -l 'app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=ingress,!ztd.facis.io/probe' -o name 2>/dev/null) \
+        && [ -z "$left_pods" ] && { down=1; break; }
+      sleep 5
+    done
+  fi
+  # The window starts once the ingress pods are gone and the access logs of reads before have been flushed.
+  sleep 12; tdn=$(now); sleep 1
+  lapsed=""
+  for _ in $(seq 1 $(((READ_REFRESH * 3 + 120) / 5))); do
+    lapsed=$(reader_records "$tdn" | jq -c 'select(.msg == "trust-list refresh" and .outcome == "failed" and .held_until == "none")' | tail -1)
+    [ -n "$lapsed" ] && break
+    sleep 5
+  done
+  down_fetch=$(reader_records "$tdn" | jq -c 'select(.msg == "trust-list fetch" and .outcome == "failed")' | tail -1)
+  nd=$(nonce)
+  call ztd-connector-gateway "/echo?msg=channel-down-$nd"
+  down_status=$status down_reason=$reason
+  down_ends=$(tunnel_ends "$tdn" | grep -c . || true)
+  down_peers=$(standin_records "$tdn" | jq -r '.peer' 2>/dev/null | sort -u | paste -sd' ' -)
+  down_ips=$(entry_b_ips)
+  b -n ztd-m3-b scale deploy/ztd-atls-gateway-ingress --replicas="${replicas:-1}" >/dev/null 2>&1
+  b -n ztd-m3-b rollout status deploy/ztd-atls-gateway-ingress --timeout=240s >/dev/null 2>&1
+  tup=$(now)
+  back=0; read_verified "$tup" 180 && back=1
+  nb=$(nonce)
+  call ztd-connector-gateway "/echo?msg=channel-back-$nb"
+  back_status=$status
+  ab_back=$(a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 60 -o /dev/null -w '%{http_code}' \
+    "http://ztd-connector-gateway:8080/echo?msg=channel-back-$nb" 2>/dev/null || true)
+  down_detail="ingress scaled to 0: $down; lapsed ${lapsed:-none}; fetch ${down_fetch:-none}; B -> A ${down_status:-000} ${down_reason:-}; tunnel ends at zone B's entry $down_ends; stand-in readers '${down_peers:-none}' (zone B's entry pod '${down_ips:-none}', the TSPA's '$(tspa_ips)'); restored to ${replicas:-1}: read verified again $back, B -> A $back_status, A -> B ${ab_back:-000}"
+  echo "read-fails-channel-down: $down_detail" >>"$EVID/calls.txt"
+  [ "$down" = 1 ] && [ -n "$lapsed" ] && [ -n "$(jq -r '.cause // empty' <<<"${lapsed:-{\}}" 2>/dev/null)" ] \
+    && [ "$down_status" = 503 ] && [ "$down_reason" = CHAN-TRUST-UNREACHABLE ] && [ "$down_ends" = 0 ] \
+    && readers_ok "$down_peers" "$down_ips" \
+    && [ "$back" = 1 ] && [ "$back_status" = 200 ] && [ "$ab_back" = 200 ]
+  check $? "read-fails-channel-down: with zone B's attested ingress down, zone A's held list lapses, the reader records the failure and its cause, zone A's entry answers 503 CHAN-TRUST-UNREACHABLE and no read reaches the stand-in by another path (its readers zone B's entry and the TSPA); restored, the read recovers and both directions answer" \
+    "$down_detail"
+fi
+
 # --- channel-recovers ---------------------------------------------------------------------------------------
 old=$("$cz" -n "$cns" get pods -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress,!ztd.facis.io/probe" -o jsonpath='{.items[*].metadata.name}')
 "$cz" -n "$cns" delete pod -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress,!ztd.facis.io/probe" --wait=true >/dev/null 2>&1
@@ -695,11 +1123,34 @@ entry_records "$started" >"$EVID/records-ztd-edge.jsonl"
 allow_events "$started" >"$EVID/decisions-allow-list.jsonl"
 attested "$cz" "$cns" egress "$started" >"$EVID/decisions-$cz-egress.jsonl"
 attested "$ez" "$ens" ingress "$started" >"$EVID/decisions-$ez-ingress.jsonl"
+if [ "$direction" = b-a ]; then
+  # The trust-list read: zone A's zone gateway's tunnel records, zone B's entry's tunnel ends, the stand-in's
+  # access records, the attested gateways of that path (zone A's egress, zone B's ingress); the reader's
+  # records are in decisions-allow-list.jsonl, beside the allow list's decisions.
+  tunnel_records "$started" >"$EVID/records-tunnel-zone-a.jsonl"
+  tunnel_ends "$started" >"$EVID/records-tunnel-end-zone-b.jsonl"
+  standin_records "$started" >"$EVID/records-public-stand-in.jsonl"
+  attested a ztd-data egress "$started" >"$EVID/decisions-a-egress.jsonl"
+  attested b ztd-m3-b ingress "$started" >"$EVID/decisions-b-ingress.jsonl"
+  standin_ips=$(entry_b_ips) tspa_pod_ips=$(tspa_ips)
+fi
 # --- other-role-unchanged-detects (b-a, last: after the run's records are read) -------------------------------
 # The comparison of other-role-unchanged, run again on two changes it must report: first zone A's zone
 # gateway pod replaced (its pooled connections to zone A's attested egress dropped, the A -> B role pods
-# untouched, so the A -> B calls open new channels), then zone B's attested ingress pod replaced.
+# untouched, so the A -> B calls open new channels), then zone B's attested ingress pod replaced. The checks
+# before it changed the roles on purpose (read-fails-channel-down replaced zone B's attested ingress pod), so
+# the comparison starts from a baseline taken here, as kind.sh took the first: A -> B channels warmed up by ten
+# calls, then the roles' pods, generations and the time; unchanged, the comparison must pass on it first.
 if [ "$direction" = b-a ]; then
+  for i in $(seq 1 10); do
+    a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 60 -o /dev/null "http://ztd-connector-gateway:8080/echo?msg=rewarm-$i" >/dev/null 2>&1
+  done
+  sleep 2
+  base_a=$(uids a ztd-data egress) base_b=$(uids b ztd-m3-b ingress)
+  base_ga=$(generation a ztd-data deploy/ztd-atls-gateway-egress) base_gb=$(generation b ztd-m3-b deploy/ztd-atls-gateway-ingress)
+  base_t=$(now); sleep 1
+  other_role_state; rebase_rc=$? rebase_detail=$orc_detail
+  echo "other-role-unchanged-detects: from the new baseline, unchanged: $rebase_detail" >>"$EVID/calls.txt"
   a -n ztd-data delete pod -l app.kubernetes.io/name=ztd-connector-gateway --wait=true >/dev/null 2>&1
   a -n ztd-data rollout status deploy/ztd-connector-gateway --timeout=240s >/dev/null 2>&1
   other_role_state; drop_rc=$? drop_detail=$orc_detail
@@ -708,11 +1159,11 @@ if [ "$direction" = b-a ]; then
   b -n ztd-m3-b rollout status deploy/ztd-atls-gateway-ingress --timeout=240s >/dev/null 2>&1
   other_role_state; repl_rc=$? repl_detail=$orc_detail
   echo "other-role-unchanged-detects: zone B ingress pod replaced: $repl_detail" >>"$EVID/calls.txt"
-  [ "$drop_rc" -ne 0 ] && [ "$repl_rc" -ne 0 ]
-  check $? "other-role-unchanged-detects: the comparison of other-role-unchanged reports the A -> B connections dropped (role pods unchanged) and zone B's attested ingress pod replaced" \
-    "dropped: $drop_detail; replaced: $repl_detail"
+  [ "$rebase_rc" -eq 0 ] && [ "$drop_rc" -ne 0 ] && [ "$repl_rc" -ne 0 ]
+  check $? "other-role-unchanged-detects: from a baseline taken after the run's other checks, the comparison of other-role-unchanged passes unchanged, then reports the A -> B connections dropped (role pods unchanged) and zone B's attested ingress pod replaced" \
+    "unchanged: $rebase_detail; dropped: $drop_detail; replaced: $repl_detail"
 fi
-rm -f "$EVID/answer"
+rm -f "$EVID/answer" "$EVID/.orc-egress" "$EVID/.orc-reads"
 redact "$EVID"/*.jsonl "$EVID/calls.txt" "$EVID/verdict.txt"
 jq -n --arg started "$started" --arg ended "$(now)" --arg commit "$(git rev-parse HEAD)" --arg direction "$direction" \
   --argjson dirty "$([ -z "$(git status --porcelain)" ] && echo false || echo true)" \
