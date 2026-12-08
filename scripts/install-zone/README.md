@@ -394,7 +394,9 @@ refuses the new pods there. Upgrade such a zone release by release, not in one r
    The installer has no option to take that field over: only after a server-side dry run shows it is
    the only conflict, run that one `helm upgrade` by hand with the pinned `istiod` chart of the
    release archive (the installer's cache, `INSTALL_ZONE_CACHE`), the values `install.sh render
-   istiod` writes (`RENDER_DIR`) and `--force-conflicts` added.
+   istiod` writes (`RENDER_DIR`) and `--force-conflicts` added, keeping the installer's
+   `--rollback-on-failure --wait=watcher` (`scripts/lifecycle.sh`), so a release that does not become
+   Ready is rolled back as the installer's would be.
 3. At once, rebuild the manual change on the new release's template (the rendered ConfigMap of
    `install.sh render istiod`) with the namespace's image, and apply it. Do not put the saved
    ConfigMap back: its template is the previous release's.
@@ -407,14 +409,19 @@ refuses the new pods there. Upgrade such a zone release by release, not in one r
 
 If the new release's runtime for that namespace is not signed yet, keep its current image in steps 3
 and 4 and skip the restarts of step 5: a proxy of the previous patch release runs under the new
-control plane of the same minor release. Rollback of the manual change: after `helm rollback` of
+control plane of the same minor release. Its proxies then keep the previous release's binaries,
+which matters beyond istiod: from 1.31.4 to 1.31.5 the data plane changes too (Envoy takes c-ares
+1.34.9, which fixes four Medium c-ares advisories), so that namespace keeps that exposure until its
+new runtime is signed and its workloads are restarted on it. Rollback of the manual change: after `helm rollback` of
 `istiod`, apply the saved ConfigMap's `.data`, then roll back `istio-cni` and `zone-policy` and
 restart the namespace's workloads again.
 
 **Rollback.** Rerun the installer from the previous commit (the previous pin), then
 `roll-proxies.sh` from the same commit, so that the proxies return to the previous image. A release
 that does not become Ready during an upgrade is already rolled back by the installer's lifecycle
-step.
+step. A rollback below the security floor of `docs/dependencies.md` reopens the advisories that set
+it (for 1.31.4, those of ISTIO-SECURITY-2026-010): keep it for a broken mesh, and set a new date for
+the upgrade at once.
 
 ## Tools
 
