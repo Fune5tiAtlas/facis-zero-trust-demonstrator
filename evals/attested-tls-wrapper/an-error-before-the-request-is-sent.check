@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# scenario: attested-tls-wrapper / An error before the request is sent
+# level: L2
+# requirement: Error cases without a correctly received message are pinned by tests
+. "$EVAL_ROOT/evals/lib.sh"
+need_pass TestCMCFindingN6ErrorBeforeRequest "TestCMCFindingN6ErrorBeforeRequest/hand-made_server" TestCMCFindingN6ErrorBeforeRequest/real_listener

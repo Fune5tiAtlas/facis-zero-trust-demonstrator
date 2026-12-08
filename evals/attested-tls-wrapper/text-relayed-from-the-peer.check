@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# scenario: attested-tls-wrapper / Text relayed from the peer
+# level: L2
+# requirement: Error cases without a correctly received message are pinned by tests
+. "$EVAL_ROOT/evals/lib.sh"
+need_pass TestErrorMessageRelaysPeerText TestErrorMessageRelaysPeerText/error_in_the_response,_listener TestErrorMessageRelaysPeerText/error_in_the_response,_dialer
