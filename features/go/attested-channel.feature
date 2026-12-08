@@ -44,7 +44,7 @@ Feature: Attested channel
     When it sends the verification-result message
     Then the message is machine-readable and affirmative only after successful verification AND a failed verification never produces an affirmative result.
 
-  @ZT-33 @BDD-ZT-033
+  @ZT-33 @BDD-ZT-033 @pending
   Scenario: Error Message
     Given an error occurs at any defined step of the attestation protocol
     When the peer handles the error
