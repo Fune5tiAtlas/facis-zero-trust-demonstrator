@@ -15,7 +15,7 @@ CMC v0.9.15 through each zone's stand-in `cmcd` over gRPC, loopback addresses, f
 2026-12-08T14:16:57Z to 14:17:52Z. Load average 11.7 when the run started, 11.1 when it ended, on 6
 CPUs. No cluster was created or touched.
 
-**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier forms of commits `41c30ada` and `2e53404d` (same subjects and patches, then different hashes). The files the run depends on, `go.mod`, `go.sum`, `internal/atls` and the packages its tests import (`internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`), are identical in each commit's two forms: `git diff` of those paths between them prints nothing.
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier forms of commits `41c30ada` and `2e53404d` (same subjects and patches, then different hashes). The files the run depends on, `go.mod`, `go.sum` and `internal/atls` (its tests import no other package of the repository), are identical in each commit's two forms: `git diff` of those paths between them prints nothing.
 
 ```bash
 go test -p 2 -count=1 -v -run 'TestErrorMessage|TestCMCFinding(N6|N8)|TestDialer|TestOneSided|TestMutualBoth' ./internal/atls

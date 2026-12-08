@@ -12,7 +12,7 @@ The Annex A row ZT-33, Error Message, runs as a Go scenario in the strict mode (
 2026-12-08T15:12:45Z to 15:13:33Z. No cluster was created or touched. An earlier run on `13ed8350`, before the dialer's expectation in
 `TestErrorMessageOwnAttesterDown` was widened for the one-sided mode, also passed.
 
-**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier forms of commits `a053c0ee` and `13ed8350` (same subjects and patches, then different hashes). The files the run depends on, `go.mod`, `go.sum`, `internal/atls` and the packages its tests import (`internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`, `internal/bdd`, `features` and `cmd/bddpack`), are identical in each commit's two forms: `git diff` of those paths between them prints nothing.
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier forms of commits `a053c0ee` and `13ed8350` (same subjects and patches, then different hashes). The files the run depends on, `go.mod`, `go.sum`, `internal/bdd` and the packages its tests import (`internal/atls`, `internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`), `features` and `cmd/bddpack`, are identical in each commit's two forms: `git diff` of those paths between them prints nothing.
 
 ```bash
 GODOG_CUCUMBER_OUT=bundles/bdd/attested-channel-zt33.json go test -count=1 ./internal/bdd -godog.tags='@ZT-33'

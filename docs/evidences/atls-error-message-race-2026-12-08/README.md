@@ -28,7 +28,7 @@ The earlier form of commit `f6b83bec`, before the rebase (tree clean), a Linux a
 loopback addresses, `HandshakeTimeout` 3 s. From 2026-12-08T16:37:53Z to 16:38:57Z; load average 22.2
 when it started and 18.8 when it ended, on 6 CPUs. No cluster was created or touched.
 
-**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier form of commit `f6b83bec` (same subject and patch, then a different hash). The files the run depends on, `go.mod`, `go.sum`, `internal/atls` and the packages its tests import (`internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`), are identical in the two forms: `git diff` of those paths between them prints nothing.
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier form of commit `f6b83bec` (same subject and patch, then a different hash). The files the run depends on, `go.mod`, `go.sum` and `internal/atls` (its tests import no other package of the repository), are identical in the two forms: `git diff` of those paths between them prints nothing.
 
 ```bash
 go test -p 2 -race -count=300 -v -run '^TestErrorMessageResponseRace$' ./internal/atls
