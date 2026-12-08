@@ -267,7 +267,8 @@ request.
   read starts that long plus 10 s before the held list ends (at most half the interval before), and
   after a failed read the next follows after 5 s, doubled up to 60 s. A held list nearer to its end than
   that margin (a VC about to expire, which every read returns again until its issuer renews it) is read
-  again after half of what is left, never sooner than 5 s nor later than 60 s: a handful of reads before
+  again after half of what is left, never later than 60 s nor sooner than 5 s, or than that margin where it
+  is shorter (1 s at an interval of 2 s; 5 s at the default and on the zones): a handful of reads before
   the expiry. Idle connections are closed after
   each read, so no tunnel stays open between reads. On kind, through the zone gateway, the attested channel
   and zone B's entry, the 28 verified reads of one run took 0.10 to 0.78 s (median 0.16 s), a new channel
