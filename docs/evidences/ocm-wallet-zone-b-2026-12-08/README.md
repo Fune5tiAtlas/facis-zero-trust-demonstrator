@@ -39,10 +39,31 @@ probes the zone's declared entry for the edge lists
 (`scripts/verify-connector-routing/declared/zone-b.txt`), sent by hand; `/v1/sign` and port 80 are
 two more.
 
+## The zone's public routes, afterwards
+
+From 17:09 to 17:15 UTC the zone's public-route proof (`scripts/verify-connector-routing/verify.sh`,
+role ingress, the entry `ztd-m3-b/ztd-edge`, `declared/zone-b.txt`, the trust framework
+`trust.facis.cloud` and the five services of `ztd-m3-b` as direct targets) ran with the zone's
+owner's agreement: 41 checks passed, none failed ([`route-check.md`](route-check.md), addresses
+masked). What is exposed outside the cluster is exactly the entry and the three declared entries
+(TRAIN's DNS, `tspa-public`, `ocm-wallet-edge`); the wallet's entry held its declared scope in its
+six probes; the five services were not reachable directly, each drop seen in Hubble; and the
+stand-ins the proof created were removed, the zone's pods, service accounts and network policies (Kubernetes and Cilium) the same
+before and after ([`route-check-objects-before.txt`](route-check-objects-before.txt),
+[`route-check-objects-after.txt`](route-check-objects-after.txt): 338 names each, identical).
+
+It ran from a working tree with changes that are not part of this record (work in progress on the
+presentation, none of it deployed on the zone), at a local merge commit of `d20501ca` (the wallet
+lane's record) and the published integration candidate `ba0181ae`. That merge is not published, but
+`git merge-tree --write-tree d20501ca ba0181ae` gives its tree without a conflict.
+[`route-check-environment.json`](route-check-environment.json) names the commit, its two parents and
+the tree, the inputs, and the paths that were modified or new in the working tree when it started;
+the proof's own files and the zone file were not among them, and their blob ids at the commit are
+listed. The branch that carries this record has a later `verify.sh` and `zone-b.yaml`, from the
+integration candidate it is built on: a run from it is not the run recorded here.
+
 ## What it does not show
 
-- The zone's public-route proof itself (`scripts/verify-connector-routing/verify.sh`), which creates
-  stand-ins in the zone and holds every declared entry and direct path, not this one alone.
 - A credential in the wallet, an issuer, or a presentation: the lane on the zone holds its key and
   serves its documents. The retrieval service has no way out of the zone (`issuerEgress` is empty).
 - The `ztd-openbao` release's own check of the wallet's token: it comes with that release's next
