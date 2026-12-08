@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/Fraunhofer-AISEC/cmc/measure"
 )
@@ -477,6 +478,182 @@ func TestApplyLayerRefusesEmptyWhiteout(t *testing.T) {
 			}
 			if _, err := os.Lstat(filepath.Join(dir, "a/b/f")); err != nil {
 				t.Errorf("a/b/f is gone: %v", err)
+			}
+		})
+	}
+}
+
+// victim is a directory outside the command's own, with one file; untouched reports whether it
+// still holds exactly that file with its mode and the directory its own.
+func victim(t *testing.T) (string, func() bool) {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "victim")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "hostfile"), []byte("the host's"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir, func() bool {
+		after, err := os.Lstat(dir)
+		names, rerr := os.ReadDir(dir)
+		content, ferr := os.ReadFile(filepath.Join(dir, "hostfile"))
+		return err == nil && rerr == nil && ferr == nil && len(names) == 1 && string(content) == "the host's" &&
+			after.Mode() == before.Mode() &&
+			after.Sys().(*syscall.Stat_t).Uid == before.Sys().(*syscall.Stat_t).Uid &&
+			after.Sys().(*syscall.Stat_t).Gid == before.Sys().(*syscall.Stat_t).Gid
+	}
+}
+
+// sharedTmp makes TMPDIR a world-writable directory without the sticky bit, where any user may
+// rename the command's entries.
+func sharedTmp(t *testing.T) string {
+	t.Helper()
+	tmp := filepath.Join(t.TempDir(), "shared")
+	if err := os.Mkdir(tmp, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(tmp, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", tmp)
+	return tmp
+}
+
+// Another user renames the command's directory while the archive is read and puts a symbolic link
+// to a directory of theirs in its place: every write stays in the directory the command created and
+// holds open, the value is the fixed one, and the other directory is left as it was.
+func TestMeasureImageKeepsToItsDirectory(t *testing.T) {
+	needRoot(t)
+	archive, digest := imageArchive(t, fixtureLayers(), nil)
+	image, err := os.ReadFile(archive)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := sharedTmp(t)
+	outside, untouched := victim(t)
+	pipe := filepath.Join(t.TempDir(), "image.pipe")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	type result struct {
+		sum []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { sum, err := MeasureImage(pipe, digest); done <- result{sum, err} }()
+
+	var w *os.File
+	for deadline := time.Now().Add(10 * time.Second); w == nil; {
+		f, err := os.OpenFile(pipe, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		switch {
+		case err == nil:
+			w = f
+		case !errors.Is(err, syscall.ENXIO): // ENXIO: the command has not opened it yet
+			t.Fatal(err)
+		case time.Now().After(deadline):
+			t.Fatal("the command never opened the archive")
+		default:
+			select {
+			case r := <-done:
+				t.Fatalf("the command ended before reading the archive: %v", r.err)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	entries, err := os.ReadDir(tmp)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("TMPDIR holds %v (%v), want the command's one directory", entries, err)
+	}
+	name := filepath.Join(tmp, entries[0].Name())
+	stolen := filepath.Join(tmp, "stolen")
+	if err := os.Rename(name, stolen); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, name); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Fd() // blocking writes
+	if _, err := w.Write(image); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := <-done
+	if r.err != nil {
+		t.Fatal(r.err)
+	}
+	if got := hex.EncodeToString(r.sum); got != fixtureRootfs {
+		t.Errorf("rootfs = %s, want the fixed %s", got, fixtureRootfs)
+	}
+	if !untouched() {
+		t.Error("the directory the link names was changed")
+	}
+	if left, err := os.ReadDir(stolen); err != nil || len(left) != 0 {
+		t.Errorf("the command's own directory, renamed, holds %v (%v), want it emptied", left, err)
+	}
+	if fi, err := os.Lstat(name); err != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("the link put in its place was removed or replaced: %v %v", fi, err)
+	}
+}
+
+// The command's directory is renamed between its creation and its opening, and its name given to a
+// symbolic link or to another directory: the command refuses before reading the archive and leaves
+// both where they are.
+func TestMeasureImageRefusesARenamedDirectory(t *testing.T) {
+	archive, digest := imageArchive(t, fixtureLayers(), nil)
+	for name, replace := range map[string]func(t *testing.T, path, outside string){
+		"a symbolic link": func(t *testing.T, path, outside string) {
+			if err := os.Symlink(outside, path); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"another directory": func(t *testing.T, path, _ string) {
+			if err := os.Mkdir(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "theirs"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			tmp := sharedTmp(t)
+			outside, untouched := victim(t)
+			created := ""
+			afterCreate = func(path string) {
+				created = path
+				if err := os.Rename(path, filepath.Join(tmp, "stolen")); err != nil {
+					t.Fatal(err)
+				}
+				replace(t, path, outside)
+			}
+			defer func() { afterCreate = func(string) {} }()
+			if _, err := MeasureImage(archive, digest); err == nil || !strings.Contains(err.Error(), "created") {
+				t.Errorf("err = %v, want a refusal of the directory", err)
+			}
+			if !untouched() {
+				t.Error("the directory the link names was changed")
+			}
+			entries, err := os.ReadDir(tmp)
+			if err != nil || len(entries) != 2 {
+				t.Errorf("TMPDIR holds %v (%v), want the renamed directory and its replacement", entries, err)
+			}
+			if _, err := os.Lstat(created); err != nil {
+				t.Errorf("the replacement was removed: %v", err)
+			}
+			if name == "another directory" {
+				if _, err := os.Lstat(filepath.Join(created, "theirs")); err != nil {
+					t.Errorf("the other directory's file was removed: %v", err)
+				}
 			}
 		})
 	}

@@ -50,9 +50,14 @@ each layer blob hash to the digests the manifest gives, and each uncompressed la
 `diff_id` in the configuration. An archive of another image, or with any blob that does not match,
 is refused with exit status 2.
 
-It applies the layers in order into a new directory, created `0700` so that no other local user
-reaches the image's files, as root, with the owners, modes, extended attributes and hard links each
-layer carries, and honours its whiteouts. Then it hashes the tree
+It applies the layers in order into a new directory, as root, with the owners, modes, extended
+attributes and hard links each layer carries, and honours its whiteouts. The blobs and the tree are
+kept under a private directory the command creates in the temporary directory (`$TMPDIR`, default
+`/tmp`; `0700`, a name no one can guess) and then reaches only through an open handle, never by its
+path again: so no other local user reaches the image's files, and none can redirect a write, an
+owner, a mode or a removal outside it, or change the tree that is measured, even where they may
+rename entries of `$TMPDIR` (no sticky bit). The command refuses the directory when it is not what
+it created at the moment it opens it, and removes it afterwards. Then it hashes the tree
 with CMC's own rootfs measurement (`measure.GetRootfsMeasurement`), unchanged: CMC sets the times to
 the epoch. Nothing else is rewritten. It does not use `tools/measurement-determinism/normalise.sh`.
 That script sets owners to `0:0`, takes modes from the Git index and strips the capability attribute,

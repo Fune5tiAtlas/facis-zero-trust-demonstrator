@@ -47,42 +47,21 @@ func TestRootfsArguments(t *testing.T) {
 	}
 }
 
-// A --dir that exists is refused and left as it is, with what it holds.
-func TestRootfsExistingDir(t *testing.T) {
-	tmp := t.TempDir()
-	archive := filepath.Join(tmp, "image.tar")
-	if err := os.WriteFile(archive, noImage(t), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(tmp, "theirs")
-	kept := filepath.Join(dir, "kept")
-	if err := os.Mkdir(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(kept, []byte("not the command's"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	err := rootfs([]string{"--image-archive", archive, "--digest", someDigest, "--dir", dir})
-	if exitCode(err) != 1 || !strings.Contains(err.Error(), "must not exist") {
-		t.Errorf("with an existing --dir: %v", err)
-	}
-	if _, err := os.Stat(kept); err != nil {
-		t.Errorf("an existing --dir was touched: %v", err)
-	}
-}
-
-// The command creates --dir, 0700, before it reads the archive, so no directory another process
-// makes at that path while the archive is read can be the one it removes; it removes its own.
-// The archive is a named pipe: when the command opens it, --dir must already be there.
+// The command creates its directory in TMPDIR, 0700, before it reads the archive, and removes it.
+// The archive is a named pipe: when the command opens it, the directory must already be there.
 func TestRootfsDirCreatedBeforeReading(t *testing.T) {
 	tmp := t.TempDir()
 	archive := filepath.Join(tmp, "image.pipe")
 	if err := syscall.Mkfifo(archive, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(tmp, "dir")
+	shared := filepath.Join(tmp, "shared")
+	if err := os.Mkdir(shared, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", shared)
 	done := make(chan error, 1)
-	go func() { done <- rootfs([]string{"--image-archive", archive, "--digest", someDigest, "--dir", dir}) }()
+	go func() { done <- rootfs([]string{"--image-archive", archive, "--digest", someDigest}) }()
 
 	var w *os.File
 	for deadline := time.Now().Add(10 * time.Second); w == nil; {
@@ -102,8 +81,10 @@ func TestRootfsDirCreatedBeforeReading(t *testing.T) {
 			}
 		}
 	}
-	if fi, err := os.Lstat(dir); err != nil || fi.Mode() != os.ModeDir|0o700 {
-		t.Errorf("when the archive is read, --dir is %v (%v), want a drwx------ the command made", fi, err)
+	if entries, err := os.ReadDir(shared); err != nil || len(entries) != 1 {
+		t.Errorf("when the archive is read, TMPDIR holds %v (%v), want the command's directory", entries, err)
+	} else if fi, err := os.Lstat(filepath.Join(shared, entries[0].Name())); err != nil || fi.Mode() != os.ModeDir|0o700 {
+		t.Errorf("when the archive is read, its directory is %v (%v), want a drwx------ the command made", fi, err)
 	}
 	if _, err := w.Write(noImage(t)); err != nil {
 		t.Fatal(err)
@@ -114,7 +95,7 @@ func TestRootfsDirCreatedBeforeReading(t *testing.T) {
 	if err := <-done; exitCode(err) != 2 {
 		t.Errorf("an archive without the image: exit %d (%v), want 2", exitCode(err), err)
 	}
-	if _, err := os.Lstat(dir); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("the command left its --dir: %v", err)
+	if entries, err := os.ReadDir(shared); err != nil || len(entries) != 0 {
+		t.Errorf("the command left %v (%v) in TMPDIR", entries, err)
 	}
 }

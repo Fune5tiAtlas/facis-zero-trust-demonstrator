@@ -5,7 +5,7 @@
 //	attestation-provision verify --zone FILE --dir DIR --ca FILE...
 //	attestation-provision check  --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]
 //	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA
-//	attestation-provision rootfs --image-archive FILE --digest sha256:HEX [--dir DIR]
+//	attestation-provision rootfs --image-archive FILE --digest sha256:HEX
 //
 // render writes, under DIR: unsigned/manifest.json and unsigned/image-description.json, the
 // reference values the pipeline signs (CMC's metatool) and the zone's cmcd is given;
@@ -36,10 +36,12 @@
 // record) of the image named by --digest, from FILE, the image saved by `docker save` of the image
 // pulled by that digest (an OCI image layout; Docker writes one with the containerd image store).
 // It refuses an archive that does not hold that image, applies the image's layers in order into a
-// new directory under one it creates 0700 (--dir, which must not exist, removed afterwards;
-// default a temporary one) with the owners, modes,
-// extended attributes and whiteouts they carry, and measures the tree with CMC's own rootfs
-// measurement. It must run as root. It measures the image, not a running container.
+// new directory with the owners, modes, extended attributes and whiteouts they carry, and measures
+// the tree with CMC's own rootfs measurement. The tree is under a private directory it creates in
+// the temporary directory ($TMPDIR, default /tmp) and then reaches only through an open handle, so
+// another local user cannot redirect it even where they may rename entries of $TMPDIR; it is
+// removed afterwards (provision.MeasureImage). It must run as root. It measures the image, not a
+// running container.
 //
 // Exit status: 0 on success; 2 when check obtained a report and it was rejected (verification
 // failed, or its measured values differ from the configuration) or verify read the material and
@@ -97,7 +99,7 @@ func usage() {
 		"       attestation-provision verify --zone FILE --dir DIR --ca FILE...\n"+
 		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]\n"+
 		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA\n"+
-		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX [--dir DIR]")
+		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX")
 	os.Exit(1)
 }
 
@@ -414,27 +416,13 @@ func rootfs(args []string) error {
 	fs := flag.NewFlagSet("rootfs", flag.ContinueOnError)
 	archive := fs.String("image-archive", "", "the image as docker save writes it (OCI image layout)")
 	digest := fs.String("digest", "", "the digest the image is pinned by, sha256:<hex>")
-	dir := fs.String("dir", "", "a directory to create, 0700, the layers applied under it (must not exist; removed afterwards)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *archive == "" || *digest == "" || fs.NArg() != 0 {
 		return errors.New("rootfs needs --image-archive and --digest")
 	}
-	// The tree is applied under a directory this command creates, 0700, so that no other local user
-	// reaches the image's files while it runs or after it is killed; only that directory is removed.
-	parent := *dir
-	if parent == "" {
-		tmp, err := os.MkdirTemp("", "rootfs-")
-		if err != nil {
-			return err
-		}
-		parent = tmp
-	} else if err := os.Mkdir(parent, 0o700); err != nil {
-		return fmt.Errorf("--dir %s must not exist: %w", parent, err)
-	}
-	defer func() { _ = os.RemoveAll(parent) }()
-	sum, err := provision.ImageRootfs(*archive, *digest, filepath.Join(parent, "rootfs"))
+	sum, err := provision.MeasureImage(*archive, *digest)
 	if errors.Is(err, provision.ErrNotTheImage) {
 		return checkFailed{err}
 	}

@@ -45,7 +45,8 @@ type descriptor struct {
 
 // ImageRootfs measures the root filesystem of the image that the archive holds under digest
 // (sha256:<hex>, the digest of its manifest, the one a zone pins): it checks the archive against
-// that digest, applies the image's layers in order into dir (which must not exist), and returns
+// that digest, applies the image's layers in order into dir (which must not exist; see ApplyImage
+// for its parent), and returns
 // CMC's measurement of the result (measure.GetRootfsMeasurement), the value a zone's
 // rootfs_sha256 holds. The archive is an OCI image layout in a tar, as `docker save` writes it
 // with the containerd image store: its index.json must name the digest.
@@ -61,12 +62,95 @@ func ImageRootfs(archive, digest, dir string) ([]byte, error) {
 	return measure.GetRootfsMeasurement(dir)
 }
 
-// ApplyImage is the extraction of ImageRootfs, without the measurement. It creates dir 0700.
+// afterCreate is called with the private directory's path once MeasureImage has created it and
+// before it opens it; tests replace it to stand in for another user renaming the path.
+var afterCreate = func(string) {}
+
+// MeasureImage is ImageRootfs into a private directory: it creates one under the temporary
+// directory (os.MkdirTemp: 0700, a name no one can guess), opens it and refuses it unless what it
+// opened is a directory, the running user's, with no access for others, empty, and still the entry
+// at that path (not a symbolic link). From then on it reaches the directory only through the open
+// handle (/proc/self/fd/N), never through the temporary directory's path again, so another local
+// user who can rename entries there (a world-writable directory without the sticky bit) can neither
+// redirect a write, owner, mode, attribute or removal outside it nor change the tree that is
+// measured. The blobs and the tree are under it; it is emptied afterwards and removed when its name
+// still names it (otherwise it is left, empty).
+func MeasureImage(archive, digest string) (sum []byte, err error) {
+	path, err := os.MkdirTemp("", "rootfs-")
+	if err != nil {
+		return nil, err
+	}
+	afterCreate(path)
+	d, err := os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, fmt.Errorf("the directory created at %s cannot be opened as one (renamed meanwhile?): %w", path, err)
+	}
+	defer func() { _ = d.Close() }()
+	if err := ownPrivateDir(d, path); err != nil {
+		return nil, err
+	}
+	held := fmt.Sprintf("/proc/self/fd/%d", d.Fd())
+	defer func() {
+		if rerr := removeHeld(d, held, path); err == nil {
+			err = rerr
+		}
+	}()
+	return ImageRootfs(archive, digest, filepath.Join(held, "rootfs"))
+}
+
+// ownPrivateDir refuses the opened d unless it is the directory MeasureImage just created at path,
+// then gives it the running user's group and mode 0700 through the handle.
+func ownPrivateDir(d *os.File, path string) error {
+	fi, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok || !fi.IsDir() || int(st.Uid) != os.Geteuid() || fi.Mode().Perm()&^0o700 != 0 || fi.Mode()&(os.ModeSetuid|os.ModeSticky) != 0 {
+		return fmt.Errorf("%s is not the private directory this command created (mode %v, owner %d)", path, fi.Mode(), st.Uid)
+	}
+	if at, err := os.Lstat(path); err != nil || !os.SameFile(fi, at) {
+		return fmt.Errorf("%s no longer names the directory this command created", path)
+	}
+	if _, err := d.Readdirnames(1); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%s is not the empty directory this command created", path)
+	}
+	if err := d.Chown(os.Geteuid(), os.Getegid()); err != nil {
+		return err
+	}
+	return d.Chmod(0o700)
+}
+
+// removeHeld empties the directory d (reached as held) and removes its entry at path when that
+// entry is still d.
+func removeHeld(d *os.File, held, path string) error {
+	entries, err := os.ReadDir(held)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(held, e.Name())); err != nil {
+			return err
+		}
+	}
+	fi, err := d.Stat()
+	if err != nil {
+		return err
+	}
+	if at, err := os.Lstat(path); err == nil && os.SameFile(fi, at) {
+		return os.Remove(path)
+	}
+	return nil
+}
+
+// ApplyImage is the extraction of ImageRootfs, without the measurement. It creates dir 0700 and
+// keeps the image's blobs in a temporary directory next to it while it runs, so dir's parent must
+// be a directory no other user can modify (MeasureImage's private directory).
 func ApplyImage(archive, digest, dir string) error {
 	if !imageDigest.MatchString(digest) {
 		return fmt.Errorf("digest %q is not sha256:<64 lower-case hex>", digest)
 	}
-	blobs, err := os.MkdirTemp("", "image-blobs-")
+	blobs, err := os.MkdirTemp(filepath.Dir(dir), "image-blobs-")
 	if err != nil {
 		return err
 	}
