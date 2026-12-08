@@ -654,7 +654,7 @@ expect() { # expect LABEL WANT-STATUS WANT-VALUE STEP ID GEN [VALUE]
 resource_requests() {
   local log
   log=$(kubectl -n "$data" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null) || { echo ERR; return; }
-  printf '%s\n' "$log" | grep -q 'protected resource starting' || { echo ERR; return; }
+  printf '%s\n' "$log" | grep -F 'protected resource starting' >/dev/null || { echo ERR; return; }
   printf '%s\n' "$log" | grep -c -E 'protected resource request (completed|refused)' || true
 }
 unchanged() { [ "$1" != ERR ] && [ "$(resource_requests)" = "$1" ]; }
