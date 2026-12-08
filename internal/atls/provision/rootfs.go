@@ -280,10 +280,11 @@ const (
 // unpacks it: entries are created with the owner, mode and extended attributes of their header,
 // hard links as links, whiteouts remove what lower layers put there. Every write stays under root
 // (os.Root refuses paths and links that leave it). Directories a layer implies without listing
-// them are created 0755 and owned by root. Modification times are not set: CMC's measurement sets
-// them to the epoch. An entry it cannot apply as it is (a device, a fifo) is an error.
+// them are created 0755 and owned by root; one that a lower layer made keeps its owner and mode,
+// and an opaque whiteout above it keeps it too. Modification times are not set: CMC's measurement
+// sets them to the epoch. An entry it cannot apply as it is (a device, a fifo) is an error.
 func ApplyLayer(root *os.Root, r io.Reader) error {
-	created := map[string]bool{} // what this layer put there: an opaque whiteout keeps it
+	created := map[string]bool{} // what this layer put or implies there: an opaque whiteout keeps it
 	var opaque []string
 	tr := tar.NewReader(r)
 	for {
@@ -333,7 +334,8 @@ func ApplyLayer(root *os.Root, r io.Reader) error {
 	return nil
 }
 
-// parents creates the directories of dir that do not exist, 0755 and owned by root.
+// parents creates the directories of dir that do not exist, 0755 and owned by root, and marks every
+// directory of dir as one this layer implies, so that an opaque whiteout keeps it.
 func parents(root *os.Root, dir string, created map[string]bool) error {
 	if dir == "." {
 		return nil
@@ -346,6 +348,7 @@ func parents(root *os.Root, dir string, created map[string]bool) error {
 			if !fi.IsDir() {
 				return fmt.Errorf("%s is not a directory", p)
 			}
+			created[p] = true
 			continue
 		}
 		if !errors.Is(err, os.ErrNotExist) {

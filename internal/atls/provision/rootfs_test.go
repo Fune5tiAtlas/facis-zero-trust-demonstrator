@@ -361,3 +361,72 @@ func TestApplyLayerStaysUnderRoot(t *testing.T) {
 		})
 	}
 }
+
+// tree lists the paths under dir, sorted, without dir itself.
+func tree(t *testing.T, dir string) []string {
+	t.Helper()
+	var got []string
+	err := filepath.WalkDir(dir, func(p string, _ fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p != dir {
+			rel, err := filepath.Rel(dir, p)
+			if err != nil {
+				return err
+			}
+			got = append(got, rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// applyLayers applies each layer in order into a new directory and returns it.
+func applyLayers(t *testing.T, layers ...[]entry) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	for _, l := range layers {
+		if err := ApplyLayer(root, bytes.NewReader(layerTar(t, l))); err != nil {
+			return dir, err
+		}
+	}
+	return dir, nil
+}
+
+// An opaque whiteout hides what lower layers put in the directory, not a file of the same layer
+// under a lower directory the layer implies without listing it, whichever comes first.
+func TestApplyLayerOpaqueKeepsImpliedParent(t *testing.T) {
+	needRoot(t)
+	lower := []entry{
+		dirEntry("a/", 0o755, 0),
+		dirEntry("a/b/", 0o755, 0),
+		fileEntry("a/b/old", "lower", 0o644, 0),
+		fileEntry("a/keep", "lower", 0o644, 0),
+	}
+	opaque := fileEntry("a/.wh..wh..opq", "", 0o644, 0)
+	added := fileEntry("a/b/new", "upper", 0o644, 0)
+	for name, upper := range map[string][]entry{
+		"the marker first": {opaque, added},
+		"the marker last":  {added, opaque},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := applyLayers(t, lower, upper)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Join(tree(t, dir), " ")
+			if want := "a a/b a/b/new"; got != want {
+				t.Errorf("tree = [%s], want [%s]", got, want)
+			}
+		})
+	}
+}
