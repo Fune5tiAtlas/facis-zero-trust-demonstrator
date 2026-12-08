@@ -100,6 +100,13 @@ as the pipeline does and holds it to its refusals. The key's source in the pipel
 the ceremony that creates one are `supplychain/metadata-key-source.sh`, `metadata-check-key.sh` and
 `metadata-key-ceremony.sh` (cases: `supplychain/metadata-keys_test.sh`).
 
+`attestation-provision/check-measurement.sh` checks that each zone's gateway rootfs digest, its
+TRAIN record and the image the zone pins agree; a value that is not the declared mock is measured
+from the pinned image (`docker`, root). `attestation-provision/check-measurement_test.sh` holds the
+check to its cases on zone files it writes itself, without docker. See
+[docs/attestation-provisioning.md](../docs/attestation-provisioning.md), "The rootfs digest and the
+pinned image".
+
 ## Attested channel proofs (`atls-probe/`)
 
 Three scripts prove the behaviour of the attested channel (`internal/atls`) between separate
