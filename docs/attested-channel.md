@@ -299,7 +299,7 @@ The last two are tested by `TestErrorMessageSilentCloses`, the timeout at both e
 attester by `TestErrorMessageOwnAttesterDown`; the racing response by `TestErrorMessageResponseRace`; N6 by `TestCMCFindingN6ErrorBeforeRequest`. The other cases of the list under
 [The verification result on the wire](#the-verification-result-on-the-wire) (the binding export,
 the deadline reset) cannot be provoked without a seam and are not tested. In every case neither end
-keeps a channel and no application data passes.
+keeps a channel and no application data passes, against a peer that follows the protocol; a peer that claims success after this end's own report failed still gets a channel (N11).
 
 **The dialer owns its connection.** In the mutual mode `Dial` opens the TCP connection itself and
 runs CMC's exchange on it through CMC's exported listener (`attestedtls.Listener`), as the wrapper's
@@ -307,10 +307,17 @@ runs CMC's exchange on it through CMC's exported listener (`attestedtls.Listener
 one place, `convertAttestMode` (`attestedtls/attestation.go:427-451`), which gives both sides the
 same answer, and both sides write their request first and send their response from a goroutine of
 their own, so neither waits for the other to speak first. `TestDialerWireUnchanged` reads the
-dialer's messages for an honest exchange and four refusals and finds them the same as those of CMC's
-own `Dial`; `TestMutualBothRunListenerSide` completes the exchange between two real ends. Owning the
+dialer's messages for an honest exchange and four refusals and logs their shape (`WIRE` lines); it
+does not run CMC's own `Dial`. The comparison with it was made once, on the commit before the change
+and on the change, and is in the [record](evidences/atls-error-message-close-2026-12-08/README.md):
+the lines were identical. No test guards it against later drift; `TestMutualBothRunListenerSide` completes the exchange between two real ends. Owning the
 connection, the wrapper closes it on every error and when the handshake deadline ends: CMC's own
 `Dial` does neither (N8, Finding 2).
+
+Because the dialer runs the component's listener code, a mutual-mode `Dial` that succeeds makes the
+component log `Server-side aTLS connection complete` at `Info` (`attestedtls/listener.go:118`), where
+CMC's own `Dial` logged `Client-side aTLS connection complete` (`attestedtls/dialer.go:97`). In the
+gateway's logs, that line does not tell the two roles apart; the gateway's decision records, which carry the role, do.
 
 **Time to close.** What bounds it, then what was measured on 8 December 2026 on one workstation
 (load average about 11 on 6 CPUs), over loopback, with garbage collection off for the dialer:
@@ -332,8 +339,10 @@ keeps its end open). If CMC is in a call to the local `cmcd` when the deadline e
 its own bound, 10 s (`attestedtls/grpc.go:74,115,237`, `timeoutSec` in `attestedtls/config.go:47`),
 so the slot is free at the latest 10 s after the deadline: 20 s after the start of `Dial` with the
 defaults. `Dial` itself returns at the deadline in either case. The result callback, and with it the
-`PeerVerifier`, runs inside that call with the handshake context; the connector gateway's verifier
-passes the context on to the TRAIN check.
+`PeerVerifier`, runs after that call returns (`attestedtls/grpc.go:133-135`), with the handshake
+context, so the 20 s bound holds only if the `PeerVerifier` returns once that context is cancelled.
+The connector gateway's verifier does: it passes the context on to the TRAIN check
+(`internal/connectorgateway/train.go:174`).
 
 `TestErrorMessageFromDialer`, `TestErrorMessageDialerSilentPeer`, `TestDialerClosesAfterRefusal` and
 `TestErrorMessageDialerClosesOnSilentPeer` (the default 10 s) prove the dialer's close with garbage
