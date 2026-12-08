@@ -172,7 +172,7 @@ tenants:
       images:
         guard: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/guard, digest: "sha256:a885b46565ff082d50c4dadc887496aaaa2d941a06d8038171c67af6f58c809a"}
         policy: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/policy-evaluator, digest: "sha256:5f77bbe83e9a74fe6818a03fefe28c59578f36b47f7b811786407e8501088e98"}
-        envoy: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/envoy-runtime, digest: "sha256:0cd70a69172bb144ba70ed7cad61f3f5172f971c5e130ef48116e60e5fa815c1"}
+        envoy: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/envoy-runtime, digest: "sha256:2f4c63bae7a5b3ece12c315e3bd49a90f7eae15e791227b973ebadb024f8eb51"}
       config:
         issuer: https://connector.zone-a.invalid
         jwks_url: http://ztd-connector:8080/.well-known/jwks.json
@@ -192,15 +192,40 @@ tenants:
 # gateway's release takes egress.channel.enabled and egress.peer.serverName instead, only at the cutover,
 # right after zone B's ztd-edge moves behind the channel, never before (a direct ztd-edge cannot be reached
 # through the channel).
+#
+# B -> A (docs/environments/osc.md, "B -> A on the zones"): zone A also accepts zone B's channel, the same
+# release with its ingress role, whose upstream is zone A's entry ztd-edge behind the channel
+# (deployment/helm/connector-gateway/zones/zone-a.ztd-edge.yaml). Its Service keeps
+# externalTrafficPolicy Local with one ingress pod on every node (perNode), and admits zone B's outbound
+# address only. The zone addresses follow one rule (docs/environments/osc.md, "The addresses"): the peer's
+# outbound address in ingress.sourceRanges, an allow list, is committed once recorded (zone B's below);
+# the zone's own ingress address, ingress.service.loadBalancerIP (the address the balancer assigns at the
+# role's first install, pinned then by an upgrade: an uninstall would lose it, every later step is an
+# upgrade), and egress.peer.address (zone B's attested ingress) are given at install and never committed.
+# Also given at install: the gateway's material (tlsSecret, trustCaCert, attestation.metadataCaCert).
 atlsGateway:
   install: false
   namespace: ztd-data
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/atls-gateway, digest: "sha256:a23205b9d5d35bce0e1eba09bc4d63f740836186a52c620592e460da43b280bd"}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/atls-gateway, digest: "sha256:fcf37c4962cc013269accd887fe6a39a6f9021490966c5e3a79997b65117b0cd"}
     # The TRAIN check inside the handshake (docs/train-resolve.md): both roles verify the peer zone's
     # gateway against the measurement TRAIN publishes for it, through this zone's resolver (tcr below,
     # over the lane atls-gateway-to-tcr); the resolver's DID configuration check is required too.
     train: {enabled: true, tcr: "http://tcr.ztd-mgmt.svc.cluster.local:8087", requireDidVerified: true}
+    # A -> B: the egress, admitting the zone gateway in its channel mode.
+    egress:
+      enabled: true
+      callers:
+        - {serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name: ztd-connector-gateway}}
+      peer: {name: zone-b, port: 443, identity: spiffe://zone-b.trust.facis.cloud/gateway}
+    # B -> A: the ingress, in front of zone A's entry.
+    ingress:
+      enabled: true
+      perNode: true
+      peerIdentity: spiffe://zone-b.trust.facis.cloud/gateway
+      upstream: {name: ztd-edge, port: 8443, protocol: tls}
+      service: {type: LoadBalancer, port: 443, externalTrafficPolicy: Local}
+      sourceRanges: [160.44.14.15/32]
 
 # The zone's TRAIN Trust Content Resolver (deployment/helm/tcr), release ztd-tcr in the management
 # plane, which the gateway's train check above asks. Installed before the gateway, on its own: it only
@@ -218,9 +243,14 @@ tcr:
       # tspa.facis.cloud is served from zone B: this zone reaches it by its public name, so no endpoints.
 
 # The zone's attester and its enrolment server (docs/attestation-provisioning.md), in the management
-# plane, installed with the gateway above at the rollout of the composition, not before. Images are the
-# signed candidate build of 2026-12-02, by digest; the gateway's measurement record for TRAIN is
-# deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json, from the same build.
+# plane, installed at the rollout of the composition, before the gateway above (its startup check asks
+# cmcd for the zone's evidence), not earlier. Images are the signed candidate build of 2026-12-02, by
+# digest. The gateway above takes the image of release v0.1.0-rc.2 instead, the most recent release
+# (docs/evidences/rc2-zone-rollout-2026-12-04/verify/images.tsv). The value the gateway presents is
+# unchanged: the TEEM-sha256 comes from deployment/attestation/zone-a.json, whose rootfs value is a mock,
+# not from the image, so the rc.2 image presents the value the 2026-12-02 build did. The record's image
+# in deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json, which the resolver ignores,
+# names the rc.2 image too.
 estserver:
   install: false
   namespace: ztd-mgmt

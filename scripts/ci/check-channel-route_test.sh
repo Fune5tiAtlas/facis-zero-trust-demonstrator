@@ -3,7 +3,8 @@
 # retries on `reset` or twice, or whose peer cluster has no max_connection_duration or no max_connections,
 # fails, naming the render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large
 # num_retries, a too long duration, a max_connections of 128, 1024 or 0 fails, and a render in a direct mode
-# is not checked. The composition's three-part sibling of another chart (the Participant) is left out,
+# is not checked; both directions' Connector gateways of the composition pass and both entries behind
+# the channel are reported as not in the channel mode. The composition's three-part sibling of another chart (the Participant) is left out,
 # and a sibling naming a chart that does not exist fails the check and render_composition of
 # scripts/ci/render-zones.sh. Every input is written to a temporary directory.
 set -euo pipefail
@@ -47,6 +48,14 @@ PY
 
 # 1. The shipped chart and the composition's releases.
 expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries, max_connection_duration and max_connections hold'
+# Both directions' Connector gateways: zone A's (A -> B) and zone B's (B -> A) in the channel mode pass;
+# the entries behind the channel (zone A's for B -> A, zone B's for A -> B) are not in the channel mode.
+for line in 'composition/zone-a\.ztd-connector-gateway\.yaml: channel mode, retry_on' \
+  'composition/zone-b\.ztd-connector-gateway\.yaml: channel mode, retry_on, num_retries, max_connection_duration and max_connections hold' \
+  'composition/zone-a\.ztd-edge\.yaml: not in the channel mode' 'composition/zone-b\.ztd-edge\.yaml: not in the channel mode'; do
+  if grep -qE -- "$line" "$work/log"; then echo "ok    the composition reports /$line/"
+  else fail "the composition reports /$line/" "not in the output"; fi
+done
 
 # 2. A copy of the chart reverted to a retry on reset (the template literal, as a revert would leave it).
 cp -r "$chart" "$work/reset"

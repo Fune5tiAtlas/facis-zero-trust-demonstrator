@@ -1,0 +1,23 @@
+# The trust-list lane by address: its address is given at install, and a lane without one is refused,
+# never rendered as an empty CIDR.
+# expect: ingress.peerAllowList.egress: an ipBlock lane needs its address (cidr), given at install
+egress: {enabled: false}
+ingress:
+  enabled: true
+  tlsSecret: ztd-edge-tls
+  sourceRanges: [0.0.0.0/0]
+  upstream: {name: ztd-participant}
+  peerAllowList:
+    enabled: true
+    image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    zone: a
+    tspaUrl: https://tspa.example/tspa-service/tspa/v1
+    framework: facis-ztd.example
+    issuerDid: did:web:tspa.example
+    clientCaCert: |
+      -----BEGIN CERTIFICATE-----
+      MIIBfake
+      -----END CERTIFICATE-----
+    egress:
+      - to: [{ipBlock: {cidr: ""}}]
+        ports: [{protocol: TCP, port: 443}]

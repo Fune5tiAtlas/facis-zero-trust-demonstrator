@@ -49,8 +49,61 @@
 {{- if or (not $a.framework) (not (hasPrefix "did:web:" $a.issuerDid)) -}}{{ fail "ingress.peerAllowList.framework and a did:web issuerDid are required" }}{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $a.clientCaCert) -}}{{ fail "ingress.peerAllowList.clientCaCert must hold the PEM CA certificate of the counter-connectors" }}{{- end -}}
 {{- if empty $a.egress -}}{{ fail "ingress.peerAllowList.egress: the lane to the trust list is required" }}{{- end -}}
+{{- /* Every rule names its destinations and its ports: a rule without them would open every address or
+port. A destination is selectors, or the one address of the trust-list lane (an edge hop), held to its
+shape here, at install, where its address is given. */ -}}
+{{- $byAddress := false -}}
+{{- range $r := $a.egress -}}
+{{- if not (and (kindIs "map" $r) (kindIs "slice" $r.to) $r.to (kindIs "slice" $r.ports) $r.ports) -}}{{ fail "ingress.peerAllowList.egress: every rule names its destinations (to) and its ports: a rule without them opens every address or port" }}{{- end -}}
+{{- range $t := $r.to -}}
+{{- if not (kindIs "map" $t) -}}{{ fail "ingress.peerAllowList.egress: a destination is selectors or one ipBlock" }}
+{{- else if hasKey $t "ipBlock" -}}{{- $byAddress = true -}}
+{{- else if not (or (hasKey $t "podSelector") (hasKey $t "namespaceSelector")) -}}{{ fail "ingress.peerAllowList.egress: a destination is selectors or one ipBlock" }}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- if $byAddress -}}{{- include "gateway.trustListHop" $a -}}{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The trust-list lane by address, the entry's edge hop to TRAIN's public entry: exactly one rule to one
+IPv4 /32 without except, on TCP edgeHop.port (443). Its address is never unroutable (this network,
+loopback, link-local, multicast, reserved) and never private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
+100.64.0.0/10, where the cluster's own Service and pod ranges are) unless edgeHop.privateAddress, which kind
+alone sets: its nodes are on Docker's private network. */}}
+{{- define "gateway.trustListHop" -}}
+{{- $a := . -}}{{- $hop := $a.edgeHop | default dict -}}
+{{- $port := $hop.port | default 443 -}}
+{{- include "gateway.port" (list "ingress.peerAllowList.edgeHop.port" $port) -}}
+{{- $shape := printf "ingress.peerAllowList.egress: the trust-list lane by address is one rule to one IPv4 /32 without except, on TCP %v" $port -}}
+{{- if ne (len $a.egress) 1 -}}{{ fail $shape }}{{- end -}}
+{{- $r := index $a.egress 0 -}}
+{{- if or (ne (keys $r | sortAlpha | join ",") "ports,to") (ne (len $r.to) 1) (ne (len $r.ports) 1) -}}{{ fail $shape }}{{- end -}}
+{{- $t := index $r.to 0 -}}{{- $p := index $r.ports 0 -}}
+{{- if or (ne (keys $t | sortAlpha | join ",") "ipBlock") (not (kindIs "map" $t.ipBlock)) -}}{{ fail $shape }}{{- end -}}
+{{- if or (not (kindIs "map" $p)) (ne (keys $p | sortAlpha | join ",") "port,protocol") (ne (toString $p.protocol) "TCP") (ne (toString $p.port) (toString $port)) -}}{{ fail $shape }}{{- end -}}
+{{- $cidr := toString (dig "cidr" "" $t.ipBlock) -}}
+{{- if not $cidr -}}{{ fail "ingress.peerAllowList.egress: an ipBlock lane needs its address (cidr), given at install" }}{{- end -}}
+{{- if ne (keys $t.ipBlock | sortAlpha | join ",") "cidr" -}}{{ fail $shape }}{{- end -}}
+{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
+{{- if not (regexMatch (printf "^%s(\\.%s){3}/32$" $octet $octet) $cidr) -}}{{ fail $shape }}{{- end -}}
+{{- $o := splitList "." (trimSuffix "/32" $cidr) -}}{{- $x := atoi (index $o 0) -}}{{- $y := atoi (index $o 1) -}}
+{{- $never := "" -}}
+{{- if eq $x 0 -}}{{- $never = "in 0.0.0.0/8 (this network)" -}}
+{{- else if eq $x 127 -}}{{- $never = "in 127.0.0.0/8 (loopback)" -}}
+{{- else if and (eq $x 169) (eq $y 254) -}}{{- $never = "in 169.254.0.0/16 (link-local)" -}}
+{{- else if and (ge $x 224) (lt $x 240) -}}{{- $never = "in 224.0.0.0/4 (multicast)" -}}
+{{- else if ge $x 240 -}}{{- $never = "in 240.0.0.0/4 (reserved, with the broadcast address)" -}}
+{{- end -}}
+{{- if $never -}}{{ fail (printf "ingress.peerAllowList.egress: %s is %s, never the public entry's address" $cidr $never) }}{{- end -}}
+{{- $private := "" -}}
+{{- if eq $x 10 -}}{{- $private = "10.0.0.0/8" -}}
+{{- else if and (eq $x 172) (ge $y 16) (lt $y 32) -}}{{- $private = "172.16.0.0/12" -}}
+{{- else if and (eq $x 192) (eq $y 168) -}}{{- $private = "192.168.0.0/16" -}}
+{{- else if and (eq $x 100) (ge $y 64) (lt $y 128) -}}{{- $private = "100.64.0.0/10" -}}
+{{- end -}}
+{{- if and $private (not $hop.privateAddress) -}}{{ fail (printf "ingress.peerAllowList.egress: %s is in %s, a private range (the cluster's own Service and pod ranges are private): the public entry's address is public (edgeHop.privateAddress is for kind alone)" $cidr $private) }}{{- end -}}
 {{- end -}}
 
 {{/* A policy port is one TCP port, 1-65535: a zero, empty or absent port would open every port. */}}

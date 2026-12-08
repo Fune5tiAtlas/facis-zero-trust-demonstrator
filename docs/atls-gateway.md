@@ -148,9 +148,10 @@ Mesh mutual TLS is off on the entry port because the peer's egress is not a work
 the channel's own TLS 1.3, its mutual authentication under the zone PKI and its mutual attestation
 replace it on that port and nowhere else. The capture annotations that would exclude the port from
 the sidecar are refused at admission in a plane namespace (zone-policy's capture rule), so the
-port-level setting is the one mechanism. The two hops that leave the mesh are the only policies of
-a zone that name an address; `scripts/ci/check-policy-addresses.sh` declares them as the connector
-gateway's and refuses every other address, and `scripts/ci/check-policy-l7-owner.sh` holds each hop
+port-level setting is the one mechanism. The two hops that leave the mesh, and zone A's entry's lane
+to the TRAIN public entry for B → A (`entry-to-trust-list`), are the only policies of a zone that name an
+address; `scripts/ci/check-policy-addresses.sh` declares them as the connector gateway's and refuses
+every other address, and `scripts/ci/check-policy-l7-owner.sh` holds each hop
 to its owner.
 
 The attester's material and the gateway's certificate are zone facts, Secrets created before the
@@ -159,7 +160,7 @@ enrolment server's certificate) and the enrolment server's metadata ConfigMap an
 the installer's step `attestation-material` writes from the pipeline's signed material once it
 verifies,
 [Delivery to a zone](attestation-provisioning.md#delivery-to-a-zone)) in the management plane, and the
-`kubernetes.io/tls` Secret of the gateway's zone certificate (URI SAN `spiffe://<zone>/gateway`,
+`kubernetes.io/tls` Secret of the gateway's zone certificate (URI SAN `spiffe://<zone>.trust.facis.cloud/gateway` on the zones, `spiffe://<zone>/gateway` on kind,
 issued by the zone PKI) in the data plane. Both zones' gateway CAs are the trust anchors each
 gateway is given.
 
@@ -167,25 +168,35 @@ gateway is given.
 
 How the Connector's zone gateway (`deployment/helm/connector-gateway`) composes with this gateway:
 **TLS inside aTLS**. The zone gateway keeps its own TLS to the peer zone's entry, and the attested
-gateways carry those bytes between the zones without terminating or reading them. The six hops, their
-identities, policies and owners are in [Zero Trust Connector routing](architecture.md#through-the-attested-channel).
+gateways carry those bytes between the zones without terminating or reading them. Both directions run:
+A → B, and B → A with the zones' roles swapped (zone B's egress with its zone gateway in the channel mode,
+zone A's ingress with its entry `ztd-edge` behind the channel in `ztd-data`). The six hops of each
+direction, their identities, policies and owners are in [Zero Trust Connector routing](architecture.md#through-the-attested-channel).
 This is the interface the routing (from Ingress or Gateway API resources, ZT-34) and a GatewayClass
 operator build against.
 
-**The egress side (zone A).** The attested egress listens on `egress.port` (8080), Service
+**The egress side (zone A for A → B, zone B for B → A).** The attested egress listens on `egress.port` (8080), Service
 `<name>-egress`, port name `tcp-egress`: plain TCP over mesh mutual TLS, carrying whatever the caller
 sends, here the zone gateway's TLS. Its admitted caller is the zone gateway, in the same namespace:
 `egress.callers` lists `{serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name:
 ztd-connector-gateway}}` (identity at the mesh layer, labels at the network layer). The Host the peer
 entry sees is inside the TLS: the zone gateway's `egress.peer.serverName`, also its SNI and the DNS name
-it checks on the entry's certificate.
+it checks on the entry's certificate. For B → A zone B's zone gateway sends to
+`ztd-edge.ztd-data.svc.cluster.local` and presents its client certificate (`egress.peer.clientTlsSecret`,
+`did:web:connector-b.trust.facis.cloud` on the zones): zone A's entry runs the TRAIN allow list, as zone B's
+does ([Through the attested channel](architecture.md#through-the-attested-channel)), and the attested egress of zone B lists the zone
+gateway alone among `egress.callers`: zone B's callers, the zone proof's stand-in `ztd-backend` included,
+reach the channel through it.
 
-**The ingress side (zone B).** The attested ingress forwards every stream, unchanged, to
+**The ingress side (zone B for A → B, zone A for B → A).** The attested ingress forwards every stream, unchanged, to
 `ingress.upstream`, a Service of its own namespace: the entry `ztd-edge` on 8443, port name `https`
 (`ingress.upstream.protocol: tls`), under mesh mutual TLS STRICT. So the attested gateway is installed in
-the entry's namespace, `ztd-m3-b`. The entry admits only the attested ingress's pods and identity
-(`<trustDomain>/ns/ztd-m3-b/sa/atls-gateway`) in its `ingress.behindChannel` mode, and the zone's public
-address becomes the attested ingress's. Zone B's balancer sends connections to every node, and the
+the entry's namespace, `ztd-m3-b`. The entry admits only the attested ingress's pods, by their role label,
+and the gateway's identity (`<trustDomain>/ns/ztd-m3-b/sa/atls-gateway`, which both roles share) in its
+`ingress.behindChannel` mode ([the two roles of one namespace](#the-two-roles-of-one-namespace)), and the zone's public
+address becomes the attested ingress's. For B → A the same holds in zone A: its attested ingress runs in `ztd-data`
+beside its entry `ztd-edge` (upstream `{ztd-edge, 8443, tls}`), next to the egress role of the same
+release, and the entry admits `<trustDomain>/ns/ztd-data/sa/atls-gateway`. Zone B's balancer sends connections to every node, and the
 ingress's Service keeps `externalTrafficPolicy: Local`: the pod sees zone A's egress address, so its
 `<name>-entry` lane and the Service's `loadBalancerSourceRanges` both admit that one address, and a node
 without a ready ingress pod drops what it is sent. So zone B sets `ingress.perNode`: the ingress runs as a
@@ -265,6 +276,34 @@ gateway, not to the chart.
 | Connections | 128 per role | the zone gateway's connections to the attested egress count against it; held by its circuit breaker (`egress.channel.maxConnections`, default 100; the sum over the zone gateways on one attested egress, plus two each, at most 128), checked by `scripts/ci/check-channel-route.sh` |
 | Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 
+### The two roles of one namespace
+
+Both roles of the attested gateway run under one service account, `atls-gateway`, by the project lead's
+decision of 7 Dec for the rollout. They share one mesh identity, `<trust domain>/ns/<namespace>/sa/atls-gateway`,
+so between the two roles of one namespace the separation is by pod label at the network layer, not by
+mesh identity:
+
+- the lane out, `<name>-peer`, selects the account and `app.kubernetes.io/component: egress`, so an ingress
+  pod gets no lane out of the cluster; `scripts/ci/check-policy-addresses.sh` refuses a lane out selected by
+  the account alone;
+- an entry behind the channel admits on its port, in its `-entry` NetworkPolicy, only the pods labelled
+  `app.kubernetes.io/component: ingress`; its mesh rule, `-channel`, admits the shared identity, and so also
+  the egress role's. `scripts/ci/check-policy-l7-owner.sh` fails an entry whose principal is not the
+  account of the attested ingress pods of its namespace.
+
+In zone B's `ztd-m3-b`, which denies by default, the network drops a pod with the egress role's labels at
+the entry. In zone A's `ztd-data` the umbrella's `allow-intra-plane` opens the network between the plane's
+pods, so at zone A's entry neither layer separates the two roles: on kind, a pod with the shared account
+and the egress role's labels is answered there. With the allow list on, that pod needs a listed client
+certificate (the kind run measured this case: 200 with one). Without the allow list the entry asks for no
+client certificate, so the pod is answered 200 whatever it holds; this follows from the chart and has not
+been measured. The roles' shared account is accepted for zone A on one condition: zone A's entry takes no
+cross-zone traffic before its allow list is on, which the rollout meets by installing the entry with the
+list on ([OSC](environments/osc.md)). The egress role's gateway opens
+no connection to its own namespace's entry. The kind proof's `role-isolation` shows the drop at zone B's
+entry and records zone A's outcome as this limit. If the account changes, the two umbrella lanes (to cmcd
+and to the TCR) and every other policy that names the account are reviewed together.
+
 ## Proof: two zones on kind
 
 `scripts/verify-atls-gateway/verify.sh --kind [--out DIR]` creates two kind clusters with Cilium as
@@ -276,7 +315,7 @@ the zone file, and runs the checks below.
 
 | Check | Shows |
 |---|---|
-| startup | each gateway role recorded `started`/`evidence_verified` before serving |
+| startup | each gateway role, its pods under the shared account `atls-gateway`, recorded `started`/`evidence_verified` before serving, over the lane `atls-gateway-to-cmcd` |
 | A → B, B → A | a caller's HTTP request in one zone, through its egress and the peer's ingress, answered by the peer's echo; both ends recorded one channel: mutual attestation, TLS 1.3, the same binding, the peer identity each expected |
 | plain TLS | a TLS client outside the zone PKI, speaking no attestation, at zone B's entry from outside the mesh: no application answer, the refusal recorded |
 | attester | zone A's cmcd scaled to zero: the next channel is refused (`atls: local attester unavailable`), the caller gets no answer; the attester back, the next call goes through |
@@ -318,10 +357,14 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   (`scripts/verify-connector-channel/`, its README; record
   [docs/evidences/connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md),
   six checks); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
-  rollout installs it ([Specifications](specifications.md)). B → A, with an entry for zone A, is the
-  same proof run with `DIRECTION=b-a`, on kind only (record
-  [docs/evidences/connector-channel-b2a-kind-2026-12-04](evidences/connector-channel-b2a-kind-2026-12-04/README.md),
-  six checks). The proof cuts the channel by replacing zone A's attested egress pod, not by letting the
+  rollout installs it ([Specifications](specifications.md)). The kind proof runs A → B, then B → A
+  (zone A's entry `ztd-edge` behind the channel, zone B's zone gateway in the channel mode, with the
+  TRAIN allow list; record [docs/evidences/connector-channel-kind-2026-12-07](evidences/connector-channel-kind-2026-12-07/README.md), both directions, in one run).
+  An earlier B → A run, one direction per run with the mode `DIRECTION=b-a` and zone A's entry in `ztd-m3-a`,
+  is recorded as run at its own commit `86086231` in
+  [docs/evidences/connector-channel-b2a-kind-2026-12-04](evidences/connector-channel-b2a-kind-2026-12-04/README.md)
+  (six checks); `kind.sh` no longer has that mode, and new runs use it as above, both directions together. The zone
+  rollout of B → A is in [OSC](environments/osc.md). The proof cuts the channel by replacing the caller zone's attested egress pod, not by letting the
   peer's evidence end: that the attested gateway closes a channel at the end of the peer's evidence is
   tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
   observed on kind after the pod's cut only, not after a cut at the end of the evidence.

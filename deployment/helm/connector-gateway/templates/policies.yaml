@@ -3,7 +3,7 @@ single L7 owner of that hop (ztd.facis.io/l7-owner), which scripts/ci/check-poli
 caller-to-gateway sidecar, gateway-to-peer none, outside-to-entry none, entry-to-upstream sidecar, and in
 the channel modes gateway-to-channel sidecar and channel-to-entry sidecar. In a channel mode every route
 policy also carries ztd.facis.io/connector-mode (channel or behind-channel): the policy checks then
-refuse a hop that leaves the mesh and excuse no address. */ -}}
+refuse a hop that leaves the mesh and excuse no address but an entry's trust-list lane (<name>-trust-list). */ -}}
 {{- $v := .Values }}
 {{- $sel := dict "app.kubernetes.io/name" $v.name }}
 {{- /* The attested-channel gateway's pods of each role (deployment/helm/atls-gateway). */ -}}

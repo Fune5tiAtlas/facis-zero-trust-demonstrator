@@ -1,6 +1,8 @@
 # The composition's zone B: the zone's entry (deployment/helm/connector-gateway, ingress role) behind
-# the attested channel, with the TRAIN allow list, installed in atlsGateway.namespace of zone-b.yaml.
-# Render-only.
+# the attested channel, with the TRAIN allow list, installed in atlsGateway.namespace of zone-b.yaml. It
+# reads the TRAIN public entry, whose name resolves inside zone B to the zone's own balancer and from there
+# to the public entry's pods in ztd-train: its trust-list lane selects those pods (a stand-in label set
+# here; on the zones the labels are given at install). Render-only.
 name: ztd-edge
 trustDomain: kind.facis-ztd.local
 ingress:
@@ -13,9 +15,9 @@ ingress:
     enabled: true
     image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
     zone: b
-    tspaUrl: http://tspa.ztd-train.svc.cluster.local:16003/tspa-service/tspa/v1
-    framework: facis-ztd.example
-    issuerDid: did:web:tspa.example
+    tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
+    framework: trust.facis.cloud
+    issuerDid: did:web:tspa.facis.cloud
     clientCaCert: |
       -----BEGIN CERTIFICATE-----
       MIIBfake
@@ -23,5 +25,5 @@ ingress:
     egress:
       - to:
           - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-train}}
-            podSelector: {matchLabels: {app.kubernetes.io/name: tspa}}
-        ports: [{protocol: TCP, port: 16003}]
+            podSelector: {matchLabels: {app.kubernetes.io/name: tspa-public}}
+        ports: [{protocol: TCP, port: 8443}]

@@ -4,8 +4,11 @@
 # the umbrella, an ipBlock to the API server's address) is reported, naming the zone file and the
 # policy; an address with a port, an IPv6 address starting with "::" and Istio's negated block keys
 # (notIpBlocks, notRemoteIpBlocks) fail, while host names and SPIFFE principals pass; the committed
-# zone files pass; the attested egress's role-scoped lane out is declared; a connector-gateway render in a
-# channel mode excuses no address. Every input is written to a temporary directory.
+# zone files pass, and in the composition of both directions only the attested gateway's edge lanes (each
+# zone's -entry and -peer) name an address; the attested egress's role-scoped lane out is declared, and one
+# selected by account alone fails; a connector-gateway render in a channel mode excuses no address but an
+# entry's trust-list lane (entry-to-trust-list) in its one shape, which zone A's entry of the composition
+# declares. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -131,7 +134,7 @@ peer='  endpointSelector: {matchLabels: {io.cilium.k8s.policy.serviceaccount: zt
 entry='  podSelector: {matchLabels: {app: gw}}
   policyTypes: [Ingress]
   ingress: [{from: [{ipBlock: {cidr: 0.0.0.0/0}}], ports: [{protocol: TCP, port: 8443}]}]'
-edge "$work/edge-peer.yaml" gateway-to-peer CiliumNetworkPolicy "$peer" egress
+edge "$work/edge-peer.yaml" gateway-to-peer CiliumNetworkPolicy "$peer" egress:zone-b
 expect "the gateway's egress to the peer entry is declared in a gateway render" 0 \
   'EDGE planted: edge-peer CiliumNetworkPolicy ztd-data/edge: declared Connector edge hop gateway-to-peer' \
   --edge-manifest planted "$work/edge-peer.yaml"
@@ -156,7 +159,7 @@ expect "an entry hop of another kind fails" 1 'FAIL planted: edge-kind CiliumNet
   --edge-manifest planted "$work/edge-kind.yaml"
 for bad in 0 '""' null; do
   edge "$work/edge-port.yaml" gateway-to-peer CiliumNetworkPolicy "  endpointSelector: {matchLabels: {io.cilium.k8s.policy.serviceaccount: ztd-connector-gateway}}
-  egress: [{toCIDR: [\"192.0.2.10/32\"], toPorts: [{ports: [{port: $bad, protocol: TCP}]}]}]" egress
+  egress: [{toCIDR: [\"192.0.2.10/32\"], toPorts: [{ports: [{port: $bad, protocol: TCP}]}]}]" egress:zone-b
   expect "a peer hop on port $bad (every port) fails" 1 'FAIL planted: edge-port CiliumNetworkPolicy ztd-data/edge: key toCIDR' \
     --edge-manifest planted "$work/edge-port.yaml"
 done
@@ -190,8 +193,9 @@ expect "an in-mesh policy given the edge annotations still fails" 1 \
   'FAIL planted: annotated NetworkPolicy ztd-mgmt/allow-pdp-adapter-to-tsa-ingress: key ipBlock' \
   --edge-manifest planted "$work/annotated.yaml"
 
-# 4b. The attested egress's lane out, selected by its account and its role (the ingress pods share the
-#     account and get no lane): declared; a selector with any other label is not the chart's shape.
+# 4b. The attested egress's lane out, selected by the shared account and the egress role's label (the
+#     ingress pods carry the same account and get no lane): declared; a selector with any other label,
+#     or the account alone, is not the chart's shape.
 edge "$work/edge-role.yaml" gateway-to-peer CiliumNetworkPolicy '  endpointSelector: {matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway, app.kubernetes.io/component: egress}}
   egress: [{toCIDR: ["192.0.2.10/32"], toPorts: [{ports: [{port: "443", protocol: TCP}]}]}]' attested-egress:zone-b
 expect "the attested egress's lane selected by account and role is declared" 0 \
@@ -201,6 +205,10 @@ edge "$work/edge-other-label.yaml" gateway-to-peer CiliumNetworkPolicy '  endpoi
   egress: [{toCIDR: ["192.0.2.10/32"], toPorts: [{ports: [{port: "443", protocol: TCP}]}]}]' attested-egress:zone-b
 expect "a lane out selecting the ingress role fails" 1 'FAIL planted: edge-other-label CiliumNetworkPolicy ztd-data/edge: key toCIDR' \
   --edge-manifest planted "$work/edge-other-label.yaml"
+edge "$work/edge-account-only.yaml" gateway-to-peer CiliumNetworkPolicy '  endpointSelector: {matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway}}
+  egress: [{toCIDR: ["192.0.2.10/32"], toPorts: [{ports: [{port: "443", protocol: TCP}]}]}]' attested-egress:zone-b
+expect "an attested lane out selected by account alone fails" 1 'FAIL planted: edge-account-only CiliumNetworkPolicy ztd-data/edge: key toCIDR' \
+  --edge-manifest planted "$work/edge-account-only.yaml"
 
 # 4c. connector-gateway in a channel mode is no edge chart: its render names no address, and a lane out
 #     planted in it, in the exact shape the direct mode renders, fails even as a gateway render.
@@ -217,8 +225,69 @@ expect "a public entry in a behind-channel render fails, even as a gateway rende
   'FAIL channel: behind-entry NetworkPolicy ztd-data/edge: key ipBlock' \
   --edge-manifest channel "$work/behind-entry.yaml"
 
+# 4d. An entry's trust-list lane (entry-to-trust-list): an entry behind the channel reading its trust list by
+#     one address. Declared in a connector-gateway render, behind the channel too, only as one /32 on TCP 443
+#     selecting the entry; any other shape fails, naming the policy, and so does the lane outside a gateway render.
+helm template ztd-edge "$gw" -n ztd-data -f "$gw/ci/values.yaml" -f "$gw/ci/behind-channel-values.yaml" \
+  --set-json 'ingress.peerAllowList.egress=[{"to":[{"ipBlock":{"cidr":"192.0.2.20/32"}}],"ports":[{"protocol":"TCP","port":443}]}]' \
+  >"$work/trust-list.yaml"
+expect "an entry's trust-list lane, one /32 on TCP 443, is declared behind the channel" 0 \
+  'EDGE planted: trust-list NetworkPolicy ztd-data/ztd-edge-trust-list: declared Connector edge hop entry-to-trust-list' \
+  --edge-manifest planted "$work/trust-list.yaml"
+expect "the same lane outside a gateway render fails" 1 'FAIL planted: trust-list NetworkPolicy ztd-data/ztd-edge-trust-list: key ipBlock' \
+  --manifest planted "$work/trust-list.yaml"
+# trust_list <case> <python edit of the policy p>: the render with its -trust-list policy changed.
+trust_list() {
+  python3 - "$work/trust-list.yaml" "$work/tl-$1.yaml" "$2" <<'PY'
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+for p in docs:
+    if p.get("kind") == "NetworkPolicy" and p["metadata"]["name"] == "ztd-edge-trust-list":
+        exec(sys.argv[3])
+yaml.safe_dump_all(docs, open(sys.argv[2], "w"), sort_keys=False)
+PY
+}
+for bad in \
+  'range:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "192.0.0.0/16"' \
+  'port-8443:p["spec"]["egress"][0]["ports"][0]["port"] = 8443' \
+  'udp:p["spec"]["egress"][0]["ports"][0]["protocol"] = "UDP"' \
+  'two-rules:p["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "192.0.2.21/32"}}], "ports": [{"protocol": "TCP", "port": 443}]})' \
+  'except:p["spec"]["egress"][0]["to"][0]["ipBlock"]["except"] = ["192.0.2.20/32"]' \
+  'selector:p["spec"]["podSelector"] = {"matchLabels": {"app.kubernetes.io/name": "ztd-participant"}}' \
+  'route:p["metadata"]["annotations"] = {"ztd.facis.io/connector-route": "ingress"}' \
+  'api-service:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "10.96.0.1/32"' \
+  'loopback:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "127.0.0.1/32"' \
+  'metadata:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "169.254.169.254/32"' \
+  'unspecified:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "0.0.0.0/32"' \
+  'private:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "172.18.0.3/32"'; do
+  trust_list "${bad%%:*}" "${bad#*:}"
+  expect "a trust-list lane in another shape fails (${bad%%:*})" 1 \
+    "FAIL planted: tl-${bad%%:*} NetworkPolicy ztd-data/ztd-edge-trust-list: key ipBlock" \
+    --edge-manifest planted "$work/tl-${bad%%:*}.yaml"
+done
+# Renamed after another entry, the lane selects no entry of the render.
+trust_list other-entry 'p["metadata"]["name"] = "ztd-other-trust-list"; p["spec"]["podSelector"] = {"matchLabels": {"app.kubernetes.io/name": "ztd-other"}}'
+expect "a trust-list lane of an entry the render does not hold fails" 1 \
+  'FAIL planted: tl-other-entry NetworkPolicy ztd-data/ztd-other-trust-list: key ipBlock' \
+  --edge-manifest planted "$work/tl-other-entry.yaml"
+
 # 5. The committed zone files, the CI zone file and the component charts.
 expect "every committed zone file and component chart passes" 0 'no policy of any zone or component chart names an undeclared address'
+# Both directions of the composition: the attested gateway's two edge lanes in each zone (zone A's
+# entry and zone B's lane out serve B -> A), zone A's entry's trust-list lane (B -> A with the TRAIN allow
+# list), and nothing else of the composition names an address.
+for edge_line in \
+  'composition/zone-a.yaml: ztd-edge NetworkPolicy ztd-data/ztd-edge-trust-list: declared Connector edge hop entry-to-trust-list' \
+  'composition/zone-a.yaml: ztd-atls-gateway NetworkPolicy ztd-data/ztd-atls-gateway-entry: declared Connector edge hop outside-to-entry' \
+  'composition/zone-a.yaml: ztd-atls-gateway CiliumNetworkPolicy ztd-data/ztd-atls-gateway-peer: declared Connector edge hop gateway-to-peer' \
+  'composition/zone-b.yaml: ztd-atls-gateway NetworkPolicy ztd-m3-b/ztd-atls-gateway-entry: declared Connector edge hop outside-to-entry' \
+  'composition/zone-b.yaml: ztd-atls-gateway CiliumNetworkPolicy ztd-m3-b/ztd-atls-gateway-peer: declared Connector edge hop gateway-to-peer'; do
+  if grep -qF "EDGE deployment/helm/ztd/ci/$edge_line" "$work/log"; then echo "ok    the composed render declares: ${edge_line%%:*} ${edge_line#*NetworkPolicy }"
+  else fail "the composed render declares: $edge_line" "not in the output"; fi
+done
+n_edge=$(grep -c '^EDGE deployment/helm/ztd/ci/composition/' "$work/log" || true)
+if [ "$n_edge" = 5 ]; then echo "ok    the composition's only addresses are its five edge lanes"
+else fail "the composition's only addresses are its five edge lanes" "$n_edge EDGE lines"; fi
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"
