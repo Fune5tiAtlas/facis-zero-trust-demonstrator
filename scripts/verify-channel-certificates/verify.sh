@@ -18,7 +18,7 @@
 #   --swap-value      gives the zone gateway's egress.peer.caCert the attested-gateway CA instead of the
 #                     entry CA, to show that values-rendered detects a value given the other CA (the run
 #                     must fail).
-#   --outliving-leaf  issues zone B's entry certificate for 400 days, past its CA's end, to show that
+#   --outliving-leaf  issues zone B's entry certificate to end 35 days after its CA does, to show that
 #                     leaves-within-ca detects a leaf that outlives its CA (the run must fail).
 # Exit status: the number of failed checks; 2 on a usage error. Nothing is written outside the temporary
 # folder, and no key or certificate is printed.
@@ -56,7 +56,12 @@ ca() { # NAME CN [EXTRA-EXTENSION]
   } >"$tmp/$1.cnf"
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes -days 365 \
     -config "$tmp/$1.cnf" -extensions v3 -keyout "$tmp/$1.key" -out "$tmp/$1.crt" 2>/dev/null
+  # What the CA issues with (leaf, below): a leaf's extensions come from its own file, none from its request.
+  : >"$tmp/$1.index"
+  printf '[ca]\ndefault_ca=this\n[this]\ndatabase=%s\nserial=%s\nnew_certs_dir=%s\nunique_subject=no\npolicy=any\ncopy_extensions=none\n[any]\ncommonName=supplied\n' \
+    "$tmp/$1.index" "$tmp/$1.serial" "$tmp/issued" >"$tmp/$1.issue.cnf"
 }
+mkdir "$tmp/issued"
 ca entry-ca "throwaway entry CA"
 ca gateway-ca "throwaway attested-gateway CA" 'nameConstraints=critical,permitted;URI:.trust.facis.cloud'
 ca old-ca "throwaway old CA"
@@ -69,19 +74,19 @@ ends() {
 }
 
 # --- the leaves: ECDSA P-256, digital signature, the extended key usage of their role, valid until their
-# CA's end at the latest: each is issued for the whole days its CA has left (DAYS overrides it).
-leaf() { # CA NAME SAN EKU [DAYS]
-  local days=${5:-} ca_end
-  if [ -z "$days" ]; then
-    ca_end=$(ends "$1") || return 1
-    days=$(((ca_end - $(date -u +%s)) / 86400))
-  fi
+# CA's end: each is issued with its CA's own end as its end, to the second (no count of days, which the
+# second a leaf is cut in could carry past the CA's end). DAYS-PAST moves the end that many days after it.
+leaf() { # CA NAME SAN EKU [DAYS-PAST]
+  local ca_end end
+  ca_end=$(ends "$1") || return 1
+  end=$(date -u -d "@$((ca_end + ${5:-0} * 86400))" +%Y%m%d%H%M%SZ) || return 1
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$2" \
     -keyout "$tmp/$2.key" -out "$tmp/$2.csr" 2>/dev/null
   printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%s\nsubjectAltName=%s\n' \
     "$4" "$3" >"$tmp/$2.ext"
-  openssl x509 -req -in "$tmp/$2.csr" -CA "$tmp/$1.crt" -CAkey "$tmp/$1.key" -CAcreateserial -days "$days" -sha384 \
-    -extfile "$tmp/$2.ext" -out "$tmp/$2.crt" 2>/dev/null
+  rm -f "$tmp/$2.crt"
+  openssl ca -batch -notext -create_serial -config "$tmp/$1.issue.cnf" -cert "$tmp/$1.crt" -keyfile "$tmp/$1.key" \
+    -md sha384 -enddate "$end" -extfile "$tmp/$2.ext" -in "$tmp/$2.csr" -out "$tmp/$2.crt" 2>/dev/null
 }
 # NAME CA SAN EKU PURPOSE (the page's list)
 leaves=(
@@ -93,7 +98,7 @@ leaves=(
   "gateway-b gateway-ca URI:spiffe://zone-b.trust.facis.cloud/gateway serverAuth,clientAuth sslserver,sslclient"
 )
 for l in "${leaves[@]}"; do read -r name issuer san eku _ <<<"$l"; leaf "$issuer" "$name" "$san" "$eku"; done
-$outliving && leaf entry-ca entry-b DNS:ztd-edge.ztd-m3-b.svc.cluster.local serverAuth 400
+$outliving && leaf entry-ca entry-b DNS:ztd-edge.ztd-m3-b.svc.cluster.local serverAuth 35
 leaf old-ca old-entry-b DNS:ztd-edge.ztd-m3-b.svc.cluster.local serverAuth
 leaf old-ca old-gateway-a URI:spiffe://zone-a.trust.facis.cloud/gateway serverAuth,clientAuth
 
@@ -105,7 +110,7 @@ verifies() {
   for p in ${3//,/ }; do
     openssl verify -x509_strict -partial_chain -CAfile "$tmp/$1.crt" -purpose "$p" "${host[@]}" "$tmp/$2.crt" >/dev/null 2>&1 || return 1
   done
-  openssl x509 -in "$tmp/$2.crt" -noout -ext subjectAltName 2>/dev/null | tr -d ' ' | grep -qxF "${4/URI:/URI:}"
+  openssl x509 -in "$tmp/$2.crt" -noout -ext subjectAltName 2>/dev/null | tr -d ' ' | grep -qxF "$4"
 }
 
 own_rc=0 own_detail=""
@@ -129,7 +134,7 @@ for l in "${leaves[@]}"; do
     within_rc=1; within_detail+="$name ends $(((leaf_end - ca_end + 86399) / 86400)) day(s) after $issuer "
   fi
 done
-check $within_rc "leaves-within-ca: no leaf outlives its CA (each leaf's end is not after its CA's, the CAs valid one year)" "$within_detail"
+check $within_rc "leaves-within-ca: no leaf outlives its CA (each leaf's end is its CA's, the CAs valid one year)" "$within_detail"
 check $other_rc "leaves-other-ca: each leaf is refused by the other CA" "$other_detail"
 old_rc=0
 for c in entry-ca gateway-ca; do
@@ -196,7 +201,7 @@ values_rc=$?
 [ "$render_rc" -eq 0 ] || { values_rc=1; values_detail="a render failed: $(head -3 "$tmp/render.err" | tr '\n' ' ')"; }
 check $values_rc "values-rendered: the entry CA only in the zone gateway's peer-ca.crt (egress.peer.caCert) and the entry's peers-ca.crt (ingress.peerAllowList.clientCaCert), the attested-gateway CA only in the attested gateway's ca.pem of ztd-atls-gateway-trust (trustCaCert), no object holding both, the reader's own CA value empty" \
   "$values_detail"
-$outliving && echo "(run with --outliving-leaf: zone B's entry certificate was issued for 400 days; leaves-within-ca must fail)"
+$outliving && echo "(run with --outliving-leaf: zone B's entry certificate was issued to end 35 days after its CA; leaves-within-ca must fail)"
 $swap && echo "(run with --swap-value: egress.peer.caCert was given the attested-gateway CA; values-rendered must fail)"
 echo "verdict: $([ "$failures" -eq 0 ] && echo "all checks passed" || echo "$failures check(s) failed")"
 exit "$failures"

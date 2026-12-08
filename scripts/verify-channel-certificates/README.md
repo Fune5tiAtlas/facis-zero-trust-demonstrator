@@ -15,7 +15,7 @@ constrained to URIs under `.trust.facis.cloud`): the entry CA, the attested-gate
 standing for the old CA; and, by the page's list, the leaves (ECDSA P-256): both entries' server
 certificates and both zone gateways' client certificates under the entry CA, both zones' attested gateway
 certificates under the attested-gateway CA, and two under the third CA. No leaf outlives its CA: each is
-issued for the whole days its CA has left, so it ends no later than its CA does. It needs `openssl`, `helm` and `python3` with PyYAML, as
+issued with its CA's own end as its end, to the second (`openssl ca -enddate`), so it ends when its CA does. It needs `openssl`, `helm` and `python3` with PyYAML, as
 the other chart checks do, and no cluster.
 
 | Check | Passes when |
@@ -27,7 +27,7 @@ the other chart checks do, and no cluster.
 | `values-rendered` | rendered with the throwaway CA certificates, the entry CA lands only in `peer-ca.crt` of the zone gateway's ConfigMap (`egress.peer.caCert`) and `peers-ca.crt` of the entry's (`ingress.peerAllowList.clientCaCert`), the attested-gateway CA only in `ca.pem` of `ztd-atls-gateway-trust` (`trustCaCert`); no rendered object holds both; the entry's reader takes no CA file and its `trust-ca.crt` is empty |
 
 `--swap-value` gives the zone gateway's `egress.peer.caCert` the attested-gateway CA: `values-rendered` then
-fails, naming the value. `--outliving-leaf` issues zone B's entry certificate for 400 days, past the end of
+fails, naming the value. `--outliving-leaf` issues zone B's entry certificate to end 35 days after
 its CA: `leaves-within-ca` then fails, naming the leaf and its CA. Exit status: the number of failed checks, 2 on a usage error. It prints no key and
 no certificate and writes nothing outside its temporary folder.
 
