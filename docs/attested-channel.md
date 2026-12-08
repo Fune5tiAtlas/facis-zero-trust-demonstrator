@@ -241,11 +241,13 @@ signature (converted from the JWS form `r ‖ s` to DER) and the signer's public
 `openssl dgst -sha256 -verify <key.pem> -signature <signature.der> <signing-input>`. The evidence's
 key is the collateral's; a metadata signer's key is read from its certificate with
 `openssl x509 -in <signer.pem> -pubkey -noout`, and its chain is checked with
-`openssl verify -CAfile <configured root> -untrusted <rest of x5c> <signer.pem>`, so no certificate
-taken from the report is trusted. The same signing input with one bit changed, and the same signature
+`openssl verify -no-CApath -no-CAstore -CAfile <configured root> -untrusted <rest of x5c> <signer.pem>`,
+so the configured root is the only certificate trusted: none taken from the report, none from the
+system's default store. The same signing input with one bit changed, and the same signature
 with one bit changed, must each be refused (`Verification failure`). The test counts the signed parts
 the report holds against the parts openssl verified, and fails on a part of another form (another
-algorithm, a certificate in the context or the collateral, a metadata item named but not carried).
+algorithm, a certificate in the context or the collateral, a metadata item named but not carried) or
+on a report with no evidence or no signed metadata item.
 It also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
 evidence's signed nonce. It fails, and never skips, when `openssl` is not on `PATH`; the Go image the
 tests run in and the hosted runners have it. What it does not show: that the zones' own attester key
@@ -264,8 +266,13 @@ What the receiver needs to verify a report, and where it comes from:
 | The channel binding | The receiver's own TLS session: it recomputes the commitment from its exporter and the peer's certificate | `TestMutualHandshake` (one binding at both ends); `TestRelayedReportRefused` |
 
 The evidence's key is anchored by the report alone: as ADR-0011 says under Consequences, without
-hardware a `sw` artefact is only self-consistent. What ties a report to a zone is its measurement,
-under the signed metadata and against TRAIN. `TestReportVerifiesFromBoundedInputs` therefore reseals
+hardware a `sw` artefact is only self-consistent. What ties a report to a zone is the channel
+binding: the evidence signs the commitment to the TLS exporter and the prover's own TLS leaf
+certificate, which names the zone's gateway and chains to the zone CA, and the receiver recomputes it
+from its own session. The measurement, under the signed metadata and against TRAIN, says what the
+peer runs; it is public in TRAIN, and a report signed again with a fresh key is accepted (the resealed
+report with nothing removed, below), so it does not on its own tie a report to a zone.
+`TestReportVerifiesFromBoundedInputs` therefore reseals
 each altered report (its evidence signed again over the altered context with a fresh key placed in
 the collateral) so that the receiver's refusal is the removed part's, not a stale evidence's, and
 checks with the receiver's own `cmcd` that the failed check is the removed part's. The resealed report
