@@ -25,7 +25,7 @@ here before it counts as settled.
 | Connector token store | 0013 | not written | Planning record: design decided, storage engine proposed; not yet recorded here | — |
 | Target environment | 0005 | [Three-cluster reading](0005-three-cluster-reading-of-the-target-environment.md) | Accepted (governing), recorded assumption | — |
 | Guard proxy and policy hook (Envoy, ext_authz) | 0008 | not written | Planning record: decided; not yet recorded here, waits for the ext_authz spike | ext_authz spike, not started |
-| Session attestation through `cmcd` | 0010 | pull request #17 | Proposed | Channel-binding evidence in pull request #17 |
+| Session attestation through `cmcd` | 0010 | pull request #17 | Proposed; decision 4 amended on 8 December 2026 (the dialer owns its connection in the mutual mode) | Channel-binding evidence in pull request #17 |
 | Mock TEE evidence | 0011 | [Format and provisioning](0011-mock-tee-evidence-format-and-provisioning.md) | Accepted for the format; provisioning items open | Mock-attestation samples in `docs/contracts/samples` |
 | Policy artefact chains (Gatekeeper and TSA) | 0012 | not written | Planning record: decided. The client has since answered that infrastructure policies load into Gatekeeper before TSA exists and software policies go through TSA; not yet recorded here | — |
 | Interface registry (IF-01 to IF-08) | 0015 | not written | Implemented as the registry in [API documentation](../api-docs.md) | Contract checks in CI |
