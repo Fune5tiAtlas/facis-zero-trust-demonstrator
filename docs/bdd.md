@@ -275,16 +275,41 @@ protocol the attempt offers, so an endpoint that speaks HTTP/2 only, or no HTTP,
 and does not belong in the list. A target that names no endpoints lists the scenario as not run.
 
 It does not cover the row. TDR-BDD-07 is about every relevant endpoint, and these are only the
-hosts a client outside the cluster reaches. Of the TLS listeners inside the cluster, the mesh's
-minimum (`meshMTLS.minProtocolVersion` in `deployment/helm/values/istiod.yaml`) is proven between
-workloads by `scripts/verify-mesh-identity/verify.sh`, and the admission provider accepts TLS 1.3
-only in its code. Nothing yet probes the listeners of istiod (xDS and its webhook), the SPIRE
-server and its controller-manager, or the Gatekeeper webhook, whose upstream defaults start at
-TLS 1.2; the row stays pending until something does.
+hosts a client outside the cluster reaches. The TLS listeners of
+a zone are probed by the script below.
 
 `scripts/verify-tls13/verify.sh` runs the scenario against a Traefik on kind, first as its chart
 installs it, where it fails on TLS 1.2, then with `deployment/ingress/traefik-tls-options.yaml`,
 where it passes.
+
+### TLS 1.3 on the endpoints of a zone
+
+`scripts/verify-tls-endpoints/verify.sh` attempts TLS 1.3, 1.2, 1.1 and 1.0 against every endpoint of
+an installed zone that `endpoints.yaml` beside it names: the API server, istiod, SPIRE, the admission
+webhook and its provider, Argo CD's API and repo servers, the enrolment server, the attested ingress, the zone entry and the public
+hosts. An operator runs it; it creates nothing in the cluster. It reaches a listener inside the cluster
+by a port-forward to each ready pod, so it shows what the listener accepts and says nothing about the
+network policies in front of it. A `LoadBalancer` Service or a webhook's Service outside
+`kube-system` that the list does not name fails the run; a listener on another kind of Service is found
+only if it is in the list. The kubelet and the provider's components in `kube-system` are not tested. Of the mesh it reads the installed minimum; that the proxies enforce it is proven by
+`scripts/verify-mesh-identity/verify.sh`.
+
+A zone's run passes only once everything the list names for that zone is installed, the attested channel,
+the enrolment server, the zone entry and Argo CD with its TLS minimum included
+([the rollout](environments/osc.md)); before that it fails and names what is missing.
+
+The row TDR-BDD-07 is pending until all of these hold:
+
+1. a passing record of zone A and one of zone B;
+2. the [deviation of the two endpoints that accept TLS 1.2](specifications.md#tls-1-2-endpoints) is recorded as approved;
+3. the public-ingress scenario above passes on IONOS;
+4. the kubelet and the provider's components in `kube-system` are measured, declared, or judged not relevant
+   to the row, and the decision is recorded.
+
+The decider (`internal/bdd/tls_records_test.go`) enforces the first two. It does not read the other
+two: whoever turns the row on checks them by hand. The other TLS listeners of the IONOS cluster (the admission
+webhooks, the feed bridge, the telemetry entry) are tested by neither check. Some have a TLS 1.2 refusal
+in their own proof; neither check here shows it on that cluster, and no approved deviation covers them.
 
 ### The release under test
 
