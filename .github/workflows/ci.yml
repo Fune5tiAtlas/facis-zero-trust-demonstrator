@@ -740,6 +740,22 @@ jobs:
           scripts/ci/check-per-node-ingress.sh
           scripts/ci/check-per-node-ingress_test.sh
 
+      # The capture of the attested channel's record on the zones (scripts/verify-atls-gateway/
+      # zone-record.sh) against a stand-in kubectl: a matching pair passes with get and logs requests
+      # only, and its record is compared with internal/bdd's committed fixture (UPDATE_FIXTURE=1 alone
+      # rewrites it); a context left unset stops before any request, different bindings fail, and no
+      # address, URL credential, or field beyond or of another type than the gateway's event reaches
+      # the record. PyYAML, when missing, is installed at the version and hash of
+      # scripts/tools/pins.env.
+      - name: Test the zone record's capture
+        run: |
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            . scripts/tools/pins.env
+            echo "pyyaml==$PYYAML_VERSION --hash=sha256:$PYYAML_SHA256" >"$RUNNER_TEMP/pyyaml.txt"
+            python3 -m pip install --user --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/pyyaml.txt"
+          fi
+          scripts/verify-atls-gateway/zone-record_test.sh
+
       # One L7 owner per path (SRS 2.3.3, Table 4; ADR-0009): no CiliumNetworkPolicy or
       # CiliumClusterwideNetworkPolicy the umbrella, zone-policy and ztd-openbao render with each
       # shipped zone file and the CI zone file carries a port field that sends traffic to Cilium's L7
