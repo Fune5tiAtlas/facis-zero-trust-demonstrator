@@ -86,6 +86,9 @@ func ApplyImage(archive, digest, dir string) error {
 		return err
 	}
 	// The root of the tree is not measured; it is given a fixed owner and mode all the same.
+	if err := os.Chown(dir, 0, 0); err != nil {
+		return err
+	}
 	if err := os.Chmod(dir, 0o755); err != nil {
 		return err
 	}
