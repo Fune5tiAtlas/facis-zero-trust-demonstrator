@@ -278,31 +278,24 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Conn, error) {
 	}
 	done := make(chan dialed, 1)
 	go func() {
-		// The slot is held until CMC returns and the connection is finished, so stalled
-		// handshakes the caller gave up on and peer verifications still running count against
-		// the cap.
+		// The slot is held until CMC returns and the connection is finished, so peer
+		// verifications still running and calls to the local attester count against the cap.
 		defer dialGate.release()
-		c, err := attestedtls.Dial("tcp", addr, tlsCfg, opts...)
-		if err != nil {
-			refusal := classify(err, rec, false, ctx)
-			// CMC v0.9.15 returns no connection with an error, so such a refusal carries no
-			// peer address; should it ever return one, close it and name its peer.
-			if c != nil {
-				refusal.Peer = c.RemoteAddr()
-				_ = c.Close()
-			}
-			done <- dialed{nil, refusal}
-			return
+		var d dialed
+		if p.cmcMode() == attestedtls.Attest_Mutual {
+			d.conn, d.err = p.dialOwned(ctx, addr, tlsCfg, opts, rec)
+		} else {
+			d.conn, d.err = p.dialComponent(ctx, addr, tlsCfg, opts, rec)
 		}
-		conn, err := p.finishWithin(ctx, c, rec)
-		done <- dialed{conn, err}
+		done <- d
 	}()
 
 	select {
 	case d := <-done:
 		return d.conn, d.err
 	case <-ctx.Done():
-		// CMC's attestation phase has no deadline; close whatever it returns later.
+		// In the one-sided modes CMC's attestation phase has no deadline; close whatever it
+		// returns later. In the mutual mode the connection is already closed.
 		go func() {
 			if d := <-done; d.conn != nil {
 				_ = d.conn.Close()
@@ -310,4 +303,65 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Conn, error) {
 		}()
 		return nil, timeoutError(ctx)
 	}
+}
+
+// dialOwned is Dial in the mutual mode. The wrapper opens the TCP connection itself and runs CMC's
+// exchange on it through a one-shot CMC listener, as the Listener does: with mutual attestation the
+// side CMC plays changes nothing on the wire (attestedtls convertAttestMode). Owning the connection,
+// the wrapper closes it on every error and when ctx ends, so no peer can keep it open and no
+// garbage collection is waited for (CMC's own Dial does neither, limitation N8).
+func (p *prepared) dialOwned(ctx context.Context, addr string, tlsCfg *tls.Config,
+	opts []attestedtls.ConnectionOption[attestedtls.CmcConfig], rec *recorder) (*Conn, error) {
+	cc, err := attestedtls.NewCmcConfig(opts...)
+	if err != nil {
+		return nil, refuse(ErrConfig, "cannot build the attestation configuration", textCause(err))
+	}
+	var d net.Dialer
+	raw, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, classify(err, rec, false, ctx)
+	}
+	if tlsCfg.ServerName == "" {
+		// As tls.DialWithDialer, which CMC's Dial uses, names the server in its hello.
+		if host, _, err := net.SplitHostPort(addr); err == nil {
+			tlsCfg.ServerName = host
+		}
+	}
+	tc := tls.Client(raw, tlsCfg)
+	cmcLn := attestedtls.Listener{Listener: &oneShot{conn: tc, addr: raw.LocalAddr()}, CmcConfig: cc, Config: tlsCfg}
+
+	// Bound the whole exchange: closing the connection unblocks CMC's reads and writes.
+	stop := context.AfterFunc(ctx, func() { _ = tc.Close() })
+	c, err := cmcLn.Accept()
+	timedOut := !stop()
+
+	if err != nil {
+		_ = tc.Close()
+		return nil, classify(err, rec, timedOut, ctx)
+	}
+	if timedOut || c != net.Conn(tc) {
+		_ = tc.Close()
+		return nil, timeoutError(ctx)
+	}
+	return p.finishWithin(ctx, tc, rec)
+}
+
+// dialComponent is Dial in the one-sided modes, through CMC's own Dial: there the side CMC plays
+// decides who attests and the mode travels in the request, so the listener's side cannot stand in
+// for it. CMC's Dial does not close the connection of a failed attestation (N8) and has no deadline
+// in the attestation phase (Finding 2).
+func (p *prepared) dialComponent(ctx context.Context, addr string, tlsCfg *tls.Config,
+	opts []attestedtls.ConnectionOption[attestedtls.CmcConfig], rec *recorder) (*Conn, error) {
+	c, err := attestedtls.Dial("tcp", addr, tlsCfg, opts...)
+	if err != nil {
+		refusal := classify(err, rec, false, ctx)
+		// CMC v0.9.15 returns no connection with an error, so such a refusal carries no
+		// peer address; should it ever return one, close it and name its peer.
+		if c != nil {
+			refusal.Peer = c.RemoteAddr()
+			_ = c.Close()
+		}
+		return nil, refusal
+	}
+	return p.finishWithin(ctx, c, rec)
 }
