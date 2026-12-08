@@ -273,8 +273,10 @@ exchange, `success: false` with the text of its own error when it failed. The wr
 message of its own. `TestErrorMessageFromListener` and `TestErrorMessageFromDialer` run each case
 below against a real listener and a real dialer, with a hand-made peer that reads the raw frames:
 the message is JSON with the version, `success` false and a non-empty `error`, the end returns a
-typed refusal and no channel, and no byte follows the message. `TestErrorMessageReceived` tells each
-end `success: false` after an exchange it accepted.
+typed refusal and no channel, and no byte follows the message. The peer then writes application
+bytes: nothing comes back, no caller of the wrapper holds the connection, and the test waits for the
+end of the stream. `TestErrorMessageReceived` tells each end `success: false` after an exchange it
+accepted.
 
 | The real end meets | Message the peer receives | Received as an error | Connection closed | The end's refusal |
 |---|---|---|---|---|
@@ -298,6 +300,23 @@ The last two are tested by `TestErrorMessageSilentCloses`; the own attester by
 [The verification result on the wire](#the-verification-result-on-the-wire) (the binding export,
 the deadline reset) cannot be provoked without a seam and are not tested. In every case neither end
 keeps a channel and no application data passes.
+
+**Time to close.** Measured on 8 December 2026 on one workstation under heavy load (load average 50
+to 60 on 6 CPUs), over loopback: observations, not guarantees. Each runs from the peer's last message
+(for a silent peer, from the end's error message) to the end of the stream at the peer. The value for
+each case is in the [record](evidences/atls-error-message-2026-12-08/README.md).
+
+| End | The peer | Cases | Measured | Bounded by |
+|---|---|---|---|---|
+| listener | sends its handshake-complete message | every case of the table, the received error, the own attester down, the relayed text | 0 to 0.3 ms | the close in the code path: CMC closes the connection of a failed handshake (`attestedtls/listener.go`, `Accept`) and the wrapper closes it on every error (`internal/atls/listener.go`, `handshake`) |
+| listener | stays silent after the error message | every case of the table; N6 seen from the listener | 0.97 to 0.99 s, `HandshakeTimeout` set to 1 s | `HandshakeTimeout` (default 10 s), counted from the start of the handshake: the wrapper closes the connection when it ends (`context.AfterFunc` in `handshake`). CMC's own 10 s read and write deadline (`attestedtls/listener.go`) is the outer bound |
+| listener | silent after TLS; or handshaken and not accepted before `ValidUntil` | handshake timeout; channel lifetime | 1.0 s each, with 1 s set | `HandshakeTimeout`; `ValidUntil` (the expiry timer in `handle`) |
+| dialer | sends its handshake-complete message | every case of the table, the received error, the own attester down, the relayed text, N6 | 2.9 to 29.8 ms after a forced garbage collection; without one, observed once at 2 min 2.6 s (and at 11.0 s in an earlier run) | **no fixed bound.** CMC drops the connection without closing it (N8). Its socket is closed by the `net` package's finaliser (`net/fd_posix.go:44` in Go 1.27.0) once a collection runs. The runtime starts a collection when none has run for two minutes (`runtime/proc.go:6527`; skipped when `GOGC=off`, `runtime/mgc.go:714-716`; no chart sets `GOGC`), so about two minutes is the runtime's design, not a guarantee. Meanwhile a listener of this wrapper at the other end has already closed its side: the connection carries nothing, and the dialer's descriptor stays open until the collection |
+| dialer | stays silent after the error message | every case of the table | not closed after five forced collections | **none at the dialer.** CMC's goroutine still waits for the peer's message (Finding 2) and so keeps the socket reachable; `Dial` itself returns at `HandshakeTimeout`. Only the peer can end the connection; a listener of this wrapper does so at its `HandshakeTimeout` |
+
+`TestErrorMessageListenerSilentPeer` and `TestErrorMessageDialerSilentPeer` run the silent variants;
+`TestErrorMessageDialerUnforcedClose` (with `ATLS_OBSERVE_UNFORCED_CLOSE=1`) makes the observation
+without a forced collection.
 
 **Size.** An error message carries no report. ZT-33's criterion is applied to the whole serialized
 message: it is shorter than the report exchanged in the same handshake (the peer's report the end
@@ -620,7 +639,7 @@ fail and the entry must be revisited.
 | N5 | On the peer-error path, the response and the handshake-complete message are written concurrently, and their frames can interleave | The peer may fail to parse and stall until its deadline | Wrapper deadlines bound this side | upstream fix needed |
 | N6 | Attestation messages carry no type. When one side fails before sending its request, the other side parses its handshake-complete message as the request (*tested*: `TestCMCFindingN6ErrorBeforeRequest`, a dialer whose attester is unreachable; the listener reads its failure as a request of mutual mode and produces a report for it) | The protocol desynchronises until CMC's 10 s deadline | `HandshakeTimeout` bounds the listener side | the peer does not receive the failure as an error (ZT-33, [declared](specifications.md)); none beyond the timeout otherwise |
 | N7 | CMC returns the real handshake error only when the handshake-complete exchange succeeds | A peer that leaves early hides the cause (for example a peer whose attester is down, or a plain-TLS peer) | Complete-stage failure without an attestation result on this side is reported as `ErrPeerAborted`; with a result, as `ErrNotAttested` | the precise cause is lost for peers that leave early |
-| N8 | The client does not close the TLS connection when attestation fails (*tested*: `TestCMCFindingN8DialerKeepsConnection`, on a refusal of the peer's verdict; with garbage collection off the peer sees no close after `Dial` returned, a forced collection closes it. On the paths where a goroutine stays blocked (N1) that goroutine keeps the connection reachable: code reading) | Socket held until garbage collection | none possible; the peer closes its end | the client does not close the connection after an error message (ZT-33, [declared](specifications.md)); upstream fix needed |
+| N8 | The client does not close the TLS connection when attestation fails (*tested*: `TestCMCFindingN8DialerKeepsConnection`, on a refusal of the peer's verdict; with garbage collection off the peer sees no close after `Dial` returned, a forced collection closes it. Every other error case closes the same way, the paths of N1 included (`TestErrorMessageFromDialer`); a dialer that gave up on a silent peer is not closed by any collection (`TestErrorMessageDialerSilentPeer`). See [the time to close](#the-error-message-on-the-wire)) | Socket held until garbage collection | none possible; the peer closes its end | the client does not close the connection after an error message (ZT-33, [declared](specifications.md)); upstream fix needed |
 | N10 | In a one-sided mode, the end that does not verify parses a report it did not ask for and ignores it (*tested*) | A peer can send a report, and its size, where the mode asks for none | The report is never verified or reported; the peer stays `VerdictNotAttested` | not refusable in the wrapper, which does not see the messages |
 | N11 | When this end's own report cannot be produced, CMC writes the error only into the response to the peer and completes locally on the peer's success (*tested*); this holds in mutual mode too | An honest peer refuses and the channel fails at both ends; a peer that claims success anyway gets a channel without this end's evidence | Only the peer loses assurance, and only by its own choice; this end's guarantees about the peer are unchanged | upstream fix needed for this end to refuse on its own failure |
 | N9 | A failed TLS dial dereferences the certificate's parsed leaf without a nil check (code reading) | A certificate without a parsed leaf panics the dialing goroutine | The wrapper always sets the parsed leaf | none |
