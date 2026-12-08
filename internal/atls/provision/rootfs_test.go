@@ -430,3 +430,21 @@ func TestApplyLayerOpaqueKeepsImpliedParent(t *testing.T) {
 		})
 	}
 }
+
+// A whiteout whose name is empty or a dot entry names nothing to remove and is refused; its
+// directory stays.
+func TestApplyLayerRefusesEmptyWhiteout(t *testing.T) {
+	needRoot(t)
+	lower := []entry{dirEntry("a/", 0o755, 0), dirEntry("a/b/", 0o755, 0), fileEntry("a/b/f", "x", 0o644, 0)}
+	for _, name := range []string{"a/b/.wh.", "a/b/.wh..", "a/b/.wh..."} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := applyLayers(t, lower, []entry{fileEntry(name, "", 0o644, 0)})
+			if err == nil {
+				t.Error("the whiteout was applied")
+			}
+			if _, err := os.Lstat(filepath.Join(dir, "a/b/f")); err != nil {
+				t.Errorf("a/b/f is gone: %v", err)
+			}
+		})
+	}
+}

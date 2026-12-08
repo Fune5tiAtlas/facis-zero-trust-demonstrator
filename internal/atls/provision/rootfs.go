@@ -282,7 +282,8 @@ const (
 // (os.Root refuses paths and links that leave it). Directories a layer implies without listing
 // them are created 0755 and owned by root; one that a lower layer made keeps its owner and mode,
 // and an opaque whiteout above it keeps it too. Modification times are not set: CMC's measurement
-// sets them to the epoch. An entry it cannot apply as it is (a device, a fifo) is an error.
+// sets them to the epoch. An entry it cannot apply as it is (a device, a fifo, a whiteout naming no
+// entry) is an error.
 func ApplyLayer(root *os.Root, r io.Reader) error {
 	created := map[string]bool{} // what this layer put or implies there: an opaque whiteout keeps it
 	var opaque []string
@@ -315,7 +316,11 @@ func ApplyLayer(root *os.Root, r io.Reader) error {
 			opaque = append(opaque, dir)
 			continue
 		case strings.HasPrefix(base, whiteoutPrefix):
-			if err := root.RemoveAll(path.Join(dir, strings.TrimPrefix(base, whiteoutPrefix))); err != nil {
+			target := strings.TrimPrefix(base, whiteoutPrefix)
+			if target == "" || target == "." || target == ".." {
+				return fmt.Errorf("whiteout %q names no entry", hdr.Name)
+			}
+			if err := root.RemoveAll(path.Join(dir, target)); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
 			continue
