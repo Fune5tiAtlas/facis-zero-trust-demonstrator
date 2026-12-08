@@ -756,6 +756,7 @@ func TestUnknownCommitOutcomeIsReconciledByTheRow(t *testing.T) {
 		"serialization failure at COMMIT": {
 			setup: func(e *env) {
 				e.a.DB = e.poolWith("serializable")
+				e.a.iso = pgx.Serializable // activation pins READ COMMITTED otherwise
 				if _, err := e.poolA.Exec(e.ctx, `CREATE TABLE acq_ser (k int)`); err != nil {
 					e.t.Fatal(err)
 				}

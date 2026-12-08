@@ -519,3 +519,64 @@ func TestStatusErrorsAreTyped(t *testing.T) {
 		}
 	}
 }
+
+// TestUpdateCheckAndSet: ReadVersion returns the KV v2 version; Update writes only at that version,
+// 0 creates only, and a stale version is ErrVersionConflict, against a stand-in keeping versions.
+func TestUpdateCheckAndSet(t *testing.T) {
+	var value []byte
+	version := 0
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/secret/data/lists/a" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		switch r.Method {
+		case http.MethodGet:
+			if version == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{
+				"data": map[string]any{"value": value}, "metadata": map[string]any{"version": version}}})
+		case http.MethodPost:
+			var in struct {
+				Data    struct{ Value []byte } `json:"data"`
+				Options struct{ Cas int }      `json:"options"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if in.Options.Cas != version {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"errors":["check-and-set parameter did not match the current version"]}`)
+				return
+			}
+			value, version = in.Data.Value, version+1
+			_, _ = io.WriteString(w, `{}`)
+		}
+	})
+	ctx := context.Background()
+	if _, _, err := c.ReadVersion(ctx, "lists/a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+	if err := c.Update(ctx, "lists/a", []byte("v1"), 0); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if err := c.Update(ctx, "lists/a", []byte("again"), 0); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("second create: %v", err)
+	}
+	v, n, err := c.ReadVersion(ctx, "lists/a")
+	if err != nil || string(v) != "v1" || n != 1 {
+		t.Fatalf("read %q %d %v", v, n, err)
+	}
+	if err := c.Update(ctx, "lists/a", []byte("v2"), n); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if err := c.Update(ctx, "lists/a", []byte("stale"), n); !errors.Is(err, ErrVersionConflict) {
+		t.Fatalf("stale update: %v", err)
+	}
+	if v, n, _ := c.ReadVersion(ctx, "lists/a"); string(v) != "v2" || n != 2 {
+		t.Fatalf("after update %q %d", v, n)
+	}
+}

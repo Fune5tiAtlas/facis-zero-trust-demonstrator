@@ -105,6 +105,75 @@
         }
       }
     },
+    "demonstrator": {
+      "type": "object",
+      "description": "The demonstrator issuer and its one seeded credential, shared by the status-list, verification-service, seed-credential and scenario-hooks releases so they cannot diverge (docs/scenario-hooks.md). The installer derives the canonical status-list URI from it; the umbrella renders nothing from it.",
+      "additionalProperties": false,
+      "properties": {
+        "issuer": { "type": "string", "pattern": "^(https://.+)?$" },
+        "signingKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]*$" },
+        "keyVersion": { "type": "integer", "minimum": 1 },
+        "profile": { "type": "string" },
+        "route": { "type": "string" },
+        "statusList": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "name": { "type": "string", "pattern": "^[a-z0-9-]*$" },
+            "size": { "type": "integer", "minimum": 1 },
+            "index": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "statusList": {
+      "type": "object",
+      "description": "The status-list release (deployment/helm/status-list), installed by the installer into the management plane when install is true, before the verification service; the umbrella renders nothing from it.",
+      "additionalProperties": false,
+      "properties": {
+        "install": { "type": "boolean" },
+        "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
+        "values": { "type": "object" }
+      },
+      "if": { "properties": { "install": { "const": true } } },
+      "then": { "properties": { "namespace": { "minLength": 1 } } }
+    },
+    "verificationService": {
+      "type": "object",
+      "description": "The verification service release (deployment/helm/verification-service), installed by the installer into the management plane when install is true; the umbrella renders nothing from it.",
+      "additionalProperties": false,
+      "properties": {
+        "install": { "type": "boolean" },
+        "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
+        "values": { "type": "object" }
+      },
+      "if": { "properties": { "install": { "const": true } } },
+      "then": { "properties": { "namespace": { "minLength": 1 } } }
+    },
+    "seedCredential": {
+      "type": "object",
+      "description": "The seeded-credential provisioning release (deployment/helm/seed-credential, a Job), installed by the installer into the management plane when install is true, after the status list; the umbrella renders nothing from it.",
+      "additionalProperties": false,
+      "properties": {
+        "install": { "type": "boolean" },
+        "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
+        "values": { "type": "object" }
+      },
+      "if": { "properties": { "install": { "const": true } } },
+      "then": { "properties": { "namespace": { "minLength": 1 } } }
+    },
+    "scenarioHooks": {
+      "type": "object",
+      "description": "The scenario-hook runner release (deployment/helm/scenario-hooks), installed by the installer into the data plane when install is true, last; the umbrella renders nothing from it.",
+      "additionalProperties": false,
+      "properties": {
+        "install": { "type": "boolean" },
+        "namespace": { "type": "string", "pattern": "^([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?)?$" },
+        "values": { "type": "object" }
+      },
+      "if": { "properties": { "install": { "const": true } } },
+      "then": { "properties": { "namespace": { "minLength": 1 } } }
+    },
     "atlsGateway": {
       "type": "object",
       "description": "The attested-channel gateway release (deployment/helm/atls-gateway), installed by the installer into the data plane when install is true; the umbrella renders nothing from it.",

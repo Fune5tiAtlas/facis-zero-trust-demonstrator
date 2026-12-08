@@ -30,6 +30,17 @@ spiffe://{{ .Values.mesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/{{ .Value
 {{- range .Values.callers -}}
 {{- if not (regexMatch "^spiffe://[^/]+/ns/[^/]+/sa/[^/]+$" .) -}}{{ fail "callers must be SPIFFE service account identities" }}{{- end -}}
 {{- end -}}
+{{- if and .Values.database.namespace (ne .Values.database.namespace .Release.Namespace) -}}
+{{- fail (printf "database.namespace %s: the service's PostgreSQL runs in its own namespace (%s, the management plane); a database elsewhere would be a path the zone denies" .Values.database.namespace .Release.Namespace) -}}
+{{- end -}}
+{{- if and .Values.networkPolicy.enabled (not .Values.database.podSelector) -}}
+{{- fail "networkPolicy.enabled needs database.podSelector: the egress lane to the service's PostgreSQL" -}}
+{{- end -}}
+{{- if .Values.trust.fixtureTrustListKey -}}
+{{- range .Values.networkPolicy.egress -}}
+{{- if contains "ipBlock" (toJson .) -}}{{ fail "with the FIXTURE trust list the service reaches nothing outside the cluster: networkPolicy.egress may carry no ipBlock" }}{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- if not (and .Values.database.existingSecret .Values.database.secretKey) -}}
 {{- fail "database.existingSecret and database.secretKey must name the connection URL's Secret and key; the chart never carries the credential" -}}
 {{- end -}}

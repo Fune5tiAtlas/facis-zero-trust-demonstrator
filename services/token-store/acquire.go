@@ -182,3 +182,58 @@ func acquisitionFailure(route string, err error) map[string]string {
 	}
 	return out
 }
+
+// retireCmd runs retire --route NAME once: the route's live upstream token is retired
+// (acquire.RetireRoute) and the retired ids are printed. It needs the database and the routes file,
+// not OpenBao: no value is read or deleted.
+func retireCmd(args []string, env func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("token-store retire", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var databaseURL, configFile, route, actor string
+	fs.StringVar(&databaseURL, "database-url", "", "PostgreSQL connection URL ($TOKEN_STORE_DATABASE_URL)")
+	fs.StringVar(&configFile, "acquire-config", "", "acquisition configuration file (JSON) ($TOKEN_STORE_ACQUIRE_CONFIG)")
+	fs.StringVar(&route, "route", "", "name of the route to retire")
+	fs.StringVar(&actor, "actor", "", "who asked, recorded with the retirement")
+	timeout := fs.Duration("timeout", time.Minute, "deadline for the whole run")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return exitOK
+		}
+		return exitUsage
+	}
+	if databaseURL == "" {
+		databaseURL = env("TOKEN_STORE_DATABASE_URL")
+	}
+	if configFile == "" {
+		configFile = env("TOKEN_STORE_ACQUIRE_CONFIG")
+	}
+	if fs.NArg() > 0 || databaseURL == "" || configFile == "" || route == "" || *timeout <= 0 {
+		_, _ = fmt.Fprintln(stderr, "token-store: retire needs --route, the database URL and the acquisition config")
+		return exitUsage
+	}
+	log := slog.New(slog.NewJSONHandler(stderr, nil)).With("service", "token-store")
+	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	defer cancel()
+	cfg, err := acquire.LoadConfig(configFile)
+	if err != nil {
+		log.ErrorContext(ctx, "loading the acquisition config", "err", err)
+		return exitFailed
+	}
+	pool, err := pgxpool.New(ctx, databaseURL)
+	if err != nil {
+		log.ErrorContext(ctx, "invalid database configuration")
+		return exitFailed
+	}
+	defer pool.Close()
+	out, err := acquire.RetireRoute(ctx, pool, cfg.Routes, acquire.RetireRequest{Route: route, Actor: actor}, time.Now())
+	if errors.Is(err, acquire.ErrUnknownRoute) {
+		log.ErrorContext(ctx, "no such route", "route", route)
+		return exitUsage
+	}
+	if err != nil {
+		log.ErrorContext(ctx, "retirement failed", "route", route, "err", err)
+		return exitFailed
+	}
+	_ = json.NewEncoder(stdout).Encode(out)
+	return exitOK
+}

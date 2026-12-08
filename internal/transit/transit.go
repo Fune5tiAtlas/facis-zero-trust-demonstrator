@@ -77,8 +77,10 @@ type Config struct {
 }
 
 var (
-	ErrExists          = errors.New("transit: secret exists")
-	ErrNotFound        = errors.New("transit: not found")
+	ErrExists   = errors.New("transit: secret exists")
+	ErrNotFound = errors.New("transit: not found")
+	// ErrVersionConflict is an Update refused by check-and-set: the secret is not at the version given.
+	ErrVersionConflict = errors.New("transit: secret changed since read")
 	ErrVersionMismatch = errors.New("transit: signed with another key version")
 	// ErrUnsupportedKey is an existing key that is not what this package creates: another type,
 	// exportable, or with a plaintext backup allowed. It is never used, whatever its versions.
@@ -332,6 +334,54 @@ func (c *Client) Read(ctx context.Context, path string) ([]byte, error) {
 		return nil, errors.New("transit: read: secret has no value")
 	}
 	return out.Data.Data.Value, nil
+}
+
+// ReadVersion is Read with the KV v2 version the value carries, for a later Update.
+func (c *Client) ReadVersion(ctx context.Context, path string) ([]byte, int, error) {
+	if err := validPath(path); err != nil {
+		return nil, 0, err
+	}
+	var out struct {
+		Data struct {
+			Data struct {
+				Value []byte `json:"value"`
+			} `json:"data"`
+			Metadata struct {
+				Version int `json:"version"`
+			} `json:"metadata"`
+		} `json:"data"`
+	}
+	if _, err := c.do(ctx, "read", http.MethodGet, c.kvPath("data", path), nil, &out); err != nil {
+		return nil, 0, err
+	}
+	if out.Data.Data.Value == nil || out.Data.Metadata.Version < 1 {
+		return nil, 0, errors.New("transit: read: secret has no value")
+	}
+	return out.Data.Data.Value, out.Data.Metadata.Version, nil
+}
+
+// Update writes value as the next version of path, only if version is still the current one (KV v2
+// check-and-set); 0 creates, as Create does. A newer version, or an existing secret for 0, is
+// ErrVersionConflict: the caller reads again and decides.
+func (c *Client) Update(ctx context.Context, path string, value []byte, version int) error {
+	if err := validPath(path); err != nil {
+		return err
+	}
+	if len(value) == 0 || len(value) > maxValue {
+		return errors.New("transit: update: value size out of bounds")
+	}
+	if version < 0 {
+		return errors.New("transit: update: version must be 0 or more")
+	}
+	body := map[string]any{
+		"data":    map[string]any{"value": value},
+		"options": map[string]any{"cas": version},
+	}
+	status, err := c.do(ctx, "update", http.MethodPost, c.kvPath("data", path), body, nil)
+	if status == http.StatusBadRequest && errors.Is(err, errCAS) {
+		return ErrVersionConflict
+	}
+	return err
 }
 
 func (c *Client) Delete(ctx context.Context, path string) error {

@@ -430,3 +430,8 @@ ztd-system`; a new run of the proof does that itself in its clean-slate section.
 record of each run (`evidence.md`, `environment.json`) to a run directory outside the repository,
 `ZTD_EVIDENCE_DIR` or a new directory under `${XDG_STATE_HOME:-$HOME/.local/state}`, printed as its
 last line; the repository holds no record of a run (see `scripts/verify-mesh-identity/README.md`).
+
+The revocation slice of the scenario hooks (`statusList`, `verificationService`, `seedCredential`,
+`scenarioHooks` in the zone file, sharing the `demonstrator` block) renders as one set:
+`scripts/install-zone/revocation_test.sh` checks that the four releases name one issuer and one status
+list, that none is planned with the blocks off, and that a zone without `demonstrator.issuer` is refused.

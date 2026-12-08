@@ -19,6 +19,13 @@ callers: []
 database:
   existingSecret: ""
   secretKey: url
+  # Where that PostgreSQL runs. It must be the service's own namespace, in the management plane:
+  # the chart refuses any other (a data-plane database would be a management -> data path, which the
+  # architecture denies). Empty means the release namespace. With networkPolicy.enabled, the egress
+  # lane to it is rendered from podSelector and port.
+  namespace: ""
+  podSelector: {}   # e.g. {app.kubernetes.io/name: verification-postgres}
+  port: 5432
 
 # OpenBao: the outcome key lives in transit and never leaves it. The token is read from the
 # credentials Secret at every call.
@@ -31,8 +38,9 @@ openbao:
 # Trust in credential issuers: the issuers and their keys (if03 trust-set format) from a
 # ConfigMap, kept only while the trust source lists them. The trust source is TRAIN's TCR
 # (tcr.url and tcr.trustSchemePointers). fixtureTrustListKey instead reads a pinned trust list
-# from the same ConfigMap, a FIXTURE: neither its signature nor its hash is checked. Set exactly
-# one of the two.
+# from the same ConfigMap, a FIXTURE: neither its signature nor its hash is checked, and it is never
+# a zone's trust source of record. Set exactly one of the two. With the FIXTURE the service needs no
+# egress out of the cluster, so networkPolicy.egress may then carry no ipBlock.
 trust:
   existingConfigMap: ""
   issuerKeysKey: issuer-keys.json
@@ -42,7 +50,9 @@ trust:
   fixtureTrustListKey: ""
   refresh: 5m
 # Credential types accepted, and where their status lists may be fetched from (absolute
-# http(s) URL prefixes ending in /).
+# http(s) URL prefixes ending in /). In a zone, the status-list service's in-zone URL
+# (http://status-list.<management namespace>.svc.cluster.local:8080/lists/): plain HTTP inside the
+# mesh, which carries it as mutual TLS.
 acceptedVCT: []
 statusPrefixes: []
 
@@ -63,6 +73,10 @@ identity:
 # that reaches another workload under this name refuses it.
 mesh:
   trustDomain: ""
+  # The zone's OpenBao server pods, which the service's identity is admitted to on 8200.
+  openbaoSelector:
+    app.kubernetes.io/name: openbao
+    component: server
 
 networkPolicy:
   enabled: false
