@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The public entry stops answering
+# level: L2
+# requirement: The read fails closed and never serves a lapsed list
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need git
+need_record; product_unchanged || die "the record may not describe HEAD"
+record_pass b-a read-fails-channel-down
+l=$(calls_line read-fails-channel-down)
+echo "$l" | grep -q 'restored to 1: read verified again 1, B -> A 200, A -> B 200' || die "no recovery after the next successful read in the record"
+echo "$l" | grep -q 'B -> A 503 CHAN-TRUST-UNREACHABLE' || die "no 503 once the reads failed"
+ok "from the committed record: with the reads failing every request is 503 CHAN-TRUST-UNREACHABLE, and admitted again (B -> A 200) after the next verified read"
+gotest_pass TestTheReadRunsInTheBackgroundAndNeverOutlivesItsLimit

@@ -1,0 +1,4 @@
+# Created by ops-eval -- review me.
+timeout: 900
+setup: ./evals/setup.sh
+teardown: ./evals/teardown.sh

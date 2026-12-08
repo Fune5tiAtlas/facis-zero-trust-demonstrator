@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / Zone B's entry stops serving the read
+# level: L1
+# requirement: The rollout never runs zone A's entry outside the channel or without its list
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3
+osc_section >"$T/osc.md"
+python3 - "$T/osc.md" <<'PY' || exit 1
+import re, sys
+t = open(sys.argv[1]).read()
+i = t.index("**How long zone A admits without a read.**"); j = t.index("**Prerequisites", i)
+p = " ".join(t[i:j].split())
+for need in ("at most one refresh interval", "last verification", "credential", "never extends", "503", "CHAN-TRUST-UNREACHABLE", "every B → A call"):
+    if need not in p: sys.exit("FAIL: the paragraph does not state: %s" % need)
+for need in ("zone B's entry", "channel"):
+    if need not in p: sys.exit("FAIL: the paragraph does not name the loss of: %s" % need)
+print("ok: the runbook states zone A admits from its held list at most one refresh interval after the last verification (or until the credential expires), then answers 503 CHAN-TRUST-UNREACHABLE to every B -> A call; the loss of zone B's entry, its tunnel route and the channel are named")
+if not re.search(r"allow list", p):
+    print("note: the paragraph does not name zone B's allow list being switched off literally (it names the tunnel route, which the chart renders only with the list on)")
+PY

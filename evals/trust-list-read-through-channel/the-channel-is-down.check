@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The channel is down
+# level: L2
+# requirement: The trust-list read goes through the attested channel
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need git python3 curl openssl
+need_record; product_unchanged || die "the record may not describe HEAD"
+record_pass b-a read-fails-channel-down
+l=$(calls_line read-fails-channel-down)
+echo "$l" | grep -q '"outcome":"failed","cause":"trust-list VC: unreachable"' || die "no failed refresh with its cause in the record"
+echo "$l" | grep -q 'B -> A 503 CHAN-TRUST-UNREACHABLE' || die "no 503 CHAN-TRUST-UNREACHABLE in the record"
+echo "$l" | grep -q "tunnel ends at zone B's entry 0" || die "zone B's entry ended a tunnel while the channel was down"
+echo "$l" | grep -q "stand-in readers '<zone-b-entry-pod>' (zone B's entry pod '<zone-b-entry-pod>', the TSPA's '<tspa-pod>')" || die "the public entry had a reader outside zone B's entry pod and the TSPA"
+grep -q '^ztd-connector-gateway /echo.*503 CHAN-TRUST-UNREACHABLE' "$REC/b-a/calls.txt" || die "no 503 for a call to zone A's entry in the record"
+ok "from the committed record: with the ingress down the refresh failed with its cause, every call got 503 CHAN-TRUST-UNREACHABLE, no tunnel end at zone B and no reader of the public entry other than zone B's entry pod and the TSPA's (no other path)"
+# and against the built reader: a proxy (the tunnel port) whose channel is down answers every CONNECT 503
+harness channel-down || exit $?

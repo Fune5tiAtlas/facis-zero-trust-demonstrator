@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / Only the three public documents are served through the tunnel
+# level: L2
+# requirement: Zone B's entry ends the tunnel at the public read-only entry only
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3 git
+need_record; product_unchanged || die "the record may not describe HEAD"
+record_pass b-a public-entry-limits
+record_pass b-a public-entry-read-only
+l=$(calls_line public-entry-limits)
+echo "$l" | grep -q 'another path connect=200 status=404 exit=0, recorded {"method":"GET","path":"/tspa-service/api/docs' || die "no 404 for another path through the tunnel in the record"
+echo "$l" | grep -q 'POST connect=200 status=404 exit=0, recorded {"method":"POST"' || die "no 404 for POST through the tunnel in the record"
+ok "record states each refusal: another path (GET /tspa-service/api/docs) 404 and POST 404, recorded by the public entry, through the tunnel with the listed certificate"
+python3 - "$REC/b-a" <<'PY' || exit 1
+import json, sys
+rs = [json.loads(l) for l in open(sys.argv[1] + "/records-public-stand-in.jsonl") if l.strip()]
+ok_paths = ("/tspa-service/tspa/v1/facis-ztd.local/vc/trust-list", "/tspa-service/tspa/v1/facis-ztd.local/trust-list", "/.well-known/did.json")
+bad = [r for r in rs if r["status"] == 200 and (r["method"] not in ("GET", "HEAD") or r["path"].split("?")[0] not in ok_paths)]
+if bad: sys.exit("FAIL: the public entry answered 200 outside the three documents / GET,HEAD: %s" % bad[:2])
+n = [r for r in rs if r["status"] == 404 and (r["method"] == "POST" or "api/docs" in r["path"])]
+if len(n) < 2: sys.exit("FAIL: fewer than two refusal records at the public entry")
+print("ok: of %d access records, every 200 is a GET/HEAD of one of the three documents; %d refusals (404) of other paths or methods" % (len(rs), len(n)))
+PY

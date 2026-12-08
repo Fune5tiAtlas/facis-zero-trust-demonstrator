@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The allow list is off, then on
+# level: L2
+# requirement: The proof measures the entry without its allow list
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need git
+need_record; product_unchanged || die "the record may not describe HEAD"
+f=$REC/b-a/entry-open-without-list.txt
+[ -s "$f" ] || die "no $f"
+grep -q '^list-off: .*status=200 curl-exit=0' "$f" || die "the list-off answer is not recorded as measured (status 200)"
+grep -Eq '^list-on: .*status=000 curl-exit=[1-9]' "$f" || die "the list-on answer is not a recorded refusal"
+ok "both answers recorded: $(tr '\n' ' ' <"$f")"
+grep -q "entry-open-without-list" "$REPO/scripts/verify-connector-channel/kind.sh" && grep -q "open_probe list-on" "$REPO/scripts/verify-connector-channel/kind.sh" || die "the kind proof script has no list-off / list-on step"
+grep -qi "measures the case\|measurement" "$REC/README.md" || die "the record does not state the first answer as measured"
+grep -q "a measurement" "$REC/README.md" && ok "the record's README states it as a measurement (from the committed record, not re-run)"

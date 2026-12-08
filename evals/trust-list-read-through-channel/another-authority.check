@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / Another authority
+# level: L1
+# requirement: The zone gateway carries only the trust-list tunnel
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need helm python3
+gw_values true 'enabled: true, authority: "public.example:443"' >"$T/gw.yaml"
+render x ztd-data "$CHART/ci/values.yaml" "$T/gw.yaml" >"$T/gw.out" || die "$(head -3 "$T/gw.out")"
+python3 - "$T/gw.out" <<'PY' || exit 1
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if isinstance(d, dict)]
+cfg = [yaml.safe_load(d["data"]["envoy.yaml"]) for d in docs if d.get("kind") == "ConfigMap" and "envoy.yaml" in (d.get("data") or {})][0]
+tl = [l for l in cfg["static_resources"]["listeners"] if l["name"] != "egress"]
+if len(tl) != 1: sys.exit("FAIL: expected one tunnel listener, got %d" % len(tl))
+hcm = tl[0]["filter_chains"][0]["filters"][0]["typed_config"]
+routes = [r for vh in hcm["route_config"]["virtual_hosts"] for r in vh["routes"]]
+if len(routes) != 1: sys.exit("FAIL: the tunnel listener has %d routes, expected exactly one" % len(routes))
+r = routes[0]
+if "connect_matcher" not in r["match"]: sys.exit("FAIL: the one route is not a CONNECT matcher: %s" % r["match"])
+hs = r["match"].get("headers") or []
+if len(hs) != 1 or hs[0]["name"] != ":authority" or hs[0]["string_match"].get("exact") != "public.example:443":
+    sys.exit("FAIL: the route does not match the one authority exactly: %s" % hs)
+print("ok: the tunnel listener has one route, a CONNECT for the exact authority; any other authority matches no route (no route, so no connection to the channel)")
+ra = r["route"]
+if ra.get("cluster") != "peer": sys.exit("FAIL: forwards to %s, not the attested egress cluster peer" % ra.get("cluster"))
+for k in ra:
+    if "rewrite" in k: sys.exit("FAIL: the route rewrites the authority (%s)" % k)
+print("ok: forwarded to the attested-egress cluster without rewriting the authority:", sorted(ra))
+PY
+# the answer on the wire, from the committed record: no route, and no connection opened to the channel
+need git
+need_record; product_unchanged || die "the record may not describe HEAD"
+record_pass b-a trust-list-refusals
+l=$(calls_line trust-list-refusals)
+echo "$l" | grep -q "1 another authority at zone A's tunnel port: connect=404 status=000 exit=56, zone A's record {\"authority\":\"other.kind.invalid:30444\",\"flags\":\"NR\",\"method\":\"CONNECT\",\"path\":null,\"peer\":\"[^\"]*\",\"request_id\":\"[^\"]*\",\"role\":\"tunnel:zone-b\",\"status\":404,\"time\":\"[^\"]*\",\"tls\":null,\"upstream\":null" || die "the record does not show another authority answered 404 NR with no upstream at zone A's tunnel port"
+ok "from the committed record: another authority at zone A's tunnel port answered 404, response flag NR (no route), no upstream and no TLS, so no connection was opened to the channel"

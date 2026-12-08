@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The page lists what the charts take
+# level: L1
+# requirement: Two CAs with separate trust, described by their public part only
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3
+python3 - "$REPO" <<'PY' || exit 1
+import json, re, sys, yaml
+R = sys.argv[1]
+H = R + "/deployment/helm"
+def y(p): return yaml.safe_load(open(p))
+page = open(R + "/docs/channel-certificates.md").read()
+rows = [l for l in page.splitlines() if l.startswith("| ")]
+def row(*needles):
+    c = [l for l in rows if all(n in l for n in needles)]
+    if len(c) != 1: sys.exit("FAIL: expected one page row with %s, got %d" % (needles, len(c)))
+    return c[0]
+fails = []
+def want(label, r, *toks):
+    for t in toks:
+        if t not in r: fails.append("%s: the page row lacks %r" % (label, t))
+gwb = y(H + "/connector-gateway/zones/zone-b.ztd-connector-gateway.yaml")
+gwa = y(H + "/ztd/ci/composition/zone-a.ztd-connector-gateway.yaml")
+eda = y(H + "/connector-gateway/zones/zone-a.ztd-edge.yaml")
+edb = y(H + "/ztd/ci/composition/zone-b.ztd-edge.yaml")
+za = y(H + "/ztd/ci/composition/zone-a.yaml"); zb = y(H + "/ztd/ci/composition/zone-b.yaml")
+nsA, nsB = za["atlsGateway"]["namespace"], zb["atlsGateway"]["namespace"]
+tl = json.load(open(R + "/deployment/train/trust-lists/trust.facis.cloud.json"))
+ids = json.dumps(tl)
+# zone B's entry: its DNS name is what zone A's zone gateway checks (serverName); its Secret from the entry's file
+r = row("| entry | zone B's entry `ztd-edge`")
+want("zone B entry", r, "`%s`" % edb["ingress"]["tlsSecret"], "`%s`" % nsB, "DNS `%s`" % gwa["egress"]["peer"]["serverName"], "| B,")
+r = row("| entry | zone A's entry `ztd-edge`")
+want("zone A entry", r, "`%s`" % eda["ingress"]["tlsSecret"], "`%s`" % nsA, "DNS `%s`" % gwb["egress"]["peer"]["serverName"], "| A,")
+r = row("| entry | zone B's zone gateway's client certificate")
+want("zone B gateway client", r, "`%s`" % gwb["egress"]["peer"]["clientTlsSecret"], "`%s`" % nsB, "did:web:connector-b.trust.facis.cloud")
+r = row("| entry | zone A's zone gateway's client certificate")
+want("zone A gateway client", r, "`%s`" % nsA, "did:web:connector-a.trust.facis.cloud", "egress.peer.clientTlsSecret")
+if "did:web:connector-a.trust.facis.cloud" not in ids: fails.append("the trust list file does not name did:web:connector-a.trust.facis.cloud (page row for zone A's gateway client certificate)")
+if "did:web:connector-b.trust.facis.cloud" not in open(H + "/connector-gateway/zones/zone-b.ztd-connector-gateway.yaml").read(): fails.append("zone B's gateway file does not name did:web:connector-b...")
+zaf, zbf = y(H + "/ztd/zones/zone-a.yaml"), y(H + "/ztd/zones/zone-b.yaml")
+idA = re.search(r"^\s*peerIdentity: (\S+)", open(H + "/ztd/zones/zone-b.yaml").read(), re.M).group(1)  # the identity zone B expects of zone A
+idB = re.search(r"^\s*peerIdentity: (\S+)", open(H + "/ztd/zones/zone-a.yaml").read(), re.M).group(1)
+r = row("| attested-gateway | zone A's attested gateway"); want("zone A attested", r, idA, "`%s`" % zaf["atlsGateway"]["namespace"] if "namespace" in zaf["atlsGateway"] else "`%s`" % nsA, "server and client")
+r = row("| attested-gateway | zone B's attested gateway"); want("zone B attested", r, idB, "server and client")
+# the values that receive a CA certificate, named with the CA they take: each value exists in its chart
+cg = y(H + "/connector-gateway/values.yaml"); ag = y(H + "/atls-gateway/values.yaml")
+exist = [("egress.peer.caCert", cg["egress"]["peer"], "caCert"), ("ingress.peerAllowList.clientCaCert", cg["ingress"]["peerAllowList"], "clientCaCert"),
+         ("egress.peer.clientTlsSecret", cg["egress"]["peer"], "clientTlsSecret"), ("ingress.tlsSecret", cg["ingress"], "tlsSecret"),
+         ("trustCaCert", ag, "trustCaCert"), ("tlsSecret", ag, "tlsSecret")]
+for name, d, k in exist:
+    if k not in d: fails.append("the page names the value %s, which the chart does not have" % name)
+sec = page[page.index("## The values that receive a CA certificate"):page.index("## On kind")]
+for v, ca in (("egress.peer.caCert", "entry CA"), ("ingress.peerAllowList.clientCaCert", "entry CA"), ("trustCaCert", "attested-gateway CA")):
+    ls = [l for l in sec.splitlines() if "`%s`" % v in l and l.startswith("| ")]
+    if len(ls) != 2: fails.append("value %s: %d rows for the two zones" % (v, len(ls)))
+    for l in ls:
+        if ca not in l: fails.append("value %s is not named with the %s: %s" % (v, ca, l[:80]))
+        if (ca == "entry CA") and "attested-gateway CA" in l: fails.append("a value named with both CAs: " + l[:80])
+if "ingress.peerAllowList.caCert" not in sec or "empty" not in sec: fails.append("the page does not state the reader's own caCert stays empty")
+# the page's ConfigMap and key names are those the charts render (checked by rendering in the-values-are-rendered)
+for w in ("peer-ca.crt", "peers-ca.crt", "ca.pem", "ztd-atls-gateway-trust"):
+    if w not in sec: fails.append("the page does not name %s" % w)
+if fails:
+    print("\n".join("FAIL: " + f for f in fails)); sys.exit(1)
+print("ok: every certificate row of the page names zone, namespace, Secret, subject alternative names and key usage as the charts and zone files give them")
+print("ok: every value that receives a CA certificate exists in its chart and is named with the one CA it takes")
+PY

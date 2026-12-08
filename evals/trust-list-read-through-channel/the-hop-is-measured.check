@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The hop is measured
+# level: L2
+# requirement: The hop from the zone gateway to the entry is TLS 1.3 only
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need git
+need_record; product_unchanged || die "the record may not describe HEAD"
+for dir in a-b b-a; do record_pass $dir records-per-hop; done
+grep -q "^gateway-hop-tls: .*zone gateway TLSv1.3, entry TLSv1.3" "$REC/a-b/calls.txt" || die "no TLS 1.3 gateway hop line for A -> B"
+grep -q "^gateway-hop-tls: .*zone gateway TLSv1.3, entry TLSv1.3" "$REC/b-a/calls.txt" || die "no TLS 1.3 gateway hop line for B -> A"
+grep -q "^trust-list-read-tls: .*zone gateway TLSv1.3, entry TLSv1.3" "$REC/b-a/calls.txt" || die "no TLS 1.3 line for the trust-list read"
+bad=$(grep -E "^(gateway-hop-tls|trust-list-read-tls):" "$REC/a-b/calls.txt" "$REC/b-a/calls.txt" | grep -v "TLSv1.3, entry TLSv1.3" | grep -v "none, entry none" || true)
+[ -z "$bad" ] || die "a hop line with another TLS version: $bad"
+ok "recorded hop TLS version is TLSv1.3 in A -> B, B -> A and the trust-list read (the 'none' line is the -detects window with the route removed, no read)"

@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / A listed gateway opens the tunnel
+# level: L2
+# requirement: Zone B's entry ends the tunnel at the public read-only entry only
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3 git
+need_record; product_unchanged || die "the record may not describe HEAD"
+record_pass b-a trust-list-through-channel
+python3 - "$REC/b-a" <<'PY' || exit 1
+import json, sys
+d = sys.argv[1]
+def jl(f): return [json.loads(l) for l in open(f"{d}/{f}") if l.strip()]
+AUTH = "tspa-public.kind.invalid:30444"
+ends = [r for r in jl("records-tunnel-end-zone-b.jsonl") if r["authority"] == AUTH and r["status"] == 200]
+if not ends: sys.exit("FAIL: zone B's entry ended no tunnel for the public entry's authority")
+allowed = [json.loads(l) for l in open(f"{d}/decisions-allow-list.jsonl") if "connector-a" in l]
+print("ok: %d tunnel ends answered 200 for the public entry's authority" % len(ends))
+reads = jl("records-public-stand-in.jsonl")
+paths = {r["path"].split("?")[0] for r in reads if r["status"] == 200}
+print("ok: the public entry answered these paths to the tunnel(s):", sorted(paths))
+if not paths <= {"/.well-known/did.json", "/tspa-service/tspa/v1/facis-ztd.local/trust-list", "/tspa-service/tspa/v1/facis-ztd.local/vc/trust-list"}:
+    sys.exit("FAIL: the public entry served a path other than the three documents")
+# who read the public entry in the tunnel window: the record's own pairing (calls.txt) names zone B's entry pod alone
+line = [l for l in open(f"{d}/calls.txt") if l.startswith("trust-list-through-channel:")][0]
+import re
+m = re.search(r"stand-in reads (\d+) from '([^']*)' \(zone B's entry pod '([^']*)', the TSPA's '([^']*)'\)", line)
+if not m or m.group(2) != m.group(3): sys.exit("FAIL: the record does not show the public entry read from zone B's entry pod only")
+print("ok: in the tunnel window the public entry was read %s times, all from zone B's entry pod (%s)" % (m.group(1), m.group(3)))
+PY
+calls_line trust-list-refusals | grep -q '"state":"allowed","detail":"peer=did:web:connector-a.facis-ztd.local listed active' || die "no allowed decision for the listed zone A gateway identity"
+ok "zone B's allow list recorded an allowed decision for the listed zone A gateway (did:web:connector-a...), and its control tunnel to the public entry's authority was answered 200"

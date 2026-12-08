@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / No list yet
+# level: L2
+# requirement: The read fails closed and never serves a lapsed list
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3 curl openssl
+harness no-list-yet || exit $?

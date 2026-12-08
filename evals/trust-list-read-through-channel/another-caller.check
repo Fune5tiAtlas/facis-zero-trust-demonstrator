@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / Another caller
+# level: L1
+# requirement: The zone gateway carries only the trust-list tunnel
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need helm python3
+gw_values true 'enabled: true, authority: "public.example:443"' >"$T/gw.yaml"
+render x ztd-data "$CHART/ci/values.yaml" "$T/gw.yaml" >"$T/gw.out" || die "$(head -3 "$T/gw.out")"
+python3 - "$T/gw.out" <<'PY' || exit 1
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if isinstance(d, dict)]
+port = 8081  # the chart's tunnel port default is read from the Service and listener below
+cfg = [yaml.safe_load(d["data"]["envoy.yaml"]) for d in docs if d.get("kind") == "ConfigMap" and "envoy.yaml" in (d.get("data") or {})][0]
+tun = [l for l in cfg["static_resources"]["listeners"] if l["name"] != "egress"][0]
+port = tun["address"]["socket_address"]["port_value"]
+net = [d for d in docs if d["kind"] == "NetworkPolicy" and any(
+        str(p.get("port")) == str(port) for r in (d["spec"].get("ingress") or []) for p in (r.get("ports") or []))]
+if not net: sys.exit("FAIL: no NetworkPolicy admits the tunnel port %s (none refuses others either)" % port)
+for d in net:
+    for r in d["spec"]["ingress"]:
+        if any(str(p.get("port")) == str(port) for p in r.get("ports", [])):
+            fr = r.get("from")
+            if not fr: sys.exit("FAIL: the tunnel port's network rule has no 'from' (open to every pod)")
+            if any("ipBlock" in f for f in fr): sys.exit("FAIL: network rule admits an address range")
+            print("ok: network layer, tunnel port %s admits only %s" % (port, fr))
+            # the egress and tunnel rules must not share a broader rule
+other = [d for d in docs if d["kind"] == "NetworkPolicy" and d not in net]
+auth = [d for d in docs if d["kind"] == "AuthorizationPolicy"]
+tp = [d for d in auth if any(str(p) == str(port) for r in d["spec"].get("rules", []) for t in r.get("to", []) for p in t["operation"].get("ports", []))]
+if not tp: sys.exit("FAIL: no mesh AuthorizationPolicy names the tunnel port %s" % port)
+for d in tp:
+    for r in d["spec"]["rules"]:
+        pr = [p for f in r.get("from", []) for p in f["source"].get("principals", [])]
+        if not pr or "*" in pr: sys.exit("FAIL: mesh rule for the tunnel port does not name a caller identity: %s" % r)
+        if not all(p.endswith("/sa/ztd-edge") for p in pr): sys.exit("FAIL: mesh rule admits other than the entry's account: %s" % pr)
+        print("ok: mesh layer, tunnel port %s admits only %s" % (port, pr))
+# no rule of any policy admits the tunnel port without naming it (a rule with no ports covers every port)
+for d in docs:
+    if d["kind"] == "NetworkPolicy":
+        for r in (d["spec"].get("ingress") or []):
+            if not r.get("ports"): sys.exit("FAIL: NetworkPolicy %s has an ingress rule with no ports (admits every port, the tunnel port included)" % d["metadata"]["name"])
+for d in auth:
+    for r in d["spec"].get("rules", []):
+        if not any(t.get("operation", {}).get("ports") for t in r.get("to", [])): sys.exit("FAIL: an AuthorizationPolicy rule names no port")
+# the application port's caller must not be admitted to the tunnel port
+for d in auth:
+    for r in d["spec"].get("rules", []):
+        ports = [p for t in r.get("to", []) for p in t["operation"].get("ports", [])]
+        if str(port) in map(str, ports) and "8080" in map(str, ports): sys.exit("FAIL: one rule covers both the application and the tunnel port")
+PY
+

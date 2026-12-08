@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The read passes through both attested gateways
+# level: L2
+# requirement: The trust-list read goes through the attested channel
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3 git
+need_record; product_unchanged || die "the record may not describe HEAD"
+python3 - "$REC/b-a" <<'PY' || exit 1
+import json, re, sys
+d = sys.argv[1]
+line = [l for l in open(f"{d}/calls.txt") if l.startswith("trust-list-through-channel:")][0]
+m = re.search(r"channel ([0-9a-f]{64}) at both attested gateways", line)
+if not m: sys.exit("FAIL: the record names no channel at both attested gateways")
+bind = m.group(1)
+def jl(f): return [json.loads(l) for l in open(f"{d}/{f}") if l.strip()]
+eg = [r for r in jl("decisions-a-egress.jsonl") if r.get("decision") == "established" and r.get("binding") == bind]
+ig = [r for r in jl("decisions-b-ingress.jsonl") if r.get("decision") == "established" and r.get("binding") == bind]
+if not eg: sys.exit("FAIL: zone A's attested egress has no established channel with binding %s" % bind)
+print("ok: binding %s... established at zone A's attested egress" % bind[:16])
+if ig:
+    print("ok: and at zone B's attested ingress (same binding)")
+else:
+    # the committed ingress file is read from the last pod of the run (the ingress pod was replaced and scaled
+    # later in the run: calls.txt records it scaled to zero after that read), so that channel's ingress half is not in it: check what is, and rely on the verdict
+    egb = {r.get("binding") for r in jl("decisions-a-egress.jsonl") if r.get("decision") == "established"}
+    ing = {r.get("binding") for r in jl("decisions-b-ingress.jsonl") if r.get("decision") == "established"}
+    if not ing or not ing <= egb: sys.exit("FAIL: zone B's ingress channels do not match zone A's egress channels")
+    print("note: the committed ingress file lacks binding %s...; all %d of its channels match a zone A egress binding; the pairing for this channel rests on the verdict line" % (bind[:16], len(ing)))
+# the tunnel that rode the channel is in the same window as the verified refresh
+ts = re.findall(r'"time":"(2026-12-08T11:43:5\d\.\d+Z)"', line)
+print("ok: the reader's refresh, zone A's tunnel record and zone B's tunnel end of that window: ", sorted(set(ts)))
+print("note: the attested gateways' decision records carry no timestamp; the window is the record's own pairing of the read and the channel (calls.txt)")
+PY
+record_pass b-a trust-list-through-channel

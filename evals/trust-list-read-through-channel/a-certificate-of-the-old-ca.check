@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / A certificate of the old CA
+# level: L1
+# requirement: Two CAs with separate trust, described by their public part only
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need openssl
+pki
+P=$T/pki
+vrf $P/old $P/old old-entry sslserver || die "control: the old leaf does not verify against its own (old) CA"
+vrf $P/old $P/old old-atls sslserver sslclient || die "control: the old attested leaf does not verify against its own (old) CA"
+for l in old-entry old-atls; do
+  vrf $P/entry $P/old $l sslserver && die "$l verified against the entry CA"
+  vrf $P/atls $P/old $l sslserver && die "$l verified against the attested-gateway CA"
+  ok "$l: verifies against its own CA only; refused by both the entry CA and the attested-gateway CA"; done

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The proxy cannot be reached
+# level: L2
+# requirement: The trust-list read goes through the attested channel
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need python3 curl openssl
+harness proxy-down || exit $?
+gotest_pass TestASilentProxyFailsTheReadAndNothingGoesDirect

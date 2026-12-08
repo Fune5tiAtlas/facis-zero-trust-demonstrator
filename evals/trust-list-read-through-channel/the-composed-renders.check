@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The composed renders
+# level: L2
+# requirement: The checks read the tunnel routes
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need helm python3 git
+cd "$REPO" || exit 1
+rc=0
+scripts/ci/check-channel-route.sh >"$T/route.out" 2>&1 || { rc=1; echo "check-channel-route exit non-zero"; tail -5 "$T/route.out"; }
+for z in zone-a zone-b; do
+  for r in ztd-connector-gateway ztd-edge; do
+    grep -q "composition/$z.$r.yaml: " "$T/route.out" || die "check-channel-route reports no line for composition/$z.$r.yaml"
+  done
+done
+ok "check-channel-route: exit 0 and a passing line for both zones' gateway and entry composed renders" 
+scripts/ci/check-policy-l7-owner.sh >"$T/l7.out" 2>&1 || { echo "check-policy-l7-owner failed:"; tail -5 "$T/l7.out"; rc=1; }
+ok "check-policy-l7-owner exit 0"
+scripts/ci/check-policy-addresses.sh >"$T/addr.out" 2>&1; arc=$?
+grep -E "^deployment/helm/ztd/ci/composition/zone-(a|b)\.yaml .*no undeclared address" "$T/addr.out" | cut -c1-120
+[ "$(grep -cE '^deployment/helm/ztd/ci/composition/zone-(a|b)\.yaml .*no undeclared address' "$T/addr.out")" = 2 ] || { echo "composed renders not both clean in check-policy-addresses"; rc=1; }
+# edge lines of zone A: the attested gateway's only
+ea=$(grep -E "^EDGE deployment/helm/ztd/ci/composition/zone-a\.yaml" "$T/addr.out")
+[ -n "$ea" ] || { echo "no EDGE lines for zone A's composed render"; rc=1; }
+if echo "$ea" | grep -v "ztd-atls-gateway" | grep -q .; then echo "zone A edge lines other than the attested gateway's:"; echo "$ea" | grep -v ztd-atls-gateway; rc=1; fi
+echo "$ea" | grep -q "ztd-edge" && { echo "a trust-list edge line for zone A's entry"; rc=1; }
+ok "zone A's edge lines are the attested gateway's only ($(echo "$ea" | wc -l) lines)"
+# a non-zero exit of check-policy-addresses is judged against the base: its only findings are the policy-puller
+# chart's registry egress (an ipBlock the base has too), none in a composed render or a connector-gateway render
+if [ $arc -ne 0 ]; then
+  git -C "$REPO" diff --quiet "$BASE_REF" HEAD -- deployment/helm/policy-puller || { echo "the policy-puller chart differs from the base: its finding is not the base's"; rc=1; }
+  grep '^FAIL' "$T/addr.out" | grep -v '^FAIL deployment/helm/policy-puller:' >"$T/f-other"
+  if [ -s "$T/f-other" ]; then echo "check-policy-addresses findings other than the base's policy-puller ones:"; cat "$T/f-other"; rc=1
+  else ok "check-policy-addresses exit $arc: its $(grep -c '^FAIL' "$T/addr.out") FAIL lines are all the policy-puller chart's (that chart is unchanged from the base, where the same finding stands; not caused by this change)"; fi
+fi
+exit $rc

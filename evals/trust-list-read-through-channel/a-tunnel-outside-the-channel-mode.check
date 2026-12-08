@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / A tunnel outside the channel mode
+# level: L1
+# requirement: The zone gateway carries only the trust-list tunnel
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need helm
+gw_values true 'enabled: true, authority: "public.example:443"' >"$T/ok.yaml"
+gw_values false 'enabled: true, authority: "public.example:443"' >"$T/bad.yaml"
+expect_renders "tunnel in the channel mode (control)" ztd-data "$CHART/ci/values.yaml" "$T/ok.yaml"
+expect_refused "tunnel port without the channel mode" 'channel' ztd-data "$CHART/ci/values.yaml" "$T/bad.yaml"

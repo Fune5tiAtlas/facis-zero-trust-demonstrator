@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# scenario: trust-list-read-through-channel / The entry is rendered
+# level: L1
+# requirement: Zone A's entry has no lane out of the zone
+set -uo pipefail
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need helm python3
+cat >"$T/overlay.yaml" <<Y
+ingress:
+  peerAllowList:
+    image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    clientCaCert: |
+      -----BEGIN CERTIFICATE-----
+      MIIBplaceholder
+      -----END CERTIFICATE-----
+Y
+helm template ztd-edge "$CHART" -n ztd-data -f "$CHART/zones/zone-a.ztd-edge.yaml" -f "$T/overlay.yaml" >"$T/edge.out" 2>&1 || die "zone A's entry does not render from its zone file: $(head -3 "$T/edge.out")"
+python3 - "$T/edge.out" "$CHART/zones/zone-a.ztd-connector-gateway.yaml" <<'PY' || exit 1
+import sys, yaml, re
+txt = open(sys.argv[1]).read()
+docs = [d for d in yaml.safe_load_all(txt) if isinstance(d, dict)]
+for key in ("ipBlock", "toCIDR", "toFQDNs", "toEntities", "toCIDRSet"):
+    # keys of any policy of the release (comments are not parsed)
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == key: return True
+                if walk(v): return True
+        elif isinstance(o, list):
+            return any(walk(x) for x in o)
+        return False
+    hit = [d["metadata"]["name"] for d in docs if walk(d)]
+    if hit: sys.exit("FAIL: %s found in %s" % (key, hit))
+print("ok: no policy of the release (%d objects) holds ipBlock, toCIDR, toFQDNs or toEntities" % len(docs))
+gz = yaml.safe_load(open(sys.argv[2]))
+port = gz["egress"]["tunnel"]["port"]
+pols = [d for d in docs if d["kind"] == "NetworkPolicy" and "Egress" in d["spec"].get("policyTypes", [])]
+lane = []
+for d in pols:
+    for r in d["spec"].get("egress", []):
+        ps = [str(p.get("port")) for p in r.get("ports", [])]
+        for t in r.get("to", []):
+            sel = (t.get("podSelector") or {}).get("matchLabels", {})
+            if sel.get("app.kubernetes.io/name") == "ztd-connector-gateway" and str(port) in ps:
+                lane.append((d["metadata"]["name"], sel, ps))
+if not lane: sys.exit("FAIL: no egress lane selects the zone gateway's pods on its tunnel port %s" % port)
+print("ok: the trust-list lane selects the zone gateway on the tunnel port", lane)
+# every egress rule of the reader's lane is a selector
+for d in pols:
+    for r in d["spec"].get("egress", []):
+        for t in r.get("to", []):
+            if not (t.get("podSelector") or t.get("namespaceSelector")):
+                print("note: egress rule with no pod/namespace selector in", d["metadata"]["name"], t)
+PY
