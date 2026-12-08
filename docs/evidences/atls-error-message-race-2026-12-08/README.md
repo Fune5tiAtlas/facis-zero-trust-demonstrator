@@ -4,7 +4,7 @@ Limitation N5 of the attestation component, observed on the wire. When the peer'
 error, CMC v0.9.15 returns from the exchange without waiting for its own response to be sent
 (`attestedtls/attestation.go:188-190`; the wait is at line 196). It then writes its handshake-complete
 message (`attestation.go:240`) while the goroutine of `attestation.go:174-178` may still be writing the
-response. Each message is written as two writes, the length and the payload (`attestedtls/backend.go:28-52`,
+response. Each message is written as two writes, the length and the payload (`attestedtls/backend.go:28-53`,
 the writes at lines 34 and 43). The peer can therefore receive the two messages in order, swapped, with
 their writes mixed, or without the response (nothing of it, or its length alone) when the end closes first.
 
@@ -73,7 +73,7 @@ length), so it sent nothing back for the application bytes. It closed the connec
 message. In every run the handshake-complete message was sent whole.
 
 What a CMC peer does with each, reading the first frame as the response (`attestation.go:182`, `Read`
-at `backend.go:57-84`) and the second as the handshake-complete message (`attestation.go:248`):
+at `backend.go:57-83`) and the second as the handshake-complete message (`attestation.go:248`):
 
 - **in order:** it reads the response, then the handshake-complete message with `success` false and an
   error, and refuses on it (`attestation.go:261-264`). The error message is received as one.
@@ -84,8 +84,8 @@ at `backend.go:57-84`) and the second as the handshake-complete message (`attest
 - **no response:** as swapped for the first frame: the handshake-complete message is read whole, as the
   response. The second read meets the end of the stream, or the response's length and then the end of
   the stream, and fails. A cut response does not change what the peer reads of the error message.
-- **interleaved:** the first frame is neither message: its length is one message's and its bytes are
-  mixed from both. The read fails on them (`attestation.go:278-288`), so the end's error text is not
+- **interleaved:** the first frame is neither message: its length is one message's and its body is not
+  that message (the other message's length and bytes, with or without some of its own). The read fails on them (`attestation.go:278-288`), so the end's error text is not
   read; the second read takes its length from inside a body and waits until the end closes.
 - **no complete**, **nothing:** the response alone, or no message at all. Neither occurred.
 

@@ -355,7 +355,7 @@ mutual mode.
 returns without waiting for its own response to be sent (`attestedtls/attestation.go:188-190`; the wait
 is at line 196) and writes its handshake-complete message (`attestation.go:240`) while a goroutine
 (`attestation.go:174-178`) may still be writing the response. Each message is two writes, the length
-and the payload (`attestedtls/backend.go:28-52`). `TestErrorMessageResponseRace` drives this with a
+and the payload (`attestedtls/backend.go:28-53`). `TestErrorMessageResponseRace` drives this with a
 peer that sends its response with an error at once, as a CMC peer whose own attester fails does,
 checks that everything the end sends after it is the end's own two messages (the response possibly cut
 after a length between 19 bytes and 1 MiB), nothing else, and names the outcome from the order of those writes. In one run of
@@ -367,8 +367,8 @@ times. The handshake-complete message was sent whole in all 900 runs; no run lef
 A CMC peer reads the first frame as the response (`attestation.go:182`) and the second as the
 handshake-complete message (`attestation.go:248`). In order, the error message is received as one.
 Swapped, or without the response, the peer reads it whole but as the response, whose `error` field it
-shares, and refuses with its text (`attestation.go:188-190`). Interleaved, the first frame mixes the
-bytes of both messages, the peer cannot read it (`attestation.go:278-288`) and does not read the error
+shares, and refuses with its text (`attestation.go:188-190`). Interleaved, the first frame takes its
+length from one message and its body is not that message, the peer cannot read it (`attestation.go:278-288`) and does not read the error
 text; its second read takes a length from inside a body and waits until the end closes. In every run
 the end refused `ErrNotAttested`, kept no channel, sent nothing but its own two messages, so no answer
 to the application bytes, and closed at most 11.2 ms after the peer's last message. A peer that waits

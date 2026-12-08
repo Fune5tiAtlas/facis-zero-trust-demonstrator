@@ -4,18 +4,19 @@ package atls_test
 // the exchange without waiting for its own response to be sent (attestedtls attestation.go:188-190,
 // the wait is at 196) and writes its handshake-complete message (attestation.go:240) while the
 // goroutine of attestation.go:174-178 may still be writing the response. Each message is two writes,
-// the length and the payload (backend.go:28-52). These tests drive that path with a peer that sends
+// the length and the payload (backend.go:28-53). These tests drive that path with a peer that sends
 // its response with an error at once, without reading first, as a CMC peer whose own attester fails
 // does (attestation.go:159-178), keep every byte the real end sends after it, and name the outcome
 // from the order of the four writes in those bytes (grep RACE in the -v output). A CMC peer reads the
-// first frame as the response (attestation.go:182, Read at backend.go:57-84) and the second as the
+// first frame as the response (attestation.go:182, Read at backend.go:57-83) and the second as the
 // handshake-complete message (attestation.go:248):
 //   - in order: it reads both, and the second states the failure (attestation.go:261-264);
 //   - swapped: it reads the handshake-complete message as the response, whose error field it shares,
 //     and refuses with that text (attestation.go:188-190); the response is then read as the second;
 //   - no response (the handshake-complete message whole, then the end of the stream or the
 //     response's length alone): as swapped, and the second read fails at the end of the stream;
-//   - interleaved (the writes of the two messages mixed): the first frame is neither message; the
+//   - interleaved (the writes of the two messages mixed): the first frame takes its length from one
+//     message and its body is not that message, so it is neither; the
 //     read fails on the bytes (attestation.go:278-288) or waits for bytes that never come until the
 //     end closes, and the end's error text is not read.
 // The order is not pinned: every outcome is accepted. What holds in every outcome is pinned: the real
@@ -367,24 +368,30 @@ func TestRaceStreamAccounting(t *testing.T) {
 	length := func(b []byte) []byte { return binary.BigEndian.AppendUint32(nil, uint32(len(b))) }
 	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
 	good := []struct {
-		name, outcome, presence string
-		b                       []byte
+		name, order, outcome, presence string
+		b                              []byte
 	}{
-		{"in order", raceInOrder, "whole", cat(length(resp), resp, length(done), done)},
-		{"swapped", raceSwapped, "whole", cat(length(done), done, length(resp), resp)},
-		{"interleaved", raceInterleaved, "whole", cat(length(resp), length(done), done, resp)},
-		{"no response", raceNoResponse, "absent", cat(length(done), done)},
-		{"no response, its length alone", raceNoResponse, "cut", cat(length(done), done, length(resp))},
-		{"no complete", raceNoComplete, "whole", cat(length(resp), resp)},
-		{"nothing", raceNothing, "absent", nil},
-		{"the response's length alone", raceNothing, "cut", length(resp)},
-		{"the response's length, then the complete", raceInterleaved, "cut", cat(length(resp), length(done), done)},
+		{"in order", "RL RP CL CP", raceInOrder, "whole", cat(length(resp), resp, length(done), done)},
+		{"swapped", "CL CP RL RP", raceSwapped, "whole", cat(length(done), done, length(resp), resp)},
+		{"interleaved, RL CL RP CP", "RL CL RP CP", raceInterleaved, "whole", cat(length(resp), length(done), resp, done)},
+		{"interleaved, RL CL CP RP", "RL CL CP RP", raceInterleaved, "whole", cat(length(resp), length(done), done, resp)},
+		{"interleaved, CL RL RP CP", "CL RL RP CP", raceInterleaved, "whole", cat(length(done), length(resp), resp, done)},
+		{"interleaved, CL RL CP RP", "CL RL CP RP", raceInterleaved, "whole", cat(length(done), length(resp), done, resp)},
+		{"no response", "CL CP", raceNoResponse, "absent", cat(length(done), done)},
+		{"no response, its length alone", "CL CP RL", raceNoResponse, "cut", cat(length(done), done, length(resp))},
+		{"no complete", "RL RP", raceNoComplete, "whole", cat(length(resp), resp)},
+		{"nothing", "", raceNothing, "absent", nil},
+		{"the response's length alone", "RL", raceNothing, "cut", length(resp)},
+		{"the response's length, then the complete", "RL CL CP", raceInterleaved, "cut", cat(length(resp), length(done), done)},
 	}
 	for _, g := range good {
 		s, ok := accounted(g.b)
 		if !ok {
 			t.Errorf("%s: refused a stream of the real end's own messages", g.name)
 			continue
+		}
+		if s.order != g.order {
+			t.Errorf("%s: order %q, want %q", g.name, s.order, g.order)
 		}
 		if got := outcomeOf(s.order); got != g.outcome {
 			t.Errorf("%s: outcome %q, want %q", g.name, got, g.outcome)
