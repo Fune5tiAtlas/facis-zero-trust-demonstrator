@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"time"
 
@@ -22,16 +23,18 @@ import (
 )
 
 func main() {
+	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("component", "vcsign")
 	if len(os.Args) != 4 {
-		fmt.Fprintln(os.Stderr, "usage: vcsign <vc.json> <signing-key.jwk> <trustlistURI>")
+		log.Error("bad arguments", "usage", "vcsign <vc.json> <signing-key.jwk> <trustlistURI>")
 		os.Exit(2)
 	}
 	out, err := resign(os.Args[1], os.Args[2], os.Args[3])
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "vcsign:", err)
+		log.Error("the VC was not re-signed", "cause", err.Error())
 		os.Exit(1)
 	}
 	if _, err := os.Stdout.Write(append(out, '\n')); err != nil {
+		log.Error("the VC was not written", "cause", err.Error())
 		os.Exit(1)
 	}
 }
