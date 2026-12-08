@@ -6,9 +6,7 @@
 need; need_root
 cd "$EVAL_TMP"
 d=$(mkimage a.tar 65532) || exit 1
-cleanup_dirs=("$EVAL_TMP/u1" "$EVAL_TMP/u2")
-r1=$(umask 022; sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d" --dir "$EVAL_TMP/u1") || { echo "first run failed"; exit 1; }
-r2=$(umask 077; sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d" --dir "$EVAL_TMP/u2") || { echo "second run failed"; exit 1; }
-[ ! -e u1 ] && [ ! -e u2 ] || echo "note: the command left its --dir behind"
+r1=$(umask 022; sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d") || { echo "first run failed"; exit 1; }
+r2=$(umask 077; sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d") || { echo "second run failed"; exit 1; }
 [ "$r1" = "$r2" ] || { echo "expected equal digests, got $r1 and $r2"; exit 1; }
 echo "both unpackings (umask 022 / 077) print $r1"

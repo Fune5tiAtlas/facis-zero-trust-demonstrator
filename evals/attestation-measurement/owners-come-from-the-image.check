@@ -5,9 +5,8 @@
 . "$EVAL_ROOT/evals/attestation-measurement/lib.sh"
 need; need_root
 cd "$EVAL_TMP"
-cleanup_dirs=("$EVAL_TMP/u1")
 d=$(mkimage a.tar 65532) || exit 1
-r1=$(sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d" --dir "$EVAL_TMP/u1") || { echo "measure failed"; exit 1; }
+r1=$(sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d") || { echo "measure failed"; exit 1; }
 d0=$(mkimage z.tar 0) || exit 1
 r0=$(sudo -n "$PROVISION_BIN" rootfs --image-archive z.tar --digest "$d0") || exit 1
 [ "$r0" != "$r1" ] || { echo "expected another digest for the 0:0 tree, both $r1"; exit 1; }
