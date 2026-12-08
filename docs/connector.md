@@ -262,7 +262,10 @@ request.
   read 100 s together (a cold attested channel costs a connect attempt of 15 s and one retry); the next
   read starts that long plus 10 s before the held list ends (at most half the interval before), and
   after a failed read the next follows after 5 s, doubled up to 60 s. Idle connections are closed after
-  each read, so no tunnel stays open between reads. Each read leaves one record on stderr (`log/slog`
+  each read, so no tunnel stays open between reads. On kind, through the zone gateway, the attested channel
+  and zone B's entry, the 28 verified reads of one run took 0.10 to 0.78 s (median 0.16 s), a new channel
+  each time ([record](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md)),
+  far inside the 100 s. Each read leaves one record on stderr (`log/slog`
   JSON, `msg` `trust-list refresh`, `outcome` `verified` or `failed` with its `cause`, and `held_until`),
   and each refused or failed fetch one more (`msg` `trust-list fetch`, the URL and the transport's own
   error), since the decision event names only "unreachable".
@@ -279,10 +282,11 @@ read over HTTPS: a listed counter-connector served, an unlisted one refused, a w
 every one refused while the TSPA is stopped. It has not run on a zone: the entry of zone B does not demand a
 client certificate today. On the zones both entries are to run it, in both directions, reading the list
 from TRAIN's public read-only entry (`tspa.facis.cloud`): zone B's entry inside its own cluster, zone A's
-over one declared edge lane to that entry's address on 443
-([Through the attested channel](architecture.md#through-the-attested-channel)); the runbook installs zone
-A's entry with it on and switches it on at zone B's entry once both channels are proven
-([OSC](environments/osc.md)).
+through its zone gateway's tunnel port and the attested channel to zone B's entry, which ends the tunnel at
+the public entry ([Through the attested channel](architecture.md#through-the-attested-channel)); the
+runbook switches it on at zone B's entry right after the A → B cutover, then installs zone A's entry with it
+on ([OSC](environments/osc.md)). `scripts/verify-connector-channel/` proves that read on kind
+([record](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md)).
 
 ## Verification
 

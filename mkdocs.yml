@@ -48,6 +48,7 @@ nav:
   - Attested channel control: attested-channel.md
   - Attestation evidence provisioning: attestation-provisioning.md
   - Attested-channel gateway: atls-gateway.md
+  - The channel's certificates: channel-certificates.md
   - TRAIN trust-list publishing: tspa-publish-api.md
   - TRAIN publication step: train-publish.md
   - TRAIN trust lists: train-trust-lists.md

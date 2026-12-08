@@ -182,10 +182,8 @@ port, so that the zone values need not repeat a name chosen at install (the OCM 
 [OCM wallet](ocm-wallet.md#on-a-meshed-zone)). No mesh policy at either layer names an address; CI
 renders every shipped zone and component chart and fails on one (`scripts/ci/check-policy-addresses.sh`). The only addresses are the
 Connector gateway's two hops that leave the mesh, the egress to the peer zone's entry and the entry's
-public ingress, which the check declares in that chart's render and in their exact shape only, and an
-entry's lane to a TRAIN trust list published outside its cluster (`entry-to-trust-list`: one /32 on TCP
-443, zone A's entry for B → A), declared in that shape only, behind the channel too, its address neither
-unroutable nor private; the chart refuses the same at install, where the address is given.
+public ingress, which the check declares in that chart's render and in their exact shape only. An entry's
+trust-list lane is selectors only: the chart refuses an address in it, and the check excuses none.
 
 **Mesh authorization** — the default deny, how a pair is declared, the coupling check that keeps
 the two layers' rows equal, and how to read a denial — is described in
@@ -408,6 +406,7 @@ not by the plane-separation test, so the table has no test column.
 | From data-plane workload → | Supporting service | Allowed? | Enforcement (NetworkPolicy; mesh AuthorizationPolicy) |
 |---|---|---|---|
 | workloads → DNS | name-resolution infrastructure | ALLOW (declared bypass, ZT-26) | NetworkPolicy: ALLOW, the resolver's port only (53; 8053 on the Gardener clusters); mesh: not applicable — DNS is not mTLS traffic and the resolver has no proxy, so the mesh cannot govern it |
+| the entries' trust-list readers (`ztd-edge`, `admit-peers`) → TRAIN's public read-only entry (`ztd-train/tspa-public`, zone B) | the published trust list, its credential and the issuer's DID document (TRAIN, read side) | ALLOW (the ZT-55 reading in [Specifications](specifications.md), approved by the project lead on 8 Dec 2026) | NetworkPolicy: ALLOW, `ztd-edge-trust-list` of each entry: zone B's a selector to the public entry's pods on their port, zone A's a selector to its zone gateway's tunnel port only, then [the tunnel](#through-the-attested-channel), the attested channel and zone B's entry, which ends it at `tspa-public` and nowhere else; mesh: ALLOW on zone A's tunnel port, `ztd-connector-gateway-tunnel` admitting the entry's principal alone. The public entry's own limit: `GET` and `HEAD` of the three documents |
 
 - **workloads → DNS — name-resolution infrastructure.** Data-plane workloads reach every
   destination permitted above by service name, so none of those paths works without name
@@ -415,6 +414,11 @@ not by the plane-separation test, so the table has no test column.
   above. The mesh cannot govern it because it is not mTLS traffic and the resolver runs without a
   proxy, so the NetworkPolicy rule limited to the resolver's port (53; 8053 on the Gardener
   clusters) imposes the restriction.
+- **trust-list readers → TRAIN's public entry — the read side of the publication.** The TRAIN allow list
+  (ZT-18) needs the published list. The public entry serves only the list, its credential and the issuer's
+  DID document, answers 404 to every other path and to the TSPA's API, and grants no ability to change what
+  is published; the TSPA's API itself stays denied to the data plane (row above). Zone A's reader reaches
+  it only through the Connector and the attested channel (ZT-28), its own TLS 1.3 end to end inside.
 
 ### Pairs and the interface contracts
 
@@ -551,7 +555,8 @@ application traffic across the zone boundary; both are releases of the `connecto
   certificate and forwards only for a peer the trust list names
   ([TRAIN allow list of the zone entry](connector.md#train-allow-list-of-the-zone-entry-zt-18)). On
   the zones both entries run it, in both directions, reading the list from TRAIN's public read-only
-  entry (`tspa.facis.cloud`).
+  entry (`tspa.facis.cloud`): zone B's in its own cluster, zone A's through its zone gateway and the
+  attested channel ([Through the attested channel](#through-the-attested-channel)).
 
 The other Connector components do not forward: the Connector service (`ztd-connector`) serves the
 OAuth endpoints (registration, challenge, token, JWKS); the guard (`ztd-guard`) is the policy
@@ -629,7 +634,8 @@ list (ZT-18) included ([TRAIN allow list](connector.md#train-allow-list-of-the-z
 the attested gateways' checks come on top. Zone B's entry reads the trust list from TRAIN's public
 read-only entry, whose name resolves inside zone B to the zone's own balancer and from there to the
 pods of `ztd-train/tspa-public`: its `ztd-edge-trust-list` lane selects those pods, and no data plane
-reaches the TSPA's API (ZT-55). Zone A's zone gateway has no lane out of the cluster: its
+reaches the TSPA's API (ZT-55). The same lane carries zone A's reads of the list, which zone B's entry
+ends there (below). Zone A's zone gateway has no lane out of the cluster: its
 one lane is to the attested egress pods, and the attested egress's lane out selects its role, so the
 ingress pods of the same account get none. Both roles run under one account, `atls-gateway` (the project
 lead's decision of 7 Dec for the rollout), so between the two roles of one namespace the separation is by
@@ -668,9 +674,12 @@ contains the other, as the Participant's `-entry` (name and instance) and
 hop 6 on the Participant's side: zone B's own Participant policies (`ztd-participant-identities` and
 its `ztd-participant` lane) are deployed by the zone, not rendered from this repository, and not
 checked; the composition's Participant is a CI stand-in. `scripts/ci/check-policy-addresses.sh`
-excuses no address in a channel mode but an entry's trust-list lane (`entry-to-trust-list`) in its one shape. Each gateway leaves one record per request: the zone gateway's
-access record (`peer`, the entry's server name), the two attested gateways' channel decisions, and the
-entry's record. The proof on two kind zones is `scripts/verify-connector-channel/` (its README; record
+excuses no address in a channel mode, an entry's trust-list lane included. Each gateway leaves one record per request: the zone gateway's
+access record (`peer`, the entry's server name, `tls` the version negotiated with the entry), the two
+attested gateways' channel decisions, and the entry's record (`tls` the version from the zone gateway).
+In the channel and behind-channel renders that hop is TLS 1.3 only: the zone gateway's upstream TLS has
+1.3 as minimum and maximum (Envoy's upstream maximum is 1.2 otherwise), the entry's listener 1.3 as
+minimum; `scripts/ci/check-channel-route.sh` fails a render without both. A direct entry keeps its values. The proof on two kind zones is `scripts/verify-connector-channel/` (its README; record
 [connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md)).
 
 **B → A.** Zone B's caller reaches zone A's entry the same way: zone B runs the attested gateway's egress
@@ -697,16 +706,27 @@ proof's `role-isolation`, which shows the network's drop at zone B's entry in `z
 B → A runs with the TRAIN allow list, as A → B does: zone A's entry requires a client certificate and
 admits only a zone gateway the trust list names (zone B's presents `did:web:connector-b.trust.facis.cloud`).
 TRAIN runs only in zone B, so zone A's entry reads the list from TRAIN's public read-only entry
-(`tspa.facis.cloud`: `GET` and `HEAD` of the list, its VC and the DID document) over one lane,
-`ztd-edge-trust-list`: an egress to the public entry's address on TCP 443, given at install. It is an edge
-hop leaving the mesh (`entry-to-trust-list`), declared like the attested gateway's two. Its shape is held
-at install by the connector-gateway chart, which refuses to render the lane unless it is one rule to one
-IPv4 /32 without `except` on TCP 443, or to an unroutable or private address (the cluster's own ranges are
-private; kind alone allows a private one, its nodes being on Docker's network), and in CI by
-`scripts/ci/check-policy-addresses.sh`, which sees the documentation address the composition commits; no policy of zone A's data plane opens a lane to the
-TSPA's API (data plane → TSPA stays DENY above). The lane names an address, which ZT-25 rules out inside
-the mesh: it is declared in [Specifications](specifications.md) and in the bypass list below, pending the
-project lead's approval. On the zones, zone A's Participant
+(`tspa.facis.cloud`: `GET` and `HEAD` of the list, its VC and the DID document) through the A → B hops:
+its reader sends every fetch as a `CONNECT` for `tspa.facis.cloud:443` to zone A's zone gateway's tunnel
+port (`ingress.peerAllowList.proxy`; [The proxy](connector.md#train-allow-list-of-the-zone-entry-zt-18)),
+its own TLS 1.3 inside, end to end to the public entry. The zone gateway routes that one authority, without
+ending the tunnel, into the attested channel to zone B's entry (`egress.tunnel`); zone B's entry judges the
+zone gateway's client certificate by its allow list, then ends the tunnel at the fixed Service
+`ztd-train/tspa-public` whatever the client asked for (`ingress.tunnel`); another authority finds no route
+at either (404). Zone A's entry has no lane out of its cluster: its `ztd-edge-trust-list` lane selects the
+zone gateway's pods on the tunnel port. The reading of ZT-55 this rests on, with its limits, is in
+[Specifications](specifications.md), approved by the project lead on 8 Dec 2026.
+
+| # | Hop of the read (`connector-hop`) | Source (identity) | Destination, port | Mesh rule | Network lane | L7 owner |
+|---|---|---|---|---|---|---|
+| R1 | zone A entry → zone gateway's tunnel port (`caller-to-gateway`, route `tunnel:zone-b`) | `.../ns/ztd-data/sa/ztd-edge` | `ztd-connector-gateway.ztd-data`, 8081 (`tcp-tunnel`) | `ztd-connector-gateway-tunnel` (that principal, that port) | `ztd-edge-trust-list` egress, `ztd-connector-gateway-tunnel` ingress | sidecar |
+| R2-R5 | hops 2 to 5 of A → B, the tunnel inside the zone gateway's TLS to zone B's entry | as hops 2 to 5 | as hops 2 to 5 | as hops 2 to 5 | as hops 2 to 5 | as hops 2 to 5 |
+| R6 | zone B entry → TRAIN's public entry (the tunnel's end, its cluster `tunnel`) | `.../ns/ztd-m3-b/sa/ztd-edge` | `tspa-public.ztd-train`, its Service port | none in this repository (the public entry is outside the planes) | `ztd-edge-trust-list` egress, a selector to the public entry's pods | none |
+
+On the zone gateway the tunnel has a pool of its own in `peer` (the route's high priority, at most one
+connection), so a read never takes an idle connection of the application route, and the reader closes its
+connections after each read, so each read opens one channel of its own. The attested egress's 128
+connections hold: the zones 105 at most, kind 127. On the zones, zone A's Participant
 calls zone A's guard (`http-sample` mode); with no Connector or token store in zone A, the guard refuses
 the call (`denied`, `TOK-MISSING`) and the Participant answers 502, which is the zone check's answered
 request ([OSC](environments/osc.md)).
@@ -714,8 +734,10 @@ The composed renders of both zones hold both directions (`deployment/helm/ztd/ci
 `ztd-edge` and zone B's zone gateway beside the earlier releases), and the checks above run on them. Hop
 6 of B → A is checked on zone A's entry side only: the composition renders no Participant for zone A.
 The kind proof runs A → B, then B → A (`scripts/verify-connector-channel/kind.sh`, `verify.sh --direction`;
-record [connector-channel-kind-2026-12-07](evidences/connector-channel-kind-2026-12-07/README.md), both directions,
-each entry with the allow list, read from a stand-in of TRAIN's public entry).
+record [connector-channel-trust-list-read-kind-2026-12-08](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md), both directions, each entry with the allow list, zone A's read through
+the channel from a stand-in of TRAIN's public entry. The earlier record
+[connector-channel-kind-2026-12-07](evidences/connector-channel-kind-2026-12-07/README.md) shows the allow
+list in both directions with zone A's entry reading by an address lane, since withdrawn).
 
 **L7 owner of the Connector paths** (extending [the paths outside the matrix](#l7-owner-of-the-paths-outside-the-matrix)):
 
@@ -725,6 +747,8 @@ each entry with the allow list, read from a stand-in of TRAIN's public entry).
 | zone gateway → peer entry | `none` | TLS out of the cluster; no proxy of this zone decides on it, Cilium holds it at L3/L4 |
 | outside → zone entry | `none` | mutual TLS is off on the entry's port; its sidecar admits the port, and the entry's Envoy routes every path to its upstream |
 | zone gateway → attested egress (channel mode, either direction) | `sidecar` | mesh traffic under STRICT mTLS; the attested egress's sidecar decides on the gateway's identity (`ztd-atls-gateway-callers`); the port is TCP, so it routes nothing by HTTP |
+| zone A entry → zone gateway's tunnel port (the trust-list read) | `sidecar` | mesh traffic under STRICT mTLS; the gateway's sidecar decides on the entry's identity on that port (`ztd-connector-gateway-tunnel`); the port is opaque (`tcp-tunnel`), since a sidecar does not pass a `CONNECT` on an HTTP port; `scripts/ci/check-policy-l7-owner.sh` fails a tunnel route whose Service port is not opaque TCP |
+| zone B entry → TRAIN's public entry (the tunnel's end) | `none` | the bytes are the reader's TLS to the public entry; zone B's entry decided on the zone gateway's certificate (the allow list) before the tunnel exists and sends it to one fixed cluster; methods and paths are limited by the public entry |
 | attested ingress → zone entry (behind the channel, either direction) | `sidecar` | mesh traffic under STRICT mTLS; the entry's sidecar admits the shared `atls-gateway` identity of both attested roles (`ztd-edge-channel`), the network policy only the ingress role's pods ([the limit](atls-gateway.md#the-two-roles-of-one-namespace)); the port carries TLS, so no HTTP field applies |
 | entry → Participant backend, backend → guard, guard → resource | `sidecar` | the destination's sidecar decides (the rules above); the guard's `ext_authz` decision is the policy decision of the protected call (IF-05), not a second mesh decision |
 
@@ -749,7 +773,6 @@ zone is left unrestricted.
 | Observability export | the zone gateway and the node collectors → the demonstrator cluster's entry | the export out of the zone ([Observability placement](#observability-placement-zt-55-zt-26)) | `allow-telemetry-export-egress`; not yet installed on the zones (no collector runs there) |
 | Cluster administration | the API server → the control planes' webhooks; the SPIRE agents → the SPIRE server; the meshed pods → istiod's xDS; the management plane → the API server; the zone gateway's scrapes | [Declared openings](#declared-openings-of-the-network-baseline) | `controlPlaneWebhooks`, `identityServer`, `meshControlPlane`, `kubeApi`, `observabilityScrape`; on zone B also `ztd-m3-b-to-istiod` and `ztd-partner-to-istiod` (the non-plane meshed namespaces' xDS) |
 | Cluster administration | operators and the pipeline → the API server; Argo CD → its Git remote and the API server | administration of the cluster and of the admission policy objects (Argo CD) | the provider's API endpoint; `argocd` namespace: `argocd-default-deny`, `default-deny-egress`, `allow-git-egress`, `allow-kube-api-egress`, `allow-dns-egress` |
-| TRAIN trust-list read | zone A `ztd-edge` → the TRAIN public entry (`tspa.facis.cloud`, zone B), 443, read-only | zone A's entry reads the trust list of its TRAIN allow list (ZT-18) for B → A; TRAIN runs only in zone B. Reads only: the public entry answers `GET`/`HEAD` of the list, its VC and the DID document and nothing else (row above). An edge hop naming one address (`entry-to-trust-list`, [Specifications](specifications.md)); **pending** the project lead's approval | `ztd-edge-trust-list` (NetworkPolicy, zone A `ztd-data`): egress to the public entry's /32 on TCP 443 only, the address given at install; held to that shape at install by the connector-gateway chart (one /32 without `except` on TCP 443, never an unroutable or private address) and in CI by `scripts/ci/check-policy-addresses.sh`; not yet installed on the zones |
 | Other: secrets | the M3 Connector service and token store → OpenBao (`ztd-mgmt`), 8200 | the token store's and the Connector's keys and credentials (ZT-11); in-zone, not inter-zone, so not a Connector bypass, listed because it reaches the management plane from outside the allow matrix | `ztd-m3-b-to-openbao` (NetworkPolicy and AuthorizationPolicy, zone B) |
 | Other: node level | the kubelet's image pulls; the provider's `kube-system` agents (VPN to the seed, metrics) | node and provider operation, outside every plane namespace | the provider's policies (`gardener.cloud--*`) |
 

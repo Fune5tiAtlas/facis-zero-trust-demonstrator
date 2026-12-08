@@ -148,9 +148,9 @@ Mesh mutual TLS is off on the entry port because the peer's egress is not a work
 the channel's own TLS 1.3, its mutual authentication under the zone PKI and its mutual attestation
 replace it on that port and nowhere else. The capture annotations that would exclude the port from
 the sidecar are refused at admission in a plane namespace (zone-policy's capture rule), so the
-port-level setting is the one mechanism. The two hops that leave the mesh, and zone A's entry's lane
-to the TRAIN public entry for B → A (`entry-to-trust-list`), are the only policies of a zone that name an
-address; `scripts/ci/check-policy-addresses.sh` declares them as the connector gateway's and refuses
+port-level setting is the one mechanism. The two hops that leave the mesh are the only policies of a
+zone that name an address (zone A's entry reads the TRAIN trust list through its zone gateway and this
+channel, by selector); `scripts/ci/check-policy-addresses.sh` declares them as the connector gateway's and refuses
 every other address, and `scripts/ci/check-policy-l7-owner.sh` holds each hop
 to its owner.
 
@@ -252,7 +252,9 @@ request waits in Envoy's queue for a free connection, within the route's 30 s ti
 bounds its overshoot of the cap by one connection per endpoint and connection pool (one endpoint, two
 workers: two more; not measured here), and the 128 are per attested egress: the sum of the caps of every
 zone gateway sending into the same attested egress, plus two per gateway, must stay at or below 128 (one
-gateway at the default: 102; kind's proof runs two at 60). The retry rule and the presence of the duration
+gateway at the default: 102; kind's proof runs two at 60). A zone gateway with the trust-list tunnel
+(`egress.tunnel`) adds the tunnel's own pool in `peer`, capped at one connection, plus two: 105 for one
+gateway at the default, 127 on kind. The retry rule and the presence of the duration
 and the cap are fixed in the chart's template, not values, so `scripts/ci/check-channel-route.sh` (with its test, in CI) fails any channel-mode render whose route retries
 on anything but `connect-failure` and `reset-before-request` or more than once (`num_retries` must be
 set, 0 or 1), or whose `peer` cluster has no `max_connection_duration` below 870 s or no `max_connections`
@@ -273,7 +275,7 @@ gateway, not to the chart.
 |---|---|---|
 | Attested handshake | up to 10 s, the wait for a handshake slot included | the zone gateway's 15 s connect timeout |
 | Handshakes at once | 8 per gateway process (per ingress pod: with `ingress.perNode`, 8 on each node) | a connection that sends nothing holds a slot for up to 10 s: the ingress's `sourceRanges` admits the peer zone's egress address only, at the balancer (`loadBalancerSourceRanges`, on the peer's own address) and on the pod's lane (`<name>-entry`); the chart refuses a range wider than /16, more than 8 ranges, a range with host bits set, and a range or gateway address in `0.0.0.0/8`, loopback, link-local, multicast or `240.0.0.0/4` |
-| Connections | 128 per role | the zone gateway's connections to the attested egress count against it; held by its circuit breaker (`egress.channel.maxConnections`, default 100; the sum over the zone gateways on one attested egress, plus two each, at most 128), checked by `scripts/ci/check-channel-route.sh` |
+| Connections | 128 per role | the zone gateway's connections to the attested egress count against it; held by its circuit breaker (`egress.channel.maxConnections`, default 100; the sum over the zone gateways on one attested egress, plus two each, and three for a trust-list tunnel, at most 128), checked by `scripts/ci/check-channel-route.sh` |
 | Channels | one per zone-gateway connection | 40 concurrent requests from the zone gateway open 40 channels |
 
 ### The two roles of one namespace
@@ -296,8 +298,7 @@ the entry. In zone A's `ztd-data` the umbrella's `allow-intra-plane` opens the n
 pods, so at zone A's entry neither layer separates the two roles: on kind, a pod with the shared account
 and the egress role's labels is answered there. With the allow list on, that pod needs a listed client
 certificate (the kind run measured this case: 200 with one). Without the allow list the entry asks for no
-client certificate, so the pod is answered 200 whatever it holds; this follows from the chart and has not
-been measured. The roles' shared account is accepted for zone A on one condition: zone A's entry takes no
+client certificate: measured on kind, a pod with the shared account `atls-gateway`, the egress role's labels and no client certificate is answered 200 there by zone A's entry with the list off, and gets no answer with the list on again (the TLS handshake ends without a client certificate) (record [docs/evidences/connector-channel-trust-list-read-kind-2026-12-08](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md), `entry-open-without-list`). The roles' shared account is accepted for zone A on one condition: zone A's entry takes no
 cross-zone traffic before its allow list is on, which the rollout meets by installing the entry with the
 list on ([OSC](environments/osc.md)). The egress role's gateway opens
 no connection to its own namespace's entry. The kind proof's `role-isolation` shows the drop at zone B's
@@ -359,7 +360,9 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   six checks); on the zones the inter-zone hop stays the Connector routing over verified TLS until the
   rollout installs it ([Specifications](specifications.md)). The kind proof runs A → B, then B → A
   (zone A's entry `ztd-edge` behind the channel, zone B's zone gateway in the channel mode, with the
-  TRAIN allow list; record [docs/evidences/connector-channel-kind-2026-12-07](evidences/connector-channel-kind-2026-12-07/README.md), both directions, in one run).
+  TRAIN allow list; record [docs/evidences/connector-channel-kind-2026-12-07](evidences/connector-channel-kind-2026-12-07/README.md), both directions, in one run,
+  zone A's entry then reading the list by an address lane, since withdrawn; with zone A's read through this
+  channel, the refusals of the read and the gateway hop at TLS 1.3 only: record [docs/evidences/connector-channel-trust-list-read-kind-2026-12-08](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md)).
   An earlier B → A run, one direction per run with the mode `DIRECTION=b-a` and zone A's entry in `ztd-m3-a`,
   is recorded as run at its own commit `86086231` in
   [docs/evidences/connector-channel-b2a-kind-2026-12-04](evidences/connector-channel-b2a-kind-2026-12-04/README.md)
