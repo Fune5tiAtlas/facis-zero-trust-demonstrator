@@ -318,6 +318,11 @@ each case is in the [record](evidences/atls-error-message-2026-12-08/README.md).
 `TestErrorMessageDialerUnforcedClose` (with `ATLS_OBSERVE_UNFORCED_CLOSE=1`) makes the observation
 without a forced collection.
 
+So with a listener of this wrapper at the other end, every error case ends with the connection closed
+within that listener's `HandshakeTimeout`. A dialer whose peer stays silent after the error message,
+and is not a listener of this wrapper, has no bounded close at either end: the dialer never closes the
+connection, and only that peer can.
+
 **Size.** An error message carries no report. ZT-33's criterion is applied to the whole serialized
 message: it is shorter than the report exchanged in the same handshake (the peer's report the end
 refused, else the end's own), and where the handshake produced none it stays within
