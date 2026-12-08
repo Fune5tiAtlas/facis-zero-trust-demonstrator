@@ -4,14 +4,24 @@ package atls_test
 // the exchange without waiting for its own response to be sent (attestedtls attestation.go:188-190,
 // the wait is at 196) and writes its handshake-complete message (attestation.go:240) while the
 // goroutine of attestation.go:174-178 may still be writing the response. Each message is two writes,
-// the length and the payload (backend.go:28-52), so the peer can receive the two messages in order,
-// swapped, interleaved, or the response not at all when the end closes first. These tests drive that
-// path with a peer that sends its response with an error at once, without reading first, as a CMC
-// peer whose own attester fails does (attestation.go:159-178), and name the outcome of each run
-// (grep RACE in the -v output). The order is not pinned: every outcome is accepted. What holds in
-// every outcome is pinned: the real end refuses and keeps no channel; everything it sends after the
-// peer's response is its own response and handshake-complete message, or one of them, each whole, and
-// nothing else (so no answer to the application bytes); and it closes the connection within its bound.
+// the length and the payload (backend.go:28-52). These tests drive that path with a peer that sends
+// its response with an error at once, without reading first, as a CMC peer whose own attester fails
+// does (attestation.go:159-178), keep every byte the real end sends after it, and name the outcome
+// from the order of the four writes in those bytes (grep RACE in the -v output). A CMC peer reads the
+// first frame as the response (attestation.go:182, Read at backend.go:57-84) and the second as the
+// handshake-complete message (attestation.go:248):
+//   - in order: it reads both, and the second states the failure (attestation.go:261-264);
+//   - swapped: it reads the handshake-complete message as the response, whose error field it shares,
+//     and refuses with that text (attestation.go:188-190); the response is then read as the second;
+//   - no response (the handshake-complete message whole, then the end of the stream or the
+//     response's length alone): as swapped, and the second read fails at the end of the stream;
+//   - interleaved (the writes of the two messages mixed): the first frame is neither message; the
+//     read fails on the bytes (attestation.go:278-288) or waits for bytes that never come until the
+//     end closes, and the end's error text is not read.
+// The order is not pinned: every outcome is accepted. What holds in every outcome is pinned: the real
+// end refuses and keeps no channel; the bytes after the peer's response are its own response and
+// handshake-complete message, or one of them, each whole or the response cut after a length it could
+// have, and nothing else (so no answer to the application bytes); and it closes within its bound.
 
 import (
 	"bytes"
@@ -21,6 +31,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,15 +48,39 @@ const raceTimeout = 3 * time.Second
 // usually far larger, and CMC's own reader would allocate it (backend.go:66,73).
 const maxFrame = 1 << 20
 
-// The outcomes of one run, as the racing peer receives the real end's two messages.
+// The outcomes of one run, named from the order of the real end's four writes in the stream.
 const (
 	raceInOrder     = "in order"    // the response, then the handshake-complete message
 	raceSwapped     = "swapped"     // the handshake-complete message, then the response
-	raceInterleaved = "interleaved" // a frame that is neither message, or a length taken from a body
-	raceNoResponse  = "no response" // the handshake-complete message only, then the end of the stream
+	raceInterleaved = "interleaved" // the writes of the two messages mixed: the first frame is neither
+	raceNoResponse  = "no response" // the handshake-complete message whole, then the end of the stream or the response's length alone
 	raceNoComplete  = "no complete" // the response only, then the end of the stream
-	raceNothing     = "nothing"     // the end of the stream before either message
+	raceNothing     = "nothing"     // the end of the stream before either message (or after the response's length alone)
 )
+
+// outcomeOf names the outcome of an order of writes that accounted matched.
+func outcomeOf(order string) string {
+	switch order {
+	case "RL RP CL CP":
+		return raceInOrder
+	case "CL CP RL RP":
+		return raceSwapped
+	case "CL CP", "CL CP RL":
+		return raceNoResponse
+	case "RL RP":
+		return raceNoComplete
+	case "", "RL":
+		return raceNothing
+	}
+	return raceInterleaved
+}
+
+// minResponse is the length of the smallest response CMC writes: the version alone, as in ModeClient.
+// A response cut after its length must announce at least that many bytes, and at most maxFrame.
+var minResponse = func() int {
+	b, _ := json.Marshal(attestedtls.AtlsHandshakeResponse{Version: atlsVersion})
+	return len(b)
+}()
 
 // rawFrame reads one length-prefixed frame. bad reports bytes that cannot be a frame: a zero
 // length, one above maxFrame, or the stream ending inside the frame.
@@ -83,7 +118,6 @@ func frameKind(msg []byte) string {
 
 // raceRun is what the racing peer saw of one handshake.
 type raceRun struct {
-	outcome  string
 	complete []byte // the real end's handshake-complete message, when it arrived whole
 	stream   []byte // every byte the real end sent after the peer's response
 	wire
@@ -101,43 +135,52 @@ func (c *teeConn) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// accounted splits stream into the real end's two messages as CMC writes them: the response and the
+// stream is what accounted finds in the bytes the real end sent after the peer's response.
+type stream struct {
+	order    string // the writes in the order they arrived: RL, RP (response length, payload), CL, CP
+	resp     []byte // the response's payload, nil when absent or cut
+	complete []byte // the handshake-complete message's payload, nil when absent
+	respLen  int    // the response's length prefix, 0 when absent
+}
+
+// cut reports a response whose length arrived without its payload.
+func (s stream) cut() bool { return s.respLen > 0 && s.resp == nil }
+
+// accounted splits b into the real end's two messages as CMC writes them: the response and the
 // handshake-complete message, each a length write followed by a payload write (backend.go:34,43),
 // the four writes in any order that keeps each length before its payload, or only one of the two
 // messages, or none. The response is written by the goroutine (attestation.go:174-178), which the
-// end's close can interrupt between its two writes: the response may then be its length alone (cut).
-// It returns the two payloads (nil for a message absent or cut) and ok when the stream is exactly
-// that, with no byte left over; the response must parse as a response and the handshake-complete
-// message as one.
-func accounted(stream []byte) (resp, complete []byte, respCut, ok bool) {
-	orders := [][]string{
-		{"RL", "RP", "CL", "CP"}, {"CL", "CP", "RL", "RP"}, {"RL", "CL", "RP", "CP"},
-		{"RL", "CL", "CP", "RP"}, {"CL", "RL", "RP", "CP"}, {"CL", "RL", "CP", "RP"},
-		{"RL", "RP"}, {"CL", "CP"}, {},
-		{"RL", "CL", "CP"}, {"CL", "CP", "RL"}, {"RL"}, // the response cut after its length
+// end's close can interrupt between its two writes: the response may then be its length alone (cut),
+// which must lie between minResponse and maxFrame. ok is true when b is exactly that, with no byte
+// left over; the response must parse as a response and the handshake-complete message as one.
+func accounted(b []byte) (s stream, ok bool) {
+	orders := []string{
+		"RL RP CL CP", "CL CP RL RP", "RL CL RP CP", "RL CL CP RP", "CL RL RP CP", "CL RL CP RP",
+		"RL RP", "CL CP", "",
+		"RL CL CP", "CL CP RL", "RL", // the response cut after its length
 	}
 	for _, order := range orders {
 		pos, lens, payload := 0, map[byte]int{}, map[byte][]byte{}
 		fits := true
-		for _, tok := range order {
+		for _, tok := range strings.Fields(order) {
 			if tok[1] == 'L' {
-				if pos+4 > len(stream) {
+				if pos+4 > len(b) {
 					fits = false
 					break
 				}
-				lens[tok[0]] = int(binary.BigEndian.Uint32(stream[pos : pos+4]))
+				lens[tok[0]] = int(binary.BigEndian.Uint32(b[pos : pos+4]))
 				pos += 4
 				continue
 			}
 			n := lens[tok[0]]
-			if n == 0 || pos+n > len(stream) {
+			if n == 0 || pos+n > len(b) {
 				fits = false
 				break
 			}
-			payload[tok[0]] = stream[pos : pos+n]
+			payload[tok[0]] = b[pos : pos+n]
 			pos += n
 		}
-		if !fits || pos != len(stream) {
+		if !fits || pos != len(b) {
 			continue
 		}
 		if r, has := payload['R']; has && frameKind(r) != "response" {
@@ -146,17 +189,19 @@ func accounted(stream []byte) (resp, complete []byte, respCut, ok bool) {
 		if c, has := payload['C']; has && frameKind(c) != "complete" {
 			continue
 		}
-		_, rl := lens['R']
-		_, rp := payload['R']
-		return payload['R'], payload['C'], rl && !rp, true
+		if n, has := lens['R']; has && payload['R'] == nil && (n < minResponse || n > maxFrame) {
+			continue
+		}
+		return stream{order: order, resp: payload['R'], complete: payload['C'], respLen: lens['R']}, true
 	}
-	return nil, nil, false, false
+	return stream{}, false
 }
 
 // racingPeer reads the real end's request, sends its request and at once a response with an error,
 // then reads the first frame as CMC reads the response, answers with a handshake-complete message
 // stating its failure (as CMC does after a response it cannot use), reads the second frame and
-// writes application bytes. mode is the attestation mode of its request.
+// writes application bytes, then keeps every byte up to the end of the stream. The outcome is named
+// by checkRace from those bytes. mode is the attestation mode of its request.
 func racingPeer(c *tls.Conn, mode attestedtls.AttestSelect) (r raceRun) {
 	if _, r.err = readFrame(c); r.err != nil { // the real end's request
 		return r
@@ -170,17 +215,9 @@ func racingPeer(c *tls.Conn, mode attestedtls.AttestSelect) (r raceRun) {
 		return r
 	}
 	tc := &teeConn{Conn: c}
-	var kinds []string
-	bad := false
 	f1, b1, err1 := rawFrame(tc, wireWait)
-	switch {
-	case b1:
-		bad = true
-	case err1 == nil:
-		kinds = append(kinds, frameKind(f1))
-		if frameKind(f1) == "complete" {
-			r.complete = f1
-		}
+	if err1 == nil && !b1 && frameKind(f1) == "complete" {
+		r.complete = f1
 	}
 	mine := attestedtls.AtlsHandshakeComplete{Version: atlsVersion, Error: "atls response returned error"}
 	_ = writeMsg(c, mine)
@@ -188,36 +225,9 @@ func racingPeer(c *tls.Conn, mode attestedtls.AttestSelect) (r raceRun) {
 	_, _ = c.Write(appData)
 	if err1 == nil && !b1 {
 		f2, b2, err2 := rawFrame(tc, wireWait)
-		switch {
-		case b2:
-			bad = true
-		case err2 == nil:
-			kinds = append(kinds, frameKind(f2))
-			if frameKind(f2) == "complete" {
-				r.complete = f2
-			}
+		if err2 == nil && !b2 && frameKind(f2) == "complete" {
+			r.complete = f2
 		}
-	}
-	for _, k := range kinds {
-		if k == "" {
-			bad = true
-		}
-	}
-	switch {
-	case bad:
-		r.outcome = raceInterleaved
-	case len(kinds) == 2 && kinds[0] == "response" && kinds[1] == "complete":
-		r.outcome = raceInOrder
-	case len(kinds) == 2 && kinds[0] == "complete" && kinds[1] == "response":
-		r.outcome = raceSwapped
-	case len(kinds) == 1 && kinds[0] == "complete":
-		r.outcome = raceNoResponse
-	case len(kinds) == 1 && kinds[0] == "response":
-		r.outcome = raceNoComplete
-	case len(kinds) == 0:
-		r.outcome = raceNothing
-	default:
-		r.outcome = raceInterleaved // two of the same kind
 	}
 	r.after, r.closed = afterLast(tc, wireWait)
 	if r.closed {
@@ -242,29 +252,38 @@ func checkRace(t *testing.T, end string, r raceRun, conn net.Conn, err error) {
 	if !errors.Is(err, atls.ErrNotAttested) && !errors.Is(err, atls.ErrHandshakeTimeout) {
 		t.Fatalf("got %v, want a refusal as not attested or a handshake timeout", err)
 	}
-	resp, complete, cut, ok := accounted(r.stream)
+	s, ok := accounted(r.stream)
 	if !ok {
 		t.Fatalf("the %d bytes after the peer's response are not the real end's response and handshake-complete message: %q", len(r.stream), r.stream)
 	}
-	if complete != nil {
-		failureMessage(t, complete)
+	if s.complete != nil {
+		failureMessage(t, s.complete)
 	}
-	if r.complete != nil && !bytes.Equal(r.complete, complete) {
+	if r.complete != nil && !bytes.Equal(r.complete, s.complete) {
 		t.Fatalf("the handshake-complete message read is not the one in the stream")
 	}
 	closedWithin(t, r.wire, raceTimeout+closeSlack)
-	t.Logf("RACE %s | %s | refused %v | closed %v after the peer's last message | stream: response %s, complete %v", end, r.outcome, kindOf(err), r.closeIn.Round(100*time.Microsecond), presence(resp != nil, cut), complete != nil)
+	t.Logf("RACE %s | %s | refused %v | closed %v after the peer's last message | stream: %s | response %s, length %d | complete %v",
+		end, outcomeOf(s.order), kindOf(err), r.closeIn.Round(100*time.Microsecond), orderName(s.order), presence(s), s.respLen, s.complete != nil)
 }
 
 // presence names how the response is in the stream: whole, cut after its length, or absent.
-func presence(whole, cut bool) string {
+func presence(s stream) string {
 	switch {
-	case whole:
+	case s.resp != nil:
 		return "whole"
-	case cut:
+	case s.cut():
 		return "cut"
 	}
 	return "absent"
+}
+
+// orderName spells an order of writes for the RACE line.
+func orderName(order string) string {
+	if order == "" {
+		return "none"
+	}
+	return strings.ReplaceAll(order, " ", ",")
 }
 
 func kindOf(err error) string {
@@ -339,35 +358,56 @@ func TestErrorMessageResponseRace(t *testing.T) {
 	})
 }
 
-// TestRaceStreamAccounting shows accounted is not vacuous: it takes each order of the four writes,
-// and refuses application bytes after them, a message cut short and bytes that are not a message.
+// TestRaceStreamAccounting shows accounted is not vacuous: it takes each order of the four writes and
+// names its outcome, and refuses application bytes after them, a message cut short, bytes that are not
+// a message, and four bytes after the handshake-complete message that cannot be a response's length.
 func TestRaceStreamAccounting(t *testing.T) {
 	resp := []byte(`{"version":"1.2.0","report":"cmVwb3J0"}`)
 	done := []byte(`{"version":"1.2.0","success":false,"error":"refused"}`)
 	length := func(b []byte) []byte { return binary.BigEndian.AppendUint32(nil, uint32(len(b))) }
 	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
-	good := map[string][]byte{
-		"in order":     cat(length(resp), resp, length(done), done),
-		"swapped":      cat(length(done), done, length(resp), resp),
-		"interleaved":  cat(length(resp), length(done), done, resp),
-		"no response":  cat(length(done), done),
-		"no complete":  cat(length(resp), resp),
-		"nothing":      nil,
-		"response cut": cat(length(done), done, length(resp)),
+	good := []struct {
+		name, outcome, presence string
+		b                       []byte
+	}{
+		{"in order", raceInOrder, "whole", cat(length(resp), resp, length(done), done)},
+		{"swapped", raceSwapped, "whole", cat(length(done), done, length(resp), resp)},
+		{"interleaved", raceInterleaved, "whole", cat(length(resp), length(done), done, resp)},
+		{"no response", raceNoResponse, "absent", cat(length(done), done)},
+		{"no response, its length alone", raceNoResponse, "cut", cat(length(done), done, length(resp))},
+		{"no complete", raceNoComplete, "whole", cat(length(resp), resp)},
+		{"nothing", raceNothing, "absent", nil},
+		{"the response's length alone", raceNothing, "cut", length(resp)},
+		{"the response's length, then the complete", raceInterleaved, "cut", cat(length(resp), length(done), done)},
 	}
-	for name, s := range good {
-		if _, _, _, ok := accounted(s); !ok {
-			t.Errorf("%s: refused a stream of the real end's own messages", name)
+	for _, g := range good {
+		s, ok := accounted(g.b)
+		if !ok {
+			t.Errorf("%s: refused a stream of the real end's own messages", g.name)
+			continue
+		}
+		if got := outcomeOf(s.order); got != g.outcome {
+			t.Errorf("%s: outcome %q, want %q", g.name, got, g.outcome)
+		}
+		if got := presence(s); got != g.presence {
+			t.Errorf("%s: response %q, want %q", g.name, got, g.presence)
 		}
 	}
+	zero := make([]byte, 4)
 	bad := map[string][]byte{
-		"application bytes after": cat(length(resp), resp, length(done), done, appData),
-		"a message cut short":     cat(length(resp), resp, length(done), done[:10]),
-		"not a message":           cat(length(appData), appData),
-		"complete cut short":      cat(length(resp), resp, length(done)),
+		"application bytes after":                    cat(length(resp), resp, length(done), done, appData),
+		"a message cut short":                        cat(length(resp), resp, length(done), done[:10]),
+		"not a message":                              cat(length(appData), appData),
+		"complete cut short":                         cat(length(resp), resp, length(done)),
+		"four application bytes":                     appData[:4],
+		"complete, then four application bytes":      cat(length(done), done, appData[:4]),
+		"four zero bytes":                            zero,
+		"complete, then four zero bytes":             cat(length(done), done, zero),
+		"complete, then a length below any response": cat(length(done), done, binary.BigEndian.AppendUint32(nil, uint32(minResponse-1))),
+		"complete, then a length above any frame":    cat(length(done), done, binary.BigEndian.AppendUint32(nil, maxFrame+1)),
 	}
-	for name, s := range bad {
-		if _, _, _, ok := accounted(s); ok {
+	for name, b := range bad {
+		if _, ok := accounted(b); ok {
 			t.Errorf("%s: accepted", name)
 		}
 	}
