@@ -30,7 +30,7 @@ Needs docker, go, helm, kind, kubectl, curl, jq, openssl, python3 with PyYAML an
 2. **Reset**: publish-status 0, read-status 0, the wait, both service resets, the Participant ready,
    the explicit acquisition activated.
 3. **Refusals**: no or wrong bearer 401; TLS 1.2 refused; a `ztd-data` pod calling the runner's port
-   refused by its sidecar; an ordinary mesh caller's `POST /reset` 403 on both services while its
+   gets no connection, or none that completes TLS; an ordinary mesh caller's `POST /reset` 403 on both services while its
    `GET /state` is served; another identity's status-list `PUT` and token-store `/internal/retire` and
    `/internal/acquire` 403; a replayed request id answered from the ledger (the resource reset once);
    an older generation `409 HOOK-STALE-GENERATION`.
@@ -50,9 +50,10 @@ the install logs and `zone-kind.yaml`.
 - A replayed request id returns the same JSON, not the same bytes: the ledger keeps the answer as
   `jsonb`, which orders the members anew.
 - No load balancer: the positive calls reach the runner by `kubectl port-forward`, on the pod's
-  loopback, which its sidecar does not intercept. The source-range rule is proven negatively: a
-  `ztd-data` pod calling the runner's port is refused by the sidecar (the admitted range is the
-  documentation address `203.0.113.10/32`).
+  loopback, which its sidecar does not intercept. The source-range rule is shown negatively only: a
+  `ztd-data` pod calling the runner's port gets no connection, or one closed before TLS completes. The
+  check does not show which control refused it (the runner's NetworkPolicy or its sidecar), and there is
+  no same-path positive control: the admitted range is the documentation address `203.0.113.10/32`.
 - FIXTURE trust: the verification service trusts the demonstrator issuer through a pinned trust list,
   not TRAIN. OpenBao runs in dev mode with its root token. No guard on the path: the explicit
   acquisition never calls the resource, and the resource's log is the evidence that nothing reached it.

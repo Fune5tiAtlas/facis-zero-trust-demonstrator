@@ -17,7 +17,7 @@
 #   2 reset    publish-status 0, read-status 0, the wait, both service resets, the Participant ready,
 #              the explicit acquisition activated
 #   3 refusals no or wrong bearer 401; TLS 1.2 refused; a ztd-data pod calling the runner's port
-#              refused by its sidecar; an ordinary caller's POST /reset 403 on both services; another
+#              gets no connection or none that completes TLS; an ordinary caller's POST /reset 403 on both services; another
 #              identity's status-list PUT and token-store retire and acquire 403; a replayed request id
 #              answered from the ledger; an older generation 409
 #   4 closed   the status list gone: the acquisition is refused, the resource not reached
@@ -68,7 +68,7 @@ jti=urn:uuid:3c1e7f00-0000-4000-8000-000000000001
 status_uri=http://status-list.$mgmt.svc.cluster.local:8080/lists/participant.jwt
 # kind has no load balancer: the positive calls reach the runner by port-forward, on the pod's
 # loopback, which its sidecar does not intercept. The documentation range below is the one source the
-# sidecar admits on the public port, so every in-cluster caller of that port is refused by it.
+# chart admits on the public port, so no in-cluster caller of that port is in it.
 source_range=203.0.113.10/32
 images=(connector token-store participant protected-resource verification-service status-list seed-credential scenario-hooks)
 work="$(mktemp -d)"
@@ -649,10 +649,12 @@ expect() { # expect LABEL WANT-STATUS WANT-VALUE STEP ID GEN [VALUE]
   if [ "$code" = "$ws" ] && [ "$(value)" = "$wv" ]; then pass "$label: $code $(value)"; else fail "$label: $code $(tr -d '\n' < "$work/answer.json" 2>/dev/null | head -c 300)"; fi
 }
 # resource_requests: the protected resource's request records (served or refused); ERR when its log
-# cannot be read, so a failed read never passes as "no request".
+# cannot be read or does not hold the resource's own start line, so a failed or foreign read never passes
+# as "no request".
 resource_requests() {
   local log
   log=$(kubectl -n "$data" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null) || { echo ERR; return; }
+  printf '%s\n' "$log" | grep -q 'protected resource starting' || { echo ERR; return; }
   printf '%s\n' "$log" | grep -c -E 'protected resource request (completed|refused)' || true
 }
 unchanged() { [ "$1" != ERR ] && [ "$(resource_requests)" = "$1" ]; }
@@ -706,18 +708,22 @@ else
   fail "TLS 1.2 failed, but not with a protocol-version alert: $(grep -i -m1 error "$out/tls12.txt")"
 fi
 runner_ip=$(kubectl -n "$data" get pod -l app.kubernetes.io/name=scenario-hooks -o jsonpath='{.items[0].status.podIP}')
-# The intruder is outside the runner's source ranges. Either the runner's NetworkPolicy drops it before
-# TCP (no connection, a timeout: here, with no plane lane selecting the runner), or, where a plane lane
-# admits the connection (as on a zone), the runner's sidecar closes it before TLS. Either is a refusal;
-# an HTTP status or a TLS handshake is not.
+# The intruder is outside the runner's source ranges. Either no TCP connection is made (a timeout: here,
+# with no plane lane selecting the runner, the expected case), or the connection is accepted and then
+# closed before the TLS handshake completes (curl exits 35, 52 or 56 with its own error line and reports
+# no TLS completion, time_appconnect 0). Either is a
+# refusal; an HTTP status or a completed handshake is not. Which control refused it (NetworkPolicy or the
+# runner's sidecar) is not shown by this check: the admitted range is a documentation address no pod has,
+# so there is no same-path positive control.
 rc=0
-kubectl -n "$data" exec intruder -c curl -- curl -sk -m 10 -o /dev/null -w '%{http_code} %{time_connect}' -X POST \
+kubectl -n "$data" exec intruder -c curl -- curl -sSk -m 10 -o /dev/null -w '%{http_code} %{time_connect} %{time_appconnect}' -X POST \
   "https://$runner_ip:8443/steps/read-status" > "$work/intruder.txt" 2> "$work/intruder.err" || rc=$?
-read -r icode iconnect < "$work/intruder.txt" || true
+read -r icode iconnect iappconnect < "$work/intruder.txt" || true
 if [ "${icode:-}" = 000 ] && [ "$rc" = 28 ] && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t == 0)}'; then
-  pass "a $data pod outside the source range: no TCP connection, dropped by the runner's NetworkPolicy (curl timeout)"
-elif [ "${icode:-}" = 000 ] && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t > 0)}' && grep -q -i -E 'reset|SSL_ERROR_SYSCALL|unexpected eof|connection was closed' "$work/intruder.err"; then
-  pass "a $data pod outside the source range: TCP accepted, then closed by the runner's sidecar before TLS (connect ${iconnect}s)"
+  pass "a $data pod outside the source range: no TCP connection within 10 s (curl timeout)"
+elif [ "${icode:-}" = 000 ] && { [ "$rc" = 35 ] || [ "$rc" = 52 ] || [ "$rc" = 56 ]; } && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t > 0)}' \
+    && awk -v t="${iappconnect:-x}" 'BEGIN{exit !(t == "0" || t == "0.000000")}' && grep -q -E "^curl: \($rc\)" "$work/intruder.err"; then
+  pass "a $data pod outside the source range: TCP accepted, then closed before the TLS handshake completed (curl exit $rc, connect ${iconnect}s)"
 else
   fail "intruder at the runner: rc=$rc code=${icode:-} connect=${iconnect:-} $(head -c 200 "$work/intruder.err")"
 fi
