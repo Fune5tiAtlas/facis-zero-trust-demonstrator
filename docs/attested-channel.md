@@ -278,6 +278,20 @@ later by publishing the root in TRAIN, or by sending it in the attestation respo
 peer sends still has to chain to an anchor the receiver already trusts, or it proves nothing. Neither
 is implemented yet.
 
+**How the row on the report's format is decided.** ZT-31's row is decided from the wire tests of the
+report, `TestMutualHandshake` (one binding at both ends), `TestHandshakeInEachMode`,
+`TestRelayedReportRefused` (a report bound to another session refused as a binding mismatch),
+`TestReportWithInvalidSignatureRefused`, `TestReportSignaturesVerifyWithOpenSSL` and
+`TestReportVerifiesFromBoundedInputs`, and from a record of the attested channel on the zones,
+captured by `scripts/verify-atls-gateway/zone-record.sh`: zone A's attested egress and zone B's
+attested ingress each recorded the channel as established after mutual attestation, over TLS 1.3,
+with the same channel binding, naming the other zone's gateway and the TRAIN entry that vouched for
+it. Refusals, of a broken signature and of a relayed report, are shown by the wire tests and are not
+induced on the zones. The report commits to the TLS exporter rather than carrying it, as the
+[specification changes](specifications.md) declare. The row stays pending until the attested channel
+runs on the zones and such a record is committed; its steps in `internal/bdd` are bound once the row
+is marked implemented.
+
 ### The verification result on the wire
 
 The handshake-complete message is CMC's own: `{"version":"1.2.0","success":…,"error":…}`, JSON. Its
@@ -315,7 +329,7 @@ In each case the peer sees the connection close without application data.
 
 These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
 ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 stays pending until the attested channel runs on the
-zones ([specification changes](specifications.md))
+zones, and is then decided as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md)).
 

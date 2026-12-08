@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/cucumber/godog"
@@ -33,6 +34,13 @@ import (
 //
 // and, where the record cannot show a message, by the same wire tests. A missing record fails the
 // scenario and is named; in the cluster dry run every step is skipped.
+//
+// ZT-31 is decided from the wire tests of the report and a record of the attested channel on the
+// zones, named by
+//
+//	BDD_ATLS_ZONE_RECORD  the --out directory of scripts/verify-atls-gateway/zone-record.sh
+//
+// Its steps are bound only once the row is implemented (registerReportFormatRow).
 const pkgATLS = "internal/atls"
 
 var (
@@ -43,6 +51,8 @@ var (
 	zt65Tests = []string{"TestClientModeOnTheWire"}
 	zt66Tests = []string{"TestModeOnTheWire", "TestHandshakeInEachMode"}
 	zt70Tests = []string{"TestRelayedReportRefused", "TestReportWithInvalidSignatureRefused", "TestMalformedResponseRejected"}
+	zt31Tests = []string{"TestMutualHandshake", "TestHandshakeInEachMode", "TestRelayedReportRefused", "TestReportWithInvalidSignatureRefused",
+		"TestReportSignaturesVerifyWithOpenSSL", "TestReportVerifiesFromBoundedInputs"}
 )
 
 // exact is a step pattern matching the Annex clause and nothing else: clauses hold "/", "(" and ".".
@@ -506,6 +516,7 @@ type channelRows struct {
 	servicesProof
 	gateway *gatewayRecord
 	tamper  *tamperRecord
+	zone    *zoneRecord
 	report  []string
 }
 
@@ -526,6 +537,16 @@ func (c *channelRows) loadTamper() error {
 	r, err := readTamperRecord(recordDir("BDD_ATLS_TAMPER_RECORD"))
 	c.tamper = r
 	c.report = append(c.report, "tamper record: "+recordDir("BDD_ATLS_TAMPER_RECORD"))
+	return err
+}
+
+func (c *channelRows) loadZone() error {
+	if c.dryRun {
+		return godog.ErrSkip
+	}
+	r, err := readZoneRecord(recordDir("BDD_ATLS_ZONE_RECORD"))
+	c.zone = r
+	c.report = append(c.report, "zone record: "+recordDir("BDD_ATLS_ZONE_RECORD"))
 	return err
 }
 
@@ -557,6 +578,58 @@ func (c *channelRows) decide(checks ...func() error) error {
 		err = werr
 	}
 	return err
+}
+
+// The clauses of ZT-31 (features/annex/annex-a.json, BDD-ZT-031).
+const (
+	zt31Given = "an attestation report received during the TLS handshake"
+	zt31When  = "the peer verifies it"
+	zt31Then  = "the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected."
+)
+
+// reportFormatSetUp, reportFormatTests and reportFormatDecide are the steps of ZT-31: set up and load
+// the zone record, run the wire tests of the report, decide from the tests and the record.
+func (c *channelRows) reportFormatSetUp() error {
+	if err := c.setUpWith("bdd-zt-031"); err != nil {
+		return err
+	}
+	return c.loadZone()
+}
+
+func (c *channelRows) reportFormatTests(cx context.Context) error {
+	return c.run(cx, pkgATLS, zt31Tests)
+}
+
+func (c *channelRows) reportFormatDecide() error {
+	return c.decide(func() error { return c.passed(zt31Tests...) }, func() error { return c.zone.channel() })
+}
+
+// stepRegistrar is the part of godog's ScenarioContext that registers a step.
+type stepRegistrar interface {
+	Step(expr, stepFunc interface{})
+}
+
+// implemented reports whether a row whose Given clause is given is bound by its own steps: the
+// generated pendingSteps (cmd/bddpack, from the row's status in features/annex/annex-a.json) holds
+// every clause of a pending row, matched there by the pending registration; a second registration
+// of the same clause would be ambiguous. Marking the row implemented and regenerating is the edit
+// that binds its steps.
+func implemented(pending []string, given string) bool {
+	return !slices.Contains(pending, exact(given))
+}
+
+// registerReportFormatRow registers the steps of ZT-31 once the row is implemented. After the flip
+// it is a cluster row: the wire tests passed, then the zone record shows one attested channel
+// between the zones with the same binding at both ends, TLS 1.3, each end naming the other zone's
+// gateway and its TRAIN entry. Refusals are shown by the wire tests (a relayed report, a broken
+// signature), never induced on the zones.
+func registerReportFormatRow(ctx stepRegistrar, c *channelRows, pending []string) {
+	if !implemented(pending, zt31Given) {
+		return
+	}
+	ctx.Step(exact(zt31Given), c.reportFormatSetUp)
+	ctx.Step(exact(zt31When), c.reportFormatTests)
+	ctx.Step(exact(zt31Then), c.reportFormatDecide)
 }
 
 func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
@@ -609,10 +682,12 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	ctx.Step(exact("the message is machine-readable and affirmative only after successful verification AND a failed verification never produces an affirmative result."),
 		func() error { return c.decide(passed(zt32Tests)) })
 
-	// ZT-31 stays pending until the attested channel runs on the zones (docs/specifications.md, "the
-	// zones joined by the attested channel"). Its wire tests stay in internal/atls and run there:
-	// TestMutualHandshake, TestHandshakeInEachMode, TestRelayedReportRefused,
-	// TestReportWithInvalidSignatureRefused.
+	// ZT-31: the report's signatures verify with OpenSSL alone, the receiver needs nothing besides
+	// the report, its trust root, TRAIN and its own session, one binding at both ends, a relayed
+	// report and a broken signature refused (the wire tests), and the attested channel recorded on
+	// the zones (BDD_ATLS_ZONE_RECORD). Its steps are bound once the row is marked implemented and
+	// the generated files regenerated; until then the pending registration matches its clauses.
+	registerReportFormatRow(ctx, c, pendingSteps)
 
 	// ZT-63: every gateway role started only on its zone's mock evidence verified against Git; that
 	// material carried mutually attested channels both ways; evidence that no longer matches the
