@@ -44,7 +44,7 @@ carried into its next update. A reading found after that package was submitted i
 carried into the next update of the package. A reading that FACIS declines is handled as a plan change
 under the written-agreement rule, not absorbed into the implementation.
 
-Eleven readings postdate that package and are not yet part of a submitted one: the CI workflow reading,
+Fourteen readings postdate that package and are not yet part of a submitted one: the CI workflow reading,
 added when the first Go module arrived; the reuse of the attestation component's own report format for
 the mock attestation; the channel binding the report actually carries; the placement of the expected
 launch digest in the trust list; the meshed namespaces' opening to istiod's xDS port under ZT-55,
@@ -52,9 +52,16 @@ and the network-layer-only denial of the unmeshed management-plane destinations 
 requirement, both awaiting the approval of the Technical Design Authority and the Project Leader; the manual
 unseal of OpenBao after a restart outside the lifecycle, read against the "zero manual intervention"
 rule; the IONOS cluster's mesh and SPIRE left to separate work, agreed with the Project Leader on
-2026-10-27; the contingency transport of the observability export until the CUG; and ZT-27's logs
-criterion read as the export of the logs to files; and zone A's entry reading the TRAIN trust list by one
-address, an edge hop beside the attested gateway's two, awaiting the project lead's approval. They are declared here so that they are not
+2026-10-27; the contingency transport of the observability export until the CUG; ZT-27's logs
+criterion read as the export of the logs to files; the TRAIN DNS zone signed from its first start, its
+DS published at the parent only after key persistence and a working re-sign job are proven on the
+deployed zone manager; the inter-zone application traffic carried as TLS over public transit, not over
+the attested channel, until the composition is installed on the zones at the rollout; zone A's entry
+reading the TRAIN trust list by one address, an edge hop beside the attested gateway's two, awaiting
+the project lead's approval; and the attestation report's metadata trust root taken from the
+receiver's configuration, neither TRAIN nor the response, approved by the project lead on 8 December
+2026 and closed later by publishing the root in TRAIN or sending it in the response. They are declared
+here so that they are not
 mistaken for omissions.
 
 One further reading was declared on 8 December 2026 by decision of the project lead and is carried into
