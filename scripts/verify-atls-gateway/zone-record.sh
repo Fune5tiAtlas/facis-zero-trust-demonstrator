@@ -1,0 +1,131 @@
+#!/usr/bin/env bash
+# The record of the attested channel on the zones: the decision lines of zone A's attested egress and
+# zone B's attested ingress, read from the gateways' logs, and the image each zone's attested gateway
+# runs, with the verdict on one condition: one channel recorded at both ends as established after
+# mutual attestation, TLS 1.3, with the same channel binding, each end naming the other zone's gateway
+# and the TRAIN entry that vouched for it. That is the rollout's pass condition
+# (docs/environments/osc.md) and the one internal/bdd decides the attestation report's row from.
+#
+# Reads only: `kubectl get` and `kubectl logs`, nothing in a zone is changed. The gateways'
+# namespaces and identities come from the zone files (deployment/helm/ztd/zones/zone-a.yaml and
+# zone-b.yaml: atlsGateway.namespace, zone.trustDomain), never from the zones.
+#
+#   ZONE_A_CONTEXT=<context> ZONE_B_CONTEXT=<context> scripts/verify-atls-gateway/zone-record.sh --out DIR
+#
+# Environment: ZONE_A_CONTEXT and ZONE_B_CONTEXT (required, no default: the kubectl contexts of the
+# two zones; KUBECONFIG as usual). Writes into --out: decisions-a-egress.jsonl and
+# decisions-b-ingress.jsonl (the decision lines, one JSON object per line: an established decision
+# whole, any other decision with its role, decision and reason only, so a refusal's peer and detail,
+# which can name an address, are left out), environment.json (the proof's name, start and end, the
+# CMC version of go.mod, each zone's attested gateway image digest, the count of failures) and
+# verdict.txt (one PASS or FAIL line per check, then the verdict). A kept line that holds an IP
+# address is not written: it is a FAIL naming the field. Needs kubectl, jq, python3 with PyYAML.
+# Exit status: the number of failed checks; 64 on a usage error, before any request.
+set -euo pipefail
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+out=""
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out) out=${2:-}; shift 2 || shift ;;
+    *) echo "zone-record: unknown argument $1" >&2; exit 64 ;;
+  esac
+done
+[ -n "$out" ] || { echo 'zone-record: --out <dir> is required' >&2; exit 64; }
+for v in ZONE_A_CONTEXT ZONE_B_CONTEXT; do
+  [ -n "${!v:-}" ] || { echo "zone-record: $v names the kubectl context of zone ${v:5:1}; it is required and has no default" >&2; exit 64; }
+done
+for tool in kubectl jq python3; do
+  command -v "$tool" >/dev/null || { echo "zone-record: $tool is required" >&2; exit 64; }
+done
+
+# The gateway's namespace and identity of each zone, from its zone file.
+zone_facts() {
+  python3 - "$root/deployment/helm/ztd/zones/zone-$1.yaml" <<'PY'
+import sys, yaml
+z = yaml.safe_load(open(sys.argv[1]))
+print(z["atlsGateway"]["namespace"], "spiffe://%s/gateway" % z["zone"]["trustDomain"])
+PY
+}
+read -r ns_a id_a < <(zone_facts a)
+read -r ns_b id_b < <(zone_facts b)
+cmc_version=$(awk '$1 == "github.com/Fraunhofer-AISEC/cmc" {print $2}' "$root/go.mod")
+
+mkdir -p "$out"
+: >"$out/verdict.txt"
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+failures=0
+pass() { echo "PASS  $*" | tee -a "$out/verdict.txt"; }
+fail() { echo "FAIL  $*" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); }
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+# An IPv4 address, or two colons with only hex digits between (an IPv6 address); field values only.
+ip_re='(^|[^0-9.])((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])($|[^0-9.])|(^|[^0-9A-Za-z])[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:'
+
+# image ZONE CONTEXT NAMESPACE: the one image digest the zone's attested gateway pods run.
+image() {
+  local digests
+  digests=$(kubectl --context "$2" -n "$3" get pods -l app.kubernetes.io/name=atls-gateway -o json |
+    jq -r '[.items[].status.containerStatuses[]? | select(.name == "atls-gateway") | .imageID | capture("(?<d>sha256:[0-9a-f]{64})").d] | unique | .[]')
+  if [ "$(printf '%s\n' "$digests" | grep -c .)" -eq 1 ]; then
+    pass "zone $1: the attested gateway's pods run one image, $digests"
+    echo "$digests" >"$work/image-$1"
+  else
+    fail "zone $1: the attested gateway's pods run $(printf '%s\n' "$digests" | grep -c .) images, expected one"
+    : >"$work/image-$1"
+  fi
+}
+
+# decisions ZONE CONTEXT NAMESPACE ROLE: the role's decision lines, as verify.sh reads them, kept as
+# the header says; a kept line holding an address is a FAIL and is not written.
+decisions() {
+  local z=$1 ctx=$2 ns=$3 role=$4 file="$out/decisions-$1-$4.jsonl"
+  kubectl --context "$ctx" -n "$ns" logs -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=$role" \
+    -c atls-gateway --tail=-1 --max-log-requests=20 | grep '^{' >"$work/raw-$z-$role" || true
+  jq -cR --arg re "$ip_re" 'fromjson? | select(type == "object")
+    | (if .decision == "established" then . else {role, decision, reason} end)
+    | {line: ., ip: [paths(strings) as $p | select(getpath($p) | test($re)) | $p | map(tostring) | join(".")]}' \
+    "$work/raw-$z-$role" >"$work/kept-$z-$role"
+  jq -c 'select(.ip == []) | .line' "$work/kept-$z-$role" >"$file"
+  while IFS= read -r hit; do
+    fail "zone ${z^^} $role: a kept decision ($hit; the line is not written"
+  done < <(jq -r 'select(.ip != []) | "\(.line.decision)) holds an IP address in \(.ip | join(", "))"' "$work/kept-$z-$role")
+  local n
+  n=$(grep -c . "$file" || true)
+  if [ "$n" -gt 0 ]; then
+    pass "zone ${z^^} $role: $n decision line(s) recorded, $(jq -c 'select(.decision == "established")' "$file" | grep -c . || true) established"
+  else
+    fail "zone ${z^^} $role: no decision line in the gateway's log"
+  fi
+}
+
+image A "$ZONE_A_CONTEXT" "$ns_a"
+image B "$ZONE_B_CONTEXT" "$ns_b"
+decisions a "$ZONE_A_CONTEXT" "$ns_a" egress
+decisions b "$ZONE_B_CONTEXT" "$ns_b" ingress
+
+# The pass condition: a binding established at both ends with everything the row rests on.
+binding=$(jq -rn --slurpfile a "$out/decisions-a-egress.jsonl" --slurpfile b "$out/decisions-b-ingress.jsonl" \
+  --arg peer_a "$id_b" --arg peer_b "$id_a" '
+  def channel($peer): select(.decision == "established" and .reason == "mutual_attestation" and .tlsVersion == 772
+    and .peer == $peer and (.binding | type == "string" and test("^[0-9a-f]{64}$"))
+    and (.train | type == "object" and ((.entryUUID // "") != ""))) | .binding;
+  [$a[] | channel($peer_a)] as $at | [$b[] | channel($peer_b)] as $bt
+  | [$at[] | select(. as $x | $bt | index($x))] | first // empty')
+if [ -n "$binding" ]; then
+  pass "one channel from zone A's egress to zone B's ingress: established after mutual attestation, TLS 1.3, binding $binding at both ends, each end naming the other zone's gateway and the TRAIN entry that vouched for it"
+else
+  fail "no channel with the same binding at zone A's egress and zone B's ingress, established after mutual attestation over TLS 1.3 with the other zone's gateway and a TRAIN entry"
+fi
+
+jq -n --arg started "$started" --arg ended "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg cmc "$cmc_version" \
+  --arg a "$(cat "$work/image-A")" --arg b "$(cat "$work/image-B")" --argjson failures "$failures" \
+  '{proof: "attested-channel-zones", started: $started, ended: $ended, cmc_version: $cmc,
+    images: {"zone-a": $a, "zone-b": $b}, failures: $failures}' >"$out/environment.json"
+echo
+if [ "$failures" -eq 0 ]; then
+  echo "verdict: all checks passed" | tee -a "$out/verdict.txt"
+else
+  echo "verdict: $failures check(s) failed" | tee -a "$out/verdict.txt"
+fi
+exit "$failures"
