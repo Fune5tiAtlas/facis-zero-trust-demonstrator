@@ -84,11 +84,12 @@ The deny is needed because Kubernetes policies only add: in a plane namespace th
 tunnel's own NetworkPolicy cannot take that back. A deny rule of Cilium goes before every allow, Kubernetes
 policies included. It selects the gateway's pods, names that port alone, admits nothing, and leaves the
 application port to `allow-intra-plane` and the mesh as before. It reaches the pods of the gateway's
-namespace; from another namespace, an address or the host no rule admits to the port (the namespace's
+namespace; from another namespace or an address no rule admits to the port (the namespace's
 default deny), and the route check fails a render in which one does. The tunnel therefore needs Cilium, as
 every meshed zone does (the umbrella refuses a mesh without it). Whether a pod lacking the label counts as
 not carrying its value is Cilium's reading of `NotIn`, measured by the kind proof
-(`tunnel-port-network-layer`); the mesh layer by `tunnel-port-mesh-layer`.
+(`tunnel-port-network-layer`, with a pod of another value and a pod without the label); the mesh layer by
+`tunnel-port-mesh-layer`.
 
 The chart refuses the tunnel without `egress.channel.enabled`, with an authority that is not exactly one
 `host:port` (a list, a second authority, a wildcard), with a port equal to `egress.port`, without a caller,

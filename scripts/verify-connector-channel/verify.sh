@@ -71,9 +71,10 @@
 #                            records giving the cause; the TLS 1.2 stand-in answers a TLS 1.2 client)
 #   public-entry-limits      through the tunnel, with the listed certificate, another path and a POST are
 #                            refused 404 by the stand-in and recorded there
-#   tunnel-port-network-layer  a meshed pod with zone A's entry's account but not its labels gets no answer at
-#                            the zone gateway's tunnel port and leaves no record there: the mesh rule admits
-#                            its identity and allow-intra-plane its pod, so the CNI's deny of the port
+#   tunnel-port-network-layer  a meshed pod with zone A's entry's account but not its labels (another value
+#                            of the name label, then no name label at all) gets no answer at the zone
+#                            gateway's tunnel port and leaves no record there: the mesh rule admits its
+#                            identity and allow-intra-plane its pod, so the CNI's deny of the port
 #                            (ztd-connector-gateway-tunnel-others) refused it; a pod like the entry is answered
 #   tunnel-port-mesh-layer   a meshed pod with zone A's entry's labels but another account gets no answer and
 #                            leaves no record there: the network admits its labels, and the zone gateway's
@@ -155,7 +156,7 @@ cleanup() {
   "$ez" -n "$ens" delete networkpolicy ztd-probe-to-entry ztd-probe-into-entry --ignore-not-found >/dev/null 2>&1
   "$cz" -n "$cns" delete networkpolicy ztd-probe-backend-to-egress ztd-probe-backend-into-egress --ignore-not-found >/dev/null 2>&1
   if [ "$direction" = b-a ]; then
-    a -n ztd-data delete pod ztd-entry-probe ztd-gwid-probe ztd-tunnel-account-probe ztd-tunnel-label-probe \
+    a -n ztd-data delete pod ztd-entry-probe ztd-gwid-probe ztd-tunnel-account-probe ztd-tunnel-unnamed-probe ztd-tunnel-label-probe \
       ztd-listed-probe ztd-unlisted-probe --ignore-not-found --wait=false >/dev/null 2>&1
     a -n ztd-data delete configmap ztd-probe-public-ca --ignore-not-found >/dev/null 2>&1
     b -n ztd-train delete pod ztd-reader-tls12 ztd-reader-http-list ztd-tls12-control --ignore-not-found --wait=false >/dev/null 2>&1
@@ -479,7 +480,9 @@ impostor_out=$("$cz" -n "$cns" run ztd-impostor --rm -i --restart=Never --quiet 
 sleep 3
 after=$(attested "$ez" "$ens" ingress "$started" | jq -c 'select(.decision == "refused")' | wc -l | tr -d ' ')
 echo "impostor with the zone gateway's account -> zone $EZ's attested ingress: ${impostor_out//$PEER_ADDRESS/<peer>}" >>"$EVID/calls.txt"
-# Each zone gateway in the channel mode renders three network policies (-callers, -channel, -dns).
+# Each zone gateway in the channel mode renders three network policies (-callers, -channel, -dns), and one
+# with the trust-list tunnel two more (-tunnel, and the deny -tunnel-others, which names pods of the
+# namespace by label: no address, no account).
 [ "$(jq length <<<"$policies")" -ge $((3 * ${#gateways[@]})) ] && [ -z "$addressed" ] && [ -z "$by_account" ] \
   && [[ "$impostor_out" == *"status=000"* ]] && [ "$after" = "$before" ]
 check $? "no-lane-out: no policy of the zone gateways names an address or selects their accounts out of the cluster, and a pod with the zone gateway's account and labels does not reach zone $EZ's attested ingress" \
@@ -963,6 +966,8 @@ EOF
   #   network: the entry's account ztd-edge, not its labels. The mesh rule admits that identity and
   #     allow-intra-plane admits every pod of the namespace to every port, so the one rule that refuses it is the
   #     CNI's deny of the port to the pods lacking the entry's label (ztd-connector-gateway-tunnel-others).
+  #     Two probes, since the deny selects by NotIn: one carries another value of the entry's name label, one
+  #     carries no name label at all (a pod without the key must count as not carrying the value).
   #   mesh: the entry's labels, the account default. The network rules admit those labels (the deny spares
   #     them), so the zone gateway's sidecar refuses the identity, and records the denial.
   # Each check has its own control: the pod like the entry (its account and its labels), the same request with
@@ -972,14 +977,15 @@ EOF
   # gateway_log CONTAINER SINCE: a container's lines of the zone gateway's own pods (the probes that carry its
   # labels left out).
   gateway_log() { a -n ztd-data logs -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' -c "$1" --since-time="$2" --tail=-1 2>/dev/null | grep '^{' || true; }
-  # tunnel_probe NAME ACCOUNT NAME-LABEL: sets tp_up (1 when its containers run) and tp_meshed (their names).
+  # tunnel_probe NAME ACCOUNT LABEL: a probe pod with LABEL (key: value) beside the probe's own labels; sets
+  # tp_up (1 when its containers run) and tp_meshed (their names).
   tunnel_probe() {
     a -n ztd-data apply -f - >/dev/null 2>&1 <<EOF
 apiVersion: v1
 kind: Pod
 metadata:
   name: $1
-  labels: {app.kubernetes.io/name: $3, ztd.facis.io/probe: tunnel-port, spiffe.io/spire-managed-identity: "true"}
+  labels: {$3, ztd.facis.io/probe: tunnel-port, spiffe.io/spire-managed-identity: "true"}
   annotations: {sidecar.istio.io/nativeSidecar: "true"}
 spec:
   restartPolicy: Never
@@ -1007,7 +1013,7 @@ EOF
   # refused_denial ACCOUNT SINCE: the denials of that account's identity the zone gateway's sidecar recorded.
   refused_denial() { gateway_log istio-proxy "$2" | jq -c --arg s "/ns/ztd-data/sa/$1" \
     'select(((.source // "") | endswith($s)) and (((.detail // "") + " " + (.termination // "")) | test("rbac_access_denied")))' 2>/dev/null || true; }
-  # one_layer NAME ACCOUNT NAME-LABEL: runs the probe pod and the control; sets ol_since, ol_probe, ol_probe_rec,
+  # one_layer NAME ACCOUNT LABEL: runs the probe pod and the control; sets ol_since, ol_probe, ol_probe_rec,
   # ol_control, ol_control_rec, ol_meshed, ol_up.
   one_layer() {
     local n c
@@ -1024,19 +1030,31 @@ EOF
   deny_policy=$(a -n ztd-data get ciliumnetworkpolicy ztd-connector-gateway-tunnel-others -o json 2>/dev/null \
     | jq -c '{endpointSelector: .spec.endpointSelector, ingressDeny: .spec.ingressDeny}' 2>/dev/null)
   intra_plane=$(a -n ztd-data get networkpolicy allow-intra-plane -o json 2>/dev/null | jq -c '.spec.ingress' 2>/dev/null)
-  one_layer ztd-tunnel-account-probe ztd-edge ztd-tunnel-probe
-  # The mesh layer saw nothing of it: no denial of the entry's identity at the zone gateway's sidecar.
-  net_denials=$(refused_denial ztd-edge "$ol_since" | grep -c . || true)
-  a -n ztd-data delete pod ztd-tunnel-account-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
-  net_detail="live deny ${deny_policy:-none}; allow-intra-plane of ztd-data, ingress ${intra_plane:-none}; probe (account ztd-edge, label ztd-tunnel-probe, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denials of sa/ztd-edge at the zone gateway's sidecar $net_denials; control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
+  # network_probe NAME LABEL WHAT: one probe with the entry's account and LABEL; sets np_ok (1 when the probe
+  # was refused before the mesh layer and its control was answered) and appends to net_detail.
+  network_probe() {
+    local denials
+    one_layer "$1" ztd-edge "$2"
+    # The mesh layer saw nothing of it: no denial of the entry's identity at the zone gateway's sidecar.
+    denials=$(refused_denial ztd-edge "$ol_since" | grep -c . || true)
+    a -n ztd-data delete pod "$1" --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
+    net_detail+="; probe with $3 (account ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denials of sa/ztd-edge at the zone gateway's sidecar $denials, its control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
+    np_ok=0
+    [ "$ol_up" = 1 ] && [[ "$ol_meshed" == *istio-proxy* ]] && reached "$ol_control" "$ol_control_rec" \
+      && [[ "$ol_probe" == "connect=000 "* ]] && [ -z "$ol_probe_rec" ] && [ "$denials" = 0 ] && np_ok=1
+  }
+  net_detail="live deny ${deny_policy:-none}; allow-intra-plane of ztd-data, ingress ${intra_plane:-none}"
+  network_probe ztd-tunnel-account-probe "app.kubernetes.io/name: ztd-tunnel-probe" "another value of the entry's name label"
+  other_value_ok=$np_ok
+  network_probe ztd-tunnel-unnamed-probe "app.kubernetes.io/component: ztd-tunnel-probe" "no name label"
+  no_key_ok=$np_ok
   echo "tunnel-port-network-layer: $net_detail" >>"$EVID/calls.txt"
   jq -e '.ingressDeny | length >= 1' <<<"${deny_policy:-{\}}" >/dev/null 2>&1 && jq -e 'length >= 1' <<<"${intra_plane:-[]}" >/dev/null 2>&1 \
-    && [ "$ol_up" = 1 ] && [[ "$ol_meshed" == *istio-proxy* ]] && reached "$ol_control" "$ol_control_rec" \
-    && [[ "$ol_probe" == "connect=000 "* ]] && [ -z "$ol_probe_rec" ] && [ "$net_denials" = 0 ]
-  check $? "tunnel-port-network-layer: beside allow-intra-plane, a meshed pod with zone A's entry's account but not its labels gets no answer at the zone gateway's tunnel port, leaves no record at its listener and no denial at its sidecar (the mesh rule admits the account: the CNI's deny refused the pod); the pod like the entry is answered there" \
+    && [ "$other_value_ok" = 1 ] && [ "$no_key_ok" = 1 ]
+  check $? "tunnel-port-network-layer: beside allow-intra-plane, a meshed pod with zone A's entry's account but not its labels (another value of its name label; no name label at all) gets no answer at the zone gateway's tunnel port, leaves no record at its listener and no denial at its sidecar (the mesh rule admits the account: the CNI's deny refused the pod); the pod like the entry is answered there" \
     "$net_detail"
 
-  one_layer ztd-tunnel-label-probe default ztd-edge
+  one_layer ztd-tunnel-label-probe default "app.kubernetes.io/name: ztd-edge"
   mesh_denial=$(refused_denial default "$ol_since" | tail -1)
   a -n ztd-data delete pod ztd-tunnel-label-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
   mesh_detail="probe (account default, label ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denial at the zone gateway's sidecar ${mesh_denial:-none}; control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
