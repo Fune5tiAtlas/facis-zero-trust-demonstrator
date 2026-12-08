@@ -17,4 +17,9 @@ read-status x2 gen=3 value= -> 401 {"step":"read-status","error":{"code":"HOOK-U
 reset-resource x3 gen=3 value= -> 200 {"requestId":"x3","step":"reset-resource","value":{"seedVersion":"v1","status":"reset"}}
 reset-resource x3 gen=3 value= -> 200 {"step": "reset-resource", "value": {"status": "reset", "seedVersion": "v1"}, "requestId": "x3"}
 read-status x4 gen=1 value= -> 409 {"requestId":"x4","step":"read-status","error":{"code":"HOOK-STALE-GENERATION","detail":"generation older than the newest seen"}}
+retire-fixture-token z0 gen=4 value="participant-reader" -> 200 {"requestId":"z0","step":"retire-fixture-token","value":true}
 acquire-route z1 gen=4 value= -> 200 {"requestId":"z1","step":"acquire-route","value":{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}}
+read-status z2 gen=4 value= -> 502 {"requestId":"z2","step":"read-status","error":{"code":"HOOK-STEP-FAILED","detail":"the status list does not verify: statuslist: list unavailable: signature not verified with a key of the issuer"}}
+retire-fixture-token z3 gen=4 value="participant-reader" -> 200 {"requestId":"z3","step":"retire-fixture-token","value":true}
+acquire-route z4 gen=4 value= -> 200 {"requestId":"z4","step":"acquire-route","value":{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}}
+read-status z5 gen=4 value= -> 200 {"requestId":"z5","step":"read-status","value":0}

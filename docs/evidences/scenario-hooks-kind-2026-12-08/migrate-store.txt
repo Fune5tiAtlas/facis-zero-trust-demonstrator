@@ -1,7 +1,7 @@
-{"time":"2026-12-07T16:20:09.178925836Z","level":"INFO","msg":"migration applied","version":1,"name":"initial"}
-{"time":"2026-12-07T16:20:09.178978461Z","level":"INFO","msg":"migration applied","version":2,"name":"replay_epoch"}
-{"time":"2026-12-07T16:20:09.17898042Z","level":"INFO","msg":"migration applied","version":3,"name":"verified_presentation"}
-{"time":"2026-12-07T16:20:09.178981753Z","level":"INFO","msg":"migration applied","version":4,"name":"one_live_token_per_route"}
-{"time":"2026-12-07T16:20:09.178983128Z","level":"INFO","msg":"migration applied","version":5,"name":"one_active_signing_key_per_key"}
-{"time":"2026-12-07T16:20:09.178984378Z","level":"INFO","msg":"migration applied","version":6,"name":"route_generation"}
-{"time":"2026-12-07T16:20:09.17951667Z","level":"INFO","msg":"schema is current","version":6,"applied_now":6}
+{"time":"2026-12-08T11:53:46.831472878Z","level":"INFO","msg":"migration applied","version":1,"name":"initial"}
+{"time":"2026-12-08T11:53:46.831525586Z","level":"INFO","msg":"migration applied","version":2,"name":"replay_epoch"}
+{"time":"2026-12-08T11:53:46.831527711Z","level":"INFO","msg":"migration applied","version":3,"name":"verified_presentation"}
+{"time":"2026-12-08T11:53:46.831529044Z","level":"INFO","msg":"migration applied","version":4,"name":"one_live_token_per_route"}
+{"time":"2026-12-08T11:53:46.831530336Z","level":"INFO","msg":"migration applied","version":5,"name":"one_active_signing_key_per_key"}
+{"time":"2026-12-08T11:53:46.831531586Z","level":"INFO","msg":"migration applied","version":6,"name":"route_generation"}
+{"time":"2026-12-08T11:53:46.832042794Z","level":"INFO","msg":"schema is current","version":6,"applied_now":6}

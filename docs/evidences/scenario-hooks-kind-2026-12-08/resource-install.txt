@@ -1,5 +1,5 @@
 NAME: ztd-resource
-LAST DEPLOYED: Mon Dec  7 15:20:54 2026
+LAST DEPLOYED: Tue Dec  8 10:54:31 2026
 NAMESPACE: ztd-data
 STATUS: deployed
 REVISION: 1

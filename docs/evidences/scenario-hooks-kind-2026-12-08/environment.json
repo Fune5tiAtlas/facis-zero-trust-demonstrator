@@ -1,18 +1,18 @@
 {
-  "commit": "6dd4d21e629d61eb84a10b5afa7e2460e2cf20d9",
-  "dirty_paths": 2,
+  "commit": "4ca148f9fa131fd29d34d83fe41d94dd7c0e223e",
+  "dirty_paths": 1,
   "kind_node": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
   "istio": "1.31.1",
   "postgres": "postgres:16.10-alpine@sha256:029660641a0cfc575b14f336ba448fb8a75fd595d42e1fa316b9fb4378742297",
   "openbao": "openbao/openbao:2.7.0@sha256:71156a1c6623a5fa3f5e61b0c6a8ead0faf0df29a778339188443551995d1315",
   "images": {
-    "connector": "sha256:77a74503b6fd92f57ce394b9f6de3106e1fe7f36f78fe71e197bdabb7fb39487",
-    "token-store": "sha256:7ab6059d2659de8f1d0275d3546bfb0be7b3a9230a15bc6f1fa6922b074c66a8",
-    "participant": "sha256:b9cf850a1bbf17898d089eeda3e486d3597089e22803473bff3c6571e9d6e934",
-    "protected-resource": "sha256:775953e6588e622cc8cc6f08df0efc800b9c7cd6f5b137aab3ab2c23756628e3",
-    "verification-service": "sha256:c068fb20a8fadc821db1703daddff027c0dcd9bef081e5d3addfd10b286033d7",
-    "status-list": "sha256:504eb31169416d64e450b4cbee509df30beadf24d6d983b4b0ee8bdb4b7e7645",
-    "seed-credential": "sha256:b4db4087e0a970a828d4617e1a354d7abc1f9936a3d018e2f66c31df55287a81",
-    "scenario-hooks": "sha256:48de5079631f232c5f6e64bf1cff9e47abac58046dcdd8831ceb3a905521228a"
+    "connector": "sha256:9f102e10e21223d6e12a42669b9d1901483d1f18ab088c56a3d22794de66678a",
+    "token-store": "sha256:bb97be18a0c20b7bf9ca35fe35c16ce3ceb54988edc2ea88e4e47da75220da58",
+    "participant": "sha256:cc4f8e9d32b8cb46cee8f62614697ed4d0e78663062b3b1f47140c936a089b9b",
+    "protected-resource": "sha256:dd388a04a36d6b15fd0590d85a82305ce6d556508e9d7fd15c0743ed177f58d0",
+    "verification-service": "sha256:bb8076538cea85086ad6eb9b1916793221aeb4470e788e22b9654bf2264f0155",
+    "status-list": "sha256:7a7e3642be4610c33fd4216f8ce6f79519772c461508dd19e1391a9647e559b0",
+    "seed-credential": "sha256:408763f20e0d89399f772322dfce034f720dd1d975adcd027555c5c314d297a0",
+    "scenario-hooks": "sha256:4adb3b66ba7e613818c3b9df78cfe12fa608c4341db0e77c2d07b81c2b9e7243"
   }
 }
