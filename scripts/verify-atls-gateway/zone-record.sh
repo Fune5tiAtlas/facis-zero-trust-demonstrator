@@ -15,14 +15,18 @@
 # Environment: ZONE_A_CONTEXT and ZONE_B_CONTEXT (required, no default: the kubectl contexts of the
 # two zones; KUBECONFIG as usual). Writes into --out: decisions-a-egress.jsonl and
 # decisions-b-ingress.jsonl (the decision lines, one JSON object per line: an established decision
-# with the fields of connectorgateway.Event only, its train block with those of TrainRecord only, any
-# other field left out; any other decision with its role, decision and reason only, so a refusal's
+# with the fields of connectorgateway.Event only, its train block with those of TrainRecord only, each
+# only when its value has the type the event gives it, any other field left out; any other decision
+# with its role, decision and reason only, each only as a string, so a refusal's
 # peer and detail, which can name an address, are left out), environment.json (the proof's name,
 # start and end, the CMC version of go.mod, each zone's attested gateway image digest, the count of
 # failures) and verdict.txt (one PASS or FAIL line per check, then the verdict). A kept line that
 # holds an IP address (dotted, also zero-padded or followed by a dot, or a whole address as one
 # decimal or 0x hex number) or a URL with credentials or a query is not written: it is a FAIL naming
-# the line's number and the field, never the value. Needs kubectl, jq, python3 with PyYAML.
+# the line's number and the field, never the value. The number counts the role's JSON lines (those of
+# the logs that start with "{", in the order kubectl prints them), not every line of the logs. Not
+# caught: the shortened IPv4 forms of two or three parts (a.b, a.b.c, also before a port), a hex
+# address without 0x, and a token in a URL's path or fragment. Needs kubectl, jq, python3 with PyYAML.
 # Exit status: the number of failed checks; 64 on a usage error, before any request.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -90,14 +94,19 @@ decisions() {
   local z=$1 ctx=$2 ns=$3 role=$4 file="$out/decisions-$1-$4.jsonl"
   kubectl --context "$ctx" -n "$ns" logs -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=$role" \
     -c atls-gateway --tail=-1 --max-log-requests=20 | grep '^{' >"$work/raw-$z-$role" || true
-  # The kept fields are those of connectorgateway.Event and TrainRecord, so every key is a known name
-  # and a FAIL can name the field without echoing what the log wrote.
-  jq -cR --arg re "$ip_re" --arg cred "$cred_re" 'fromjson? | select(type == "object")
+  # The kept fields are those of connectorgateway.Event and TrainRecord, each with the JSON type its Go
+  # field has, so every key of a kept line is a known name, no kept value but train holds a key, and a
+  # FAIL can name the field without echoing what the log wrote.
+  jq -cR --arg re "$ip_re" --arg cred "$cred_re" '
+    def typed($t): with_entries(select(.value != null and (.value | type) == $t[.key]));
+    fromjson? | select(type == "object")
     | (if .decision == "established" then
         {role, decision, reason, peer, binding, tlsVersion, code, detail,
-         train: (.train | if type == "object" then {entryUUID, trustList, expectedCount, fromCache} | with_entries(select(.value != null)) else . end)}
-        | with_entries(select(.value != null))
-      else {role, decision, reason} end)
+         train: (.train | if type == "object" then {entryUUID, trustList, expectedCount, fromCache}
+           | typed({entryUUID: "string", trustList: "string", expectedCount: "number", fromCache: "boolean"}) else null end)}
+        | typed({role: "string", decision: "string", reason: "string", peer: "string", binding: "string",
+            tlsVersion: "number", code: "string", detail: "string", train: "object"})
+      else {role, decision, reason} | typed({role: "string", decision: "string", reason: "string"}) end)
     | {line: .,
        ip: [paths(strings) as $p | select(getpath($p) | test($re)) | $p | map(tostring) | join(".")],
        cred: [paths(strings) as $p | select(getpath($p) | test($cred)) | $p | map(tostring) | join(".")]}' \

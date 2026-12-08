@@ -16,9 +16,12 @@
 #     TrainRecord's): recorded without them;
 #   - an address followed by a dot, under nip.io, zero-padded, as one decimal or as one hex number: a
 #     FAIL line each, and none of them in the record;
-#   - an address in the decision field: a FAIL line that does not print it, and it is not in the record.
+#   - an address in the decision field: a FAIL line that does not print it, and it is not in the record;
+#   - an established line whose peer is an object with an address as a key and whose train is an
+#     array: recorded without them, and no address in the record.
 # The canned digests and bindings are a made-up repeated hex pattern, the trust list's host a name
-# under .example, and the addresses from the documentation ranges.
+# under .example, and the addresses from the documentation ranges (also written zero-padded, as one
+# decimal number or in hex).
 #
 #   scripts/verify-atls-gateway/zone-record_test.sh
 #   UPDATE_FIXTURE=1 scripts/verify-atls-gateway/zone-record_test.sh   # rewrites the fixture from the matching case
@@ -216,7 +219,8 @@ elif [ "$(jq -c 'select(.binding == "'"$other"'") | [keys, (.train | keys)]' "$w
 else ok "fields beyond the gateway's event are left out"; fi
 
 # Address forms the dotted-quad pattern alone would miss.
-for form in 'dial 10.1.2.3.' 'gw.10.1.2.4.nip.io' 'dial 010.001.002.005' 'dial 167772166' 'dial 0x0a010207'; do
+# 3405803782 is 203.0.113.6 as one number, 0xc0000207 is 192.0.2.7.
+for form in 'dial 192.0.2.3.' 'gw.198.51.100.4.nip.io' 'dial 192.000.002.005' 'dial 3405803782' 'dial 0xc0000207'; do
   canned form "$bind" "$bind" "$list" \
     '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":772,"detail":"'"$form"'"}'
   record form
@@ -236,6 +240,17 @@ elif ! grep -q '^FAIL  zone A egress: kept decision line 4 holds an IP address i
 elif inrecord "$work/decision/out" 203.0.113.9 || grep -qF 203.0.113.9 "$work/log"; then
   fail "an address in the decision field fails" "the address is in the record or the output"
 else ok "an address in the decision field fails without printing it"; fi
+
+# Fields with a shape the event's type cannot have.
+canned shape "$bind" "$bind" "$list" \
+  '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":{"192.0.2.77 k":"198.51.100.77"},"binding":"'"$other"'","tlsVersion":772,"train":["host 203.0.113.79"]}'
+record shape
+if [ "$got" != 0 ]; then fail "fields of another shape are left out" "exit $got"
+elif inrecord "$work/shape/out" 192.0.2.77 || inrecord "$work/shape/out" 198.51.100.77 || inrecord "$work/shape/out" 203.0.113.79; then
+  fail "fields of another shape are left out" "an address is in the record"
+elif [ "$(jq -c 'select(.binding == "'"$other"'") | keys' "$work/shape/out/decisions-a-egress.jsonl")" != '["binding","decision","reason","role","tlsVersion"]' ]; then
+  fail "fields of another shape are left out" "the line is not recorded without them"
+else ok "fields of another shape are left out"; fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
 echo "every case passed"

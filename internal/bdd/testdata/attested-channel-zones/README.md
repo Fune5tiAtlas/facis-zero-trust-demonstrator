@@ -13,7 +13,7 @@ it. The gateway identities are the zones' as the zone files give them
 
 | File | Holds |
 |---|---|
-| `decisions-a-egress.jsonl` | zone A's attested egress decisions, one JSON object per line: an established decision whole, any other with its role, decision and reason only |
+| `decisions-a-egress.jsonl` | zone A's attested egress decisions, one JSON object per line: an established decision with the gateway event's fields only, any other with its role, decision and reason only |
 | `decisions-b-ingress.jsonl` | zone B's attested ingress decisions, in the same form |
 | `environment.json` | the proof's name (`attested-channel-zones`), start and end, the CMC version, each zone's attested gateway image digest, the count of failures, and the `fixture` note |
 | `verdict.txt` | one PASS or FAIL line per check, ending in the verdict line |
