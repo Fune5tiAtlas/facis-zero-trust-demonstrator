@@ -223,7 +223,7 @@ report is not one. `TestReportWithInvalidSignatureRefused` presents a report bou
 whose evidence signature is changed in one bit: it is refused as `ErrNotAttested`, and the same
 report with the bit restored is accepted.
 
-### The attestation report and its signatures
+### The attestation report: its signatures and the receiver's inputs
 
 A report, as a zone's `cmcd` answers `Attest`, is a CBOR envelope that is not signed itself. It
 holds two kinds of signed part, both a JWS in flattened JSON serialization signed with ES256:
@@ -251,6 +251,32 @@ evidence's signed nonce. It fails, and never skips, when `openssl` is not on `PA
 tests run in and the hosted runners have it. What it does not show: that the zones' own attester key
 and metadata verify the same way, since no report of a zone is captured; the stand-in signs in the
 form the zones' signing pipeline uses.
+
+What the receiver needs to verify a report, and where it comes from:
+
+| Input | Source | Shown by |
+|---|---|---|
+| The evidence's public key | The attestation response: the report's collateral, carried without a certificate | `TestReportSignaturesVerifyWithOpenSSL`; `TestReportVerifiesFromBoundedInputs` (refused without it) |
+| The signed metadata | The attestation response: the report's context | `TestReportSignaturesVerifyWithOpenSSL`; `TestReportVerifiesFromBoundedInputs` (refused with an item removed) |
+| The metadata signers' certificates | The attestation response: each item's `x5c` header | `TestReportSignaturesVerifyWithOpenSSL`; `TestReportVerifiesFromBoundedInputs` (the certificates used are those carried; refused with a chain removed) |
+| The trust root (the metadata CA) | The receiver's configuration: `rootCas` of its `cmcd` ([attestation provisioning](attestation-provisioning.md)) | `TestReportVerifiesFromBoundedInputs` (a receiver holding the root and nothing about the peer) |
+| The expected measurement | TRAIN, compared after the attester's verification has passed ([ADR-0011](adr/0011-mock-tee-evidence-format-and-provisioning.md), 4.4), through the gateway's `PeerVerifier` | `TestPeerVerifierRejects`; `TestTrainRefusalInsideAHandshake` (`internal/connectorgateway`); the two-zone kind records |
+| The channel binding | The receiver's own TLS session: it recomputes the commitment from its exporter and the peer's certificate | `TestMutualHandshake` (one binding at both ends); `TestRelayedReportRefused` |
+
+The evidence's key is anchored by the report alone: as ADR-0011 says under Consequences, without
+hardware a `sw` artefact is only self-consistent. What ties a report to a zone is its measurement,
+under the signed metadata and against TRAIN. `TestReportVerifiesFromBoundedInputs` therefore reseals
+each altered report (its evidence signed again over the altered context with a fresh key placed in
+the collateral) so that the receiver's refusal is the removed part's, not a stale evidence's, and
+checks with the receiver's own `cmcd` that the failed check is the removed part's. The resealed report
+with nothing removed is accepted.
+
+The trust root comes from the receiver's configuration, which is neither TRAIN nor the attestation
+response that the second acceptance criterion of ZT-31 names for information besides the report. This
+is a declared departure, approved, under the [specification changes](specifications.md). It is closed
+later by publishing the root in TRAIN, or by sending it in the attestation response; a root that a
+peer sends still has to chain to an anchor the receiver already trusts, or it proves nothing. Neither
+is implemented yet.
 
 ### The verification result on the wire
 
