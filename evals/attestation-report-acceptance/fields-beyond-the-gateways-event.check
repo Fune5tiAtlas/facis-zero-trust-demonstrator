@@ -15,3 +15,12 @@ for f in decisions-a-egress.jsonl decisions-b-ingress.jsonl; do
 done
 grep -rEq 'zzbeyond|zzsecret|zzdeep|extraNote|secretToken' "$w/out" && die "fields beyond the event are in the record: $(grep -rEh 'zz|extraNote' "$w/out" | cut -c1-200)"
 ok "decision lines kept without the extra fields"
+# off-type values: an object as the peer, an array as the TRAIN block, an address used as a key
+w=$T/wo; zone_world "$w"
+off() { jq -c '. + {"203.0.113.77":"zzkeyvalue"} | .peer={"zzobjpeer":"zzobjvalue","ip":"198.51.100.5"} | .train=["zzarrtrain","198.51.100.6"]'; }
+est "$TD_B" "$BIND" | off >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+zone_run "$w"; rc=$(cat "$w/rc")
+[ -s "$w/out/decisions-a-egress.jsonl" ] || die "off-type: decisions-a-egress.jsonl is empty or missing (exit $rc): the line was not kept"
+grep -q 'established' "$w/out/decisions-a-egress.jsonl" || die "off-type: the record lost the decision line"
+grep -rEq 'zzobj|zzarr|zzkey|203\.0\.113\.77|198\.51\.100' "$w/out" "$w/stdout.txt" "$w/stderr.txt" && die "off-type fields or an address key reached the record or the output: $(grep -rEh 'zz|203\.0|198\.51' "$w/out" | cut -c1-200)"
+ok "off-type peer/train and address key left out (exit $rc)"
