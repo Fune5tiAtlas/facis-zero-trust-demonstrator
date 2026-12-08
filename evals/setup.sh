@@ -9,6 +9,7 @@ out=$(mktemp -d); L=$out/log; mkdir -p "$L" "$out/rec" "$out/acc" "$out/empty"
 { echo "EVAL_BUILD_DIR=$out"; echo "EVAL_LOG=$L"; echo "EVAL_SRC=$out/src"; echo "EVAL_SRC_IMPL=$out/src-impl"; } >>"$EVAL_ENV_FILE"
 mkdir -p "$out/src" && git -C "$ROOT" archive HEAD | tar -x -C "$out/src"
 cp "$ROOT/evals/zz_eval_test.go.txt" "$out/src/internal/bdd/zz_eval_test.go"
+cp "$ROOT/evals/zz_eval_atls_test.go.txt" "$out/src/internal/atls/zz_eval_test.go"
 cp -a "$out/src" "$out/src-impl"
 cache=${EVAL_GOCACHE:-$HOME/.cache/godocker}
 d=docker; docker info >/dev/null 2>&1 || d="sudo -n docker"
@@ -44,6 +45,7 @@ crun() { local name=$1 dir=$2 p=$3 pkg=$4 bin=$5; shift 5
 if [ -x "$out/atls.test" ]; then
   crun atls_rec "$out/src" "/out/rec:$GOP" internal/atls atls.test -test.v -test.count=1 -test.run "$T_ATLS"
   crun atls_accept "$out/src" "/out/acc:$GOP" internal/atls atls.test -test.v -test.count=1 -test.run "$T_OSSL"
+  for m in none evidence metadata; do CENV="EVAL_EMPTY=$m" crun "atls_empty_$m" "$out/src" "$GOP" internal/atls atls.test -test.v -test.count=1 -test.run '^TestEvalNothingToVerify$'; done
   crun atls_noossl "$out/src" "/out/empty" internal/atls atls.test -test.v -test.count=1 -test.run "$T_OSSL"
 fi
 if [ -x "$out/bdd.test" ]; then
@@ -55,7 +57,7 @@ if [ -x "$out/bdd.test" ]; then
   crun bdd_steps "$out/src" "$GOP" internal/bdd bdd.test -test.v -test.count=1 -test.run '^TestReportFormatSteps$'
 fi
 
-tree() { ( cd "$1" && find . -type f -not -path './internal/bdd/zz_eval_test.go' -not -path './bundles/*' | sort | xargs sha256sum ); }
+tree() { ( cd "$1" && find . -type f -not -path './internal/bdd/zz_eval_test.go' -not -path './internal/atls/zz_eval_test.go' -not -path './bundles/*' | sort | xargs sha256sum ); }
 tree "$out/src" >"$L/tree-before.txt"
 step bddpack gorun "$out/src" go run ./cmd/bddpack
 step bddpack_check gorun "$out/src" go run ./cmd/bddpack -check

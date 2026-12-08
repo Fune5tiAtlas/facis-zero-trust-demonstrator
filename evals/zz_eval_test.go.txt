@@ -147,3 +147,15 @@ func TestEvalZRegistered(t *testing.T) {
 	}
 	t.Logf("registered %d steps", r.n)
 }
+
+func TestEvalZFixtureInRunOfRow(t *testing.T) {
+	t.Setenv("BDD_ATLS_ZONE_RECORD", evalZFixture)
+	t.Setenv("BDD_TARGET", "eval-fixture-not-evidence")
+	t.Setenv("BDD_RUN_ID", "TestEvalZFixtureInRunOfRow")
+	t.Cleanup(func() { _ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/eval-fixture-not-evidence")) })
+	err := (&channelRows{}).reportFormatSetUp()
+	if err == nil || !strings.Contains(strings.ToLower(err.Error()), "fixture") {
+		t.Fatalf("the first step with the fixture named and not allowed returned %v", err)
+	}
+	t.Logf("first step failed saying the record is a fixture: %v", err)
+}

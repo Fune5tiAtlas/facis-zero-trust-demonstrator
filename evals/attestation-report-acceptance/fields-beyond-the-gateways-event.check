@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / Fields beyond the gateway's event
+# level: L2
+# requirement: The zone record is captured without changing the zones
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need_zone_tools; w=$T/w; zone_world "$w"
+add() { jq -c '. + {"extraNote":"zzbeyondvalue","secretToken":"zzsecretvalue","nested":{"zzdeep":"zzdeepvalue"}}'; }
+est "$TD_B" "$BIND" | add >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" | add >"$w/logs/eval-b-ingress.log"
+zone_run "$w"; rc=$(cat "$w/rc")
+[ "$rc" = 0 ] || die "exit $rc on an otherwise good pair: $(cat "$w/stderr.txt" "$w/out/verdict.txt" 2>&1 | tail -5)"
+for f in decisions-a-egress.jsonl decisions-b-ingress.jsonl; do
+  [ -s "$w/out/$f" ] || die "$f is empty: the line was not kept"
+  grep -q 'established' "$w/out/$f" || die "$f lost the decision line"
+done
+grep -rEq 'zzbeyond|zzsecret|zzdeep|extraNote|secretToken' "$w/out" && die "fields beyond the event are in the record: $(grep -rEh 'zz|extraNote' "$w/out" | cut -c1-200)"
+ok "decision lines kept without the extra fields"

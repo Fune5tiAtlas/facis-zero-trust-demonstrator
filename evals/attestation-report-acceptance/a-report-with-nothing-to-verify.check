@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / A report with nothing to verify
+# level: L2
+# requirement: Report signatures verify with OpenSSL alone
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+c=$(log atls_empty_none); [ "${RC_atls_empty_none:-1}" = 0 ] || die "control (unmodified report) did not pass: $(tail -5 "$c")"
+for m in evidence metadata; do
+  l=$(log "atls_empty_$m"); rc=$(eval echo "\${RC_atls_empty_$m:-}")
+  grep -q 'EVAL mutated report' "$l" || die "$m: the mutated report never reached the test: $(tail -5 "$l")"
+  [ "$rc" != 0 ] || die "$m: the test passed on a report with no $m"
+  grep -q -- '--- FAIL: TestEvalNothingToVerify' "$l" || die "$m: no FAIL: $(tail -5 "$l")"
+  grep -q 'EVAL collected' "$l" && die "$m: the part collector went on past the empty report"
+  grep -q 'panic:' "$l" && die "$m: panic rather than a test failure"
+  ok "no $m: the test fails ($(grep -m1 -E 'carries|evidence' "$l" | sed 's/^ *//' | cut -c1-140))"
+done
