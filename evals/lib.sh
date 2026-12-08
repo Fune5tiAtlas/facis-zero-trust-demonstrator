@@ -1,10 +1,10 @@
 # Shared helpers of the trust-list-read-through-channel checks. Sourced, never run.
 # shellcheck shell=bash
 REPO=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
-BASE_REF=25b1c73d            # the commit the change is based on (not main)
+BASE_REF=fd11672e            # the commit the change is based on (not main)
 CHART=$REPO/deployment/helm/connector-gateway
 REC=$REPO/docs/evidences/connector-channel-trust-list-read-kind-2026-12-08
-RECORD_COMMIT=5752dfb7       # the commit the committed kind record was taken at
+RECORD_COMMIT=392faa59       # the commit of the committed kind record's run (its README cites it)
 T=${EVAL_TMP:-$(mktemp -d)}
 
 die()  { echo "FAIL: $*"; exit 1; }
@@ -64,7 +64,9 @@ Y
       -----END CERTIFICATE-----
 Y
     case $lane in
-      selector) printf '    egress:\n      - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: public-entry}}}]\n        ports: [{protocol: TCP, port: 8443}]\n';;
+      selector) if [ "$tun" = true ]; then   # the tunnel's lane: the pods behind tspa-public in ztd-train, on the Service's target port
+          printf '    egress:\n      - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-train}}, podSelector: {matchLabels: {app.kubernetes.io/name: public-entry}}}]\n        ports: [{protocol: TCP, port: %s}]\n' "$port"
+        else printf '    egress:\n      - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: public-entry}}}]\n        ports: [{protocol: TCP, port: 8443}]\n'; fi;;
       address)  printf '    egress:\n      - to: [{ipBlock: {cidr: 192.0.2.20/32}}]\n        ports: [{protocol: TCP, port: 443}]\n';;
     esac
   fi
@@ -79,11 +81,35 @@ base_chart() { sha "$BASE_REF"; mkdir -p "$T/base"
 
 # Reads from the committed record
 need_record() { [ -d "$REC" ] || die "the committed record $REC is missing"; }
-# product paths the record's run exercised: unchanged between the record's commit and HEAD
-product_unchanged() { sha "$RECORD_COMMIT"
-  local d; d=$(git -C "$REPO" diff --name-only "$RECORD_COMMIT" HEAD -- deployment/helm services internal ':!*_test.go' ':!*_test.sh')
+# product paths the record's run exercised: unchanged between the run's commit and HEAD, except comment lines of the
+# two zone files of the connector-gateway chart (checked by the diff of each and by a render before and after)
+PRODUCT_PATHS=(services internal deployment/helm scripts/verify-connector-channel scripts/ci)
+product_unchanged() { sha "$RECORD_COMMIT"; need helm
+  grep -q "$RECORD_COMMIT" "$REC/README.md" || die "the record's README does not cite the run's commit $RECORD_COMMIT"
+  local d f c w zf=deployment/helm/connector-gateway/zones
+  d=$(git -C "$REPO" diff --name-only "$RECORD_COMMIT" HEAD -- "${PRODUCT_PATHS[@]}" ':!*.md' | grep -v -e "^$zf/zone-a.ztd-edge.yaml\$" -e "^$zf/zone-b.ztd-edge.yaml\$")
   if [ -n "$d" ]; then echo "product files changed since the record's commit $RECORD_COMMIT:"; echo "$d"; return 1; fi
-  ok "no product file changed between the record's commit $RECORD_COMMIT and HEAD"; }
+  for f in zone-a zone-b; do
+    # every changed line of the file is a comment line or a blank line
+    if git -C "$REPO" diff -U0 "$RECORD_COMMIT" HEAD -- "$zf/$f.ztd-edge.yaml" | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -vE '^[+-][[:space:]]*(#.*)?$' | grep -q .; then
+      echo "$f.ztd-edge.yaml: a changed line is not a comment"; return 1; fi
+  done
+  # and the render of each file is the same before and after
+  mkdir -p "$T/rec-old"; git -C "$REPO" archive "$RECORD_COMMIT" deployment/helm/connector-gateway | tar -x -C "$T/rec-old"
+  local ca="$T/zone-render-ca.pem"
+  printf -- '-----BEGIN CERTIFICATE-----\nMIIBplaceholder\n-----END CERTIFICATE-----\n' >"$ca"
+  printf 'name: ztd-edge\ntrustDomain: zone-b.trust.facis.cloud\negress: {enabled: false}\ningress:\n  enabled: true\n  tlsSecret: ztd-edge-tls\n  service: {type: ClusterIP}\n  upstream: {name: ztd-participant, port: 8085}\n  behindChannel: {enabled: true}\n  peerAllowList:\n    egress:\n      - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-train}}, podSelector: {matchLabels: {app: x}}}]\n        ports: [{protocol: TCP, port: 8080}]\n' >"$T/zone-b-base.yaml"
+  : >"$T/zone-a-base.yaml"
+  for f in zone-a zone-b; do
+    for w in old new; do
+      if [ $w = old ]; then c="$T/rec-old/deployment/helm/connector-gateway"; else c="$CHART"; fi
+      helm template x "$c" -n ztd-x -f "$T/$f-base.yaml" -f "$c/zones/$f.ztd-edge.yaml" --set ingress.tunnel.port=8080 \
+        --set ingress.peerAllowList.image.digest=sha256:0000000000000000000000000000000000000000000000000000000000000000 \
+        --set-file ingress.peerAllowList.clientCaCert="$ca" >"$T/$f-$w.out" 2>&1 || { echo "cannot render $f ($w): $(head -2 "$T/$f-$w.out")"; return 1; }
+    done
+    [ -s "$T/$f-new.out" ] && cmp -s "$T/$f-old.out" "$T/$f-new.out" || { echo "$f.ztd-edge.yaml renders differently at HEAD"; return 1; }
+  done
+  ok "no product file changed between the record's commit $RECORD_COMMIT and HEAD (documents aside); the two zone files differ in comment lines only and render identically"; }
 
 # --- the committed kind record ("from the committed record, not re-run") ---
 # record_pass <direction dir> <check name>: verdict.txt holds a PASS line for it, and the proof script names the check
@@ -108,13 +134,13 @@ PY
 mkca() { local d=$1 cn=$2 nc=${3:-}; mkdir -p "$d"
   local ext=(-addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign")
   [ -n "$nc" ] && ext+=(-addext "nameConstraints=critical,permitted;URI:$nc")
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -sha384 -nodes -days 1095 \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:secp384r1 -sha384 -nodes -days 365 \
     -keyout "$d/ca.key" -out "$d/ca.crt" -subj "/CN=$cn" "${ext[@]}" >/dev/null 2>&1 || return 1; }
 # mkleaf <ca dir> <name> <extendedKeyUsage list> <subjectAltName>
 mkleaf() { local ca=$1 n=$2 eku=$3 san=$4
   openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout "$ca/$n.key" -out "$ca/$n.csr" -subj "/CN=$n" >/dev/null 2>&1 || return 1
   printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=%s\nsubjectAltName=%s\n' "$eku" "$san" >"$ca/$n.ext"
-  openssl x509 -req -in "$ca/$n.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial -days 365 -sha384 -extfile "$ca/$n.ext" -out "$ca/$n.crt" >/dev/null 2>&1; }
+  openssl x509 -req -in "$ca/$n.csr" -CA "$ca/ca.crt" -CAkey "$ca/ca.key" -CAcreateserial -days 360 -sha384 -extfile "$ca/$n.ext" -out "$ca/$n.crt" >/dev/null 2>&1; }
 # pki: the entry CA, the attested-gateway CA and a third (old) CA, with the leaves the page lists
 pki() { command -v openssl >/dev/null || skip "openssl is not installed"
   mkca "$T/pki/entry" "FACIS ZTD entry CA" && mkca "$T/pki/atls" "FACIS ZTD attested-gateway CA" .trust.facis.cloud && mkca "$T/pki/old" "old CA" || die "cannot create the throwaway CAs"
@@ -125,7 +151,17 @@ pki() { command -v openssl >/dev/null || skip "openssl is not installed"
   mkleaf "$T/pki/atls" atls-a serverAuth,clientAuth "URI:spiffe://zone-a.trust.facis.cloud/gateway" &&
   mkleaf "$T/pki/atls" atls-b serverAuth,clientAuth "URI:spiffe://zone-b.trust.facis.cloud/gateway" &&
   mkleaf "$T/pki/old" old-entry serverAuth "DNS:ztd-edge.ztd-m3-b.svc.cluster.local" &&
-  mkleaf "$T/pki/old" old-atls serverAuth,clientAuth "URI:spiffe://zone-a.trust.facis.cloud/gateway" || die "cannot create the throwaway leaves"; }
+  mkleaf "$T/pki/old" old-atls serverAuth,clientAuth "URI:spiffe://zone-a.trust.facis.cloud/gateway" || die "cannot create the throwaway leaves"
+  pki_lifetimes; }
+# pki_lifetimes: the profile of docs/channel-certificates.md: each CA valid 1 year, no leaf ends after its CA
+pki_lifetimes() { local ca l c e
+  for ca in entry atls old; do
+    c=$(date -u -d "$(openssl x509 -in "$T/pki/$ca/ca.crt" -noout -enddate | cut -d= -f2)" +%s)
+    [ "$((c - $(date -u +%s)))" -le 31622400 ] || die "the $ca CA is valid for more than 1 year"
+    for l in "$T/pki/$ca"/*.crt; do [ "$l" = "$T/pki/$ca/ca.crt" ] && continue
+      e=$(date -u -d "$(openssl x509 -in "$l" -noout -enddate | cut -d= -f2)" +%s)
+      [ "$e" -le "$c" ] || die "the leaf $(basename "$l") ends after its CA"; done
+  done; }
 # vrf <ca dir> <leaf dir> <leaf name> <purpose...>: 0 when the leaf verifies against that CA for the purposes
 vrf() { local ca=$1 ld=$2 n=$3 p; shift 3
   for p in "$@"; do openssl verify -x509_strict -CAfile "$ca/ca.crt" -purpose "$p" "$ld/$n.crt" >/dev/null 2>&1 || return 1; done; }

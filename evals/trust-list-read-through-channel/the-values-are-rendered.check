@@ -9,7 +9,7 @@ pki
 P=$T/pki
 yaml_pem() { sed 's/^/      /' "$1"; }
 { echo "egress:"; echo "  peer:"; echo "    caCert: |"; sed 's/^/      /' $P/entry/ca.crt; } >"$T/gw-v.yaml"
-{ entry_values true true public-entry 443 selector false | sed '/^    clientCaCert: |/,/END CERTIFICATE/d'; } >"$T/en0.yaml"
+{ entry_values true true tspa-public 443 selector false | sed '/^    clientCaCert: |/,/END CERTIFICATE/d'; } >"$T/en0.yaml"
 python3 - "$T/en0.yaml" "$P/entry/ca.crt" "$T/en-v.yaml" <<'PY'
 import sys
 s = open(sys.argv[1]).read(); ca = open(sys.argv[2]).read().rstrip("\n").split("\n")

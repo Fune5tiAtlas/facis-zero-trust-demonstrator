@@ -5,9 +5,9 @@
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/../lib.sh"
 need helm
-entry_values true true public-entry 443 selector false >"$T/ok.yaml"
+entry_values true true tspa-public 443 selector false >"$T/ok.yaml"
 expect_renders "selector lane (control)" ztd-data "$CHART/ci/values.yaml" "$T/ok.yaml"
-entry_values true true public-entry 443 address false >"$T/bad.yaml"
+entry_values true true tspa-public 443 address false >"$T/bad.yaml"
 expect_refused "an ipBlock lane in the trust-list lane" 'ipBlock|address|selector' ztd-data "$CHART/ci/values.yaml" "$T/bad.yaml"
 # the same refusal with a proxy set (zone A's shape)
 sed 's#    zone: b#    zone: a\n    proxy: http://ztd-connector-gateway:8081#' "$T/bad.yaml" >"$T/bad2.yaml"

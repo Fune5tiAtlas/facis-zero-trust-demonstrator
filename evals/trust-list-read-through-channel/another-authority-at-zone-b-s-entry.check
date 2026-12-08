@@ -12,7 +12,7 @@ echo "$l" | grep -q "2 another authority at zone B's entry, listed certificate: 
 echo "$l" | grep -q '"flags":"NR","method":"CONNECT"' || die "no NR (no route) record"
 ok "from the committed record: another authority at zone B's entry, listed certificate, 404 with response flag NR (no route); the allow list recorded allowed for the listed peer"
 # rendered: one route only at the entry for a CONNECT, exact authority, no catch-all CONNECT
-entry_values true true public-entry 443 selector >"$T/en.yaml"
+entry_values true true tspa-public 443 selector >"$T/en.yaml"
 render x ztd-m3-b "$CHART/ci/values.yaml" "$T/en.yaml" >"$T/en.out" || die "$(head -3 "$T/en.out")"
 python3 - "$T/en.out" <<'PY' || exit 1
 import sys, yaml

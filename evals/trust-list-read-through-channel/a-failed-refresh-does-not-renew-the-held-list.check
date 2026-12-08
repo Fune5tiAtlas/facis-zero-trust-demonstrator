@@ -7,37 +7,26 @@ set -uo pipefail
 need python3 git
 need_record; product_unchanged || die "the record may not describe HEAD"
 record_pass b-a read-fails-channel-down
-python3 - "$REC/b-a/decisions-allow-list.jsonl" <<'PY' || exit 1
-import json, sys
+record_pass b-a trust-list-through-channel
+# the record's verified refresh: its limit is the moment of its verification plus one refresh interval (the run's: 1 minute)
+python3 - "$REC/b-a/calls.txt" <<'PY' || exit 1
+import json, re, sys
 from datetime import datetime
 def t(s): return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S")
-rs = []
-for l in open(sys.argv[1]):
-    try: r = json.loads(l)
-    except Exception: continue
-    if r.get("msg") == "trust-list refresh": rs.append(r)
-runs = 0; last = None; i = 0
-while i < len(rs):
-    r = rs[i]
-    if r["outcome"] == "verified":
-        last = r; i += 1; continue
-    run = []
-    while i < len(rs) and rs[i]["outcome"] == "failed":
-        run.append(rs[i]); i += 1
-    if last is None: continue
-    limit = last["held_until"]
-    inside = [x for x in run if t(x["time"]) < t(limit)]
-    after = [x for x in run if t(x["time"]) >= t(limit)]
-    for x in inside:
-        if x["held_until"] != limit:
-            sys.exit("FAIL: a failed refresh at %s changed the held list's limit: held_until %s, the verification's %s" % (x["time"], x["held_until"], limit))
-    for x in after:
-        if x["held_until"] != "none":
-            sys.exit("FAIL: a failed refresh at %s, after the limit %s, still holds a list (held_until %s)" % (x["time"], limit, x["held_until"]))
-    if len(inside) >= 2 and after:
-        runs += 1
-        print("ok: verified %s, limit %s: %d failed refreshes inside the interval kept held_until = %s; the %d after it hold none" % (last["verified"], limit, len(inside), limit, len(after)))
-if runs < 1: sys.exit("FAIL: the record has no run of failed refreshes after a verified one")
-print("ok: %d runs in the committed record: the limit counts from the verification, never from the last attempt (from the committed record, not re-run)" % runs)
+lines = open(sys.argv[1]).read().split("\n")
+v = [l for l in lines if l.startswith("trust-list-through-channel:")][0]
+m = re.search(r'reader (\{.*?"msg":"trust-list refresh".*?\}) \| zone A tunnel', v)
+r = json.loads(m.group(1))
+if r["outcome"] != "verified": sys.exit("FAIL: the record's refresh is not a verified one")
+d = (t(r["held_until"]) - t(r["verified"])).total_seconds()
+if d != 60: sys.exit("FAIL: held_until is %ss after the verification, expected one refresh interval (60s in the run)" % d)
+print("ok: verified %s, held_until %s: the limit is the verification plus one refresh interval (60s)" % (r["verified"], r["held_until"]))
+f = [l for l in lines if l.startswith("read-fails-channel-down:")][0]
+m = re.search(r'lapsed (\{.*?\}); fetch', f)
+r = json.loads(m.group(1))
+if r["outcome"] != "failed" or r["held_until"] != "none" or not r.get("cause"):
+    sys.exit("FAIL: after the lapse the failed refresh does not record a cause and an empty held list: %s" % r)
+print("ok: once the held list lapsed, the failed refresh is recorded with its cause (%s) and holds no list (held_until none)" % r["cause"])
 PY
-gotest_pass TestTheReadRunsInTheBackgroundAndNeverOutlivesItsLimit
+echo "note: the committed record no longer carries the refresh-by-refresh sequence; the claim that failed refreshes leave the limit where the verification put it is carried by the reader's unit tests, run unchanged below"
+gotest_pass TestARefreshThatCannotVerifyFullyFailsAndTheListLapsesOnTime TestTheReadRunsInTheBackgroundAndNeverOutlivesItsLimit

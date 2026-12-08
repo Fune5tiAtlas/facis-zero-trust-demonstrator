@@ -19,7 +19,7 @@ elif command -v docker >/dev/null 2>&1; then
     && echo "CONNECTOR_BIN=$out/connector" >>"$EVAL_ENV_FILE" || { echo "connector build failed:"; tail -5 "$out/build.log"; }
 fi
 # The reader's timing and refusal tests, run once here and read by the checks (their log is $out/gotest.log)
-T_RUN='TestTheReadRunsInTheBackgroundAndNeverOutlivesItsLimit|TestTheLoopReadsAheadAndBacksOff|TestOnlyHTTPSIsFetched|TestTrustTransportIsTLS13Only|TestASilentProxyFailsTheReadAndNothingGoesDirect|TestTransportErrorsAreRecordedWithTheirCause|TestTheThreeFetchesGoThroughTheProxy'
+T_RUN='TestTheReadRunsInTheBackgroundAndNeverOutlivesItsLimit|TestTheLoopReadsAheadAndBacksOff|TestOnlyHTTPSIsFetched|TestTrustTransportIsTLS13Only|TestASilentProxyFailsTheReadAndNothingGoesDirect|TestTransportErrorsAreRecordedWithTheirCause|TestTheThreeFetchesGoThroughTheProxy|TestEveryVerifiedRefreshIsAFullVerification|TestARefreshThatCannotVerifyFullyFailsAndTheListLapsesOnTime|TestTheReadsBeforeAnExpiryAreBounded'
 if command -v go >/dev/null 2>&1; then
   go test -count=1 -v -run "$T_RUN" ./services/connector/ >"$out/gotest.log" 2>&1; echo "GOTEST_RC=$?" >>"$EVAL_ENV_FILE"; echo "GOTEST_LOG=$out/gotest.log" >>"$EVAL_ENV_FILE"
 elif [ -n "${d:-}" ]; then

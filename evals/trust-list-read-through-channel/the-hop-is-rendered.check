@@ -6,7 +6,7 @@ set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/../lib.sh"
 need helm python3
 gw_values true 'enabled: true, authority: "public.example:443"' >"$T/gw.yaml"
-entry_values true true public-entry 443 selector >"$T/en.yaml"
+entry_values true true tspa-public 443 selector >"$T/en.yaml"
 render x ztd-data "$CHART/ci/values.yaml" "$T/gw.yaml" >"$T/gw.out" || die "gateway render: $(head -3 "$T/gw.out")"
 render x ztd-m3-b "$CHART/ci/values.yaml" "$T/en.yaml" >"$T/en.out" || die "entry render: $(head -3 "$T/en.out")"
 python3 - "$T/gw.out" "$T/en.out" <<'PY' || exit 1
@@ -28,11 +28,12 @@ if q.get("tls_minimum_protocol_version") != "TLSv1_3":
     sys.exit("FAIL: the entry behind the channel does not set TLS 1.3 as minimum: %s" % q)
 print("ok: entry listener minimum =", q["tls_minimum_protocol_version"])
 PY
-# a direct public entry's render is unchanged against the base
+# a direct public entry's render is unchanged against the base: the same values (the head's, whose list location is https:
+# the reader takes https only, so the base's own allow-list values with an http:// location no longer render by design)
 B=$(base_chart) || exit $?
 for v in ingress allowlist; do
-  helm template x "$B" -n ztd-m3-b -f "$B/ci/values.yaml" -f "$B/ci/$v-values.yaml" >"$T/base-$v.out" 2>&1 || die "base render of $v: $(head -2 "$T/base-$v.out")"
-  helm template x "$CHART" -n ztd-m3-b -f "$B/ci/values.yaml" -f "$B/ci/$v-values.yaml" >"$T/head-$v.out" 2>&1 || die "head render of $v: $(head -2 "$T/head-$v.out")"
+  helm template x "$B" -n ztd-m3-b -f "$CHART/ci/values.yaml" -f "$CHART/ci/$v-values.yaml" >"$T/base-$v.out" 2>&1 || die "base render of $v: $(head -2 "$T/base-$v.out")"
+  helm template x "$CHART" -n ztd-m3-b -f "$CHART/ci/values.yaml" -f "$CHART/ci/$v-values.yaml" >"$T/head-$v.out" 2>&1 || die "head render of $v: $(head -2 "$T/head-$v.out")"
   [ -s "$T/base-$v.out" ] || die "empty base render of $v"
   diff -u "$T/base-$v.out" "$T/head-$v.out" >"$T/$v.diff" || { head -40 "$T/$v.diff"; die "the direct public entry's render ($v variant of the base) changed"; }
   ok "direct public entry render ($v) identical to the base's ($(wc -l <"$T/base-$v.out") lines)"

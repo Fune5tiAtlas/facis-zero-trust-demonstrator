@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # scenario: trust-list-read-through-channel / Another caller
-# level: L1
+# level: L2
 # requirement: The zone gateway carries only the trust-list tunnel
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/../lib.sh"
@@ -35,6 +35,18 @@ for d in tp:
         if not pr or "*" in pr: sys.exit("FAIL: mesh rule for the tunnel port does not name a caller identity: %s" % r)
         if not all(p.endswith("/sa/ztd-edge") for p in pr): sys.exit("FAIL: mesh rule admits other than the entry's account: %s" % pr)
         print("ok: mesh layer, tunnel port %s admits only %s" % (port, pr))
+# the CNI deny: every pod of the namespace that is not the entry is denied at the tunnel port, whatever allow-intra-plane admits
+cnp = [d for d in docs if d["kind"] == "CiliumNetworkPolicy" and d["metadata"]["name"].endswith("-tunnel-others")]
+if len(cnp) != 1: sys.exit("FAIL: expected one CiliumNetworkPolicy <name>-tunnel-others, found %d" % len(cnp))
+sp = cnp[0]["spec"]
+if sp["endpointSelector"]["matchLabels"].get("app.kubernetes.io/name") != "ztd-connector-gateway": sys.exit("FAIL: the deny does not select the zone gateway's pods")
+dn = sp.get("ingressDeny") or []
+if len(dn) != 1: sys.exit("FAIL: expected one ingressDeny rule, found %d" % len(dn))
+fe = dn[0]["fromEndpoints"]
+if not (len(fe) == 1 and fe[0].get("matchExpressions") == [{"key": "app.kubernetes.io/name", "operator": "NotIn", "values": ["ztd-edge"]}]): sys.exit("FAIL: the deny does not select every endpoint but the entry: %s" % fe)
+if dn[0]["toPorts"] != [{"ports": [{"port": str(port), "protocol": "TCP"}]}]: sys.exit("FAIL: the deny is not on the tunnel port alone: %s" % dn[0]["toPorts"])
+if sp.get("enableDefaultDeny") != {"egress": False, "ingress": False}: sys.exit("FAIL: the deny policy switches default deny on")
+print("ok: network layer (CNI), %s denies every endpoint but the entry (NotIn ztd-edge) at port %s of the zone gateway only, without turning default deny on" % (cnp[0]["metadata"]["name"], port))
 # no rule of any policy admits the tunnel port without naming it (a rule with no ports covers every port)
 for d in docs:
     if d["kind"] == "NetworkPolicy":
@@ -50,3 +62,24 @@ for d in auth:
         if str(port) in map(str, ports) and "8080" in map(str, ports): sys.exit("FAIL: one rule covers both the application and the tunnel port")
 PY
 
+# measured on kind, from the committed record
+need git
+need_record; product_unchanged || die "the record may not describe HEAD"
+record_pass b-a tunnel-port-network-layer
+record_pass b-a tunnel-port-mesh-layer
+python3 - "$REC/b-a/calls.txt" <<'PY2' || exit 1
+import re, sys
+L = open(sys.argv[1]).read().split("\n")
+net = [l for l in L if l.startswith("tunnel-port-network-layer:") and "probe with another value" in l][0]
+mesh = [l for l in L if l.startswith("tunnel-port-mesh-layer:") and "probe (account default" in l][0]
+# network layer: a pod with the entry's account but not its labels, two shapes of 'not its labels'
+if len(re.findall(r"connect=000 time=1\d\.\d+s exit=56, tunnel record none", net)) < 1: sys.exit("FAIL: the network-layer probe was not left without an answer, with no record at the tunnel listener")
+if "connections of sa/ztd-edge from the probe refused at the zone gateway's sidecar 0" not in net: sys.exit("FAIL: the record does not show the network layer, not the mesh, refusing the probe")
+if "its control (the pod like the entry): connect=404" not in net or '"flags":"NR"' not in net: sys.exit("FAIL: the control (a pod like the entry) was not answered by the listener")
+if '"name":"ztd-connector-gateway-tunnel-others"' not in net or '"operator":"NotIn"' not in net or '"port":"8081"' not in net: sys.exit("FAIL: the live deny is not recorded")
+print("ok: network layer, on kind: a pod with the entry's account and not its labels got no answer at the tunnel port (curl exit 56, no tunnel record, no mesh refusal); the pod like the entry was answered; the live deny is recorded")
+# mesh layer: the entry's labels, another account
+if not re.search(r"connect=000 time=\d\.\d+s exit=56, tunnel record none", mesh) or "rbac_access_denied_matched_policy[none]" not in mesh or "sa/default" not in mesh: sys.exit("FAIL: the mesh-layer probe was not refused by the zone gateway's sidecar with its denial record")
+if "control (the pod like the entry): connect=404" not in mesh: sys.exit("FAIL: the mesh-layer control was not answered")
+print("ok: mesh layer, on kind: a pod with the entry's labels and another account got no answer at the tunnel port, the zone gateway's sidecar recorded the denial of sa/default, no tunnel record; the control was answered")
+PY2

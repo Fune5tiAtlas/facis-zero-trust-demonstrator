@@ -8,21 +8,25 @@ need python3 git
 need_record; product_unchanged || die "the record may not describe HEAD"
 record_pass b-a trust-list-through-channel
 record_pass b-a trust-list-through-channel-detects
-python3 - "$REC/b-a" <<'PY' || exit 1
-import json, sys, re
-d = sys.argv[1]
-def jl(f): return [json.loads(l) for l in open(f"{d}/{f}") if l.strip()]
+python3 - "$REC/b-a/calls.txt" <<'PY' || exit 1
+import json, re, sys
+lines = open(sys.argv[1]).read().split("\n")
 AUTH = "tspa-public.kind.invalid:30444"   # the public entry's authority in the run
-a = [r for r in jl("records-tunnel-zone-a.jsonl") if r["method"] == "CONNECT" and r["authority"] == AUTH and r["status"] == 200]
-b = [r for r in jl("records-tunnel-end-zone-b.jsonl") if r["method"] == "CONNECT" and r["authority"] == AUTH and r["status"] == 200]
-if not a: sys.exit("FAIL: zone A's zone gateway recorded no tunnel request for the public entry's authority")
-if not b: sys.exit("FAIL: zone B's entry recorded no tunnel end for the public entry's authority")
-print("ok: zone A zone gateway: %d tunnel requests for %s answered 200 (TLS %s); zone B entry: %d tunnel ends" % (len(a), AUTH, {r['tls'] for r in a}, len(b)))
-pods = [r for r in jl("records-public-stand-in.jsonl") if "zone-b-entry-pod" in r["peer"] and r["status"] == 200]
-if not pods: sys.exit("FAIL: the public entry recorded no read from a pod of zone B's entry")
-print("ok: the public entry recorded %d reads from zone B's entry pod" % len(pods))
-line = [l for l in open(f"{d}/calls.txt") if l.startswith("trust-list-through-channel:")][0]
-if '"state":"allowed"' not in line or "B -> A call 200" not in line:
-    sys.exit("FAIL: the B -> A call was not recorded allowed with 200 in the same window")
+v = [l for l in lines if l.startswith("trust-list-through-channel:")][0]
+a = json.loads(re.search(r'zone A tunnel (\{.*?\}) \| zone B tunnel end', v).group(1))
+b = json.loads(re.search(r'zone B tunnel end (\{.*?\}) \| channel', v).group(1))
+rd = json.loads(re.search(r'reader (\{.*?\}) \| zone A tunnel', v).group(1))
+if rd["outcome"] != "verified": sys.exit("FAIL: the reader's refresh of the window is not a verified one")
+for n, r in (("zone A's zone gateway", a), ("zone B's entry", b)):
+    if r["method"] != "CONNECT" or r["authority"] != AUTH or r["status"] != 200: sys.exit("FAIL: %s did not record a tunnel request for the public entry's authority: %s" % (n, r))
+print("ok: zone A's zone gateway (TLS %s) and zone B's entry (TLS %s) each recorded a tunnel request for %s, answered 200; the reader verified the list (%s)" % (a["tls"], b["tls"], AUTH, rd["verified"]))
+m = re.search(r"stand-in reads (\d+) from '([^']*)' \(zone B's entry pod '([^']*)'", v)
+if not m or int(m.group(1)) < 1 or m.group(2) != m.group(3): sys.exit("FAIL: the public entry's reads in the window are not those of zone B's entry pod")
+print("ok: the public entry recorded %s reads, from zone B's entry pod" % m.group(1))
+if '"state":"allowed"' not in v or "B -> A call 200" not in v: sys.exit("FAIL: the B -> A call was not answered 200 with an allowed decision in the window")
 print("ok: a call from zone B to zone A answered 200 with an allowed decision, in the window of the read")
+# the same window with the tunnel route removed: no tunnel record, no verification, B -> A 503, no decision
+d = [l for l in lines if l.startswith("trust-list-through-channel-detects:")][0]
+if not re.search(r"reader none \| zone A tunnel none \| zone B tunnel end none .*B -> A call 503, decision none", d): sys.exit("FAIL: the detecting window does not show the read absent without the route")
+print("ok: with the route removed, no tunnel request, no verified read, and the B -> A call answered 503")
 PY

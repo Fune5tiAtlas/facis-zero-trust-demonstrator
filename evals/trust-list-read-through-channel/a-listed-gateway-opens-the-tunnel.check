@@ -7,26 +7,29 @@ set -uo pipefail
 need python3 git
 need_record; product_unchanged || die "the record may not describe HEAD"
 record_pass b-a trust-list-through-channel
-python3 - "$REC/b-a" <<'PY' || exit 1
-import json, sys
-d = sys.argv[1]
-def jl(f): return [json.loads(l) for l in open(f"{d}/{f}") if l.strip()]
+python3 - "$REC/b-a/calls.txt" <<'PY' || exit 1
+import json, re, sys
+lines = open(sys.argv[1]).read().split("\n")
 AUTH = "tspa-public.kind.invalid:30444"
-ends = [r for r in jl("records-tunnel-end-zone-b.jsonl") if r["authority"] == AUTH and r["status"] == 200]
-if not ends: sys.exit("FAIL: zone B's entry ended no tunnel for the public entry's authority")
-allowed = [json.loads(l) for l in open(f"{d}/decisions-allow-list.jsonl") if "connector-a" in l]
-print("ok: %d tunnel ends answered 200 for the public entry's authority" % len(ends))
-reads = jl("records-public-stand-in.jsonl")
-paths = {r["path"].split("?")[0] for r in reads if r["status"] == 200}
-print("ok: the public entry answered these paths to the tunnel(s):", sorted(paths))
-if not paths <= {"/.well-known/did.json", "/tspa-service/tspa/v1/facis-ztd.local/trust-list", "/tspa-service/tspa/v1/facis-ztd.local/vc/trust-list"}:
-    sys.exit("FAIL: the public entry served a path other than the three documents")
-# who read the public entry in the tunnel window: the record's own pairing (calls.txt) names zone B's entry pod alone
-line = [l for l in open(f"{d}/calls.txt") if l.startswith("trust-list-through-channel:")][0]
-import re
-m = re.search(r"stand-in reads (\d+) from '([^']*)' \(zone B's entry pod '([^']*)', the TSPA's '([^']*)'\)", line)
-if not m or m.group(2) != m.group(3): sys.exit("FAIL: the record does not show the public entry read from zone B's entry pod only")
-print("ok: in the tunnel window the public entry was read %s times, all from zone B's entry pod (%s)" % (m.group(1), m.group(3)))
+v = [l for l in lines if l.startswith("trust-list-through-channel:")][0]
+za = json.loads(re.search(r'zone A tunnel (\{.*?\}) \| zone B tunnel end', v).group(1))
+zb = json.loads(re.search(r'zone B tunnel end (\{.*?\}) \| channel', v).group(1))
+for n, r in (("zone A's zone gateway", za), ("zone B's entry", zb)):
+    if r["method"] != "CONNECT" or r["authority"] != AUTH or r["status"] != 200: sys.exit("FAIL: %s: %s" % (n, r))
+print("ok: a listed gateway's CONNECT for the public entry's authority answered 200 at zone A's zone gateway and ended at zone B's entry (TLS %s)" % zb["tls"])
+m = re.search(r"stand-in reads (\d+) from '([^']*)' \(zone B's entry pod '([^']*)', the TSPA's '([^']*)'\)", v)
+if not m or int(m.group(1)) < 1 or m.group(2) != m.group(3): sys.exit("FAIL: the record does not show the public entry read from zone B's entry pod only")
+print("ok: in the tunnel window the public entry was read %s times, all from zone B's entry pod" % m.group(1))
+# nothing else is reached: the end's decision and what the public entry served
+if not re.search(r'"state":"allowed","detail":"peer=did:web:connector-b\.facis-ztd\.local listed active', v): sys.exit("FAIL: no allowed decision for the listed peer in the window")
 PY
-calls_line trust-list-refusals | grep -q '"state":"allowed","detail":"peer=did:web:connector-a.facis-ztd.local listed active' || die "no allowed decision for the listed zone A gateway identity"
-ok "zone B's allow list recorded an allowed decision for the listed zone A gateway (did:web:connector-a...), and its control tunnel to the public entry's authority was answered 200"
+l=$(calls_line trust-list-refusals)
+echo "$l" | grep -q 'control (the public entry.s authority) connect=200 status=200 exit=0' || die "no control tunnel to the public entry's authority answered 200 in the refusal check"
+echo "$l" | grep -q '"state":"allowed","detail":"peer=did:web:connector-a.facis-ztd.local listed active' || die "no allowed decision for the listed zone gateway identity"
+ok "zone B's allow list recorded allowed for the listed gateway (did:web:connector-a...), and its control tunnel to the public entry's authority answered 200"
+# the listed certificate's tunnel reaches the public entry (its request is in the stand-in's log); the unlisted one's does not
+u=$(calls_line unlisted-connect-refused)
+echo "$u" | grep -q "control, listed certificate: connect=200 status=200 exit=0, its request in the stand-in's log yes" || die "the listed certificate's tunnel did not reach the public entry in the record"
+echo "$u" | grep -q "connect=403 status=000 exit=56.*its request in the stand-in's log no" || die "the unlisted certificate's request is not recorded as refused and absent from the public entry's log"
+record_pass b-a unlisted-connect-refused
+ok "from the record: the listed certificate's CONNECT reached the public entry (request in its log); the unlisted certificate's was refused 403 and never reached it"

@@ -7,7 +7,7 @@ set -uo pipefail
 need helm python3
 CHK=$REPO/scripts/ci/check-channel-route.sh
 gw_values true 'enabled: true, authority: "public.example:443"' >"$T/gw.yaml"
-entry_values true true public-entry 443 selector >"$T/en.yaml"
+entry_values true true tspa-public 443 selector >"$T/en.yaml"
 render x ztd-data "$CHART/ci/values.yaml" "$T/gw.yaml" >"$T/gw.out" || die "$(head -3 "$T/gw.out")"
 render x ztd-m3-b "$CHART/ci/values.yaml" "$T/en.yaml" >"$T/en.out" || die "$(head -3 "$T/en.out")"
 "$CHK" --manifest control-gateway "$T/gw.out" >"$T/c1" 2>&1 || die "control: the unplanted gateway render fails: $(cat "$T/c1")"
@@ -41,5 +41,5 @@ plant gw-ends-tunnel "$T/gw.out" 'route: {cluster: peer, timeout: 0s, priority: 
 # zone B's entry
 plant en-without-allow-list "$T/en.out" 'require_client_certificate: true' 'require_client_certificate: false' 'allow|client cert|ext_authz'
 plant en-no-fixed-destination "$T/en.out" 'cluster: tunnel' 'cluster_header: x-destination' 'fixed|cluster|destination'
-plant en-to-tspa-api "$T/en.out" 'public-entry.ztd-train.svc.cluster.local' 'tspa.ztd-train.svc.cluster.local' 'tspa|API'
+plant en-to-tspa-api "$T/en.out" 'tspa-public.ztd-train.svc.cluster.local' 'tspa.ztd-train.svc.cluster.local' 'tspa|API'
 plant en-to-tspa-api-port "$T/en.out" 'port_value: 443}}}' 'port_value: 16003}}}' '16003|API'

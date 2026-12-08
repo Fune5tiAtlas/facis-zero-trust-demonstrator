@@ -5,9 +5,11 @@
 set -uo pipefail
 . "$(dirname "$(readlink -f "$0")")/../lib.sh"
 need helm
-entry_values true true public-entry 443 selector >"$T/ok.yaml"
+entry_values true true tspa-public 443 selector >"$T/ok.yaml"
 expect_renders "tunnel to the public entry's Service (control)" ztd-m3-b "$CHART/ci/values.yaml" "$T/ok.yaml"
 entry_values true true tspa 443 selector >"$T/b1.yaml"
 expect_refused "tunnel to the TSPA Service" 'tspa' ztd-m3-b "$CHART/ci/values.yaml" "$T/b1.yaml"
-entry_values true true public-entry 16003 selector >"$T/b2.yaml"
+entry_values true true tspa-public 16003 selector >"$T/b2.yaml"
 expect_refused "tunnel to the TSPA's API port" '16003|API' ztd-m3-b "$CHART/ci/values.yaml" "$T/b2.yaml"
+entry_values true true public-entry 443 selector >"$T/b3.yaml"
+expect_refused "tunnel to another Service of the namespace than the public entry's (tspa-public)" 'tspa-public' ztd-m3-b "$CHART/ci/values.yaml" "$T/b3.yaml"
