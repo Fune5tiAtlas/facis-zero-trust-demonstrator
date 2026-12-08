@@ -343,7 +343,12 @@ decides who attests, and the mode travels in the request and must equal the peer
 dialer's. `Dial` there keeps CMC's own `Dial`: after a failed attestation it does not close the
 connection, which is closed when a garbage collection finalises the socket (N8), and against a peer
 silent after the error message nothing closes it but the peer (Finding 2), which then also keeps a
-handshake slot. `TestOneSidedDialerKeepsConnection` pins it. No gateway uses these modes: the
+handshake slot. `TestOneSidedDialerKeepsConnection` pins it. The message also falls short there: a
+`ModeClient` listener refusing a dialer whose own attester is down sent no handshake-complete message
+in 8 of 300 runs under the race detector and one with neither `success` nor an error in 6, against a
+peer that read every frame (8 December 2026); the dialer then refuses as the peer having left
+(`TestErrorMessageOwnAttesterDown`). Both ends refuse and keep no channel. The mutual mode delivered
+the message at both ends in 600 of 600 runs. No gateway uses these modes: the
 connector gateway refuses any mode but mutual (`internal/connectorgateway/gateway.go:92`). This is a
 limitation of those modes, not part of the declared departure from ZT-33.
 
