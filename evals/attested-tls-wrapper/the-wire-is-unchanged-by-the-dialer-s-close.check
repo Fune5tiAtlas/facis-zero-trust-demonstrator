@@ -5,6 +5,6 @@
 . "$EVAL_ROOT/evals/lib.sh"
 need_pass TestDialerWireUnchanged TestMutualBothRunListenerSide
 grep -q '^go test exit: 0' "$ATLS_LOG" || { echo 'package run not green'; exit 1; }
-cd "$EVAL_ROOT"; base=$(git merge-base HEAD dany/candidate/dec-integration 2>/dev/null || echo ba0181ae)
+cd "$REPO"; base=$(git rev-parse --verify -q fd11672e || git merge-base HEAD refs/remotes/dany/merge/candidate-9dec)
 del=$(git diff --numstat "$base"...HEAD -- 'internal/atls/*_test.go' | awk '$2>0{print}')
 [ -z "$del" ] && echo 'no existing atls test line removed or changed' || { echo "existing tests changed: $del"; exit 1; }

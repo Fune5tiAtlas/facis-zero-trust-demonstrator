@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# scenario: attested-tls-wrapper / A peer whose response carries an error at once
+# level: L2
+# requirement: The error message racing the end's own response is tested for what holds in every outcome
+. "$EVAL_ROOT/evals/lib.sh"
+need_pass TestErrorMessageResponseRace 'TestErrorMessageResponseRace/listener,_mutual' 'TestErrorMessageResponseRace/dialer,_mutual' 'TestErrorMessageResponseRace/listener,_ModeClient'
+
+n=$(grep -c -E 'RACE .*\| (in order|swapped|without the response|interleaved|without the handshake-complete message|nothing) \|' "$ATLS_LOG"); grep -E 'RACE ' "$ATLS_LOG"|cut -c1-170
+[ "$n" -ge 3 ] || { echo "each of the 3 runs must log a named outcome; saw $n"; exit 1; }

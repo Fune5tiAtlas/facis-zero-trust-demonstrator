@@ -8,10 +8,10 @@ need_close_lines 'listener \| peer answers' 13
 need_close_lines 'listener \| peer silent' 13
 need_close_lines 'dialer \| peer answers' 13
 need_close_lines 'dialer \| peer silent' 13
-ev="$EVAL_ROOT/docs/evidences/atls-error-message-close-2026-12-08/README.md"
+ev="$REPO/docs/evidences/atls-error-message-close-2026-12-08/README.md"
 grep -q '^## Time to close' "$ev" || { echo 'no Time to close table in the evidence record'; exit 1; }
 sec=$(sed -n '/^## Time to close/,/^## Limits/p' "$ev")
 for k in 'listener' 'dialer' 'HandshakeTimeout'; do echo "$sec" | grep -q "$k" || { echo "record lacks $k"; exit 1; }; done
-doc="$EVAL_ROOT/docs/attested-channel.md"
+doc="$REPO/docs/attested-channel.md"
 grep -q '^\*\*Time to close\.\*\*' "$doc" && grep -q 'Bounded by' "$doc" || { echo 'docs do not state the bounding mechanism'; exit 1; }
 echo 'record and documentation list times and mechanism'

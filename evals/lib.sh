@@ -25,3 +25,4 @@ need_close_lines() { # pattern min
   local c; c=$(grep -E -c -- "CLOSE $1" "$ATLS_LOG"); echo "$c CLOSE lines matching '$1' (need $2)"
   [ "$c" -ge "$2" ] || exit 1
 }
+REPO="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && git rev-parse --show-toplevel)"

@@ -2,9 +2,10 @@
 # Runs the internal/atls test package once in Docker (Go is not on the host)
 # and exposes the verbose log to the checks as ATLS_LOG.
 set -u
+case "$0" in */*) ;; esac
 LOG="${EVAL_LOG_DIR:-${TMPDIR:-/tmp}}/atls-tests-$$.log"
 CACHE="${GODOCKER_CACHE:-$HOME/.cache/godocker}"
-ROOT="$(git rev-parse --show-toplevel)"
+ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && git rev-parse --show-toplevel)"
 sudo -n docker run --rm -u 0 --cpus 2 -v /home/ubuntu/BSLL/FACIS:/home/ubuntu/BSLL/FACIS \
   -v "$CACHE/mod":/go/pkg/mod -v "$CACHE/build":/root/.cache/go-build -v "$CACHE/bin":/go/bin \
   -w "$ROOT" -e GOFLAGS=-buildvcs=false \

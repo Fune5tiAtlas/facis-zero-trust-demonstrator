@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# scenario: attested-tls-wrapper / The stream check is not vacuous
+# level: L2
+# requirement: The error message racing the end's own response is tested for what holds in every outcome
+. "$EVAL_ROOT/evals/lib.sh"
+need_pass TestRaceStreamAccounting
