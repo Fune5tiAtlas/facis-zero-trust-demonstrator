@@ -187,7 +187,6 @@ func TestZoneRecordDecider(t *testing.T) {
 		"a failure counted":          {"environment.json", `"failures": 0`, `"failures": 1`, "failures"},
 		"the verdict not passed":     {"verdict.txt", "verdict: all checks passed", "verdict: 1 check(s) failed", "did not pass"},
 		"no channel at zone A's end": {"decisions-a-egress.jsonl", `"decision":"established"`, `"decision":"refused"`, "no established decision"},
-		"the binding not 32 bytes":   {"decisions-a-egress.jsonl", `"binding":"` + pattern, `"binding":"`, "binding"},
 	} {
 		err := zoneDecides(mutated(t, zoneRecordFixture, m[0], m[1], m[2]))
 		if err == nil {
@@ -195,6 +194,14 @@ func TestZoneRecordDecider(t *testing.T) {
 		} else if !strings.Contains(err.Error(), m[3]) {
 			t.Errorf("%s: the refusal does not name %q: %v", name, m[3], err)
 		}
+	}
+	// The same binding at both ends, 16 bytes instead of 32: only the length check refuses it.
+	full, short := `"binding":"`+pattern+pattern+pattern+pattern, `"binding":"`+pattern+pattern
+	both := mutated(t, mutated(t, zoneRecordFixture, "decisions-a-egress.jsonl", full, short), "decisions-b-ingress.jsonl", full, short)
+	if err := zoneDecides(both); err == nil {
+		t.Error("accepted the fixture with a 16-byte binding at both ends")
+	} else if !strings.Contains(err.Error(), "not 32 bytes") {
+		t.Errorf("a 16-byte binding at both ends: the refusal does not name the length: %v", err)
 	}
 	if err := zoneDecides(repoPath(gatewayRecordDir)); err == nil {
 		t.Error("accepted a record of the two-zone run on kind as a zone record")
@@ -213,7 +220,10 @@ func TestReportFormatSteps(t *testing.T) {
 	t.Setenv("BDD_ATLS_ZONE_RECORD", zoneRecordFixture)
 	t.Setenv("BDD_TARGET", "fixture-not-evidence")
 	t.Setenv("BDD_RUN_ID", "TestReportFormatSteps")
-	t.Cleanup(func() { _ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/fixture-not-evidence")) })
+	t.Cleanup(func() {
+		_ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/fixture-not-evidence"))
+		_ = os.Remove(repoPath("bundles/bdd/evidence/bdd-zt-031")) // only when nothing else is in it
+	})
 	c := &channelRows{}
 	if err := c.reportFormatSetUp(); err != nil {
 		t.Fatal(err)

@@ -156,7 +156,7 @@ func osslAttest(t *testing.T, addr string, nonce []byte) []byte {
 }
 
 // osslParts counts the report's signed parts and lists the ones the check knows how to verify. A
-// part of another form (a signature beside the evidence, a certificate in the context or the
+// part of another form (a signature or additional data beside the evidence, a certificate in the context or the
 // collateral, a metadata item named but not carried, a JWS that is not flattened ES256) fails the
 // test, so a report whose layout changes cannot pass with a part left unverified.
 func osslParts(t *testing.T, r *ar.AttestationReport) (found int, parts []osslPart) {
@@ -176,8 +176,8 @@ func osslParts(t *testing.T, r *ar.AttestationReport) (found int, parts []osslPa
 		collateral[c.Type] = c
 	}
 	for i, e := range r.Evidences {
-		if len(e.Signature) != 0 {
-			t.Fatalf("evidence %d (%s) carries a signature beside its data", i, e.Type)
+		if len(e.Signature) != 0 || len(e.AddData) != 0 {
+			t.Fatalf("evidence %d (%s) carries a signature or additional data beside its data", i, e.Type)
 		}
 		c, ok := collateral[e.Type]
 		if !ok || len(c.Key) == 0 {
