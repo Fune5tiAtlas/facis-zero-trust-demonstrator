@@ -76,7 +76,13 @@ record carries `authority` and `tls`. The chart refuses the tunnel without `egre
 an authority that is not exactly one `host:port` (a list, a second authority, a wildcard), with a port
 equal to `egress.port`, or without a caller; `scripts/ci/check-channel-route.sh` fails a render in which
 any rule, of any policy, admits more or other than that one caller to the tunnel port (a second principal,
-a namespace, every pod, an address range, a rule without ports), or in which no policy names the port.
+a namespace, every pod, an address range, a rule without ports), or in which no policy names the port. A
+rule counts for the port whatever pods or namespace its policy selects, and however it names the port: the
+number, the container port's name (`tcp-tunnel`), a range that holds it (`endPort`), a mesh operation with
+`notPorts` only. The one rule of each layer names the port by its number alone (over TCP in the
+NetworkPolicy), and a rule the check cannot read (a port name that no container port of the render carries,
+a mesh port that is not a number, ports that are not a list) fails it. It reads NetworkPolicy and
+AuthorizationPolicy, no other kind of policy.
 
 **Ingress** (`ingress.enabled`): the zone's entry. TLS terminated with `ingress.tlsSecret` on
 `ingress.port` behind a Service of `ingress.service.type`, every request routed to the Service

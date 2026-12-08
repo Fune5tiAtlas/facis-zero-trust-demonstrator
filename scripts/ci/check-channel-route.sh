@@ -21,11 +21,18 @@
 #     the `peer` cluster caps with a threshold of its own (max_connections from 1 to 127): on the default
 #     priority a CONNECT would take an idle connection of the application route, one attested channel;
 #   - the port of a listener with a tunnel route admits one caller at both layers, and no rule of the render
-#     admits another: over every NetworkPolicy of the render, exactly one ingress rule covers that port (a
-#     rule without ports covers it), and it names that port alone and one `from`, a pod selector with labels
-#     in the gateway's namespace (no namespaceSelector, no ipBlock, not every pod); over every ALLOW
-#     AuthorizationPolicy, exactly one rule covers that port (a rule without ports covers it), and it names
-#     that port alone and one source of one exact principal, <trust domain>/ns/<namespace>/sa/<account>.
+#     admits another: over every NetworkPolicy of the render, whatever pods it selects, exactly one ingress
+#     rule covers that port, and it names that port alone, by its number and over TCP, and one `from`, a pod
+#     selector with labels in the gateway's namespace (no namespaceSelector, no ipBlock, not every pod);
+#     over every ALLOW AuthorizationPolicy, whatever its selector or namespace, exactly one rule covers that
+#     port, and it names that port alone and one source of one exact principal,
+#     <trust domain>/ns/<namespace>/sa/<account>. A network rule covers the port when it has no ports, or a
+#     port entry of the number (also as a decimal string), of a name that a container port of the render
+#     carries with that number, of a range (endPort) that holds it, or of no port, in any protocol; a mesh
+#     rule when it has no `to`, or an operation without ports (whatever its notPorts) or with that number.
+#     What cannot be read fails rather than being left out: a port name that no container port of the
+#     render carries, a range from a name or to no number, a mesh port that is not a number, ports that are
+#     not a list, an action that is not ALLOW, DENY, AUDIT or CUSTOM. Only these two kinds are read.
 # An entry behind the channel (a policy annotated ztd.facis.io/connector-mode: behind-channel) is checked too:
 #   - its listener accepts TLS 1.3 only (minimum TLSv1_3);
 #   - a tunnel route ends the tunnel (connect_config) at one fixed cluster of one endpoint, which is neither
@@ -101,55 +108,172 @@ def tunnel_ports(cfg):
                    for l in (((cfg or {}).get("static_resources") or {}).get("listeners") or [])
                    if l.get("name") in with_route}, key=str)
 
+def number(v):
+    """A port given as a number or as a decimal string; None for anything else (a name)."""
+    if isinstance(v, int) and not isinstance(v, bool):
+        return v
+    if isinstance(v, str) and re.fullmatch(r"\s*[0-9]+\s*", v):
+        return int(v)
+    return None
+
+def named_ports():
+    """Container port name -> its numbers, over every pod template of the render."""
+    out = {}
+    for d in docs:
+        spec = d.get("spec") or {}
+        if d.get("kind") == "CronJob":
+            spec = ((spec.get("jobTemplate") or {}).get("spec") or {})
+        if d.get("kind") != "Pod":
+            spec = ((spec.get("template") or {}).get("spec") or {})
+        if not isinstance(spec, dict):
+            continue
+        for key in ("containers", "initContainers", "ephemeralContainers"):
+            cs = spec.get(key)
+            for c in (cs if isinstance(cs, list) else []):
+                ps = c.get("ports") if isinstance(c, dict) else None
+                for q in (ps if isinstance(ps, list) else []):
+                    if isinstance(q, dict) and q.get("name") is not None and number(q.get("containerPort")) is not None:
+                        out.setdefault(str(q["name"]), set()).add(number(q["containerPort"]))
+    return out
+
+def network_covers(rule, port, names):
+    """(whether an ingress rule covers the port, what of its ports cannot be read). A rule without ports, or
+    a port entry without a port, covers it; so does the number, a container port's name that resolves to it,
+    and a range that holds it. What cannot be read counts as covering and is reported."""
+    ports = rule.get("ports")
+    if ports is None or ports == []:
+        return True, []
+    if not isinstance(ports, list):
+        return True, [f"its ports are not a list ({ports!r})"]
+    covers, unread = False, []
+    for q in ports:
+        if not isinstance(q, dict):
+            covers = True
+            unread.append(f"a port entry is not a mapping ({q!r})")
+            continue
+        p, end = q.get("port"), q.get("endPort")
+        if p is None:
+            covers = True
+            continue
+        n = number(p)
+        if n is None:
+            nums = names.get(str(p))
+            if end is not None:
+                covers = True
+                unread.append(f"a range that starts at a name ({p!r} to {end!r})")
+            elif not nums:
+                covers = True
+                unread.append(f"the port name {p!r}, which no container port of the render carries")
+            elif port in nums:
+                covers = True
+        elif end is None:
+            covers = covers or n == port
+        elif number(end) is None:
+            covers = True
+            unread.append(f"a range without a numeric end ({p!r} to {end!r})")
+        else:
+            covers = covers or n <= port <= number(end)
+    return covers, unread
+
+def mesh_covers(rule, port):
+    """(whether an AuthorizationPolicy rule covers the port, what of its ports cannot be read). A rule
+    without `to`, and an operation without `ports` (whatever its notPorts), covers it; so does the number,
+    as a number or a decimal string. What cannot be read counts as covering and is reported."""
+    to = rule.get("to")
+    if to is None or to == []:
+        return True, []
+    if not isinstance(to, list):
+        return True, [f"its `to` is not a list ({to!r})"]
+    covers, unread = False, []
+    for t in to:
+        op = t.get("operation") if isinstance(t, dict) else None
+        ports = op.get("ports") if isinstance(op, dict) else None
+        if ports is None or ports == []:
+            covers = True
+        elif not isinstance(ports, list):
+            covers = True
+            unread.append(f"its ports are not a list ({ports!r})")
+        else:
+            for q in ports:
+                if number(q) is None:
+                    covers = True
+                    unread.append(f"the port {q!r}, which is not a number")
+                elif number(q) == port:
+                    covers = True
+    return covers, unread
+
 def tunnel_callers(where, port):
     """One caller of the tunnel port at the network layer and one at the mesh layer, none besides."""
     def name(d):
         return f"{d.get('kind')} {(d.get('metadata') or {}).get('name')}"
+    names = named_ports()
     net = []
     for d in docs:
         if d.get("kind") != "NetworkPolicy":
             continue
-        for r in ((d.get("spec") or {}).get("ingress") or []):
-            ports = (r or {}).get("ports") or []
-            covers = not ports or any(
-                isinstance(q, dict) and (q.get("port") is None or str(q.get("port")) == str(port)
-                                         or (isinstance(q.get("port"), int) and isinstance(q.get("endPort"), int)
-                                             and q["port"] <= port <= q["endPort"]))
-                for q in ports)
+        rules = (d.get("spec") or {}).get("ingress") or []
+        if not isinstance(rules, list):
+            found.append(f"{where}: {name(d)} cannot be read: its ingress is not a list")
+            continue
+        for r in rules:
+            r = r if isinstance(r, dict) else {}
+            covers, unread = network_covers(r, port, names)
+            for u in unread:
+                found.append(f"{where}: {name(d)} cannot be read for the tunnel port {port}: {u}")
             if covers:
-                net.append((d, r or {}))
+                net.append((d, r))
     if len(net) != 1:
         found.append(f"{where}: {len(net)} NetworkPolicy ingress rules cover the tunnel port {port} "
                      f"({', '.join(name(d) for d, _ in net) or 'none'}); exactly one admits its one caller")
     for d, r in net:
         ports, peers = r.get("ports") or [], r.get("from") or []
-        if len(ports) != 1 or str(ports[0].get("port")) != str(port) or "endPort" in ports[0]:
-            found.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports too")
-        sel = peers[0].get("podSelector") if len(peers) == 1 and isinstance(peers[0], dict) else None
-        if (len(peers) != 1 or set(peers[0]) != {"podSelector"} or not isinstance(sel, dict)
+        q = ports[0] if isinstance(ports, list) and len(ports) == 1 and isinstance(ports[0], dict) else None
+        if (q is None or isinstance(q.get("port"), bool) or q.get("port") != port or "endPort" in q
+                or q.get("protocol", "TCP") != "TCP"):
+            found.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports too "
+                         "(not that port alone, by its number, over TCP)")
+        peer = peers[0] if isinstance(peers, list) and len(peers) == 1 and isinstance(peers[0], dict) else None
+        sel = peer.get("podSelector") if peer else None
+        if (peer is None or set(peer) != {"podSelector"} or not isinstance(sel, dict)
                 or set(sel) != {"matchLabels"} or not sel["matchLabels"]):
             found.append(f"{where}: {name(d)} does not admit one caller to the tunnel port {port}: its `from` "
                          f"is not one pod selector with labels ({peers!r})")
     mesh = []
     for d in docs:
-        if d.get("kind") != "AuthorizationPolicy" or (d.get("spec") or {}).get("action", "ALLOW") != "ALLOW":
+        if d.get("kind") != "AuthorizationPolicy":
             continue
-        for r in ((d.get("spec") or {}).get("rules") or []):
-            ops = [(t or {}).get("operation") or {} for t in ((r or {}).get("to") or [])]
-            if not ops or any(not o.get("ports") or str(port) in map(str, o["ports"]) for o in ops):
-                mesh.append((d, r or {}))
+        action = (d.get("spec") or {}).get("action", "ALLOW")
+        if action in ("DENY", "AUDIT", "CUSTOM"):
+            continue
+        if action != "ALLOW":
+            found.append(f"{where}: {name(d)} cannot be read: its action is {action!r}")
+        rules = (d.get("spec") or {}).get("rules") or []
+        if not isinstance(rules, list):
+            found.append(f"{where}: {name(d)} cannot be read: its rules are not a list")
+            continue
+        for r in rules:
+            r = r if isinstance(r, dict) else {}
+            covers, unread = mesh_covers(r, port)
+            for u in unread:
+                found.append(f"{where}: {name(d)} cannot be read for the tunnel port {port}: {u}")
+            if covers:
+                mesh.append((d, r))
     if len(mesh) != 1:
         found.append(f"{where}: {len(mesh)} AuthorizationPolicy rules cover the tunnel port {port} "
                      f"({', '.join(name(d) for d, _ in mesh) or 'none'}); exactly one admits its one caller")
     for d, r in mesh:
         ns = (d.get("metadata") or {}).get("namespace", "")
-        ops = [(t or {}).get("operation") or {} for t in (r.get("to") or [])]
-        if len(ops) != 1 or set(ops[0]) != {"ports"} or list(map(str, ops[0]["ports"])) != [str(port)]:
+        to = r.get("to") if isinstance(r.get("to"), list) else []
+        ops = [(t.get("operation") if isinstance(t, dict) else None) or {} for t in to]
+        if (len(ops) != 1 or not isinstance(ops[0], dict) or set(ops[0]) != {"ports"}
+                or not isinstance(ops[0]["ports"], list) or list(map(str, ops[0]["ports"])) != [str(port)]):
             found.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports or fields too")
         srcs = r.get("from") or []
-        src = (srcs[0].get("source") or {}) if len(srcs) == 1 and isinstance(srcs[0], dict) else {}
-        pr = src.get("principals") or []
-        if (len(srcs) != 1 or set(src) != {"principals"} or len(pr) != 1 or "when" in r
+        one = srcs[0] if isinstance(srcs, list) and len(srcs) == 1 and isinstance(srcs[0], dict) else None
+        src = (one.get("source") if one else None) or {}
+        pr = src.get("principals") if isinstance(src, dict) else None
+        if (one is None or not isinstance(src, dict) or set(src) != {"principals"} or not isinstance(pr, list)
+                or len(pr) != 1 or "when" in r
                 or not re.fullmatch(r"[a-z0-9.-]+/ns/%s/sa/[a-z0-9]([a-z0-9-]*[a-z0-9])?" % re.escape(ns), str(pr[0]))):
             found.append(f"{where}: {name(d)} does not admit one caller to the tunnel port {port}: its source "
                          f"is not one exact principal of the namespace ({srcs!r})")

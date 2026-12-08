@@ -6,7 +6,8 @@
 # 1.3 only fails, and a render in a direct mode is not checked; a trust-list tunnel route that ends the
 # tunnel, targets another cluster, rewrites, matches no or more than one exact authority, is of the default
 # priority, or whose high-priority pool is not capped fails on a zone gateway, and so does a tunnel port
-# that admits more or other than one caller at the mesh layer or at the network layer, or has no policy; one that does not end the tunnel, ends it at the TSPA's API Service or port, at a cluster of
+# that admits more or other than one caller at the mesh layer or at the network layer (by the number, a
+# container port's name, a range, a rule or a policy of any selector), whose policies cannot be read, or has no policy; one that does not end the tunnel, ends it at the TSPA's API Service or port, at a cluster of
 # two endpoints, without the allow list, or matches two authorities fails on an entry behind the channel,
 # whose listener must accept TLS 1.3 only; a tunnel route outside the channel modes fails; both
 # directions' Connector gateways and both entries behind the channel of the composition pass. The composition's three-part sibling of another chart (the Participant) is left out,
@@ -184,6 +185,73 @@ plant "an address range on the tunnel port fails" tunnel \
 plant "a network rule without ports beside the tunnel's fails" tunnel \
   's.replace("      ports: [{protocol: TCP, port: 8081}]\n", "      ports: [{protocol: TCP, port: 8081}]\n    - from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"backend\"}}}]\n")' \
   '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+
+# 4b''. Every way a rule can cover the port, and what cannot be read. At the network layer: the port by its
+# container port's name (in the tunnel's policy and in the application callers'), a range that holds it, a
+# range given with a decimal string, a name that no container port carries, a range from a name, a port
+# entry that is not a mapping, ports that are not a list; and the one rule naming the port by its name or
+# over UDP. At the mesh layer: an operation with notPorts only, the number unquoted or with a leading
+# zero, a port that is not a number, ports that are not a list, an action in another case; and a second
+# policy that selects the gateway by another label, selects nothing (the whole namespace) or is of another
+# namespace.
+second_rule() { # <case> <ports of a second rule of the tunnel's NetworkPolicy, open to every namespace> <pattern>
+  plant "$1" tunnel \
+    's.replace("      ports: [{protocol: TCP, port: 8081}]\n", "      ports: [{protocol: TCP, port: 8081}]\n    - from: [{namespaceSelector: {}}]\n      ports: '"$2"'\n")' "$3"
+}
+second_rule "a second network rule naming the tunnel port by its container port's name fails" \
+  '[{protocol: TCP, port: tcp-tunnel}]' '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+second_rule "a second network rule of a range holding the tunnel port fails" \
+  '[{protocol: TCP, port: 8000, endPort: 9000}]' '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+second_rule "a second network rule of a range from a decimal string fails" \
+  "[{protocol: TCP, port: '8000', endPort: 9000}]" '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+second_rule "a second network rule of a protocol without a port fails" \
+  '[{protocol: TCP}]' '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+second_rule "a network rule naming a port no container carries fails" \
+  '[{protocol: TCP, port: no-such}]' "cannot be read for the tunnel port 8081: the port name 'no-such', which no container port"
+second_rule "a network rule of a range from a name fails" \
+  '[{protocol: TCP, port: http, endPort: 9000}]' 'cannot be read for the tunnel port 8081: a range that starts at a name'
+second_rule "a network rule whose port entry is not a mapping fails" \
+  '[8081]' 'cannot be read for the tunnel port 8081: a port entry is not a mapping'
+second_rule "a network rule whose ports are not a list fails" \
+  '{protocol: TCP, port: 8081}' 'cannot be read for the tunnel port 8081: its ports are not a list'
+plant "the application callers' network rule naming the tunnel port by its name fails" tunnel \
+  's.replace("      ports: [{protocol: TCP, port: 8080}]\n", "      ports: [{protocol: TCP, port: 8080}, {protocol: TCP, port: tcp-tunnel}]\n", 1)' \
+  '2 NetworkPolicy ingress rules cover the tunnel port 8081 \(NetworkPolicy ztd-connector-gateway-callers'
+plant "the tunnel's network rule naming its port by name fails" tunnel \
+  's.replace("      ports: [{protocol: TCP, port: 8081}]\n", "      ports: [{protocol: TCP, port: tcp-tunnel}]\n")' \
+  'NetworkPolicy ztd-connector-gateway-tunnel admits to the tunnel port 8081 by a rule of other ports too'
+plant "the tunnel's network rule over UDP fails" tunnel \
+  's.replace("      ports: [{protocol: TCP, port: 8081}]\n", "      ports: [{protocol: UDP, port: 8081}]\n")' \
+  'NetworkPolicy ztd-connector-gateway-tunnel admits to the tunnel port 8081 by a rule of other ports too'
+callers_operation() { # <case> <the operation of the application callers' mesh rule> <pattern>
+  plant "$1" tunnel 's.replace("- operation: {ports: [\"8080\"]}", "- operation: '"$2"'")' "$3"
+}
+callers_operation "a mesh rule with notPorts only fails" '{notPorts: [\"8080\"]}' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
+callers_operation "a mesh rule naming the tunnel port unquoted fails" '{ports: [8080, 8081]}' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
+callers_operation "a mesh rule naming the tunnel port with a leading zero fails" '{ports: [\"8080\", \"08081\"]}' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
+callers_operation "a mesh rule naming a port that is not a number fails" '{ports: [\"8080\", \"tcp-tunnel\"]}' \
+  "AuthorizationPolicy ztd-connector-gateway-callers cannot be read for the tunnel port 8081: the port 'tcp-tunnel'"
+callers_operation "a mesh rule whose ports are not a list fails" '{ports: \"8081\"}' \
+  'AuthorizationPolicy ztd-connector-gateway-callers cannot be read for the tunnel port 8081: its ports are not a list'
+second_policy() { # <case> <namespace> <a line of the spec> <pattern>
+  plant "$1" tunnel \
+    's + "---\napiVersion: security.istio.io/v1\nkind: AuthorizationPolicy\nmetadata: {name: second, namespace: '"$2"'}\nspec:\n  '"$3"'\n  rules:\n    - from: [{source: {namespaces: [other]}}]\n      to: [{operation: {ports: [\"8081\"]}}]\n"' "$4"
+}
+second_policy "a mesh policy selecting the gateway by another label fails" ztd-data \
+  'selector: {matchLabels: {app.kubernetes.io/component: connector-gateway}}' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*AuthorizationPolicy second'
+second_policy "a mesh policy of the whole namespace fails" ztd-data 'action: ALLOW' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*AuthorizationPolicy second'
+second_policy "a mesh policy of another namespace fails" istio-system 'action: ALLOW' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*AuthorizationPolicy second'
+second_policy "a mesh policy whose action is in another case fails" ztd-data 'action: allow' \
+  "AuthorizationPolicy second cannot be read: its action is 'allow'"
+plant "a network policy of every pod covering the tunnel port fails" tunnel \
+  's + "---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: second, namespace: ztd-data}\nspec:\n  podSelector: {}\n  policyTypes: [Ingress]\n  ingress:\n    - from: [{namespaceSelector: {}}]\n      ports: [{protocol: TCP, port: 8081}]\n"' \
+  '2 NetworkPolicy ingress rules cover the tunnel port 8081 .*NetworkPolicy second'
 python3 - "$work/tunnel.yaml" "$work/no-policies.yaml" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
