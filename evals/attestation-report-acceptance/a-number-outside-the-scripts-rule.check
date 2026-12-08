@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / A number outside the script's rule
+# level: L2
+# requirement: The zone record is captured without changing the zones
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need_zone_tools
+i=0
+# bad <field> <sed expression>: a right-typed number that is not a bare digit run, or is above the bound
+bad() {
+  local field=$1 expr=$2 label=$3; i=$((i+1)); local w=$T/b$i; zone_world "$w"
+  est "$TD_B" "$BIND" | sed "$expr" >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+  grep -q "$label" "$w/logs/eval-a-egress.log" || die "$label: the test input was not built"
+  zone_run "$w"; rc=$(cat "$w/rc")
+  [ "$rc" != 0 ] || die "$label: exit 0"
+  grep '^FAIL' "$w/out/verdict.txt" 2>/dev/null | grep -q "$field" || die "$label: no FAIL line naming $field: $(cat "$w/out/verdict.txt" 2>&1 | tail -5)"
+  grep -q 'established' "$w/out/decisions-a-egress.jsonl" 2>/dev/null && die "$label: the line was written"
+  ok "$label -> exit $rc, FAIL names $field, line not written"
+}
+for v in -772 772.0 7.72e2 65536 100000; do bad tlsVersion "s/\"tlsVersion\":772/\"tlsVersion\":$v/" "\"tlsVersion\":$v"; done
+for v in -1 1.0 1e0 10000000; do bad expectedCount "s/\"expectedCount\":1,/\"expectedCount\":$v,/" "\"expectedCount\":$v,"; done
+# the bounds themselves are accepted
+w=$T/ok; zone_world "$w"
+est "$TD_B" "$BIND" | sed 's/"tlsVersion":772/"tlsVersion":65535/; s/"expectedCount":1,/"expectedCount":9999999,/' >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+zone_run "$w"; rc=$(cat "$w/rc")
+[ "$rc" = 0 ] || die "tlsVersion 65535 / expectedCount 9999999: exit $rc: $(cat "$w/out/verdict.txt" 2>&1 | tail -4)"
+grep -q 'established' "$w/out/decisions-a-egress.jsonl" || die "the line at the bounds was not written"
+ok "65535 and 9999999 are accepted"
+# a value of another type is dropped from a line that is kept
+w=$T/ty; zone_world "$w"
+est "$TD_B" "$BIND" | sed 's/"tlsVersion":772/"tlsVersion":"zzstr"/' >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+zone_run "$w"; rc=$(cat "$w/rc")
+[ "$rc" = 0 ] || die "string tlsVersion: exit $rc, expected the value dropped and the line kept"
+grep -q 'established' "$w/out/decisions-a-egress.jsonl" || die "string tlsVersion: the line was not kept"
+grep -rq zzstr "$w/out" && die "string tlsVersion: the value reached the record"
+ok "a string tlsVersion is dropped, the line kept"
