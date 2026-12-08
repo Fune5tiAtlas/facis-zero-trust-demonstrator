@@ -45,6 +45,10 @@ done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 rm -rf "${out:?}"/*
+# The tree the images are built from, without this run's own output folder (it may sit in the repository).
+own_out=()
+case "$out" in "$root"/*) own_out=(":(exclude)$out") ;; esac
+dirty=$(git status --porcelain -- . "${own_out[@]}" | wc -l | tr -d ' ')
 
 cluster=${SCENARIO_HOOKS_KIND_CLUSTER:-ztd-scenario-hooks}
 reg_name=${SCENARIO_HOOKS_REGISTRY_NAME:-kind-registry-scenario-hooks}
@@ -800,7 +804,7 @@ fi
 step "Records"
 pg_data "SELECT request_id, step, generation, operator, state, status FROM hook_request ORDER BY created_at" hooks > "$out/hook_request.txt" 2>&1 || true
 for i in "${images[@]}"; do printf '%s %s\n' "$i" "${digest[$i]}"; done > "$out/images.txt"
-jq -Rn --arg commit "$(git rev-parse HEAD)" --argjson dirty "$(git status --porcelain | wc -l | tr -d ' ')" \
+jq -Rn --arg commit "$(git rev-parse HEAD)" --argjson dirty "$dirty" \
   --arg kind "$KIND_NODE_IMAGE" --arg istio "$istio_version" --arg pg "$POSTGRES_IMAGE" --arg bao "$OPENBAO_IMAGE" \
   '{commit: $commit, dirty_paths: $dirty, kind_node: $kind, istio: $istio, postgres: $pg, openbao: $bao,
     images: ([inputs | split(" ") | {(.[0]): .[1]}] | add)}' < "$out/images.txt" > "$out/environment.json"
