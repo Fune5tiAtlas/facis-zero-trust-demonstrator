@@ -289,7 +289,7 @@ accepted.
 | evidence past its validity | handshake-complete, `success: false` | yes | yes | `ErrEvidenceExpired` |
 | a refusal by the `PeerVerifier` (the TRAIN check) | handshake-complete, `success: false` | yes | yes | `ErrPeerRejected` |
 | the peer's `success: false` after an exchange it accepted | its own message says success | not applicable: it received the error | yes | `ErrNotAttested` |
-| its own attester down, in the one-sided mode in which it alone presents a report | a response with `error` and no report; the handshake-complete message says success (N11) | yes, as an error response | after the peer's refusal: listener yes; dialer no, in that one-sided mode (N8, below) | `ErrNotAttested`, on the peer's refusal |
+| its own attester down, in the one-sided mode in which it alone presents a report | a response with `error` and no report; the handshake-complete message says success (N11) | yes, as an error response | after the peer's refusal: listener yes; dialer no, in that one-sided mode (N8, below) | `ErrNotAttested`, on the peer's refusal; the dialer `ErrPeerAborted` when the `ModeClient` listener's message is missing (below) |
 | its own attester down in mutual mode, before it sends its request | handshake-complete, `success: false`, sent where the request belongs | **no**: a CMC peer reads it as a request of mutual mode (N6) | yes | `ErrAttesterUnavailable` |
 | a peer silent past `HandshakeTimeout` | **none**: the connection is closed | not applicable | yes | `ErrHandshakeTimeout` |
 | on a listener, the connection's `ValidUntil` passes before `Accept` takes it, after `success: true` | **none** after `success: true` | not applicable | yes | `ErrHandshakeTimeout` or `ErrEvidenceExpired` |
@@ -348,7 +348,9 @@ handshake slot. `TestOneSidedDialerKeepsConnection` pins it. The message also fa
 in 8 of 300 runs under the race detector and one with neither `success` nor an error in 6, against a
 peer that read every frame (8 December 2026); the dialer then refuses as the peer having left
 (`TestErrorMessageOwnAttesterDown`). Both ends refuse and keep no channel. The mutual mode delivered
-the message at both ends in 600 of 600 runs. No gateway uses these modes: the
+the message at both ends in every run: 600 of 600 with a warn verdict at one end, and 600 of 600 at
+each end with an error in the peer's response, the path on which the `ModeClient` listener loses it
+(`TestErrorMessageRelaysPeerText`, under the race detector). No gateway uses these modes: the
 connector gateway refuses any mode but mutual (`internal/connectorgateway/gateway.go:92`). This is a
 limitation of those modes, not part of the declared departure from ZT-33.
 

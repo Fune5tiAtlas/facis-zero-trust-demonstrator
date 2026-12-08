@@ -3,8 +3,8 @@
 Run of 2026-12-08, 14:44:51 to 15:03:06 UTC, on a Linux amd64 workstation: two kind clusters
 (`kindest/node` v1.35.8, one control-plane and one worker each, Cilium 1.20.2), each installed as a
 participant zone with the enrolment server, the attester and the gateway, CMC v0.9.15, images built
-from the working tree. Commit `447b0964` (tree clean), the first with the gateway's dialer closing its
-own connection in the mutual mode (`internal/atls/conn.go`, `dialOwned`). Go 1.27.0 in a container.
+from the working tree. Commit `447b0964` (tree clean), with the gateway's dialer closing its own connection in the mutual
+mode (`internal/atls/conn.go`, `dialOwned`, since `8b6018f5`). Go 1.27.0 in a container.
 
 ```
 scripts/verify-atls-gateway/verify.sh --kind --out .dev/verify-atls-gateway
