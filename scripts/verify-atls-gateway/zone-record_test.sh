@@ -3,7 +3,7 @@
 # logs per context and records every request it gets.
 #   - a matching pair of logs: the four files are written, the verdict ends in "verdict: all checks
 #     passed", the stand-in saw only get and logs requests, and the record is the committed fixture
-#     internal/bdd/testdata/attested-channel-zones/ (the times aside), which internal/bdd's decider
+#     internal/bdd/testdata/attested-channel-zones/ (the times and the fixture note aside), which internal/bdd's decider
 #     is tested on;
 #   - ZONE_A_CONTEXT or ZONE_B_CONTEXT unset: exit 64 naming the variable, before any request;
 #   - the two ends with different bindings: a FAIL line, a counted failure, exit non-zero;
@@ -18,7 +18,9 @@
 #     FAIL line each, and none of them in the record;
 #   - an address in the decision field: a FAIL line that does not print it, and it is not in the record;
 #   - an established line whose peer is an object with an address as a key and whose train is an
-#     array: recorded without them, and no address in the record.
+#     array: recorded without them, and no address in the record;
+#   - an address as one number in tlsVersion and in train.expectedCount: a FAIL line naming both, and
+#     the line is not written.
 # The canned digests and bindings are a made-up repeated hex pattern, the trust list's host a name
 # under .example, and the addresses from the documentation ranges (also written zero-padded, as one
 # decimal number or in hex).
@@ -251,6 +253,17 @@ elif inrecord "$work/shape/out" 192.0.2.77 || inrecord "$work/shape/out" 198.51.
 elif [ "$(jq -c 'select(.binding == "'"$other"'") | keys' "$work/shape/out/decisions-a-egress.jsonl")" != '["binding","decision","reason","role","tlsVersion"]' ]; then
   fail "fields of another shape are left out" "the line is not recorded without them"
 else ok "fields of another shape are left out"; fi
+
+# An address as one number in a numeric field: 3405803782 is 203.0.113.6, 3221225991 is 192.0.2.7.
+canned number "$bind" "$bind" "$list" \
+  '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":3405803782,"train":{"entryUUID":"00000000-0000-5000-8000-000000000003","trustList":"'"$list"'","expectedCount":3221225991,"fromCache":false}}'
+record number
+if [ "$got" = 0 ]; then fail "an address as a number in a numeric field fails" "exit 0"
+elif ! grep -q '^FAIL  zone A egress: kept decision line 4 holds a number its field cannot hold in tlsVersion, train.expectedCount; the line is not written' "$work/number/out/verdict.txt"; then
+  fail "an address as a number in a numeric field fails" "no FAIL line naming both fields"
+elif inrecord "$work/number/out" 3405803782 || inrecord "$work/number/out" 3221225991; then
+  fail "an address as a number in a numeric field fails" "the number is in the record"
+else ok "an address as a number in a numeric field fails, naming the fields, and is not written"; fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
 echo "every case passed"

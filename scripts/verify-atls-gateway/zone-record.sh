@@ -22,9 +22,12 @@
 # start and end, the CMC version of go.mod, each zone's attested gateway image digest, the count of
 # failures) and verdict.txt (one PASS or FAIL line per check, then the verdict). A kept line that
 # holds an IP address (dotted, also zero-padded or followed by a dot, or a whole address as one
-# decimal or 0x hex number) or a URL with credentials or a query is not written: it is a FAIL naming
-# the line's number and the field, never the value. The number counts the role's JSON lines (those of
-# the logs that start with "{", in the order kubectl prints them), not every line of the logs. Not
+# decimal or 0x hex number) or a URL with credentials or a query, or a number its field's Go type
+# cannot hold (tlsVersion an integer within uint16, train.expectedCount an integer from 0 to
+# 9999999, below any address written as one 8 to 10 digit number), is not written: it is a FAIL naming
+# the line's number and the field, never the value. The number counts the role's JSON lines (the
+# lines of the logs that start with "{" and parse as a JSON object, in the order kubectl prints
+# them), not every line of the logs. Not
 # caught: the shortened IPv4 forms of two or three parts (a.b, a.b.c, also before a port), a hex
 # address without 0x, and a token in a URL's path or fragment. Needs kubectl, jq, python3 with PyYAML.
 # Exit status: the number of failed checks; 64 on a usage error, before any request.
@@ -109,14 +112,17 @@ decisions() {
       else {role, decision, reason} | typed({role: "string", decision: "string", reason: "string"}) end)
     | {line: .,
        ip: [paths(strings) as $p | select(getpath($p) | test($re)) | $p | map(tostring) | join(".")],
-       cred: [paths(strings) as $p | select(getpath($p) | test($cred)) | $p | map(tostring) | join(".")]}' \
+       cred: [paths(strings) as $p | select(getpath($p) | test($cred)) | $p | map(tostring) | join(".")],
+       num: [(.tlsVersion | select(type == "number" and (. != floor or . < 0 or . > 65535)) | "tlsVersion"),
+         (.train.expectedCount? | select(type == "number" and (. != floor or . < 0 or . > 9999999)) | "train.expectedCount")]}' \
     "$work/raw-$z-$role" >"$work/kept-$z-$role"
-  jq -c 'select(.ip == [] and .cred == []) | .line' "$work/kept-$z-$role" >"$file"
+  jq -c 'select(.ip == [] and .cred == [] and .num == []) | .line' "$work/kept-$z-$role" >"$file"
   while IFS= read -r hit; do
     fail "zone ${z^^} $role: kept decision line $hit; the line is not written"
-  done < <(jq -rs 'to_entries[] | select(.value.ip != [] or .value.cred != [])
+  done < <(jq -rs 'to_entries[] | select(.value.ip != [] or .value.cred != [] or .value.num != [])
     | "\(.key + 1) holds \([if .value.ip != [] then "an IP address in \(.value.ip | join(", "))" else empty end,
-        if .value.cred != [] then "a URL with credentials or a query in \(.value.cred | join(", "))" else empty end] | join(" and "))"' \
+        if .value.cred != [] then "a URL with credentials or a query in \(.value.cred | join(", "))" else empty end,
+        if .value.num != [] then "a number its field cannot hold in \(.value.num | join(", "))" else empty end] | join(" and "))"' \
     "$work/kept-$z-$role")
   local n
   n=$(grep -c . "$file" || true)
