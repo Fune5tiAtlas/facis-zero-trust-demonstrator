@@ -19,11 +19,15 @@
 #   - an address in the decision field: a FAIL line that does not print it, and it is not in the record;
 #   - an established line whose peer is an object with an address as a key and whose train is an
 #     array: recorded without them, and no address in the record;
-#   - a tlsVersion or train.expectedCount that is not a bare run of digits within the script's bound
-#     (an address as one number, extra decimals or an exponent holding an address's digits, -0, 1E2):
-#     a FAIL line naming the field, and neither the line nor the digits in the written files;
+#   - a tlsVersion or train.expectedCount that jq gives with a sign, a point or an exponent, or above
+#     the script's bound (an address as one number, extra decimals or an exponent holding an address's
+#     digits, -0, 1E2): a FAIL line naming the field, and neither the line nor the digits in the
+#     written files;
+#   - spellings jq reads as a plain integer within the bound (7.72e2, 0.772e3, 1e0): the line written
+#     with those plain digits;
 #   - the matching pair's numbers written as bare digits;
-#   - a jq older than 1.7: exit 64 naming the reason, before any request.
+#   - a jq that rounds a long number (here a stand-in reporting no 1.x version): exit 64 naming the
+#     reason, before any request.
 # The canned digests and bindings are a made-up repeated hex pattern, the trust list's host a name
 # under .example, and the addresses from the documentation ranges (also written zero-padded, as one
 # decimal number or in hex).
@@ -257,8 +261,8 @@ elif [ "$(jq -c 'select(.binding == "'"$other"'") | keys' "$work/shape/out/decis
   fail "fields of another shape are left out" "the line is not recorded without them"
 else ok "fields of another shape are left out"; fi
 
-# A tlsVersion or expectedCount that is not a bare run of digits within the script's bound: each a
-# FAIL naming the field, and neither the line nor the number's digits in the written files (read as
+# A tlsVersion or expectedCount that jq gives with a sign, a point or an exponent, or above the
+# script's bound: each a FAIL naming the field, and neither the line nor the number's digits in the written files (read as
 # text, not through jq, which would round again). 3405803782 is 203.0.113.6 and 3221225991 is
 # 192.0.2.7 as one number; 1147483646 is what jq writes for the exponent of 0E-3221225991.
 while IFS='|' read -r tls count fields digits; do
@@ -268,7 +272,7 @@ while IFS='|' read -r tls count fields digits; do
   name="tlsVersion $tls and expectedCount $count"
   if [ "$got" = 0 ]; then fail "$name fail" "exit 0"
   elif [ "$(tail -1 "$work/number/out/verdict.txt")" = "verdict: all checks passed" ]; then fail "$name fail" "the verdict passed"
-  elif ! grep -qF "FAIL  zone A egress: kept decision line 4 holds a number that is not a bare run of digits within its bound in $fields; the line is not written" "$work/number/out/verdict.txt"; then
+  elif ! grep -qF "FAIL  zone A egress: kept decision line 4 holds a number jq gives with a sign, a point or an exponent, or above its bound, in $fields; the line is not written" "$work/number/out/verdict.txt"; then
     fail "$name fail" "no FAIL line naming $fields"
   elif grep -qF "$other" "$work"/number/out/decisions-*.jsonl; then fail "$name fail" "the line is written"
   elif for d in $digits; do grep -qF -- "$d" "$work"/number/out/decisions-*.jsonl && break; done; then fail "$name fail" "a number's digits are written"
@@ -281,27 +285,42 @@ done <<'CASES'
 -0|1E2|tlsVersion, train.expectedCount|"tlsVersion":- "expectedCount":1E
 CASES
 
+# Spellings jq reads as a plain integer within the bound: the line is written, with the plain digits.
+for c in '7.72e2|1e0' '0.772e3|1'; do
+  IFS='|' read -r tls count <<<"$c"
+  canned plain "$bind" "$bind" "$list" \
+    '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":'"$tls"',"train":{"entryUUID":"00000000-0000-5000-8000-000000000003","trustList":"'"$list"'","expectedCount":'"$count"',"fromCache":false}}'
+  record plain
+  line=$(grep -F "$other" "$work/plain/out/decisions-a-egress.jsonl" || true)
+  if [ "$got" != 0 ]; then fail "tlsVersion $tls and expectedCount $count are written as plain digits" "exit $got"
+  elif [[ $line != *'"tlsVersion":772,'* || $line != *'"expectedCount":1,'* ]]; then
+    fail "tlsVersion $tls and expectedCount $count are written as plain digits" "written: ${line:-nothing}"
+  else ok "tlsVersion $tls and expectedCount $count are written as 772 and 1"; fi
+done
+
 # The matching pair's numbers are written as bare runs of digits.
 if ! grep -qF '"tlsVersion":772,' "$work/match/out/decisions-a-egress.jsonl" ||
   ! grep -qF '"expectedCount":1,' "$work/match/out/decisions-a-egress.jsonl"; then
   fail "the matching pair's numbers are bare digits" "tlsVersion or expectedCount written otherwise"
 else ok "the matching pair's numbers are written as bare digits"; fi
 
-# A jq older than 1.7, which rounds a number before the rule reads it: refused before any request.
+# A jq that rounds a long number instead of keeping its text, whatever version it reports: refused
+# before any request.
 mkdir -p "$work/oldjq"
 cat >"$work/oldjq/jq" <<SH
 #!/usr/bin/env bash
-[ "\$1" = --version ] && { echo jq-1.6; exit 0; }
+[ "\$1" = --version ] && { echo jq-master-v20200122; exit 0; }
+[ "\$*" = "-c ." ] && exec $(command -v jq) -c '. + 0'
 exec $(command -v jq) "\$@"
 SH
 chmod +x "$work/oldjq/jq"
 : >"$work/match/calls"
 if env PATH="$work/oldjq:$work/bin:$PATH" STUB_DIR="$work/match" STUB_CALLS="$work/match/calls" \
   ZONE_A_CONTEXT=stand-in-a ZONE_B_CONTEXT=stand-in-b "$script" --out "$work/oldjq/out" >"$work/log" 2>&1; then got=0; else got=$?; fi
-if [ "$got" != 64 ]; then fail "jq 1.6 is refused" "exit $got, want 64"
-elif ! grep -q 'jq 1.7 or later is required' "$work/log"; then fail "jq 1.6 is refused" "the reason is not given"
-elif [ -s "$work/match/calls" ]; then fail "jq 1.6 is refused" "a request was made"
-else ok "jq 1.6 is refused before any request"; fi
+if [ "$got" != 64 ]; then fail "a jq that rounds is refused" "exit $got, want 64"
+elif ! grep -q 'rounds a long number' "$work/log"; then fail "a jq that rounds is refused" "the reason is not given"
+elif [ -s "$work/match/calls" ]; then fail "a jq that rounds is refused" "a request was made"
+else ok "a jq that rounds a long number is refused before any request"; fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
 echo "every case passed"
