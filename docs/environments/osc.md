@@ -550,10 +550,10 @@ B → A) adds to each zone the role of the attested gateway it does not run yet:
 behind its own zone gateway `ztd-connector-gateway` in the channel mode. Both roles run under the one
 account `atls-gateway`, so the roles of one namespace are told apart by pod label at the network layer, not
 by mesh identity ([the limit](../atls-gateway.md#the-two-roles-of-one-namespace)). B → A is proven on kind first (`scripts/verify-connector-channel/`,
-`--direction b-a`). Both entries run the TRAIN allow list (ZT-18): zone B's entry from S7, right after the
-A → B cutover, and zone A's entry from its first install (S9), so that it takes no cross-zone traffic before
+`--direction b-a`). Both entries run the TRAIN allow list (ZT-18): zone B's entry from S8, after the
+A → B cutover and the upgrade of zone A's zone gateway (S7), and zone A's entry from its first install (S9), so that it takes no cross-zone traffic before
 the list is on. Zone A's entry reads the list through the A → B channel and zone B's entry, so zone B's
-entry ends that read (S7) before zone A's entry is installed (below). The values: the zone files' `atlsGateway` blocks
+entry ends that read (S8) before zone A's entry is installed (below). The values: the zone files' `atlsGateway` blocks
 (`deployment/helm/ztd/zones/zone-a.yaml`, `zone-b.yaml`), and one file per new release under the chart's
 `zones/` folder: `deployment/helm/connector-gateway/zones/zone-a.ztd-edge.yaml`,
 `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml` and
@@ -582,7 +582,7 @@ presents its client certificate, minted outside the repository: zone A's `ztd-co
 `did:web:connector-a.trust.facis.cloud`, zone B's `did:web:connector-b.trust.facis.cloud`
 (`egress.peer.clientTlsSecret`, a `kubernetes.io/tls` Secret applied beside the release). Both names
 must be active services of the list before S5: zone B's because zone A's entry admits by the list from its
-first install (S9), zone A's because zone B's entry does from S7, its tunnelled reads included. Zone A's name ships with this direction's charts, as the entry
+first install (S9), zone A's because zone B's entry does from S8, its tunnelled reads included. Zone A's name ships with this direction's charts, as the entry
 `connector-a` of `deployment/train/trust-lists/trust.facis.cloud.json`; zone B's trust-list writer
 (`train-writer`) applies it after the merge, from the branch the writer follows. Confirm it before S5 in two
 places: the writer's log, where the receipt of that commit (`RECEIPT_JSON=`) reads `"outcome":"success"` with
@@ -593,17 +593,20 @@ no `apply-failed` event before it, and the public list
 list on and never runs without it: without the list the entry asks for no client certificate, and in
 `ztd-data` a pod with the gateways' shared account and the egress role's labels is answered there without
 one (measured on kind, [the limit](../atls-gateway.md#the-two-roles-of-one-namespace)). Zone B's entry
-keeps its current values until S7.
+keeps its current values until S8.
 
 **How long zone A admits without a read.** Zone A's entry admits from the list it holds for at most one
 refresh interval after that list's last verification, 5 minutes on the zones (`refresh`, the chart's
 default), or until the list's credential expires if that comes first; a failed or slow read never extends
-it. A loss of the read anywhere on its path (zone A's zone gateway, the channel, zone B's entry, its tunnel
+it. Every read is a full verification: the credential, the issuer's DID document and the list are each
+fetched and checked again, also while the credential's bytes have not changed, and a read that cannot
+fetch one of the three fails. A loss of the read anywhere on its path (zone A's zone gateway, the channel, zone B's entry, its tunnel
 route or the public entry), or zone B's allow list being switched off (the chart renders the tunnel route
 only with it), therefore turns into 503 `CHAN-TRUST-UNREACHABLE` on every B → A call at zone A's
 entry at most 5 minutes after zone A's last verified read. The reader starts each read 110 s before the
 held list ends (its 100 s read deadline plus 10 s) and, after a failed read, tries again after 5 s, doubled
-up to 60 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt-18)).
+up to 60 s; a list whose credential ends inside those 110 s is read again after half of what is left, never
+sooner than 5 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt-18)).
 
 **Prerequisites of the trust-list read** (S5), each recorded before the window:
 
@@ -622,6 +625,12 @@ up to 60 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt-18))
 5. The operator's read of zone B's `tspa-public`: its Service port (`ingress.tunnel.port`), the labels and
    port of its pods (the lane file of `zone-b.ztd-edge.yaml`), and that its NetworkPolicy admits zone B's
    `ztd-edge` pods of `ztd-m3-b`.
+6. TRAIN's public entry negotiates TLS 1.3, which both readers require (zone B's from S8, zone A's from
+   S9): from a host outside the zones,
+   `openssl s_client -connect tspa.facis.cloud:443 -servername tspa.facis.cloud -verify_hostname tspa.facis.cloud -tls1_3 -brief </dev/null`
+   (the name is the balancer of `ztd-train/tspa-public`, whose pods end the TLS of both readers). It passes
+   when the answer holds `Protocol version: TLSv1.3` and `Verification: OK`; a `tlsv1 alert protocol
+   version` or a failed verification stops B → A before S7.
 
 **The CA swap** (part of S5), in one window for both zones, before the cutover (S6). Every value takes one
 CA's certificate alone, given at install and never committed
@@ -630,29 +639,31 @@ Both CAs are valid for 1 year and no certificate outlives its CA: each leaf ends
 so the CAs and their leaves are renewed together within the year, by these same steps.
 New Secrets are applied under new names beside the old ones, and each release is pointed at them by its
 value, so the old Secrets and the release revisions before the swap are the way back; they are deleted
-only after the checks after pass. Values not installed yet take the new CA at their own step: zone B's
-entry's `clientCaCert` at S7, zone A's entry (its certificate and `clientCaCert`) at S9, zone B's zone
+only after the last step's checks pass. Values not installed yet take the new CA at their own step: zone B's
+entry's `clientCaCert` at S8, zone A's entry (its certificate and `clientCaCert`) at S9, zone B's zone
 gateway (`egress.peer.caCert`, its client certificate) at S10 and S11.
 
 | Step | What | Passes when |
 |---|---|---|
-| C0, before the window | each new leaf checked against its CA: `openssl verify -x509_strict -CAfile <its CA> -purpose sslserver` (an entry; with `-verify_hostname` its DNS name) or `-purpose sslclient` (a zone gateway's client certificate) or both (an attested gateway); `openssl x509 -noout -ext subjectAltName` of each; `openssl x509 -noout -enddate` of each leaf and of its CA; the same `openssl verify` against the other CA; the revisions of `ztd-atls-gateway` in both zones and of zone A's `ztd-connector-gateway` and zone B's `ztd-edge` recorded | each leaf `OK` for its name and usage, its subject alternative names exactly the page's (zone B's entry also keeps the IP subject alternative name of its address while zone A's zone gateway is direct, until S6); each CA's end 1 year after its start, and no leaf's end after its CA's; each refused by the other CA; every revision recorded |
-| C1 | the attested gateways of both zones: the new certificate's Secret applied beside each release, then one upgrade per zone with `tlsSecret` its name and `trustCaCert` the attested-gateway CA, zone B first | every pod of both roles ready, its startup check `ok: true`; the A → B channel of step 4 again: `established` with `mutual_attestation` at zone A's egress and zone B's ingress, the same binding |
-| C2 | the A → B entry pair: zone B's `ztd-edge` pointed at its new certificate (`ingress.tlsSecret`), then zone A's `ztd-connector-gateway` given the entry CA as `egress.peer.caCert` and its new client certificate (`egress.peer.clientTlsSecret`), one right after the other | A → B answered through every zone B node, the zone gateway's record 200 |
-| C3, the checks after | the deployed values read back (`peer-ca.crt` of zone A's ConfigMap `ztd-connector-gateway`, `ca.pem` of each zone's `ztd-atls-gateway-trust`) and an old certificate checked against each: `openssl verify -CAfile <the value read back> <a certificate of the old CA>`; the trust-list reader's own `caCert` (`ingress.peerAllowList.caCert`) takes neither CA and is no part of the swap: it stays empty in both zones' entry files (`zones/zone-a.ztd-edge.yaml`, `zones/zone-b.ztd-edge.yaml`), at this step and at S7 and S9 | each value holds the new CA alone (its fingerprint the new CA's); each old certificate refused; the reader's `caCert` still empty in both entry files; the A → B call and the channel record of C1 and C2 still pass |
+| Before the window | each new leaf checked against its CA: `openssl verify -x509_strict -CAfile <its CA> -purpose sslserver` (an entry; with `-verify_hostname` its DNS name) or `-purpose sslclient` (a zone gateway's client certificate) or both (an attested gateway); `openssl x509 -noout -ext subjectAltName` of each; `openssl x509 -noout -enddate` of each leaf and of its CA; the same `openssl verify` against the other CA; the revisions of `ztd-atls-gateway` in both zones and of zone A's `ztd-connector-gateway` and zone B's `ztd-edge` recorded | each leaf `OK` for its name and usage, its subject alternative names exactly the page's (zone B's entry also keeps the IP subject alternative name of its address while zone A's zone gateway is direct, until S6); each CA's end 1 year after its start, and no leaf's end after its CA's; each refused by the other CA; every revision recorded |
+| Attested gateways | the attested gateways of both zones: the new certificate's Secret applied beside each release, then one upgrade per zone with `tlsSecret` its name and `trustCaCert` the attested-gateway CA, zone B first | every pod of both roles ready, its startup check `ok: true`; the A → B channel of step 4 again: `established` with `mutual_attestation` at zone A's egress and zone B's ingress, the same binding |
+| Entry pair | the A → B entry pair: zone B's `ztd-edge` pointed at its new certificate (`ingress.tlsSecret`), then zone A's `ztd-connector-gateway` given the entry CA as `egress.peer.caCert` and its new client certificate (`egress.peer.clientTlsSecret`), one right after the other | A → B answered through every zone B node, the zone gateway's record 200 |
+| Checks after | the deployed values read back (`peer-ca.crt` of zone A's ConfigMap `ztd-connector-gateway`, `ca.pem` of each zone's `ztd-atls-gateway-trust`) and an old certificate checked against each: `openssl verify -CAfile <the value read back> <a certificate of the old CA>`; the trust-list reader's own `caCert` (`ingress.peerAllowList.caCert`) takes neither CA and is no part of the swap: it stays empty in both zones' entry files (`zones/zone-a.ztd-edge.yaml`, `zones/zone-b.ztd-edge.yaml`), at this step and at S8 and S9 | each value holds the new CA alone (its fingerprint the new CA's); each old certificate refused; the reader's `caCert` still empty in both entry files; the A → B call and the channel record of the two steps before still pass |
 
-The way back, while C3 has not passed: `helm rollback` of each release to the revision recorded at C0,
+The way back, while the checks after have not passed: `helm rollback` of each release to the revision recorded before the window,
 zone A's zone gateway first, then zone B's entry, then the attested gateways; the old Secrets are still
-there. A → B direct answers again and the channel of step 4 records `established`. After C3 passes, the old
+there. A → B direct answers again and the channel of step 4 records `established`. After the checks after pass, the old
 Secrets are deleted, and the old CAs are no longer trusted anywhere.
 
-Zone B's `ztd-edge` is upgraded at S7, and the last upgrade of that release (4 Dec,
+Zone B's `ztd-edge` is upgraded at S8, and the last upgrade of that release (4 Dec,
 [rc2-zone-rollout-2026-12-04](../evidences/rc2-zone-rollout-2026-12-04/README.md)) failed on a
 field-ownership conflict: the manager `kubectl-create` owns `.spec.template.spec.containers[name="envoy"].image`
-of the Deployment, and Helm's server-side apply stops on it. Read the managers before S7
+of the Deployment, and Helm's server-side apply stops on it. Read the managers before the window
 (`kubectl -n ztd-m3-b get deploy ztd-edge --show-managed-fields -o yaml`); while `kubectl-create` still
-owns that field, S7 needs `--force-conflicts`, which hands the field to Helm. That was not approved on
-4 Dec: run it only with the operator's go-ahead, else S7 and every step after it stop. A candidate run also
+owns that field, S8 needs `--force-conflicts`, which hands the field to Helm. That was not approved on
+4 Dec: run it only with the operator's go-ahead, else S8 and every step after it stop. Zone A's zone
+gateway then keeps what S7 gave it, the tunnel port with no end at zone B and no caller (zone A's entry is
+not installed), and A → B answers as at S7. A candidate run also
 pushes a new atls-gateway image; the zone files keep the digest committed there, and no step here picks up
 the new one.
 
@@ -670,19 +681,20 @@ configuration, each zone's gateway certificate) and a server-side dry run of eve
 | S4 | the A → B channel (step 4 above) | as above |
 | S5 | the prerequisites of the trust-list read (above) | each one recorded; any missing stops B → A before S6, and A → B stays direct |
 | S6 | the A → B cutover (step 5 above) | step 6 above |
-| S7 | zone B's `ztd-edge`: the allow list on and the tunnel's end, by one upgrade that keeps the release's values (`--reset-then-reuse-values -f zones/zone-b.ztd-edge.yaml`, the connector digest, `clientCaCert`, `tspa-public`'s Service port and the lane file given at install, as the file's header shows; `--force-conflicts` only as stated above); the new chart's render also makes the entry accept TLS 1.3 only, so this comes before S8, never after; then A → B, and one call presenting a certificate of the same CA whose name is not on the list | zone B's entry records an `allowed` decision naming zone A's zone gateway and the request with `tls` `TLSv1.3`; A → B answered as at S6; the unlisted certificate refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Rollback: `helm -n ztd-m3-b rollback ztd-edge <revision before S7>` (a 503 `CHAN-TRUST-UNREACHABLE` on every call means the entry cannot read or verify the list) |
-| S8 | zone A's `ztd-connector-gateway`: the tunnel port and TLS 1.3 only toward zone B's entry, by one upgrade that keeps the release's values (`--reset-then-reuse-values -f zones/zone-a.ztd-connector-gateway.yaml`); then A → B | the release ready; A → B answered, the zone gateway's record with `tls` `TLSv1.3`. Rollback: `helm -n ztd-data rollback ztd-connector-gateway <revision before S8>` |
-| S9 | zone A's `ztd-edge`, its first install on the zone, with the allow list on and `ingress.peerAllowList.proxy` (the connector digest of S7 and `clientCaCert` given at install, as the file's header shows), and `ztd-participant`. Nothing of zone B's B → A releases is touched before this passes | the reader's record `trust-list refresh` with `outcome` `verified`; a tunnel record at zone A's zone gateway (`role` `tunnel:zone-b`, `authority` `tspa.facis.cloud:443`, 200, `tls` `TLSv1.3`) and one at zone B's entry (`CONNECT`, the same authority, 200, `tls` `TLSv1.3`); an `established` record at zone A's egress whose binding matches one of zone B's ingress in the read's window; zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), A → B still answered. Rollback: uninstall zone A's `ztd-edge` (no B → A traffic reaches it yet) |
+| S7 | zone A's `ztd-connector-gateway`: the tunnel port, its one caller zone A's entry, and TLS 1.3 only toward zone B's entry, by one upgrade that keeps the release's values (`--reset-then-reuse-values -f zones/zone-a.ztd-connector-gateway.yaml`); this comes before S8, never after (stop rule 3). A zone gateway cut over at S6 from this commit's chart, as every step here is, is on TLS 1.3 only since S6, and this upgrade then adds the tunnel port alone; one cut over from an earlier chart offers TLS 1.2 at most until this upgrade. The tunnel port has no end at zone B before S8 and no caller before S9, and the chart ties it to this release's own channel mode only, so it installs now; then A → B | the release ready; A → B answered as at S6, the zone gateway's record with `tls` `TLSv1.3` (a zone gateway on TLS 1.3 only negotiates it with zone B's entry as S6 left it, whichever chart rendered that entry). Rollback, only while S8 is not made or after S8's own rollback: `helm -n ztd-data rollback ztd-connector-gateway <revision before S7>` |
+| S8 | zone B's `ztd-edge`: the allow list on and the tunnel's end, by one upgrade that keeps the release's values (`--reset-then-reuse-values -f zones/zone-b.ztd-edge.yaml`, the connector digest, `clientCaCert`, `tspa-public`'s Service port and the lane file given at install, as the file's header shows; `--force-conflicts` only as stated above); the new chart's render also makes the entry accept TLS 1.3 only (an entry cut over at S6 from this commit's chart already does since S6), so this comes after S7, never before; then A → B, and one call presenting a certificate of the same CA whose name is not on the list | zone B's entry records an `allowed` decision naming zone A's zone gateway and the request with `tls` `TLSv1.3`; A → B answered as at S7; the unlisted certificate refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Rollback, before any rollback of S7: `helm -n ztd-m3-b rollback ztd-edge <revision before S8>` (a 503 `CHAN-TRUST-UNREACHABLE` on every call means the entry cannot read or verify the list) |
+| S9 | zone A's `ztd-edge`, its first install on the zone, with the allow list on and `ingress.peerAllowList.proxy` (the connector digest of S8 and `clientCaCert` given at install, as the file's header shows), and `ztd-participant`. Nothing of zone B's B → A releases is touched before this passes | the reader's record `trust-list refresh` with `outcome` `verified`; a tunnel record at zone A's zone gateway (`role` `tunnel:zone-b`, `authority` `tspa.facis.cloud:443`, 200, `tls` `TLSv1.3`) and one at zone B's entry (`CONNECT`, the same authority, 200, `tls` `TLSv1.3`); an `established` record at zone A's egress whose binding matches one of zone B's ingress in the read's window; zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), A → B still answered. Rollback: uninstall zone A's `ztd-edge` (no B → A traffic reaches it yet) |
 | S10 | zone B's egress role, its one caller `ztd-connector-gateway`, by an upgrade from zone B's committed file, which keeps the A → B ingress block (the release takes no earlier values: a file without it would remove the ingress), with every install-time value of the release given again: the material, `ingress.sourceRanges` while not committed, zone B's own `ingress.service.loadBalancerIP`, and as `egress.peer.address` zone A's ingress address recorded at S3 | zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), zone B's ingress Service the same object with the same `status.loadBalancer.ingress` address, A → B still answered; the release ready |
 | S11 | zone B's `ztd-connector-gateway` in the channel mode, after its attested egress, never before (touches no live path) | the release ready |
 | S12 | the B → A channel, from zone B's stand-in caller `ztd-backend` through `ztd-connector-gateway` to its attested egress (the stand-in has no lane of its own into the channel) | for each zone A ingress pod, an `established` record whose binding matches one of zone B's egress, both `mutual_attestation`, TLS 1.3; then Gate 2 |
 | S13 | A → B end to end; B → A from `ztd-backend`, through `ztd-connector-gateway`, through every zone A node; A → B again; then, at zone A's entry, one call presenting a certificate of the same CA whose name is not on the list | each B → A call answered **502** by `ztd-participant`, with zone A's guard recording the same request as `denied` / `TOK-MISSING` (zone A has no Connector, so the call carries no token), and zone A's entry recording an `allowed` decision naming zone B's zone gateway, the zone gateway's record with `tls` `TLSv1.3`; a 503 `TOKEN_SESSION_NOT_READY`, a 503 `CHAN-TRUST-UNREACHABLE` (the entry cannot read or verify the list), or no guard decision, fails it; the unlisted certificate is refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Zone A's allow list is not switched off while B → A traffic can reach its entry: to stop the direction, disable zone B's egress role by an upgrade |
 
-**Rollback of the A → B cutover after S8.** The chart refuses the zone gateway's direct mode while its tunnel
+**Rollback of the A → B cutover after S7.** The chart refuses the zone gateway's direct mode while its tunnel
 is set, so reverting the cutover first removes zone A's tunnel values (`egress.tunnel.enabled=false`), which
-stops zone A's reads: within 5 minutes zone A's entry refuses every B → A call with 503
-`CHAN-TRUST-UNREACHABLE`. Disable zone B's egress role first, which stops B → A, then revert the cutover as
-stated above.
+from S9 on stops zone A's reads: within 5 minutes zone A's entry refuses every B → A call with 503
+`CHAN-TRUST-UNREACHABLE`. From S8 on the chart also refuses zone B's entry's direct mode while it ends the
+tunnel (`ingress.tunnel` needs `ingress.behindChannel`), so its revert sets `ingress.tunnel.enabled=false`
+too. Disable zone B's egress role first, which stops B → A, then revert the cutover as stated above.
 
 **Gate 1** (after S3 or S3b): node taints read before; the pods and their logs watched during; after the
 ingress's startup check reports `ok: true`, the DaemonSet's ready count equals the node count, one ready pod
@@ -717,7 +729,12 @@ disables it, which leaves the Service and its address.
    the chart refuses `Cluster` and has no tolerations, so there is no workaround in the window. A → B
    continues alone, and kind stays B → A's proof.
 3. S11 never before zone B's attested egress (S10): the zone gateway in the channel mode has no other way
-   out. S8 never before S7: zone A's zone gateway then speaks TLS 1.3 only to zone B's entry.
+   out. S8 never before S7: from S8 at the latest zone B's entry accepts TLS 1.3 only (from S6 when the
+   cutover was made from this commit's chart, which then pins both ends at once), and a zone gateway not yet on this
+   commit's chart offers it TLS 1.2 at most (its hop sets a 1.2 minimum and no maximum, and Envoy's upstream
+   maximum is 1.2 unless set), so every A → B call would fail at the handshake with a protocol-version
+   alert, 503 at zone A; a zone gateway on TLS 1.3 only negotiates it with an entry that still accepts 1.2.
+   The rollbacks run in the reverse order for the same reason, S8's before S7's.
 
 After S13 the stand-in `ztd-backend` is removed, in a window, unless it is kept for the next milestone. It is
 never an `egress.callers` row of the attested egress: zone B's traffic reaches the channel through the
