@@ -101,9 +101,14 @@ Two measurements, not checks:
 - **`plane-separation-a`**: `role-rows` passed. That proof recorded twelve failures among its other rows,
   none a check of this record: the seven of the earlier records (the attested gateway's public ingress
   policy and the rows that follow from it, the legitimate caller of `atls-gateway-to-cmcd` answered 415)
-  and five that come with the base: the rows `scenario-hooks-to-status-list` and
+  and five attributed to the base: the rows `scenario-hooks-to-status-list` and
   `scenario-hooks-to-verification-service` have no probe fixture (two lines each), and the legitimate
-  caller of `atls-gateway-to-tcr` reads 404 at the resolver stand-in's `/`.
+  caller of `atls-gateway-to-tcr` reads 404 at the resolver stand-in's `/`. The attribution is a reading
+  of the repository, not a measurement: the two rows are in the base's values
+  (`deployment/helm/ztd/values.yaml`) and the base's plane-separation proof has no probe fixture for
+  them, and this change touches nothing under the plane-separation proof, the attested-gateway proof, the
+  zone policy chart, or the values and zone files of the umbrella, attested gateway and resolver charts.
+  No run of the base alone was made.
 - The second `trust-list-read-tls` line of `b-a/calls.txt` (`none`) is the `-detects` window, with the
   route removed.
 
