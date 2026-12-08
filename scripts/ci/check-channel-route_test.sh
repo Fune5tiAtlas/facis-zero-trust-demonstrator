@@ -188,10 +188,11 @@ plant "a network rule without ports beside the tunnel's fails" tunnel \
 
 # 4b''. Every way a rule can cover the port, and what cannot be read. At the network layer: the port by its
 # container port's name (in the tunnel's policy and in the application callers'), a range that holds it, a
-# range given with a decimal string, a name that no container port carries, a range from a name, a port
-# entry that is not a mapping, ports that are not a list; and the one rule naming the port by its name or
+# range given with a decimal string at either end, a name that no container port carries, a range from a
+# name or to no number, a port entry that is not a mapping, ports or an ingress that are not a list; and the one rule naming the port by its name or
 # over UDP. At the mesh layer: an operation with notPorts only, the number unquoted or with a leading
-# zero, a port that is not a number, ports that are not a list, an action in another case; and a second
+# zero or a space, a port that is not a number, ports, a `to` or rules that are not a list, an action in
+# another case; and a second
 # policy that selects the gateway by another label, selects nothing (the whole namespace) or is of another
 # namespace.
 second_rule() { # <case> <ports of a second rule of the tunnel's NetworkPolicy, open to every namespace> <pattern>
@@ -210,6 +211,10 @@ second_rule "a network rule naming a port no container carries fails" \
   '[{protocol: TCP, port: no-such}]' "cannot be read for the tunnel port 8081: the port name 'no-such', which no container port"
 second_rule "a network rule of a range from a name fails" \
   '[{protocol: TCP, port: http, endPort: 9000}]' 'cannot be read for the tunnel port 8081: a range that starts at a name'
+second_rule "a second network rule of a range to a decimal string fails" \
+  "[{protocol: TCP, port: 8000, endPort: '9000'}]" '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+second_rule "a network rule of a range to no number fails" \
+  '[{protocol: TCP, port: 8000, endPort: x}]' 'cannot be read for the tunnel port 8081: a range without a numeric end'
 second_rule "a network rule whose port entry is not a mapping fails" \
   '[8081]' 'cannot be read for the tunnel port 8081: a port entry is not a mapping'
 second_rule "a network rule whose ports are not a list fails" \
@@ -232,10 +237,23 @@ callers_operation "a mesh rule naming the tunnel port unquoted fails" '{ports: [
   '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
 callers_operation "a mesh rule naming the tunnel port with a leading zero fails" '{ports: [\"8080\", \"08081\"]}' \
   '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
+callers_operation "a mesh rule naming the tunnel port with a space fails" '{ports: [\"8080\", \" 8081\"]}' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
 callers_operation "a mesh rule naming a port that is not a number fails" '{ports: [\"8080\", \"tcp-tunnel\"]}' \
   "AuthorizationPolicy ztd-connector-gateway-callers cannot be read for the tunnel port 8081: the port 'tcp-tunnel'"
 callers_operation "a mesh rule whose ports are not a list fails" '{ports: \"8081\"}' \
   'AuthorizationPolicy ztd-connector-gateway-callers cannot be read for the tunnel port 8081: its ports are not a list'
+callers_to() { # <case> <the `to` of the application callers' mesh rule> <pattern>
+  plant "$1" tunnel 's.replace("      to:\n        - operation: {ports: [\"8080\"]}\n", "      to: '"$2"'\n")' "$3"
+}
+callers_to "a mesh rule whose to is not a list fails" '{operation: {ports: [\"8080\"]}}' \
+  'AuthorizationPolicy ztd-connector-gateway-callers cannot be read for the tunnel port 8081: its .to. is not a list'
+plant "a mesh policy whose rules are not a list fails" tunnel \
+  's + "---\napiVersion: security.istio.io/v1\nkind: AuthorizationPolicy\nmetadata: {name: second, namespace: ztd-data}\nspec:\n  rules: {from: [{source: {namespaces: [other]}}]}\n"' \
+  'AuthorizationPolicy second cannot be read: its rules are not a list'
+plant "a network policy whose ingress is not a list fails" tunnel \
+  's + "---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: second, namespace: ztd-data}\nspec:\n  podSelector: {}\n  ingress: {from: [{namespaceSelector: {}}]}\n"' \
+  'NetworkPolicy second cannot be read: its ingress is not a list'
 second_policy() { # <case> <namespace> <a line of the spec> <pattern>
   plant "$1" tunnel \
     's + "---\napiVersion: security.istio.io/v1\nkind: AuthorizationPolicy\nmetadata: {name: second, namespace: '"$2"'}\nspec:\n  '"$3"'\n  rules:\n    - from: [{source: {namespaces: [other]}}]\n      to: [{operation: {ports: [\"8081\"]}}]\n"' "$4"
