@@ -223,6 +223,83 @@ report is not one. `TestReportWithInvalidSignatureRefused` presents a report bou
 whose evidence signature is changed in one bit: it is refused as `ErrNotAttested`, and the same
 report with the bit restored is accepted.
 
+### The attestation report: its signatures and the receiver's inputs
+
+A report, as a zone's `cmcd` answers `Attest`, is a CBOR envelope that is not signed itself. It
+holds two kinds of signed part, both a JWS in flattened JSON serialization signed with ES256:
+
+- the evidence (type `SW Evidence`), signed by the key whose public half is in the report's
+  collateral, carried without a certificate; it signs a nonce that is the SHA-256 of the report's
+  encoded context, so the metadata, the collateral's key and the caller's nonce are covered by it;
+- each signed metadata item (the image description and the manifest), with its signer's chain in the
+  protected `x5c` header, which ends at the metadata CA of the receiver's configuration.
+
+`TestReportSignaturesVerifyWithOpenSSL` takes a report from a zone's stand-in `cmcd` over gRPC and
+verifies every one of these signatures with the `openssl` binary; the attestation library only
+decodes the envelope. For each part it writes the JWS signing input (`protected.payload`), the
+signature (converted from the JWS form `r ‖ s` to DER) and the signer's public key to files and runs
+`openssl dgst -sha256 -verify <key.pem> -signature <signature.der> <signing-input>`. The evidence's
+key is the collateral's; a metadata signer's key is read from its certificate with
+`openssl x509 -in <signer.pem> -pubkey -noout`, and its chain is checked with
+`openssl verify -no-CApath -no-CAstore -CAfile <configured root> -untrusted <rest of x5c> <signer.pem>`,
+so the configured root is the only certificate trusted: none taken from the report, none from the
+system's default store. The same signing input with one bit changed, and the same signature
+with one bit changed, must each be refused (`Verification failure`). The test counts the signed parts
+the report holds against the parts openssl verified, and fails on a part of another form (another
+algorithm, a certificate in the context or the collateral, a metadata item named but not carried) or
+on a report with no evidence or no signed metadata item. `TestOpenSSLCheckBounds` shows that guard,
+and that a certificate issued by a CA planted in the default CA directory is refused by the chain
+command and accepted without its two flags. `TestReportSignaturesVerifyWithOpenSSL` also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
+evidence's signed nonce. It fails, and never skips, when `openssl` is not on `PATH`; the Go image the
+tests run in and the hosted runners have it. What it does not show: that the zones' own attester key
+and metadata verify the same way, since no report of a zone is captured; the stand-in signs in the
+form the zones' signing pipeline uses.
+
+What the receiver needs to verify a report, and where it comes from:
+
+| Input | Source | Shown by |
+|---|---|---|
+| The evidence's public key | The attestation response: the report's collateral, carried without a certificate | `TestReportSignaturesVerifyWithOpenSSL`; `TestReportVerifiesFromBoundedInputs` (refused without it) |
+| The signed metadata | The attestation response: the report's context | `TestReportSignaturesVerifyWithOpenSSL`; `TestReportVerifiesFromBoundedInputs` (refused with an item removed) |
+| The metadata signers' certificates | The attestation response: each item's `x5c` header | `TestReportSignaturesVerifyWithOpenSSL`; `TestReportVerifiesFromBoundedInputs` (the certificates used are those carried; refused with a chain removed) |
+| The trust root (the metadata CA) | The receiver's configuration: `rootCas` of its `cmcd` ([attestation provisioning](attestation-provisioning.md)) | `TestReportVerifiesFromBoundedInputs` (a receiver whose attester has never seen the peer; the fixture uses one CA as the attester's only root and as the TLS trust anchor, whereas on the zones `rootCas` holds the metadata CA alone; the report is verified by the attester against its `rootCas`, as the handshake hands it no certificate pool, so the TLS configuration's copy is not consulted) |
+| The expected measurement | TRAIN, compared after the attester's verification has passed ([ADR-0011](adr/0011-mock-tee-evidence-format-and-provisioning.md), 4.4), through the gateway's `PeerVerifier` | `TestPeerVerifierRejects`; `TestTrainRefusalInsideAHandshake` (`internal/connectorgateway`); the two-zone kind records |
+| The channel binding | The receiver's own TLS session: it recomputes the commitment from its exporter and the peer's certificate | `TestMutualHandshake` (one binding at both ends); `TestRelayedReportRefused` |
+
+The evidence's key is anchored by the report alone: as ADR-0011 says under Consequences, without
+hardware a `sw` artefact is only self-consistent. What ties a report to a zone is the channel
+binding: the evidence signs the commitment to the TLS exporter and the prover's own TLS leaf
+certificate, which names the zone's gateway and chains to the zone CA, and the receiver recomputes it
+from its own session. The measurement, under the signed metadata and against TRAIN, says what the
+peer runs; it is public in TRAIN, and a report signed again with a fresh key is accepted (the resealed
+report with nothing removed, below), so it does not on its own tie a report to a zone.
+Because the evidence's key is anchored by the report alone, `TestReportVerifiesFromBoundedInputs` reseals
+each altered report (its evidence signed again over the altered context with a fresh key placed in
+the collateral) so that the receiver's refusal is the removed part's, not a stale evidence's, and
+checks with the receiver's own `cmcd` that the failed check is the removed part's. The resealed report
+with nothing removed is accepted.
+
+The trust root comes from the receiver's configuration, which is neither TRAIN nor the attestation
+response that the second acceptance criterion of ZT-31 names for information besides the report. This
+is a declared departure, approved, under the [specification changes](specifications.md). It is closed
+later by publishing the root in TRAIN, or by sending it in the attestation response; a root that a
+peer sends still has to chain to an anchor the receiver already trusts, or it proves nothing. Neither
+is implemented yet.
+
+**How the row on the report's format is decided.** ZT-31's row is decided from the wire tests of the
+report, `TestMutualHandshake` (one binding at both ends), `TestHandshakeInEachMode`,
+`TestRelayedReportRefused` (a report bound to another session refused as a binding mismatch),
+`TestReportWithInvalidSignatureRefused`, `TestReportSignaturesVerifyWithOpenSSL` and
+`TestReportVerifiesFromBoundedInputs`, and from a record of the attested channel on the zones,
+captured by `scripts/verify-atls-gateway/zone-record.sh`: zone A's attested egress and zone B's
+attested ingress each recorded the channel as established after mutual attestation, over TLS 1.3,
+with the same channel binding, naming the other zone's gateway and the TRAIN entry that vouched for
+it. Refusals, of a broken signature and of a relayed report, are shown by the wire tests and are not
+induced on the zones. The report commits to the TLS exporter rather than carrying it, as the
+[specification changes](specifications.md) declare. The row stays pending until the attested channel
+runs on the zones and such a record is committed; its steps in `internal/bdd` are bound once the row
+is marked implemented, and they refuse a record marked as a fixture.
+
 ### The verification result on the wire
 
 The handshake-complete message is CMC's own: `{"version":"1.2.0","success":…,"error":…}`, JSON. Its
@@ -260,7 +337,7 @@ In each case the peer sees the connection close without application data.
 
 These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
 ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 stays pending until the attested channel runs on the
-zones ([specification changes](specifications.md))
+zones, and is then decided as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md)).
 
