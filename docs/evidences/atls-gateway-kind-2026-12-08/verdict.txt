@@ -3,11 +3,15 @@ PASS  zone b: base releases installed (umbrella, SPIRE, Istio sidecar mode, zone
 PASS  zone a: the publisher wrote and read back zone b's gateway measurement (227cbcb7807d…) under spiffe://zone-b/gateway
 PASS  zone b: the publisher wrote and read back zone a's gateway measurement (c410ce59e294…) under spiffe://zone-a/gateway
 PASS  zone a: the signed material verified and delivered by the installer, then ztd-estserver and ztd-cmcd (management plane) and ztd-atls-gateway (data plane, both roles) installed from the zone file
-PASS  zone a ingress: the startup check verified the zone's own evidence against Git before serving
-PASS  zone a egress: the startup check verified the zone's own evidence against Git before serving
+PASS  zone a ingress: the role's pods run under the shared account atls-gateway
+PASS  zone a ingress: the startup check verified the zone's own evidence against Git before serving (over the lane atls-gateway-to-cmcd)
+PASS  zone a egress: the role's pods run under the shared account atls-gateway
+PASS  zone a egress: the startup check verified the zone's own evidence against Git before serving (over the lane atls-gateway-to-cmcd)
 PASS  zone b: the signed material verified and delivered by the installer, then ztd-estserver and ztd-cmcd (management plane) and ztd-atls-gateway (data plane, both roles) installed from the zone file
-PASS  zone b ingress: the startup check verified the zone's own evidence against Git before serving
-PASS  zone b egress: the startup check verified the zone's own evidence against Git before serving
+PASS  zone b ingress: the role's pods run under the shared account atls-gateway
+PASS  zone b ingress: the startup check verified the zone's own evidence against Git before serving (over the lane atls-gateway-to-cmcd)
+PASS  zone b egress: the role's pods run under the shared account atls-gateway
+PASS  zone b egress: the startup check verified the zone's own evidence against Git before serving (over the lane atls-gateway-to-cmcd)
 PASS  zone a: the attester fetched the signed metadata from the zone's enrolment server
 PASS  zone a: the attester's only root is the metadata CA; the server's certificate is its fetch trust alone
 PASS  zone a: the server's and the attester's pods carry the digest of the server certificate they use
@@ -17,10 +21,10 @@ PASS  zone b: the server's and the attester's pods carry the digest of the serve
 PASS  zone a: the zone's data-plane caller asked the enrolment server for the metadata and got none (status=000command terminated with exit code 28)
 PASS  zone b: the zone's data-plane caller asked the enrolment server for the metadata and got none (status=000command terminated with exit code 28)
 PASS  zone a -> zone b: the caller's HTTP request was answered by the peer zone's echo (200)
-PASS  zone a -> zone b: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding 12af835654f6e5f1…, the peer identity each expected)
+PASS  zone a -> zone b: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding 6bcc814914856808…, the peer identity each expected)
 PASS  zone a -> zone b: both ends recorded the TRAIN entry that vouched for their peer (4989e45c…, 3724e47e…)
 PASS  zone b -> zone a: the caller's HTTP request was answered by the peer zone's echo (200)
-PASS  zone b -> zone a: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding 0a6f2f2689d6882b…, the peer identity each expected)
+PASS  zone b -> zone a: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding 9b456509a26a90ab…, the peer identity each expected)
 PASS  zone b -> zone a: both ends recorded the TRAIN entry that vouched for their peer (3724e47e…, 4989e45c…)
 PASS  zone a: its resolver was asked for spiffe://zone-b/gateway behind the pointer zone-b
 PASS  zone b: its resolver was asked for spiffe://zone-a/gateway behind the pointer zone-a
