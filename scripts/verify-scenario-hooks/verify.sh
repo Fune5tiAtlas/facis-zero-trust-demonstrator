@@ -150,6 +150,14 @@ bao() { # bao ARGS...: the OpenBao CLI in its pod with the root token
   { printf '%s\n' "$bao_root"; cat; } | kubectl -n "$mgmt" exec -i deploy/openbao -c openbao -- \
     sh -c 'IFS= read -r BAO_TOKEN; export BAO_TOKEN BAO_ADDR=http://127.0.0.1:8200; exec bao "$@"' sh "$@"
 }
+# scoped_token NAME: writes policy ztd-NAME from deployment/zone-a/openbao-NAME.hcl and prints a periodic
+# orphan token holding only that policy, as the OpenBao owner issues it on zone A.
+scoped_token() {
+  bao policy write "ztd-$1" - < "deployment/zone-a/openbao-$1.hcl" >/dev/null
+  bao token create -orphan -no-default-policy -policy="ztd-$1" -period=768h -format=json </dev/null | jq -r .auth.client_token
+}
+# caps TOKEN PATH: the token's capabilities on PATH, sorted, comma-separated ("deny" when none).
+caps() { bao token capabilities "$1" "$2" </dev/null | tr -d '[] ' | tr ',' '\n' | sort | paste -sd, -; }
 pg_data() { kubectl -n "$data" exec deploy/ztd-postgres -c postgres -- psql -U postgres -d "${2:-postgres}" -Atc "$1"; }
 wait_until() {
   local deadline=$(( $(date +%s) + $1 ))
@@ -340,7 +348,8 @@ img() { printf -- '--set image.repository=%s/%s --set image.digest=%s' "$reg" "$
 id() { printf 'spiffe://%s/ns/%s/sa/%s' "$td" "$1" "$2"; }
 
 step "The status list (its init Job creates the demonstrator issuer's key and the list)"
-kubectl -n "$mgmt" create secret generic status-list-openbao --from-literal=openbao-token="$bao_root" >/dev/null
+status_list_token=$(scoped_token status-list)
+kubectl -n "$mgmt" create secret generic status-list-openbao --from-literal=openbao-token="$status_list_token" >/dev/null
 # shellcheck disable=SC2046 # img splits into flags
 if helm install ztd-status-list deployment/helm/status-list -n "$mgmt" -f "$work/render/ztd-status-list.values.yaml" $(img status-list) \
   --set-json "writers=[\"$(id "$data" scenario-hooks)\"]" \
@@ -364,7 +373,8 @@ kubectl -n "$mgmt" create configmap verification-service-trust --from-file=issue
   --from-file=trust-list.json="$work/trust-list.json" >/dev/null
 kubectl -n "$mgmt" create secret generic verification-service-database \
   --from-literal=url="postgres://postgres:verify@verification-postgres:5432/verification?sslmode=disable" >/dev/null
-kubectl -n "$mgmt" create secret generic verification-service-openbao --from-literal=openbao-token="$bao_root" >/dev/null
+verifier_token=$(scoped_token verification-service)
+kubectl -n "$mgmt" create secret generic verification-service-openbao --from-literal=openbao-token="$verifier_token" >/dev/null
 # shellcheck disable=SC2046
 if helm install ztd-verification-service deployment/helm/verification-service -n "$mgmt" -f "$work/render/ztd-verification-service.values.yaml" \
   $(img verification-service) --set issuer="$vs_issuer" \
@@ -511,7 +521,26 @@ jq -n --arg iss "$vs_issuer" --arg aud "$upstream" --arg url "$connector_url" --
 kubectl -n "$data" create configmap ztd-token-store-acquisition --from-file="$work/acquisition.json" --from-file=outcome.pem="$work/outcome.pem" >/dev/null
 if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then pass "keys ensure created the store's signing key"; else fail "keys ensure: $(tail -3 "$out/keys-ensure.txt")"; fi
 step "The seeded credential, issued through transit into the store's holder Secret"
-kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$bao_root" >/dev/null
+seed_token=$(scoped_token seed-credential)
+kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$seed_token" >/dev/null
+# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl), as on zone A.
+least=ok
+while read -r who tok path want; do
+  got=$(caps "$tok" "$path")
+  [ "$got" = "$want" ] || { least=no; fail "least privilege: $who on $path is $got, want $want"; }
+done <<EOF
+status-list $status_list_token transit/keys/demonstrator-issuer read,update
+status-list $status_list_token transit/keys/demonstrator-issuer/rotate deny
+status-list $status_list_token transit/sign/verification-service-outcome deny
+status-list $status_list_token secret/data/status-list/participant create,read,update
+verifier $verifier_token transit/sign/verification-service-outcome update
+verifier $verifier_token transit/sign/demonstrator-issuer deny
+verifier $verifier_token secret/data/status-list/participant deny
+seed $seed_token transit/keys/demonstrator-issuer read
+seed $seed_token transit/sign/demonstrator-issuer update
+seed $seed_token secret/data/status-list/participant deny
+EOF
+[ "$least" = no ] || pass "least privilege: the status list, verifier and seed tokens hold only their own transit keys and KV paths"
 # shellcheck disable=SC2046
 if helm install ztd-seed-credential deployment/helm/seed-credential -n "$mgmt" -f "$work/render/ztd-seed-credential.values.yaml" \
   $(img seed-credential) --set credential.jti="$jti" --set secret.create=false --set secret.name=ztd-token-store-credentials \
