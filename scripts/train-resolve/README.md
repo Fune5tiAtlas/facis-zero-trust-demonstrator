@@ -4,8 +4,8 @@ The gateway resolves what TRAIN expects of a peer with `internal/trainresolve`, 
 Content Resolver (TCR), and compares it with the measurement of the peer's verified evidence
 ([TRAIN resolution at the handshake](../../docs/train-resolve.md)). Nothing in this repository runs
 a TCR on kind, so the kind proofs use the stand-in here: the shape of the TCR's resolve API over a
-real or stand-in trust list. On zone B the real TCR runs (release `ztd-tcr`; zone A's is in its zone
-file, not installed yet), and `zone-read.sh` asks it.
+real or stand-in trust list. On both zones the real TCR runs (release `ztd-tcr`, zone B's since
+2 Dec 2026 and zone A's since 8 Dec 2026), and `zone-read.sh` asks it.
 
 | File | Purpose |
 |---|---|
