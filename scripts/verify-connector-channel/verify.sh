@@ -202,9 +202,12 @@ redact() {
   args+=(-e "s/${PEER_ADDRESS//./[.]}/<peer>/g" -e 's/"upstream":"[0-9]+([.][0-9]+){3}:/"upstream":"<cluster-address>:/g')
   # b-a: the stand-in's readers (zone B's entry pod), zone B's node, then every other address left (pods,
   # Services, in the reader's causes too).
-  for ip in ${standin_ips:-}; do args+=(-e "s/${ip//./[.]}/<zone-b-entry-pod>/g"); done
-  for ip in ${tspa_pod_ips:-}; do args+=(-e "s/${ip//./[.]}/<tspa-pod>/g"); done
-  [ "$direction" = b-a ] && args+=(-e "s/${PUBLIC_ADDRESS//./[.]}/<zone-b-node>/g")
+  # Whole addresses only: an address is never the prefix of a longer one it replaces. Applied twice, since
+  # one pass consumes the character between two adjacent occurrences.
+  whole() { local e="s/(^|[^0-9.])${1//./[.]}([^0-9]|\$)/\\1$2\\2/g"; args+=(-e "$e" -e "$e"); }
+  for ip in ${standin_ips:-}; do whole "$ip" '<zone-b-entry-pod>'; done
+  for ip in ${tspa_pod_ips:-}; do whole "$ip" '<tspa-pod>'; done
+  if [ "$direction" = b-a ]; then whole "$PUBLIC_ADDRESS" '<zone-b-node>'; fi
   # Twice: one pass leaves the second of two addresses one character apart (the character is consumed).
   args+=(-e 's/(^|[^0-9.])[0-9]{1,3}([.][0-9]{1,3}){3}([^0-9.]|$)/\1<cluster-address>\3/g')
   args+=(-e 's/(^|[^0-9.])[0-9]{1,3}([.][0-9]{1,3}){3}([^0-9.]|$)/\1<cluster-address>\3/g')
