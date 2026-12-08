@@ -108,8 +108,10 @@ ingress:
   # namespace ztd-train on `port` (TRAIN's public read-only entry), whatever the client asked for. Rendered
   # only with peerAllowList and behindChannel. The end is fixed: `service` and `namespace` state it, and the
   # chart refuses any other value, as it refuses the TSPA's API port 16003. The entry's lane to that
-  # Service is peerAllowList.egress; with the tunnel every destination of it is the public entry's pods
-  # (the namespace ztd-train by its name, a podSelector of matchLabels), nothing wider.
+  # Service is peerAllowList.egress; with the tunnel every destination of it has the shape of a lane to the
+  # public entry's pods (the namespace ztd-train by its name, a podSelector of matchLabels, single TCP ports,
+  # never 16003). The chart holds that shape, not which pods the labels select: that is the operator's read
+  # on the zone (docs/environments/osc.md, prerequisite 5 of the trust-list read).
   tunnel:
     enabled: false
     authority: ""          # host:port, exactly one, as the peer's reader asks for it

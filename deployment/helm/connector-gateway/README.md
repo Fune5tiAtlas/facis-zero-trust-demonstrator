@@ -85,18 +85,27 @@ tunnel's own NetworkPolicy cannot take that back. A deny rule of Cilium goes bef
 policies included. It selects the gateway's pods, names that port alone, admits nothing, and leaves the
 application port to `allow-intra-plane` and the mesh as before. It reaches the pods of the gateway's
 namespace; from another namespace or an address no rule admits to the port (the namespace's
-default deny), and the route check fails a render in which one does. The tunnel therefore needs Cilium, as
+default deny), and the route check fails a render in which one does. It does not reach the gateway's own
+node: the deny selects pods by label and names no host, and Cilium by default admits a node's own host to
+the pods on it, so that node's host and a pod on its host network reach the port at the network layer and
+are held by the mesh layer alone, which requires the caller's identity (a deny of the host would also
+refuse the kubelet's probes, so the chart renders none). The tunnel therefore needs Cilium, as
 every meshed zone does (the umbrella refuses a mesh without it). Whether a pod lacking the label counts as
 not carrying its value is Cilium's reading of `NotIn`, measured by the kind proof
-(`tunnel-port-network-layer`, with a pod of another value and a pod without the label); the mesh layer by
-`tunnel-port-mesh-layer`.
+(`tunnel-port-network-layer`, with a pod of another value and a pod without the label, each shown to reach
+the gateway's application port from the same pod before and after the refusal); the mesh layer by
+`tunnel-port-mesh-layer`. The kind proof measures the Cilium its clusters are set up with, 1.20.2
+(`scripts/verify-atls-gateway/verify.sh`), and records the running version; the zones run
+1.19.6, and for that version the two behaviours the deny rests on (a deny goes before every allow, a pod
+without the key matches `NotIn`) are established from Cilium's source and documentation, not measured.
 
 The chart refuses the tunnel without `egress.channel.enabled`, with an authority that is not exactly one
-`host:port` (a list, a second authority, a wildcard), with a port equal to `egress.port`, without a caller,
-with a caller whose service account is not one exact name (`*` and `ztd-*` are wildcards in a mesh
-principal), whose labels are empty or have an empty value, or whose selector does not name the workload by
-`app.kubernetes.io/name`; the same holds for the service account and labels of every `egress.callers`
-entry, and `trustDomain`, the first part of every principal, must be a name.
+`host:port` (a list, a second authority, a wildcard), with a port equal to `egress.port`, or without a
+caller. Two rules hold for `egress.tunnel.caller` and for every `egress.callers` entry alike: the service
+account is one exact name (`*` and `ztd-*` are wildcards in a mesh principal), and the labels are not
+empty, each a label key with a non-empty value. One rule holds for `egress.tunnel.caller` only: its
+selector names the workload by `app.kubernetes.io/name` (an `egress.callers` entry may select by any
+label). `trustDomain`, the first part of every principal, must be a name.
 `scripts/ci/check-channel-route.sh` fails a render in which
 any rule, of any policy, admits more or other than that one caller to the tunnel port (a second principal,
 a namespace, every pod, an address range, a rule without ports), in which no policy names the port, or in
@@ -111,7 +120,12 @@ port fails), and the items of a `List`. For a release of the composition it also
 zone's other releases that can select the gateway's pods (its namespace, the mesh's root namespace
 `istio-system` for a mesh rule, a cluster-wide Cilium policy): there the umbrella's `allow-intra-plane` is
 left out only because the deny overrides it, a rule that admits pods of the namespace alone, and any rule
-open to another namespace or an address fails. The tunnel's listener carries the tunnel route alone, and
+open to another namespace or an address fails. Of the shipped zones it reads one render the same way:
+`zones/zone-a.ztd-connector-gateway.yaml`, the one zone file that sets the tunnel, layered on
+`ci/values.yaml` and `ci/channel-values.yaml` (the file is what an upgrade adds to a running release, and
+the release's other values are given at install), with the policies of the shipped zone A's render
+(`deployment/helm/ztd/zones/zone-a.yaml`). The other zone files are not read: zone B's zone gateway has no
+tunnel port, and the two entries need values given at install. The tunnel's listener carries the tunnel route alone, and
 its match is one exact authority and nothing else (no `invert_match`, no second route).
 
 **Ingress** (`ingress.enabled`): the zone's entry. TLS terminated with `ingress.tlsSecret` on
@@ -143,12 +157,17 @@ port 16003); the port is a port of that Service. Any other authority finds no ro
 record then carries `authority`. The chart refuses it without `ingress.peerAllowList.enabled` or
 `ingress.behindChannel.enabled`, and with an authority that is not exactly one `host:port`. The entry's
 lane to that Service is `peerAllowList.egress`, and with the tunnel it carries the peer's read, so every
-destination of it must be the public entry's pods: the namespace `ztd-train` by
-`kubernetes.io/metadata.name` and a `podSelector` of `matchLabels`, on single TCP ports that are not 16003;
-another namespace, every namespace (`namespaceSelector: {}`) or every pod is refused.
-`scripts/ci/check-channel-route.sh` fails a render whose tunnel ends elsewhere or whose lane is wider, one
-with a second tunnel route, and one whose allow-list check can be passed without a decision
-(`failure_mode_allow`, the filter disabled or sampled, a per-route override of `ext_authz`).
+destination of it must have the shape of a lane to the public entry's pods: the namespace `ztd-train` by
+`kubernetes.io/metadata.name` and a `podSelector` of non-empty `matchLabels`, on single TCP ports that are
+not 16003; another namespace, every namespace (`namespaceSelector: {}`) or every pod is refused. The shape
+is all the chart and the check hold: neither knows the labels of the `tspa-public` pods, so which pods of
+`ztd-train` the lane's labels select is the operator's read on the zone
+([OSC, prerequisite 5 of the trust-list read](../../../docs/environments/osc.md)).
+`scripts/ci/check-channel-route.sh` fails a render whose tunnel ends elsewhere or whose lane has another
+shape, one with a second tunnel route, and one whose allow-list check can be passed without a decision
+(`failure_mode_allow`, the filter disabled or sampled, a per-route override of `ext_authz`, an upgrade of
+the connection manager with filters of its own, a filter chain of the tunnel's listener without the check
+or the client certificate).
 
 **The TRAIN allow list** (`ingress.peerAllowList`, off by default; ZT-18): the entry demands a client
 certificate issued by `clientCaCert` and asks `connector admit-peers`, a second container of the pod (the

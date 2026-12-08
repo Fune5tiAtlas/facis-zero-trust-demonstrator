@@ -173,7 +173,8 @@ network lane and is refused by the mesh. A denied row whose destination runs wit
 SPIRE and Istio control planes are not meshed
 ([Workload identity](workload-identity.md#mesh-authorization)). Inside a plane namespace the network layer is open
 (`allow-intra-plane`) and the mesh layer decides alone (one port excepted, the zone gateway's trust-list
-tunnel port, which a deny of the CNI closes to every pod but the entry's:
+tunnel port, which a deny of the CNI closes to every other pod of the namespace, though not to the
+gateway's own node, where the mesh layer decides alone:
 [Through the attested channel](#through-the-attested-channel)): a same-plane pair between releases is an
 entry of the umbrella's `intraPlanePairs` (one today, `cmcd-to-estserver`), and a release whose own
 pods call one another declares those pairs in its own chart (`ztd-openbao`: its bootstrap Job and verification
@@ -728,13 +729,20 @@ zone gateway's pods on the tunnel port. The reading of ZT-55 this rests on, with
 At the tunnel port (R1) each layer refuses another caller by itself, unlike the application port of the
 same gateway, where `allow-intra-plane` leaves the decision to the mesh alone. The mesh admits the
 principal of `ztd-edge` and no other: a pod with the entry's labels under another account is refused there.
-The network admits the entry's pods and no other: Kubernetes policies only add, so
+Of the pods of `ztd-data` the network admits the entry's and no other: Kubernetes policies only add, so
 `ztd-connector-gateway-tunnel` cannot narrow `allow-intra-plane`, and the chart renders a deny of the CNI
 for that port alone, which Cilium applies before every allow; a pod with the entry's account and other
 labels is refused there. The deny reaches the pods of `ztd-data`; no rule admits another namespace or an
-address to the port. `scripts/ci/check-channel-route.sh` reads zone A's composed render for it (the
-umbrella's baseline beside the gateway's release), and the kind proof measures each layer
-(`tunnel-port-network-layer`, `tunnel-port-mesh-layer`).
+address to the port. One limit of the network layer: the deny selects pods by label and names no host, and
+Cilium by default admits a node's own host to the pods on it, so the host of the gateway's node, and a pod
+on that node's host network, reach the port at the network layer. They are held by the mesh layer alone,
+which requires the entry's identity on that port; the chart adds no deny of the host, which would also
+refuse the kubelet's probes of the gateway. `scripts/ci/check-channel-route.sh` reads zone A's composed
+render for it (the umbrella's baseline beside the gateway's release) and the shipped zone A's policies
+beside its zone gateway file, and the kind proof measures each layer for the pods of the namespace
+(`tunnel-port-network-layer`, `tunnel-port-mesh-layer`), on the Cilium the kind clusters are set up with (1.20.2); the
+zones run 1.19.6, where a deny before every allow and `NotIn` for a pod without the label are read from
+Cilium's source and documentation, not measured.
 
 On the zone gateway the tunnel has a pool of its own in `peer` (the route's high priority, at most one
 connection), so a read never takes an idle connection of the application route, and the reader closes its
