@@ -740,7 +740,10 @@ for that port alone, which Cilium applies before every allow; a pod with the ent
 labels is refused there. The deny reaches the pods of `ztd-data`; no rule admits another namespace or an
 address to the port. One limit of the network layer: the deny selects pods by label and names no host, and
 Cilium by default admits a node's own host to the pods on it, so the host of the gateway's node, and a pod
-on that node's host network, reach the port at the network layer. They are held by the mesh layer alone,
+on that node's host network, reach the port at the network layer (measured on kind, Cilium 1.20.2: a TCP
+connection from the host of the gateway's own node to the pod's tunnel port was made, one from zone A's
+other node got no answer in 10 s; `b-a/tunnel-port-from-node.txt` of the
+[record](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md)). They are held by the mesh layer alone,
 which requires the entry's identity on that port; the chart renders no deny of the host, whose effect on
 the kubelet's probes of the gateway was not established. `scripts/ci/check-channel-route.sh` reads zone A's composed
 render for it (the umbrella's baseline beside the gateway's release) and the shipped zone A's policies

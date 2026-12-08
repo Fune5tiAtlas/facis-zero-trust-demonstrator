@@ -271,7 +271,7 @@ request.
   is shorter (1 s at an interval of 2 s; 5 s at the default and on the zones): a handful of reads before
   the expiry. Idle connections are closed after
   each read, so no tunnel stays open between reads. On kind, through the zone gateway, the attested channel
-  and zone B's entry, the 28 verified reads of one run took 0.10 to 0.78 s (median 0.16 s), a new channel
+  and zone B's entry, the 35 verified reads of one run took 0.11 to 0.75 s (median 0.26 s), a new channel
   each time ([record](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md)),
   far inside the 100 s. Each read leaves one record on stderr (`log/slog`
   JSON, `msg` `trust-list refresh`, `outcome` `verified` or `failed` with its `cause`, and `held_until`),

@@ -618,7 +618,9 @@ sooner than 5 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt
 1. The kind record of this composition with every refusal proven
    ([connector-channel-trust-list-read-kind-2026-12-08](../evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md):
    another authority at zone A's tunnel port and at zone B's entry, an `http://` list location, a public
-   entry capped at TLS 1.2, another path and a `POST` through the tunnel).
+   entry capped at TLS 1.2, another path and a `POST` through the tunnel, a `CONNECT` with a certificate
+   the list does not name at zone B's entry, and another pod of the namespace at the tunnel port, at the
+   network layer and at the mesh layer, on kind's Cilium 1.20.2, not the zones' 1.19.6).
 2. The signed connector digest from the candidate (the reader is signed only from `main`, `candidate/*` or
    a `v*` tag), the same for both entries, in one window.
 3. The CA swap below, done: the entry CA and the attested-gateway CA of

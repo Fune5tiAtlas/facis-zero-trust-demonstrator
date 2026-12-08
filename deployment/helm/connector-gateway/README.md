@@ -87,7 +87,9 @@ application port to `allow-intra-plane` and the mesh as before. It reaches the p
 namespace; from another namespace or an address no rule admits to the port (the namespace's
 default deny), and the route check fails a render in which one does. It does not reach the gateway's own
 node: the deny selects pods by label and names no host, and Cilium by default admits a node's own host to
-the pods on it, so that node's host and a pod on its host network reach the port at the network layer and
+the pods on it, so that node's host and a pod on its host network reach the port at the network layer
+(measured on kind, Cilium 1.20.2: a TCP connection from the host of the gateway's own node to the pod's
+tunnel port was made, one from the zone's other node got no answer in 10 s) and
 are held by the mesh layer alone, which requires the caller's identity (the chart renders no deny of the
 host: its effect on the kubelet's probes of the gateway was not established). The tunnel therefore needs Cilium, as
 every meshed zone does (the umbrella refuses a mesh without it). Whether a pod lacking the label counts as
