@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: mesh-identity-enrolment / The new runtime is published
-# level: L2
-# requirement: The signed proxy runtime is built from the pinned Istio release
-echo "WAITING: group 6. The pipeline has not yet built and signed the 1.31.5 proxy runtime, so no Release-run digest exists to compare with zone B's file, and the signature cannot be verified."
-exit 77
