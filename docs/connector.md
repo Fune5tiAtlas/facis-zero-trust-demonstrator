@@ -241,8 +241,31 @@ request.
 - **The record.** Each decision is one IF-01 `decision` event on the container's stdout, source
   `connector-<zone>`, under the request id of the entry: `allowed` with the peer, the framework, the
   issuer and the VC's expiry, or `denied` with the reason code.
-- **Caching.** A verified list is kept for `refresh` (default 5 minutes) and never past its VC's
-  expiry; a withdrawn peer is refused once the interval has passed.
+- **The reader's transport.** Every fetch is `https`: `--tspa-url` must be an `https` URL at start, and
+  a request for any other scheme (the list's location comes in the credential, so it is checked on every
+  fetch) is refused before it leaves the container and recorded; the reader then holds no new list. The
+  TLS is 1.3 only (an earlier version is refused at the handshake), verified against the image's public
+  roots, or `caCert` (`--trust-ca-file`) when it is set. No redirect is followed.
+- **The proxy.** With `--trust-proxy http://host:port` (`CONNECTOR_TRUST_PROXY`) every fetch goes
+  through that proxy as an HTTP `CONNECT` tunnel, the TLS session inside it the reader's own, end to end
+  to the public entry: the proxy and anything behind it carry bytes they cannot read. There is no
+  fallback: when the proxy does not answer the read fails, and nothing is sent directly. Unset, nothing is
+  proxied, and `HTTPS_PROXY` and the other proxy variables of the environment are never read. Envoy, the
+  proxy of the zones, documents its `CONNECT` support as alpha; the payload it carries is the reader's own
+  TLS.
+- **Refresh.** The list is read in the background, at start and then ahead of the end of the held list,
+  never on a request's path: a request is answered from the held list, or refused at once with 503
+  `CHAN-TRUST-UNREACHABLE` while none is held. A verified list is used for `refresh` (default 5 minutes)
+  counted from its verification, and never past its VC's expiry; a failed or pending refresh does not
+  extend it, so a withdrawn peer is refused once the interval has passed, and so is every peer once the
+  list cannot be read for longer than the interval. Each fetch may take 40 s and the three fetches of a
+  read 100 s together (a cold attested channel costs a connect attempt of 15 s and one retry); the next
+  read starts that long plus 10 s before the held list ends (at most half the interval before), and
+  after a failed read the next follows after 5 s, doubled up to 60 s. Idle connections are closed after
+  each read, so no tunnel stays open between reads. Each read leaves one record on stderr (`log/slog`
+  JSON, `msg` `trust-list refresh`, `outcome` `verified` or `failed` with its `cause`, and `held_until`),
+  and each refused or failed fetch one more (`msg` `trust-list fetch`, the URL and the transport's own
+  error), since the decision event names only "unreachable".
 - **Behind the attested channel** (`ingress.behindChannel`, the composition of
   [Zero Trust Connector routing](architecture.md#through-the-attested-channel)): unchanged. The
   counter-connector's gateway keeps its own TLS to the entry end to end, and the attested gateways
@@ -251,9 +274,9 @@ request.
   attested channel's identity and evidence checks (and the TRAIN measurement check at its handshake,
   when it lands) come on top of this decision, not in place of it.
 
-`scripts/verify-train-allow-list/verify.sh` proves it on local Docker services with our TSPA image:
-a listed counter-connector served, an unlisted one refused, a withdrawn one refused, and every one
-refused while the TSPA is stopped. It has not run on a zone: the entry of zone B does not demand a
+`scripts/verify-train-allow-list/verify.sh` proves it on local Docker services with our TSPA image,
+read over HTTPS: a listed counter-connector served, an unlisted one refused, a withdrawn one refused, and
+every one refused while the TSPA is stopped. It has not run on a zone: the entry of zone B does not demand a
 client certificate today. On the zones both entries are to run it, in both directions, reading the list
 from TRAIN's public read-only entry (`tspa.facis.cloud`): zone B's entry inside its own cluster, zone A's
 over one declared edge lane to that entry's address on 443
