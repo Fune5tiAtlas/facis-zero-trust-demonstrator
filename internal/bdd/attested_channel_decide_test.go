@@ -15,6 +15,9 @@ const (
 	// verdictRecordDir is the first tamper record with zone B's side of the refused handshakes
 	// (ZT-68), its two-zone proof in gateway/.
 	verdictRecordDir = "docs/evidences/atls-verdict-on-wire-kind-2026-12-03"
+	// zoneRecordFixture is a fixture in the format of a record of the attested channel on the zones,
+	// written by scripts/verify-atls-gateway/zone-record_test.sh: made-up values, not a run on the zones.
+	zoneRecordFixture = "internal/bdd/testdata/attested-channel-zones"
 )
 
 // mutated copies a record (a repository path, or an absolute one) to a temporary directory and
@@ -147,5 +150,50 @@ func TestToldRecordDecider(t *testing.T) {
 		if err := told(mutated(t, verdictRecordDir, m[0], m[1], m[2])); err == nil {
 			t.Errorf("accepted a record with %s", name)
 		}
+	}
+}
+
+func zoneDecides(dir string) error {
+	r, err := readZoneRecord(dir)
+	if err != nil {
+		return err
+	}
+	return r.channel()
+}
+
+// ZT-31: the zone record's decider accepts the fixture (made-up values, not a run on the zones) and
+// refuses a copy with any one fact the row rests on changed, naming the fact; a record of the
+// two-zone run on kind is not a zone record.
+func TestZoneRecordDecider(t *testing.T) {
+	if err := zoneDecides(repoPath(zoneRecordFixture)); err != nil {
+		t.Fatalf("the fixture %s was refused: %v", zoneRecordFixture, err)
+	}
+	const pattern = "0123456789abcdef"
+	for name, m := range map[string][4]string{
+		"a binding at one end":       {"decisions-b-ingress.jsonl", `"binding":"` + pattern, `"binding":"fedcba9876543210`, "binding"},
+		"the TLS version":            {"decisions-a-egress.jsonl", `"tlsVersion":772`, `"tlsVersion":771`, "TLS 1.3"},
+		"the reason":                 {"decisions-b-ingress.jsonl", `"reason":"mutual_attestation"`, `"reason":"server_attestation"`, "reason"},
+		"the peer":                   {"decisions-a-egress.jsonl", `"peer":"spiffe://zone-b.`, `"peer":"spiffe://zone-c.`, "peer"},
+		"the TRAIN entry removed":    {"decisions-b-ingress.jsonl", `,"train":{`, `,"untrained":{`, "TRAIN"},
+		"an image digest removed":    {"environment.json", `"zone-b": "sha256:`, `"zone-b": "`, "image digest"},
+		"a FAIL line in the verdict": {"verdict.txt", "PASS  zone B ingress", "FAIL  zone B ingress", "FAIL line"},
+		"the kind run's proof name":  {"environment.json", `"attested-channel-zones"`, `"verify-atls-gateway"`, "proof"},
+		"a failure counted":          {"environment.json", `"failures": 0`, `"failures": 1`, "failures"},
+		"the verdict not passed":     {"verdict.txt", "verdict: all checks passed", "verdict: 1 check(s) failed", "did not pass"},
+		"no channel at zone A's end": {"decisions-a-egress.jsonl", `"decision":"established"`, `"decision":"refused"`, "no established decision"},
+		"the binding not 32 bytes":   {"decisions-a-egress.jsonl", `"binding":"` + pattern, `"binding":"`, "binding"},
+	} {
+		err := zoneDecides(mutated(t, zoneRecordFixture, m[0], m[1], m[2]))
+		if err == nil {
+			t.Errorf("accepted the fixture with %s", name)
+		} else if !strings.Contains(err.Error(), m[3]) {
+			t.Errorf("%s: the refusal does not name %q: %v", name, m[3], err)
+		}
+	}
+	if err := zoneDecides(repoPath(gatewayRecordDir)); err == nil {
+		t.Error("accepted a record of the two-zone run on kind as a zone record")
+	}
+	if err := zoneDecides(""); err == nil || !strings.Contains(err.Error(), "BDD_ATLS_ZONE_RECORD") {
+		t.Errorf("no record: %v", err)
 	}
 }

@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
+	"go.yaml.in/yaml/v3"
+
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorgateway"
 )
 
@@ -349,6 +351,154 @@ func (r *tamperRecord) told() error {
 		return fmt.Errorf("%s: the proof did not check that both of zone B's roles recorded no channel", r.dir)
 	}
 	return nil
+}
+
+// zoneRecord is a record of the attested channel on the zones, as zone-record.sh writes it: the
+// decisions of zone A's attested egress and zone B's attested ingress, the images, the verdict.
+type zoneRecord struct {
+	dir       string
+	decisions map[string][]connectorgateway.Event // "a-egress", "b-ingress"
+}
+
+var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+// readZoneRecord reads a zone record and checks its own verdict: every check passed, no failure
+// counted, the proof's name, an attested gateway image digest for each zone. It does not use
+// passedRun: on the zones nothing is built from a working tree, so there is no commit or dirty tree.
+func readZoneRecord(dir string) (*zoneRecord, error) {
+	if dir == "" {
+		return nil, errors.New("the row needs BDD_ATLS_ZONE_RECORD, the --out directory of scripts/verify-atls-gateway/zone-record.sh run against the zones")
+	}
+	verdict, err := readLines(filepath.Join(dir, "verdict.txt"))
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range verdict {
+		if strings.HasPrefix(line, "FAIL") {
+			return nil, fmt.Errorf("%s: the verdict holds a FAIL line: %s", dir, line)
+		}
+	}
+	if len(verdict) == 0 || verdict[len(verdict)-1] != "verdict: all checks passed" {
+		return nil, fmt.Errorf("%s: the capture did not pass", dir)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "environment.json"))
+	if err != nil {
+		return nil, err
+	}
+	var env struct {
+		Proof    string
+		Failures *int
+		Images   map[string]string
+	}
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("%s/environment.json: %w", dir, err)
+	}
+	if env.Proof != "attested-channel-zones" {
+		return nil, fmt.Errorf("%s: environment.json names the proof %q, not a record of the zones (attested-channel-zones)", dir, env.Proof)
+	}
+	if env.Failures == nil || *env.Failures != 0 {
+		return nil, fmt.Errorf("%s: environment.json does not count zero failures", dir)
+	}
+	for _, zone := range []string{"zone-a", "zone-b"} {
+		if !imageDigest.MatchString(env.Images[zone]) {
+			return nil, fmt.Errorf("%s: environment.json names no attested gateway image digest for %s", dir, zone)
+		}
+	}
+	r := &zoneRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}}
+	for _, key := range []string{"a-egress", "b-ingress"} {
+		lines, err := readLines(filepath.Join(dir, "decisions-"+key+".jsonl"))
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range lines {
+			var e connectorgateway.Event
+			if err := json.Unmarshal([]byte(line), &e); err != nil {
+				return nil, fmt.Errorf("decisions-%s.jsonl: %w", key, err)
+			}
+			r.decisions[key] = append(r.decisions[key], e)
+		}
+	}
+	return r, nil
+}
+
+// zoneGateway is the identity of a zone's attested gateway, from the zone file in the repository
+// (deployment/helm/ztd/zones), never from the record.
+func zoneGateway(zone string) (string, error) {
+	raw, err := os.ReadFile(repoPath("deployment/helm/ztd/zones/" + zone + ".yaml"))
+	if err != nil {
+		return "", err
+	}
+	var f struct {
+		Zone struct {
+			TrustDomain string `yaml:"trustDomain"`
+		} `yaml:"zone"`
+	}
+	if err := yaml.Unmarshal(raw, &f); err != nil || f.Zone.TrustDomain == "" {
+		return "", fmt.Errorf("%s: no zone.trustDomain (%v)", zone, err)
+	}
+	return "spiffe://" + f.Zone.TrustDomain + "/gateway", nil
+}
+
+var binding32 = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// channelFacts lists what an established decision lacks for the row: mutual attestation, TLS 1.3,
+// the expected peer, a 32-byte binding, the TRAIN entry that vouched for the peer.
+func channelFacts(e connectorgateway.Event, peer string) []string {
+	var missing []string
+	if e.Reason != "mutual_attestation" {
+		missing = append(missing, fmt.Sprintf("reason %q, not mutual_attestation", e.Reason))
+	}
+	if e.TLSVersion != tls.VersionTLS13 {
+		missing = append(missing, fmt.Sprintf("TLS version %#x, not TLS 1.3", e.TLSVersion))
+	}
+	if e.Peer != peer {
+		missing = append(missing, fmt.Sprintf("peer %q, not %s", e.Peer, peer))
+	}
+	if !binding32.MatchString(e.Binding) {
+		missing = append(missing, fmt.Sprintf("binding %q, not 32 bytes in hex", e.Binding))
+	}
+	if e.Train == nil || e.Train.EntryUUID == "" {
+		missing = append(missing, "no TRAIN entry")
+	}
+	return missing
+}
+
+// channel: zone A's egress and zone B's ingress each recorded a channel established after mutual
+// attestation, TLS 1.3, with the other zone's gateway as peer and the TRAIN entry that vouched for
+// it, and one such channel carries the same binding at both ends.
+func (r *zoneRecord) channel() error {
+	ends := []struct{ key, name, peerZone string }{{"a-egress", "zone A's egress", "zone-b"}, {"b-ingress", "zone B's ingress", "zone-a"}}
+	bindings := make([]map[string]bool, len(ends))
+	for i, end := range ends {
+		peer, err := zoneGateway(end.peerZone)
+		if err != nil {
+			return err
+		}
+		bindings[i] = map[string]bool{}
+		var lacks []string
+		for _, e := range r.decisions[end.key] {
+			if e.Decision != "established" {
+				continue
+			}
+			if missing := channelFacts(e, peer); len(missing) > 0 {
+				lacks = append(lacks, strings.Join(missing, ", "))
+				continue
+			}
+			bindings[i][e.Binding] = true
+		}
+		if len(bindings[i]) == 0 {
+			if len(lacks) == 0 {
+				lacks = []string{"no established decision"}
+			}
+			return fmt.Errorf("%s: %s recorded no channel the row accepts: %s", r.dir, end.name, strings.Join(lacks, "; "))
+		}
+	}
+	for b := range bindings[0] {
+		if bindings[1][b] {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s: the binding differs: no channel binding recorded at both zone A's egress and zone B's ingress", r.dir)
 }
 
 // channelRows holds one scenario's state: its test runs and the records it reads.
