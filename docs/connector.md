@@ -258,10 +258,17 @@ request.
   `CHAN-TRUST-UNREACHABLE` while none is held. A verified list is used for `refresh` (default 5 minutes)
   counted from its verification, and never past its VC's expiry; a failed or pending refresh does not
   extend it, so a withdrawn peer is refused once the interval has passed, and so is every peer once the
-  list cannot be read for longer than the interval. Each fetch may take 40 s and the three fetches of a
+  list cannot be read for longer than the interval. Every read is a full verification, whatever the last
+  one fetched: the VC, the issuer's DID document and the list are each fetched and checked again (the reader
+  verifies each read with a verifier of its own, so `internal/trustlist`'s 5 minute cache of a result by
+  the VC's bytes never answers a refresh), and a read that cannot fetch one of the three fails and renews
+  nothing. Each fetch may take 40 s and the three fetches of a
   read 100 s together (a cold attested channel costs a connect attempt of 15 s and one retry); the next
   read starts that long plus 10 s before the held list ends (at most half the interval before), and
-  after a failed read the next follows after 5 s, doubled up to 60 s. Idle connections are closed after
+  after a failed read the next follows after 5 s, doubled up to 60 s. A held list nearer to its end than
+  that margin (a VC about to expire, which every read returns again until its issuer renews it) is read
+  again after half of what is left, never sooner than 5 s nor later than 60 s: a handful of reads before
+  the expiry. Idle connections are closed after
   each read, so no tunnel stays open between reads. On kind, through the zone gateway, the attested channel
   and zone B's entry, the 28 verified reads of one run took 0.10 to 0.78 s (median 0.16 s), a new channel
   each time ([record](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md)),

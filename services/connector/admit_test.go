@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/policyhook/hook"
-	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/trustlist"
 )
 
 // The trust-list VC, list and DID document our TSPA image signed (scripts/verify-tspa-vc/run.sh),
@@ -90,7 +89,7 @@ func TestPeersAreAdmittedFromTheVerifiedTrustListOnly(t *testing.T) {
 	var out bytes.Buffer
 	// The documents are served by a fake transport, under the fixture's own locations (the https guard
 	// of admitPeers' client is tested in admit_reader_test.go).
-	a := &peerAdmitter{lists: &trustlist.Verifier{HTTP: &http.Client{Transport: tspa}, Now: func() time.Time { return clock }},
+	a := &peerAdmitter{http: &http.Client{Transport: tspa}, now: func() time.Time { return clock },
 		did: fixtureDID, vcURL: "http://tspa.test/tspa/v1/facis-ztd.local/vc/trust-list", framework: "facis-ztd.local",
 		refresh: time.Minute, events: newEventSink(&out, "b"), log: slog.New(slog.NewJSONHandler(io.Discard, nil)),
 		readTimeout: 10 * time.Second}

@@ -278,8 +278,8 @@ func readerFiles(d signedDocs) map[string][]byte {
 // testReader is an admitter whose clock the test moves, reading through client.
 func testReader(client *http.Client, clock *time.Time, log *bytes.Buffer, events *bytes.Buffer) *peerAdmitter {
 	return &peerAdmitter{
-		lists: &trustlist.Verifier{HTTP: client, Now: func() time.Time { return *clock }},
-		did:   issuerDID, vcURL: vcURL, framework: "facis-ztd.local", refresh: time.Minute,
+		http: client, now: func() time.Time { return *clock },
+		did: issuerDID, vcURL: vcURL, framework: "facis-ztd.local", refresh: time.Minute,
 		events: newEventSink(events, "a"), log: slog.New(slog.NewJSONHandler(log, nil)),
 		readTimeout: 10 * time.Second, backoff: time.Second, maxBackoff: 4 * time.Second,
 	}
@@ -691,5 +691,201 @@ func TestTheLoopReadsAheadAndBacksOff(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the loop did not stop with its context")
+	}
+}
+
+// countingOrigin answers the three documents of a read from memory, by host and path, counts the
+// fetches each host answered or refused, and fails every fetch of a host that is down.
+type countingOrigin struct {
+	mu    sync.Mutex
+	files map[string][]byte
+	gets  map[string]int
+	down  map[string]bool
+}
+
+func newCountingOrigin(d signedDocs) *countingOrigin {
+	return &countingOrigin{files: readerFiles(d), gets: map[string]int{}, down: map[string]bool{}}
+}
+
+func (o *countingOrigin) RoundTrip(r *http.Request) (*http.Response, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.gets[r.URL.Host]++
+	body, ok := o.files[r.URL.Host+r.URL.Path]
+	if o.down[r.URL.Host] || !ok {
+		return nil, errors.New("connection refused")
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(bytes.NewReader(body)), Request: r}, nil
+}
+
+func (o *countingOrigin) set(host string, down bool) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.down[host] = down
+}
+
+// fetched is how often the VC, the DID document and the list were asked for.
+func (o *countingOrigin) fetched() [3]int {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return [3]int{o.gets[vcHost], o.gets[issuerHost], o.gets[listHost]}
+}
+
+// zoneReader is a reader with the zones' timing: a 5 min interval, the 100 s read deadline, a 5 s
+// backoff doubled up to 60 s. Its read-ahead (190 s after a read) falls inside the 5 minutes for
+// which a trustlist.Verifier would answer from the VC's bytes alone.
+func zoneReader(origin http.RoundTripper, clock *time.Time, log *bytes.Buffer) *peerAdmitter {
+	a := testReader(&http.Client{Transport: origin}, clock, log, &bytes.Buffer{})
+	a.refresh, a.readTimeout, a.backoff, a.maxBackoff = 5*time.Minute, readTimeout, refreshBackoff, refreshMaxBackoff
+	return a
+}
+
+func verifiedRecords(t *testing.T, log *bytes.Buffer) int {
+	t.Helper()
+	n := 0
+	for _, r := range records(t, log) {
+		if r["msg"] == "trust-list refresh" && r["outcome"] == "verified" {
+			n++
+		}
+	}
+	return n
+}
+
+func TestEveryVerifiedRefreshIsAFullVerification(t *testing.T) {
+	start := time.Now()
+	clock := start
+	origin := newCountingOrigin(signDocs(t, issuerDID, listURL, start.Add(-time.Hour), start.Add(24*time.Hour)))
+	var log bytes.Buffer
+	a := zoneReader(origin, &clock, &log)
+	listed := forwardedCert(t, listedPeer)
+	for read := 1; read <= 6; read++ {
+		if err := a.refreshOnce(context.Background()); err != nil {
+			t.Fatalf("read %d: %v", read, err)
+		}
+		// Every read recorded `verified` fetched the VC, the DID document and the list, the same VC
+		// bytes included: none was answered from an earlier read.
+		if got, n := origin.fetched(), verifiedRecords(t, &log); n != read || got != [3]int{read, read, read} {
+			t.Fatalf("after %d reads: %d recorded verified; VC, DID document and list fetched %v times, want %d each",
+				read, n, got, read)
+		}
+		// The limit is one interval after this full verification, never later.
+		if until := a.held.until; !a.held.verified.Equal(clock) || !until.Equal(clock.Add(5*time.Minute)) {
+			t.Fatalf("read %d at %s: held until %s, verified %s", read, clock, until, a.held.verified)
+		}
+		if got := decide(a, listed); !got.Allowed {
+			t.Fatalf("after read %d: %+v", read, got)
+		}
+		wait := a.nextRead(nil, 0)
+		if wait != 190*time.Second {
+			t.Fatalf("read %d: next read in %s, want 190 s", read, wait)
+		}
+		clock = clock.Add(wait)
+	}
+}
+
+func TestARefreshThatCannotVerifyFullyFailsAndTheListLapsesOnTime(t *testing.T) {
+	for name, host := range map[string]string{"the list": listHost, "the DID document": issuerHost} {
+		t.Run(name+" unreachable, the VC still served", func(t *testing.T) {
+			start := time.Now()
+			clock := start
+			origin := newCountingOrigin(signDocs(t, issuerDID, listURL, start.Add(-time.Hour), start.Add(24*time.Hour)))
+			var log bytes.Buffer
+			a := zoneReader(origin, &clock, &log)
+			listed := forwardedCert(t, listedPeer)
+			if err := a.refreshOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			limit := start.Add(5 * time.Minute)
+			origin.set(host, true)
+
+			// The loop's own schedule: the read-ahead, then the backoff after each failure, up to the limit.
+			var err error
+			failures := 0
+			for {
+				next := clock.Add(a.nextRead(err, failures))
+				if !next.Before(limit) {
+					break
+				}
+				clock = next
+				vcBefore := origin.fetched()[0]
+				if err = a.refreshOnce(context.Background()); err == nil {
+					t.Fatalf("%s after the verification: a refresh without %s succeeded", clock.Sub(start), name)
+				}
+				failures++
+				if origin.fetched()[0] != vcBefore+1 {
+					t.Fatalf("the VC was not fetched by the refresh at %s", clock.Sub(start))
+				}
+				if !a.held.until.Equal(limit) {
+					t.Fatalf("a failed refresh moved the limit to %s, want %s", a.held.until, limit)
+				}
+				if got := decide(a, listed); !got.Allowed {
+					t.Fatalf("%s after the verification, inside the interval: %+v", clock.Sub(start), got)
+				}
+			}
+			if failures < 3 || verifiedRecords(t, &log) != 1 {
+				t.Fatalf("%d failed refreshes and %d recorded verified; want several and 1", failures, verifiedRecords(t, &log))
+			}
+			recs := records(t, &log)
+			if last := recs[len(recs)-1]; last["outcome"] != "failed" || last["cause"] == nil ||
+				last["held_until"] != limit.UTC().Format(time.RFC3339) {
+				t.Errorf("the last failed refresh's record: %v", last)
+			}
+			clock = limit.Add(-time.Millisecond)
+			if got := decide(a, listed); !got.Allowed {
+				t.Errorf("just before the limit: %+v", got)
+			}
+			clock = limit
+			if got := decide(a, listed); got.Status != http.StatusServiceUnavailable || got.ReasonCode != reasonTrustUnreachable {
+				t.Errorf("one interval after the last full verification: %+v", got)
+			}
+			// Back, the next read verifies fully and admits again.
+			origin.set(host, false)
+			before := origin.fetched()
+			if err := a.refreshOnce(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if got := origin.fetched(); got != [3]int{before[0] + 1, before[1] + 1, before[2] + 1} {
+				t.Errorf("the recovering read fetched %v after %v, want each once more", got, before)
+			}
+			if got := decide(a, listed); !got.Allowed {
+				t.Errorf("after recovery: %+v", got)
+			}
+		})
+	}
+}
+
+func TestTheReadsBeforeAnExpiryAreBounded(t *testing.T) {
+	start := time.Now()
+	clock := start
+	var log bytes.Buffer
+	a := zoneReader(newCountingOrigin(signedDocs{}), &clock, &log)
+	// 5 s more than the read-ahead margin (110 s) are left: the read-ahead is still what decides.
+	a.held = &heldList{verified: start, until: start.Add(115 * time.Second)}
+	if got := a.nextRead(nil, 0); got != 5*time.Second {
+		t.Errorf("115 s before the end: next read in %s, want 5 s", got)
+	}
+	// A VC that expires inside the margin: every read returns the same VC, so the same end. From the
+	// margin to the end the loop reads a handful of times, never sooner than the backoff.
+	end := start.Add(110 * time.Second)
+	a.held = &heldList{verified: start, until: end}
+	reads := 0
+	for clock.Before(end) {
+		wait := a.nextRead(nil, 0)
+		if wait < a.backoff || wait > a.maxBackoff {
+			t.Fatalf("%s before the end: next read in %s, outside %s to %s", end.Sub(clock), wait, a.backoff, a.maxBackoff)
+		}
+		clock = clock.Add(wait)
+		reads++
+		a.held = &heldList{verified: clock, until: end}
+	}
+	if reads < 3 || reads > 8 {
+		t.Errorf("%d reads in the 110 s before the expiry, want 3 to 8", reads)
+	}
+	// At and past the end the wait is the backoff, never zero or negative.
+	for _, past := range []time.Duration{0, time.Second, time.Hour} {
+		clock = end.Add(past)
+		if got := a.nextRead(nil, 0); got != a.backoff {
+			t.Errorf("%s past the end: next read in %s, want the backoff", past, got)
+		}
 	}
 }

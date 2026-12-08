@@ -36,14 +36,18 @@ import (
 // the configured trust framework. The list is retrieved from the TSPA and verified
 // (internal/trustlist: the trust-list VC's JsonWebSignature2020 proof under the configured issuer
 // DID, its validity window, the list's hash), kept for at most the refresh interval and never past
-// the VC's expiry. Every decision is one IF-01 decision event on stdout.
+// the VC's expiry. Every refresh is a full verification: the VC, the issuer's DID document and the
+// list are each fetched and checked again. Every decision is one IF-01 decision event on stdout.
 const (
 	reasonPeerNotListed    = "CHAN-ZONE-UNKNOWN"      // 403: no SAN of the peer is an active service of the list
 	reasonTrustUnreachable = "CHAN-TRUST-UNREACHABLE" // 503: the list cannot be retrieved or verified - fail closed
 )
 
 type peerAdmitter struct {
-	lists     *trustlist.Verifier
+	// The client and the clock of every read. Each refresh verifies with a trustlist.Verifier of its
+	// own (refreshOnce), so that no result of an earlier read is reused.
+	http      *http.Client
+	now       func() time.Time
 	did       string // the trust list issuer, pinned: the TCR's DNS walk is not repeated here
 	vcURL     string
 	framework string
@@ -60,8 +64,9 @@ type peerAdmitter struct {
 	held *heldList
 }
 
-// heldList is the last verified trust list. It is used until the earlier of its verification plus
-// the refresh interval and its VC's expiry, whatever the refresh loop does meanwhile: a failed or
+// heldList is the last verified trust list: the one whose VC proof, issuer DID document and hash the
+// read that returned at `verified` fetched and checked. It is used until the earlier of its
+// verification plus the refresh interval and its VC's expiry, whatever the refresh loop does meanwhile: a failed or
 // pending refresh never renews it.
 type heldList struct {
 	list     any
@@ -88,7 +93,7 @@ func (a *peerAdmitter) current() (any, time.Time, error) {
 	if h == nil {
 		return nil, time.Time{}, errors.New("no verified trust list held yet")
 	}
-	if now := a.lists.Now(); !now.Before(h.until) {
+	if now := a.now(); !now.Before(h.until) {
 		return nil, time.Time{}, fmt.Errorf("the trust list verified at %s lapsed at %s",
 			h.verified.UTC().Format(time.RFC3339), h.until.UTC().Format(time.RFC3339))
 	}
@@ -98,13 +103,19 @@ func (a *peerAdmitter) current() (any, time.Time, error) {
 // refreshOnce reads and verifies the list once, within readTimeout, records the outcome and, on
 // success, holds the new list. Idle connections are closed afterwards, so that no tunnel stays open
 // between reads.
+//
+// The read is a full verification, with a verifier made for it: a trustlist.Verifier keeps a
+// verified result by the VC's bytes for up to 5 minutes and answers from it after fetching the VC
+// alone. One kept across refreshes would let a refresh pass, and renew the held list's limit,
+// without the DID document or the list being fetched, for as long as the VC's bytes stay the same.
 func (a *peerAdmitter) refreshOnce(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, a.readTimeout)
 	defer cancel()
-	started := a.lists.Now()
-	list, expires, err := a.lists.TrustList(ctx, a.did, a.vcURL)
-	a.lists.HTTP.CloseIdleConnections()
-	verified := a.lists.Now()
+	started := a.now()
+	lists := &trustlist.Verifier{HTTP: a.http, Now: a.now}
+	list, expires, err := lists.TrustList(ctx, a.did, a.vcURL)
+	a.http.CloseIdleConnections()
+	verified := a.now()
 	took := verified.Sub(started).Round(time.Millisecond).String()
 	if err != nil {
 		attrs := []any{"framework", a.framework, "outcome", "failed", "cause", err.Error(), "took", took}
@@ -132,7 +143,10 @@ func (a *peerAdmitter) refreshOnce(ctx context.Context) error {
 }
 
 // nextRead is how long the loop waits before the next read: ahead of the held list's end by the
-// time a read may take (at most half the interval), or the backoff after a failure.
+// time a read may take (at most half the interval), or the backoff after a failure. A held list
+// nearer to its end than that margin (a VC about to expire: reading again returns the same VC until
+// its issuer renews it) is read again after half of what is left, never sooner than the backoff nor
+// later than maxBackoff, so the reads before an expiry are a handful, not one a second.
 func (a *peerAdmitter) nextRead(err error, failures int) time.Duration {
 	if err != nil {
 		wait := a.backoff
@@ -145,7 +159,11 @@ func (a *peerAdmitter) nextRead(err error, failures int) time.Duration {
 	a.mu.Lock()
 	until := a.held.until
 	a.mu.Unlock()
-	return max(until.Sub(a.lists.Now())-ahead, time.Second)
+	left := until.Sub(a.now())
+	if wait := left - ahead; wait >= a.backoff {
+		return wait
+	}
+	return min(max(left/2, a.backoff), a.maxBackoff)
 }
 
 // run refreshes the list until ctx ends: at once, then ahead of each held list's end.
@@ -354,7 +372,7 @@ func admitPeers(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	log := slog.New(slog.NewJSONHandler(stderr, nil)).With("component", "trust-list-reader", "zone", o.zone)
-	admitter := &peerAdmitter{lists: &trustlist.Verifier{HTTP: trustClient(o.proxyURL, roots, log), Now: time.Now},
+	admitter := &peerAdmitter{http: trustClient(o.proxyURL, roots, log), now: time.Now,
 		did: o.issuer, framework: o.framework,
 		vcURL: strings.TrimRight(o.tspaURL, "/") + "/" + o.framework + "/vc/trust-list", refresh: o.refresh,
 		events: newEventSink(stdout, o.zone), log: log,
