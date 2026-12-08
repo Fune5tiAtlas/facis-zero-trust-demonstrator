@@ -1,7 +1,7 @@
 # The ZT-33 row as executable BDD (2026-12-08)
 
-**The row was put back to `pending` afterwards**, as ZT-31 was: the error message swapped or
-interleaved with the end's own response (N5) was found after the approval of 8 December 2026 and is to
+**The row was put back to `pending` afterwards**, as ZT-31 was: the error message swapped with
+the end's own response, read without it, or interleaved with it (N5) was found after the approval of 8 December 2026 and is to
 be confirmed with the deviation text, and a row with a departure not yet confirmed stays `pending`. Its steps were
 removed with it; the tests stay in `internal/atls`. This record is the strict run while the row was
 implemented.
