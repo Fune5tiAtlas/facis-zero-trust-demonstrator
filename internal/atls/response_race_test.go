@@ -104,14 +104,17 @@ func (c *teeConn) Read(p []byte) (int, error) {
 // accounted splits stream into the real end's two messages as CMC writes them: the response and the
 // handshake-complete message, each a length write followed by a payload write (backend.go:34,43),
 // the four writes in any order that keeps each length before its payload, or only one of the two
-// messages, or none. It returns the two payloads (nil for a message absent) and ok when the stream is
-// exactly that, with no byte left over; the response must parse as a response and the
-// handshake-complete message as one.
-func accounted(stream []byte) (resp, complete []byte, ok bool) {
+// messages, or none. The response is written by the goroutine (attestation.go:174-178), which the
+// end's close can interrupt between its two writes: the response may then be its length alone (cut).
+// It returns the two payloads (nil for a message absent or cut) and ok when the stream is exactly
+// that, with no byte left over; the response must parse as a response and the handshake-complete
+// message as one.
+func accounted(stream []byte) (resp, complete []byte, respCut, ok bool) {
 	orders := [][]string{
 		{"RL", "RP", "CL", "CP"}, {"CL", "CP", "RL", "RP"}, {"RL", "CL", "RP", "CP"},
 		{"RL", "CL", "CP", "RP"}, {"CL", "RL", "RP", "CP"}, {"CL", "RL", "CP", "RP"},
 		{"RL", "RP"}, {"CL", "CP"}, {},
+		{"RL", "CL", "CP"}, {"CL", "CP", "RL"}, {"RL"}, // the response cut after its length
 	}
 	for _, order := range orders {
 		pos, lens, payload := 0, map[byte]int{}, map[byte][]byte{}
@@ -143,9 +146,11 @@ func accounted(stream []byte) (resp, complete []byte, ok bool) {
 		if c, has := payload['C']; has && frameKind(c) != "complete" {
 			continue
 		}
-		return payload['R'], payload['C'], true
+		_, rl := lens['R']
+		_, rp := payload['R']
+		return payload['R'], payload['C'], rl && !rp, true
 	}
-	return nil, nil, false
+	return nil, nil, false, false
 }
 
 // racingPeer reads the real end's request, sends its request and at once a response with an error,
@@ -237,7 +242,7 @@ func checkRace(t *testing.T, end string, r raceRun, conn net.Conn, err error) {
 	if !errors.Is(err, atls.ErrNotAttested) && !errors.Is(err, atls.ErrHandshakeTimeout) {
 		t.Fatalf("got %v, want a refusal as not attested or a handshake timeout", err)
 	}
-	resp, complete, ok := accounted(r.stream)
+	resp, complete, cut, ok := accounted(r.stream)
 	if !ok {
 		t.Fatalf("the %d bytes after the peer's response are not the real end's response and handshake-complete message: %q", len(r.stream), r.stream)
 	}
@@ -248,7 +253,18 @@ func checkRace(t *testing.T, end string, r raceRun, conn net.Conn, err error) {
 		t.Fatalf("the handshake-complete message read is not the one in the stream")
 	}
 	closedWithin(t, r.wire, raceTimeout+closeSlack)
-	t.Logf("RACE %s | %s | refused %v | closed %v after the peer's last message | stream: response %v, complete %v", end, r.outcome, kindOf(err), r.closeIn.Round(100*time.Microsecond), resp != nil, complete != nil)
+	t.Logf("RACE %s | %s | refused %v | closed %v after the peer's last message | stream: response %s, complete %v", end, r.outcome, kindOf(err), r.closeIn.Round(100*time.Microsecond), presence(resp != nil, cut), complete != nil)
+}
+
+// presence names how the response is in the stream: whole, cut after its length, or absent.
+func presence(whole, cut bool) string {
+	switch {
+	case whole:
+		return "whole"
+	case cut:
+		return "cut"
+	}
+	return "absent"
 }
 
 func kindOf(err error) string {
@@ -331,15 +347,16 @@ func TestRaceStreamAccounting(t *testing.T) {
 	length := func(b []byte) []byte { return binary.BigEndian.AppendUint32(nil, uint32(len(b))) }
 	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
 	good := map[string][]byte{
-		"in order":    cat(length(resp), resp, length(done), done),
-		"swapped":     cat(length(done), done, length(resp), resp),
-		"interleaved": cat(length(resp), length(done), done, resp),
-		"no response": cat(length(done), done),
-		"no complete": cat(length(resp), resp),
-		"nothing":     nil,
+		"in order":     cat(length(resp), resp, length(done), done),
+		"swapped":      cat(length(done), done, length(resp), resp),
+		"interleaved":  cat(length(resp), length(done), done, resp),
+		"no response":  cat(length(done), done),
+		"no complete":  cat(length(resp), resp),
+		"nothing":      nil,
+		"response cut": cat(length(done), done, length(resp)),
 	}
 	for name, s := range good {
-		if _, _, ok := accounted(s); !ok {
+		if _, _, _, ok := accounted(s); !ok {
 			t.Errorf("%s: refused a stream of the real end's own messages", name)
 		}
 	}
@@ -347,9 +364,10 @@ func TestRaceStreamAccounting(t *testing.T) {
 		"application bytes after": cat(length(resp), resp, length(done), done, appData),
 		"a message cut short":     cat(length(resp), resp, length(done), done[:10]),
 		"not a message":           cat(length(appData), appData),
+		"complete cut short":      cat(length(resp), resp, length(done)),
 	}
 	for name, s := range bad {
-		if _, _, ok := accounted(s); ok {
+		if _, _, _, ok := accounted(s); ok {
 			t.Errorf("%s: accepted", name)
 		}
 	}
