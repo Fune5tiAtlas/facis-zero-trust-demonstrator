@@ -394,9 +394,12 @@ refuses the new pods there. Upgrade such a zone release by release, not in one r
    The installer has no option to take that field over: only after a server-side dry run shows it is
    the only conflict, run that one `helm upgrade` by hand with the pinned `istiod` chart of the
    release archive (the installer's cache, `INSTALL_ZONE_CACHE`), the values `install.sh render
-   istiod` writes (`RENDER_DIR`) and `--force-conflicts` added, keeping the installer's
-   `--rollback-on-failure --wait=watcher` (`scripts/lifecycle.sh`), so a release that does not become
-   Ready is rolled back as the installer's would be.
+   istiod` writes (`RENDER_DIR`) and `--force-conflicts` added, keeping the installer's other
+   flags (`scripts/lifecycle.sh`): `--namespace istio-system --rollback-on-failure --wait=watcher
+   --timeout 10m` (the installer's `STEP_TIMEOUT`; Helm's own default is 5m). A release that does
+   not become Ready is then rolled back, and Helm passes `--force-conflicts` to that rollback too,
+   so the injector ConfigMap holds the previous release's template without the manual change:
+   apply the saved ConfigMap's `.data` at once, as after a `helm rollback` below.
 3. At once, rebuild the manual change on the new release's template (the rendered ConfigMap of
    `install.sh render istiod`) with the namespace's image, and apply it. Do not put the saved
    ConfigMap back: its template is the previous release's.
@@ -410,9 +413,12 @@ refuses the new pods there. Upgrade such a zone release by release, not in one r
 If the new release's runtime for that namespace is not signed yet, keep its current image in steps 3
 and 4 and skip the restarts of step 5: a proxy of the previous patch release runs under the new
 control plane of the same minor release. Its proxies then keep the previous release's binaries,
-which matters beyond istiod: from 1.31.4 to 1.31.5 the data plane changes too (Envoy takes c-ares
-1.34.9, which fixes four Medium c-ares advisories), so that namespace keeps that exposure until its
-new runtime is signed and its workloads are restarted on it. Rollback of the manual change: after `helm rollback` of
+which matters beyond istiod: from 1.31.4 to 1.31.5 the data plane changes too. Envoy's c-ares
+moves from 1.34.6 to 1.34.9, which closes 14 c-ares advisories, three of them High (CVSS 7.5),
+according to the c-ares project's advisories fixed in 1.34.7 and 1.34.9. Whether Envoy reaches the
+affected code is not established. Only that namespace keeps this exposure (the injector writes the
+new `proxyv2` everywhere else), until its new runtime is signed and its workloads are restarted on
+it. Rollback of the manual change: after `helm rollback` of
 `istiod`, apply the saved ConfigMap's `.data`, then roll back `istio-cni` and `zone-policy` and
 restart the namespace's workloads again.
 
@@ -421,7 +427,10 @@ restart the namespace's workloads again.
 that does not become Ready during an upgrade is already rolled back by the installer's lifecycle
 step. A rollback below the security floor of `docs/dependencies.md` reopens the advisories that set
 it (for 1.31.4, those of ISTIO-SECURITY-2026-010): keep it for a broken mesh, and set a new date for
-the upgrade at once.
+the upgrade at once. Prefer the rerun to a `helm rollback` of `istiod`: a rollback to a revision
+installed before the TLS 1.3 minimum (`--tls-min-version=1.3` in
+`deployment/helm/values/istiod.yaml`) also lets ports 15012 and 15017 accept TLS 1.2 again, while
+the previous commit's values keep it.
 
 ## Tools
 
