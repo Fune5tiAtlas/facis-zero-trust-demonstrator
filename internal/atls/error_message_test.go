@@ -942,10 +942,10 @@ func TestOneSidedDialerKeepsConnection(t *testing.T) {
 	logClose(t, "dialer, ModeClient", "after a forced collection", closedByCollection(t, c))
 }
 
-// ZT-33's residual: two refusals close the connection without an error message. A hand-made client
-// that stays silent after TLS sees only the listener's request, then the end of the stream. A
-// client told success true whose connection's validity ends before Accept takes it sees the end of
-// the stream and nothing else.
+// ZT-33's residual: two refusals close the connection without an error message. A hand-made peer
+// that stays silent after TLS sees only the real end's request, then the end of the stream, from a
+// listener and from a dialer. A client told success true whose connection's validity ends before
+// Accept takes it sees the end of the stream and nothing else.
 func TestErrorMessageSilentCloses(t *testing.T) {
 	t.Run("handshake timeout", func(t *testing.T) {
 		f := newFixture(t)
@@ -980,6 +980,53 @@ func TestErrorMessageSilentCloses(t *testing.T) {
 		}
 		assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
 		logClose(t, "listener", "peer silent, from TLS", closeIn)
+	})
+	t.Run("handshake timeout, dialer", func(t *testing.T) {
+		// A hand-made server that stays silent after TLS sees the dialer's request only, then
+		// the end of the stream at the dialer's HandshakeTimeout, with no handshake-complete
+		// message; garbage collection is off, so the close is the dialer's own.
+		f := newFixture(t)
+		cc := f.a.Config(t, f.b)
+		cc.HandshakeTimeout = time.Second
+		type seen struct {
+			frames  [][]byte
+			timeout bool
+			closed  time.Time
+		}
+		got := make(chan seen, 1)
+		addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
+			var sv seen
+			for {
+				raw, err := readFrame(c)
+				if err != nil {
+					var ne net.Error
+					sv.timeout = errors.As(err, &ne) && ne.Timeout()
+					break
+				}
+				sv.frames = append(sv.frames, raw)
+			}
+			sv.closed = time.Now()
+			got <- sv
+		})
+		noCollection(t)
+		start := time.Now()
+		conn, err := dial(t, addr, cc)
+		if conn != nil {
+			t.Fatal("a channel was returned")
+		}
+		assertRefusal(t, err, atls.ErrHandshakeTimeout)
+		sv := <-got
+		if sv.timeout {
+			t.Fatal("the dialer did not close the connection")
+		}
+		if len(sv.frames) != 1 || !bytes.Contains(sv.frames[0], []byte(`"attest"`)) {
+			t.Fatalf("the silent server received %q, want the dialer's request only", sv.frames)
+		}
+		closeIn := sv.closed.Sub(start)
+		if closeIn > time.Second+closeSlack {
+			t.Fatalf("closed %v after Dial started, HandshakeTimeout 1s", closeIn)
+		}
+		logClose(t, "dialer", "peer silent, from the start of Dial", closeIn)
 	})
 	t.Run("validity ended before Accept", func(t *testing.T) {
 		f := newFixture(t)
