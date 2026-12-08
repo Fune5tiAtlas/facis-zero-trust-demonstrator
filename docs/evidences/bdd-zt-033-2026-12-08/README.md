@@ -1,10 +1,11 @@
 # The ZT-33 row as executable BDD (2026-12-08)
 
 The Annex A row ZT-33, Error Message, runs as a Go scenario in the strict mode (steps in
-`internal/bdd/attested_channel_error_rows_test.go`), like ZT-29, ZT-30 and ZT-32. Commit `70730246`
-(tree clean), run id `bdd-zt033-20261208T142131Z`, a Linux amd64 workstation, Go in Docker
+`internal/bdd/attested_channel_error_rows_test.go`), like ZT-29, ZT-30 and ZT-32. Commit `ff036f4d`
+(tree clean), run id `bdd-zt033-20261208T151245Z`, a Linux amd64 workstation, Go in Docker
 (`golang:1.27.0`), CMC v0.9.15 through each zone's stand-in `cmcd` over gRPC, from
-2026-12-08T14:21:31Z to 14:22:23Z. No cluster was created or touched.
+2026-12-08T15:12:45Z to 15:13:33Z. No cluster was created or touched. An earlier run on `70730246`, before the dialer's expectation in
+`TestErrorMessageOwnAttesterDown` was widened for the one-sided mode, also passed.
 
 ```bash
 GODOG_CUCUMBER_OUT=bundles/bdd/attested-channel-zt33.json go test -count=1 ./internal/bdd -godog.tags='@ZT-33'
@@ -20,7 +21,7 @@ The decision the run wrote (`bundles/bdd/evidence/bdd-zt-033/local/<run>/decisio
 bdd-zt-033 passed
 close: met at both ends by the tests (at once on an error; at the handshake timeout, default 10 s, against a silent peer)
 declared deviation, approved by the project lead on 8 December 2026: an error before the request is not received as an error (N6); a handshake timeout and a listener's connection whose validity ends after success true close with no message; text relayed from the peer is repeated without a bound
-test logs: /src/bundles/bdd/evidence/bdd-zt-033/local/bdd-zt033-20261208T142131Z/internal_atls.jsonl
+test logs: /src/bundles/bdd/evidence/bdd-zt-033/local/bdd-zt033-20261208T151245Z/internal_atls.jsonl
 ```
 
 The departures and their reason are in [specification changes](../../specifications.md); the
