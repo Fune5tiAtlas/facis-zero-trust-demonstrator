@@ -11,8 +11,8 @@ documents its values in its own README.
 | Token store | `deployment/helm/token-store` | new; the authorization database's schema as a migration hook, and the service with its probes and identity, its endpoints to follow | [token-store/README.md](token-store/README.md) |
 | Connector | `deployment/helm/connector` | new; standalone DCR behind the connector's registration policy with every decision audited, the verified-presentation grant, DPoP token issuance and JWKS, with its probes and identity; installed after the token-store chart, or applying the schema itself (`schema.enabled`); live proof pending | [connector/README.md](connector/README.md) |
 | Application service | `deployment/helm/application-service` | in use (OSC shared namespace) | [application-service/README.md](application-service/README.md) |
-| OCM backbone | `deployment/helm/ocm-backbone` | new; proven on kind: the zone's Cassandra and NATS for the OCM W-Stack wallet lane, in the management plane | [ocm-backbone/README.md](ocm-backbone/README.md) |
-| OCM wallet | `deployment/helm/ocm-wallet` | new; proven on kind: one organisation's OCM W-Stack wallet (signer, storage, retrieval, did:web edge), one release per tenant | [ocm-wallet/README.md](ocm-wallet/README.md) |
+| OCM backbone | `deployment/helm/ocm-backbone` | in use on zone B (`ztd-mgmt`); proven on kind: the zone's Cassandra and NATS for the OCM W-Stack wallet lane, in the management plane | [ocm-backbone/README.md](ocm-backbone/README.md) |
+| OCM wallet | `deployment/helm/ocm-wallet` | in use on zone B (`ztd-mgmt`, its edge in `ztd-wallet`); proven on kind: one organisation's OCM W-Stack wallet (signer, storage, retrieval, did:web edge), one release per tenant | [ocm-wallet/README.md](ocm-wallet/README.md) |
 | Admission reconciler (app-of-apps) | `deployment/helm/admission-gitops` | new; rendered by Argo CD from Git, never installed with helm (design in [deployment/argocd/README.md](../argocd/README.md)) | [admission-gitops/README.md](admission-gitops/README.md) |
 | Lifecycle fixture (test data, never released) | `features/fixtures/charts/lifecycle-fixture` | in use by the acceptance scenarios | [README](../../features/fixtures/charts/lifecycle-fixture/README.md) |
 | ORCE | `deployment/helm/orce` | new; ORCE on IONOS behind the public ingress, deployed by `deploy-ionos.yml` | [orce/README.md](orce/README.md) |
@@ -24,7 +24,7 @@ documents its values in its own README.
 | Attester (cmcd) | `deployment/helm/cmcd` | new; CMC's cmcd with the software driver over the pipeline-signed material, which it fetches from the enrolment server, in the management plane | [cmcd/README.md](cmcd/README.md) |
 | IF-01 feed bridge | `deployment/helm/feed-bridge` | new; the feed in the mesh, the UI's identity only | [feed-bridge/README.md](feed-bridge/README.md) |
 | TSPA re-publication | `deployment/helm/tspa-republish` | in use on zone B (`ztd-train`) | [tspa-republish/README.md](tspa-republish/README.md) |
-| PostgreSQL for the token path | `deployment/helm/ztd-postgres` | new; proven on kind: one instance for the connector's and the token store's databases, in the data plane | [ztd-postgres/README.md](ztd-postgres/README.md) |
+| PostgreSQL for the token path | `deployment/helm/ztd-postgres` | in use on zone A (`ztd-data`); proven on kind: one instance for the connector's and the token store's databases, in the data plane | [ztd-postgres/README.md](ztd-postgres/README.md) |
 | Upstream SPIRE and Istio charts (values only) | `deployment/helm/values` | in use on kind | [values/README.md](values/README.md) |
 
 ## A zone

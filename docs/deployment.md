@@ -65,7 +65,8 @@ never by the umbrella. The zone file must already name
 the wallet's service token (`openbaoServiceTokens`, which the installer passes to `ztd-openbao`;
 [Secrets](secrets.md#service-tokens)). The wallet is installed in two steps, because its
 certificate needs the edge's address first ([OCM wallet](ocm-wallet.md#installing-on-a-zone)).
-The lane is on no participant zone yet. The commands:
+The lane has been on zone B since 8 Dec 2026 (values in `deployment/helm/values/ocm-wallet/zone-b`,
+[record](evidences/ocm-wallet-zone-b-2026-12-08/README.md)). The commands:
 
 ```bash
 helm upgrade --install ocm-backbone deployment/helm/ocm-backbone -n ztd-mgmt \

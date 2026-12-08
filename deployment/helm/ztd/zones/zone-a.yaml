@@ -131,8 +131,9 @@ telemetryExport:
 # the M3 close-out branch (linux/amd64) and zone B's Envoy runtime, by digest. The connector, token
 # store and resource it calls are in the zone since 7 Dec 2026 (deployment/helm/values/token-path/zone-a,
 # installed by scripts/install-token-path/install.sh); until then every request was refused (fail
-# closed), which is what the record of 22 Nov shows. This build's readiness probe is /healthz: it
-# does not ask the guard's dependencies, as the chart's /readyz does since.
+# closed), which is what the record of 22 Nov shows. The release as it stood on 7 Dec, rendered by
+# an earlier revision of the chart, probed /healthz for readiness, which does not ask the guard's
+# dependencies; these values render /readyz from the chart as it is, with the same images.
 guard:
   install: true
   namespace: ztd-data

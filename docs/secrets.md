@@ -259,7 +259,7 @@ administrator creates the two engines, the policy and the token and writes the S
 renews the token, and is revoked; the release's next upgrade finds the Secret's hash equal to its
 own and issues nothing. The mode refuses names that exist and removes what it created when it
 fails. It is bound to one name and mount (`ocm-wallet`, `ocm/zone-b`): the zone file's entry must
-be the same.
+be the same. Zone B ran it on 8 December 2026 ([record](evidences/ocm-wallet-zone-b-2026-12-08/README.md)).
 
 **Removing an entry.** Deleting an entry from `openbaoServiceTokens` does not revoke its token or
 delete its policy, engines or Secret (the chart cannot without the root token). Decommission by hand

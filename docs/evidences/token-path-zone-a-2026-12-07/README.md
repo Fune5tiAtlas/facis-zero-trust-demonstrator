@@ -32,9 +32,10 @@ are in [`environment.json`](environment.json).
 - The guard's and the store's records joined to the call by its request id: neither service logs
   it, so A4 and A5 are matched by time, caller and path.
 - The readiness bodies of the three services: on this zone they cannot be read through the API
-  server's pod proxy, so R1 to R3 state the replicas and the probe as deployed. The guard on the
-  zone is an earlier build whose readiness probe is `/healthz`: its readiness does not ask its
-  dependencies, and that they answer is shown by A2 to A5 only.
+  server's pod proxy, so R1 to R3 state the replicas and the probe as deployed. The guard's release
+  as it stood on the zone that day, rendered by an earlier revision of its chart, probed `/healthz`
+  for readiness, which does not ask the guard's dependencies: that they answer is shown by A2 to A5
+  only. The same zone file renders `/readyz` from the chart as it is, with the same image.
 - The route `report-summary`: the cloud resource serves `report:read` alone.
 - The network policy lists of the slice's values: the plane's intra-plane lane admits every pod of
   the namespace, so only the mesh rules are exercised.

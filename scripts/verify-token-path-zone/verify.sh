@@ -724,8 +724,9 @@ networkPolicy:
 EOF
 keep_values ztd-connector
 if release ztd-connector connector install-connector.log; then connector_installed=yes; else connector_installed=no; fi
-# The hook Job stays after it succeeded (hook-delete-policy before-hook-creation): its account and
-# its success are read from it, and what it applied from the database.
+# The hook Job is deleted once it succeeded (hook-delete-policy before-hook-creation,hook-succeeded):
+# its account is read from the release, its success from the install having completed, and what it
+# applied from the database.
 job=$(job_facts ztd-connector ztd-connector-migrate)
 issuer_schema=$(pg issuer "SELECT coalesce(max(version), 0) FROM schema_migrations" || true)
 if [ "$connector_installed" = yes ] && [ "$job" = "ztd-connector-schema 1" ] && [ "${issuer_schema:-0}" -ge 1 ] 2>/dev/null; then

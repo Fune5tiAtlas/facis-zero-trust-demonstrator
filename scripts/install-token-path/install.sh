@@ -134,7 +134,7 @@ run_id=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 by_label=ztd.facis.io/created-by
 run_label=ztd.facis.io/run
 lock=install-token-path-lock
-operator_made=false; account_made=false; probe_made=false; lock_made=false
+operator_made=false; account_made=false; probe_made=false; lock_made=false; proving=false
 # drop KIND NAME WAIT: delete one of this run's own objects: by its name AND this run's label, so
 # that an object of that name which is another run's, or nobody's, is never removed.
 drop() { k -n "$ns" delete "$1" -l "$run_label=$run_id" --field-selector "metadata.name=$2" --ignore-not-found "--wait=$3"; }
@@ -142,18 +142,32 @@ finish() {
   rc=$?
   # What this run made for itself: each by name and by this run's label, never anything else. A
   # delete that fails here is said, with the command that does it by hand.
-  local left=""
-  if [ "$probe_made" = true ]; then drop pod participant-probe false >/dev/null 2>"$work/drop.err" || left="$left pod"; fi
-  if [ "$operator_made" = true ]; then drop pod operator false >/dev/null 2>"$work/drop.err" || left="$left pod"; fi
-  if [ "$account_made" = true ]; then drop serviceaccount operator false >/dev/null 2>"$work/drop.err" || left="$left serviceaccount"; fi
-  if [ "$lock_made" = true ]; then drop configmap "$lock" false >/dev/null 2>"$work/drop.err" || left="$left configmap"; fi
+  local left="" kind name made pair
+  # prove that did not reach its end: its verdict says so, and names the last section it began.
+  if [ "${proving:-false}" = true ]; then
+    { echo "token path on $ctx: FAIL (stopped before its end, during: $(grep '^== ' "$out/cases.md" 2>/dev/null | tail -1 | sed 's/^== //'); exit $rc) at $(date -u +%FT%TZ)"
+      grep -E '^(PASS|FAIL) ' "$out/cases.md" 2>/dev/null; } > "$out/verdict.txt" || true
+  fi
+  # Each delete keeps its own error: a later one that succeeds does not hide an earlier failure.
+  for pair in "pod participant-probe $probe_made" "pod operator $operator_made" "serviceaccount operator $account_made" "configmap $lock $lock_made"; do
+    read -r kind name made <<<"$pair"
+    [ "$made" = true ] || continue
+    if ! drop "$kind" "$name" false >/dev/null 2>"$work/drop-$kind-$name.err"; then
+      left="$left
+  $kind $name: $(tail -1 "$work/drop-$kind-$name.err" 2>/dev/null | cut -c1-200)"
+    fi
+  done
   if [ -n "$left" ]; then
-    printf 'install-token-path: this run could not remove what it made (%s ): %s\n  remove it with: %s\n' "$left" "$(tail -1 "$work/drop.err" 2>/dev/null | cut -c1-200)" "$(removal "$run_id")" >&2
+    printf 'install-token-path: this run could not remove what it made:%s\n  remove it with: %s\n' "$left" "$(removal "$run_id")" >&2
   fi
   rm -rf "$work"
   exit "$rc"
 }
 trap finish EXIT
+# A signal ends the run through the same trap, with the signal's exit status (128 + its number).
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 ctx=${KUBE_CONTEXT:-$(kubectl config current-context)}
 # A private copy of that one context: what the kubeconfig or its current context become meanwhile
 # does not reach this run.
@@ -225,11 +239,17 @@ take_lock() {
   jq -n --arg n "$lock" --arg by "$created_by" --arg run "$run_id" --arg command "$command" --arg started "$started" --arg bl "$by_label" --arg rl "$run_label" \
     '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, labels: {($bl): $by, ($rl): $run}}, data: {run: $run, command: $command, started: $started}}' > "$work/lock.json"
   confirmed "create ConfigMap $ns/$lock"
-  if k -n "$ns" create -f "$work/lock.json" >/dev/null 2>"$work/lock.err"; then lock_made=true; return 0; fi
+  # Set before the create: if the create reaches the server and its answer is lost, the trap still
+  # removes the lock, by this run's label (which no other run's lock carries).
+  lock_made=true
+  if k -n "$ns" create -f "$work/lock.json" >/dev/null 2>"$work/lock.err"; then return 0; fi
   # Not taken: say who holds it, when it can be read.
   if try "ConfigMap $ns/$lock" k -n "$ns" get configmap "$lock" --ignore-not-found -o jsonpath="{.metadata.labels.ztd\.facis\.io/created-by}|{.data.run}|{.data.command}|{.data.started}" && [ -n "$answer" ]; then
     local holder_by=${answer%%|*} rest=${answer#*|}
     local holder_run=${rest%%|*}
+    # This run's own lock, made by a create whose answer was lost: taken.
+    if [ "$holder_by" = "$created_by" ] && [ "$holder_run" = "$run_id" ]; then return 0; fi
+    lock_made=false
     [ "$holder_by" = "$created_by" ] || die "a ConfigMap $ns/$lock exists that this script did not create: it is not removed; nothing was written"
     die "another run holds the lock $ns/$lock: run ${holder_run:-unnamed}, command '$(printf '%s' "$rest" | cut -d'|' -f2)', started $(printf '%s' "$rest" | cut -d'|' -f3). Nothing was written. If that run is no longer active (it died without its trap), remove what it left, lock included, and only then: $(removal "${holder_run:-<its run id>}")"
   fi
@@ -528,9 +548,9 @@ preflight() {
     state=$(sed -n 2p <<<"$answer" | base64 -d 2>/dev/null) || state="not decodable"
     got=$(sed 1,2d <<<"$answer" | sort | tr '\n' ' ' | sed 's/^ *//; s/ *$//')
     if [ "$state" = configured ] && [[ " $got " == *" kubernetes-auth "* ]] && [[ " $got " != *" root-token "* ]]; then
-      ready "OpenBao is bootstrapped (state configured, no root-token) and its Kubernetes auth roles are applied (key kubernetes-auth)"
+      ready "OpenBao is bootstrapped (state configured, no root-token) and records a Kubernetes auth configuration (key kubernetes-auth; which roles it holds is not read here: the connector and the token store show it when they log in)"
     elif [ "$state" = configured ] && [[ " $got " != *" root-token "* ]]; then
-      not "OpenBao is bootstrapped without the Kubernetes auth roles (the keys of ztd-openbao-bootstrap, as read: '$got'; no kubernetes-auth): the store is started over by hand, in an agreed window: docs/secrets.md, Teardown, \"The store alone\""
+      not "OpenBao's bootstrap Secret records no Kubernetes auth configuration (its keys, as read: '$got'; no kubernetes-auth). The roles are applied either by an administrator on the store as it is (docs/secrets.md, Kubernetes auth, \"A store configured earlier\"), or, only for a store nothing uses, by starting it over in an agreed window (docs/secrets.md, Teardown, \"The store alone\")"
     else
       not "OpenBao's bootstrap Secret $mgmt/ztd-openbao-bootstrap: state '$state', keys '$got' (wanted: configured, kubernetes-auth, no root-token)"
     fi
@@ -696,8 +716,12 @@ ath_of() { openssl dgst -sha256 -binary < "$1" | b64url; }   # of a file holding
 # carries a secret goes there, never on a command line.
 # A call that left no status line prints nothing: every caller compares the status with the one
 # it wants, so "no answer" is a refusal or a failed case, never a pass; why is in $work/curl.err.
+# ccurl POD OUT ARGS...: one request from the pod; prints the status, or nothing without an answer.
+# Sent again only when it was not sent: the exec failed before curl ran (no "curl: (N)" line), or
+# curl could not resolve or connect (6, 7). A request curl sent and got no answer to (a timeout, a
+# broken stream) is not sent again: a POST may have been served, and the caller decides.
 ccurl() {
-  local pod=$1 out_file=$2
+  local pod=$1 out_file=$2 curl_code
   shift 2
   for _ in 1 2 3; do
     if [ -n "${curl_config:-}" ]; then
@@ -706,12 +730,14 @@ ccurl() {
       k -n "$ns" exec "$pod" -c curl -- curl -sS -m 20 -i "$@" > "$out_file" 2>"$work/curl.err" || true
     fi
     [ -s "$out_file" ] && break
+    curl_code=$(sed -n 's/^curl: (\([0-9]*\)).*/\1/p' "$work/curl.err" | tail -1)
+    case "$curl_code" in ''|6|7) ;; *) break ;; esac
     sleep 3
   done
   sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$out_file" | tr -d '\r'
 }
 body_of() { sed -e '1,/^\r\{0,1\}$/d' "$1"; }
-header_of() { grep -i "^$2:" "$1" | head -1 | sed 's/^[^:]*: *//' | tr -d '\r'; }
+header_of() { { grep -i "^$2:" "$1" 2>/dev/null || true; } | head -1 | sed 's/^[^:]*: *//' | tr -d '\r'; }
 dpop_call() { # PEM METHOD URL ATH OUT ARGS...: from the operator pod, once more with the server's nonce
   local pem=$1 method=$2 url=$3 ath=$4 out_file=$5 nonce="" code try
   shift 5
@@ -994,7 +1020,8 @@ install() {
         -H 'Content-Type: application/json' --data-binary \
         "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
           token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}')")
-      [ "$code" = 201 ] || die "registration of $1 refused: HTTP ${code:-none (no answer: $(tail -1 "$work/curl.err" | cut -c1-160))}"
+      [ -n "$code" ] || die "registration of $1: no answer ($(tail -1 "$work/curl.err" | cut -c1-160)). The request may have reached the connector and created a client named $1, whose secret is then lost: look for it at the connector before install --resume, which registers it again"
+      [ "$code" = 201 ] || die "registration of $1 refused: HTTP $code"
       body_of "$secret/register-$1.http" | jq -r '.client_id // empty' > "$work/client-$1.id"
       body_of "$secret/register-$1.http" | jq -j '.client_secret // empty' > "$secret/client-$1.secret"
       [ -s "$work/client-$1.id" ] && [ -s "$secret/client-$1.secret" ] || die "registration of $1: the answer holds no client id or secret"
@@ -1096,17 +1123,26 @@ install() {
 prove() {
   local failed=0 passed=0 name status code t0 t1 line got want route_clients served_id checks ready probe id container
   local p_connector p_store p_guard p_resource resource_selector selector pod participant_client mark_before mark_after count_before count_after deploy_json facts_unread
-  : > "$out/cases.md"
   note() { printf '%s\n' "$*" | tee -a "$out/cases.md"; }
   pass() { note "PASS  $*"; passed=$((passed + 1)); }
   fail() { note "FAIL  $*"; failed=$((failed + 1)); }
-  note "# Authorized upstreaming (ZT-73) on the installed token path: $(date -u +%FT%TZ), context $ctx, kube-system UID $found_uid"
   for name in "${releases[@]}" ztd-guard; do
     status=$(release_status "$name")
     [ "$status" != unreadable ] || die "could not read release $name with helm status: $(helm_said)"
     [ "$status" = deployed ] || die "release $name is not deployed (${status:-not installed}): install first"
   done
   take_lock
+  # Under the lock, before the first case: an earlier run's results are gone, so none of them is
+  # read as this run's; from here a run that stops leaves a FAIL verdict (the trap).
+  local result
+  for result in cases.md verdict.txt environment.json hops-before.jsonl hops.jsonl guard-decision.jsonl token-store-substitute.jsonl \
+      tokenless-guard-record.jsonl direct-receiver-log.jsonl resource-app-log-during-refusals.jsonl resource.log served.http tokenless.http \
+      direct.http participant-state.json ztd-connector-readyz.json ztd-token-store-readyz.json ztd-guard-readyz.json; do
+    rm -f "${out:?}/$result"
+  done
+  : > "$out/cases.md"
+  proving=true
+  note "# Authorized upstreaming (ZT-73) on the installed token path: $(date -u +%FT%TZ), context $ctx, kube-system UID $found_uid"
   # The one pod of each Deployment whose log or sidecar a case reads: by name from here on.
   one_pod ztd-connector; p_connector=$pod
   one_pod ztd-token-store; p_store=$pod
@@ -1148,10 +1184,10 @@ prove() {
     elif [ -z "$checks" ] && [ "${ready%/*}" = "${ready#*/}" ] && [ "${ready%/*}" -ge 1 ] && [ "$probe" = /readyz ]; then
       pass "$id $name: $ready replicas ready and the container's readiness probe is GET /readyz; the body could not be read through the API server's pod proxy (pod $pod), so its checks are not shown"
     elif [ -z "$checks" ] && [ "${ready%/*}" = "${ready#*/}" ] && [ "${ready%/*}" -ge 1 ] && [ -n "$probe" ] && [ "$probe" != none ]; then
-      # A deployed build whose readiness probe is another path (an earlier guard build probes
-      # /healthz): the Deployment is ready, and the sentence says that this readiness does not ask
-      # the container's dependencies. That they answer is then shown by the path's own cases only.
-      pass "$id $name: $ready replicas ready; the container's readiness probe as deployed is GET $probe, not /readyz, so this readiness does not ask its dependencies, and the body could not be read through the API server's pod proxy (pod $pod): that its dependencies answer is shown by cases A2 to A5 only"
+      # A Deployment whose readiness probe is another path, as the chart revision that rendered the
+      # release made it (an earlier guard chart probed /healthz): it is ready, and the sentence says
+      # that this readiness does not ask the container's dependencies, which the path's cases show.
+      pass "$id $name: $ready replicas ready; the Deployment as deployed probes GET $probe for readiness, not /readyz (the release's chart revision rendered it), so this readiness does not ask the container's dependencies, and the body could not be read through the API server's pod proxy (pod $pod): that its dependencies answer is shown by cases A2 to A5 only"
     else
       fail "$id $name readiness: /readyz of pod $pod '${checks:-not read}', replicas ready '$ready', readiness probe '${probe:-not read}'"
     fi
@@ -1172,7 +1208,7 @@ prove() {
   fi
   local before=complete after=complete
   hops_snapshot "$out/hops-before.jsonl" || before=incomplete
-  t0=$(cluster_now)
+  t0=$(cluster_now) || die "could not read the cluster's clock from the pod operator: the cases from A3 on read the logs since it"
   served_id=$(hex 16)
   confirmed "the authorized request to the Participant ($participant_url/demo)"
   code=$(ccurl operator "$out/served.http" -X POST -H 'Content-Type: application/json' \
@@ -1186,12 +1222,19 @@ prove() {
   sleep 2
   # The Participant's own client, from the ConfigMap the install wrote for this (its id, no secret).
   participant_client=""
+  local clients_unread=""
   # shellcheck disable=SC2016 # a go-template, not a shell expansion
-  if try "ConfigMap $ns/$n_clients" k -n "$ns" get configmap "$n_clients" --ignore-not-found -o go-template='{{index .data "participant-client-id"}}' && [ "$answer" != "<no value>" ]; then participant_client=$answer; fi
+  if try "ConfigMap $ns/$n_clients" k -n "$ns" get configmap "$n_clients" --ignore-not-found -o go-template='{{index .data "participant-client-id"}}'; then
+    [ "$answer" = "<no value>" ] || participant_client=$answer
+  else
+    clients_unread=$unread
+  fi
   if ! fetch "$out/resource.log" "the log of pod $ns/$p_resource since $t0" k -n "$ns" logs "$p_resource" -c "$resource" --since-time="$t0"; then
     fail "A3 the resource's record of $served_id: $unread"
+  elif [ -n "$clients_unread" ]; then
+    fail "A3 the Participant's client id: $clients_unread"
   elif [ -z "$participant_client" ]; then
-    fail "A3 the Participant's client id: ${unread:-ConfigMap $ns/$n_clients does not exist or has no key participant-client-id (a slice installed before this ConfigMap was written: uninstall --yes, then install)}; without it the client the resource saw cannot be told from the Participant's own"
+    fail "A3 the Participant's client id: ConfigMap $ns/$n_clients was read and does not exist or has no key participant-client-id (a slice installed before this ConfigMap was written: uninstall --yes, then install); without it the client the resource saw cannot be told from the Participant's own"
   else
     got=$(jq -rR --arg id "$served_id" 'fromjson? | select((.correlationId == $id or .requestId == $id) and .outcome == "success") | .client_id // empty' "$out/resource.log" | tail -1)
     want=$(jq -r --arg c "$got" '[.[] | select(.client_id == $c) | .name] | first // empty' <<<"$route_clients")
@@ -1225,8 +1268,16 @@ prove() {
     fi
   fi
   hops_snapshot "$out/hops.jsonl" || after=incomplete
-  for line in "A6 $(fact .participant.account) ztd-guard $p_guard" "A7 ztd-guard $resource $p_resource"; do
+  # The receivers' accounts as their Deployments run them, not as their names suggest.
+  local sa_guard="" sa_resource=""
+  if try "the ServiceAccount of deployment $ns/ztd-guard" k -n "$ns" get deployment ztd-guard -o jsonpath='{.spec.template.spec.serviceAccountName}'; then sa_guard=$answer; fi
+  if try "the ServiceAccount of deployment $ns/$resource" k -n "$ns" get deployment "$resource" -o jsonpath='{.spec.template.spec.serviceAccountName}'; then sa_resource=$answer; fi
+  for line in "A6 $(fact .participant.account) ${sa_guard:-unread} $p_guard" "A7 ${sa_guard:-unread} ${sa_resource:-unread} $p_resource"; do
     read -r id name want pod <<<"$line"
+    if [ "$name" = unread ] || [ "$want" = unread ]; then
+      fail "$id: could not read the ServiceAccount of the guard or of the resource from its Deployment, so the hop's identities are not known"
+      continue
+    fi
     count_before=$(hop "$out/hops-before.jsonl" "$name" "$want") || count_before=""
     count_after=$(hop "$out/hops.jsonl" "$name" "$want") || count_after=""
     if [ "$before" != complete ] || [ "$after" != complete ] || [ -z "$count_before" ] || [ -z "$count_after" ]; then
@@ -1241,7 +1292,7 @@ prove() {
   note "== unauthorized: no token at the guard, and the guard skipped"
   # The resource's container as it runs before the two calls: case N1 reads the same one after them.
   if pod_mark "$p_resource" "$resource"; then mark_before=$answer; else mark_before=""; note "      $unread"; fi
-  t1=$(cluster_now)
+  t1=$(cluster_now) || die "could not read the cluster's clock from the pod operator: the cases T1 to N1 read the logs since it"
   confirmed "the tokenless request to the guard ($published/demo)"
   code=$(ccurl participant-probe "$out/tokenless.http" -X POST -H 'Content-Type: application/json' --data '{"resource":"sample-report","action":"read"}' "$published/demo")
   got=$(body_of "$out/tokenless.http" | jq -r '.reason_code // empty' 2>"$work/read.err") || got=""
@@ -1327,6 +1378,7 @@ prove() {
     fail "E1 the record's facts: could not read all of them, so environment.json is not written${facts_unread}"
   fi
   { echo "token path on $ctx ($found_uid): $([ "$failed" = 0 ] && echo PASS || echo FAIL) ($passed case(s) passed, $failed failed) at $(date -u +%FT%TZ)"; grep -E '^(PASS|FAIL) ' "$out/cases.md"; } > "$out/verdict.txt"
+  proving=false
   if [ "$failed" = 0 ]; then
     note "# ZT-73 authorized upstreaming: decided PASS: the authorized call 200 with the guard's allowed event and the store's substituted token (A2-A5); the tokenless call refused by the guard (T1); the direct call refused by the resource's sidecar (D1)"
   else
@@ -1356,26 +1408,31 @@ uninstall() {
   done
   take_lock
   # sweep RELEASE: what the release's hooks leave once it is gone (the schema Job, its account and
-  # network policy, which carry the release's instance label). Only after that release's own
-  # uninstall succeeded in this run, or the release was read as absent: never around a release
-  # that may still run. Each by its name and by that label.
+  # network policy): only objects that carry the release's instance label AND Helm's hook
+  # annotation, and only for a release this run has just uninstalled. An object under that label
+  # without the annotation, or around a release read as absent (possibly applied without Helm and
+  # running), is reported and left.
   sweep() {
-    if [ "$dry_run" = true ]; then say "would: delete the Jobs, ServiceAccounts and NetworkPolicies the hooks of $1 leave (label app.kubernetes.io/instance=$1), once the release is gone"; return 0; fi
-    ask "the objects the hooks of $1 left in $ns" k -n "$ns" get job,serviceaccount,networkpolicy -l "app.kubernetes.io/instance=$1" -o name
-    for leftover in $answer; do
+    if [ "$dry_run" = true ]; then say "would: delete the Jobs, ServiceAccounts and NetworkPolicies the hooks of $1 left (label app.kubernetes.io/instance=$1 and annotation helm.sh/hook), once the release is gone"; return 0; fi
+    ask "the objects under the label of $1 in $ns" k -n "$ns" get job,serviceaccount,networkpolicy -l "app.kubernetes.io/instance=$1" -o json
+    local hooks others
+    hooks=$(jq -r '.items[] | select(.metadata.annotations["helm.sh/hook"] != null) | (.kind | ascii_downcase) + "/" + .metadata.name' <<<"$answer") || die "could not read the objects under the label of $1"
+    others=$(jq -r '.items[] | select(.metadata.annotations["helm.sh/hook"] == null) | (.kind | ascii_downcase) + "/" + .metadata.name' <<<"$answer") || die "could not read the objects under the label of $1"
+    for leftover in $hooks; do
       kind=${leftover%%/*}
       write "delete $leftover (left by a hook of $1)" -- k -n "$ns" delete "$kind" -l "app.kubernetes.io/instance=$1" --field-selector "metadata.name=${leftover#*/}" --ignore-not-found
       say "removed    $leftover (left by a hook of $1)"
     done
+    for leftover in $others; do say "left       $leftover: under the label of $1 but not a Helm hook's"; done
   }
   for name in ztd-participant ztd-resource ztd-token-store ztd-connector ztd-postgres; do
     case " $statuses " in
-      *" $name=absent "*) say "absent     release $name (helm status: release: not found)" ;;
+      *" $name=absent "*) say "absent     release $name (helm status: release: not found); nothing under its label is removed" ;;
       *)
         write "helm --kube-context $ctx uninstall $name -n $ns --wait --timeout 5m" -- h uninstall "$name" -n "$ns" --wait --timeout 5m || die "release $name was not uninstalled: nothing of it, or after it, was removed"
-        done_line "removed    release $name" ;;
+        done_line "removed    release $name"
+        case "$name" in ztd-connector | ztd-token-store) sweep "$name" ;; esac ;;
     esac
-    case "$name" in ztd-connector | ztd-token-store) sweep "$name" ;; esac
   done
   # What the install created: each only when it carries this script's label, by its name and by
   # that label. All of them are read before the first is removed: one that could not be read stops
