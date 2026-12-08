@@ -9,7 +9,14 @@
 #   - the two ends with different bindings: a FAIL line, a counted failure, exit non-zero;
 #   - refusals that name addresses (IPv4 and IPv6, in peer and detail): the record holds none;
 #   - an established line with an address in its trust list's location: a FAIL line naming the
-#     field, exit non-zero, and the address is not in the record.
+#     field, exit non-zero, and the address is not in the record;
+#   - a trust list URL with credentials, or with a query: a FAIL line naming the field, and neither
+#     the password nor the token in the record;
+#   - an established line with fields beyond connectorgateway.Event's (and its train block beyond
+#     TrainRecord's): recorded without them;
+#   - an address followed by a dot, under nip.io, zero-padded, as one decimal or as one hex number: a
+#     FAIL line each, and none of them in the record;
+#   - an address in the decision field: a FAIL line that does not print it, and it is not in the record.
 # The canned digests and bindings are a made-up repeated hex pattern, the trust list's host a name
 # under .example, and the addresses from the documentation ranges.
 #
@@ -177,10 +184,58 @@ else ok "refusals naming addresses leave none in the record"; fi
 canned kept "$bind" "$bind" "http://192.0.2.20:16003/tspa-service/tspa/v1/trust.facis.cloud/trust-list" ""
 record kept
 if [ "$got" = 0 ]; then fail "an address in an established line fails" "exit 0"
-elif ! grep -q '^FAIL  zone A egress: a kept decision (established) holds an IP address in train.trustList; the line is not written' "$work/kept/out/verdict.txt"; then
+elif ! grep -q '^FAIL  zone A egress: kept decision line 3 holds an IP address in train.trustList; the line is not written' "$work/kept/out/verdict.txt"; then
   fail "an address in an established line fails" "no FAIL line naming train.trustList"
 elif [ -n "$(addresses "$work/kept/out")" ]; then fail "an address in an established line fails" "the address is in the record"
 else ok "an address in an established line fails, naming the field, and is not written"; fi
+
+# inrecord DIR TEXT: whether TEXT is anywhere in the record.
+inrecord() { cat "$1"/decisions-*.jsonl "$1/verdict.txt" "$1/environment.json" | grep -qF -- "$2"; }
+
+# Credentials or a query in a URL that is kept.
+for c in 'password|https://reader:s3cret@tspa.example/trust-list|s3cret' 'token|https://tspa.example/trust-list?token=t0ken|t0ken'; do
+  IFS='|' read -r name url secret <<<"$c"
+  canned "url-$name" "$bind" "$bind" "$url" ""
+  record "url-$name"
+  if [ "$got" = 0 ]; then fail "a trust list URL with a $name fails" "exit 0"
+  elif ! grep -q '^FAIL  zone A egress: kept decision line 3 holds a URL with credentials or a query in train.trustList; the line is not written' "$work/url-$name/out/verdict.txt"; then
+    fail "a trust list URL with a $name fails" "no FAIL line naming train.trustList"
+  elif inrecord "$work/url-$name/out" "$secret"; then fail "a trust list URL with a $name fails" "the $name is in the record"
+  else ok "a trust list URL with a $name fails, naming the field, and is not written"; fi
+done
+
+# Fields beyond the gateway's event.
+canned extra "$bind" "$bind" "$list" \
+  '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":772,"remote":"gw.internal.example","train":{"entryUUID":"00000000-0000-5000-8000-000000000003","trustList":"'"$list"'","expectedCount":1,"fromCache":false,"source":"cache.internal.example"}}'
+record extra
+if [ "$got" != 0 ]; then fail "fields beyond the gateway's event are left out" "exit $got"
+elif inrecord "$work/extra/out" internal.example; then fail "fields beyond the gateway's event are left out" "an unknown field is in the record"
+elif [ "$(jq -c 'select(.binding == "'"$other"'") | [keys, (.train | keys)]' "$work/extra/out/decisions-a-egress.jsonl")" != \
+  '[["binding","decision","peer","reason","role","tlsVersion","train"],["entryUUID","expectedCount","fromCache","trustList"]]' ]; then
+  fail "fields beyond the gateway's event are left out" "the line is not recorded with the event's fields"
+else ok "fields beyond the gateway's event are left out"; fi
+
+# Address forms the dotted-quad pattern alone would miss.
+for form in 'dial 10.1.2.3.' 'gw.10.1.2.4.nip.io' 'dial 010.001.002.005' 'dial 167772166' 'dial 0x0a010207'; do
+  canned form "$bind" "$bind" "$list" \
+    '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":772,"detail":"'"$form"'"}'
+  record form
+  if [ "$got" = 0 ]; then fail "an address as \"$form\" fails" "exit 0"
+  elif ! grep -q '^FAIL  zone A egress: kept decision line 4 holds an IP address in detail; the line is not written' "$work/form/out/verdict.txt"; then
+    fail "an address as \"$form\" fails" "no FAIL line naming detail"
+  elif inrecord "$work/form/out" "${form#* }"; then fail "an address as \"$form\" fails" "the address is in the record"
+  else ok "an address as \"$form\" fails and is not written"; fi
+done
+
+# An address in the decision field.
+canned decision "$bind" "$bind" "$list" '{"role":"egress","decision":"203.0.113.9","reason":"r"}'
+record decision
+if [ "$got" = 0 ]; then fail "an address in the decision field fails" "exit 0"
+elif ! grep -q '^FAIL  zone A egress: kept decision line 4 holds an IP address in decision; the line is not written' "$work/decision/out/verdict.txt"; then
+  fail "an address in the decision field fails" "no FAIL line naming decision"
+elif inrecord "$work/decision/out" 203.0.113.9 || grep -qF 203.0.113.9 "$work/log"; then
+  fail "an address in the decision field fails" "the address is in the record or the output"
+else ok "an address in the decision field fails without printing it"; fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
 echo "every case passed"

@@ -15,11 +15,14 @@
 # Environment: ZONE_A_CONTEXT and ZONE_B_CONTEXT (required, no default: the kubectl contexts of the
 # two zones; KUBECONFIG as usual). Writes into --out: decisions-a-egress.jsonl and
 # decisions-b-ingress.jsonl (the decision lines, one JSON object per line: an established decision
-# whole, any other decision with its role, decision and reason only, so a refusal's peer and detail,
-# which can name an address, are left out), environment.json (the proof's name, start and end, the
-# CMC version of go.mod, each zone's attested gateway image digest, the count of failures) and
-# verdict.txt (one PASS or FAIL line per check, then the verdict). A kept line that holds an IP
-# address is not written: it is a FAIL naming the field. Needs kubectl, jq, python3 with PyYAML.
+# with the fields of connectorgateway.Event only, its train block with those of TrainRecord only, any
+# other field left out; any other decision with its role, decision and reason only, so a refusal's
+# peer and detail, which can name an address, are left out), environment.json (the proof's name,
+# start and end, the CMC version of go.mod, each zone's attested gateway image digest, the count of
+# failures) and verdict.txt (one PASS or FAIL line per check, then the verdict). A kept line that
+# holds an IP address (dotted, also zero-padded or followed by a dot, or a whole address as one
+# decimal or 0x hex number) or a URL with credentials or a query is not written: it is a FAIL naming
+# the line's number and the field, never the value. Needs kubectl, jq, python3 with PyYAML.
 # Exit status: the number of failed checks; 64 on a usage error, before any request.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -59,8 +62,13 @@ fail() { echo "FAIL  $*" | tee -a "$out/verdict.txt"; failures=$((failures + 1))
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# An IPv4 address, or two colons with only hex digits between (an IPv6 address); field values only.
-ip_re='(^|[^0-9.])((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.]){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])($|[^0-9.])|(^|[^0-9A-Za-z])[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:'
+# Field values only. An IPv4 address: four dot-separated decimal numbers of any length (so a
+# zero-padded form and one followed by a dot, as in a host under nip.io, are found too), a whole
+# address written as one decimal number of 8 to 10 digits or as a 0x hex number, not part of a word
+# or of a hyphenated group (a UUID's); or two colons with only hex digits between (an IPv6 address).
+ip_re='(^|[^0-9])[0-9]+([.][0-9]+){3}($|[^0-9])|(^|[^0-9A-Za-z-])[0-9]{8,10}($|[^0-9A-Za-z-])|(^|[^0-9A-Za-z])0[xX][0-9A-Fa-f]+|(^|[^0-9A-Za-z])[0-9A-Fa-f]{0,4}:[0-9A-Fa-f]{0,4}:'
+# A URL with credentials (user:password@ or user@ before the host) or with a query.
+cred_re='[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*@|[^?#]*[?])'
 
 # image ZONE CONTEXT NAMESPACE: the one image digest the zone's attested gateway pods run.
 image() {
@@ -82,14 +90,25 @@ decisions() {
   local z=$1 ctx=$2 ns=$3 role=$4 file="$out/decisions-$1-$4.jsonl"
   kubectl --context "$ctx" -n "$ns" logs -l "app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=$role" \
     -c atls-gateway --tail=-1 --max-log-requests=20 | grep '^{' >"$work/raw-$z-$role" || true
-  jq -cR --arg re "$ip_re" 'fromjson? | select(type == "object")
-    | (if .decision == "established" then . else {role, decision, reason} end)
-    | {line: ., ip: [paths(strings) as $p | select(getpath($p) | test($re)) | $p | map(tostring) | join(".")]}' \
+  # The kept fields are those of connectorgateway.Event and TrainRecord, so every key is a known name
+  # and a FAIL can name the field without echoing what the log wrote.
+  jq -cR --arg re "$ip_re" --arg cred "$cred_re" 'fromjson? | select(type == "object")
+    | (if .decision == "established" then
+        {role, decision, reason, peer, binding, tlsVersion, code, detail,
+         train: (.train | if type == "object" then {entryUUID, trustList, expectedCount, fromCache} | with_entries(select(.value != null)) else . end)}
+        | with_entries(select(.value != null))
+      else {role, decision, reason} end)
+    | {line: .,
+       ip: [paths(strings) as $p | select(getpath($p) | test($re)) | $p | map(tostring) | join(".")],
+       cred: [paths(strings) as $p | select(getpath($p) | test($cred)) | $p | map(tostring) | join(".")]}' \
     "$work/raw-$z-$role" >"$work/kept-$z-$role"
-  jq -c 'select(.ip == []) | .line' "$work/kept-$z-$role" >"$file"
+  jq -c 'select(.ip == [] and .cred == []) | .line' "$work/kept-$z-$role" >"$file"
   while IFS= read -r hit; do
-    fail "zone ${z^^} $role: a kept decision ($hit; the line is not written"
-  done < <(jq -r 'select(.ip != []) | "\(.line.decision)) holds an IP address in \(.ip | join(", "))"' "$work/kept-$z-$role")
+    fail "zone ${z^^} $role: kept decision line $hit; the line is not written"
+  done < <(jq -rs 'to_entries[] | select(.value.ip != [] or .value.cred != [])
+    | "\(.key + 1) holds \([if .value.ip != [] then "an IP address in \(.value.ip | join(", "))" else empty end,
+        if .value.cred != [] then "a URL with credentials or a query in \(.value.cred | join(", "))" else empty end] | join(" and "))"' \
+    "$work/kept-$z-$role")
   local n
   n=$(grep -c . "$file" || true)
   if [ "$n" -gt 0 ]; then
