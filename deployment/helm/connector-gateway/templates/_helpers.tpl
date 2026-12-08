@@ -91,8 +91,10 @@ reads through its zone gateway's tunnel port (peerAllowList.proxy), by a selecto
 {{- if has (toString $t.service) (list "tspa" "tspa-service") -}}{{ fail (printf "ingress.tunnel.service: never %s, the TSPA's API: the tunnel ends at TRAIN's public read-only entry only" $t.service) }}{{- end -}}
 {{- if eq (toString $t.port) "16003" -}}{{ fail "ingress.tunnel.port: never 16003, the TSPA's API port: the tunnel ends at TRAIN's public read-only entry only" }}{{- end -}}
 {{- /* The end is fixed, not a list of what it may not be: the Service of TRAIN's public read-only entry,
-ztd-train/tspa-public, on a port of that Service; and with the tunnel every lane of the entry leads to
-that Service's pods and nowhere else, since the lane carries the peer's tunnelled read. */ -}}
+ztd-train/tspa-public, on a port of that Service; and with the tunnel every lane of the entry out of its
+namespace has the shape of a lane to that Service's pods (the namespace ztd-train by its name, a podSelector
+of matchLabels, single TCP ports, never 16003), since the lane carries the peer's tunnelled read. Which pods
+the labels select is not known to a render: that is the operator's read on the zone. */ -}}
 {{- $end := include "gateway.tunnelEnd" . | fromJson -}}
 {{- if or (ne (toString $t.service) $end.service) (ne (toString $t.namespace) $end.namespace) -}}{{ fail (printf "ingress.tunnel ends at %s/%s, not at the Service %s of %s: the tunnel's end is fixed, the Service %s of the namespace %s (TRAIN's public read-only entry)" $t.namespace $t.service $end.service $end.namespace $end.service $end.namespace) }}{{- end -}}
 {{- $ns := dict "matchLabels" (dict "kubernetes.io/metadata.name" $end.namespace) | toJson -}}
