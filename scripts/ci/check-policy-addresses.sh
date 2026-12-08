@@ -303,7 +303,10 @@ if [ $# -eq 0 ]; then
       [ -z "$variant" ] || [ -f "$variant" ] || continue
       label=${chart#"$root"/}${variant:+ (ci/$(basename "$variant"))}
       file=$work/chart-$name-$(basename "${variant:-values.yaml}")
-      if ! helm template "$name" "$chart" -f "$chart/ci/values.yaml" ${variant:+-f "$variant"} >"$file" 2>"$file.err"; then
+      # A variant installed into a fixed namespace names it in ci/<variant>-namespace, as check-charts.sh reads it.
+      ns=""
+      [ -z "$variant" ] || [ ! -f "${variant%-values.yaml}-namespace" ] || ns=$(head -1 "${variant%-values.yaml}-namespace")
+      if ! helm template "$name" "$chart" ${ns:+--namespace "$ns"} -f "$chart/ci/values.yaml" ${variant:+-f "$variant"} >"$file" 2>"$file.err"; then
         echo "FAIL $label: render failed: $(head -1 "$file.err")"
         failures=$((failures + 1)); continue
       fi
