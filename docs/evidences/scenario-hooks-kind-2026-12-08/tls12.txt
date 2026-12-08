@@ -1,4 +1,4 @@
-8659866368:error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version:/AppleInternal/Library/BuildRoots/4~CbzFugAllovfd6WA30lNn7yYXfFitT1_ciheh9w/Library/Caches/com.apple.xbs/TemporaryDirectory.HWVrIG/Sources/libressl/libressl-3.3/ssl/tls13_lib.c:151:
+8721699584:error:1404B42E:SSL routines:ST_CONNECT:tlsv1 alert protocol version:/AppleInternal/Library/BuildRoots/4~CbzFugAllovfd6WA30lNn7yYXfFitT1_ciheh9w/Library/Caches/com.apple.xbs/TemporaryDirectory.HWVrIG/Sources/libressl/libressl-3.3/ssl/tls13_lib.c:151:
 CONNECTED(00000003)
 ---
 no peer certificate available
@@ -18,7 +18,7 @@ SSL-Session:
     Session-ID: 
     Session-ID-ctx: 
     Master-Key: 
-    Start Time: 1796731003
+    Start Time: 1796736584
     Timeout   : 7200 (sec)
     Verify return code: 0 (ok)
 ---

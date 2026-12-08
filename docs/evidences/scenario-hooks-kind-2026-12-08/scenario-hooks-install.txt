@@ -1,5 +1,5 @@
 NAME: ztd-scenario-hooks
-LAST DEPLOYED: Tue Dec  8 10:54:35 2026
+LAST DEPLOYED: Tue Dec  8 12:27:36 2026
 NAMESPACE: ztd-data
 STATUS: deployed
 REVISION: 1

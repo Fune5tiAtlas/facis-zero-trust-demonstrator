@@ -10,7 +10,7 @@ PASS  keys ensure created the store's signing key
 PASS  the seed Job issued the participant-reader credential into ztd-data/ztd-token-store-credentials
 PASS  the holder Secret carries the credential and its holder key (contents not printed)
 PASS  the token store is ready; the runner is its only retire and acquire caller
-PASS  the token store started after the seed Job wrote its holder Secret (2026-12-08T11:54:23Z > 2026-12-08T11:54:14Z)
+PASS  the token store started after the seed Job wrote its holder Secret (2026-12-08T13:27:24Z > 2026-12-08T13:27:15Z)
 PASS  the participant is running in token mode from the application-service chart
 PASS  the resource is running in token mode from the application-service chart
 PASS  the runner is ready with its revocation configuration
@@ -34,7 +34,7 @@ PASS  the resource's request counter moves: a tokenless request from an admitted
 PASS  no bearer: 401
 PASS  wrong bearer: 401
 PASS  TLS 1.2 refused with a protocol-version alert
-PASS  a ztd-data pod outside the source range: no TCP connection, dropped by the runner's NetworkPolicy (curl timeout)
+PASS  a ztd-data pod outside the source range: no TCP connection within 10 s (curl timeout)
 PASS  an ordinary caller's POST /reset on ztd-participant: 403
 PASS  an ordinary caller's POST /reset on ztd-protected-resource: 403
 PASS  the same caller's GET /state on the Participant: 200 (its other paths kept)
