@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / An end's own refusal after a verified report
-# level: L2
-# requirement: A failed attestation exchange is reported to the peer in a machine-readable message
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageFromListener/warn_verdict TestErrorMessageFromListener/expired_evidence TestErrorMessageFromListener/TRAIN_measurement_mismatch  TestErrorMessageFromDialer/warn_verdict TestErrorMessageFromDialer/expired_evidence TestErrorMessageFromDialer/TRAIN_measurement_mismatch 

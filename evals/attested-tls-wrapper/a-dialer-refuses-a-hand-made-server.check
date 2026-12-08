@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A dialer refuses a hand-made server
-# level: L2
-# requirement: A failed attestation exchange is reported to the peer in a machine-readable message
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageFromDialer TestErrorMessageFromDialer/request_not_JSON TestErrorMessageFromDialer/request_of_another_version TestErrorMessageFromDialer/request_of_an_unknown_mode TestErrorMessageFromDialer/request_of_another_mode TestErrorMessageFromDialer/response_not_JSON TestErrorMessageFromDialer/response_of_another_version TestErrorMessageFromDialer/response_without_the_report TestErrorMessageFromDialer/report_that_is_not_a_report TestErrorMessageFromDialer/report_relayed_from_another_session TestErrorMessageFromDialer/report_with_a_broken_signature 

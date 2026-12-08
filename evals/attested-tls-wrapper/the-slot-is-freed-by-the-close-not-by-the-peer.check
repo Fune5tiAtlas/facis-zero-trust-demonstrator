@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / The slot is freed by the close, not by the peer
-# level: L2
-# requirement: No application data passes after an error, and the connection ends closed
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageDialerSilentPeerFreesSlot

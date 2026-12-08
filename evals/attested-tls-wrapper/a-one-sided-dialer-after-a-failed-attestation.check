@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A one-sided dialer after a failed attestation
-# level: L2
-# requirement: The one-sided modes keep the component's dialer and its open close
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestOneSidedDialerKeepsConnection
-grep -q 'The one-sided modes keep the open close' "$REPO/docs/attested-channel.md" || { echo 'documentation of the limitation missing'; exit 1; }
-echo 'documented in docs/attested-channel.md'

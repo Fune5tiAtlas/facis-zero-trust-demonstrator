@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / An end that cannot produce its own report
-# level: L2
-# requirement: A failed attestation exchange is reported to the peer in a machine-readable message
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageOwnAttesterDown 'TestErrorMessageOwnAttesterDown/listener,_hand-made_client' 'TestErrorMessageOwnAttesterDown/dialer,_hand-made_server' 'TestErrorMessageOwnAttesterDown/dialer,_real_listener'

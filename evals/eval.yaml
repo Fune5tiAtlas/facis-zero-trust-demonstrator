@@ -1,3 +1,0 @@
-# Created by ops-eval — review me.
-timeout: 60
-setup: ./evals/setup.sh

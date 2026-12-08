@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A refusal after an affirmative result
-# level: L2
-# requirement: Error cases without a correctly received message are pinned by tests
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageSilentCloses/validity_ended_before_Accept

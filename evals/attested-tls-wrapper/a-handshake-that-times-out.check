@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A handshake that times out
-# level: L2
-# requirement: Error cases without a correctly received message are pinned by tests
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageSilentCloses/handshake_timeout

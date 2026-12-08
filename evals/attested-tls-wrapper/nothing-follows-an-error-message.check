@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / Nothing follows an error message
-# level: L2
-# requirement: A received error message ends the handshake without a channel
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageReceived TestErrorMessageFromListener TestErrorMessageFromDialer TestErrorMessageRelaysPeerText

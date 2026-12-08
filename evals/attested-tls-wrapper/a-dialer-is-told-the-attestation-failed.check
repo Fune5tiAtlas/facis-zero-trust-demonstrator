@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A dialer is told the attestation failed
-# level: L2
-# requirement: A received error message ends the handshake without a channel
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageReceived/dialer

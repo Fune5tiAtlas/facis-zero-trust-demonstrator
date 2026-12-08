@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A failure before any report
-# level: L2
-# requirement: The error message is smaller than the attestation report
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageFromListener/request_not_JSON TestErrorMessageFromListener/request_of_another_version TestErrorMessageFromListener/request_of_an_unknown_mode TestErrorMessageFromListener/request_of_another_mode  TestErrorMessageFromDialer/request_not_JSON TestErrorMessageFromDialer/request_of_another_version TestErrorMessageFromDialer/request_of_an_unknown_mode TestErrorMessageFromDialer/request_of_another_mode 

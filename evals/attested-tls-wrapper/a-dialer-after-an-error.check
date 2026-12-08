@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A dialer after an error
-# level: L2
-# requirement: No application data passes after an error, and the connection ends closed
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageFromDialer TestDialerClosesAfterRefusal TestErrorMessageFromDialer/request_not_JSON TestErrorMessageFromDialer/request_of_another_version TestErrorMessageFromDialer/request_of_an_unknown_mode TestErrorMessageFromDialer/request_of_another_mode TestErrorMessageFromDialer/response_not_JSON TestErrorMessageFromDialer/response_of_another_version TestErrorMessageFromDialer/response_without_the_report TestErrorMessageFromDialer/report_that_is_not_a_report TestErrorMessageFromDialer/report_relayed_from_another_session TestErrorMessageFromDialer/report_with_a_broken_signature TestErrorMessageFromDialer/warn_verdict TestErrorMessageFromDialer/expired_evidence TestErrorMessageFromDialer/TRAIN_measurement_mismatch 

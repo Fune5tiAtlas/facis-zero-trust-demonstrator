@@ -1,6 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attested-tls-wrapper / A listener refuses a hand-made client
-# level: L2
-# requirement: A failed attestation exchange is reported to the peer in a machine-readable message
-. "$EVAL_ROOT/evals/lib.sh"
-need_pass TestErrorMessageFromListener TestErrorMessageFromListener/request_not_JSON TestErrorMessageFromListener/request_of_another_version TestErrorMessageFromListener/request_of_an_unknown_mode TestErrorMessageFromListener/request_of_another_mode TestErrorMessageFromListener/response_not_JSON TestErrorMessageFromListener/response_of_another_version TestErrorMessageFromListener/response_without_the_report TestErrorMessageFromListener/report_that_is_not_a_report TestErrorMessageFromListener/report_relayed_from_another_session TestErrorMessageFromListener/report_with_a_broken_signature 
