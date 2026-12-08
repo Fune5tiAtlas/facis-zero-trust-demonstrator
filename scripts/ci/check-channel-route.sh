@@ -19,7 +19,13 @@
 #     the tunnel (no connect_config) and rewrites nothing (no host, prefix, path or regex rewrite), matches
 #     exactly one authority (one :authority header matcher, exact), and takes the high priority, whose pool
 #     the `peer` cluster caps with a threshold of its own (max_connections from 1 to 127): on the default
-#     priority a CONNECT would take an idle connection of the application route, one attested channel.
+#     priority a CONNECT would take an idle connection of the application route, one attested channel;
+#   - the port of a listener with a tunnel route admits one caller at both layers, and no rule of the render
+#     admits another: over every NetworkPolicy of the render, exactly one ingress rule covers that port (a
+#     rule without ports covers it), and it names that port alone and one `from`, a pod selector with labels
+#     in the gateway's namespace (no namespaceSelector, no ipBlock, not every pod); over every ALLOW
+#     AuthorizationPolicy, exactly one rule covers that port (a rule without ports covers it), and it names
+#     that port alone and one source of one exact principal, <trust domain>/ns/<namespace>/sa/<account>.
 # An entry behind the channel (a policy annotated ztd.facis.io/connector-mode: behind-channel) is checked too:
 #   - its listener accepts TLS 1.3 only (minimum TLSv1_3);
 #   - a tunnel route ends the tunnel (connect_config) at one fixed cluster of one endpoint, which is neither
@@ -87,6 +93,66 @@ def managers(cfg):
             for flt in (chain.get("filters") or []):
                 if flt.get("name") == "envoy.filters.network.http_connection_manager":
                     yield l.get("name"), chain.get("transport_socket"), flt.get("typed_config") or {}
+
+def tunnel_ports(cfg):
+    """The ports of the listeners that carry a tunnel route."""
+    with_route = {name for name, _ in tunnel_routes(cfg)}
+    return sorted({((l.get("address") or {}).get("socket_address") or {}).get("port_value")
+                   for l in (((cfg or {}).get("static_resources") or {}).get("listeners") or [])
+                   if l.get("name") in with_route}, key=str)
+
+def tunnel_callers(where, port):
+    """One caller of the tunnel port at the network layer and one at the mesh layer, none besides."""
+    def name(d):
+        return f"{d.get('kind')} {(d.get('metadata') or {}).get('name')}"
+    net = []
+    for d in docs:
+        if d.get("kind") != "NetworkPolicy":
+            continue
+        for r in ((d.get("spec") or {}).get("ingress") or []):
+            ports = (r or {}).get("ports") or []
+            covers = not ports or any(
+                isinstance(q, dict) and (q.get("port") is None or str(q.get("port")) == str(port)
+                                         or (isinstance(q.get("port"), int) and isinstance(q.get("endPort"), int)
+                                             and q["port"] <= port <= q["endPort"]))
+                for q in ports)
+            if covers:
+                net.append((d, r or {}))
+    if len(net) != 1:
+        found.append(f"{where}: {len(net)} NetworkPolicy ingress rules cover the tunnel port {port} "
+                     f"({', '.join(name(d) for d, _ in net) or 'none'}); exactly one admits its one caller")
+    for d, r in net:
+        ports, peers = r.get("ports") or [], r.get("from") or []
+        if len(ports) != 1 or str(ports[0].get("port")) != str(port) or "endPort" in ports[0]:
+            found.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports too")
+        sel = peers[0].get("podSelector") if len(peers) == 1 and isinstance(peers[0], dict) else None
+        if (len(peers) != 1 or set(peers[0]) != {"podSelector"} or not isinstance(sel, dict)
+                or set(sel) != {"matchLabels"} or not sel["matchLabels"]):
+            found.append(f"{where}: {name(d)} does not admit one caller to the tunnel port {port}: its `from` "
+                         f"is not one pod selector with labels ({peers!r})")
+    mesh = []
+    for d in docs:
+        if d.get("kind") != "AuthorizationPolicy" or (d.get("spec") or {}).get("action", "ALLOW") != "ALLOW":
+            continue
+        for r in ((d.get("spec") or {}).get("rules") or []):
+            ops = [(t or {}).get("operation") or {} for t in ((r or {}).get("to") or [])]
+            if not ops or any(not o.get("ports") or str(port) in map(str, o["ports"]) for o in ops):
+                mesh.append((d, r or {}))
+    if len(mesh) != 1:
+        found.append(f"{where}: {len(mesh)} AuthorizationPolicy rules cover the tunnel port {port} "
+                     f"({', '.join(name(d) for d, _ in mesh) or 'none'}); exactly one admits its one caller")
+    for d, r in mesh:
+        ns = (d.get("metadata") or {}).get("namespace", "")
+        ops = [(t or {}).get("operation") or {} for t in (r.get("to") or [])]
+        if len(ops) != 1 or set(ops[0]) != {"ports"} or list(map(str, ops[0]["ports"])) != [str(port)]:
+            found.append(f"{where}: {name(d)} admits to the tunnel port {port} by a rule of other ports or fields too")
+        srcs = r.get("from") or []
+        src = (srcs[0].get("source") or {}) if len(srcs) == 1 and isinstance(srcs[0], dict) else {}
+        pr = src.get("principals") or []
+        if (len(srcs) != 1 or set(src) != {"principals"} or len(pr) != 1 or "when" in r
+                or not re.fullmatch(r"[a-z0-9.-]+/ns/%s/sa/[a-z0-9]([a-z0-9-]*[a-z0-9])?" % re.escape(ns), str(pr[0]))):
+            found.append(f"{where}: {name(d)} does not admit one caller to the tunnel port {port}: its source "
+                         f"is not one exact principal of the namespace ({srcs!r})")
 
 def tunnel_routes(cfg):
     for name, _, hcm in managers(cfg):
@@ -245,12 +311,17 @@ for where, cfg in configs:
                        and 1 <= t["max_connections"] <= MAX_CONNECTIONS for t in high):
                 found.append(f"{where}: the peer cluster has no max_connections of the high priority, the tunnels' "
                              f"pool (Envoy's default is 1024); the channel mode caps it from 1 to {MAX_CONNECTIONS}")
+    for port in tunnel_ports(cfg):
+        if isinstance(port, bool) or not isinstance(port, int):
+            found.append(f"{where}: a tunnel listener without a port ({port!r})")
+        else:
+            tunnel_callers(where, port)
 for f in found:
     print(f"FAIL {label}: {f}")
 if found:
     sys.exit(1)
 print(f"{label}: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and "
-      "the tunnel route hold")
+      "the tunnel route and its one caller hold")
 PY
 }
 

@@ -5,7 +5,8 @@
 # num_retries, a too long duration, a max_connections of 128, 1024 or 0, or a TLS to the entry that is not
 # 1.3 only fails, and a render in a direct mode is not checked; a trust-list tunnel route that ends the
 # tunnel, targets another cluster, rewrites, matches no or more than one exact authority, is of the default
-# priority, or whose high-priority pool is not capped fails on a zone gateway, and one that does not end the tunnel, ends it at the TSPA's API Service or port, at a cluster of
+# priority, or whose high-priority pool is not capped fails on a zone gateway, and so does a tunnel port
+# that admits more or other than one caller at the mesh layer or at the network layer, or has no policy; one that does not end the tunnel, ends it at the TSPA's API Service or port, at a cluster of
 # two endpoints, without the allow list, or matches two authorities fails on an entry behind the channel,
 # whose listener must accept TLS 1.3 only; a tunnel route outside the channel modes fails; both
 # directions' Connector gateways and both entries behind the channel of the composition pass. The composition's three-part sibling of another chart (the Participant) is left out,
@@ -51,12 +52,12 @@ PY
 }
 
 # 1. The shipped chart and the composition's releases.
-expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route hold'
+expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route and its one caller hold'
 # Both directions' Connector gateways: zone A's (A -> B, with the trust-list tunnel) and zone B's (B -> A)
 # in the channel mode pass; the entries behind the channel (zone A's for B -> A, reading through the
 # tunnel, and zone B's for A -> B, ending it) pass as such.
 for line in 'composition/zone-a\.ztd-connector-gateway\.yaml: channel mode, retry_on' \
-  'composition/zone-b\.ztd-connector-gateway\.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route hold' \
+  'composition/zone-b\.ztd-connector-gateway\.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route and its one caller hold' \
   'composition/zone-a\.ztd-edge\.yaml: behind the channel, TLS 1.3 and the tunnel.s end hold' \
   'composition/zone-b\.ztd-edge\.yaml: behind the channel, TLS 1.3 and the tunnel.s end hold' \
   'ci/tunnel-values\.yaml: channel mode' 'ci/entry-tunnel-values\.yaml: behind the channel'; do
@@ -117,7 +118,7 @@ expect "a channel-mode TLS without a 1.3 maximum fails" 1 "FAIL planted: .*not T
 
 # 4b. The trust-list tunnel on the zone gateway (ci/tunnel-values.yaml), one fault each.
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/tunnel-values.yaml" >"$work/tunnel.yaml"
-expect "the tunnel render passes" 0 'tunnel: channel mode, .*the tunnel route hold' --manifest tunnel "$work/tunnel.yaml"
+expect "the tunnel render passes" 0 'tunnel: channel mode, .*the tunnel route and its one caller hold' --manifest tunnel "$work/tunnel.yaml"
 plant() { # <case> <file> <python expression on s> <pattern>
   cp "$work/$2.yaml" "$work/planted.yaml"
   mutate "$work/planted.yaml" "$3"
@@ -145,6 +146,56 @@ plant "a zone gateway without a cap on the tunnels' pool fails" tunnel \
   's.replace("              - {priority: HIGH, max_connections: 1}\n", "")' 'no max_connections of the high priority'
 plant "a tunnel route outside the channel modes fails" tunnel \
   's.replace("ztd.facis.io/connector-mode: channel", "ztd.facis.io/connector-mode: direct")' 'outside the channel modes'
+
+# 4b'. The tunnel port's one caller (the zone's entry), at the mesh layer and at the network layer: a second
+# principal, any principal, a namespace instead of a principal, every pod of the namespace, another
+# namespace's pods, an address range, a rule of another policy that covers the port (the application
+# callers' rule naming it, or a rule without ports), and the tunnel's policies gone, each fail.
+plant "a second principal on the tunnel port fails" tunnel \
+  's.replace("principals: [\"kind.facis-ztd.local/ns/ztd-data/sa/ztd-edge\"]", "principals: [\"kind.facis-ztd.local/ns/ztd-data/sa/ztd-edge\", \"kind.facis-ztd.local/ns/ztd-data/sa/backend\"]")' \
+  'AuthorizationPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "any principal on the tunnel port fails" tunnel \
+  's.replace("principals: [\"kind.facis-ztd.local/ns/ztd-data/sa/ztd-edge\"]", "principals: [\"*\"]")' \
+  'AuthorizationPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "a principal of another namespace on the tunnel port fails" tunnel \
+  's.replace("principals: [\"kind.facis-ztd.local/ns/ztd-data/sa/ztd-edge\"]", "principals: [\"kind.facis-ztd.local/ns/other/sa/ztd-edge\"]")' \
+  'AuthorizationPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "a namespace instead of a principal on the tunnel port fails" tunnel \
+  's.replace("principals: [\"kind.facis-ztd.local/ns/ztd-data/sa/ztd-edge\"]", "namespaces: [\"ztd-data\"]")' \
+  'AuthorizationPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "the application callers' rule naming the tunnel port fails" tunnel \
+  's.replace("- operation: {ports: [\"8080\"]}", "- operation: {ports: [\"8080\", \"8081\"]}")' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
+plant "a mesh rule without ports beside the tunnel's fails" tunnel \
+  's.replace("      to:\n        - operation: {ports: [\"8080\"]}\n", "")' \
+  '2 AuthorizationPolicy rules cover the tunnel port 8081 .*ztd-connector-gateway-callers'
+plant "every pod of the namespace on the tunnel port fails" tunnel \
+  's.replace("- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}]", "- from: [{podSelector: {}}]")' \
+  'NetworkPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "a second pod selector on the tunnel port fails" tunnel \
+  's.replace("- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}]", "- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}, {podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"backend\"}}}]")' \
+  'NetworkPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "another namespace's pods on the tunnel port fail" tunnel \
+  's.replace("- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}]", "- from: [{namespaceSelector: {}, podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}]")' \
+  'NetworkPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "an address range on the tunnel port fails" tunnel \
+  's.replace("- from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"ztd-edge\"}}}]", "- from: [{ipBlock: {cidr: 10.0.0.0/8}}]")' \
+  'NetworkPolicy ztd-connector-gateway-tunnel does not admit one caller to the tunnel port 8081'
+plant "a network rule without ports beside the tunnel's fails" tunnel \
+  's.replace("      ports: [{protocol: TCP, port: 8081}]\n", "      ports: [{protocol: TCP, port: 8081}]\n    - from: [{podSelector: {matchLabels: {\"app.kubernetes.io/name\":\"backend\"}}}]\n")' \
+  '2 NetworkPolicy ingress rules cover the tunnel port 8081'
+python3 - "$work/tunnel.yaml" "$work/no-policies.yaml" <<'PY'
+import sys, yaml
+docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
+kept = [d for d in docs if not (d["kind"] in ("NetworkPolicy", "AuthorizationPolicy") and d["metadata"]["name"].endswith("-tunnel"))]
+if len(docs) - len(kept) != 2:
+    sys.exit("the test did not find the tunnel's two policies")
+yaml.safe_dump_all(kept, open(sys.argv[2], "w"), sort_keys=False)
+PY
+expect "a tunnel port without its network policy fails" 1 'FAIL planted: .*0 NetworkPolicy ingress rules cover the tunnel port 8081 \(none\)' \
+  --manifest planted "$work/no-policies.yaml"
+expect "a tunnel port without its mesh policy fails" 1 'FAIL planted: .*0 AuthorizationPolicy rules cover the tunnel port 8081 \(none\)' \
+  --manifest planted "$work/no-policies.yaml"
 
 # 4c. The end of the tunnel on the entry behind the channel (ci/entry-tunnel-values.yaml), one fault each.
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/entry-tunnel-values.yaml" >"$work/entry.yaml"
