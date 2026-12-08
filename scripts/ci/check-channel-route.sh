@@ -68,7 +68,8 @@
 #     single TCP ports by number, never 16003. The shape is all that is read: which pods of ztd-train the
 #     labels select is not known to a render and is the operator's read on the zone
 #     (docs/environments/osc.md, prerequisite 5 of the trust-list read).
-# A tunnel route in a render of neither mode fails: outside the channel the read would leave it.
+# A render of neither mode (direct) is checked for two things: every TLS listener and every TLS cluster is
+# TLS 1.3 only, as above, and a tunnel route fails, since outside the channel the read would leave it.
 # Renders the chart with ci/values.yaml and with each ci/<variant>-values.yaml layered on it, as
 # scripts/ci/check-charts.sh does, and each Connector gateway release of the attested-channel
 # composition (deployment/helm/ztd/ci/composition/: the siblings of each composition zone that
@@ -108,7 +109,7 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
 # scan <label> <file>...: "<label>: channel mode, ...", "<label>: behind the channel, ..." or "<label>: not
-# in the channel mode" on success, one FAIL line per finding otherwise; exit 0 for a channel-mode render,
+# in the channel mode, TLS 1.3 holds" on success, one FAIL line per finding otherwise; exit 0 for a channel-mode render,
 # 4 for one behind the channel, 3 for any other, 1 for a finding.
 scan() {
   python3 - "$@" <<'PY'
@@ -516,11 +517,21 @@ if not (channel or behind):
         for listener, _ in tunnel_routes(cfg):
             found.append(f"{where}: a tunnel route on listener {listener} outside the channel modes: the read "
                          "would leave the attested channel")
+        for listener, sock, _ in managers(cfg):
+            p = tls_params(sock)
+            if sock and p.get("tls_minimum_protocol_version") != "TLSv1_3":
+                found.append(f"{where}: listener {listener} accepts TLS below 1.3 "
+                             f"(tls_minimum_protocol_version {p.get('tls_minimum_protocol_version')!r})")
+        for c in (((cfg or {}).get("static_resources") or {}).get("clusters") or []):
+            p = tls_params(c.get("transport_socket"))
+            if c.get("transport_socket") and (p.get("tls_minimum_protocol_version"), p.get("tls_maximum_protocol_version")) != ("TLSv1_3", "TLSv1_3"):
+                found.append(f"{where}: cluster {c.get('name')}'s TLS is not TLS 1.3 only (minimum "
+                             f"{p.get('tls_minimum_protocol_version')!r}, maximum {p.get('tls_maximum_protocol_version')!r})")
     for f in found:
         print(f"FAIL {label}: {f}")
     if found:
         sys.exit(1)
-    print(f"{label}: not in the channel mode")
+    print(f"{label}: not in the channel mode, TLS 1.3 holds")
     sys.exit(3)
 if not configs:
     found.append("no Envoy configuration in the render")

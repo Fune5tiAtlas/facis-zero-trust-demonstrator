@@ -55,8 +55,8 @@ atls-gateway`, `app.kubernetes.io/component: egress`) on that port, with `<name>
 (`egress.channel.dns`, 53 by default, 8053 on the zones). The attested egress's `egress.callers` must admit
 this gateway (`{serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name:
 ztd-connector-gateway}}`).
-In this mode the hop to the entry is TLS 1.3 only (minimum and maximum: Envoy's upstream maximum is
-otherwise 1.2), and the access record adds `tls`, the version negotiated with the entry.
+In every mode the hop to the entry is TLS 1.3 only (minimum and maximum: Envoy's upstream maximum is
+otherwise 1.2). In this mode the access record adds `tls`, the version negotiated with the entry.
 
 **The trust-list tunnel** (`egress.tunnel`, off by default, channel mode only): a second listener on
 `egress.tunnel.port` (8081), a Service port named `tcp-tunnel` so the sidecars carry it as opaque TCP, on
@@ -145,8 +145,8 @@ belongs to the attested-channel ingress, which forwards the peer's TLS, unread, 
 `<name>-channel` (AuthorizationPolicy, in place of `<name>-public`) admits only its identity,
 `<trustDomain>/ns/<namespace>/sa/atls-gateway` (`ingress.behindChannel.serviceAccount`), on that port, with
 no HTTP field (the port carries TLS). `trustDomain` is required in this mode. The TRAIN allow list below works
-unchanged: the client certificate the entry sees is the peer gateway's own. The entry accepts TLS 1.3 only in
-this mode, and its access record adds `tls`, the version the zone gateway negotiated.
+unchanged: the client certificate the entry sees is the peer gateway's own. The entry accepts TLS 1.3 only, as in
+every mode, and in this mode its access record adds `tls`, the version the zone gateway negotiated.
 
 **The end of the trust-list tunnel** (`ingress.tunnel`, off by default): a `CONNECT` for exactly one
 authority, `ingress.tunnel.authority`, from a peer the allow list admitted, is ended here

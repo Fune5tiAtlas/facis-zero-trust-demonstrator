@@ -188,7 +188,7 @@ egress role, (dict "role" <role> "peer" <server name>): `peer` names the peer en
 since `upstream` is the local attested egress Service's address in the channel mode. "authority" true adds
 the request's authority, which a tunnel's record (a CONNECT has no path) is told apart by. "tls" UPSTREAM
 or DOWNSTREAM adds the TLS version of the hop between the zone gateway and the entry, on the side this
-gateway is (the channel and behind-channel modes, where that hop is pinned to TLS 1.3). */}}
+gateway is (in the channel and behind-channel modes; the hop is pinned to TLS 1.3 in every mode). */}}
 {{- define "gateway.accessLog" -}}
 access_log:
   - name: envoy.access_loggers.stdout

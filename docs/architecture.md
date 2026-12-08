@@ -684,9 +684,9 @@ checked; the composition's Participant is a CI stand-in. `scripts/ci/check-polic
 excuses no address in a channel mode, an entry's trust-list lane included. Each gateway leaves one record per request: the zone gateway's
 access record (`peer`, the entry's server name, `tls` the version negotiated with the entry), the two
 attested gateways' channel decisions, and the entry's record (`tls` the version from the zone gateway).
-In the channel and behind-channel renders that hop is TLS 1.3 only: the zone gateway's upstream TLS has
+In every render, direct or through the channel, that hop is TLS 1.3 only: the zone gateway's upstream TLS has
 1.3 as minimum and maximum (Envoy's upstream maximum is 1.2 otherwise), the entry's listener 1.3 as
-minimum; `scripts/ci/check-channel-route.sh` fails a render without both. A direct entry keeps its values. The proof on two kind zones is `scripts/verify-connector-channel/` (its README; record
+minimum; `scripts/ci/check-channel-route.sh` fails a render without both. The proof on two kind zones is `scripts/verify-connector-channel/` (its README; record
 [connector-channel-kind-2026-11-30](evidences/connector-channel-kind-2026-11-30/README.md)).
 
 **B → A.** Zone B's caller reaches zone A's entry the same way: zone B runs the attested gateway's egress
