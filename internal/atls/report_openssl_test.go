@@ -21,8 +21,12 @@ package atls_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/base64"
 	"encoding/json"
@@ -162,8 +166,8 @@ func osslAttest(t *testing.T, addr string, nonce []byte) []byte {
 // with no evidence or no signed metadata item, which would leave nothing to verify.
 func osslParts(t *testing.T, r *ar.AttestationReport) (found int, parts []osslPart) {
 	t.Helper()
-	if len(r.Evidences) == 0 || len(r.Context.Metadata) == 0 {
-		t.Fatalf("the report carries %d evidences and %d signed metadata items; the check needs at least one of each", len(r.Evidences), len(r.Context.Metadata))
+	if err := osslHasSignedParts(r); err != nil {
+		t.Fatal(err)
 	}
 	found = len(r.Evidences) + len(r.Context.Metadata)
 	if len(r.Context.Certs) != 0 {
@@ -310,14 +314,14 @@ func osslVerifyChain(t *testing.T, openssl, dir string, p osslPart, root string)
 	if err := os.WriteFile(leaf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.chain[0]}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"verify", "-no-CApath", "-no-CAstore", "-CAfile", root}
 	if len(others) > 0 {
 		if err := os.WriteFile(rest, others, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		args = append(args, "-untrusted", rest)
+	} else {
+		rest = ""
 	}
-	out := osslRun(t, openssl, append(args, leaf)...)
+	out := osslRun(t, openssl, append(osslChainArgs(root, rest), leaf)...)
 	if !strings.HasSuffix(out, ": OK") {
 		t.Fatalf("%s: openssl verify of the signer's chain: %s", p.name, out)
 	}
@@ -373,4 +377,99 @@ func osslRun(t *testing.T, openssl string, args ...string) string {
 		t.Fatalf("openssl %s: %v: %s", strings.Join(args, " "), err, out)
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// osslHasSignedParts refuses a report with no evidence or no signed metadata item: the check would
+// find nothing to verify in it.
+func osslHasSignedParts(r *ar.AttestationReport) error {
+	if len(r.Evidences) == 0 || len(r.Context.Metadata) == 0 {
+		return fmt.Errorf("the report carries %d evidences and %d signed metadata items; the check needs at least one of each", len(r.Evidences), len(r.Context.Metadata))
+	}
+	return nil
+}
+
+// osslChainArgs is the openssl verify command of a signer's chain, before the signer's file: root the
+// only trusted certificate (no default CA path or store), untrusted, when not empty, the rest of x5c.
+func osslChainArgs(root, untrusted string) []string {
+	args := []string{"verify", "-no-CApath", "-no-CAstore", "-CAfile", root}
+	if untrusted != "" {
+		args = append(args, "-untrusted", untrusted)
+	}
+	return args
+}
+
+// ZT-31: the OpenSSL check refuses a report with nothing to verify, and its chain command trusts the
+// configured root alone: a certificate issued by a CA planted in the default CA directory
+// (SSL_CERT_DIR) is refused with the command's flags and accepted without them, so the plant is live.
+func TestOpenSSLCheckBounds(t *testing.T) {
+	full := &ar.AttestationReport{Evidences: []ar.Evidence{{}}, Context: ar.Context{Metadata: map[string][]byte{"d": nil}}}
+	if err := osslHasSignedParts(full); err != nil {
+		t.Errorf("a report with an evidence and a metadata item: %v", err)
+	}
+	for name, r := range map[string]*ar.AttestationReport{
+		"no evidence":      {Context: ar.Context{Metadata: map[string][]byte{"d": nil}}},
+		"no metadata item": {Evidences: []ar.Evidence{{}}},
+	} {
+		if osslHasSignedParts(r) == nil {
+			t.Errorf("a report with %s was accepted", name)
+		}
+	}
+
+	openssl, err := exec.LookPath("openssl")
+	if err != nil {
+		t.Fatalf("openssl not found: %v", err)
+	}
+	dir := t.TempDir()
+	write := func(name string, der []byte) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	issue := func(cn string, ca bool, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) (*x509.Certificate, *ecdsa.PrivateKey, []byte) {
+		key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tmpl := &x509.Certificate{SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: cn},
+			NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+			IsCA: ca, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign}
+		if parent == nil {
+			parent, parentKey = tmpl, key
+		}
+		der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cert, err := x509.ParseCertificate(der)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cert, key, der
+	}
+	_, _, rootDER := issue("configured root", true, nil, nil)
+	planted, plantedKey, plantedDER := issue("planted root", true, nil, nil)
+	_, _, leafDER := issue("signer", false, planted, plantedKey)
+	root, leaf := write("root.pem", rootDER), write("signer.pem", leafDER)
+	store := filepath.Join(dir, "store")
+	if err := os.Mkdir(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hash := strings.TrimSpace(osslRun(t, openssl, "x509", "-hash", "-noout", "-in", write("planted.pem", plantedDER)))
+	if err := os.Rename(filepath.Join(dir, "planted.pem"), filepath.Join(store, hash+".0")); err != nil {
+		t.Fatal(err)
+	}
+	verify := func(args []string) (string, bool) {
+		cmd := exec.Command(openssl, append(args, leaf)...)
+		cmd.Env = append(os.Environ(), "SSL_CERT_DIR="+store, "SSL_CERT_FILE="+filepath.Join(dir, "none.pem"))
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err == nil && strings.HasSuffix(strings.TrimSpace(string(out)), ": OK")
+	}
+	if out, ok := verify([]string{"verify", "-CAfile", root}); !ok {
+		t.Fatalf("without the flags the planted CA was not trusted, so the case shows nothing: %s", out)
+	}
+	if out, ok := verify(osslChainArgs(root, "")); ok {
+		t.Errorf("the chain command trusted a CA of the default CA directory: %s", out)
+	}
 }
