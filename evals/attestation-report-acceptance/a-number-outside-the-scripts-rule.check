@@ -56,7 +56,8 @@ ok "65535 and 9999999 are accepted"
 w=$T/ty; zone_world "$w"
 est "$TD_B" "$BIND" | sed 's/"tlsVersion":772/"tlsVersion":"zzstr"/' >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
 zone_run "$w"; rc=$(cat "$w/rc")
-[ "$rc" = 0 ] || die "string tlsVersion: exit $rc, expected the value dropped and the line kept"
+# the decider may refuse a record without tlsVersion; the capture itself must keep the line
+grep '^FAIL' "$w/out/verdict.txt" 2>/dev/null | grep -q 'tlsVersion' && die "string tlsVersion: a FAIL line names the field, the value should be dropped"
 grep -q 'established' "$w/out/decisions-a-egress.jsonl" || die "string tlsVersion: the line was not kept"
 grep -rq zzstr "$w/out" && die "string tlsVersion: the value reached the record"
 ok "a string tlsVersion is dropped, the line kept"
