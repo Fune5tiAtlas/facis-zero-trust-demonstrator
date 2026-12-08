@@ -3,10 +3,13 @@
 What each end of the attested channel tells its peer when the attestation exchange fails (ZT-33), that
 nothing passes after it, how long each end takes to close the connection, and the cases in which CMC
 v0.9.15 sends no message, sends one the peer does not read as an error, or leaves the connection open.
-The tests are in `internal/atls/error_message_test.go`; the cases, the bounds and what they show are
-described in [The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire).
-The dialer's close recorded here was fixed afterwards; the run after the fix is the
-[later record](../atls-error-message-close-2026-12-08/README.md).
+**This record is the state at commit `541722c4`, before the dialer's fix (`8b6018f5`).** Its dialer
+columns, `TestErrorMessageDialerUnforcedClose` (removed with the fix) and the bounds below describe CMC's
+own `Dial`, which the mutual mode no longer uses; the page
+[The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire) now describes
+the fixed dialer, and the run after the fix is the
+[later record](../atls-error-message-close-2026-12-08/README.md). The tests were then in
+`internal/atls/error_message_test.go`.
 
 Commit `541722c4` (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
 `go1.27.0 linux/amd64`, image
@@ -38,13 +41,14 @@ go test -p 2 -count=1 ./internal/atls/...
 ## Time to close
 
 Observations on this loaded host, from the peer's last message (for a silent peer, from the end's error
-message) to the end of the stream at the peer; not guarantees. What bounds each column is in
-[The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire): the close in
-the code path (listener, peer answers); `HandshakeTimeout`, with CMC's 10 s deadline as the outer bound
-(listener, peer silent); nothing fixed, a garbage collection, which the runtime starts after two minutes
-without one (dialer); nothing at the dialer, only the peer (dialer, peer silent).
+message) to the end of the stream at the peer; not guarantees. What bounded each column at `541722c4`:
+the close in the listener's error path (listener, peer answers); `HandshakeTimeout`, with CMC's 10 s
+deadline as the outer bound (listener, peer silent); nothing fixed, a garbage collection, which the
+runtime starts after two minutes without one (dialer, CMC's `Dial`); nothing at the dialer, only the
+peer (dialer, peer silent). The two dialer columns no longer hold for the mutual mode since `8b6018f5`:
+the dialer closes at once on an error and at `HandshakeTimeout` against a silent peer.
 
-| Case | Listener, peer answers | Listener, peer silent (`HandshakeTimeout` 1 s) | Dialer, after a forced collection | Dialer, peer silent |
+| Case | Listener, peer answers | Listener, peer silent (`HandshakeTimeout` 1 s) | Dialer before the fix, after a forced collection | Dialer before the fix, peer silent |
 |---|---|---|---|---|
 | request not JSON | 100µs | 993.3ms | 6.2ms | not closed after 5 forced collections |
 | request of another version | 0s | 988.2ms | 4.7ms | not closed after 5 forced collections |
@@ -76,7 +80,7 @@ Other cases:
 |---|---|---|
 | TestErrorMessageSilentCloses: handshake timeout | listener, peer silent, from TLS | 1.0001s |
 | TestErrorMessageSilentCloses: validity ended before Accept | listener, lifetime 1s, not accepted | 1.0002s |
-| TestErrorMessageDialerUnforcedClose | dialer, no forced collection | 2m2.6203s |
+| TestErrorMessageDialerUnforcedClose (removed with the fix) | dialer before the fix, no forced collection | 2m2.6203s |
 
 n/a: the variant does not apply to that test. The dialer's close without a forced collection was also
 observed in an earlier run of the same test the same day, at 11.0 s: a collection the test process's
