@@ -8,12 +8,14 @@ bounds, and what stays as declared. The bounds and the mechanism are described i
 [The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire); the run
 before the change is the [earlier record](../atls-error-message-2026-12-08/README.md).
 
-Commit `e560bc4c` (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
+The earlier form of commit `41c30ada`, before the rebase (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
 `go1.27.0 linux/amd64`, image
 `golang@sha256:4013ae0f9e7994f8535c58c811f8f863fbed38b72e0d51e6592156f758d66146`), limited to 2 CPUs,
 CMC v0.9.15 through each zone's stand-in `cmcd` over gRPC, loopback addresses, from
 2026-12-08T14:16:57Z to 14:17:52Z. Load average 11.7 when the run started, 11.1 when it ended, on 6
 CPUs. No cluster was created or touched.
+
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier forms of commits `41c30ada` and `2e53404d` (same subjects and patches, then different hashes). The files the run depends on, `go.mod`, `go.sum`, `internal/atls` and the packages its tests import (`internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`), are identical in each commit's two forms: `git diff` of those paths between them prints nothing.
 
 ```bash
 go test -p 2 -count=1 -v -run 'TestErrorMessage|TestCMCFinding(N6|N8)|TestDialer|TestOneSided|TestMutualBoth' ./internal/atls
@@ -31,7 +33,7 @@ timed out"). They were then turned into the tests below.
 
 `TestDialerWireUnchanged` reads the dialer's messages in order with a hand-made server and logs their
 shape: the JSON keys and values, the report reduced to its presence, addresses replaced. Run on the
-commit before the change (`e7ad7312`, CMC's own `Dial`) and on this one, the lines are identical:
+commit before the change (`2e53404d`, CMC's own `Dial`) and on this one, the lines are identical:
 
 ```text
 WIRE honest peer | 1 request | {"attest":0,"version":"1.2.0"}

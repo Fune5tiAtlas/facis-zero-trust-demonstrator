@@ -3,7 +3,7 @@
 What each end of the attested channel tells its peer when the attestation exchange fails (ZT-33), that
 nothing passes after it, how long each end takes to close the connection, and the cases in which CMC
 v0.9.15 sends no message, sends one the peer does not read as an error, or leaves the connection open.
-**This record is the state at commit `541722c4`, before the dialer's fix (`8b6018f5`).** Its dialer
+**This record is the state at commit `74bee18d`, before the dialer's fix (`e43f29e2`).** Its dialer
 columns, `TestErrorMessageDialerUnforcedClose` (removed with the fix) and the bounds below describe CMC's
 own `Dial`, which the mutual mode no longer uses; the page
 [The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire) now describes
@@ -11,12 +11,14 @@ the fixed dialer, and the run after the fix is the
 [later record](../atls-error-message-close-2026-12-08/README.md). The tests were then in
 `internal/atls/error_message_test.go`.
 
-Commit `541722c4` (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
+The earlier form of commit `74bee18d`, before the rebase (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
 `go1.27.0 linux/amd64`, image
 `golang@sha256:4013ae0f9e7994f8535c58c811f8f863fbed38b72e0d51e6592156f758d66146`), limited to 2 CPUs,
 CMC v0.9.15 through each zone's stand-in `cmcd` over gRPC, loopback addresses. The host was heavily
 loaded by other work: load average 53.9 when the run started, 60.7 when it ended, on 6 CPUs. No cluster
 was created or touched.
+
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier form of commit `74bee18d` (same subject and patch, then a different hash). The files the run depends on, `go.mod`, `go.sum`, `internal/atls` and the packages its tests import (`internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`), are identical in the two forms: `git diff` of those paths between them prints nothing.
 
 ```bash
 ATLS_OBSERVE_UNFORCED_CLOSE=1 go test -p 2 -count=1 -v -run 'TestErrorMessage|TestCMCFindingN6|TestCMCFindingN8' ./internal/atls
@@ -41,11 +43,11 @@ go test -p 2 -count=1 ./internal/atls/...
 ## Time to close
 
 Observations on this loaded host, from the peer's last message (for a silent peer, from the end's error
-message) to the end of the stream at the peer; not guarantees. What bounded each column at `541722c4`:
+message) to the end of the stream at the peer; not guarantees. What bounded each column at `74bee18d`:
 the close in the listener's error path (listener, peer answers); `HandshakeTimeout`, with CMC's 10 s
 deadline as the outer bound (listener, peer silent); nothing fixed, a garbage collection, which the
 runtime starts after two minutes without one (dialer, CMC's `Dial`); nothing at the dialer, only the
-peer (dialer, peer silent). The two dialer columns no longer hold for the mutual mode since `8b6018f5`:
+peer (dialer, peer silent). The two dialer columns no longer hold for the mutual mode since `e43f29e2`:
 the dialer closes at once on an error and at `HandshakeTimeout` against a silent peer.
 
 | Case | Listener, peer answers | Listener, peer silent (`HandshakeTimeout` 1 s) | Dialer before the fix, after a forced collection | Dialer before the fix, peer silent |

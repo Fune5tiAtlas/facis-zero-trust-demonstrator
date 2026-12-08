@@ -3,8 +3,12 @@
 Run of 2026-12-08, 14:44:51 to 15:03:06 UTC, on a Linux amd64 workstation: two kind clusters
 (`kindest/node` v1.35.8, one control-plane and one worker each, Cilium 1.20.2), each installed as a
 participant zone with the enrolment server, the attester and the gateway, CMC v0.9.15, images built
-from the working tree. Commit `447b0964` (tree clean), with the gateway's dialer closing its own connection in the mutual
-mode (`internal/atls/conn.go`, `dialOwned`, since `8b6018f5`). Go 1.27.0 in a container.
+from the working tree. The earlier form of commit `198bfaca`, before the rebase (tree clean), with the gateway's dialer closing its own connection in the mutual
+mode (`internal/atls/conn.go`, `dialOwned`, since `e43f29e2`). Go 1.27.0 in a container.
+
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier form of commit `198bfaca` (same subject and patch, then a different hash). Everything the gateway image is built from (its Dockerfile, `go.mod`, `go.sum`, `cmd/connector-gateway` and the packages it imports) and the `atls-gateway` chart are identical in the two forms: `git diff` of those paths between them prints nothing.
+
+The final base changed other inputs of this proof: `scripts/verify-atls-gateway/verify.sh` (a check that both roles run under the shared account `atls-gateway`), `scripts/install-zone/install.sh` and the `ztd` chart's zone values. The proof was not run again on the rebased tree. `environment.json` keeps the commit id of the earlier form, as the run wrote it.
 
 ```
 scripts/verify-atls-gateway/verify.sh --kind --out .dev/verify-atls-gateway

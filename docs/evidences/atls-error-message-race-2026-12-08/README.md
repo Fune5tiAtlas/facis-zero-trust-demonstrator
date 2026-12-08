@@ -23,10 +23,12 @@ bytes that are not a message. The order of the messages is not pinned; each run 
 This is one run. The counts depend on scheduling and the race detector and differ from run to run; they
 show which outcomes occur, not how often they occur in production.
 
-Commit `b7ecb392` (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
+The earlier form of commit `f6b83bec`, before the rebase (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
 `go1.27.0 linux/amd64`), limited to 2 CPUs, CMC v0.9.15 through each zone's stand-in `cmcd` over gRPC,
 loopback addresses, `HandshakeTimeout` 3 s. From 2026-12-08T16:37:53Z to 16:38:57Z; load average 22.2
 when it started and 18.8 when it ended, on 6 CPUs. No cluster was created or touched.
+
+**Rebase.** This run was made before the branch was rebased onto its final base, on the earlier form of commit `f6b83bec` (same subject and patch, then a different hash). The files the run depends on, `go.mod`, `go.sum`, `internal/atls` and the packages its tests import (`internal/connectorgateway`, `internal/trainresolve`, `internal/jose`, `internal/policyhook`, `internal/trustlist`), are identical in the two forms: `git diff` of those paths between them prints nothing.
 
 ```bash
 go test -p 2 -race -count=300 -v -run '^TestErrorMessageResponseRace$' ./internal/atls
