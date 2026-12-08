@@ -36,7 +36,8 @@
 // record) of the image named by --digest, from FILE, the image saved by `docker save` of the image
 // pulled by that digest (an OCI image layout; Docker writes one with the containerd image store).
 // It refuses an archive that does not hold that image, applies the image's layers in order into a
-// new directory (--dir, removed afterwards; default a temporary one) with the owners, modes,
+// new directory under one it creates 0700 (--dir, which must not exist, removed afterwards;
+// default a temporary one) with the owners, modes,
 // extended attributes and whiteouts they carry, and measures the tree with CMC's own rootfs
 // measurement. It must run as root. It measures the image, not a running container.
 //
@@ -413,28 +414,27 @@ func rootfs(args []string) error {
 	fs := flag.NewFlagSet("rootfs", flag.ContinueOnError)
 	archive := fs.String("image-archive", "", "the image as docker save writes it (OCI image layout)")
 	digest := fs.String("digest", "", "the digest the image is pinned by, sha256:<hex>")
-	dir := fs.String("dir", "", "where the layers are applied (must not exist; removed afterwards)")
+	dir := fs.String("dir", "", "a directory to create, 0700, the layers applied under it (must not exist; removed afterwards)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 	if *archive == "" || *digest == "" || fs.NArg() != 0 {
 		return errors.New("rootfs needs --image-archive and --digest")
 	}
-	target := *dir
-	if target == "" {
+	// The tree is applied under a directory this command creates, 0700, so that no other local user
+	// reaches the image's files while it runs or after it is killed; only that directory is removed.
+	parent := *dir
+	if parent == "" {
 		tmp, err := os.MkdirTemp("", "rootfs-")
 		if err != nil {
 			return err
 		}
-		defer func() { _ = os.RemoveAll(tmp) }()
-		target = filepath.Join(tmp, "rootfs")
-	} else {
-		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("--dir %s exists or cannot be checked: it must not exist", target)
-		}
-		defer func() { _ = os.RemoveAll(target) }()
+		parent = tmp
+	} else if err := os.Mkdir(parent, 0o700); err != nil {
+		return fmt.Errorf("--dir %s must not exist: %w", parent, err)
 	}
-	sum, err := provision.ImageRootfs(*archive, *digest, target)
+	defer func() { _ = os.RemoveAll(parent) }()
+	sum, err := provision.ImageRootfs(*archive, *digest, filepath.Join(parent, "rootfs"))
 	if errors.Is(err, provision.ErrNotTheImage) {
 		return checkFailed{err}
 	}

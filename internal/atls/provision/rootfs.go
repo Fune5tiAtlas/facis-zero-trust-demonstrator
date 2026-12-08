@@ -61,7 +61,7 @@ func ImageRootfs(archive, digest, dir string) ([]byte, error) {
 	return measure.GetRootfsMeasurement(dir)
 }
 
-// ApplyImage is the extraction of ImageRootfs, without the measurement.
+// ApplyImage is the extraction of ImageRootfs, without the measurement. It creates dir 0700.
 func ApplyImage(archive, digest, dir string) error {
 	if !imageDigest.MatchString(digest) {
 		return fmt.Errorf("digest %q is not sha256:<64 lower-case hex>", digest)
@@ -82,14 +82,15 @@ func ApplyImage(archive, digest, dir string) error {
 	if os.Geteuid() != 0 {
 		return errors.New("the layers must be applied as root, to keep their owners and attributes")
 	}
-	if err := os.Mkdir(dir, 0o755); err != nil {
+	if err := os.Mkdir(dir, 0o700); err != nil {
 		return err
 	}
-	// The root of the tree is not measured; it is given a fixed owner and mode all the same.
+	// The root of the tree is not measured. It is owned by root and 0700, whatever the umask, so
+	// that no other local user reaches the image's set-id and capability-bearing files through it.
 	if err := os.Chown(dir, 0, 0); err != nil {
 		return err
 	}
-	if err := os.Chmod(dir, 0o755); err != nil {
+	if err := os.Chmod(dir, 0o700); err != nil {
 		return err
 	}
 	root, err := os.OpenRoot(dir)

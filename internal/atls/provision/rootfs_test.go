@@ -265,6 +265,31 @@ func TestImageRootfsTwoUnpackings(t *testing.T) {
 	}
 }
 
+// The root of the applied tree, at a path the caller gives, is root's and 0700 under a permissive
+// umask: no other local user reaches the image's set-id files through it. The root is not measured,
+// so the value stays the fixed one (the hand-built tree's root is 0755).
+func TestImageRootfsPrivateRoot(t *testing.T) {
+	needRoot(t)
+	archive, digest := imageArchive(t, fixtureLayers(), nil)
+	dir := filepath.Join(t.TempDir(), "given")
+	old := syscall.Umask(0o002)
+	err := ApplyImage(archive, digest, dir)
+	syscall.Umask(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := fi.Sys().(*syscall.Stat_t); fi.Mode() != os.ModeDir|0o700 || st.Uid != 0 || st.Gid != 0 {
+		t.Errorf("root of the tree: mode %v uid %d gid %d, want drwx------ 0 0", fi.Mode(), st.Uid, st.Gid)
+	}
+	if got := measureDir(t, dir); got != fixtureRootfs {
+		t.Errorf("rootfs = %s, want the fixed %s", got, fixtureRootfs)
+	}
+}
+
 // Owners come from the image: the same tree with every owner set to 0:0 measures differently.
 func TestImageRootfsOwnersFromImage(t *testing.T) {
 	needRoot(t)
