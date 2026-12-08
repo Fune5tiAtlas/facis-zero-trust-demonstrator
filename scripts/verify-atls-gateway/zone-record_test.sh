@@ -19,8 +19,11 @@
 #   - an address in the decision field: a FAIL line that does not print it, and it is not in the record;
 #   - an established line whose peer is an object with an address as a key and whose train is an
 #     array: recorded without them, and no address in the record;
-#   - an address as one number in tlsVersion and in train.expectedCount: a FAIL line naming both, and
-#     the line is not written.
+#   - a tlsVersion or train.expectedCount that is not a bare run of digits within the script's bound
+#     (an address as one number, extra decimals or an exponent holding an address's digits, -0, 1E2):
+#     a FAIL line naming the field, and neither the line nor the digits in the written files;
+#   - the matching pair's numbers written as bare digits;
+#   - a jq older than 1.7: exit 64 naming the reason, before any request.
 # The canned digests and bindings are a made-up repeated hex pattern, the trust list's host a name
 # under .example, and the addresses from the documentation ranges (also written zero-padded, as one
 # decimal number or in hex).
@@ -254,16 +257,51 @@ elif [ "$(jq -c 'select(.binding == "'"$other"'") | keys' "$work/shape/out/decis
   fail "fields of another shape are left out" "the line is not recorded without them"
 else ok "fields of another shape are left out"; fi
 
-# An address as one number in a numeric field: 3405803782 is 203.0.113.6, 3221225991 is 192.0.2.7.
-canned number "$bind" "$bind" "$list" \
-  '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":3405803782,"train":{"entryUUID":"00000000-0000-5000-8000-000000000003","trustList":"'"$list"'","expectedCount":3221225991,"fromCache":false}}'
-record number
-if [ "$got" = 0 ]; then fail "an address as a number in a numeric field fails" "exit 0"
-elif ! grep -q '^FAIL  zone A egress: kept decision line 4 holds a number its field cannot hold in tlsVersion, train.expectedCount; the line is not written' "$work/number/out/verdict.txt"; then
-  fail "an address as a number in a numeric field fails" "no FAIL line naming both fields"
-elif inrecord "$work/number/out" 3405803782 || inrecord "$work/number/out" 3221225991; then
-  fail "an address as a number in a numeric field fails" "the number is in the record"
-else ok "an address as a number in a numeric field fails, naming the fields, and is not written"; fi
+# A tlsVersion or expectedCount that is not a bare run of digits within the script's bound: each a
+# FAIL naming the field, and neither the line nor the number's digits in the written files (read as
+# text, not through jq, which would round again). 3405803782 is 203.0.113.6 and 3221225991 is
+# 192.0.2.7 as one number; 1147483646 is what jq writes for the exponent of 0E-3221225991.
+while IFS='|' read -r tls count fields digits; do
+  canned number "$bind" "$bind" "$list" \
+    '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":'"$tls"',"train":{"entryUUID":"00000000-0000-5000-8000-000000000003","trustList":"'"$list"'","expectedCount":'"$count"',"fromCache":false}}'
+  record number
+  name="tlsVersion $tls and expectedCount $count"
+  if [ "$got" = 0 ]; then fail "$name fail" "exit 0"
+  elif [ "$(tail -1 "$work/number/out/verdict.txt")" = "verdict: all checks passed" ]; then fail "$name fail" "the verdict passed"
+  elif ! grep -qF "FAIL  zone A egress: kept decision line 4 holds a number that is not a bare run of digits within its bound in $fields; the line is not written" "$work/number/out/verdict.txt"; then
+    fail "$name fail" "no FAIL line naming $fields"
+  elif grep -qF "$other" "$work"/number/out/decisions-*.jsonl; then fail "$name fail" "the line is written"
+  elif for d in $digits; do grep -qF -- "$d" "$work"/number/out/decisions-*.jsonl && break; done; then fail "$name fail" "a number's digits are written"
+  else ok "$name fail, naming the field, and are not written"; fi
+done <<'CASES'
+3405803782|3221225991|tlsVersion, train.expectedCount|3405803782 3221225991
+772.00000000000000000003405803782|0E-3221225991|tlsVersion, train.expectedCount|3405803782 3221225991 1147483646
+772.0000000000000000003405803782|3.0000000000000000003221225991|tlsVersion, train.expectedCount|3405803782 3221225991
+7.720000000000000000003405803782e2|1|tlsVersion|3405803782
+-0|1E2|tlsVersion, train.expectedCount|"tlsVersion":- "expectedCount":1E
+CASES
+
+# The matching pair's numbers are written as bare runs of digits.
+if ! grep -qF '"tlsVersion":772,' "$work/match/out/decisions-a-egress.jsonl" ||
+  ! grep -qF '"expectedCount":1,' "$work/match/out/decisions-a-egress.jsonl"; then
+  fail "the matching pair's numbers are bare digits" "tlsVersion or expectedCount written otherwise"
+else ok "the matching pair's numbers are written as bare digits"; fi
+
+# A jq older than 1.7, which rounds a number before the rule reads it: refused before any request.
+mkdir -p "$work/oldjq"
+cat >"$work/oldjq/jq" <<SH
+#!/usr/bin/env bash
+[ "\$1" = --version ] && { echo jq-1.6; exit 0; }
+exec $(command -v jq) "\$@"
+SH
+chmod +x "$work/oldjq/jq"
+: >"$work/match/calls"
+if env PATH="$work/oldjq:$work/bin:$PATH" STUB_DIR="$work/match" STUB_CALLS="$work/match/calls" \
+  ZONE_A_CONTEXT=stand-in-a ZONE_B_CONTEXT=stand-in-b "$script" --out "$work/oldjq/out" >"$work/log" 2>&1; then got=0; else got=$?; fi
+if [ "$got" != 64 ]; then fail "jq 1.6 is refused" "exit $got, want 64"
+elif ! grep -q 'jq 1.7 or later is required' "$work/log"; then fail "jq 1.6 is refused" "the reason is not given"
+elif [ -s "$work/match/calls" ]; then fail "jq 1.6 is refused" "a request was made"
+else ok "jq 1.6 is refused before any request"; fi
 
 if [ "$failures" -gt 0 ]; then echo "$failures case(s) failed"; exit 1; fi
 echo "every case passed"
