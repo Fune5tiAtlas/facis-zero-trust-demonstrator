@@ -82,7 +82,7 @@ var zoneName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 func (a Approvals) ParseApproval(spec string) error {
 	zone, list, ok := strings.Cut(spec, "=")
 	if !ok || !zoneName.MatchString(zone) {
-		return fmt.Errorf("approval %q: want zone=source[@namespace],...", spec)
+		return fmt.Errorf("approval %q: want comma-separated zone=source[@namespace]", spec)
 	}
 	if a[zone] == nil {
 		a[zone] = map[string]string{}
