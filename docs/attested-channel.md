@@ -264,6 +264,57 @@ zones ([specification changes](specifications.md))
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md)).
 
+### The error message on the wire
+
+ZT-33 asks that an end that meets an error in the attestation exchange end it with a
+machine-readable message holding a human-readable error, and that either end then close the
+connection. That message is the handshake-complete message above: CMC sends it at the end of every
+exchange, `success: false` with the text of its own error when it failed. The wrapper adds no
+message of its own. `TestErrorMessageFromListener` and `TestErrorMessageFromDialer` run each case
+below against a real listener and a real dialer, with a hand-made peer that reads the raw frames:
+the message is JSON with the version, `success` false and a non-empty `error`, the end returns a
+typed refusal and no channel, and no byte follows the message. `TestErrorMessageReceived` tells each
+end `success: false` after an exchange it accepted.
+
+| The real end meets | Message the peer receives | Received as an error | Connection closed | The end's refusal |
+|---|---|---|---|---|
+| a request that is not JSON, or of another version | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrPlainTLS` |
+| a request of an unknown mode, or of another mode | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrAttestModeMismatch` |
+| a response that is not JSON, without the report, or whose report is not one | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrNotAttested` |
+| a response of another version | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrPlainTLS` |
+| a report relayed from another session | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrBindingMismatch` |
+| a report with a broken signature, or a `warn` verdict | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrNotAttested` |
+| evidence past its validity | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrEvidenceExpired` |
+| a refusal by the `PeerVerifier` (the TRAIN check) | handshake-complete, `success: false` | yes | listener: yes; dialer: no (N8) | `ErrPeerRejected` |
+| the peer's `success: false` after an exchange it accepted | its own message says success | not applicable: it received the error | listener: yes; dialer: no (N8) | `ErrNotAttested` |
+| its own attester down, in the one-sided mode in which it alone presents a report | a response with `error` and no report; the handshake-complete message says success (N11) | yes, as an error response | after the peer's refusal: listener yes, dialer no (N8) | `ErrNotAttested`, on the peer's refusal |
+| its own attester down in mutual mode, before it sends its request | handshake-complete, `success: false`, sent where the request belongs | **no**: a CMC peer reads it as a request of mutual mode (N6) | dialer: no (N8) | `ErrAttesterUnavailable` |
+| a peer silent past `HandshakeTimeout` | **none**: the connection is closed | not applicable | yes | `ErrHandshakeTimeout` |
+| on a listener, the connection's `ValidUntil` passes before `Accept` takes it, after `success: true` | **none** after `success: true` | not applicable | yes | `ErrHandshakeTimeout` or `ErrEvidenceExpired` |
+
+The last two are tested by `TestErrorMessageSilentCloses`; the own attester by
+`TestErrorMessageOwnAttesterDown`; N6 and N8 by `TestCMCFindingN6ErrorBeforeRequest` and
+`TestCMCFindingN8DialerKeepsConnection`. The other cases of the list under
+[The verification result on the wire](#the-verification-result-on-the-wire) (the binding export,
+the deadline reset) cannot be provoked without a seam and are not tested. In every case neither end
+keeps a channel and no application data passes.
+
+**Size.** An error message carries no report. ZT-33's criterion is applied to the whole serialized
+message: it is shorter than the report exchanged in the same handshake (the peer's report the end
+refused, else the end's own), and where the handshake produced none it stays within
+`errorMessageBound`, 512 bytes. Measured with two IPv4 loopback addresses: 166 to 207 bytes for the
+refusal of a request, where no report exists yet; 144 to 197 bytes for a refusal after the
+responses, against reports of about 4,700 bytes (the end's own) and 8,200 bytes (the peer's); 267
+bytes for the response of an end whose attester is down, the longest message without a report. The bound does not hold for text CMC relays
+from the peer: an `error` in the peer's response and the version string of its request are repeated
+in the message in full, whatever their length (`TestErrorMessageRelaysPeerText`).
+
+A refusal with no message, an error before the request that is not received as one, the dialer's
+open connection and the relayed text depart from ZT-33 as written. They lie in CMC, which the
+wrapper uses unmodified and which writes the messages and owns the dialer's socket; they are
+declared in [specification changes](specifications.md), pending confirmation
+([record](evidences/atls-error-message-2026-12-08/README.md)).
+
 ## Refusals
 
 Each refusal matches exactly one sentinel and states its reason in words. `Decided from` tells how
@@ -567,9 +618,9 @@ fail and the entry must be revisited.
 | N3 | Channel binding reads only `tls.Config.Certificates[0]` | A dynamic or second certificate breaks the binding | Exactly one static certificate required; certificate callbacks refused (`ErrConfig`) | none |
 | N4 | The in-process backend re-initialises process-global TEE drivers on every call, without a lock; the sw driver also writes state per report (*tested*) | Data races; with two zones in one process, a report can mix one zone's key and the other's signature, and its peer refuses it | In-process backend is test-only. Test fixtures share one sw key across the zones of one PKI. Every test zone's stand-in `cmcd` attests with a private sw driver and serialises its own report generation, so it is isolated from the global driver and only the in-process backend shares it; concurrency tests use the gRPC path | a `cmcd` serving concurrent sw-driver reports races internally. This concerns mock evidence only |
 | N5 | On the peer-error path, the response and the handshake-complete message are written concurrently, and their frames can interleave | The peer may fail to parse and stall until its deadline | Wrapper deadlines bound this side | upstream fix needed |
-| N6 | Attestation messages carry no type. When one side fails before sending its request, the other side parses its handshake-complete message as the request | The protocol desynchronises until CMC's 10 s deadline | `HandshakeTimeout` bounds the listener side | none beyond the timeout |
+| N6 | Attestation messages carry no type. When one side fails before sending its request, the other side parses its handshake-complete message as the request (*tested*: `TestCMCFindingN6ErrorBeforeRequest`, a dialer whose attester is unreachable; the listener reads its failure as a request of mutual mode and produces a report for it) | The protocol desynchronises until CMC's 10 s deadline | `HandshakeTimeout` bounds the listener side | the peer does not receive the failure as an error (ZT-33, [declared](specifications.md)); none beyond the timeout otherwise |
 | N7 | CMC returns the real handshake error only when the handshake-complete exchange succeeds | A peer that leaves early hides the cause (for example a peer whose attester is down, or a plain-TLS peer) | Complete-stage failure without an attestation result on this side is reported as `ErrPeerAborted`; with a result, as `ErrNotAttested` | the precise cause is lost for peers that leave early |
-| N8 | The client does not close the TLS connection when attestation fails (code reading) | Socket held until garbage collection | none possible; the peer closes its end | upstream fix needed |
+| N8 | The client does not close the TLS connection when attestation fails (*tested*: `TestCMCFindingN8DialerKeepsConnection`, on a refusal of the peer's verdict; with garbage collection off the peer sees no close after `Dial` returned, a forced collection closes it. On the paths where a goroutine stays blocked (N1) that goroutine keeps the connection reachable: code reading) | Socket held until garbage collection | none possible; the peer closes its end | the client does not close the connection after an error message (ZT-33, [declared](specifications.md)); upstream fix needed |
 | N10 | In a one-sided mode, the end that does not verify parses a report it did not ask for and ignores it (*tested*) | A peer can send a report, and its size, where the mode asks for none | The report is never verified or reported; the peer stays `VerdictNotAttested` | not refusable in the wrapper, which does not see the messages |
 | N11 | When this end's own report cannot be produced, CMC writes the error only into the response to the peer and completes locally on the peer's success (*tested*); this holds in mutual mode too | An honest peer refuses and the channel fails at both ends; a peer that claims success anyway gets a channel without this end's evidence | Only the peer loses assurance, and only by its own choice; this end's guarantees about the peer are unchanged | upstream fix needed for this end to refuse on its own failure |
 | N9 | A failed TLS dial dereferences the certificate's parsed leaf without a nil check (code reading) | A certificate without a parsed leaf panics the dialing goroutine | The wrapper always sets the parsed leaf | none |
