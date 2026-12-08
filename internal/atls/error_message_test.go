@@ -49,6 +49,7 @@ import (
 	"testing"
 	"time"
 
+	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
 	"github.com/Fraunhofer-AISEC/cmc/attestedtls"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
@@ -829,10 +830,23 @@ func TestCMCFindingN8DialerKeepsConnection(t *testing.T) {
 		conns <- c
 	})
 
+	// CMC's own Dial, attesting through the zone's stand-in cmcd over gRPC, as a gateway does.
+	ser, err := ar.NewJsonSerializer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientTLS := f.a.TLSConfig()
+	clientTLS.MinVersion = tls.VersionTLS13
+	clientTLS.ServerName = "localhost"
+	opts := []attestedtls.ConnectionOption[attestedtls.CmcConfig]{
+		attestedtls.WithCmcApi("grpc"),
+		attestedtls.WithCmcAddr(f.a.Config(t, f.b).CmcdAddr),
+		attestedtls.WithAttest(attestedtls.Attest_Mutual),
+		attestedtls.WithMtls(true),
+		attestedtls.WithSerializer(ser),
+	}
 	noCollection(t)
-	libapiMu.Lock()
-	conn, err := attestedtls.Dial("tcp", addr, cmcClientTLS(f.a), cmcOptions(f.a, nil)...)
-	libapiMu.Unlock()
+	conn, err := attestedtls.Dial("tcp", addr, clientTLS, opts...)
 	if conn != nil {
 		t.Fatal("a connection was returned")
 	}
