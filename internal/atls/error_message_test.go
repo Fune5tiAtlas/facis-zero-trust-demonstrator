@@ -657,7 +657,7 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		}
 		// The listener's handshake-complete message races its response here (N5,
 		// TestErrorMessageResponseRace; docs/attested-channel.md, "The response and the error
-		// message race"): it can arrive before the response, interleaved with it or without it, and
+		// message race"): it can arrive swapped with the response, without it, or interleaved with it, and
 		// the dialer, reading it in the wrong place, then refuses as the peer having left. Either way
 		// both ends refuse and neither keeps a channel. The mutual mode races the same way.
 		if errors.Is(err, atls.ErrPeerAborted) {

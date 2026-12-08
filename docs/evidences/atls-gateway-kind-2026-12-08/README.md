@@ -8,7 +8,7 @@ mode (`internal/atls/conn.go`, `dialOwned`, since `e43f29e2`). Go 1.27.0 in a co
 
 **Rebase.** This run was made before the branch was rebased onto its final base, on the earlier form of commit `198bfaca` (same subject and patch, then a different hash). Everything the gateway image is built from (its Dockerfile, `go.mod`, `go.sum`, `cmd/connector-gateway` and the packages it imports) and the `atls-gateway` chart are identical in the two forms: `git diff` of those paths between them prints nothing.
 
-The final base changed other inputs of this proof: `scripts/verify-atls-gateway/verify.sh` (a check that both roles run under the shared account `atls-gateway`), `scripts/install-zone/install.sh` and the `ztd` chart's zone values. The proof was not run again on the rebased tree. `environment.json` keeps the commit id of the earlier form, as the run wrote it.
+The final base changed other inputs of this proof: `scripts/verify-atls-gateway/verify.sh` (a check that both roles run under the shared account `atls-gateway`), `scripts/install-zone/install.sh` and the `ztd` chart's default values and schema (`deployment/helm/ztd/values.yaml`, `values.schema.json`). The proof was not run again on the rebased tree. `environment.json` keeps the commit id of the earlier form, as the run wrote it.
 
 ```
 scripts/verify-atls-gateway/verify.sh --kind --out .dev/verify-atls-gateway
