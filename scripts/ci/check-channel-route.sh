@@ -58,11 +58,16 @@
 #     tunnel route, and is rendered only with the allow list on: a required client certificate and the
 #     ext_authz check before the router, once, which nothing lets pass without a decision (no
 #     failure_mode_allow, no disabled or sampled filter, no typed_per_filter_config that names ext_authz
-#     anywhere in the configuration);
+#     anywhere in the configuration). That holds for every filter chain of the tunnel's listener (its
+#     default_filter_chain included), each of which is one connection manager, and no upgrade of a
+#     connection manager has filters of its own (upgrade_configs filters replace http_filters for that
+#     upgrade, so a CONNECT would skip the check);
 #   - with a tunnel route, every lane of the render out of the entry's namespace (a NetworkPolicy egress
-#     destination that is more than a podSelector) is the pods of that public entry: the namespace ztd-train
-#     by kubernetes.io/metadata.name and a podSelector of matchLabels, on single TCP ports by number, never
-#     16003.
+#     destination that is more than a podSelector) has the shape of a lane to that public entry's pods: the
+#     namespace ztd-train by kubernetes.io/metadata.name and a podSelector of non-empty matchLabels, on
+#     single TCP ports by number, never 16003. The shape is all that is read: which pods of ztd-train the
+#     labels select is not known to a render and is the operator's read on the zone
+#     (docs/environments/osc.md, prerequisite 5 of the trust-list read).
 # A tunnel route in a render of neither mode fails: outside the channel the read would leave it.
 # Renders the chart with ci/values.yaml and with each ci/<variant>-values.yaml layered on it, as
 # scripts/ci/check-charts.sh does, and each Connector gateway release of the attested-channel
@@ -73,6 +78,15 @@
 # naming a chart that does not exist fails), and checks every render in the channel mode (a policy
 # annotated ztd.facis.io/connector-mode: channel) and behind the channel. Fails when no render is in the
 # channel mode.
+# Of the shipped zones it reads the tunnel port only, and only this render: each zone file of the chart that
+# sets egress.tunnel (zones/<zone>.<release>.yaml; today zone A's zone gateway), layered on ci/values.yaml and
+# ci/channel-values.yaml, since such a file is what an upgrade adds to a running release and the release's
+# other values are given at install and committed nowhere, in the namespace of the shipped zone file's
+# atlsGateway, with the policies of the shipped zone's render (deployment/helm/ztd/zones/<zone>.yaml,
+# render_zone of scripts/ci/render-zones.sh) read as the composition's other releases are. So the tunnel
+# values and the zone's own policies are the shipped ones, and the callers, the peer and the image are the
+# CI's. The chart's other zone files are not read: zone B's zone gateway has no tunnel port, and the two
+# entries need a connector digest, a CA and (zone B's) the lane and port read on the zone.
 #
 #   scripts/ci/check-channel-route.sh [--chart DIR]
 #       the renders of DIR (default deployment/helm/connector-gateway); one line per render
@@ -155,12 +169,21 @@ for d in docs:
             configs.append((f"ConfigMap {d['metadata'].get('name')} {key}", yaml.safe_load(text)))
             config_namespace[configs[-1][0]] = namespace_of(d)
 
+HCM = "envoy.filters.network.http_connection_manager"
+def chains(l):
+    """Every filter chain of a listener, its default_filter_chain included; what is not a mapping as {}."""
+    cs = l.get("filter_chains") if isinstance(l.get("filter_chains"), list) else []
+    if l.get("default_filter_chain") is not None:
+        cs = cs + [l.get("default_filter_chain")]
+    return [c if isinstance(c, dict) else {} for c in cs]
+
 def managers(cfg):
-    """(listener name, its transport socket, the http_connection_manager config) of every listener."""
+    """(listener name, the chain's transport socket, the http_connection_manager config) of every connection
+    manager of every filter chain of every listener."""
     for l in (((cfg or {}).get("static_resources") or {}).get("listeners") or []):
-        for chain in (l.get("filter_chains") or []):
+        for chain in chains(l):
             for flt in (chain.get("filters") or []):
-                if flt.get("name") == "envoy.filters.network.http_connection_manager":
+                if isinstance(flt, dict) and flt.get("name") == HCM:
                     yield l.get("name"), chain.get("transport_socket"), flt.get("typed_config") or {}
 
 def tunnel_ports(cfg):
@@ -532,33 +555,55 @@ if behind:
                 elif host != FIXED_END or number(sa.get("port_value")) is None:
                     found.append(f"{where}: the tunnel route of listener {listener} ends at {host}:{sa.get('port_value')}, "
                                  f"not at the fixed end {FIXED_END} (TRAIN's public read-only entry) on a port of it")
-            l = next((h for n, _, h in managers(cfg) if n == listener), {})
-            sock = next((s for n, s, _ in managers(cfg) if n == listener), None)
-            filters = [f if isinstance(f, dict) else {} for f in (l.get("http_filters") or [])]
-            at = next((i for i, f in enumerate(filters) if f.get("name") == "envoy.filters.http.ext_authz"), None)
-            router = next((i for i, f in enumerate(filters) if f.get("name") == "envoy.filters.http.router"), len(filters))
-            authz = at is not None and at < router
-            client = ((sock or {}).get("typed_config") or {}).get("require_client_certificate") is True
-            if not (authz and client):
-                found.append(f"{where}: the tunnel route of listener {listener} without the allow list (a "
-                             "required client certificate and the ext_authz check)")
-            # The check decides on every request and a failure of it refuses: nothing switches it off, for
-            # the listener, for a share of the requests, on its error or for a route.
-            if authz:
-                f, tc = filters[at], filters[at].get("typed_config") or {}
-                off = [k for k in ("disabled", "is_optional") if f.get(k)] \
-                    + [k for k in ("failure_mode_allow", "failure_mode_allow_header_add") if tc.get(k)] \
-                    + [k for k in ("filter_enabled", "filter_enabled_metadata", "deny_at_disable") if k in tc]
-                if off or sum(1 for x in filters if x.get("name") == "envoy.filters.http.ext_authz") != 1:
-                    found.append(f"{where}: the allow list's check (ext_authz) of listener {listener} can be passed "
-                                 f"without a decision ({', '.join(off) or 'the filter twice'}): a failed or skipped "
-                                 "check must refuse the tunnel")
+        # The allow list decides on every request of a listener that carries the tunnel route, whichever of its
+        # filter chains takes the connection and whichever connection manager serves it: every chain is one
+        # connection manager behind a required client certificate, with the ext_authz check before the
+        # router, once, which nothing switches off (for the listener, for a share of the requests, on its
+        # error or for a route), and no upgrade of the manager has filters of its own (upgrade_configs
+        # filters replace http_filters for that upgrade: a CONNECT would skip the check).
+        for l in (((cfg or {}).get("static_resources") or {}).get("listeners") or []):
+            listener = l.get("name")
+            if listener not in {name for name, _ in tunnel_routes(cfg)}:
+                continue
+            for chain in chains(l):
+                flts = [f if isinstance(f, dict) else {} for f in (chain.get("filters") or [])]
+                if len(flts) != 1 or flts[0].get("name") != HCM:
+                    found.append(f"{where}: a filter chain of the tunnel's listener {listener} is not one connection "
+                                 f"manager ({', '.join(str(f.get('name')) for f in flts) or 'no filter'}): the allow "
+                                 "list decides on every connection of the listener")
+                    continue
+                sock, hcm = chain.get("transport_socket"), flts[0].get("typed_config") or {}
+                filters = [f if isinstance(f, dict) else {} for f in (hcm.get("http_filters") or [])]
+                at = next((i for i, f in enumerate(filters) if f.get("name") == "envoy.filters.http.ext_authz"), None)
+                router = next((i for i, f in enumerate(filters) if f.get("name") == "envoy.filters.http.router"), len(filters))
+                authz = at is not None and at < router
+                client = ((sock or {}).get("typed_config") or {}).get("require_client_certificate") is True
+                if not (authz and client):
+                    found.append(f"{where}: the tunnel route of listener {listener} without the allow list (a "
+                                 "required client certificate and the ext_authz check) on every filter chain "
+                                 "and connection manager of the listener")
+                if authz:
+                    f, tc = filters[at], filters[at].get("typed_config") or {}
+                    off = [k for k in ("disabled", "is_optional") if f.get(k)] \
+                        + [k for k in ("failure_mode_allow", "failure_mode_allow_header_add") if tc.get(k)] \
+                        + [k for k in ("filter_enabled", "filter_enabled_metadata", "deny_at_disable") if k in tc]
+                    if off or sum(1 for x in filters if x.get("name") == "envoy.filters.http.ext_authz") != 1:
+                        found.append(f"{where}: the allow list's check (ext_authz) of listener {listener} can be passed "
+                                     f"without a decision ({', '.join(off) or 'the filter twice'}): a failed or skipped "
+                                     "check must refuse the tunnel")
+                ups = hcm.get("upgrade_configs")
+                for u in (ups if isinstance(ups, list) else [ups] if ups is not None else []):
+                    if not isinstance(u, dict) or "filters" in u:
+                        found.append(f"{where}: an upgrade of listener {listener}'s connection manager has filters of "
+                                     f"its own (upgrade_configs {u!r}): they replace http_filters for that upgrade, so "
+                                     "the tunnel's CONNECT would skip the allow list's check (ext_authz)")
         for path, value in per_route(cfg):
             if "ext_authz" in repr(value):
                 found.append(f"{where}: {path.lstrip('.')} overrides the allow list's check (ext_authz) for a route or a "
                              "virtual host: the check decides on every request of the entry")
-    # With the tunnel, the entry's lanes out of its namespace carry the peer's read: each leads to the pods of
-    # TRAIN's public read-only entry in ztd-train, by their labels, on a port that is not the TSPA's API.
+    # With the tunnel, the entry's lanes out of its namespace carry the peer's read: each has the shape of a
+    # lane to the pods of TRAIN's public read-only entry, ztd-train by its name and labels, on a port that is
+    # not the TSPA's API. Which pods the labels select is not read here (the operator's read on the zone).
     if any(True for _, cfg in configs for _ in tunnel_routes(cfg)):
         for d in docs:
             if d.get("kind") != "NetworkPolicy":
@@ -579,16 +624,16 @@ if behind:
                     if (not isinstance(t, dict) or set(t) != {"namespaceSelector", "podSelector"}
                             or t["namespaceSelector"] != FIXED_END_NAMESPACE or not isinstance(sel, dict)
                             or set(sel) != {"matchLabels"} or not isinstance(sel["matchLabels"], dict) or not sel["matchLabels"]):
-                        found.append(f"{where}: {who} has a lane wider than the pods of TRAIN's public read-only entry on "
-                                     f"an entry that ends the tunnel ({t!r}): the namespace ztd-train by its name and "
-                                     "a podSelector of matchLabels, nothing else")
+                        found.append(f"{where}: {who} has a lane of another shape than one to the pods of TRAIN's public "
+                                     f"read-only entry on an entry that ends the tunnel ({t!r}): the namespace ztd-train by "
+                                     "its name and a podSelector of matchLabels, nothing else")
                 ports = r.get("ports")
                 if outside and (not isinstance(ports, list) or not ports or any(
                         not isinstance(q, dict) or number(q.get("port")) in (None, TSPA_API_PORT) or "endPort" in q
                         or q.get("protocol", "TCP") != "TCP" for q in ports)):
                     found.append(f"{where}: {who} has a lane out of the namespace on ports that are not single TCP "
                                  f"ports by number, or on the TSPA's API port {TSPA_API_PORT} ({ports!r})")
-    for f in found:
+    for f in dict.fromkeys(found):
         print(f"FAIL {label}: {f}")
     if found:
         sys.exit(1)
@@ -762,6 +807,52 @@ print(((yaml.safe_load(open(sys.argv[1])) or {}).get("atlsGateway") or {}).get("
     done
     check "composition/$(basename "$f")" -f "$f"
   done
+  namespace=ztd-data with=()
+done
+# The shipped zones' tunnel ports. A zone file of the chart that sets egress.tunnel
+# ($chart/zones/<zone>.<release>.yaml) is what an upgrade adds to a running release, so it does not render by
+# itself: it is rendered layered on ci/values.yaml and ci/channel-values.yaml (the release's other values,
+# given at install, are the CI's), in the namespace of the shipped zone file's atlsGateway
+# (deployment/helm/ztd/zones/<zone>.yaml), and read with the policies of that shipped zone's render
+# (render_zone: the umbrella with its allow-intra-plane, zone-policy, ztd-openbao and the releases the
+# zone file installs). The chart's other zone files are not rendered here.
+for f in "$chart"/zones/*.yaml; do
+  [ -f "$f" ] || continue
+  [ "$(python3 -c 'import sys,yaml
+v = yaml.safe_load(open(sys.argv[1])) or {}
+print((((v.get("egress") or {}).get("tunnel")) or {}).get("enabled") is True)' "$f" 2>/dev/null)" = True ] || continue
+  base=$(basename "$f" .yaml); zone_name=${base%%.*}; release=${base#*.}
+  label="zones/$(basename "$f") (on ci/values.yaml and ci/channel-values.yaml, with the policies of ztd/zones/$zone_name.yaml)"
+  zone=$root/deployment/helm/ztd/zones/$zone_name.yaml
+  if [ ! -f "$zone" ]; then
+    echo "FAIL $label: no shipped zone file deployment/helm/ztd/zones/$zone_name.yaml: its policies cannot be read"
+    status=1; continue
+  fi
+  shipped=$work/shipped-$zone_name
+  if ! render_zone "$root" "$zone" "$shipped"; then
+    echo "FAIL $label: the shipped zone does not render: $render_error"
+    status=1; continue
+  fi
+  namespace=$(python3 -c 'import sys,yaml
+print(((yaml.safe_load(open(sys.argv[1])) or {}).get("atlsGateway") or {}).get("namespace") or "")' "$zone")
+  if [ -z "$namespace" ]; then
+    echo "FAIL $label: the shipped zone file sets no atlsGateway.namespace: the gateway's namespace is not known"
+    status=1; namespace=ztd-data; continue
+  fi
+  with=("${render_files[@]}")
+  n=$((n + 1))
+  if ! helm template "$release" "$chart" -n "$namespace" -f "$chart/ci/values.yaml" -f "$chart/ci/channel-values.yaml" -f "$f" \
+      >"$work/$n.yaml" 2>"$work/$n.err"; then
+    echo "FAIL $label: does not render: $(grep -v '^$' "$work/$n.err" | head -3 | tr '\n' ' ')"
+    status=1
+  else
+    scan "$label" "$work/$n.yaml" --with "${with[@]}"; rc=$?
+    case $rc in
+      0) channels=$((channels + 1)) ;;
+      3|4) echo "FAIL $label: sets egress.tunnel but does not render in the channel mode"; status=1 ;;
+      *) status=1 ;;
+    esac
+  fi
   namespace=ztd-data with=()
 done
 if [ "$channels" = 0 ] && [ "$status" = 0 ]; then

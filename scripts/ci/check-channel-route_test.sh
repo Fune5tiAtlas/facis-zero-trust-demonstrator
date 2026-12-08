@@ -15,11 +15,16 @@
 # route, a second route on the tunnel's listener or a match that is more than one exact authority fails;
 # one that does not end the tunnel, ends it at the TSPA's API Service or port, at another Service than
 # TRAIN's public read-only entry, at a cluster of two endpoints, without the allow list, with a check that
-# can be passed without a decision (failure_mode_allow, a per-route override) or with a lane wider than the
-# public entry's pods, or matches two authorities fails on an entry behind the channel,
+# can be passed without a decision (failure_mode_allow, a per-route override), with a CONNECT upgrade that has
+# filters of its own, with the tunnel route in a filter chain that lacks the check or the client certificate (a
+# second chain, the default chain) or beside a chain that is no connection manager, or with a lane of another
+# shape than the public entry's (another namespace, every pod, the TSPA's API port), or matches two
+# authorities fails on an entry behind the channel,
 # whose listener must accept TLS 1.3 only; a policy that cannot be read gives a FAIL line and a policy
 # inside a List is read; a tunnel route outside the channel modes fails; both
-# directions' Connector gateways and both entries behind the channel of the composition pass. The composition's three-part sibling of another chart (the Participant) is left out,
+# directions' Connector gateways and both entries behind the channel of the composition pass, and so does
+# the shipped zone A's zone gateway file, read with the shipped zone's policies (it fails on that zone's
+# allow-intra-plane without the deny, and without a shipped zone file of its zone). The composition's three-part sibling of another chart (the Participant) is left out,
 # and a sibling naming a chart that does not exist fails the check and render_composition of
 # scripts/ci/render-zones.sh. Every input is written to a temporary directory.
 set -euo pipefail
@@ -70,10 +75,24 @@ for line in 'composition/zone-a\.ztd-connector-gateway\.yaml: channel mode, retr
   'composition/zone-b\.ztd-connector-gateway\.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route and its one caller hold' \
   'composition/zone-a\.ztd-edge\.yaml: behind the channel, TLS 1.3 and the tunnel.s end hold' \
   'composition/zone-b\.ztd-edge\.yaml: behind the channel, TLS 1.3 and the tunnel.s end hold' \
-  'ci/tunnel-values\.yaml: channel mode' 'ci/entry-tunnel-values\.yaml: behind the channel'; do
+  'ci/tunnel-values\.yaml: channel mode' 'ci/entry-tunnel-values\.yaml: behind the channel' \
+  'zones/zone-a\.ztd-connector-gateway\.yaml \(on ci/values\.yaml and ci/channel-values\.yaml, with the policies of ztd/zones/zone-a\.yaml\): channel mode'; do
   if grep -qE -- "$line" "$work/log"; then echo "ok    the composition reports /$line/"
   else fail "the composition reports /$line/" "not in the output"; fi
 done
+
+# 1b. The shipped zone's tunnel port: zone A's zone gateway file is read with the policies of the shipped
+# zone A. A copy of the chart without the deny fails there on the shipped zone's allow-intra-plane, and a
+# zone file of the chart that sets the tunnel for a zone no shipped zone file names fails.
+cp -r "$chart" "$work/no-deny"
+mutate "$work/no-deny/templates/policies.yaml" 's.replace("  ingressDeny:\n", "  ingressDenyNot:\n")'
+expect "the shipped zone A's allow-intra-plane fails its tunnel port without the deny" 1 \
+  'FAIL zones/zone-a\.ztd-connector-gateway\.yaml \(on ci/values\.yaml and ci/channel-values\.yaml, with the policies of ztd/zones/zone-a\.yaml\): .*NetworkPolicy allow-intra-plane does not admit one caller to the tunnel port 8081' \
+  --chart "$work/no-deny"
+cp -r "$chart" "$work/no-zone"
+mv "$work/no-zone/zones/zone-a.ztd-connector-gateway.yaml" "$work/no-zone/zones/zone-x.ztd-connector-gateway.yaml"
+expect "a zone file with a tunnel for a zone that is not shipped fails" 1 \
+  'FAIL zones/zone-x\.ztd-connector-gateway\.yaml .*no shipped zone file deployment/helm/ztd/zones/zone-x\.yaml' --chart "$work/no-zone"
 
 # 2. A copy of the chart reverted to a retry on reset (the template literal, as a revert would leave it).
 cp -r "$chart" "$work/reset"
@@ -416,7 +435,7 @@ plant "an entry's tunnel ending at a Service of that name in another namespace f
   's.replace("tspa-public.ztd-train.svc.cluster.local", "tspa-public.ztd-data.svc.cluster.local")' 'not at the fixed end'
 plant "an entry ending the tunnel with a lane to every namespace fails" entry \
   's.replace("      - namespaceSelector:\n          matchLabels:\n            kubernetes.io/metadata.name: ztd-train\n", "      - namespaceSelector: {}\n")' \
-  'NetworkPolicy ztd-edge-trust-list has a lane wider than the pods of TRAIN.s public read-only entry'
+  'NetworkPolicy ztd-edge-trust-list has a lane of another shape than one to the pods of TRAIN.s public read-only entry'
 plant "an entry ending the tunnel with a lane to the TSPA's API port fails" entry \
   's.replace("      - port: 8443\n        protocol: TCP\n", "      - port: 16003\n        protocol: TCP\n")' \
   "NetworkPolicy ztd-edge-trust-list has a lane out of the namespace on ports .*the TSPA's API port 16003"
@@ -447,6 +466,60 @@ plant "an entry's tunnel route for two authorities fails" entry \
 plant "an entry behind the channel accepting TLS 1.2 fails" entry \
   's.replace("tls_params: {tls_minimum_protocol_version: TLSv1_3}", "tls_params: {tls_minimum_protocol_version: TLSv1_2}")' \
   'accepts TLS below 1.3 behind the channel'
+# The allow list on every way into the tunnel's listener: an upgrade of the connection manager with filters of
+# its own (they replace http_filters for the CONNECT), and the tunnel route moved to another filter chain of
+# the listener (a second chain, the default chain) that has neither the check nor the client certificate,
+# while the first chain keeps both; a chain that is no connection manager.
+plant "an entry whose CONNECT upgrade has filters of its own fails" entry \
+  's.replace("upgrade_configs: [{upgrade_type: CONNECT}]\n", "upgrade_configs: [{upgrade_type: CONNECT, filters: [{name: envoy.filters.http.router}]}]\n")' \
+  "an upgrade of listener ingress.s connection manager has filters of its own .*would skip the allow list.s check"
+# move_route <second|default|tcp>: the entry's render with the tunnel route in another filter chain.
+move_route() {
+  python3 - "$work/entry.yaml" "$work/planted.yaml" "$1" <<'PY'
+import copy, sys, yaml
+src, dst, how = sys.argv[1:4]
+docs = [d for d in yaml.safe_load_all(open(src)) if d]
+done = False
+for d in docs:
+    if d.get("kind") != "ConfigMap":
+        continue
+    for k, t in d["data"].items():
+        if "static_resources" not in t:
+            continue
+        cfg = yaml.safe_load(t)
+        l = cfg["static_resources"]["listeners"][0]
+        first = l["filter_chains"][0]
+        second = copy.deepcopy(first)
+        if how == "tcp":
+            second["filters"] = [{"name": "envoy.filters.network.tcp_proxy"}]
+        else:
+            vh = first["filters"][0]["typed_config"]["route_config"]["virtual_hosts"][0]
+            vh["routes"] = [r for r in vh["routes"] if "connect_matcher" not in r["match"]]
+            hcm = second["filters"][0]["typed_config"]
+            hcm["http_filters"] = [f for f in hcm["http_filters"] if f["name"] != "envoy.filters.http.ext_authz"]
+            second["transport_socket"]["typed_config"]["require_client_certificate"] = False
+        if how == "default":
+            first["filter_chain_match"] = {"server_names": ["entry.example"]}
+            l["default_filter_chain"] = second
+        else:
+            second["filter_chain_match"] = {"server_names": ["tunnel.example"]}
+            l["filter_chains"].append(second)
+        d["data"][k] = yaml.safe_dump(cfg, sort_keys=False)
+        done = True
+if not done:
+    sys.exit("the test found no Envoy configuration to change")
+yaml.safe_dump_all(docs, open(dst, "w"), sort_keys=False)
+PY
+}
+move_route second
+expect "an entry's tunnel route in a second filter chain without the allow list fails" 1 \
+  'FAIL planted: .*the tunnel route of listener ingress without the allow list .*on every filter chain' --manifest planted "$work/planted.yaml"
+move_route default
+expect "an entry's tunnel route in the default filter chain without the allow list fails" 1 \
+  'FAIL planted: .*the tunnel route of listener ingress without the allow list .*on every filter chain' --manifest planted "$work/planted.yaml"
+move_route tcp
+expect "an entry whose tunnel listener has a filter chain that is no connection manager fails" 1 \
+  'FAIL planted: .*a filter chain of the tunnel.s listener ingress is not one connection manager \(envoy.filters.network.tcp_proxy\)' --manifest planted "$work/planted.yaml"
 
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
 expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
