@@ -1,7 +1,0 @@
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"276b14d69abb8e9058948e15f4d9769fa11493a91016c808e26fb20a0b6ebbbd","tlsVersion":772}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"a95be39c771e8e67cbcee769d8f3d04c04c990e5968074fe880b6e751420f0c0","tlsVersion":772}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"7f35294146307feddb58a9b197c4aba6c8b7c708fa78ea75af62f1aabff76a72","tlsVersion":772}
-{"role":"ingress","decision":"refused","reason":"atls: peer certificate identity rejected"}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"030d9dcff62bfac963b020bc24830fc4870147246dac580bc209d780d58c17fc","tlsVersion":772}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"5ea912dff43a913810613491b21a2a2185196779690f905c5efc33c52fe5e97d","tlsVersion":772}
-{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"e24908e027793e183979a1a3dc2e12bca5a4211e892e31b08b4714aeb3c53497","tlsVersion":772}

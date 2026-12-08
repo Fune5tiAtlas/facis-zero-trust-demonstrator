@@ -1,13 +1,15 @@
 {
   "proof": "verify-connector-channel",
   "direction": "b-a",
-  "started": "2026-12-08T11:38:04Z",
-  "ended": "2026-12-08T11:56:20Z",
-  "commit": "5752dfb78bf959dbb0116d009bdaaf02c841d57d",
+  "started": "2026-12-08T18:11:12Z",
+  "ended": "2026-12-08T18:33:06Z",
+  "commit": "392faa592efd3e37cf93f67854cbbff74300a33d",
   "dirty": false,
   "kubernetes": "v1.35.8",
   "kind_node_image": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
   "envoy": "docker.io/envoyproxy/envoy:v1.36.10@sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394",
-  "images": "connector=kind-registry-atls:5000/connector@sha256:234e3b5d371a4829729aa29305e1cae149fa16b317cb0843cd9955135c9dd393 tspa=kind-registry-atls:5000/tspa@sha256:346152e5d16baa76df9d628ff49ad567156283a3af50e64779dcb223fe64b208",
+  "cilium": "v1.20.2",
+  "cilium_note": "zone A's running Cilium, the version the kind zones are set up with: not the zones' version",
+  "images": "connector=kind-registry-atls:5000/connector@sha256:7ad8fc26cf313c401c39a43b1dbca52cb0f40ac4371d5c2fbe70d23c6ddc120f tspa=kind-registry-atls:5000/tspa@sha256:08060452ab135c41e615ee1ff50630f1134bb26bb557f41fe563b368ed97fc92",
   "failures": 0
 }
