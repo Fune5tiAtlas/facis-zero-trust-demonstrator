@@ -403,12 +403,13 @@ func applyLayers(t *testing.T, layers ...[]entry) (string, error) {
 }
 
 // An opaque whiteout hides what lower layers put in the directory, not a file of the same layer
-// under a lower directory the layer implies without listing it, whichever comes first.
+// under a lower directory the layer implies without listing it, whichever comes first. That
+// directory keeps the lower layer's owner and mode.
 func TestApplyLayerOpaqueKeepsImpliedParent(t *testing.T) {
 	needRoot(t)
 	lower := []entry{
 		dirEntry("a/", 0o755, 0),
-		dirEntry("a/b/", 0o755, 0),
+		dirEntry("a/b/", 0o750, 65532),
 		fileEntry("a/b/old", "lower", 0o644, 0),
 		fileEntry("a/keep", "lower", 0o644, 0),
 	}
@@ -426,6 +427,13 @@ func TestApplyLayerOpaqueKeepsImpliedParent(t *testing.T) {
 			got := strings.Join(tree(t, dir), " ")
 			if want := "a a/b a/b/new"; got != want {
 				t.Errorf("tree = [%s], want [%s]", got, want)
+			}
+			fi, err := os.Lstat(filepath.Join(dir, "a/b"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st := fi.Sys().(*syscall.Stat_t); st.Uid != 65532 || fi.Mode().Perm() != 0o750 {
+				t.Errorf("a/b: uid %d mode %o, want the lower layer's 65532 750", st.Uid, fi.Mode().Perm())
 			}
 		})
 	}
