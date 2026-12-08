@@ -1,8 +1,8 @@
 # The composition's zone A, direction B -> A: the zone's entry (deployment/helm/connector-gateway, ingress
 # role) behind the attested channel, installed in atlsGateway.namespace of zone-a.yaml beside the attested
-# ingress, with the TRAIN allow list read from the TRAIN public entry in zone B: its one trust-list lane is
-# an edge hop to the public entry's address on 443 (a documentation address here; given at install on the
-# zones). Render-only.
+# ingress, with the TRAIN allow list read from the TRAIN public entry in zone B through the zone gateway's
+# trust-list tunnel: its one trust-list lane selects the zone gateway's pods on the tunnel port; it has no
+# lane out of the cluster. Render-only.
 name: ztd-edge
 trustDomain: kind.facis-ztd.local
 ingress:
@@ -16,6 +16,7 @@ ingress:
     image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
     zone: a
     tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
+    proxy: http://ztd-connector-gateway:8081
     framework: trust.facis.cloud
     issuerDid: did:web:tspa.facis.cloud
     clientCaCert: |
@@ -23,5 +24,5 @@ ingress:
       MIIBfake
       -----END CERTIFICATE-----
     egress:
-      - to: [{ipBlock: {cidr: 192.0.2.20/32}}]
-        ports: [{protocol: TCP, port: 443}]
+      - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-connector-gateway}}}]
+        ports: [{protocol: TCP, port: 8081}]

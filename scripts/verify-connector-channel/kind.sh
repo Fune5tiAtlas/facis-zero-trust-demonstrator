@@ -15,27 +15,37 @@
 #     on its TLS port), the umbrella's lanes following it, a trust list naming both zones' listed gateways,
 #     published by a TSPA of the run (namespace ztd-train: Keycloak, the TSPA) and read through a read-only
 #     stand-in of TRAIN's public entry, tspa-public (GET and HEAD of the list, its VC and the issuer's DID
-#     document; every other method or path 404). The stand-in is reached by one name, PUBLIC_NAME on
-#     PUBLIC_PORT, with a certificate for that name, and the issuer is its did:web (name and port): zone B's
-#     cluster resolves the name to the stand-in's ClusterIP Service, whose port equals its NodePort, and
-#     zone A's to zone B's node (a hosts entry in each cluster's CoreDNS), so one name leads to a different
-#     target from each side, as on the zones. Then the entry ztd-edge behind the channel with the allow
-#     list on, reading the list by a selector lane to the stand-in's pods;
+#     document; every other method or path 404; an access record per request), with a certificate for its
+#     one name, PUBLIC_NAME on PUBLIC_PORT; the issuer is its did:web (name and port). Zone B's cluster
+#     resolves the name to the stand-in's ClusterIP Service, whose port equals its NodePort (a hosts entry
+#     in its CoreDNS); zone A's cluster does not resolve it: zone A's entry reaches it only through the
+#     channel. Beside it, for the reader's refusals, a stand-in capped at TLS 1.2 and one serving the run's
+#     VC re-signed with an http:// list location (vcsign/), each by a Service of its own. Then the entry
+#     ztd-edge behind the channel with the allow list on, reading the list by a selector lane to the
+#     stand-in's pods, and ending zone A's trust-list tunnel there (ingress.tunnel);
 #   4 A -> B, zone A: the attested gateway reduced to its egress, admitting the zone gateways, and two zone
 #     gateways in the channel mode: ztd-connector-gateway, whose client certificate the trust list names,
-#     and ztd-unlisted-gateway, whose certificate (same CA) it does not, each capped at 60 connections to
-#     the one attested egress (egress.channel.maxConnections), below its 128;
+#     with the trust-list tunnel (egress.tunnel, its caller zone A's entry), and ztd-unlisted-gateway, whose
+#     certificate (same CA) it does not, each capped at 60 connections to the one attested egress
+#     (egress.channel.maxConnections), with the tunnel's one, below its 128;
 #   5 verify.sh --direction a-b, into <run>/a-b;
 #   6 B -> A, with the TRAIN allow list: zone A's entry ztd-edge behind the channel in ztd-data (its
-#     server certificate under a zone A entry CA of the run), reading the list from the stand-in by its name
-#     over one ipBlock /32 to zone B's node on PUBLIC_PORT (the edge hop of the zones), with the stand-in
-#     Participant behind it; zone B's stand-in caller ztd-backend in ztd-m3-b; the baseline of the A -> B
+#     server certificate under a zone A entry CA of the run), reading the list from the stand-in through the
+#     zone gateway's tunnel port (ingress.peerAllowList.proxy; its one lane selects the zone gateway), every
+#     minute (refresh 1m, so a read does not open a channel every 10 s), with the stand-in Participant
+#     behind it; zone B's stand-in caller ztd-backend in ztd-m3-b; the baseline of the A -> B
 #     roles (zone A's egress pods, zone B's ingress pods, A -> B channels held open); one upgrade per zone
 #     adding zone A's ingress (NodePort 30443, upstream ztd-edge on 8443) and zone B's egress (its peer zone
 #     A's ingress, its callers the two zone gateways); zone B's two zone gateways in the channel mode,
 #     ztd-connector-gateway, whose client certificate the list names, and ztd-unlisted-gateway, whose
 #     certificate (same CA) it does not, 60 connections each;
-#   7 verify.sh --direction b-a, into <run>/b-a;
+#   7 verify.sh --direction b-a, into <run>/b-a; then entry-open-without-list, a measurement recorded in
+#     <run>/b-a/entry-open-without-list.txt: zone A's entry upgraded with the allow list off and called from a
+#     pod with the attested gateways' shared account and the egress role's labels, without a client
+#     certificate, then with the list on again and the same call; then tunnel-port-from-node, a second
+#     measurement, in <run>/b-a/tunnel-port-from-node.txt: whether a TCP connection from the zone gateway's
+#     own node, and from zone A's other node, to the gateway's pod is made on its tunnel port and on its
+#     application port (the CNI's deny of the tunnel port names pods, no host);
 #   8 scripts/verify-plane-separation on zone A, into <run>/plane-separation-a: the attested gateway's two rows,
 #     atls-gateway-to-cmcd and atls-gateway-to-tcr, shared by both roles, must refuse their impostors and
 #     unlabelled callers; then the clusters and the registry removed (KEEP=1 keeps them).
@@ -238,6 +248,15 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: public
+                # One record per request: the address of the connection's direct peer (the reading pod), the
+                # method, the path with its query, the status and the TLS version.
+                access_log:
+                  - name: envoy.access_loggers.stdout
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+                      log_format:
+                        json_format: {time: "%START_TIME%", peer: "%DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT%", method: "%REQ(:METHOD)%",
+                                      path: "%REQ(:PATH)%", status: "%RESPONSE_CODE%", tls: "%DOWNSTREAM_TLS_VERSION%"}
                 route_config:
                   virtual_hosts:
                     - name: public
@@ -348,8 +367,9 @@ spec:
   selector: {app.kubernetes.io/name: tspa-public}
   ports: [{name: https, port: $public_port, nodePort: $public_port, targetPort: 8443}]
 EOF
-# The public entry's name, in each cluster's CoreDNS: zone B's to the stand-in's ClusterIP, zone A's to zone B's
-# node (the NodePort). Zone A's entry reaches it there by its ipBlock lane.
+# The public entry's name, in zone B's CoreDNS, to the stand-in's ClusterIP. Zone A's cluster does not resolve it:
+# zone A's entry reads it through the zone gateway's tunnel port, whose CONNECT carries the name, never resolved
+# in zone A.
 # Each step's failure is returned: called with ||, the function runs without errexit and the ERR trap.
 coredns_host() { # ZONE ADDRESS
   local cm patched
@@ -368,7 +388,6 @@ print(json.dumps(cm))' "$2" "$public_name" <<<"$cm") || return 1
   k "$1" -n kube-system rollout status deploy/coredns --timeout=180s >/dev/null
 }
 coredns_host b "$(k b -n ztd-train get service tspa-public -o jsonpath='{.spec.clusterIP}')" || die "zone B: the public entry's name is not resolved"
-coredns_host a "$(node_ip b)" || die "zone A: the public entry's name is not resolved"
 for d in keycloak tspa tspa-public; do
   k b -n ztd-train rollout status "deploy/$d" --timeout=600s >/dev/null || die "zone B: $d is not ready"
 done
@@ -406,12 +425,77 @@ if ! grep -qx 'init 201' "$art/publish.txt" || ! grep -qx 'tsp 201' "$art/publis
   die "zone B: the trust list was not published: $(tr '\n' ' ' <"$art/publish.txt")"
 fi
 
+# The stand-ins of the reader's refusals (verify.sh, trust-list-refusals), beside the public one, each behind a
+# ClusterIP Service of its own on PUBLIC_PORT, under the same certificate: tspa-tls12 answers the same reads
+# with TLS 1.2 at most; tspa-http-list serves the DID document and the run's VC re-signed with the run's key
+# (vcsign/) for an http:// list location. A reader is pointed at either by a host alias of the public name.
+curl -fsS -m 20 --cacert "$pki/trust-ca.crt" --resolve "$public_name:$public_port:$(node_ip b)" \
+  "$public_api/$framework/vc/trust-list" -o "$work/vc.json" || die "zone B: the trust-list VC cannot be read from the public entry"
+go run ./scripts/verify-connector-channel/vcsign "$work/vc.json" "$pki/signing-key.jwk" \
+  "http://$public_name:$public_port/tspa-service/tspa/v1/$framework/trust-list" >"$work/vc-http.json" \
+  || die "the VC cannot be re-signed"
+k b -n ztd-train create configmap tspa-http-list-vc --from-file=vc.json="$work/vc-http.json" >/dev/null
+python3 - "$work/public-envoy.yaml" "$work/refusals-envoy.yaml" "$framework" <<'PY'
+import sys, yaml
+src, out, framework = sys.argv[1:]
+public = yaml.safe_load(open(src))["static_resources"]
+tls12 = yaml.safe_load(yaml.safe_dump(public["listeners"][0]))
+tls12["name"], tls12["address"]["socket_address"]["port_value"] = "tls12", 8444
+tls12["filter_chains"][0]["transport_socket"]["typed_config"]["common_tls_context"]["tls_params"] = {
+    "tls_minimum_protocol_version": "TLSv1_2", "tls_maximum_protocol_version": "TLSv1_2"}
+http_list = yaml.safe_load(yaml.safe_dump(public["listeners"][0]))
+http_list["name"], http_list["address"]["socket_address"]["port_value"] = "http-list", 8445
+hcm = http_list["filter_chains"][0]["filters"][0]["typed_config"]
+hcm["route_config"]["virtual_hosts"][0]["routes"] = [
+    {"match": {"path": "/.well-known/did.json"}, "direct_response": {"status": 200, "body": {"filename": "/static/did.json"}}},
+    {"match": {"path": f"/tspa-service/tspa/v1/{framework}/vc/trust-list"},
+     "direct_response": {"status": 200, "body": {"filename": "/vc/vc.json"}}},
+    {"match": {"prefix": "/"}, "direct_response": {"status": 404}}]
+yaml.safe_dump({"static_resources": {"listeners": [tls12, http_list], "clusters": public["clusters"]}}, open(out, "w"), sort_keys=False)
+PY
+k b -n ztd-train create configmap tspa-refusals-envoy --from-file=envoy.yaml="$work/refusals-envoy.yaml" >/dev/null
+k b -n ztd-train apply -f - >/dev/null <<EOF
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: tspa-refusals}
+spec:
+  selector: {matchLabels: {app.kubernetes.io/name: tspa-refusals}}
+  template:
+    metadata: {labels: {app.kubernetes.io/name: tspa-refusals}}
+    spec:
+      containers:
+        - name: envoy
+          image: $ENVOY_IMAGE
+          args: [-c, /etc/gateway/envoy.yaml, --log-level, warning]
+          volumeMounts:
+            - {name: conf, mountPath: /etc/gateway}
+            - {name: tls, mountPath: /tls}
+            - {name: static, mountPath: /static}
+            - {name: vc, mountPath: /vc}
+      volumes:
+        - {name: conf, configMap: {name: tspa-refusals-envoy}}
+        - {name: tls, secret: {secretName: tspa-public-tls}}
+        - {name: static, configMap: {name: tspa-public-did}}
+        - {name: vc, configMap: {name: tspa-http-list-vc}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tspa-tls12}
+spec: {selector: {app.kubernetes.io/name: tspa-refusals}, ports: [{name: https, port: $public_port, targetPort: 8444}]}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: tspa-http-list}
+spec: {selector: {app.kubernetes.io/name: tspa-refusals}, ports: [{name: https, port: $public_port, targetPort: 8445}]}
+EOF
+k b -n ztd-train rollout status deploy/tspa-refusals --timeout=300s >/dev/null || die "zone B: the refusals' stand-ins are not ready"
+
 step "Zone B: the entry ztd-edge behind the channel, with the TRAIN allow list"
 k b -n ztd-m3-b create secret tls ztd-edge-tls --cert="$pki/edge.crt" --key="$pki/edge.key" >/dev/null
 python3 - "$work/ztd-edge.yaml" "$td" "$envoy_repo" "$envoy_digest" "$connector_ref" "$public_api" "$framework" "$did" \
-  "$pki/trust-ca.crt" "$pki/peers-ca.crt" <<'PY'
+  "$pki/trust-ca.crt" "$pki/peers-ca.crt" "$public_name" "$public_port" <<'PY'
 import sys, yaml
-out, td, envoy_repo, envoy_digest, connector, api, framework, did, trust_ca, peers_ca = sys.argv[1:]
+out, td, envoy_repo, envoy_digest, connector, api, framework, did, trust_ca, peers_ca, public_name, public_port = sys.argv[1:]
 train = lambda name, port: {"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ztd-train"}},
                                     "podSelector": {"matchLabels": {"app.kubernetes.io/name": name}}}],
                             "ports": [{"protocol": "TCP", "port": port}]}
@@ -422,8 +506,11 @@ yaml.safe_dump({
                 "peerAllowList": {"enabled": True, "image": {"repository": connector.split("@")[0], "digest": connector.split("@")[1]},
                                   "zone": "b", "tspaUrl": api, "framework": framework, "issuerDid": did,
                                   "caCert": open(trust_ca).read(), "clientCaCert": open(peers_ca).read(), "refresh": "10s",
-                                  # The public entry's name resolves to the stand-in's Service here: a lane to its pods.
-                                  "egress": [train("tspa-public", 8443)]}}}, open(out, "w"), sort_keys=False)
+                                  # The public entry's name resolves to the stand-in's Service here: a lane to its pods,
+                                  # which also carries zone A's tunnelled reads.
+                                  "egress": [train("tspa-public", 8443)]},
+                "tunnel": {"enabled": True, "authority": f"{public_name}:{public_port}", "service": "tspa-public",
+                           "namespace": "ztd-train", "port": int(public_port)}}}, open(out, "w"), sort_keys=False)
 PY
 cp "$work/ztd-edge.yaml" "$art/ztd-edge-values.yaml"
 helm --kubeconfig "$atls/kubeconfig-b" upgrade --install ztd-edge deployment/helm/connector-gateway -n ztd-m3-b \
@@ -449,18 +536,23 @@ k a -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev
 for gw in ztd-connector-gateway:listed ztd-unlisted-gateway:unlisted; do
   name=${gw%%:*} cert=${gw#*:}
   k a -n ztd-data create secret tls "$name-client-tls" --cert="$pki/$cert.crt" --key="$pki/$cert.key" >/dev/null
-  python3 - "$work/$name.yaml" "$name" "$td" "$envoy_repo" "$envoy_digest" "$server_name" "$pki/edge-ca.crt" <<'PY'
+  python3 - "$work/$name.yaml" "$name" "$td" "$envoy_repo" "$envoy_digest" "$server_name" "$pki/edge-ca.crt" \
+    "$public_name:$public_port" <<'PY'
 import sys, yaml
-out, name, td, repo, digest, server_name, edge_ca = sys.argv[1:]
-yaml.safe_dump({
-    "name": name, "trustDomain": td, "image": {"repository": repo, "digest": digest},
-    "egress": {"enabled": True,
-               "callers": [{"serviceAccount": "ztd-caller", "podSelector": {"app.kubernetes.io/name": "ztd-caller"}}],
-               # Two zone gateways send into the one attested egress, which accepts 128 connections: their
-               # caps, plus Envoy's overshoot of one per worker (two each), stay at or below it (124).
-               "channel": {"enabled": True, "maxConnections": 60},
-               "peer": {"name": "zone-b", "serverName": server_name, "caCert": open(edge_ca).read(),
-                        "clientTlsSecret": f"{name}-client-tls"}}}, open(out, "w"), sort_keys=False)
+out, name, td, repo, digest, server_name, edge_ca, authority = sys.argv[1:]
+egress = {"enabled": True,
+          "callers": [{"serviceAccount": "ztd-caller", "podSelector": {"app.kubernetes.io/name": "ztd-caller"}}],
+          # Two zone gateways send into the one attested egress, which accepts 128 connections: their
+          # caps, plus Envoy's overshoot of one per worker (two each), and the tunnel's pool of the listed
+          # one (one, plus two), stay at or below it (127).
+          "channel": {"enabled": True, "maxConnections": 60},
+          "peer": {"name": "zone-b", "serverName": server_name, "caCert": open(edge_ca).read(),
+                   "clientTlsSecret": f"{name}-client-tls"}}
+if name == "ztd-connector-gateway":
+    # The trust-list tunnel, its one caller zone A's entry (the chart's default caller), for the public entry.
+    egress["tunnel"] = {"enabled": True, "authority": authority}
+yaml.safe_dump({"name": name, "trustDomain": td, "image": {"repository": repo, "digest": digest}, "egress": egress},
+               open(out, "w"), sort_keys=False)
 PY
   cp "$work/$name.yaml" "$art/$name-values.yaml"
   helm --kubeconfig "$atls/kubeconfig-a" upgrade --install "$name" deployment/helm/connector-gateway -n ztd-data \
@@ -480,6 +572,8 @@ ZONE_A_KUBECONFIG="$atls/kubeconfig-a" ZONE_B_KUBECONFIG="$atls/kubeconfig-b" ZT
 # --- 7. B -> A: zone A's entry, zone B's caller, the baseline, the two roles, zone B's zone gateway ---------
 art=$EVID/b-a
 server_name_a=ztd-edge.ztd-data.svc.cluster.local
+# Zone A's entry reads through the channel: once a minute, not every 10 s as zone B's in its own cluster.
+read_refresh=1m
 td_a=$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["zone"]["trustDomain"])' "$atls/zone-a.yaml")
 step "B -> A, zone A: the entry ztd-edge behind the channel (with the allow list) and the stand-in Participant in ztd-data"
 ca edge-a-ca
@@ -497,9 +591,9 @@ k a apply -f "$work/participant-a.yaml" >/dev/null
 k a -n ztd-data rollout status deploy/ztd-participant --timeout=240s >/dev/null || die "zone A: the stand-in Participant is not ready"
 k a -n ztd-data create secret tls ztd-edge-tls --cert="$pki/edge-a.crt" --key="$pki/edge-a.key" >/dev/null
 python3 - "$work/ztd-edge-a.yaml" "$td_a" "$envoy_repo" "$envoy_digest" "$connector_ref" "$public_api" "$framework" "$did" \
-  "$pki/trust-ca.crt" "$pki/peers-ca.crt" "$(node_ip b)" "$public_port" <<'PY'
+  "$pki/trust-ca.crt" "$pki/peers-ca.crt" "$read_refresh" <<'PY'
 import sys, yaml
-out, td, repo, digest, connector, api, framework, did, trust_ca, peers_ca, address, port = sys.argv[1:]
+out, td, repo, digest, connector, api, framework, did, trust_ca, peers_ca, refresh = sys.argv[1:]
 yaml.safe_dump({
     "name": "ztd-edge", "trustDomain": td, "image": {"repository": repo, "digest": digest},
     "ingress": {"enabled": True, "tlsSecret": "ztd-edge-tls", "service": {"type": "ClusterIP"},
@@ -507,14 +601,12 @@ yaml.safe_dump({
                 "behindChannel": {"enabled": True},
                 "peerAllowList": {"enabled": True, "image": {"repository": connector.split("@")[0], "digest": connector.split("@")[1]},
                                   "zone": "a", "tspaUrl": api, "framework": framework, "issuerDid": did,
-                                  "caCert": open(trust_ca).read(), "clientCaCert": open(peers_ca).read(), "refresh": "10s",
-                                  # The public entry's name resolves to zone B's node here: one /32 on its port,
-                                  # the edge hop of the zones (443 there, the stand-in's NodePort here). The node's
-                                  # address is on Docker's private network, which the chart refuses unless told
-                                  # (edgeHop): kind alone does; the zones keep 443 and a public address.
-                                  "egress": [{"to": [{"ipBlock": {"cidr": f"{address}/32"}}],
-                                              "ports": [{"protocol": "TCP", "port": int(port)}]}],
-                                  "edgeHop": {"port": int(port), "privateAddress": True}}}}, open(out, "w"), sort_keys=False)
+                                  "caCert": open(trust_ca).read(), "clientCaCert": open(peers_ca).read(), "refresh": refresh,
+                                  # Every fetch through the zone gateway's tunnel port, its one lane: the entry has
+                                  # no lane out of the cluster.
+                                  "proxy": "http://ztd-connector-gateway:8081",
+                                  "egress": [{"to": [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "ztd-connector-gateway"}}}],
+                                              "ports": [{"protocol": "TCP", "port": 8081}]}]}}}, open(out, "w"), sort_keys=False)
 PY
 cp "$work/ztd-edge-a.yaml" "$art/ztd-edge-values.yaml"
 helm --kubeconfig "$atls/kubeconfig-a" upgrade --install ztd-edge deployment/helm/connector-gateway -n ztd-data \
@@ -639,11 +731,84 @@ step "B -> A: the proof"
 rc_ba=0
 ZONE_A_KUBECONFIG="$atls/kubeconfig-a" ZONE_B_KUBECONFIG="$atls/kubeconfig-b" ZTD_EVIDENCE_DIR="$EVID/b-a" \
   PEER_ADDRESS="$(node_ip a)" PEER_PORT=30443 SERVER_NAME="$server_name_a" BASELINE="$art/baseline.json" \
-  LISTED="$listed_b" UNLISTED="$unlisted" \
+  LISTED="$listed_b" UNLISTED="$unlisted" LISTED_A="$listed" READ_REFRESH=60 ISSUER="$did" TUNNEL_END_NAME="$server_name" \
   PUBLIC_ENTRY="https://$public_name:$public_port" PUBLIC_ADDRESS="$(node_ip b)" PUBLIC_CA="$pki/trust-ca.crt" FRAMEWORK="$framework" \
   IMAGES="connector=$connector_ref tspa=$tspa_ref" \
   scripts/verify-connector-channel/verify.sh --direction b-a || rc_ba=$?
 [ "$rc_ba" -ne 125 ] || die "B -> A: verify.sh refused to run"
+
+# --- 8b. entry-open-without-list: what zone A's entry answers without its allow list --------------------
+# A measurement for docs/atls-gateway.md ("The two roles of one namespace"), not a check: zone A's entry
+# upgraded with the allow list off (it then asks for no client certificate), and called from a pod with the
+# attested gateways' shared account atls-gateway and the egress role's labels, without a client certificate,
+# by the entry's ClusterIP; then the list switched on again (the run's values) and the same call made.
+step "B -> A: entry-open-without-list, zone A's entry without and with its allow list"
+open_out=$EVID/b-a/entry-open-without-list.txt
+open_probe() { # LABEL: one call of the probe, recorded
+  local ip got rc=0
+  ip=$(k a -n ztd-data get service ztd-edge -o jsonpath='{.spec.clusterIP}')
+  got=$(k a -n ztd-data exec ztd-open-probe -c probe -- curl -sk -m 20 -o /dev/null -w 'status=%{http_code}' \
+    --resolve "$server_name_a:8443:$ip" "https://$server_name_a:8443/echo?msg=open-$1" 2>/dev/null) || rc=$?
+  echo "$1: the egress-role pod (account atls-gateway, no client certificate) -> ztd-edge:8443: ${got:-status=none} curl-exit=$rc" | tee -a "$open_out"
+}
+k a -n ztd-data apply -f - >/dev/null <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ztd-open-probe
+  labels: {app.kubernetes.io/name: atls-gateway, app.kubernetes.io/component: egress, app.kubernetes.io/part-of: facis-zero-trust-demonstrator, ztd.facis.io/probe: open, spiffe.io/spire-managed-identity: "true"}
+  annotations: {sidecar.istio.io/nativeSidecar: "true"}
+spec:
+  restartPolicy: Never
+  serviceAccountName: atls-gateway
+  readinessGates: [{conditionType: ztd.facis.io/never-an-endpoint}]
+  containers:
+    - {name: probe, image: $CURL_IMAGE, command: [sleep, "900"]}
+EOF
+open_rc=0
+k a -n ztd-data wait --for=condition=ContainersReady pod/ztd-open-probe --timeout=180s >/dev/null || open_rc=1
+if helm --kubeconfig "$atls/kubeconfig-a" upgrade ztd-edge deployment/helm/connector-gateway -n ztd-data -f "$work/ztd-edge-a.yaml" \
+    --set ingress.peerAllowList.enabled=false --wait --timeout 5m >>"$art/install-a.txt" 2>&1; then
+  open_probe list-off
+else open_rc=1; echo "list-off: the upgrade failed" | tee -a "$open_out"; fi
+if helm --kubeconfig "$atls/kubeconfig-a" upgrade ztd-edge deployment/helm/connector-gateway -n ztd-data -f "$work/ztd-edge-a.yaml" \
+    --wait --timeout 5m >>"$art/install-a.txt" 2>&1; then
+  sleep 5
+  open_probe list-on
+else open_rc=1; echo "list-on: the upgrade failed" | tee -a "$open_out"; fi
+k a -n ztd-data delete pod ztd-open-probe --ignore-not-found --wait=false >/dev/null 2>&1
+# A measurement: when it could not be made, that is recorded, and the run goes on.
+[ "$open_rc" -eq 0 ] || echo "entry-open-without-list: the measurement could not be made" | tee -a "$open_out"
+
+# --- 8c. tunnel-port-from-node: what a node's own host reaches of the zone gateway's ports ----------------
+# A measurement for docs/architecture.md ("Through the attested channel"), not a check: the deny of the tunnel
+# port (ztd-connector-gateway-tunnel-others) selects pods by label and names no host, and Cilium admits a
+# node's own host to the pods on it by default. From the zone gateway's own node and from zone A's other
+# node, on the host's network, one TCP connection to the gateway's pod on the tunnel port and one on the
+# application port, each recorded as made, unanswered in 10 s or refused. A connection that is made ends at
+# the pod's sidecar, which requires the entry's identity: the measurement says what the network layer does,
+# nothing of the mesh layer. The pod's address is not recorded.
+step "B -> A: tunnel-port-from-node, the nodes' hosts at the zone gateway's ports"
+node_out=$EVID/b-a/tunnel-port-from-node.txt
+gw_pod=$(k a -n ztd-data get pod -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' \
+  --field-selector=status.phase=Running -o json 2>/dev/null | jq -r '.items[0] | "\(.spec.nodeName) \(.status.podIP)"' 2>/dev/null) || true
+gw_node=${gw_pod%% *} gw_ip=${gw_pod##* }
+node_tcp() { # NODE PORT: one TCP connection from the node's host to the gateway's pod
+  local rc=0
+  docker exec "$1" timeout 10 bash -c "exec 3<>/dev/tcp/$gw_ip/$2" >/dev/null 2>&1 || rc=$?
+  case $rc in 0) echo "made" ;; 124) echo "unanswered in 10 s" ;; *) echo "refused or not attempted (exit $rc)" ;; esac
+}
+if [ -n "$gw_node" ] && [ -n "$gw_ip" ] && [ "$gw_node" != null ] && [ "$gw_ip" != null ]; then
+  echo "the zone gateway's own node, on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$gw_node" 8081); the application port 8080 $(node_tcp "$gw_node" 8080)" | tee -a "$node_out"
+  for other in $(k a get nodes -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+    [ "$other" = "$gw_node" ] && continue
+    echo "another node of zone A, on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$other" 8081); the application port 8080 $(node_tcp "$other" 8080)" | tee -a "$node_out"
+  done
+  echo "Cilium $(k a -n kube-system get daemonset cilium -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed -E 's/@.*$//; s/^.*://'), the version the kind zones are set up with, not the zones' version; a measurement of the network layer, not a check" | tee -a "$node_out"
+else
+  # A measurement: when it could not be made, that is recorded, and the run goes on.
+  echo "tunnel-port-from-node: the measurement could not be made (the zone gateway's pod was not found)" | tee -a "$node_out"
+fi
 
 # --- 9. Zone A: the impostors of the attested gateway's rows ----------------------------------------------
 # scripts/verify-plane-separation on zone A, both roles running: for each allowMatrix row of the attested

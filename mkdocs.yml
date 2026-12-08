@@ -48,6 +48,7 @@ nav:
   - Attested channel control: attested-channel.md
   - Attestation evidence provisioning: attestation-provisioning.md
   - Attested-channel gateway: atls-gateway.md
+  - The channel's certificates: channel-certificates.md
   - TRAIN trust-list publishing: tspa-publish-api.md
   - TRAIN publication step: train-publish.md
   - TRAIN trust lists: train-trust-lists.md
@@ -75,6 +76,7 @@ nav:
       - "Attested channel binding: session-loss findings": evidences/cmc-atls-channel-binding/session-loss/reconnect-findings.md
       - "Connector gateway in the attested channel: kind, 30 Nov and 1 Dec": evidences/connector-channel-kind-2026-11-30/README.md
       - "Connector gateway in the attested channel, both directions with the allow list: kind, 7 Dec": evidences/connector-channel-kind-2026-12-07/README.md
+      - "Zone A's trust-list read through the attested channel: kind, 8 Dec": evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md
       - "Attestation error message on the wire: 8 Dec, before the dialer's fix": evidences/atls-error-message-2026-12-08/README.md
       - "Attestation error message on the wire: 8 Dec, after the dialer's fix": evidences/atls-error-message-close-2026-12-08/README.md
       - "Attestation error message: the racing response, 8 Dec": evidences/atls-error-message-race-2026-12-08/README.md

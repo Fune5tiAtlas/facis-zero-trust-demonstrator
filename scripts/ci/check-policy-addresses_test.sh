@@ -6,9 +6,9 @@
 # (notIpBlocks, notRemoteIpBlocks) fail, while host names and SPIFFE principals pass; the committed
 # zone files pass, and in the composition of both directions only the attested gateway's edge lanes (each
 # zone's -entry and -peer) name an address; the attested egress's role-scoped lane out is declared, and one
-# selected by account alone fails; a connector-gateway render in a channel mode excuses no address but an
-# entry's trust-list lane (entry-to-trust-list) in its one shape, which zone A's entry of the composition
-# declares. Every input is written to a temporary directory.
+# selected by account alone fails; a connector-gateway render in a channel mode excuses no address, an
+# entry's trust-list lane by address included (zone A's entry reads through its zone gateway's tunnel port,
+# by selector). Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -225,51 +225,27 @@ expect "a public entry in a behind-channel render fails, even as a gateway rende
   'FAIL channel: behind-entry NetworkPolicy ztd-data/edge: key ipBlock' \
   --edge-manifest channel "$work/behind-entry.yaml"
 
-# 4d. An entry's trust-list lane (entry-to-trust-list): an entry behind the channel reading its trust list by
-#     one address. Declared in a connector-gateway render, behind the channel too, only as one /32 on TCP 443
-#     selecting the entry; any other shape fails, naming the policy, and so does the lane outside a gateway render.
-helm template ztd-edge "$gw" -n ztd-data -f "$gw/ci/values.yaml" -f "$gw/ci/behind-channel-values.yaml" \
-  --set-json 'ingress.peerAllowList.egress=[{"to":[{"ipBlock":{"cidr":"192.0.2.20/32"}}],"ports":[{"protocol":"TCP","port":443}]}]' \
-  >"$work/trust-list.yaml"
-expect "an entry's trust-list lane, one /32 on TCP 443, is declared behind the channel" 0 \
-  'EDGE planted: trust-list NetworkPolicy ztd-data/ztd-edge-trust-list: declared Connector edge hop entry-to-trust-list' \
-  --edge-manifest planted "$work/trust-list.yaml"
-expect "the same lane outside a gateway render fails" 1 'FAIL planted: trust-list NetworkPolicy ztd-data/ztd-edge-trust-list: key ipBlock' \
-  --manifest planted "$work/trust-list.yaml"
-# trust_list <case> <python edit of the policy p>: the render with its -trust-list policy changed.
-trust_list() {
-  python3 - "$work/trust-list.yaml" "$work/tl-$1.yaml" "$2" <<'PY'
+# 4d. An entry's trust-list lane by address: an entry behind the channel reading its trust list by one
+#     address (the shape the chart rendered before it refused it) is no declared hop, as a gateway render
+#     too: the lane is selectors only, so any address in it fails, naming the policy.
+helm template ztd-edge "$gw" -n ztd-data -f "$gw/ci/values.yaml" -f "$gw/ci/behind-channel-values.yaml" >"$work/trust-list.yaml"
+python3 - "$work/trust-list.yaml" <<'PY'
 import sys, yaml
 docs = [d for d in yaml.safe_load_all(open(sys.argv[1])) if d]
 for p in docs:
     if p.get("kind") == "NetworkPolicy" and p["metadata"]["name"] == "ztd-edge-trust-list":
-        exec(sys.argv[3])
-yaml.safe_dump_all(docs, open(sys.argv[2], "w"), sort_keys=False)
+        p["spec"]["egress"] = [{"to": [{"ipBlock": {"cidr": "192.0.2.20/32"}}], "ports": [{"protocol": "TCP", "port": 443}]}]
+yaml.safe_dump_all(docs, open(sys.argv[1], "w"), sort_keys=False)
 PY
-}
-for bad in \
-  'range:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "192.0.0.0/16"' \
-  'port-8443:p["spec"]["egress"][0]["ports"][0]["port"] = 8443' \
-  'udp:p["spec"]["egress"][0]["ports"][0]["protocol"] = "UDP"' \
-  'two-rules:p["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "192.0.2.21/32"}}], "ports": [{"protocol": "TCP", "port": 443}]})' \
-  'except:p["spec"]["egress"][0]["to"][0]["ipBlock"]["except"] = ["192.0.2.20/32"]' \
-  'selector:p["spec"]["podSelector"] = {"matchLabels": {"app.kubernetes.io/name": "ztd-participant"}}' \
-  'route:p["metadata"]["annotations"] = {"ztd.facis.io/connector-route": "ingress"}' \
-  'api-service:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "10.96.0.1/32"' \
-  'loopback:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "127.0.0.1/32"' \
-  'metadata:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "169.254.169.254/32"' \
-  'unspecified:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "0.0.0.0/32"' \
-  'private:p["spec"]["egress"][0]["to"][0]["ipBlock"]["cidr"] = "172.18.0.3/32"'; do
-  trust_list "${bad%%:*}" "${bad#*:}"
-  expect "a trust-list lane in another shape fails (${bad%%:*})" 1 \
-    "FAIL planted: tl-${bad%%:*} NetworkPolicy ztd-data/ztd-edge-trust-list: key ipBlock" \
-    --edge-manifest planted "$work/tl-${bad%%:*}.yaml"
-done
-# Renamed after another entry, the lane selects no entry of the render.
-trust_list other-entry 'p["metadata"]["name"] = "ztd-other-trust-list"; p["spec"]["podSelector"] = {"matchLabels": {"app.kubernetes.io/name": "ztd-other"}}'
-expect "a trust-list lane of an entry the render does not hold fails" 1 \
-  'FAIL planted: tl-other-entry NetworkPolicy ztd-data/ztd-other-trust-list: key ipBlock' \
-  --edge-manifest planted "$work/tl-other-entry.yaml"
+expect "an entry's trust-list lane by address fails, even as a gateway render" 1 \
+  'FAIL planted: trust-list NetworkPolicy ztd-data/ztd-edge-trust-list: key ipBlock' \
+  --edge-manifest planted "$work/trust-list.yaml"
+if grep -q '^EDGE .*trust-list' "$work/log"; then fail "no trust-list hop is declared" "an EDGE line for the trust-list lane"
+else echo "ok    no trust-list hop is declared"; fi
+# The entry reading through the tunnel port (ci/entry-proxy-values.yaml) names no address.
+helm template ztd-edge "$gw" -n ztd-data -f "$gw/ci/values.yaml" -f "$gw/ci/entry-proxy-values.yaml" >"$work/entry-proxy.yaml"
+expect "an entry's selector lane to the tunnel port names no address" 0 'proxy: .* no undeclared address' \
+  --manifest proxy "$work/entry-proxy.yaml"
 
 # 4e. The scenario-hook runner's public entry: declared only as the chart renders it (annotated, one
 #     port 8443, IPv4 blocks no wider than /16) and only in a scenario-hooks render.
@@ -308,10 +284,9 @@ expect "an unannotated policy with an address fails beside the entry" 1 'FAIL ho
 # 5. The committed zone files, the CI zone file and the component charts.
 expect "every committed zone file and component chart passes" 0 'no policy of any zone or component chart names an undeclared address'
 # Both directions of the composition: the attested gateway's two edge lanes in each zone (zone A's
-# entry and zone B's lane out serve B -> A), zone A's entry's trust-list lane (B -> A with the TRAIN allow
-# list), and nothing else of the composition names an address.
+# entry and zone B's lane out serve B -> A), and nothing else of the composition names an address (zone A's
+# entry reads its trust list through the zone gateway's tunnel port, by selector).
 for edge_line in \
-  'composition/zone-a.yaml: ztd-edge NetworkPolicy ztd-data/ztd-edge-trust-list: declared Connector edge hop entry-to-trust-list' \
   'composition/zone-a.yaml: ztd-atls-gateway NetworkPolicy ztd-data/ztd-atls-gateway-entry: declared Connector edge hop outside-to-entry' \
   'composition/zone-a.yaml: ztd-atls-gateway CiliumNetworkPolicy ztd-data/ztd-atls-gateway-peer: declared Connector edge hop gateway-to-peer' \
   'composition/zone-b.yaml: ztd-atls-gateway NetworkPolicy ztd-m3-b/ztd-atls-gateway-entry: declared Connector edge hop outside-to-entry' \
@@ -320,8 +295,8 @@ for edge_line in \
   else fail "the composed render declares: $edge_line" "not in the output"; fi
 done
 n_edge=$(grep -c '^EDGE deployment/helm/ztd/ci/composition/' "$work/log" || true)
-if [ "$n_edge" = 5 ]; then echo "ok    the composition's only addresses are its five edge lanes"
-else fail "the composition's only addresses are its five edge lanes" "$n_edge EDGE lines"; fi
+if [ "$n_edge" = 4 ]; then echo "ok    the composition's only addresses are its four edge lanes"
+else fail "the composition's only addresses are its four edge lanes" "$n_edge EDGE lines"; fi
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"

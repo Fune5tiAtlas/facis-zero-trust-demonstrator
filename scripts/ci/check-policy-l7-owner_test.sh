@@ -4,7 +4,8 @@
 # too; each port field that sends traffic to Cilium's L7 proxy without a rule (listener, serverNames,
 # terminatingTLS, originatingTLS), and an Envoy configuration of Cilium, fail too; an allow-matrix policy whose owner annotation is removed fails, naming the policy, its namespace
 # and its kind, at both layers (a NetworkPolicy of the umbrella and an AuthorizationPolicy of
-# zone-policy); a dns rule passes; the channel modes' hops pass with their owner; the composed render of
+# zone-policy); a dns rule passes; the channel modes' hops pass with their owner; the trust-list tunnel's
+# caller policy passes on its opaque port and fails on an http-named one; the composed render of
 # each zone passes, and fails with two owners on one path, with a hop out of the mesh in a channel mode,
 # or with an HTTP upstream port behind a TLS upstream; the channel's composed hops fail with an entry
 # admitting the shared account, a foreign trust domain or no ingress workload, and with an Envoy channel
@@ -189,6 +190,23 @@ helm template ztd-edge "$gw" -n ztd-m3-b -f "$gw/ci/values.yaml" -f "$gw/ci/behi
 expect "behind the channel the entry's admission is channel-to-entry, owned by the sidecar" 0 \
   'NetworkPolicy ztd-m3-b/ztd-edge-entry \(channel-to-entry\): sidecar' \
   --manifest behind "$work/gateway/behind.yaml"
+
+# 5b'. The trust-list tunnel port of the zone gateway (ci/tunnel-values.yaml): its caller policy is owned
+# by the sidecar on the opaque port tcp-tunnel and passes; the same policy on a port named http-tunnel
+# (the sidecars would read it as HTTP and answer a CONNECT themselves) fails, naming the policy and the port.
+helm template connector-gateway "$gw" -n ztd-data -f "$gw/ci/values.yaml" -f "$gw/ci/tunnel-values.yaml" >"$work/gateway/tunnel.yaml"
+expect "a sidecar-owned caller policy on the opaque tunnel port passes" 0 \
+  'NetworkPolicy ztd-data/ztd-connector-gateway-tunnel \(caller-to-gateway\): sidecar' \
+  --manifest tunnel "$work/gateway/tunnel.yaml"
+plant "$work/gateway/tunnel.yaml" "$work/gateway/tunnel-http.yaml" '
+for d in named("Service", "ztd-connector-gateway"):
+    for p in d["spec"]["ports"]:
+        if p["name"] == "tcp-tunnel":
+            p["name"] = "http-tunnel"
+            planted = True'
+expect "the same caller policy on an http-named tunnel port fails" 1 \
+  "ztd-connector-gateway-tunnel: the tunnel's Service ztd-data/ztd-connector-gateway port 8081 is named 'http-tunnel', not a tcp port of the mesh" \
+  --manifest planted "$work/gateway/tunnel-http.yaml"
 
 # 5c. The composed render of each zone (the zone's releases in one namespace): it passes as
 # rendered; a second owner on one path fails; a channel mode rendering a hop out of the mesh fails,

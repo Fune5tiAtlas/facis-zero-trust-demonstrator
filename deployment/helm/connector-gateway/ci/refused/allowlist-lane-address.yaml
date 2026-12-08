@@ -1,15 +1,19 @@
-# The trust-list lane by address is on TCP 443 (edgeHop.port): another port is refused.
-# expect: ingress.peerAllowList.egress: the trust-list lane by address is one rule to one IPv4 /32 without except, on TCP 443
+# The entry has no lane out of the cluster: a trust-list lane by address is refused (zone A's entry reads
+# through its zone gateway's tunnel port, by selector).
+# expect: ingress.peerAllowList.egress: a destination is selectors
+name: ztd-edge
+trustDomain: kind.facis-ztd.local
 egress: {enabled: false}
 ingress:
   enabled: true
   tlsSecret: ztd-edge-tls
-  sourceRanges: [0.0.0.0/0]
+  service: {type: ClusterIP}
   upstream: {name: ztd-participant}
+  behindChannel: {enabled: true}
   peerAllowList:
     enabled: true
     image: {digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
-    zone: a
+    zone: b
     tspaUrl: https://tspa.example/tspa-service/tspa/v1
     framework: facis-ztd.example
     issuerDid: did:web:tspa.example
@@ -18,5 +22,5 @@ ingress:
       MIIBfake
       -----END CERTIFICATE-----
     egress:
-      - to: [{ipBlock: {cidr: 203.0.113.7/32}}]
-        ports: [{protocol: TCP, port: 8443}]
+      - to: [{ipBlock: {cidr: 192.0.2.20/32}}]
+        ports: [{protocol: TCP, port: 443}]
