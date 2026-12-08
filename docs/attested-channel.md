@@ -247,8 +247,9 @@ system's default store. The same signing input with one bit changed, and the sam
 with one bit changed, must each be refused (`Verification failure`). The test counts the signed parts
 the report holds against the parts openssl verified, and fails on a part of another form (another
 algorithm, a certificate in the context or the collateral, a metadata item named but not carried) or
-on a report with no evidence or no signed metadata item.
-It also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
+on a report with no evidence or no signed metadata item. `TestOpenSSLCheckBounds` shows that guard,
+and that a certificate issued by a CA planted in the default CA directory is refused by the chain
+command and accepted without its two flags. It also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
 evidence's signed nonce. It fails, and never skips, when `openssl` is not on `PATH`; the Go image the
 tests run in and the hosted runners have it. What it does not show: that the zones' own attester key
 and metadata verify the same way, since no report of a zone is captured; the stand-in signs in the
@@ -272,7 +273,7 @@ certificate, which names the zone's gateway and chains to the zone CA, and the r
 from its own session. The measurement, under the signed metadata and against TRAIN, says what the
 peer runs; it is public in TRAIN, and a report signed again with a fresh key is accepted (the resealed
 report with nothing removed, below), so it does not on its own tie a report to a zone.
-`TestReportVerifiesFromBoundedInputs` therefore reseals
+Because the evidence's key is anchored by the report alone, `TestReportVerifiesFromBoundedInputs` reseals
 each altered report (its evidence signed again over the altered context with a fresh key placed in
 the collateral) so that the receiver's refusal is the removed part's, not a stale evidence's, and
 checks with the receiver's own `cmcd` that the failed check is the removed part's. The resealed report
@@ -297,7 +298,7 @@ it. Refusals, of a broken signature and of a relayed report, are shown by the wi
 induced on the zones. The report commits to the TLS exporter rather than carrying it, as the
 [specification changes](specifications.md) declare. The row stays pending until the attested channel
 runs on the zones and such a record is committed; its steps in `internal/bdd` are bound once the row
-is marked implemented.
+is marked implemented, and they refuse a record marked as a fixture.
 
 ### The verification result on the wire
 
