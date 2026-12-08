@@ -20,17 +20,13 @@
 # carry ztd.facis.io/connector-route, and only their address fields are excused. ZT-25 governs the
 # mesh; these two hops are outside it. A render in which any route policy carries
 # ztd.facis.io/connector-mode (connector-gateway's channel modes: the Envoy behind or in front of the
-# attested channel) has no such edge hop: nothing in it is excused but the third hop. That third hop,
-# entry-to-trust-list, is an entry's lane to a TRAIN trust list published outside its cluster, declared in
-# a connector-gateway render in any mode (behind the channel too) and only in this shape: the Egress-only
-# NetworkPolicy <name>-trust-list without ztd.facis.io/connector-route (no Connector route: the L7 owner
-# check leaves it alone), one rule, one ipBlock /32 without except, one TCP port 443, selecting exactly
-# the entry's pods (the selector of the same render's entry-to-upstream policy, app.kubernetes.io/name
-# <name>). The composed render of each zone of the attested-channel composition
-# (deployment/helm/ztd/ci/composition/, render_composition of scripts/ci/render-zones.sh) is checked as a
-# zone is, the attested gateway's release as an edge chart and each connector-gateway release beside it
-# with its trust-list hop declared.
-# One administrative entry is declared the same way: in the render of the scenario-hooks chart (and
+# attested channel) has no such edge hop: nothing in it is excused. An entry's lane to its TRAIN trust list
+# is selectors only (zone A's entry reads through its zone gateway's tunnel port, inside the attested
+# channel), so no third hop is declared: an address in it fails as any other. The composed render of each
+# zone of the attested-channel composition (deployment/helm/ztd/ci/composition/, render_composition of
+# scripts/ci/render-zones.sh) is checked as a zone is, the attested gateway's release as an edge chart and
+# every other release beside it, the connector-gateway releases included, with no excuse.
+# One administrative entry is declared as the two edge hops are: in the render of the scenario-hooks chart (and
 # with --admin-manifest), the runner's public port admits only ORCE's egress range(s), and the two
 # policies that say so carry ztd.facis.io/admin-entry: scenario-hooks. Only their address fields are
 # excused, and only in the exact shape the chart renders: the NetworkPolicy's single ingress rule
@@ -127,61 +123,13 @@ def walk(node, path, found):
         if a:
             found.append(f"address {a} at {path.rstrip('.')}")
 def hop_of(d):
-    if trust_list_fields(d):
-        return "entry-to-trust-list"
     return ((d.get("metadata") or {}).get("annotations") or {}).get("ztd.facis.io/connector-hop")
-# The selectors of the entries in the file being scanned (the podSelector of each entry-to-upstream
-# policy): an entry-to-trust-list lane must select exactly one of them.
-entry_selectors = []
-# Never the public entry's address: this network, loopback, link-local, multicast, reserved, and the private
-# ranges, where the cluster's own Service and pod addresses are (connector-gateway's gateway.trustListHop).
-TRUST_LIST_NEVER = ("0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
-                    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
-def trust_list_fields(d):
-    """The address findings of an entry's trust-list lane (entry-to-trust-list), and only those; empty
-    unless this scan declares that hop (EDGE_HOPS=1 or TRUST_LIST_HOP=1, in any mode) and the policy has
-    exactly the shape connector-gateway renders for it with one address: an Egress-only NetworkPolicy
-    <name>-trust-list without a Connector route, one rule to one ipBlock /32 (no except) on TCP 443,
-    selecting an entry of the same render, its address neither unroutable nor private (the chart refuses
-    both at install, where the address is given)."""
-    if os.environ.get("EDGE_HOPS") != "1" and os.environ.get("TRUST_LIST_HOP") != "1":
-        return set()
-    meta = d.get("metadata") or {}
-    ann, spec, name = meta.get("annotations") or {}, d.get("spec") or {}, str(meta.get("name") or "")
-    if not (d.get("kind") == "NetworkPolicy" and name.endswith("-trust-list") and isinstance(ann, dict)
-            and "ztd.facis.io/connector-route" not in ann and "ztd.facis.io/connector-hop" not in ann
-            and isinstance(spec, dict) and set(spec) == {"podSelector", "policyTypes", "egress"}
-            and spec["policyTypes"] == ["Egress"]):
-        return set()
-    entry = {"matchLabels": {"app.kubernetes.io/name": name.removesuffix("-trust-list")}}
-    if spec["podSelector"] != entry or entry not in entry_selectors:
-        return set()
-    eg = spec["egress"]
-    if not (isinstance(eg, list) and len(eg) == 1 and isinstance(eg[0], dict) and set(eg[0]) == {"to", "ports"}
-            and eg[0]["ports"] == [{"protocol": "TCP", "port": 443}]):
-        return set()
-    to = eg[0]["to"]
-    if not (isinstance(to, list) and len(to) == 1 and isinstance(to[0], dict) and set(to[0]) == {"ipBlock"}
-            and isinstance(to[0]["ipBlock"], dict) and set(to[0]["ipBlock"]) == {"cidr"}):
-        return set()
-    cidr = to[0]["ipBlock"]["cidr"]
-    try:
-        if not (isinstance(cidr, str) and cidr.endswith("/32") and ipaddress.IPv4Network(cidr)):
-            return set()
-    except ValueError:
-        return set()
-    if any(ipaddress.IPv4Network(cidr).subnet_of(ipaddress.IPv4Network(n)) for n in TRUST_LIST_NEVER):
-        return set()
-    return {"key ipBlock at spec.egress.0.to.0.ipBlock", f"address {cidr} at spec.egress.0.to.0.ipBlock.cidr"}
 def edge_fields(d, channel=False):
     """The address findings a gateway edge hop may carry, and only those; empty unless this scan is
     of a gateway chart's own render (connector-gateway or atls-gateway, EDGE_HOPS=1) in a direct mode
     (channel false: no route policy of the file carries ztd.facis.io/connector-mode) and the policy
     has exactly the shape those charts render for that hop (ZT-25 covers the mesh; these two hops
     leave it)."""
-    trust_list = trust_list_fields(d)
-    if trust_list:
-        return trust_list
     if os.environ.get("EDGE_HOPS") != "1" or channel:
         return set()
     ann = (d.get("metadata") or {}).get("annotations") or {}
@@ -279,8 +227,6 @@ for f in files:
         continue
     channel = any(isinstance(d, dict) and ((d.get("metadata") or {}).get("annotations") or {}).get("ztd.facis.io/connector-mode")
                   for d in docs)
-    entry_selectors[:] = [(d.get("spec") or {}).get("podSelector") for d in docs
-                          if isinstance(d, dict) and d.get("kind") == "NetworkPolicy" and hop_of(d) == "entry-to-upstream"]
     for d in docs:
         if not isinstance(d, dict) or d.get("kind") not in KINDS:
             continue
@@ -335,30 +281,18 @@ for zone in "${zones[@]}" ${compositions[@]+"${compositions[@]}"}; do
     failures=$((failures + 1)); continue
   fi
   # The attested-channel gateway release, when the zone installs it, is the one zone render whose two
-  # edge hops may name an address (as the chart's own scan below declares them); a connector-gateway
-  # release of the composition may declare its entry's trust-list lane (entry-to-trust-list) and nothing
-  # else; every other release is scanned with no excuse.
-  entry_releases=" "
-  if [ "$render" = render_composition ]; then
-    while read -r chart release _; do
-      [ "$chart" = connector-gateway ] && entry_releases+="$release "
-    done < <(composition_releases "$zone")
-  fi
-  mesh_files=() gateway_files=() entry_files=()
+  # edge hops may name an address (as the chart's own scan below declares them); every other release is
+  # scanned with no excuse.
+  mesh_files=() gateway_files=()
   for f in "${render_files[@]}"; do
     case $f in
       */ztd-atls-gateway.yaml) gateway_files+=("$f") ;;
-      *) case $entry_releases in *" $(basename "$f" .yaml) "*) entry_files+=("$f") ;; *) mesh_files+=("$f") ;; esac ;;
+      *) mesh_files+=("$f") ;;
     esac
   done
   out=$(EDGE_HOPS= scan "$label" "${mesh_files[@]}"); rc=$?
   grep -E '^(FAIL|EDGE)' <<<"$out"
   summary=$(tail -1 <<<"$out")
-  if [ ${#entry_files[@]} -gt 0 ]; then
-    entry=$(EDGE_HOPS="" TRUST_LIST_HOP=1 scan "$label" "${entry_files[@]}") || rc=1
-    grep -E '^(FAIL|EDGE)' <<<"$entry"
-    summary="$summary, $(tail -1 <<<"$entry") of the Connector's gateways"
-  fi
   if [ ${#gateway_files[@]} -gt 0 ]; then
     gw=$(EDGE_HOPS=1 scan "$label" "${gateway_files[@]}") || rc=1
     grep -E '^(FAIL|EDGE)' <<<"$gw"

@@ -2,9 +2,13 @@
 # Cases for check-channel-route.sh: the shipped chart passes; a copy of the chart whose channel route
 # retries on `reset` or twice, or whose peer cluster has no max_connection_duration or no max_connections,
 # fails, naming the render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large
-# num_retries, a too long duration, a max_connections of 128, 1024 or 0 fails, and a render in a direct mode
-# is not checked; both directions' Connector gateways of the composition pass and both entries behind
-# the channel are reported as not in the channel mode. The composition's three-part sibling of another chart (the Participant) is left out,
+# num_retries, a too long duration, a max_connections of 128, 1024 or 0, or a TLS to the entry that is not
+# 1.3 only fails, and a render in a direct mode is not checked; a trust-list tunnel route that ends the
+# tunnel, targets another cluster, rewrites, matches no or more than one exact authority, is of the default
+# priority, or whose high-priority pool is not capped fails on a zone gateway, and one that does not end the tunnel, ends it at the TSPA's API Service or port, at a cluster of
+# two endpoints, without the allow list, or matches two authorities fails on an entry behind the channel,
+# whose listener must accept TLS 1.3 only; a tunnel route outside the channel modes fails; both
+# directions' Connector gateways and both entries behind the channel of the composition pass. The composition's three-part sibling of another chart (the Participant) is left out,
 # and a sibling naming a chart that does not exist fails the check and render_composition of
 # scripts/ci/render-zones.sh. Every input is written to a temporary directory.
 set -euo pipefail
@@ -47,12 +51,15 @@ PY
 }
 
 # 1. The shipped chart and the composition's releases.
-expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries, max_connection_duration and max_connections hold'
-# Both directions' Connector gateways: zone A's (A -> B) and zone B's (B -> A) in the channel mode pass;
-# the entries behind the channel (zone A's for B -> A, zone B's for A -> B) are not in the channel mode.
+expect "the shipped chart passes" 0 'ci/channel-values.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route hold'
+# Both directions' Connector gateways: zone A's (A -> B, with the trust-list tunnel) and zone B's (B -> A)
+# in the channel mode pass; the entries behind the channel (zone A's for B -> A, reading through the
+# tunnel, and zone B's for A -> B, ending it) pass as such.
 for line in 'composition/zone-a\.ztd-connector-gateway\.yaml: channel mode, retry_on' \
-  'composition/zone-b\.ztd-connector-gateway\.yaml: channel mode, retry_on, num_retries, max_connection_duration and max_connections hold' \
-  'composition/zone-a\.ztd-edge\.yaml: not in the channel mode' 'composition/zone-b\.ztd-edge\.yaml: not in the channel mode'; do
+  'composition/zone-b\.ztd-connector-gateway\.yaml: channel mode, retry_on, num_retries, max_connection_duration, max_connections, TLS 1.3 and the tunnel route hold' \
+  'composition/zone-a\.ztd-edge\.yaml: behind the channel, TLS 1.3 and the tunnel.s end hold' \
+  'composition/zone-b\.ztd-edge\.yaml: behind the channel, TLS 1.3 and the tunnel.s end hold' \
+  'ci/tunnel-values\.yaml: channel mode' 'ci/entry-tunnel-values\.yaml: behind the channel'; do
   if grep -qE -- "$line" "$work/log"; then echo "ok    the composition reports /$line/"
   else fail "the composition reports /$line/" "not in the output"; fi
 done
@@ -104,6 +111,66 @@ done
 cp "$work/channel.yaml" "$work/high.yaml"
 mutate "$work/high.yaml" 's.replace("priority: DEFAULT, max_connections", "priority: HIGH, max_connections")'
 expect "a cap of the high priority only fails" 1 'FAIL planted: .*no max_connections of the default priority' --manifest planted "$work/high.yaml"
+cp "$work/channel.yaml" "$work/tls12.yaml"
+mutate "$work/tls12.yaml" 's.replace(", tls_maximum_protocol_version: TLSv1_3}", "}")'
+expect "a channel-mode TLS without a 1.3 maximum fails" 1 "FAIL planted: .*not TLS 1.3 only .*maximum None" --manifest planted "$work/tls12.yaml"
+
+# 4b. The trust-list tunnel on the zone gateway (ci/tunnel-values.yaml), one fault each.
+helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/tunnel-values.yaml" >"$work/tunnel.yaml"
+expect "the tunnel render passes" 0 'tunnel: channel mode, .*the tunnel route hold' --manifest tunnel "$work/tunnel.yaml"
+plant() { # <case> <file> <python expression on s> <pattern>
+  cp "$work/$2.yaml" "$work/planted.yaml"
+  mutate "$work/planted.yaml" "$3"
+  expect "$1" 1 "FAIL planted: .*$4" --manifest planted "$work/planted.yaml"
+}
+plant "a zone gateway's tunnel route that ends the tunnel fails" tunnel \
+  's.replace("route: {cluster: peer, timeout: 0s, priority: HIGH}", "route: {cluster: peer, timeout: 0s, priority: HIGH, upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]}")' \
+  'ends the tunnel \(connect_config\)'
+plant "a zone gateway's tunnel route to another cluster fails" tunnel \
+  's.replace("route: {cluster: peer, timeout: 0s, priority: HIGH}", "route: {cluster: other, timeout: 0s, priority: HIGH}")' "targets 'other', not peer"
+plant "a zone gateway's tunnel route that rewrites the authority fails" tunnel \
+  's.replace("route: {cluster: peer, timeout: 0s, priority: HIGH}", "route: {cluster: peer, timeout: 0s, priority: HIGH, host_rewrite_literal: other.example}")' \
+  'rewrites \(host_rewrite_literal\)'
+plant "a zone gateway's tunnel route for two authorities fails" tunnel \
+  's.replace("headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}]", "headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}, {name: \":authority\", string_match: {exact: \"other.example:443\"}}]")' \
+  'does not match exactly one authority'
+plant "a zone gateway's tunnel route for an authority prefix fails" tunnel \
+  's.replace("string_match: {exact: \"tspa.example:443\"}", "string_match: {prefix: \"tspa\"}")' 'does not match exactly one authority'
+plant "a zone gateway's tunnel route for any authority fails" tunnel \
+  's.replace("headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}]", "headers: []")' 'does not match exactly one authority'
+plant "a zone gateway's tunnel route of the default priority fails" tunnel \
+  's.replace("route: {cluster: peer, timeout: 0s, priority: HIGH}", "route: {cluster: peer, timeout: 0s}")' \
+  "is not of the high priority \\(DEFAULT\\)"
+plant "a zone gateway without a cap on the tunnels' pool fails" tunnel \
+  's.replace("              - {priority: HIGH, max_connections: 1}\n", "")' 'no max_connections of the high priority'
+plant "a tunnel route outside the channel modes fails" tunnel \
+  's.replace("ztd.facis.io/connector-mode: channel", "ztd.facis.io/connector-mode: direct")' 'outside the channel modes'
+
+# 4c. The end of the tunnel on the entry behind the channel (ci/entry-tunnel-values.yaml), one fault each.
+helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/entry-tunnel-values.yaml" >"$work/entry.yaml"
+expect "the entry's tunnel render passes" 0 'entry: behind the channel, TLS 1.3 and the tunnel.s end hold' --manifest entry "$work/entry.yaml"
+plant "an entry's tunnel route that does not end the tunnel fails" entry \
+  's.replace("upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]", "upgrade_configs: [{upgrade_type: CONNECT}]")' \
+  'does not end the tunnel \(no connect_config\)'
+plant "an entry's tunnel ending at the TSPA's API Service fails" entry \
+  's.replace("tspa-public.ztd-train.svc.cluster.local", "tspa.ztd-train.svc.cluster.local")' "ends at the TSPA's API"
+plant "an entry's tunnel ending on the TSPA's API port fails" entry \
+  's.replace("tspa-public.ztd-train.svc.cluster.local\", port_value: 443", "tspa-public.ztd-train.svc.cluster.local\", port_value: 16003")' \
+  "ends at the TSPA's API"
+plant "an entry's tunnel ending at a cluster of two endpoints fails" entry \
+  's.replace("                  - endpoint: {address: {socket_address: {address: \"tspa-public.ztd-train.svc.cluster.local\", port_value: 443}}}\n", "                  - endpoint: {address: {socket_address: {address: \"tspa-public.ztd-train.svc.cluster.local\", port_value: 443}}}\n                  - endpoint: {address: {socket_address: {address: \"other.example\", port_value: 443}}}\n")' \
+  'no fixed cluster of one endpoint'
+plant "an entry's tunnel without the allow list's check fails" entry \
+  's.replace("- name: envoy.filters.http.ext_authz", "- name: envoy.filters.http.other")' 'without the allow list'
+plant "an entry's tunnel without a required client certificate fails" entry \
+  's.replace("require_client_certificate: true", "require_client_certificate: false")' 'without the allow list'
+plant "an entry's tunnel route for two authorities fails" entry \
+  's.replace("headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}]", "headers: [{name: \":authority\", string_match: {exact: \"tspa.example:443\"}}, {name: \":authority\", string_match: {exact: \"other.example:443\"}}]")' \
+  'does not match exactly one authority'
+plant "an entry behind the channel accepting TLS 1.2 fails" entry \
+  's.replace("tls_params: {tls_minimum_protocol_version: TLSv1_3}", "tls_params: {tls_minimum_protocol_version: TLSv1_2}")' \
+  'accepts TLS below 1.3 behind the channel'
+
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
 expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
 expect "a missing argument is refused" 2 'usage' --manifest
@@ -112,7 +179,7 @@ expect "a missing argument is refused" 2 'usage' --manifest
 # a Connector gateway and is not rendered with this chart. A sibling naming a chart that does not exist
 # stops both this check and the composed render: a copy of the two scripts in a temporary repository
 # whose composition folder holds such a sibling (its charts link to this repository's).
-expect "a sibling of another chart is left out" 0 'composition/zone-b\.ztd-edge\.yaml: not in the channel mode'
+expect "a sibling of another chart is left out" 0 'composition/zone-b\.ztd-edge\.yaml: behind the channel'
 if grep -q 'application-service' "$work/log"; then fail "a sibling of another chart is left out" "the Participant was rendered as a Connector gateway"; fi
 fake=$work/repo
 mkdir -p "$fake/scripts/ci" "$fake/deployment/helm"

@@ -45,6 +45,9 @@
 #     over the name: tcp-x with appProtocol https is not a tcp port; UDP never). An upstream Service missing
 #     from a zone's composed render fails; missing from any other rendering (a gateway chart's own CI
 #     render, --manifest) it is reported as a SKIP line, not checked, and does not fail;
+#   - a trust-list tunnel policy (a NetworkPolicy of a route tunnel:<peer>, connector-gateway's egress.tunnel)
+#     whose port the Service of its pods does not carry as a tcp port, read as above (the sidecars answer a
+#     CONNECT on an HTTP port themselves); a missing Service fails a composed render and is a SKIP elsewhere;
 #   - in a rendering that holds the attested gateway's release (ztd-atls-gateway): an entry behind the
 #     channel whose channel-to-entry principal is not the account of the attested ingress pods of its
 #     namespace (Deployment or DaemonSet; none at all fails too) or, in a zone's composed render, not in
@@ -310,6 +313,35 @@ for release, name, kind, ns, a, spec in routes:
                         print(f"FAIL {label}: {release} {name}: the upstream Service {ns}/{upstream} port {sp.get('port')} "
                               f"is named {pname!r}{noted}, not a {want} port of the mesh")
                         bad += 1
+# The trust-list tunnel port (connector-gateway's egress.tunnel, route tunnel:<peer>): its caller policy is
+# owned by the sidecar on a port the sidecars carry as opaque TCP. On a port they read as HTTP they answer
+# a CONNECT themselves, with no route: the Service of the gateway's pods (app.kubernetes.io/name of the
+# NetworkPolicy's podSelector) must carry the policy's port as a tcp port, read as for the upstream above.
+for release, name, kind, ns, a, spec in routes:
+    if kind != "NetworkPolicy" or not str(a.get("ztd.facis.io/connector-route") or "").startswith("tunnel:"):
+        continue
+    gw = (((spec.get("podSelector") or {}).get("matchLabels")) or {}).get("app.kubernetes.io/name")
+    found = [v for v in services if (v.get("metadata") or {}).get("name") == gw and (v.get("metadata") or {}).get("namespace") == ns]
+    if not found:
+        if RENDER == "composition":
+            print(f"FAIL {label}: {release} {name}: the tunnel's Service {ns}/{gw} is not in the composed render")
+            bad += 1
+        else:
+            print(f"SKIP {label}: {release} {name}: the tunnel's Service {ns}/{gw} is not in the rendering")
+        continue
+    for rule in spec.get("ingress") or []:
+        for pp in (rule or {}).get("ports") or []:
+            port = str((pp or {}).get("port"))
+            match = [sp for sp in ((found[0].get("spec") or {}).get("ports") or [])
+                     if isinstance(sp, dict) and str(sp.get("targetPort", sp.get("port"))) == port]
+            if not match:
+                print(f"FAIL {label}: {release} {name}: the tunnel's Service {ns}/{gw} has no port to {port}")
+                bad += 1
+            for sp in match:
+                if not opaque("tcp", sp):
+                    print(f"FAIL {label}: {release} {name}: the tunnel's Service {ns}/{gw} port {sp.get('port')} is named "
+                          f"{str(sp.get('name') or '')!r}, not a tcp port of the mesh: the sidecars would answer a CONNECT themselves")
+                    bad += 1
 # The attested channel's two composed hops (the entry's principal and the channel's callers), checked
 # only when the rendering holds the attested gateway's release (ztd-atls-gateway):
 #  (a) an entry behind the channel admits, in its channel-to-entry AuthorizationPolicy, exactly the account
