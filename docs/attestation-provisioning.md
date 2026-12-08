@@ -56,7 +56,8 @@ kept under a private directory the command creates in the temporary directory (`
 `/tmp`; `0700`, a name no one can guess) and then reaches only through an open handle, never by its
 path again: so no other local user reaches the image's files, and none can redirect a write, an
 owner, a mode or a removal outside it, or change the tree that is measured, even where they may
-rename entries of `$TMPDIR` (no sticky bit). The command refuses the directory when it is not what
+rename entries of `$TMPDIR` (no sticky bit); the handle is reached as `/proc/self/fd/N`, so the
+command needs `/proc`. The command refuses the directory when it is not what
 it created at the moment it opens it, and removes it afterwards. Then it hashes the tree
 with CMC's own rootfs measurement (`measure.GetRootfsMeasurement`), unchanged: CMC sets the times to
 the epoch. Nothing else is rewritten. It does not use `tools/measurement-determinism/normalise.sh`.

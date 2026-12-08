@@ -530,7 +530,7 @@ func sharedTmp(t *testing.T) string {
 // Another user renames the command's directory while the archive is read and puts a symbolic link
 // to a directory of theirs in its place: every write stays in the directory the command created and
 // holds open, the value is the fixed one, and the other directory is left as it was.
-func TestMeasureImageKeepsToItsDirectory(t *testing.T) {
+func TestImageRootfsKeepsToItsDirectory(t *testing.T) {
 	needRoot(t)
 	archive, digest := imageArchive(t, fixtureLayers(), nil)
 	image, err := os.ReadFile(archive)
@@ -608,7 +608,7 @@ func TestMeasureImageKeepsToItsDirectory(t *testing.T) {
 // The command's directory is renamed between its creation and its opening, and its name given to a
 // symbolic link or to another directory: the command refuses before reading the archive and leaves
 // both where they are.
-func TestMeasureImageRefusesARenamedDirectory(t *testing.T) {
+func TestImageRootfsRefusesARenamedDirectory(t *testing.T) {
 	archive, digest := imageArchive(t, fixtureLayers(), nil)
 	for name, replace := range map[string]func(t *testing.T, path, outside string){
 		"a symbolic link": func(t *testing.T, path, outside string) {
