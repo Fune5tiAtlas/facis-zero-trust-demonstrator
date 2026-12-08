@@ -23,7 +23,7 @@
 #     the script's bound (an address as one number, extra decimals or an exponent holding an address's
 #     digits, -0, 1E2): a FAIL line naming the field, and neither the line nor the digits in the
 #     written files;
-#   - spellings jq reads as a plain integer within the bound (7.72e2, 0.772e3, 1e0): the line written
+#   - spellings jq reads as a plain integer within the bound (7.72e2, 0.772e3, +772, 0772, 1e0): the line written
 #     with those plain digits;
 #   - the matching pair's numbers written as bare digits;
 #   - a jq that rounds a long number (here a stand-in reporting no 1.x version): exit 64 naming the
@@ -286,7 +286,7 @@ done <<'CASES'
 CASES
 
 # Spellings jq reads as a plain integer within the bound: the line is written, with the plain digits.
-for c in '7.72e2|1e0' '0.772e3|1'; do
+for c in '7.72e2|1e0' '0.772e3|1' '+772|1' '0772|1'; do
   IFS='|' read -r tls count <<<"$c"
   canned plain "$bind" "$bind" "$list" \
     '{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"'"$id_b"'","binding":"'"$other"'","tlsVersion":'"$tls"',"train":{"entryUUID":"00000000-0000-5000-8000-000000000003","trustList":"'"$list"'","expectedCount":'"$count"',"fromCache":false}}'

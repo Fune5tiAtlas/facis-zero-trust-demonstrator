@@ -24,17 +24,20 @@
 # holds an IP address (dotted, also zero-padded or followed by a dot, or a whole address as one
 # decimal or 0x hex number) or a URL with credentials or a query, or a tlsVersion or
 # train.expectedCount that jq gives with a sign, a point or an exponent (772.0, 1E2, -0, a number with
-# more digits than a float holds) or above this script's bound for it (65535; 9999999, below any
-# address written as one 8 to 10 digit number), is not written: it is a FAIL naming
-# the line's number and the field, never the value. A spelling jq reads as a plain integer within the
-# bound (7.72e2, +772, 0772, 1e0) is written as that integer: the text checked is the text written. The number counts the role's JSON lines (the
+# more significant digits than a float holds) or above this script's bound for it (65535; 9999999,
+# below any address written as one 8 to 10 digit number), is not written: it is a FAIL naming the
+# line's number and the field, never the value. That line number counts the role's JSON lines (the
 # lines of the logs that start with "{" and parse as a JSON object, in the order kubectl prints
-# them), not every line of the logs. Not
-# caught: the shortened IPv4 forms of two or three parts (a.b, a.b.c, also before a port), a hex
-# address without 0x, a token in a URL's path or fragment, and an address spelled with non-ASCII digits
-# or with characters between its parts. Needs kubectl, a jq that keeps a long number's text as the log
-# wrote it (jq 1.7 and later do; the script refuses a jq that rounds it, as jq 1.6 does), python3 with
-# PyYAML.
+# them), not every line of the logs. A spelling jq reads as a plain integer within the bound (7.72e2,
+# +772, 0772, 1e0) is written as that integer: the text checked is the text written. Not caught: the
+# shortened IPv4 forms of two or three parts (a.b, a.b.c, also before a port), a hex address without
+# 0x, a token in a URL's path or fragment, and an address spelled with non-ASCII digits or with
+# characters between its parts. Needs kubectl, a jq that keeps a long number's text as the log wrote
+# it (jq 1.7 and later do; the script refuses a jq that rounds it, as jq 1.6 does), python3 with
+# PyYAML. Only jq itself is supported: another implementation that keeps a long number's text
+# (gojq, for one) is not refused, writes the record's keys in another order and is stricter on some
+# number spellings. The check for a rounding jq tests jq's output of one long number, not every
+# operation.
 # Exit status: the number of failed checks; 64 on a usage error, before any request.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
