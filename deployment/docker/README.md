@@ -12,8 +12,8 @@ rebuilds the same upstream gosu source with the patched Go toolchain. `proxy-run
 upstream Istio 1.31.5 binaries and keeps the APT packages pinned; selecting it for a workload does not update its control plane.
 
 The proxy's `vex.json` attributes nine alerts to their actual fixed release: four historical ones and
-the five of the security bulletin that 1.31.5 answers, whose fixes reached the main branch after the
-release was cut. It matches only the exact upstream Go module pseudo-version for release 1.31.5, not
+five of the seven advisories of the security bulletin that 1.31.5 answers, the High ones, whose fixes
+reached the main branch after the release was cut (the two Medium ones are below the scan's threshold). It matches only the exact upstream Go module pseudo-version for release 1.31.5, not
 all Istio versions or any image directory. The source revision matches the upstream release tag and
 `pilot-agent version`.
 Each statement links the upstream fixed-version advisory. CI displays suppressed findings; other
