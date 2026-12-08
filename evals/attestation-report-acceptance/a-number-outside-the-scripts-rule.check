@@ -18,9 +18,30 @@ bad() {
   grep -q 'established' "$w/out/decisions-a-egress.jsonl" 2>/dev/null && fail "$label: the line was written"
   ok "$label -> exit $rc, FAIL names $field, line not written"
 }
-for v in -772 772.0 7.72e2 77.2E1 772e0 65536 100000; do bad tlsVersion "s/\"tlsVersion\":772/\"tlsVersion\":$v/" "\"tlsVersion\":$v"; done
-for v in -1 1.0 1e0 1E0 10000000; do bad expectedCount "s/\"expectedCount\":1,/\"expectedCount\":$v,/" "\"expectedCount\":$v,"; done
+for v in -772 -0 772.0 1E2 65536 100000 18446744073709551616 100000000000000000000000; do bad tlsVersion "s/\"tlsVersion\":772/\"tlsVersion\":$v/" "\"tlsVersion\":$v"; done
+for v in -1 -0 1.0 1E2 10000000 100000000000000000000000; do bad expectedCount "s/\"expectedCount\":1,/\"expectedCount\":$v,/" "\"expectedCount\":$v,"; done
 [ "$bad_n" = 0 ] || exit 1
+# a spelling jq reads as a plain integer within the bound is written as that integer
+n=0
+for v in 7.72e2 77.2E1 772e0; do
+  n=$((n+1)); w=$T/pl$n; zone_world "$w"
+  est "$TD_B" "$BIND" | sed "s/\"tlsVersion\":772/\"tlsVersion\":$v/" >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+  grep -q "\"tlsVersion\":$v" "$w/logs/eval-a-egress.log" || die "$v: the test input was not built"
+  zone_run "$w"; rc=$(cat "$w/rc")
+  [ "$rc" = 0 ] || die "tlsVersion $v: exit $rc, expected it written as 772: $(tail -4 "$w/out/verdict.txt" 2>&1)"
+  grep -q '"tlsVersion":772[,}]' "$w/out/decisions-a-egress.jsonl" || die "tlsVersion $v: not written as 772: $(cat "$w/out/decisions-a-egress.jsonl" 2>&1 | head -3)"
+  grep -q "$v" "$w/out/decisions-a-egress.jsonl" && die "tlsVersion $v: the spelling reached the record"
+  ok "tlsVersion $v written as 772"
+done
+for v in 1e0 1E0 0.1e1; do
+  n=$((n+1)); w=$T/pl$n; zone_world "$w"
+  est "$TD_B" "$BIND" | sed "s/\"expectedCount\":1,/\"expectedCount\":$v,/" >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+  grep -q "\"expectedCount\":$v," "$w/logs/eval-a-egress.log" || die "$v: the test input was not built"
+  zone_run "$w"; rc=$(cat "$w/rc")
+  [ "$rc" = 0 ] || die "expectedCount $v: exit $rc, expected it written as 1: $(tail -4 "$w/out/verdict.txt" 2>&1)"
+  grep -q '"expectedCount":1[,}]' "$w/out/decisions-a-egress.jsonl" || die "expectedCount $v: not written as 1: $(cat "$w/out/decisions-a-egress.jsonl" 2>&1 | head -3)"
+  ok "expectedCount $v written as 1"
+done
 # the bounds themselves are accepted
 w=$T/ok; zone_world "$w"
 est "$TD_B" "$BIND" | sed 's/"tlsVersion":772/"tlsVersion":65535/; s/"expectedCount":1,/"expectedCount":9999999,/' >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
