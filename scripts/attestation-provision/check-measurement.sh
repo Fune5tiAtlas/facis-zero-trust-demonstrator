@@ -47,7 +47,9 @@ component=atls-gateway
 # The gateway image digests the zones pinned before the image was measured: with them, and only with
 # them, a zone may still publish the declared mock value. The first is the image of the candidate
 # when the check was added; the second the image the channel in both directions pins. No digest is
-# ever added here for an image built after the check: such an image is measured.
+# ever added here for an image built after the check: such an image is measured. The allowance has no
+# end date and covers every zone, so it is removed in the change that pins the first measured gateway
+# image: that change empties this list, and from then on the mock value fails in every zone.
 pinned_before_measurement=(
 	sha256:a23205b9d5d35bce0e1eba09bc4d63f740836186a52c620592e460da43b280bd
 	sha256:fcf37c4962cc013269accd887fe6a39a6f9021490966c5e3a79997b65117b0cd
@@ -80,9 +82,12 @@ print("" if v is None or isinstance(v, (dict, list)) else v)
 PY
 }
 
-# same ZONE FIELD GOT WANT: one comparison, named by zone and field.
+# same ZONE FIELD GOT WANT: one comparison, named by zone and field. An empty side fails: a key that
+# is missing, or a file field could not read (its error is not seen inside $(...)), is never a match.
 same() {
-	if [ "$3" = "$4" ]; then pass "$1: $2"; else fail "$1: $2 is ${3:-<none>}, want ${4:-<none>}"; fi
+	if [ -z "$3" ] || [ -z "$4" ]; then
+		fail "$1: $2 is ${3:-<none>}, want ${4:-<none>} (an empty value never matches)"
+	elif [ "$3" = "$4" ]; then pass "$1: $2"; else fail "$1: $2 is $3, want $4"; fi
 }
 
 # measure IMAGE DIGEST: the rootfs digest of the image, from the registry.
@@ -117,7 +122,8 @@ for config in "$root"/deployment/attestation/*.json; do
 	"$provision" record --zone "$config" --component "$component" --image "$repository@$digest" \
 		--identity check --commit 0000000 >"$work/$zone/record.json"
 	same "$zone" "record image" "$(field "$record" image)" "$repository@$digest"
-	same "$zone" "record zone and component" "$(field "$record" zone)/$(field "$record" component)" "$zone/$component"
+	same "$zone" "record zone" "$(field "$record" zone)" "$zone"
+	same "$zone" "record component" "$(field "$record" component)" "$component"
 	same "$zone" "record rootfsSha256" "$(field "$record" measurement rootfsSha256)" "$rootfs"
 	same "$zone" "record configSha256" "$(field "$record" measurement configSha256)" "$(field "$work/$zone/record.json" measurement configSha256)"
 	same "$zone" "record value (template hash)" "$(field "$record" measurement value)" "$(field "$work/$zone/expected.json" template_hashes "$component")"

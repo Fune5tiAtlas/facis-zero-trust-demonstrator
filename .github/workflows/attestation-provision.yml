@@ -56,6 +56,9 @@ jobs:
       - name: The signing step's cases
         run: scripts/attestation-provision/sign_test.sh
 
+      - name: The measurement check's cases
+        run: scripts/attestation-provision/check-measurement_test.sh
+
       - name: Provision every zone from Git and check the evidence
         run: scripts/attestation-provision/prove.sh --out "$RUNNER_TEMP/evidence"
 
