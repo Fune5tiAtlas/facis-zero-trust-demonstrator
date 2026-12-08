@@ -648,7 +648,14 @@ expect() { # expect LABEL WANT-STATUS WANT-VALUE STEP ID GEN [VALUE]
   code=$(hook "$@")
   if [ "$code" = "$ws" ] && [ "$(value)" = "$wv" ]; then pass "$label: $code $(value)"; else fail "$label: $code $(tr -d '\n' < "$work/answer.json" 2>/dev/null | head -c 300)"; fi
 }
-resource_requests() { kubectl -n "$data" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null | grep -c '"demo"\|/demo' || true; }
+# resource_requests: the protected resource's request records (served or refused); ERR when its log
+# cannot be read, so a failed read never passes as "no request".
+resource_requests() {
+  local log
+  log=$(kubectl -n "$data" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null) || { echo ERR; return; }
+  printf '%s\n' "$log" | grep -c -E 'protected resource request (completed|refused)' || true
+}
+unchanged() { [ "$1" != ERR ] && [ "$(resource_requests)" = "$1" ]; }
 
 step "1 Revoke"
 before=$(resource_requests)
@@ -662,7 +669,7 @@ if [ "$waited" -ge 60 ]; then pass "the wait was real: ${waited}s"; else fail "t
 expect "retire-fixture-token" 200 true retire-fixture-token r5 1 '"participant-reader"'
 expect "verify-revocation" 200 '"revoked"' verify-revocation r6 1
 expect "acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route r7 1
-if [ "$(resource_requests)" = "$before" ]; then pass "no request reached the protected resource during the revoke"; else fail "the resource saw requests during the revoke"; fi
+if unchanged "$before"; then pass "no request reached the protected resource during the revoke ($before records before and after)"; else fail "the resource saw requests during the revoke, or its log could not be read ($before -> $(resource_requests))"; fi
 
 step "2 Reset"
 expect "publish-status 0" 200 0 publish-status s1 2 0
@@ -674,14 +681,46 @@ if [ "$code" = 200 ] && [ "$(jq -r '.value.state + " " + (.value.history | lengt
 expect "observe-bootstrap" 200 '"ready"' observe-bootstrap s6 2
 code=$(hook acquire-route s7 2)
 if [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ]; then pass "acquire-route activated after the reset"; else fail "acquire-route after reset: $code $(head -c 300 "$work/answer.json")"; fi
+# The positive control of the resource's request counter the refusals rely on: an admitted caller's
+# request without a token is refused by the resource (401) and recorded. A protected request through the
+# Participant needs the guard's token substitution, which this composition does not install; the journey
+# after the reset is shown by observe-bootstrap and acquire-route above.
+before=$(resource_requests)
+code=$(ccurl "$data" operator "$work/demo.http" -X POST -H 'Content-Type: application/json' \
+  --data '{"resource":"sample-report","action":"read","requestId":"counter-control"}' "http://ztd-protected-resource:8080/demo")
+after=$(resource_requests)
+if [ "$code" = 401 ] && [ "$before" != ERR ] && [ "$after" != ERR ] && [ "$after" -gt "$before" ]; then
+  pass "the resource's request counter moves: a tokenless request from an admitted caller is refused (401) and recorded ($before -> $after)"
+else
+  fail "counter control: $code, resource records $before -> $after"
+fi
 
 step "3 Refusals"
 code=$(hook read-status x1 3 "" "") ; [ "$code" = 401 ] && pass "no bearer: 401" || fail "no bearer: $code"
 code=$(hook read-status x2 3 "" "wrong-$(hex 24)") ; [ "$code" = 401 ] && pass "wrong bearer: 401" || fail "wrong bearer: $code"
-if openssl s_client -connect 127.0.0.1:18443 -tls1_2 -servername localhost </dev/null > "$out/tls12.txt" 2>&1; then fail "a TLS 1.2 handshake succeeded"; else pass "TLS 1.2 refused"; fi
+if openssl s_client -connect 127.0.0.1:18443 -tls1_2 -servername localhost </dev/null > "$out/tls12.txt" 2>&1; then
+  fail "a TLS 1.2 handshake succeeded"
+elif grep -q -i 'protocol version' "$out/tls12.txt"; then
+  pass "TLS 1.2 refused with a protocol-version alert"
+else
+  fail "TLS 1.2 failed, but not with a protocol-version alert: $(grep -i -m1 error "$out/tls12.txt")"
+fi
 runner_ip=$(kubectl -n "$data" get pod -l app.kubernetes.io/name=scenario-hooks -o jsonpath='{.items[0].status.podIP}')
-kubectl -n "$data" exec intruder -c curl -- curl -sk -m 10 -o /dev/null -w '%{http_code}' -X POST "https://$runner_ip:8443/steps/read-status" > "$work/intruder.txt" 2>/dev/null || true
-if [ "$(cat "$work/intruder.txt")" = 000 ]; then pass "a $data pod outside the source range is refused at the runner's port by its sidecar"; else fail "the intruder reached the runner: $(cat "$work/intruder.txt")"; fi
+# The intruder is outside the runner's source ranges. Either the runner's NetworkPolicy drops it before
+# TCP (no connection, a timeout: here, with no plane lane selecting the runner), or, where a plane lane
+# admits the connection (as on a zone), the runner's sidecar closes it before TLS. Either is a refusal;
+# an HTTP status or a TLS handshake is not.
+rc=0
+kubectl -n "$data" exec intruder -c curl -- curl -sk -m 10 -o /dev/null -w '%{http_code} %{time_connect}' -X POST \
+  "https://$runner_ip:8443/steps/read-status" > "$work/intruder.txt" 2> "$work/intruder.err" || rc=$?
+read -r icode iconnect < "$work/intruder.txt" || true
+if [ "${icode:-}" = 000 ] && [ "$rc" = 28 ] && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t == 0)}'; then
+  pass "a $data pod outside the source range: no TCP connection, dropped by the runner's NetworkPolicy (curl timeout)"
+elif [ "${icode:-}" = 000 ] && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t > 0)}' && grep -q -i -E 'reset|SSL_ERROR_SYSCALL|unexpected eof|connection was closed' "$work/intruder.err"; then
+  pass "a $data pod outside the source range: TCP accepted, then closed by the runner's sidecar before TLS (connect ${iconnect}s)"
+else
+  fail "intruder at the runner: rc=$rc code=${icode:-} connect=${iconnect:-} $(head -c 200 "$work/intruder.err")"
+fi
 for svc in ztd-participant ztd-protected-resource; do
   code=$(ccurl "$data" operator "$work/reset.http" -X POST "http://$svc:8080/reset")
   [ "$code" = 403 ] && pass "an ordinary caller's POST /reset on $svc: 403" || fail "ordinary caller POST /reset on $svc: $code"
@@ -708,15 +747,49 @@ fi
 code=$(hook read-status x4 1)
 [ "$code" = 409 ] && [ "$(jq -r .error.code "$work/answer.json")" = HOOK-STALE-GENERATION ] && pass "an older generation: 409 HOOK-STALE-GENERATION" || fail "older generation: $code"
 
-step "4 Fail closed without the status list"
+step "4 Fail closed without the status list, and with an invalid one"
+# The route's live token is retired first, so only a new acquisition can answer.
+expect "retire before the status-list checks" 200 true retire-fixture-token z0 4 '"participant-reader"'
 kubectl -n "$mgmt" scale deploy/status-list --replicas=0 >/dev/null
-kubectl -n "$mgmt" wait --for=delete pod -l app.kubernetes.io/name=status-list --timeout=120s >/dev/null 2>&1 || true
+if kubectl -n "$mgmt" wait --for=delete pod -l app.kubernetes.io/name=status-list --timeout=120s >/dev/null 2>&1; then
+  pass "the status list is scaled to zero"
+else
+  fail "the status list's pods did not go away"
+fi
 sleep 65
 before=$(resource_requests)
-code=$(hook acquire-route z1 4)
-outcome=$(jq -r '.value.outcome // .error.code' "$work/answer.json")
-if [ "$outcome" != activated ] && [ "$(resource_requests)" = "$before" ]; then pass "status list gone: acquisition not activated ($code $outcome), resource not reached"; else fail "status list gone: $code $outcome"; fi
+expect "status list gone: acquisition refused, status unavailable" 200 \
+  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route z1 4
+if unchanged "$before"; then pass "status list gone: the resource was not reached"; else fail "status list gone: resource records $before -> $(resource_requests)"; fi
 kubectl -n "$mgmt" scale deploy/status-list --replicas=1 >/dev/null
+kubectl -n "$mgmt" rollout status deploy/status-list --timeout=180s >/dev/null 2>&1 || fail "the status list did not come back"
+# An invalid list: the issuer key rotated and the service pinned to the new version, whose kid the
+# verifiers' issuer keys do not hold. Every reader refuses it; then version 1 is pinned again.
+bao write -f transit/keys/demonstrator-issuer/rotate </dev/null >/dev/null
+if helm upgrade ztd-status-list deployment/helm/status-list -n "$mgmt" --reuse-values --set openbao.keyVersion=2 \
+  --wait --wait-for-jobs --timeout 6m > "$work/upgrade-v2.txt" 2>&1; then
+  pass "the status list upgraded to sign with key version 2 (its init hook and accounts went through an upgrade)"
+else
+  fail "status-list upgrade to key version 2: $(tail -3 "$work/upgrade-v2.txt")"
+fi
+code=$(hook read-status z2 4)
+if [ "$code" = 502 ] && [ "$(jq -r .error.code "$work/answer.json")" = HOOK-STEP-FAILED ] && grep -q 'does not verify' "$work/answer.json"; then
+  pass "invalid list: the runner's read-back refuses it (does not verify)"
+else
+  fail "invalid list read-status: $code $(head -c 300 "$work/answer.json")"
+fi
+expect "retire before the invalid-list acquisition" 200 true retire-fixture-token z3 4 '"participant-reader"'
+sleep 65
+before=$(resource_requests)
+expect "invalid list: acquisition refused, status unavailable" 200 \
+  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route z4 4
+if unchanged "$before"; then pass "invalid list: the resource was not reached"; else fail "invalid list: resource records $before -> $(resource_requests)"; fi
+if helm upgrade ztd-status-list deployment/helm/status-list -n "$mgmt" --reuse-values --set openbao.keyVersion=1 \
+  --wait --wait-for-jobs --timeout 6m > "$work/upgrade-v1.txt" 2>&1; then
+  expect "key version 1 pinned again: the list verifies" 200 0 read-status z5 4
+else
+  fail "status-list upgrade back to key version 1: $(tail -3 "$work/upgrade-v1.txt")"
+fi
 
 step "Records"
 pg_data "SELECT request_id, step, generation, operator, state, status FROM hook_request ORDER BY created_at" hooks > "$out/hook_request.txt" 2>&1 || true
