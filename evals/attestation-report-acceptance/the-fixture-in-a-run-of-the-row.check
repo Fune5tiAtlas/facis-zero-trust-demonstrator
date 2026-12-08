@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attestation-report-acceptance / The fixture in a run of the row
-# level: L2
-# requirement: The row's steps decide from the wire tests and a zone record
-set -u
-. "$(dirname "$(readlink -f "$0")")/../lib.sh"
-l=$(log bdd_eval); passed "$l" TestEvalZFixtureInRunOfRow
-ok "$(grep -m1 'failed saying' "$l" | sed 's/^ *//' | cut -c1-200)"

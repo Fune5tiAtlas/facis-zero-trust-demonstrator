@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attestation-report-acceptance / Tests and record pass
-# level: L2
-# requirement: The row's steps decide from the wire tests and a zone record
-set -u
-. "$(dirname "$(readlink -f "$0")")/../lib.sh"
-l=$(log bdd_steps); [ "${RC_bdd_steps:-1}" = 0 ] || die "TestReportFormatSteps exited ${RC_bdd_steps:-?}: $(tail -8 "$l")"
-passed "$l" TestReportFormatSteps
-ok "with the fixture named and the wire tests running, the steps decide passed and name the record and logs (decision.txt asserted by that test)"

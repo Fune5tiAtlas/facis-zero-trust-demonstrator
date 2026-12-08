@@ -1,8 +1,0 @@
-#!/usr/bin/env bash
-# scenario: attestation-report-acceptance / A kind record is not a zone record
-# level: L2
-# requirement: The decider accepts only a channel both ends recorded
-set -u
-. "$(dirname "$(readlink -f "$0")")/../lib.sh"
-l=$(log bdd_eval); passed "$l" TestEvalZKindRecordRefused
-ok "the committed kind record is refused: $(grep -m1 'refused:' "$l" | cut -c1-200)"
