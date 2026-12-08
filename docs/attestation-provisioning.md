@@ -79,6 +79,10 @@ package's tests show it: two unpackings of one image into
 two directories under two umasks give one value, and the same tree with every owner set to `0:0`
 gives another. They need root, and the workflow runs them with `sudo`.
 
+The measurement runs on Linux only (owners, extended attributes and `/proc`): on other systems, such
+as macOS, the command refuses `rootfs` with exit status 1 and a message that says so, and its other
+subcommands build there unchanged.
+
 **The check.** `scripts/attestation-provision/check-measurement.sh` reads, for each zone, the pinned
 gateway image, `rootfs_sha256` and the TRAIN record
 `deployment/train/measurements/trust.facis.cloud/<zone>/atls-gateway.json`. The record must name
