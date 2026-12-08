@@ -593,7 +593,7 @@
       "then": "it emits a machine-readable error containing a useful human-readable diagnostic and closes the TLS connection AND no application-layer communication continues after the error.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
+      "status": "implemented",
       "cluster": false
     },
     {
