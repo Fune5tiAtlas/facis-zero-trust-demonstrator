@@ -59,7 +59,7 @@ clusters of the by-name proofs were given to match:
 | kube-proxy | none: Cilium replaces it (`kube-proxy-replacement=true`) | none (`kubeProxyMode: none`), `kubeProxyReplacement=true` |
 | where a pod's packet to a Service is translated | on its way out of the pod (`bpf-lb-sock=false`, `bpf-lb-sock-hostns-only=true`) | the same two values (`socketLB.hostNamespaceOnly=true`) |
 | `routing-mode`, `enable-l7-proxy`, `enable-policy` | `tunnel`, `true`, `default` | the same (`by-name/cilium-config.txt`) |
-| cluster DNS | Service port 53, the pods listen on 8053 | the same: CoreDNS moved to 8053 behind the Service's 53 |
+| cluster DNS | Service port 53, the pods listen on 8053 | the same over UDP: CoreDNS moved to 8053 behind the Service's 53. Over TCP the Service still pointed at the pods' 53 in these runs, found and corrected afterwards ([lane cases record](../policy-puller-lane-cases-kind-2026-12-07/README.md#found-on-the-way)) |
 | Cilium | 1.19.6, the provider's build | the upstream chart: 1.20.2 (the repository's pin) and 1.19.6 |
 
 The DNS port matters to the lane. Cilium translates the Service's address to a DNS pod before it

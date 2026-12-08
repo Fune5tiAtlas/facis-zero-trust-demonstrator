@@ -16,7 +16,7 @@
 # re-installed without the package reads Git again with nothing of the package left.
 #
 #   BIN=<dir with kind kubectl oras cosign and the Gatekeeper and Argo CD charts> REPO_URL=<git url> REVISION=<ref> \
-#   [CNI=cilium] scripts/argocd/kind-e2e.sh
+#   [CNI=cilium [LANE_CASES_OUT=<dir>]] scripts/argocd/kind-e2e.sh
 #
 # REPO_URL and REVISION are what the cluster's Argo CD fetches; the checkout must be that revision, or
 # the comparison is meaningless. Give REVISION as the full commit, as CI does: an abbreviated one is
@@ -30,7 +30,9 @@
 # 53 - and the installer is given CILIUM=1, as on a zone: the API server as an entity, the registry by
 # its name. In both, pods carrying the puller's labels then show what the puller's lane holds: the
 # registry answers, another host on the same network and port does not - on Cilium from the pod's
-# first request, on kind's CNI once it holds the pod, a moment after the pod starts.
+# first request, on kind's CNI once it holds the pod, a moment after the pod starts. With
+# LANE_CASES_OUT, on Cilium, the cases a zone is given (scripts/argocd/lane-cases.sh) are run here as
+# one more check, once the puller has read the first release: their record goes to that directory.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -105,14 +107,15 @@ if [ "$cni" = cilium ]; then
     --set socketLB.hostNamespaceOnly=true --wait --timeout 10m >/dev/null
   kubectl wait --for=condition=Ready node --all --timeout=180s >/dev/null
   kubectl -n kube-system rollout status deployment/coredns --timeout=5m >/dev/null
-  # The cluster DNS pods on 8053 behind the Service's 53, as on a zone.
+  # The cluster DNS pods on 8053 behind the Service's 53, as on a zone, over UDP and over TCP. The
+  # Service is replaced, not applied: an apply changes only one of its two ports that share 53.
   kubectl -n kube-system get configmap coredns -o json | jq '.data.Corefile |= sub("\\.:53 \\{"; ".:8053 {")' \
     | kubectl apply -f - >/dev/null 2>&1
   kubectl -n kube-system get service kube-dns -o json \
-    | jq '(.spec.ports[] | select(.name == "dns" or .name == "dns-tcp") | .targetPort) = 8053' | kubectl apply -f - >/dev/null 2>&1
+    | jq '(.spec.ports[] | select(.name == "dns" or .name == "dns-tcp") | .targetPort) = 8053' | kubectl replace -f - >/dev/null 2>&1
   kubectl -n kube-system rollout restart deployment/coredns >/dev/null
   kubectl -n kube-system rollout status deployment/coredns --timeout=5m >/dev/null
-  echo "Cilium $CILIUM_CHART_VERSION in place of kube-proxy; cluster DNS: Service $(kubectl -n kube-system get service kube-dns -o jsonpath='{range .spec.ports[?(@.name=="dns")]}{.port} -> pods {.targetPort}{end}')"
+  echo "Cilium $CILIUM_CHART_VERSION in place of kube-proxy; cluster DNS: Service $(kubectl -n kube-system get service kube-dns -o json | jq -r '[.spec.ports[] | select(.name | test("^dns")) | "\(.port)/\(.protocol) -> pods \(.targetPort)"] | join(", ")')"
 fi
 docker rm -f "$reg_name" "$other_name" >/dev/null 2>&1 || true
 docker run -d --name "$reg_name" --network kind -p "$host_reg:5000" "$REGISTRY_IMAGE" >/dev/null
@@ -316,6 +319,17 @@ if all_are 000 $answers; then pass "a pod with the puller's labels does not reac
 answers=$(asks lane-control default "app.kubernetes.io/name=lane-control" "http://$other_name:5000/v2/")
 # shellcheck disable=SC2086
 if all_are 200 $answers; then pass "the other host answers a pod outside the namespace: $answers ($counted)"; else fail "the other host does not answer a pod outside the namespace: '$answers' ($counted)"; fi
+# With LANE_CASES_OUT on Cilium: the cases a zone is given (scripts/argocd/lane-cases.sh), against this
+# cluster, where the puller itself has just read release A through the lane. One more check, and the
+# cases' record in that directory.
+if [ "$cni" = cilium ] && [ -n "${LANE_CASES_OUT:-}" ]; then
+  if KUBE_CONTEXT="kind-$cluster" OTHER_HOST="$other_name" PLAIN_HTTP=1 CLUSTER_NAME="the Argo CD kind proof, Cilium $CILIUM_CHART_VERSION as a zone has it" \
+    scripts/argocd/lane-cases.sh --out "$LANE_CASES_OUT" >"$work/lane-cases.txt" 2>&1; then
+    pass "the lane cases a zone is given pass on this cluster, the puller's own read of the registry among them ($(grep -c '^PASS' "$LANE_CASES_OUT/verdict.txt") checks)"
+  else
+    fail "the lane cases a zone is given: $(grep -E '^(FAIL|set-up failed|lane-cases)' "$work/lane-cases.txt" | tr '\n' ' ')"
+  fi
+fi
 
 # One run of the puller, now: 0 when it applied or confirmed a package, 1 when it refused or could not.
 run_puller() {

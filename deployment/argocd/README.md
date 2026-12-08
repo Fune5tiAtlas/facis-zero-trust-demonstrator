@@ -182,6 +182,18 @@ zone that read the package goes back to Git.
 - **Pulling now, and what was pulled:** `kubectl -n argocd create job --from=cronjob/ztd-policy-puller pull-now`
   runs the puller without waiting for the schedule; `kubectl -n argocd describe application ztd-admission`
   shows the digest followed, when it was verified, the last refusal and the puller's Events.
+- **The puller's lane, on the zone itself:** `scripts/argocd/lane-cases.sh` reads the lane as it is
+  in the cluster and then asks from short-lived curl pods. A pod with the puller's labels must
+  connect to the registry by its name, and to every address that name resolves to; it must not
+  connect to another host on the same port, nor to another port of the registry, and a pod without
+  those labels must not connect to the registry. Controls in a namespace no policy holds show that
+  what was refused was there to be reached. It also reads that the lane names one registry and no
+  address, that its DNS rule names the port the cluster DNS pods listen on, and that the puller
+  itself has read the registry since the lane was created. Run it after the first install with
+  `POLICY_REPOSITORY`, and after a change to the namespace's policies:
+  `KUBE_CONTEXT=<context> OTHER_HOST=<a public host> OTHER_PORT=80 CLUSTER_NAME=<what to call the zone> scripts/argocd/lane-cases.sh --out <dir>`.
+  The pods live for under a minute each and nothing else is changed. The record writes the two
+  hosts and every address as placeholders, so the directory can be committed.
 - **Break-glass:** `kubectl -n argocd scale statefulset argocd-application-controller --replicas 0`
   stops reconciliation at once and removes nothing; `--replicas 1` resumes it, and the next
   reconciliation reverts whatever was changed meanwhile.
@@ -217,6 +229,14 @@ zone that read the package goes back to Git.
   port, nor the registry without those labels; and under a lane whose DNS rule misses the port the
   DNS pods listen on, not the registry either
   ([record](../../docs/evidences/policy-puller-registry-lane-kind-2026-12-07/README.md), eight cases).
+- `scripts/argocd/lane-cases-kind.sh`: the proof of `scripts/argocd/lane-cases.sh`, on kind with
+  Cilium as a zone has it and a registry over HTTPS on 443 at a name with two addresses. The cases
+  pass on the lane as the chart renders it, with both addresses reached; they fail on `dns-ports`,
+  `registry` and `every-address` under a lane whose DNS rule misses the port the DNS pods listen
+  on; and they fail on `other-host` once a second policy opens another host to the puller's labels.
+  `CNI=cilium LANE_CASES_OUT=<dir> scripts/argocd/kind-e2e.sh` runs the same cases where the puller
+  itself has read a package through the lane. Neither is run by CI
+  ([record](../../docs/evidences/policy-puller-lane-cases-kind-2026-12-07/README.md)).
 - `go test ./cmd/policypuller`: the puller against a registry and an API server in the test: a
   verified package applied, one already followed not written again, another key's signature, no
   signature, an older package, a missing `created`, a manifest that is not a policy package and an
