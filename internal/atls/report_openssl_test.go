@@ -158,9 +158,13 @@ func osslAttest(t *testing.T, addr string, nonce []byte) []byte {
 // osslParts counts the report's signed parts and lists the ones the check knows how to verify. A
 // part of another form (a signature or additional data beside the evidence, a certificate in the context or the
 // collateral, a metadata item named but not carried, a JWS that is not flattened ES256) fails the
-// test, so a report whose layout changes cannot pass with a part left unverified.
+// test, so a report whose layout changes cannot pass with a part left unverified; so does a report
+// with no evidence or no signed metadata item, which would leave nothing to verify.
 func osslParts(t *testing.T, r *ar.AttestationReport) (found int, parts []osslPart) {
 	t.Helper()
+	if len(r.Evidences) == 0 || len(r.Context.Metadata) == 0 {
+		t.Fatalf("the report carries %d evidences and %d signed metadata items; the check needs at least one of each", len(r.Evidences), len(r.Context.Metadata))
+	}
 	found = len(r.Evidences) + len(r.Context.Metadata)
 	if len(r.Context.Certs) != 0 {
 		t.Fatalf("the report's context carries %d certificates the check does not know", len(r.Context.Certs))
@@ -294,8 +298,8 @@ func osslVerify(t *testing.T, openssl, dir string, key, input, sig []byte) (out 
 	return out, err == nil && out == "Verified OK"
 }
 
-// osslVerifyChain runs openssl verify on a metadata signer's chain: the configured root trusted, the
-// rest of x5c only as untrusted intermediates.
+// osslVerifyChain runs openssl verify on a metadata signer's chain: the configured root the only
+// trusted certificate (no default CA path or store), the rest of x5c only as untrusted intermediates.
 func osslVerifyChain(t *testing.T, openssl, dir string, p osslPart, root string) {
 	t.Helper()
 	leaf, rest := filepath.Join(dir, "signer.pem"), filepath.Join(dir, "untrusted.pem")
@@ -306,7 +310,7 @@ func osslVerifyChain(t *testing.T, openssl, dir string, p osslPart, root string)
 	if err := os.WriteFile(leaf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: p.chain[0]}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"verify", "-CAfile", root}
+	args := []string{"verify", "-no-CApath", "-no-CAstore", "-CAfile", root}
 	if len(others) > 0 {
 		if err := os.WriteFile(rest, others, 0o600); err != nil {
 			t.Fatal(err)
