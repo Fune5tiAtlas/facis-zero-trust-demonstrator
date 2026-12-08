@@ -48,7 +48,7 @@ rm -rf "${out:?}"/*
 # The tree the images are built from, without this run's own output folder (it may sit in the repository).
 own_out=()
 case "$out" in "$root"/*) own_out=(":(exclude)$out") ;; esac
-dirty=$(git status --porcelain -- . "${own_out[@]}" | wc -l | tr -d ' ')
+dirty=$(git status --porcelain -- . ${own_out[@]+"${own_out[@]}"} | wc -l | tr -d ' ')
 
 cluster=${SCENARIO_HOOKS_KIND_CLUSTER:-ztd-scenario-hooks}
 reg_name=${SCENARIO_HOOKS_REGISTRY_NAME:-kind-registry-scenario-hooks}
