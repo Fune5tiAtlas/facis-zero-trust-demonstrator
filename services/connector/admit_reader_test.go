@@ -490,6 +490,81 @@ func TestOnlyHTTPSIsFetched(t *testing.T) {
 	}
 }
 
+// A redirect is an answer, never a location to fetch: the reader reads the three documents where its
+// configuration and the credential name them. An origin that answers each of the three with a redirect to a
+// host serving a complete, valid read (the control shows it is one) leaves the reader without a list: the
+// refresh fails, nothing is held, and the other host is never asked for, by the proxy or directly.
+func TestARedirectIsNotFollowed(t *testing.T) {
+	const movedHost = "moved.test"
+	clock := time.Now()
+	docs := signDocs(t, issuerDID, listURL, clock.Add(-time.Hour), clock.Add(24*time.Hour))
+	pki := newTestPKI(t, vcHost, listHost, issuerHost, movedHost)
+	moved := newTLSOrigin(t, pki, tls.VersionTLS13, map[string][]byte{
+		"/tspa/v1/facis-ztd.local/vc/trust-list": docs.vc,
+		"/tspa/v1/facis-ztd.local/trust-list":    docs.list,
+		"/.well-known/did.json":                  docs.did,
+	})
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var redirected atomic.Int64
+	redirector := &http.Server{ReadHeaderTimeout: 5 * time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			redirected.Add(1)
+			http.Redirect(w, r, "https://"+movedHost+r.URL.Path, http.StatusFound)
+		}),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{pki.cert}, MinVersion: tls.VersionTLS13}}
+	go func() { _ = redirector.ServeTLS(ln, "", "") }()
+	t.Cleanup(func() { _ = redirector.Close() })
+	read := func(origin string) (*peerAdmitter, *connectProxy, error) {
+		proxy := newConnectProxy(t, map[string]string{vcHost + ":443": origin, listHost + ":443": origin,
+			issuerHost + ":443": origin, movedHost + ":443": moved.addr}, false)
+		var log, events bytes.Buffer
+		a := testReader(trustClient(&url.URL{Scheme: "http", Host: proxy.addr}, pki.pool, slog.New(slog.NewJSONHandler(&log, nil))), &clock, &log, &events)
+		return a, proxy, a.refreshOnce(context.Background())
+	}
+
+	// The control: the documents the redirect points at are a read the reader accepts.
+	if a, _, err := read(moved.addr); err != nil || a.held == nil {
+		t.Fatalf("the control read of the documents behind the redirect: %v", err)
+	}
+	before := moved.conns.Load()
+
+	a, proxy, err := read(ln.Addr().String())
+	if err == nil {
+		t.Fatal("a read answered by redirects was accepted")
+	}
+	if a.held != nil {
+		t.Fatal("a list is held after a read answered by redirects")
+	}
+	if redirected.Load() == 0 {
+		t.Fatal("the redirecting origin was never asked: the test measured nothing")
+	}
+	if got := moved.conns.Load() - before; got != 0 {
+		t.Errorf("the redirect was followed: %d connections to its target", got)
+	}
+	for _, auth := range proxy.authorities() {
+		if strings.Contains(auth, movedHost) {
+			t.Errorf("the redirect's target was asked for at the proxy: %s", auth)
+		}
+	}
+	if got := decide(a, forwardedCert(t, listedPeer)); got.Status != http.StatusServiceUnavailable || got.ReasonCode != reasonTrustUnreachable {
+		t.Errorf("without a list: %+v", got)
+	}
+
+	// The client itself hands the redirect back as the answer.
+	c := trustClient(nil, pki.pool, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	resp, err := c.Get("https://" + ln.Addr().String() + "/.well-known/did.json")
+	if err != nil {
+		t.Fatalf("the redirecting origin, directly: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusFound || moved.conns.Load() != before {
+		t.Errorf("the client answered %d with %d connections to the redirect's target; want 302 and none", resp.StatusCode, moved.conns.Load()-before)
+	}
+}
+
 func TestTransportErrorsAreRecordedWithTheirCause(t *testing.T) {
 	pki := newTestPKI(t, "127.0.0.1")
 	tls12 := newTLSOrigin(t, pki, tls.VersionTLS12, map[string][]byte{"/doc": []byte("body")})
