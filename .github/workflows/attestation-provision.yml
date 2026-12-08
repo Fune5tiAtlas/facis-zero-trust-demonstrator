@@ -8,13 +8,17 @@ name: Attestation provisioning proof
 # peer zone's cmcd, and shows that the estserver's own key signs nothing a peer accepts and that a
 # cmcd without its estserver, or without trust in it, has no evidence that verifies. Before the
 # proof, the signing step's own cases: as the release runs it, and each way it must refuse. The
-# signing key is created for the run and discarded.
+# signing key is created for the run and discarded. Then the published gateway measurement: each
+# zone's rootfs digest, its TRAIN record and the gateway image it pins agree, and a value that is not
+# the declared mock is measured from that image (check-measurement.sh).
 on:
   pull_request:
     paths:
       - cmd/attestation-provision/**
       - internal/atls/provision/**
       - deployment/attestation/**
+      - deployment/helm/ztd/zones/**
+      - deployment/train/measurements/**
       - scripts/attestation-provision/**
       - scripts/supplychain/metadata-key-ceremony.sh
       - go.mod
@@ -42,11 +46,25 @@ jobs:
       - name: Unit tests of the provisioning package
         run: go test -count=1 ./internal/atls/provision/... ./cmd/attestation-provision/...
 
+      # The image extraction keeps owners and the capability attribute, so its tests need root; run
+      # unprivileged above they are skipped.
+      - name: Unit tests of the image measurement, as root
+        run: |
+          sudo env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" "GOCACHE=$RUNNER_TEMP/gocache-root" \
+            go test -count=1 -run 'ImageRootfs|ApplyLayer' ./internal/atls/provision/
+
       - name: The signing step's cases
         run: scripts/attestation-provision/sign_test.sh
 
+      - name: The measurement check's cases
+        run: scripts/attestation-provision/check-measurement_test.sh
+
       - name: Provision every zone from Git and check the evidence
         run: scripts/attestation-provision/prove.sh --out "$RUNNER_TEMP/evidence"
+
+      # The gateway package is public: the pull by digest needs no packages permission.
+      - name: The published gateway measurement matches the pinned image
+        run: scripts/attestation-provision/check-measurement.sh
 
       - name: Upload this run's records
         if: ${{ !cancelled() }}

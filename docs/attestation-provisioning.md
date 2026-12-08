@@ -21,10 +21,85 @@ inputs.
 | `components[].rootfs_sha256` | the digest of its root filesystem, 64 lower-case hex digits |
 | `components[].oci_config` | its OCI runtime configuration (`ociVersion` and `process.args` required, unknown fields refused) |
 
-The component in each file is the zone's attested-channel gateway. Nothing measures its running
-container, so its `rootfs_sha256` is a mock value, the SHA-256 of the text
-`facis-ztd <zone> atls-gateway rootfs 1`, recomputable by anyone. When a measurement of the gateway
-image exists, the value becomes the digest of its root filesystem.
+The component in each file is the zone's attested-channel gateway. Its `rootfs_sha256` is still a
+mock value, the SHA-256 of the text `facis-ztd <zone> atls-gateway rootfs 1`, recomputable by anyone.
+It becomes the digest of the gateway image's root filesystem, given by `attestation-provision rootfs`,
+when a zone pins a new gateway image ([The rootfs digest and the pinned image](#the-rootfs-digest-and-the-pinned-image)).
+
+## The rootfs digest and the pinned image
+
+Each zone pins its gateway image by digest (`atlsGateway.values.image` in
+`deployment/helm/ztd/zones/<zone>.yaml`). Two tools tie the published rootfs digest to that image.
+
+**The command.** `attestation-provision rootfs --image-archive FILE --digest sha256:HEX` prints the
+root filesystem digest of the image named by the digest:
+
+```bash
+docker pull <repository>@sha256:<hex>
+docker save -o gateway.tar <repository>@sha256:<hex>
+sudo attestation-provision rootfs --image-archive gateway.tar --digest sha256:<hex>
+```
+
+The archive must be an OCI image layout whose `index.json` names that digest. That is what
+`docker save` writes with the containerd image store: on Docker 29.8.2 the archive of an image pulled
+by digest holds the registry's manifest under its own digest, and two saves are byte-identical. An
+archive whose `index.json` does not name the digest is refused. Whether a Docker that uses its
+classic image store writes the digest has not been checked. The command then checks each
+link from the digest to the content: the manifest blob hashes to the digest, the configuration and
+each layer blob hash to the digests the manifest gives, and each uncompressed layer hashes to its
+`diff_id` in the configuration. An archive of another image, or with any blob that does not match,
+is refused with exit status 2.
+
+It applies the layers in order into a new directory, as root, with the owners, modes, extended
+attributes and hard links each layer carries, and honours its whiteouts. The blobs and the tree are
+kept under a private directory the command creates in the temporary directory (`$TMPDIR`, default
+`/tmp`; `0700`, a name no one can guess) and then reaches only through an open handle, never by its
+path again, so no other local user reaches the image's files. The handle is reached as
+`/proc/self/fd/N`, so the command needs `/proc`: without it, it fails with a message that says so and
+removes the directory. When it opens the directory, it refuses it unless it is owned by the running
+user, gives no access to others, is empty and is still the entry at that name; it empties it
+afterwards and removes it while the name still names it.
+What is not checked: a different directory with those same properties (for example the empty
+leftover of an earlier run) swapped in at the name before the open is used, emptied and removed.
+This needs a temporary directory in which another user can rename entries (not the default `/tmp`,
+which has the sticky bit). The outcome is a failed run or the right value, never a write outside a
+directory only root can modify; the one exception, found by analysis, is two runs at once made to
+share one directory, where one run's clean-up can cut short the other's tree and give a wrong value
+that the other user cannot choose and that a re-measurement of the pinned image does not match. Run
+the command with a `TMPDIR` that only root can modify. Then it hashes the tree
+with CMC's own rootfs measurement (`measure.GetRootfsMeasurement`), unchanged: CMC sets the times to
+the epoch. Nothing else is rewritten. It does not use `tools/measurement-determinism/normalise.sh`.
+That script sets owners to `0:0`, takes modes from the Git index and strips the capability attribute,
+because a Git checkout records none of them. An image records all three, and its digest covers
+them. Most of an image's files, the gateway binary and the CA bundle among them, are not in the Git
+index at all, and a rewrite would publish whatever owners, modes and attributes the script sets, not
+those of the image. (The image pinned today owns all its files as `0:0`; the gateway runs as 65532,
+which is the process's user, not a file owner.) So the value depends on the image alone, and the
+package's tests show it: two unpackings of one image into
+two directories under two umasks give one value, and the same tree with every owner set to `0:0`
+gives another. They need root, and the workflow runs them with `sudo`.
+
+**The check.** `scripts/attestation-provision/check-measurement.sh` reads, for each zone, the pinned
+gateway image, `rootfs_sha256` and the TRAIN record
+`deployment/train/measurements/trust.facis.cloud/<zone>/atls-gateway.json`. The record must name
+the pinned image, carry the zone file's rootfs digest, and carry the configuration hash and template
+hash that `record` and `render` compute from the zone file. While `rootfs_sha256` is the mock value,
+the check passes only for the image digests the script lists as pinned before the image was
+measured, and it prints `MOCK: <zone> …`. With any other pinned digest it fails, so the first pin of
+a new image needs a real value. The allowance for the two listed digests has no end date and covers
+every zone, so it is removed in the change that pins the first measured gateway image: that change
+empties the list, and from then on the mock value fails in every zone. A value that is not the mock
+is measured from the pinned image, and the check fails when the image cannot be measured. The provisioning workflow runs it whenever a zone
+file, an attestation file or a TRAIN record changes. The gateway package is public, so the pull
+needs no credentials. `deployment/helm/atls-gateway/ci/values.yaml` is not checked: it renders the
+chart alone with a placeholder image and is never installed.
+
+**What this does not do.** It ties the published value to the image. Nothing measures the running
+container: the measurement log `cmcd` signs is still rendered from Git, so the evidence stays a
+mock, as ADR-0011 declares. Only the rootfs half of the template hash follows the image. The
+configuration half stays the one declared in the zone file, and the caution below still holds: CMC
+normalises a running container's configuration, so the template hash is not what a runtime
+measurement would give. Taking the configuration from a runtime measurement is out of scope.
 
 ## From the file to the evidence
 
@@ -240,8 +315,9 @@ Two behaviours of the upstream server are not this deployment's choice and canno
 it accepts TLS 1.2 as its lowest version, and it serves two endpoints that forward AMD SEV
 certificate requests. Both reach only the attester, inside the mesh's own TLS 1.3.
 
-The workflow `.github/workflows/attestation-provision.yml` runs the package's unit tests, the signing
-step's cases and the proof on every pull request that touches them, and uploads the run's records.
+The workflow `.github/workflows/attestation-provision.yml` runs the package's unit tests (those of
+the image measurement as root), the signing step's cases, the proof and the measurement check with
+its cases (`check-measurement_test.sh`) on every pull request that touches them, and uploads the run's records.
 
 In two zones on kind, `scripts/verify-atls-gateway/verify.sh --kind` signs each zone's material with
 `sign.sh`, delivers it through the installer and installs the enrolment server, the attester and the
@@ -264,4 +340,5 @@ run is [docs/evidences/attestation-provisioning-kind-2026-11-30](evidences/attes
   ([TRAIN publication step](train-publish.md)); `attestation-provision record` gives it the zone
   file's template hash as a measurement record.
 - **Real measurement.** Nothing measures a running container: the measurement log is rendered from
-  Git, which is what makes the evidence a mock.
+  Git, which is what makes the evidence a mock. The rootfs digest is tied to the pinned image
+  ([above](#the-rootfs-digest-and-the-pinned-image)); the configuration half is not.
