@@ -241,8 +241,8 @@ set +a
 SPIRE_REPO=https://spiffe.github.io/helm-charts-hardened/
 SPIRE_CRDS_VERSION=0.6.1
 SPIRE_CRDS_SHA256=ce982e63fc375e392b014fc99e621a55442ab886052413e9bb052f72d66580a8
-SPIRE_VERSION=0.30.2   # SPIRE v1.15.3
-SPIRE_SHA256=aadaeabe1dfecbcd803d541580ab41c229d99c0075ace3b6e050b0ceef36aa8d
+SPIRE_VERSION=0.30.4   # SPIRE v1.15.5
+SPIRE_SHA256=a0a442d8b03fa9b7ba733326700e64a6184a466a84ae5a07eda4332a0afd69ae
 # Istio 1.31 charts are not in Istio's Helm repository (its index stops at 1.31.0-rc.0, last
 # modified 2026-09-21) nor in its OCI registry; they ship in the release archive, under
 # manifests/charts, which is pinned by its published sha256.

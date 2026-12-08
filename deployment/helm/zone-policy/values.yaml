@@ -6,7 +6,7 @@
 # controller-manager and the mesh both run with this one.
 trustDomain: ""
 
-# Where the SPIRE release (`spire`, chart spire 0.30.2) put its pieces. These follow from the
+# Where the SPIRE release (`spire`, chart spire 0.30.4) put its pieces. These follow from the
 # release name and namespace the installer uses; change them only together with the installer.
 spire:
   namespace: spire-system
