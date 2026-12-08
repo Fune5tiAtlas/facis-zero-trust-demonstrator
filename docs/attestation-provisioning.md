@@ -50,8 +50,9 @@ each layer blob hash to the digests the manifest gives, and each uncompressed la
 `diff_id` in the configuration. An archive of another image, or with any blob that does not match,
 is refused with exit status 2.
 
-It applies the layers in order into a new directory, as root, with the owners, modes, extended
-attributes and hard links each layer carries, and honours its whiteouts. Then it hashes the tree
+It applies the layers in order into a new directory, created `0700` so that no other local user
+reaches the image's files, as root, with the owners, modes, extended attributes and hard links each
+layer carries, and honours its whiteouts. Then it hashes the tree
 with CMC's own rootfs measurement (`measure.GetRootfsMeasurement`), unchanged: CMC sets the times to
 the epoch. Nothing else is rewritten. It does not use `tools/measurement-determinism/normalise.sh`.
 That script sets owners to `0:0`, takes modes from the Git index and strips the capability attribute,
@@ -71,8 +72,10 @@ the pinned image, carry the zone file's rootfs digest, and carry the configurati
 hash that `record` and `render` compute from the zone file. While `rootfs_sha256` is the mock value,
 the check passes only for the image digests the script lists as pinned before the image was
 measured, and it prints `MOCK: <zone> …`. With any other pinned digest it fails, so the first pin of
-a new image needs a real value. A value that is not the mock is measured from the pinned image, and
-the check fails when the image cannot be measured. The provisioning workflow runs it whenever a zone
+a new image needs a real value. The allowance for the two listed digests has no end date and covers
+every zone, so it is removed in the change that pins the first measured gateway image: that change
+empties the list, and from then on the mock value fails in every zone. A value that is not the mock
+is measured from the pinned image, and the check fails when the image cannot be measured. The provisioning workflow runs it whenever a zone
 file, an attestation file or a TRAIN record changes. The gateway package is public, so the pull
 needs no credentials. `deployment/helm/atls-gateway/ci/values.yaml` is not checked: it renders the
 chart alone with a placeholder image and is never installed.
@@ -299,8 +302,8 @@ it accepts TLS 1.2 as its lowest version, and it serves two endpoints that forwa
 certificate requests. Both reach only the attester, inside the mesh's own TLS 1.3.
 
 The workflow `.github/workflows/attestation-provision.yml` runs the package's unit tests (those of
-the image measurement as root), the signing step's cases, the proof and the measurement check on every
-pull request that touches them, and uploads the run's records.
+the image measurement as root), the signing step's cases, the proof and the measurement check with
+its cases (`check-measurement_test.sh`) on every pull request that touches them, and uploads the run's records.
 
 In two zones on kind, `scripts/verify-atls-gateway/verify.sh --kind` signs each zone's material with
 `sign.sh`, delivers it through the installer and installs the enrolment server, the attester and the
