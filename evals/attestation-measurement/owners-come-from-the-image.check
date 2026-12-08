@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# scenario: attestation-measurement / Owners come from the image
+# level: L2
+# requirement: Two independent unpackings of one image give the same digest
+. "$EVAL_ROOT/evals/attestation-measurement/lib.sh"
+need; need_root
+cd "$EVAL_TMP"
+cleanup_dirs=("$EVAL_TMP/u1")
+d=$(mkimage a.tar 65532) || exit 1
+r1=$(sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d" --dir "$EVAL_TMP/u1") || { echo "measure failed"; exit 1; }
+d0=$(mkimage z.tar 0) || exit 1
+r0=$(sudo -n "$PROVISION_BIN" rootfs --image-archive z.tar --digest "$d0") || exit 1
+[ "$r0" != "$r1" ] || { echo "expected another digest for the 0:0 tree, both $r1"; exit 1; }
+echo "digest with 65532 $r1, with 0:0 $r0"
+# The tree itself is removed by the command, so the kept owner is observed by the unit test that
+# unpacks a layer with a 65532 file as root and reads the owner back from the tree.
+cache=${CI_GATES_CACHE:-$HOME/.cache/ci-gates}; mkdir -p "$cache/gomod" "$cache/gobuild-root"
+out=$(sudo -n docker run --rm -u 0 -v "$EVAL_ROOT:$EVAL_ROOT" -w "$EVAL_ROOT" -v "$cache/gomod:/go/pkg/mod" -v "$cache/gobuild-root:/root/.cache/go-build" \
+	-e GOFLAGS=-buildvcs=false -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0='*' \
+	golang:1.27.0 go test -p 2 -count=1 -v -run 'TestImageRootfsOwnersFromImage' ./internal/atls/provision 2>&1); rc=$?
+echo "$out" | tail -8
+[ "$rc" -eq 0 ] && echo "$out" | grep -q -- "--- PASS: TestImageRootfsOwnersFromImage" || { echo "owner test did not pass as root (exit $rc)"; exit 1; }

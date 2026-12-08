@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# scenario: attestation-measurement / The declared mock value
+# level: L2
+# requirement: The published rootfs digest is derived from the pinned gateway image
+. "$EVAL_ROOT/evals/attestation-measurement/lib.sh"
+need
+A=a23205b9d5d35bce0e1eba09bc4d63f740836186a52c620592e460da43b280bd
+F=fcf37c4962cc013269accd887fe6a39a6f9021490966c5e3a79997b65117b0cd
+chk() { bash "$CHECK" --root "$1" --provision "$PROVISION_BIN" 2>&1; }
+# 1. the tree as it is (candidate before the first merge)
+out=$(chk "$EVAL_ROOT") ; rc=$?
+[ "$rc" -eq 0 ] || { echo "current tree: expected exit 0, got $rc"; echo "$out"; exit 1; }
+echo "$out" | grep -q "^MOCK: zone-a" && echo "$out" | grep -q "^MOCK: zone-b" || { echo "expected MOCK lines naming both zones"; echo "$out"; exit 1; }
+grep -q "$A" <<<"$out" || { echo "expected MOCK lines to show a23205b9"; echo "$out"; exit 1; }
+echo "current tree: exit 0, MOCK for both zones"
+# 2. after the first merge: zone files and records of the branch that pins fcf37c49
+ref=dec/channel-both-directions-kind
+if git -C "$EVAL_ROOT" rev-parse -q --verify "$ref" >/dev/null; then
+	scratch_root "$EVAL_TMP/after" "$ref" || exit 1
+	grep -q "$F" "$EVAL_TMP/after/deployment/helm/ztd/zones/zone-a.yaml" || { echo "UNVERIFIABLE: $ref does not pin fcf37c49"; exit 77; }
+	out=$(chk "$EVAL_TMP/after"); rc=$?
+	[ "$rc" -eq 0 ] && echo "$out" | grep -q "^MOCK: zone-a.*$F" && echo "$out" | grep -q "^MOCK: zone-b.*$F" || { echo "after first merge: expected exit 0 with MOCK lines for fcf37c49, got $rc"; echo "$out"; exit 1; }
+	echo "after the first merge (fcf37c49): exit 0, MOCK for both zones"
+else
+	echo "note: branch $ref not present; the fcf37c49 case was not run"; fcf=skipped
+fi
+# 3. a new image with the mock still there fails (on both bases)
+N=$(printf 'new image' | sha256sum | cut -d' ' -f1)
+bases=(cur); [ -z "${fcf:-}" ] && bases+=(aft)
+for base in "${bases[@]}"; do
+	r=$EVAL_TMP/new-$base
+	if [ "$base" = cur ]; then scratch_root "$r"; else scratch_root "$r" "$ref"; fi || exit 1
+	old=$A; [ "$base" = aft ] && old=$F
+	sed -i "s/$old/$N/g" "$r"/deployment/helm/ztd/zones/zone-*.yaml "$r"/deployment/train/measurements/trust.facis.cloud/*/atls-gateway.json
+	out=$(chk "$r"); rc=$?
+	[ "$rc" -ne 0 ] || { echo "new image ($base): expected failure with the mock, got exit 0"; echo "$out"; exit 1; }
+	echo "$out" | grep -qi "declared mock" || { echo "new image ($base): failure does not name the mock"; echo "$out"; exit 1; }
+	echo "new image on $base: fails (exit $rc) naming the mock"
+done

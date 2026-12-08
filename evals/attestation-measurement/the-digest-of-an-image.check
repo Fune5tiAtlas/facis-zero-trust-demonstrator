@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# scenario: attestation-measurement / The digest of an image
+# level: L2
+# requirement: The published rootfs digest is derived from the pinned gateway image
+. "$EVAL_ROOT/evals/attestation-measurement/lib.sh"
+need; need_root
+cd "$EVAL_TMP"
+d=$(mkimage a.tar 65532) || exit 1
+other="sha256:$(printf 'x' | sha256sum | cut -d' ' -f1)"
+sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$other" >out.txt 2>err.txt; rc=$?
+[ "$rc" -ne 0 ] && [ ! -s out.txt ] || { echo "expected refusal of another digest with no output, got exit $rc, stdout: $(cat out.txt)"; exit 1; }
+echo "another digest refused: exit $rc: $(cat err.txt)"
+r1=$(sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d") || { echo "expected exit 0 for the right digest"; exit 1; }
+r2=$(sudo -n "$PROVISION_BIN" rootfs --image-archive a.tar --digest "$d") || exit 1
+[[ "$r1" =~ ^[0-9a-f]{64}$ ]] || { echo "expected one 64-hex digest line, got: $r1"; exit 1; }
+[ "$r1" = "$r2" ] || { echo "two runs differ: $r1 vs $r2"; exit 1; }
+# a second archive of the same image built independently (same bytes by construction) gives the same value
+mkimage b.tar 65532 >/dev/null; r3=$(sudo -n "$PROVISION_BIN" rootfs --image-archive b.tar --digest "$d") || exit 1
+[ "$r1" = "$r3" ] || { echo "rebuilt archive differs: $r1 vs $r3"; exit 1; }
+echo "digest $r1 on every run (ambiguity: 'every machine' is checked as same-input determinism only)"
