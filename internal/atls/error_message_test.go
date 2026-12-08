@@ -908,6 +908,58 @@ func TestErrorMessageSilentCloses(t *testing.T) {
 	})
 }
 
+// What a dialer that gave up on a silent peer holds: CMC's goroutine stays blocked reading the
+// connection, and with it the Dial slot (dialGate, shared by every Dial of the process, at most
+// MaxConcurrentHandshakes at a time) stays taken after Dial returned its refusal. With one slot, a new
+// Dial, whatever its peer, waits for its HandshakeTimeout and refuses: it fails closed. Once the
+// silent peer closes the connection, CMC returns, the slot is freed and a new Dial succeeds.
+func TestErrorMessageDialerSilentPeerHoldsSlot(t *testing.T) {
+	f := newFixture(t)
+	oneSlot := f.a.Config(t, f.b)
+	oneSlot.MaxConcurrentHandshakes = 1
+	oneSlot.HandshakeTimeout = silentTimeout
+	toListener := func() error {
+		ln := listen(t, f.b.Config(t, f.a))
+		acc := acceptOne(ln, 2*silentTimeout)
+		c, err := dial(t, ln.Addr().String(), oneSlot)
+		if c != nil {
+			_ = c.Close()
+			if a := <-acc; a.conn != nil {
+				_ = a.conn.Close()
+			}
+		}
+		return err
+	}
+	untilAccepted := func(why string) {
+		t.Helper()
+		for deadline := time.Now().Add(wireWait); toListener() != nil; {
+			if time.Now().After(deadline) {
+				t.Fatalf("no Dial succeeded with one slot %s", why)
+			}
+		}
+	}
+	untilAccepted("before the test") // no other test's handshake holds a slot
+
+	conns := make(chan *tls.Conn, 1)
+	addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
+		_, _ = readFrame(c) // the dialer's request; then silence
+		conns <- c
+	})
+	_, err := dial(t, addr, oneSlot)
+	assertRefusal(t, err, atls.ErrHandshakeTimeout)
+	silent := <-conns
+	t.Cleanup(func() { _ = silent.Close() })
+
+	err = toListener()
+	assertRefusal(t, err, atls.ErrHandshakeTimeout)
+	if r := refusalError(t, err).Reason; r != "no handshake slot became free before the deadline" {
+		t.Fatalf("a new Dial was refused for another reason: %q", r)
+	}
+
+	_ = silent.Close()
+	untilAccepted("after the silent peer closed")
+}
+
 // The dialer's close without a forced collection, observed once for the evidence record: the Go
 // runtime starts a collection when none ran for two minutes (runtime/proc.go, forcegcperiod), and
 // the finaliser of the dropped socket then closes it. An observation, not a bound. It waits up to
