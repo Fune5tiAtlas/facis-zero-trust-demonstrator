@@ -43,6 +43,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"os"
 	"runtime"
 	"runtime/debug"
 	"strings"
@@ -176,16 +177,32 @@ type wire struct {
 	peerResp []byte // the response the hand-made peer sent
 	after    []byte // bytes the real end sent after the hand-made peer's last message
 	closed   bool   // the real end's side of the stream ended within the wait
-	err      error  // the exchange broke off
+	// closeIn is the time from the hand-made peer's last message (or, for a silent peer, from the
+	// real end's error message) to the end of the stream, when it ended within the wait.
+	closeIn time.Duration
+	conn    *tls.Conn // the hand-made server's connection, open, for the dialer's close
+	err     error     // the exchange broke off
 }
+
+// appData is what a hand-made peer that answers writes after its last message: application bytes,
+// which the real end must neither read nor answer once it has refused the channel.
+var appData = []byte("GET /after-the-error HTTP/1.1\r\nHost: zone-b\r\n\r\n")
+
+// silentTimeout is the real end's HandshakeTimeout in the tests where the hand-made peer stays
+// silent after the real end's error message.
+const silentTimeout = time.Second
+
+// closeSlack is how much later than its bound a close may be observed on a loaded host.
+const closeSlack = 5 * time.Second
 
 // handMadePeer runs one attestation exchange in mutual mode against a real end on c, with the
 // fault of tc, and answers the real end's handshake-complete message with complete. Both ends of
 // the protocol send their request first, so the order is the same against a listener and a
 // dialer. The real end's response is read before the hand-made one is sent: on the paths where
 // CMC returns early it writes its response and its handshake-complete message concurrently, and
-// the frames could interleave (N5).
-func handMadePeer(t *testing.T, c *tls.Conn, peer *atlstest.Zone, tc errorCase, complete attestedtls.AtlsHandshakeComplete, wait time.Duration) (w wire) {
+// the frames could interleave (N5). A peer that answers then writes application bytes; a silent
+// one sends nothing after the real end's handshake-complete message.
+func handMadePeer(t *testing.T, c *tls.Conn, peer *atlstest.Zone, tc errorCase, complete attestedtls.AtlsHandshakeComplete, silent bool, wait time.Duration) (w wire) {
 	if _, w.err = readFrame(c); w.err != nil { // the real end's request
 		return w
 	}
@@ -212,10 +229,19 @@ func handMadePeer(t *testing.T, c *tls.Conn, peer *atlstest.Zone, tc errorCase, 
 	if w.complete, w.err = readFrame(c); w.err != nil {
 		return w
 	}
-	if w.err = writeMsg(c, complete); w.err != nil {
-		return w
+	last := time.Now()
+	if !silent {
+		if w.err = writeMsg(c, complete); w.err != nil {
+			return w
+		}
+		last = time.Now()
+		// The real end may already have closed; the write's outcome does not matter.
+		_, _ = c.Write(appData)
 	}
 	w.after, w.closed = afterLast(c, wait)
+	if w.closed {
+		w.closeIn = time.Since(last)
+	}
 	return w
 }
 
@@ -224,43 +250,79 @@ func handMadePeer(t *testing.T, c *tls.Conn, peer *atlstest.Zone, tc errorCase, 
 var peerAccepts = attestedtls.AtlsHandshakeComplete{Version: atlsVersion, Success: true}
 
 // refusingListener runs tc against a real listener with a hand-made client and returns what the
-// client saw and what Accept returned.
-func refusingListener(t *testing.T, tc errorCase, complete attestedtls.AtlsHandshakeComplete) (wire, accepted) {
+// client saw and what Accept returned. A silent client leaves the listener to its HandshakeTimeout,
+// silentTimeout here.
+func refusingListener(t *testing.T, tc errorCase, complete attestedtls.AtlsHandshakeComplete, silent bool) (wire, accepted) {
 	t.Helper()
 	f := newFixture(t)
 	cfg := f.b.Config(t, f.a)
 	if tc.config != nil {
 		cfg = tc.config(cfg)
 	}
+	if silent {
+		cfg.HandshakeTimeout = silentTimeout
+	}
 	ln := listen(t, cfg)
 	acc := acceptOne(ln, 20*time.Second)
 	c := fakeTLSClient(t, ln.Addr().String(), f.a)
-	w := handMadePeer(t, c, f.a, tc, complete, wireWait)
+	w := handMadePeer(t, c, f.a, tc, complete, silent, wireWait)
 	return w, <-acc
 }
 
 // refusingDialer runs tc against a real dialer with a hand-made server and returns what the
-// server saw and what Dial returned.
-func refusingDialer(t *testing.T, tc errorCase, complete attestedtls.AtlsHandshakeComplete) (wire, *atls.Conn, error) {
+// server saw, its connection still open (closed when the test ends), and what Dial returned. A
+// silent server leaves the dialer to its HandshakeTimeout, silentTimeout here.
+func refusingDialer(t *testing.T, tc errorCase, complete attestedtls.AtlsHandshakeComplete, silent bool) (wire, *atls.Conn, error) {
 	t.Helper()
 	f := newFixture(t)
 	cfg := f.a.Config(t, f.b)
 	if tc.config != nil {
 		cfg = tc.config(cfg)
 	}
+	if silent {
+		cfg.HandshakeTimeout = silentTimeout
+	}
 	got := make(chan wire, 1)
 	addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
-		defer func() { _ = c.Close() }()
-		got <- handMadePeer(t, c, f.b, tc, complete, quietWait)
+		w := handMadePeer(t, c, f.b, tc, complete, silent, quietWait)
+		w.conn = c
+		got <- w
 	})
 	conn, err := dial(t, addr, cfg)
 	select {
 	case w := <-got:
+		t.Cleanup(func() { _ = w.conn.Close() })
 		return w, conn, err
 	case <-time.After(2 * wireWait):
 		t.Fatal("the hand-made server did not finish")
 		return wire{}, conn, err
 	}
+}
+
+// closedByCollection forces garbage collections until the connection the real dialer dropped
+// without closing (N8) is closed by the finaliser of its socket, and returns the time from the
+// first forced collection to the close. Nothing may arrive meanwhile.
+func closedByCollection(t *testing.T, c net.Conn) time.Duration {
+	t.Helper()
+	start := time.Now()
+	for time.Since(start) < wireWait {
+		runtime.GC()
+		after, closed := afterLast(c, 50*time.Millisecond)
+		if len(after) > 0 {
+			t.Fatalf("the dialer sent %q after its refusal", after)
+		}
+		if closed {
+			return time.Since(start)
+		}
+	}
+	t.Fatal("the dialer's connection was not closed after forced garbage collections")
+	return 0
+}
+
+// logClose records one time to close, for the evidence record: grep CLOSE in the -v output.
+func logClose(t *testing.T, end, variant string, d time.Duration) {
+	t.Helper()
+	t.Logf("CLOSE %s | %s | %s | %v", end, variant, t.Name(), d.Round(100*time.Microsecond))
 }
 
 // failureMessage checks raw is a machine-readable handshake-complete message stating failure
@@ -326,12 +388,14 @@ func sizeWithin(t *testing.T, tc errorCase, w wire, msg []byte) {
 }
 
 // ZT-33: a real listener that fails the exchange tells the hand-made client in a JSON
-// handshake-complete message with success false and an error, refuses with a typed refusal,
-// returns no channel, sends nothing more and closes the connection.
+// handshake-complete message with success false and an error, refuses with a typed refusal and
+// returns no channel. The client answers with its own handshake-complete message and application
+// bytes: nothing comes back, and the listener closes the connection in its code path (CMC's Accept
+// and the wrapper's handshake close it on every error).
 func TestErrorMessageFromListener(t *testing.T) {
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			w, a := refusingListener(t, tc, peerAccepts)
+			w, a := refusingListener(t, tc, peerAccepts, false)
 			if w.err != nil {
 				t.Fatalf("the exchange broke off: %v", w.err)
 			}
@@ -342,17 +406,42 @@ func TestErrorMessageFromListener(t *testing.T) {
 			assertRefusal(t, a.err, tc.want)
 			nothingFollows(t, w, true)
 			sizeWithin(t, tc, w, w.complete)
+			logClose(t, "listener", "peer answers", w.closeIn)
+		})
+	}
+}
+
+// ZT-33: a client that reads the listener's error message and stays silent: CMC waits for the
+// client's handshake-complete message, and the wrapper closes the connection at HandshakeTimeout,
+// counted from the start of the handshake.
+func TestErrorMessageListenerSilentPeer(t *testing.T) {
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, a := refusingListener(t, tc, peerAccepts, true)
+			if w.err != nil {
+				t.Fatalf("the exchange broke off: %v", w.err)
+			}
+			failureMessage(t, w.complete)
+			if a.conn != nil {
+				t.Fatal("a channel was returned")
+			}
+			assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
+			nothingFollows(t, w, true)
+			if w.closeIn > silentTimeout+closeSlack {
+				t.Fatalf("closed %v after the error message, HandshakeTimeout %v", w.closeIn, silentTimeout)
+			}
+			logClose(t, "listener", "peer silent", w.closeIn)
 		})
 	}
 }
 
 // ZT-33: the same for a real dialer against a hand-made server. The dialer does not close its
-// connection (N8, TestCMCFindingN8DialerKeepsConnection), so the server only checks that nothing
-// follows the message.
+// connection (N8): nothing comes back to the server's application bytes, and the connection is
+// closed when a garbage collection finalises the socket the dialer dropped.
 func TestErrorMessageFromDialer(t *testing.T) {
 	for _, tc := range errorCases {
 		t.Run(tc.name, func(t *testing.T) {
-			w, conn, err := refusingDialer(t, tc, peerAccepts)
+			w, conn, err := refusingDialer(t, tc, peerAccepts, false)
 			if w.err != nil {
 				t.Fatalf("the exchange broke off: %v", w.err)
 			}
@@ -363,6 +452,34 @@ func TestErrorMessageFromDialer(t *testing.T) {
 			assertRefusal(t, err, tc.want)
 			nothingFollows(t, w, false)
 			sizeWithin(t, tc, w, w.complete)
+			logClose(t, "dialer", "after a forced collection", closedByCollection(t, w.conn))
+		})
+	}
+}
+
+// ZT-33's residual at the dialer: a server that reads the dialer's error message and stays silent.
+// CMC's dialer waits for the server's handshake-complete message with no deadline (Finding 2);
+// Dial returns at HandshakeTimeout, but CMC's goroutine still reads the socket and keeps it
+// reachable, so no collection closes it. Only the peer can. Pinned so that a change is noticed.
+func TestErrorMessageDialerSilentPeer(t *testing.T) {
+	for _, tc := range errorCases {
+		t.Run(tc.name, func(t *testing.T) {
+			w, conn, err := refusingDialer(t, tc, peerAccepts, true)
+			if w.err != nil {
+				t.Fatalf("the exchange broke off: %v", w.err)
+			}
+			failureMessage(t, w.complete)
+			if conn != nil {
+				t.Fatal("a channel was returned")
+			}
+			assertRefusal(t, err, atls.ErrHandshakeTimeout)
+			for range 5 {
+				runtime.GC()
+				if after, closed := afterLast(w.conn, 100*time.Millisecond); len(after) > 0 || closed {
+					t.Fatalf("the dialer's connection changed after a collection: read %q, closed %v", after, closed)
+				}
+			}
+			t.Logf("CLOSE dialer | peer silent | %s | not closed after 5 forced collections", t.Name())
 		})
 	}
 }
@@ -384,7 +501,7 @@ func successMessage(t *testing.T, raw []byte) {
 func TestErrorMessageReceived(t *testing.T) {
 	honest := errorCase{name: "honest exchange"}
 	t.Run("listener", func(t *testing.T) {
-		w, a := refusingListener(t, honest, peerRefuses)
+		w, a := refusingListener(t, honest, peerRefuses, false)
 		if w.err != nil {
 			t.Fatalf("the exchange broke off: %v", w.err)
 		}
@@ -394,9 +511,10 @@ func TestErrorMessageReceived(t *testing.T) {
 		}
 		assertRefusal(t, a.err, atls.ErrNotAttested)
 		nothingFollows(t, w, true)
+		logClose(t, "listener", "peer answers", w.closeIn)
 	})
 	t.Run("dialer", func(t *testing.T) {
-		w, conn, err := refusingDialer(t, honest, peerRefuses)
+		w, conn, err := refusingDialer(t, honest, peerRefuses, false)
 		if w.err != nil {
 			t.Fatalf("the exchange broke off: %v", w.err)
 		}
@@ -406,6 +524,7 @@ func TestErrorMessageReceived(t *testing.T) {
 		}
 		assertRefusal(t, err, atls.ErrNotAttested)
 		nothingFollows(t, w, false)
+		logClose(t, "dialer", "after a forced collection", closedByCollection(t, w.conn))
 	})
 }
 
@@ -442,6 +561,8 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		sendMsg(t, c, attestedtls.AtlsHandshakeResponse{Version: atlsVersion})
 		successMessage(t, recvMsg(t, c)) // N11: the failing end reports no failure of its own
 		sendMsg(t, c, peerRefuses)
+		last := time.Now()
+		_, _ = c.Write(appData)
 		a := <-acc
 		if a.conn != nil {
 			t.Fatal("a channel was returned")
@@ -449,16 +570,20 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		assertRefusal(t, a.err, atls.ErrNotAttested)
 		after, closed := afterLast(c, wireWait)
 		nothingFollows(t, wire{after: after, closed: closed}, true)
+		logClose(t, "listener", "peer answers", time.Since(last))
 	})
 	t.Run("dialer, hand-made server", func(t *testing.T) {
 		f := newFixture(t)
 		cc := withMode(f.a.Config(t, f.b), atls.ModeClient)
 		cc.CmcdAddr = atlstest.UnreachableCmcd(t)
-		got := make(chan [3][]byte, 1)
+		type seen struct {
+			msgs [3][]byte
+			conn *tls.Conn
+		}
+		got := make(chan seen, 1)
 		addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
-			defer func() { _ = c.Close() }()
 			var msgs [3][]byte
-			defer func() { got <- msgs }()
+			defer func() { got <- seen{msgs, c} }()
 			if _, err := readFrame(c); err != nil {
 				return
 			}
@@ -478,15 +603,18 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 			if writeMsg(c, peerRefuses) != nil {
 				return
 			}
+			_, _ = c.Write(appData)
 			msgs[2], _ = afterLast(c, quietWait)
 		})
 		conn, err := dial(t, addr, cc)
-		var msgs [3][]byte
+		var sv seen
 		select {
-		case msgs = <-got:
+		case sv = <-got:
+			t.Cleanup(func() { _ = sv.conn.Close() })
 		case <-time.After(2 * wireWait):
 			t.Fatal("the hand-made server did not finish")
 		}
+		msgs := sv.msgs
 		attesterDownResponse(t, msgs[0])
 		successMessage(t, msgs[1])
 		if conn != nil {
@@ -494,6 +622,7 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		}
 		assertRefusal(t, err, atls.ErrNotAttested)
 		nothingFollows(t, wire{after: msgs[2]}, false)
+		logClose(t, "dialer", "after a forced collection", closedByCollection(t, sv.conn))
 	})
 	t.Run("dialer, real listener", func(t *testing.T) {
 		f := newFixture(t)
@@ -538,14 +667,18 @@ func TestErrorMessageRelaysPeerText(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name+", listener", func(t *testing.T) {
-			w, a := refusingListener(t, tc, peerAccepts)
+			w, a := refusingListener(t, tc, peerAccepts, false)
 			check(t, w)
 			assertRefusal(t, a.err, tc.want)
+			nothingFollows(t, w, true)
+			logClose(t, "listener", "peer answers", w.closeIn)
 		})
 		t.Run(tc.name+", dialer", func(t *testing.T) {
-			w, _, err := refusingDialer(t, tc, peerAccepts)
+			w, _, err := refusingDialer(t, tc, peerAccepts, false)
 			check(t, w)
 			assertRefusal(t, err, tc.want)
+			nothingFollows(t, w, false)
+			logClose(t, "dialer", "after a forced collection", closedByCollection(t, w.conn))
 		})
 	}
 }
@@ -560,11 +693,13 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 		cc := f.a.Config(t, f.b)
 		cc.CmcdAddr = atlstest.UnreachableCmcd(t)
 		first := make(chan []byte, 1)
+		conns := make(chan *tls.Conn, 1)
 		addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
-			defer func() { _ = c.Close() }()
 			raw, _ := readFrame(c)
 			_ = writeMsg(c, peerAccepts)
+			_, _ = c.Write(appData)
 			first <- raw
+			conns <- c
 		})
 		_, err := dial(t, addr, cc)
 		assertRefusal(t, err, atls.ErrAttesterUnavailable)
@@ -578,6 +713,48 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 		if !strings.Contains(done.Error, "failed to fetch peer cache") {
 			t.Fatalf("finding N6 no longer holds: first message %s", raw)
 		}
+		c := <-conns
+		t.Cleanup(func() { _ = c.Close() })
+		logClose(t, "dialer", "after a forced collection", closedByCollection(t, c))
+	})
+	// What a listener does with such a message, read from a hand-made client in the failed
+	// dialer's place: it answers with its response, waits for the client's, and closes the
+	// connection at its HandshakeTimeout without a handshake-complete message.
+	t.Run("hand-made client in the failed dialer's place", func(t *testing.T) {
+		f := newFixture(t)
+		sc := f.b.Config(t, f.a)
+		sc.HandshakeTimeout = silentTimeout
+		ln := listen(t, sc)
+		acc := acceptOne(ln, 20*time.Second)
+		c := fakeTLSClient(t, ln.Addr().String(), f.a)
+		recvMsg(t, c) // the listener's request
+		sendMsg(t, c, attestedtls.AtlsHandshakeComplete{Version: atlsVersion, Error: "failed to fetch peer cache"})
+		last := time.Now()
+		var frames [][]byte
+		for {
+			raw, err := readFrame(c)
+			if err != nil {
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() {
+					t.Fatal("the listener did not close the connection")
+				}
+				break
+			}
+			frames = append(frames, raw)
+		}
+		closeIn := time.Since(last)
+		if len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"report"`)) {
+			t.Fatalf("finding N6 no longer holds: the listener sent %d frames, want its response with a report", len(frames))
+		}
+		if closeIn > silentTimeout+closeSlack {
+			t.Fatalf("closed %v after the message, HandshakeTimeout %v", closeIn, silentTimeout)
+		}
+		a := <-acc
+		if a.conn != nil {
+			t.Fatal("a channel was returned")
+		}
+		assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
+		logClose(t, "listener", "peer silent", closeIn)
 	})
 	t.Run("real listener", func(t *testing.T) {
 		f := newFixture(t)
@@ -610,14 +787,15 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 // Finding N8: CMC's dialer does not close the connection of a failed attestation; the socket is
 // closed when the garbage collector finalises it. With collection off, the hand-made server's end
 // stays open after Dial returned its refusal; a forced collection closes it. The dialer refuses
-// here on its own verdict (warn), a path on which no CMC goroutine keeps the connection reachable:
-// on the paths that leak one (N1) the connection stays open until the process ends.
+// here on its own verdict (warn); every other error case closes the same way after a collection
+// (TestErrorMessageFromDialer), including the paths on which a CMC goroutine stays blocked (N1).
+// A dialer that gave up on a silent peer is the exception: TestErrorMessageDialerSilentPeer.
 func TestCMCFindingN8DialerKeepsConnection(t *testing.T) {
 	f := newFixture(t)
 	cc := atlstest.ForceVerdict(f.a.Config(t, f.b), "warn")
 	conns := make(chan *tls.Conn, 1)
 	addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
-		w := handMadePeer(t, c, f.b, errorCase{}, peerAccepts, 0)
+		w := handMadePeer(t, c, f.b, errorCase{}, peerAccepts, false, 0)
 		if w.err != nil {
 			_ = c.Close()
 			c = nil
@@ -677,6 +855,7 @@ func TestErrorMessageSilentCloses(t *testing.T) {
 		ln := listen(t, sc)
 		acc := acceptOne(ln, 20*time.Second)
 		c := fakeTLSClient(t, ln.Addr().String(), f.a)
+		start := time.Now()
 		var frames [][]byte
 		for {
 			raw, err := readFrame(c)
@@ -689,14 +868,19 @@ func TestErrorMessageSilentCloses(t *testing.T) {
 			}
 			frames = append(frames, raw)
 		}
+		closeIn := time.Since(start)
 		if len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"attest"`)) {
 			t.Fatalf("the silent client received %q, want the listener's request only", frames)
+		}
+		if closeIn > time.Second+closeSlack {
+			t.Fatalf("closed %v after TLS, HandshakeTimeout 1s", closeIn)
 		}
 		a := <-acc
 		if a.conn != nil {
 			t.Fatal("a channel was returned")
 		}
 		assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
+		logClose(t, "listener", "peer silent, from TLS", closeIn)
 	})
 	t.Run("validity ended before Accept", func(t *testing.T) {
 		f := newFixture(t)
@@ -707,12 +891,46 @@ func TestErrorMessageSilentCloses(t *testing.T) {
 		if !done.Success {
 			t.Fatalf("the listener refused the honest client: %+v", done)
 		}
+		last := time.Now()
+		_, _ = c.Write(appData)
 		after, closed := afterLast(c, wireWait)
+		closeIn := time.Since(last)
 		nothingFollows(t, wire{after: after, closed: closed}, true)
+		if closeIn > time.Second+closeSlack {
+			t.Fatalf("closed %v after the handshake, ChannelLifetime 1s", closeIn)
+		}
 		a := <-acceptOne(ln, 5*time.Second)
 		if a.conn != nil {
 			t.Fatal("a channel was returned")
 		}
 		assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
+		logClose(t, "listener", "lifetime 1s, not accepted", closeIn)
 	})
+}
+
+// The dialer's close without a forced collection, observed once for the evidence record: the Go
+// runtime starts a collection when none ran for two minutes (runtime/proc.go, forcegcperiod), and
+// the finaliser of the dropped socket then closes it. An observation, not a bound. It waits up to
+// four minutes, so it runs only when ATLS_OBSERVE_UNFORCED_CLOSE=1.
+func TestErrorMessageDialerUnforcedClose(t *testing.T) {
+	if os.Getenv("ATLS_OBSERVE_UNFORCED_CLOSE") != "1" {
+		t.Skip("set ATLS_OBSERVE_UNFORCED_CLOSE=1 to observe the dialer's close without a forced collection")
+	}
+	tc := errorCase{name: "warn verdict", config: func(c atls.Config) atls.Config { return atlstest.ForceVerdict(c, "warn") }}
+	w, conn, err := refusingDialer(t, tc, peerAccepts, false)
+	if w.err != nil || conn != nil || err == nil {
+		t.Fatalf("exchange %v, channel %v, refusal %v", w.err, conn != nil, err)
+	}
+	start := time.Now()
+	for time.Since(start) < 4*time.Minute {
+		after, closed := afterLast(w.conn, time.Second)
+		if len(after) > 0 {
+			t.Fatalf("the dialer sent %q after its refusal", after)
+		}
+		if closed {
+			logClose(t, "dialer", "no forced collection", time.Since(start))
+			return
+		}
+	}
+	t.Fatal("the dialer's connection was not closed within four minutes")
 }
