@@ -802,7 +802,7 @@ if [ -n "$gw_node" ] && [ -n "$gw_ip" ] && [ "$gw_node" != null ] && [ "$gw_ip" 
   echo "the zone gateway's own node, on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$gw_node" 8081); the application port 8080 $(node_tcp "$gw_node" 8080)" | tee -a "$node_out"
   for other in $(k a get nodes -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
     [ "$other" = "$gw_node" ] && continue
-    echo "another node of zone A ($other), on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$other" 8081); the application port 8080 $(node_tcp "$other" 8080)" | tee -a "$node_out"
+    echo "another node of zone A, on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$other" 8081); the application port 8080 $(node_tcp "$other" 8080)" | tee -a "$node_out"
   done
   echo "Cilium $(k a -n kube-system get daemonset cilium -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed -E 's/@.*$//; s/^.*://'), the version the kind zones are set up with, not the zones' version; a measurement of the network layer, not a check" | tee -a "$node_out"
 else
