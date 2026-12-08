@@ -5,6 +5,8 @@ nothing passes after it, how long each end takes to close the connection, and th
 v0.9.15 sends no message, sends one the peer does not read as an error, or leaves the connection open.
 The tests are in `internal/atls/error_message_test.go`; the cases, the bounds and what they show are
 described in [The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire).
+The dialer's close recorded here was fixed afterwards; the run after the fix is the
+[later record](../atls-error-message-close-2026-12-08/README.md).
 
 Commit `541722c4` (tree clean), a Linux amd64 workstation, Go in Docker (`golang:1.27.0`,
 `go1.27.0 linux/amd64`, image
