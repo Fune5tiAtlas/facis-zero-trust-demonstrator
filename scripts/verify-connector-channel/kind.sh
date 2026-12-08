@@ -791,7 +791,7 @@ k a -n ztd-data delete pod ztd-open-probe --ignore-not-found --wait=false >/dev/
 step "B -> A: tunnel-port-from-node, the nodes' hosts at the zone gateway's ports"
 node_out=$EVID/b-a/tunnel-port-from-node.txt
 gw_pod=$(k a -n ztd-data get pod -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' \
-  --field-selector=status.phase=Running -o json 2>/dev/null | jq -r '.items[0] | "\(.spec.nodeName) \(.status.podIP)"' 2>/dev/null)
+  --field-selector=status.phase=Running -o json 2>/dev/null | jq -r '.items[0] | "\(.spec.nodeName) \(.status.podIP)"' 2>/dev/null) || true
 gw_node=${gw_pod%% *} gw_ip=${gw_pod##* }
 node_tcp() { # NODE PORT: one TCP connection from the node's host to the gateway's pod
   local rc=0

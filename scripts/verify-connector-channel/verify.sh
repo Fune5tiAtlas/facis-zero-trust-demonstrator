@@ -989,7 +989,7 @@ EOF
   # in the same window. The first positive is repeated until it is answered; the CONNECT comes only after it,
   # and the second positive after the CONNECT. The mesh's denial log has no port: an HTTP denial carries the
   # request's authority (the application port) in `detail`, a refused connection of the opaque tunnel port
-  # its cause in `termination`, and the two are told apart by that.
+  # its cause in `termination` and no such authority, and the two are told apart by the authority.
   # gateway_log CONTAINER SINCE: a container's lines of the zone gateway's own pods (the probes that carry its
   # labels left out).
   gateway_log() { a -n ztd-data logs -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' -c "$1" --since-time="$2" --tail=-1 2>/dev/null | grep '^{' || true; }
@@ -1057,11 +1057,15 @@ EOF
   tunnel_record() { gateway_log envoy "$2" | jq -c --arg au "$1" 'select(.role == "tunnel:zone-b" and .authority == $au)' 2>/dev/null | tail -1; }
   # reached OUT RECORD: answered 404 by the tunnel's listener and recorded there.
   reached() { [[ "$1" == "connect=404 "* ]] && jq -e '(.status | tostring) == "404"' <<<"${2:-{\}}" >/dev/null 2>&1; }
-  # refused_connection ACCOUNT ADDRESS SINCE: the connections of that account's identity from that address
-  # that the zone gateway's sidecar refused and recorded (a refused connection of an opaque port: the cause
-  # is in `termination`; the denials of requests to the application port, the positives, are not counted).
+  # refused_connection ACCOUNT ADDRESS SINCE: every denial of that account's identity from that address that
+  # the zone gateway's sidecar recorded, but those of requests to the application port (the positives, told by
+  # their authority). A refused connection of the opaque tunnel port has its cause in `termination`; a denial
+  # with its cause in `detail` and another authority, or none, is counted too, so nothing the sidecar refused
+  # of the probe's CONNECT is left out.
   refused_connection() { gateway_log istio-proxy "$3" | jq -c --arg s "/ns/ztd-data/sa/$1" --arg ip "$2" \
-    'select(((.source // "") | endswith($s)) and .address == $ip and ((.termination // "") | test("rbac_access_denied")))' 2>/dev/null || true; }
+    'select(((.source // "") | endswith($s)) and .address == $ip
+       and (((.detail // "") + " " + (.termination // "")) | test("rbac_access_denied"))
+       and (((.authority // "") | endswith(":8080")) | not))' 2>/dev/null || true; }
   # one_layer NAME ACCOUNT LABEL: runs the probe pod, its positive before, the control, the probe's CONNECT and
   # its positive after; sets ol_since, ol_probe, ol_probe_rec, ol_control, ol_control_rec, ol_meshed, ol_up,
   # ol_ip (the probe's address), ol_before and ol_after (1 when that positive held) and ol_positives (their
