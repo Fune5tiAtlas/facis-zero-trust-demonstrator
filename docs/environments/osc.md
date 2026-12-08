@@ -613,8 +613,8 @@ up to 60 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt-18))
 2. The signed connector digest from the candidate (the reader is signed only from `main`, `candidate/*` or
    a `v*` tag), the same for both entries, in one window.
 3. The CA swap below, done: the entry CA and the attested-gateway CA of
-   [The channel's certificates](../channel-certificates.md), their profiles confirmed by the project lead
-   and the certificates issued by its list. Who creates the CAs and how their keys reach the project lead
+   [The channel's certificates](../channel-certificates.md), by its profiles, and the certificates issued
+   by its list. Who creates the CAs and how their keys reach the project lead
    is arranged with him and recorded here as done, never as a key.
 4. Zone A's `ztd-connector-gateway` presents its client certificate, and both zone gateways' names are
    active services of the public list (above).
@@ -625,6 +625,8 @@ up to 60 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt-18))
 **The CA swap** (part of S5), in one window for both zones, before the cutover (S6). Every value takes one
 CA's certificate alone, given at install and never committed
 ([The channel's certificates](../channel-certificates.md): the certificates, the values, the CA each takes).
+Both CAs are valid for 1 year and no certificate outlives its CA: each leaf ends no later than its CA does,
+so the CAs and their leaves are renewed together within the year, by these same steps.
 New Secrets are applied under new names beside the old ones, and each release is pointed at them by its
 value, so the old Secrets and the release revisions before the swap are the way back; they are deleted
 only after the checks after pass. Values not installed yet take the new CA at their own step: zone B's
@@ -633,7 +635,7 @@ gateway (`egress.peer.caCert`, its client certificate) at S10 and S11.
 
 | Step | What | Passes when |
 |---|---|---|
-| C0, before the window | each new leaf checked against its CA: `openssl verify -x509_strict -CAfile <its CA> -purpose sslserver` (an entry; with `-verify_hostname` its DNS name) or `-purpose sslclient` (a zone gateway's client certificate) or both (an attested gateway); `openssl x509 -noout -ext subjectAltName` of each; the same `openssl verify` against the other CA; the revisions of `ztd-atls-gateway` in both zones and of zone A's `ztd-connector-gateway` and zone B's `ztd-edge` recorded | each leaf `OK` for its name and usage, its subject alternative names exactly the page's (zone B's entry also keeps the IP subject alternative name of its address while zone A's zone gateway is direct, until S6); each refused by the other CA; every revision recorded |
+| C0, before the window | each new leaf checked against its CA: `openssl verify -x509_strict -CAfile <its CA> -purpose sslserver` (an entry; with `-verify_hostname` its DNS name) or `-purpose sslclient` (a zone gateway's client certificate) or both (an attested gateway); `openssl x509 -noout -ext subjectAltName` of each; `openssl x509 -noout -enddate` of each leaf and of its CA; the same `openssl verify` against the other CA; the revisions of `ztd-atls-gateway` in both zones and of zone A's `ztd-connector-gateway` and zone B's `ztd-edge` recorded | each leaf `OK` for its name and usage, its subject alternative names exactly the page's (zone B's entry also keeps the IP subject alternative name of its address while zone A's zone gateway is direct, until S6); each CA's end 1 year after its start, and no leaf's end after its CA's; each refused by the other CA; every revision recorded |
 | C1 | the attested gateways of both zones: the new certificate's Secret applied beside each release, then one upgrade per zone with `tlsSecret` its name and `trustCaCert` the attested-gateway CA, zone B first | every pod of both roles ready, its startup check `ok: true`; the A → B channel of step 4 again: `established` with `mutual_attestation` at zone A's egress and zone B's ingress, the same binding |
 | C2 | the A → B entry pair: zone B's `ztd-edge` pointed at its new certificate (`ingress.tlsSecret`), then zone A's `ztd-connector-gateway` given the entry CA as `egress.peer.caCert` and its new client certificate (`egress.peer.clientTlsSecret`), one right after the other | A → B answered through every zone B node, the zone gateway's record 200 |
 | C3, the checks after | the deployed values read back (`peer-ca.crt` of zone A's ConfigMap `ztd-connector-gateway`, `ca.pem` of each zone's `ztd-atls-gateway-trust`) and an old certificate checked against each: `openssl verify -CAfile <the value read back> <a certificate of the old CA>` | each value holds the new CA alone (its fingerprint the new CA's); each old certificate refused; the A → B call and the channel record of C1 and C2 still pass |

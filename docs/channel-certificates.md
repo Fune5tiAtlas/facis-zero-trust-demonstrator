@@ -11,15 +11,15 @@ The inter-zone channel uses two CAs, by the project lead's decision of 8 Dec 202
 Neither CA is trusted where the other one is: each value below takes one CA's certificate alone, and no
 value or rendered object holds both. Nothing of either CA is committed: their certificates are given at
 install, as the values below, and their keys stay with the project lead and never enter the repository, a
-log or any output. The real CAs, keys and certificates are generated in a separate step once the profiles
-below are confirmed; the swap from today's certificates is a runbook step
+log or any output. The real CAs, keys and certificates are generated in a separate step, by the profiles
+below; the swap from today's certificates is a runbook step
 ([OSC, B → A on the zones](environments/osc.md#b-a-on-the-zones)). The trust-list reader of each entry
 takes neither CA: it verifies the public entry of TRAIN against the image's public roots, its own `caCert`
 empty in both zones.
 
 ## The profiles
 
-**To be confirmed by the project lead before the CAs are generated.** The algorithms follow the
+The algorithms follow the
 [crypto baseline](crypto-baseline.md) (ECDSA P-256 or P-384, SHA-256 or stronger); the attested gateway
 accepts a peer certificate key of ECDSA P-256 or P-384 or RSA of 4096 bits or more
 (`internal/atls/config.go`, `checkKeyAlgorithm`).
@@ -29,14 +29,17 @@ accepts a peer certificate key of ECDSA P-256 or P-384 or RSA of 4096 bits or mo
 | Name (subject) | `CN=FACIS ZTD entry CA` | `CN=FACIS ZTD attested-gateway CA` |
 | Key, signature | ECDSA P-384, SHA-384 | ECDSA P-384, SHA-384 |
 | Kind | self-signed root | self-signed root |
-| Validity | 3 years | 3 years |
+| Validity | 1 year | 1 year |
 | `basicConstraints` | critical, CA, path length 0 (it issues leaves only) | critical, CA, path length 0 |
 | `keyUsage` | critical, certificate signing and CRL signing only | critical, certificate signing and CRL signing only |
 | Name constraints | none: its client names are `did:web` URIs, which have no host part to constrain (Go's verifier refuses a URI without a host under any URI constraint), and a DNS-only constraint would leave those URIs unconstrained | critical, permitted URI `.trust.facis.cloud` (the zones' trust domains, the hosts of the gateways' `spiffe://` names) |
 | May issue | the four certificates of the entries and the zone gateways below, nothing else | the attested gateways' certificates below, nothing else |
 
 Leaves of both CAs: ECDSA P-256, signed with SHA-384, `basicConstraints` CA false, `keyUsage` critical,
-digital signature only, the extended key usage of their role, valid 1 year. The subject alternative names
+digital signature only, the extended key usage of their role, valid until their CA's end at the latest.
+No certificate outlives its CA: each leaf ends no later than its CA does, whenever it is issued, so a leaf
+is never valid for longer than the year of its CA, and the CAs and their leaves are therefore renewed
+together within the year. The subject alternative names
 are those the charts check, so they are of the kind each verifier reads: a DNS name for an entry (the zone
 gateway matches the entry's DNS name), a URI for a zone gateway's client certificate (the allow list reads
 its URI or DNS names) and for an attested gateway (the peer checks its `spiffe://` URI).
@@ -89,6 +92,7 @@ server and client certificates come from separate CAs, not from one entry CA as 
 
 `scripts/verify-channel-certificates/verify.sh` (its README) creates throwaway CAs by these profiles and
 the leaves of the list above in a temporary folder it deletes, checks each leaf against its own CA for its
-name and usage and against the other CA (refused), checks a leaf of a third CA (refused by both), and
+name and usage and against the other CA (refused), checks that no leaf ends after its CA (the CAs valid
+1 year), checks a leaf of a third CA (refused by both), and
 renders the two charts with the throwaway CA certificates in the values above: each lands only where the
 table says, no object holds both, and the reader's CA value stays empty.
