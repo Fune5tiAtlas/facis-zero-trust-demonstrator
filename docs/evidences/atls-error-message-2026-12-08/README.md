@@ -50,7 +50,11 @@ runtime starts after two minutes without one (dialer, CMC's `Dial`); nothing at 
 peer (dialer, peer silent). The two dialer columns no longer hold for the mutual mode since `e43f29e2`:
 the dialer closes at once on an error and at `HandshakeTimeout` against a silent peer.
 
-| Case | Listener, peer answers | Listener, peer silent (`HandshakeTimeout` 1 s) | Dialer before the fix, after a forced collection | Dialer before the fix, peer silent |
+**Not the current dialer.** The two dialer columns below are CMC's own `Dial` before the dialer's fix
+(`e43f29e2`). The current dialer closes at once on an error and at `HandshakeTimeout` against a silent
+peer: see the [later record](../atls-error-message-close-2026-12-08/README.md).
+
+| Case | Listener, peer answers | Listener, peer silent (`HandshakeTimeout` 1 s) | Dialer before the fix (CMC's `Dial`, not current), after a forced collection | Dialer before the fix (CMC's `Dial`, not current), peer silent |
 |---|---|---|---|---|
 | request not JSON | 100µs | 993.3ms | 6.2ms | not closed after 5 forced collections |
 | request of another version | 0s | 988.2ms | 4.7ms | not closed after 5 forced collections |
