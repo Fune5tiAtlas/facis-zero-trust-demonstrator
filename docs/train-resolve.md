@@ -150,7 +150,7 @@ the TSPA's DID document and the trust-list credential; the writer is elsewhere
 | Zone | Resolver | Read proven |
 |---|---|---|
 | B | running since 2 Dec 2026 (release v0.1.0-rc.2 image) | 5 Dec 2026: zone A's gateway accepted with its recorded measurement, the four refusals with their codes ([record](evidences/train-read-zone-b-2026-12-05/README.md)) |
-| A | in the zone file, not installed yet | after its install: `KUBE_CONTEXT=<zone A> ZONE=a scripts/train-resolve/zone-read.sh --out <dir>` |
+| A | running since 8 Dec 2026, installed from its zone file (the image zone B runs) | 8 Dec 2026: zone B's gateway accepted with its recorded measurement, the four refusals with their codes ([record](evidences/train-read-zone-a-2026-12-08/README.md)) |
 
 `zone-read.sh` reaches the resolver through a port-forward and runs the verifier on the operator's
 workstation: it proves what the zone's resolver answers from inside the zone, not the lane from the
@@ -160,13 +160,13 @@ gateway through the mesh, which the rollout of the gateways exercises.
 
 | Done when | Proven where | Still needs |
 |---|---|---|
-| The handshake succeeds only when TRAIN vouches for the peer's anchor and measurement | the measurement: the verifier accepts only a presented digest equal to a published `TEEM-sha256` value, on kind against the real list through the resolver stand-in | the verifier is the gateway's `PeerVerifier` (`internal/connectorgateway/train.go`, the `train` block), held by its unit tests and, between two zones on kind with the resolver stand-in, by `scripts/verify-atls-gateway/verify.sh` ([record](evidences/train-handshake-kind-2026-12-03/README.md)) and by the tampered-measurement scenario ([record](evidences/atls-train-tamper-kind-2026-12-04/README.md)); still needed: the peer's anchor, for which the trust list has no agreed carrier yet, and the real TCR inside a handshake (on zone B it answers the verifier, [record](evidences/train-read-zone-b-2026-12-05/README.md)) |
+| The handshake succeeds only when TRAIN vouches for the peer's anchor and measurement | the measurement: the verifier accepts only a presented digest equal to a published `TEEM-sha256` value, on kind against the real list through the resolver stand-in | the verifier is the gateway's `PeerVerifier` (`internal/connectorgateway/train.go`, the `train` block), held by its unit tests and, between two zones on kind with the resolver stand-in, by `scripts/verify-atls-gateway/verify.sh` ([record](evidences/train-handshake-kind-2026-12-03/README.md)) and by the tampered-measurement scenario ([record](evidences/atls-train-tamper-kind-2026-12-04/README.md)); still needed: the peer's anchor, for which the trust list has no agreed carrier yet, and the real TCR inside a handshake (on both zones it answers the verifier, records of [zone B](evidences/train-read-zone-b-2026-12-05/README.md) and [zone A](evidences/train-read-zone-a-2026-12-08/README.md)) |
 | A peer presenting a measurement absent from TRAIN is rejected with a specific error | `CHAN-MEASUREMENT-UNPUBLISHED` (no entry, or none with a value) and `CHAN-MEASUREMENT-MISMATCH` (a value that differs), each with a reason naming what was compared; inside real handshakes between two zones on kind, both refusals recorded by the gateway with their codes ([record](evidences/train-handshake-kind-2026-12-03/README.md)), the mismatch of a peer whose published value was replaced also in the tampered-measurement scenario ([record](evidences/atls-train-tamper-kind-2026-12-04/README.md)), and the mismatch of a peer without a measurement in the unit tests | nothing on this side |
 | A trust-list change takes effect within the cache window (tested) | on kind: an entry deleted while a verifier keeps verifying with the 300 s cache; the refusal timed, within the window and never before the deletion | nothing on this side |
 | A TRAIN outage denies rather than allows | a resolver down, answering 502, or whose TSPA is down: `CHAN-TRUST-UNREACHABLE` within the handshake budget; a failure never cached | nothing on this side |
 
 After the merge the ticket stays blocked, not done: no handshake has gone through a real resolver yet
-(zone B's answers the verifier, zone A's is not installed), and the client's TSPA and the partner's
+(each zone's answers the verifier, outside a handshake), and the client's TSPA and the partner's
 trust content are not here.
 
 ## For the client

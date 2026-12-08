@@ -463,10 +463,10 @@ committed:
 Each zone's gateway checks the peer against TRAIN inside the handshake: both zone files turn its
 `train` check on, asking the zone's own TRAIN resolver, release `ztd-tcr` in `ztd-mgmt`
 ([deployment/helm/tcr](../../deployment/helm/tcr/README.md)), which both zone files install
-(`scripts/install-zone/install.sh install ztd-tcr`). Zone B runs it since 2 Dec 2026; zone A installs it
-before step 2, because the proof of both resolvers comes before that step: each zone's resolver is asked
-for the other zone's gateway, through the gateway's own verifier, and must accept the published
-measurement and refuse an unpublished identity and an unknown zone
+(`scripts/install-zone/install.sh install ztd-tcr`). Zone B runs it since 2 Dec 2026 and zone A since
+8 Dec 2026, before step 2, because the proof of both resolvers comes before that step: each zone's
+resolver was asked for the other zone's gateway, through the gateway's own verifier, and accepted the
+published measurement and refused an unpublished identity and an unknown zone
 ([docs/train-resolve.md](../train-resolve.md), "On the zones").
 
 The gateway's two lanes into the management plane admit it only where the zone's `zone-policy` release
