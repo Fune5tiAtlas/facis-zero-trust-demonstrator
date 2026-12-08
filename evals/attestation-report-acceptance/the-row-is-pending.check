@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / The row is pending
+# level: L2
+# requirement: The row is implemented only with a zone record
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+jq -e '.. | objects | select(.id=="ZT-31") | .status=="pending"' "$REPO/features/annex/annex-a.json" >/dev/null 2>&1 || grep -A12 '"id": "ZT-31"' "$REPO/features/annex/annex-a.json" | grep -q '"status": "pending"' || die "the annex row is not pending"
+s=$(log suite_strict); c=$(log suite_catalogue); k=$(log suite_cluster)
+for x in "$s" "$k" "$c"; do grep -q -- '--- PASS: TestFeatures' "$x" || die "$(basename "$x"): $(tail -4 "$x")"; done
+grep -q '^No scenarios' "$s" || die "strict mode selected the row: $(tail -6 "$s")"
+grep -q '^No scenarios' "$k" || die "the cluster dry run selected the row: $(tail -6 "$k")"
+grep -q '1 pending' "$c" || die "catalogue mode does not report the row as pending: $(tail -6 "$c")"
+grep -qi 'undefined' "$c" && die "catalogue mode reports undefined steps"
+grep -q 'TODO: write pending definition' "$c" || die "the row's clauses are not matched by the pending registration"
+[ "${RC_bddpack:-1}" = 0 ] && [ "${RC_bddpack_check:-1}" = 0 ] || die "bddpack: $(tail -3 "$(log bddpack)")"
+cmp -s "$EVAL_LOG/tree-before.txt" "$EVAL_LOG/tree-after.txt" || die "bddpack changed files: $(diff "$EVAL_LOG/tree-before.txt" "$EVAL_LOG/tree-after.txt" | head -5)"
+ok "strict and cluster select nothing; catalogue reports the row pending only; bddpack changes nothing"

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / The cluster dry run
+# level: L2
+# requirement: The row's steps decide from the wire tests and a zone record
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+l=$(log bdd_dry); passed "$l" TestEvalZDryRunSkips
+ok "every step skipped with no go and no openssl on PATH, so no test ran"

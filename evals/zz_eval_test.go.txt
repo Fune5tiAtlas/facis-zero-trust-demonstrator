@@ -1,0 +1,149 @@
+package bdd
+
+// Injected by evals/setup.sh into a COPY of the repository; never part of the repository.
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/cucumber/godog"
+)
+
+type evalZRegistrar struct{ n int }
+
+func (r *evalZRegistrar) Step(_, _ interface{}) { r.n++ }
+
+func evalZCopy(t *testing.T, src string) string {
+	t.Helper()
+	dst := t.TempDir()
+	es, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		b, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dst, e.Name()), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dst
+}
+
+func evalZDecide(dir string) error {
+	r, err := readZoneRecord(dir)
+	if err != nil {
+		return err
+	}
+	return r.channel()
+}
+
+const evalZFixture = "internal/bdd/testdata/attested-channel-zones"
+
+func TestEvalZFixtureAccepted(t *testing.T) {
+	if err := evalZDecide(repoPath(evalZFixture)); err != nil {
+		t.Fatalf("the fixture was refused: %v", err)
+	}
+	t.Log("fixture accepted")
+}
+
+func TestEvalZEachFactRefused(t *testing.T) {
+	type mut struct{ file, re, repl, word string }
+	for name, m := range map[string]mut{
+		"binding at one end":  {"decisions-b-ingress.jsonl", `"binding":"0`, `"binding":"f`, "binding"},
+		"TLS version":         {"decisions-a-egress.jsonl", `"tlsVersion":772`, `"tlsVersion":771`, "tls"},
+		"reason":              {"decisions-b-ingress.jsonl", `"reason":"mutual_attestation"`, `"reason":"server_attestation"`, "reason"},
+		"peer":                {"decisions-a-egress.jsonl", `"peer":"spiffe://[^"]*"`, `"peer":"spiffe://elsewhere.example/gateway"`, "peer"},
+		"TRAIN entry removed": {"decisions-b-ingress.jsonl", `"train":\{`, `"other":{`, "train"},
+		"image digest removed": {"environment.json", `"zone-b":\s*"[^"]*"`, `"zone-b": ""`, "digest"},
+		"FAIL line":           {"verdict.txt", `PASS  zone A`, `FAIL  zone A`, "fail"},
+		"proof name":          {"environment.json", `"proof":\s*"[^"]*"`, `"proof": "verify-atls-gateway"`, "proof"},
+	} {
+		t.Run(strings.ReplaceAll(name, " ", "_"), func(t *testing.T) {
+			dir := evalZCopy(t, repoPath(evalZFixture))
+			p := filepath.Join(dir, m.file)
+			b, _ := os.ReadFile(p)
+			re := regexp.MustCompile(m.re)
+			if !re.Match(b) {
+				t.Fatalf("my mutation does not apply to %s", m.file)
+			}
+			// replace only the first occurrence
+			done := false
+			out := re.ReplaceAllStringFunc(string(b), func(s string) string {
+				if done {
+					return s
+				}
+				done = true
+				return re.ReplaceAllString(s, m.repl)
+			})
+			if err := os.WriteFile(p, []byte(out), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := evalZDecide(dir)
+			if err == nil {
+				t.Fatalf("accepted with the %s changed", name)
+			}
+			low := strings.ToLower(err.Error())
+			alts := []string{m.word}
+			if m.word == "digest" {
+				alts = append(alts, "image")
+			}
+			if m.word == "reason" {
+				alts = append(alts, "mutual")
+			}
+			for _, a := range alts {
+				if strings.Contains(low, a) {
+					t.Logf("refused, naming %q: %v", a, err)
+					return
+				}
+			}
+			t.Fatalf("refused, but the message does not name the fact (%v): %v", alts, err)
+		})
+	}
+}
+
+func TestEvalZKindRecordRefused(t *testing.T) {
+	err := evalZDecide(repoPath("docs/evidences/attestation-provisioning-kind-2026-11-30"))
+	if err == nil {
+		t.Fatal("a committed record of the two-zone run on kind was accepted as a zone record")
+	}
+	t.Logf("refused: %v", err)
+}
+
+func TestEvalZMissingRecord(t *testing.T) {
+	t.Setenv("BDD_ATLS_ZONE_RECORD", "")
+	err := (&channelRows{}).reportFormatSetUp()
+	if err == nil || !strings.Contains(err.Error(), "BDD_ATLS_ZONE_RECORD") {
+		t.Fatalf("without the variable the first step returned %v", err)
+	}
+	t.Logf("failed naming the variable: %v", err)
+}
+
+func TestEvalZDryRunSkips(t *testing.T) {
+	c := &channelRows{servicesProof: servicesProof{dryRun: true}}
+	for name, f := range map[string]func() error{
+		"given": c.reportFormatSetUp, "when": func() error { return c.reportFormatTests(context.Background()) }, "then": c.reportFormatDecide,
+	} {
+		if err := f(); !errors.Is(err, godog.ErrSkip) {
+			t.Errorf("%s: %v, not skipped", name, err)
+		}
+	}
+}
+
+func TestEvalZRegistered(t *testing.T) {
+	want, _ := strconv.Atoi(os.Getenv("EVAL_EXPECT_REG"))
+	r := &evalZRegistrar{}
+	registerReportFormatRow(r, &channelRows{}, pendingSteps)
+	if r.n != want {
+		t.Fatalf("the row's steps registered %d, want %d", r.n, want)
+	}
+	t.Logf("registered %d steps", r.n)
+}

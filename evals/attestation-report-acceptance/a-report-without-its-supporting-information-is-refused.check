@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / A report without its supporting information is refused
+# level: L2
+# requirement: The receiver verifies a report from a bounded set of inputs
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+l=$(log atls_rec)
+for c in chain_of_a_metadata_item_removed signed_metadata_item_removed evidence_public_key_removed; do passed "$l" "TestReportVerifiesFromBoundedInputs/$c"; ok "$c refused, no channel returned"; done

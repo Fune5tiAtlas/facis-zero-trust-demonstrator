@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / A matching pair of logs
+# level: L2
+# requirement: The zone record is captured without changing the zones
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need_zone_tools; w=$T/w; zone_world "$w"
+{ est "$TD_B" "$BIND"; } >"$w/logs/eval-a-egress.log"; { est "$TD_A" "$BIND"; } >"$w/logs/eval-b-ingress.log"
+zone_run "$w"; rc=$(cat "$w/rc")
+[ "$rc" = 0 ] || die "exit $rc: $(cat "$w/stdout.txt" "$w/stderr.txt" | tail -5)"
+for x in decisions-a-egress.jsonl decisions-b-ingress.jsonl environment.json verdict.txt; do [ -s "$w/out/$x" ] || die "missing $x"; done
+tail -n1 "$w/out/verdict.txt" | grep -qx 'verdict: all checks passed' || die "last verdict line: $(tail -n1 "$w/out/verdict.txt")"
+[ -s "$w/kubectl-verbs.txt" ] || die "the stand-in saw no request"
+bad=$(grep -v -x -E 'get|logs' "$w/kubectl-verbs.txt" | sort -u | tr '\n' ' '); [ -z "$bad" ] || die "requests other than get and logs: $bad"
+ok "four files, verdict passed, the stand-in saw only: $(sort -u "$w/kubectl-verbs.txt" | tr '\n' ' ')"

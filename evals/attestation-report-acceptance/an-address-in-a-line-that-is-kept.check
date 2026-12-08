@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / An address in a line that is kept
+# level: L2
+# requirement: The zone record is captured without changing the zones
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+need_zone_tools; w=$T/w; zone_world "$w"
+est "$TD_B" "$BIND" "https://203.0.113.9/trust-list" >"$w/logs/eval-a-egress.log"; est "$TD_A" "$BIND" >"$w/logs/eval-b-ingress.log"
+zone_run "$w"; rc=$(cat "$w/rc")
+[ "$rc" != 0 ] || die "exit 0 with an address in a kept line"
+grep '^FAIL' "$w/out/verdict.txt" | grep -qi 'trustList' || die "no FAIL line naming the field (trustList): $(cat "$w/out/verdict.txt")"
+grep -rq '203.0.113.9' "$w/out" && die "the address was written to the record"
+ok "exit $rc, FAIL naming the field: $(grep -i -m1 trustList "$w/out/verdict.txt" | cut -c1-160)"

@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / The fixture record is accepted
+# level: L2
+# requirement: The decider accepts only a channel both ends recorded
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+l=$(log bdd_eval); passed "$l" TestEvalZFixtureAccepted
+ok "the decider accepts the fixture record"

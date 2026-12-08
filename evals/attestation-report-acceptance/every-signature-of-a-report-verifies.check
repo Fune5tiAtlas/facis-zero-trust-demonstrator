@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / Every signature of a report verifies
+# level: L2
+# requirement: Report signatures verify with OpenSSL alone
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+l=$(log atls_rec); [ "${RC_atls_rec:-1}" = 0 ] || die "the test run exited ${RC_atls_rec:-?}: $(tail -5 "$l")"
+passed "$l" TestReportSignaturesVerifyWithOpenSSL
+n=$(grep -c 'verified by openssl' "$l"); [ "$n" -ge 3 ] || die "the test names $n verified parts, expected at least 3 (the evidence and two metadata items)"
+grep 'verified by openssl' "$l" | sed 's/^ */  /'
+c=${EVAL_LOG}/openssl-calls.txt; [ -s "$c" ] || die "the recording openssl on PATH was never called: the test did not verify with the binary"
+grep -q 'dgst.*-verify' "$c" || die "openssl was never asked to verify a signature (dgst -verify)"
+grep -q '^verify\|^x509' "$c" || die "openssl was not used for the certificate chains"
+ok "$n parts verified through the openssl binary ($(grep -c -- '-verify' "$c") verify calls)"
+# the test must fail when openssl says yes to everything: it checks refusals too

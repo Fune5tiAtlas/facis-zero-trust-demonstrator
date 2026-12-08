@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# scenario: attestation-report-acceptance / Nothing else is needed
+# level: L2
+# requirement: The receiver verifies a report from a bounded set of inputs
+set -u
+. "$(dirname "$(readlink -f "$0")")/../lib.sh"
+l=$(log atls_rec); passed "$l" 'TestReportVerifiesFromBoundedInputs/genuine_report'
+passed "$l" 'TestReportVerifiesFromBoundedInputs'
+ok "the genuine report is accepted by a receiver holding the roots and nothing else about the peer"
