@@ -471,5 +471,7 @@ func TestOpenSSLCheckBounds(t *testing.T) {
 	}
 	if out, ok := verify(osslChainArgs(root, "")); ok {
 		t.Errorf("the chain command trusted a CA of the default CA directory: %s", out)
+	} else if !strings.Contains(out, "unable to get local issuer certificate") {
+		t.Errorf("the chain command refused the certificate for another reason than its missing issuer: %s", out)
 	}
 }

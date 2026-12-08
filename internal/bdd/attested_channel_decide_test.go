@@ -2,6 +2,7 @@ package bdd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -223,7 +224,17 @@ func TestReportFormatSteps(t *testing.T) {
 	t.Setenv("BDD_ATLS_ZONE_RECORD", zoneRecordFixture)
 	t.Setenv("BDD_TARGET", "fixture-not-evidence")
 	t.Setenv("BDD_RUN_ID", "TestReportFormatSteps")
+	// On a failure the run's decision and failing test lines are quoted before the steps below reset
+	// the evidence directory, or here when a step stopped the test first.
+	quoted := false
+	quote := func() {
+		if t.Failed() && !quoted {
+			quoted = true
+			quoteFailingLines(t, repoPath("bundles/bdd/evidence/bdd-zt-031/fixture-not-evidence"))
+		}
+	}
 	t.Cleanup(func() {
+		quote()
 		_ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/fixture-not-evidence"))
 		_ = os.Remove(repoPath("bundles/bdd/evidence/bdd-zt-031")) // only when nothing else is in it
 	})
@@ -251,6 +262,7 @@ func TestReportFormatSteps(t *testing.T) {
 		}
 	}
 
+	quote()
 	t.Setenv("BDD_ATLS_ZONE_RECORD", "")
 	if err := (&channelRows{}).reportFormatSetUp(); err == nil || !strings.Contains(err.Error(), "BDD_ATLS_ZONE_RECORD") {
 		t.Errorf("without a record the first step returned %v", err)
@@ -298,6 +310,30 @@ func TestReportFormatRowBoundOnceImplemented(t *testing.T) {
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("%s: registered %v, want %v", name, got, want)
+		}
+	}
+}
+
+// quoteFailingLines logs, before the evidence directory dir is removed, the lines of its decision and
+// of its tests' -json logs that tell why a run failed: the decision, and every test output line that
+// names a failure or a test file's line.
+func quoteFailingLines(t *testing.T, dir string) {
+	t.Helper()
+	logs, _ := filepath.Glob(filepath.Join(dir, "*", "*.jsonl"))
+	decisions, _ := filepath.Glob(filepath.Join(dir, "*", "decision.txt"))
+	for _, path := range append(decisions, logs...) {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			var event struct{ Output string }
+			if json.Unmarshal([]byte(line), &event) == nil && event.Output != "" {
+				line = strings.TrimRight(event.Output, "\n")
+			}
+			if strings.HasSuffix(path, "decision.txt") || strings.Contains(line, "FAIL") || strings.Contains(line, "_test.go:") {
+				t.Logf("%s: %s", filepath.Base(path), line)
+			}
 		}
 	}
 }
