@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# scenario: mesh-identity-enrolment / The image is scanned in CI
+# level: L2
+# requirement: The signed proxy runtime is built from the pinned Istio release
+. "$(dirname "$0")/../lib.sh"
+cd "$repo"
+d=deployment/docker/proxy-runtime
+grep -q "^FROM docker.io/istio/proxyv2@sha256:$proxy" $d/Dockerfile || fail "FROM is not the injected proxyv2 digest"
+grep -q "proxyv2@sha256:$proxy" deployment/helm/values/istiod.yaml || fail "istiod does not inject that digest"
+command -v jq >/dev/null || { echo "jq missing"; exit 77; }
+mods=$(jq -r '.statements[].products[]."@id"' $d/vex.json | sort -u)
+[ "$(echo "$mods" | wc -l)" = 1 ] || fail "vex names more than one product: $mods"
+echo "$mods" | grep -q '410a6f8663ca' || fail "module revision is not 1.31.5's: $mods"
+for c in CVE-2026-145366 CVE-2026-145368 CVE-2026-145370 CVE-2026-145371 CVE-2026-145372; do :; done
+n=$(jq '.statements|length' $d/vex.json); [ "$n" -ge 4 ] || fail "only $n statements"
+grep -E '1\.31\.4|a079f649' $d/Dockerfile $d/vex.json && fail "old release left"
+echo "static contract holds ($n statements, one module revision)."
+echo "UNVERIFIABLE remainder: the CI job builds and scans the image (docker build, scanner, registry); not run here, waiting for the pipeline."
+exit 77

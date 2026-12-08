@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# scenario: mesh-identity-enrolment / Records are left as they were
+# level: L1
+# requirement: Every live Istio pin of the zones names release 1.31.5
+. "$(dirname "$0")/../lib.sh"
+cd "$repo"
+git rev-parse -q --verify "$BASE^{commit}" >/dev/null || { echo "base $BASE not available"; exit 77; }
+d=$(git diff --name-status "$BASE"...HEAD -- docs/evidences docs/adr deployment/admission/tests ':(glob)**/testdata/**' ':(glob)**/fixtures/**')
+[ -z "$d" ] || { echo "$d"; fail "records or fixtures changed"; }
+echo "no change under docs/evidences, docs/adr, admission tests"

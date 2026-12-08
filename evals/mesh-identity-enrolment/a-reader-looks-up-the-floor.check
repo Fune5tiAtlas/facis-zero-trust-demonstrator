@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# scenario: mesh-identity-enrolment / A reader looks up the floor
+# level: L1
+# requirement: The dependency page gives a verdict on each advisory of ISTIO-SECURITY-2026-010
+. "$(dirname "$0")/../lib.sh"
+f="$repo/docs/dependencies.md"
+grep -q 'ISTIO-SECURITY-2026-010' "$f" || fail "bulletin not cited"
+grep -q 'lowest' "$f" && grep -q '1\.31\.5' "$f" || fail "1.31.5 not stated as lowest acceptable"
+grep -q 'GHSA-r567-vfff-9c27' "$f" || fail "applicable advisory not named"
+tr "\n" " " <"$f" | tr -s " " | grep -qi "any workload with a mesh identity could stop istiod through port 15012" || fail "impact sentence missing"
+for g in r567-vfff-9c27 jjv7-h974-mjch vwc3-94w5-r373 7vw6-2xxx-fch6 g435-phf9-7g5m 2crx-44xc-8wq7 94hp-7c48-x2x3; do
+  line=$(grep -E "^\| \[GHSA-$g|GHSA-$g\]\(" "$f" | head -1)
+  [ -n "$line" ] || fail "GHSA-$g missing"
+  if [ "$g" != r567-vfff-9c27 ]; then
+    [ ${#line} -gt 220 ] || fail "GHSA-$g has no reason (row too short)"
+  fi
+done
+echo "bulletin, floor, applicable advisory and seven verdicts present"

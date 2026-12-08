@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# scenario: mesh-identity-enrolment / The new runtime is not published yet
+# level: L2
+# requirement: The signed proxy runtime is built from the pinned Istio release
+. "$(dirname "$0")/../lib.sh"
+cd "$repo"
+git rev-parse -q --verify "$BASE^{commit}" >/dev/null || { echo "base not available"; exit 77; }
+zb=deployment/helm/ztd/zones/zone-b.yaml
+git diff --quiet "$BASE"...HEAD -- $zb || fail "zone-b.yaml changed before the runtime is published"
+grep -q 'proxy-runtime@sha256:9ea7d6ae10dc76e3d07b4e89b763e8401c363c2d84b58697218cbb514ba5abe4' $zb || fail "published runtime digest gone"
+ZONE_VALUES=$zb RENDER_DIR="$EVAL_TMP/r" scripts/install-zone/install.sh render istio-base istiod istio-cni zone-policy >"$EVAL_TMP/log" 2>&1 \
+  || { tail -5 "$EVAL_TMP/log"; fail "render of zone B failed"; }
+echo "zone B names the published runtime; chart and installer render passes"
