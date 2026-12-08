@@ -323,6 +323,38 @@ within that listener's `HandshakeTimeout`. A dialer whose peer stays silent afte
 and is not a listener of this wrapper, has no bounded close at either end: the dialer never closes the
 connection, and only that peer can.
 
+**The dialer with a silent peer.** This case is open: it does not meet "the connection ends closed".
+What the code and the tests show about it:
+
+- *Who can be that peer.* The attestation exchange starts only after the TLS handshake, and the
+  dialer checks the peer in that handshake (`VerifyConnection`, `internal/atls/config.go:306`): a chain
+  to the zone's trust with server authentication (`config.go:338`), the key algorithm, and
+  `ExpectedPeerIdentity`, the URI name compared exactly and the DNS name without regard to case
+  (`config.go:354-362`; `TestWrongPeerIdentity`). CMC bounds the TCP connect and the TLS handshake
+  at 10 s (`attestedtls/dialer.go:46-47`). So the peer holds a certificate of the zone's trust with
+  the expected identity: another implementation of the protocol, or a trusted peer that misbehaves.
+  An unknown or unreachable address never reaches the error message.
+- *Why nothing closes it.* After its error message the dialer waits for the peer's next message with
+  no deadline (Finding 2: CMC sets read and write deadlines only in its listener). `Dial` refuses
+  `ErrHandshakeTimeout` at its `HandshakeTimeout`, but CMC's goroutine stays blocked on that read and
+  keeps the connection reachable, so no garbage collection closes it (`TestErrorMessageDialerSilentPeer`).
+  No option of the wrapper reaches that socket: CMC opens it with its own `net.Dialer`
+  (`attestedtls/dialer.go:44-48`), and its only client entry point, `attestedtls.Dial(network, addr, …)`,
+  never hands the connection to the caller on an error. TCP keep-alive (Go's defaults: probes after
+  15 s idle, every 15 s, 9 of them) ends the connection only if the peer's host stops acknowledging;
+  a peer that keeps acknowledging keeps it open. Restarting the gateway ends it.
+- *What it costs.* Each such connection keeps one Dial slot until it ends (`internal/atls/conn.go:284`).
+  The slots, `MaxConcurrentHandshakes` (default 8; the connector gateway sets no other value), are
+  shared by every `Dial` of the process (`conn.go:124`). Once all are held, every new `Dial`, whatever
+  its peer, waits for its `HandshakeTimeout` and refuses `ErrHandshakeTimeout`, "no handshake slot
+  became free before the deadline" (`conn.go:264-265`): the gateway fails closed, it opens no channel
+  without attestation. `TestErrorMessageDialerSilentPeerHoldsSlot` shows it with one slot, and shows
+  the slot freed once the silent peer closes the connection.
+- *What would remove it.* A deadline on the dialer's attestation exchange, or a close of the
+  connection on every error, inside the attestation component. Either is a change to the component,
+  which means a new gateway image and new published measurements; neither is made here, and its size
+  has not been assessed.
+
 **Size.** An error message carries no report. ZT-33's criterion is applied to the whole serialized
 message: it is shorter than the report exchanged in the same handshake (the peer's report the end
 refused, else the end's own), and where the handshake produced none it stays within
