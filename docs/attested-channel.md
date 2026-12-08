@@ -360,8 +360,10 @@ in the message in full, whatever their length (`TestErrorMessageRelaysPeerText`)
 A refusal with no message, an error before the request that is not received as one, and the
 relayed text depart from ZT-33 as written. They lie in CMC's messages, which the wrapper uses
 unmodified and never writes; they are declared in [specification changes](specifications.md),
-pending confirmation ([record](evidences/atls-error-message-close-2026-12-08/README.md)). The close is not
-among them: both ends close the connection within the bounds above.
+approved by the project lead on 8 December 2026
+([record](evidences/atls-error-message-close-2026-12-08/README.md)). The close is not among them: both
+ends close the connection within the bounds above. These tests decide the row ZT-33 in the strict mode
+(`internal/bdd/attested_channel_error_rows_test.go`, [record](evidences/bdd-zt-033-2026-12-08/README.md)).
 
 ## Refusals
 

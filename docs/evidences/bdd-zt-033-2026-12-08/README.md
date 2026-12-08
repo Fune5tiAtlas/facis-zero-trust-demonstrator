@@ -1,0 +1,29 @@
+# The ZT-33 row as executable BDD (2026-12-08)
+
+The Annex A row ZT-33, Error Message, runs as a Go scenario in the strict mode (steps in
+`internal/bdd/attested_channel_error_rows_test.go`), like ZT-29, ZT-30 and ZT-32. Commit `70730246`
+(tree clean), run id `bdd-zt033-20261208T142131Z`, a Linux amd64 workstation, Go in Docker
+(`golang:1.27.0`), CMC v0.9.15 through each zone's stand-in `cmcd` over gRPC, from
+2026-12-08T14:21:31Z to 14:22:23Z. No cluster was created or touched.
+
+```bash
+GODOG_CUCUMBER_OUT=bundles/bdd/attested-channel-zt33.json go test -count=1 ./internal/bdd -godog.tags='@ZT-33'
+```
+
+| Row | Steps run | Decided from | Result |
+|---|---|---|---|
+| ZT-33 Error Message | `TestErrorMessageFromListener`, `TestErrorMessageFromDialer`, `TestErrorMessageListenerSilentPeer`, `TestErrorMessageDialerSilentPeer`, `TestErrorMessageDialerClosesOnSilentPeer`, `TestDialerClosesAfterRefusal`, `TestErrorMessageReceived`, `TestErrorMessageOwnAttesterDown`, `TestErrorMessageRelaysPeerText`, `TestCMCFindingN6ErrorBeforeRequest`, `TestErrorMessageSilentCloses`, `TestDialerWireUnchanged` | at both ends, every error case of the exchange: a JSON handshake-complete message with `success` false and a human-readable error, received as an error and refused with a typed refusal; no channel and nothing back for application bytes after it; the message smaller than the report of its handshake or within 512 bytes; the connection closed by the end itself, at once on an error and at the handshake timeout (default 10 s) against a silent peer. The three declared departures are pinned by their tests | passed, 12 of 12 tests |
+
+The decision the run wrote (`bundles/bdd/evidence/bdd-zt-033/local/<run>/decision.txt`, git-ignored):
+
+```text
+bdd-zt-033 passed
+close: met at both ends by the tests (at once on an error; at the handshake timeout, default 10 s, against a silent peer)
+declared deviation, approved by the project lead on 8 December 2026: an error before the request is not received as an error (N6); a handshake timeout and a listener's connection whose validity ends after success true close with no message; text relayed from the peer is repeated without a bound
+test logs: /src/bundles/bdd/evidence/bdd-zt-033/local/bdd-zt033-20261208T142131Z/internal_atls.jsonl
+```
+
+The departures and their reason are in [specification changes](../../specifications.md); the
+cases, the bounds and the measured times in
+[The error message on the wire](../../attested-channel.md#the-error-message-on-the-wire) and the
+[record of the wire tests](../atls-error-message-close-2026-12-08/README.md).
