@@ -1,0 +1,1 @@
+{"flags":"-","method":"GET","path":"/echo?msg=unlisted-ff1b19d3e183","peer":"ztd-edge.ztd-m3-b.svc.cluster.local","request_id":"1154aed4-72ac-4b61-bdae-be9a30b045a9","role":"egress:zone-b","status":403,"time":"2026-12-08T11:32:57.318Z","tls":"TLSv1.3","upstream":"<ztd-atls-gateway-egress>:8080","user_agent":"curl/8.10.1"}

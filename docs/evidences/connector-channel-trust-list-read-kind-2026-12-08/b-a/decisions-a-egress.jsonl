@@ -1,0 +1,43 @@
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"b8917af1589f6812f08e50ea2a5ec83e793886759d1999f58212cb5afb7c596b","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"cd62ffcc2cac1bf1c20b319bf482fa5308dcc27afd03f334ba451e9b456681f1","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"225fa53a5bd0e57c0d7a545b7fb2045764948d2d94b04d7248100f63a488e14f","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"e95f0454b6121f60802cbd81a3957da8b02ed4e7a919e30e529c1c8cb7df2e6f","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"f341b7e445c07bbcdfca481278a0615b0d5bc27f3552244f7d8876ce86179a25","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"fc80494d3ce9f65580de9306d069853a9025bc52d47795845e793e70c4558b35","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"f285445ccd75ad7af4276044440d6fde7b469637a3b14f579edb879b67453a74","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"b9c6b68be87e5f4bf62c87b81225ed15eeb4a1cea1c1eca66a4f8e583d812a03","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"bd88f1537139284f93cbba1bc3a22acc7315f0ef11593f6163e06bcdcc92bd52","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"db20d08a086708bbd46cb2aa96690ba9977930947d6df650a94a552adb24239f","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"4ba558adb129d2e842b55e32dcad9882565ea4dd23fee4ebd040967648bb8306","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"49214b62c30f1f2f6667f91b465a54aa21765989a206725e7edc1c8e41d71c9e","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"0a603c9791ab662fddfd56854227ec8c99a4c79acc3a2d7c8b5a66373d8ef681","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"be859f572ee1ad5b2dc03bc218f524faec6a52bc05018697b84e5ebbff68e143","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"ea06ee06b5d172971c4e57691f345d7d4ec4def756164d250a06da86270bc52e","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"9b5210c69d260173e18cb38536f730d553c225a8b4b1965cbc2e7e3af4d3579d","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"dffafe7e2eddb49b8a4835843937536a3e4f84e69d065ae5e3dabeeff9b49d29","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"35c74ffc2d30f8cf1edac2dfa5ce8812c374845200efc24b74f9f70eed44a53b","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"16b800d801cedda51470604fa11c4d3b84614b5f475c6f2b087bfb871f1fc5a0","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"5934c8e169bc715332b88e066654da4b1a095ed5c752f8d648e652256c3ed5fa","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"8de239114d4465afa6b22924c92dfc151964d53576e3e0d64f8299b98ba2de92","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"a9200f8a9330193872a58c22c86c6b32d56e83b6afc245aad8a22ba2dcc3ac96","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"d16ccca6c8e978bd6a68188d7e381f71620aae501034e22fa56ae28f3283e15e","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"2cfeac12f2fcb602609c6ff65beaaed64844fd6ad2e0718ebbb04667bfc36725","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"2502091563a907187d7cfe52219848f8a01978f196c57c0912f1d02acc36efba","tlsVersion":772}
+{"role":"egress","decision":"refused","reason":"atls: peer does not speak attested TLS 1.3"}
+{"role":"egress","decision":"refused","reason":"atls: peer does not speak attested TLS 1.3"}
+{"role":"egress","decision":"refused","reason":"atls: peer does not speak attested TLS 1.3"}
+{"role":"egress","decision":"refused","reason":"atls: peer does not speak attested TLS 1.3"}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"4495a317f247692e612203336c8f8d0ca3346677453b742d760319d3fca308fa","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"015f752517c862abd84320e24c8902c53ba906565188b5d96c979b04abfc9f25","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"185fb54507a27b04d5b91f652457f05a07b8d4249d05c16fecd059fa44622bea","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"4032594cc513891107fc4d4dcf441d6099b2a2137d7f2a5102a11a2d7148b9f2","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"21830f553cc14679e7cc4333488e609ecf83844de688777de8886fc41878823e","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"9036ea394b3499aba8396fa32acd641f446f2a8cbe6597231caab175ed48b0b2","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"cd606577055290d7061054a3102b09dd2781e8bdab51ed673428d98a098ad63c","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"c7804c5bc4f534d1c8e10c0aaac0dc676157e6a2173bbecffdb2953f0d5e8068","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"d5642f7e69bed0dd8eed37cf023e16238b932a3db83cdac1f859d65e1a8d06b6","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"f8d6352d8ac7fe7ccb168e961b3681b7b81f952399fe1b93a7ff3dec0b843d84","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"cf14faa8238e7fd3528b68cb8fb7f84a0ca01357d7fa93b24e501527a4b1f322","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"f768dc30e355faa519401451a6dc0465bd30ffdffba1d399d178857f6b74e9f2","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"634c8dd39cd4d39a84746d0b0817f54f0d9b258527140cdcc3c23dbe30ef1580","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://zone-b/gateway","binding":"47c9b88279dcd3a67953facf0e645fd8508cbc8fcbf8a5532e5dc585d6564d17","tlsVersion":772}
