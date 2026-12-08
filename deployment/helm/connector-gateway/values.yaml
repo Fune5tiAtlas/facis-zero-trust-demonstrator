@@ -70,7 +70,11 @@ egress:
   # public entry's name and port, to the attested egress unchanged (no authority rewrite, the tunnel not
   # ended here): the reader's own TLS runs inside it, and the peer zone's entry ends the tunnel at that
   # public entry (ingress.tunnel there). Any other authority, or a request that is not a CONNECT, finds no
-  # route. Its one caller is the zone's entry: its pods' labels (network) and service account (mesh).
+  # route. Its one caller is the zone's entry: its pods' labels (network) and service account (mesh). The
+  # mesh refuses every other identity; at the network layer a CiliumNetworkPolicy (<name>-tunnel-others)
+  # denies the port to every other pod of the namespace, since a plane namespace's allow-intra-plane admits
+  # them all. The account is one exact name and the labels name the workload (app.kubernetes.io/name): the
+  # chart refuses a wildcard, an empty selector or value, and a selector without that label.
   tunnel:
     enabled: false
     port: 8081
@@ -100,15 +104,17 @@ ingress:
     serviceAccount: atls-gateway
   upstream: {name: "", port: 8080}
   # The end of the trust-list tunnel (the peer zone gateway's egress.tunnel): a CONNECT for `authority`,
-  # from a peer the allow list admitted, ended here at one fixed destination, the Service `service` of
-  # `namespace` on `port` (TRAIN's public read-only entry), whatever the client asked for. Rendered only
-  # with peerAllowList and behindChannel; never the TSPA's API (the Service tspa or tspa-service, the port
-  # 16003): the chart refuses both. The entry's lane to that Service is peerAllowList.egress.
+  # from a peer the allow list admitted, ended here at one fixed destination, the Service tspa-public of the
+  # namespace ztd-train on `port` (TRAIN's public read-only entry), whatever the client asked for. Rendered
+  # only with peerAllowList and behindChannel. The end is fixed: `service` and `namespace` state it, and the
+  # chart refuses any other value, as it refuses the TSPA's API port 16003. The entry's lane to that
+  # Service is peerAllowList.egress; with the tunnel every destination of it is the public entry's pods
+  # (the namespace ztd-train by its name, a podSelector of matchLabels), nothing wider.
   tunnel:
     enabled: false
     authority: ""          # host:port, exactly one, as the peer's reader asks for it
-    service: ""            # e.g. tspa-public
-    namespace: ""          # e.g. ztd-train
+    service: ""            # tspa-public, nothing else
+    namespace: ""          # ztd-train, nothing else
     port: 443              # its Service port
   # The TRAIN allow list (ZT-18), off by default. Enabled, the entry demands a client certificate
   # issued by clientCaCert and asks `connector admit-peers` (a container of this pod, the connector

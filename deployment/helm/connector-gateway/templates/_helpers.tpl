@@ -8,7 +8,9 @@
 {{- if empty $v.egress.callers -}}{{ fail "egress.callers: at least one caller" }}{{- end -}}
 {{- range $v.egress.callers -}}
 {{- if or (not .serviceAccount) (empty .podSelector) -}}{{ fail "every egress caller needs serviceAccount and podSelector" }}{{- end -}}
+{{- include "gateway.caller" (list "egress.callers" .) -}}
 {{- end -}}
+{{- include "gateway.trustDomain" $v.trustDomain -}}
 {{- $p := $v.egress.peer -}}
 {{- if not $p.name -}}{{ fail "egress.peer.name is required" }}{{- end -}}
 {{- if $v.egress.channel.enabled -}}
@@ -38,6 +40,9 @@
 {{- if eq (toString $tn.port) (toString $v.egress.port) -}}{{ fail "egress.tunnel.port must differ from egress.port: the tunnel port is opaque to the sidecars, the application port is HTTP" }}{{- end -}}
 {{- $c := $tn.caller -}}
 {{- if or (not (kindIs "map" $c)) (not $c.serviceAccount) (empty $c.podSelector) -}}{{ fail "egress.tunnel.caller needs serviceAccount and podSelector: the zone's entry, the tunnel's one caller" }}{{- end -}}
+{{- include "gateway.caller" (list "egress.tunnel.caller" $c) -}}
+{{- /* One workload, by its name label: another label alone (a part-of, a tier) could be carried by many. */ -}}
+{{- if not (hasKey $c.podSelector "app.kubernetes.io/name") -}}{{ fail "egress.tunnel.caller.podSelector must name the caller's workload by app.kubernetes.io/name: the zone's entry, the tunnel's one caller" }}{{- end -}}
 {{- $sd := include "gateway.tunnelStreamSeconds" . -}}
 {{- if ge (atoi $sd) 870 -}}{{ fail "egress.tunnel.maxStreamDuration must be below 14m30s: a tunnel ends before the attested channel under it is cut (15 minutes)" }}{{- end -}}
 {{- end -}}
@@ -50,6 +55,7 @@
 {{- if $v.ingress.behindChannel.enabled -}}
 {{- if or (not $v.ingress.tlsSecret) (not $v.ingress.upstream.name) -}}{{ fail "ingress.tlsSecret and ingress.upstream.name are required" }}{{- end -}}
 {{- if not $v.trustDomain -}}{{ fail "trustDomain is required behind the channel: the attested ingress's principal" }}{{- end -}}
+{{- include "gateway.trustDomain" $v.trustDomain -}}
 {{- if ne (toString $v.ingress.service.type) "ClusterIP" -}}{{ fail "ingress.service.type must be ClusterIP behind the channel: the zone's public address belongs to the attested ingress" }}{{- end -}}
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" (toString $v.ingress.behindChannel.serviceAccount)) -}}{{ fail "ingress.behindChannel.serviceAccount must be the attested ingress's service account" }}{{- end -}}
 {{- else if or (not $v.ingress.tlsSecret) (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.tlsSecret, ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
@@ -84,8 +90,52 @@ reads through its zone gateway's tunnel port (peerAllowList.proxy), by a selecto
 {{- include "gateway.port" (list "ingress.tunnel.port" $t.port) -}}
 {{- if has (toString $t.service) (list "tspa" "tspa-service") -}}{{ fail (printf "ingress.tunnel.service: never %s, the TSPA's API: the tunnel ends at TRAIN's public read-only entry only" $t.service) }}{{- end -}}
 {{- if eq (toString $t.port) "16003" -}}{{ fail "ingress.tunnel.port: never 16003, the TSPA's API port: the tunnel ends at TRAIN's public read-only entry only" }}{{- end -}}
+{{- /* The end is fixed, not a list of what it may not be: the Service of TRAIN's public read-only entry,
+ztd-train/tspa-public, on a port of that Service; and with the tunnel every lane of the entry leads to
+that Service's pods and nowhere else, since the lane carries the peer's tunnelled read. */ -}}
+{{- $end := include "gateway.tunnelEnd" . | fromJson -}}
+{{- if or (ne (toString $t.service) $end.service) (ne (toString $t.namespace) $end.namespace) -}}{{ fail (printf "ingress.tunnel ends at %s/%s, not at the Service %s of %s: the tunnel's end is fixed, the Service %s of the namespace %s (TRAIN's public read-only entry)" $t.namespace $t.service $end.service $end.namespace $end.service $end.namespace) }}{{- end -}}
+{{- $ns := dict "matchLabels" (dict "kubernetes.io/metadata.name" $end.namespace) | toJson -}}
+{{- range $r := $a.egress -}}
+{{- range $d := $r.to -}}
+{{- $ps := $d.podSelector -}}
+{{- if or (ne (len $d) 2) (ne (toJson $d.namespaceSelector) $ns) (not (kindIs "map" $ps)) (ne (len $ps) 1) (not (kindIs "map" $ps.matchLabels)) (empty $ps.matchLabels) -}}{{ fail (printf "ingress.peerAllowList.egress: on an entry that ends the tunnel every destination is the pods of TRAIN's public read-only entry: a namespaceSelector of the namespace %s by kubernetes.io/metadata.name and a podSelector of matchLabels; another namespace, every namespace or every pod is refused, since the lane carries the peer's tunnelled read" $end.namespace) }}{{- end -}}
+{{- range $k, $val := $ps.matchLabels -}}{{- include "gateway.label" (list "ingress.peerAllowList.egress" $k $val) -}}{{- end -}}
+{{- end -}}
+{{- range $q := $r.ports -}}
+{{- if or (not (kindIs "map" $q)) (ne (toString (get $q "protocol")) "TCP") (hasKey $q "endPort") -}}{{ fail "ingress.peerAllowList.egress: on an entry that ends the tunnel a lane's port is one TCP port of the public entry's pods, by its number" }}{{- end -}}
+{{- include "gateway.port" (list "ingress.peerAllowList.egress ports" (get $q "port")) -}}
+{{- if eq (toString (get $q "port")) "16003" -}}{{ fail "ingress.peerAllowList.egress: never the port 16003, the TSPA's API port, on an entry that ends the tunnel" }}{{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/* The one end of the trust-list tunnel: the Service of TRAIN's public read-only entry. The zones and the
+kind composition's stand-in carry this name and namespace. */}}
+{{- define "gateway.tunnelEnd" -}}{{ dict "service" "tspa-public" "namespace" "ztd-train" | toJson }}{{- end -}}
+
+{{/* A caller, (list <value name> <caller>): one service account by its exact name and its pods by labels with
+values. The account goes into a mesh principal, where a `*` is a wildcard (`*`, `ztd-*`), and an empty
+label selector is every pod of the namespace. */}}
+{{- define "gateway.caller" -}}
+{{- $name := index . 0 -}}{{- $c := index . 1 -}}
+{{- if or (not (kindIs "string" $c.serviceAccount)) (not (regexMatch "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$" $c.serviceAccount)) -}}{{ fail (printf "%s: serviceAccount must be one service account's exact name: a wildcard or an empty name would admit other identities" $name) }}{{- end -}}
+{{- if or (not (kindIs "map" $c.podSelector)) (empty $c.podSelector) -}}{{ fail (printf "%s: podSelector must be labels with values: an empty selector is every pod of the namespace" $name) }}{{- end -}}
+{{- range $k, $val := $c.podSelector -}}{{- include "gateway.label" (list $name $k $val) -}}{{- end -}}
+{{- end -}}
+
+{{/* One label, (list <value name> <key> <value>): a label key and a non-empty label value, as Kubernetes
+writes them. */}}
+{{- define "gateway.label" -}}
+{{- $name := index . 0 -}}{{- $k := index . 1 -}}{{- $val := index . 2 -}}
+{{- if or (not (regexMatch "^([a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?/)?[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$" (toString $k))) (not (kindIs "string" $val)) (not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9_.-]{0,61}[A-Za-z0-9])?$" (toString $val))) -}}{{ fail (printf "%s: the label %v: %v is not a label key with a non-empty label value: a selector names labels exactly, never a wildcard or an empty value" $name $k $val) }}{{- end -}}
+{{- end -}}
+
+{{/* The mesh trust domain, the first part of every principal the chart renders: a name, never a wildcard. */}}
+{{- define "gateway.trustDomain" -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$" .)) -}}{{ fail "trustDomain must be the mesh's trust domain, a name of lower-case letters, digits, dots and dashes: it is the first part of every principal the chart admits, where a wildcard would admit other meshes' identities" }}{{- end -}}
 {{- end -}}
 
 {{/* An exact CONNECT authority: one host name and port, never a list, a wildcard or an address range. */}}
