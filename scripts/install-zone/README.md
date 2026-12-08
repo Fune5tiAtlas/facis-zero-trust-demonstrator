@@ -13,9 +13,9 @@ on failure), each waiting on the previous:
 | 1 | `ztd` | `ztd-system` | `deployment/helm/ztd` (the umbrella) | the zone file |
 | 2 | `spire-crds` | `spire-system` | `spire-crds` 0.6.1, SPIFFE hardened charts | `deployment/helm/values/spire-crds.yaml` |
 | 3 | `spire` | `spire-system` | `spire` 0.30.4 (SPIRE v1.15.5) | `deployment/helm/values/spire.yaml` + zone facts |
-| 4 | `istio-base` | `istio-system` | `base` 1.31.4, Istio release archive | `deployment/helm/values/istio-base.yaml` |
-| 5 | `istiod` | `istio-system` | `istiod` 1.31.4 | `deployment/helm/values/istiod.yaml` + zone facts |
-| 6 | `istio-cni` | `istio-system` | `cni` 1.31.4 | `deployment/helm/values/istio-cni.yaml` |
+| 4 | `istio-base` | `istio-system` | `base` 1.31.5, Istio release archive | `deployment/helm/values/istio-base.yaml` |
+| 5 | `istiod` | `istio-system` | `istiod` 1.31.5 | `deployment/helm/values/istiod.yaml` + zone facts |
+| 6 | `istio-cni` | `istio-system` | `cni` 1.31.5 | `deployment/helm/values/istio-cni.yaml` |
 | 7 | `zone-policy` | `istio-system` | `deployment/helm/zone-policy` | chart defaults + zone facts (the trust domain, the plane namespaces and the pairs of the umbrella's `allowMatrix` and `intraPlanePairs`); also waits for its Jobs |
 | 8 | `ztd-openbao` | the management namespace (`ztd-mgmt`) | `deployment/helm/ztd-openbao`, its `openbao` 0.28.3 dependency built from `Chart.lock` | chart defaults + zone facts; also waits for its Jobs, which reach the server through the release's own allow rules |
 | 9 | `otel-node` | `ztd-otel-node` | `opentelemetry-collector` 0.176.1 (pinned in `scripts/tools/pins.env`) | `deployment/helm/values/otel-node.yaml` + derived values |
@@ -318,8 +318,9 @@ the charts), all listed in `docs/dependencies.md` (the upstream OpenBao chart: i
 `deployment/helm/ztd-openbao/Chart.lock`); the identity and mesh images are pinned by tag and digest in
 the values files under `deployment/helm/values/`. The SPIRE
 charts come from `https://spiffe.github.io/helm-charts-hardened/` and are checked against their
-sha256. The Istio 1.31 charts are not in Istio's Helm repository or OCI registry; they come from
-the release archive `istio-1.31.4-linux-amd64.tar.gz`, checked against its published sha256. An
+sha256. The Istio charts come from the release archive `istio-1.31.5-linux-amd64.tar.gz`, checked
+against its published sha256, which covers the three charts; Istio's OCI registry serves the same
+charts at 1.31.5. An
 upgrade changes a version and its digest here and reruns `scripts/verify-mesh-identity/verify.sh`.
 
 ## Upgrading a zone in place
@@ -377,6 +378,38 @@ two after that step; on kind the interval was about a minute between the first r
 `roll-proxies.sh` names any pod left on the old image. The policy is not widened to admit both
 images during the move, because that would mean a template and schema change to a security policy
 and a second step to narrow it again.
+
+**A namespace with its own proxy runtime.** A zone file can give a namespace a proxy image other
+than `proxyImage` (`mesh.namespaceProxyImages`, for example zone B's `ztd-m3-b`). `zone-policy`
+admits that image there, but the installer does not make the injector write it: the injector's
+`istio-sidecar-injector` ConfigMap carries a manual change for that namespace. An `istiod` upgrade
+renders that ConfigMap from the new release's template and replaces the manual change, so from the
+`istiod` step on the injector writes the upstream `proxyv2` into that namespace, and `zone-policy`
+refuses the new pods there. Upgrade such a zone release by release, not in one run:
+
+1. Before the upgrade, save the whole `istio-sidecar-injector` ConfigMap, with its managed fields
+   (`kubectl -n istio-system get configmap istio-sidecar-injector -o yaml --show-managed-fields`).
+2. `install.sh install istio-base`, then `install.sh install istiod`. The manual change holds
+   `.data.config` under another field manager, so the `istiod` upgrade can stop on a conflict there.
+   The installer has no option to take that field over: only after a server-side dry run shows it is
+   the only conflict, run that one `helm upgrade` by hand with the pinned `istiod` chart of the
+   release archive (the installer's cache, `INSTALL_ZONE_CACHE`), the values `install.sh render
+   istiod` writes (`RENDER_DIR`) and `--force-conflicts` added.
+3. At once, rebuild the manual change on the new release's template (the rendered ConfigMap of
+   `install.sh render istiod`) with the namespace's image, and apply it. Do not put the saved
+   ConfigMap back: its template is the previous release's.
+4. `install.sh install istio-cni`, then `install.sh install zone-policy`, with the zone file's
+   `mesh.namespaceProxyImages` naming the image the injector now writes there.
+5. `roll-proxies.sh`. It looks only for `proxyv2` images, so it neither restarts the namespace's
+   workloads nor reports their proxies. Restart that namespace's Deployments and StatefulSets by hand
+   (`kubectl -n <namespace> rollout restart`, then `rollout status`), a database first, and check
+   that every proxy there runs the namespace's image.
+
+If the new release's runtime for that namespace is not signed yet, keep its current image in steps 3
+and 4 and skip the restarts of step 5: a proxy of the previous patch release runs under the new
+control plane of the same minor release. Rollback of the manual change: after `helm rollback` of
+`istiod`, apply the saved ConfigMap's `.data`, then roll back `istio-cni` and `zone-policy` and
+restart the namespace's workloads again.
 
 **Rollback.** Rerun the installer from the previous commit (the previous pin), then
 `roll-proxies.sh` from the same commit, so that the proxies return to the previous image. A release
