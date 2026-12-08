@@ -5,6 +5,7 @@
 //	attestation-provision verify --zone FILE --dir DIR --ca FILE...
 //	attestation-provision check  --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]
 //	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA
+//	attestation-provision rootfs --image-archive FILE --digest sha256:HEX [--dir DIR]
 //
 // render writes, under DIR: unsigned/manifest.json and unsigned/image-description.json, the
 // reference values the pipeline signs (CMC's metatool) and the zone's cmcd is given;
@@ -31,10 +32,19 @@
 // image digest and the identity the peer's gateway resolves (the entry's ServiceTypeIdentifier) are
 // the deployment's, given by the caller.
 //
+// rootfs prints the root filesystem digest (rootfs_sha256 of a zone file, rootfsSha256 of a
+// record) of the image named by --digest, from FILE, the image saved by `docker save` of the image
+// pulled by that digest (an OCI image layout; Docker writes one with the containerd image store).
+// It refuses an archive that does not hold that image, applies the image's layers in order into a
+// new directory (--dir, removed afterwards; default a temporary one) with the owners, modes,
+// extended attributes and whiteouts they carry, and measures the tree with CMC's own rootfs
+// measurement. It must run as root. It measures the image, not a running container.
+//
 // Exit status: 0 on success; 2 when check obtained a report and it was rejected (verification
 // failed, or its measured values differ from the configuration) or verify read the material and
-// refused it; 3 when no report could be obtained from cmcd; 1 for a usage or configuration error,
-// material that cannot be read, or a peer cmcd that cannot be asked.
+// refused it, or rootfs was given an archive of another image; 3 when no report could be obtained
+// from cmcd; 1 for a usage or configuration error, material that cannot be read, or a peer cmcd
+// that cannot be asked.
 package main
 
 import (
@@ -70,6 +80,8 @@ func main() {
 		err = check(os.Args[2:])
 	case "record":
 		err = record(os.Args[2:], time.Now())
+	case "rootfs":
+		err = rootfs(os.Args[2:])
 	default:
 		usage()
 	}
@@ -83,7 +95,8 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]\n"+
 		"       attestation-provision verify --zone FILE --dir DIR --ca FILE...\n"+
 		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]\n"+
-		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA")
+		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA\n"+
+		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX [--dir DIR]")
 	os.Exit(1)
 }
 
@@ -394,4 +407,40 @@ func tool() string {
 		}
 	}
 	return "attestation-provision"
+}
+
+func rootfs(args []string) error {
+	fs := flag.NewFlagSet("rootfs", flag.ContinueOnError)
+	archive := fs.String("image-archive", "", "the image as docker save writes it (OCI image layout)")
+	digest := fs.String("digest", "", "the digest the image is pinned by, sha256:<hex>")
+	dir := fs.String("dir", "", "where the layers are applied (must not exist; removed afterwards)")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *archive == "" || *digest == "" || fs.NArg() != 0 {
+		return errors.New("rootfs needs --image-archive and --digest")
+	}
+	target := *dir
+	if target == "" {
+		tmp, err := os.MkdirTemp("", "rootfs-")
+		if err != nil {
+			return err
+		}
+		defer func() { _ = os.RemoveAll(tmp) }()
+		target = filepath.Join(tmp, "rootfs")
+	} else {
+		if _, err := os.Lstat(target); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("--dir %s exists or cannot be checked: it must not exist", target)
+		}
+		defer func() { _ = os.RemoveAll(target) }()
+	}
+	sum, err := provision.ImageRootfs(*archive, *digest, target)
+	if errors.Is(err, provision.ErrNotTheImage) {
+		return checkFailed{err}
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Printf("%x\n", sum)
+	return err
 }
