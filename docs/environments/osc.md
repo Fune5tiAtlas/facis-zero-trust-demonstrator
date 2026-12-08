@@ -630,7 +630,8 @@ sooner than 5 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt
    `openssl s_client -connect tspa.facis.cloud:443 -servername tspa.facis.cloud -verify_hostname tspa.facis.cloud -tls1_3 -brief </dev/null`
    (the name is the balancer of `ztd-train/tspa-public`, whose pods end the TLS of both readers). It passes
    when the answer holds `Protocol version: TLSv1.3` and `Verification: OK`; a `tlsv1 alert protocol
-   version` or a failed verification stops B → A before S7.
+   version` or a failed verification stops B → A before S6, and A → B stays direct, as any missing
+   prerequisite does.
 
 **The CA swap** (part of S5), in one window for both zones, before the cutover (S6). Every value takes one
 CA's certificate alone, given at install and never committed
