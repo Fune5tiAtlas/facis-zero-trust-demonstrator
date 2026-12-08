@@ -42,7 +42,10 @@
 #   7 verify.sh --direction b-a, into <run>/b-a; then entry-open-without-list, a measurement recorded in
 #     <run>/b-a/entry-open-without-list.txt: zone A's entry upgraded with the allow list off and called from a
 #     pod with the attested gateways' shared account and the egress role's labels, without a client
-#     certificate, then with the list on again and the same call;
+#     certificate, then with the list on again and the same call; then tunnel-port-from-node, a second
+#     measurement, in <run>/b-a/tunnel-port-from-node.txt: whether a TCP connection from the zone gateway's
+#     own node, and from zone A's other node, to the gateway's pod is made on its tunnel port and on its
+#     application port (the CNI's deny of the tunnel port names pods, no host);
 #   8 scripts/verify-plane-separation on zone A, into <run>/plane-separation-a: the attested gateway's two rows,
 #     atls-gateway-to-cmcd and atls-gateway-to-tcr, shared by both roles, must refuse their impostors and
 #     unlabelled callers; then the clusters and the registry removed (KEEP=1 keeps them).
@@ -776,6 +779,36 @@ else open_rc=1; echo "list-on: the upgrade failed" | tee -a "$open_out"; fi
 k a -n ztd-data delete pod ztd-open-probe --ignore-not-found --wait=false >/dev/null 2>&1
 # A measurement: when it could not be made, that is recorded, and the run goes on.
 [ "$open_rc" -eq 0 ] || echo "entry-open-without-list: the measurement could not be made" | tee -a "$open_out"
+
+# --- 8c. tunnel-port-from-node: what a node's own host reaches of the zone gateway's ports ----------------
+# A measurement for docs/architecture.md ("Through the attested channel"), not a check: the deny of the tunnel
+# port (ztd-connector-gateway-tunnel-others) selects pods by label and names no host, and Cilium admits a
+# node's own host to the pods on it by default. From the zone gateway's own node and from zone A's other
+# node, on the host's network, one TCP connection to the gateway's pod on the tunnel port and one on the
+# application port, each recorded as made, unanswered in 10 s or refused. A connection that is made ends at
+# the pod's sidecar, which requires the entry's identity: the measurement says what the network layer does,
+# nothing of the mesh layer. The pod's address is not recorded.
+step "B -> A: tunnel-port-from-node, the nodes' hosts at the zone gateway's ports"
+node_out=$EVID/b-a/tunnel-port-from-node.txt
+gw_pod=$(k a -n ztd-data get pod -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' \
+  --field-selector=status.phase=Running -o json 2>/dev/null | jq -r '.items[0] | "\(.spec.nodeName) \(.status.podIP)"' 2>/dev/null)
+gw_node=${gw_pod%% *} gw_ip=${gw_pod##* }
+node_tcp() { # NODE PORT: one TCP connection from the node's host to the gateway's pod
+  local rc=0
+  docker exec "$1" timeout 10 bash -c "exec 3<>/dev/tcp/$gw_ip/$2" >/dev/null 2>&1 || rc=$?
+  case $rc in 0) echo "made" ;; 124) echo "unanswered in 10 s" ;; *) echo "refused or not attempted (exit $rc)" ;; esac
+}
+if [ -n "$gw_node" ] && [ -n "$gw_ip" ] && [ "$gw_node" != null ] && [ "$gw_ip" != null ]; then
+  echo "the zone gateway's own node, on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$gw_node" 8081); the application port 8080 $(node_tcp "$gw_node" 8080)" | tee -a "$node_out"
+  for other in $(k a get nodes -o jsonpath='{.items[*].metadata.name}' 2>/dev/null); do
+    [ "$other" = "$gw_node" ] && continue
+    echo "another node of zone A ($other), on the host's network, to the gateway's pod: the tunnel port 8081 $(node_tcp "$other" 8081); the application port 8080 $(node_tcp "$other" 8080)" | tee -a "$node_out"
+  done
+  echo "Cilium $(k a -n kube-system get daemonset cilium -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed -E 's/@.*$//; s/^.*://'), the version the kind zones are set up with, not the zones' version; a measurement of the network layer, not a check" | tee -a "$node_out"
+else
+  # A measurement: when it could not be made, that is recorded, and the run goes on.
+  echo "tunnel-port-from-node: the measurement could not be made (the zone gateway's pod was not found)" | tee -a "$node_out"
+fi
 
 # --- 9. Zone A: the impostors of the attested gateway's rows ----------------------------------------------
 # scripts/verify-plane-separation on zone A, both roles running: for each allowMatrix row of the attested

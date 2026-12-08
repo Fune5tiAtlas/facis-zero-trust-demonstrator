@@ -73,12 +73,19 @@
 #                            refused 404 by the stand-in and recorded there
 #   tunnel-port-network-layer  a meshed pod with zone A's entry's account but not its labels (another value
 #                            of the name label, then no name label at all) gets no answer at the zone
-#                            gateway's tunnel port and leaves no record there: the mesh rule admits its
+#                            gateway's tunnel port (curl ends on a closed connection) and leaves no record
+#                            there and no denial of a connection at its sidecar: the mesh rule admits its
 #                            identity and allow-intra-plane its pod, so the CNI's deny of the port
-#                            (ztd-connector-gateway-tunnel-others) refused it; a pod like the entry is answered
+#                            (ztd-connector-gateway-tunnel-others) refused it. The same pod reaches the
+#                            gateway's application port 8080 before and after that attempt (answered 403
+#                            by the gateway's sidecar, which records the pod's identity and address), so
+#                            the refusal is of that port and not of a pod the network does not know yet;
+#                            a pod like the entry is answered at the tunnel port
 #   tunnel-port-mesh-layer   a meshed pod with zone A's entry's labels but another account gets no answer and
 #                            leaves no record there: the network admits its labels, and the zone gateway's
-#                            sidecar records the denial of its identity; a pod like the entry is answered
+#                            sidecar records the denial of its connection, from its address; the same pod
+#                            reaches the application port before and after, as above; a pod like the entry
+#                            is answered
 #   unlisted-connect-refused a CONNECT for the public entry's authority at zone B's entry, through the channel,
 #                            with the unlisted gateway's client certificate is refused 403 CHAN-ZONE-UNKNOWN
 #                            (the decision and the entry's record), and nothing reaches the stand-in; with the
@@ -974,6 +981,15 @@ EOF
   # an authority of its own, answered 404 by the tunnel's listener and recorded there. The probe's own sidecar
   # ends curl's connection, so curl reads the same refusal whichever layer refused: the layer is told by what
   # the probe differs in, by the listener's record and by the sidecar's denial, not by curl.
+  # Each probe pod also has a positive of its own, so that no answer at the tunnel port is a refusal of that
+  # port and not a pod the network or the mesh does not know yet: before and after its CONNECT, the same pod
+  # sends a GET to the gateway's application port 8080, which allow-intra-plane admits at the network layer
+  # and the gateway's sidecar refuses 403 (neither probe account is a caller of the gateway), recording the
+  # pod's identity and address. That record shows the pod's packets and its identity arriving at the gateway
+  # in the same window. The first positive is repeated until it is answered; the CONNECT comes only after it,
+  # and the second positive after the CONNECT. The mesh's denial log has no port: an HTTP denial carries the
+  # request's authority (the application port) in `detail`, a refused connection of the opaque tunnel port
+  # its cause in `termination`, and the two are told apart by that.
   # gateway_log CONTAINER SINCE: a container's lines of the zone gateway's own pods (the probes that carry its
   # labels left out).
   gateway_log() { a -n ztd-data logs -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' -c "$1" --since-time="$2" --tail=-1 2>/dev/null | grep '^{' || true; }
@@ -996,72 +1012,129 @@ spec:
       image: $CURL_IMAGE
       command: [sleep, "600"]
 EOF
-    tp_up=0 tp_meshed=""
+    tp_up=0 tp_meshed="" tp_ip=""
     if a -n ztd-data wait --for=condition=ContainersReady "pod/$1" --timeout=180s >/dev/null 2>&1; then
       tp_up=1
       tp_meshed=$(a -n ztd-data get pod "$1" -o json | jq -r '[(.spec.initContainers // [])[], .spec.containers[] | .name] | join(",")')
+      tp_ip=$(a -n ztd-data get pod "$1" -o jsonpath='{.status.podIP}' 2>/dev/null)
     fi
   }
   # tunnel_connect POD AUTHORITY: a CONNECT of POD for AUTHORITY at the tunnel port; prints
-  # connect=<the CONNECT's status> exit=<curl's>.
+  # connect=<the CONNECT's status> time=<seconds>s exit=<curl's>.
   tunnel_connect() { local out rc=0; out=$(a -n ztd-data exec "$1" -c probe -- curl -sk -m 30 -o /dev/null \
-    -w 'connect=%{http_connect}' --proxy http://ztd-connector-gateway:8081 "https://$2/" 2>/dev/null) || rc=$?; echo "${out:-connect=000} exit=$rc"; }
+    -w 'connect=%{http_connect} time=%{time_total}s' --proxy http://ztd-connector-gateway:8081 "https://$2/" 2>/dev/null) || rc=$?; echo "${out:-connect=000} exit=$rc"; }
+  # closed OUT: a CONNECT that got no answer because its connection was ended or never made, by curl's own
+  # exit code (7 could not connect, 52 nothing received, 56 the connection ended while reading). Any other
+  # code is not a refusal: a failed exec, or curl's own time limit (28), which no refusal here takes.
+  closed() { [[ "$1" == "connect=000 "* ]] && [[ "$1" =~ \ exit=(7|52|56)$ ]]; }
+  # app_get POD: a GET of POD at the gateway's application port; prints status=<code> exit=<curl's>.
+  app_get() { local out rc=0; out=$(a -n ztd-data exec "$1" -c probe -- curl -s -m 20 -o /dev/null \
+    -w 'status=%{http_code}' "http://ztd-connector-gateway:8080/echo?msg=tunnel-port-positive" 2>/dev/null) || rc=$?; echo "${out:-status=000} exit=$rc"; }
+  # app_denial ACCOUNT ADDRESS SINCE: the last denial of a request to the application port, of that account's
+  # identity from that address, that the zone gateway's sidecar recorded.
+  # shellcheck disable=SC2317,SC2329 # invoked through settle
+  app_denial() { gateway_log istio-proxy "$3" | jq -c --arg s "/ns/ztd-data/sa/$1" --arg ip "$2" \
+    'select(((.source // "") | endswith($s)) and .address == $ip and ((.authority // "") | endswith(":8080"))
+       and ((.detail // "") | test("rbac_access_denied")))' 2>/dev/null | tail -1; }
+  # positive POD ACCOUNT ADDRESS TRIES: POD reaches the gateway's application port: answered 403 there, and the
+  # zone gateway's sidecar records the denial of that identity from that address since this call began. The
+  # GET is repeated up to TRIES times, 3 s apart, until it is answered 403. Sets pos_out and pos_rec; returns
+  # 0 when both hold.
+  positive() {
+    local since i
+    since=$(now); sleep 1
+    pos_out="" pos_rec=""
+    for i in $(seq 1 "$4"); do
+      pos_out=$(app_get "$1")
+      [ "$pos_out" = "status=403 exit=0" ] && break
+      [ "$i" -lt "$4" ] && sleep 3
+    done
+    [ "$pos_out" = "status=403 exit=0" ] || return 1
+    pos_rec=$(settle app_denial "$2" "$3" "$since")
+    [ -n "$pos_rec" ]
+  }
   # tunnel_record AUTHORITY SINCE: the tunnel listener's record of a CONNECT for AUTHORITY.
   tunnel_record() { gateway_log envoy "$2" | jq -c --arg au "$1" 'select(.role == "tunnel:zone-b" and .authority == $au)' 2>/dev/null | tail -1; }
   # reached OUT RECORD: answered 404 by the tunnel's listener and recorded there.
   reached() { [[ "$1" == "connect=404 "* ]] && jq -e '(.status | tostring) == "404"' <<<"${2:-{\}}" >/dev/null 2>&1; }
-  # refused_denial ACCOUNT SINCE: the denials of that account's identity the zone gateway's sidecar recorded.
-  refused_denial() { gateway_log istio-proxy "$2" | jq -c --arg s "/ns/ztd-data/sa/$1" \
-    'select(((.source // "") | endswith($s)) and (((.detail // "") + " " + (.termination // "")) | test("rbac_access_denied")))' 2>/dev/null || true; }
-  # one_layer NAME ACCOUNT LABEL: runs the probe pod and the control; sets ol_since, ol_probe, ol_probe_rec,
-  # ol_control, ol_control_rec, ol_meshed, ol_up.
+  # refused_connection ACCOUNT ADDRESS SINCE: the connections of that account's identity from that address
+  # that the zone gateway's sidecar refused and recorded (a refused connection of an opaque port: the cause
+  # is in `termination`; the denials of requests to the application port, the positives, are not counted).
+  refused_connection() { gateway_log istio-proxy "$3" | jq -c --arg s "/ns/ztd-data/sa/$1" --arg ip "$2" \
+    'select(((.source // "") | endswith($s)) and .address == $ip and ((.termination // "") | test("rbac_access_denied")))' 2>/dev/null || true; }
+  # one_layer NAME ACCOUNT LABEL: runs the probe pod, its positive before, the control, the probe's CONNECT and
+  # its positive after; sets ol_since, ol_probe, ol_probe_rec, ol_control, ol_control_rec, ol_meshed, ol_up,
+  # ol_ip (the probe's address), ol_before and ol_after (1 when that positive held) and ol_positives (their
+  # detail).
   one_layer() {
     local n c
     n="probe-$(nonce).kind.invalid:$pub_port" c="control-$(nonce).kind.invalid:$pub_port"
     tunnel_probe "$1" "$2" "$3"
-    ol_up=$tp_up ol_meshed=$tp_meshed ol_probe="probe not running" ol_control="probe not running"
+    ol_up=$tp_up ol_meshed=$tp_meshed ol_ip=$tp_ip ol_probe="probe not running" ol_control="probe not running"
+    ol_before=0 ol_after=0 ol_positives="not made"
     ol_since=$(now); sleep 1
+    if [ "$ol_up" = 1 ] && [ -n "$ol_ip" ]; then
+      # Until the gateway answers this pod: its address and identity are known there before the CONNECT.
+      positive "$1" "$2" "$ol_ip" 10 && ol_before=1
+      ol_positives="before the CONNECT: ${pos_out:-none}, the zone gateway's sidecar's record ${pos_rec:-none}"
+    fi
     [ "$entry_probe_up" = 1 ] && ol_control=$(tunnel_connect ztd-entry-probe "$c")
     [ "$ol_up" = 1 ] && ol_probe=$(tunnel_connect "$1" "$n")
+    if [ "$ol_up" = 1 ] && [ -n "$ol_ip" ]; then
+      # Once: the pod still reaches the gateway after its CONNECT got no answer.
+      positive "$1" "$2" "$ol_ip" 1 && ol_after=1
+      ol_positives+="; after it: ${pos_out:-none}, the zone gateway's sidecar's record ${pos_rec:-none}"
+    fi
     sleep 12   # the zone gateway's access log is flushed on an interval
     ol_control_rec=$(tunnel_record "$c" "$ol_since") ol_probe_rec=$(tunnel_record "$n" "$ol_since")
   }
 
+  # The live objects of the two rules the network layer rests on, as zone A holds them, and the Cilium that
+  # applies them: the version the kind zones are set up with, not the zones' version.
   deny_policy=$(a -n ztd-data get ciliumnetworkpolicy ztd-connector-gateway-tunnel-others -o json 2>/dev/null \
-    | jq -c '{endpointSelector: .spec.endpointSelector, ingressDeny: .spec.ingressDeny}' 2>/dev/null)
-  intra_plane=$(a -n ztd-data get networkpolicy allow-intra-plane -o json 2>/dev/null | jq -c '.spec.ingress' 2>/dev/null)
+    | jq -c '{kind, name: .metadata.name, namespace: .metadata.namespace, spec}' 2>/dev/null)
+  intra_plane=$(a -n ztd-data get networkpolicy allow-intra-plane -o json 2>/dev/null \
+    | jq -c '{kind, name: .metadata.name, namespace: .metadata.namespace, spec}' 2>/dev/null)
+  cilium_running=$(a -n kube-system get daemonset cilium -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null \
+    | sed -E 's/@.*$//; s/^.*://')
+  cilium_line="zone A runs Cilium ${cilium_running:-unknown} (the cilium DaemonSet's image tag), the version the kind zones are set up with (scripts/verify-atls-gateway/verify.sh): this run measures that version, not the zones' (cni.cilium.version of their zone files)"
+  echo "tunnel-port-network-layer: $cilium_line" >>"$EVID/calls.txt"
   # network_probe NAME LABEL WHAT: one probe with the entry's account and LABEL; sets np_ok (1 when the probe
-  # was refused before the mesh layer and its control was answered) and appends to net_detail.
+  # reached the application port before and after, was refused at the tunnel port before the mesh layer, and
+  # its control was answered) and appends to net_detail.
   network_probe() {
     local denials
     one_layer "$1" ztd-edge "$2"
-    # The mesh layer saw nothing of it: no denial of the entry's identity at the zone gateway's sidecar.
-    denials=$(refused_denial ztd-edge "$ol_since" | grep -c . || true)
+    # The mesh layer saw nothing of its CONNECT: no connection of the entry's identity from the probe's address
+    # refused at the zone gateway's sidecar.
+    denials=$(refused_connection ztd-edge "$ol_ip" "$ol_since" | grep -c . || true)
     a -n ztd-data delete pod "$1" --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
-    net_detail+="; probe with $3 (account ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denials of sa/ztd-edge at the zone gateway's sidecar $denials, its control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
+    net_detail+="; probe with $3 (account ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, connections of sa/ztd-edge from the probe refused at the zone gateway's sidecar $denials, the same pod at the application port 8080 $ol_positives, its control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
     np_ok=0
     [ "$ol_up" = 1 ] && [[ "$ol_meshed" == *istio-proxy* ]] && reached "$ol_control" "$ol_control_rec" \
-      && [[ "$ol_probe" == "connect=000 "* ]] && [ -z "$ol_probe_rec" ] && [ "$denials" = 0 ] && np_ok=1
+      && [ "$ol_before" = 1 ] && [ "$ol_after" = 1 ] \
+      && closed "$ol_probe" && [ -z "$ol_probe_rec" ] && [ "$denials" = 0 ] && np_ok=1
   }
-  net_detail="live deny ${deny_policy:-none}; allow-intra-plane of ztd-data, ingress ${intra_plane:-none}"
+  net_detail="$cilium_line; live deny ${deny_policy:-none}; live allow-intra-plane of ztd-data ${intra_plane:-none}"
   network_probe ztd-tunnel-account-probe "app.kubernetes.io/name: ztd-tunnel-probe" "another value of the entry's name label"
   other_value_ok=$np_ok
   network_probe ztd-tunnel-unnamed-probe "app.kubernetes.io/component: ztd-tunnel-probe" "no name label"
   no_key_ok=$np_ok
   echo "tunnel-port-network-layer: $net_detail" >>"$EVID/calls.txt"
-  jq -e '.ingressDeny | length >= 1' <<<"${deny_policy:-{\}}" >/dev/null 2>&1 && jq -e 'length >= 1' <<<"${intra_plane:-[]}" >/dev/null 2>&1 \
-    && [ "$other_value_ok" = 1 ] && [ "$no_key_ok" = 1 ]
-  check $? "tunnel-port-network-layer: beside allow-intra-plane, a meshed pod with zone A's entry's account but not its labels (another value of its name label; no name label at all) gets no answer at the zone gateway's tunnel port, leaves no record at its listener and no denial at its sidecar (the mesh rule admits the account: the CNI's deny refused the pod); the pod like the entry is answered there" \
+  jq -e '.spec.ingressDeny | length >= 1' <<<"${deny_policy:-{\}}" >/dev/null 2>&1 && jq -e '.spec.ingress | length >= 1' <<<"${intra_plane:-{\}}" >/dev/null 2>&1 \
+    && [ -n "$cilium_running" ] && [ "$other_value_ok" = 1 ] && [ "$no_key_ok" = 1 ]
+  check $? "tunnel-port-network-layer: beside allow-intra-plane, a meshed pod with zone A's entry's account but not its labels (another value of its name label; no name label at all) gets no answer at the zone gateway's tunnel port (its connection closed), leaves no record at its listener and no refused connection at its sidecar (the mesh rule admits the account: the CNI's deny refused the pod), while the same pod reaches the gateway's application port before and after (403 from the gateway's sidecar, recorded with the pod's identity and address); the pod like the entry is answered at the tunnel port" \
     "$net_detail"
 
   one_layer ztd-tunnel-label-probe default "app.kubernetes.io/name: ztd-edge"
-  mesh_denial=$(refused_denial default "$ol_since" | tail -1)
+  mesh_denial=$(refused_connection default "$ol_ip" "$ol_since" | tail -1)
   a -n ztd-data delete pod ztd-tunnel-label-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
-  mesh_detail="probe (account default, label ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denial at the zone gateway's sidecar ${mesh_denial:-none}; control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
+  mesh_detail="probe (account default, label ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, its connection refused at the zone gateway's sidecar ${mesh_denial:-none}, the same pod at the application port 8080 $ol_positives; control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
   echo "tunnel-port-mesh-layer: $mesh_detail" >>"$EVID/calls.txt"
   [ "$ol_up" = 1 ] && [[ "$ol_meshed" == *istio-proxy* ]] && reached "$ol_control" "$ol_control_rec" \
-    && [[ "$ol_probe" == "connect=000 "* ]] && [ -z "$ol_probe_rec" ] && [ -n "$mesh_denial" ]
-  check $? "tunnel-port-mesh-layer: a meshed pod with zone A's entry's labels but another account gets no answer at the zone gateway's tunnel port and leaves no record at its listener, and the zone gateway's sidecar records the denial of its identity (the network admits the labels: the mesh rule refused the account); the pod like the entry is answered there" \
+    && [ "$ol_before" = 1 ] && [ "$ol_after" = 1 ] \
+    && closed "$ol_probe" && [ -z "$ol_probe_rec" ] && [ -n "$mesh_denial" ]
+  check $? "tunnel-port-mesh-layer: a meshed pod with zone A's entry's labels but another account gets no answer at the zone gateway's tunnel port (its connection closed) and leaves no record at its listener, and the zone gateway's sidecar records its connection refused, from its address (the network admits the labels: the mesh rule refused the account), while the same pod reaches the gateway's application port before and after (403 from the gateway's sidecar, recorded with the pod's identity and address); the pod like the entry is answered at the tunnel port" \
     "$mesh_detail"
 
   # --- unlisted-connect-refused --------------------------------------------------------------------------------
@@ -1358,8 +1431,12 @@ jq -n --arg started "$started" --arg ended "$(now)" --arg commit "$(git rev-pars
   --argjson dirty "$([ -z "$(git status --porcelain)" ] && echo false || echo true)" \
   --arg k8s "$(a version -o json 2>/dev/null | jq -r .serverVersion.gitVersion)" --arg kind_node "$KIND_NODE_IMAGE" \
   --arg envoy "$ENVOY_IMAGE" --arg images "${IMAGES:-}" --argjson failures "$failures" \
+  --arg cilium "$(a -n kube-system get daemonset cilium -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null | sed -E 's/@.*$//; s/^.*://')" \
+  --arg cilium_note "zone A's running Cilium, the version the kind zones are set up with: not the zones' version" \
   '{proof: "verify-connector-channel", direction: $direction, started: $started, ended: $ended, commit: $commit, dirty: $dirty,
-    kubernetes: $k8s, kind_node_image: $kind_node, envoy: $envoy, images: $images, failures: $failures}' >"$EVID/environment.json"
+    kubernetes: $k8s, kind_node_image: $kind_node, envoy: $envoy,
+    cilium: $cilium, cilium_note: $cilium_note,
+    images: $images, failures: $failures}' >"$EVID/environment.json"
 if [ "$failures" -eq 0 ]; then echo "verdict: all checks passed" | tee -a "$EVID/verdict.txt"
 else echo "verdict: $failures check(s) failed" | tee -a "$EVID/verdict.txt"; fi
 exit "$failures"
