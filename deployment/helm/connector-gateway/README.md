@@ -74,7 +74,9 @@ authority, and any request that is not a `CONNECT`, finds no route (404). A tunn
 `egress.tunnel.caller` (default the entry `ztd-edge`: its pods' labels and its service account). Its
 record carries `authority` and `tls`. The chart refuses the tunnel without `egress.channel.enabled`, with
 an authority that is not exactly one `host:port` (a list, a second authority, a wildcard), with a port
-equal to `egress.port`, or without a caller.
+equal to `egress.port`, or without a caller; `scripts/ci/check-channel-route.sh` fails a render in which
+any rule, of any policy, admits more or other than that one caller to the tunnel port (a second principal,
+a namespace, every pod, an address range, a rule without ports), or in which no policy names the port.
 
 **Ingress** (`ingress.enabled`): the zone's entry. TLS terminated with `ingress.tlsSecret` on
 `ingress.port` behind a Service of `ingress.service.type`, every request routed to the Service
@@ -109,7 +111,7 @@ connector image), before forwarding each request. The peer is admitted only when
 name of its certificate is an active service of the framework's trust list, retrieved from `tspaUrl` and
 verified under `issuerDid`; refused otherwise (403 `CHAN-ZONE-UNKNOWN`, or 503 `CHAN-TRUST-UNREACHABLE`
 while the list cannot be retrieved or verified). The reader fetches `https` only, over TLS 1.3: it refuses to
-start with a `tspaUrl` of any other scheme. `proxy` (`--trust-proxy`, empty by default) is `http://host:port`, the zone gateway's
+start with a `tspaUrl` of any other scheme, and so does the chart at render. `proxy` (`--trust-proxy`, empty by default) is `http://host:port`, the zone gateway's
 tunnel port: every fetch then goes through it as a `CONNECT` tunnel, never directly. `<name>-trust-list`
 is the pod's lane to the trust list, given as NetworkPolicy rules in `egress`, selectors only: TRAIN's
 public entry inside the cluster or, with `proxy`, the zone gateway's pods on its tunnel port. The chart
