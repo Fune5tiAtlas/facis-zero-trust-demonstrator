@@ -145,8 +145,9 @@ func (a *peerAdmitter) refreshOnce(ctx context.Context) error {
 // nextRead is how long the loop waits before the next read: ahead of the held list's end by the
 // time a read may take (at most half the interval), or the backoff after a failure. A held list
 // nearer to its end than that margin (a VC about to expire: reading again returns the same VC until
-// its issuer renews it) is read again after half of what is left, never sooner than the backoff nor
-// later than maxBackoff, so the reads before an expiry are a handful, not one a second.
+// its issuer renews it) is read again after half of what is left, never sooner than the backoff (or
+// than the margin itself, when an interval is so short that the margin is the smaller) nor later than
+// maxBackoff, so the reads before an expiry are a handful, not one a second.
 func (a *peerAdmitter) nextRead(err error, failures int) time.Duration {
 	if err != nil {
 		wait := a.backoff
@@ -159,11 +160,11 @@ func (a *peerAdmitter) nextRead(err error, failures int) time.Duration {
 	a.mu.Lock()
 	until := a.held.until
 	a.mu.Unlock()
-	left := until.Sub(a.now())
-	if wait := left - ahead; wait >= a.backoff {
+	left, floor := until.Sub(a.now()), min(a.backoff, ahead)
+	if wait := left - ahead; wait >= floor {
 		return wait
 	}
-	return min(max(left/2, a.backoff), a.maxBackoff)
+	return min(max(left/2, floor), a.maxBackoff)
 }
 
 // run refreshes the list until ctx ends: at once, then ahead of each held list's end.

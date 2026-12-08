@@ -881,6 +881,17 @@ func TestTheReadsBeforeAnExpiryAreBounded(t *testing.T) {
 	if reads < 3 || reads > 8 {
 		t.Errorf("%d reads in the 110 s before the expiry, want 3 to 8", reads)
 	}
+	// An interval shorter than twice the backoff (2 s in the local proof, 10 s on kind) still reads
+	// half the interval ahead: the backoff does not delay a read past the list's end.
+	for _, refresh := range []time.Duration{2 * time.Second, 10 * time.Second} {
+		clock = start
+		a.refresh, a.held = refresh, &heldList{verified: start, until: start.Add(refresh)}
+		if got := a.nextRead(nil, 0); got != refresh/2 {
+			t.Errorf("an interval of %s: next read in %s, want %s", refresh, got, refresh/2)
+		}
+	}
+	a.refresh = 5 * time.Minute
+	a.held = &heldList{verified: start, until: end}
 	// At and past the end the wait is the backoff, never zero or negative.
 	for _, past := range []time.Duration{0, time.Second, time.Hour} {
 		clock = end.Add(past)
