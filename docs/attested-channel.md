@@ -223,6 +223,35 @@ report is not one. `TestReportWithInvalidSignatureRefused` presents a report bou
 whose evidence signature is changed in one bit: it is refused as `ErrNotAttested`, and the same
 report with the bit restored is accepted.
 
+### The attestation report and its signatures
+
+A report, as a zone's `cmcd` answers `Attest`, is a CBOR envelope that is not signed itself. It
+holds two kinds of signed part, both a JWS in flattened JSON serialization signed with ES256:
+
+- the evidence (type `SW Evidence`), signed by the key whose public half is in the report's
+  collateral, carried without a certificate; it signs a nonce that is the SHA-256 of the report's
+  encoded context, so the metadata, the collateral's key and the caller's nonce are covered by it;
+- each signed metadata item (the image description and the manifest), with its signer's chain in the
+  protected `x5c` header, which ends at the metadata CA of the receiver's configuration.
+
+`TestReportSignaturesVerifyWithOpenSSL` takes a report from a zone's stand-in `cmcd` over gRPC and
+verifies every one of these signatures with the `openssl` binary; the attestation library only
+decodes the envelope. For each part it writes the JWS signing input (`protected.payload`), the
+signature (converted from the JWS form `r ‖ s` to DER) and the signer's public key to files and runs
+`openssl dgst -sha256 -verify <key.pem> -signature <signature.der> <signing-input>`. The evidence's
+key is the collateral's; a metadata signer's key is read from its certificate with
+`openssl x509 -in <signer.pem> -pubkey -noout`, and its chain is checked with
+`openssl verify -CAfile <configured root> -untrusted <rest of x5c> <signer.pem>`, so no certificate
+taken from the report is trusted. The same signing input with one bit changed, and the same signature
+with one bit changed, must each be refused (`Verification failure`). The test counts the signed parts
+the report holds against the parts openssl verified, and fails on a part of another form (another
+algorithm, a certificate in the context or the collateral, a metadata item named but not carried).
+It also digests the encoded context with `openssl dgst -sha256 -r` and requires it to be the
+evidence's signed nonce. It fails, and never skips, when `openssl` is not on `PATH`; the Go image the
+tests run in and the hosted runners have it. What it does not show: that the zones' own attester key
+and metadata verify the same way, since no report of a zone is captured; the stand-in signs in the
+form the zones' signing pipeline uses.
+
 ### The verification result on the wire
 
 The handshake-complete message is CMC's own: `{"version":"1.2.0","success":…,"error":…}`, JSON. Its
