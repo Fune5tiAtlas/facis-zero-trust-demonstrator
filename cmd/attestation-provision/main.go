@@ -38,9 +38,10 @@
 // It refuses an archive that does not hold that image, applies the image's layers in order into a
 // new directory with the owners, modes, extended attributes and whiteouts they carry, and measures
 // the tree with CMC's own rootfs measurement. The tree is under a private directory it creates in
-// the temporary directory ($TMPDIR, default /tmp) and then reaches only through an open handle, so
-// another local user cannot redirect it even where they may rename entries of $TMPDIR; it is
-// removed afterwards (provision.MeasureImage). It must run as root. It measures the image, not a
+// the temporary directory ($TMPDIR, default /tmp) and then reaches only through an open handle
+// (which needs /proc); it is removed afterwards. provision.MeasureImage says what it checks and
+// the limit where another user may rename entries of $TMPDIR: run it with a TMPDIR only root can
+// modify. It must run as root. It measures the image, not a
 // running container.
 //
 // Exit status: 0 on success; 2 when check obtained a report and it was rejected (verification

@@ -66,15 +66,28 @@ func ImageRootfs(archive, digest, dir string) ([]byte, error) {
 // before it opens it; tests replace it to stand in for another user renaming the path.
 var afterCreate = func(string) {}
 
+// procSelfFD is where MeasureImage reaches its open handles; tests point it elsewhere to stand in
+// for a system without /proc.
+var procSelfFD = "/proc/self/fd"
+
 // MeasureImage is ImageRootfs into a private directory: it creates one under the temporary
 // directory (os.MkdirTemp: 0700, a name no one can guess), opens it and refuses it unless what it
-// opened is a directory, the running user's, with no access for others, empty, and still the entry
-// at that path (not a symbolic link). From then on it reaches the directory only through the open
-// handle (/proc/self/fd/N), never through the temporary directory's path again, so another local
-// user who can rename entries there (a world-writable directory without the sticky bit) can neither
-// redirect a write, owner, mode, attribute or removal outside it nor change the tree that is
-// measured. The blobs and the tree are under it; it is emptied afterwards and removed when its name
+// opened is a directory owned by the running user, with no access for others, empty, and still the
+// entry at that path (not a symbolic link). From then on it reaches the directory only through the
+// open handle (/proc/self/fd/N, which needs /proc), never through the temporary directory's path
+// again. The blobs and the tree are under it; it is emptied afterwards and removed when its name
 // still names it (otherwise it is left, empty).
+//
+// Where another local user can rename entries of the temporary directory (a world-writable
+// directory without the sticky bit, not the default /tmp), that user cannot redirect a write, owner,
+// mode, attribute or removal to a directory that fails those checks, nor change the tree once it is
+// opened. A different directory with the same properties (the running user's, 0700, empty) swapped
+// in at the name before the open is not told apart: it is used, emptied and removed. The outcome is
+// a failed run or the right value, never a write outside a directory only that user can modify,
+// except that two runs at once made to share one directory can, by analysis, give a wrong value
+// (one run's clean-up cuts short the other's tree) that the other user cannot choose and that a
+// re-measurement of the pinned image does not match. Run with a TMPDIR that only the running user
+// can modify to rule it out.
 func MeasureImage(archive, digest string) (sum []byte, err error) {
 	path, err := os.MkdirTemp("", "rootfs-")
 	if err != nil {
@@ -86,61 +99,79 @@ func MeasureImage(archive, digest string) (sum []byte, err error) {
 		return nil, fmt.Errorf("the directory created at %s cannot be opened as one (renamed meanwhile?): %w", path, err)
 	}
 	defer func() { _ = d.Close() }()
-	if err := ownPrivateDir(d, path); err != nil {
+	fi, err := ownPrivateDir(d, path)
+	if err != nil {
 		return nil, err
 	}
-	held := fmt.Sprintf("/proc/self/fd/%d", d.Fd())
+	held := fmt.Sprintf("%s/%d", procSelfFD, d.Fd())
 	defer func() {
 		if rerr := removeHeld(d, held, path); err == nil {
 			err = rerr
 		}
 	}()
+	if at, err := os.Stat(held); err != nil || !os.SameFile(fi, at) {
+		if err == nil {
+			err = errors.New("it names another file")
+		}
+		return nil, fmt.Errorf("the command reaches its private directory through %s, which is not usable here (it needs /proc): %w", held, err)
+	}
+	if err := d.Chown(os.Geteuid(), os.Getegid()); err != nil {
+		return nil, err
+	}
+	if err := d.Chmod(0o700); err != nil {
+		return nil, err
+	}
 	return ImageRootfs(archive, digest, filepath.Join(held, "rootfs"))
 }
 
-// ownPrivateDir refuses the opened d unless it is the directory MeasureImage just created at path,
-// then gives it the running user's group and mode 0700 through the handle.
-func ownPrivateDir(d *os.File, path string) error {
+// ownPrivateDir refuses the opened d unless it is a directory owned by the running user, with no
+// access for others, still the entry at path and empty (see MeasureImage for what this does not
+// tell apart), and returns its file information.
+func ownPrivateDir(d *os.File, path string) (os.FileInfo, error) {
 	fi, err := d.Stat()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !ok || !fi.IsDir() || int(st.Uid) != os.Geteuid() || fi.Mode().Perm()&^0o700 != 0 || fi.Mode()&(os.ModeSetuid|os.ModeSticky) != 0 {
-		return fmt.Errorf("%s is not the private directory this command created (mode %v, owner %d)", path, fi.Mode(), st.Uid)
+	if !ok {
+		return nil, fmt.Errorf("%s: no owner to check", path)
+	}
+	if !fi.IsDir() || int(st.Uid) != os.Geteuid() || fi.Mode().Perm()&^0o700 != 0 || fi.Mode()&(os.ModeSetuid|os.ModeSticky) != 0 {
+		return nil, fmt.Errorf("%s is not the private directory this command created (mode %v, owner %d)", path, fi.Mode(), st.Uid)
 	}
 	if at, err := os.Lstat(path); err != nil || !os.SameFile(fi, at) {
-		return fmt.Errorf("%s no longer names the directory this command created", path)
+		return nil, fmt.Errorf("%s no longer names the directory this command created", path)
 	}
 	if _, err := d.Readdirnames(1); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("%s is not the empty directory this command created", path)
+		return nil, fmt.Errorf("%s is not the empty directory this command created", path)
 	}
-	if err := d.Chown(os.Geteuid(), os.Getegid()); err != nil {
-		return err
-	}
-	return d.Chmod(0o700)
+	return fi, nil
 }
 
 // removeHeld empties the directory d (reached as held) and removes its entry at path when that
-// entry is still d.
+// entry is still d. It tries the removal even when the directory could not be emptied (os.Remove
+// leaves a directory that is not empty) and returns the first error.
 func removeHeld(d *os.File, held, path string) error {
+	var first error
 	entries, err := os.ReadDir(held)
 	if err != nil {
-		return err
+		first = err
 	}
 	for _, e := range entries {
-		if err := os.RemoveAll(filepath.Join(held, e.Name())); err != nil {
-			return err
+		if err := os.RemoveAll(filepath.Join(held, e.Name())); err != nil && first == nil {
+			first = err
 		}
 	}
 	fi, err := d.Stat()
 	if err != nil {
-		return err
+		return errors.Join(first, err)
 	}
 	if at, err := os.Lstat(path); err == nil && os.SameFile(fi, at) {
-		return os.Remove(path)
+		if err := os.Remove(path); err != nil && first == nil {
+			first = err
+		}
 	}
-	return nil
+	return first
 }
 
 // ApplyImage is the extraction of ImageRootfs, without the measurement. It creates dir 0700 and

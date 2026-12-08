@@ -54,11 +54,19 @@ It applies the layers in order into a new directory, as root, with the owners, m
 attributes and hard links each layer carries, and honours its whiteouts. The blobs and the tree are
 kept under a private directory the command creates in the temporary directory (`$TMPDIR`, default
 `/tmp`; `0700`, a name no one can guess) and then reaches only through an open handle, never by its
-path again: so no other local user reaches the image's files, and none can redirect a write, an
-owner, a mode or a removal outside it, or change the tree that is measured, even where they may
-rename entries of `$TMPDIR` (no sticky bit); the handle is reached as `/proc/self/fd/N`, so the
-command needs `/proc`. The command refuses the directory when it is not what
-it created at the moment it opens it, and removes it afterwards. Then it hashes the tree
+path again, so no other local user reaches the image's files. The handle is reached as
+`/proc/self/fd/N`, so the command needs `/proc`: without it, it fails with a message that says so and
+removes the directory. When it opens the directory, it refuses it unless it is owned by the running
+user, gives no access to others, is empty and is still the entry at that name; it empties it
+afterwards and removes it while the name still names it.
+What is not checked: a different directory with those same properties (for example the empty
+leftover of an earlier run) swapped in at the name before the open is used, emptied and removed.
+This needs a temporary directory in which another user can rename entries (not the default `/tmp`,
+which has the sticky bit). The outcome is a failed run or the right value, never a write outside a
+directory only root can modify; the one exception, found by analysis, is two runs at once made to
+share one directory, where one run's clean-up can cut short the other's tree and give a wrong value
+that the other user cannot choose and that a re-measurement of the pinned image does not match. Run
+the command with a `TMPDIR` that only root can modify. Then it hashes the tree
 with CMC's own rootfs measurement (`measure.GetRootfsMeasurement`), unchanged: CMC sets the times to
 the epoch. Nothing else is rewritten. It does not use `tools/measurement-determinism/normalise.sh`.
 That script sets owners to `0:0`, takes modes from the Git index and strips the capability attribute,

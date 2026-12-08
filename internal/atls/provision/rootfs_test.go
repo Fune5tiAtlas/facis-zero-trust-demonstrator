@@ -658,3 +658,120 @@ func TestImageRootfsRefusesARenamedDirectory(t *testing.T) {
 		})
 	}
 }
+
+// Without a usable /proc the command fails before it writes anything, says that it needs /proc, and
+// removes the directory it created.
+func TestMeasureImageWithoutProc(t *testing.T) {
+	archive, digest := imageArchive(t, fixtureLayers(), nil)
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	old := procSelfFD
+	procSelfFD = filepath.Join(t.TempDir(), "no-proc")
+	defer func() { procSelfFD = old }()
+	if _, err := MeasureImage(archive, digest); err == nil || !strings.Contains(err.Error(), "/proc") {
+		t.Errorf("err = %v, want one that names /proc", err)
+	}
+	if entries, err := os.ReadDir(tmp); err != nil || len(entries) != 0 {
+		t.Errorf("TMPDIR holds %v (%v), want it empty", entries, err)
+	}
+}
+
+// Each refusal of ownPrivateDir is reached by a directory that only it catches: one of another
+// owner or with access for others (empty, at its name), one that is not empty (the running user's,
+// 0700, at its name), and one that the name no longer names (the running user's, 0700, empty).
+func TestOwnPrivateDirRefusesEachOnItsOwn(t *testing.T) {
+	private := func(t *testing.T) string {
+		t.Helper()
+		dir := filepath.Join(t.TempDir(), "private")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	for name, c := range map[string]struct {
+		root bool
+		make func(t *testing.T) (opened, named string)
+		want string
+	}{
+		"its own, empty, at its name": {make: func(t *testing.T) (string, string) { d := private(t); return d, d }},
+		"access for others": {make: func(t *testing.T) (string, string) {
+			d := private(t)
+			if err := os.Chmod(d, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			return d, d
+		}, want: "is not the private directory"},
+		"another owner": {root: true, make: func(t *testing.T) (string, string) {
+			d := private(t)
+			if err := os.Chown(d, 65534, 65534); err != nil {
+				t.Fatal(err)
+			}
+			return d, d
+		}, want: "is not the private directory"},
+		"not empty": {make: func(t *testing.T) (string, string) {
+			d := private(t)
+			if err := os.WriteFile(filepath.Join(d, "theirs"), nil, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return d, d
+		}, want: "is not the empty directory"},
+		"not the one its name names": {make: func(t *testing.T) (string, string) { return private(t), private(t) },
+			want: "no longer names"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.root {
+				needRoot(t)
+			}
+			opened, named := c.make(t)
+			d, err := os.Open(opened)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = d.Close() }()
+			_, err = ownPrivateDir(d, named)
+			switch {
+			case c.want == "" && err != nil:
+				t.Errorf("refused: %v", err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Errorf("err = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+// The limit MeasureImage documents: a directory with the properties it checks (the running user's,
+// 0700, empty) swapped in at the name before the open is used, emptied and removed; the one it
+// created is left, empty. The value is still the image's.
+func TestMeasureImageUsesALikeDirectory(t *testing.T) {
+	needRoot(t)
+	archive, digest := imageArchive(t, fixtureLayers(), nil)
+	tmp := sharedTmp(t)
+	original := filepath.Join(tmp, "original")
+	created := ""
+	afterCreate = func(path string) {
+		created = path
+		if err := os.Rename(path, original); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defer func() { afterCreate = func(string) {} }()
+	sum, err := MeasureImage(archive, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := hex.EncodeToString(sum); got != fixtureRootfs {
+		t.Errorf("rootfs = %s, want the fixed %s", got, fixtureRootfs)
+	}
+	if _, err := os.Lstat(created); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the swapped-in directory was not removed: %v", err)
+	}
+	if left, err := os.ReadDir(original); err != nil || len(left) != 0 {
+		t.Errorf("the created directory holds %v (%v), want it left, empty", left, err)
+	}
+}
