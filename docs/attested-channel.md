@@ -350,10 +350,12 @@ What the code and the tests show about it:
   became free before the deadline" (`conn.go:264-265`): the gateway fails closed, it opens no channel
   without attestation. `TestErrorMessageDialerSilentPeerHoldsSlot` shows it with one slot, and shows
   the slot freed once the silent peer closes the connection.
-- *What would remove it.* A deadline on the dialer's attestation exchange, or a close of the
-  connection on every error, inside the attestation component. Either is a change to the component,
-  which means a new gateway image and new published measurements; neither is made here, and its size
-  has not been assessed.
+- *What would remove it.* A deadline on the dialer's attestation exchange and a close of the
+  connection on every error. That needs no change to the component in the mutual mode: CMC's exported
+  `attestedtls.Listener` runs the same exchange on any `*tls.Conn` it is handed, and with mutual
+  attestation the side it plays changes nothing on the wire (`attestedtls/attestation.go:427-451`), so
+  the wrapper could open the connection itself, as its listener does, and close it. It means a new
+  gateway image and new published measurements; it is not made here.
 
 **Size.** An error message carries no report. ZT-33's criterion is applied to the whole serialized
 message: it is shorter than the report exchanged in the same handshake (the peer's report the end
