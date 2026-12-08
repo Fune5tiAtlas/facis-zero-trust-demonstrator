@@ -120,6 +120,47 @@ spec:
               {{- end }}
       to:
         - operation: {ports: [{{ $v.egress.port | quote }}]}
+{{- with $v.egress.tunnel }}{{- if .enabled }}
+---
+# The trust-list tunnel's port (egress.tunnel) admits its one caller, the zone's entry: its pods at the
+# network layer, its identity at the mesh layer (the port is opaque TCP, so the rule has no HTTP field).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $v.name }}-tunnel
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    ztd.facis.io/connector-route: {{ printf "tunnel:%s" $p.name | quote }}
+    ztd.facis.io/connector-hop: caller-to-gateway
+    ztd.facis.io/l7-owner: sidecar
+    ztd.facis.io/connector-mode: channel
+spec:
+  podSelector: {matchLabels: {{ toJson $sel }}}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {matchLabels: {{ toJson .caller.podSelector }}}}]
+      ports: [{protocol: TCP, port: {{ .port }}}]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: {{ $v.name }}-tunnel
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    ztd.facis.io/connector-route: {{ printf "tunnel:%s" $p.name | quote }}
+    ztd.facis.io/connector-hop: caller-to-gateway
+    ztd.facis.io/l7-owner: sidecar
+    ztd.facis.io/connector-mode: channel
+spec:
+  selector: {matchLabels: {{ toJson $sel }}}
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals: [{{ printf "%s/ns/%s/sa/%s" $v.trustDomain $.Release.Namespace .caller.serviceAccount | quote }}]
+      to:
+        - operation: {ports: [{{ .port | quote }}]}
+{{- end }}{{- end }}
 {{- else }}
 {{- $behind := $v.ingress.behindChannel.enabled }}
 apiVersion: networking.k8s.io/v1
@@ -173,8 +214,15 @@ spec:
 {{- with $v.ingress.peerAllowList }}
 {{- if .enabled }}
 ---
+{{- if or .proxy $v.ingress.tunnel.enabled }}
+# The TRAIN allow list's lane (ZT-18), selectors only: the entry's pod to TRAIN's public read-only entry
+# inside the cluster or, with peerAllowList.proxy, to its zone gateway's tunnel port, nothing else. Not a
+# Connector route: no application request takes it; on an entry that ends the trust-list tunnel
+# (ingress.tunnel), it also carries the peer's tunnelled read to that public entry.
+{{- else }}
 # The TRAIN allow list's lane (ZT-18): the entry's pod to the TSPA and the trust list issuer's DID
 # document, nothing else. Not a Connector route: no application traffic takes it.
+{{- end }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

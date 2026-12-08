@@ -30,7 +30,20 @@
 {{- if and $p.connectTimeout (not (regexMatch "^[1-9][0-9]*(ms|s)$" (toString $p.connectTimeout))) -}}{{ fail "egress.peer.connectTimeout must be a duration in ms or s, e.g. 15s" }}{{- end -}}
 {{- $mcd := include "gateway.maxConnectionSeconds" . -}}
 {{- if and $v.egress.channel.enabled (ge (atoi $mcd) 870) -}}{{ fail "egress.peer.maxConnectionDuration must be below 14m30s in the channel mode: the channel's 15 minutes minus the route's 30 s, so a connection ends before its channel is cut" }}{{- end -}}
+{{- $tn := $v.egress.tunnel -}}
+{{- if $tn.enabled -}}
+{{- if not $v.egress.channel.enabled -}}{{ fail "egress.tunnel needs egress.channel.enabled: outside the channel mode `peer` is the peer entry's address outside the cluster, and the trust-list read would leave the attested channel" }}{{- end -}}
+{{- include "gateway.authority" (list "egress.tunnel.authority" $tn.authority) -}}
+{{- include "gateway.port" (list "egress.tunnel.port" $tn.port) -}}
+{{- if eq (toString $tn.port) (toString $v.egress.port) -}}{{ fail "egress.tunnel.port must differ from egress.port: the tunnel port is opaque to the sidecars, the application port is HTTP" }}{{- end -}}
+{{- $c := $tn.caller -}}
+{{- if or (not (kindIs "map" $c)) (not $c.serviceAccount) (empty $c.podSelector) -}}{{ fail "egress.tunnel.caller needs serviceAccount and podSelector: the zone's entry, the tunnel's one caller" }}{{- end -}}
+{{- $sd := include "gateway.tunnelStreamSeconds" . -}}
+{{- if ge (atoi $sd) 870 -}}{{ fail "egress.tunnel.maxStreamDuration must be below 14m30s: a tunnel ends before the attested channel under it is cut (15 minutes)" }}{{- end -}}
 {{- end -}}
+{{- end -}}
+{{- if and $v.egress.tunnel.enabled (not $v.egress.enabled) -}}{{ fail "egress.tunnel is a mode of the egress role" }}{{- end -}}
+{{- if and $v.ingress.tunnel.enabled (not $v.ingress.enabled) -}}{{ fail "ingress.tunnel is a mode of the ingress role" }}{{- end -}}
 {{- if and $v.egress.channel.enabled (not $v.egress.enabled) -}}{{ fail "egress.channel is a mode of the egress role" }}{{- end -}}
 {{- if and $v.ingress.behindChannel.enabled (not $v.ingress.enabled) -}}{{ fail "ingress.behindChannel is a mode of the ingress role" }}{{- end -}}
 {{- if $v.ingress.enabled -}}
@@ -46,64 +59,39 @@
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $a.image.digest) -}}{{ fail "ingress.peerAllowList.image.digest must be a sha256 digest" }}{{- end -}}
 {{- if not (has $a.zone (list "a" "b")) -}}{{ fail "ingress.peerAllowList.zone must be a or b" }}{{- end -}}
 {{- if not (regexMatch "^https?://[^/]+" $a.tspaUrl) -}}{{ fail "ingress.peerAllowList.tspaUrl must be the TSPA's http(s) URL" }}{{- end -}}
+{{- if and $a.proxy (not (regexMatch "^http://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*:[1-9][0-9]{0,4}$" (toString $a.proxy))) -}}{{ fail "ingress.peerAllowList.proxy must be http://host:port, the zone gateway's tunnel port" }}{{- end -}}
 {{- if or (not $a.framework) (not (hasPrefix "did:web:" $a.issuerDid)) -}}{{ fail "ingress.peerAllowList.framework and a did:web issuerDid are required" }}{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $a.clientCaCert) -}}{{ fail "ingress.peerAllowList.clientCaCert must hold the PEM CA certificate of the counter-connectors" }}{{- end -}}
 {{- if empty $a.egress -}}{{ fail "ingress.peerAllowList.egress: the lane to the trust list is required" }}{{- end -}}
 {{- /* Every rule names its destinations and its ports: a rule without them would open every address or
-port. A destination is selectors, or the one address of the trust-list lane (an edge hop), held to its
-shape here, at install, where its address is given. */ -}}
-{{- $byAddress := false -}}
+port. A destination is selectors only: the entry has no lane out of the cluster (ZT-25). Zone A's entry
+reads through its zone gateway's tunnel port (peerAllowList.proxy), by a selector of the zone gateway. */ -}}
 {{- range $r := $a.egress -}}
 {{- if not (and (kindIs "map" $r) (kindIs "slice" $r.to) $r.to (kindIs "slice" $r.ports) $r.ports) -}}{{ fail "ingress.peerAllowList.egress: every rule names its destinations (to) and its ports: a rule without them opens every address or port" }}{{- end -}}
 {{- range $t := $r.to -}}
-{{- if not (kindIs "map" $t) -}}{{ fail "ingress.peerAllowList.egress: a destination is selectors or one ipBlock" }}
-{{- else if hasKey $t "ipBlock" -}}{{- $byAddress = true -}}
-{{- else if not (or (hasKey $t "podSelector") (hasKey $t "namespaceSelector")) -}}{{ fail "ingress.peerAllowList.egress: a destination is selectors or one ipBlock" }}
+{{- if or (not (kindIs "map" $t)) (hasKey $t "ipBlock") (not (or (hasKey $t "podSelector") (hasKey $t "namespaceSelector"))) -}}{{ fail "ingress.peerAllowList.egress: a destination is selectors (podSelector, namespaceSelector), never an address: the entry has no lane out of the cluster; zone A's entry reads through its zone gateway's tunnel port (peerAllowList.proxy)" }}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
-{{- if $byAddress -}}{{- include "gateway.trustListHop" $a -}}{{- end -}}
+{{- $t := $v.ingress.tunnel -}}
+{{- if $t.enabled -}}
+{{- if not $a.enabled -}}{{ fail "ingress.tunnel needs ingress.peerAllowList.enabled: the client certificate and the allow list decide on every tunnel" }}{{- end -}}
+{{- if not $v.ingress.behindChannel.enabled -}}{{ fail "ingress.tunnel needs ingress.behindChannel.enabled: only the attested channel carries the tunnel" }}{{- end -}}
+{{- include "gateway.authority" (list "ingress.tunnel.authority" $t.authority) -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" (toString $t.service)) -}}{{ fail "ingress.tunnel.service must be the Service name of TRAIN's public read-only entry" }}{{- end -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" (toString $t.namespace)) -}}{{ fail "ingress.tunnel.namespace must be the namespace of TRAIN's public read-only entry" }}{{- end -}}
+{{- include "gateway.port" (list "ingress.tunnel.port" $t.port) -}}
+{{- if has (toString $t.service) (list "tspa" "tspa-service") -}}{{ fail (printf "ingress.tunnel.service: never %s, the TSPA's API: the tunnel ends at TRAIN's public read-only entry only" $t.service) }}{{- end -}}
+{{- if eq (toString $t.port) "16003" -}}{{ fail "ingress.tunnel.port: never 16003, the TSPA's API port: the tunnel ends at TRAIN's public read-only entry only" }}{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 
-{{/* The trust-list lane by address, the entry's edge hop to TRAIN's public entry: exactly one rule to one
-IPv4 /32 without except, on TCP edgeHop.port (443). Its address is never unroutable (this network,
-loopback, link-local, multicast, reserved) and never private (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16,
-100.64.0.0/10, where the cluster's own Service and pod ranges are) unless edgeHop.privateAddress, which kind
-alone sets: its nodes are on Docker's private network. */}}
-{{- define "gateway.trustListHop" -}}
-{{- $a := . -}}{{- $hop := $a.edgeHop | default dict -}}
-{{- $port := $hop.port | default 443 -}}
-{{- include "gateway.port" (list "ingress.peerAllowList.edgeHop.port" $port) -}}
-{{- $shape := printf "ingress.peerAllowList.egress: the trust-list lane by address is one rule to one IPv4 /32 without except, on TCP %v" $port -}}
-{{- if ne (len $a.egress) 1 -}}{{ fail $shape }}{{- end -}}
-{{- $r := index $a.egress 0 -}}
-{{- if or (ne (keys $r | sortAlpha | join ",") "ports,to") (ne (len $r.to) 1) (ne (len $r.ports) 1) -}}{{ fail $shape }}{{- end -}}
-{{- $t := index $r.to 0 -}}{{- $p := index $r.ports 0 -}}
-{{- if or (ne (keys $t | sortAlpha | join ",") "ipBlock") (not (kindIs "map" $t.ipBlock)) -}}{{ fail $shape }}{{- end -}}
-{{- if or (not (kindIs "map" $p)) (ne (keys $p | sortAlpha | join ",") "port,protocol") (ne (toString $p.protocol) "TCP") (ne (toString $p.port) (toString $port)) -}}{{ fail $shape }}{{- end -}}
-{{- $cidr := toString (dig "cidr" "" $t.ipBlock) -}}
-{{- if not $cidr -}}{{ fail "ingress.peerAllowList.egress: an ipBlock lane needs its address (cidr), given at install" }}{{- end -}}
-{{- if ne (keys $t.ipBlock | sortAlpha | join ",") "cidr" -}}{{ fail $shape }}{{- end -}}
-{{- $octet := "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])" -}}
-{{- if not (regexMatch (printf "^%s(\\.%s){3}/32$" $octet $octet) $cidr) -}}{{ fail $shape }}{{- end -}}
-{{- $o := splitList "." (trimSuffix "/32" $cidr) -}}{{- $x := atoi (index $o 0) -}}{{- $y := atoi (index $o 1) -}}
-{{- $never := "" -}}
-{{- if eq $x 0 -}}{{- $never = "in 0.0.0.0/8 (this network)" -}}
-{{- else if eq $x 127 -}}{{- $never = "in 127.0.0.0/8 (loopback)" -}}
-{{- else if and (eq $x 169) (eq $y 254) -}}{{- $never = "in 169.254.0.0/16 (link-local)" -}}
-{{- else if and (ge $x 224) (lt $x 240) -}}{{- $never = "in 224.0.0.0/4 (multicast)" -}}
-{{- else if ge $x 240 -}}{{- $never = "in 240.0.0.0/4 (reserved, with the broadcast address)" -}}
-{{- end -}}
-{{- if $never -}}{{ fail (printf "ingress.peerAllowList.egress: %s is %s, never the public entry's address" $cidr $never) }}{{- end -}}
-{{- $private := "" -}}
-{{- if eq $x 10 -}}{{- $private = "10.0.0.0/8" -}}
-{{- else if and (eq $x 172) (ge $y 16) (lt $y 32) -}}{{- $private = "172.16.0.0/12" -}}
-{{- else if and (eq $x 192) (eq $y 168) -}}{{- $private = "192.168.0.0/16" -}}
-{{- else if and (eq $x 100) (ge $y 64) (lt $y 128) -}}{{- $private = "100.64.0.0/10" -}}
-{{- end -}}
-{{- if and $private (not $hop.privateAddress) -}}{{ fail (printf "ingress.peerAllowList.egress: %s is in %s, a private range (the cluster's own Service and pod ranges are private): the public entry's address is public (edgeHop.privateAddress is for kind alone)" $cidr $private) }}{{- end -}}
+{{/* An exact CONNECT authority: one host name and port, never a list, a wildcard or an address range. */}}
+{{- define "gateway.authority" -}}
+{{- $name := index . 0 -}}{{- $a := index . 1 -}}
+{{- if or (not (kindIs "string" $a)) (not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*:[1-9][0-9]{0,4}$" $a)) -}}{{ fail (printf "%s must be exactly one authority, host:port (the TRAIN public entry's name and port)" $name) }}{{- end -}}
+{{- include "gateway.port" (list $name (last (splitList ":" $a))) -}}
 {{- end -}}
 
 {{/* A policy port is one TCP port, 1-65535: a zero, empty or absent port would open every port. */}}
@@ -128,13 +116,26 @@ nothing when empty in the direct mode. */}}
 {{- end -}}
 {{- end -}}
 
+{{/* The tunnel's maximum stream duration, in seconds: egress.tunnel.maxStreamDuration (<n>m, <n>s or
+<n>m<n>s, at most four digits each), 5m when empty. */}}
+{{- define "gateway.tunnelStreamSeconds" -}}
+{{- $d := toString (.Values.egress.tunnel.maxStreamDuration | default "5m") -}}
+{{- if not (regexMatch "^([0-9]{1,4}m)?([0-9]{1,4}s)?$" $d) -}}{{ fail "egress.tunnel.maxStreamDuration must be a duration in m and s of at most four digits each, e.g. 5m" }}{{- end -}}
+{{- $total := add (mul (atoi (trimSuffix "m" (regexFind "^[0-9]+m" $d))) 60) (atoi (trimSuffix "s" (regexFind "[0-9]+s$" $d))) -}}
+{{- if lt $total 1 -}}{{ fail "egress.tunnel.maxStreamDuration must be a duration in m and s, e.g. 5m" }}{{- end -}}
+{{- $total -}}
+{{- end -}}
+
 {{/* The subject alternative name checked on the peer entry's certificate. */}}
 {{- define "gateway.peerName" -}}{{ default .Values.egress.peer.address .Values.egress.peer.serverName }}{{- end -}}
 
 {{/* One JSON line per request on stdout: the record that application traffic crossed the zone boundary
 here. No credential, body or header beyond these is logged. Called with (dict "role" <role>) or, for the
 egress role, (dict "role" <role> "peer" <server name>): `peer` names the peer entry in both egress modes,
-since `upstream` is the local attested egress Service's address in the channel mode. */}}
+since `upstream` is the local attested egress Service's address in the channel mode. "authority" true adds
+the request's authority, which a tunnel's record (a CONNECT has no path) is told apart by. "tls" UPSTREAM
+or DOWNSTREAM adds the TLS version of the hop between the zone gateway and the entry, on the side this
+gateway is (the channel and behind-channel modes, where that hop is pinned to TLS 1.3). */}}
 {{- define "gateway.accessLog" -}}
 access_log:
   - name: envoy.access_loggers.stdout
@@ -148,7 +149,13 @@ access_log:
           peer: {{ .peer | quote }}
           {{- end }}
           method: "%REQ(:METHOD)%"
+          {{- if .authority }}
+          authority: "%REQ(:AUTHORITY)%"
+          {{- end }}
           path: "%REQ(:PATH)%"
+          {{- with .tls }}
+          tls: {{ printf "%%%s_TLS_VERSION%%" . | quote }}
+          {{- end }}
           status: "%RESPONSE_CODE%"
           flags: "%RESPONSE_FLAGS%"
           upstream: "%UPSTREAM_HOST%"

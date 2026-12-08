@@ -1,22 +1,21 @@
 # Zone A's entry ztd-edge (deployment/helm/connector-gateway, ingress role), behind the attested channel for
 # B -> A, in zone A's ztd-data beside the attested ingress (deployment/helm/ztd/zones/zone-a.yaml,
 # atlsGateway); docs/environments/osc.md, "B -> A on the zones". With the TRAIN allow list (ZT-18), read
-# from the TRAIN public entry, as zone B's entry reads it for A -> B: the peer's client certificate must name
-# an active service of the trust.facis.cloud list. Given at install, never committed: the Secret ztd-edge-tls,
-# a server certificate for ztd-edge.ztd-data.svc.cluster.local under zone A's entry CA, applied beside the
-# release; the digest of the candidate's connector image (the admit-peers container); clientCaCert, the CA
-# of the zone gateways' client certificates; and the public entry's address, the one /32 of the trust-list
-# lane (an edge hop, docs/architecture.md; recorded like the peers' addresses, docs/environments/osc.md,
-# "The addresses").
+# from the TRAIN public entry through zone A's zone gateway: every fetch is a CONNECT tunnel to its tunnel
+# port (zone-a.ztd-connector-gateway.yaml), carried by the attested channel to zone B's entry, which ends it
+# at the public entry (zone-b.ztd-edge.yaml); the entry has no lane out of the cluster. The peer's client
+# certificate must name an active service of the trust.facis.cloud list. Given at install, never committed:
+# the Secret ztd-edge-tls, a server certificate for ztd-edge.ztd-data.svc.cluster.local under zone A's entry
+# CA, applied beside the release; the digest of the candidate's connector image (the admit-peers
+# container); and clientCaCert, the CA of the zone gateways' client certificates.
 #
-# The release is installed with the allow list on from its first install (S5 of docs/environments/osc.md)
-# and never runs without it: the entry takes no cross-zone traffic before the list is on.
+# The release is installed with the allow list on from its first install (docs/environments/osc.md) and
+# never runs without it: the entry takes no cross-zone traffic before the list is on.
 #
 #   helm -n ztd-data upgrade --install ztd-edge deployment/helm/connector-gateway \
 #     -f deployment/helm/connector-gateway/zones/zone-a.ztd-edge.yaml \
 #     --set ingress.peerAllowList.image.digest=<connector digest> \
-#     --set-file ingress.peerAllowList.clientCaCert=<file> \
-#     --set 'ingress.peerAllowList.egress[0].to[0].ipBlock.cidr=<public entry address>/32'
+#     --set-file ingress.peerAllowList.clientCaCert=<file>
 name: ztd-edge
 # zone.trustDomain of deployment/helm/ztd/zones/zone-a.yaml.
 trustDomain: zone-a.trust.facis.cloud
@@ -35,11 +34,13 @@ ingress:
     # The TRAIN public entry: read-only (GET and HEAD of the list, its VC and the DID document), served
     # with a certificate of a public CA, so caCert stays empty (the image's public roots).
     tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
+    # Every fetch through the zone gateway's tunnel port, never directly.
+    proxy: http://ztd-connector-gateway:8081
     framework: trust.facis.cloud
     issuerDid: did:web:tspa.facis.cloud
     caCert: ""
-    # The trust-list lane: the public entry's address on 443, nothing else (DNS comes from the namespace's
-    # baseline). The address is given at install.
+    # The trust-list lane: the zone gateway's pods on the tunnel port, nothing else (DNS comes from the
+    # namespace's baseline).
     egress:
-      - to: [{ipBlock: {cidr: ""}}]
-        ports: [{protocol: TCP, port: 443}]
+      - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-connector-gateway}}}]
+        ports: [{protocol: TCP, port: 8081}]

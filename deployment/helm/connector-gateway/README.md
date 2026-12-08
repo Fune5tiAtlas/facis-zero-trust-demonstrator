@@ -46,13 +46,35 @@ until the 15 s connect timeout. The 128
 are per attested egress: the sum of this value over every zone gateway sending into the same attested egress,
 plus two per gateway (Envoy's documentation bounds its overshoot by one connection per endpoint and connection pool: one
 endpoint, two workers; not measured here), must
-stay at or below 128 (one gateway at the default: 102; kind's proof runs two at 60). The gateway then has no lane
+stay at or below 128 (one gateway at the default: 102; kind's proof runs two at 60), with the trust-list
+tunnel's pool (below) adding its one connection and two more for its overshoot (one gateway at the default:
+105; kind: 127). The gateway then has no lane
 out of the cluster: `<name>-peer` is not rendered, and `<name>-channel` (NetworkPolicy, hop
 `gateway-to-channel`, owner `sidecar`) is its lane to the attested egress pods (`app.kubernetes.io/name:
 atls-gateway`, `app.kubernetes.io/component: egress`) on that port, with `<name>-dns` to the cluster DNS
 (`egress.channel.dns`, 53 by default, 8053 on the zones). The attested egress's `egress.callers` must admit
 this gateway (`{serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name:
 ztd-connector-gateway}}`).
+In this mode the hop to the entry is TLS 1.3 only (minimum and maximum: Envoy's upstream maximum is
+otherwise 1.2), and the access record adds `tls`, the version negotiated with the entry.
+
+**The trust-list tunnel** (`egress.tunnel`, off by default, channel mode only): a second listener on
+`egress.tunnel.port` (8081), a Service port named `tcp-tunnel` so the sidecars carry it as opaque TCP, on
+which the gateway proxies an HTTP `CONNECT` for exactly one authority, `egress.tunnel.authority` (the
+host:port of TRAIN's public read-only entry), to `peer` unchanged: no `connect_config` (the tunnel is not
+ended here), no authority rewrite, route timeout 0, and the high route priority, which gives the tunnels a
+connection pool of their own in `peer`, capped at one connection (a second tunnel waits for it): on the
+default priority a `CONNECT` would take an idle connection of the application route, one attested channel,
+and end it with the tunnel. The reader of the zone's entry runs its own TLS to the
+public entry inside it, and the peer zone's entry ends the tunnel (`ingress.tunnel` there). Any other
+authority, and any request that is not a `CONNECT`, finds no route (404). A tunnel ends after
+`egress.tunnel.maxStreamDuration` (default 5m; `<n>m`, `<n>s` or `<n>m<n>s`), which the chart refuses at
+14m30s or more, as `maxConnectionDuration`. `<name>-tunnel` (NetworkPolicy and AuthorizationPolicy, hop
+`caller-to-gateway`, owner `sidecar`, the port without an HTTP field) admits the one caller
+`egress.tunnel.caller` (default the entry `ztd-edge`: its pods' labels and its service account). Its
+record carries `authority` and `tls`. The chart refuses the tunnel without `egress.channel.enabled`, with
+an authority that is not exactly one `host:port` (a list, a second authority, a wildcard), with a port
+equal to `egress.port`, or without a caller.
 
 **Ingress** (`ingress.enabled`): the zone's entry. TLS terminated with `ingress.tlsSecret` on
 `ingress.port` behind a Service of `ingress.service.type`, every request routed to the Service
@@ -69,25 +91,35 @@ belongs to the attested-channel ingress, which forwards the peer's TLS, unread, 
 `<name>-channel` (AuthorizationPolicy, in place of `<name>-public`) admits only its identity,
 `<trustDomain>/ns/<namespace>/sa/atls-gateway` (`ingress.behindChannel.serviceAccount`), on that port, with
 no HTTP field (the port carries TLS). `trustDomain` is required in this mode. The TRAIN allow list below works
-unchanged: the client certificate the entry sees is the peer gateway's own.
+unchanged: the client certificate the entry sees is the peer gateway's own. The entry accepts TLS 1.3 only in
+this mode, and its access record adds `tls`, the version the zone gateway negotiated.
+
+**The end of the trust-list tunnel** (`ingress.tunnel`, off by default): a `CONNECT` for exactly one
+authority, `ingress.tunnel.authority`, from a peer the allow list admitted, is ended here
+(`connect_config`) at one fixed cluster, the Service `ingress.tunnel.service` of `ingress.tunnel.namespace`
+on `ingress.tunnel.port` (443): TRAIN's public read-only entry, whatever the client asked for. Any other
+authority finds no route. The entry's access record then carries `authority`. The chart refuses it
+without `ingress.peerAllowList.enabled` or `ingress.behindChannel.enabled`, with an authority that is not
+exactly one `host:port`, and with the TSPA's API as destination (the Service `tspa` or `tspa-service`, the
+port 16003). The entry's lane to that Service is `peerAllowList.egress`.
 
 **The TRAIN allow list** (`ingress.peerAllowList`, off by default; ZT-18): the entry demands a client
 certificate issued by `clientCaCert` and asks `connector admit-peers`, a second container of the pod (the
 connector image), before forwarding each request. The peer is admitted only when a subject alternative
 name of its certificate is an active service of the framework's trust list, retrieved from `tspaUrl` and
 verified under `issuerDid`; refused otherwise (403 `CHAN-ZONE-UNKNOWN`, or 503 `CHAN-TRUST-UNREACHABLE`
-while the list cannot be retrieved or verified). `<name>-trust-list` is the pod's lane to the TSPA and the
-DID document's host, given as NetworkPolicy rules in `egress` (selectors, or the one declared trust-list
-address: an edge hop, one `ipBlock` /32 on TCP 443, for an entry whose trust list is published outside its
-cluster). The chart renders that lane in that shape only, at install: one rule to one IPv4 /32 without
-`except`, on TCP `edgeHop.port` (443), never an unroutable address and never a private one (the cluster's
-own ranges are private) unless `edgeHop.privateAddress`, which kind alone sets; every rule names its
-destinations and ports. `scripts/ci/check-policy-addresses.sh` accepts the lane in the same shape. The egress role
+while the list cannot be retrieved or verified). The reader fetches `https` only, over TLS 1.3: it refuses to
+start with a `tspaUrl` of any other scheme. `proxy` (`--trust-proxy`, empty by default) is `http://host:port`, the zone gateway's
+tunnel port: every fetch then goes through it as a `CONNECT` tunnel, never directly. `<name>-trust-list`
+is the pod's lane to the trust list, given as NetworkPolicy rules in `egress`, selectors only: TRAIN's
+public entry inside the cluster or, with `proxy`, the zone gateway's pods on its tunnel port. The chart
+refuses a rule without destinations or ports and any address (`ipBlock`): the entry has no lane out of
+the cluster. The egress role
 presents its certificate with `egress.peer.clientTlsSecret`. See
 [TRAIN allow list of the zone entry](../../../docs/connector.md#train-allow-list-of-the-zone-entry-zt-18).
 
 Both roles log one JSON line per request on stdout (time, role, method, path, status, upstream, user agent,
-request id; no credential, body or other header). The egress role adds `peer`, the peer entry's server name
+request id, and `authority` and `tls` where said above; no credential, body or other header). The egress role adds `peer`, the peer entry's server name
 (its address in the direct mode without a server name): in the channel mode `upstream` is the address of the
 local attested egress Service, so `peer` is the field that names the peer in both modes. Envoy reads its configuration at start, so the pod
 carries the configuration's digest and a route change rolls it.
@@ -107,8 +139,10 @@ rule `ztd-m3-edge-public` afterwards: `ztd-edge-public` replaces it. `scripts/ve
 rehearses exactly this.
 
 `ci/values.yaml` (egress), `ci/ingress-values.yaml`, `ci/allowlist-values.yaml`, `ci/client-cert-values.yaml`,
-`ci/channel-values.yaml` (egress in the channel mode) and `ci/behind-channel-values.yaml` (the entry behind the
-channel, with the allow list) carry documentation addresses for rendering only; `ci/refused/` holds the values
+`ci/channel-values.yaml` (egress in the channel mode), `ci/tunnel-values.yaml` (with the trust-list tunnel),
+`ci/behind-channel-values.yaml` (the entry behind the channel, with the allow list), `ci/entry-tunnel-values.yaml`
+(that entry ending the tunnel) and `ci/entry-proxy-values.yaml` (that entry reading through the zone
+gateway's tunnel port) carry documentation addresses for rendering only; `ci/refused/` holds the values
 the chart refuses. The composed render of each zone (`deployment/helm/ztd/ci/composition/`: both gateway
 charts, and in zone B the Participant from `deployment/helm/application-service`) is checked by
 `scripts/ci/check-policy-l7-owner.sh` and `scripts/ci/check-policy-addresses.sh`.
