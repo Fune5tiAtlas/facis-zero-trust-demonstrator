@@ -31,7 +31,9 @@ ingress:
     enabled: true
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/connector}
     zone: a
-    # The TRAIN public entry: read-only (GET and HEAD of the list, its VC and the DID document), served
+    # The TRAIN public entry: read-only (GET and HEAD of its four public documents: the list, its VC, the
+    # DID document and the DID configuration; the reader requests the first three, and the tunnel lets the
+    # four be read), served
     # with a certificate of a public CA, so caCert stays empty (the image's public roots).
     tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
     # Every fetch through the zone gateway's tunnel port, never directly.

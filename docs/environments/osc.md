@@ -577,7 +577,12 @@ them in its file (`zone: a`) and has no lane out of the cluster: every fetch is 
 `http://ztd-connector-gateway:8081`, its one lane), which sends it into the attested channel to zone B's
 entry; zone B's entry admits the zone gateway by the allow list and ends the tunnel at the Service
 `ztd-train/tspa-public` whatever the client asked for (`ingress.tunnel`). The reader's TLS runs inside, end
-to end to the public entry's certificate, TLS 1.3 only ([The proxy](../connector.md#train-allow-list-of-the-zone-entry-zt-18)). Each zone gateway
+to end to the public entry's certificate, TLS 1.3 only ([The proxy](../connector.md#train-allow-list-of-the-zone-entry-zt-18)).
+The tunnel reaches only `tspa-public`, which answers only `GET` and `HEAD` of four public documents (the
+DID document `did.json`, the DID configuration `did-configuration.json` and each framework's list and
+credential) and 404 or 405 to anything else. The reader requests three of them (the list, its credential
+and the DID document), but the tunnel lets the four be read, since neither gateway can tell the documents
+apart (the fourth approved by the project lead on 8 December 2026). Each zone gateway
 presents its client certificate, minted outside the repository: zone A's `ztd-connector-gateway` the name
 `did:web:connector-a.trust.facis.cloud`, zone B's `did:web:connector-b.trust.facis.cloud`
 (`egress.peer.clientTlsSecret`, a `kubernetes.io/tls` Secret applied beside the release). Both names
@@ -624,7 +629,16 @@ sooner than 5 s ([Refresh](../connector.md#train-allow-list-of-the-zone-entry-zt
    active services of the public list (above).
 5. The operator's read of zone B's `tspa-public`: its Service port (`ingress.tunnel.port`), the labels and
    port of its pods (the lane file of `zone-b.ztd-edge.yaml`), and that its NetworkPolicy admits zone B's
-   `ztd-edge` pods of `ztd-m3-b`.
+   `ztd-edge` pods of `ztd-m3-b`. Which pods the lane's labels select is read here and enforced nowhere
+   else (the chart and the route check hold the lane's shape only), so the operator confirms that they
+   select the public entry's pods and no other pod of `ztd-train`, the TSPA's among those excluded:
+   `kubectl --context zerotrust-b -n ztd-train get pods -l <the lane's labels> -o name | sort`, compared
+   with the pods behind the Service,
+   `kubectl --context zerotrust-b -n ztd-train get endpointslices -l kubernetes.io/service-name=tspa-public -o jsonpath='{range .items[*].endpoints[*]}pod/{.targetRef.name}{"\n"}{end}' | sort`.
+   It passes when the two lists are the same and not empty: every pod the labels select is a pod behind
+   the Service `tspa-public`. Stop when the first list holds any other pod (a TSPA pod, or any pod that
+   is not behind that Service): choose a label that only the public entry's pods carry, or have one
+   added to them, and read again; the lane file is not written before this read passes.
 6. TRAIN's public entry negotiates TLS 1.3, which both readers require (zone B's from S8, zone A's from
    S9): from a host outside the zones,
    `openssl s_client -connect tspa.facis.cloud:443 -servername tspa.facis.cloud -verify_hostname tspa.facis.cloud -tls1_3 -brief </dev/null`

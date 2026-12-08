@@ -25,13 +25,20 @@
 #         - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-train}},
 #                 podSelector: {matchLabels: {<label of the tspa-public pods>: <value>}}}]
 #           ports: [{protocol: TCP, port: <their port>}]
+#
+# The label chosen must select the pods behind the Service tspa-public and no other pod of ztd-train (the
+# TSPA's among those excluded): the chart and the route check hold the lane's shape only, and which pods
+# the labels select is the operator's read on the zone (docs/environments/osc.md, prerequisite 5 of the
+# trust-list read), which stops when any other pod matches.
 ingress:
   peerAllowList:
     enabled: true
     # ztd-m3-b admits signed images of the project's registry only.
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/connector}
     zone: b
-    # The TRAIN public entry: read-only (GET and HEAD of the list, its VC and the DID document), served
+    # The TRAIN public entry: read-only (GET and HEAD of its four public documents: the list, its VC, the
+    # DID document and the DID configuration; the reader requests the first three, and the tunnel lets the
+    # four be read), served
     # with a certificate of a public CA, so caCert stays empty (the image's public roots).
     tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
     framework: trust.facis.cloud

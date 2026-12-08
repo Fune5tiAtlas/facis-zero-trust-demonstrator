@@ -33,7 +33,9 @@ One run proves both directions. An earlier B → A run of this proof, one direct
    list naming both zones' listed gateways, published by a TSPA of the run (namespace `ztd-train`: Keycloak's
    test realm, the TSPA) and read through `tspa-public`, a read-only Envoy stand-in of TRAIN's public entry:
    TLS 1.3 under a CA of the run, `GET` and `HEAD` of the list, its VC and the issuer's DID document, 404 for
-   every other method or path. It is reached by one name and port, `tspa-public.kind.invalid:30444`, and the
+   every other method or path. Those are the three documents the reader requests; the zones' public entry
+   serves a fourth public document, the DID configuration (a fact of that entry, read on the zone on
+   8 Dec 2026), which the stand-in does not serve and this proof does not measure. It is reached by one name and port, `tspa-public.kind.invalid:30444`, and the
    issuer is `did:web:tspa-public.kind.invalid%3A30444`: zone B's CoreDNS resolves the name to the stand-in's
    ClusterIP Service (port 30444, also its node port); zone A's cluster does not resolve it. The stand-in
    records every request (its direct peer, method, path, status, TLS version). The TSPA reads the
