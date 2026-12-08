@@ -169,7 +169,8 @@ func zoneDecides(dir string) error {
 
 // ZT-31: the zone record's decider accepts the fixture (made-up values, not a run on the zones) and
 // refuses a copy with any one fact the row rests on changed, naming the fact; a record of the
-// two-zone run on kind is not a zone record.
+// two-zone run on kind is not a zone record. The decider passes the fixture here; the row's steps
+// refuse it unless the caller allows it (TestReportFormatSteps).
 func TestZoneRecordDecider(t *testing.T) {
 	if err := zoneDecides(repoPath(zoneRecordFixture)); err != nil {
 		t.Fatalf("the fixture %s was refused: %v", zoneRecordFixture, err)
@@ -211,9 +212,11 @@ func TestZoneRecordDecider(t *testing.T) {
 	}
 }
 
-// ZT-31: the row's three steps, called in order outside godog with the fixture named, decide
-// passed and name the record and the tests' logs; without a record the first step fails naming the
-// variable; in the cluster dry run every step is skipped. The second step runs the wire tests. The
+// ZT-31: the row's three steps, called in order outside godog with the fixture named and allowed
+// (this test passes a fixture, never evidence), decide passed and name the record and the tests'
+// logs; with the fixture named but not allowed, as in a run of the row, the first step refuses it as
+// a fixture; without a record the first step fails naming the variable; in the cluster dry run every
+// step is skipped. The second step runs the wire tests. The
 // decision is written under a target of its own and removed afterwards: a decision on the fixture is
 // never evidence, and bundles/bdd is uploaded by the release workflow.
 func TestReportFormatSteps(t *testing.T) {
@@ -224,7 +227,10 @@ func TestReportFormatSteps(t *testing.T) {
 		_ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/fixture-not-evidence"))
 		_ = os.Remove(repoPath("bundles/bdd/evidence/bdd-zt-031")) // only when nothing else is in it
 	})
-	c := &channelRows{}
+	if err := (&channelRows{}).reportFormatSetUp(); err == nil || !strings.Contains(err.Error(), "is a fixture") {
+		t.Fatalf("the fixture named without being allowed: the first step returned %v", err)
+	}
+	c := &channelRows{fixtureAllowed: true}
 	if err := c.reportFormatSetUp(); err != nil {
 		t.Fatal(err)
 	}

@@ -368,6 +368,9 @@ func (r *tamperRecord) told() error {
 type zoneRecord struct {
 	dir       string
 	decisions map[string][]connectorgateway.Event // "a-egress", "b-ingress"
+	// fixture is environment.json's fixture note: set on the committed fixture of made-up values,
+	// which zone-record.sh never writes.
+	fixture string
 }
 
 var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
@@ -396,6 +399,7 @@ func readZoneRecord(dir string) (*zoneRecord, error) {
 		return nil, err
 	}
 	var env struct {
+		Fixture  string
 		Proof    string
 		Failures *int
 		Images   map[string]string
@@ -414,7 +418,7 @@ func readZoneRecord(dir string) (*zoneRecord, error) {
 			return nil, fmt.Errorf("%s: environment.json names no attested gateway image digest for %s", dir, zone)
 		}
 	}
-	r := &zoneRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}}
+	r := &zoneRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}, fixture: env.Fixture}
 	for _, key := range []string{"a-egress", "b-ingress"} {
 		lines, err := readLines(filepath.Join(dir, "decisions-"+key+".jsonl"))
 		if err != nil {
@@ -518,6 +522,9 @@ type channelRows struct {
 	tamper  *tamperRecord
 	zone    *zoneRecord
 	report  []string
+	// fixtureAllowed lets the zone record be the committed fixture. Only a unit test that says it
+	// passes the fixture sets it; the suite never does, so a run of the row refuses the fixture.
+	fixtureAllowed bool
 }
 
 func (c *channelRows) loadGateway() error {
@@ -547,6 +554,9 @@ func (c *channelRows) loadZone() error {
 	r, err := readZoneRecord(recordDir("BDD_ATLS_ZONE_RECORD"))
 	c.zone = r
 	c.report = append(c.report, "zone record: "+recordDir("BDD_ATLS_ZONE_RECORD"))
+	if err == nil && r.fixture != "" && !c.fixtureAllowed {
+		err = fmt.Errorf("%s is a fixture (%s), not a record of the zones", r.dir, r.fixture)
+	}
 	return err
 }
 
