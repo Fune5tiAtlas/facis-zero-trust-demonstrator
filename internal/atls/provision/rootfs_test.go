@@ -661,7 +661,7 @@ func TestImageRootfsRefusesARenamedDirectory(t *testing.T) {
 
 // Without a usable /proc the command fails before it writes anything, says that it needs /proc, and
 // removes the directory it created.
-func TestMeasureImageWithoutProc(t *testing.T) {
+func TestImageRootfsWithoutProc(t *testing.T) {
 	archive, digest := imageArchive(t, fixtureLayers(), nil)
 	tmp := t.TempDir()
 	t.Setenv("TMPDIR", tmp)
@@ -679,7 +679,7 @@ func TestMeasureImageWithoutProc(t *testing.T) {
 // Each refusal of ownPrivateDir is reached by a directory that only it catches: one of another
 // owner or with access for others (empty, at its name), one that is not empty (the running user's,
 // 0700, at its name), and one that the name no longer names (the running user's, 0700, empty).
-func TestOwnPrivateDirRefusesEachOnItsOwn(t *testing.T) {
+func TestImageRootfsPrivateDirRefusesEachOnItsOwn(t *testing.T) {
 	private := func(t *testing.T) string {
 		t.Helper()
 		dir := filepath.Join(t.TempDir(), "private")
@@ -745,7 +745,7 @@ func TestOwnPrivateDirRefusesEachOnItsOwn(t *testing.T) {
 // The limit MeasureImage documents: a directory with the properties it checks (the running user's,
 // 0700, empty) swapped in at the name before the open is used, emptied and removed; the one it
 // created is left, empty. The value is still the image's.
-func TestMeasureImageUsesALikeDirectory(t *testing.T) {
+func TestImageRootfsUsesALikeDirectory(t *testing.T) {
 	needRoot(t)
 	archive, digest := imageArchive(t, fixtureLayers(), nil)
 	tmp := sharedTmp(t)
