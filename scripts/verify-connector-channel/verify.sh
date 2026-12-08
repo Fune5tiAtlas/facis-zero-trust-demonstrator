@@ -71,6 +71,17 @@
 #                            records giving the cause; the TLS 1.2 stand-in answers a TLS 1.2 client)
 #   public-entry-limits      through the tunnel, with the listed certificate, another path and a POST are
 #                            refused 404 by the stand-in and recorded there
+#   tunnel-port-network-layer  a meshed pod with zone A's entry's account but not its labels gets no answer at
+#                            the zone gateway's tunnel port and leaves no record there: the mesh rule admits
+#                            its identity and allow-intra-plane its pod, so the CNI's deny of the port
+#                            (ztd-connector-gateway-tunnel-others) refused it; a pod like the entry is answered
+#   tunnel-port-mesh-layer   a meshed pod with zone A's entry's labels but another account gets no answer and
+#                            leaves no record there: the network admits its labels, and the zone gateway's
+#                            sidecar records the denial of its identity; a pod like the entry is answered
+#   unlisted-connect-refused a CONNECT for the public entry's authority at zone B's entry, through the channel,
+#                            with the unlisted gateway's client certificate is refused 403 CHAN-ZONE-UNKNOWN
+#                            (the decision and the entry's record), and nothing reaches the stand-in; with the
+#                            listed certificate the same CONNECT is answered
 #   read-fails-channel-down  zone B's attested ingress scaled to zero: once the held list lapses zone A's
 #                            reader records the failure with its cause, zone A's entry answers 503
 #                            CHAN-TRUST-UNREACHABLE, and no tunnelled read reaches the stand-in; restored, the
@@ -144,7 +155,8 @@ cleanup() {
   "$ez" -n "$ens" delete networkpolicy ztd-probe-to-entry ztd-probe-into-entry --ignore-not-found >/dev/null 2>&1
   "$cz" -n "$cns" delete networkpolicy ztd-probe-backend-to-egress ztd-probe-backend-into-egress --ignore-not-found >/dev/null 2>&1
   if [ "$direction" = b-a ]; then
-    a -n ztd-data delete pod ztd-entry-probe ztd-gwid-probe --ignore-not-found --wait=false >/dev/null 2>&1
+    a -n ztd-data delete pod ztd-entry-probe ztd-gwid-probe ztd-tunnel-account-probe ztd-tunnel-label-probe \
+      ztd-listed-probe ztd-unlisted-probe --ignore-not-found --wait=false >/dev/null 2>&1
     a -n ztd-data delete configmap ztd-probe-public-ca --ignore-not-found >/dev/null 2>&1
     b -n ztd-train delete pod ztd-reader-tls12 ztd-reader-http-list ztd-tls12-control --ignore-not-found --wait=false >/dev/null 2>&1
     b -n ztd-train delete configmap ztd-probe-public-ca --ignore-not-found >/dev/null 2>&1
@@ -942,6 +954,162 @@ EOF
     && [ -n "$tls12_failed" ] && [ -n "$tls12_fetch" ] && [[ "$tls12_control" == "status=200 exit=0" ]] && [[ "$tls13_control" != *"status=200"* ]]
   check $? "trust-list-refusals: another authority is refused at zone A's tunnel port and at zone B's entry (whose allow list admits the listed peer), a reader refuses an http:// list location and a stand-in capped at TLS 1.2 (which answers a TLS 1.2 client), each with its cause recorded" \
     "$ref_detail"
+
+  # --- tunnel-port-network-layer and tunnel-port-mesh-layer ---------------------------------------------------
+  # The tunnel port admits zone A's entry alone, at each layer by itself. Two meshed probe pods beside the zone
+  # gateway (never Ready) each differ from the entry in one thing, and each sends a CONNECT for an authority of
+  # its own through the tunnel port: what reaches the tunnel's listener is answered there (404, no route for
+  # that authority) and recorded with the authority; what a layer refuses gets no answer and leaves no record.
+  #   network: the entry's account ztd-edge, not its labels. The mesh rule admits that identity and
+  #     allow-intra-plane admits every pod of the namespace to every port, so the one rule that refuses it is the
+  #     CNI's deny of the port to the pods lacking the entry's label (ztd-connector-gateway-tunnel-others).
+  #   mesh: the entry's labels, the account default. The network rules admit those labels (the deny spares
+  #     them), so the zone gateway's sidecar refuses the identity, and records the denial.
+  # Each check has its own control: the pod like the entry (its account and its labels), the same request with
+  # an authority of its own, answered 404 by the tunnel's listener and recorded there. The probe's own sidecar
+  # ends curl's connection, so curl reads the same refusal whichever layer refused: the layer is told by what
+  # the probe differs in, by the listener's record and by the sidecar's denial, not by curl.
+  # gateway_log CONTAINER SINCE: a container's lines of the zone gateway's own pods (the probes that carry its
+  # labels left out).
+  gateway_log() { a -n ztd-data logs -l 'app.kubernetes.io/name=ztd-connector-gateway,!ztd.facis.io/probe' -c "$1" --since-time="$2" --tail=-1 2>/dev/null | grep '^{' || true; }
+  # tunnel_probe NAME ACCOUNT NAME-LABEL: sets tp_up (1 when its containers run) and tp_meshed (their names).
+  tunnel_probe() {
+    a -n ztd-data apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $1
+  labels: {app.kubernetes.io/name: $3, ztd.facis.io/probe: tunnel-port, spiffe.io/spire-managed-identity: "true"}
+  annotations: {sidecar.istio.io/nativeSidecar: "true"}
+spec:
+  restartPolicy: Never
+  serviceAccountName: $2
+  readinessGates: [{conditionType: ztd.facis.io/never-an-endpoint}]
+  containers:
+    - name: probe
+      image: $CURL_IMAGE
+      command: [sleep, "600"]
+EOF
+    tp_up=0 tp_meshed=""
+    if a -n ztd-data wait --for=condition=ContainersReady "pod/$1" --timeout=180s >/dev/null 2>&1; then
+      tp_up=1
+      tp_meshed=$(a -n ztd-data get pod "$1" -o json | jq -r '[(.spec.initContainers // [])[], .spec.containers[] | .name] | join(",")')
+    fi
+  }
+  # tunnel_connect POD AUTHORITY: a CONNECT of POD for AUTHORITY at the tunnel port; prints
+  # connect=<the CONNECT's status> exit=<curl's>.
+  tunnel_connect() { local out rc=0; out=$(a -n ztd-data exec "$1" -c probe -- curl -sk -m 30 -o /dev/null \
+    -w 'connect=%{http_connect}' --proxy http://ztd-connector-gateway:8081 "https://$2/" 2>/dev/null) || rc=$?; echo "${out:-connect=000} exit=$rc"; }
+  # tunnel_record AUTHORITY SINCE: the tunnel listener's record of a CONNECT for AUTHORITY.
+  tunnel_record() { gateway_log envoy "$2" | jq -c --arg au "$1" 'select(.role == "tunnel:zone-b" and .authority == $au)' 2>/dev/null | tail -1; }
+  # reached OUT RECORD: answered 404 by the tunnel's listener and recorded there.
+  reached() { [[ "$1" == "connect=404 "* ]] && jq -e '(.status | tostring) == "404"' <<<"${2:-{\}}" >/dev/null 2>&1; }
+  # refused_denial ACCOUNT SINCE: the denials of that account's identity the zone gateway's sidecar recorded.
+  refused_denial() { gateway_log istio-proxy "$2" | jq -c --arg s "/ns/ztd-data/sa/$1" \
+    'select(((.source // "") | endswith($s)) and (((.detail // "") + " " + (.termination // "")) | test("rbac_access_denied")))' 2>/dev/null || true; }
+  # one_layer NAME ACCOUNT NAME-LABEL: runs the probe pod and the control; sets ol_since, ol_probe, ol_probe_rec,
+  # ol_control, ol_control_rec, ol_meshed, ol_up.
+  one_layer() {
+    local n c
+    n="probe-$(nonce).kind.invalid:$pub_port" c="control-$(nonce).kind.invalid:$pub_port"
+    tunnel_probe "$1" "$2" "$3"
+    ol_up=$tp_up ol_meshed=$tp_meshed ol_probe="probe not running" ol_control="probe not running"
+    ol_since=$(now); sleep 1
+    [ "$entry_probe_up" = 1 ] && ol_control=$(tunnel_connect ztd-entry-probe "$c")
+    [ "$ol_up" = 1 ] && ol_probe=$(tunnel_connect "$1" "$n")
+    sleep 12   # the zone gateway's access log is flushed on an interval
+    ol_control_rec=$(tunnel_record "$c" "$ol_since") ol_probe_rec=$(tunnel_record "$n" "$ol_since")
+  }
+
+  deny_policy=$(a -n ztd-data get ciliumnetworkpolicy ztd-connector-gateway-tunnel-others -o json 2>/dev/null \
+    | jq -c '{endpointSelector: .spec.endpointSelector, ingressDeny: .spec.ingressDeny}' 2>/dev/null)
+  intra_plane=$(a -n ztd-data get networkpolicy allow-intra-plane -o json 2>/dev/null | jq -c '.spec.ingress' 2>/dev/null)
+  one_layer ztd-tunnel-account-probe ztd-edge ztd-tunnel-probe
+  # The mesh layer saw nothing of it: no denial of the entry's identity at the zone gateway's sidecar.
+  net_denials=$(refused_denial ztd-edge "$ol_since" | grep -c . || true)
+  a -n ztd-data delete pod ztd-tunnel-account-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
+  net_detail="live deny ${deny_policy:-none}; allow-intra-plane of ztd-data, ingress ${intra_plane:-none}; probe (account ztd-edge, label ztd-tunnel-probe, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denials of sa/ztd-edge at the zone gateway's sidecar $net_denials; control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
+  echo "tunnel-port-network-layer: $net_detail" >>"$EVID/calls.txt"
+  jq -e '.ingressDeny | length >= 1' <<<"${deny_policy:-{\}}" >/dev/null 2>&1 && jq -e 'length >= 1' <<<"${intra_plane:-[]}" >/dev/null 2>&1 \
+    && [ "$ol_up" = 1 ] && [[ "$ol_meshed" == *istio-proxy* ]] && reached "$ol_control" "$ol_control_rec" \
+    && [[ "$ol_probe" == "connect=000 "* ]] && [ -z "$ol_probe_rec" ] && [ "$net_denials" = 0 ]
+  check $? "tunnel-port-network-layer: beside allow-intra-plane, a meshed pod with zone A's entry's account but not its labels gets no answer at the zone gateway's tunnel port, leaves no record at its listener and no denial at its sidecar (the mesh rule admits the account: the CNI's deny refused the pod); the pod like the entry is answered there" \
+    "$net_detail"
+
+  one_layer ztd-tunnel-label-probe default ztd-edge
+  mesh_denial=$(refused_denial default "$ol_since" | tail -1)
+  a -n ztd-data delete pod ztd-tunnel-label-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
+  mesh_detail="probe (account default, label ztd-edge, containers ${ol_meshed:-none}): $ol_probe, tunnel record ${ol_probe_rec:-none}, denial at the zone gateway's sidecar ${mesh_denial:-none}; control (the pod like the entry): $ol_control, tunnel record ${ol_control_rec:-none}"
+  echo "tunnel-port-mesh-layer: $mesh_detail" >>"$EVID/calls.txt"
+  [ "$ol_up" = 1 ] && [[ "$ol_meshed" == *istio-proxy* ]] && reached "$ol_control" "$ol_control_rec" \
+    && [[ "$ol_probe" == "connect=000 "* ]] && [ -z "$ol_probe_rec" ] && [ -n "$mesh_denial" ]
+  check $? "tunnel-port-mesh-layer: a meshed pod with zone A's entry's labels but another account gets no answer at the zone gateway's tunnel port and leaves no record at its listener, and the zone gateway's sidecar records the denial of its identity (the network admits the labels: the mesh rule refused the account); the pod like the entry is answered there" \
+    "$mesh_detail"
+
+  # --- unlisted-connect-refused --------------------------------------------------------------------------------
+  # The tunnel's end judges the client certificate before the tunnel exists. A pod with the account, labels,
+  # client certificate and entry CA of zone A's ztd-unlisted-gateway (never Ready), whose certificate the trust
+  # list does not name, speaks TLS to zone B's entry through zone A's attested egress, as that gateway does,
+  # and sends a CONNECT for the public entry's authority: zone B's entry answers the CONNECT 403, its allow list
+  # records the denied decision for that certificate, and the request inside never reaches the stand-in. The
+  # control, the same pod shape for the listed ztd-connector-gateway, is answered through the tunnel.
+  # egress_probe NAME GATEWAY: sets ep_up.
+  egress_probe() {
+    a -n ztd-data apply -f - >/dev/null 2>&1 <<EOF
+apiVersion: v1
+kind: Pod
+metadata:
+  name: $1
+  labels: {app.kubernetes.io/name: $2, ztd.facis.io/probe: connect, spiffe.io/spire-managed-identity: "true"}
+  annotations: {sidecar.istio.io/nativeSidecar: "true"}
+spec:
+  restartPolicy: Never
+  serviceAccountName: $2
+  readinessGates: [{conditionType: ztd.facis.io/never-an-endpoint}]
+  containers:
+    - name: probe
+      image: $CURL_IMAGE
+      command: [sleep, "600"]
+      volumeMounts:
+        - {name: tls, mountPath: /tls, readOnly: true}
+        - {name: peer, mountPath: /peer, readOnly: true}
+        - {name: ca, mountPath: /ca, readOnly: true}
+  volumes:
+    - {name: tls, secret: {secretName: $2-client-tls}}
+    - {name: peer, configMap: {name: $2, items: [{key: peer-ca.crt, path: ca.crt}]}}
+    - {name: ca, configMap: {name: ztd-probe-public-ca}}
+EOF
+    ep_up=0
+    a -n ztd-data wait --for=condition=ContainersReady "pod/$1" --timeout=180s >/dev/null 2>&1 && ep_up=1
+  }
+  # entry_connect POD URL: a request of POD for URL through a CONNECT at zone B's entry; prints
+  # connect=<the CONNECT's status> status=<the request's> exit=<curl's>.
+  entry_connect() { local out rc=0; out=$(a -n ztd-data exec "$1" -c probe -- curl -s -m 40 -o /dev/null --cacert /ca/ca.crt \
+    --proxy "https://$TUNNEL_END_NAME:8080" --resolve "$TUNNEL_END_NAME:8080:$egress_a" --proxy-cacert /peer/ca.crt \
+    --proxy-cert /tls/tls.crt --proxy-key /tls/tls.key -w 'connect=%{http_connect} status=%{http_code}' "$2" 2>/dev/null) || rc=$?
+    echo "${out:-connect=000 status=000} exit=$rc"; }
+  egress_a=$(a -n ztd-data get service ztd-atls-gateway-egress -o jsonpath='{.spec.clusterIP}' 2>/dev/null)
+  tun=$(now); sleep 1
+  nun=$(nonce) nli=$(nonce)
+  unlisted_out="probe not running" listed_out="probe not running"
+  egress_probe ztd-unlisted-probe ztd-unlisted-gateway
+  [ "$ep_up" = 1 ] && unlisted_out=$(entry_connect ztd-unlisted-probe "https://$auth/.well-known/did.json?connect=$nun")
+  a -n ztd-data delete pod ztd-unlisted-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
+  egress_probe ztd-listed-probe ztd-connector-gateway
+  [ "$ep_up" = 1 ] && listed_out=$(entry_connect ztd-listed-probe "https://$auth/.well-known/did.json?connect=$nli")
+  a -n ztd-data delete pod ztd-listed-probe --ignore-not-found --wait=true --timeout=120s >/dev/null 2>&1
+  sleep 12   # the entry's and the stand-in's access logs are flushed on an interval
+  un_denied=$(b -n ztd-m3-b logs deploy/ztd-edge -c admit-peers --since-time="$tun" 2>/dev/null | grep '^{' \
+    | jq -c --arg id "$UNLISTED" 'select(.payload.state == "denied" and .payload.reason_code == "CHAN-ZONE-UNKNOWN" and ((.payload.detail // "") | contains("peer=" + $id)))' 2>/dev/null | tail -1)
+  un_rec=$(tunnel_ends "$tun" | jq -c --arg au "$auth" 'select(.authority == $au and (.status | tostring) == "403")' 2>/dev/null | tail -1)
+  un_reads=$(standin_records "$tun")
+  un_seen=$(grep -q "connect=$nun" <<<"$un_reads" && echo yes || echo no) li_seen=$(grep -q "connect=$nli" <<<"$un_reads" && echo yes || echo no)
+  un_detail="unlisted certificate ($UNLISTED): $unlisted_out, decision ${un_denied:-none}, zone B's entry record ${un_rec:-none}, its request in the stand-in's log $un_seen; control, listed certificate: $listed_out, its request in the stand-in's log $li_seen"
+  echo "unlisted-connect-refused: $un_detail" >>"$EVID/calls.txt"
+  [[ "$unlisted_out" == "connect=403 "* ]] && [ -n "$un_denied" ] && [ -n "$un_rec" ] && [ "$un_seen" = no ] \
+    && [[ "$listed_out" == "connect=200 status=200 "* ]] && [ "$li_seen" = yes ]
+  check $? "unlisted-connect-refused: a CONNECT for the public entry's authority at zone B's entry with a client certificate the trust list does not name ($UNLISTED) is refused 403 CHAN-ZONE-UNKNOWN before any tunnel exists (the decision, the entry's record, nothing at the stand-in); with the listed certificate it is answered" \
+    "$un_detail"
   a -n ztd-data delete pod ztd-entry-probe --ignore-not-found --wait=false >/dev/null 2>&1
 
   # --- read-fails-channel-down ---------------------------------------------------------------------------------
