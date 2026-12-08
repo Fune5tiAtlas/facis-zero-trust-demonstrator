@@ -47,8 +47,30 @@ spiffe://{{ .Values.mesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/{{ .Value
 {{- if not (regexMatch "^https?://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$" (.Values.openbao.address | toString)) -}}
 {{- fail "openbao.address must be http(s)://host[:port]" -}}
 {{- end -}}
-{{- if not (and .Values.openbao.existingSecret (regexMatch "^[A-Za-z0-9._-]+$" (.Values.openbao.tokenKey | toString)) .Values.openbao.signingKey) -}}
-{{- fail "openbao.existingSecret, openbao.tokenKey and openbao.signingKey are required" -}}
+{{- if not (has .Values.openbao.auth.method (list "token" "kubernetes")) -}}
+{{- fail "openbao.auth.method must be token or kubernetes" -}}
+{{- end -}}
+{{- if and (eq .Values.openbao.auth.method "kubernetes") (not .Values.openbao.auth.role) -}}
+{{- fail "openbao.auth.method kubernetes needs openbao.auth.role" -}}
+{{- end -}}
+{{- if eq .Values.openbao.auth.method "kubernetes" -}}
+{{- $mount := .Values.openbao.auth.mount | toString -}}
+{{- if or (not (regexMatch "^[A-Za-z0-9._-]{1,128}(/[A-Za-z0-9._-]{1,128})*$" $mount)) (regexMatch "(^|/)[.]{1,2}(/|$)" $mount) -}}
+{{- fail "openbao.auth.mount must be a mount path: segments of 1-128 characters from A-Z, a-z, 0-9, '.', '_' and '-', joined by '/', none of them '.' or '..'" -}}
+{{- end -}}
+{{- if not (and (kindIs "string" .Values.openbao.auth.audience) (regexMatch "^[!-~]{1,256}$" (.Values.openbao.auth.audience | toString))) -}}
+{{- fail "openbao.auth.audience must be 1-256 printable characters without spaces" -}}
+{{- end -}}
+{{- $exp := int .Values.openbao.auth.expirationSeconds -}}
+{{- if or (lt $exp 600) (gt $exp 86400) -}}
+{{- fail "openbao.auth.expirationSeconds must be 600 or more (the kubelet's minimum) and at most 86400 (a day: the login token stays short-lived)" -}}
+{{- end -}}
+{{- end -}}
+{{- if and (eq .Values.openbao.auth.method "token") (not (and .Values.openbao.existingSecret (regexMatch "^[A-Za-z0-9._-]+$" (.Values.openbao.tokenKey | toString)))) -}}
+{{- fail "openbao.existingSecret and openbao.tokenKey are required with openbao.auth.method token" -}}
+{{- end -}}
+{{- if not .Values.openbao.signingKey -}}
+{{- fail "openbao.signingKey is required" -}}
 {{- end -}}
 {{- if not (and .Values.trust.existingConfigMap .Values.trust.issuerKeysKey) -}}
 {{- fail "trust.existingConfigMap and trust.issuerKeysKey must name the issuer keys" -}}

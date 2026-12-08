@@ -44,7 +44,7 @@ both dependencies answered.
 | `openbao.auth.role` | `""` | The OpenBao role; required with `kubernetes` |
 | `openbao.auth.mount` | `kubernetes` | The auth mount |
 | `openbao.auth.audience` | `openbao` | The projected token's audience, bound by the role |
-| `openbao.auth.expirationSeconds` | `600` | The projected token's lifetime; the kubelet rotates it, 600 at least |
+| `openbao.auth.expirationSeconds` | `600` | The projected token's lifetime; the kubelet rotates it, 600 to 86400 |
 | `replicas` | `1` | Pods of the service |
 | `server.readinessTimeoutSeconds` | `2` | Budget of one `/readyz` evaluation; the probe's `timeoutSeconds` is this plus one |
 | `server.drainDelaySeconds` | `5` | On SIGTERM, how long `/readyz` answers 503 while the listeners stay open, so routing leaves the pod before it stops answering |
@@ -196,7 +196,8 @@ slice; do not leave a token endpoint exposed while removing its identity control
 version and thumbprint. Before a runtime-mode install, register it with the operator's token:
 `token-store keys ensure` (from the image, with the same flags as `acquire`); the service's own
 token then needs only `read` on `transit/keys/<signing_key>`, `update` on
-`transit/sign/<signing_key>` and its KV prefix. Without that step the service creates the key at
+`transit/sign/<signing_key>` and its KV prefix, and, for a route whose holder is of kind `transit`,
+`read` on `<transit_mount>/keys/<transit_key>` and `update` on `<transit_mount>/sign/<transit_key>`. Without that step the service creates the key at
 startup, which needs `update` on the key path. `token-store keys rotate` moves to the next version
 and retires the previous one with its tokens in one transaction, then raises transit's signing
 floor; `keys status` lists the versions, transit's latest and the floor. The two policies, the
@@ -219,7 +220,12 @@ holds for a route's presentation hook (`verification_outcomes.holder`): the
 credential it presents and its holder key (for example `holder-credential.sd-jwt`
 and `holder-key.pem`) are keys of the credentials Secret, referenced by their
 paths below `/var/run/token-store/credentials`. They are read at every
-presentation, so a credential replaced in the Secret is used without a restart. Configure
+presentation, so a credential replaced in the Secret is used without a restart. A
+holder of kind `transit` has no key file: its key is the wallet's transit key
+(`transit_mount`, `transit_key`), which stays in OpenBao, and the store's OpenBao
+policy then also needs `read` on `<transit_mount>/keys/<transit_key>` and `update`
+on `<transit_mount>/sign/<transit_key>`, nothing else in that engine
+([docs/token-store.md](../../../docs/token-store.md#presentation-hook)). Configure
 `connector_signing_key` with the issuer's transit key name; the optional name check rejects equality with the store's `signing_key`.
 Readiness independently compares the public key material against every route
 Connector JWKS, and fails closed on overlap or unavailable keys. These roles need separate

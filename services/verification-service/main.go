@@ -9,7 +9,8 @@
 //	                                 consumers' trusted-issuers file (if03.ParseIssuers' format)
 //
 // Every flag defaults to the VERIFICATION_SERVICE_* variable of the same name (upper case,
-// dashes as underscores). The database URL and the OpenBao token are never logged.
+// dashes as underscores). The database URL, the OpenBao token and the service-account token are
+// never logged.
 package main
 
 import (
@@ -47,6 +48,9 @@ flags (each defaults to VERIFICATION_SERVICE_<NAME>, e.g. --database-url and VER
   --database-url URL            PostgreSQL: the requests, answered once
   --openbao-url URL             OpenBao, http(s)://host[:port]
   --openbao-token-file PATH     file holding the OpenBao token, read on every call
+  --openbao-auth-role ROLE      OpenBao Kubernetes auth role: log in with the projected service-account token instead of a token file
+  --openbao-auth-mount PATH     OpenBao Kubernetes auth mount (default kubernetes)
+  --openbao-jwt-file PATH       projected service-account token, reread at every login (default /var/run/secrets/openbao/token)
   --signing-key NAME            transit key that signs the outcomes (created if missing)
   --issuer URI                  iss of the outcomes
   --callers IDS                 comma-separated SPIFFE IDs allowed to call (the token store's)
@@ -61,9 +65,11 @@ flags (each defaults to VERIFICATION_SERVICE_<NAME>, e.g. --database-url and VER
 
 type options struct {
 	addr, opsAddr, publicURL, databaseURL, openBaoURL, openBaoTokenFile, signingKey, issuer string
-	callers, acceptedVCT, statusPrefixes, pointers                                          []string
-	issuerKeysFile, trustListFile, tcrURL                                                   string
-	trustRefresh                                                                            time.Duration
+	// Kubernetes auth instead of the token file: set by the role (exclusive with the file).
+	openBaoAuthRole, openBaoAuthMount, openBaoJWTFile string
+	callers, acceptedVCT, statusPrefixes, pointers    []string
+	issuerKeysFile, trustListFile, tcrURL             string
+	trustRefresh                                      time.Duration
 }
 
 func main() {
@@ -83,7 +89,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	kv, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: tokenFile(o.openBaoTokenFile)})
+	kv, err := o.openBao()
 	if err != nil {
 		log.Error("openbao", "err", err)
 		return 1
@@ -185,6 +191,16 @@ func serve(ctx context.Context, o options, log *slog.Logger, kv *transit.Client,
 	return 0
 }
 
+// openBao is the transit client, with the token file or, given a role, the Kubernetes auth login.
+func (o options) openBao() (*transit.Client, error) {
+	token := tokenFile(o.openBaoTokenFile)
+	if o.openBaoAuthRole != "" {
+		token = (&transit.KubernetesAuth{Addr: o.openBaoURL, Mount: o.openBaoAuthMount,
+			Role: o.openBaoAuthRole, JWTFile: o.openBaoJWTFile}).Token
+	}
+	return transit.New(transit.Config{Addr: o.openBaoURL, Token: token})
+}
+
 func tokenFile(path string) transit.TokenSource {
 	return func(context.Context) (string, error) {
 		b, err := os.ReadFile(path)
@@ -195,6 +211,9 @@ func tokenFile(path string) transit.TokenSource {
 	}
 }
 
+// defaultJWTFile is where the chart projects the service-account token for the Kubernetes auth login.
+const defaultJWTFile = "/var/run/secrets/openbao/token"
+
 func parse(cmd string, args []string, env func(string) string, stderr io.Writer) (options, error) {
 	var o options
 	var callers, vct, prefixes, pointers string
@@ -203,6 +222,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	str := map[string]*string{
 		"addr": &o.addr, "ops-addr": &o.opsAddr, "public-url": &o.publicURL, "database-url": &o.databaseURL,
 		"openbao-url": &o.openBaoURL, "openbao-token-file": &o.openBaoTokenFile, "signing-key": &o.signingKey,
+		"openbao-auth-role": &o.openBaoAuthRole, "openbao-auth-mount": &o.openBaoAuthMount, "openbao-jwt-file": &o.openBaoJWTFile,
 		"issuer": &o.issuer, "callers": &callers, "issuer-keys-file": &o.issuerKeysFile, "trust-list-file": &o.trustListFile,
 		"tcr-url": &o.tcrURL, "trust-scheme-pointers": &pointers, "accepted-vct": &vct, "status-prefixes": &prefixes,
 	}
@@ -234,6 +254,16 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	if o.opsAddr == "" {
 		o.opsAddr = ":9090"
 	}
+	// An empty mount given on the command line is refused below, as the token store refuses it;
+	// unset (or empty in the environment) means the default.
+	mountGiven := false
+	fs.Visit(func(f *flag.Flag) { mountGiven = mountGiven || f.Name == "openbao-auth-mount" })
+	if o.openBaoAuthMount == "" && !mountGiven {
+		o.openBaoAuthMount = "kubernetes"
+	}
+	if o.openBaoJWTFile == "" {
+		o.openBaoJWTFile = defaultJWTFile
+	}
 	o.trustRefresh = 5 * time.Minute
 	if *refresh != "" {
 		d, err := time.ParseDuration(*refresh)
@@ -250,8 +280,14 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		}
 		return nil
 	}
-	if err := missing("openbao-url", "openbao-token-file", "signing-key", "issuer"); err != nil {
+	if err := missing("openbao-url", "signing-key", "issuer"); err != nil {
 		return o, err
+	}
+	if (o.openBaoTokenFile == "") == (o.openBaoAuthRole == "") {
+		return o, errors.New("set exactly one of --openbao-token-file (VERIFICATION_SERVICE_OPENBAO_TOKEN_FILE) and --openbao-auth-role (VERIFICATION_SERVICE_OPENBAO_AUTH_ROLE)")
+	}
+	if o.openBaoAuthRole != "" && transit.ValidMount(o.openBaoAuthMount) != nil {
+		return o, errors.New("--openbao-auth-mount must be a mount path: segments of 1-128 characters from A-Z, a-z, 0-9, '.', '_' and '-', joined by '/'")
 	}
 	if cmd == "trust-set" {
 		return o, nil

@@ -78,14 +78,30 @@
 #   TOKEN_PATH_STOP_AFTER_ZONE=1      not the proof: stop after group 1 and keep the cluster and the
 #                                     registry, as the ground on which scripts/install-token-path/
 #                                     install.sh is rehearsed (see the block after case 1c)
+#   TOKEN_PATH_ZONE_EXTRA=<file>      only with TOKEN_PATH_STOP_AFTER_ZONE: a YAML file (absolute, or
+#                                     relative to the repository root) merged into what the slice adds
+#                                     to the zone file, before the zone is installed: mappings key by
+#                                     key, a list item with a name replaces the item of that name, an
+#                                     item equal to one there is kept once and any other is appended;
+#                                     a top-level key of deployment/helm/ztd/ci/values.yaml is refused
+#                                     (the zone file is that file and the additions, concatenated),
+#                                     and so is a file that is not a non-empty mapping or holds a null
+#                                     value (it would erase what the additions set): both checked
+#                                     before anything is built, and again at the merge.
+#                                     The merge is written to values/zone-additions.yaml, the file to
+#                                     values/zone-extra.yaml, and case 1c then wants the zone file's
+#                                     openbaoServiceTokens and no other service token. Used by
+#                                     scripts/verify-wallet-presentation/verify.sh; unset, nothing
+#                                     here changes
 #
 # An existing cluster or registry container of those names, or a taken host port, is refused before
 # anything is built or written.
 #
 # Needs docker, helm, kind, kubectl, curl, openssl, python3 with PyYAML (the installer's), jq 1.6 or
 # later; builds eight images and pulls the pinned ones. Every secret is generated in the run and
-# lives in a private directory that is removed when the run ends, also with KEEP (a SIGKILL leaves
-# it, in a directory of mode 700). Secrets reach the cluster from files and curl from its standard
+# lives in a private directory that is removed when the run ends, also with KEEP; once the cleanup
+# has begun, further INT, TERM and HUP are ignored, so only a SIGKILL leaves it (in a directory of
+# mode 700). Secrets reach the cluster from files and curl from its standard
 # input: none is on a command line, in a record, in the log or in a ConfigMap.
 # Never run by CI: the meshed zone needs more memory than a hosted runner gives a kind cluster.
 set -euo pipefail
@@ -127,6 +143,37 @@ fi
 port_rc=0
 curl -s -o /dev/null -m 3 "http://$host_reg/" || port_rc=$?
 [ "$port_rc" = 7 ] || refuse "the registry's host address $host_reg is taken or unusable (curl exit $port_rc; 7 is a refused connection): set TOKEN_PATH_HOST_REGISTRY"
+if [ -n "${TOKEN_PATH_ZONE_EXTRA:-}" ]; then
+  # The proof's later cases (5c above all) want the zone the slice alone adds to.
+  if [ -z "${TOKEN_PATH_STOP_AFTER_ZONE:-}" ] || [ "$TOKEN_PATH_STOP_AFTER_ZONE" = 0 ]; then refuse "TOKEN_PATH_ZONE_EXTRA is taken only with TOKEN_PATH_STOP_AFTER_ZONE: the proof's own cases are of the slice's zone"; fi
+  [ -f "$TOKEN_PATH_ZONE_EXTRA" ] || refuse "TOKEN_PATH_ZONE_EXTRA $TOKEN_PATH_ZONE_EXTRA is not a file (a path relative to the repository root, or absolute)"
+  # Its content too, before anything is built; the merge checks it again.
+  extra_problem=$(python3 -I - "$TOKEN_PATH_ZONE_EXTRA" deployment/helm/ztd/ci/values.yaml 2>&1 <<'PY'
+import sys, yaml
+try:
+    extra = yaml.safe_load(open(sys.argv[1]))
+except (OSError, yaml.YAMLError) as e:
+    sys.exit("TOKEN_PATH_ZONE_EXTRA is not readable YAML: %s" % type(e).__name__)
+if not isinstance(extra, dict) or not extra:
+    sys.exit("TOKEN_PATH_ZONE_EXTRA is not a non-empty YAML mapping")
+taken = sorted(set(extra) & set(yaml.safe_load(open(sys.argv[2])) or {}))
+if taken:
+    sys.exit("TOKEN_PATH_ZONE_EXTRA sets keys of the kind zone file (%s): the concatenated zone file would hold them twice" % ", ".join(taken))
+def nulls(v, at):
+    if v is None:
+        yield at
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            yield from nulls(x, "%s.%s" % (at, k) if at else str(k))
+    elif isinstance(v, list):
+        for i, x in enumerate(v):
+            yield from nulls(x, "%s[%d]" % (at, i))
+found = list(nulls(extra, ""))
+if found:
+    sys.exit("TOKEN_PATH_ZONE_EXTRA has empty (null) values, which would erase what the zone additions set: %s" % ", ".join(found))
+PY
+) || refuse "$extra_problem"
+fi
 if [ -e "$out" ] && [ ! -d "$out" ]; then refuse "--out $out is not a directory"; fi
 if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/verdict.txt" ]; then
   refuse "--out $out is not empty and holds no verdict.txt of an earlier run: it is not emptied"
@@ -171,6 +218,7 @@ k() { kubectl "$@"; }
 
 finish() {
   rc=$?
+  trap '' HUP INT TERM   # a second signal cannot cut the cleanup short
   rm -rf "$secret"   # also when the cluster is kept
   # Whenever the exit is not 0: the cases after this line never ran.
   if [ "$rc" != 0 ]; then say "FAIL  the proof stopped early (exit $rc) during: $(grep '^== ' "$out/cases.md" | tail -1 | sed 's/^== //')"; failed=1; fi
@@ -191,6 +239,10 @@ finish() {
   exit "$rc"
 }
 trap finish EXIT
+# A signal ends the run through finish with its own exit code, so its verdict is a FAIL.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 # image NAME: the image of the run's registry, by digest. digest NAME: its digest.
 digest() { cat "$work/digest/$1"; }
@@ -497,6 +549,47 @@ guard:
     networkPolicy: {istiod: {enabled: true}}
     podAnnotations: $native
 EOF
+if [ -n "${TOKEN_PATH_ZONE_EXTRA:-}" ]; then
+  # The extra file merged in (see TOKEN_PATH_ZONE_EXTRA at the top); comments are not kept.
+  python3 -I - "$values/zone-additions.yaml" "$TOKEN_PATH_ZONE_EXTRA" deployment/helm/ztd/ci/values.yaml > "$work/zone-additions.merged" <<'PY'
+import sys, yaml
+def merge(a, b):
+    if isinstance(a, dict) and isinstance(b, dict):
+        out = dict(a)
+        for k, v in b.items():
+            out[k] = merge(a[k], v) if k in a else v
+        return out
+    if isinstance(a, list) and isinstance(b, list):
+        out = list(a)
+        for item in b:
+            name = item.get("name") if isinstance(item, dict) else None
+            at = [i for i, x in enumerate(out) if name is not None and isinstance(x, dict) and x.get("name") == name]
+            if at:
+                out[at[0]] = item
+            elif item not in out:
+                out.append(item)
+        return out
+    return b
+def text(dumper, s):
+    return dumper.represent_scalar("tag:yaml.org,2002:str", s, style="|" if "\n" in s else None)
+yaml.SafeDumper.add_representer(str, text)
+base = yaml.safe_load(open(sys.argv[1])) or {}
+extra = yaml.safe_load(open(sys.argv[2])) or {}
+if not isinstance(extra, dict):
+    sys.exit("TOKEN_PATH_ZONE_EXTRA is not a YAML mapping")
+def has_null(v):
+    return v is None or (isinstance(v, dict) and any(has_null(x) for x in v.values())) or (isinstance(v, list) and any(has_null(x) for x in v))
+if has_null(extra):
+    sys.exit("TOKEN_PATH_ZONE_EXTRA has empty (null) values, which would erase what the zone additions set")
+taken = sorted(set(extra) & set(yaml.safe_load(open(sys.argv[3])) or {}))
+if taken:
+    sys.exit("TOKEN_PATH_ZONE_EXTRA sets keys of the kind zone file (%s): the concatenated zone file would hold them twice" % ", ".join(taken))
+sys.stdout.write("# The slice's zone additions with TOKEN_PATH_ZONE_EXTRA merged in (values/zone-extra.yaml).\n")
+yaml.safe_dump(merge(base, extra), sys.stdout, sort_keys=False, default_flow_style=False, width=4096)
+PY
+  mv "$work/zone-additions.merged" "$values/zone-additions.yaml"
+  cp "$TOKEN_PATH_ZONE_EXTRA" "$out/values/zone-extra.yaml"; chmod 644 "$out/values/zone-extra.yaml"
+fi
 keep_values zone-additions
 cat deployment/helm/ztd/ci/values.yaml "$values/zone-additions.yaml" > "$work/zone.yaml"
 cp "$work/zone.yaml" "$out/zone.yaml"
@@ -533,12 +626,24 @@ if [ "$state" = configured ] && [ "$keys" = "kubernetes-auth,state,unseal-key,ve
 else
   fail "1b bootstrap: state '$state', Secret keys '$keys', log lines missing:${missing:- none}"
 fi
-tokens=$(k -n "$mgmt" get secret -l ztd.facis.io/service-token -o name | wc -l | tr -d ' ') || tokens=failed
-delegates=$(k get clusterrolebinding -o json | jq -r '[.items[] | select(.roleRef.name == "system:auth-delegator") | .subjects[]? | (.namespace // "") + "/" + .name] | join(" ")')
-if [ "$tokens" = 0 ] && [ "$delegates" = "$mgmt/ztd-openbao" ]; then
-  pass "1c the bootstrap issued no service token (no Secret of $mgmt carries the label ztd.facis.io/service-token), and over every ClusterRoleBinding system:auth-delegator is bound to $mgmt/ztd-openbao alone"
+if [ -n "${TOKEN_PATH_ZONE_EXTRA:-}" ]; then
+  # The zone file may name service tokens (openbaoServiceTokens): those, and no other, are issued.
+  issued=$(k -n "$mgmt" get secret -l ztd.facis.io/service-token -o json | jq -r '[.items[].metadata.name] | sort | join(" ")') || issued=failed
+  named=$(python3 -I -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])) or {}; print(" ".join(sorted("ztd-openbao-" + t["name"] for t in (d.get("openbaoServiceTokens") or []))))' "$work/zone.yaml")
+  delegates=$(k get clusterrolebinding -o json | jq -r '[.items[] | select(.roleRef.name == "system:auth-delegator") | .subjects[]? | (.namespace // "") + "/" + .name] | join(" ")')
+  if [ "$issued" = "$named" ] && [ "$delegates" = "$mgmt/ztd-openbao" ]; then
+    pass "1c the Secrets of $mgmt that carry the label ztd.facis.io/service-token are exactly those of the zone file's openbaoServiceTokens (${named:-none}), and over every ClusterRoleBinding system:auth-delegator is bound to $mgmt/ztd-openbao alone"
+  else
+    fail "1c service-token Secrets in $mgmt: '$issued', the zone file names '$named'; system:auth-delegator bound to: '$delegates'"
+  fi
 else
-  fail "1c $tokens service-token Secret(s) in $mgmt; system:auth-delegator bound to: '$delegates'"
+  tokens=$(k -n "$mgmt" get secret -l ztd.facis.io/service-token -o name | wc -l | tr -d ' ') || tokens=failed
+  delegates=$(k get clusterrolebinding -o json | jq -r '[.items[] | select(.roleRef.name == "system:auth-delegator") | .subjects[]? | (.namespace // "") + "/" + .name] | join(" ")')
+  if [ "$tokens" = 0 ] && [ "$delegates" = "$mgmt/ztd-openbao" ]; then
+    pass "1c the bootstrap issued no service token (no Secret of $mgmt carries the label ztd.facis.io/service-token), and over every ClusterRoleBinding system:auth-delegator is bound to $mgmt/ztd-openbao alone"
+  else
+    fail "1c $tokens service-token Secret(s) in $mgmt; system:auth-delegator bound to: '$delegates'"
+  fi
 fi
 
 # ---------------------------------------------------------------- rehearsal switch

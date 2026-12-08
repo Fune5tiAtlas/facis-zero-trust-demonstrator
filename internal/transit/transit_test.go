@@ -79,6 +79,19 @@ func TestNewValidates(t *testing.T) {
 	}
 }
 
+func TestValidMount(t *testing.T) {
+	for _, good := range []string{"transit", "ocm/acme", "ocm/zone-a.tenant_1", "ocm/" + strings.Repeat("a", 128)} {
+		if err := ValidMount(good); err != nil {
+			t.Errorf("ValidMount(%q): %v", good, err)
+		}
+	}
+	for _, bad := range []string{"", "/", "/ocm", "ocm/", "ocm//acme", ".", "..", "ocm/../sys", "ocm/acme?x", "ocm/a b", "ocm%2facme", "ocm\\acme", "ocm/" + strings.Repeat("a", 129)} {
+		if ValidMount(bad) == nil {
+			t.Errorf("ValidMount(%q) accepted", bad)
+		}
+	}
+}
+
 func TestSignRequestAndVersionCheck(t *testing.T) {
 	sig64 := strings.Repeat("A", 86) // 64 zero bytes, base64url without padding
 	answer := "vault:v3:" + sig64
@@ -168,6 +181,40 @@ func TestPublicKey(t *testing.T) {
 	answer = keyAnswer("ecdsa-p256", true, map[string]string{"1": pemOf(t, elliptic.P256())})
 	if _, err := c.PublicKey(ctx, KeyVersion{Name: "k", Version: 1}); !errors.Is(err, ErrUnsupportedKey) {
 		t.Fatalf("exportable key: %v, want ErrUnsupportedKey", err)
+	}
+}
+
+// LatestPublicKey answers the latest version and its public key from one read, with the same
+// acceptance as LatestKey and PublicKey.
+func TestLatestPublicKey(t *testing.T) {
+	answer, reads := "", 0
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/transit/keys/k" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		reads++
+		_, _ = io.WriteString(w, answer)
+	})
+	ctx := context.Background()
+	answer = keyAnswer("ecdsa-p256", false, map[string]string{"1": pemOf(t, elliptic.P256()), "2": pemOf(t, elliptic.P256())})
+	v, pub, err := c.LatestPublicKey(ctx, "k")
+	if err != nil || v != (KeyVersion{Name: "k", Version: 2}) || pub == nil || pub.Curve != elliptic.P256() || reads != 1 {
+		t.Fatalf("got %+v %v after %d reads: %v", v, pub, reads, err)
+	}
+	if want, err := c.PublicKey(ctx, v); err != nil || !want.Equal(pub) {
+		t.Fatalf("not the latest version's key: %v", err)
+	}
+	answer = keyAnswer("ecdsa-p256", true, map[string]string{"1": pemOf(t, elliptic.P256())})
+	if _, _, err := c.LatestPublicKey(ctx, "k"); !errors.Is(err, ErrUnsupportedKey) {
+		t.Fatalf("exportable key: %v, want ErrUnsupportedKey", err)
+	}
+	answer = `{"data":{"type":"ecdsa-p256","exportable":false,"allow_plaintext_backup":false,"latest_version":3,"keys":{"1":{"public_key":"x"}}}}`
+	if _, _, err := c.LatestPublicKey(ctx, "k"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("latest version without its key: %v", err)
+	}
+	if _, _, err := c.LatestPublicKey(ctx, "../k"); err == nil {
+		t.Fatal("an invalid name was read")
 	}
 }
 

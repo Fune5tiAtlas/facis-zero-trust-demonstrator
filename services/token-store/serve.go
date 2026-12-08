@@ -132,6 +132,9 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 	if opts.openBaoTokenFile != "" && opts.openBaoAuthRole != "" {
 		return opts, errors.New("set only one of --openbao-token-file and --openbao-auth-role")
 	}
+	if opts.openBaoAuthRole != "" && transit.ValidMount(opts.openBaoAuthMount) != nil {
+		return opts, errors.New("--openbao-auth-mount must be a mount path: segments of 1-128 characters from A-Z, a-z, 0-9, '.', '_' and '-', joined by '/'")
+	}
 	if err := opts.cfg.Validate(); err != nil {
 		return opts, err
 	}
@@ -139,21 +142,23 @@ func parseServe(args []string, env func(string) string, stderr io.Writer) (serve
 }
 
 // loadAcquisition reads the routes file and makes the OpenBao client substitution signs and reads
-// with. Errors name the field, never a value.
+// with. A holder of kind "transit" gets a client of its own engine with the same address and token
+// source. Errors name the field, never a value.
 func (o *serveOptions) loadAcquisition() error {
 	if o.acquireConfig == "" {
 		return nil
-	}
-	loaded, err := acquire.LoadConfig(o.acquireConfig)
-	if err != nil {
-		return err
 	}
 	token := transit.FileToken(o.openBaoTokenFile)
 	if o.openBaoAuthRole != "" {
 		token = (&transit.KubernetesAuth{Addr: o.cfg.OpenBaoURL, Mount: o.openBaoAuthMount,
 			Role: o.openBaoAuthRole, JWTFile: o.openBaoJWTFile}).Token
 	}
+	// The store's own client first: an address it refuses is an OpenBao error, not a holder's.
 	bao, err := transit.New(transit.Config{Addr: o.cfg.OpenBaoURL, Token: token})
+	if err != nil {
+		return err
+	}
+	loaded, err := acquire.LoadConfig(o.acquireConfig, acquire.OpenBaoKeys(o.cfg.OpenBaoURL, token))
 	if err != nil {
 		return err
 	}

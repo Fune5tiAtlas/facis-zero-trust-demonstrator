@@ -96,8 +96,16 @@ var (
 // is refused when the configuration is read, not at the first request.
 func ValidName(n string) error { return validName(n) }
 
+// ValidMount reports whether m is a mount path this package accepts: one or more segments, each a
+// valid key name, joined by "/" (for example "transit" or "ocm/acme"). As for ValidName,
+// configuration readers call it so a bad mount is refused when the configuration is read.
+func ValidMount(m string) error { return validMount(m) }
+
 // Client implements Signer and Secrets.
 type Client struct{ cfg Config }
+
+// DefaultMount is the transit engine of a Config that names none.
+const DefaultMount = "transit"
 
 var (
 	_ Signer  = (*Client)(nil)
@@ -116,7 +124,7 @@ func New(cfg Config) (*Client, error) {
 	}
 	cfg.Addr = u.Scheme + "://" + u.Host
 	if cfg.TransitMount == "" {
-		cfg.TransitMount = "transit"
+		cfg.TransitMount = DefaultMount
 	}
 	if cfg.KVMount == "" {
 		cfg.KVMount = "secret"
@@ -177,7 +185,32 @@ func (c *Client) PublicKey(ctx context.Context, key KeyVersion) (*ecdsa.PublicKe
 	if err := info.accept("public key"); err != nil {
 		return nil, err
 	}
-	raw, ok := info.Keys[strconv.Itoa(key.Version)]
+	return info.publicKey(key.Version)
+}
+
+// LatestPublicKey reads, in one request, the latest non-exportable key version and that version's
+// public key, with the acceptance of LatestKey; it creates and changes nothing.
+func (c *Client) LatestPublicKey(ctx context.Context, name string) (KeyVersion, *ecdsa.PublicKey, error) {
+	if err := validName(name); err != nil {
+		return KeyVersion{}, nil, err
+	}
+	info, err := c.readKey(ctx, "latest public key", name)
+	if err != nil {
+		return KeyVersion{}, nil, err
+	}
+	if err := info.accept("latest public key"); err != nil {
+		return KeyVersion{}, nil, err
+	}
+	pub, err := info.publicKey(info.LatestVersion)
+	if err != nil {
+		return KeyVersion{}, nil, err
+	}
+	return KeyVersion{Name: name, Version: info.LatestVersion}, pub, nil
+}
+
+// publicKey is the P-256 public key of version in the key's answer.
+func (info keyInfo) publicKey(version int) (*ecdsa.PublicKey, error) {
+	raw, ok := info.Keys[strconv.Itoa(version)]
 	if !ok {
 		return nil, &StatusError{Op: "public key", Status: http.StatusNotFound}
 	}

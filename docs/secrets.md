@@ -359,8 +359,8 @@ Secret is then deleted by hand, and the engines, policy and token need an admini
 
 **The workload side** (`openbao.auth` in the `connector` and `token-store` charts). `method: token`
 (the default) keeps the token file. `method: kubernetes` with `role` mounts a projected
-service-account token for `audience` (`expirationSeconds`, 600 by default, rotated by the kubelet
-before it expires) at `/var/run/secrets/openbao/token`; the pods still mount no API token
+service-account token for `audience` (`expirationSeconds`, 600 by default, at most 86400 in the
+`token-store` and `verification-service` charts, rotated by the kubelet before it expires) at `/var/run/secrets/openbao/token`; the pods still mount no API token
 (`automountServiceAccountToken: false`), and a token for the `openbao` audience is refused by the
 API server. The services take `--openbao-auth-role` (`CONNECTOR_OPENBAO_AUTH_ROLE`,
 `TOKEN_STORE_OPENBAO_AUTH_ROLE`), exclusive with the token file, with `--openbao-auth-mount`
@@ -376,10 +376,16 @@ that started later. A failed call is the services' readiness: the connector's an
 the store's `signing_key` check answers `unreachable` and the pod leaves Ready, without a restart,
 and comes back on the next successful login. The token-store's operator commands (`acquire`,
 `keys`) keep the token file. Errors name the HTTP status only, never the JWT or the answer.
+The verification service (`openbao.auth` in the `verification-service` chart,
+`VERIFICATION_SERVICE_OPENBAO_AUTH_ROLE`) logs in the same way, with a role that only reads and signs
+with its outcome key; a refused login fails its start or the one outcome, not its readiness
+([Verification service: Configuration](verification-service.md#configuration)).
 
 **Mesh and network.** The login is a call to the server's API port 8200, the same lane the services
 already use for transit and KV: the allow matrix rows `connector-to-openbao` and
 `token-store-to-openbao` ([Architecture §6](architecture.md#allow-matrix-data-plane-management-plane)).
+The verification service's lane is its own chart's rule, `allow-verification-service-to-openbao`,
+not a row of the matrix: a zone adds no pair for it.
 
 **Migration.** A zone switches per service, by value: provision the roles (above), set
 `openbao.auth.method: kubernetes` and `openbao.auth.role`, and roll the Deployment. Rollback is the
