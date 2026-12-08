@@ -172,7 +172,9 @@ network lane and is refused by the mesh. A denied row whose destination runs wit
 (the SPIRE server, and istiod on its ports other than xDS) rests on the network layer alone: the
 SPIRE and Istio control planes are not meshed
 ([Workload identity](workload-identity.md#mesh-authorization)). Inside a plane namespace the network layer is open
-(`allow-intra-plane`) and the mesh layer decides alone: a same-plane pair between releases is an
+(`allow-intra-plane`) and the mesh layer decides alone (one port excepted, the zone gateway's trust-list
+tunnel port, which a deny of the CNI closes to every pod but the entry's:
+[Through the attested channel](#through-the-attested-channel)): a same-plane pair between releases is an
 entry of the umbrella's `intraPlanePairs` (one today, `cmcd-to-estserver`), and a release whose own
 pods call one another declares those pairs in its own chart (`ztd-openbao`: its bootstrap Job and verification
 hook to its server). A release whose service accounts carry its release name also declares in
@@ -719,9 +721,20 @@ zone gateway's pods on the tunnel port. The reading of ZT-55 this rests on, with
 
 | # | Hop of the read (`connector-hop`) | Source (identity) | Destination, port | Mesh rule | Network lane | L7 owner |
 |---|---|---|---|---|---|---|
-| R1 | zone A entry → zone gateway's tunnel port (`caller-to-gateway`, route `tunnel:zone-b`) | `.../ns/ztd-data/sa/ztd-edge` | `ztd-connector-gateway.ztd-data`, 8081 (`tcp-tunnel`) | `ztd-connector-gateway-tunnel` (that principal, that port) | `ztd-edge-trust-list` egress, `ztd-connector-gateway-tunnel` ingress | sidecar |
+| R1 | zone A entry → zone gateway's tunnel port (`caller-to-gateway`, route `tunnel:zone-b`) | `.../ns/ztd-data/sa/ztd-edge` | `ztd-connector-gateway.ztd-data`, 8081 (`tcp-tunnel`) | `ztd-connector-gateway-tunnel` (that principal, that port) | `ztd-edge-trust-list` egress; `ztd-connector-gateway-tunnel` ingress from the entry's pods (`app.kubernetes.io/name: ztd-edge`) on that port; `allow-intra-plane` admits every pod of `ztd-data` to it as well, and `ztd-connector-gateway-tunnel-others` (CiliumNetworkPolicy, a deny, which goes before every allow) refuses it to every pod of the namespace without that label | sidecar |
 | R2-R5 | hops 2 to 5 of A → B, the tunnel inside the zone gateway's TLS to zone B's entry | as hops 2 to 5 | as hops 2 to 5 | as hops 2 to 5 | as hops 2 to 5 | as hops 2 to 5 |
 | R6 | zone B entry → TRAIN's public entry (the tunnel's end, its cluster `tunnel`) | `.../ns/ztd-m3-b/sa/ztd-edge` | `tspa-public.ztd-train`, its Service port | none in this repository (the public entry is outside the planes) | `ztd-edge-trust-list` egress, a selector to the public entry's pods | none |
+
+At the tunnel port (R1) each layer refuses another caller by itself, unlike the application port of the
+same gateway, where `allow-intra-plane` leaves the decision to the mesh alone. The mesh admits the
+principal of `ztd-edge` and no other: a pod with the entry's labels under another account is refused there.
+The network admits the entry's pods and no other: Kubernetes policies only add, so
+`ztd-connector-gateway-tunnel` cannot narrow `allow-intra-plane`, and the chart renders a deny of the CNI
+for that port alone, which Cilium applies before every allow; a pod with the entry's account and other
+labels is refused there. The deny reaches the pods of `ztd-data`; no rule admits another namespace or an
+address to the port. `scripts/ci/check-channel-route.sh` reads zone A's composed render for it (the
+umbrella's baseline beside the gateway's release), and the kind proof measures each layer
+(`tunnel-port-network-layer`, `tunnel-port-mesh-layer`).
 
 On the zone gateway the tunnel has a pool of its own in `peer` (the route's high priority, at most one
 connection), so a read never takes an idle connection of the application route, and the reader closes its
