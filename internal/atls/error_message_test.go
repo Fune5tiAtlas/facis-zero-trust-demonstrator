@@ -655,10 +655,11 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		if conn != nil {
 			t.Fatal("the dialer kept a channel")
 		}
-		// The ModeClient listener does not always deliver its handshake-complete message here: in
-		// 8 of 300 runs under the race detector it closed without one, and the dialer refuses as
-		// the peer having left (docs/attested-channel.md, "The one-sided modes"). Either way both
-		// ends refuse and neither keeps a channel; the mutual mode delivered it in 600 of 600.
+		// The listener's handshake-complete message races its response here (N5,
+		// TestErrorMessageResponseRace; docs/attested-channel.md, "The response and the error
+		// message race"): it can arrive before the response, interleaved with it or without it, and
+		// the dialer, reading it in the wrong place, then refuses as the peer having left. Either way
+		// both ends refuse and neither keeps a channel. The mutual mode races the same way.
 		if errors.Is(err, atls.ErrPeerAborted) {
 			t.Logf("the dialer refused as the peer having left, without the listener's message: %v", err)
 		} else {

@@ -1,17 +1,20 @@
 package atls_test
 
 // Limitation N5 on the wire: when the peer's response carries an error, CMC v0.9.15 returns from
-// the exchange without waiting for its own response to be sent (attestedtls attestation.go:186-188,
-// the wait is at 192) and writes its handshake-complete message (attestation.go:240) while the
-// goroutine of attestation.go:173-177 may still be writing the response. Each message is two writes,
+// the exchange without waiting for its own response to be sent (attestedtls attestation.go:188-190,
+// the wait is at 196) and writes its handshake-complete message (attestation.go:240) while the
+// goroutine of attestation.go:174-178 may still be writing the response. Each message is two writes,
 // the length and the payload (backend.go:28-52), so the peer can receive the two messages in order,
 // swapped, interleaved, or the response not at all when the end closes first. These tests drive that
 // path with a peer that sends its response with an error at once, without reading first, as a CMC
 // peer whose own attester fails does (attestation.go:159-178), and name the outcome of each run
-// (grep RACE in the -v output). What holds in every outcome is pinned: the real end refuses, keeps no
-// channel, answers nothing after the error and closes the connection within its bound.
+// (grep RACE in the -v output). The order is not pinned: every outcome is accepted. What holds in
+// every outcome is pinned: the real end refuses and keeps no channel; everything it sends after the
+// peer's response is its own response and handshake-complete message, or one of them, each whole, and
+// nothing else (so no answer to the application bytes); and it closes the connection within its bound.
 
 import (
+	"bytes"
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/json"
@@ -31,7 +34,7 @@ import (
 const raceTimeout = 3 * time.Second
 
 // maxFrame caps a frame the racing peer accepts: a length read from the middle of a message body is
-// usually far larger, and CMC's own reader would allocate it (backend.go:66-74).
+// usually far larger, and CMC's own reader would allocate it (backend.go:66,73).
 const maxFrame = 1 << 20
 
 // The outcomes of one run, as the racing peer receives the real end's two messages.
@@ -80,10 +83,69 @@ func frameKind(msg []byte) string {
 
 // raceRun is what the racing peer saw of one handshake.
 type raceRun struct {
-	outcome   string
-	complete  []byte // the real end's handshake-complete message, when it arrived whole
-	fragments int    // interleaved: bytes of the two messages left after the frames read
+	outcome  string
+	complete []byte // the real end's handshake-complete message, when it arrived whole
+	stream   []byte // every byte the real end sent after the peer's response
 	wire
+}
+
+// teeConn keeps every byte read through it.
+type teeConn struct {
+	net.Conn
+	got []byte
+}
+
+func (c *teeConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	c.got = append(c.got, p[:n]...)
+	return n, err
+}
+
+// accounted splits stream into the real end's two messages as CMC writes them: the response and the
+// handshake-complete message, each a length write followed by a payload write (backend.go:34,43),
+// the four writes in any order that keeps each length before its payload, or only one of the two
+// messages, or none. It returns the two payloads (nil for a message absent) and ok when the stream is
+// exactly that, with no byte left over; the response must parse as a response and the
+// handshake-complete message as one.
+func accounted(stream []byte) (resp, complete []byte, ok bool) {
+	orders := [][]string{
+		{"RL", "RP", "CL", "CP"}, {"CL", "CP", "RL", "RP"}, {"RL", "CL", "RP", "CP"},
+		{"RL", "CL", "CP", "RP"}, {"CL", "RL", "RP", "CP"}, {"CL", "RL", "CP", "RP"},
+		{"RL", "RP"}, {"CL", "CP"}, {},
+	}
+	for _, order := range orders {
+		pos, lens, payload := 0, map[byte]int{}, map[byte][]byte{}
+		fits := true
+		for _, tok := range order {
+			if tok[1] == 'L' {
+				if pos+4 > len(stream) {
+					fits = false
+					break
+				}
+				lens[tok[0]] = int(binary.BigEndian.Uint32(stream[pos : pos+4]))
+				pos += 4
+				continue
+			}
+			n := lens[tok[0]]
+			if n == 0 || pos+n > len(stream) {
+				fits = false
+				break
+			}
+			payload[tok[0]] = stream[pos : pos+n]
+			pos += n
+		}
+		if !fits || pos != len(stream) {
+			continue
+		}
+		if r, has := payload['R']; has && frameKind(r) != "response" {
+			continue
+		}
+		if c, has := payload['C']; has && frameKind(c) != "complete" {
+			continue
+		}
+		return payload['R'], payload['C'], true
+	}
+	return nil, nil, false
 }
 
 // racingPeer reads the real end's request, sends its request and at once a response with an error,
@@ -102,9 +164,10 @@ func racingPeer(c *tls.Conn, mode attestedtls.AttestSelect) (r raceRun) {
 	if r.err = attestedtls.Write(resp, c); r.err != nil {
 		return r
 	}
+	tc := &teeConn{Conn: c}
 	var kinds []string
 	bad := false
-	f1, b1, err1 := rawFrame(c, wireWait)
+	f1, b1, err1 := rawFrame(tc, wireWait)
 	switch {
 	case b1:
 		bad = true
@@ -119,7 +182,7 @@ func racingPeer(c *tls.Conn, mode attestedtls.AttestSelect) (r raceRun) {
 	last := time.Now()
 	_, _ = c.Write(appData)
 	if err1 == nil && !b1 {
-		f2, b2, err2 := rawFrame(c, wireWait)
+		f2, b2, err2 := rawFrame(tc, wireWait)
 		switch {
 		case b2:
 			bad = true
@@ -151,21 +214,18 @@ func racingPeer(c *tls.Conn, mode attestedtls.AttestSelect) (r raceRun) {
 	default:
 		r.outcome = raceInterleaved // two of the same kind
 	}
-	r.after, r.closed = afterLast(c, wireWait)
+	r.after, r.closed = afterLast(tc, wireWait)
 	if r.closed {
 		r.closeIn = time.Since(last)
 	}
-	if r.outcome == raceInterleaved {
-		// What is left of the stream is the rest of the real end's two messages, cut where a length
-		// was read from a body; it is not an answer to the application bytes.
-		r.fragments, r.after = len(r.after), nil
-	}
+	r.stream = tc.got
 	return r
 }
 
-// checkRace pins what holds in every outcome: no channel, a typed refusal, nothing after the
-// error, the connection closed within the timeout; and, where the handshake-complete message
-// arrived whole, that it states the failure with an error.
+// checkRace pins what holds in every outcome: no channel, a typed refusal, the stream after the
+// peer's response made of the real end's own messages and nothing else, the connection closed within
+// the timeout; and the handshake-complete message, wherever it lies in the stream, states the failure
+// with an error.
 func checkRace(t *testing.T, end string, r raceRun, conn net.Conn, err error) {
 	t.Helper()
 	if r.err != nil {
@@ -177,12 +237,18 @@ func checkRace(t *testing.T, end string, r raceRun, conn net.Conn, err error) {
 	if !errors.Is(err, atls.ErrNotAttested) && !errors.Is(err, atls.ErrHandshakeTimeout) {
 		t.Fatalf("got %v, want a refusal as not attested or a handshake timeout", err)
 	}
-	if r.complete != nil {
-		failureMessage(t, r.complete)
+	resp, complete, ok := accounted(r.stream)
+	if !ok {
+		t.Fatalf("the %d bytes after the peer's response are not the real end's response and handshake-complete message: %q", len(r.stream), r.stream)
 	}
-	nothingFollows(t, r.wire, true)
+	if complete != nil {
+		failureMessage(t, complete)
+	}
+	if r.complete != nil && !bytes.Equal(r.complete, complete) {
+		t.Fatalf("the handshake-complete message read is not the one in the stream")
+	}
 	closedWithin(t, r.wire, raceTimeout+closeSlack)
-	t.Logf("RACE %s | %s | refused %v | closed %v after the peer's last message | %d fragment bytes", end, r.outcome, kindOf(err), r.closeIn.Round(100*time.Microsecond), r.fragments)
+	t.Logf("RACE %s | %s | refused %v | closed %v after the peer's last message | stream: response %v, complete %v", end, r.outcome, kindOf(err), r.closeIn.Round(100*time.Microsecond), resp != nil, complete != nil)
 }
 
 func kindOf(err error) string {
@@ -197,7 +263,8 @@ func kindOf(err error) string {
 
 // TestErrorMessageResponseRace runs the peer-error path of N5 against a real listener and a real
 // dialer in the mutual mode, and against a real listener in ModeClient (whose response is empty).
-// Every outcome named above is accepted; the invariant of checkRace is not negotiable.
+// Every outcome named above is accepted and logged, so this is not a regression pin of the order;
+// the invariant of checkRace is not negotiable.
 func TestErrorMessageResponseRace(t *testing.T) {
 	t.Run("listener, mutual", func(t *testing.T) {
 		f := newFixture(t)
@@ -254,4 +321,36 @@ func TestErrorMessageResponseRace(t *testing.T) {
 		}
 		checkRace(t, "listener, ModeClient", r, conn, a.err)
 	})
+}
+
+// TestRaceStreamAccounting shows accounted is not vacuous: it takes each order of the four writes,
+// and refuses application bytes after them, a message cut short and bytes that are not a message.
+func TestRaceStreamAccounting(t *testing.T) {
+	resp := []byte(`{"version":"1.2.0","report":"cmVwb3J0"}`)
+	done := []byte(`{"version":"1.2.0","success":false,"error":"refused"}`)
+	length := func(b []byte) []byte { return binary.BigEndian.AppendUint32(nil, uint32(len(b))) }
+	cat := func(parts ...[]byte) []byte { return bytes.Join(parts, nil) }
+	good := map[string][]byte{
+		"in order":    cat(length(resp), resp, length(done), done),
+		"swapped":     cat(length(done), done, length(resp), resp),
+		"interleaved": cat(length(resp), length(done), done, resp),
+		"no response": cat(length(done), done),
+		"no complete": cat(length(resp), resp),
+		"nothing":     nil,
+	}
+	for name, s := range good {
+		if _, _, ok := accounted(s); !ok {
+			t.Errorf("%s: refused a stream of the real end's own messages", name)
+		}
+	}
+	bad := map[string][]byte{
+		"application bytes after": cat(length(resp), resp, length(done), done, appData),
+		"a message cut short":     cat(length(resp), resp, length(done), done[:10]),
+		"not a message":           cat(length(appData), appData),
+	}
+	for name, s := range bad {
+		if _, _, ok := accounted(s); ok {
+			t.Errorf("%s: accepted", name)
+		}
+	}
 }
