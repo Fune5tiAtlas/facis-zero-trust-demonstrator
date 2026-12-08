@@ -682,9 +682,12 @@ of the Deployment, and Helm's server-side apply stops on it. Read the managers b
 owns that field, S8 needs `--force-conflicts`, which hands the field to Helm. That was not approved on
 4 Dec: run it only with the operator's go-ahead, else S8 and every step after it stop. Zone A's zone
 gateway then keeps what S7 gave it, the tunnel port with no end at zone B and no caller (zone A's entry is
-not installed), and A → B answers as at S7. A candidate run also
-pushes a new atls-gateway image; the zone files keep the digest committed there, and no step here picks up
-the new one.
+not installed), and A → B answers as at S7.
+
+The zones install the atls-gateway image whose digest the zone files pin. The first installation waits for the
+signed image built with the fix of the dialer's close: before S1, its digest is committed in both zone files,
+with the measurements generated from that image and published in TRAIN. Until then the files pin the earlier
+image, which is not to be installed.
 
 Every step runs with the operator's go-ahead, from the candidate commit that carries this direction's charts
 and zone values. Before the window: a read-only
