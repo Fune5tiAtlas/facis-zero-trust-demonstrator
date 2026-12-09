@@ -555,7 +555,8 @@ DID and one that holds anything beyond what `cmd/didweb` writes, a private key i
 them. `scripts/trust-anchor/serve.sh` installs it and
 `scripts/trust-anchor/check.sh` checks both halves of ZT-11, the document served and the DID linked
 ([the two scripts](../scripts/trust-anchor/README.md)). Their proof on kind, with a document generated
-by `cmd/didweb` from a key made for the run, is `scripts/verify-trust-anchor/verify.sh`.
+by `cmd/didweb` from a key made for the run, is `scripts/verify-trust-anchor/verify.sh`
+([record of 9 December 2026](evidences/trust-anchor-kind-2026-12-09/README.md)).
 
 Activation, in this order:
 

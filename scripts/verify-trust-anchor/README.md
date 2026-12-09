@@ -54,3 +54,6 @@ part of them waiting for the kubelet to hand a changed ConfigMap to the running 
 `as-found.yaml` is the entry as it was read from zone B on 9 December 2026, changed for kind (the
 host name, no ACME issuer, a documentation address); it is the fixture the chart is compared with,
 and the only description in the repository of the objects that stay beside the release.
+
+The record of the run of 9 December 2026 is in
+[`docs/evidences/trust-anchor-kind-2026-12-09`](../../docs/evidences/trust-anchor-kind-2026-12-09/README.md).
