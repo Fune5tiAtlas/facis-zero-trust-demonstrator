@@ -4,8 +4,9 @@ The feed without a mesh (README.md, exposure tls-proxy):
   ztd-feed-bridge-ca    the chart's private CA (a self-signed root), the trust anchor the readers are
                         given (its ca.crt only); its critical name constraints permit the Service's two
                         fully qualified names and the names under them, and exclude every IP address,
-                        so a reader that trusts it beside other CAs (the ORCE, through
-                        NODE_EXTRA_CA_CERTS) trusts it for no other host. The short names are left out:
+                        so a reader whose TLS stack applies a trust anchor's constraints (OpenSSL: the
+                        ORCE's Node.js, through NODE_EXTRA_CA_CERTS) trusts it for no other host,
+                        though it trusts it beside other CAs. The short names are left out:
                         a reader's DNS search path resolves them in its own namespace first.
   ztd-feed-bridge-tls   the server certificate of those two names, issued by that CA, which Envoy
                         presents and reloads when cert-manager renews it

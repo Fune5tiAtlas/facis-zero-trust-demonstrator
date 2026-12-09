@@ -21,6 +21,9 @@ You need:
 - a kubeconfig for the IONOS cluster with rights to create namespaces, cluster roles and bindings
   (kept outside the repository, never committed);
 - Docker with `linux/amd64` support, Helm v4.3.0 and kubectl;
+- OpenSSL 3 or later, for the IF-01 feed's CA check (macOS's `/usr/bin/openssl` is LibreSSL, which
+  has no `-ext`), and, only to renew that CA, `cmctl` (cert-manager's CLI; `kubectl cert-manager` is
+  the same command);
 - Node.js 22 and `npm ci` in this repository, for the acceptance run;
 - this repository checked out.
 
@@ -367,9 +370,26 @@ in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README)
    ```
 
    The `openssl` line shows `subject=CN=ztd-feed-bridge-ca` and, under `X509v3 Name Constraints:
-   critical`, the two names permitted and the IP ranges `0.0.0.0/0` and `::/0` excluded. A copy without
-   them comes from a bridge installed before the chart had them: copy it again after the bridge's
-   upgrade.
+   critical`, `Permitted:` the two names `DNS:ztd-feed-bridge.ztd-observability.svc` and
+   `DNS:ztd-feed-bridge.ztd-observability.svc.cluster.local`, and `Excluded:` `IP:0.0.0.0/0.0.0.0` and
+   `IP:0:0:0:0:0:0:0:0/0:0:0:0:0:0:0:0`. A copy without them comes from a bridge installed by a chart
+   without them: cert-manager does not issue the CA certificate again when only its name constraints
+   change, so an upgrade of the bridge leaves it as it was. Renew it, which keeps its key
+   (`rotationPolicy: Never`), wait until the new certificate is issued (`cmctl renew` only asks for
+   it), check the new copy, then replace ORCE's copy and restart ORCE:
+
+   ```bash
+   rev=$(kubectl -n ztd-observability get certificate ztd-feed-bridge-ca -o jsonpath='{.status.revision}')
+   cmctl renew -n ztd-observability ztd-feed-bridge-ca
+   kubectl -n ztd-observability wait certificate/ztd-feed-bridge-ca \
+     --for=jsonpath='{.status.revision}'=$((rev + 1)) --timeout=2m
+   kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > feed-ca.crt
+   openssl x509 -in feed-ca.crt -noout -ext nameConstraints     # the constraints above, or stop here
+   kubectl -n ztd-orce create secret generic if01-feed-ca --from-file=ca.crt=feed-ca.crt \
+     --dry-run=client -o yaml | kubectl replace -f -
+   kubectl -n ztd-orce rollout restart deploy/orce
+   kubectl -n ztd-orce rollout status deploy/orce --timeout=10m
+   ```
 
    **Verify:** ORCE's own Node.js reads the feed with nothing but what the chart gave it:
 
@@ -384,13 +404,26 @@ in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README)
 
    `400 TLSv1.3 from_seq required` is the feed reached and trusted: only the bridge answers this
    (the request names no `from_seq`); Envoy's own answer to a path it does not route, such as one under
-   a wrong path in `feed.baseUrl`, is a bare `404`. A certificate error means `if01-feed-ca` does not
-   hold the bridge's CA. Node.js reads `NODE_EXTRA_CA_CERTS` when ORCE starts, and starts without it
-   when the file holds no certificate, so a wrong CA shows here, not as a pod that fails. A new CA (the
-   chart's lasts ten years; the server certificate it renews keeps the same CA) takes the Secret
-   replaced and ORCE restarted. The CA's name constraints permit the bridge's two Service names and
-   the names under them, and exclude every IP address, so the CA ORCE now trusts for its whole process
-   vouches for no other host.
+   a wrong path in `feed.baseUrl`, is a bare `404`. Otherwise:
+
+   - `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or another certificate error: `if01-feed-ca` does not hold the
+     bridge's CA. Node.js starts without `NODE_EXTRA_CA_CERTS` when the file holds no certificate, so
+     a wrong CA shows here, not as a pod that fails.
+   - `ERR_TLS_CERT_ALTNAME_INVALID`: `feed.baseUrl` names the bridge by another name than the two its
+     certificate carries, such as `ztd-feed-bridge.ztd-observability`; use the `.svc` name above.
+   - `timeout`: the bridge's NetworkPolicy does not admit this pod (`tlsProxy.readers`).
+   - a `TypeError: Invalid URL` stack trace and exit code 1: the pod has no `FACIS_IF01_BASE_URL`; the
+     release was deployed without `feed`.
+
+   The Verify starts a new Node.js process, which reads the mounted `ca.crt` as it is now. ORCE's own
+   process read it when it started, and the kubelet updates the mounted file about a minute after the
+   Secret changes, so after replacing `if01-feed-ca` the Verify passes before ORCE trusts the new CA:
+   restart ORCE and wait for the rollout, as above, before relying on it. A new CA (the chart's lasts
+   ten years; the server certificate it renews keeps the same CA) takes the Secret replaced and ORCE
+   restarted. The CA's name constraints permit the bridge's two
+   Service names and the names under them, and exclude every IP address. Node.js applies a trust
+   anchor's name constraints (through OpenSSL), so the CA ORCE now trusts for its whole process
+   vouches for no other host there.
 
 The zone gateway's OTLP receiver is open to every data-plane workload, and its logs reach the same
 file as the node collector's. So the gateway's logs pipeline removes every `ztd.source` a client
@@ -414,7 +447,7 @@ itself with the pinned collector (`stamp.sh`):
 [evidence](../evidences/if01-central-feed-kind-2026-12-03-stamp/README.md); with the reader below, and
 a pod carrying one of its two labels refused:
 [evidence](../evidences/if01-central-feed-kind-2026-12-04/README.md); with the ORCE itself from its
-chart, its Node.js reading the feed with the values of step 5, the Verify of step 5 as written,
+chart, its Node.js reading the feed with the values of step 5, the JavaScript of step 5's Verify as written, in the chart's pod,
 refused without the CA, and trusting the CA for the bridge's names only, no IP address included:
 [evidence](../evidences/if01-central-feed-kind-2026-12-09/README.md)). Not installed on this cluster
 yet. It waits for the entry. The reader is the ORCE this repository deploys, release `orce` in

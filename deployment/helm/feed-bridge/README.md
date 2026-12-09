@@ -48,12 +48,17 @@ The chart creates its own private CA with cert-manager: a self-signed issuer, th
 qualified names (`ztd-feed-bridge.<namespace>.svc` and `.svc.cluster.local`), the names a reader uses.
 The short names are left out: a reader's DNS search path resolves them in its own namespace first. The
 CA carries critical name constraints that permit those two names and the names under them, and exclude
-every IP address: a reader that trusts it beside other CAs, as the ORCE does for its whole Node.js
-process, trusts it for no other host, whoever obtains a certificate from it. A reader is given `ca.crt`
-of `ztd-feed-bridge-ca` only, never its key. A bridge installed by a chart without these constraints
-gets its CA certificate reissued, with the same key, on upgrade: the readers' copies of the old one
-still verify the bridge, but carry no constraints, so copy `ca.crt` to them again and restart them
-(`openssl x509 -noout -ext nameConstraints` shows the constraints of a copy).
+every IP address. A reader whose TLS stack applies a trust anchor's name constraints, as OpenSSL does
+for Node.js (proven for Node.js by the kind proof below), and trusts the CA beside other CAs, as the ORCE
+does for its whole Node.js process, trusts it for no other host, whoever obtains a certificate from it.
+RFC 5280 leaves a trust anchor's own constraints to the implementation, so check another TLS stack
+before giving it the CA beside other CAs. A reader is given `ca.crt` of `ztd-feed-bridge-ca` only, never its key.
+A bridge installed by a chart without these constraints keeps its CA certificate on upgrade:
+cert-manager does not issue a certificate again when only its name constraints change. Renew it
+(`cmctl renew -n <namespace> ztd-feed-bridge-ca`, which keeps its key: `rotationPolicy: Never`), wait
+for the Certificate's `status.revision` to go up (`cmctl renew` only asks for the new certificate),
+then copy `ca.crt` to the readers again and restart them (`openssl x509 -noout -ext nameConstraints`,
+OpenSSL 3, shows the constraints of a copy; the IONOS runbook has the commands).
 
 **Reader and writer are separated by the network, not by a port or a policy rule.** The reader has no
 client credential, so the feed port admits whoever the NetworkPolicy lets in: the pods named in

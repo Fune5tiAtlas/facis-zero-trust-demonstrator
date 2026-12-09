@@ -28,14 +28,18 @@
 #                             and the mounted ca.crt is the bridge's (same SHA-256)
 #   orce-reads-feed           Node.js in the ORCE's container reads /v2/snapshot of zone A's guard run
 #                             at FACIS_IF01_BASE_URL over TLS 1.3, trusting what the chart gave it
-#   runbook-verify            the Verify of docs/environments/ionos.md (The IF-01 feed, step 5), run as
-#                             written there, prints what the runbook says it prints: 400 TLSv1.3 from_seq required
+#   runbook-verify            the JavaScript of the Verify in docs/environments/ionos.md (The IF-01 feed,
+#                             step 5), as the runbook gives it, run in the chart's pod, prints the output
+#                             the runbook states: 400 TLSv1.3 from_seq required. Before anything is set up,
+#                             the run stops if the runbook's command or stated output differs from these
 #   orce-needs-the-ca         the same read without NODE_EXTRA_CA_CERTS is refused by Node.js for the
 #                             certificate: the mounted CA is what it trusts, not a skipped check
 #   ca-only-for-the-feed      Node.js in the ORCE's container, trusting the CA through NODE_EXTRA_CA_CERTS
 #                             only, accepts a server certificate the CA signed for the feed's name, and
 #                             refuses one it signed for another host and one for an IP address: the
 #                             CA's name constraints hold (permitted names, every IP address excluded)
+#   server-certificate-names  the bridge's server certificate names the Service's two fully qualified
+#                             names and nothing else
 #   certificate-verified      the curl reader's request without the CA is refused by curl
 #   tls12-refused             the same request limited to TLS 1.2 fails the handshake
 #   outsider-refused          a pod with the ORCE's labels in another namespace cannot connect
@@ -53,7 +57,7 @@
 # Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository);
 # ORCE_IMAGE (required, <repository>@sha256:<digest>, the first-party ORCE image, linux/amd64, which
 # the kind node pulls itself: a public package, and on an arm64 host Docker's amd64 emulation).
-# Needs docker, kind, kubectl, helm, jq, openssl, htpasswd, python3 (with PyYAML). Exit status: the
+# Needs docker, kind, kubectl, helm, jq, OpenSSL 3, htpasswd, python3 (with PyYAML). Exit status: the
 # number of failed checks, or 125 when the set-up is refused or fails.
 set -euo pipefail
 
@@ -72,6 +76,27 @@ case $EVID/ in "$root"/*) die "the run directory is inside the repository";; esa
 for tool in docker kind kubectl helm jq openssl htpasswd python3; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
+# OpenSSL 3: LibreSSL (macOS's /usr/bin/openssl) has no x509 -ext, and the runbook states OpenSSL 3's
+# output (subject=CN=..., the constraints' lines) that the evidence of this run is compared with.
+openssl version | grep -qE '^OpenSSL ([3-9]|[1-9][0-9])\.' || die "openssl must be OpenSSL 3 or later: $(openssl version)"
+
+# The runbook's Verify (docs/environments/ionos.md, The IF-01 feed, step 5): its JavaScript, which the
+# check runbook-verify runs in the chart's pod, and the output the runbook states. The runbook's block
+# is a list item's, indented three spaces; checked here, before anything is set up.
+runbook_verify='
+const q = require("https").get(process.env.FACIS_IF01_BASE_URL + "/v2/events?run_id=verify", {timeout: 20000}, (r) => {
+  const tls = r.socket.getProtocol(); let b = "";
+  r.on("data", (d) => { b += d; }).on("end", () => console.log(r.statusCode, tls, b.trim()));
+});
+q.on("timeout", () => q.destroy(new Error("timeout"))).on("error", (e) => console.log(e.code || e.message));'
+runbook_expect="400 TLSv1.3 from_seq required"
+runbook=$(cat docs/environments/ionos.md) || die "reading docs/environments/ionos.md"
+# The command, its JavaScript, the end of its block and the sentence that states the output, in one run.
+[[ "$runbook" == *"   kubectl -n ztd-orce exec deploy/orce -c orce -- node -e '$(printf '%s' "$runbook_verify" | sed 's/^./   &/')'
+   \`\`\`
+
+   \`$runbook_expect\` is the feed reached and trusted"* ]] \
+  || die "the Verify in docs/environments/ionos.md (command or stated output) is not the one runbook-verify runs"
 
 run=$(openssl rand -hex 3)
 cluster=if01feed-$run reg_name=if01feed-registry-$run
@@ -82,6 +107,7 @@ export KUBECONFIG=$work/kubeconfig
 owned=false
 # shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 cleanup() {
+  rm -rf "$work/keys" # the bridge CA's key and the test certificates' keys, whatever KEEP says
   if [ "$owned" = true ] && [ -z "${KEEP:-}" ]; then
     kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
     docker rm -f "$reg_name" >/dev/null 2>&1 || true
@@ -341,18 +367,10 @@ if jq -e '.status == 200 and .tls == "TLSv1.3" and .body.as_of_seq >= 2 and .bod
   verdict orce-reads-feed PASS "$(jq -c '{status, tls, as_of_seq: .body.as_of_seq, guard_a: .body.panels["guard-a"].state}' "$EVID/orce-read.json")"
 else verdict orce-reads-feed FAIL "$(head -c 300 "$EVID/orce-read.json") $(head -c 200 "$EVID/orce-read.stderr.txt")"; fi
 
-# The runbook's Verify, its JavaScript as docs/environments/ionos.md gives it, through kubectl exec as there.
-runbook_verify='
-const q = require("https").get(process.env.FACIS_IF01_BASE_URL + "/v2/events?run_id=verify", {timeout: 20000}, (r) => {
-  const tls = r.socket.getProtocol(); let b = "";
-  r.on("data", (d) => { b += d; }).on("end", () => console.log(r.statusCode, tls, b.trim()));
-});
-q.on("timeout", () => q.destroy(new Error("timeout"))).on("error", (e) => console.log(e.code || e.message));'
-# The runbook's block is a list item's, indented three spaces.
-[[ "$(cat docs/environments/ionos.md)" == *"exec deploy/orce -c orce -- node -e '$(printf '%s' "$runbook_verify" | sed 's/^./   &/')'"* ]] \
-  || die "the Verify in docs/environments/ionos.md is not the one this check runs"
+# The runbook's Verify (its JavaScript and stated output, checked against the runbook at the start), in
+# the chart's pod: the runbook's own exec deploy/orce could land in a stand-in here (see orce_pod).
 orce node -e "$runbook_verify" >"$EVID/runbook-verify.txt" 2>"$EVID/runbook-verify.stderr.txt" || true
-if [ "$(cat "$EVID/runbook-verify.txt")" = "400 TLSv1.3 from_seq required" ]; then
+if [ "$(cat "$EVID/runbook-verify.txt")" = "$runbook_expect" ]; then
   verdict runbook-verify PASS "$(cat "$EVID/runbook-verify.txt")"
 else verdict runbook-verify FAIL "$(head -c 300 "$EVID/runbook-verify.txt") $(head -c 200 "$EVID/runbook-verify.stderr.txt")"; fi
 
@@ -365,13 +383,14 @@ case $(jq -r '.error // empty' "$EVID/orce-read-without-ca.json" 2>/dev/null) in
 esac
 
 # The CA's name constraints, as Node.js in the ORCE applies them: three server certificates signed with
-# the CA's key (read from its Secret into this run's temporary directory and deleted after the probe,
-# with the test certificates' keys), for the feed's name, for another host and for an IP address, each
+# the CA's key (read from its Secret into $work/keys and deleted after the probe with the test
+# certificates' keys, or by cleanup when the run stops before), for the feed's name, for another host and for an IP address, each
 # served on the ORCE container's loopback and connected to with the trust the chart gave the process
 # (no ca option: NODE_EXTRA_CA_CERTS beside Node's own roots). They are valid from an hour before this
 # host's clock, so a kind node whose clock is behind it does not refuse them as not yet valid.
 openssl x509 -in "$EVID/ca.crt" -noout -ext nameConstraints >"$EVID/ca-name-constraints.txt" 2>&1 || true
-k -n "$ns" get secret ztd-feed-bridge-ca -o jsonpath='{.data.tls\.key}' | base64 -d >"$work/ca.key" || die "the CA's key"
+(umask 077 && mkdir "$work/keys") || die "the keys' directory"
+k -n "$ns" get secret ztd-feed-bridge-ca -o jsonpath='{.data.tls\.key}' | base64 -d >"$work/keys/ca.key" || die "the CA's key"
 at() { # at <seconds from now>: that time in the form openssl ca takes, with GNU or BSD date
   date -u -d "@$(( $(date +%s) + $1 ))" +%Y%m%d%H%M%SZ 2>/dev/null || date -u -r "$(( $(date +%s) + $1 ))" +%Y%m%d%H%M%SZ
 }
@@ -380,11 +399,11 @@ mkdir "$work/issued" || die "the test CA's directory"
 openssl rand -hex 8 >"$work/serial" || die "the test CA's serial"
 printf '[ca]\ndefault_ca = d\n[d]\ndatabase = %s/index.txt\nserial = %s/serial\nnew_certs_dir = %s/issued\ndefault_md = sha256\npolicy = p\nunique_subject = no\n[p]\ncommonName = supplied\n' \
   "$work" "$work" "$work" >"$work/ca.cnf"
-leaf() { # leaf <file stem> <subjectAltName>: <stem>.key and <stem>.crt in $work, signed by the CA
-  openssl ecparam -name prime256v1 -genkey -noout -out "$work/$1.key" \
-    && openssl req -new -key "$work/$1.key" -subj "/CN=$1" -out "$work/$1.csr" \
+leaf() { # leaf <file stem> <subjectAltName>: keys/<stem>.key and <stem>.crt in $work, signed by the CA
+  openssl ecparam -name prime256v1 -genkey -noout -out "$work/keys/$1.key" \
+    && openssl req -new -key "$work/keys/$1.key" -subj "/CN=$1" -out "$work/$1.csr" \
     && printf 'subjectAltName=%s\n' "$2" >"$work/$1.ext" \
-    && openssl ca -batch -config "$work/ca.cnf" -cert "$EVID/ca.crt" -keyfile "$work/ca.key" -notext \
+    && openssl ca -batch -config "$work/ca.cnf" -cert "$EVID/ca.crt" -keyfile "$work/keys/ca.key" -notext \
          -startdate "$(at -3600)" -enddate "$(at 86400)" -extfile "$work/$1.ext" -in "$work/$1.csr" -out "$work/$1.crt" 2>/dev/null
 }
 other="other-host.example.org"
@@ -406,13 +425,19 @@ const attempt = (name, key, cert) => new Promise((done) => {
   for (let i = 0; i < args.length; i += 4) out[args[i]] = await attempt(args[i + 1], Buffer.from(args[i + 2], "base64"), Buffer.from(args[i + 3], "base64"));
   console.log(JSON.stringify(out));
 })();'
-orce node -e "$probe" feed "ztd-feed-bridge.$ns.svc" "$(b64 "$work/feed.key")" "$(b64 "$work/feed.crt")" \
-  other "$other" "$(b64 "$work/other.key")" "$(b64 "$work/other.crt")" \
-  ip 127.0.0.1 "$(b64 "$work/ip.key")" "$(b64 "$work/ip.crt")" >"$EVID/ca-only-for-the-feed.json" 2>"$EVID/ca-only-for-the-feed.stderr.txt" || true
-rm -f "$work/ca.key" "$work/feed.key" "$work/other.key" "$work/ip.key"
+orce node -e "$probe" feed "ztd-feed-bridge.$ns.svc" "$(b64 "$work/keys/feed.key")" "$(b64 "$work/feed.crt")" \
+  other "$other" "$(b64 "$work/keys/other.key")" "$(b64 "$work/other.crt")" \
+  ip 127.0.0.1 "$(b64 "$work/keys/ip.key")" "$(b64 "$work/ip.crt")" >"$EVID/ca-only-for-the-feed.json" 2>"$EVID/ca-only-for-the-feed.stderr.txt" || true
+rm -rf "$work/keys"
 if jq -e '.feed == "accepted" and .other == "permitted subtree violation" and .ip == "excluded subtree violation"' "$EVID/ca-only-for-the-feed.json" >/dev/null 2>&1; then
   verdict ca-only-for-the-feed PASS "the feed's name accepted; $other refused ($(jq -r .other "$EVID/ca-only-for-the-feed.json")); 127.0.0.1 refused ($(jq -r .ip "$EVID/ca-only-for-the-feed.json")); $(paste -sd' ' "$EVID/ca-name-constraints.txt" | tr -s ' ')"
 else verdict ca-only-for-the-feed FAIL "$(head -c 300 "$EVID/ca-only-for-the-feed.json") $(head -c 200 "$EVID/ca-only-for-the-feed.stderr.txt")"; fi
+
+k -n "$ns" get secret ztd-feed-bridge-tls -o jsonpath='{.data.tls\.crt}' | base64 -d \
+  | openssl x509 -noout -ext subjectAltName >"$EVID/server-names.txt" 2>&1 || true
+if [ "$(sed 1d "$EVID/server-names.txt" | tr -d ' ')" = "DNS:ztd-feed-bridge.$ns.svc,DNS:ztd-feed-bridge.$ns.svc.cluster.local" ]; then
+  verdict server-certificate-names PASS "$(sed 1d "$EVID/server-names.txt" | tr -s ' ')"
+else verdict server-certificate-names FAIL "$(head -c 300 "$EVID/server-names.txt")"; fi
 
 # A refusal counts only as curl's own error (60 certificate, 35 handshake, 28 with "Failed to connect":
 # the connection timed out, not the name lookup): an exec that failed for another reason, such as a
