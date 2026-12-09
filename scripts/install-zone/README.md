@@ -167,7 +167,13 @@ atlsGateway:
   the checks) reads the merged document. The zone file in Git is not changed.
 - The merge is Helm's for two `-f` files: a map over a map merges key by key, so a key of the zone
   file that the extra file does not name stays; any other value replaces, so a list
-  (`sourceRanges`) is the extra file's alone, never appended, and `null` replaces too.
+  (`sourceRanges`) is the extra file's alone, never appended, and `null` replaces too. It is done
+  on the YAML nodes, so every value keeps its text and quoting: Helm reads from the merged document
+  what it reads from `-f <zone file> -f <extra file>` (a quoted `"y"` stays a string, a plain
+  `12:30` stays as Helm reads it). A key that reaches the zone file only through a YAML merge key
+  (`<<: *anchor`) is not matched by the extra file: name such a key in the zone file itself.
+- The file is read once, so it may be a process substitution, which leaves the day's values on no
+  disk: `ZONE_VALUES_EXTRA=<(<command that prints them>)`.
 - The run prints, on stderr, the file it layered and the key paths it set, never a value; `plan`
   shows the file beside the zone file. A file that is missing, unreadable, not YAML or not a map
   stops the run before anything is rendered or installed.
@@ -178,7 +184,8 @@ atlsGateway:
   (`atlsGateway.install: false` in the zone file means an `install` without the file does not
   touch the gateway's release, and `uninstall` does not remove it).
 
-`scripts/install-zone/values-extra_test.sh` (CI, no cluster) holds these rules with zone B's file.
+`scripts/install-zone/values-extra_test.sh` (CI, no cluster) holds these rules with zone B's file,
+and [scripts/verify-install-values](../verify-install-values/README.md) proves them on a kind cluster.
 
 ## The demonstrator role
 

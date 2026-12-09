@@ -7,7 +7,12 @@
 #   - set: atlsGateway.install true from the extra file adds ztd-atls-gateway to the plan, the plan
 #     names the extra file, and the gateway's render and the umbrella's values carry every layered
 #     value, while the zone file's other keys of the same maps stay (maps merge key by key);
-#   - a list replaces, never appends (ingress.sourceRanges); null replaces; a timestamp stays a string;
+#   - an empty extra file renders every release as without it;
+#   - a list replaces, never appends (ingress.sourceRanges); null, a scalar over a map and a map over
+#     a scalar replace; and Helm reads from the merged document exactly what it reads from the two
+#     files (-f zone -f extra), quoted strings such as "y", "1e3", "08" and plain 12:30 included;
+#   - admission.install from the extra file adds the admission release to the plan;
+#   - a process substitution (<(...)) is read; a directory is refused;
 #   - the run says which file it layered and which keys it set, and prints no layered value;
 #   - a relative path is taken from the directory the installer is called from;
 #   - a missing file, an unreadable one, one that is not a map and one that is not YAML each stop the
@@ -71,6 +76,14 @@ if render_to "$releases" "$work/empty" ZONE_VALUES_EXTRA=; then
   check "empty ZONE_VALUES_EXTRA: every release renders as without it" same_render "$work/empty"
   check "empty ZONE_VALUES_EXTRA: nothing is layered or logged" bash -c "! grep -q 'install-time values' '$work/log'"
 else fail "empty ZONE_VALUES_EXTRA renders" "render failed"; fi
+check "without the variable the umbrella gets the zone file byte for byte" cmp "$zone" "$work/plain/ztd.values.yaml"
+: >"$work/empty.yaml"
+if render_to "$releases" "$work/empty-file" ZONE_VALUES_EXTRA="$work/empty.yaml"; then
+  # The umbrella's values file is the merged document, its comments and layout dropped: the manifests
+  # must still be the same.
+  check "an empty extra file: every release renders as without it" diff -r -I '^  client-secret: ' -x ztd.values.yaml "$work/plain" "$work/empty-file"
+  check "an empty extra file: the run says it set no key" grep -q 'keys set: none$' "$work/log"
+else fail "an empty extra file renders" "render failed"; fi
 
 ZONE_VALUES=$zone ZONE_VALUES_EXTRA=$work/extra.yaml "$install" plan >"$work/plan" 2>&1
 check "the extra file's atlsGateway.install adds the gateway to the plan" grep -q ' ztd-atls-gateway ' "$work/plan"
@@ -113,21 +126,26 @@ z["atlsGateway"] = {"namespace": "ztd-small", "values": {
     "ingress": {"sourceRanges": ["192.0.2.1/32", "192.0.2.2/32"], "service": {"type": "LoadBalancer"}},
     "egress": {"peer": {"name": "zone-x", "identity": "spiffe://x/gateway"}}}}
 z["note"] = "kept"
+z["shape"] = {"scalar": "was a scalar", "map": {"a": 1}}
 yaml.safe_dump(z, open(sys.argv[2], "w"), sort_keys=False)
 PY
+# Values Helm (go-yaml) and PyYAML read differently: quoted they are strings for both, plain they are not.
+echo 'quirks: {exp: "1e3", octal: "0o17", quoted-y: "y", quoted-n: "n", plus: "+1e3", lead: "08", clock: 12:30, frac: 1:30.5, bare: y, day: 2026-12-09}' >>"$work/zone-small.yaml"
 cat >"$work/extra-small.yaml" <<'EOF'
 atlsGateway:
   values:
     ingress: {sourceRanges: [198.51.100.0/30]}
     egress: {peer: null}
 stamp: 2026-12-09
+shape: {scalar: {now: a map}, map: plain}
+quirks: {added: "1e3", late: 12:30}
 EOF
 merged() { # the merged zone document as the umbrella's values of a render of ztd
   ZONE_VALUES=$work/zone-small.yaml ZONE_VALUES_EXTRA=$1 RENDER_DIR=$work/small "$install" render ztd >"$work/log" 2>&1 || return 1
   cat "$work/small/ztd.values.yaml"
 }
 if merged "$work/extra-small.yaml" >"$work/small.yaml"; then
-  check "a list replaces, never appends; null replaces; a timestamp stays a string; the rest stays" python3 - "$work/small.yaml" <<'PY'
+  check "a list replaces, never appends; null, a scalar over a map and a map over a scalar replace; the rest stays" python3 - "$work/small.yaml" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 g = d["atlsGateway"]
@@ -135,13 +153,34 @@ assert g["values"]["ingress"]["sourceRanges"] == ["198.51.100.0/30"], g["values"
 assert g["values"]["ingress"]["service"] == {"type": "LoadBalancer"}, "ingress.service"
 assert g["values"]["egress"]["peer"] is None, "egress.peer"
 assert g["namespace"] == "ztd-small" and d["note"] == "kept", "untouched keys"
-assert d["stamp"] == "2026-12-09" and isinstance(d["stamp"], str), repr(d["stamp"])
+assert str(d["stamp"]) == "2026-12-09", repr(d["stamp"])
+assert d["shape"] == {"scalar": {"now": "a map"}, "map": "plain"}, d["shape"]
+PY
+  # Helm's own merge of the two files against what the run hands the umbrella, on a chart that
+  # prints its values.
+  mkdir -p "$work/probe/templates"
+  printf 'apiVersion: v2\nname: probe\nversion: 0.1.0\n' >"$work/probe/Chart.yaml"
+  echo '{{ toJson .Values }}' >"$work/probe/templates/values.yaml"
+  helm template p "$work/probe" -f "$work/zone-small.yaml" -f "$work/extra-small.yaml" >"$work/helm-two.json"
+  helm template p "$work/probe" -f "$work/small/ztd.values.yaml" >"$work/helm-merged.json"
+  check "Helm reads from the merged document what it reads from the two files" cmp "$work/helm-two.json" "$work/helm-merged.json"
+  check 'quoted "1e3", "y" and "08" stay strings, a plain 12:30 stays as Helm reads it' python3 - "$work/helm-merged.json" <<'PY'
+import json, sys
+v = json.loads([l for l in open(sys.argv[1]) if l.startswith("{")][0])["quirks"]
+assert v["exp"] == "1e3" and v["quoted-y"] == "y" and v["lead"] == "08" and v["added"] == "1e3", v
+assert v["clock"] == "12:30" and v["late"] == "12:30", v
 PY
 else fail "the small zone renders with its extra file" "render failed"; fi
 
 mkdir -p "$work/caller"
 cp "$work/extra-small.yaml" "$work/caller/day.yaml"
 check "a relative path is taken from the caller's directory" bash -c "cd '$work/caller' && ZONE_VALUES='$work/zone-small.yaml' ZONE_VALUES_EXTRA=day.yaml '$install' plan 2>&1 | grep -q 'install-time values $work/caller/day.yaml'"
+
+printf 'admission:\n  install: true\n' >"$work/admission.yaml"
+check "admission.install from the extra file adds the admission release to the plan" bash -c "ZONE_VALUES='$zone' ZONE_VALUES_EXTRA='$work/admission.yaml' '$install' plan 2>/dev/null | grep -q ' gatekeeper '"
+check "without it zone B plans no admission release" bash -c "! ZONE_VALUES='$zone' '$install' plan | grep -q ' gatekeeper '"
+check "a process substitution is read" bash -c "ZONE_VALUES='$zone' ZONE_VALUES_EXTRA=<(cat '$work/admission.yaml') '$install' plan 2>/dev/null | grep -q ' gatekeeper '"
+check "a directory is refused" bash -c "ZONE_VALUES='$zone' ZONE_VALUES_EXTRA='$work' '$install' plan 2>&1 | grep -q 'install-time values file not found: $work (ZONE_VALUES_EXTRA)'"
 
 refused "a missing extra file is refused" "install-time values file not found: $work/nope.yaml" \
   env ZONE_VALUES="$zone" ZONE_VALUES_EXTRA="$work/nope.yaml" RENDER_DIR="$work/r1" "$install" render ztd

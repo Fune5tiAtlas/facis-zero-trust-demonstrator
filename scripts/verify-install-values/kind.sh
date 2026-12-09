@@ -12,12 +12,13 @@
 #   Istio       istiod's mesh configuration has the extra file's trust domain
 #   policy      zone-policy's allow rules name principals in the extra file's trust domain, none in
 #               the zone file's
-#   identity    a meshed pod started after the install holds an SVID in the extra file's trust domain
+#   identity    every SPIRE agent attested with a SPIFFE ID in the extra file's trust domain
 #   Git         the zone file is unchanged
 #
 #   scripts/verify-install-values/kind.sh [--out DIR]
-#       DIR (default .dev/verify-install-values) receives verdict.txt, the install log, the extra
-#       file and environment.json. KEEP=1 keeps the cluster.
+#       DIR (default .dev/verify-install-values under the repository; a relative DIR is taken from
+#       the caller's directory) receives verdict.txt, the install log, the extra file and
+#       environment.json. KEEP=1 keeps the cluster.
 #
 # Needs docker, kind, kubectl, helm, cilium, jq, python3 with PyYAML, and 6 GB free on the Docker
 # disk. The cluster (ztd-ivf) is this run's, with its own kubeconfig: an existing one refuses the run,
@@ -25,10 +26,15 @@
 # refused.
 set -uo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+usage() { echo "usage: $0 [--out DIR]" >&2; exit 125; }
+out=$root/.dev/verify-install-values
+if [ "${1:-}" = --out ]; then
+  [ $# -ge 2 ] && [ -n "$2" ] || usage
+  case $2 in /*) out=$2 ;; *) out=$PWD/$2 ;; esac
+  shift 2
+fi
+[ $# -eq 0 ] || usage
 cd "$root" || exit 125
-out=.dev/verify-install-values
-[ "${1:-}" = --out ] && { out=$2; shift 2; }
-[ $# -eq 0 ] || { echo "usage: $0 [--out DIR]" >&2; exit 125; }
 cluster=ztd-ivf
 ctx=kind-$cluster
 zone=deployment/helm/ztd/ci/values.yaml
@@ -99,19 +105,17 @@ git_rules=$(jq --arg d "$want_domain/" '[.items[] | select(tostring | contains($
   && pass "policy: $day_rules allow rules name principals in $day_domain, none in $want_domain" \
   || fail "policy: $day_rules rules in $day_domain, $git_rules in $want_domain"
 
-step "A meshed pod's identity"
-mgmt=$(jq -r '.planes.management.namespace // "ztd-mgmt"' "$out/ztd-values.json")
-k -n "$mgmt" run ivf-probe --image=busybox:1.37 --restart=Never --labels=app=ivf-probe --command -- sleep 600 >/dev/null 2>&1
-if k -n "$mgmt" wait pod/ivf-probe --for=condition=Ready --timeout=180s >/dev/null 2>&1; then
-  k -n "$mgmt" exec ivf-probe -c istio-proxy -- pilot-agent request GET certs >"$out/probe-certs.json" 2>/dev/null || true
-  if grep -q "spiffe://$day_domain/" "$out/probe-certs.json" 2>/dev/null; then
-    pass "identity: the probe pod's SVID is in $day_domain"
-  else
-    fail "identity: no SVID in $day_domain in the probe's proxy ($(head -c 200 "$out/probe-certs.json" 2>/dev/null))"
-  fi
-else
-  fail "identity: the probe pod in $mgmt never became Ready: $(k -n "$mgmt" get pod ivf-probe --no-headers 2>&1)"
-fi
+step "The agents' identities"
+agents=$(k -n spire-system get pods -l app.kubernetes.io/name=agent -o name)
+attested=0 total=0
+for pod in $agents; do
+  total=$((total + 1))
+  k -n spire-system logs "$pod" -c spire-agent >"$out/agent-$total.log" 2>&1
+  grep -q "Node attestation was successful.*spiffe_id=\"spiffe://$day_domain/spire/agent/" "$out/agent-$total.log" && attested=$((attested + 1))
+done
+[ "$total" -gt 0 ] && [ "$attested" -eq "$total" ] \
+  && pass "identity: all $total SPIRE agents attested in $day_domain" \
+  || fail "identity: $attested of $total SPIRE agents attested in $day_domain"
 
 [ "$(git hash-object "$zone")" = "$zone_sha" ] && git diff --quiet -- "$zone" \
   && pass "Git: $zone is unchanged" || fail "Git: $zone changed"
