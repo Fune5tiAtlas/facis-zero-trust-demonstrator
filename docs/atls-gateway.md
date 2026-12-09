@@ -90,8 +90,10 @@ two real `cmcd` processes.
 with CGO off and CMC's tags `nodefaults,grpc` (the gRPC attester stays; the in-process backend and
 the TEE drivers, one of which needs cgo, are left out; [attester selection](attested-channel.md#attester-selection-and-builds)).
 The path and user are those the zone's attestation configuration measures
-(`deployment/attestation/<zone>.json`); its `rootfs_sha256` stays a mock value, since nothing measures
-a running container ([ADR-0011](adr/0011-mock-tee-evidence-format-and-provisioning.md)). The image is
+(`deployment/attestation/<zone>.json`); its `rootfs_sha256` is measured from the image the zone pins
+([Attestation provisioning](attestation-provisioning.md#the-rootfs-digest-and-the-pinned-image)), but
+nothing measures a running container, so the evidence stays a mock
+([ADR-0011](adr/0011-mock-tee-evidence-format-and-provisioning.md)). The image is
 built, scanned, signed and released by the pipeline like every other context under
 `deployment/docker/` ([CI/CD](ci-cd.md)).
 

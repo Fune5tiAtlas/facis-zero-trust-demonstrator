@@ -684,10 +684,12 @@ owns that field, S8 needs `--force-conflicts`, which hands the field to Helm. Th
 gateway then keeps what S7 gave it, the tunnel port with no end at zone B and no caller (zone A's entry is
 not installed), and A → B answers as at S7.
 
-The zones install the atls-gateway image whose digest the zone files pin. The first installation waits for the
-signed image built with the fix of the dialer's close: before S1, its digest is committed in both zone files,
-with the measurements generated from that image and published in TRAIN. Until then the files pin the earlier
-image, which is not to be installed.
+The zones install the atls-gateway image whose digest the zone files pin. The first installation takes the
+signed image built with the fix of the dialer's close: its digest is committed in both zone files, with the
+measurements generated from that image (the rootfs digest in `deployment/attestation/`, the records in
+`deployment/train/measurements/`). Before S1 those records are published in TRAIN, and each zone's attestation
+material is signed from a commit that carries them ([Attestation provisioning](../attestation-provisioning.md)):
+material signed for the earlier values is refused at delivery. An earlier image is not to be installed.
 
 Every step runs with the operator's go-ahead, from the candidate commit that carries this direction's charts
 and zone values. Before the window: a read-only
