@@ -156,8 +156,8 @@ before the next:
    `500`, the lifecycle command included: the ORCE 2.0.15 base ships `basic-auth` 3, which no longer
    exports the function Node-RED's middleware calls. Commit `b62bf490` adapts that one call.
    `scripts/verify-orce-errors/verify.sh` went from 1 of 7 checks to 6 of 7 (`orce-errors-check.txt`).
-   The seventh still fails: Node.js 24 prints three deprecation warnings that are not JSON log
-   records. It is not part of this change.
+   The seventh still fails: Node.js 24 prints two deprecation warnings, three lines that are not
+   JSON log records. It is not part of this change.
 3. *kubectl in the pod.* With `--request-timeout`, kubectl stops using the pod's own account and calls
    `localhost:8080`. The probe then found nothing and the hook answered `409` as if the verifier had
    refused the gateway (17 checks passed, 11 failed). The worker and the probe now hand kubectl the
