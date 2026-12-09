@@ -64,4 +64,8 @@ restarted (the proof does not check the new SVID's issuance time).
   upgrade, and the callee's SVID is not sampled. The run therefore does not show a new mutual TLS
   handshake made with renewed SVIDs on both sides.
 - **Not a zone.** kind proves neither the provider's storage nor its network. On a zone, the upgrade is
-  followed by `scripts/verify-mesh-identity`.
+  followed by read-only checks, never by `scripts/verify-mesh-identity/verify.sh`, which uninstalls the
+  zone first and so replaces its root CA. The checks: the bundle's roots and the active authority compared
+  with those recorded before the upgrade, the agents ready on every node, and every meshed pod's
+  certificate verified against the bundle, as the readback
+  [`readback.sh`](../bdd-mesh-zones-2026-11-24/readback.sh) reads it.

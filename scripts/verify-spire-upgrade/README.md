@@ -114,8 +114,15 @@ The exit status is:
 - **The zones' own data.** The kind CA is minutes old and has not rotated. A zone's bundle may also hold a
   prepared or an old authority from its rotations, which the chart's 24 h CA TTL drives, not the upgrade.
   The comparison on a zone is the same: the same roots before and after.
-- **The zones' storage and provider network.** On a zone the upgrade is checked again with
-  `scripts/verify-mesh-identity` after it.
+- **The zones' storage and provider network.** On a zone the upgrade is checked afterwards with
+  read-only checks, never with `scripts/verify-mesh-identity/verify.sh`, which uninstalls the zone
+  first and so replaces its root CA. The checks:
+  - the roots of the bundle (`spire-server bundle show -format pem`, their SHA-256 fingerprints) and the
+    active authority (`spire-server localauthority x509 show`) equal those recorded before the upgrade;
+  - the agents ready on every node, and `spire-server agent list`;
+  - every meshed pod's certificate carries its own SPIFFE ID and verifies against the bundle, as the
+    readback [`docs/evidences/bdd-mesh-zones-2026-11-24/readback.sh`](../../docs/evidences/bdd-mesh-zones-2026-11-24/readback.sh)
+    reads it (`kubectl get`, and `pilot-agent request GET` through `kubectl exec`).
 - **Expiry.** The chart's SVID TTL is 4 h, so within a run no SVID can expire and the validity part of
   the gap check cannot fail. What can fail is a missing SVID, one that does not chain to the old roots,
   and a failed call. A renewal within the run is attributed to the restarted agents, but the proof does
