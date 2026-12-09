@@ -12,11 +12,12 @@ the repository orders a step differently, or gives no order, the step says so.
 Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026.
 A sentence that rests on one of them says so ("decision of 9 December 2026"); it is the project's
 decision for this window, not a statement of the repository, unless the sentence also cites the
-repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026".
-What the team reported on that day is marked "the team's findings of 9 December 2026": what it read
-from the zones (at the UTC time given, where one is given), and also a local render, a proposed
-command, the command of a check and a forecast; neither a statement of the repository nor something
-this page ran.
+repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
+or, when read from one zone, "read from zone B on 9 December 2026" (with the UTC time, where one is
+given). What the team reported on that day is marked "the team's findings of 9 December 2026": what
+it read from the zones (at the UTC time given, where one is given), and also a local render, a
+command and its run on zone B, the command of a check and a forecast; neither a statement of the
+repository nor something this page ran.
 The SPIRE step follows a kind proof prepared for this window and not in this page's tree at `cd082cda`;
 what rests on it is marked "the kind proof", is shown on kind only, and cites its files, which are not
 in this page's tree until it lands.
@@ -104,7 +105,7 @@ You need:
 | 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | not stated in the repository |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
-| — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | before the new TSPA image (decision of 9 December 2026), in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); no order relative to steps 1 to 5 |
+| — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check |
 
 Zone A goes first for steps 1 to 3 because zone B carries the partners' `ztd-m3-b`, TRAIN and the
 TRAIN writer (decision of 9 December 2026). `osc.md` numbers its own steps 1 to 7 for a first install;
@@ -922,8 +923,9 @@ Docker proof `scripts/verify-tspa-vc/run.sh` writes it so).
 **Placement.** "Setting before image": the setting is in the TSPA's configuration when an image with
 0004 starts. Without it there is no did-configuration, the resolver's DID check fails, and a gateway
 that requires that check refuses its peer; both zone files set `requireDidVerified: true`. An image
-without 0004 ignores the setting, so the setting goes in first (`docs/tspa-publish-api.md`). Relative
-to steps 1 to 5 neither the repository nor the decisions state an order.
+without 0004 ignores the setting, so the setting goes in first (`docs/tspa-publish-api.md`). The
+setting is in place (below); where the new TSPA image starts relative to steps 1 to 5 is stated
+neither by the repository nor by the decisions.
 
 Decision of 9 December 2026: the setting is the release values key
 `application.properties.well-known.validity` = `"P30D"`, set before the new TSPA image starts on
@@ -936,29 +938,41 @@ that serves no did-configuration would fail step 4's read in both zones.
 
 **The live configuration.** The team's findings of 9 December 2026, read from zone B: the TSPA's
 configuration is the ConfigMap `trust-framework-administration-authority` in `ztd-train`, key
-`SPRING_APPLICATION_JSON`, which the pod reads only at start. Two settings differ between the
-ConfigMap and the values of the release (revision 5), both patched by hand in the ConfigMap. In the
-release's values they are the keys `application.properties.well-known.validity` (missing) and
-`application.properties.request.get.mapping` (`http://localhost:16003/tspa-service/tspa/v1/`). In the
-ConfigMap's JSON they are what the check below reads, `"well-known".validity` (`P30D`) and
-`request.get.mapping` (`https://tspa.facis.cloud/tspa-service/tspa/v1/`); how the chart maps the one onto
-the other is not stated in the repository or in the team's findings. A values upgrade with only `validity` would put the list's address back to
-localhost. To the decision's key the findings therefore add the second one: both are set in the same
-upgrade.
+`SPRING_APPLICATION_JSON`, which the pod reads only at start. Read from zone B on 9 December 2026,
+after the upgrade below: the release `tspa` is at revision 6, and its values and the ConfigMap's JSON
+hold the same two settings, the keys `application.properties.well-known.validity` (`P30D`) and
+`application.properties.request.get.mapping` (`https://tspa.facis.cloud/tspa-service/tspa/v1/`) in
+the values, `"well-known".validity` and `request.get.mapping` in the JSON, which the check below
+reads; the ConfigMap's only field manager is `helm`, which owns `data.SPRING_APPLICATION_JSON`.
+Before it, at revision 5, both settings had been patched by hand in the ConfigMap, and the release's
+values lacked `validity` and held `http://localhost:16003/tspa-service/tspa/v1/` as
+`request.get.mapping` (the team's findings of 9 December 2026). A values upgrade with only `validity`
+would have put the list's address back to localhost, so to the decision's key the findings added the
+second one: both were set in the same upgrade. How the chart maps the values onto the JSON is not
+stated in the repository.
 
 **Precondition.** The new TSPA image not started yet on zone B; kubectl's current context is zone B's
 (`kubectl config current-context`): the `helm` and `kubectl` lines below carry no `--kube-context` or
 `--context`.
 
-**Command.** A proposal of the team's findings of 9 December 2026, **not run on a zone, not even as a
-dry run**; who runs it is still to be agreed. A values-only upgrade of the release `tspa` that sets both
-keys:
+**Command.** A values-only upgrade of the release `tspa` that sets both keys, recorded here as what
+ran; the window does not run it again. The team's findings of 9 December 2026: it ran on zone B on
+9 December 2026 with the command below, a server dry run at 20:17 UTC, then the upgrade at 21:32 UTC:
 
 ```bash
 helm upgrade tspa <chart tspa-service-0.2.1> -n ztd-train --reset-then-reuse-values --set-string application.properties.well-known.validity=P30D --set-string application.properties.request.get.mapping=https://tspa.facis.cloud/tspa-service/tspa/v1/ --force-conflicts
 ```
 
-The team rendered it locally: the ConfigMap equal to the live one, the Deployment unchanged. The chart
+Before that the team had rendered it locally: the ConfigMap equal to the live one, the Deployment
+unchanged. Read from zone B on 9 December 2026 at 21:49 UTC: `helm history` shows revision 6
+`deployed` (chart `tspa-service-0.2.1`, updated 2026-12-09 21:31:53 UTC, "Upgrade complete") and
+revision 5 superseded; the release's values and the ConfigMap hold both keys; `helm` is the
+ConfigMap's only field manager (operation Apply, 2026-12-09T21:32:06Z); the team's findings of
+9 December 2026 name `kubectl-patch` as a field manager before the upgrade. The pod of the Deployment
+`tspa-service` is the one started on 2 December 2026 at 22:48:49 UTC, ready, 0 restarts, and no
+ReplicaSet was created after 2 December: the upgrade rolled nothing out, and the image is still
+`tspa:candidate-2c34b1e72933`, so the new TSPA image has not started. The dry
+run leaves no trace on the cluster; it rests on the team's findings. The chart
 is not in the repository; `<chart tspa-service-0.2.1>` stands for it. The evidence records
 name a release `tspa` in `ztd-train` on zone B, chart `tspa-service-0.2.1` and the Deployment
 `tspa-service` (lines 5 and 8 of `docs/evidences/trust-list-zone-b-2026-11-24/live-records.txt`, in
@@ -967,7 +981,9 @@ release-candidate rollout record of 4 Dec 2026 left `tspa` out because its Confi
 by hand and conflicted with the stored manifest
 ([rc2-zone-rollout-2026-12-04](../evidences/rc2-zone-rollout-2026-12-04/README.md)).
 
-**Check.** Before the new image starts, the check of the team's findings of 9 December 2026:
+**Check.** Before the new image starts, the check of the team's findings of 9 December 2026, which
+confirms that the setting is still there; read from zone B on 9 December 2026, after the upgrade, it
+printed `"P30D"` and `"https://tspa.facis.cloud/tspa-service/tspa/v1/"`:
 
 ```bash
 kubectl -n ztd-train get configmap trust-framework-administration-authority -o jsonpath='{.data.SPRING_APPLICATION_JSON}' | jq '."well-known".validity, .request.get.mapping'
@@ -1015,9 +1031,8 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - The upgrade of `ztd-openbao` on zone A and the administrator's step it waits for, which the
   repository places in zone A's window: who runs the step, and where in this window; this page does
   not include either.
-- Who runs the TSPA upgrade; the proposed upgrade of the team's findings has not been run on a zone,
-  not even as a dry run. The TSPA chart, which is not in the repository; a rollback of the TSPA
-  setting; its place relative to steps 1 to 5.
+- The TSPA chart, which is not in the repository; a rollback of the TSPA setting; where the new
+  TSPA image starts relative to steps 1 to 5.
 - An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
   `zone-policy` for their mesh side, is stated); the order between the zones at S0.
 - **OPEN:** zone B's fixed attested-ingress address (`ingress.service.loadBalancerIP` at S2): who
