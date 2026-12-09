@@ -831,7 +831,7 @@ jobs:
                       sys.exit(f"ztd-openbao render ({zone}): the {name} pod runs as ServiceAccount {sa}, not {accounts[name]}")
               print(f"ztd-openbao render ({zone}): the server and both jobs carry the identity label, each with its own ServiceAccount, and none is held to a node")
           PY
-          # What the zone file states for the store reaches the release: zone A's two roles and their
+          # What the zone file states for the store reaches the release: zone A's roles and their
           # signing keys, and the server's binding for token reviews. A dropped zone fact would
           # still render, with nothing of this.
           python3 - "$RUNNER_TEMP/render-zone-a/ztd-openbao.yaml" deployment/helm/ztd/zones/zone-a.yaml <<'PY'

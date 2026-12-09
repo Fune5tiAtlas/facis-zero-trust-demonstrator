@@ -24,7 +24,7 @@ database:
   # architecture denies). Empty means the release namespace. With networkPolicy.enabled, the egress
   # lane to it is rendered from podSelector and port.
   namespace: ""
-  podSelector: {}   # e.g. {app.kubernetes.io/name: verification-postgres}
+  podSelector: {}   # e.g. {app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance: verification-postgres}
   port: 5432
 
 # OpenBao: the outcome key lives in transit and never leaves it. With auth.method token the token
