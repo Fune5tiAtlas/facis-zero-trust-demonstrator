@@ -142,7 +142,8 @@ func TestIssueBindsACredentialToTheGivenKey(t *testing.T) {
 			trusted[issuer][k.Kid] = pub
 		}
 	}
-	now := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	// issue refuses a credential already expired, so the clock is the real one (to the second, as --now is).
+	now := time.Now().UTC().Truncate(time.Second)
 	issueTo := func(extra ...string) sdjwt.Verified {
 		t.Helper()
 		var stderr bytes.Buffer
