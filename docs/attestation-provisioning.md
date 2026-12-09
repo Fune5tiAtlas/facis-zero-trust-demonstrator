@@ -245,7 +245,10 @@ new material without the other, which would leave one of them on the old. `cmcd`
 every report, so a running attester must not be left with new material: run on its own, the step
 restarts an attester that is already there. A change of measurements also changes what the gateway
 checks at startup, which is part of the gateway's release, so the command for a new release is the
-`install` below, not the step alone.
+`install` below, not the step alone. On zones A and B the gateway's part of it is an install of
+`ztd-atls-gateway` alone from the window copy of the zone file
+([OSC, the attested channel between the zones](environments/osc.md#the-attested-channel-between-the-zones),
+"How the values given at install reach the installer").
 
 Without `ATTESTATION_MATERIAL`, `install` takes the material already in the zone as it is and does
 not verify it again. It says what the Secret records (zone, signing time, end of validity) and
@@ -260,6 +263,10 @@ mkdir material && for a in attestation-*.tar.gz; do tar -xzf "$a" -C material; d
 ZONE_VALUES=<zone file> KUBE_CONTEXT=<context> ATTESTATION_MATERIAL="$PWD/material" \
   scripts/install-zone/install.sh install ztd-estserver ztd-cmcd ztd-atls-gateway
 ```
+
+Zones A and B's committed zone files do not install the gateway (`atlsGateway.install: false`): there
+the command names `ztd-estserver ztd-cmcd` only ([OSC, B → A on the zones](environments/osc.md#b-a-on-the-zones),
+"S0's command").
 
 Verifying needs Go, with which the installer builds `attestation-provision` from the repository, or
 `ATTESTATION_PROVISION` naming one already built.

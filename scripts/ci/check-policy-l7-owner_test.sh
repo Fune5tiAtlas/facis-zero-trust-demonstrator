@@ -829,8 +829,8 @@ PY
 expect "a zone file whose attested egress admits a caller besides the zone gateway fails, naming it" 1 \
   'FAIL .*zone-b.yaml: atlsGateway.values.egress.callers admits ztd-backend .*not the zone gateway ztd-connector-gateway alone' \
   "$work/zone-caller/zone-b.yaml"
-# The same with the egress off (enabled: false, as a zone file can keep it) still fails, naming it: the
-# callers are checked whether or not the egress is enabled.
+# The same with the egress off (enabled: false, as zone B's file keeps it until a window copy turns it on)
+# still fails, naming it: the callers are checked whether or not the egress is enabled.
 python3 - "$root/deployment/helm/ztd/zones/zone-b.yaml" "$work/zone-caller/off.yaml" <<'PY'
 import sys, yaml
 zone = yaml.safe_load(open(sys.argv[1]))

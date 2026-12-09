@@ -846,7 +846,7 @@ compositions=()
 # zone_callers <label> <zone file>: the attested gateway's egress in a zone file (atlsGateway.values, rendered
 # by the zone only once installed) admits the Connector's zone gateway alone, ztd-connector-gateway, the one
 # channel gateway of a zone (docs/environments/osc.md), whether or not the egress or the release is enabled
-# in the file: one FAIL line per other caller row; exit 1 on one.
+# in the file (a window copy of the file turns them on): one FAIL line per other caller row; exit 1 on one.
 zone_callers() {
   python3 - "$@" <<'PY'
 import sys, yaml
