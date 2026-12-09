@@ -19,7 +19,7 @@ and is declared as such in [Specification changes](specifications.md#readings-an
 | `.github/workflows/sbom.yml` | schedule, release, manual, `candidate/**` push | Generates, checks and signs a CycloneDX SBOM for every release that lacks a verifying one, and attaches both |
 | `.github/workflows/docs.yml` | push to `main` affecting `docs/`, manual | Builds the MkDocs site and publishes it to the `gh-pages` branch |
 | `.github/workflows/workflow-hygiene.yml` | every pull request, manual | Fails the pull request when an action is not pinned to a commit or a token scope is too wide |
-| `.github/workflows/ci.yml` | every pull request, push to `main`, published release, manual | Go lint and tests, image build with the Linux assertion and a Trivy scan, chart lint and dry-run render, the release set check, the admission catalogue and the admission reconciler each on a kind cluster (see [Admission reconciler](#admission-reconciler)), the policy package against a local registry (see [Policy package](#policy-package)); on a release published by hand, the chart gate once more and the chart packaging and publication (see [Chart release](#chart-release)) |
+| `.github/workflows/ci.yml` | every pull request, push to `main`, published release, manual | Go lint and tests, image build with the Linux assertion and a Trivy scan, chart lint and dry-run render, the release set check, the admission catalogue and the admission reconciler each on a kind cluster (see [Admission reconciler](#admission-reconciler)), the policy package against a local registry (see [Policy package](#policy-package)), the pipeline's own refusals made to happen (see [Pipeline gates](#pipeline-gates)); on a release published by hand, the chart gate once more and the chart packaging and publication (see [Chart release](#chart-release)) |
 | `.github/workflows/policy-publish.yml` | push to `main` touching the admission catalogue, manual | Packages the admission policy catalogue as one OCI artefact, pushes it to the policy registry, signs it by digest with the interim key and verifies the signature (see [Policy package](#policy-package)) |
 | `.github/workflows/release.yml` | manual, push to a `candidate/**` branch, push of a tag `v*` | Release candidate: the chart gate (see [Chart gate](#chart-gate)), then builds, pushes, signs and attests every image by digest and verifies each one (see [Image signing](#image-signing)), and, with a metadata key source set, signs each zone's attestation reference metadata before any image is built (see [Key source](#key-source)); beside it the secrets baseline (see [Secrets](secrets.md#the-baseline-proof-tdr-bdd-08)). On a tag, the release: the charts packaged at the tag's version, the repository SBOM signed, the BDD suite run, and the GitHub release created with every artefact and the notes that list each one with its digest (see [Release](#release)) |
 | `.github/workflows/deploy-ionos.yml` | a successful run of `release.yml` for a tag `v*`, manual with a release tag | Verifies the release manifest and the ORCE image signature against the committed key, deploys the ORCE chart from the release to the IONOS cluster with `helm upgrade --install --rollback-on-failure` and the namespaced deployer of the environment `ionos` (deployment branch `main` only, no required reviewers), then checks the rollout, the running digest and HTTPS on the host; off until `IONOS_DEPLOY_ENABLED` is `true` (see [IONOS](environments/ionos.md#deploying-from-the-pipeline)) |
@@ -45,7 +45,8 @@ and nobody hand-rolls their own:
 |---|---|---|
 | `Go tests` | Calls the shared `go-test.yml`, which runs the tests of every Go module it finds | yes |
 | `Go lint` | `golangci-lint run --config .golangci.yml ./...`, with a pinned golangci-lint built by the Go version `go.mod` names. `.golangci.yml` adds `depguard` to the standard linters: only `internal/atls` may import the CMC attested-TLS library, and the test-only `internal/atls/atlstest` may not be imported from non-test code | yes |
-| `Image build and scan` | Builds each context under `deployment/docker/` for `linux/amd64`, asserts the built image's OS, then scans it with Trivy for HIGH and CRITICAL vulnerabilities | yes |
+| `Image build and scan` | Builds each context under `deployment/docker/` for `linux/amd64`, asserts the built image's OS, then scans it with Trivy for HIGH and CRITICAL vulnerabilities (`scripts/ci/scan-image.sh`, which honours a valid [scan exception](#image-scan-exceptions) and refuses an expired or malformed one) | yes |
+| `Pipeline gates` | `scripts/verify-pipeline-gates/verify.sh`: makes the scan gate and the deploy pipeline's image signature check refuse what they must, and checks that both workflows call them — see [Pipeline gates](#pipeline-gates) | yes |
 | `Chart lint and render` | `scripts/ci/check-charts.sh`: `helm lint` and a `helm template` render of every chart under `deployment/helm/` and `features/fixtures/charts/`, dependencies built from `Chart.lock` and their archives checked against the sha256 committed in the chart's `dependencies.sha256` (`scripts/ci/verify-chart-dependencies.sh`; the archive of a `file://` dependency, packaged from the checkout, has no stable digest and is exempt); then `scripts/ci/check-charts_test.sh`, the cases that hold the script to refusing a package when a chart fails. Two checks then read the policies the umbrella, `zone-policy` and `ztd-openbao` render with every shipped zone file and the CI zone file (render path `scripts/ci/render-zones.sh`), each with its test: `scripts/ci/check-policy-addresses.sh`, no IP address in a policy (ZT-25) other than the Connector gateway's two declared hops outside the mesh (egress to the peer zone's entry, the entry's public ingress), also over every other chart rendered with its `ci/values.yaml` and each `ci/<variant>-values.yaml`, and `scripts/ci/check-policy-l7-owner.sh`, no Cilium policy with a port field that sends traffic to Cilium's L7 proxy (an `http`, `kafka`, `l7` or `l7proto` rule, `listener`, `serverNames`, `terminatingTLS`, `originatingTLS`), no Cilium Envoy configuration, and every rendered allow-matrix policy carrying its single L7 owner `ztd.facis.io/l7-owner`, and every Connector route policy of `deployment/helm/connector-gateway` the owner of its hop (SRS 2.3.3, Table 4; ADR-0009) | yes |
 | `Release set` | `scripts/supplychain/release-set_test.sh`: the cases that hold the release's set check to refusing a set with a piece missing or at another version, and to listing every artefact with its digest — see [Release](#release) | yes |
 | `Release charts` | On a release published by hand only, once every other gate job of the workflow has passed: runs the chart gate with its server dry-run on a disposable cluster, packages the charts under `deployment/helm/` at the release version, attaches them to the release with their checksums and, when a registry is configured, pushes them as OCI chart artefacts — see [Chart release](#chart-release). A release the release workflow creates carries its charts already | yes — a release whose gates fail ships no chart |
@@ -685,9 +686,14 @@ admission label are never counted as outside admission, whatever the job passes.
 
 Every image is scanned and a HIGH or CRITICAL finding fails the build. When a finding sits in an
 upstream component that this project cannot fix in its own layer, a `scan-exception.json` next to
-the image's Dockerfile may exclude named paths from the gate. It must carry an expiry date, the
-reason and the tracking of the upstream fix; the job prints it into the run summary and fails the
-build once it has expired. The ORCE image carries one for the upstream ORCE runtime and kubectl, expiring 31 December 2026;
+the image's Dockerfile may exclude named paths from the gate. It is one JSON object that must carry
+an expiry date (`expires`, a real date as `YYYY-MM-DD`, its last valid day in UTC), the reason and the
+tracking of the upstream fix, and name each excluded path (`skipDirs`, `skipFiles`) as a plain
+absolute path at least two levels deep: no wildcard, comma, double quote, backslash, whitespace,
+control character, `.` or `..` segment, so that an entry is exactly one path and never the root or a
+top-level directory. What a deeper path hides is for the review of the file. The job prints a valid
+exception into the run summary; one that has expired or breaks any of these rules fails the build
+before the scan, with the reason as an error annotation. The ORCE image carries one for the upstream ORCE runtime and kubectl, expiring 31 December 2026;
 the Helm it builds from source is back under the gate. The TSPA image carries one for the
 dependencies of the upstream TRAIN trust-framework manager inside its WAR, expiring the same day; the
 Tomcat it runs on and its operating system packages stay under the gate.
@@ -697,6 +703,48 @@ in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, 
 suppressed. The TCR image (deployment/docker/tcr) states three Spring Framework 6.2.19 CVEs, fixed in open
 source only in Spring Framework 7.0.9 (Spring lists commercial 6.2.20 fixes), `not_affected`, each with the reason the TCR does not reach the code; a version
 change makes the statements stop matching.
+
+## Pipeline gates
+
+The two checks that stop a vulnerable or unsigned image are scripts, so that their refusals can be
+made to happen rather than read off the workflow: `scripts/ci/scan-image.sh`, the scan of
+`Image build and scan`, and `scripts/supplychain/verify-image.sh`, the image signature check of
+`deploy-ionos.yml`. The CI job `Pipeline gates` runs `scripts/verify-pipeline-gates/verify.sh`, which
+checks that both workflows still call them and gives each of them what it must refuse and what it
+must let through, with no secret and no push outside the runner:
+
+| Case | Input | Outcome |
+|---|---|---|
+| `wiring-scan`, `wiring-deploy` | `ci.yml` and `deploy-ionos.yml` | the images job runs the scan gate; the deploy workflow runs the signature check in its verify step, before `Deploy`; nothing in either lets a failure through (`continue-on-error`, a shell or defaults of its own, `set +e`, `set +o`, `\|\| true`, a trap), nor has the images job a condition |
+| `scan-no-exception` | the fixture image (`scripts/verify-pipeline-gates/fixture`: a lodash 4.17.4 manifest under `/opt/vulnerable`, with one CRITICAL and four HIGH findings), no exception | refused by the scan, a HIGH finding listed |
+| `scan-outside-exception` | the same, with a valid exception for another path | refused by the scan, a HIGH finding listed |
+| `scan-inside-exception` | the same, with a valid exception for `/opt/vulnerable` | scanned and accepted |
+| `scan-expires-today` | the same, the exception on its last day | scanned and accepted |
+| `scan-expired` | the same, the exception expired yesterday | refused before the scan |
+| `scan-no-expiry`, `scan-malformed-expiry`, `scan-impossible-expiry` | the same, without `expires`, with a date not `YYYY-MM-DD`, or with a date that does not exist | refused before the scan |
+| `scan-no-reason` | the same, without a reason | refused before the scan |
+| `scan-entry-injection`, `scan-entry-whole-image`, `scan-entry-comma`, `scan-entry-top-level` | an excluded path carrying scanner arguments on new lines, the wildcard `**`, a path with a comma (which the scanner splits in two), or an excluded file that is a top-level directory | refused before the scan |
+| `sig-by-tag`, `sig-missing-key` | an image named by tag, or a key file that does not exist | refused, cosign never called |
+| `sig-unsigned` | an unsigned image, the committed interim key | refused: no signature |
+| `sig-other-key` | an image signed with a key made for the run, the interim key | refused: no matching signature |
+| `sig-signed` | the same image, the run's public key | accepted |
+
+A refusal counts only when the gate exits non-zero with its own reason in the output, so a broken
+run is never taken for a refusal; an acceptance counts only when the scan or cosign really ran, and
+a run that did not reach every case fails. The images go to a throwaway `registry:2` on the loopback;
+the job keeps the evidence (`verdict.txt`, each case's output and exception) as the artifact
+`pipeline-gates`, and `Release charts` waits for it. The signature refusals are those of the deploy
+pipeline's check; the release's own signing and verification are described in
+[Image signing](#image-signing), and admission's in [Admission reconciler](#admission-reconciler).
+
+To run it locally, with bash 4.4 or later, docker, git, jq, curl, python3 and the pinned cosign
+(`COSIGN_VERSION` in `scripts/tools/pins.env`; `COSIGN` names its binary). `TRIVY_DB_REPOSITORY` names
+another repository of Trivy's database, such as `ghcr.io/aquasecurity/trivy-db:2`, when the default
+one is slow from the workstation:
+
+```bash
+ZTD_EVIDENCE_DIR=$(mktemp -d) scripts/verify-pipeline-gates/verify.sh
+```
 
 ## Repository protection and least privilege
 
