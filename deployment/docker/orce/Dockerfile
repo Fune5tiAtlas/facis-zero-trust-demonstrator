@@ -93,8 +93,14 @@ COPY scripts/lifecycle.sh /opt/ztd/scripts/lifecycle.sh
 # it needs bash, curl, jq, python3 and sha256sum, all in the upstream image.
 COPY scripts/train-publish/publish.sh scripts/train-publish/entry.tmpl.json /opt/ztd/scripts/train-publish/
 COPY features/fixtures/charts/lifecycle-fixture/ /opt/ztd/charts/lifecycle-fixture/
+# The tamper scenario hook (docs/scenarios.md, "Tamper"): its node behind POST /scenario/tamper, the
+# worker the node runs once the viewer's operator role is checked, and the worker's kubectl probe.
+# The worker writes through the publisher above and needs nothing the lifecycle script does not.
+COPY ui/nodes/ztd-scenario-tamper/ /data/nodes/ztd-scenario-tamper/
+COPY scripts/scenario-tamper/tamper.sh scripts/scenario-tamper/probe-kubectl.sh /opt/ztd/scripts/scenario-tamper/
 
-RUN chown -R node-red:node-red /data && chmod 0755 /opt/ztd/scripts/lifecycle.sh /opt/ztd/scripts/train-publish/publish.sh
+RUN chown -R node-red:node-red /data && chmod 0755 /opt/ztd/scripts/lifecycle.sh /opt/ztd/scripts/train-publish/publish.sh \
+      /opt/ztd/scripts/scenario-tamper/tamper.sh /opt/ztd/scripts/scenario-tamper/probe-kubectl.sh
 
 # Flatten: deleting files in a layer leaves them readable in the layers below, and the upstream
 # layers carry the demo flows' live credential. Only the cleaned filesystem is shipped.
