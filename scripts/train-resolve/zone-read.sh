@@ -9,8 +9,8 @@
 # Cases, each one verification (a fresh verifier per case, so no case answers from another's cache):
 #   accepted      the peer's gateway identity with the recorded measurement: accepted, then a second
 #                 verification from the cache
-#   mismatch      the same identity with this zone's own gateway measurement (a published value, of the
-#                 other gateway): CHAN-MEASUREMENT-MISMATCH
+#   mismatch      the same identity with a value that is not the peer's published one (the sha256 of a
+#                 fixed label, checked to differ from the peer's record): CHAN-MEASUREMENT-MISMATCH
 #   no-digest     the same identity without a measurement: CHAN-MEASUREMENT-MISMATCH
 #   unpublished   an identity in the peer's zone that TRAIN has no entry for: CHAN-MEASUREMENT-UNPUBLISHED
 #   unknown-zone  a gateway identity in a zone TRAIN has no pointer for: CHAN-ZONE-UNKNOWN
@@ -25,7 +25,8 @@
 # Environment: KUBE_CONTEXT (required; KUBECONFIG as usual), ZONE (this zone, a or b; the peer is the
 # other), FRAMEWORK (default trust.facis.cloud), TCR_NAMESPACE (default ztd-mgmt), TCR_DEPLOYMENT
 # (default ztd-tcr), TCR_PORT (default 8087). Writes into --out: probe.jsonl (every record),
-# verdict.txt (one PASS or FAIL line per check), environment.json. Needs kubectl, go, jq, curl.
+# verdict.txt (one PASS or FAIL line per check), environment.json. Needs kubectl, go, jq, curl,
+# openssl.
 # Exit status: the number of failed checks.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -49,11 +50,14 @@ deploy=${TCR_DEPLOYMENT:-ztd-tcr}
 port=${TCR_PORT:-8087}
 records=$root/deployment/train/measurements/$framework
 peer_record=$records/zone-$peer/atls-gateway.json
-own_record=$records/zone-$ZONE/atls-gateway.json
-for f in "$peer_record" "$own_record"; do [ -f "$f" ] || { echo "zone-read: no measurement record $f" >&2; exit 1; }; done
+[ -f "$peer_record" ] || { echo "zone-read: no measurement record $peer_record" >&2; exit 1; }
 peer_id=$(jq -er .serviceTypeIdentifier "$peer_record")
 peer_digest=$(jq -er .measurement.value "$peer_record")
-own_digest=$(jq -er .measurement.value "$own_record")
+# The mismatch case's value: not this zone's record, which equals the peer's (both zones pin one image),
+# but the sha256 of a fixed label, checked to differ from the peer's.
+other_digest=$(printf 'another gateway' | openssl dgst -sha256 -r | cut -d' ' -f1)
+[[ $other_digest =~ ^[0-9a-f]{64}$ ]] && [ "$other_digest" != "$peer_digest" ] \
+  || { echo "zone-read: the mismatch value ($other_digest) is not a digest other than the peer's ($peer_digest)" >&2; exit 1; }
 peer_domain=${peer_id#spiffe://}; peer_domain=${peer_domain%%/*}
 
 mkdir -p "$out"
@@ -102,8 +106,8 @@ probe accepted "$peer_id" "$peer_digest" -repeat 2
 verdict "zone $ZONE reads zone $peer's gateway ($peer_id) with the recorded measurement: accepted" accepted \
   '.[0].outcome == "accepted" and .[0].fromCache == false and .[0].expectedCount >= 1 and (.[0].entryUUID | length) > 0'
 verdict "  the second verification is served from the verifier's cache" accepted '.[1].outcome == "accepted" and .[1].fromCache == true'
-probe mismatch "$peer_id" "$own_digest"
-verdict "zone $ZONE's own gateway measurement presented as zone $peer's: CHAN-MEASUREMENT-MISMATCH" mismatch '.[0].outcome == "refused" and .[0].code == "CHAN-MEASUREMENT-MISMATCH"'
+probe mismatch "$peer_id" "$other_digest"
+verdict "a value other than zone $peer's recorded measurement presented as zone $peer's: CHAN-MEASUREMENT-MISMATCH" mismatch '.[0].outcome == "refused" and .[0].code == "CHAN-MEASUREMENT-MISMATCH"'
 probe no-digest "$peer_id" ""
 verdict "zone $peer's gateway without a measurement: CHAN-MEASUREMENT-MISMATCH" no-digest '.[0].outcome == "refused" and .[0].code == "CHAN-MEASUREMENT-MISMATCH"'
 probe unpublished "spiffe://$peer_domain/not-published" "$peer_digest"
