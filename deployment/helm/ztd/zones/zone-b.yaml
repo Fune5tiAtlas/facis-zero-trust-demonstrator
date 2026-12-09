@@ -23,8 +23,16 @@ mesh:
   mode: sidecar
   # ztd-m3-b's workloads run the project's proxy runtime (built from this repository, signed), not
   # istiod's proxyv2; zone-policy admits it in that namespace only (live since the M3 guard path).
+  # Pinned 2026-12-09: the candidate build of commit 01036c16 (its revision label), built and signed
+  # with the interim key by the Release workflow's run on that commit (tag candidate-01036c162fe7), a
+  # single linux/amd64 image on Istio proxyv2 1.31.5 with the glibc and D-Bus security updates of
+  # deployment/docker/proxy-runtime (libc6 and libc-bin 2.39-0ubuntu8.13, libdbus-1-3
+  # 1.14.10-4ubuntu4.2, as its dpkg status and its signed SBOM give them). It replaces the 1.31.4
+  # runtime of 4 December. The pin does not make the injector write it: the injector's manual change
+  # and the namespace's restart are steps on the zone (scripts/install-zone/README.md, "A namespace
+  # with its own proxy runtime").
   namespaceProxyImages:
-    ztd-m3-b: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/proxy-runtime@sha256:9ea7d6ae10dc76e3d07b4e89b763e8401c363c2d84b58697218cbb514ba5abe4
+    ztd-m3-b: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/proxy-runtime@sha256:7686c8cb78cf18fb0ddaacd5525aaa8bfda60db78dc42b34c59cdec31d2a2910
 
 # kubectl -n kube-system get ds cilium: Cilium 1.19.6, installed and upgraded by the provider, with
 # cni-exclusive=false already set and tunnel routing over VXLAN (kubectl -n kube-system get cm
