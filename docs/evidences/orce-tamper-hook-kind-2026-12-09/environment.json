@@ -1,0 +1,26 @@
+{
+  "proof": "train-tamper-hook",
+  "started": "2026-12-09T14:30:00Z",
+  "ended": "2026-12-09T14:34:38Z",
+  "commit": "36b8e41a65a31a78cd3c56d3a60408f2b8d0bb70",
+  "dirty": false,
+  "orce_image": "sha256:d32b5830e5d7325a7607306972a90834135c8b26b91da6440701d3eb2f5ac038",
+  "framework": "train-tamper.kind.local",
+  "gateway_cache_seconds": 10,
+  "hook_cache_wait_seconds": 12,
+  "zones_cache_seconds": 300,
+  "lease_quiet_seconds": 90,
+  "tamper_called": "2026-12-09T14:32:09Z",
+  "kept_run": {
+    "kubernetes": "v1.35.8",
+    "kind_node_image": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
+    "platform": "linux/arm64",
+    "images": {
+      "atls-gateway": "sha256:03871ced5c6838f58797dbc156752e04f37058d046f83aea503b1d740e5dee63",
+      "cmcd": "sha256:b1434c184df566971e24325cb5f82997f0df8bd03fa1ba8de621e3cb09d99e51",
+      "estserver": "sha256:22aad4f01bed1055d1c9450d2d2b094860f49fb63b2af5aec54a0fe21fca0687"
+    },
+    "commit": "36b8e41a65a31a78cd3c56d3a60408f2b8d0bb70"
+  },
+  "failures": 0
+}

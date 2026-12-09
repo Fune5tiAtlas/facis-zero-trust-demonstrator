@@ -1,0 +1,69 @@
+## bad input: refused before anything is read
+PASS  an uppercase measurement: 400
+PASS  a 63-character measurement: 400
+PASS  gateway-a is not in the allowed list: 400
+PASS  no operator name: 400
+PASS  a requestId with a space: 400
+PASS  an unknown action: 400
+PASS  an unknown argument: 400
+## missing configuration: 503, nothing read
+PASS  without a probe the hook does not act: 503
+PASS  without the TSPA address: 503
+PASS  without the gateway's measurement record: 503
+PASS  a cache window that is not a number: 503
+## the baseline: 409 before anything changes
+PASS  no published value: 409
+PASS  the refusal is recorded with the operator, the input and the baseline it found
+PASS  two published values (a rollout): 409
+PASS  the refusal names the rollout
+PASS  one value, but not the gateway's record: 409
+PASS  the verifier refuses the running gateway under the published value: 409
+PASS  the refusal carries the verifier's record
+PASS  the verifier recorded nothing for the gateway: 409
+PASS  a probe that could not run is the hook's fault, not a refusing verifier: 503
+PASS  the refusal says what the probe said
+PASS  a measurement already in the published set: 400
+PASS  the set is still the baseline alone
+## an accepted tamper
+PASS  status before: no lock
+PASS  accepted: exit 0, status 200
+PASS  the steps in the contract's order
+PASS  the whole set is the given measurement, read back from the public list
+PASS  the result carries the baseline it replaced
+PASS  without TAMPER_LEASE the result says no other writer is excluded
+PASS  the call is recorded: operator, input, baseline, outcome, read-back
+PASS  status: locked, by whom, ready
+PASS  the verifier now refuses the gateway
+## a second tamper before the restore
+PASS  refused 409 with the holder, nothing written, the first tamper's lock kept
+## the restore
+PASS  restored: exit 0, the baseline alone in the public list
+PASS  the steps: publish, cache window, then the verifier's positive check
+PASS  the verifier accepted the gateway under the baseline
+PASS  the lock is gone and the run is archived
+PASS  a restore with nothing recorded: ok, nothing written
+## a restore over an entry someone else changed
+PASS  refused 409, the entry left as it is, the lock kept as restore-failed
+## a restore the verifier does not confirm blocks
+PASS  the baseline is there but the gateway is not accepted: 502, the lock kept
+PASS  a probe that could not run does not confirm the restore either: 502, the lock kept, no write
+PASS  it says the probe could not run
+PASS  the next restore finds the baseline, writes nothing and succeeds
+PASS  the lock is gone
+## a restore beside a tamper that is still at work
+PASS  refused 409 while the tamper waits out its cache window; the tampered value stays
+PASS  once the tamper has ended the restore goes through
+PASS  a restore whose process is gone does not block the next one
+## the trust-list writer's Lease
+PASS  a Lease without a holder is taken at once, for the scenario's length
+PASS  the restore takes the Lease again from a live writer, waits the quiet period, then writes
+PASS  the Lease is released after the restore: no holder
+PASS  a swap that loses to a renewal is tried again on the new version, never forced
+PASS  restored and released
+PASS  an expired holder is replaced without the quiet period
+PASS  a Lease that cannot be read: 502, nothing written, no lock
+PASS  a Lease name without its namespace: 503
+## nothing secret in any output
+PASS  no secret and no token in stdout, stderr or the state directory
+
+all checks passed
