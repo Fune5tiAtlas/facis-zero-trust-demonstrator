@@ -108,7 +108,7 @@ from the pinned image, copied from the registry by its digest with the pinned `o
 `docker save`: from Docker's classic image store it names a manifest of its own, which the
 measurement refuses) and measured as root; `--out DIR` keeps each stage's output.
 `attestation-provision/check-measurement_test.sh` holds the check to its cases on zone files it
-writes itself, with stand-ins for `oras`. See
+writes itself, with stand-ins for `oras`, `attestation-provision`, `sudo` and a docker that does not answer. See
 [docs/attestation-provisioning.md](../docs/attestation-provisioning.md), "The rootfs digest and the
 pinned image".
 

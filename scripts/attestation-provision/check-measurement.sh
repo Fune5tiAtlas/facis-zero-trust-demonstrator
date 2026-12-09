@@ -20,10 +20,12 @@
 # layout's index.json names the pinned digest), tarred, and given to `attestation-provision rootfs`,
 # run as root (sudo -n when the caller is not root), which checks every link from the digest to the
 # layers; the value must be what that prints, and the check fails when the image cannot be measured,
-# oras included when it is missing. The image does not go through docker: `docker save` from Docker's
-# classic image store (the one GitHub's hosted runners use) writes an index.json naming a manifest it
-# generates for uncompressed layers, not the registry's, and the command rightly refuses it. This
-# ties the published value to the image; nothing measures the running container (ADR-0011).
+# oras included when it is missing. The image does not go through docker: `docker save` from a
+# Docker 28.0.4 daemon with its default (classic) image store writes an index.json naming a manifest it
+# generates for uncompressed layers, not the registry's, and the command rightly refuses it; GitHub's
+# runner image lists Docker 28.0.4, and which store the runner's daemon uses is what the facts line
+# below shows. This ties the published value to the image; nothing measures the running container
+# (ADR-0011).
 #
 # Not checked: deployment/helm/atls-gateway/ci/values.yaml, which renders the chart alone with a
 # placeholder image (sha256:000...) and is never installed.
@@ -31,10 +33,11 @@
 # Each stage of a measurement (copy, archive, rootfs) keeps its own output: its standard error is
 # printed, each line prefixed with the zone and the stage, whether it succeeds or not, and its
 # standard output too when it fails. Before the first measurement the check prints the oras version
-# and, when docker answers, the docker client and server versions and the daemon's storage driver and
-# driver status (the containerd image store shows there as io.containerd.snapshotter.v1), so a run
-# says which store a `docker save` would have come from; after each copy, the archive's size, the manifests its index.json names with their media types, and
-# whether it names the pinned digest. Nothing else from the environment is printed.
+# and, when docker answers within a few seconds (docker_budget; otherwise it says docker did not
+# answer), the docker client and server versions and the daemon's storage driver and driver status
+# (the containerd image store shows there as io.containerd.snapshotter.v1), so a run says which store
+# a `docker save` would have come from; after each copy, the archive's size, the manifests its
+# index.json names with their media types, and whether it names the pinned digest. Nothing else from the environment is printed.
 #
 # Usage: check-measurement.sh [--root DIR] [--provision BIN] [--out DIR]
 #   --root DIR       read the three files of each zone under DIR (default: this repository)
@@ -141,10 +144,14 @@ prefixed() { local line; while IFS= read -r line || [ -n "$line" ]; do note "$1:
 
 # tool_facts: the oras version and the local docker's, once per run (called outside the $(...) of a
 # measurement, so that the flag holds). A missing oras is said here; the copy then fails. docker is
-# only described: a docker that is missing or does not answer changes nothing.
+# only described: a docker that is missing or does not answer changes nothing. Its two probes share
+# one budget of docker_budget seconds, each run under timeout (which also kills what the probe
+# started); without timeout on the path docker is not probed at all, so a daemon that does not answer
+# never holds up the check.
+docker_budget=5
 tool_facts_done=false
 tool_facts() {
-	local facts
+	local version info status=0 start left
 	$tool_facts_done && return 0
 	tool_facts_done=true
 	if ! command -v "${oras%% *}" >/dev/null 2>&1; then
@@ -152,14 +159,28 @@ tool_facts() {
 	else
 		note "oras: $($oras version 2>&1 | head -n 1 || true)"
 	fi
-	# shellcheck disable=SC2086 # DOCKER may hold arguments (docker -H ...)
-	if command -v "${docker%% *}" >/dev/null 2>&1 &&
-		facts=$($docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}' 2>/dev/null) &&
-		facts="$facts; $($docker info --format 'storage driver {{.Driver}}, driver status {{json .DriverStatus}}' 2>/dev/null)"; then
-		note "docker (not used for the measurement): $facts"
-	else
+	if ! command -v "${docker%% *}" >/dev/null 2>&1; then
 		note "docker (not used for the measurement): no daemon answers"
+		return 0
+	elif ! command -v timeout >/dev/null 2>&1; then
+		note "docker (not used for the measurement): not probed, no timeout command to bound the probe"
+		return 0
 	fi
+	start=$SECONDS
+	# shellcheck disable=SC2086 # DOCKER may hold arguments (docker -H ...)
+	version=$(timeout -k 1 "$docker_budget" $docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}' 2>/dev/null) || status=$?
+	left=$((docker_budget - (SECONDS - start)))
+	if [ "$status" = 0 ] && [ "$left" -le 0 ]; then
+		status=124
+	elif [ "$status" = 0 ]; then
+		# shellcheck disable=SC2086
+		info=$(timeout -k 1 "$left" $docker info --format 'storage driver {{.Driver}}, driver status {{json .DriverStatus}}' 2>/dev/null) || status=$?
+	fi
+	case $status in
+	0) note "docker (not used for the measurement): $version; $info" ;;
+	124 | 137) note "docker (not used for the measurement): docker did not answer within ${docker_budget}s" ;;
+	*) note "docker (not used for the measurement): no daemon answers" ;;
+	esac
 }
 
 # archive_facts ZONE ARCHIVE DIGEST: the archive's size, the manifests its index.json names, and
