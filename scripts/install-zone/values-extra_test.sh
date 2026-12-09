@@ -2,7 +2,7 @@
 # The installer's install-time values file (install.sh, ZONE_VALUES_EXTRA): a second values file
 # layered over the zone file once, before anything reads it, for the values that exist only on the
 # day of an install (the attested gateway's tlsSecret, trustCaCert, ingress.sourceRanges,
-# egress.peer.address, loadBalancerIP, atlsGateway.install). With zone B's file:
+# egress.enabled, egress.peer.address, loadBalancerIP, atlsGateway.install). With zone B's file:
 #   - unset or empty: every release renders byte for byte as without the variable, nothing is logged;
 #   - set: atlsGateway.install true from the extra file adds ztd-atls-gateway to the plan, the plan
 #     names the extra file, and the gateway's render and the umbrella's values carry every layered

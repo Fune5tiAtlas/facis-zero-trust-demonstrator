@@ -407,14 +407,20 @@ No pod of the release is held to a node, on any zone: the server and both jobs c
 affinity or node selector, and the scheduler places them. The server's volume (`WaitForFirstConsumer`)
 is provisioned when the server first runs. On the participant zones the volume (`csi.onmetal.de`)
 has no node affinity and the zone's nodes share one availability zone, so a server that moves to
-another node finds its volume there. Zone A and zone B as installed on 26 October 2026 still run the
+another node finds its volume there. Zone A and zone B as installed on 26 October 2026 ran the
 server and its jobs on istiod's node, where the installer of that date held them (a pin set while
 the provider's pod network masqueraded pod traffic between nodes). The next install of a zone with
 `scripts/install-zone/install.sh install`, an upgrade of the release, drops that placement: the
 server restarts wherever the scheduler places it, its volume attaches there, and the bootstrap
-unseals it with the stored key, so the store keeps its data. Only a proof run, whose clean slate
-uninstalls the zone, resets the store. Neither has been run on the zones since
-([OSC environment](environments/osc.md#the-secret-store)).
+unseals it with the stored key, so the store keeps its data. Only an uninstall of the release with
+its volume and bootstrap Secret deleted resets the store: a proof run, whose clean slate uninstalls
+the zone, or the store's own [teardown](#teardown). On zone A the release was uninstalled, its claim
+and bootstrap Secret deleted, and installed again by the zone installer from `zone-a.yaml` on
+7 December 2026 ([record](evidences/token-path-zone-a-2026-12-07/README.md)): zone A no longer
+carries that placement, and its store started over then. For zone B the zone files record the
+re-install on its final name on 2 December 2026, but no record in the repository states that
+`ztd-openbao` was installed or upgraded then or since, so whether its server still runs on istiod's
+node is read on the zone ([OSC environment](environments/osc.md#the-secret-store)).
 
 ### After a restart: manual unseal
 
