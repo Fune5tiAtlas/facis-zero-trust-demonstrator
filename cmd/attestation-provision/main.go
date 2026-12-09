@@ -41,8 +41,10 @@
 // the temporary directory ($TMPDIR, default /tmp) and then reaches only through an open handle
 // (which needs /proc); it is removed afterwards. provision.MeasureImage says what it checks and
 // the limit where another user may rename entries of $TMPDIR: run it with a TMPDIR only root can
-// modify. It must run as root. It measures the image, not a
-// running container.
+// modify. It must run as root, on Linux. On macOS the command builds (arm64 and amd64, cross-built
+// and vetted from Linux, never run on a Mac) and refuses rootfs with exit status 1; its other
+// subcommands are not affected. Other systems are not supported and were not checked. It measures
+// the image, not a running container.
 //
 // Exit status: 0 on success; 2 when check obtained a report and it was rejected (verification
 // failed, or its measured values differ from the configuration) or verify read the material and
@@ -100,7 +102,7 @@ func usage() {
 		"       attestation-provision verify --zone FILE --dir DIR --ca FILE...\n"+
 		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]\n"+
 		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA\n"+
-		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX")
+		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX   (Linux only)")
 	os.Exit(1)
 }
 
