@@ -139,7 +139,8 @@ scripts/install-zone/install.sh install
 Some values exist only on the day of an install and do not belong in Git: for the attested gateway,
 the TLS Secret's name (`atlsGateway.values.tlsSecret`), the zones' CA (`trustCaCert`), the peers'
 source ranges (`ingress.sourceRanges`), the peer's entry address (`egress.peer.address`), the
-balancer's address (`ingress.service.loadBalancerIP`) and `atlsGateway.install` itself. Give them in a
+balancer's address (`ingress.service.loadBalancerIP`), the egress itself on zone B at the zone window's
+S10 (`egress.enabled`, with `egress.peer.address`) and `atlsGateway.install` itself. Give them in a
 second file, kept outside the repository, instead of editing a copy of the zone file:
 
 ```bash

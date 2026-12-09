@@ -356,7 +356,10 @@ serves the same charts at 1.31.5, file for file; on 2026-10-06 Istio's Helm repo
 at 1.31.0-rc.0.
 
 **Security floor.** The sidecar release is held outside the affected range of every advisory that
-applies to the zones as they are installed. The floor is set by the Istio security bulletin
+applies to the zones as they are installed, with one approved exception, below. Approved by the project
+lead on 9 December 2026: the zones stay on Istio 1.31.4 until
+[the zone window](environments/zone-window.md#2-istio-1315), with GHSA-r567-vfff-9c27 open on them
+until then. The floor is set by the Istio security bulletin
 [ISTIO-SECURITY-2026-010](https://istio.io/latest/news/security/istio-security-2026-010/) of
 2 December 2026, which affects every 1.31 release before 1.31.5 and is fixed in 1.31.5, the lowest
 acceptable release. One of its seven advisories applies:

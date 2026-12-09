@@ -267,7 +267,8 @@ every report, so a running attester must not be left with new material: run on i
 restarts an attester that is already there. A change of measurements also changes what the gateway
 checks at startup, which is part of the gateway's release, so the command for a new release is the
 `install` below, not the step alone. On zones A and B the gateway's part of it is an install of
-`ztd-atls-gateway` alone from the window copy of the zone file
+`ztd-atls-gateway` alone; the zone window's runbook uses an install-time values file over the
+committed zone file, a window-only copy of the zone file being the fallback if that run fails
 ([OSC, the attested channel between the zones](environments/osc.md#the-attested-channel-between-the-zones),
 "How the values given at install reach the installer").
 
