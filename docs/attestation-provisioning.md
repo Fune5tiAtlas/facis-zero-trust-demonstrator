@@ -33,19 +33,28 @@ Each zone pins its gateway image by digest (`atlsGateway.values.image` in
 `deployment/helm/ztd/zones/<zone>.yaml`). Two tools tie the published rootfs digest to that image.
 
 **The command.** `attestation-provision rootfs --image-archive FILE --digest sha256:HEX` prints the
-root filesystem digest of the image named by the digest:
+root filesystem digest of the image named by the digest. The image is copied from the registry by
+its digest with the pinned `oras` (`scripts/tools/install.sh DIR oras`) and the layout tarred:
 
 ```bash
-docker pull <repository>@sha256:<hex>
-docker save -o gateway.tar <repository>@sha256:<hex>
+oras copy --to-oci-layout <repository>@sha256:<hex> gateway
+tar -C gateway -cf gateway.tar oci-layout index.json blobs
 sudo attestation-provision rootfs --image-archive gateway.tar --digest sha256:<hex>
 ```
 
-The archive must be an OCI image layout whose `index.json` names that digest. That is what
-`docker save` writes with the containerd image store: on Docker 29.8.2 the archive of an image pulled
-by digest holds the registry's manifest under its own digest, and two saves are byte-identical. An
-archive whose `index.json` does not name the digest is refused. Whether a Docker that uses its
-classic image store writes the digest has not been checked. The command then checks each
+The archive must be an OCI image layout whose `index.json` names that digest. `oras copy` keeps the
+registry's manifest and blobs byte for byte, so the layout's `index.json` names the pinned digest
+whatever the image's manifest type (the gateway's is a Docker v2 manifest with gzip layers). An
+archive whose `index.json` does not name the digest is refused, and the message names what it names
+instead. `docker save` from Docker's containerd image store also names the digest (on Docker 29.8.2
+the archive holds the registry's manifest and the same blobs as the `oras` copy, and both give the
+same value), but `docker save` from Docker's classic image store does not: Docker 28 with the
+classic store (`overlay2`; GitHub's `ubuntu-24.04` runner image 20261129.29 has Docker 28.0.4 with it) writes an
+`index.json` that names an OCI manifest it generates for the uncompressed layers it keeps, under a
+digest of its own. That archive holds the image's configuration but neither the registry's manifest
+nor its compressed layers, and the registry's manifest covers the compressed layers, so the pinned
+digest cannot be recomputed from it: it is refused, and the image is never measured from it. The
+command then checks each
 link from the digest to the content: the manifest blob hashes to the digest, the configuration and
 each layer blob hash to the digests the manifest gives, and each uncompressed layer hashes to its
 `diff_id` in the configuration. An archive of another image, or with any blob that does not match,
@@ -90,16 +99,20 @@ gateway image, `rootfs_sha256` and the TRAIN record
 `deployment/train/measurements/trust.facis.cloud/<zone>/atls-gateway.json`. The record must name
 the pinned image, carry the zone file's rootfs digest, and carry the configuration hash and template
 hash that `record` and `render` compute from the zone file. The value is measured from the pinned
-image (pulled by digest, saved, measured as root), and the check fails when it differs or when the
+image (copied from the registry by digest, measured as root), and the check fails when it differs or when the
 image cannot be measured. The mock value passes only with an image digest the script lists as pinned
 before the image was measured, with a `MOCK: <zone> …` line; that list held two digests until the
 zones pinned the first measured gateway image and is now empty, so the mock value fails in every
 zone and with every digest. The provisioning workflow runs it whenever a zone
-file, an attestation file or a TRAIN record changes. The gateway package is public, so the pull
-needs no credentials. Each stage of a measurement (pull, save, `rootfs`) keeps its standard error
-in the log, each line prefixed with the zone and the stage, and its standard output too when it
-fails; the check also prints the docker client and server versions, the daemon's storage driver and
-driver status, and the size of each archive and the manifests its `index.json` names. With
+file, an attestation file or a TRAIN record changes. The image is copied from the registry by
+its digest with `oras` (`ORAS`, default `oras` on the path; the workflow installs the pinned one) and
+tarred, as above; it does not go through docker. Without `oras` a value that is not the mock fails,
+with a message that says so. The gateway package is public, so the copy needs no credentials. Each
+stage of a measurement (copy, archive, `rootfs`) keeps its standard error in the log, each line
+prefixed with the zone and the stage, and its standard output too when it fails; the check also
+prints the `oras` version, the docker client and server versions and the daemon's storage driver
+and driver status when a daemon answers (`DOCKER`; only described, not used), the size of each
+archive, the manifests its `index.json` names and whether it names the pinned digest. With
 `--out DIR` it writes the same lines to `DIR/check-measurement.log` and each stage's output to
 `DIR/<zone>/<stage>.stdout` and `.stderr`; the workflow uploads them with the run's records.
 `deployment/helm/atls-gateway/ci/values.yaml` is not checked: it renders the

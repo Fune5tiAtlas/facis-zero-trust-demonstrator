@@ -10,7 +10,8 @@ name: Attestation provisioning proof
 # proof, the signing step's own cases: as the release runs it, and each way it must refuse. The
 # signing key is created for the run and discarded. Then the published gateway measurement: each
 # zone's rootfs digest, its TRAIN record and the gateway image it pins agree, and a value that is not
-# the declared mock is measured from that image (check-measurement.sh).
+# the declared mock is measured from that image, copied from the registry by its digest with the
+# pinned oras (check-measurement.sh).
 on:
   pull_request:
     paths:
@@ -21,6 +22,8 @@ on:
       - deployment/train/measurements/**
       - scripts/attestation-provision/**
       - scripts/supplychain/metadata-key-ceremony.sh
+      - scripts/tools/install.sh
+      - scripts/tools/pins.env
       - go.mod
       - go.sum
       - .github/workflows/attestation-provision.yml
@@ -62,8 +65,15 @@ jobs:
       - name: Provision every zone from Git and check the evidence
         run: scripts/attestation-provision/prove.sh --out "$RUNNER_TEMP/evidence"
 
-      # The gateway package is public: the pull by digest needs no packages permission. Each stage's
-      # output and the daemon's and archive's facts go to the log and to the uploaded records.
+      # The image is copied from the registry with oras, not saved by docker: the runner's Docker uses
+      # its classic image store, whose `docker save` names a manifest it generates, not the pinned one.
+      - name: Install the pinned oras
+        run: |
+          scripts/tools/install.sh "$RUNNER_TEMP/bin" oras
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      # The gateway package is public: the copy by digest needs no packages permission. Each stage's
+      # output and the archive's facts go to the log and to the uploaded records.
       - name: The published gateway measurement matches the pinned image
         run: scripts/attestation-provision/check-measurement.sh --out "$RUNNER_TEMP/evidence/check-measurement"
 

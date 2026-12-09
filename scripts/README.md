@@ -104,8 +104,11 @@ the ceremony that creates one are `supplychain/metadata-key-source.sh`, `metadat
 
 `attestation-provision/check-measurement.sh` checks that each zone's gateway rootfs digest, its
 TRAIN record and the image the zone pins agree; a value that is not the declared mock is measured
-from the pinned image (`docker`, root). `attestation-provision/check-measurement_test.sh` holds the
-check to its cases on zone files it writes itself, without docker. See
+from the pinned image, copied from the registry by its digest with the pinned `oras` (not
+`docker save`: from Docker's classic image store it names a manifest of its own, which the
+measurement refuses) and measured as root; `--out DIR` keeps each stage's output.
+`attestation-provision/check-measurement_test.sh` holds the check to its cases on zone files it
+writes itself, with stand-ins for `oras`. See
 [docs/attestation-provisioning.md](../docs/attestation-provisioning.md), "The rootfs digest and the
 pinned image".
 

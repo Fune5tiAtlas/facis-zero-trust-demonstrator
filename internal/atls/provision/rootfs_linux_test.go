@@ -101,7 +101,8 @@ func digestOf(b []byte) string {
 	return "sha256:" + hex.EncodeToString(s[:])
 }
 
-// imageArchive writes an OCI image layout tar of layers, as docker save writes it, and returns its
+// imageArchive writes an OCI image layout tar of layers, as a copy from the registry (or docker save
+// with the containerd image store) writes it, gzip-compressed layers, and returns its
 // path and the manifest digest. tamper, when set, changes the archive after the digests are taken.
 func imageArchive(t *testing.T, layers [][]entry, tamper func(blobs map[string][]byte, manifest *map[string]any, config *map[string]any)) (string, string) {
 	t.Helper()
@@ -359,6 +360,108 @@ func TestImageRootfsRefuses(t *testing.T) {
 				t.Errorf("err = %v, want ErrNotTheImage", err)
 			}
 		})
+	}
+}
+
+// classicForm rewrites the registry-form archive as `docker save` writes it from Docker's classic
+// image store: the same configuration, the layers uncompressed, and a manifest generated for them
+// that index.json names instead of the registry's. It returns the path and that manifest's digest.
+func classicForm(t *testing.T, archive string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	index, err := readLayout(archive, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var idx struct {
+		Manifests []descriptor `json:"manifests"`
+	}
+	if err := json.Unmarshal(index, &idx); err != nil || len(idx.Manifests) != 1 {
+		t.Fatalf("index.json: %v (%d manifests)", err, len(idx.Manifests))
+	}
+	var manifest struct {
+		Config descriptor   `json:"config"`
+		Layers []descriptor `json:"layers"`
+	}
+	if err := readJSONBlob(dir, idx.Manifests[0].Digest, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	read := func(d string) []byte {
+		b, err := os.ReadFile(filepath.Join(dir, strings.TrimPrefix(d, "sha256:")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	blobs := map[string][]byte{manifest.Config.Digest: read(manifest.Config.Digest)}
+	var layers []any
+	for _, l := range manifest.Layers {
+		zr, err := gzip.NewReader(bytes.NewReader(read(l.Digest)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var raw bytes.Buffer
+		if _, err := raw.ReadFrom(zr); err != nil {
+			t.Fatal(err)
+		}
+		blobs[digestOf(raw.Bytes())] = raw.Bytes()
+		layers = append(layers, map[string]any{"mediaType": "application/vnd.oci.image.layer.v1.tar", "digest": digestOf(raw.Bytes()), "size": raw.Len()})
+	}
+	generated, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": mediaOCIManifest,
+		"config": map[string]any{"mediaType": "application/vnd.oci.image.config.v1+json", "digest": manifest.Config.Digest, "size": len(blobs[manifest.Config.Digest])},
+		"layers": layers})
+	digest := digestOf(generated)
+	blobs[digest] = generated
+	classicIndex, _ := json.Marshal(map[string]any{"schemaVersion": 2, "mediaType": "application/vnd.oci.image.index.v1+json",
+		"manifests": []any{map[string]any{"mediaType": mediaOCIManifest, "digest": digest, "size": len(generated)}}})
+	var out bytes.Buffer
+	tw := tar.NewWriter(&out)
+	add := func(name string, data []byte) {
+		if err := tw.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: name, Mode: 0o644, Size: int64(len(data))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("oci-layout", []byte(`{"imageLayoutVersion": "1.0.0"}`))
+	add("index.json", classicIndex)
+	add("manifest.json", []byte(`[{"Config":"blobs/sha256/`+strings.TrimPrefix(manifest.Config.Digest, "sha256:")+`"}]`))
+	for d, b := range blobs {
+		add("blobs/sha256/"+strings.TrimPrefix(d, "sha256:"), b)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "classic.tar")
+	if err := os.WriteFile(path, out.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path, digest
+}
+
+// The pinned image as docker save writes it from the classic image store, the same configuration and
+// the same layers uncompressed, is refused for the pin: its index.json names the manifest Docker
+// generated, and the error says what it names. The archive itself is a sound layout: under the
+// generated manifest's own digest its chain resolves. No root is needed: the refusal comes before
+// any layer is applied.
+func TestImageRootfsRefusesClassicStoreSave(t *testing.T) {
+	archive, pinned := imageArchive(t, fixtureLayers(), nil)
+	classic, generated := classicForm(t, archive)
+	err := ApplyImage(classic, pinned, filepath.Join(t.TempDir(), "rootfs"))
+	if !errors.Is(err, ErrNotTheImage) {
+		t.Fatalf("err = %v, want ErrNotTheImage", err)
+	}
+	if want := "index.json does not name " + pinned + "; it names " + generated + " (" + mediaOCIManifest + ")"; !strings.Contains(err.Error(), want) {
+		t.Errorf("err = %v, want it to contain %q", err, want)
+	}
+	blobs := t.TempDir()
+	index, err := readLayout(classic, blobs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := resolve(index, blobs, generated); err != nil {
+		t.Errorf("the classic-store archive under its own manifest's digest: %v", err)
 	}
 }
 

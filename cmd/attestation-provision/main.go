@@ -33,9 +33,12 @@
 // the deployment's, given by the caller.
 //
 // rootfs prints the root filesystem digest (rootfs_sha256 of a zone file, rootfsSha256 of a
-// record) of the image named by --digest, from FILE, the image saved by `docker save` of the image
-// pulled by that digest (an OCI image layout; Docker writes one with the containerd image store).
-// It refuses an archive that does not hold that image, applies the image's layers in order into a
+// record) of the image named by --digest, from FILE: an OCI image layout in a tar whose index.json
+// names that digest, as `oras copy --to-oci-layout REPOSITORY@DIGEST DIR` writes it from the
+// registry (tarred), or `docker save` with the containerd image store. A `docker save` from Docker's
+// classic image store is refused: its index.json names a manifest Docker generates for the
+// uncompressed layers it keeps, not the registry's manifest the digest names, and the registry's
+// digest cannot be recomputed from it. It refuses an archive that does not hold that image, applies the image's layers in order into a
 // new directory with the owners, modes, extended attributes and whiteouts they carry, and measures
 // the tree with CMC's own rootfs measurement. The tree is under a private directory it creates in
 // the temporary directory ($TMPDIR, default /tmp) and then reaches only through an open handle
@@ -417,7 +420,7 @@ func tool() string {
 
 func rootfs(args []string) error {
 	fs := flag.NewFlagSet("rootfs", flag.ContinueOnError)
-	archive := fs.String("image-archive", "", "the image as docker save writes it (OCI image layout)")
+	archive := fs.String("image-archive", "", "the image: an OCI image layout tar whose index.json names --digest (oras copy --to-oci-layout, tarred; docker save from a classic image store is refused)")
 	digest := fs.String("digest", "", "the digest the image is pinned by, sha256:<hex>")
 	if err := fs.Parse(args); err != nil {
 		return err

@@ -6,10 +6,11 @@
 # zone files nor on that list (emptied when the first measured image is pinned). Two zones on the
 # mock with that digest pass with two MOCK lines; a mock with another digest, a compared field
 # missing on both sides (render's template_hashes renamed, the record without measurement.value),
-# or a record that cannot be read, fails with exit 1. The values stay the mock and DOCKER is
-# `false`, so nothing is pulled; in the last case a measured value meets a stand-in docker whose pull
-# fails, and its standard error must reach the log and the record (--out), labelled by zone and
-# stage.
+# or a record that cannot be read, fails with exit 1. The values stay the mock and ORAS is `false`,
+# so nothing is copied. Then a measured value (not the mock), each time failing with exit 1: with a
+# stand-in oras whose copy fails, its standard error must reach the log and the record (--out),
+# labelled by zone and stage; with no oras at all, the check says so; with a stand-in oras that
+# copies another image, the check says the archive does not name the pinned digest.
 #
 #   scripts/attestation-provision/check-measurement_test.sh
 # Needs python3 with PyYAML.
@@ -59,6 +60,7 @@ print(json.dumps({sys.argv[2]: {"atls-gateway": value} if value else {}}))
 PY
 	;;
 record) cat "$record" ;;
+rootfs) echo "stand-in rootfs: refused" >&2; exit 2 ;;
 esac
 SH
 chmod +x "$work/provision"
@@ -89,7 +91,7 @@ expect() {
 	local env=()
 	while [ "$1" != -- ]; do env+=("$1"); shift; done
 	shift
-	if env DOCKER=false "${env[@]}" "$check" --root "$1" --provision "$work/provision" "${@:2}" >"$work/log" 2>&1; then got=0; else got=$?; fi
+	if env ORAS=false DOCKER=false "${env[@]}" "$check" --root "$1" --provision "$work/provision" "${@:2}" >"$work/log" 2>&1; then got=0; else got=$?; fi
 	if [ "$got" != "$want" ]; then
 		echo "FAIL  $name (exit $got, want $want)"; sed 's/^/        /' "$work/log"; failures=$((failures + 1))
 	elif ! grep -qE -- "$pattern" "$work/log"; then
@@ -120,7 +122,7 @@ d=$(zones unreadable)
 printf '{' >"$d/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json"
 expect "a record that cannot be read fails" 1 'FAIL  zone-b: record configSha256 is <none>, want <none>' -- "$d"
 
-# A measured value (not the mock) with a docker whose pull fails: the pull's standard error reaches
+# A measured value (not the mock) with an oras whose copy fails: the copy's standard error reaches
 # the log and the record, labelled with the zone and the stage, and the check fails.
 d=$(zones measured)
 python3 -P - "$d" "$(sha measured)" <<'PY'
@@ -136,27 +138,56 @@ for zone in ("zone-a", "zone-b"):
             doc["components"][0]["rootfs_sha256"] = value
         json.dump(doc, open(path, "w"))
 PY
-cat >"$work/docker" <<'SH'
+cat >"$work/oras" <<'SH'
 #!/usr/bin/env bash
 case $1 in
-pull) echo "stub pull: denied for $3" >&2; echo "stub pull stdout"; exit 3 ;;
-version) echo "stub-client, stub-server" ;;
-info) echo "stub-driver" ;;
+copy) echo "stand-in copy: denied for $3" >&2; echo "stand-in copy stdout"; exit 3 ;;
+version) echo "Version: stand-in" ;;
 *) exit 1 ;;
 esac
 SH
-chmod +x "$work/docker"
-expect "a failing pull's standard error reaches the log, labelled" 1 \
-	"^zone-a pull: stub pull: denied for registry.invalid/atls-gateway@$listed\$" \
-	DOCKER="$work/docker" -- "$d" --out "$work/record"
-if ! { grep -q '^zone-a pull: exit status 3$' "$work/log" &&
-	grep -q '^zone-a pull (stdout): stub pull stdout$' "$work/log"; }; then
-	echo "FAIL  the failing pull's exit status and standard output are in the log"; failures=$((failures + 1))
+chmod +x "$work/oras"
+expect "a failing copy's standard error reaches the log, labelled" 1 \
+	"^zone-a copy: stand-in copy: denied for registry.invalid/atls-gateway@$listed\$" \
+	ORAS="$work/oras" -- "$d" --out "$work/record"
+if ! { grep -q '^oras: Version: stand-in$' "$work/log" &&
+	grep -q '^zone-a copy: exit status 3$' "$work/log" &&
+	grep -q '^zone-a copy (stdout): stand-in copy stdout$' "$work/log"; }; then
+	echo "FAIL  the oras version, the failing copy's exit status and standard output are in the log"; failures=$((failures + 1))
 fi
-if ! { grep -q "^zone-b pull: stub pull: denied for" "$work/record/check-measurement.log" &&
+if ! { grep -q "^zone-b copy: stand-in copy: denied for" "$work/record/check-measurement.log" &&
 	grep -q '^FAIL  zone-b: the pinned image' "$work/record/check-measurement.log" &&
-	grep -q '^stub pull: denied for' "$work/record/zone-a/pull.stderr"; }; then
-	echo "FAIL  the failing pull's standard error is in the record"; failures=$((failures + 1))
+	grep -q '^stand-in copy: denied for' "$work/record/zone-a/copy.stderr"; }; then
+	echo "FAIL  the failing copy's standard error is in the record"; failures=$((failures + 1))
+fi
+
+expect "without oras the measured value fails, and says why" 1 \
+	"^oras: '$work/no-oras' not found: the image is copied from the registry with oras" \
+	ORAS="$work/no-oras" -- "$d"
+[ "$(grep -c '^FAIL  zone-.: the pinned image .* could not be measured$' "$work/log")" = 2 ] ||
+	{ echo "FAIL  without oras both zones fail"; failures=$((failures + 1)); }
+
+# A copy that holds another image (as docker save from the classic image store gives): the check
+# says the archive does not name the pinned digest, and the measurement fails.
+cat >"$work/oras" <<'SH'
+#!/usr/bin/env bash
+case $1 in
+copy)
+	layout=${*: -1}
+	mkdir -p "$layout/blobs/sha256"
+	printf '{"imageLayoutVersion":"1.0.0"}' >"$layout/oci-layout"
+	printf '{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.oci.image.manifest.v1+json","digest":"sha256:%064d"}]}' 1 >"$layout/index.json"
+	;;
+version) echo "Version: stand-in" ;;
+*) exit 1 ;;
+esac
+SH
+expect "a copy of another image fails, and says the pin is not named" 1 \
+	"^zone-a archive: index.json does not name the pinned digest $listed: this is not a copy of the pinned image\$" \
+	ORAS="$work/oras" -- "$d"
+if ! { grep -q "^zone-a archive: index.json names sha256:0\{63\}1 (application/vnd.oci.image.manifest.v1+json)$" "$work/log" &&
+	[ "$(grep -c '^FAIL  zone-.: the pinned image .* could not be measured$' "$work/log")" = 2 ]; }; then
+	echo "FAIL  a copy of another image: what index.json names, and both zones fail"; failures=$((failures + 1))
 fi
 
 if [ "$failures" -gt 0 ]; then
