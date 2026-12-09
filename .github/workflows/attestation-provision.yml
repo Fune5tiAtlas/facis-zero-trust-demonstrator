@@ -62,9 +62,10 @@ jobs:
       - name: Provision every zone from Git and check the evidence
         run: scripts/attestation-provision/prove.sh --out "$RUNNER_TEMP/evidence"
 
-      # The gateway package is public: the pull by digest needs no packages permission.
+      # The gateway package is public: the pull by digest needs no packages permission. Each stage's
+      # output and the daemon's and archive's facts go to the log and to the uploaded records.
       - name: The published gateway measurement matches the pinned image
-        run: scripts/attestation-provision/check-measurement.sh
+        run: scripts/attestation-provision/check-measurement.sh --out "$RUNNER_TEMP/evidence/check-measurement"
 
       - name: Upload this run's records
         if: ${{ !cancelled() }}

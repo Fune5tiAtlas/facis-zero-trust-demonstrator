@@ -7,7 +7,9 @@
 # mock with that digest pass with two MOCK lines; a mock with another digest, a compared field
 # missing on both sides (render's template_hashes renamed, the record without measurement.value),
 # or a record that cannot be read, fails with exit 1. The values stay the mock and DOCKER is
-# `false`, so nothing is pulled.
+# `false`, so nothing is pulled; in the last case a measured value meets a stand-in docker whose pull
+# fails, and its standard error must reach the log and the record (--out), labelled by zone and
+# stage.
 #
 #   scripts/attestation-provision/check-measurement_test.sh
 # Needs python3 with PyYAML.
@@ -79,14 +81,15 @@ zones() {
 }
 
 failures=0
-# expect NAME WANT-EXIT PATTERN [VAR=VALUE...] -- ROOT: run the check, compare its exit and output.
+# expect NAME WANT-EXIT PATTERN [VAR=VALUE...] -- ROOT [ARG...]: run the check (with ARG...), compare
+# its exit and output.
 expect() {
 	local name=$1 want=$2 pattern=$3 got
 	shift 3
 	local env=()
 	while [ "$1" != -- ]; do env+=("$1"); shift; done
 	shift
-	if env DOCKER=false "${env[@]}" "$check" --root "$1" --provision "$work/provision" >"$work/log" 2>&1; then got=0; else got=$?; fi
+	if env DOCKER=false "${env[@]}" "$check" --root "$1" --provision "$work/provision" "${@:2}" >"$work/log" 2>&1; then got=0; else got=$?; fi
 	if [ "$got" != "$want" ]; then
 		echo "FAIL  $name (exit $got, want $want)"; sed 's/^/        /' "$work/log"; failures=$((failures + 1))
 	elif ! grep -qE -- "$pattern" "$work/log"; then
@@ -116,6 +119,45 @@ expect "a template hash missing on both sides fails" 1 'FAIL  zone-a: record val
 d=$(zones unreadable)
 printf '{' >"$d/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json"
 expect "a record that cannot be read fails" 1 'FAIL  zone-b: record configSha256 is <none>, want <none>' -- "$d"
+
+# A measured value (not the mock) with a docker whose pull fails: the pull's standard error reaches
+# the log and the record, labelled with the zone and the stage, and the check fails.
+d=$(zones measured)
+python3 -P - "$d" "$(sha measured)" <<'PY'
+import json, sys
+root, value = sys.argv[1:]
+for zone in ("zone-a", "zone-b"):
+    for path, keys in ((f"{root}/deployment/attestation/{zone}.json", None),
+                       (f"{root}/deployment/train/measurements/trust.facis.cloud/{zone}/atls-gateway.json", "measurement")):
+        doc = json.load(open(path))
+        if keys:
+            doc[keys]["rootfsSha256"] = value
+        else:
+            doc["components"][0]["rootfs_sha256"] = value
+        json.dump(doc, open(path, "w"))
+PY
+cat >"$work/docker" <<'SH'
+#!/usr/bin/env bash
+case $1 in
+pull) echo "stub pull: denied for $3" >&2; echo "stub pull stdout"; exit 3 ;;
+version) echo "stub-client, stub-server" ;;
+info) echo "stub-driver" ;;
+*) exit 1 ;;
+esac
+SH
+chmod +x "$work/docker"
+expect "a failing pull's standard error reaches the log, labelled" 1 \
+	"^zone-a pull: stub pull: denied for registry.invalid/atls-gateway@$listed\$" \
+	DOCKER="$work/docker" -- "$d" --out "$work/record"
+if ! { grep -q '^zone-a pull: exit status 3$' "$work/log" &&
+	grep -q '^zone-a pull (stdout): stub pull stdout$' "$work/log"; }; then
+	echo "FAIL  the failing pull's exit status and standard output are in the log"; failures=$((failures + 1))
+fi
+if ! { grep -q "^zone-b pull: stub pull: denied for" "$work/record/check-measurement.log" &&
+	grep -q '^FAIL  zone-b: the pinned image' "$work/record/check-measurement.log" &&
+	grep -q '^stub pull: denied for' "$work/record/zone-a/pull.stderr"; }; then
+	echo "FAIL  the failing pull's standard error is in the record"; failures=$((failures + 1))
+fi
 
 if [ "$failures" -gt 0 ]; then
 	echo "$failures case(s) failed"

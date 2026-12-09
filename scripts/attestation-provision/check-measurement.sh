@@ -23,9 +23,18 @@
 # Not checked: deployment/helm/atls-gateway/ci/values.yaml, which renders the chart alone with a
 # placeholder image (sha256:000...) and is never installed.
 #
-# Usage: check-measurement.sh [--root DIR] [--provision BIN]
+# Each stage of a measurement (pull, save, rootfs) keeps its own output: its standard error is
+# printed, each line prefixed with the zone and the stage, whether it succeeds or not, and its
+# standard output too when it fails. Before the first measurement the check prints the docker client
+# and server versions and the daemon's storage driver and driver status (the containerd snapshotter
+# shows there as io.containerd.snapshotter.v1); after each save, the archive's size and the manifests
+# its index.json names, with their media types. Nothing else from the environment is printed.
+#
+# Usage: check-measurement.sh [--root DIR] [--provision BIN] [--out DIR]
 #   --root DIR       read the three files of each zone under DIR (default: this repository)
 #   --provision BIN  an attestation-provision binary (default: built from this repository with go)
+#   --out DIR        write the run's record to DIR: check-measurement.log, every line the check
+#                    prints, and <zone>/<stage>.stdout and <zone>/<stage>.stderr of each stage run
 # Environment: DOCKER, the docker command (default "docker"). Needs python3 with PyYAML, and docker
 # and root (or sudo -n) when a value is not the mock. Prints each check; exits 1 when one fails.
 set -euo pipefail
@@ -33,11 +42,13 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 root=$repo
 provision=""
+out=""
 while [ $# -gt 0 ]; do
 	case $1 in
 	--root) root=$(cd "$2" && pwd); shift 2 ;;
 	--provision) provision=$2; shift 2 ;;
-	*) echo "usage: $0 [--root DIR] [--provision BIN]" >&2; exit 1 ;;
+	--out) out=$2; shift 2 ;;
+	*) echo "usage: $0 [--root DIR] [--provision BIN] [--out DIR]" >&2; exit 1 ;;
 	esac
 done
 docker=${DOCKER:-docker}
@@ -52,9 +63,20 @@ pinned_before_measurement=()
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-measurement.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+log=/dev/null
+if [ -n "$out" ]; then
+	mkdir -p "$out"
+	out=$(cd "$out" && pwd)
+	log=$out/check-measurement.log
+	: >"$log"
+fi
 failures=0
-pass() { printf 'PASS  %s\n' "$1"; }
-fail() { printf 'FAIL  %s\n' "$1"; failures=$((failures + 1)); }
+# say LINE: a line on standard output and in the record. note LINE: the same on standard error,
+# which keeps it out of the $(...) that reads a measurement.
+say() { printf '%s\n' "$1" | tee -a "$log"; }
+note() { printf '%s\n' "$1" | tee -a "$log" >&2; }
+pass() { say "PASS  $1"; }
+fail() { say "FAIL  $1"; failures=$((failures + 1)); }
 
 if [ -z "$provision" ]; then
 	(cd "$repo" && go build -o "$work/attestation-provision" ./cmd/attestation-provision)
@@ -85,13 +107,67 @@ same() {
 	elif [ "$3" = "$4" ]; then pass "$1: $2"; else fail "$1: $2 is $3, want $4"; fi
 }
 
-# measure IMAGE DIGEST: the rootfs digest of the image, from the registry.
+# stage ZONE NAME CMD...: runs CMD with its standard output and error in $work/ZONE/NAME.stdout and
+# .stderr (copied to the record under ZONE/), prints its standard error with each line prefixed
+# "ZONE NAME:", and when it fails its exit status and its standard output the same way; returns
+# CMD's exit status.
+stage() {
+	local zone=$1 name=$2 status=0
+	shift 2
+	mkdir -p "$work/$zone"
+	"$@" >"$work/$zone/$name.stdout" 2>"$work/$zone/$name.stderr" || status=$?
+	if [ -n "$out" ]; then
+		mkdir -p "$out/$zone"
+		cp "$work/$zone/$name.stdout" "$work/$zone/$name.stderr" "$out/$zone/"
+	fi
+	prefixed "$zone $name" <"$work/$zone/$name.stderr"
+	if [ "$status" != 0 ]; then
+		note "$zone $name: exit status $status"
+		prefixed "$zone $name (stdout)" <"$work/$zone/$name.stdout"
+	fi
+	return "$status"
+}
+# prefixed LABEL: each line of standard input as a note, prefixed "LABEL: ".
+prefixed() { local line; while IFS= read -r line || [ -n "$line" ]; do note "$1: $line"; done; }
+
+# daemon_facts: the docker client and server versions and the daemon's storage, once per run (called
+# outside the $(...) of a measurement, so that the flag holds).
+daemon_facts_done=false
+daemon_facts() {
+	$daemon_facts_done && return 0
+	daemon_facts_done=true
+	note "docker: $($docker version --format 'client {{.Client.Version}}, server {{.Server.Version}}' 2>&1 || true)"
+	note "docker: $($docker info --format 'storage driver {{.Driver}}, driver status {{json .DriverStatus}}' 2>&1 || true)"
+}
+
+# archive_facts ZONE ARCHIVE: the archive's size and the manifests its index.json names.
+archive_facts() {
+	local facts
+	facts=$(python3 -P -c '
+import json, os, sys, tarfile
+path = sys.argv[1]
+print("%d bytes" % os.path.getsize(path))
+with tarfile.open(path) as t:
+    members = {os.path.normpath(m.name): m for m in t.getmembers()}
+    if "index.json" not in members:
+        print("no index.json")
+    for m in json.load(t.extractfile(members["index.json"])).get("manifests", []) if "index.json" in members else []:
+        print("index.json names %s (%s)" % (m.get("digest"), m.get("mediaType")))
+' "$2" 2>&1 || true)
+	prefixed "$1 archive" <<<"$facts"
+}
+
+# measure ZONE IMAGE DIGEST: the rootfs digest of the image, from the registry. DOCKER may hold
+# arguments (docker -H ...), so it is split.
+# shellcheck disable=SC2086
 measure() {
-	local run=()
+	local run=() archive=$work/$1/image.tar
 	[ "$(id -u)" = 0 ] || run=(sudo -n)
-	$docker pull -q "$1@$2" >/dev/null &&
-		$docker save -o "$work/image.tar" "$1@$2" &&
-		"${run[@]}" "$provision" rootfs --image-archive "$work/image.tar" --digest "$2"
+	stage "$1" pull $docker pull -q "$2@$3" || return 1
+	stage "$1" save $docker save -o "$archive" "$2@$3" || return 1
+	archive_facts "$1" "$archive"
+	stage "$1" rootfs ${run[@]+"${run[@]}"} "$provision" rootfs --image-archive "$archive" --digest "$3" || return 1
+	cat "$work/$1/rootfs.stdout"
 }
 
 zones=0
@@ -129,11 +205,11 @@ for config in "$root"/deployment/attestation/*.json; do
 		listed=false
 		for d in ${pinned_before_measurement[@]+"${pinned_before_measurement[@]}"}; do [ "$digest" = "$d" ] && listed=true; done
 		if $listed; then
-			printf 'MOCK: %s rootfs_sha256 is the declared mock value; the pinned image %s was pinned before the image was measured\n' "$zone" "$digest"
+			say "MOCK: $zone rootfs_sha256 is the declared mock value; the pinned image $digest was pinned before the image was measured"
 		else
 			fail "$zone: rootfs_sha256 is the declared mock value, but the pinned image $digest is not one pinned before the image was measured: measure it (attestation-provision rootfs)"
 		fi
-	elif measured=$(measure "$repository" "$digest"); then
+	elif daemon_facts && measured=$(measure "$zone" "$repository" "$digest"); then
 		same "$zone" "rootfs_sha256 (the pinned image measures $measured)" "$rootfs" "$measured"
 	else
 		fail "$zone: the pinned image $repository@$digest could not be measured"
@@ -142,7 +218,7 @@ done
 [ "$zones" -gt 0 ] || fail "no zone in ${root}/deployment/attestation"
 
 if [ "$failures" -gt 0 ]; then
-	echo "$failures check(s) failed"
+	say "$failures check(s) failed"
 	exit 1
 fi
-echo "all checks passed"
+say "all checks passed"

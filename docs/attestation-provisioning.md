@@ -96,7 +96,13 @@ before the image was measured, with a `MOCK: <zone> …` line; that list held tw
 zones pinned the first measured gateway image and is now empty, so the mock value fails in every
 zone and with every digest. The provisioning workflow runs it whenever a zone
 file, an attestation file or a TRAIN record changes. The gateway package is public, so the pull
-needs no credentials. `deployment/helm/atls-gateway/ci/values.yaml` is not checked: it renders the
+needs no credentials. Each stage of a measurement (pull, save, `rootfs`) keeps its standard error
+in the log, each line prefixed with the zone and the stage, and its standard output too when it
+fails; the check also prints the docker client and server versions, the daemon's storage driver and
+driver status, and the size of each archive and the manifests its `index.json` names. With
+`--out DIR` it writes the same lines to `DIR/check-measurement.log` and each stage's output to
+`DIR/<zone>/<stage>.stdout` and `.stderr`; the workflow uploads them with the run's records.
+`deployment/helm/atls-gateway/ci/values.yaml` is not checked: it renders the
 chart alone with a placeholder image and is never installed.
 
 **What this does not do.** It ties the published value to the image. Nothing measures the running
