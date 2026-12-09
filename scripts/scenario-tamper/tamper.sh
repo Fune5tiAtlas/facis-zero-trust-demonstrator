@@ -333,10 +333,19 @@ lease_release() {  # hand the Lease back without a holder, as the writer's chart
   event lease succeeded "$(jq -cn --arg lease "$lease" '{released: true, lease: $lease}')"
 }
 
-worker_alive() {  # worker_alive <pid>: that process exists, is not this one and, where /proc shows it, is this script
-  local pid=$1
+worker_alive() {  # worker_alive <pid>: that process exists, is not this one and, where /proc or ps shows it, is this script
+  local pid=$1 cmd
   [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null || return 1
-  [ ! -r "/proc/$pid/cmdline" ] || grep -q 'tamper\.sh' < <(tr '\0' ' ' <"/proc/$pid/cmdline")
+  if [ -r "/proc/$pid/cmdline" ]; then
+    grep -q 'tamper\.sh' < <(tr '\0' ' ' <"/proc/$pid/cmdline")
+    return
+  fi
+  # No /proc (a workstation): ps names the process. Where ps cannot, a live process counts as the worker.
+  if ! cmd=$(ps -o command= -p "$pid" 2>/dev/null); then
+    kill -0 "$pid" 2>/dev/null
+    return
+  fi
+  [ -z "$cmd" ] || grep -q 'tamper\.sh' <<<"$cmd"
 }
 save_state() {  # save_state <jq filter> [jq args...]: rewrite the record of the tamper in place
   local filter=$1; shift

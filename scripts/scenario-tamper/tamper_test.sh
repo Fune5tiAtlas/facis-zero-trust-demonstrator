@@ -376,14 +376,14 @@ check "a rollout in progress is not what a tamper leaves: ok" [ "$rc" = 0 -a "$(
 publish prune "$work/baseline.json"
 
 echo "## a recorded process number that now belongs to another process"
-if [ -r "/proc/$$/cmdline" ]; then
+if [ -r "/proc/$$/cmdline" ] || ps -o command= -p "$$" >/dev/null 2>&1; then
   tamper p1 "$v_tamper"
   # This test's own shell is alive and is not a worker of the hook: after a restart any process may hold the number.
   jq --argjson pid "$$" '.status = "tampered" | .pid = $pid' "$work/state/state.json" > "$work/state.tmp" && mv "$work/state.tmp" "$work/state/state.json"
   run p1r restore --request-id p1r --operator demo-operator
   check "a live process that is not the hook's worker does not block the restore" [ "$rc" = 0 -a "$(teems)" = "[\"$v_base\"]" ]
 else
-  echo "SKIP  needs /proc (Linux): the recorded process number is compared with the process's command line there"
+  echo "SKIP  needs /proc or a ps that names one process: the recorded process number is compared with the process's command line"
 fi
 
 echo "## nothing secret in any output"

@@ -182,7 +182,8 @@ scripts/scenario-tamper/by-hand.sh status                                       
 
 ```sh
 scripts/scenario-tamper/tamper_test.sh          # the worker against the TSPA stand-in, the real publisher in between;
-                                                #   one case needs /proc, so run it on Linux too (it runs inside the ORCE image)
+                                                #   one case reads /proc on Linux and ps elsewhere, so run it on both
+                                                #   (it runs inside the ORCE image)
 node --test ui/nodes/*/test/*.test.mjs          # the node and the token verification
 ORCE_IMAGE=<image> scripts/verify-atls-gateway/train-tamper-hook.sh --out <kept run>   # two kind zones, through the image
 scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>                   # two kind zones, the worker by hand
