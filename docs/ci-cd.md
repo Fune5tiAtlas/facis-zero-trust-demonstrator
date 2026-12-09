@@ -161,7 +161,9 @@ published to the channel tag with another key is refused and the zone is unchang
 with the trusted key is applied and its change is in the cluster; the channel tag moved back to the
 older release is refused as a rollback; a stopped registry changes nothing. Each refusal is checked
 on the parent Application's annotations and Events, where a zone's operator reads it. Last, the zone
-is re-installed without `POLICY_REPOSITORY`: the puller, the repository and its lane are gone, and
+is re-installed without `POLICY_REPOSITORY`. With the inputs of the first install alone the
+installer refuses the run and nothing changes: the puller is still installed and the zone still
+holds the last release. With `BACK_TO_GIT=1` the puller, the repository and its lane are gone, and
 every child reads Git again with the checkout's catalogue.
 
 ## Image signing

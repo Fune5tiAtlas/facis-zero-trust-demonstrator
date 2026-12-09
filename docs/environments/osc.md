@@ -423,6 +423,10 @@ NAMESPACE_LABELS=apiserver-proxy.networking.gardener.cloud/inject=disable \
 scripts/argocd/install.sh
 ```
 
+On a zone that reads the policy from the registry, the installer refuses this command as it stands:
+it would remove the puller. Such a zone is re-installed with the package's inputs as well
+([Policy from the registry](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/blob/main/deployment/argocd/README.md#policy-from-the-registry)).
+
 **Verify:** the installer ends with every Application `Synced/Healthy` and one `argocd_app_info`
 series with `sync_status="Synced"` per Application; `scripts/argocd/drift-check.sh` then reports
 the seconds until a hand-edited constraint is put back.
