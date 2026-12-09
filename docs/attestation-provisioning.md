@@ -48,13 +48,14 @@ whatever the image's manifest type (the gateway's is a Docker v2 manifest with g
 archive whose `index.json` does not name the digest is refused, and the message names what it names
 instead. `docker save` from Docker's containerd image store also names the digest (on Docker 29.8.2
 the archive holds the registry's manifest and the same blobs as the `oras` copy, and both give the
-same value), but `docker save` from Docker's classic image store does not: Docker 28 with the
-classic store (`overlay2`; GitHub's `ubuntu-24.04` runner image 20261129.29 has Docker 28.0.4 with it) writes an
-`index.json` that names an OCI manifest it generates for the uncompressed layers it keeps, under a
-digest of its own. That archive holds the image's configuration but neither the registry's manifest
-nor its compressed layers, and the registry's manifest covers the compressed layers, so the pinned
-digest cannot be recomputed from it: it is refused, and the image is never measured from it. The
-command then checks each
+same value), but `docker save` from Docker's classic image store does not: a Docker 28.0.4 daemon
+with its default (classic) image store writes an `index.json` that names an OCI manifest it
+generates for the uncompressed layers it keeps, under a digest of its own. That archive holds the
+image's configuration but neither the registry's manifest nor its compressed layers, and the
+registry's manifest covers the compressed layers, so the pinned digest cannot be recomputed from it:
+it is refused, and the image is never measured from it. GitHub's `ubuntu-24.04` runner image
+20261129.29 lists Docker 28.0.4; which store the runner's daemon uses is not in that list, and the
+measurement check's facts line (below) shows it from the next run on. The command then checks each
 link from the digest to the content: the manifest blob hashes to the digest, the configuration and
 each layer blob hash to the digests the manifest gives, and each uncompressed layer hashes to its
 `diff_id` in the configuration. An archive of another image, or with any blob that does not match,
@@ -111,7 +112,8 @@ with a message that says so. The gateway package is public, so the copy needs no
 stage of a measurement (copy, archive, `rootfs`) keeps its standard error in the log, each line
 prefixed with the zone and the stage, and its standard output too when it fails; the check also
 prints the `oras` version, the docker client and server versions and the daemon's storage driver
-and driver status when a daemon answers (`DOCKER`; only described, not used), the size of each
+and driver status when a daemon answers within a few seconds, or that it did not (`DOCKER`; only
+described, not used, and never waited for longer), the size of each
 archive, the manifests its `index.json` names and whether it names the pinned digest. With
 `--out DIR` it writes the same lines to `DIR/check-measurement.log` and each stage's output to
 `DIR/<zone>/<stage>.stdout` and `.stderr`; the workflow uploads them with the run's records.

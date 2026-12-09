@@ -65,8 +65,10 @@ jobs:
       - name: Provision every zone from Git and check the evidence
         run: scripts/attestation-provision/prove.sh --out "$RUNNER_TEMP/evidence"
 
-      # The image is copied from the registry with oras, not saved by docker: the runner's Docker uses
-      # its classic image store, whose `docker save` names a manifest it generates, not the pinned one.
+      # The image is copied from the registry with oras, not saved by docker: the runner image lists
+      # Docker 28.0.4, and `docker save` from a Docker 28.0.4 daemon with its default (classic) image
+      # store names a manifest it generates, not the pinned one. The check's facts line shows the
+      # runner daemon's store.
       - name: Install the pinned oras
         run: |
           scripts/tools/install.sh "$RUNNER_TEMP/bin" oras
