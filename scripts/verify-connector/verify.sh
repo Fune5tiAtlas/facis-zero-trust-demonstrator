@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The connector chart and the registration path on a throwaway kind cluster: the chart's own hook
 # applies the schema with the token-store image, the connector installs and comes up ready against
-# PostgreSQL and OpenBao with its signing key; a database one migration behind makes it not ready and
-# an upgrade applies the migration; a client registers through the registrar with `connector register` from the
+# PostgreSQL and OpenBao with its signing key; a database behind the connector's schema makes it not
+# ready and an upgrade applies the migrations; a client registers through the registrar with `connector register` from the
 # connector's own image and gets its credentials file; a registration the policy refuses is refused
 # with the specific error; both decisions are in the audit trail and on the security-state feed; the
 # pod runs as its own ServiceAccount with the identity label and never restarts; no secret reaches
@@ -316,11 +316,19 @@ if [ "$code" = 200 ]; then pass "/healthz answers 200"; else fail "/healthz answ
 code=$(probe 8080 /.well-known/jwks.json "$out/jwks.json")
 if [ "$code" = 200 ] && grep -q '"alg":"ES256"' "$out/jwks.json"; then pass "the API port publishes the ES256 signing key"; else fail "jwks: $code"; fi
 
-step "A database one migration behind: not ready, and the upgrade applies it"
-psql "$(cat "${latest%.up.sql}.down.sql") DELETE FROM schema_migrations WHERE version = $want" >/dev/null
+step "A database behind the connector's schema: not ready, and the upgrade applies it"
+# The connector needs the migrations up to its schemaVersion; later ones (the token store's own) leave
+# it ready. Revert from the newest down to that version, so the database is behind what it needs.
+need=$(sed -n 's/^const schemaVersion = \([0-9][0-9]*\)$/\1/p' services/connector/server.go)
+[ -n "$need" ] && [ "$need" -le "$want" ] || { fail "the connector's schemaVersion could not be read"; exit 1; }
+for down in $(find services/token-store/internal/schema/migrations -name '*.down.sql' | sort -r); do
+  v=$((10#$(basename "$down" | cut -d_ -f1)))
+  [ "$v" -ge "$need" ] || break
+  psql "$(cat "$down") DELETE FROM schema_migrations WHERE version = $v" >/dev/null
+done
 code=$(probe 9090 /readyz "$work/readyz-behind.json")
 if [ "$code" = 503 ] && [ "$(word "$work/readyz-behind.json" postgres)" = schema_behind ]; then
-  pass "with migration $want reverted /readyz answers 503 with postgres schema_behind"
+  pass "with migrations $need to $want reverted /readyz answers 503 with postgres schema_behind"
 else
   fail "/readyz behind: $code $(cat "$work/readyz-behind.json" 2>/dev/null)"
 fi
