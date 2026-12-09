@@ -52,6 +52,16 @@ RUN set -eux; \
     # lifecycle.sh depends on jq; the Alpine 3.23 base ships the fixed 1.8.2 (CVE-2025-48060).
     apk info -e jq; \
     rm -rf /usr/local/bin/filebrowser /data/filebrowser; \
+    # ORCE 2.0.15 ships basic-auth 3, an ES module that exports parse() and no longer the function
+    # Node-RED's Basic-auth middleware calls: every flow endpoint behind httpNodeAuth answered 500
+    # (TypeError: basicAuth is not a function), the lifecycle command included. The middleware's one
+    # require is adapted to parse(), which reads the same header the old function read. The build
+    # fails when the line is not there to adapt, or the package no longer has parse().
+    red=/opt/maestro/MBE/packages/node_modules/node-red/red.js; \
+    grep -qF "var basicAuth = require('basic-auth');" "$red"; \
+    (cd "$(dirname "$red")" && node -e "if (typeof require('basic-auth').parse !== 'function') process.exit(1)"); \
+    sed -i "s|var basicAuth = require('basic-auth');|var basicAuthParse = require('basic-auth').parse; var basicAuth = function (req) { var header = req \&\& req.headers \&\& req.headers.authorization; return typeof header === 'string' ? basicAuthParse(header) : undefined; };|" "$red"; \
+    grep -qF "var basicAuthParse = require('basic-auth').parse;" "$red"; \
     # The upstream image also copies in a Docker engine (not an Alpine package) that nothing in ORCE
     # uses; it goes, with its vulnerable Go binaries.
     rm -rf /usr/bin/docker /usr/bin/dockerd /usr/bin/docker-proxy /usr/bin/containerd \
