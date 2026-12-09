@@ -26,6 +26,7 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `verify-access-runner/verify.sh` | the privileged-operations runner on kind with a Keycloak over TLS: every operation, every refusal and real-time grant expiry (`docs/privileged-access.md`) |
 | `verify-orce-errors/verify.sh` | a malformed lifecycle command against a container of the ORCE image (`ORCE_IMAGE`), with this checkout's flow and settings: a JSON refusal, the error object in the flow context, and no log line that is not a JSON record |
 | `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
+| `verify-spire-upgrade/verify.sh` | evidence that a zone's SPIRE upgrades from the zones' release to the pin and rolls back with the same CA, trust bundle and registrations, the SVIDs valid throughout and the server refusing TLS below 1.3 after the upgrade, on a disposable kind cluster |
 | `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
 | `verify-observability/test-alert-rules.sh`, `check-rendered-images.sh` | the alert rules and the detection budget; the observability images pinned and licensed (no cluster, CI) |
 | `verify-ambient-mesh/verify.sh` | proof of the Istio ambient mesh on the demonstrator cluster (no SPIRE, ADR-0018), with stand-ins; writes its dated record under `docs/evidences/ambient-mesh-demonstrator/` |
