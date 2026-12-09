@@ -330,7 +330,7 @@ from yaml.nodes import MappingNode, ScalarNode
 zone_path, extra_path, out_path = sys.argv[1:]
 def load(path, what):
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             node = yaml.compose(f, Loader=yaml.SafeLoader)
     except (OSError, yaml.YAMLError) as e:
         sys.exit(f"install-zone: {what} {path} cannot be read as YAML: {type(e).__name__}")
@@ -341,8 +341,11 @@ def load(path, what):
     return node
 def name(key):
     return key.value if isinstance(key, ScalarNode) else None
+def fresh(key):
+    # A key shared through an alias would carry the alias's anchor into the output; a copy does not.
+    return ScalarNode(key.tag, key.value, style=key.style) if isinstance(key, ScalarNode) else key
 def merge(a, b, path, keys):
-    pairs = list(a.value)
+    pairs = [(fresh(k), v) for k, v in a.value]
     at = {name(k): i for i, (k, _) in enumerate(pairs) if name(k) is not None}
     for k, v in b.value:
         n = name(k)
@@ -353,7 +356,7 @@ def merge(a, b, path, keys):
             continue
         if i is None:
             at[n] = len(pairs)
-            pairs.append((k, v))
+            pairs.append((fresh(k), v))
         else:
             pairs[i] = (pairs[i][0], v)
         keys.append(p)
@@ -362,7 +365,7 @@ zone = load(zone_path, "the zone file")
 extra = load(extra_path, "the install-time values file")
 keys = []
 merged = merge(zone, extra, "", keys)
-with open(out_path, "w") as f:
+with open(out_path, "w", encoding="utf-8") as f:
     yaml.serialize(merged, f, Dumper=yaml.SafeDumper, allow_unicode=True)
 print(" ".join(keys))
 PY

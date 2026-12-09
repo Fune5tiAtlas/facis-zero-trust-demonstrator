@@ -170,8 +170,10 @@ atlsGateway:
   (`sourceRanges`) is the extra file's alone, never appended, and `null` replaces too. It is done
   on the YAML nodes, so every value keeps its text and quoting: Helm reads from the merged document
   what it reads from `-f <zone file> -f <extra file>` (a quoted `"y"` stays a string, a plain
-  `12:30` stays as Helm reads it). A key that reaches the zone file only through a YAML merge key
-  (`<<: *anchor`) is not matched by the extra file: name such a key in the zone file itself.
+  `12:30` stays as Helm reads it). YAML merge keys (`<<: *anchor`) are not followed: a key that
+  reaches the zone file only through one is replaced by the extra file's, not merged into, so name
+  such a key in the zone file itself; and the extra file must not use merge keys, where the zone
+  file's keys would win over them.
 - The file is read once, so it may be a process substitution, which leaves the day's values on no
   disk: `ZONE_VALUES_EXTRA=<(<command that prints them>)`.
 - The run prints, on stderr, the file it layered and the key paths it set, never a value; `plan`
