@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # The tamper hook's worker run by hand from a workstation (docs/scenarios.md, "Tamper"), for a zone
-# where ORCE does not run the hook itself. The worker is tamper.sh, beside this script, unchanged:
-# this script only brings within its reach what a workstation does not have, through the kubeconfigs
-# of the two zones, and asks before a write.
+# where ORCE does not run the hook itself. The worker is tamper.sh, beside this script, as ORCE runs
+# it: this script only brings within its reach what a workstation does not have, through the
+# kubeconfigs of the two zones, and asks before a write.
 #
 #   by-hand.sh preflight
 #   by-hand.sh tamper  --measurement HEX --operator NAME [--subject SUB] [--request-id ID] [--yes]
@@ -20,6 +20,14 @@
 #                in-cluster ones, and so does the Host header the token issuer and the TSPA see.
 #   the probe    probe-kubectl.sh through zone A's kubeconfig: one new channel from a caller there,
 #                and the verifying gateway's own record of it (TAMPER_PROBE_* as that script reads them).
+#   the client   the publisher's client at the token issuer is the writer's own, kept in the zone's
+#                secret store. It is never given here as a value or a file: the worker reads it
+#                through a command (TAMPER_CLIENT_CMD of tamper.sh) each time it calls the publisher,
+#                only while the Lease names this scenario, and keeps it nowhere. So the Lease is
+#                taken before the baseline is checked, and a wrong client is found only then: the
+#                tamper ends having written nothing and releases the Lease. With BAO_TOKEN set and
+#                no command given, the command is client-openbao.sh, beside this script: the
+#                zone's OpenBao, where the writer reads the same client.
 #   the state    TAMPER_STATE_DIR on this machine: the scenario lock and the baseline. The restore
 #                runs on the machine that tampered, with the same directory.
 #
@@ -36,9 +44,11 @@
 #                           deployment/train/measurements/<framework>/zone-b/atls-gateway.json)
 #   TAMPER_LIST_URL         the public trust list, where the verifier's resolver reads it (default: the
 #                           TSPA's own read endpoint)
-#   OIDC_CLIENT_ID, and OIDC_CLIENT_SECRET_FILE or OIDC_CLIENT_SECRET
-#                           the publisher's client at the token issuer, for tamper and restore. The
-#                           secret goes to the publisher's environment and to no output
+#   TAMPER_CLIENT_CMD       for tamper and restore: a command that prints the publisher's client as
+#                           {"client_id": ..., "client_secret": ...} (above). Or BAO_TOKEN, an OpenBao
+#                           token that may read the writer's client, for client-openbao.sh (which
+#                           reads BAO_POD, BAO_CLIENT_MOUNT and BAO_CLIENT_PATH too). A client given
+#                           as OIDC_CLIENT_SECRET, OIDC_CLIENT_SECRET_FILE or TSPA_TOKEN_FILE is refused
 #   TAMPER_WRITER           <namespace>/<deployment> of the writer (default ztd-train-writer/train-writer)
 #   TRAIN_FRAMEWORK, TSPA_URL, OIDC_TOKEN_URL
 #                           all three, instead of what the writer's Deployment says
@@ -320,15 +330,31 @@ if [ "$action" = preflight ]; then
 fi
 
 # ---- tamper and restore: what they need beyond the reads ---------------------------------------------------
-if [ -n "${OIDC_CLIENT_SECRET_FILE:-}" ]; then
-  [ -r "$OIDC_CLIENT_SECRET_FILE" ] || die "OIDC_CLIENT_SECRET_FILE is not a readable file"
-  OIDC_CLIENT_SECRET=$(tr -d '\r\n' <"$OIDC_CLIENT_SECRET_FILE")
+if [ -z "${TAMPER_CLIENT_CMD:-}" ] && [ -n "${BAO_TOKEN:-}" ]; then
+  printf -v TAMPER_CLIENT_CMD 'bash %q' "$here/client-openbao.sh"
+  bao_pod=${BAO_POD:-ztd-mgmt/ztd-openbao-0/openbao}
+  IFS=/ read -r bao_ns bao_name _ <<<"$bao_pod"
+  if kube "${BAO_KUBECONFIG:-$kb}" -n "$bao_ns" get pod "$bao_name" -o json 2>"$work/err" \
+      | jq -e '.status.phase == "Running" and all(.status.containerStatuses[]?; .ready)' >/dev/null; then
+    ok "the secret store that keeps the writer's client: the pod $bao_ns/$bao_name is ready"
+  else
+    no "the secret store that keeps the writer's client: no ready pod $bao_ns/$bao_name. $(said)"
+  fi
+  export BAO_KUBECONFIG=${BAO_KUBECONFIG:-$kb}
 fi
-if [ -n "${OIDC_CLIENT_ID:-}" ] && [ -n "${OIDC_CLIENT_SECRET:-}" ]; then ok "the publisher's client: $OIDC_CLIENT_ID, its secret set"
-else no "the publisher's client is not set: OIDC_CLIENT_ID, and OIDC_CLIENT_SECRET_FILE or OIDC_CLIENT_SECRET"; fi
+if [ -n "${OIDC_CLIENT_SECRET:-}" ] || [ -n "${OIDC_CLIENT_SECRET_FILE:-}" ] || [ -n "${TSPA_TOKEN_FILE:-}" ]; then
+  no "the publisher's client is given as a value or a file (OIDC_CLIENT_SECRET, OIDC_CLIENT_SECRET_FILE or TSPA_TOKEN_FILE): here it is read by a command under the Lease and kept nowhere"
+elif [ -n "${TAMPER_CLIENT_CMD:-}" ]; then
+  ok "the publisher's client: read by TAMPER_CLIENT_CMD each time the publisher is called, under the Lease; not read here"
+else
+  no "the publisher's client has no source: set BAO_TOKEN (for client-openbao.sh) or TAMPER_CLIENT_CMD"
+fi
 if [ "$action" = tamper ]; then
   [ "$baseline_ok" = 1 ] || failures=$((failures + 1))
   [ "$locked" != true ] || no "this machine already holds a tamper: restore it first"
+elif [ "$locked" != true ] && [ "$baseline_ok" != 1 ] && [ -n "$sti" ]; then
+  # The worker does not read the entries when no tamper is recorded and the client is under the Lease.
+  no "this machine records no tamper, yet the public list does not hold the record's value alone for gateway-b: the tamper was made from another machine or its record was lost, and nothing is restored from here"
 fi
 [ "$failures" = 0 ] || die "$failures point(s) above do not hold: nothing was written"
 
@@ -343,6 +369,7 @@ else
   echo "  the list of $fw, written through $tspa_url under the Lease $lease"
   echo "  gateway-b ($sti): the value this machine recorded as the baseline goes back"
 fi
+echo "  the publisher's client is read by TAMPER_CLIENT_CMD, only while the Lease names this scenario"
 if [ "$yes" = 0 ]; then
   printf "Type the framework's name to go on: "
   typed=""
@@ -352,7 +379,8 @@ fi
 
 jq -n --arg r "$record" '{"gateway-b": {record: $r}}' >"$state/by-hand-gateways.json"
 export TAMPER_GATEWAYS="$state/by-hand-gateways.json"
-export TSPA_URL=$tspa_url TSPA_FRAMEWORK=$fw OIDC_TOKEN_URL=$token_url OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+unset OIDC_CLIENT_ID OIDC_CLIENT_SECRET TSPA_TOKEN_FILE
+export TSPA_URL=$tspa_url TSPA_FRAMEWORK=$fw OIDC_TOKEN_URL=$token_url TAMPER_CLIENT_CMD
 export TAMPER_LIST_URL=$list_url TAMPER_LEASE=$lease TAMPER_LEASE_KUBECONFIG=$kb
 mkdir -p "$state/by-hand"
 args=(--request-id "$request_id" --operator "$operator")

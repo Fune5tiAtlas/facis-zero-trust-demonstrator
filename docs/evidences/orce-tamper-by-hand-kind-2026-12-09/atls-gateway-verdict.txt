@@ -21,10 +21,10 @@ PASS  zone b: the server's and the attester's pods carry the digest of the serve
 PASS  zone a: the zone's data-plane caller asked the enrolment server for the metadata and got none (status=000command terminated with exit code 28)
 PASS  zone b: the zone's data-plane caller asked the enrolment server for the metadata and got none (status=000command terminated with exit code 28)
 PASS  zone a -> zone b: the caller's HTTP request was answered by the peer zone's echo (200)
-PASS  zone a -> zone b: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding e43126deb0825ba5…, the peer identity each expected)
+PASS  zone a -> zone b: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding 991be48760b316f9…, the peer identity each expected)
 PASS  zone a -> zone b: both ends recorded the TRAIN entry that vouched for their peer (4989e45c…, 3724e47e…)
 PASS  zone b -> zone a: the caller's HTTP request was answered by the peer zone's echo (200)
-PASS  zone b -> zone a: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding ff079e9cd1ac3c04…, the peer identity each expected)
+PASS  zone b -> zone a: both ends recorded one channel (mutual attestation, TLS 1.3, the same binding bff63a371fd3fc22…, the peer identity each expected)
 PASS  zone b -> zone a: both ends recorded the TRAIN entry that vouched for their peer (3724e47e…, 4989e45c…)
 PASS  zone a: its resolver was asked for spiffe://zone-b/gateway behind the pointer zone-b
 PASS  zone b: its resolver was asked for spiffe://zone-a/gateway behind the pointer zone-a

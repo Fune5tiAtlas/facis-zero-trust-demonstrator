@@ -1,6 +1,6 @@
-scripts/scenario-tamper/tamper_test.sh on 2026-12-09, 18:07 to 18:10 UTC, each from a copy of the named commit's files (git archive)
+scripts/scenario-tamper/tamper_test.sh on 2026-12-09, 21:18 to 21:21 UTC, each from a copy of the named commit's files
 
-== macOS (bash 5.3), commit 4503278b: 70 passed, 0 failed, none skipped
+== macOS (bash 5.3), commit 6d7d57c1: 90 passed, 0 failed, none skipped
 
 ## bad input: refused before anything is read
 PASS  an uppercase measurement: 400
@@ -67,6 +67,27 @@ PASS  restored and released
 PASS  an expired holder is replaced without the quiet period
 PASS  a Lease that cannot be read: 502, nothing written, no lock
 PASS  a Lease name without its namespace: 503
+## the publisher's client read by a command, under the Lease alone
+PASS  a tamper with the client behind a command: done, the tampered value alone
+PASS  the Lease is taken before the baseline is checked
+PASS  the client is read twice: for the baseline's check and for the write
+PASS  each read and each publisher call under the scenario's Lease, the client reaching the publisher
+PASS  the result keeps the writer the Lease was taken from
+PASS  the restore reads the client once and releases the Lease
+PASS  that read and its publisher call under the scenario's Lease
+PASS  a command that fails: 503, nothing written, no lock
+PASS  the Lease taken for that tamper is released, and the publisher was not called
+PASS  what the command wrote to standard error is in no output
+PASS  a command that prints no secret: 503, nothing written, no lock
+PASS  a baseline the verifier does not accept: 409 after the Lease was taken, nothing written, no lock
+PASS  the Lease taken for it is released again
+PASS  the one read of the client for it was under the scenario's Lease
+PASS  the command without a Lease to read the client under: 503
+PASS  the command beside a secret in the environment: 503
+PASS  a Lease another holder took right after the hook's take: 503, nothing written, no lock
+PASS  the client was not read, and the Lease is left with that holder
+PASS  a restore with no record does not read the client: the Lease is the writer's
+PASS  and it still refuses when the Lease names a scenario nobody recorded
 ## the call record holds calls of the hook, not reads of the lock
 PASS  a status read answers and is not recorded
 ## who restored: the holder, or another operator taking the lock over
@@ -91,7 +112,7 @@ PASS  no secret and no token in stdout, stderr or the state directory
 
 all checks passed
 
-== Linux, inside the ORCE image built from commit 7a66c744 (linux/amd64), with the worker and its tests of commit 4503278b: 70 passed, 0 failed, none skipped
+== Linux, inside the ORCE image built from commit 7a66c744 (linux/amd64), with the worker and its tests of commit 6d7d57c1: 90 passed, 0 failed, none skipped
 
 ## bad input: refused before anything is read
 PASS  an uppercase measurement: 400
@@ -158,6 +179,27 @@ PASS  restored and released
 PASS  an expired holder is replaced without the quiet period
 PASS  a Lease that cannot be read: 502, nothing written, no lock
 PASS  a Lease name without its namespace: 503
+## the publisher's client read by a command, under the Lease alone
+PASS  a tamper with the client behind a command: done, the tampered value alone
+PASS  the Lease is taken before the baseline is checked
+PASS  the client is read twice: for the baseline's check and for the write
+PASS  each read and each publisher call under the scenario's Lease, the client reaching the publisher
+PASS  the result keeps the writer the Lease was taken from
+PASS  the restore reads the client once and releases the Lease
+PASS  that read and its publisher call under the scenario's Lease
+PASS  a command that fails: 503, nothing written, no lock
+PASS  the Lease taken for that tamper is released, and the publisher was not called
+PASS  what the command wrote to standard error is in no output
+PASS  a command that prints no secret: 503, nothing written, no lock
+PASS  a baseline the verifier does not accept: 409 after the Lease was taken, nothing written, no lock
+PASS  the Lease taken for it is released again
+PASS  the one read of the client for it was under the scenario's Lease
+PASS  the command without a Lease to read the client under: 503
+PASS  the command beside a secret in the environment: 503
+PASS  a Lease another holder took right after the hook's take: 503, nothing written, no lock
+PASS  the client was not read, and the Lease is left with that holder
+PASS  a restore with no record does not read the client: the Lease is the writer's
+PASS  and it still refuses when the Lease names a scenario nobody recorded
 ## the call record holds calls of the hook, not reads of the lock
 PASS  a status read answers and is not recorded
 ## who restored: the holder, or another operator taking the lock over
@@ -182,7 +224,7 @@ PASS  no secret and no token in stdout, stderr or the state directory
 
 all checks passed
 
-== macOS, the worker of commit 32f462c8 (before it asked ps) with the tests of commit 4503278b: 69 passed, 1 failed
+== macOS (bash 5.3), the worker of commit 6efd43db, before the change, with the tests of commit 6d7d57c1: 74 passed, 16 failed
 
 ## bad input: refused before anything is read
 PASS  an uppercase measurement: 400
@@ -249,6 +291,27 @@ PASS  restored and released
 PASS  an expired holder is replaced without the quiet period
 PASS  a Lease that cannot be read: 502, nothing written, no lock
 PASS  a Lease name without its namespace: 503
+## the publisher's client read by a command, under the Lease alone
+FAIL  a tamper with the client behind a command: done, the tampered value alone
+FAIL  the Lease is taken before the baseline is checked
+FAIL  the client is read twice: for the baseline's check and for the write
+FAIL  each read and each publisher call under the scenario's Lease, the client reaching the publisher
+FAIL  the result keeps the writer the Lease was taken from
+FAIL  the restore reads the client once and releases the Lease
+FAIL  that read and its publisher call under the scenario's Lease
+PASS  a command that fails: 503, nothing written, no lock
+FAIL  the Lease taken for that tamper is released, and the publisher was not called
+PASS  what the command wrote to standard error is in no output
+PASS  a command that prints no secret: 503, nothing written, no lock
+FAIL  a baseline the verifier does not accept: 409 after the Lease was taken, nothing written, no lock (rc 1, {"ok":false,"action":"tamper","requestId":"c4","status":503,"code":"HOOK-STEP-UNAVAILABLE","detail":"the publisher refused the gateway's record or its own configuration","data":null}, writes 19/19)
+FAIL  the Lease taken for it is released again
+FAIL  the one read of the client for it was under the scenario's Lease
+PASS  the command without a Lease to read the client under: 503
+FAIL  the command beside a secret in the environment: 503 (rc 0, {"ok":true,"action":"tamper","requestId":"c6","status":200,"code":null,"detail":null,"data":{"gateway":"gateway-b","measurement":"d121be3103007b41edf96f8262925f8c7d61894afe9a041843b631f69445bc57","bas, writes 20/19)
+FAIL  a Lease another holder took right after the hook's take: 503, nothing written, no lock (rc 1, {"ok":false,"action":"tamper","requestId":"c9","status":409,"code":"TAMPER-SCENARIO-LOCKED","detail":"a tamper is recorded and not restored","data":{"lock":{"requestId":"c6","status":"ready","gateway", writes 20/19)
+FAIL  the client was not read, and the Lease is left with that holder
+FAIL  a restore with no record does not read the client: the Lease is the writer's
+FAIL  and it still refuses when the Lease names a scenario nobody recorded
 ## the call record holds calls of the hook, not reads of the lock
 PASS  a status read answers and is not recorded
 ## who restored: the holder, or another operator taking the lock over
@@ -267,8 +330,8 @@ PASS  a Lease that still names a scenario nobody recorded: 409 TAMPER-STATE-LOST
 PASS  the writer's own Lease and the record published: nothing to restore
 PASS  a rollout in progress is not what a tamper leaves: ok
 ## a recorded process number that now belongs to another process
-FAIL  a live process that is not the hook's worker does not block the restore
+PASS  a live process that is not the hook's worker does not block the restore
 ## nothing secret in any output
 PASS  no secret and no token in stdout, stderr or the state directory
 
-1 check(s) failed
+16 check(s) failed

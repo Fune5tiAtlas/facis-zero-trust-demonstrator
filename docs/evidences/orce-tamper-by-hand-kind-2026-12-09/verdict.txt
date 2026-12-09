@@ -3,7 +3,9 @@ PASS  closed to the mesh: a mesh workload's request to the TSPA's port is not an
 PASS  preflight: by-hand.sh read the list's framework and addresses from the writer's Deployment in zone B, its Lease, the record, the list through its own forwards, and zone A's gateway and caller, said a tamper could start, changed nothing and left no forward open
 PASS  exchanged kubeconfigs: with zone A's file given as zone B's, the preflight finds no writer there and says a tamper would not start; nothing changed
 PASS  not confirmed: a tamper whose question is answered with another word than the framework's name ends before the worker runs; the list, its write count, the Lease and the lock are as before
-PASS  no client: without the publisher's client a tamper ends before the worker runs, and nothing is written
+PASS  no client: without a source for the publisher's client (no token of the store, no command) a tamper ends before the worker runs, and nothing is written
+PASS  client as a file: a client's secret given as a file (or a value) is refused before the worker runs, even beside the store's token; nothing is written
+PASS  refused by the store: with a token the store does not know, the worker took the Lease first, could not read the client, called no publisher and answered 503; the list, its write count and the lock are as before and the Lease is released
 PASS  writer: scripts/train-writer/writer.py took the Lease train-writer-train-tamper.kind.local in zone B (its own lease record, 120 s); it is the live holder the worker finds
 PASS  interrupted before the write: a tamper stopped by an interrupt after it took the Lease from the live writer and before its write leaves the list as it was, with no write, the Lease without a holder, no lock on this machine and no forward
 PASS  tamper: run from this machine, the worker held the baseline to the record and to the verifier's own record of a new channel, took the Lease from the live writer in zone B by compare-and-swap, waited 90 s, replaced the whole set through the publisher over the forward, read the tampered value back alone, waited the cache window (12 s here; 300 s on the zones) and read it again
@@ -18,5 +20,8 @@ PASS  channel working again: the next A -> B call was answered 200 by zone B's e
 PASS  interrupted after the write: a tamper stopped by an interrupt inside the cache window leaves the tampered value published, the Lease naming the scenario and the tamper recorded on this machine, and no forward
 PASS  restore after the interrupt: the restore put the baseline back with one write and read it back alone, its probe opened a channel that zone A's egress recorded established, the Lease has no holder and the lock is free
 PASS  writer: after the restore the next pass of writer.py takes the Lease again
-PASS  the record does not hold the client's secret
+PASS  under the Lease: each of the 7 calls into the secret store was made while the writer's Lease named the scenario that made it (the baseline's check and the write of each tamper, the write of each restore, and the one the store refused); none before a Lease was taken, none after it was released
+PASS  the store's own record: its audit log holds 6 answered reads of secret/train/tspa-client, all with the operator's policy, and no other; the refused token read nothing
+PASS  nothing kept: neither the client's secret nor a token of the store is in a file of the worker's state directory or of this script's working directory
+PASS  the record holds neither the client's secret nor a token of the store
 verdict: all checks passed
