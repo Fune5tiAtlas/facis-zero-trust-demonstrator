@@ -14,9 +14,13 @@
 # Upstream's unit tests run in the build; the ones excluded below fail the same way on unmodified
 # 1.0.5, because the internet fixtures they read are gone (the DNS test pointers answer SERVFAIL, the
 # trust-list and DID-configuration URLs answer 404 or time out). VCResolveTest (3) is excluded too,
-# since 9 Dec 2026: each of its tests fetches a credential from upstream's demo TSPA,
-# tspa.train1.xfsc.dev, which stopped accepting connections that day, and the image must build
-# whether or not that host answers.
+# since 9 Dec 2026, because it passes or fails with the order the test classes run in. Each of its
+# tests puts a credential in the document loader's cache and resolves it; the loader is one static
+# object, and every Spring test context built points it at that context's own cache. Run after
+# TLResolverTest's context is built, VCResolveTest fills a cache the loader no longer reads, so the
+# resolver fetches the credential from upstream's demo TSPA, tspa.train1.xfsc.dev, which accepted
+# no connection in any build of this image read from its first, on 2 Dec 2026, to 9 Dec. The order
+# is the build filesystem's; the image must build in any.
 #
 #   docker build --platform linux/amd64 -f deployment/docker/tcr/Dockerfile .   (the repository root)
 FROM --platform=$BUILDPLATFORM maven:3.9.6-eclipse-temurin-21@sha256:8d63d4c1902cb12d9e79a70671b18ebe26358cb592561af33ca1808f00d935cb AS build
