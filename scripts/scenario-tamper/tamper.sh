@@ -27,9 +27,15 @@
 # (then the baseline is published back, read back) or the baseline already (then nothing is written);
 # any other content was written by someone else and is left alone, refused with 409. After the cache
 # window the entry is read again and the probe must show the verifier accepting the gateway under
-# the baseline. Then the Lease is released and the record archived. Without a recorded tamper there
-# is nothing to restore, which is not an error. A restore is refused (409) while the tamper it would
-# undo is still running, or another restore is.
+# the baseline. Then the Lease is released and the record archived. Any operator may restore; the
+# record says who did and whether that was the lock's holder (takenOver). A restore is refused (409)
+# while the tamper it would undo is still running, or another restore is.
+# Without a recorded tamper there is nothing to restore, which is not an error, but only once the two
+# places a tamper leaves its mark say so too: each gateway's entry is read from the public list and
+# compared with its measurement record, and the Lease's holder is read. An entry holding one value
+# that is not its record's, or a Lease that names a scenario, means the record was lost (the state
+# directory did not outlive a restart): 409 TAMPER-STATE-LOST, nothing is written, and the answer
+# names the recovery.
 #
 # The Lease (TAMPER_LEASE=<namespace>/<name>, the train-writer's; scripts/train-writer, "One writer"):
 # every TSPA write rewrites the whole list with no precondition, so the hook must not write while the
@@ -66,9 +72,10 @@
 #
 # Output: progress as EVENT_JSON=<json> lines ({step, status, ts, ...}; the event "accepted" means the
 # baseline holds and the change starts) and one RESULT_JSON=<json> line: {ok, action, requestId,
-# status, code, detail, data}, status being the HTTP status the hook answers with. Every call, refused
-# or not, is appended to <state>/calls.jsonl with the operator, the input, the baseline, the time, the
-# outcome and the value read back. No token or secret reaches any output.
+# status, code, detail, data}, status being the HTTP status the hook answers with. Every tamper and
+# restore, refused or not, is appended to <state>/calls.jsonl with the operator, the input, the
+# baseline, the time, the outcome and the value read back; a status read is not a call and is not
+# recorded. No token or secret reaches any output.
 # Exit 0 done, 1 refused or failed. Needs bash, curl, jq, python3, sha256sum; kubectl with TAMPER_LEASE.
 # The jq programs below are single-quoted and name jq's own variables.
 # shellcheck disable=SC2016
@@ -114,6 +121,7 @@ event() {  # event <step> <status> [json object]
 baseline=null; read_back=null; lease_record=null; uuid=""; sti=""; started=$(now)
 record_call() {  # record_call <result json>: one line of <state>/calls.jsonl
   [ -d "$state" ] || return 0
+  [ "$action" != status ] || return 0   # a read of the lock is not a call of the hook
   jq -cn --arg ts "$started" --arg ended "$(now)" --arg action "$action" --arg rid "$request_id" --arg op "$operator" \
     --arg sub "$subject" --arg gw "$gateway" --arg m "$measurement" --argjson baseline "$baseline" \
     --argjson readBack "$read_back" --argjson lease "$lease_record" --argjson result "$1" '
@@ -150,10 +158,10 @@ done
 case "$ttl$lease_seconds$lease_quiet$timeout_s" in
   *[!0-9]*) finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_TTL_SECONDS, TAMPER_LEASE_SECONDS, TAMPER_LEASE_QUIET_SECONDS and TAMPER_TIMEOUT are whole seconds" ;;
 esac
+umask 077
 if ! mkdir -p "$state" 2>/dev/null || [ ! -w "$state" ]; then
   finish false 503 HOOK-STEP-UNAVAILABLE "the state directory cannot be written"
 fi
-umask 077
 
 if [ "$action" = status ]; then
   if [ -f "$state/state.json" ]; then finish true 200 "" "" "$(jq -c '{locked: true, tamper: (. | del(.pid))}' "$state/state.json")"; fi
@@ -216,6 +224,7 @@ fi
 entry=null
 read_entry() {  # the gateway's entry as the public list holds it: {count, values, digests, sti, listSha256, at}
   local f=$work/list.json code
+  entry=null   # a read that fails must not leave the entry of an earlier read to be reported
   code=$(curl -sS --max-time "$timeout_s" -o "$f" -w '%{http_code}' "$list_url" 2>"$work/curl.err") || return 1
   [ "$code" = 200 ] || return 1
   entry=$(jq -c --arg u "$uuid" --arg sha "$(sha256sum "$f" | cut -c1-64)" --arg at "$(now)" '
@@ -226,6 +235,9 @@ read_entry() {  # the gateway's entry as the public list holds it: {count, value
        digests: ([$c[] | select(.Type == "image-digest") | .Value] | unique),
        sti: ($e[0].TSPServices.TSPService[0].ServiceTypeIdentifier // null),
        listSha256: $sha, at: $at}' "$f" 2>/dev/null) || return 1
+}
+not_held() {  # not_held <what>: why a read-back failed, in words: the list was not read, or it holds something else
+  if [ "$entry" = null ]; then echo "the public trust list could not be read back"; else echo "the public trust list does not hold $1"; fi
 }
 holds() {  # holds <value> <digest>: the entry is exactly one entry with that value, that digest and the lookup key
   jq -e --arg v "$1" --arg d "$2" --arg s "$sti" \
@@ -321,9 +333,16 @@ lease_release() {  # hand the Lease back without a holder, as the writer's chart
   event lease succeeded "$(jq -cn --arg lease "$lease" '{released: true, lease: $lease}')"
 }
 
+worker_alive() {  # worker_alive <pid>: that process exists, is not this one and, where /proc shows it, is this script
+  local pid=$1
+  [[ "$pid" =~ ^[0-9]+$ ]] && [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null || return 1
+  [ ! -r "/proc/$pid/cmdline" ] || grep -q 'tamper\.sh' < <(tr '\0' ' ' <"/proc/$pid/cmdline")
+}
 save_state() {  # save_state <jq filter> [jq args...]: rewrite the record of the tamper in place
   local filter=$1; shift
-  jq -c "$@" "$filter" "$state/state.json" > "$work/state.next" && mv "$work/state.next" "$state/state.json"
+  # The next state is written beside the lock, so that the move is a rename and never a copy
+  # between two filesystems: a reader, or a worker that dies here, finds the old state or the new.
+  jq -c "$@" "$filter" "$state/state.json" > "$state/.state.next" && mv "$state/.state.next" "$state/state.json"
 }
 
 # ====================================================================================================
@@ -393,6 +412,7 @@ if [ "$action" = tamper ]; then
   save_state '.lease = $l' --argjson l "$lease_record"
   # Under the Lease the entry is read once more: a writer pass that ended meanwhile may have changed it.
   if ! read_entry || ! holds "$base_value" "$base_digest"; then
+    [ "$entry" != null ] || finish false 502 TAMPER-LIST-UNREADABLE "the public trust list could not be read under the Lease; nothing was changed"
     finish false 409 TAMPER-BASELINE-MISMATCH "the entry changed while the Lease was taken; nothing was changed"
   fi
   lease_mine || finish false 502 TAMPER-LEASE-FAILED "the Lease was taken over before the write; nothing was changed"
@@ -408,7 +428,7 @@ if [ "$action" = tamper ]; then
   if ! read_entry || ! holds "$measurement" "$base_digest"; then
     read_back=$entry
     save_state '.status = "failed" | .publication = $e | .readBack = $r' --argjson e "$pub_event" --argjson r "$entry"
-    finish false 502 TAMPER-NOT-PROVEN "the public trust list does not hold the given measurement alone; run the restore" \
+    finish false 502 TAMPER-NOT-PROVEN "$(not_held "the given measurement alone"); run the restore" \
       "$(jq -cn --argjson r "$entry" '{readBack: $r}')"
   fi
   read_back=$entry
@@ -421,7 +441,7 @@ if [ "$action" = tamper ]; then
   if ! read_entry || ! holds "$measurement" "$base_digest"; then
     read_back=$entry
     save_state '.status = "failed" | .readBack = $r' --argjson r "$entry"
-    finish false 502 TAMPER-NOT-PROVEN "after the cache window the public trust list no longer holds the given measurement alone; run the restore" \
+    finish false 502 TAMPER-NOT-PROVEN "after the cache window $(not_held "the given measurement alone"); run the restore" \
       "$(jq -cn --argjson r "$entry" '{readBack: $r}')"
   fi
   read_back=$entry
@@ -433,17 +453,52 @@ fi
 # ====================================================================================================
 # restore
 if [ ! -f "$state/state.json" ]; then
-  finish true 200 "" "" '{"restored": false, "reason": "no tamper is recorded"}'
+  # No record of a tamper is "nothing to restore" only when the trust list and the Lease say so too.
+  # A state directory that did not outlive a restart of ORCE leaves the tampered value published and
+  # the writer's Lease in a scenario's name, with nothing here that remembers either: answering that
+  # nothing is recorded would hide both. So the two places a tamper leaves its mark are read first.
+  found='{}'
+  for gateway in $allowed_gateways; do
+    record=$(jq -r --arg g "$gateway" '.[$g].record // empty' "${TAMPER_GATEWAYS:-$state/gateways.json}" 2>/dev/null) || record=""
+    if [ -z "$record" ] || [ ! -f "$record" ]; then
+      finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_GATEWAYS names no measurement record for $gateway"
+    fi
+    publish verify "$record"
+    uuid=$(jq -r '.uuid // empty' <<<"$pub_event" 2>/dev/null) || uuid=""
+    if [ "$pub_rc" = 2 ] || [ -z "$uuid" ]; then
+      finish false 503 HOOK-STEP-UNAVAILABLE "the publisher refused the gateway's record or its own configuration"
+    fi
+    sti=$(jq -r '.serviceTypeIdentifier // empty' "$record")
+    base_value=$(jq -r '.measurement.value // empty' "$record")
+    base_digest=$(jq -r '.image // "" | sub("^[^@]*@"; "")' "$record")
+    read_entry || finish false 502 TAMPER-LIST-UNREADABLE "no tamper is recorded, and the public trust list could not be read to confirm that nothing is left of one"
+    # What a tamper leaves: the gateway's own entry, with its image and lookup key, holding one value that is not its record's.
+    left=$(jq --arg v "$base_value" --arg d "$base_digest" --arg s "$sti" \
+      '.count == 1 and (.values | length) == 1 and .values != [$v] and .digests == [$d] and .sti == $s' <<<"$entry")
+    found=$(jq -c --arg g "$gateway" --arg v "$base_value" --argjson e "$entry" --argjson left "$left" \
+      '.[$g] = {record: $v, published: $e.values, tamperedShape: $left}' <<<"$found")
+  done
+  gateway=""; uuid=""; sti=""
+  holder=""
+  if [ -n "$lease" ]; then
+    holder=$(kc get lease "$lease_name" -o jsonpath='{.spec.holderIdentity}' 2>"$work/kubectl.err") \
+      || finish false 502 TAMPER-LEASE-FAILED "no tamper is recorded, and the writer's Lease could not be read to confirm that no scenario holds it"
+  fi
+  data=$(jq -cn --argjson f "$found" --arg h "$holder" '{restored: false, gateways: $f, leaseHolder: (if $h == "" then null else $h end)}')
+  if [[ "$holder" == scenario-tamper:* ]] || jq -e 'any(.[]; .tamperedShape)' <<<"$found" >/dev/null; then
+    finish false 409 TAMPER-STATE-LOST "no tamper is recorded here, but one is still in place (a gateway's entry holds one value that is not its record's, or the writer's Lease names a scenario): the record was lost. Publish the gateway's measurement record with the publisher and clear the Lease's holder; no journey starts before" "$data"
+  fi
+  finish true 200 "" "" "$(jq -c '. + {reason: "no tamper is recorded"}' <<<"$data")"
 fi
 # Not beside the tamper while it is still at work, and not beside another restore. A process that is
 # gone left its record behind: that is the lost holder, and this restore takes over.
 tamper_pid=$(jq -r 'select(.status == "checking" or .status == "accepted" or .status == "publishing" or .status == "tampered") | .pid // empty' "$state/state.json" 2>/dev/null) || tamper_pid=""
-if [ -n "$tamper_pid" ] && kill -0 "$tamper_pid" 2>/dev/null; then
+if worker_alive "$tamper_pid"; then
   finish false 409 TAMPER-SCENARIO-LOCKED "the tamper is still running; restore once it has ended"
 fi
 if ! mkdir "$state/restoring" 2>/dev/null; then
   other=$(cat "$state/restoring/pid" 2>/dev/null) || other=""
-  if [ -n "$other" ] && kill -0 "$other" 2>/dev/null; then
+  if worker_alive "$other"; then
     finish false 409 TAMPER-SCENARIO-LOCKED "a restore is already running"
   fi
 fi
@@ -490,7 +545,7 @@ fi
 if ! read_entry || ! holds "$base_value" "$base_digest"; then
   read_back=$entry
   save_state '.status = "restore-failed"'
-  finish false 502 TAMPER-RESTORE-NOT-PROVEN "the public trust list does not hold the baseline; no journey starts until a restore succeeds" \
+  finish false 502 TAMPER-RESTORE-NOT-PROVEN "$(not_held "the baseline"); no journey starts until a restore succeeds" \
     "$(jq -cn --argjson r "$entry" '{readBack: $r}')"
 fi
 read_back=$entry
@@ -502,7 +557,7 @@ sleep "$ttl"
 if ! read_entry || ! holds "$base_value" "$base_digest"; then
   read_back=$entry
   save_state '.status = "restore-failed"'
-  finish false 502 TAMPER-RESTORE-NOT-PROVEN "after the cache window the public trust list no longer holds the baseline" \
+  finish false 502 TAMPER-RESTORE-NOT-PROVEN "after the cache window $(not_held "the baseline")" \
     "$(jq -cn --argjson r "$entry" '{readBack: $r}')"
 fi
 read_back=$entry
@@ -519,8 +574,10 @@ event probe succeeded "$(jq -cn --argjson p "$probe_record" '{probe: $p}')"
 lease_release || finish false 502 TAMPER-LEASE-FAILED "the baseline is restored and accepted, but the Lease could not be released"
 
 mkdir -p "$state/runs"
-data=$(jq -c --argjson r "$entry" --argjson e "$pub_event" --argjson p "$probe_record" --arg t "$(now)" --arg op "$operator" \
-  '{restored: true, gateway, tamper: .requestId, measurement, baseline, readBack: $r, publication: $e, probe: $p, restoredAt: $t, restoredBy: $op}' "$state/state.json")
+# takenOver: the operator who restores is not the one the lock names (the contract's recovery reset).
+data=$(jq -c --argjson r "$entry" --argjson e "$pub_event" --argjson p "$probe_record" --arg t "$(now)" --arg op "$operator" --arg sub "$subject" \
+  '{restored: true, gateway, tamper: .requestId, measurement, baseline, readBack: $r, publication: $e, probe: $p, restoredAt: $t, restoredBy: $op,
+    takenOver: (if (.holder.subject // "") != "" and $sub != "" then .holder.subject != $sub else .holder.preferredUsername != $op end)}' "$state/state.json")
 jq -c --argjson d "$data" 'del(.pid) + {status: "restored", restore: $d}' "$state/state.json" > "$state/runs/$tamper_id.json"
 rm -f "$state/state.json" "$state/baseline-record.json" "$state/tampered-record.json"
 finish true 200 "" "" "$data"

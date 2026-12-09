@@ -64,20 +64,29 @@ module.exports = function (RED) {
     // Structured JSON log lines only: never a token, never a body.
     const log = (entry) => node.log(JSON.stringify({ node: 'ztd-scenario-tamper', operation, ...entry }))
 
-    function state () { return flow.get('scenarioTamper') || { jobs: {}, refused: [] } }
+    // The jobs are looked up in an object without a prototype: a requestId such as "constructor" or
+    // "__proto__" is then a key like any other, never a property every object already has. What is
+    // kept in the context is an ordinary object again, as the context's readers expect one.
+    function state () {
+      const kept = flow.get('scenarioTamper') || {}
+      return { seq: kept.seq || 0, jobs: Object.assign(Object.create(null), kept.jobs), refused: kept.refused || [] }
+    }
+    function keep (all) { flow.set('scenarioTamper', { seq: all.seq, jobs: { ...all.jobs }, refused: all.refused }) }
     function store (requestId, update) {
       const all = state()
-      const job = all.jobs[requestId] || { operation, operator: null, events: [], result: null }
+      const job = all.jobs[requestId] || { operation, operator: null, events: [], result: null, seq: ++all.seq }
       all.jobs[requestId] = { ...job, ...update(job) }
-      const ids = Object.keys(all.jobs)
-      for (const id of ids.slice(0, Math.max(0, ids.length - KEPT_JOBS))) delete all.jobs[id]
-      flow.set('scenarioTamper', all)
+      // The oldest go first, by the order they were started in. Not by the order of the keys: an
+      // object lists a requestId that is a whole number before every other, however new it is.
+      const oldest = Object.keys(all.jobs).sort((a, b) => all.jobs[a].seq - all.jobs[b].seq)
+      for (const id of oldest.slice(0, Math.max(0, oldest.length - KEPT_JOBS))) delete all.jobs[id]
+      keep(all)
     }
     // A call refused before the script: kept beside the jobs, with who asked when that is known.
     function refuse (requestId, status, code, who, extra) {
       const all = state()
       all.refused = [...all.refused, { time: new Date().toISOString(), operation, requestId: requestId || null, status, code, operator: who || null }].slice(-KEPT_REFUSALS)
-      flow.set('scenarioTamper', all)
+      keep(all)
       log({ event: 'scenario.tamper.refused', requestId: requestId || null, status, code, operator: who || null })
       node.status({ fill: 'red', shape: 'ring', text: `${operation} ${status}` })
       return answer(operation, requestId, status, false, null, { action: code, ...extra })
@@ -150,8 +159,8 @@ module.exports = function (RED) {
         if (operation === 'status') {
           const lock = await run(['status'], null, null)
           if (!lock || !lock.ok) { reply(answer(operation, requestId, 503, false, null, { action: (lock && lock.code) || 'HOOK-STEP-UNAVAILABLE', detail: lock && lock.detail })); return end() }
-          const job = requestId ? (state().jobs[requestId] || null) : null
-          reply(answer(operation, requestId, 200, true, { ...lock.data, job }))
+          const { seq, ...job } = (requestId && state().jobs[requestId]) || {}
+          reply(answer(operation, requestId, 200, true, { ...lock.data, job: seq === undefined ? null : job }))
           return end()
         }
 

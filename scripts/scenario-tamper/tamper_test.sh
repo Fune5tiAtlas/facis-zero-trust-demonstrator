@@ -290,9 +290,9 @@ with_lease run l2r restore --request-id l2r --operator demo-operator
 check "restored and released" [ "$rc" = 0 -a "$(holder)" = "" -a "$(teems)" = "[\"$v_base\"]" ]
 
 lease_set train-writer-pod 500   # a holder whose lease ran out long ago is not live
-t0=$(date +%s)
 with_lease tamper l3 "$v_tamper"
-check "an expired holder is replaced without the quiet period" [ "$rc" = 0 -a "$(field l3 .data.lease.replacedWasLive)" = false -a "$(( $(date +%s) - t0 ))" -lt 2 ]
+# By what the worker records, not by the clock: on a slow machine the call alone takes longer than the quiet period.
+check "an expired holder is replaced without the quiet period" [ "$rc" = 0 -a "$(field l3 '.data.lease | [.replacedWasLive, .quietSeconds] | join(" ")')" = "false 0" ]
 with_lease run l3r restore --request-id l3r --operator demo-operator
 
 lease_set "" 0
@@ -301,6 +301,90 @@ w0=$(writes)
 rc=1; refused l4 502 TAMPER-LEASE-FAILED "a Lease that cannot be read: 502, nothing written, no lock"
 (export TAMPER_LEASE=no-slash; tamper l5 "$v_tamper") || true
 rc=1; refused l5 503 HOOK-STEP-UNAVAILABLE "a Lease name without its namespace: 503"
+
+echo "## the call record holds calls of the hook, not reads of the lock"
+n0=$(wc -l <"$work/state/calls.jsonl" | tr -d ' ')
+run status-poll status
+check "a status read answers and is not recorded" \
+  [ "$rc" = 0 -a "$(wc -l <"$work/state/calls.jsonl" | tr -d ' ')" = "$n0" -a "$(jq -r 'select(.action == "status") | .action' "$work/state/calls.jsonl" | wc -l | tr -d ' ')" = 0 ]
+
+echo "## who restored: the holder, or another operator taking the lock over"
+tamper o1 "$v_tamper"
+run o1r restore --request-id o1r --operator demo-operator --subject u-1
+check "the holder's own restore is not a takeover" [ "$rc" = 0 -a "$(field o1r .data.takenOver)" = false ]
+tamper o2 "$v_tamper"
+run o2r restore --request-id o2r --operator other-operator --subject u-2
+check "another operator's restore is recorded as a takeover, with both names" \
+  [ "$rc" = 0 -a "$(jq -c '[.holder.preferredUsername, .restore.restoredBy, .restore.takenOver]' "$work/state/runs/o2.json")" = '["demo-operator","other-operator",true]' ]
+
+echo "## a list that cannot be read after the write is reported as not read, not as an old entry"
+# The public list through a relay that can be switched off: the worker reads it there, the publisher writes directly.
+relay_port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')
+python3 - "$relay_port" "$TSPA_URL/tspa/v1/$fw/trust-list" "$work/list-down" 2>/dev/null <<'EOF' &
+import http.server, os, sys, urllib.request
+port, upstream, down = int(sys.argv[1]), sys.argv[2], sys.argv[3]
+class Relay(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if os.path.exists(down):
+            self.send_response(503); self.end_headers(); return
+        body = urllib.request.urlopen(upstream).read()
+        self.send_response(200); self.send_header("content-type", "application/json"); self.end_headers(); self.wfile.write(body)
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", port), Relay).serve_forever()
+EOF
+relay=$!
+for _ in $(seq 50); do curl -sf --max-time 1 -o /dev/null "http://127.0.0.1:$relay_port/" && break; sleep 0.1; done
+(export TAMPER_TTL_SECONDS=3 TAMPER_LIST_URL="http://127.0.0.1:$relay_port/"; tamper u1 "$v_tamper") &
+slow=$!
+for _ in $(seq 50); do [ "$(jq -r '.status // empty' "$work/state/state.json" 2>/dev/null)" = tampered ] && break; sleep 0.1; done
+touch "$work/list-down"   # the list stops answering during the cache window
+wait "$slow" || true
+check "the tamper is not proven, the read-back is null and the answer says the list could not be read" \
+  [ "$(field u1 .code)" = TAMPER-NOT-PROVEN -a "$(field u1 .data.readBack)" = null -a "$(jq -r .readBack "$work/state/state.json")" = null ]
+check "it does not say the list holds something else" grep -q "the public trust list could not be read back" <<<"$(field u1 .detail)"
+rm "$work/list-down"; kill "$relay" 2>/dev/null; wait "$relay" 2>/dev/null || true
+run u1r restore --request-id u1r --operator demo-operator
+check "the restore puts the baseline back" [ "$rc" = 0 -a "$(teems)" = "[\"$v_base\"]" ]
+
+echo "## a record that was lost: the state directory did not outlive a restart"
+tamper lost1 "$v_tamper"
+rm -f "$work/state/state.json" "$work/state/baseline-record.json" "$work/state/tampered-record.json"
+w0=$(writes)
+run lost1r restore --request-id lost1r --operator demo-operator
+check "a restore with no record, over an entry a tamper left: 409 TAMPER-STATE-LOST, nothing written" \
+  [ "$rc" = 1 -a "$(field lost1r .status)" = 409 -a "$(field lost1r .code)" = TAMPER-STATE-LOST -a "$(writes)" = "$w0" -a "$(teems)" = "[\"$v_tamper\"]" ]
+check "the answer shows the record's value beside the published one" \
+  [ "$(field lost1r '.data.gateways["gateway-b"] | [.record, .published[0], .tamperedShape] | join(" ")')" = "$v_base $v_tamper true" ]
+tamper lost1t "$(hex another)"
+check "and a tamper is refused there too: the published value is not the record's" [ "$rc" = 1 -a "$(field lost1t .code)" = TAMPER-BASELINE-MISMATCH ]
+publish prune "$work/baseline.json"   # the recovery the answer names: the record, through the publisher
+run lost1ok restore --request-id lost1ok --operator demo-operator
+check "once the record is published again, a restore with no record is ok and says what it read" \
+  [ "$rc" = 0 -a "$(field lost1ok '[.data.restored, .data.reason, .data.gateways["gateway-b"].published[0]] | join("|")')" = "false|no tamper is recorded|$v_base" ]
+lease_set scenario-tamper:gone 5
+w0=$(writes)
+with_lease run lost2 restore --request-id lost2 --operator demo-operator
+check "a Lease that still names a scenario nobody recorded: 409 TAMPER-STATE-LOST, the Lease left as it is" \
+  [ "$rc" = 1 -a "$(field lost2 .code)" = TAMPER-STATE-LOST -a "$(field lost2 .data.leaseHolder)" = scenario-tamper:gone -a "$(holder)" = scenario-tamper:gone -a "$(writes)" = "$w0" ]
+lease_set train-writer-pod 5
+with_lease run lost3 restore --request-id lost3 --operator demo-operator
+check "the writer's own Lease and the record published: nothing to restore" [ "$rc" = 0 -a "$(field lost3 .data.leaseHolder)" = train-writer-pod -a "$(holder)" = train-writer-pod ]
+two=$work/two.json; record "$two" two
+publish publish "$two"   # a rollout: two values, the record's among them
+run lost4 restore --request-id lost4 --operator demo-operator
+check "a rollout in progress is not what a tamper leaves: ok" [ "$rc" = 0 -a "$(field lost4 '.data.gateways["gateway-b"].tamperedShape')" = false ]
+publish prune "$work/baseline.json"
+
+echo "## a recorded process number that now belongs to another process"
+if [ -r "/proc/$$/cmdline" ]; then
+  tamper p1 "$v_tamper"
+  # This test's own shell is alive and is not a worker of the hook: after a restart any process may hold the number.
+  jq --argjson pid "$$" '.status = "tampered" | .pid = $pid' "$work/state/state.json" > "$work/state.tmp" && mv "$work/state.tmp" "$work/state/state.json"
+  run p1r restore --request-id p1r --operator demo-operator
+  check "a live process that is not the hook's worker does not block the restore" [ "$rc" = 0 -a "$(teems)" = "[\"$v_base\"]" ]
+else
+  echo "SKIP  needs /proc (Linux): the recorded process number is compared with the process's command line there"
+fi
 
 echo "## nothing secret in any output"
 if grep -rqF -e "$secret" -e enrolltf-token "$work"/*.out "$work"/*.err "$work/state" 2>/dev/null; then fail "a secret or token reached an output"; else pass "no secret and no token in stdout, stderr or the state directory"; fi

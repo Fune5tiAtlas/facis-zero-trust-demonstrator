@@ -52,12 +52,23 @@ accepting the gateway under the baseline. Then it releases the Lease. An entry t
 tampered value nor the baseline was written by someone else: it is left alone and the restore is
 refused (`409 TAMPER-ENTRY-CHANGED`). While a restore has not succeeded the lock stays.
 
+Any operator may restore, not only the one who tampered: the contract's recovery reset is this same
+call. The archived run names both and says whether the lock was taken over (`takenOver`).
+
+A restore with no tamper recorded is not an error, but it does not answer from the missing record
+alone. It reads each gateway's entry from the public list, compares it with the gateway's measurement
+record, and reads the Lease's holder. If an entry holds one value that is not its record's, or the
+Lease still names a scenario, a tamper is in place and its record was lost: `409 TAMPER-STATE-LOST`,
+nothing is written, and the answer shows the record's value beside the published one. The recovery
+is by hand: publish the gateway's measurement record with the publisher (`publish.sh prune`) and
+clear the Lease's holder.
+
 ## Answers
 
 | Status | Code | Meaning |
 |---|---|---|
 | `202` | | Baseline accepted, the change is running |
-| `200` | | Status; or a restore with nothing recorded |
+| `200` | | Status; or a restore with nothing recorded and nothing left of a tamper, with what it read |
 | `400` | `HOOK-REQUEST-INVALID` | Malformed call, a gateway outside the list, a measurement in the published set |
 | `401` | `HOOK-UNAUTHENTICATED` | No valid access token of the viewer |
 | `403` | `UI-NOT-AUTHORISED` | The viewer does not hold `ztd-operator` |
@@ -66,6 +77,7 @@ refused (`409 TAMPER-ENTRY-CHANGED`). While a restore has not succeeded the lock
 | `409` | `TAMPER-BASELINE-NOT-REPORTED` | The verifier does not accept the running gateway under the published value |
 | `409` | `TAMPER-SCENARIO-LOCKED` | A tamper is recorded and not restored, or a restore is running |
 | `409` | `TAMPER-ENTRY-CHANGED` | Restore: the entry is neither the tampered value nor the baseline |
+| `409` | `TAMPER-STATE-LOST` | Restore: nothing is recorded, but an entry holds one value that is not its record's, or the Lease names a scenario |
 | `409` | `HOOK-REQUEST-CONFLICT` | The `requestId` was already used |
 | `502` | `TAMPER-LEASE-FAILED`, `TAMPER-LIST-UNREADABLE`, `TAMPER-PUBLISHER-FAILED` | Nothing was changed |
 | `502` | `TAMPER-NOT-PROVEN`, `TAMPER-RESTORE-NOT-PROVEN` | A write or its read-back was not proven: run the restore |
@@ -73,14 +85,18 @@ refused (`409 TAMPER-ENTRY-CHANGED`). While a restore has not succeeded the lock
 
 ## Records
 
-Every call the worker receives, refused or not, is one line of `<state>/calls.jsonl`: the operator's
-`preferred_username` and subject, the input, the baseline, the times, the outcome and the value read
-back. A restored scenario is archived whole under `<state>/runs/<requestId>.json`. Calls refused before
+Every tamper and restore the worker receives, refused or not, is one line of `<state>/calls.jsonl`:
+the operator's `preferred_username` and subject, the input, the baseline, the times, the outcome and
+the value read back. A status read is not a call of the hook and is not recorded. A restored scenario
+is archived whole under `<state>/runs/<requestId>.json`. Calls refused before
 the worker (shape, token, role) are kept in the flow context under `scenarioTamper.refused` and logged
 as one JSON line each. No token and no secret is written anywhere.
 
-`<state>/state.json` is the scenario lock: it exists from the accepted baseline to the successful
-restore and names its holder and the baseline. The state directory must outlive a restart of ORCE.
+`<state>/state.json` is the scenario lock: it exists from the baseline check to the successful
+restore and names its holder and the baseline. The state directory must outlive a restart of ORCE:
+it is the only place the baseline and the lock are kept. `deployment/helm/orce` mounts no volume
+there today, so on that chart a restart of the container during a scenario loses both; the restore
+then answers `409 TAMPER-STATE-LOST` (above) and the baseline goes back by hand.
 
 ## The trust-list writer's Lease
 
@@ -118,7 +134,8 @@ The hook's account needs `get` and `update` on that one Lease, and nothing else 
 ## Checks
 
 ```sh
-scripts/scenario-tamper/tamper_test.sh          # the worker against the TSPA stand-in, the real publisher in between
+scripts/scenario-tamper/tamper_test.sh          # the worker against the TSPA stand-in, the real publisher in between;
+                                                #   one case needs /proc, so run it on Linux too (it runs inside the ORCE image)
 node --test ui/nodes/*/test/*.test.mjs          # the node and the token verification
 ORCE_IMAGE=<image> scripts/verify-atls-gateway/train-tamper-hook.sh --out <kept run>   # two kind zones, through the image
 ```

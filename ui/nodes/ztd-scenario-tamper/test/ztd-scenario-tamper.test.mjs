@@ -271,3 +271,38 @@ test('node: without a configured realm nothing is accepted', async () => {
   assert.equal(out.status, 503)
   assert.equal(s.ran(), false)
 })
+
+test('node: a requestId that is a property every object has is a requestId like any other', async () => {
+  const rt = runtime()
+  for (const id of ['constructor', '__proto__', 'toString']) {
+    const s = stub([resultLine({ ok: false, action: 'tamper', requestId: id, status: 409, code: 'TAMPER-BASELINE-NOT-SINGLE', detail: 'd', data: null })])
+    const node = rt.node({ operation: 'tamper', script: s.script })
+    const first = await call(node, { payload: body(id), bearer: token() })
+    assert.equal(first.status, 409, id)
+    assert.equal(first.body.errors.action, 'TAMPER-BASELINE-NOT-SINGLE', id) // the worker's answer, not "already used"
+    assert.equal(s.ran(), true, id)
+    const again = await call(node, { payload: body(id), bearer: token() })
+    assert.equal(again.body.errors.action, 'HOOK-REQUEST-CONFLICT', id) // and only the repeat is refused
+    const status = await call(rt.node({ operation: 'status', script: stub([resultLine({ ok: true, status: 200, data: { locked: false, tamper: null } })]).script }),
+      { bearer: observer(), query: { requestId: id } })
+    assert.equal(status.body.data.job.result.code, 'TAMPER-BASELINE-NOT-SINGLE', id)
+    assert.equal(status.body.data.job.seq, undefined, id) // the retention order is not part of the answer
+  }
+})
+
+test('node: the jobs kept are the newest by the order they started in, whatever their requestId', async () => {
+  const rt = runtime()
+  const s = stub([resultLine({ ok: false, action: 'tamper', requestId: 'x', status: 409, code: 'TAMPER-SCENARIO-LOCKED', detail: 'd', data: null })])
+  const node = rt.node({ operation: 'tamper', script: s.script })
+  for (let i = 0; i < 50; i++) await call(node, { payload: body(`run-${i}`), bearer: token() })
+  // "7" is a whole number: an object lists that key before all the others, the oldest included.
+  await call(node, { payload: body('7'), bearer: token() })
+  const jobs = rt.context().jobs
+  assert.equal(Object.keys(jobs).length, 50)
+  assert.ok(jobs['7'], 'the newest job is kept')
+  assert.equal(jobs['7'].result.code, 'TAMPER-SCENARIO-LOCKED')
+  assert.equal(jobs['run-0'], undefined, 'the oldest job is the one dropped')
+  assert.ok(jobs['run-1'])
+  const again = await call(node, { payload: body('7'), bearer: token() })
+  assert.equal(again.body.errors.action, 'HOOK-REQUEST-CONFLICT')
+})
