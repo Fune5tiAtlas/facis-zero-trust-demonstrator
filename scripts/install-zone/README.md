@@ -93,6 +93,7 @@ scripts/install-zone/install.sh install
 | Variable | Default | Meaning |
 |---|---|---|
 | `ZONE_VALUES` | `deployment/helm/ztd/ci/values.yaml` | the zone file |
+| `ZONE_VALUES_EXTRA` | unset | an install-time values file layered over the zone file ([Install-time values](#install-time-values)); taken from the directory the installer is called from |
 | `KUBE_CONTEXT` | `kind-ztd` | the kubectl context of the zone's cluster |
 | `STEP_TIMEOUT` | `10m` | the timeout of each release |
 | `RENDER_DIR` | unset | with `render`, write each release's manifest there, and the values it was rendered with (`<release>.values.yaml`) |
@@ -132,6 +133,52 @@ scripts/install-zone/install.sh install
   removes the CRDs each release owned, including the ones Istio's `base` chart marks to be kept by
   Helm. Delete the workloads in the plane namespaces first: a pod that still mounts the SPIFFE CSI
   volume when the driver goes holds its namespace in `Terminating`.
+
+## Install-time values
+
+Some values exist only on the day of an install and do not belong in Git: for the attested gateway,
+the TLS Secret's name (`atlsGateway.values.tlsSecret`), the zones' CA (`trustCaCert`), the peers'
+source ranges (`ingress.sourceRanges`), the peer's entry address (`egress.peer.address`), the
+balancer's address (`ingress.service.loadBalancerIP`) and `atlsGateway.install` itself. Give them in a
+second file, kept outside the repository, instead of editing a copy of the zone file:
+
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml ZONE_VALUES_EXTRA=<the day's values file> \
+KUBE_CONTEXT=<context> scripts/install-zone/install.sh plan     # then install, with the same two files
+```
+
+```yaml
+atlsGateway:
+  install: true
+  values:
+    tlsSecret: <Secret name>
+    trustCaCert: |
+      -----BEGIN CERTIFICATE-----
+      ...
+    ingress:
+      sourceRanges: [<peer egress>/32]
+      service: {loadBalancerIP: <balancer address>}
+    egress:
+      peer: {address: <peer entry address>}
+```
+
+- The installer merges the file over the zone file once, before it reads anything, and every step
+  (the zone facts, the plan, the umbrella's values, each release's values, the admission release and
+  the checks) reads the merged document. The zone file in Git is not changed.
+- The merge is Helm's for two `-f` files: a map over a map merges key by key, so a key of the zone
+  file that the extra file does not name stays; any other value replaces, so a list
+  (`sourceRanges`) is the extra file's alone, never appended, and `null` replaces too.
+- The run prints, on stderr, the file it layered and the key paths it set, never a value; `plan`
+  shows the file beside the zone file. A file that is missing, unreadable, not YAML or not a map
+  stops the run before anything is rendered or installed.
+- Unset or empty, the zone file is read alone, as without the variable: every release renders byte
+  for byte the same.
+- Give the same file to every later `install`, `render` and `uninstall` of that zone: a run without
+  it renders the zone file's values and would upgrade the releases back to them
+  (`atlsGateway.install: false` in the zone file means an `install` without the file does not
+  touch the gateway's release, and `uninstall` does not remove it).
+
+`scripts/install-zone/values-extra_test.sh` (CI, no cluster) holds these rules with zone B's file.
 
 ## The demonstrator role
 

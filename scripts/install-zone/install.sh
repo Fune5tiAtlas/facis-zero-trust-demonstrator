@@ -140,6 +140,14 @@
 #
 # Environment:
 #   ZONE_VALUES   zone file             (default: deployment/helm/ztd/ci/values.yaml, the kind zone)
+#   ZONE_VALUES_EXTRA  an install-time values file layered over the zone file, for the values that
+#                 exist only on the day of an install and stay out of Git (the attested gateway's
+#                 tlsSecret, trustCaCert, ingress.sourceRanges, egress.peer.address, loadBalancerIP,
+#                 atlsGateway.install). Merged once, before anything reads the zone file, as Helm
+#                 merges two -f files: maps merge key by key, anything else (a list, a scalar, null)
+#                 replaces. Every step then reads the merged document. The run names the file and
+#                 the keys it set, never their values; a file that is missing, unreadable or not a
+#                 map stops the run. Unset or empty: the zone file alone, as before.
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml, and the
@@ -165,7 +173,7 @@
 #   ATTESTATION_CONFIG_DIR  the zones' attestation configuration (default: deployment/attestation)
 #   ATTESTATION_PROVISION   the attestation-provision command, as words (default: the command
 #                       built from this repository's cmd/attestation-provision, which needs go)
-# The three paths are taken from the directory the installer is called from.
+# The three paths, and ZONE_VALUES_EXTRA, are taken from the directory the installer is called from.
 #
 # Mesh settings: the installer installs sidecar mode with the default, unrevisioned istiod (and the
 # Istio CNI plugin with ambient off). It refuses, before it renders or installs anything, a zone
@@ -290,10 +298,72 @@ die() { printf 'install-zone: %s\n' "$*" >&2; exit 1; }
 
 usage() { sed -n '2,/^# refused while observabilityBackends.entry.sourceRanges is empty\.$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
-# zone_file: the zone file must exist before anything reads it.
+# zone_file: the zone file must exist before anything reads it; with ZONE_VALUES_EXTRA, the
+# install-time values file is layered over it first (zone_extra).
 zone_file() {
   [ -f "$ZONE_VALUES" ] || die "zone file not found: $ZONE_VALUES"
+  zone_extra
   load_steps
+}
+
+# zone_extra: once per run, merge ZONE_VALUES_EXTRA over the zone file into one document in the
+# run's directory, and point ZONE_VALUES at it, so that every reader after this - the zone facts,
+# the umbrella's values, the admission release, the checks - reads the same merged zone. ZONE_FILE
+# keeps the zone file as given, for what the run prints. The merge is Helm's for two -f files
+# (mergeMaps): a map over a map merges key by key; any other value, a list included, replaces.
+# YAML timestamps stay strings, as Helm reads them. Only key paths are printed, never a value.
+ZONE_FILE=$ZONE_VALUES
+ZONE_EXTRA=""
+zone_extra() {
+  if [ -z "${ZONE_VALUES_EXTRA:-}" ] || [ -n "$ZONE_EXTRA" ]; then return 0; fi
+  local extra
+  extra=$(caller_path "$ZONE_VALUES_EXTRA")
+  [ -f "$extra" ] || die "install-time values file not found: $extra (ZONE_VALUES_EXTRA)"
+  [ -r "$extra" ] || die "install-time values file not readable: $extra (ZONE_VALUES_EXTRA)"
+  local keys
+  keys=$(python3 - "$ZONE_VALUES" "$extra" "$work/zone-effective.yaml" <<'PY'
+import sys, yaml
+zone_path, extra_path, out_path = sys.argv[1:]
+class Loader(yaml.SafeLoader):
+    pass
+# Helm reads YAML through JSON: a timestamp is a string there. Keep it one here too.
+Loader.yaml_implicit_resolvers = {
+    k: [r for r in v if r[0] != "tag:yaml.org,2002:timestamp"]
+    for k, v in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+def load(path, what):
+    try:
+        with open(path) as f:
+            doc = yaml.load(f, Loader=Loader)
+    except (OSError, yaml.YAMLError) as e:
+        sys.exit(f"install-zone: {what} {path} cannot be read as YAML: {type(e).__name__}")
+    if doc is None:
+        return {}
+    if not isinstance(doc, dict):
+        sys.exit(f"install-zone: {what} {path} is not a map of values")
+    return doc
+def merge(a, b, path, keys):
+    out = dict(a)
+    for k, v in b.items():
+        p = f"{path}.{k}" if path else str(k)
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = merge(out[k], v, p, keys)
+            continue
+        out[k] = v
+        keys.append(p)
+    return out
+zone = load(zone_path, "the zone file")
+extra = load(extra_path, "the install-time values file")
+keys = []
+with open(out_path, "w") as f:
+    yaml.safe_dump(merge(zone, extra, "", keys), f, default_flow_style=False, sort_keys=False)
+print(" ".join(keys))
+PY
+  ) || exit 1
+  ZONE_VALUES=$work/zone-effective.yaml
+  ZONE_EXTRA=$extra
+  printf 'install-zone: layered the install-time values file %s over the zone file %s; keys set: %s\n' \
+    "$extra" "${ZONE_FILE#"$REPO"/}" "${keys:-none}" >&2
 }
 
 # load_steps: the releases of the zone file's role (zone.role; participant when absent).
@@ -537,7 +607,7 @@ MESH_SCOPE=
 plan() {
   zone_file
   zone_mesh "$MESH_SCOPE"
-  say "Zone file: ${ZONE_VALUES#"$REPO"/}   role: $ROLE   context: $KUBE_CONTEXT"
+  say "Zone file: ${ZONE_FILE#"$REPO"/}${ZONE_EXTRA:+ + install-time values $ZONE_EXTRA}   role: $ROLE   context: $KUBE_CONTEXT"
   local i=0 step release ns chart values facts extra label
   for step in "${STEPS[@]}"; do
     IFS='|' read -r release ns chart values facts extra <<<"$step"
