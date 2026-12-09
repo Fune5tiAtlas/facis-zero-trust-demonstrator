@@ -424,7 +424,10 @@ plugin stays chained after Cilium on every node. At every Istio minor upgrade th
 [ADR-0009](adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md) reopen check
 (`scripts/mesh-mode/check-upstream-state.sh`) runs alongside the proof. The SPIRE charts are
 upgraded as a pair (`spire-crds` first), because the controller-manager in `spire` is built
-against the CRDs of its `spire-crds`.
+against the CRDs of its `spire-crds`. A change of the SPIRE pin reruns
+`scripts/verify-spire-upgrade/verify.sh`, which upgrades a kind zone from the zones' release to the pin
+and rolls it back, checking that the CA, the trust bundle and the registrations stay and that the SVIDs
+stay valid throughout ([0.30.2 to 0.30.4, 9 Dec](evidences/spire-upgrade-kind-2026-12-09/README.md)).
 
 ## Observability
 

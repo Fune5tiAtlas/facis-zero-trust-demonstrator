@@ -88,6 +88,7 @@ nav:
       - "Image-signing trust anchor, install step rehearsed: zone B, 9 Dec": evidences/trust-anchor-zone-b-dry-run-2026-12-09/README.md
       - "Tamper probe through the zone gateway, the pooled channel: kind, 10 Dec": evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md
       - "Ambient mesh, demonstrator cluster: 2026-11-23": evidences/ambient-mesh-demonstrator/2026-11-23.md
+      - "SPIRE upgraded to the pin and rolled back with the same CA: kind, 9 Dec": evidences/spire-upgrade-kind-2026-12-09/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
