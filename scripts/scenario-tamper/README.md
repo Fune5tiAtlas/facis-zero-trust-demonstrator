@@ -121,7 +121,7 @@ The hook's account needs `get` and `update` on that one Lease, and nothing else 
 
 Where ORCE does not run the hook in a zone, an operator runs the same worker from a workstation that
 holds the kubeconfigs of both zones, with `by-hand.sh`, while the journey itself is driven from ORCE.
-The worker is unchanged; `by-hand.sh` only brings within its reach what a workstation lacks.
+The worker is the one ORCE runs; `by-hand.sh` only brings within its reach what a workstation lacks.
 
 | The worker needs | `by-hand.sh` takes it from |
 |---|---|
@@ -129,13 +129,13 @@ The worker is unchanged; `by-hand.sh` only brings within its reach what a workst
 | A path to those addresses, which are inside zone B | A `kubectl port-forward` to each Service they name, kept open for the length of the call, and a curl configuration (`connect-to`) that sends requests for the in-cluster name to it. The URL and the `Host` header stay the in-cluster ones |
 | The writer's Lease | Zone B's kubeconfig; the Lease is `train-writer-<framework>` in the writer's namespace |
 | The probe | `probe-kubectl.sh` through zone A's kubeconfig |
-| The publisher's client | `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET_FILE` or `OIDC_CLIENT_SECRET`. The writer reads the same client from OpenBao (`secret/train/tspa-client`, [scripts/train-writer](../train-writer/README.md)) |
+| The publisher's client | The writer's own, from the zone's OpenBao, where the writer reads it (`secret/train/tspa-client`, [scripts/train-writer](../train-writer/README.md)). It is never given as a value or a file: the worker reads it through a command, below |
 | The scenario lock and the baseline | `TAMPER_STATE_DIR` on the workstation, default `~/.local/state/ztd-scenario-tamper`. The restore runs on the machine that tampered, with the same directory |
 
 ```sh
 export ZONE_A_KUBECONFIG=<zone A's kubeconfig> ZONE_B_KUBECONFIG=<zone B's kubeconfig>
 export TAMPER_LIST_URL=<the public trust list, where zone A's resolver reads it>
-export OIDC_CLIENT_ID=<the publisher's client> OIDC_CLIENT_SECRET_FILE=<a file that holds its secret>
+read -rs BAO_TOKEN && export BAO_TOKEN     # an OpenBao token that may read the writer's client; typed, not stored
 
 scripts/scenario-tamper/by-hand.sh preflight                                    # reads only
 scripts/scenario-tamper/by-hand.sh tamper --measurement <64 lowercase hex> --operator <name>
@@ -153,6 +153,18 @@ scripts/scenario-tamper/by-hand.sh status                                       
   does not hold. Then they show what will be written and where, and ask for the framework's name to
   be typed; `--yes` skips the question, for a rehearsal. The worker's lines follow, and its exit
   status. They are kept in `<state>/by-hand/<request id>.log`.
+- **The publisher's client** is used under the writer's Lease alone and kept nowhere outside the
+  secret store. The worker reads it through a command (`TAMPER_CLIENT_CMD` of `tamper.sh`) each time
+  it calls the publisher: twice in a tamper, once in a restore, only while the Lease names the
+  scenario, and it hands the client to that one publisher process. With `BAO_TOKEN` set the command
+  is `client-openbao.sh`: one `bao kv get` inside the OpenBao pod of the writer's zone
+  (`ztd-mgmt/ztd-openbao-0`) through `kubectl exec`, the token on standard input. Another store is
+  another command, in `TAMPER_CLIENT_CMD`, that prints `{"client_id": …, "client_secret": …}`.
+  `by-hand.sh` refuses a client given as `OIDC_CLIENT_SECRET`, `OIDC_CLIENT_SECRET_FILE` or
+  `TSPA_TOKEN_FILE`. Two things follow. The worker takes the Lease **before** it checks the baseline
+  (that check asks the publisher), so a tamper that is refused at the baseline has taken the Lease
+  from the writer and given it back. And a client or token that does not work is found only once the
+  Lease is held: the tamper answers `503`, has written nothing and has released the Lease.
 - With the zones' figures a tamper takes about six and a half minutes before its result: 90 s after
   taking the Lease from the live writer, then the 300 s cache window. A restore takes the cache window
   again, then its probe. The Lease is written for an hour: a scenario left without a restore keeps the
@@ -161,11 +173,20 @@ scripts/scenario-tamper/by-hand.sh status                                       
   drops its record. After the write it leaves the tamper recorded, the tampered value published and
   the Lease held: `status` shows it, and `restore` puts the baseline back. The forwards end with the
   script either way.
-- Any operator may restore, but only from the machine that holds the record. Without the record the
-  worker answers `409 TAMPER-STATE-LOST` and names the recovery (above).
+- Any operator may restore, but only from the machine that holds the record. Without the record
+  `by-hand.sh` stops when the public list does not hold the record's value alone for the gateway, and
+  the worker answers `409 TAMPER-STATE-LOST` when the Lease still names a scenario; the recovery is
+  the one above.
 - The probe's caller is a workload the verifying gateway's egress admits and that has `curl`
   (`TAMPER_PROBE_CALLER`, `TAMPER_PROBE_CALLER_CONTAINER`, `TAMPER_PROBE_URL`, in
-  `probe-kubectl.sh`). `preflight` says when zone A has none.
+  `probe-kubectl.sh`). `preflight` says when zone A has none. `probe-caller.yaml` is that workload
+  under the probe's default names: applied in the verifying zone's data plane, and named in the
+  gateway's `egress.callers` as `{serviceAccount: ztd-caller, podSelector: {app.kubernetes.io/name:
+  ztd-caller}}`.
+- For a journey on the two kind zones, `scripts/verify-atls-gateway/train-tamper-by-hand.sh --out
+  <kept run> --prepare` sets them up (the stand-ins, the caller, an OpenBao that holds the client,
+  the writer's objects) and writes the settings to source before the commands above. It may be run
+  again on the same kept run: it sets the earlier run's records aside and makes its stand-ins again.
 
 ## Configuration
 
@@ -181,6 +202,7 @@ scripts/scenario-tamper/by-hand.sh status                                       
 | `TAMPER_LIST_URL` | The public trust list. Default: the TSPA's own read endpoint |
 | `TAMPER_LEASE`, `TAMPER_LEASE_QUIET_SECONDS`, `TAMPER_LEASE_SECONDS`, `TAMPER_LEASE_KUBECONFIG` | The writer's Lease, above |
 | `TSPA_URL`, `TSPA_FRAMEWORK`, `OIDC_TOKEN_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` | The measurement publisher's own ([scripts/train-publish](../train-publish/README.md)) |
+| `TAMPER_CLIENT_CMD` | Instead of `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`: a command that prints the client as `{"client_id": …, "client_secret": …}`. The worker runs it for each publisher call, only while the Lease names the scenario, and keeps the client nowhere. It needs `TAMPER_LEASE`; the Lease is then taken before the baseline is checked, and a restore with no recorded tamper reads the Lease's holder but not the entries. ORCE's hook does not set it: its client is its own, in its Secret |
 
 ## Checks
 
@@ -190,7 +212,8 @@ scripts/scenario-tamper/tamper_test.sh          # the worker against the TSPA st
                                                 #   (it runs inside the ORCE image)
 node --test ui/nodes/*/test/*.test.mjs          # the node and the token verification
 ORCE_IMAGE=<image> scripts/verify-atls-gateway/train-tamper-hook.sh --out <kept run>   # two kind zones, through the image
-scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>                   # two kind zones, the worker by hand
+scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>                   # two kind zones, the worker by hand,
+                                                #   the client read from an OpenBao under the Lease
 ```
 
 ## Not done here
@@ -199,8 +222,11 @@ scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>            
   pod reaches both. Where ORCE runs on another cluster than the TSPA, the worker is run by hand from a
   workstation (above); a deployment in which ORCE itself reaches them is not made here.
 - A caller for the probe in a zone. The zone files admit the connector gateway alone to the attested
-  gateway's egress (`atlsGateway.values.egress.callers`): which workload sends the probe's request
-  there, and to which address, is a decision of the zone's rollout.
+  gateway's egress (`atlsGateway.values.egress.callers`). `probe-caller.yaml` is the workload and the
+  entry to add; applying it and adding the entry belong to the zone's rollout of the gateways.
+- A token for the operator in a zone's OpenBao. `client-openbao.sh` needs one that may read
+  `secret/data/train/tspa-client`; the writer's own role is bound to the writer's account and is not
+  the operator's.
 - The trust-list entries of measurements carry no `managed-by` marker, so the hook recognises its
   entry by the publisher's entry UUID and the record's lookup key, not by a marker.
 - `gateway-a` is refused, as in the contract.
