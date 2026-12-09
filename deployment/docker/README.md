@@ -12,9 +12,10 @@ Envoy 1.36.10 and updates its pinned OpenSSL and glibc packages. `postgres-runti
 retains the upstream Istio 1.31.5 binaries, keeps the APT packages pinned and updates its pinned
 glibc and D-Bus packages; selecting it for a workload does not update its control plane.
 
-The two Ubuntu-based images take a distribution security update by naming the package and its fixed
-version, never by a general upgrade: a new advisory against a package of the base is answered by a new
-pin here.
+The Ubuntu-based images (`envoy-runtime`, `proxy-runtime`, `tcr` and `tspa`) take a distribution
+security update by naming the package and its fixed version, never by a general upgrade: a new
+advisory against a package of the base is answered by a new pin here. `tcr` and `tspa` pin their
+glibc packages that way.
 
 The proxy's `vex.json` attributes nine alerts to their actual fixed release: four historical ones
 and five of the seven advisories of the security bulletin that 1.31.5 answers, the High ones, whose

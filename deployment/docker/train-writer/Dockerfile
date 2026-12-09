@@ -6,7 +6,10 @@
 #
 #   docker build --platform linux/amd64 -f deployment/docker/train-writer/Dockerfile .
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
-RUN apk add --no-cache bash curl jq coreutils python3
+# The tools, and the distribution security updates for OpenSSL (CVE-2026-107494, fixed in 3.5.10-r0,
+# and CVE-2026-124709, fixed in 3.5.9-r2) and BusyBox (CVE-2026-140044, fixed in 1.37.0-r32).
+RUN apk add --no-cache bash curl jq coreutils python3 \
+ && apk upgrade --no-cache libcrypto3 libssl3 busybox busybox-binsh ssl_client
 WORKDIR /app
 COPY docs/contracts/train-trust-list.v1.schema.json docs/contracts/measurement-record.v1.schema.json docs/contracts/
 COPY scripts/train-trust-list/reconcile.sh scripts/train-trust-list/desired_state.py scripts/train-trust-list/edit.py \
