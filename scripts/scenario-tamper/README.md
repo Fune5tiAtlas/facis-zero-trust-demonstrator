@@ -157,6 +157,10 @@ scripts/scenario-tamper/by-hand.sh status                                       
   taking the Lease from the live writer, then the 300 s cache window. A restore takes the cache window
   again, then its probe. The Lease is written for an hour: a scenario left without a restore keeps the
   writer out for that long at most.
+- An interrupt (Ctrl-C) before the worker's write leaves nothing: the worker releases the Lease and
+  drops its record. After the write it leaves the tamper recorded, the tampered value published and
+  the Lease held: `status` shows it, and `restore` puts the baseline back. The forwards end with the
+  script either way.
 - Any operator may restore, but only from the machine that holds the record. Without the record the
   worker answers `409 TAMPER-STATE-LOST` and names the recovery (above).
 - The probe's caller is a workload the verifying gateway's egress admits and that has `curl`

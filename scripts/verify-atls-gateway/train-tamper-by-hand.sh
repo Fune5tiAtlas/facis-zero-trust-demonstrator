@@ -22,8 +22,11 @@
 #              the tamper takes the Lease from the live writer in zone B and the list is read back; a
 #              second tamper is refused; the writer passes with not-leader; the next A -> B call is
 #              refused CHAN-MEASUREMENT-MISMATCH with nothing reaching zone B's echo; another operator
-#              restores, and the record names both; the Lease is released and taken by the writer
-#              again; the next A -> B call is answered; no forward is left behind
+#              restores, and the record names both; the next A -> B call is answered; the Lease is
+#              released and taken by the writer again; no forward is left behind
+#   interrupts a tamper stopped by an interrupt (Ctrl-C) while it waits out the live writer, before its
+#              write, leaves nothing; one stopped inside the cache window, after its write, leaves the
+#              tamper recorded, and a restore puts the baseline back
 #
 #   scripts/verify-atls-gateway/train-tamper-by-hand.sh --out DIR
 #       DIR is the kept run's directory; the records go to DIR/train-tamper-by-hand/. TTL (default 10)
@@ -316,16 +319,43 @@ lease_holder() { k b -n ztd-train-writer get lease "$lease" -o jsonpath='{.spec.
 state=$work/state
 kube_a=$dir/kubeconfig-a; kube_b=$dir/kubeconfig-b
 client_id=publisher; client_secret_file=$work/client-secret
+byhand_env() {  # the operator's settings, and none of this script's own, as the command line cmd
+  cmd=(env -u TSPA_URL -u TSPA_FRAMEWORK -u OIDC_TOKEN_URL -u OIDC_CLIENT_SECRET -u TRAIN_FRAMEWORK -u TAMPER_LEASE
+    ZONE_A_KUBECONFIG="$kube_a" ZONE_B_KUBECONFIG="$kube_b" TAMPER_TSPA_KUBECONFIG="$dir/kubeconfig-a"
+    TAMPER_RECORD="$out/record-b-baseline.json" OIDC_CLIENT_ID="$client_id" OIDC_CLIENT_SECRET_FILE="$client_secret_file"
+    TAMPER_STATE_DIR="$state" TAMPER_TTL_SECONDS="$hook_ttl" TAMPER_LEASE_QUIET_SECONDS="$quiet")
+}
+keep() { sed -e "s#$dir#<kept run>#g" -e "s#$work#<work>#g" -e "s#$root#<repository>#g" "$work/byhand.out" >"$out/by-hand-$1.txt"; }
 byhand() {
   local name=$1 typed=$2
   shift 2
   rc=0
-  printf '%s\n' "$typed" | env -u TSPA_URL -u TSPA_FRAMEWORK -u OIDC_TOKEN_URL -u OIDC_CLIENT_SECRET -u TRAIN_FRAMEWORK -u TAMPER_LEASE \
-    ZONE_A_KUBECONFIG="$kube_a" ZONE_B_KUBECONFIG="$kube_b" TAMPER_TSPA_KUBECONFIG="$dir/kubeconfig-a" \
-    TAMPER_RECORD="$out/record-b-baseline.json" OIDC_CLIENT_ID="$client_id" OIDC_CLIENT_SECRET_FILE="$client_secret_file" \
-    TAMPER_STATE_DIR="$state" TAMPER_TTL_SECONDS="$hook_ttl" TAMPER_LEASE_QUIET_SECONDS="$quiet" \
-    scripts/scenario-tamper/by-hand.sh "$@" >"$work/byhand.out" 2>&1 || rc=$?
-  sed -e "s#$dir#<kept run>#g" -e "s#$work#<work>#g" -e "s#$root#<repository>#g" "$work/byhand.out" >"$out/by-hand-$name.txt"
+  byhand_env
+  printf '%s\n' "$typed" | "${cmd[@]}" scripts/scenario-tamper/by-hand.sh "$@" >"$work/byhand.out" 2>&1 || rc=$?
+  keep "$name"
+}
+# byhand_interrupted NAME MARKER ARGS…: the same call in a process group of its own with the interrupt
+# signal at its default, as a terminal starts it, and that signal sent to the whole group, as Ctrl-C
+# does, two seconds after a line with MARKER is printed.
+byhand_interrupted() {
+  local name=$1 marker=$2 pid
+  shift 2
+  rc=0
+  byhand_env
+  "${cmd[@]}" python3 -c 'import os, signal, sys
+os.setpgrp()
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+os.execvp(sys.argv[1], sys.argv[1:])' scripts/scenario-tamper/by-hand.sh "$@" >"$work/byhand.out" 2>&1 </dev/null &
+  pid=$!
+  for _ in $(seq 1 240); do
+    grep -q -- "$marker" "$work/byhand.out" && break
+    kill -0 "$pid" 2>/dev/null || break
+    sleep 0.5
+  done
+  sleep 2
+  kill -INT -- "-$pid" 2>/dev/null || true
+  wait "$pid" || rc=$?
+  keep "$name"
 }
 result() { sed -n 's/^RESULT_JSON=//p' "$work/byhand.out" | tail -1; }
 events() { sed -n 's/^EVENT_JSON=//p' "$work/byhand.out" | jq -cs .; }
@@ -336,6 +366,8 @@ job() {
   jq -cn --argjson events "$(events)" --argjson result "$r" '{events: $events, result: $result}'
 }
 locked() { TAMPER_STATE_DIR="$state" scripts/scenario-tamper/by-hand.sh status | sed -n 's/^RESULT_JSON=//p' | jq -r '.data.locked'; }
+# held: the status of the tamper this machine holds, or nothing.
+held() { TAMPER_STATE_DIR="$state" scripts/scenario-tamper/by-hand.sh status | sed -n 's/^RESULT_JSON=//p' | jq -r '.data.tamper.status // empty'; }
 # forwards: the port-forwards open towards the two zones; the script's own is one.
 forwards() { pgrep -f "kubectl --kubeconfig $dir/kubeconfig-[ab] .*port-forward" | wc -l | tr -d ' '; }
 
@@ -409,6 +441,17 @@ grep -q '"event":"lease"' "$out/writer-before.jsonl" && [ "$(lease_holder)" = tr
 check $? "writer: scripts/train-writer/writer.py took the Lease $lease in zone B (its own lease record, 120 s); it is the live holder the worker finds" \
   "holder $(lease_holder), log $(tr '\n' ' ' <"$out/writer-before.jsonl" | cut -c1-300)"
 
+step "An interrupt before the write: by-hand.sh tamper, stopped while it waits out the live writer"
+set_before=$(published); writes_before=$(writes)
+byhand_interrupted interrupted-before-the-write '"step":"lease","status":"succeeded"' \
+  tamper --measurement "$tampered" --operator demo-operator --request-id tamper-0 --yes
+sleep 2
+grep -q '"holder":"scenario-tamper:tamper-0"' "$work/byhand.out" && [ "$rc" != 0 ] && [ "$(published)" = "$set_before" ] && [ "$(writes)" = "$writes_before" ] \
+  && [ -z "$(lease_holder)" ] && [ "$(locked)" = false ] && [ "$(forwards)" = 1 ]
+check $? "interrupted before the write: a tamper stopped by an interrupt after it took the Lease from the live writer and before its write leaves the list as it was, with no write, the Lease without a holder, no lock on this machine and no forward" \
+  "exit $rc, set $(published), writes $(( $(writes) - writes_before )), lease '$(lease_holder)', locked $(locked), forwards $(forwards)"
+writer retaken   # the writer's next pass takes the free Lease, and is the live holder again
+
 step "Tamper, by hand: by-hand.sh tamper"
 set_before=$(published); writes_before=$(writes); t_tamper=$(now)
 byhand tamper "$fw" tamper --measurement "$tampered" --operator demo-operator --subject sub-demo-operator --request-id tamper-1
@@ -474,6 +517,24 @@ est=$(decisions a egress "$t" | jq -c 'select(.decision == "established")' | tai
 echo "$est" >"$out/established-restored.json"
 [[ "$result_call" == 200\ * ]] && [[ "$result_call" == *"$n"* ]] && [ "$(echo_has "$n")" -ge 1 ] && jq -e '.train.expectedCount == 1' <<<"$est" >/dev/null
 check $? "channel working again: the next A -> B call was answered 200 by zone B's echo over a channel TRAIN accepted" "result $result_call, egress $est"
+
+step "An interrupt after the write, and the restore that follows"
+writes_before=$(writes)
+byhand_interrupted interrupted-after-the-write '"step":"cache-expiry","status":"running"' \
+  tamper --measurement "$tampered" --operator demo-operator --request-id tamper-3 --yes
+sleep 2
+[ "$rc" != 0 ] && [ "$(published)" = "[\"$tampered\"]" ] && [ "$(( $(writes) - writes_before ))" = 1 ] && [ "$(lease_holder)" = scenario-tamper:tamper-3 ] \
+  && [ "$(held)" = tampered ] && [ "$(forwards)" = 1 ]
+check $? "interrupted after the write: a tamper stopped by an interrupt inside the cache window leaves the tampered value published, the Lease naming the scenario and the tamper recorded on this machine, and no forward" \
+  "exit $rc, set $(published), writes $(( $(writes) - writes_before )), lease '$(lease_holder)', held '$(held)', forwards $(forwards)"
+writes_before=$(writes)
+byhand restore-after-the-interrupt "$fw" restore --operator demo-operator --request-id restore-3
+restore3_job=$(job)
+[ "$rc" = 0 ] && jq -e --arg b "$baseline_b" '.result.ok and .result.data.restored and .result.data.readBack.values == [$b] and .result.data.probe.decision == "established"' <<<"$restore3_job" >/dev/null \
+  && [ "$(published)" = "[\"$baseline_b\"]" ] && [ "$(( $(writes) - writes_before ))" = 1 ] && [ -z "$(lease_holder)" ] && [ "$(locked)" = false ] && [ "$(forwards)" = 1 ]
+check $? "restore after the interrupt: the restore put the baseline back with one write and read it back alone, its probe opened a channel that zone A's egress recorded established, the Lease has no holder and the lock is free" \
+  "exit $rc, $(jq -c '{result: .result | {ok, code, detail, probe: .data.probe.decision}}' <<<"$restore3_job" 2>/dev/null | cut -c1-500), set $(published), lease '$(lease_holder)', locked $(locked)"
+
 writer after
 grep -q '"event":"lease"' "$out/writer-after.jsonl" && [ "$(lease_holder)" = train-writer-kind ]
 check $? "writer: after the restore the next pass of writer.py takes the Lease again" "holder $(lease_holder), log $(tr '\n' ' ' <"$out/writer-after.jsonl" | cut -c1-300)"
@@ -482,7 +543,7 @@ check $? "writer: after the restore the next pass of writer.py takes the Lease a
 for z in a b; do for role in egress ingress; do decisions "$z" "$role" "$started" >"$out/decisions-$z-$role.jsonl"; done; done
 k b -n ztd-data logs deploy/ztd-echo -c echo --since-time="$started" 2>/dev/null | grep -E 'accepted-|tampered-|restored-' >"$out/echo-b.log" || true
 cp "$state/calls.jsonl" "$out/hook-calls.jsonl" 2>/dev/null || true
-cp "$state/runs/tamper-1.json" "$out/hook-run-tamper-1.json" 2>/dev/null || true
+for run in tamper-1 tamper-3; do cp "$state/runs/$run.json" "$out/hook-run-$run.json" 2>/dev/null || true; done
 tspa_log | jq -c 'select(.method != "GET") | {ts: (.ts // .time // null), method, path, status}' >"$out/tspa-writes.jsonl" 2>/dev/null || true
 k b -n ztd-train-writer get lease "$lease" -o json | jq '{spec, resourceVersion: .metadata.resourceVersion}' >"$out/lease-after.json" 2>/dev/null || true
 # Nothing of the run's secret may be in the record.
