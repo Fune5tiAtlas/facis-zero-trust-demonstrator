@@ -1,0 +1,20 @@
+{
+  "proof": "train-tamper-by-hand",
+  "mode": "prepare",
+  "prepared": "2026-12-09T21:09:45Z",
+  "commit": "6efd43db952ac41018eb9673d559515ada6062fc",
+  "framework": "train-tamper.kind.local",
+  "gateway_cache_seconds": 10,
+  "hook_cache_wait_seconds": 12,
+  "kept_run": {
+    "kubernetes": "v1.35.8",
+    "kind_node_image": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
+    "platform": "linux/arm64",
+    "images": {
+      "atls-gateway": "sha256:6f2144c3429acfe9e22e9d1b69be74aa71179f50bb168434b0c272e1c6efff24",
+      "cmcd": "sha256:8b45c5e0e82e79bc6507ab726b469e981e90f1ab73a4b690a2b29cba5db57374",
+      "estserver": "sha256:a7e9d7f161d2d0d3f7f42d4258a055072bcfd379d0fc8bc0362a9d0978f7b234"
+    },
+    "commit": "6efd43db952ac41018eb9673d559515ada6062fc"
+  }
+}

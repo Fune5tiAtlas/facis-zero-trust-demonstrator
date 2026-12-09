@@ -1,6 +1,6 @@
 ok  tools: kubectl, curl, jq, python3, sha256sum, and bash 5 on PATH
-ok  zone A (the verifying gateway): https://127.0.0.1:59335, Kubernetes v1.35.8
-ok  zone B (the TSPA and the writer): https://127.0.0.1:59386, Kubernetes v1.35.8
+ok  zone A (the verifying gateway): https://127.0.0.1:62604, Kubernetes v1.35.8
+ok  zone B (the TSPA and the writer): https://127.0.0.1:63428, Kubernetes v1.35.8
 ok  the list: framework train-tamper.kind.local, TSPA http://tspa.ztd-mgmt.svc.cluster.local:16003/tspa-service, token issuer http://tspa.ztd-mgmt.svc.cluster.local:16003/realms/test/protocol/openid-connect/token (the writer ztd-train-writer/train-writer in zone B)
 ok  the writer's Lease ztd-train-writer/train-writer-train-tamper.kind.local in zone B: held by train-writer-kind, live
 ok  the record of gateway-b: <kept run>/train-tamper-by-hand/record-b-baseline.json, spiffe://zone-b/gateway, TEEM-sha256 bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6
@@ -10,15 +10,14 @@ ok  the public list (http://tspa.ztd-mgmt.svc.cluster.local:16003/tspa-service/t
 ok  zone A's verifying gateway: 1 pod(s) ready in ztd-data (app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress)
 ok  zone A's caller for the probe: ztd-data/deploy/ztd-caller
 ok  the state directory <work>/state holds no tamper
-ok  the publisher's client: publisher, its secret set
+ok  the secret store that keeps the writer's client: the pod ztd-mgmt/ztd-openbao-0 is ready
+ok  the publisher's client: read by TAMPER_CLIENT_CMD each time the publisher is called, under the Lease; not read here
 
 tamper, as demo-operator (request tamper-0):
   the list of train-tamper.kind.local, written through http://tspa.ztd-mgmt.svc.cluster.local:16003/tspa-service under the Lease ztd-train-writer/train-writer-train-tamper.kind.local
-  gateway-b (spiffe://zone-b/gateway): bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6 is replaced by 0a089da8beead8702de3773b28294c249223bcf11007280d7020271a4ad64e6b
+  gateway-b (spiffe://zone-b/gateway): bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6 is replaced by ba3cf0941b802719922cc1e6f50ca921d5f21ae0c381a799c4fef9d705c5b50e
   from that write until the restore, zone A's gateway refuses every new channel to gateway-b
+  the publisher's client is read by TAMPER_CLIENT_CMD, only while the Lease names this scenario
 
-EVENT_JSON={"step":"baseline","status":"running","ts":"2026-12-09T18:36:33Z"}
-EVENT_JSON={"step":"baseline","status":"succeeded","ts":"2026-12-09T18:36:37Z","baseline":{"uuid":"4989e45c-b9d1-56bd-8794-1a77faaba939","values":["bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6"],"digests":["sha256:f0cdbcaf5d471fcd19c1a9de6b6af833f8c824a8f0ed0d283f4e01173a010d82"],"serviceTypeIdentifier":"spiffe://zone-b/gateway","listSha256":"5dc87ce186e65420b8adf2202678083172fbacbb27de9a35db14bb3098b8056d","at":"2026-12-09T18:36:33Z"},"probe":{"decision":"established","reason":"mutual_attestation","code":null,"peer":"spiffe://zone-b/gateway","train":{"entryUUID":"4989e45c-b9d1-56bd-8794-1a77faaba939","trustList":"http://127.0.0.1:16003/tspa-service/tspa/v1/train-tamper.kind.local/trust-list","expectedCount":1,"fromCache":false}}}
-EVENT_JSON={"step":"accepted","status":"succeeded","ts":"2026-12-09T18:36:37Z","gateway":"gateway-b","baseline":{"uuid":"4989e45c-b9d1-56bd-8794-1a77faaba939","values":["bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6"],"digests":["sha256:f0cdbcaf5d471fcd19c1a9de6b6af833f8c824a8f0ed0d283f4e01173a010d82"],"serviceTypeIdentifier":"spiffe://zone-b/gateway","listSha256":"5dc87ce186e65420b8adf2202678083172fbacbb27de9a35db14bb3098b8056d","at":"2026-12-09T18:36:33Z"},"ttlSeconds":12}
-EVENT_JSON={"step":"lease","status":"running","ts":"2026-12-09T18:36:37Z"}
-EVENT_JSON={"step":"lease","status":"succeeded","ts":"2026-12-09T18:36:37Z","held":true,"lease":"ztd-train-writer/train-writer-train-tamper.kind.local","holder":"scenario-tamper:tamper-0","takenAt":"2026-12-09T18:36:37.000000Z","durationSeconds":3600,"replaced":"train-writer-kind","replacedWasLive":true,"quietSeconds":90}
+EVENT_JSON={"step":"lease","status":"running","ts":"2026-12-09T21:03:10Z"}
+EVENT_JSON={"step":"lease","status":"succeeded","ts":"2026-12-09T21:03:10Z","held":true,"lease":"ztd-train-writer/train-writer-train-tamper.kind.local","holder":"scenario-tamper:tamper-0","takenAt":"2026-12-09T21:03:10.000000Z","durationSeconds":3600,"replaced":"train-writer-kind","replacedWasLive":true,"quietSeconds":90}

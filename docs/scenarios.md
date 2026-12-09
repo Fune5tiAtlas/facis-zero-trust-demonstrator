@@ -159,7 +159,7 @@ operator actions ([Identity model](identity-model.md)): the UI calls ORCE, ORCE 
 |---|---|---|---|
 | Reset | `POST /scenario/reset` | every journey | planned, live on zone A on 7 December 2026. The two service resets it calls exist today |
 | Revocation | `POST /scenario/revoke` | Revoked credential | planned, live on zone A on 7 December 2026 |
-| Tamper | `POST /scenario/tamper` | Tampered measurement | built into the ORCE image, with a restore for the reset's step 2 (`POST /scenario/tamper/restore`) and a status read (`GET /scenario/tamper`); run on the two-zone test cluster on 9 December 2026 ([record](evidences/orce-tamper-hook-kind-2026-12-09/README.md)). Not installed on the zones: for 11 December 2026 the plan is that an operator runs its worker by hand from a workstation while ORCE drives the journey (`scripts/scenario-tamper/by-hand.sh`, rehearsed on the two-zone test cluster on 9 December 2026: [record](evidences/orce-tamper-by-hand-kind-2026-12-09/README.md)). That run needs the attested gateways on the zones; on 9 December 2026 neither zone had them |
+| Tamper | `POST /scenario/tamper` | Tampered measurement | built into the ORCE image, with a restore for the reset's step 2 (`POST /scenario/tamper/restore`) and a status read (`GET /scenario/tamper`); run on the two-zone test cluster on 9 December 2026 ([record](evidences/orce-tamper-hook-kind-2026-12-09/README.md)). Not installed on the zones: for 11 December 2026 the plan is that an operator runs its worker by hand from a workstation while ORCE drives the journey (`scripts/scenario-tamper/by-hand.sh`, rehearsed on the two-zone test cluster on 9 December 2026 with the trust-list writer's client read from a secret store under the writer's Lease: [record](evidences/orce-tamper-by-hand-kind-2026-12-09/README.md)). That run needs the attested gateways on the zones and, in the verifying zone, the workload the probe calls from (`scripts/scenario-tamper/probe-caller.yaml`); on 9 December 2026 neither zone had them. Without them the journey of 11 December 2026 runs on the two-zone test cluster, set up by `scripts/verify-atls-gateway/train-tamper-by-hand.sh --prepare` |
 
 The services' own controls (`POST /reset` on the Participant and the Protected Resource) are
 unauthenticated ([Application services](application-services.md#post-reset)). Before a hook is
@@ -279,7 +279,11 @@ marks the restore as a takeover (`takenOver`): that is the part of the recovery 
 the measurement, not the whole reset. A
 permanent measurement change is the `measurement` kind of the
 [Configuration change](#configuration-change) journey. Depends on the measurement publisher and on
-the trust-list writer's Lease, which keep one writer on the list at a time. The `managed-by` marker
+the trust-list writer's Lease, which keep one writer on the list at a time. Where the hook's worker
+is run with the trust-list writer's own client at the token issuer (by hand, on a zone), that client
+is read from the zone's secret store only while the hook holds the Lease, for each call of the
+publisher, and is kept nowhere else; the Lease is then taken before step 1, and a refusal at step 1
+releases it. The `managed-by` marker
 is still planned: measurement entries do not carry it, and the hook recognises its entry by the
 publisher's identifier and the gateway's lookup key. The hook runs on the
 two-zone test cluster first; in the zones only in a test window agreed with the client, since the
