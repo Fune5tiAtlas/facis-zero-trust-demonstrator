@@ -187,7 +187,8 @@ atlsGateway:
   touch the gateway's release, and `uninstall` does not remove it).
 
 `scripts/install-zone/values-extra_test.sh` (CI, no cluster) holds these rules with zone B's file,
-and [scripts/verify-install-values](../verify-install-values/README.md) proves them on a kind cluster.
+and [scripts/verify-install-values](../verify-install-values/README.md) proves them on a kind cluster
+([record of 9 December](../../docs/evidences/install-values-kind-2026-12-09/README.md)).
 
 ## The demonstrator role
 

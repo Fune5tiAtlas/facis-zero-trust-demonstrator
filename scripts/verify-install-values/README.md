@@ -38,5 +38,6 @@ zone fact, so it shows whether the layered value landed. The checks:
 The exit status is the number of failed checks, or 125 when the run is refused. The run is refused
 when the cluster already exists, a tool is missing, or the Docker disk has less than 6 GB free.
 
-The run takes about 15 minutes. The rules of the merge itself are held without a cluster by
+The run takes about 15 minutes. The record of a run at `7df4d53c` is in
+[docs/evidences/install-values-kind-2026-12-09](../../docs/evidences/install-values-kind-2026-12-09/README.md). The rules of the merge itself are held without a cluster by
 `scripts/install-zone/values-extra_test.sh`, in CI.
