@@ -733,7 +733,8 @@ A refusal counts only when the gate exits non-zero with its own reason in the ou
 run is never taken for a refusal; an acceptance counts only when the scan or cosign really ran, and
 a run that did not reach every case fails. The images go to a throwaway `registry:2` on the loopback;
 the job keeps the evidence (`verdict.txt`, each case's output and exception) as the artifact
-`pipeline-gates`, and `Release charts` waits for it. The signature refusals are those of the deploy
+`pipeline-gates`, and `Release charts` waits for it
+([record of 9 December 2026](evidences/pipeline-gates-2026-12-09/README.md)). The signature refusals are those of the deploy
 pipeline's check; the release's own signing and verification are described in
 [Image signing](#image-signing), and admission's in [Admission reconciler](#admission-reconciler).
 
