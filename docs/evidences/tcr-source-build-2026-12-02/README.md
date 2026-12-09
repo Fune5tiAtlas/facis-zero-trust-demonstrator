@@ -99,6 +99,13 @@ The third row gives the release build's failure again, test for test (the same t
 the same error and cause), at once instead of after a timeout: `docker build --add-host
 tspa.train1.xfsc.dev:127.0.0.1`, in a build that happened to list the classes in the failing order.
 
+Beside this record: [`runner-builds.txt`](runner-builds.txt), from each runner build read (2 to 9 Dec),
+the order the classes ran in, the two tests' times and the connections that timed out; and
+[`build-before.txt`](build-before.txt), [`build-excluded-pinned.txt`](build-excluded-pinned.txt) and
+[`build-excluded.txt`](build-excluded.txt), the lines of the three local builds' output that carry the
+tests, the loader's cache at each context built, the requests to the demo TSPA and the result. The
+full Maven output was not kept.
+
 What the exclusion gives up is upstream's check that `resolveVC` reads the trust-list URI out of
 three stored credentials and, for one of them, that its signature verifies: a check that needs no
 network when the classes run in the passing order. Keeping it would take a fixed class order or a
