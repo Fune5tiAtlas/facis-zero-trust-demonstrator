@@ -81,32 +81,10 @@ jobs:
               exit 1
             fi
 
-            # A time-boxed, documented exception may exclude named upstream paths from the gate;
-            # an expired exception fails the build. Everything else stays under the gate.
-            skips=()
-            exception="$(dirname "$dockerfile")/scan-exception.json"
-            if [ -f "$exception" ]; then
-              expires=$(jq -r '.expires' "$exception")
-              if [[ "$(date -u +%F)" > "$expires" ]]; then
-                echo "::error::$exception expired on $expires - renew it or remove the upstream findings"
-                exit 1
-              fi
-              mapfile -t skips < <(jq -r '(.skipDirs[] | "--skip-dirs", .), (.skipFiles[] | "--skip-files", .)' "$exception")
-              {
-                echo "### Scan exception for $image (expires $expires)"
-                jq -r '.reason, "", .tracking, "", "Excluded: " + ((.skipDirs + .skipFiles) | join(", "))' "$exception"
-              } >> "$GITHUB_STEP_SUMMARY"
-            fi
-
-            vex=()
-            if [ -f "$(dirname "$dockerfile")/vex.json" ]; then
-              # Exact component/revision statements retain fixed-version attribution for upstream
-              # binaries whose Go pseudo-version sorts below their actual release version.
-              vex=(--vex "/source/$(dirname "$dockerfile")/vex.json" --show-suppressed)
-              echo "Version attribution: $(dirname "$dockerfile")/vex.json" >> "$GITHUB_STEP_SUMMARY"
-            fi
-            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$PWD:/source:ro" \
-              aquasec/trivy:0.74.0 image --exit-code 1 --severity HIGH,CRITICAL "${skips[@]}" "${vex[@]}" "$image"
+            # HIGH and CRITICAL findings fail the image, except in the paths of a time-boxed,
+            # documented exception; an exception that has expired or is malformed fails it first.
+            # The gate is a script so that its refusals can be proven (job pipeline-gates).
+            scripts/ci/scan-image.sh "$(dirname "$dockerfile")" "$image"
           done
 
   # The signing profile end to end: the release signing script signs and attests throwaway images
@@ -159,6 +137,51 @@ jobs:
           ORAS: ${{ runner.temp }}/bin/oras
           COSIGN: ${{ runner.temp }}/bin/cosign
         run: scripts/supplychain/policy-package_test.sh
+
+  # The pipeline's refusals made to happen: the scan gate of "Image build and scan"
+  # (scripts/ci/scan-image.sh) given a HIGH finding outside its exception, an expired exception and
+  # one without a valid expiry, and the deploy pipeline's image signature check
+  # (scripts/supplychain/verify-image.sh) given an unsigned image and one signed with another key,
+  # each beside the case it must let through, and that both workflows still call them (every case is
+  # listed in the script and in docs/ci-cd.md, "Pipeline gates"). A throwaway registry:2 on the
+  # runner and a key made for the run: no secret and no external push.
+  pipeline-gates:
+    name: Pipeline gates
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned cosign
+        run: scripts/tools/install.sh "$RUNNER_TEMP/bin" cosign
+
+      - name: Make the scan gate and the signature check refuse
+        env:
+          COSIGN: ${{ runner.temp }}/bin/cosign
+          ZTD_EVIDENCE_DIR: ${{ runner.temp }}/pipeline-gates
+        run: |
+          status=0
+          scripts/verify-pipeline-gates/verify.sh || status=$?
+          {
+            echo '### Pipeline gates'
+            echo '```'
+            cat "$ZTD_EVIDENCE_DIR/verdict.txt" 2>/dev/null || true
+            case $status in
+              0) ;;
+              125) echo "exit 125: the set-up failed, see the log" ;;
+              *) echo "exit $status: see the verdicts above and the log" ;;
+            esac
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pipeline-gates
+          path: ${{ runner.temp }}/pipeline-gates
+          if-no-files-found: ignore
 
   # The constraints that need nothing but the object (digest-only, allowed repositories, naming, the
   # namespace scope), tested offline with the pinned gator.
@@ -1116,13 +1139,14 @@ jobs:
   release-charts:
     name: Release charts
     needs:
-      [tests, lint, images, admission-interop, gator, admission-kind, admission-gitops, contracts, bdd,
-       charts, release-set, bdd-cluster, bdd-cluster-report]
+      [tests, lint, images, pipeline-gates, admission-interop, gator, admission-kind, admission-gitops,
+       contracts, bdd, charts, release-set, bdd-cluster, bdd-cluster-report]
     if: >-
       ${{ !cancelled() && github.event_name == 'release'
       && needs.tests.result == 'success'
       && needs.lint.result == 'success'
       && needs.images.result == 'success'
+      && needs.pipeline-gates.result == 'success'
       && needs.admission-interop.result == 'success'
       && needs.gator.result == 'success'
       && needs.admission-kind.result == 'success'

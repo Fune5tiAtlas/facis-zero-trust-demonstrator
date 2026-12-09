@@ -257,7 +257,8 @@ admission-pool admission gatekeeper -n gatekeeper-system`.
 hand for a given release tag. It verifies the release manifest's signature with the key the manifest
 names - accepted only from the allow-list of keys committed in `docs/contracts/keys/` (interim,
 client, OpenBao transit; a manifest without `publicKey` predates it and is verified with the interim
-key) - and the ORCE image's signature with the same key, takes the chart
+key) - and the ORCE image's signature with the same key (`scripts/supplychain/verify-image.sh`, whose
+refusals CI proves, see [Pipeline gates](../ci-cd.md#pipeline-gates)), takes the chart
 package and the image digest from the manifest, runs `helm upgrade --install --rollback-on-failure`
 with a deployer identity that holds rights in `ztd-orce` only, one run at a time, and then checks the
 rollout, the running digest and HTTPS on the host. Until it is switched on, a run deploys nothing and

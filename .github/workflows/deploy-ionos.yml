@@ -162,8 +162,7 @@ jobs:
           else
             echo "::error::the ORCE image is on $host, neither GHCR nor the Harbor host HARBOR_HOST"; exit 1
           fi
-          cosign verify --key "$key" --insecure-ignore-tlog=true "$repository@$digest" >/dev/null
-          echo "cosign verified $repository@$digest"
+          scripts/supplychain/verify-image.sh "$key" "$repository@$digest"
           {
             echo "chart=$dir/orce-$version.tgz"
             echo "repository=$repository"
