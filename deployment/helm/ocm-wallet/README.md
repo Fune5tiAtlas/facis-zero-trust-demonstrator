@@ -9,7 +9,7 @@ edge its two files. The release is installed into the management-plane namespace
 its own, outside the planes (`edge.namespace`, `ztd-wallet`), which exists before the install. The
 design, the identity model and the proof are in [OCM wallet](../../../docs/ocm-wallet.md).
 
-Not on a participant zone yet: the first install is zone B's
+On zone B since 8 Dec 2026, with the values of `deployment/helm/values/ocm-wallet/zone-b`
 ([OCM wallet, installing on a zone](../../../docs/ocm-wallet.md#installing-on-a-zone)).
 
 ```bash

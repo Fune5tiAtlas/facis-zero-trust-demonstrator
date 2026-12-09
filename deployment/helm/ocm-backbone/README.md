@@ -6,8 +6,13 @@ Installed once per zone into the management-plane namespace the [umbrella chart]
 laid down, before the first [`ocm-wallet`](../ocm-wallet/README.md) release. The design and the
 proof are in [OCM wallet](../../../docs/ocm-wallet.md).
 
-Not on a participant zone yet: the lane's first install is zone B's
+On zone B since 8 Dec 2026, with the values of `deployment/helm/values/ocm-wallet/zone-b`
 ([OCM wallet, installing on a zone](../../../docs/ocm-wallet.md#installing-on-a-zone)).
+
+A release installed from this chart before 8 Dec 2026 carries the chart's version among the labels
+of Cassandra's claim template, which a StatefulSet does not let an upgrade change: its upgrade to
+this chart is refused until the StatefulSet is deleted without its pod and claim
+(`kubectl delete statefulset ocm-cassandra --cascade=orphan`), once. Zone B's was installed after.
 
 ```bash
 helm upgrade --install ocm-backbone deployment/helm/ocm-backbone -n ztd-mgmt \

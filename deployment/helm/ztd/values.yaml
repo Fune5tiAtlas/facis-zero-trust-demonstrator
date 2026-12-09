@@ -440,6 +440,20 @@ openbaoServiceTokens: []
 #   transitMount: ocm/zone-a  # the component's own transit engine
 #   period: 768h              # default
 
+# openbaoKubernetesAuth: the workloads of the zone that log in to OpenBao with their own
+# service-account identity instead of holding a token (docs/secrets.md, Kubernetes auth): `roles`
+# (name, namespace, serviceAccount, audience, ttl, policy) and `signingKeys`, the transit keys
+# those policies name. This chart renders nothing from it; the installer passes it to ztd-openbao
+# as kubernetesAuth and turns on that release's auth-delegator binding with `enabled`. The
+# bootstrap applies it while it holds the root token, at the first install of ztd-openbao: on a
+# zone bootstrapped earlier a change here stops the bootstrap until an administrator has applied it.
+# Zone B's roles were applied by its recovery procedure, which recorded no hash: its zone file does
+# not state them, or the bootstrap would stop there.
+openbaoKubernetesAuth:
+  enabled: false
+  signingKeys: []
+  roles: []
+
 # --------------------------------------------------------------------------------------------
 # Telemetry export (participant role; docs/adr/0017-central-observability-backends.md). A zone sends
 # its telemetry out of the cluster to the demonstrator cluster's telemetry entry and nowhere else.

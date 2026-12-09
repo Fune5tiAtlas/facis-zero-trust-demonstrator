@@ -87,6 +87,15 @@ never appear in a deployed trust set, and `cmd/sdjwt-fixture`'s test fails when 
 generator drift apart. `cmd/sdjwt-fixture` also takes `--status-uri`, `--audience` and `--nonce`,
 which a proof uses to bind the same cases to the list server and challenge it runs with.
 
+```
+go run ./cmd/sdjwt-fixture issue --holder-jwk FILE --role ROLE --status-uri URI --out FILE
+```
+
+`issue` signs one credential with the same fixture issuer, bound to a public key it is given (a
+wallet's, read from its DID document; a JWK with a private member is refused), for a proof that
+presents with a real holder key. The rule above holds for it too: a credential it writes is
+trusted only where the fixture issuer is, which is never a deployed trust set.
+
 ## What they are not
 
 - Not evidence: a verifier passing them has read a well-formed presentation; it has not talked to

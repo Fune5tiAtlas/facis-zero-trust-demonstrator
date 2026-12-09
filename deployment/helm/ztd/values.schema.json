@@ -981,6 +981,32 @@
         }
       }
     },
+    "openbaoKubernetesAuth": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "signingKeys", "roles"],
+      "description": "Read by the zone installer only, for ztd-openbao's kubernetesAuth and its auth-delegator binding (that chart checks each entry); nothing is rendered here.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "signingKeys": { "type": "array", "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 } },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name", "namespace", "serviceAccount", "audience", "ttl", "policy"],
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
+              "namespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
+              "serviceAccount": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
+              "audience": { "type": "string", "pattern": "^[A-Za-z0-9._:/-]+$" },
+              "ttl": { "type": "string", "pattern": "^[1-9][0-9]*[smh]$" },
+              "policy": { "type": "string", "minLength": 1 }
+            }
+          }
+        }
+      }
+    },
     "openbaoBootstrap": {
       "description": "Refused: the bootstrap moved to deployment/helm/ztd-openbao (bootstrap.image).",
       "not": {}

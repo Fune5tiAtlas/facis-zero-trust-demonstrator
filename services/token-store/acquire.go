@@ -87,14 +87,16 @@ type store struct {
 
 func openStore(ctx context.Context, o acquireOptions) (store, error) {
 	var st store
-	cfg, err := acquire.LoadConfig(o.configFile)
-	if err != nil {
-		st.what = "loading the acquisition config"
-		return st, err
-	}
-	tc, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: transit.FileToken(o.openBaoTokenFile)})
+	token := transit.FileToken(o.openBaoTokenFile)
+	// The store's own client first: an address it refuses is an OpenBao error, not a holder's.
+	tc, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: token})
 	if err != nil {
 		st.what = "OpenBao client"
+		return st, err
+	}
+	cfg, err := acquire.LoadConfig(o.configFile, acquire.OpenBaoKeys(o.openBaoURL, token))
+	if err != nil {
+		st.what = "loading the acquisition config"
 		return st, err
 	}
 	pool, err := pgxpool.New(ctx, o.databaseURL)
@@ -214,7 +216,7 @@ func retireCmd(args []string, env func(string) string, stdout, stderr io.Writer)
 	log := slog.New(slog.NewJSONHandler(stderr, nil)).With("service", "token-store")
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	cfg, err := acquire.LoadConfig(configFile)
+	cfg, err := acquire.LoadConfig(configFile, acquire.RoutesOnly)
 	if err != nil {
 		log.ErrorContext(ctx, "loading the acquisition config", "err", err)
 		return exitFailed

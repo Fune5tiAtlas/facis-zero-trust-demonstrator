@@ -1,0 +1,24 @@
+{
+  "https://verifier.zone-a.invalid": {
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "EOz_cxFb5h4yOsidMZT-u2TwEAr1m2pfSMs_-hV8lFg",
+        "y": "t4kWahATn4q74gIiSrfd4ch_nw6pyvLTL9jWH5Ch2Xg",
+        "kid": "fixture-1"
+      }
+    ]
+  },
+  "https://verification.zone-a.invalid": {
+    "keys": [
+      {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "55KxIqCnEEdSL8bgc_hXsZE5h-22E8_X-zRWCtjnMJc",
+        "y": "aenv80LAb5K7ihkipPKV368WGi30GRKk-p0NymeDsEo",
+        "kid": "verification-service-outcome-v1"
+      }
+    ]
+  }
+}

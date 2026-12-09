@@ -27,13 +27,28 @@ database:
   podSelector: {}   # e.g. {app.kubernetes.io/name: verification-postgres}
   port: 5432
 
-# OpenBao: the outcome key lives in transit and never leaves it. The token is read from the
-# credentials Secret at every call.
+# OpenBao: the outcome key lives in transit and never leaves it. With auth.method token the token
+# is read from the credentials Secret (existingSecret, tokenKey) at every call; with kubernetes
+# neither is used and no Secret is mounted.
 openbao:
   address: http://ztd-openbao.ztd-mgmt.svc:8200
-  existingSecret: ""
-  tokenKey: openbao-token
+  existingSecret: ""              # not used with openbao.auth.method kubernetes
+  tokenKey: openbao-token         # not used with openbao.auth.method kubernetes
   signingKey: verification-service-outcome
+  # How the service authenticates to OpenBao. token (the default): the token file from the
+  # credentials Secret. kubernetes: OpenBao's Kubernetes auth method with a projected service-account
+  # token for `audience`, which the kubelet rotates (expirationSeconds, 600 to 86400) and the service
+  # rereads at every login; the service logs in again at half its OpenBao token's lease and before it
+  # expires, so no token is held in a Secret and none expires under the service
+  # (docs/secrets.md#kubernetes-auth). role names the OpenBao role, which must bind this namespace,
+  # the ServiceAccount and the audience; its policy reads and signs with signingKey, which must then
+  # exist (docs/verification-service.md#configuration).
+  auth:
+    method: token
+    role: ""
+    mount: kubernetes
+    audience: openbao
+    expirationSeconds: 600
 
 # Trust in credential issuers: the issuers and their keys (if03 trust-set format) from a
 # ConfigMap, kept only while the trust source lists them. The trust source is TRAIN's TCR
@@ -59,7 +74,9 @@ statusPrefixes: []
 replicas: 1
 
 # Its identity in the mesh: the ServiceAccount is the last segment of its SPIFFE ID, the pod
-# label the SPIRE registration selects. No pod mounts the account's token.
+# label the SPIRE registration selects. No pod mounts the account's API token; with
+# openbao.auth.method kubernetes it mounts one for the OpenBao audience only, which the API server
+# refuses.
 serviceAccount:
   create: true
   name: verification-service

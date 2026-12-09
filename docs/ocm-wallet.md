@@ -116,7 +116,11 @@ it fetches from; in the edge's namespace, the world to the edge's TLS port and n
 the zone's mesh every workload of the management plane is STRICT, and the
 charts bring the allow rules of the lane's pairs by identity ([on a meshed zone](#on-a-meshed-zone)). A
 wallet's token signs with its own key and is refused the KV store, the shared engine, the other
-wallet's key, key export and the per-key configuration. Two qualifications: inside the
+wallet's key, key export and the per-key configuration. Where a zone's token store presents with
+the wallet's key (its holder of kind `transit`), the store's token is also granted `read` and
+`sign` on that one key, which makes the store a second signer for the organisation's DID: an
+accepted limitation, described with its two ways out in
+[the token store's presentation hook](token-store.md#presentation-hook). Two qualifications: inside the
 management plane the umbrella's intra-plane lane (on by default) admits every pod of the namespace
 to every port, so the charts' network policies narrow traffic only from outside the namespace and
 in a zone that turns that lane off (the proof shows a data-plane pod refused, not a
@@ -129,7 +133,8 @@ edge serves `did.json` and `jwks.json`. On a real zone one wallet runs per clust
 
 ## Installing on a zone
 
-Not on a participant zone yet: the first install is zone B's, in a window agreed with the zone's
+On zone B since 8 Dec 2026 ([record](evidences/ocm-wallet-zone-b-2026-12-08/README.md), values in
+`deployment/helm/values/ocm-wallet/zone-b`); an install is done in a window agreed with the zone's
 owner. The order follows from the certificate: the chart issues none, nginx does not start without
 one, and a public certificate needs the name to resolve, which needs the edge's address.
 
@@ -232,11 +237,18 @@ edge's move is recorded: [record of 7 December 2026](evidences/ocm-wallet-kind-2
 - **The public entry on a zone.** The edge runs in its own namespace, outside the planes and the
   mesh, and serves published copies of the two documents ([The public documents](#the-public-documents));
   the entry is in the list of paths into a zone ([Architecture](architecture.md)). It is proven on
-  kind; its first install on a participant zone is zone B's.
+  kind and serves zone B's wallet since 8 Dec 2026.
 - **Key rotation and the published pair.** The publisher runs with an install or an upgrade. A key
   added to the engine outside one (the lane's policy denies rotation of the tenant key) reaches the
   public document only with the next upgrade.
+- **Who signs as the organisation.** The token store's transit holder signs the key binding of a
+  presentation with the tenant's wallet key, so the store is a second signer for the organisation's
+  DID ([Token store: presentation hook](token-store.md#presentation-hook)). Accepted for the
+  verified presentation; it goes with a holder key of the store's own or with presentations signed
+  by the W-Stack itself.
 - **Images.** Pulled from the client's Harbor by digest, unsigned; the management plane is not
   under admission today. When it is, mirror and sign them into the project's registry.
-- **Names and certificates** are interim until the delegated DNS zone and a certificate issuer
-  exist; the OSC install of the lane follows the issuer slice.
+- **Names and certificates.** Zone B's wallet has its public name under the zone's trust domain and
+  a public certificate, both supplied by the zone's owner, who also renews the certificate, by
+  hand. The lane is not on zone A. The install on zone B came before the issuer slice, so its
+  wallet holds a key and serves its documents and nothing else yet.

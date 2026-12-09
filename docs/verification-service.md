@@ -128,9 +128,53 @@ chart declares both directions:
 
 `verification-service serve` takes every flag also as `VERIFICATION_SERVICE_<NAME>`; the chart sets
 them from its values (`deployment/helm/verification-service/values.yaml`). Required: `--public-url`,
-`--database-url`, `--openbao-url`, `--openbao-token-file`, `--signing-key`, `--issuer`,
-`--callers`, `--issuer-keys-file`, `--accepted-vct`, `--status-prefixes`, and one trust source.
-The database role needs `CREATE` on its schema: the service creates its one table at start.
+`--database-url`, `--openbao-url`, `--signing-key`, `--issuer`, `--callers`,
+`--issuer-keys-file`, `--accepted-vct`, `--status-prefixes`, one trust source, and one way to
+authenticate to OpenBao. The database role needs `CREATE` on its schema: the service creates its one
+table at start.
+
+**OpenBao authentication.** Exactly one of `--openbao-token-file` (a file holding the token, read on
+every call) and `--openbao-auth-role` (OpenBao's Kubernetes auth method: log in with the projected
+service-account token, `--openbao-jwt-file`, default `/var/run/secrets/openbao/token`, reread at
+every login, on `--openbao-auth-mount`, default `kubernetes`); both or neither are refused, for
+`serve` and `trust-set` alike. The login is the token store's and the connector's
+(`internal/transit.KubernetesAuth`, [Secrets: Kubernetes auth](secrets.md#kubernetes-auth)). In the
+chart, `openbao.auth.method: token` (the default) mounts the token from `openbao.existingSecret`;
+`kubernetes` with `openbao.auth.role` mounts a token for `openbao.auth.audience` (default `openbao`,
+`openbao.auth.expirationSeconds` 600 to 86400) instead, and no Secret is needed or mounted. The chart
+refuses `kubernetes` without a role, with a mount that is not a path of plain segments (no leading
+slash, no `.` or `..`), or with an audience that is not 1 to 256 printable characters without a
+space; `token` without `openbao.existingSecret`; and any other method.
+
+**What the service asks of OpenBao.** Transit only, on the outcome key: at start (`serve` and
+`trust-set`) it reads `transit/keys/<signing-key>`, and `trust-set` reads it again for the public
+key; per outcome it signs with `transit/sign/<signing-key>`. Nothing else: no KV, no token
+lookup or renewal, and readiness does not call OpenBao. The key is created only when that read
+answers 404: an existing key is read, never written (`EnsureKey` in `internal/transit`). The service
+creates it non-exportable as `ecdsa-p256`, the type the zone bootstrap creates, and the outcomes are
+ES256 (`internal/jose`); a key of another type, or exportable, is refused. The Kubernetes auth role
+is therefore read and sign on that one key, and the key is listed under the zone's
+`openbaoKubernetesAuth.signingKeys` so the bootstrap creates it, since the role may not
+([Secrets: Kubernetes auth](secrets.md#kubernetes-auth)). For the chart's default key name, the
+zone file's entries are:
+
+```yaml
+openbaoKubernetesAuth:
+  signingKeys: [verification-service-outcome]   # beside the zone's other signing keys
+  roles:
+    - name: verification-service
+      namespace: <the release's namespace>
+      serviceAccount: verification-service
+      audience: openbao
+      ttl: 1h
+      policy: |
+        path "transit/keys/verification-service-outcome" { capabilities = ["read"] }
+        path "transit/sign/verification-service-outcome" { capabilities = ["update"] }
+```
+
+With this role a missing key stops the start: the read answers 404, the create is refused, and the
+service exits 1. A refused login or read at start does the same; a refused signature fails that
+request with 500 (`signer-failed` in the service's record) while the pod stays Ready.
 
 ## Verification
 
@@ -151,6 +195,10 @@ The recorded run is in [evidences/verified-presentation](evidences/verified-pres
 - A run against a live TCR and our TSPA on zone B: it needs our TSPA image deployed there, its
   DID document served at `https://tspa.facis.cloud/.well-known/did.json`, and the trust list
   re-published with it.
+- A run with Kubernetes auth on a real zone: the service ran with the chart's `kubernetes` mode on
+  kind, under the mesh, with a role whose policy reads and signs only its outcome key
+  ([the wallet presentation record](evidences/wallet-presentation-kind-2026-12-08/README.md)), but
+  no zone file carries its role or its key yet.
 - Rotation of the outcome key: the service pins the version at start, so a rotation needs a
   restart and the consumers' trust sets must carry the new key first.
 

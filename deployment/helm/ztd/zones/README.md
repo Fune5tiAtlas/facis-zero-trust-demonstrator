@@ -22,8 +22,11 @@ storage class, the management namespace, the Cilium switch), so they cannot disa
 
 The secret store is not an umbrella value: the umbrella's schema refuses `openbao.enabled` and the
 other values it once took for OpenBao. Every zone the installer installs gets the release
-`ztd-openbao` (`deployment/helm/ztd-openbao`), with the zone's `zone.storageClass`; a zone file
-carries no OpenBao key, and the schema refuses any under `openbao`.
+`ztd-openbao` (`deployment/helm/ztd-openbao`), with the zone's `zone.storageClass`; the schema
+refuses any key under `openbao`. What a zone file does state for the store is who uses it:
+`openbaoServiceTokens` (the components that hold a token) and `openbaoKubernetesAuth` (the workloads
+that log in with their own identity, and their signing keys), both read by the installer for that
+release and rendered by nothing in the umbrella.
 
 The chart has no defaults for the zone record on purpose. `zone.kubernetesVersion`,
 `zone.storageClass` and `zone.loadBalancer.type` are facts about the cluster, and the chart

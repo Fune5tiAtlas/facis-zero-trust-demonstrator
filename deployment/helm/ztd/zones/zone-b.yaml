@@ -15,7 +15,7 @@ zone:
   kubernetesVersion: v1.34.7      # kubectl version -o json | jq -r .serverVersion.gitVersion; 1.33 or later for native sidecars (ADR-0009)
   storageClass: default           # kubectl get storageclass: default (csi.onmetal.de), the cluster's default class
   loadBalancer:
-    type: cloud                   # the provider provisions Services of type LoadBalancer; not yet exercised here
+    type: cloud                   # the provider provisions Services of type LoadBalancer (the zone's public entries are such Services)
   trustDomain: zone-b.trust.facis.cloud   # see the header
 
 # Istio in sidecar mode, the mesh decision of ADR-0009.

@@ -455,7 +455,8 @@ This is the client side. The service it calls is specified by the
 [verification contract](contracts/verification.v1.openapi.yaml) and implemented by the
 [verification service](verification-service.md); the hook's own tests run it against an in-test
 implementation of that contract, the end-to-end test against the service. The holder that
-presents is a stand-in, described below.
+presents is one of two kinds, described below: a stand-in that holds its key in a file, or a holder
+whose key stays in OpenBao.
 
 ```json
 "verification_outcomes": {"url": "https://verification.zone-b.example", "timeout_seconds": 5,
@@ -468,9 +469,21 @@ presents is a stand-in, described below.
 |---|---|
 | `url` | The verification service's base URL: absolute `http(s)`, no credentials, query or fragment |
 | `timeout_seconds` | The whole exchange, request to outcome: 1 to 10; absent or 0 means 5 |
-| `holder.kind` | Who presents. `file` is the only kind: the stand-in holder below |
-| `holder.credential_file` | The SD-JWT VC to present, as issued, with exactly the disclosures to reveal and a trailing tilde |
-| `holder.key_file` | PEM, P-256: the key the credential's `cnf` names; it signs the key-binding JWT |
+| `holder.kind` | Who presents: `file`, the stand-in holder below, or `transit`, the holder whose key stays in OpenBao |
+| `holder.credential_file` | Both kinds: the SD-JWT VC to present, as issued, with exactly the disclosures to reveal and a trailing tilde |
+| `holder.key_file` | `file` only: PEM, P-256, the key the credential's `cnf` names; it signs the key-binding JWT |
+| `holder.transit_mount` | `transit` only: the transit engine that holds the key, for example `ocm/<tenant>`; plain path segments of `A-Z`, `a-z`, `0-9`, `.`, `_` and `-` |
+| `holder.transit_key` | `transit` only: the key in that engine the credential's `cnf` names, for example `wallet-<tenant>`; never the store's own `signing_key` |
+
+Each kind takes exactly its own members: `key_file` with `transit`, or `transit_mount` or
+`transit_key` with `file`, is refused when the routes file is read, as is a malformed mount or key
+name and any member not listed. A holder of kind `transit` looks like this:
+
+```json
+"holder": {"kind": "transit",
+           "credential_file": "/var/run/token-store/credentials/holder-credential.sd-jwt",
+           "transit_mount": "ocm/acme", "transit_key": "wallet-acme"}
+```
 
 The hook is one step of an acquisition and shares its time. A renewal attempt has 30 s; an
 acquisition on demand runs inside the 10 s of a [substitution](#substitution), which is why the
@@ -591,6 +604,71 @@ the store's DPoP proofs and rotates, and a credential bound to it would have to 
 every rotation. Both files are credential-class: mount them from the credentials Secret, never
 from a ConfigMap.
 
+**Kind `transit`** (`internal/verificationclient/transitholder`) presents the same credential the
+same way, but its holder key never leaves OpenBao and never enters the store: it is the
+organisational wallet's own transit key (engine `ocm/<tenant>`, key `wallet-<tenant>`, created
+`ecdsa-p256` and not exportable by the wallet chart's key Job), whose public JWK is the one the
+wallet publishes in its DID document. At every presentation the holder:
+
+1. reads the credential file and refuses what the `file` kind refuses (above), and presents only
+   to a request for an SD-JWT VC of the credential's type;
+2. reads the key's latest version and that version's public key from OpenBao. A key that is not
+   `ecdsa-p256`, is exportable or allows a plaintext backup is refused, whatever its versions;
+3. refuses a credential whose `cnf` is not that public key;
+4. has OpenBao sign the key-binding JWT with that same version (`key_version` pinned; an answer
+   signed with another version is refused), and checks the signature against the public key of
+   step 3 before the presentation leaves the holder.
+
+Only the credential file is read from disk, at every presentation as for `file`, so a credential
+issued again is presented from the next acquisition on; nothing is asked of OpenBao when the routes
+file is read. A failure at any step is a `holder` failure in the log, not a start-up error. When
+the wallet key is rotated, its new version is the one the holder checks against, so the credential
+has to be issued again for the new public key; until it is, every presentation fails at step 3.
+
+The holder reaches OpenBao as the store does, with the same address and token (the token file, or
+the Kubernetes auth login of `serve`), through a client of its own for `transit_mount`. The store's
+token therefore needs, in the wallet's engine, exactly these two capabilities and nothing else
+there: no `create` or `update` on the key, no rotation, no export, no other key.
+
+```hcl
+path "<transit_mount>/keys/<transit_key>"   { capabilities = ["read"] }
+path "<transit_mount>/sign/<transit_key>"   { capabilities = ["update"] }
+```
+
+The policy is the only barrier around which key the holder uses: the routes file refuses the
+store's `signing_key` and the `connector_signing_key` it names in the default engine, but it cannot
+know which keys are a wallet's, so a holder configured with another tenant's key, or the
+verification service's, is stopped by OpenBao and by nothing before it.
+
+**Accepted limitation: the store signs with the organisation's DID key.** The key this holder signs
+with is the key the wallet publishes in its DID document, so with this holder the token store is a
+second signer for the organisation's DID. OpenBao's `sign` capability cannot restrict what is
+signed: the holder's code limits it to a key-binding JWT for the request in hand (a fixed header,
+the request's nonce and audience, the version pinned, the signature checked before it leaves),
+but whoever holds the store's OpenBao token could have OpenBao sign anything with that key, as the
+organisation. That is accepted for this step, which shows a verified presentation with a holder key
+that never leaves OpenBao; it is not the end state. The two ways out are a holder key of its own
+(a transit key only the store's role may use, published as a second verification method, so a
+leaked store token signs only as the store's holder) and signing through the W-Stack's own signer,
+so the wallet keeps its key to itself and the store asks it for a presentation.
+
+For the demonstrator the credential is issued by the fixture issuer of
+[the OID4VP fixtures](../features/fixtures/oid4vp/README.md), bound to the wallet key's public
+JWK (the latest version, as the DID document lists it):
+
+```bash
+go run ./cmd/sdjwt-fixture issue --holder-jwk wallet-key.jwk --role participant-operator \
+  --entitlement write --status-uri https://status.zone-b.example/lists/participant.jwt \
+  --status-index 42 --valid-for 720h --out holder-credential.sd-jwt
+```
+
+`--holder-jwk` is a public P-256 JWK; one with a private member (`d`) is refused. The credential
+carries a fresh `jti`, is written with mode 0600 and, as for `file`, is credential-class: it goes
+into the credentials Secret, never a ConfigMap. The fixture issuer's key is built from a scalar in
+the source, so anyone can sign as it: a verification service whose trust set lists it accepts any
+credential of that issuer, and the fixtures' own rule (never in a deployed trust set) holds for
+every zone that is more than a demonstration.
+
 **Verification.** `go test ./internal/verificationclient/... ./internal/verificationtest/...`
 runs the hook against the in-test verification service (`internal/verificationtest`: the
 contract's two endpoints, the presentation policy of `internal/presentation`, outcomes signed with
@@ -621,7 +699,24 @@ attempt's code audited three times, the first three with their `stage` in the lo
 with its cause `CRED-STATUS-UNAVAILABLE` and the unreadable presentation with `CRED-INVALID`; and a
 route whose outcome source was removed is failed at once with `REN-NOT-AUTOMATED`, its record
 naming the route, with nothing presented and nothing asked of zone B. `internal/acquire` checks
-that a routes file gives a route an outcome source only through one of the two blocks.
+that a routes file gives a route an outcome source only through one of the two blocks, and that a
+holder takes the members of its kind only. `go test ./internal/verificationclient/transitholder`
+runs the `transit` kind against a key in memory behind the holder's OpenBao interface: its
+presentation is verified by the presentation policy the verification service runs, signed once
+with the version whose public key was checked; a credential bound to another key or to a rotated
+one, a request for another type or format, a missing, malformed, expired or oversized credential, a
+failing or foreign signature and an unreachable OpenBao each present nothing, and no refusal
+repeats a path, the credential or the key name. With `TRANSIT_TEST_ADDR` and `TRANSIT_TEST_TOKEN`
+it also runs against a real OpenBao, on an engine of its own at `ocm/<random>` with a key created
+as the wallet's key Job creates it, and refuses the credential once the key is rotated.
+
+On a cluster, `scripts/verify-wallet-presentation/verify.sh` runs the whole path on kind under the
+mesh: the token path's slice, the verification service with Kubernetes auth, the wallet lane with
+its key in OpenBao (or, when the whole lane does not come up, the wallet chart's key Job alone), a
+credential issued for the wallet's key, and the store presenting
+with the `transit` holder through the connector's verified-presentation grant, then a credential
+bound to another key and a revoked one refused. The recorded run is
+[the wallet presentation record](evidences/wallet-presentation-kind-2026-12-08/README.md).
 
 **Commands.**
 
@@ -773,9 +868,18 @@ path "transit/keys/<signing_key>/rotate"  { capabilities = ["update"] }
 path "transit/keys/<signing_key>/config"  { capabilities = ["update"] }
 ```
 
+A route whose holder is of kind `transit` ([presentation hook](#presentation-hook)) adds two lines
+to the service's policy, for the wallet's key on its own engine, and nothing else:
+
+```hcl
+path "<transit_mount>/keys/<transit_key>" { capabilities = ["read"] }
+path "<transit_mount>/sign/<transit_key>" { capabilities = ["update"] }
+```
+
 Startup creates the key only when it is missing, which needs `update` on
 `transit/keys/<signing_key>` (transit creates a key on an update of its path; `create` alone is
-refused); a key pre-provisioned with `keys ensure` keeps the service's token read-only there.
+refused); a key pre-provisioned with `keys ensure`, or by the `ztd-openbao` bootstrap from the zone
+file's `openbaoKubernetesAuth.signingKeys`, keeps the service's token read-only there.
 Readiness reads the key and never creates one.
 
 **Limits, by choice.** Startup keeps provisioning a missing key, as the build before this one did,
