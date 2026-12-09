@@ -21,10 +21,11 @@ inputs.
 | `components[].rootfs_sha256` | the digest of its root filesystem, 64 lower-case hex digits |
 | `components[].oci_config` | its OCI runtime configuration (`ociVersion` and `process.args` required, unknown fields refused) |
 
-The component in each file is the zone's attested-channel gateway. Its `rootfs_sha256` is still a
-mock value, the SHA-256 of the text `facis-ztd <zone> atls-gateway rootfs 1`, recomputable by anyone.
-It becomes the digest of the gateway image's root filesystem, given by `attestation-provision rootfs`,
-when a zone pins a new gateway image ([The rootfs digest and the pinned image](#the-rootfs-digest-and-the-pinned-image)).
+The component in each file is the zone's attested-channel gateway. Its `rootfs_sha256` is the
+digest of the root filesystem of the gateway image the zone pins, as `attestation-provision rootfs`
+gives it ([The rootfs digest and the pinned image](#the-rootfs-digest-and-the-pinned-image)). It
+replaced a mock value, the SHA-256 of the text `facis-ztd <zone> atls-gateway rootfs 1`. Both zones
+pin the same image and declare the same configuration, so both files give the same template hash.
 
 ## The rootfs digest and the pinned image
 
@@ -79,17 +80,21 @@ package's tests show it: two unpackings of one image into
 two directories under two umasks give one value, and the same tree with every owner set to `0:0`
 gives another. They need root, and the workflow runs them with `sudo`.
 
+The measurement runs on Linux only (owners, extended attributes and `/proc`). On macOS the command
+builds (arm64 and amd64, cross-built and vetted from Linux, never run on a Mac) and its code there
+refuses `rootfs` with exit status 1 and a message that says so; its other subcommands are not
+affected. Other systems are not supported and were not checked.
+
 **The check.** `scripts/attestation-provision/check-measurement.sh` reads, for each zone, the pinned
 gateway image, `rootfs_sha256` and the TRAIN record
 `deployment/train/measurements/trust.facis.cloud/<zone>/atls-gateway.json`. The record must name
 the pinned image, carry the zone file's rootfs digest, and carry the configuration hash and template
-hash that `record` and `render` compute from the zone file. While `rootfs_sha256` is the mock value,
-the check passes only for the image digests the script lists as pinned before the image was
-measured, and it prints `MOCK: <zone> …`. With any other pinned digest it fails, so the first pin of
-a new image needs a real value. The allowance for the two listed digests has no end date and covers
-every zone, so it is removed in the change that pins the first measured gateway image: that change
-empties the list, and from then on the mock value fails in every zone. A value that is not the mock
-is measured from the pinned image, and the check fails when the image cannot be measured. The provisioning workflow runs it whenever a zone
+hash that `record` and `render` compute from the zone file. The value is measured from the pinned
+image (pulled by digest, saved, measured as root), and the check fails when it differs or when the
+image cannot be measured. The mock value passes only with an image digest the script lists as pinned
+before the image was measured, with a `MOCK: <zone> …` line; that list held two digests until the
+zones pinned the first measured gateway image and is now empty, so the mock value fails in every
+zone and with every digest. The provisioning workflow runs it whenever a zone
 file, an attestation file or a TRAIN record changes. The gateway package is public, so the pull
 needs no credentials. `deployment/helm/atls-gateway/ci/values.yaml` is not checked: it renders the
 chart alone with a placeholder image and is never installed.

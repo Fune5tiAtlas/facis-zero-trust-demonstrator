@@ -241,7 +241,7 @@ atlsGateway:
   install: false
   namespace: ztd-data
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/atls-gateway, digest: "sha256:fcf37c4962cc013269accd887fe6a39a6f9021490966c5e3a79997b65117b0cd"}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/atls-gateway, digest: "sha256:f012deeab39d12bfa721594bd2cc0c34681a2814fd78a874d1f8e7d6d3468ce2"}
     # The TRAIN check inside the handshake (docs/train-resolve.md): both roles verify the peer zone's
     # gateway against the measurement TRAIN publishes for it, through this zone's resolver (tcr below,
     # over the lane atls-gateway-to-tcr); the resolver's DID configuration check is required too.
@@ -279,12 +279,14 @@ tcr:
 # The zone's attester and its enrolment server (docs/attestation-provisioning.md), in the management
 # plane, installed at the rollout of the composition, before the gateway above (its startup check asks
 # cmcd for the zone's evidence), not earlier. Images are the signed candidate build of 2026-12-02, by
-# digest. The gateway above takes the image of release v0.1.0-rc.2 instead, the most recent release
-# (docs/evidences/rc2-zone-rollout-2026-12-04/verify/images.tsv). The value the gateway presents is
-# unchanged: the TEEM-sha256 comes from deployment/attestation/zone-a.json, whose rootfs value is a mock,
-# not from the image, so the rc.2 image presents the value the 2026-12-02 build did. The record's image
-# in deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json, which the resolver ignores,
-# names the rc.2 image too.
+# digest. The gateway above takes the candidate build of commit 14510f94 instead (its revision label),
+# which carries the fix of the dialer's close. Its rootfs_sha256 in deployment/attestation/zone-a.json is
+# that image's root filesystem as attestation-provision rootfs measures it, and the TEEM-sha256 comes
+# from that file: the rootfs half follows the image, the configuration half is declared, and nothing
+# measures the running container (docs/attestation-provisioning.md). Both zones pin this one image and
+# declare the same configuration, so both present the same value. The record
+# deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json names this image too (the
+# resolver ignores the field); scripts/attestation-provision/check-measurement.sh holds the three together.
 estserver:
   install: false
   namespace: ztd-mgmt

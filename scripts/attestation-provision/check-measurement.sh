@@ -12,11 +12,10 @@
 # attestation-provision computes from the zone file (render and record). These checks need no image
 # and always run.
 #
-# Then the rootfs digest itself. While it is the declared mock value,
-# sha256("facis-ztd <zone> atls-gateway rootfs 1"), the check passes only when the pinned digest is
-# one of those listed below as pinned before the image was measured, and prints "MOCK: <zone> ...";
-# with any other pinned digest it fails, so the first pin of a new image needs a real value. A value
-# that is not the mock is measured: the image is pulled by its digest, saved, and given to
+# Then the rootfs digest itself. The declared mock value, sha256("facis-ztd <zone> atls-gateway
+# rootfs 1"), passes only when the pinned digest is one listed below as pinned before the image was
+# measured, and prints "MOCK: <zone> ..."; the list is empty, so the mock fails with every digest. A
+# value that is not the mock is measured: the image is pulled by its digest, saved, and given to
 # `attestation-provision rootfs`, run as root (sudo -n when the caller is not root); the value must
 # be what that prints, and the check fails when the image cannot be measured. This ties the
 # published value to the image; nothing measures the running container (ADR-0011).
@@ -45,15 +44,11 @@ docker=${DOCKER:-docker}
 component=atls-gateway
 
 # The gateway image digests the zones pinned before the image was measured: with them, and only with
-# them, a zone may still publish the declared mock value. The first is the image of the candidate
-# when the check was added; the second the image the channel in both directions pins. No digest is
-# ever added here for an image built after the check: such an image is measured. The allowance has no
-# end date and covers every zone, so it is removed in the change that pins the first measured gateway
-# image: that change empties this list, and from then on the mock value fails in every zone.
-pinned_before_measurement=(
-	sha256:a23205b9d5d35bce0e1eba09bc4d63f740836186a52c620592e460da43b280bd
-	sha256:fcf37c4962cc013269accd887fe6a39a6f9021490966c5e3a79997b65117b0cd
-)
+# them, a zone may still publish the declared mock value. The list is empty: the two digests it held
+# lost the allowance when the zones pinned the first measured gateway image, so the mock value fails
+# in every zone and with every digest. No digest is ever added here: an image is measured. The list
+# is kept so that the check's cases (check-measurement_test.sh) can give it a digest of their own.
+pinned_before_measurement=()
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/check-measurement.XXXXXX")
 trap 'rm -rf "$work"' EXIT
@@ -132,7 +127,7 @@ for config in "$root"/deployment/attestation/*.json; do
 	mock=$(printf 'facis-ztd %s %s rootfs 1' "$zone" "$component" | sha256sum | cut -d' ' -f1)
 	if [ "$rootfs" = "$mock" ]; then
 		listed=false
-		for d in "${pinned_before_measurement[@]}"; do [ "$digest" = "$d" ] && listed=true; done
+		for d in ${pinned_before_measurement[@]+"${pinned_before_measurement[@]}"}; do [ "$digest" = "$d" ] && listed=true; done
 		if $listed; then
 			printf 'MOCK: %s rootfs_sha256 is the declared mock value; the pinned image %s was pinned before the image was measured\n' "$zone" "$digest"
 		else

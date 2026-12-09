@@ -50,7 +50,9 @@ go run ./cmd/attestation-provision record --zone deployment/attestation/zone-b.j
 ```
 
 Its value is the `template_hashes` entry of the zone's `expected.json`. Like that file it measures
-nothing that runs: the zone files' `rootfs_sha256` are mock values (deployment/attestation/README.md).
+nothing that runs: the zone files' `rootfs_sha256` are measured from the gateway image each zone pins,
+the configuration half is declared, and the running container is not measured
+(deployment/attestation/README.md).
 
 ## The entry
 
