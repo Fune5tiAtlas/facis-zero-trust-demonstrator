@@ -159,7 +159,7 @@ operator actions ([Identity model](identity-model.md)): the UI calls ORCE, ORCE 
 |---|---|---|---|
 | Reset | `POST /scenario/reset` | every journey | planned, live on zone A on 7 December 2026. The two service resets it calls exist today |
 | Revocation | `POST /scenario/revoke` | Revoked credential | planned, live on zone A on 7 December 2026 |
-| Tamper | `POST /scenario/tamper` | Tampered measurement | built into the ORCE image, with a restore for the reset's step 2 (`POST /scenario/tamper/restore`) and a status read (`GET /scenario/tamper`); run on the two-zone test cluster on 9 December 2026 ([record](evidences/orce-tamper-hook-kind-2026-12-09/README.md)). Not installed on the zones: planned for 11 December 2026 |
+| Tamper | `POST /scenario/tamper` | Tampered measurement | built into the ORCE image, with a restore for the reset's step 2 (`POST /scenario/tamper/restore`) and a status read (`GET /scenario/tamper`); run on the two-zone test cluster on 9 December 2026 ([record](evidences/orce-tamper-hook-kind-2026-12-09/README.md)). Not installed on the zones: for 11 December 2026 the plan is that an operator runs its worker by hand from a workstation while ORCE drives the journey (`scripts/scenario-tamper/by-hand.sh`, rehearsed on the two-zone test cluster on 9 December 2026: [record](evidences/orce-tamper-by-hand-kind-2026-12-09/README.md)). That run needs the attested gateways on the zones; on 9 December 2026 neither zone had them |
 
 The services' own controls (`POST /reset` on the Participant and the Protected Resource) are
 unauthenticated ([Application services](application-services.md#post-reset)). Before a hook is
