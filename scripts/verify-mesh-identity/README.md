@@ -71,9 +71,10 @@ it is what it was before.
   from the empty cluster as the eight mesh releases, named on the installer's command line (a
   participant zone's telemetry releases, `otel-node` and `otel-gateway`, need the demonstrator's client
   certificate and have their own proof, `scripts/verify-observability`), twice, with identical manifests
-  (the bootstrap Job of `ztd-openbao` included); every pod of the two planes, `spire-system` and
-  `istio-system` Ready, read by the proof itself (a run that names its releases does not judge the rest
-  of the zone; only a finished pod of a Job is skipped); the store's bootstrap Secret in state `configured` and the verification
+  (the bootstrap Job of `ztd-openbao` included); every pod Ready in the four namespaces, the
+  management plane, the data plane, `spire-system` and `istio-system`, read by the proof itself (a
+  run that names its releases does not judge the rest of the zone; only a finished pod of a Job is
+  skipped); the store's bootstrap Secret in state `configured` and the verification
   hook's log (each check, a hash of the fixture value, never a value); the installer's pairs
   coupling verdict from the first run (`pairs coupling: … allow rules of zone-policy match the …
   declared pairs`); and the eighth release installed under the mesh default deny: its
@@ -361,6 +362,23 @@ says which case a run was. The keep opt-in is refused on kind (exit
 (`zone.kept`, `zone.notKept`) say whether the zone was kept and, if not, why. A zone kept on an
 interim trust domain is re-installed with the final name once it is confirmed, and is not acceptance
 evidence until then.
+
+A kept zone holds the eight mesh releases only: the clean slate uninstalls the whole zone, the
+telemetry releases `otel-node` and `otel-gateway` included, and the proof installs the eight back,
+not those two. The uninstall of the umbrella also deletes the plane namespaces, and with them the
+zone's telemetry client certificate. After a kept-zone run, copy the certificate in again from the
+demonstrator side, then install the two releases:
+
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml KUBE_CONTEXT=<the demonstrator cluster's context> \
+  TELEMETRY_ZONES=zone-a=zerotrust-a scripts/install-zone/install.sh telemetry-client-certs
+KUBE_CONTEXT=zerotrust-a ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml \
+  scripts/install-zone/install.sh install otel-node otel-gateway
+```
+
+(zone B: `zone-b`, `zerotrust-b`, `zones/zone-b.yaml`). The installer refuses the two releases
+while the zone file leaves `telemetryExport.entry` or `telemetryExport.revocationStatusListUrl`
+empty, as before the demonstrator role is installed.
 
 A kept zone is removed by hand with:
 
