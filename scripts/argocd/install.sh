@@ -13,7 +13,7 @@
 #   [CILIUM=1 | KUBE_API_CIDRS=a/32,b/32] [KUBE_API_PORTS=443,6443] [NAMESPACE_LABELS="key=value ..."] \
 #   [POLICY_REPOSITORY=<host/path> PULLER_IMAGE=<repository@sha256:...> [POLICY_TAG=main] \
 #    [TRUST_KEY=docs/contracts/keys/interim-cosign.pub] [PLAIN_HTTP_REGISTRY=host:port] \
-#    [POLICY_REGISTRY_CIDRS=a/32,b/32]] \
+#    [POLICY_REGISTRY_CIDRS=a/32,b/32] | BACK_TO_GIT=1] \
 #   scripts/argocd/install.sh
 #
 # With POLICY_REPOSITORY the zone reads the admission policy from the package published there (ZT-12,
@@ -21,7 +21,10 @@
 # the puller (deployment/helm/policy-puller) that verifies the package's signature and writes its
 # digest into the parent Application, runs it once, and proves every child reads the package at that
 # digest. Git still provides the chart the parent renders. A re-run keeps the digest the zone follows.
-# Without POLICY_REPOSITORY the children read Git, and a zone that read the package goes back to Git.
+# Without POLICY_REPOSITORY the children read Git. A zone that reads the package is not sent back to
+# Git by leaving the input out of a re-run made for another setting: the installer refuses that run
+# before it changes anything and names the repository the zone reads. BACK_TO_GIT=1 says it is meant:
+# then the puller, the repository and its lane go, and every child reads Git again.
 #
 # TRUST_REPOSITORY must be one of the provider's trust.repositories when the admission provider is
 # installed (release admission in gatekeeper-system): the constraint and the provider then agree, and
@@ -77,6 +80,18 @@ if [ -n "$policy_repository" ]; then
     echo "set POLICY_REGISTRY_CIDRS (the registry's addresses, one /32 each) with POLICY_REPOSITORY where the CNI is not Cilium; CILIUM=1 opens the lane by the registry's name" >&2
     exit 2
   fi
+  [ -z "${BACK_TO_GIT:-}" ] || { echo "BACK_TO_GIT sends the zone back to Git: it does not go with POLICY_REPOSITORY" >&2; exit 2; }
+fi
+
+# What the zone reads now. A zone on the package carries the repository on the parent Application and
+# has the puller's release; either one counts, so a zone left half way is held as well. A cluster
+# without Argo CD yet has neither.
+zone_package=$(kubectl -n "$ns" get application ztd-admission -o jsonpath='{.spec.source.helm.valuesObject.package.repository}' 2>/dev/null || true)
+zone_puller=""
+if helm status policy-puller -n "$ns" >/dev/null 2>&1; then zone_puller=installed; fi
+if [ -z "$policy_repository" ] && [ -n "$zone_package$zone_puller" ] && [ -z "${BACK_TO_GIT:-}" ]; then
+  echo "this zone reads the admission policy from the package${zone_package:+ at $zone_package}${zone_puller:+ (policy puller installed)}: without POLICY_REPOSITORY this run would remove the puller and send the zone back to Git. Give POLICY_REPOSITORY and PULLER_IMAGE again to keep it, or BACK_TO_GIT=1 to send it back. Nothing was changed." >&2
+  exit 2
 fi
 
 echo "== Trusted repository"
@@ -197,6 +212,9 @@ else
   # the parent is re-applied without package values - a run of it after that would write a digest
   # with no repository, which the chart refuses to render.
   if helm status policy-puller -n "$ns" >/dev/null 2>&1; then
+    # Held above before anything was changed; held here too, so that no path removes the puller
+    # without the stated intent.
+    [ -n "${BACK_TO_GIT:-}" ] || { echo "the policy puller is installed and BACK_TO_GIT is not set: not removing it" >&2; exit 2; }
     helm uninstall policy-puller -n "$ns" --wait >/dev/null
     echo "the policy puller was removed: the zone reads Git"
   fi

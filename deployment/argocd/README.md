@@ -172,8 +172,16 @@ the key the package must be signed by. Where the CNI is not Cilium, `POLICY_REGI
 registry's addresses, one `/32` each) is required as well: the puller's lane goes to those, since
 only Cilium can open it by name. The installer declares the repository to Argo CD, installs the
 puller, runs it once and finishes only when every child reads the package at the verified digest; a
-re-run keeps the digest the zone follows. Without `POLICY_REPOSITORY` the children read Git, and a
-zone that read the package goes back to Git.
+re-run keeps the digest the zone follows. Without `POLICY_REPOSITORY` the children read Git.
+
+A zone that reads the package is not sent back to Git by leaving `POLICY_REPOSITORY` out. Every run
+sets the zone as that run's inputs say, so a re-run made for another setting (a new Argo CD value,
+the TLS minimum) with the inputs of the first install would remove the puller. The installer reads
+what the zone has first - the package repository on the parent Application, the puller's release -
+and refuses such a run before it changes anything (exit 2), naming the repository the zone reads.
+Give `POLICY_REPOSITORY` and `PULLER_IMAGE` again to keep the zone on the package, or `BACK_TO_GIT=1`
+(without `POLICY_REPOSITORY`) to send it back: then the puller, the repository and its lane go and
+every child reads Git again.
 
 ## Operations
 
