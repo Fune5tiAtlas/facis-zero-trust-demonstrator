@@ -35,7 +35,7 @@ failures=0 cases=0
 # ---- the stand-ins ----------------------------------------------------------------------------
 cat >"$work/entry.py" <<'EOF'
 """One document at /ztd/release-keys/did.json over TLS, nothing else. The port goes to a file."""
-import argparse, http.server, ssl, threading
+import argparse, http.server, ssl
 
 p = argparse.ArgumentParser()
 p.add_argument("--port-file", required=True)
@@ -45,7 +45,8 @@ p.add_argument("--key", required=True)
 p.add_argument("--ctype", default="application/json")
 p.add_argument("--min", choices=["1.2", "1.3"], default="1.3")
 p.add_argument("--redirect", action="store_true", help="answer the document's path with a 302 to another path")
-p.add_argument("--gone-after-one", action="store_true", help="stop listening once the document was served")
+p.add_argument("--cut-after-one", action="store_true",
+               help="once the document was served, close every later connection during its handshake, unanswered")
 a = p.parse_args()
 body = open(a.file, "rb").read()
 
@@ -67,9 +68,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if a.redirect and self.path == "/ztd/release-keys/did.json":
             self.answer(302, {"Location": "/elsewhere/did.json"})
         elif self.path in ("/ztd/release-keys/did.json", "/elsewhere/did.json"):
+            server.cut = a.cut_after_one
             self.answer(200, {"Content-Type": a.ctype}, body)
-            if a.gone_after_one:
-                threading.Thread(target=server.shutdown).start()
         else:
             self.answer(404, {})
 
@@ -77,14 +77,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
 context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 context.minimum_version = ssl.TLSVersion.TLSv1_3 if a.min == "1.3" else ssl.TLSVersion.TLSv1_2
 context.load_cert_chain(a.cert, a.key)
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-server.socket = context.wrap_socket(server.socket, server_side=True)
+
+
+class Entry(http.server.ThreadingHTTPServer):
+    """TLS on each connection it accepts. Once cut is set, a connection is read and closed unanswered."""
+
+    cut = False
+
+    def get_request(self):
+        sock, address = self.socket.accept()
+        if self.cut:
+            sock.settimeout(5)
+            try:
+                sock.recv(65536)  # the ClientHello: the client then meets the connection's end, not a reset
+            except OSError:
+                pass
+            sock.close()
+            raise OSError("closed during the handshake")
+        return context.wrap_socket(sock, server_side=True), address
+
+
+server = Entry(("127.0.0.1", 0), Handler)
 with open(a.port_file + ".tmp", "w") as f:
     f.write(str(server.server_address[1]))
 import os
 os.replace(a.port_file + ".tmp", a.port_file)
 server.serve_forever()
-server.server_close()
 EOF
 cat >"$work/resolver.py" <<'EOF'
 """POST /<case>/tcr/v1/resolve answers with <dir>/<case>.json; a case without a file answers 500."""
@@ -154,16 +172,19 @@ entry() {
 entry_stop() { kill "$entry_pid" 2>/dev/null; wait "$entry_pid" 2>/dev/null; }
 # run_check <args...>: the check against the stand-in; its output in $work/out, its exit status in $rc
 run_check() { rc=0; CACERT="$work/cert.pem" CONNECT_TO="$host:443:127.0.0.1:$port" "$check" "$@" >"$work/out" 2>&1 || rc=$?; }
-# expect <title> <stage> <lines> <exit status or -> : the stage's lines, P or F each, and the exit status
+# expect <title> <stage> <lines> <exit status or -> [text]: the stage's lines, P or F each, the exit
+# status and, when given, a text the check's output must hold: what the case rests on, so that a case
+# does not pass on a stand-in that failed in another way than the one its title names
 expect() {
-  local title=$1 stage=$2 want=$3 want_rc=$4 got
+  local title=$1 stage=$2 want=$3 want_rc=$4 text=${5:-} got
   cases=$((cases + 1))
   got=$(grep -E "^(PASS|FAIL)  $stage: " "$work/out" | cut -c1 | tr -d '\n')
-  if [ "$got" = "$want" ] && { [ "$want_rc" = - ] || [ "$rc" = "$want_rc" ]; }; then
+  if [ "$got" = "$want" ] && { [ "$want_rc" = - ] || [ "$rc" = "$want_rc" ]; } \
+      && { [ -z "$text" ] || grep -qF -- "$text" "$work/out"; }; then
     echo "ok    $title"
   else
     failures=$((failures + 1))
-    echo "FAIL  $title: $stage lines $got (wanted $want), exit $rc (wanted $want_rc)"
+    echo "FAIL  $title: $stage lines $got (wanted $want), exit $rc (wanted $want_rc)${text:+, and the output must hold: $text}"
     sed 's/^/        /' "$work/out" | cut -c1-240
   fi
 }
@@ -181,8 +202,8 @@ entry --file "$work/did.json" --ctype application/did+json; run_check --did-json
 expect "served: the document as application/did+json passes" served PPP 0
 entry --file "$work/did.json" --redirect;                   run_check --did-json "$work/did.json"; entry_stop
 expect "served: a redirect to the document is not followed" served FPF 2
-entry --file "$work/did.json" --min 1.2 --gone-after-one;   run_check --did-json "$work/did.json"; entry_stop
-expect "served: a TLS 1.2 probe cut off during the handshake (the entry gone) is not a refusal, though curl exits 35 for it too" served PFP 1
+entry --file "$work/did.json" --min 1.2 --cut-after-one;    run_check --did-json "$work/did.json"; entry_stop
+expect "served: a TLS 1.2 probe cut off during the handshake is not a refusal, though curl exits 35 for it too" served PFP 1 'curl exit 35'
 entry --file "$work/did.json"; entry_stop;                  run_check --did-json "$work/did.json"
 expect "served: nothing listening fails all three lines" served FFF 3
 
