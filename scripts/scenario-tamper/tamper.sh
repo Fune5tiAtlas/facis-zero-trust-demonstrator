@@ -69,6 +69,18 @@
 #   TAMPER_TIMEOUT         seconds per HTTP read of the public list (default 30)
 #   TSPA_URL, TSPA_FRAMEWORK, OIDC_TOKEN_URL with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, or
 #   TSPA_TOKEN_FILE        the publisher's own (scripts/train-publish/README.md)
+#   TAMPER_CLIENT_CMD      instead of OIDC_CLIENT_ID and OIDC_CLIENT_SECRET in the environment, for a
+#                          client that belongs to the trust-list writer and is kept in a secret store:
+#                          a command that prints it as one JSON object ({"client_id": ...,
+#                          "client_secret": ...}). The hook runs it once for each call of the
+#                          publisher, only while the Lease names this scenario, and hands the two
+#                          values to that one publisher process: the client is used under the Lease
+#                          alone and is kept nowhere by the hook. What the command writes to standard
+#                          error is dropped. It needs TAMPER_LEASE and OIDC_TOKEN_URL. Two things
+#                          follow, since the publisher cannot be asked before the Lease is held: a
+#                          tamper takes the Lease before step 1, not at step 2 (a refusal at step 1
+#                          releases it again), and a restore with no recorded tamper reads the
+#                          Lease's holder but not the gateways' entries
 #
 # Output: progress as EVENT_JSON=<json> lines ({step, status, ts, ...}; the event "accepted" means the
 # baseline holds and the change starts) and one RESULT_JSON=<json> line: {ok, action, requestId,
@@ -89,6 +101,7 @@ timeout_s=${TAMPER_TIMEOUT:-30}
 lease=${TAMPER_LEASE:-}
 lease_seconds=${TAMPER_LEASE_SECONDS:-3600}
 lease_quiet=${TAMPER_LEASE_QUIET_SECONDS:-90}
+client_cmd=${TAMPER_CLIENT_CMD:-}
 allowed_gateways="gateway-b"   # the contract's list; gateway-a follows mutual attestation of the channel
 
 action=${1:-}
@@ -219,6 +232,13 @@ if [ -n "$lease" ]; then
   fi
   command -v kubectl >/dev/null || finish false 503 HOOK-STEP-UNAVAILABLE "kubectl is needed for TAMPER_LEASE"
 fi
+if [ -n "$client_cmd" ]; then
+  [ -n "$lease" ] || finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_CLIENT_CMD needs TAMPER_LEASE: the client it prints is used under the Lease alone"
+  [ -n "${OIDC_TOKEN_URL:-}" ] || finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_CLIENT_CMD needs OIDC_TOKEN_URL"
+  if [ -n "${OIDC_CLIENT_SECRET:-}" ] || [ -n "${TSPA_TOKEN_FILE:-}" ]; then
+    finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_CLIENT_CMD is set beside OIDC_CLIENT_SECRET or TSPA_TOKEN_FILE: the publisher's client comes from one place"
+  fi
+fi
 
 # ---- reads: the public list, the publisher, the probe ----------------------------------------------
 entry=null
@@ -245,9 +265,35 @@ holds() {  # holds <value> <digest>: the entry is exactly one entry with that va
 }
 pub_rc=0; pub_event=null
 publish() {  # publish <action> <record>: the measurement publisher; pub_rc and its evidence line
-  local out
+  local out client="" id="" secret="" why="" rc=0
   pub_rc=0
-  out=$(bash "$publisher" "$1" --record "$2" --out "$state/publish" 2>"$work/publisher.err") || pub_rc=$?
+  if [ -n "$client_cmd" ]; then
+    # The client is read for this one call, and only while the Lease names this scenario. Its values
+    # go through pipes and the publisher's environment: never an argument, a file or an output.
+    if ! lease_mine; then
+      why="the Lease does not name this scenario"
+    else
+      client=$(bash -c "$client_cmd" 2>/dev/null) || rc=$?
+      if [ "$rc" != 0 ]; then
+        why="TAMPER_CLIENT_CMD ended with status $rc"
+      else
+        id=$(printf '%s' "$client" | jq -r 'if type == "object" then .client_id // "" else "" end' 2>/dev/null) || id=""
+        secret=$(printf '%s' "$client" | jq -r 'if type == "object" then .client_secret // "" else "" end' 2>/dev/null) || secret=""
+        [ -n "$id" ] && [ -n "$secret" ] || why="TAMPER_CLIENT_CMD did not print one JSON object with client_id and client_secret"
+      fi
+    fi
+    client=""
+    if [ -n "$why" ]; then
+      id=""; secret=""
+      # After the scenario's record says "publishing" the Lease stays the scenario's: only a restore hands it back.
+      [ "$changed" = 0 ] || why="$why; run the restore"
+      finish false 503 HOOK-STEP-UNAVAILABLE "the publisher's client was not read under the Lease, so the publisher was not called and nothing was written: $why"
+    fi
+    out=$(OIDC_CLIENT_ID=$id OIDC_CLIENT_SECRET=$secret bash "$publisher" "$1" --record "$2" --out "$state/publish" 2>"$work/publisher.err") || pub_rc=$?
+    id=""; secret=""
+  else
+    out=$(bash "$publisher" "$1" --record "$2" --out "$state/publish" 2>"$work/publisher.err") || pub_rc=$?
+  fi
   pub_event=$(printf '%s\n' "$out" | sed -n 's/^EVENT_JSON=//p' | tail -1)
   [ -n "$pub_event" ] || pub_event=null
 }
@@ -372,6 +418,15 @@ if [ "$action" = tamper ]; then
   fi
   locked=1
 
+  if [ -n "$client_cmd" ]; then
+    # The baseline's check asks the publisher, and the publisher's client is used under the Lease
+    # alone: the Lease comes first. A refusal below ends in the cleanup, which releases it.
+    lease_holder="scenario-tamper:$request_id"
+    event lease running
+    lease_take || finish false 502 TAMPER-LEASE-FAILED "the trust-list writer's Lease could not be taken; nothing was changed"
+    save_state '.lease = $l' --argjson l "$lease_record"
+  fi
+
   # ---- 1. the baseline ---------------------------------------------------------------------------------
   event baseline running
   cp "$record" "$state/baseline-record.json"
@@ -415,10 +470,12 @@ if [ "$action" = tamper ]; then
   event accepted succeeded "$(jq -cn --arg g "$gateway" --argjson b "$baseline" --argjson ttl "$ttl" '{gateway: $g, baseline: $b, ttlSeconds: $ttl}')"
 
   # ---- 2. the whole set replaced, through the publisher, under the writer's Lease ------------------------
-  lease_holder="scenario-tamper:$request_id"
-  event lease running
-  lease_take || finish false 502 TAMPER-LEASE-FAILED "the trust-list writer's Lease could not be taken; nothing was changed"
-  save_state '.lease = $l' --argjson l "$lease_record"
+  if [ -z "$client_cmd" ]; then
+    lease_holder="scenario-tamper:$request_id"
+    event lease running
+    lease_take || finish false 502 TAMPER-LEASE-FAILED "the trust-list writer's Lease could not be taken; nothing was changed"
+    save_state '.lease = $l' --argjson l "$lease_record"
+  fi
   # Under the Lease the entry is read once more: a writer pass that ended meanwhile may have changed it.
   if ! read_entry || ! holds "$base_value" "$base_digest"; then
     [ "$entry" != null ] || finish false 502 TAMPER-LIST-UNREADABLE "the public trust list could not be read under the Lease; nothing was changed"
@@ -467,7 +524,11 @@ if [ ! -f "$state/state.json" ]; then
   # the writer's Lease in a scenario's name, with nothing here that remembers either: answering that
   # nothing is recorded would hide both. So the two places a tamper leaves its mark are read first.
   found='{}'
-  for gateway in $allowed_gateways; do
+  # With the client read under the Lease alone the publisher is not asked here, so the entries are
+  # not read: the Lease's holder is, below.
+  read_gateways=$allowed_gateways
+  [ -z "$client_cmd" ] || read_gateways=""
+  for gateway in $read_gateways; do
     record=$(jq -r --arg g "$gateway" '.[$g].record // empty' "${TAMPER_GATEWAYS:-$state/gateways.json}" 2>/dev/null) || record=""
     if [ -z "$record" ] || [ ! -f "$record" ]; then
       finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_GATEWAYS names no measurement record for $gateway"
@@ -496,6 +557,9 @@ if [ ! -f "$state/state.json" ]; then
   data=$(jq -cn --argjson f "$found" --arg h "$holder" '{restored: false, gateways: $f, leaseHolder: (if $h == "" then null else $h end)}')
   if [[ "$holder" == scenario-tamper:* ]] || jq -e 'any(.[]; .tamperedShape)' <<<"$found" >/dev/null; then
     finish false 409 TAMPER-STATE-LOST "no tamper is recorded here, but one is still in place (a gateway's entry holds one value that is not its record's, or the writer's Lease names a scenario): the record was lost. Publish the gateway's measurement record with the publisher and clear the Lease's holder; no journey starts before" "$data"
+  fi
+  if [ -n "$client_cmd" ]; then
+    finish true 200 "" "" "$(jq -c '. + {reason: "no tamper is recorded here; the entries of the gateways were not read, since the client of the publisher is used under the Lease alone"}' <<<"$data")"
   fi
   finish true 200 "" "" "$(jq -c '. + {reason: "no tamper is recorded"}' <<<"$data")"
 fi

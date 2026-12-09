@@ -13,7 +13,9 @@
 # gateway, writes nothing when the baseline is already there, and does not run beside a tamper that is
 # still at work; the Lease is taken by
 # compare-and-swap before the first write, with the quiet period only after a live holder, is still
-# checked before the restore's write, and is released at the end; no secret reaches any output.
+# checked before the restore's write, and is released at the end; a client given by a command
+# (TAMPER_CLIENT_CMD) is read only while the Lease names the scenario and reaches the publisher alone;
+# no secret reaches any output.
 # Needs bash 5, curl, jq, python3 and sha256sum; no network beyond localhost.
 #
 #   scripts/scenario-tamper/tamper_test.sh
@@ -301,6 +303,107 @@ w0=$(writes)
 rc=1; refused l4 502 TAMPER-LEASE-FAILED "a Lease that cannot be read: 502, nothing written, no lock"
 (export TAMPER_LEASE=no-slash; tamper l5 "$v_tamper") || true
 rc=1; refused l5 503 HOOK-STEP-UNAVAILABLE "a Lease name without its namespace: 503"
+
+echo "## the publisher's client read by a command, under the Lease alone"
+# The command stands for a read of a secret store: it prints the client and notes, for each read, who
+# held the Lease at that moment. The publisher is wrapped to note the same for each of its calls and
+# whether the client reached it. Neither note holds the secret.
+cat > "$work/client.sh" <<'EOF'
+set -euo pipefail
+jq -cn --arg h "$(jq -r '.spec.holderIdentity // ""' "$LEASE_FILE")" '{read: "client", holder: $h}' >> "$CLIENT_LOG"
+[ ! -f "$PROBE_DIR/client-denied" ] || { echo "permission denied reading $CLIENT_SECRET" >&2; exit 3; }
+if [ -f "$PROBE_DIR/client-empty" ]; then echo '{"client_id": "publisher"}'; exit 0; fi
+jq -cn --arg s "$CLIENT_SECRET" '{client_id: "publisher", client_secret: $s, other: "ignored"}'
+EOF
+cat > "$work/publisher.sh" <<'EOF'
+set -euo pipefail
+given=false
+if [ "${OIDC_CLIENT_ID:-}" = publisher ] && [ "${OIDC_CLIENT_SECRET:-}" = "$CLIENT_SECRET" ]; then given=true; fi
+jq -cn --arg a "$1" --arg h "$(jq -r '.spec.holderIdentity // ""' "$LEASE_FILE")" --argjson given "$given" \
+  '{call: $a, holder: $h, clientGiven: $given}' >> "$CLIENT_LOG"
+exec bash "$REAL_PUBLISHER" "$@"
+EOF
+cat > "$work/bin/kubectl-steal" <<'EOF'
+#!/usr/bin/env bash
+# kubectl for one case: right after the hook's own take, another holder has the Lease.
+rc=0
+"$REAL_KUBECTL" "$@" || rc=$?
+case " $* " in
+  *" replace "*) jq '.spec.holderIdentity = "train-writer-pod" | .metadata.resourceVersion = "999"' "$LEASE_FILE" > "$LEASE_FILE.tmp" && mv "$LEASE_FILE.tmp" "$LEASE_FILE" ;;
+esac
+exit "$rc"
+EOF
+chmod +x "$work/bin/kubectl-steal"
+mkdir -p "$work/steal" && ln -sf "$work/bin/kubectl-steal" "$work/steal/kubectl"
+export CLIENT_LOG=$work/client.jsonl CLIENT_SECRET=$secret REAL_PUBLISHER=$publish_dir/publish.sh REAL_KUBECTL=$work/bin/kubectl
+with_client() {  # the client is in the command's hands alone: the hook's environment does not hold it
+  local id=$OIDC_CLIENT_ID kept=$OIDC_CLIENT_SECRET
+  unset OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+  TAMPER_PUBLISHER="$work/publisher.sh" TAMPER_CLIENT_CMD="bash $work/client.sh" "$@"
+  export OIDC_CLIENT_ID=$id OIDC_CLIENT_SECRET=$kept
+}
+with_steal() { PATH="$work/steal:$PATH" TAMPER_LEASE=ztd-train-writer/train-writer-x TAMPER_LEASE_QUIET_SECONDS=0 "$@"; }
+# shellcheck disable=SC2329 # invoked through check
+under() {  # under <holder>: every read of the client and every publisher call noted happened under that holder, the client given
+  [ -s "$CLIENT_LOG" ] && jq -es --arg h "$1" 'all(.[]; .holder == $h and (if has("clientGiven") then .clientGiven else true end))' "$CLIENT_LOG" >/dev/null
+}
+reads() { jq -s '[.[] | select(.read == "client")] | length' "$CLIENT_LOG"; }
+calls() { jq -s '[.[] | select(has("call"))] | length' "$CLIENT_LOG"; }
+
+lease_set train-writer-pod 5
+: > "$CLIENT_LOG"
+with_client with_lease tamper c1 "$v_tamper"
+check "a tamper with the client behind a command: done, the tampered value alone" [ "$rc" = 0 -a "$(teems)" = "[\"$v_tamper\"]" -a "$(holder)" = scenario-tamper:c1 ]
+check "the Lease is taken before the baseline is checked" \
+  [ "$(steps c1)" = "lease:running lease:succeeded baseline:running baseline:succeeded accepted:succeeded publish:running publish:succeeded cache-expiry:running cache-expiry:succeeded " ]
+check "the client is read twice: for the baseline's check and for the write" [ "$(reads)" = 2 -a "$(calls)" = 2 ]
+check "each read and each publisher call under the scenario's Lease, the client reaching the publisher" under scenario-tamper:c1
+check "the result keeps the writer the Lease was taken from" [ "$(field c1 '.data.lease | [.replaced, .replacedWasLive] | join(" ")')" = "train-writer-pod true" ]
+: > "$CLIENT_LOG"
+with_client with_lease run c1r restore --request-id c1r --operator demo-operator
+check "the restore reads the client once and releases the Lease" [ "$rc" = 0 -a "$(teems)" = "[\"$v_base\"]" -a "$(holder)" = "" -a "$(reads)" = 1 ]
+check "that read and its publisher call under the scenario's Lease" under scenario-tamper:c1
+
+lease_set train-writer-pod 500
+: > "$CLIENT_LOG"; w0=$(writes)
+touch "$work/client-denied"
+with_client with_lease tamper c2 "$v_tamper"
+refused c2 503 HOOK-STEP-UNAVAILABLE "a command that fails: 503, nothing written, no lock"
+check "the Lease taken for that tamper is released, and the publisher was not called" [ "$(holder)" = "" -a "$(calls)" = 0 ]
+check "what the command wrote to standard error is in no output" bash -c '! grep -rqF "permission denied reading" "$0"/c2.out "$0"/c2.err "$0"/state' "$work"
+rm -f "$work/client-denied"; touch "$work/client-empty"
+with_client with_lease tamper c3 "$v_tamper"
+refused c3 503 HOOK-STEP-UNAVAILABLE "a command that prints no secret: 503, nothing written, no lock"
+rm -f "$work/client-empty"
+
+printf '%s' "$v_other" > "$work/running"   # the running gateway reports another value: the baseline is not accepted
+: > "$CLIENT_LOG"
+with_client with_lease tamper c4 "$v_tamper"
+refused c4 409 TAMPER-BASELINE-NOT-REPORTED "a baseline the verifier does not accept: 409 after the Lease was taken, nothing written, no lock"
+check "the Lease taken for it is released again" [ "$(holder)" = "" ]
+check "the one read of the client for it was under the scenario's Lease" under scenario-tamper:c4
+printf '%s' "$v_base" > "$work/running"
+
+with_client tamper c5 "$v_tamper"
+refused c5 503 HOOK-STEP-UNAVAILABLE "the command without a Lease to read the client under: 503"
+TAMPER_PUBLISHER="$work/publisher.sh" TAMPER_CLIENT_CMD="bash $work/client.sh" with_lease tamper c6 "$v_tamper"
+refused c6 503 HOOK-STEP-UNAVAILABLE "the command beside a secret in the environment: 503"
+
+lease_set "" 0
+: > "$CLIENT_LOG"
+with_steal with_client tamper c9 "$v_tamper"
+refused c9 503 HOOK-STEP-UNAVAILABLE "a Lease another holder took right after the hook's take: 503, nothing written, no lock"
+check "the client was not read, and the Lease is left with that holder" [ "$(reads)" = 0 -a "$(calls)" = 0 -a "$(holder)" = train-writer-pod ]
+
+lease_set train-writer-pod 5
+: > "$CLIENT_LOG"
+with_client with_lease run c7 restore --request-id c7 --operator demo-operator
+check "a restore with no record does not read the client: the Lease is the writer's" \
+  [ "$rc" = 0 -a "$(reads)" = 0 -a "$(field c7 '[.data.restored, .data.leaseHolder, (.data.gateways | length)] | join(" ")')" = "false train-writer-pod 0" -a "$(holder)" = train-writer-pod ]
+lease_set scenario-tamper:gone 5
+with_client with_lease run c8 restore --request-id c8 --operator demo-operator
+check "and it still refuses when the Lease names a scenario nobody recorded" [ "$rc" = 1 -a "$(field c8 .code)" = TAMPER-STATE-LOST -a "$(reads)" = 0 ]
+lease_set "" 0
 
 echo "## the call record holds calls of the hook, not reads of the lock"
 n0=$(wc -l <"$work/state/calls.jsonl" | tr -d ' ')
