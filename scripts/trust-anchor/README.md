@@ -101,7 +101,8 @@ scripts/trust-anchor/check.sh --did-json did.json --tcr http://127.0.0.1:8087 \
 server and a resolver, one for each way the document or the link can be wrong and for each wrong
 answer the check must not take for a right one (an entry that accepts TLS 1.2, a TLS 1.2 probe that
 failed for another reason, an answer that is right for one pointer and wrong for another). It needs
-no cluster, and a python3 whose `ssl` module speaks TLS 1.3 (`PYTHON` names one).
+no cluster, and a python3 whose `ssl` module speaks TLS 1.3 (`PYTHON` names one). The
+`TRAIN trust lists` job of the CI workflow runs it on every pull request.
 
 ## What the link does and does not say
 
