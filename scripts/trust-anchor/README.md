@@ -47,6 +47,9 @@ Service and the claim are read again and must be the objects they were, with the
 failed run is not rolled back (rolling an adoption back would delete the adopted objects): read the
 error and run the step again.
 
+The step was rehearsed on zone B with `--dry-run` and the document of release `v0.1.0-rc.4`
+([record of 9 December 2026](../../docs/evidences/trust-anchor-zone-b-dry-run-2026-12-09/README.md)).
+
 After the adoption the chart is what the entry is: a later run applies a changed image, a changed
 value or a changed Caddyfile of the chart, and says which.
 
