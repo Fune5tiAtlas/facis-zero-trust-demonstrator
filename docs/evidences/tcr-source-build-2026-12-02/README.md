@@ -53,29 +53,70 @@ no answer). They fail the same way with and without the patch; the Dockerfile na
 ### 9 Dec 2026: `VCResolveTest` left out too
 
 On 9 Dec 2026 a release's image build failed in this step: the three tests of `VCResolveTest` ended in
-error, `LOADING_DOCUMENT_FAILED` caused by `java.net.ConnectException`, after 270 s each. Each calls
-`DIDResolver.resolveVC` on a credential URL of upstream's demo TSPA, `tspa.train1.xfsc.dev`
-(`…/alice.trust.train1.xfsc.dev/vc`, `…/bob.trust.train1.xfsc.dev/vc`), and the resolver fetches it
-over HTTP. The host no longer accepted a connection, from the build runner and from a second network
-the same evening; the same commit had built earlier that evening. Nothing in the repository had
-changed. The class is now excluded like the 12: the image has to build whether or not that host
-answers.
+error, `LOADING_DOCUMENT_FAILED` caused by `java.net.ConnectException`, after 270 s each. Nothing in
+the repository had changed, and the same commit had built earlier that evening.
 
-The image built three times that evening, linux/amd64, the client's 10 tests passing in each:
+The class passes or fails with the order the test classes run in:
 
-| Dockerfile | The demo TSPA's name in the build | Service tests | Build |
-|---|---|---|---|
-| before the change | points at an address that refuses | 15: 12 pass, 3 errors, the three of `VCResolveTest` | fails |
-| `VCResolveTest` excluded | points at an address that refuses | 12 pass | image built |
-| `VCResolveTest` excluded | as it was, no answer (the documented command) | 12 pass | image built |
+1. Each test puts a credential in the document loader's cache (`docLoaderCache.put`) under a URL of
+   upstream's demo TSPA, `tspa.train1.xfsc.dev` (`…/alice.trust.train1.xfsc.dev/vc`,
+   `…/bob.trust.train1.xfsc.dev/vc`), then calls `DIDResolver.resolveVC` on that URL.
+2. The loader is one static object for the whole test run,
+   `VerifiableCredentialContexts.DOCUMENT_LOADER`. `ResolverConfig.documentLoader` points it at the
+   cache of the Spring test context being built (`setRemoteCache`), so it reads the cache of the last
+   context built.
+3. `VCResolveTest` and `DIDResolverTest` share one context (the same annotations, the same mock);
+   `TLResolverTest` builds its own.
+4. Run before `TLResolverTest`, `VCResolveTest` fills the cache the loader reads, and no request
+   leaves the build. Run after it, it fills a cache the loader no longer reads: the resolver fetches
+   the URL over HTTP, and the test stands on that host answering.
+5. Surefire runs the classes in the order the build's filesystem lists them; upstream sets no
+   `runOrder`.
 
-The first row gives the release run's failure again, test for test (the same three, the same lines,
+The host accepted no connection that day, from the hosted build runners or from a second network. In
+every runner build read for this record, back to the first on 2 Dec, `TLResolverTest` (which
+tolerates it) waited out two connection timeouts to that host, about 270 s: the host had been silent
+since this image was first built, not since that day. The builds that passed had run `VCResolveTest`
+before `TLResolverTest`, its three tests done in under 2 s; in the one read line by line the
+credential came out of the cache in 2 ms. The release build ran it after `TLResolverTest`. Why that
+one build listed the classes in another order was not established.
+
+The class is now excluded like the 12: the image has to build in either order, whether or not that
+host answers. No other test class puts into that cache.
+
+Builds of 9 Dec, linux/amd64, the client's 10 tests passing in each:
+
+| Dockerfile | Where | `VCResolveTest` ran | The demo TSPA | Service tests | Build |
+|---|---|---|---|---|---|
+| before the change | hosted runner, six builds, 00:00 to 21:01 UTC | before `TLResolverTest` | no answer | 15 pass | image built |
+| before the change | hosted runner, the release build | after `TLResolverTest` | no answer | 15: 12 pass, 3 errors | fails |
+| before the change | local | after `TLResolverTest` | its name points at an address that refuses | 15: 12 pass, 3 errors | fails |
+| `VCResolveTest` excluded | local | not run | its name points at an address that refuses | 12 pass | image built |
+| `VCResolveTest` excluded | local, the documented command | not run | no answer | 12 pass | image built |
+| `VCResolveTest` excluded | hosted runner | not run | no answer | 12 pass | image built |
+
+The third row gives the release build's failure again, test for test (the same three, the same lines,
 the same error and cause), at once instead of after a timeout: `docker build --add-host
-tspa.train1.xfsc.dev:127.0.0.1`. What the exclusion gives up is upstream's own check that a credential
-fetched from its demo TSPA resolves to its trust-list URI (and, in one of the three, verifies).
-Resolution through this TCR against the project's own TSPA is what `zone-read.sh` shows on the zones
-([TRAIN resolution](../../train-resolve.md)). The table above stays as run on 2 Dec; since this change
-the image build runs 12 service tests, not 15.
+tspa.train1.xfsc.dev:127.0.0.1`, in a build that happened to list the classes in the failing order.
+
+Beside this record: [`runner-builds.txt`](runner-builds.txt), from each runner build read (2 to 9 Dec),
+the order the classes ran in, the two tests' times and the connections that timed out; and
+[`build-before.txt`](build-before.txt), [`build-excluded-pinned.txt`](build-excluded-pinned.txt) and
+[`build-excluded.txt`](build-excluded.txt), the lines of the three local builds' output that carry the
+tests, the loader's cache at each context built, the requests to the demo TSPA and the result. The
+full Maven output was not kept.
+
+What the exclusion gives up is upstream's check that `resolveVC` reads the trust-list URI out of
+three stored credentials and, for one of them, that its signature verifies: a check that needs no
+network when the classes run in the passing order. Keeping it would take a fixed class order or a
+change to upstream's test or to its loader wiring; neither is made here. Resolution through this TCR
+against the project's own TSPA is what `zone-read.sh` shows on the zones
+([TRAIN resolution](../../train-resolve.md)). The table at the top of this section stays as run on
+2 Dec; since this change the image build runs 12 service tests, not 15.
+
+The first version of this section, written the same evening, gave the host's silence as the whole
+cause and dated it to that day. The order was found when a runner build without the exclusion passed
+with the host still silent.
 
 ## Image scan
 
