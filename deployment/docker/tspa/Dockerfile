@@ -10,7 +10,8 @@
 #   0004  the did-configuration's expirationDate = issuance + well-known.validity (an ISO-8601
 #         duration), in place of upstream's stale 2025 date; it is issued again, on a read, once half
 #         of that period has passed, and without the setting none is issued or left in the store.
-# Otherwise upstream's own Dockerfile: a Maven build, the WAR on Tomcat, port 16003.
+# Otherwise upstream's own Dockerfile: a Maven build, the WAR on Tomcat, port 16003, with the
+# distribution's glibc security update on the Tomcat image.
 #
 #   docker build -f deployment/docker/tspa/Dockerfile .   (the repository root, as every image here)
 FROM maven:3.9.6-eclipse-temurin-21@sha256:8d63d4c1902cb12d9e79a70671b18ebe26358cb592561af33ca1808f00d935cb AS builder
@@ -36,6 +37,11 @@ RUN set -e; \
     if jar tf target/tspa-service.war | grep -q 'Vault/PrivateKey/.'; then echo 'the WAR carries the published key' >&2; exit 1; fi
 
 FROM tomcat:10.1.62-jdk21-temurin-jammy@sha256:47f597973609529f5ee73dcb91655aeeec4881bbc1f21937f0dde154c2429801
+# glibc takes the distribution's security update published after the base was built.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+    libc6=2.35-0ubuntu3.19 libc-bin=2.35-0ubuntu3.19 locales=2.35-0ubuntu3.19 \
+ && rm -rf /var/lib/apt/lists/*
 RUN sed -i 's/port="8080"/port="16003"/' "${CATALINA_HOME}/conf/server.xml"
 COPY --from=builder /build/target/tspa-service.war /usr/local/tomcat/webapps/tspa-service.war
 CMD ["catalina.sh", "run"]
