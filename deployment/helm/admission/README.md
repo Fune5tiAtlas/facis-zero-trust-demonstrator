@@ -75,7 +75,7 @@ rather than re-signed:
 ```yaml
 trust:
   allowedDigests:
-    - docker.io/istio/proxyv2@sha256:04f0f4a8d494f17ae6c67ee400194f646f90460a220811acaaedafb0c332dd1d
+    - docker.io/istio/proxyv2@sha256:3a859d99ee5716a74a858769ea458c8324fa4f4b284ed34dacb4ea57393edeef
 ```
 
 - An image is admitted only when its reference is identical to an entry: same registry host,
