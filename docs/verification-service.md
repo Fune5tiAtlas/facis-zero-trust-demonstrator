@@ -230,7 +230,7 @@ The live revocation hooks place one verification service on zone A
 - **Database selector.** `{app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance:
   verification-postgres}`: the `ztd-postgres` release `verification-postgres` in `ztd-mgmt`. The chart
   reads it for the egress lane, rendered with `networkPolicy.enabled`.
-- **Image.** The digest pinned in the zone file predates the service's Kubernetes-auth login and takes
-  a token file only; it is re-pinned to a build that has the login before the install.
+- **Image.** The digest pinned in the zone file is the build of 1a9b7cd2, which has the service's
+  Kubernetes-auth login.
 
 Not installed on zone A yet.

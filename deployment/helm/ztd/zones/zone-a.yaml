@@ -349,8 +349,7 @@ verificationService:
     # chart labels by name and instance; the selector is read for the egress lane with networkPolicy on.
     database: {existingSecret: verification-service-database, podSelector: {app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance: verification-postgres}}
     # Kubernetes auth with its own role (openbaoKubernetesAuth above): no OpenBao token Secret. The
-    # image above takes a token file only: it is re-pinned to a build with the Kubernetes-auth login
-    # (7465e525) before the install.
+    # image above is the build of 1a9b7cd2, which has the Kubernetes-auth login (7465e525).
     openbao: {auth: {method: kubernetes, role: ztd-verification-service}}
     # FIXTURE trust: a pinned trust list naming the demonstrator issuer, beside its keys; never a
     # zone's trust source of record (docs/verification-service.md, "Zone A").
