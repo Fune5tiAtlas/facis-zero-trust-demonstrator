@@ -83,7 +83,7 @@ bridge (every zone read again; the bridge drops what it holds by run_id and seq)
 | `exposure` | `tls-proxy` |
 | `tlsProxy.image` | Envoy, by digest (the mirror of `ENVOY_IMAGE`) |
 | `tlsProxy.port` | the feed port of the pod and the Service (8443) |
-| `tlsProxy.readers` | `[{namespace, podLabels}]` admitted to the feed port, e.g. the shared ORCE in `xfsc-orce-dev` |
+| `tlsProxy.readers` | `[{namespace, podLabels}]` admitted to the feed port: the demonstrator's ORCE, release `orce` in `ztd-orce` |
 | `tlsProxy.durations` | lifetimes of the CA and of the server certificate |
 | `forwarder.claimName` | the entry's log volume, in this release's namespace (`otel-entry-logs`) |
 | `forwarder.runAsUser` | the entry's user (10001): its files are owner-only |
@@ -95,15 +95,18 @@ bridge (every zone read again; the bridge drops what it holds by run_id and seq)
 ```bash
 helm upgrade --install ztd-feed-bridge deployment/helm/feed-bridge -n ztd-observability \
   --set exposure=tls-proxy --set image.digest=<feed-bridge digest> \
-  --set-json 'tlsProxy.readers=[{"namespace":"xfsc-orce-dev","podLabels":{"<label>":"<value>"}}]' \
+  --set-json 'tlsProxy.readers=[{"namespace":"ztd-orce","podLabels":{"app.kubernetes.io/name":"orce","app.kubernetes.io/instance":"orce"}}]' \
   --set-json 'forwarder.zones={"zone-a":["guard-a@ztd-data"],"zone-b":["guard-b@ztd-data"]}'
 kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > feed-ca.crt
 ```
 
 The ORCE then reads `https://ztd-feed-bridge.ztd-observability.svc:8443` (`FACIS_IF01_BASE_URL`) with
-`feed-ca.crt` among its trusted CAs (for Node.js, `NODE_EXTRA_CA_CERTS`).
+`feed-ca.crt` among its trusted CAs (for Node.js, `NODE_EXTRA_CA_CERTS`). The ORCE chart
+(`deployment/helm/orce`) does not set either yet: it has no value for the address or for mounting the
+CA.
 
 `scripts/verify-if01-central-feed/kind.sh` installs this exposure on kind with cert-manager and
 proves the reads, the refusals and the restart
-([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03-stamp/README.md));
+([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03-stamp/README.md); with the
+reader above: [evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-04/README.md));
 `scripts/verify-if01-central-feed/stamp.sh` proves the stamp with the pinned collector.
