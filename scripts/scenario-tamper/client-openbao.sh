@@ -6,8 +6,10 @@
 # The read is made inside the OpenBao pod, by its own bao, through kubectl exec: the operator's token
 # goes in on standard input and the client comes back on standard output. Neither is an argument of
 # any process, and nothing is written on this machine or in the pod. The worker runs this command
-# only while the Lease names its scenario and hands the result to the publisher alone; run by hand,
-# it prints the client on the terminal, so pipe it into `jq -c keys` to try a token.
+# only while the Lease names its scenario and hands the result to the publisher alone. Run by hand
+# it reads the client outside the Lease and prints it on the terminal: to try a token, ask the store
+# what the token may do on the path instead, which reads nothing (in the same pod, the token given
+# the same way: bao token capabilities secret/data/train/tspa-client, which answers read).
 #
 #   BAO_TOKEN          an OpenBao token that may read the path below (environment only)
 #   BAO_KUBECONFIG     the kubeconfig of the zone that runs OpenBao (default TAMPER_LEASE_KUBECONFIG,
