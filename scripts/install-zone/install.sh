@@ -142,13 +142,13 @@
 #   ZONE_VALUES   zone file             (default: deployment/helm/ztd/ci/values.yaml, the kind zone)
 #   ZONE_VALUES_EXTRA  an install-time values file layered over the zone file, for the values that
 #                 exist only on the day of an install and stay out of Git (the attested gateway's
-#                 tlsSecret, trustCaCert, ingress.sourceRanges, egress.peer.address, loadBalancerIP,
-#                 atlsGateway.install). Merged once, before anything reads the zone file, as Helm
-#                 merges two -f files: maps merge key by key, anything else (a list, a scalar, null)
-#                 replaces; every value keeps its text and quoting. Every step then reads the merged
-#                 document. The run names the file and the keys it set, never their values; a file
-#                 that is missing, unreadable, not YAML or not a map stops the run. Read once, so
-#                 <(...) works. Unset or empty: the zone file alone, as before.
+#                 tlsSecret, trustCaCert, ingress.sourceRanges, egress.enabled, egress.peer.address,
+#                 loadBalancerIP, atlsGateway.install). Merged once, before anything reads the zone
+#                 file, as Helm merges two -f files: maps merge key by key, anything else (a list, a
+#                 scalar, null) replaces; every value keeps its text and quoting. Every step then
+#                 reads the merged document. The run names the file and the keys it set, never their
+#                 values; a file that is missing, unreadable, not YAML or not a map stops the run.
+#                 Read once, so <(...) works. Unset or empty: the zone file alone, as before.
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml, and the

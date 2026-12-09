@@ -248,13 +248,13 @@ openbaoKubernetesAuth:
 # role's first install, pinned then by an upgrade: an uninstall would lose it, every later step is an
 # upgrade), and egress.peer.address (zone B's attested ingress) are given at install and never committed.
 # Also given at install: the gateway's material (tlsSecret, trustCaCert, attestation.metadataCaCert).
-# install stays false in this file: the gateway is installed in the zone window (S3, after zone B's S2)
-# from a copy of this file kept outside the repository for the window, which sets install: true,
-# tlsSecret, trustCaCert and egress.peer.address, and ingress.service.loadBalancerIP from the upgrade
-# that pins it right after S3; attestation.metadataCaCert is not set in the copy: the installer gives it
-# from ATTESTATION_CA (docs/environments/osc.md, "The attested channel between the zones").
-# Whether the window keeps that copy, or the installer takes an install-time values file instead, is not
-# decided yet.
+# install stays false in this file: the zone window installs the gateway (S3, after zone B's S2) with an
+# install-time values file layered over this file (scripts/install-zone/install.sh, ZONE_VALUES_EXTRA),
+# kept outside the repository, which sets install: true, tlsSecret, trustCaCert and egress.peer.address,
+# and ingress.service.loadBalancerIP from the upgrade that pins it right after S3;
+# attestation.metadataCaCert is not set in it: the installer gives it from ATTESTATION_CA
+# (docs/environments/osc.md, "The attested channel between the zones"). A copy of this file kept outside
+# the repository for the window, setting the same keys, is the fallback.
 atlsGateway:
   install: false
   namespace: ztd-data
