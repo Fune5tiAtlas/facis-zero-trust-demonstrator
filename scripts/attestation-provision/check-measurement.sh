@@ -127,7 +127,7 @@ for config in "$root"/deployment/attestation/*.json; do
 	mock=$(printf 'facis-ztd %s %s rootfs 1' "$zone" "$component" | sha256sum | cut -d' ' -f1)
 	if [ "$rootfs" = "$mock" ]; then
 		listed=false
-		for d in "${pinned_before_measurement[@]}"; do [ "$digest" = "$d" ] && listed=true; done
+		for d in ${pinned_before_measurement[@]+"${pinned_before_measurement[@]}"}; do [ "$digest" = "$d" ] && listed=true; done
 		if $listed; then
 			printf 'MOCK: %s rootfs_sha256 is the declared mock value; the pinned image %s was pinned before the image was measured\n' "$zone" "$digest"
 		else
