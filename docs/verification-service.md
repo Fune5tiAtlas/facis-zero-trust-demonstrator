@@ -197,8 +197,8 @@ The recorded run is in [evidences/verified-presentation](evidences/verified-pres
   re-published with it.
 - A run with Kubernetes auth on a real zone: the service ran with the chart's `kubernetes` mode on
   kind, under the mesh, with a role whose policy reads and signs only its outcome key
-  ([the wallet presentation record](evidences/wallet-presentation-kind-2026-12-08/README.md)), but
-  no zone file carries its role or its key yet.
+  ([the wallet presentation record](evidences/wallet-presentation-kind-2026-12-08/README.md)); zone
+  A's file carries its role and its key, not installed yet ([Zone A](#zone-a)).
 - Rotation of the outcome key: the service pins the version at start, so a rotation needs a
   restart and the consumers' trust sets must carry the new key first.
 
@@ -222,7 +222,15 @@ The live revocation hooks place one verification service on zone A
 - **Status lists.** `statusPrefixes` is the status-list service's in-zone URL,
   `http://status-list.ztd-mgmt.svc.cluster.local:8080/lists/`: plain HTTP inside the mesh, which carries it
   as mutual TLS (`internal/statuslist` accepts an http or https prefix).
-- **OpenBao.** Token auth from an existing Secret, as on every zone; the service has no Kubernetes-auth
-  login yet.
+- **OpenBao.** Kubernetes auth with the role `ztd-verification-service` (`ztd-mgmt`, service account
+  `verification-service`, audience `openbao`, ttl 1h), whose policy reads and signs with
+  `verification-service-outcome` and nothing else; the key is among the zone file's `signingKeys`. No
+  OpenBao token Secret. Zone A's store records the hash of its Kubernetes auth block, so the upgrade of
+  `ztd-openbao` that adds this role stops the bootstrap until an administrator has applied it.
+- **Database selector.** `{app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance:
+  verification-postgres}`: the `ztd-postgres` release `verification-postgres` in `ztd-mgmt`. The chart
+  reads it for the egress lane, rendered with `networkPolicy.enabled`.
+- **Image.** The digest pinned in the zone file predates the service's Kubernetes-auth login and takes
+  a token file only; it is re-pinned to a build that has the login before the install.
 
 Not installed on zone A yet.

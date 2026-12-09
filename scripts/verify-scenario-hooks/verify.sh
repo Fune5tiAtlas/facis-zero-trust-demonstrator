@@ -335,6 +335,9 @@ for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"
     d[b]["install"] = True
     d[b]["values"]["image"]["digest"] = "sha256:" + "0" * 64
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = [sys.argv[5]]
+# The kind OpenBao is a dev server without Kubernetes auth: the verifier takes a scoped token
+# (deployment/zone-a/openbao-verification-service.hcl) in place of zone A's role.
+d["verificationService"]["values"]["openbao"] = {"existingSecret": "verification-service-openbao"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 if ZONE_VALUES="$work/zone.yaml" RENDER_DIR="$work/render" KUBE_CONTEXT=none scripts/install-zone/install.sh render \
@@ -523,7 +526,8 @@ if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then
 step "The seeded credential, issued through transit into the store's holder Secret"
 seed_token=$(scoped_token seed-credential) && [ -n "$seed_token" ] || { fail "OpenBao policy or token for seed-credential could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$seed_token" >/dev/null
-# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl), as on zone A.
+# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl): as on zone A for the
+# status list and the seed; zone A's verifier logs in with its role instead (openbaoKubernetesAuth).
 least=ok
 while read -r who tok path want; do
   got=$(caps "$tok" "$path") || { least=no; fail "least privilege: the capability query for $who on $path failed"; continue; }

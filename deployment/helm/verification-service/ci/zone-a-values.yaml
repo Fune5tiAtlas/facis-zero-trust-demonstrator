@@ -2,7 +2,7 @@
 # PostgreSQL there, the FIXTURE trust list naming the demonstrator issuer, the status-list service's
 # in-zone URL, and two callers in the data plane: the token store (its presentation hook) and the
 # scenario-hook runner (the revocation probe). Rendered in CI in ztd-mgmt (ci/zone-a-namespace). The image digest is the
-# release's; the Secrets and the ConfigMap are created before the install. No credential values.
+# release's; the database Secret and the ConfigMap are created before the install. No credential values.
 image:
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
 issuer: https://verification.zone-a.trust.facis.cloud
@@ -12,9 +12,14 @@ callers:
 database:
   existingSecret: verification-service-database
   namespace: ztd-mgmt
-  podSelector: {app.kubernetes.io/name: verification-postgres}
+  podSelector: {app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance: verification-postgres}
 openbao:
-  existingSecret: verification-service-credentials
+  # Zone A's store, and no token Secret: the base CI values name one, cleared here.
+  address: http://ztd-openbao.ztd-mgmt.svc:8200
+  existingSecret: ""
+  auth:
+    method: kubernetes
+    role: ztd-verification-service
 trust:
   existingConfigMap: verification-service-trust
   # FIXTURE: a pinned trust list naming the demonstrator issuer, not TRAIN. The base CI values name a
