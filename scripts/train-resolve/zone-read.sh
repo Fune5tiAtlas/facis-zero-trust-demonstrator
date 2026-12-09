@@ -39,8 +39,10 @@
 # (default ztd-tcr), TCR_PORT (default 8087), OUTSIDE_DOMAIN (default trust.example, the domain of the
 # outside-framework case), RUN_ID (default: the start time; trust-zone-read.sh gives both zones one).
 # Writes into --out: probe.jsonl (every record), verdict.txt (one PASS or FAIL line per check),
-# environment.json. Needs kubectl, go, jq, curl, openssl.
-# Exit status: the number of failed checks.
+# environment.json; the three files of an earlier run in --out are removed first, so that a run that
+# stops early leaves no other run's record behind. Needs kubectl, go, jq, curl, openssl, and a context
+# that may read the kube-system namespace and the mesh configuration.
+# Exit status: the number of failed checks; 1 when the run could not start, 64 for a wrong call.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out=""
@@ -57,6 +59,8 @@ case ${ZONE:-} in
   b) peer=a ;;
   *) echo 'zone-read: ZONE is a or b' >&2; exit 64 ;;
 esac
+# From here on --out holds this run's record or none: not an earlier run's.
+rm -f "$out/probe.jsonl" "$out/verdict.txt" "$out/environment.json"
 framework=${FRAMEWORK:-trust.facis.cloud}
 ns=${TCR_NAMESPACE:-ztd-mgmt}
 deploy=${TCR_DEPLOYMENT:-ztd-tcr}
@@ -107,8 +111,10 @@ ready=$(kc -n "$ns" get deployment "$deploy" -o jsonpath='{.status.readyReplicas
 release=$(kc -n "$ns" get deployment "$deploy" -o jsonpath='{.metadata.annotations.meta\.helm\.sh/release-name}')
 # The cluster itself: which one it is (the UID of its kube-system namespace, which no two clusters
 # share) and which zone it says it is (the trust domain of its mesh configuration).
-cluster_uid=$(kc get namespace kube-system -o jsonpath='{.metadata.uid}')
-cluster_version=$(kc version -o json 2>/dev/null | jq -r '.serverVersion.gitVersion')
+cluster_uid=$(kc get namespace kube-system -o jsonpath='{.metadata.uid}') && [ -n "$cluster_uid" ] \
+  || { echo "zone-read: context $KUBE_CONTEXT did not give the UID of its kube-system namespace, which names the cluster in the record" >&2; exit 1; }
+# A label of the record only: a server that does not state its version does not stop the read.
+cluster_version=$(kc version -o json 2>/dev/null | jq -r '.serverVersion.gitVersion // empty' 2>/dev/null || true)
 cluster_domain=$(kc -n istio-system get configmap istio -o jsonpath='{.data.mesh}' 2>/dev/null | sed -n 's/^trustDomain:[[:space:]]*//p' | head -n 1 | tr -d "\"'" || true)
 
 (cd "$root" && go build -o "$work/probe" ./cmd/train-resolve-probe)
@@ -137,7 +143,7 @@ probe() {
 # verdict <description> <case> <jq test on the case's records, as an array>
 verdict() {
   if jq -se "$3" "$work/$2.jsonl" >/dev/null 2>&1; then echo "PASS  $1" | tee -a "$out/verdict.txt"
-  else echo "FAIL  $1: $(tr '\n' ' ' <"$work/$2.jsonl" "$work/$2.err" | cut -c1-300)" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); fi
+  else echo "FAIL  $1: $(cat "$work/$2.jsonl" "$work/$2.err" 2>/dev/null | tr '\n' ' ' | cut -c1-300)" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); fi
 }
 
 # check <description> <command...>: a fact of the run that is not a probe record

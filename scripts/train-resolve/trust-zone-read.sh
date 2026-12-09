@@ -14,10 +14,11 @@
 # their user entry one name cannot be joined in one KUBECONFIG, the first file's credential would go
 # to both clusters); RUN_ID (default: the start time and the commit); and what zone-read.sh reads
 # (FRAMEWORK, TCR_NAMESPACE, TCR_DEPLOYMENT, TCR_PORT, OUTSIDE_DOMAIN). Writes <dir>/zone-a and
-# <dir>/zone-b (zone-read.sh's record of each zone), <dir>/run.json and <dir>/verdict.txt. Give a
-# directory outside the repository, or the records count as uncommitted files of the tree they
-# describe.
-# Exit status: the number of failed checks, both zones' included.
+# <dir>/zone-b (zone-read.sh's record of each zone), <dir>/run.json and <dir>/verdict.txt; what an
+# earlier run left of them in <dir> is removed first. Give a directory outside the repository, or the
+# records count as uncommitted files of the tree they describe.
+# Exit status: the number of failed checks, at most three: one per zone whose read did not pass (its
+# own checks are in its verdict.txt), one when the two records are not this run's or not two clusters'.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 out=""
@@ -34,6 +35,7 @@ context_b=${ZONE_B_CONTEXT:-zerotrust-b}
 run=${RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$(git -C "$root" rev-parse --short=8 HEAD)}
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 mkdir -p "$out"
+rm -f "$out/run.json"
 : >"$out/verdict.txt"
 failures=0
 for zone in a b; do
@@ -42,14 +44,19 @@ for zone in a b; do
   failed=0
   KUBECONFIG=$kubeconfig RUN_ID=$run KUBE_CONTEXT=$context ZONE=$zone "$root/scripts/train-resolve/zone-read.sh" --out "$out/zone-$zone" || failed=$?
   if [ "$failed" -eq 0 ]; then echo "PASS  zone $zone, read from context $context: every check passed" | tee -a "$out/verdict.txt"
-  else echo "FAIL  zone $zone, read from context $context: zone-read.sh ended with status $failed" | tee -a "$out/verdict.txt"; failures=$((failures + failed)); fi
+  else echo "FAIL  zone $zone, read from context $context: zone-read.sh ended with status $failed" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); fi
 done
 
 # Two records of one cluster would show nothing about two zones: the contexts differ by the check
-# above, the clusters by the UID each one gave for its kube-system namespace.
+# above, the clusters by the UID each one gave for its kube-system namespace. Both records must be
+# this run's: a zone whose read stopped before writing its record has none.
 uid_a=$(jq -r '.cluster.uid // ""' "$out/zone-a/environment.json" 2>/dev/null || true)
 uid_b=$(jq -r '.cluster.uid // ""' "$out/zone-b/environment.json" 2>/dev/null || true)
-if [ -n "$uid_a" ] && [ -n "$uid_b" ] && [ "$uid_a" != "$uid_b" ]; then
+run_a=$(jq -r '.run // ""' "$out/zone-a/environment.json" 2>/dev/null || true)
+run_b=$(jq -r '.run // ""' "$out/zone-b/environment.json" 2>/dev/null || true)
+if [ "$run_a" != "$run" ] || [ "$run_b" != "$run" ]; then
+  echo "FAIL  the two zones do not both have a record of run $run (zone a: '${run_a:-none}', zone b: '${run_b:-none}')" | tee -a "$out/verdict.txt"; failures=$((failures + 1))
+elif [ -n "$uid_a" ] && [ -n "$uid_b" ] && [ "$uid_a" != "$uid_b" ]; then
   echo "PASS  the two records come from two clusters: contexts $context_a and $context_b, two kube-system UIDs" | tee -a "$out/verdict.txt"
 else
   echo "FAIL  the two records do not come from two clusters: kube-system UIDs '${uid_a}' and '${uid_b}'" | tee -a "$out/verdict.txt"; failures=$((failures + 1))
