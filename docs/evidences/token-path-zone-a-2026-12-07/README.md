@@ -2,9 +2,20 @@
 
 Run of 2026-12-07 on zone A (context `zerotrust-a`, Kubernetes v1.34.7), from a workstation:
 `scripts/install-token-path/install.sh` with the values of
-`deployment/helm/values/token-path/zone-a`, from the tree this record was committed with. `prove`
-decided the row ZT-73, authorized upstreaming: 14 cases, all passed
-([`verdict.txt`](verdict.txt), [`cases.md`](cases.md), from 17:06 to 17:09 UTC).
+`deployment/helm/values/token-path/zone-a`. `prove` decided the row ZT-73, authorized upstreaming:
+14 cases, all passed ([`verdict.txt`](verdict.txt), [`cases.md`](cases.md), from 17:06 to 17:09
+UTC).
+
+The run was not made from a clean, published commit. It started from commit `1bb09a4c` with
+uncommitted changes ([`environment.json`](environment.json): `"tree": "dirty"`), and the record does
+not list those changes. That commit is not in this repository's history: the record came in with a
+later commit, whose tree differs from the run's. What the record itself shows of the changes is
+case R3: its sentence is written only by the install script's branch for a readiness probe other
+than `/readyz` (last paragraph below). The install script and the slice's values in this tree are
+the ones the record was first committed with. The zone file `deployment/helm/ztd/zones/zone-a.yaml`,
+from which the store was installed again, has changed since: a signing key and a role in the
+store's block, and further releases. A run from a clean,
+published commit has not been made yet.
 
 ## What was done on the zone
 
