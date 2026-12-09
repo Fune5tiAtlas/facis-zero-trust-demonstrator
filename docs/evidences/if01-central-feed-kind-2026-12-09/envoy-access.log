@@ -1,0 +1,16 @@
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-09T18:01:34.577Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-09T18:01:34.655Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/events?run_id=kind-guard-a&from_seq=0","status":200,"time":"2026-12-09T18:01:34.731Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-09T18:01:37.858Z"}
+{"client":"10.244.0.16","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-09T18:01:38.620Z"}
+{"client":"10.244.0.16","method":"GET","path":"/v2/events?run_id=verify","status":400,"time":"2026-12-09T18:01:39.209Z"}
+{"client":"10.244.0.12","method":"POST","path":"/ingest","status":404,"time":"2026-12-09T18:01:56.307Z"}
+{"client":"10.244.0.12","method":"POST","path":"/v2/snapshot?run_id=kind-guard-a","status":404,"time":"2026-12-09T18:01:56.391Z"}
+{"client":"10.244.0.12","method":"GET","path":"/healthz","status":404,"time":"2026-12-09T18:01:56.459Z"}
+{"client":"10.244.0.12","method":"GET","path":"/ingest","status":404,"time":"2026-12-09T18:01:56.549Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-impostor","status":404,"time":"2026-12-09T18:01:56.667Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-unapproved","status":404,"time":"2026-12-09T18:01:56.740Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-pushed","status":404,"time":"2026-12-09T18:01:56.813Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-unstamped","status":404,"time":"2026-12-09T18:01:56.875Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-09T18:01:59.846Z"}
+{"client":"10.244.0.12","method":"GET","path":"/v2/snapshot?run_id=kind-guard-a","status":200,"time":"2026-12-09T18:02:00.988Z"}
