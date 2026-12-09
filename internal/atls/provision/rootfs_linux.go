@@ -46,8 +46,12 @@ type descriptor struct {
 // that digest, applies the image's layers in order into dir (which must not exist; see ApplyImage
 // for its parent), and returns
 // CMC's measurement of the result (measure.GetRootfsMeasurement), the value a zone's
-// rootfs_sha256 holds. The archive is an OCI image layout in a tar, as `docker save` writes it
-// with the containerd image store: its index.json must name the digest.
+// rootfs_sha256 holds. The archive is an OCI image layout in a tar whose index.json names the
+// digest: a copy from the registry by that digest (oras copy --to-oci-layout, tarred) or `docker
+// save` with the containerd image store. `docker save` with Docker's classic image store is refused:
+// it names a manifest Docker generates for the uncompressed layers it keeps, whose digest is not the
+// registry's, and the registry's manifest covers the compressed layers, which that archive does not
+// hold, so the pinned digest cannot be recomputed from it.
 //
 // The layers are applied as they are, with the owners, modes and extended attributes they carry
 // and their whiteouts; nothing is rewritten (tools/measurement-determinism/normalise.sh is not
@@ -256,7 +260,7 @@ func readLayout(archive, blobs string) ([]byte, error) {
 		}
 	}
 	if index == nil {
-		return nil, fmt.Errorf("%w: %s has no index.json (an OCI image layout is needed, as docker save writes it with the containerd image store)", ErrNotTheImage, archive)
+		return nil, fmt.Errorf("%w: %s has no index.json (an OCI image layout copied from the registry by the digest is needed)", ErrNotTheImage, archive)
 	}
 	return index, nil
 }
@@ -291,13 +295,17 @@ func resolve(index []byte, blobs, digest string) ([]descriptor, []string, error)
 		return nil, nil, fmt.Errorf("index.json: %w", err)
 	}
 	var named *descriptor
+	var others []string
 	for i := range idx.Manifests {
 		if idx.Manifests[i].Digest == digest {
 			named = &idx.Manifests[i]
+		} else {
+			others = append(others, fmt.Sprintf("%.80s (%.80s)", idx.Manifests[i].Digest, idx.Manifests[i].MediaType))
 		}
 	}
 	if named == nil {
-		return nil, nil, fmt.Errorf("%w: index.json does not name %s", ErrNotTheImage, digest)
+		return nil, nil, fmt.Errorf("%w: index.json does not name %s; it names %s (an archive of another image, or docker save from Docker's classic image store, which names a manifest it generates for the uncompressed layers instead of the registry's: copy the image from the registry by its digest)",
+			ErrNotTheImage, digest, namedList(others))
 	}
 	if named.MediaType != mediaOCIManifest && named.MediaType != mediaDockerManifest {
 		return nil, nil, fmt.Errorf("%w: %s is a %s, not an image manifest (pin the platform's manifest)", ErrNotTheImage, digest, named.MediaType)
@@ -337,6 +345,17 @@ func resolve(index []byte, blobs, digest string) ([]descriptor, []string, error)
 		}
 	}
 	return manifest.Layers, config.RootFS.DiffIDs, nil
+}
+
+// namedList is the manifests an index names, for an error message, or "nothing".
+func namedList(manifests []string) string {
+	if len(manifests) == 0 {
+		return "nothing"
+	}
+	if len(manifests) > 4 {
+		return strings.Join(manifests[:4], ", ") + fmt.Sprintf(" and %d more", len(manifests)-4)
+	}
+	return strings.Join(manifests, ", ")
 }
 
 func readJSONBlob(blobs, digest string, v any) error {
