@@ -83,6 +83,7 @@ nav:
       - "Attested channel gateway on kind with the fixed dialer: 8 Dec": evidences/atls-gateway-kind-2026-12-08/README.md
       - "Install-time values file on kind: 9 Dec": evidences/install-values-kind-2026-12-09/README.md
       - "BDD row ZT-33: 8 Dec": evidences/bdd-zt-033-2026-12-08/README.md
+      - "Image-signing trust anchor served and linked: kind, 9 Dec": evidences/trust-anchor-kind-2026-12-09/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
