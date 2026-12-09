@@ -50,6 +50,33 @@ The 12 read internet fixtures that are gone: `DNSResolverTest` (2, the test poin
 trust lists and DID configurations under `essif.iao.fraunhofer.de` and `tspa.train1.xfsc.dev` (404 or
 no answer). They fail the same way with and without the patch; the Dockerfile names each.
 
+### 9 Dec 2026: `VCResolveTest` left out too
+
+On 9 Dec 2026 a release's image build failed in this step: the three tests of `VCResolveTest` ended in
+error, `LOADING_DOCUMENT_FAILED` caused by `java.net.ConnectException`, after 270 s each. Each calls
+`DIDResolver.resolveVC` on a credential URL of upstream's demo TSPA, `tspa.train1.xfsc.dev`
+(`…/alice.trust.train1.xfsc.dev/vc`, `…/bob.trust.train1.xfsc.dev/vc`), and the resolver fetches it
+over HTTP. The host no longer accepted a connection, from the build runner and from a second network
+the same evening; the same commit had built earlier that evening. Nothing in the repository had
+changed. The class is now excluded like the 12: the image has to build whether or not that host
+answers.
+
+The image built three times that evening, linux/amd64, the client's 10 tests passing in each:
+
+| Dockerfile | The demo TSPA's name in the build | Service tests | Build |
+|---|---|---|---|
+| before the change | points at an address that refuses | 15: 12 pass, 3 errors, the three of `VCResolveTest` | fails |
+| `VCResolveTest` excluded | points at an address that refuses | 12 pass | image built |
+| `VCResolveTest` excluded | as it was, no answer (the documented command) | 12 pass | image built |
+
+The first row gives the release run's failure again, test for test (the same three, the same lines,
+the same error and cause), at once instead of after a timeout: `docker build --add-host
+tspa.train1.xfsc.dev:127.0.0.1`. What the exclusion gives up is upstream's own check that a credential
+fetched from its demo TSPA resolves to its trust-list URI (and, in one of the three, verifies).
+Resolution through this TCR against the project's own TSPA is what `zone-read.sh` shows on the zones
+([TRAIN resolution](../../train-resolve.md)). The table above stays as run on 2 Dec; since this change
+the image build runs 12 service tests, not 15.
+
 ## Image scan
 
 Trivy 0.74.0, `image --severity HIGH,CRITICAL --timeout 30m`, the linux/amd64 image, 2 Dec 2026:

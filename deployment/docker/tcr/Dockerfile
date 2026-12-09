@@ -13,7 +13,10 @@
 #         with a unit test.
 # Upstream's unit tests run in the build; the ones excluded below fail the same way on unmodified
 # 1.0.5, because the internet fixtures they read are gone (the DNS test pointers answer SERVFAIL, the
-# trust-list and DID-configuration URLs answer 404 or time out).
+# trust-list and DID-configuration URLs answer 404 or time out). VCResolveTest (3) is excluded too,
+# since 9 Dec 2026: each of its tests fetches a credential from upstream's demo TSPA,
+# tspa.train1.xfsc.dev, which stopped accepting connections that day, and the image must build
+# whether or not that host answers.
 #
 #   docker build --platform linux/amd64 -f deployment/docker/tcr/Dockerfile .   (the repository root)
 FROM --platform=$BUILDPLATFORM maven:3.9.6-eclipse-temurin-21@sha256:8d63d4c1902cb12d9e79a70671b18ebe26358cb592561af33ca1808f00d935cb AS build
@@ -30,7 +33,7 @@ RUN set -e; for p in /patches/*.patch; do git apply "$p"; done; \
     grep -q 'disableRedirectHandling()' service/src/main/java/eu/xfsc/train/tcr/server/config/ResolverConfig.java; \
     grep -q 'is not the requested DID' service/src/main/java/eu/xfsc/train/tcr/server/service/DIDResolver.java
 RUN mvn -B -ntp -pl service -am verify -Djacoco.skip=true -Dsurefire.failIfNoSpecifiedTests=false \
-      -Dtest='!DNSResolverTest,!ResolutionControllerTest#postResolveRequestShouldReturnEmptyTrustListResponse+postResolveRequestShouldReturnEmptyVCResponse+postResolveRequestShouldReturnTrustListResponse+postValidateRequestShouldReturnValidateResponse,!DIDResolverTest#testDIDConfigResolution+testDIDAndConfigResolution+testVCResolutionSuccess+testVCResolutionTwoMethods,!TLResolverTest#testTLResolveXMLUri+testTLResolveWithHash' \
+      -Dtest='!DNSResolverTest,!ResolutionControllerTest#postResolveRequestShouldReturnEmptyTrustListResponse+postResolveRequestShouldReturnEmptyVCResponse+postResolveRequestShouldReturnTrustListResponse+postValidateRequestShouldReturnValidateResponse,!DIDResolverTest#testDIDConfigResolution+testDIDAndConfigResolution+testVCResolutionSuccess+testVCResolutionTwoMethods,!TLResolverTest#testTLResolveXMLUri+testTLResolveWithHash,!VCResolveTest' \
  && cp service/target/trusted-content-resolver-service-1.0.5.jar /tcr.jar
 
 # The runtime: Temurin's Java 21 JRE on Ubuntu 24.04, run as a non-root user (on 2 Dec 2026 it scanned clean
