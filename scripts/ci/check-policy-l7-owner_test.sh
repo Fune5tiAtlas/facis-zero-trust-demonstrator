@@ -829,6 +829,20 @@ PY
 expect "a zone file whose attested egress admits a caller besides the zone gateway fails, naming it" 1 \
   'FAIL .*zone-b.yaml: atlsGateway.values.egress.callers admits ztd-backend .*not the zone gateway ztd-connector-gateway alone' \
   "$work/zone-caller/zone-b.yaml"
+# The same with the egress off (enabled: false, as zone B's file keeps it until a window copy turns it on)
+# still fails, naming it: the callers are checked whether or not the egress is enabled.
+python3 - "$root/deployment/helm/ztd/zones/zone-b.yaml" "$work/zone-caller/off.yaml" <<'PY'
+import sys, yaml
+zone = yaml.safe_load(open(sys.argv[1]))
+zone["atlsGateway"]["install"] = False
+zone["atlsGateway"]["values"]["egress"]["enabled"] = False
+zone["atlsGateway"]["values"]["egress"]["callers"].append(
+    {"serviceAccount": "ztd-backend", "podSelector": {"app.kubernetes.io/name": "ztd-backend"}})
+yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
+PY
+expect "a zone file whose disabled attested egress admits a caller besides the zone gateway fails, naming it" 1 \
+  'FAIL .*off.yaml: atlsGateway.values.egress.callers admits ztd-backend .*not the zone gateway ztd-connector-gateway alone' \
+  "$work/zone-caller/off.yaml"
 python3 - "$root/deployment/helm/ztd/zones/zone-b.yaml" "$work/zone-caller/row.yaml" <<'PY'
 import sys, yaml
 zone = yaml.safe_load(open(sys.argv[1]))

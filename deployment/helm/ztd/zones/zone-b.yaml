@@ -170,6 +170,14 @@ telemetryExport:
 # install until then); the zone's own ingress address (ingress.service.loadBalancerIP) and the peer's ingress
 # address (egress.peer.address) are given at install and never committed. Also given at install: the
 # gateway's material (tlsSecret, trustCaCert, attestation.metadataCaCert).
+# install stays false in this file: the gateway is installed in the zone window (S2, before zone A's S3)
+# from a copy of this file kept outside the repository for the window, which sets install: true,
+# tlsSecret, trustCaCert, ingress.sourceRanges while not committed and ingress.service.loadBalancerIP,
+# and at S10 egress.enabled: true and egress.peer.address; attestation.metadataCaCert is not set in the
+# copy: the installer gives it from ATTESTATION_CA (docs/environments/osc.md, "The attested channel
+# between the zones").
+# Whether the window keeps that copy, or the installer takes an install-time values file instead, is not
+# decided yet. The egress below is off in this file until S10.
 atlsGateway:
   install: false
   namespace: ztd-m3-b
@@ -186,9 +194,12 @@ atlsGateway:
       peerIdentity: spiffe://zone-a.trust.facis.cloud/gateway
       upstream: {name: ztd-edge, port: 8443, protocol: tls}
       service: {type: LoadBalancer, port: 443, externalTrafficPolicy: Local}
-    # B -> A: the egress, admitting the zone gateway in its channel mode only.
+    # B -> A: the egress, admitting the zone gateway in its channel mode only. Off in this file: the
+    # upgrade of S10 turns it on (enabled: true, with peer.address zone A's ingress address recorded at
+    # S3; docs/environments/osc.md, "B -> A on the zones"), so no install or upgrade from this file
+    # before S10 adds the role.
     egress:
-      enabled: true
+      enabled: false
       callers:
         - {serviceAccount: ztd-connector-gateway, podSelector: {app.kubernetes.io/name: ztd-connector-gateway}}
       peer: {name: zone-a, port: 443, identity: spiffe://zone-a.trust.facis.cloud/gateway}
@@ -221,16 +232,26 @@ tcr:
 # declare the same configuration, so both present the same value. The record
 # deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json names this image too (the
 # resolver ignores the field); scripts/attestation-provision/check-measurement.sh holds the three together.
+# install is true: the zone window installs both from this file (S0, after the signed material is
+# delivered), with the releases named (install ztd-estserver ztd-cmcd). An install naming no release is
+# refused while this file leaves the telemetry facts empty (docs/environments/osc.md, "2. The zone layout").
+# metadataConfigMap, tlsSecret and materialSecret name the objects the installer's step
+# attestation-material writes in this namespace: the server's signed metadata (a ConfigMap), its TLS
+# Secret (self-signed, created when the zone has none) and the attester's material (a Secret). The
+# objects are made in the zone from the signed material, never committed.
 estserver:
-  install: false
+  install: true
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/estserver, digest: "sha256:2cd45a6419ef59ce758c652c8f0f11e31d9e30835fe14b9f1b19edbc9d5cf431"}
+    metadataConfigMap: attestation-metadata
+    tlsSecret: estserver-tls
 cmcd:
-  install: false
+  install: true
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/cmcd, digest: "sha256:0139c2bc017f00952e6abd1fd1ab68434478f6f72384fbd2163b68705851f830"}
+    materialSecret: cmcd-material
 
 # The TRAIN trust list's single writer (deployment/helm/train-writer) runs on this zone, in its own
 # meshed management-plane namespace (planes.extra above); its lane to OpenBao renders from this.

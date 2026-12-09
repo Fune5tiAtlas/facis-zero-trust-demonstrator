@@ -248,6 +248,13 @@ openbaoKubernetesAuth:
 # role's first install, pinned then by an upgrade: an uninstall would lose it, every later step is an
 # upgrade), and egress.peer.address (zone B's attested ingress) are given at install and never committed.
 # Also given at install: the gateway's material (tlsSecret, trustCaCert, attestation.metadataCaCert).
+# install stays false in this file: the gateway is installed in the zone window (S3, after zone B's S2)
+# from a copy of this file kept outside the repository for the window, which sets install: true,
+# tlsSecret, trustCaCert and egress.peer.address, and ingress.service.loadBalancerIP from the upgrade
+# that pins it right after S3; attestation.metadataCaCert is not set in the copy: the installer gives it
+# from ATTESTATION_CA (docs/environments/osc.md, "The attested channel between the zones").
+# Whether the window keeps that copy, or the installer takes an install-time values file instead, is not
+# decided yet.
 atlsGateway:
   install: false
   namespace: ztd-data
@@ -298,16 +305,26 @@ tcr:
 # declare the same configuration, so both present the same value. The record
 # deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json names this image too (the
 # resolver ignores the field); scripts/attestation-provision/check-measurement.sh holds the three together.
+# install is true: the zone window installs both from this file (S0, after the signed material is
+# delivered), with the releases named (install ztd-estserver ztd-cmcd). An install naming no release is
+# refused while this file leaves the telemetry facts empty (docs/environments/osc.md, "2. The zone layout").
+# metadataConfigMap, tlsSecret and materialSecret name the objects the installer's step
+# attestation-material writes in this namespace: the server's signed metadata (a ConfigMap), its TLS
+# Secret (self-signed, created when the zone has none) and the attester's material (a Secret). The
+# objects are made in the zone from the signed material, never committed.
 estserver:
-  install: false
+  install: true
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/estserver, digest: "sha256:2cd45a6419ef59ce758c652c8f0f11e31d9e30835fe14b9f1b19edbc9d5cf431"}
+    metadataConfigMap: attestation-metadata
+    tlsSecret: estserver-tls
 cmcd:
-  install: false
+  install: true
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/cmcd, digest: "sha256:0139c2bc017f00952e6abd1fd1ab68434478f6f72384fbd2163b68705851f830"}
+    materialSecret: cmcd-material
 
 # The live revocation and reset of the scenario hooks (docs/scenario-hooks.md): the demonstrator
 # issuer and its one seeded credential, shared by the four releases below so their issuer, signing
