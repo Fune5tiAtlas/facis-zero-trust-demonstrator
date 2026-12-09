@@ -317,7 +317,7 @@ store is empty. The software driver needs none; it creates its own key. In a zon
 attester alone to it (the umbrella's pair `cmcd-to-estserver`), its TLS certificate is a
 self-signed one the installer creates, and the attester runs with the same trust split as here.
 Two behaviours of the upstream server are not this deployment's choice and cannot be configured:
-it accepts TLS 1.2 as its lowest version, and it serves two endpoints that forward AMD SEV
+it accepts TLS 1.2 as its lowest version ([declared deviation](specifications.md#tls-1-2-endpoints)), and it serves two endpoints that forward AMD SEV
 certificate requests. Both reach only the attester, inside the mesh's own TLS 1.3.
 
 The workflow `.github/workflows/attestation-provision.yml` runs the package's unit tests (those of

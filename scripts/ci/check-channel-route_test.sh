@@ -3,7 +3,7 @@
 # retries on `reset` or twice, or whose peer cluster has no max_connection_duration or no max_connections,
 # fails, naming the render; in a rendered channel-mode manifest, a planted `5xx`, a dropped or too large
 # num_retries, a too long duration, a max_connections of 128, 1024 or 0, or a TLS to the entry that is not
-# 1.3 only fails, and a render in a direct mode is not checked; a trust-list tunnel route that ends the
+# 1.3 only fails, and so does a direct-mode render whose entry or whose TLS to the peer is not 1.3 only; a trust-list tunnel route that ends the
 # tunnel, targets another cluster, rewrites, matches no or more than one exact authority, is of the default
 # priority, or whose high-priority pool is not capped fails on a zone gateway, and so does a tunnel port
 # that admits more or other than one caller at the mesh layer or at the network layer (by the number, a
@@ -522,7 +522,14 @@ expect "an entry whose tunnel listener has a filter chain that is no connection 
   'FAIL planted: .*a filter chain of the tunnel.s listener ingress is not one connection manager \(envoy.filters.network.tcp_proxy\)' --manifest planted "$work/planted.yaml"
 
 helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" >"$work/direct.yaml"
-expect "a direct-mode render is not checked" 0 'direct: not in the channel mode' --manifest direct "$work/direct.yaml"
+expect "a direct-mode render passes" 0 'direct: not in the channel mode, TLS 1.3 holds' --manifest direct "$work/direct.yaml"
+helm template ztd-connector-gateway "$chart" -n ztd-data -f "$chart/ci/values.yaml" -f "$chart/ci/ingress-values.yaml" >"$work/public.yaml"
+expect "a public entry's render passes" 0 'public: not in the channel mode, TLS 1.3 holds' --manifest public "$work/public.yaml"
+plant "a public entry accepting TLS 1.2 fails" public \
+  's.replace("tls_params: {tls_minimum_protocol_version: TLSv1_3}", "tls_params: {tls_minimum_protocol_version: TLSv1_2}")' \
+  'accepts TLS below 1.3'
+plant "a direct-mode TLS to the peer without a 1.3 maximum fails" direct \
+  's.replace(", tls_maximum_protocol_version: TLSv1_3}", "}")' "cluster peer's TLS is not TLS 1.3 only .*maximum None"
 expect "a missing argument is refused" 2 'usage' --manifest
 
 # 4. The composition's siblings. The Participant (zone-b.application-service.ztd-participant.yaml) is not

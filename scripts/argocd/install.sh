@@ -4,7 +4,7 @@
 # renders deployment/helm/admission-gitops from Git - the app-of-apps whose children keep Gatekeeper's
 # constraint templates, exemptions and constraints equal to the revision the zone follows, and put back
 # what is changed by hand. Re-running it upgrades in place. It stops at the first check that fails: an
-# unpinned image, an Application that does not reach Synced and Healthy, the zone's repository prefix
+# unpinned image, a TLS minimum below 1.3, an Application that does not reach Synced and Healthy, the zone's repository prefix
 # missing from the allowed-repositories constraint, or a sync status missing from the metrics the
 # controller exports.
 #
@@ -155,8 +155,12 @@ fi
 echo "== Argo CD"
 values=(-f deployment/argocd/argocd-values.yaml
   --set global.image.tag="${ARGOCD_IMAGE#*:}" --set redis.image.tag="${ARGOCD_REDIS_IMAGE#*:}")
-unpinned=$(helm template argocd "$chart" -n "$ns" "${values[@]}" | grep -E '^\s*image:' | grep -v '@sha256:' || true)
+render=$(helm template argocd "$chart" -n "$ns" "${values[@]}")
+unpinned=$(grep -E '^\s*image:' <<<"$render" | grep -v '@sha256:' || true)
 [ -z "$unpinned" ] || { echo "Argo CD images not pinned by digest:" >&2; echo "$unpinned" >&2; exit 1; }
+for key in server.tls.minversion reposerver.tls.minversion; do
+  grep -qE "^  $key: \"?1\.3\"?\$" <<<"$render" || { echo "Argo CD would accept TLS below 1.3: $key is not 1.3 in the render" >&2; exit 1; }
+done
 helm upgrade --install argocd "$chart" -n "$ns" "${values[@]}" --wait --timeout 8m >/dev/null
 echo "every image pinned by digest; release argocd deployed"
 

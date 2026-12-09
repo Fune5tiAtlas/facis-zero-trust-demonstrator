@@ -125,6 +125,10 @@ On a Gardener cluster the namespace also carries `apiserver-proxy.networking.gar
 as the umbrella's namespaces do: without it the platform points every pod at a node-local proxy that
 sits outside the API lane.
 
+**TLS.** The API server (8080) and the repo server (8081) accept TLS 1.3 only
+(`configs.params`, `server.tls.minversion` and `reposerver.tls.minversion`; Argo CD's default minimum is
+1.2). An Argo CD installed before this setting takes it when the installer is run again.
+
 **Observability.** The controller exports `argocd_app_info{name, sync_status, health_status, ...}`,
 one series per Application, on `argocd-application-controller-metrics:8082/metrics`; the repo server
 and the API server export on 8084 and 8083. The metrics Services carry the `prometheus.io/scrape`
@@ -148,7 +152,7 @@ with; the installer refuses one that is not among the provider's `trust.reposito
 constraint and the provider cannot disagree. `REPO_URL` and `REVISION` (default: this repository on GitHub, `main`) are what the zone
 follows; a pull request is proven on a cluster by pointing a zone at its branch, then re-running the
 installer with the defaults once it is merged. The script is idempotent and stops at the first check
-that fails: an image not pinned by digest, an Application not `Synced/Healthy`, the zone's prefix
+that fails: an image not pinned by digest, a TLS minimum other than 1.3, an Application not `Synced/Healthy`, the zone's prefix
 missing from the constraint, or the sync status missing from the metrics.
 
 To read the policy from the registry ([Policy from the registry](#policy-from-the-registry)), add
