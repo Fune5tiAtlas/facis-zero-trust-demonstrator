@@ -51,7 +51,9 @@ zone=$root/deployment/helm/ztd/zones/zone-b.yaml
 # The releases zone B's file plans, the telemetry ones excepted (they need the demonstrator's entry).
 releases=$(ZONE_VALUES=$zone "$install" plan | awk '$1 ~ /^[0-9]+\/[0-9]+$/ {print $2}' | grep -v '^otel-' | tr '\n' ' ')
 
-# The extra file: the day's values of the attested gateway, a PEM from the chart's own CI values.
+# The extra file: the day's values of the attested gateway, a PEM from the chart's own CI values. It
+# also turns zone B's egress on, as the zone window's upgrade does with the peer's address, so the case
+# holds whether the zone file has the egress on or off.
 python3 - "$root/deployment/helm/atls-gateway/ci/values.yaml" "$work/extra.yaml" <<'PY'
 import sys, yaml
 ca = yaml.safe_load(open(sys.argv[1]))["trustCaCert"]
@@ -59,7 +61,7 @@ extra = {"atlsGateway": {"install": True, "values": {
     "tlsSecret": "day-tls-secret-name",
     "trustCaCert": ca,
     "ingress": {"sourceRanges": ["198.51.100.7/32"], "service": {"loadBalancerIP": "203.0.113.9"}},
-    "egress": {"peer": {"address": "203.0.113.20"}},
+    "egress": {"enabled": True, "peer": {"address": "203.0.113.20"}},
 }}}
 yaml.safe_dump(extra, open(sys.argv[2], "w"), sort_keys=False)
 PY
@@ -93,7 +95,7 @@ check "without the extra file zone B plans no gateway" bash -c "! ZONE_VALUES='$
 if render_to "$releases ztd-atls-gateway" "$work/layered" ZONE_VALUES_EXTRA="$work/extra.yaml"; then
   ok "zone B renders with the extra file"
   cp "$work/log" "$work/layered.log"
-  check "the run names the extra file and the keys it set" grep -q "layered the install-time values file $work/extra.yaml over the zone file deployment/helm/ztd/zones/zone-b.yaml; keys set: atlsGateway.install atlsGateway.values.tlsSecret atlsGateway.values.trustCaCert atlsGateway.values.ingress.sourceRanges atlsGateway.values.ingress.service.loadBalancerIP atlsGateway.values.egress.peer.address" "$work/layered.log"
+  check "the run names the extra file and the keys it set" grep -q "layered the install-time values file $work/extra.yaml over the zone file deployment/helm/ztd/zones/zone-b.yaml; keys set: atlsGateway.install atlsGateway.values.tlsSecret atlsGateway.values.trustCaCert atlsGateway.values.ingress.sourceRanges atlsGateway.values.ingress.service.loadBalancerIP atlsGateway.values.egress.enabled atlsGateway.values.egress.peer.address" "$work/layered.log"
   check "the run prints no layered value" bash -c "! grep -qE 'day-tls-secret-name|198\.51\.100\.7|203\.0\.113\.(9|20)|BEGIN CERTIFICATE' '$work/layered.log'"
   check "the gateway's values carry every layered value and keep the zone file's" python3 - "$work/layered/ztd-atls-gateway.values.yaml" "$work/extra.yaml" "$zone" <<'PY'
 import sys, yaml
@@ -102,7 +104,7 @@ e, z = extra["atlsGateway"]["values"], zone["atlsGateway"]["values"]
 assert v["tlsSecret"] == e["tlsSecret"] and v["trustCaCert"] == e["trustCaCert"], "tlsSecret, trustCaCert"
 assert v["ingress"]["sourceRanges"] == ["198.51.100.7/32"], v["ingress"]["sourceRanges"]
 assert v["ingress"]["service"]["loadBalancerIP"] == "203.0.113.9", "loadBalancerIP"
-assert v["egress"]["peer"]["address"] == "203.0.113.20", "egress.peer.address"
+assert v["egress"]["enabled"] is True and v["egress"]["peer"]["address"] == "203.0.113.20", "egress"
 # Maps merge: the zone file's keys beside the layered ones stay.
 assert v["egress"]["peer"]["identity"] == z["egress"]["peer"]["identity"], "egress.peer.identity"
 assert v["ingress"]["service"]["type"] == z["ingress"]["service"]["type"], "ingress.service.type"
