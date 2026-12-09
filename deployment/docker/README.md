@@ -7,10 +7,14 @@ Images are built in CI, signed by digest, and admitted only if that signature an
 attestations verify.
 
 Runtime dependencies are packaged separately from application binaries. `envoy-runtime` retains
-Envoy 1.36.10 and updates its pinned OpenSSL packages. `postgres-runtime` uses PostgreSQL 16.15 and
-rebuilds the same upstream gosu source with the patched Go toolchain. `proxy-runtime` retains the
-upstream Istio 1.31.5 binaries and keeps the APT packages pinned; selecting it for a workload does
-not update its control plane.
+Envoy 1.36.10 and updates its pinned OpenSSL and glibc packages. `postgres-runtime` uses PostgreSQL
+16.15 and rebuilds the same upstream gosu source with the patched Go toolchain. `proxy-runtime`
+retains the upstream Istio 1.31.5 binaries, keeps the APT packages pinned and updates its pinned
+glibc and D-Bus packages; selecting it for a workload does not update its control plane.
+
+The two Ubuntu-based images take a distribution security update by naming the package and its fixed
+version, never by a general upgrade: a new advisory against a package of the base is answered by a new
+pin here.
 
 The proxy's `vex.json` attributes nine alerts to their actual fixed release: four historical ones
 and five of the seven advisories of the security bulletin that 1.31.5 answers, the High ones, whose
