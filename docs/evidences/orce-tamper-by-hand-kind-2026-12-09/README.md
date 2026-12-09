@@ -1,16 +1,12 @@
 # The tamper hook's worker run by hand on two kind zones
 
-Run of 2026-12-09, 20:25 to 21:16 UTC, on a workstation (Apple silicon, macOS;
-`kindest/node` v1.35.8, kind v0.33.0, Helm 4.3.2, kubectl 1.37.2, Go 1.27.0, Docker 29.10.1, bash 5.3).
-`scripts/verify-atls-gateway/train-tamper-by-hand.sh` ran on the kept clusters of a run of the
-two-zone proof: 26 checks, all passed (`verdict.txt`, exit status 0, `environment.json`). It replaces
-the record of the same day's earlier run (commit `4503278b`, 21 checks), in which the publisher's
-client was given to `by-hand.sh` as a file.
-
-The run is of the working tree that became commit `6d7d57c1`, on top of commit `6efd43db`, and not of
-a clean checkout ([Which code ran](#which-code-ran)). A run from a clean checkout of `6d7d57c1` was
-started at 21:16 UTC and stopped in the two-zone proof before any check, on the workstation's network
-([Found on the way](#found-on-the-way)); this record is to be replaced by that run's.
+Run of 2026-12-09, 22:16 to 22:50 UTC, on a workstation (Apple silicon, macOS;
+`kindest/node` v1.35.8, kind v0.33.0, Helm 4.3.2, kubectl 1.37.2, Go 1.27.0, Docker 29.10.1, bash 5.3),
+from a clean checkout of commit `b3a841f5`. `scripts/verify-atls-gateway/train-tamper-by-hand.sh` ran
+on the kept clusters of a run of the two-zone proof: 26 checks, all passed (`verdict.txt`, exit
+status 0, `environment.json`). It replaces the two records made earlier the same day: one of commit
+`4503278b` (21 checks), in which the publisher's client was given to `by-hand.sh` as a file, and one
+of this change made from the working tree before it was committed.
 
 The hook is built into the ORCE image, and the
 [record of the same day](../orce-tamper-hook-kind-2026-12-09/README.md) shows it called through ORCE,
@@ -29,10 +25,9 @@ writer's Lease, and keeps it nowhere. This run shows that with a secret store of
 
 | Step | What ran | Result |
 |---|---|---|
-| The two-zone proof, kept | `KEEP=1 scripts/verify-atls-gateway/verify.sh --kind` | 49 checks passed, 20:25:04 to 20:47:30 UTC (`atls-gateway-verdict.txt`, `atls-gateway-environment.json`) |
-| The run by hand on that kept run | `train-tamper-by-hand.sh`, its third start ([Found on the way](#found-on-the-way)) | 26 checks passed, 21:01:29 to 21:05:59 UTC |
-| The same kept run prepared for a journey, and a journey by hand | `train-tamper-by-hand.sh --prepare`, then the commands it prints, typed in a terminal | prepared 21:08:16 to 21:09:45 UTC; preflight, two tampers and two restores, 21:10:07 to 21:11:45 UTC (`prepared/`) |
-| Prepared a second time | `train-tamper-by-hand.sh --prepare` on the kept run it had just prepared | 21:14:37 to 21:16:05 UTC, ending with `preflight: a tamper could start` |
+| The two-zone proof, kept | `KEEP=1 scripts/verify-atls-gateway/verify.sh --kind` at commit `b3a841f5` (tree clean), its second start ([Found on the way](#found-on-the-way)) | 49 checks passed, 22:16:52 to 22:41:06 UTC (`atls-gateway-verdict.txt`, `atls-gateway-environment.json`) |
+| The run by hand on that kept run | `train-tamper-by-hand.sh` at the same commit (tree clean) | 26 checks passed, 22:41:12 to 22:46:28 UTC |
+| The same kept run prepared for a journey, and one journey by hand | `train-tamper-by-hand.sh --prepare`, then the commands it prints, from the same checkout | prepared 22:46:48 to 22:48:10 UTC; the journey 22:48:47 to 22:49:30 UTC (`prepared/`) |
 
 The clusters and the registry were removed afterwards.
 
@@ -44,16 +39,6 @@ scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <dir>
 scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <dir> --prepare    # then the commands it prints
 kind delete cluster --name ztd-atls-a; kind delete cluster --name ztd-atls-b; docker rm -f kind-registry-atls
 ```
-
-## Which code ran
-
-| Part | The files that ran |
-|---|---|
-| The two-zone proof | commit `6efd43db` with uncommitted changes in `scripts/scenario-tamper/`, in `train-tamper-by-hand.sh` and in the documentation only, none of which that proof reads |
-| The worker, `by-hand.sh`, `client-openbao.sh`, `probe-caller.yaml`, the probe | as in commit `6d7d57c1` |
-| `train-tamper-by-hand.sh`, the 26 checks | as in commit `6d7d57c1` but for three changes made after those checks: it refused a kept run that already held its records, it did not remove an earlier run's stand-ins, and one line of its set-up (the audit log is on) was written as a pipe |
-| `train-tamper-by-hand.sh --prepare`, both times | as in commit `6d7d57c1`; the two runs are what exercised those three changes |
-| The worker's tests | copies of the named commits' files (`worker-tests.txt`) |
 
 ## What ran where
 
@@ -159,24 +144,27 @@ the script's working directory or of this record.
 aside, made the stand-ins, the caller, the store and the writer's objects again, kept the operator's
 token in a Secret of zone B, wrote the settings for the operator's terminal (`prepared/by-hand.env`:
 paths and one command that fetches the token; no token and no secret) and ended with the preflight
-(`prepared/preflight.txt`). No writer runs in that state and the Lease has no holder.
+(`prepared/preflight.txt`). No writer runs in that state and the Lease has no holder. That it starts
+again on a kept run it has used is what lets a `--prepare` that stopped half way be repeated.
 
-The commands it prints were then typed in a terminal (zsh) that had sourced those settings, the
-framework's name given at each question:
+The commands it prints were then run from a shell (zsh) that had sourced those settings, the
+framework's name given on standard input at each question (`prepared/journey-*`):
 
-| Command | Result | File |
+| Step | Result | File |
 |---|---|---|
-| `by-hand.sh preflight` | `preflight: a tamper could start` | `prepared/journey-1-preflight.txt` |
-| `by-hand.sh tamper --measurement "$TAMPER_MEASUREMENT" --operator operator-1` | `ok` after 16 s; the Lease had no holder, so no wait after taking it | `prepared/journey-2-tamper.txt` |
-| `by-hand.sh restore --operator operator-1` | `ok`, `restored`, after 16 s | `prepared/journey-3-restore.txt` |
-| `probe-kubectl.sh` | zone A's egress: `established` | seen on the terminal, not kept |
-| `by-hand.sh tamper`, a second time | `ok` | `prepared/journey-4-tamper.txt` |
-| `probe-kubectl.sh` | zone A's egress: `refused`, `CHAN-MEASUREMENT-MISMATCH` | `prepared/journey-5-probe-tampered.json` |
-| one request from the caller through the egress | no answer | seen on the terminal, not kept |
-| `by-hand.sh restore`, a second time | `ok`, `restored`; its own probe was recorded `established` | `prepared/journey-6-restore.txt` |
+| The store asked what the operator's token may do on the client's path (`bao token capabilities secret/data/train/tspa-client` in the store's pod) | `read`; a token the store does not know: `permission denied` | `journey-0-token-capabilities.txt`, `journey-0-token-capabilities-unknown-token.txt` |
+| `by-hand.sh preflight` | `preflight: a tamper could start` | `journey-1-preflight.txt` |
+| `probe-kubectl.sh` | zone A's egress: `established` | `journey-2-probe-before.json` |
+| `by-hand.sh tamper --measurement "$TAMPER_MEASUREMENT" --operator operator-1` | `ok` after 17 s; the Lease had no holder, so no wait after taking it | `journey-3-tamper.txt` |
+| `probe-kubectl.sh`, and one request from the caller | zone A's egress: `refused`, `CHAN-MEASUREMENT-MISMATCH`; the request got no answer | `journey-4-probe-tampered.json`, `journey-5-call-tampered.txt` |
+| `by-hand.sh restore --operator operator-1` | `ok`, `restored`, after 17 s | `journey-6-restore.txt` |
+| `probe-kubectl.sh`, and one request from the caller | zone A's egress: `established`; the request was answered 200 | `journey-7-probe-restored.json`, `journey-8-call-restored.txt` |
 
-A second `--prepare` on the kept run it had just prepared ended the same way: the script may be
-started again where an earlier start stopped.
+The store's audit lines for that journey (`journey-9-store-audit.jsonl`) hold the two questions about
+the token, which read nothing, and three reads of the client, all after the tamper had taken the
+Lease: for its check of the baseline, for its write, and for the restore's write. Asking the store
+what a token may do is therefore a way to try a token before a tamper without reading the client
+outside the Lease.
 
 ## What the run does not show
 
@@ -202,8 +190,6 @@ started again where an earlier start stopped.
 - A workstation that sleeps or loses its network in the middle of a run. The forwards are started
   again when they end; that was not exercised.
 - `by-hand.sh` on Linux. The worker's own tests ran on both ([below](#found-on-the-way)).
-- The 26 checks in one start of the committed script from a clean checkout
-  ([Which code ran](#which-code-ran)).
 
 ## Found on the way
 
@@ -213,20 +199,19 @@ started again where an earlier start stopped.
   now takes the Lease first when its client comes from a command, and a restore with no record reads
   no entry. With the new cases, the worker of the commit before the change fails 16 of 90
   (`worker-tests.txt`); the changed worker passes all 90 on macOS and all 90 inside the ORCE image.
-- A plane namespace admits no pod outside the mesh. On the script's first start (20:47 to 20:54 UTC,
-  exit status 125 in its set-up) the store's pod was refused by the zone's admission policy for the
-  proxy's settings, since it asked not to be injected. It is now a member of the mesh with an account
-  of its own, as every pod of the plane is, and the caller of `probe-caller.yaml` is written the same
-  way.
-- OpenBao 2.7.0 takes no audit device through its API. The second start (20:59 to 21:00 UTC, exit
-  status 125 in its set-up) stopped there; the store's audit log is declared in its configuration
-  instead. The half-made stand-ins of each stopped start were removed by hand before the next; the
-  script now removes them itself.
-- The workstation's network. The run from a clean checkout of `6d7d57c1` (21:16 to 21:27 UTC) stopped
-  in the two-zone proof at the CNI's install on the first zone: its images were not pulled within the
-  ten minutes that proof allows. Measured right after, the workstation downloaded at 20 to 160 kB/s
-  from four unrelated servers, and the proof pulls every image anew into each new pair of clusters.
-  The two zones for a journey are therefore to be built ahead of the day, on a working link.
+- A plane namespace admits no pod outside the mesh. While the rehearsal was being written, the
+  store's first pod was refused by the zone's admission policy for the proxy's settings, since it
+  asked not to be injected. It is now a member of the mesh with an account of its own, as every pod
+  of the plane is, and the caller of `probe-caller.yaml` is written the same way.
+- OpenBao 2.7.0 takes no audit device through its API. The store's audit log is declared in its
+  configuration instead.
+- The workstation's network. The two-zone proof pulls every image anew into each new pair of
+  clusters and allows the CNI's install ten minutes per zone; the CNI's images came to about 700 MB
+  for a zone. From a clean checkout it stopped there twice that evening before any check: at 21:27
+  UTC, with the workstation downloading at 20 to 160 kB/s from four unrelated servers, and at 22:15
+  UTC, one image short on one node, after the link had been changed. The start right after it,
+  with the link at several MB/s, is this record's. The two zones for a journey are therefore to be
+  built ahead of the day, on a working link.
 - A recorded process number that belongs to another process (the earlier run). The worker keeps the
   number of the process that tampered, and a restore waits while that process is alive. It told the
   worker from another process by `/proc`, which a macOS workstation does not have; it asks `ps`
@@ -248,6 +233,8 @@ and the baseline's publication. `writer-before.jsonl`, `writer-retaken.jsonl`, `
 `writer-after.jsonl`, `lease-after.json`: the real writer's passes and the Lease at the end.
 `calls.txt`, `established-accepted.json`, `refused-tampered.json`, `refused-tampered-b-ingress.json`,
 `established-restored.json`, `decisions-a-egress.jsonl`, `decisions-b-ingress.jsonl`, `echo-b.log`:
-the three A → B calls and what the gateways recorded. `prepared/`: the settings the prepare mode
-wrote (`by-hand.env`, `environment.json`), its preflight and the journey typed after it. `worker-tests.txt`: the worker's tests on macOS
-and inside the ORCE image, and the earlier worker against the same tests.
+the three A → B calls and what the gateways recorded; `decisions-a-ingress.jsonl` holds the start
+record of zone A's ingress, which the set-up rolls out. `prepared/`: the settings the prepare mode
+wrote (`by-hand.env`, `environment.json`), its preflight and the journey run after it. `worker-tests.txt`: the worker's tests on macOS
+and inside the ORCE image, and the earlier worker against the same tests, from the files of commit
+`6d7d57c1`; the worker, its tests and the publisher are the same files in `b3a841f5`.
