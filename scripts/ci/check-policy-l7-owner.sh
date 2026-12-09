@@ -59,7 +59,7 @@
 #     intra-plane lane of a meshed data-plane namespace in a sidecar zone ((d) below), and an egress
 #     without a channel gateway in a composed render;
 #     in a zone file, atlsGateway.values.egress.callers naming any account but the zone gateway
-#     ztd-connector-gateway; and a gateway-to-channel or channel-to-entry rule
+#     ztd-connector-gateway, whether or not the egress is enabled there; and a gateway-to-channel or channel-to-entry rule
 #     that no second release opens from the other side.
 # Each finding names the zone file, the release, the policy's kind, namespace and name, and what it found.
 # On success it lists every rendered allow-matrix policy with its owner. SKIP lines name what was not
@@ -845,7 +845,8 @@ compositions=()
 
 # zone_callers <label> <zone file>: the attested gateway's egress in a zone file (atlsGateway.values, rendered
 # by the zone only once installed) admits the Connector's zone gateway alone, ztd-connector-gateway, the one
-# channel gateway of a zone (docs/environments/osc.md): one FAIL line per other caller row; exit 1 on one.
+# channel gateway of a zone (docs/environments/osc.md), whether or not the egress or the release is enabled
+# in the file: one FAIL line per other caller row; exit 1 on one.
 zone_callers() {
   python3 - "$@" <<'PY'
 import sys, yaml
@@ -857,17 +858,16 @@ except (OSError, yaml.YAMLError):
     sys.exit(0)   # the render reports it
 egress = (((zone.get("atlsGateway") or {}).get("values") or {}).get("egress") or {})
 bad = 0
-if egress.get("enabled"):
-    for row in egress.get("callers") or []:
-        if not isinstance(row, dict):
-            print(f"FAIL {label}: atlsGateway.values.egress.callers has a row that is not a mapping: {row!r}")
-            bad += 1
-            continue
-        sel = (row.get("podSelector") or {})
-        if row.get("serviceAccount") != GATEWAY or sel != {"app.kubernetes.io/name": GATEWAY}:
-            print(f"FAIL {label}: atlsGateway.values.egress.callers admits {row.get('serviceAccount') or 'no account'} "
-                  f"({sel}), not the zone gateway {GATEWAY} alone: every caller reaches the channel through it")
-            bad += 1
+for row in egress.get("callers") or []:
+    if not isinstance(row, dict):
+        print(f"FAIL {label}: atlsGateway.values.egress.callers has a row that is not a mapping: {row!r}")
+        bad += 1
+        continue
+    sel = (row.get("podSelector") or {})
+    if row.get("serviceAccount") != GATEWAY or sel != {"app.kubernetes.io/name": GATEWAY}:
+        print(f"FAIL {label}: atlsGateway.values.egress.callers admits {row.get('serviceAccount') or 'no account'} "
+              f"({sel}), not the zone gateway {GATEWAY} alone: every caller reaches the channel through it")
+        bad += 1
 sys.exit(1 if bad else 0)
 PY
 }
