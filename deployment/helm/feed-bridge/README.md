@@ -44,9 +44,16 @@ One pod, three containers:
   pod starts with an empty bridge and is filled again from the oldest retained file.
 
 The chart creates its own private CA with cert-manager: a self-signed issuer, the CA certificate
-`ztd-feed-bridge-ca` (ECDSA P-256), a CA issuer, and the server certificate for the Service's names
-(`ztd-feed-bridge`, `.<namespace>`, `.<namespace>.svc`, `.<namespace>.svc.cluster.local`). A reader is
-given `ca.crt` of `ztd-feed-bridge-ca` only, never its key.
+`ztd-feed-bridge-ca` (ECDSA P-256), a CA issuer, and the server certificate for the Service's two fully
+qualified names (`ztd-feed-bridge.<namespace>.svc` and `.svc.cluster.local`), the names a reader uses.
+The short names are left out: a reader's DNS search path resolves them in its own namespace first. The
+CA carries critical name constraints that permit those two names and the names under them, and exclude
+every IP address: a reader that trusts it beside other CAs, as the ORCE does for its whole Node.js
+process, trusts it for no other host, whoever obtains a certificate from it. A reader is given `ca.crt`
+of `ztd-feed-bridge-ca` only, never its key. A bridge installed by a chart without these constraints
+gets its CA certificate reissued, with the same key, on upgrade: the readers' copies of the old one
+still verify the bridge, but carry no constraints, so copy `ca.crt` to them again and restart them
+(`openssl x509 -noout -ext nameConstraints` shows the constraints of a copy).
 
 **Reader and writer are separated by the network, not by a port or a policy rule.** The reader has no
 client credential, so the feed port admits whoever the NetworkPolicy lets in: the pods named in
@@ -101,12 +108,14 @@ kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.c
 ```
 
 The ORCE then reads `https://ztd-feed-bridge.ztd-observability.svc:8443` (`FACIS_IF01_BASE_URL`) with
-`feed-ca.crt` among its trusted CAs (for Node.js, `NODE_EXTRA_CA_CERTS`). The ORCE chart
-(`deployment/helm/orce`) does not set either yet: it has no value for the address or for mounting the
-CA.
+`feed-ca.crt` among its trusted CAs (for Node.js, `NODE_EXTRA_CA_CERTS`): its chart
+(`deployment/helm/orce`) sets both from `feed.baseUrl` and `feed.caSecret`, a Secret in `ztd-orce`
+holding that `ca.crt` ([docs/environments/ionos.md](../../../docs/environments/ionos.md), "The IF-01
+feed", step 5).
 
 `scripts/verify-if01-central-feed/kind.sh` installs this exposure on kind with cert-manager and
 proves the reads, the refusals and the restart
 ([evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-03-stamp/README.md); with the
-reader above: [evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-04/README.md));
+reader above: [evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-04/README.md); with the
+ORCE from its chart reading it: [evidence](../../../docs/evidences/if01-central-feed-kind-2026-12-09/README.md));
 `scripts/verify-if01-central-feed/stamp.sh` proves the stamp with the pinned collector.

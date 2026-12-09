@@ -2,8 +2,12 @@
 {{- /*
 The feed without a mesh (README.md, exposure tls-proxy):
   ztd-feed-bridge-ca    the chart's private CA (a self-signed root), the trust anchor the readers are
-                        given (its ca.crt only)
-  ztd-feed-bridge-tls   the server certificate of the Service's names, issued by that CA, which Envoy
+                        given (its ca.crt only); its critical name constraints permit the Service's two
+                        fully qualified names and the names under them, and exclude every IP address,
+                        so a reader that trusts it beside other CAs (the ORCE, through
+                        NODE_EXTRA_CA_CERTS) trusts it for no other host. The short names are left out:
+                        a reader's DNS search path resolves them in its own namespace first.
+  ztd-feed-bridge-tls   the server certificate of those two names, issued by that CA, which Envoy
                         presents and reloads when cert-manager renews it
   Envoy                 TLS 1.3, and only GET of the feed's paths; anything else is answered 404 by
                         Envoy itself. /ingest has no route: the forwarder posts to the bridge on the
@@ -12,6 +16,7 @@ The feed without a mesh (README.md, exposure tls-proxy):
 */ -}}
 {{- $t := .Values.tlsProxy }}
 {{- $svc := "ztd-feed-bridge" }}
+{{- $names := list (printf "%s.%s.svc" $svc .Release.Namespace) (printf "%s.%s.svc.cluster.local" $svc .Release.Namespace) }}
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
@@ -33,6 +38,15 @@ spec:
   duration: {{ $t.durations.ca }}
   privateKey: {algorithm: ECDSA, size: 256, rotationPolicy: Never}
   issuerRef: {group: cert-manager.io, kind: Issuer, name: ztd-feed-bridge-selfsigned}
+  nameConstraints:
+    critical: true
+    permitted:
+      dnsDomains:
+        {{- range $names }}
+        - {{ . }}
+        {{- end }}
+    excluded:
+      ipRanges: ["0.0.0.0/0", "::/0"]
 ---
 apiVersion: cert-manager.io/v1
 kind: Issuer
@@ -50,10 +64,9 @@ metadata:
 spec:
   commonName: {{ printf "%s.%s.svc" $svc .Release.Namespace }}
   dnsNames:
-    - {{ $svc }}
-    - {{ printf "%s.%s" $svc .Release.Namespace }}
-    - {{ printf "%s.%s.svc" $svc .Release.Namespace }}
-    - {{ printf "%s.%s.svc.cluster.local" $svc .Release.Namespace }}
+    {{- range $names }}
+    - {{ . }}
+    {{- end }}
   secretName: ztd-feed-bridge-tls
   duration: {{ $t.durations.server }}
   usages: ["server auth", "digital signature"]

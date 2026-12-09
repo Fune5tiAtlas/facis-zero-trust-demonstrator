@@ -349,8 +349,48 @@ in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, README)
    (`tlsProxy.readers`: namespace `ztd-orce` and the pod labels of the release `orce`,
    `app.kubernetes.io/name: orce` and `app.kubernetes.io/instance: orce`) to port 8443, and no
    egress.
-5. The ORCE reads `https://ztd-feed-bridge.ztd-observability.svc:8443` with the CA's `ca.crt` among
-   its trusted CAs.
+5. The ORCE reads `https://ztd-feed-bridge.ztd-observability.svc:8443`, which its chart gives the
+   flows as `FACIS_IF01_BASE_URL` (`feed.baseUrl`), with a copy of the CA's `ca.crt`, never its key,
+   among the CAs Node.js trusts (`feed.caSecret`, mounted and named in `NODE_EXTRA_CA_CERTS`). Once,
+   after the bridge is installed and a release whose ORCE chart has `feed` is deployed, with that
+   release's chart (`orce-<version>.tgz`) and the pipeline's driver and flags; its later deploys keep
+   the values (`--reset-then-reuse-values`):
+
+   ```bash
+   kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > feed-ca.crt
+   openssl x509 -in feed-ca.crt -noout -subject -ext nameConstraints
+   kubectl -n ztd-orce create secret generic if01-feed-ca --from-file=ca.crt=feed-ca.crt
+   HELM_DRIVER=configmap helm upgrade orce orce-<version>.tgz -n ztd-orce \
+     --reset-then-reuse-values --rollback-on-failure --wait --timeout 10m \
+     --set-string feed.baseUrl=https://ztd-feed-bridge.ztd-observability.svc:8443 \
+     --set-string feed.caSecret=if01-feed-ca
+   ```
+
+   The `openssl` line shows `subject=CN=ztd-feed-bridge-ca` and, under `X509v3 Name Constraints:
+   critical`, the two names permitted and the IP ranges `0.0.0.0/0` and `::/0` excluded. A copy without
+   them comes from a bridge installed before the chart had them: copy it again after the bridge's
+   upgrade.
+
+   **Verify:** ORCE's own Node.js reads the feed with nothing but what the chart gave it:
+
+   ```bash
+   kubectl -n ztd-orce exec deploy/orce -c orce -- node -e '
+   const q = require("https").get(process.env.FACIS_IF01_BASE_URL + "/v2/events?run_id=verify", {timeout: 20000}, (r) => {
+     const tls = r.socket.getProtocol(); let b = "";
+     r.on("data", (d) => { b += d; }).on("end", () => console.log(r.statusCode, tls, b.trim()));
+   });
+   q.on("timeout", () => q.destroy(new Error("timeout"))).on("error", (e) => console.log(e.code || e.message));'
+   ```
+
+   `400 TLSv1.3 from_seq required` is the feed reached and trusted: only the bridge answers this
+   (the request names no `from_seq`); Envoy's own answer to a path it does not route, such as one under
+   a wrong path in `feed.baseUrl`, is a bare `404`. A certificate error means `if01-feed-ca` does not
+   hold the bridge's CA. Node.js reads `NODE_EXTRA_CA_CERTS` when ORCE starts, and starts without it
+   when the file holds no certificate, so a wrong CA shows here, not as a pod that fails. A new CA (the
+   chart's lasts ten years; the server certificate it renews keeps the same CA) takes the Secret
+   replaced and ORCE restarted. The CA's name constraints permit the bridge's two Service names and
+   the names under them, and exclude every IP address, so the CA ORCE now trusts for its whole process
+   vouches for no other host.
 
 The zone gateway's OTLP receiver is open to every data-plane workload, and its logs reach the same
 file as the node collector's. So the gateway's logs pipeline removes every `ztd.source` a client
@@ -373,11 +413,13 @@ Proved on kind (`scripts/verify-if01-central-feed/kind.sh`,
 itself with the pinned collector (`stamp.sh`):
 [evidence](../evidences/if01-central-feed-kind-2026-12-03-stamp/README.md); with the reader below, and
 a pod carrying one of its two labels refused:
-[evidence](../evidences/if01-central-feed-kind-2026-12-04/README.md)). Not installed on this cluster
-yet. It waits for the entry, and for the reader's side: the reader is the ORCE this repository
-deploys, release `orce` in `ztd-orce` (the pod labels are those the chart sets, read from the running
-pod on 4 Dec 2026), and that chart has no value yet for the feed's address or for mounting the feed's
-CA, nor does a flow of the image read the feed. Step 5 above needs all three.
+[evidence](../evidences/if01-central-feed-kind-2026-12-04/README.md); with the ORCE itself from its
+chart, its Node.js reading the feed with the values of step 5, the Verify of step 5 as written,
+refused without the CA, and trusting the CA for the bridge's names only, no IP address included:
+[evidence](../evidences/if01-central-feed-kind-2026-12-09/README.md)). Not installed on this cluster
+yet. It waits for the entry. The reader is the ORCE this repository deploys, release `orce` in
+`ztd-orce` (the pod labels are those the chart sets, read from the running pod on 4 Dec 2026); its
+chart carries the feed's address and CA (step 5), and no flow of the image reads the feed yet.
 
 ## Teardown
 

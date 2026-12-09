@@ -14,14 +14,29 @@
 #     except two that stand for records a workload pushed over OTLP to the zone gateway
 #     (scripts/verify-if01-central-feed/stamp.sh proves the stamping with the pinned collector);
 #   3 the bridge from the working tree in tls-proxy mode, with the forwarder approving guard-a and
-#     policy-a for zone A, guard-b for zone B, all from ztd-data;
+#     policy-a for zone A, guard-b for zone B, all from ztd-data; the ORCE from deployment/helm/orce
+#     (release orce in ztd-orce, the image ORCE_IMAGE) with its feed values, the copy of the bridge's
+#     ca.crt in ztd-orce as its CA;
 #   4 the checks below, then everything of this run removed (KEEP=1 keeps the cluster and registry).
 #
 # Checks (verdict.txt, PASS or FAIL each):
-#   reader-reads-snapshot     a pod of ztd-orce labelled as the ORCE, with the chart's CA only,
+#   reader-reads-snapshot     a curl pod of ztd-orce labelled as the ORCE, with the bridge's CA only,
 #                             reads /v2/snapshot of zone A's guard run over TLS 1.3 and the events
 #                             0..2 in order from /v2/events (the backup first, then the current file)
-#   certificate-verified      the same request without the CA is refused by the client
+#   orce-feed-environment     the ORCE's process (PID 1 of its container, node, the image's entrypoint)
+#                             carries FACIS_IF01_BASE_URL and NODE_EXTRA_CA_CERTS as the chart set them,
+#                             and the mounted ca.crt is the bridge's (same SHA-256)
+#   orce-reads-feed           Node.js in the ORCE's container reads /v2/snapshot of zone A's guard run
+#                             at FACIS_IF01_BASE_URL over TLS 1.3, trusting what the chart gave it
+#   runbook-verify            the Verify of docs/environments/ionos.md (The IF-01 feed, step 5), run as
+#                             written there, prints what the runbook says it prints: 400 TLSv1.3 from_seq required
+#   orce-needs-the-ca         the same read without NODE_EXTRA_CA_CERTS is refused by Node.js for the
+#                             certificate: the mounted CA is what it trusts, not a skipped check
+#   ca-only-for-the-feed      Node.js in the ORCE's container, trusting the CA through NODE_EXTRA_CA_CERTS
+#                             only, accepts a server certificate the CA signed for the feed's name, and
+#                             refuses one it signed for another host and one for an IP address: the
+#                             CA's name constraints hold (permitted names, every IP address excluded)
+#   certificate-verified      the curl reader's request without the CA is refused by curl
 #   tls12-refused             the same request limited to TLS 1.2 fails the handshake
 #   outsider-refused          a pod with the ORCE's labels in another namespace cannot connect
 #   unlabelled-refused        a pod of ztd-orce without the ORCE's labels cannot connect
@@ -35,9 +50,11 @@
 #   restart-no-duplicates     the forwarder's container killed and restarted; one event appended; the
 #                             restarted forwarder posts that event only, and the feed holds 0..3 once each
 #
-# Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository).
-# Needs docker, kind, kubectl, helm, jq, openssl, python3 (with PyYAML). Exit status: the number of
-# failed checks, or 125 when the set-up is refused or fails.
+# Environment: ZTD_EVIDENCE_DIR (required, an empty or new directory outside the repository);
+# ORCE_IMAGE (required, <repository>@sha256:<digest>, the first-party ORCE image, linux/amd64, which
+# the kind node pulls itself: a public package, and on an arm64 host Docker's amd64 emulation).
+# Needs docker, kind, kubectl, helm, jq, openssl, htpasswd, python3 (with PyYAML). Exit status: the
+# number of failed checks, or 125 when the set-up is refused or fails.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -51,7 +68,8 @@ mkdir -p "$ZTD_EVIDENCE_DIR"
 EVID=$(cd "$ZTD_EVIDENCE_DIR" && pwd)
 case $EVID/ in "$root"/*) die "the run directory is inside the repository";; esac
 [ -z "$(ls -A "$EVID")" ] || die "$EVID is not empty"
-for tool in docker kind kubectl helm jq openssl python3; do
+[[ "${ORCE_IMAGE:-}" =~ ^[^@]+@sha256:[a-f0-9]{64}$ ]] || die "ORCE_IMAGE must be <repository>@sha256:<digest>"
+for tool in docker kind kubectl helm jq openssl htpasswd python3; do
   command -v "$tool" >/dev/null || die "$tool is required"
 done
 
@@ -236,7 +254,7 @@ helm install ztd-feed-bridge deployment/helm/feed-bridge -n "$ns" -f "$EVID/valu
   || { k -n "$ns" get pods,certificates >&2 || true; tail -3 "$EVID/install.txt" >&2; die "the bridge did not become ready"; }
 k -n "$ns" get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d >"$EVID/ca.crt"
 
-step "Readers: the ORCE stand-in, beside it a pod without labels and one with the first label only, an outsider with the ORCE's labels"
+step "Readers: a curl stand-in with the ORCE's labels, beside it a pod without labels and one with the first label only, an outsider with the ORCE's labels"
 k -n ztd-orce create configmap feed-ca --from-file=ca.crt="$EVID/ca.crt" >/dev/null
 client() { # client <name> <namespace> <labels, a YAML flow mapping>
   k apply -f - >/dev/null <<EOF
@@ -255,29 +273,146 @@ spec:
   volumes: [{name: ca, configMap: {name: feed-ca, optional: true}}]
 EOF
 }
-client orce ztd-orce '{app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}'
+client curl-reader ztd-orce '{app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}'
 client unlabelled ztd-orce '{}'
 client name-only ztd-orce '{app.kubernetes.io/name: orce}'
 client outsider if01feed-outsider '{app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}'
-for p in ztd-orce/orce ztd-orce/unlabelled ztd-orce/name-only if01feed-outsider/outsider; do
+for p in ztd-orce/curl-reader ztd-orce/unlabelled ztd-orce/name-only if01feed-outsider/outsider; do
   k -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=120s >/dev/null || die "pod $p not ready"
 done
 feed=https://ztd-feed-bridge.$ns.svc:8443
 as() { local p=$1; shift; k -n "${p%/*}" exec "${p#*/}" -- "$@"; }
 
+step "The ORCE from its chart, with the feed's address and the copy of the feed's CA (ca.crt only)"
+k -n ztd-orce create secret generic if01-feed-ca --from-file=ca.crt="$EVID/ca.crt" >/dev/null || die "the CA Secret for the ORCE"
+k -n ztd-orce create serviceaccount orce >/dev/null || die "the ORCE's ServiceAccount"
+hash=$(htpasswd -bnBC 8 "" "$(openssl rand -hex 16)" | tr -d ':\n') || die "htpasswd"
+k -n ztd-orce create secret generic orce-credentials --from-literal=ORCE_ADMIN_USER=admin \
+  --from-literal=ORCE_ADMIN_PASSWORD_HASH="$hash" --from-literal=ORCE_HTTP_USER=bdd \
+  --from-literal=ORCE_HTTP_PASSWORD_HASH="$hash" --from-literal=ORCE_READ_TOKEN="$(openssl rand -hex 16)" >/dev/null \
+  || die "the ORCE's credentials Secret"
+helm install orce deployment/helm/orce -n ztd-orce --wait --timeout 10m \
+  --set-string image.repository="${ORCE_IMAGE%@*}" --set-string image.digest="${ORCE_IMAGE#*@}" \
+  --set-string feed.baseUrl="$feed" --set-string feed.caSecret=if01-feed-ca >"$EVID/orce-install.txt" 2>&1 \
+  || { k -n ztd-orce get pods >&2 || true; tail -3 "$EVID/orce-install.txt" >&2; die "the ORCE did not become ready"; }
+# read_feed: GET /v2/snapshot of zone A's guard run at FACIS_IF01_BASE_URL with Node.js's own https,
+# one JSON line: the status, the TLS protocol and the body, or the error's code.
+read_feed='const u = process.env.FACIS_IF01_BASE_URL + "/v2/snapshot?run_id=kind-guard-a";
+require("https").get(u, {timeout: 20000}, (r) => { const tls = r.socket.getProtocol(); let b = "";
+  r.on("data", (d) => { b += d; }); r.on("end", () => console.log(JSON.stringify({status: r.statusCode, tls, body: JSON.parse(b)}))); })
+  .on("timeout", function () { this.destroy(new Error("timeout")); })
+  .on("error", (e) => { console.log(JSON.stringify({error: e.code || e.message})); process.exitCode = 3; });'
+# The chart's pod by a label only the chart sets: the Deployment's selector (app.kubernetes.io/name, kept
+# from the hand-installed ORCE) also matches the stand-ins above, so exec deploy/orce could land in one.
+# Exactly one running pod that is not being deleted, or no verdict at all.
+orce_pod=$(k -n ztd-orce get pods -l app.kubernetes.io/part-of=facis-ztd,app.kubernetes.io/instance=orce \
+  --field-selector=status.phase=Running -o json | jq -r '.items[] | select(.metadata.deletionTimestamp == null) | .metadata.name') \
+  || die "listing the ORCE's pods"
+[ -n "$orce_pod" ] && [ "$(printf '%s\n' "$orce_pod" | wc -l | tr -d ' ')" = 1 ] || die "expected one running ORCE pod, found '$orce_pod'"
+orce() { k -n ztd-orce exec "$orce_pod" -c orce -- "$@"; }
+
 # --- 4. the checks -----------------------------------------------------------------------------------
 step "Checks"
-snapshot() { as ztd-orce/orce curl -sS --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$1"; }
+snapshot() { as ztd-orce/curl-reader curl -sS --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$1"; }
 at_seq() { snapshot kind-guard-a 2>/dev/null | grep -q "\"as_of_seq\":$1"; }
 until_true 30 at_seq 2 || true
 snapshot kind-guard-a >"$EVID/snapshot-kind-guard-a.json" 2>&1 || true
-as ztd-orce/orce curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-kind-guard-a.txt" 2>/dev/null || true
-as ztd-orce/orce curl -sS -v -o /dev/null --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>"$EVID/tls-handshake.txt" || true
+as ztd-orce/curl-reader curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-kind-guard-a.txt" 2>/dev/null || true
+as ztd-orce/curl-reader curl -sS -v -o /dev/null --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>"$EVID/tls-handshake.txt" || true
 ids=$({ grep '^id: ' "$EVID/events-kind-guard-a.txt" || true; } | cut -d' ' -f2 | paste -sd, -)
 if jq -e '.version == 2 and .as_of_seq == 2 and .panels["guard-a"].state == "allowed"' "$EVID/snapshot-kind-guard-a.json" >/dev/null 2>&1 \
    && [ "$ids" = "0,1,2" ] && grep -q 'SSL connection using TLSv1.3' "$EVID/tls-handshake.txt"; then
   verdict reader-reads-snapshot PASS "as_of_seq 2, panel guard-a allowed; /v2/events ids $ids; $(grep -o 'SSL connection using [^ ]*' "$EVID/tls-handshake.txt" | head -1)"
 else verdict reader-reads-snapshot FAIL "snapshot $(head -c 300 "$EVID/snapshot-kind-guard-a.json"); ids '$ids'"; fi
+
+orce cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' >"$EVID/orce-pid1.txt" || true
+orce cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep -E '^(FACIS_IF01_BASE_URL|NODE_EXTRA_CA_CERTS)=' | sort >"$EVID/orce-environment.txt" || true
+mounted=$(orce sha256sum /etc/ztd/if01-feed/ca.crt 2>/dev/null | cut -d' ' -f1) || mounted=""
+bridge=$(openssl dgst -sha256 -r "$EVID/ca.crt" | cut -d' ' -f1) || bridge=""
+if [ "$(cat "$EVID/orce-environment.txt")" = "FACIS_IF01_BASE_URL=$feed
+NODE_EXTRA_CA_CERTS=/etc/ztd/if01-feed/ca.crt" ] && [ -n "$mounted" ] && [ "$mounted" = "$bridge" ] \
+   && grep -q '^node ' "$EVID/orce-pid1.txt"; then
+  verdict orce-feed-environment PASS "PID 1 $(cut -c1-60 "$EVID/orce-pid1.txt"): $(paste -sd' ' "$EVID/orce-environment.txt"); the mounted ca.crt is the bridge's (sha256 $bridge)"
+else verdict orce-feed-environment FAIL "PID 1 '$(cut -c1-60 "$EVID/orce-pid1.txt")'; $(paste -sd' ' "$EVID/orce-environment.txt"); mounted ca.crt sha256 '$mounted', the bridge's '$bridge'"; fi
+
+# Each exec's output apart from kubectl's own messages (such as the exit code of a refused read).
+orce node -e "$read_feed" >"$EVID/orce-read.json" 2>"$EVID/orce-read.stderr.txt" || true
+if jq -e '.status == 200 and .tls == "TLSv1.3" and .body.as_of_seq >= 2 and .body.panels["guard-a"].state == "allowed"' "$EVID/orce-read.json" >/dev/null 2>&1; then
+  verdict orce-reads-feed PASS "$(jq -c '{status, tls, as_of_seq: .body.as_of_seq, guard_a: .body.panels["guard-a"].state}' "$EVID/orce-read.json")"
+else verdict orce-reads-feed FAIL "$(head -c 300 "$EVID/orce-read.json") $(head -c 200 "$EVID/orce-read.stderr.txt")"; fi
+
+# The runbook's Verify, its JavaScript as docs/environments/ionos.md gives it, through kubectl exec as there.
+runbook_verify='
+const q = require("https").get(process.env.FACIS_IF01_BASE_URL + "/v2/events?run_id=verify", {timeout: 20000}, (r) => {
+  const tls = r.socket.getProtocol(); let b = "";
+  r.on("data", (d) => { b += d; }).on("end", () => console.log(r.statusCode, tls, b.trim()));
+});
+q.on("timeout", () => q.destroy(new Error("timeout"))).on("error", (e) => console.log(e.code || e.message));'
+# The runbook's block is a list item's, indented three spaces.
+[[ "$(cat docs/environments/ionos.md)" == *"exec deploy/orce -c orce -- node -e '$(printf '%s' "$runbook_verify" | sed 's/^./   &/')'"* ]] \
+  || die "the Verify in docs/environments/ionos.md is not the one this check runs"
+orce node -e "$runbook_verify" >"$EVID/runbook-verify.txt" 2>"$EVID/runbook-verify.stderr.txt" || true
+if [ "$(cat "$EVID/runbook-verify.txt")" = "400 TLSv1.3 from_seq required" ]; then
+  verdict runbook-verify PASS "$(cat "$EVID/runbook-verify.txt")"
+else verdict runbook-verify FAIL "$(head -c 300 "$EVID/runbook-verify.txt") $(head -c 200 "$EVID/runbook-verify.stderr.txt")"; fi
+
+# Node.js's codes for a certificate whose issuer it does not trust; anything else is not this refusal.
+orce env -u NODE_EXTRA_CA_CERTS node -e "$read_feed" >"$EVID/orce-read-without-ca.json" 2>"$EVID/orce-read-without-ca.stderr.txt" || true
+case $(jq -r '.error // empty' "$EVID/orce-read-without-ca.json" 2>/dev/null) in
+  UNABLE_TO_GET_ISSUER_CERT_LOCALLY|UNABLE_TO_VERIFY_LEAF_SIGNATURE|SELF_SIGNED_CERT_IN_CHAIN)
+    verdict orce-needs-the-ca PASS "without NODE_EXTRA_CA_CERTS: $(jq -r .error "$EVID/orce-read-without-ca.json")";;
+  *) verdict orce-needs-the-ca FAIL "$(head -c 300 "$EVID/orce-read-without-ca.json") $(head -c 200 "$EVID/orce-read-without-ca.stderr.txt")";;
+esac
+
+# The CA's name constraints, as Node.js in the ORCE applies them: three server certificates signed with
+# the CA's key (read from its Secret into this run's temporary directory and deleted after the probe,
+# with the test certificates' keys), for the feed's name, for another host and for an IP address, each
+# served on the ORCE container's loopback and connected to with the trust the chart gave the process
+# (no ca option: NODE_EXTRA_CA_CERTS beside Node's own roots). They are valid from an hour before this
+# host's clock, so a kind node whose clock is behind it does not refuse them as not yet valid.
+openssl x509 -in "$EVID/ca.crt" -noout -ext nameConstraints >"$EVID/ca-name-constraints.txt" 2>&1 || true
+k -n "$ns" get secret ztd-feed-bridge-ca -o jsonpath='{.data.tls\.key}' | base64 -d >"$work/ca.key" || die "the CA's key"
+at() { # at <seconds from now>: that time in the form openssl ca takes, with GNU or BSD date
+  date -u -d "@$(( $(date +%s) + $1 ))" +%Y%m%d%H%M%SZ 2>/dev/null || date -u -r "$(( $(date +%s) + $1 ))" +%Y%m%d%H%M%SZ
+}
+mkdir "$work/issued" || die "the test CA's directory"
+: >"$work/index.txt"
+openssl rand -hex 8 >"$work/serial" || die "the test CA's serial"
+printf '[ca]\ndefault_ca = d\n[d]\ndatabase = %s/index.txt\nserial = %s/serial\nnew_certs_dir = %s/issued\ndefault_md = sha256\npolicy = p\nunique_subject = no\n[p]\ncommonName = supplied\n' \
+  "$work" "$work" "$work" >"$work/ca.cnf"
+leaf() { # leaf <file stem> <subjectAltName>: <stem>.key and <stem>.crt in $work, signed by the CA
+  openssl ecparam -name prime256v1 -genkey -noout -out "$work/$1.key" \
+    && openssl req -new -key "$work/$1.key" -subj "/CN=$1" -out "$work/$1.csr" \
+    && printf 'subjectAltName=%s\n' "$2" >"$work/$1.ext" \
+    && openssl ca -batch -config "$work/ca.cnf" -cert "$EVID/ca.crt" -keyfile "$work/ca.key" -notext \
+         -startdate "$(at -3600)" -enddate "$(at 86400)" -extfile "$work/$1.ext" -in "$work/$1.csr" -out "$work/$1.crt" 2>/dev/null
+}
+other="other-host.example.org"
+leaf feed "DNS:ztd-feed-bridge.$ns.svc" || die "signing the test certificate for the feed's name"
+leaf other "DNS:$other" || die "signing the test certificate for $other"
+leaf ip "IP:127.0.0.1" || die "signing the test certificate for 127.0.0.1"
+b64() { base64 <"$1" | tr -d '\n'; }
+probe='const tls = require("tls"), net = require("net");
+const args = process.argv.slice(1), out = {};
+const attempt = (name, key, cert) => new Promise((done) => {
+  const srv = tls.createServer({key, cert}, (s) => s.end()).listen(0, "127.0.0.1", () => {
+    const c = tls.connect({port: srv.address().port, host: "127.0.0.1", servername: net.isIP(name) ? undefined : name, timeout: 20000},
+      () => { c.end(); srv.close(); done("accepted"); });
+    c.on("timeout", () => c.destroy(new Error("timeout")));
+    c.on("error", (e) => { srv.close(); done(e.message); });
+  });
+});
+(async () => {
+  for (let i = 0; i < args.length; i += 4) out[args[i]] = await attempt(args[i + 1], Buffer.from(args[i + 2], "base64"), Buffer.from(args[i + 3], "base64"));
+  console.log(JSON.stringify(out));
+})();'
+orce node -e "$probe" feed "ztd-feed-bridge.$ns.svc" "$(b64 "$work/feed.key")" "$(b64 "$work/feed.crt")" \
+  other "$other" "$(b64 "$work/other.key")" "$(b64 "$work/other.crt")" \
+  ip 127.0.0.1 "$(b64 "$work/ip.key")" "$(b64 "$work/ip.crt")" >"$EVID/ca-only-for-the-feed.json" 2>"$EVID/ca-only-for-the-feed.stderr.txt" || true
+rm -f "$work/ca.key" "$work/feed.key" "$work/other.key" "$work/ip.key"
+if jq -e '.feed == "accepted" and .other == "permitted subtree violation" and .ip == "excluded subtree violation"' "$EVID/ca-only-for-the-feed.json" >/dev/null 2>&1; then
+  verdict ca-only-for-the-feed PASS "the feed's name accepted; $other refused ($(jq -r .other "$EVID/ca-only-for-the-feed.json")); 127.0.0.1 refused ($(jq -r .ip "$EVID/ca-only-for-the-feed.json")); $(paste -sd' ' "$EVID/ca-name-constraints.txt" | tr -s ' ')"
+else verdict ca-only-for-the-feed FAIL "$(head -c 300 "$EVID/ca-only-for-the-feed.json") $(head -c 200 "$EVID/ca-only-for-the-feed.stderr.txt")"; fi
 
 # A refusal counts only as curl's own error (60 certificate, 35 handshake, 28 with "Failed to connect":
 # the connection timed out, not the name lookup): an exec that failed for another reason, such as a
@@ -286,12 +421,12 @@ refused_with() { # refused_with <output> <the start of curl's error line>
   case $1 in *"$2"*) return 0;; esac
   return 1
 }
-if code=$(as ztd-orce/orce curl -sS -o /dev/null "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
+if code=$(as ztd-orce/curl-reader curl -sS -o /dev/null "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
   verdict certificate-verified FAIL "accepted without the CA: $code"
 elif refused_with "$code" "curl: (60)"; then verdict certificate-verified PASS "without the CA: $(echo "$code" | tr '\n' ' ' | head -c 160)"
 else verdict certificate-verified FAIL "not curl's certificate error: $(echo "$code" | tr '\n' ' ' | head -c 160)"; fi
 
-if out=$(as ztd-orce/orce curl -sS -o /dev/null --tls-max 1.2 --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
+if out=$(as ztd-orce/curl-reader curl -sS -o /dev/null --tls-max 1.2 --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
   verdict tls12-refused FAIL "a TLS 1.2 handshake succeeded"
 elif refused_with "$out" "curl: (35)"; then verdict tls12-refused PASS "TLS 1.2 at most: $(echo "$out" | tr '\n' ' ' | head -c 160)"
 else verdict tls12-refused FAIL "not curl's handshake error: $(echo "$out" | tr '\n' ' ' | head -c 160)"; fi
@@ -306,7 +441,7 @@ done
 
 codes=""
 for req in "POST /ingest" "POST /v2/snapshot?run_id=kind-guard-a" "GET /healthz" "GET /ingest"; do
-  c=$(as ztd-orce/orce curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt -X "${req% *}" "$feed${req#* }" 2>/dev/null || echo error)
+  c=$(as ztd-orce/curl-reader curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt -X "${req% *}" "$feed${req#* }" 2>/dev/null || echo error)
   codes="$codes ${req%%\?*}=$c"
 done
 if [ "$(echo "$codes" | grep -o '=404' | wc -l | tr -d ' ')" = 4 ]; then verdict reader-cannot-write PASS "${codes# }"
@@ -322,7 +457,7 @@ for spec in "impostor-refused zone_mismatch 1 kind-impostor" "unapproved-refused
   statuses="" want=""
   for runid in $runids; do
     want="$want 404"
-    statuses="$statuses $(as ztd-orce/orce curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$runid" 2>/dev/null || echo error)"
+    statuses="$statuses $(as ztd-orce/curl-reader curl -sS -o /dev/null -w '%{http_code}' --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$runid" 2>/dev/null || echo error)"
   done
   n=$(echo "$c" | jq -r --arg r "$reason" '.refused[$r] // 0')
   if [ "$statuses" = "$want" ] && [ "$n" = "$count" ]; then
@@ -344,7 +479,7 @@ if until_true 60 restarted; then
   until_true 30 at_seq 3 || true
   sleep 2
   after=$(counters) || after=""
-  as ztd-orce/orce curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-after-restart.txt" 2>/dev/null || true
+  as ztd-orce/curl-reader curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-after-restart.txt" 2>/dev/null || true
   ids=$({ grep '^id: ' "$EVID/events-after-restart.txt" || true; } | cut -d' ' -f2 | paste -sd, -)
   if [ "$ids" = "0,1,2,3" ] && [ "$(echo "$after" | jq -r '.accepted')" = 1 ] && [ "$(echo "$after" | jq -r '.replays')" = 0 ] \
      && ! grep -q '"kind":"gap"' "$EVID/events-after-restart.txt"; then
@@ -357,7 +492,8 @@ fi
 # --- evidence ----------------------------------------------------------------------------------------
 k -n "$ns" logs "$pod" -c forwarder >"$EVID/forwarder.log" 2>&1 || true
 k -n "$ns" logs "$pod" -c envoy >"$EVID/envoy-access.log" 2>&1 || true
-{ k -n "$ns" get pods,certificates,networkpolicies -o wide; echo; k get pods -n ztd-orce --show-labels; k get pods -n if01feed-outsider --show-labels; } >"$EVID/objects.txt" 2>&1 || true
+{ k -n "$ns" get pods,certificates,networkpolicies -o wide; echo; k get pods -n ztd-orce --show-labels; k get pods -n if01feed-outsider --show-labels
+  echo; k -n ztd-orce get deployment orce -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'; } >"$EVID/objects.txt" 2>&1 || true
 {
   echo "run: $run (cluster $cluster)"
   echo "commit: $(git rev-parse HEAD)$(git diff --quiet HEAD -- . || echo ' (with uncommitted changes)')"
@@ -368,6 +504,7 @@ k -n "$ns" logs "$pod" -c envoy >"$EVID/envoy-access.log" 2>&1 || true
   echo "cert-manager chart: $CERT_MANAGER_CHART_VERSION"
   echo "envoy: $ENVOY_IMAGE"
   echo "feed-bridge image: $digest (built from the working tree)"
+  echo "orce image: $ORCE_IMAGE"
 } >"$EVID/run.txt"
 echo
 echo "$failures failed check(s); evidence in $EVID"
