@@ -10,8 +10,9 @@ The two clusters were provided on 9 October 2026 and the facts on this page were
 to 1.19.6 and to a VXLAN overlay on 21 October. Steps 1 to 4 have been run on both: the proof on
 every node has been run on the local kind cluster with the default kind zone file and on zone A and
 zone B with their zone files and the keep opt-in, the release `ztd-openbao` included, and every check
-passed; both zones are left installed on their interim trust domains (see
-[What has been run](#what-has-been-run)).
+passed; the runs on zone A and zone B, of 26 October 2026, left both zones installed on their interim
+trust domains, and the zone files record that both were re-installed on their final names on
+2 December 2026 (see [What has been run](#what-has-been-run)).
 Steps 5 to 7 have not been run.
 
 ## Before you start
@@ -26,10 +27,13 @@ You need:
   telemetry entry's address and the status-list URL empty, so an `install` that names no release is
   refused before anything is rendered or installed; name the releases instead
   ([The zone layout](#2-the-zone-layout)). Their trust domains
-  are **interim**, `zone-a.trust.invalid` and `zone-b.trust.invalid`, until the DNS zone delegated
-  to the trust framework is named and the Technical Design Authority confirms the final names
-  `zone-a.<zone>` and `zone-b.<zone>`; a zone installed on an interim name is re-installed with the
-  final one ([Workload identity](../workload-identity.md#the-trust-domain));
+  are `zone-a.trust.facis.cloud` and `zone-b.trust.facis.cloud`, the names `zone-a.<zone>` and
+  `zone-b.<zone>` under the DNS zone delegated to the trust framework, `trust.facis.cloud`; the zone
+  files record that both zones were re-installed on these names on 2 December 2026, after the interim
+  `zone-a.trust.invalid` and `zone-b.trust.invalid`, and the read of 9 December 2026 found `zone-a.trust.facis.cloud`
+  and `zone-b.trust.facis.cloud` as the clusters' mesh trust domains ([record](../evidences/bdd-zt-003-2026-12-09/README.md)); a zone
+  installed on another name is re-installed with this one
+  ([Workload identity](../workload-identity.md#the-trust-domain));
 - the DNS zone delegation for the trust framework in place before the trust-list steps (5 to 7),
   which resolve the trust framework's records;
 - Helm v4.3.0, the version the pipeline pins, kubectl, `jq`, `curl`, `openssl` and `python3` with
@@ -131,7 +135,7 @@ The zone files record each cluster: `deployment/helm/ztd/zones/zone-a.yaml` and 
   `zone.loadBalancer.type: cloud` (the provider provisions LoadBalancer Services; nothing in the
   zone exercises one yet);
 - `zone.trustDomain`: the zone's SPIFFE trust domain, a name under the DNS zone delegated to the
-  trust framework, one per zone, today the interim `zone-a.trust.invalid` / `zone-b.trust.invalid`.
+  trust framework, one per zone, today `zone-a.trust.facis.cloud` / `zone-b.trust.facis.cloud`.
   It is fixed in the SPIRE root CA at install
   ([Workload identity](../workload-identity.md#the-trust-domain)); without it nothing renders;
 - `mesh.mode: sidecar`, `cni.cilium.enabled: true`, the control-plane namespaces `spire-system`
@@ -172,10 +176,10 @@ certificate, at `ztd-estserver` (zone A step 12, zone B step 11) the zone's sign
 material, which reaches the zone at S0 ([B → A on the zones](#b-a-on-the-zones)), as both files install
 the enrolment server and the attester (`ztd-estserver`, `ztd-cmcd`). The releases before the stop stay
 deployed, the later ones are not reached. Before either stop comes the upgrade of `ztd-openbao`
-(step 8), which restarts the OpenBao server on a zone that still carries the old placement, as both
-do; the store keeps its data ([the secret store](#the-secret-store)). Name the releases to install
-(`install.sh install <release>…`); a run that names neither `otel-node` nor `otel-gateway` skips the
-telemetry check.
+(step 8), which restarts the OpenBao server on a zone that still carries the old placement: zone B
+may, zone A no longer does; the store keeps its data ([the secret store](#the-secret-store)). Name
+the releases to install (`install.sh install <release>…`); a run that names neither `otel-node` nor
+`otel-gateway` skips the telemetry check.
 
 The installer exits 0 only when every release is deployed and every pod of the plane and
 control-plane namespaces is Ready; run again, it changes nothing. Its
@@ -222,8 +226,8 @@ Details: [Workload identity](../workload-identity.md).
 The zone facts this step needs, in the zone file `deployment/helm/ztd/zones/<zone>.yaml`:
 
 - `zone.trustDomain`: the zone's SPIFFE trust domain, a name under the DNS zone delegated to the
-  trust framework (interim `zone-a.trust.invalid` / `zone-b.trust.invalid` until the Technical Design
-  Authority confirms the final names), fixed in the SPIRE root CA at install;
+  trust framework (`zone-a.trust.facis.cloud` / `zone-b.trust.facis.cloud`; interim
+  `zone-a.trust.invalid` / `zone-b.trust.invalid` until 2 December 2026), fixed in the SPIRE root CA at install;
 - `spire-system` in `planes.extra` with `mesh: false`, and the openings `identityServer` and
   `controlPlaneWebhooks` enabled;
 - `networkPolicy.kubeApi` enabled with the API server's port, which the agents and the
@@ -292,12 +296,17 @@ temporary pin set while the provider's pod network masqueraded pod traffic betwe
 pod on another node than istiod could not reach istiod on 15012 and stayed in `Init:1/2`). The pin
 went once the proof on every node had passed on both zones (26 October 2026, with the pin in place),
 and a zone file that still sets it is refused by the umbrella's schema. The zones as installed by
-those runs still carry it: their OpenBao pods stay on istiod's node until the zone is installed
+those runs carry it: their OpenBao pods stay on istiod's node until the release is installed
 again. The next `scripts/install-zone/install.sh install` of a zone, an upgrade of the release,
 drops the placement: the server restarts wherever the scheduler places it, its volume attaches
-there, and the bootstrap unseals it with the stored key, so the store keeps its data. Only a proof
-run, whose clean slate uninstalls the zone, resets the store. Neither has been run on the zones
-since ([What has been run](#what-has-been-run)).
+there, and the bootstrap unseals it with the stored key, so the store keeps its data. Only an
+uninstall of the release with its volume and bootstrap Secret deleted resets the store: a proof
+run, whose clean slate uninstalls the zone, or the store's own teardown
+([Secrets, Teardown](../secrets.md#teardown)). Zone A's `ztd-openbao` was uninstalled, its claim and
+bootstrap Secret deleted, and installed again by the zone installer from `zone-a.yaml` on
+7 December 2026, without the pin: zone A no longer carries the placement, and its store started
+over then. For zone B no record in the repository states that `ztd-openbao` was installed or
+upgraded after those runs ([What has been run](#what-has-been-run)).
 
 ### Observability
 
@@ -365,8 +374,10 @@ server and controller-manager ready, one agent and one CSI driver pod ready per 
 agent per node, and the trust domain in use. A run that stops before its clean slate (a failed
 routing check, or an error or interrupt among the preconditions) uninstalls and installs nothing:
 the cluster is left as found, a zone it already runs included. Past the clean slate, a failed check
-or an interrupted run tears the zone down whatever the opt-in; without it the run always does. A kept zone runs on its **interim trust
-domain** until the re-install with the final name; it is not acceptance evidence until then. A
+or an interrupted run tears the zone down whatever the opt-in; without it the run always does. The
+zones kept by the runs of 26 October 2026 ran on their **interim trust domains** until the re-install
+with the final names that the zone files record on 2 December 2026, and were not acceptance evidence
+on those interim names. A
 re-run of the proof on a kept zone starts from its clean slate, which uninstalls the zone first
 (and so regenerates the SPIRE root CA and every SVID).
 
@@ -384,9 +395,12 @@ that asked for it. What a run shows, section by section, is in
 
 ### What has been run
 
-Both zones are **left installed** on their interim trust domains by the runs of the proof on every
-node below. The provider's Cilium routes in tunnel mode (VXLAN), read off both clusters on 25 October
-2026 and again by the routing check of those runs.
+The runs of the proof on every node on zone A and zone B below, of 26 October 2026, **left** both
+zones **installed** on their interim trust domains. The zone files record that both were re-installed
+on their final names on 2 December 2026 (a new SPIRE CA, new SVIDs), and the read of 9 December 2026
+found those names as the clusters' mesh trust domains
+([record](../evidences/bdd-zt-003-2026-12-09/README.md)). The provider's Cilium routes in tunnel
+mode (VXLAN), read off both clusters on 25 October 2026 and again by the routing check of those runs.
 
 The proof on every node, with none of its own pods pinned, has been run on the local kind cluster (two workers, a
 fresh cluster from `scripts/dev/kind-cilium-up.sh`) with the default kind zone file
@@ -407,18 +421,24 @@ by section, is in `scripts/verify-mesh-identity/README.md`.
 That pin has since been removed ([the secret store](#the-secret-store)): no release of a zone is held
 to a node, and the proof checks on every cluster that no pod of `ztd-openbao` carries a node
 affinity. After the removal the proof was run again on a fresh kind cluster with the default kind
-zone file from a clean tree, and every check passed, that one included. Zone A and zone B have not been installed again since, so
-their OpenBao pods still run on istiod's node as those runs left them. An install of a zone frees
-them from istiod's node without resetting the store, and a proof run frees them and resets it; neither has
-been made yet. The proof's own placement is in the proof alone, and the charts
-and the policies carry none of it.
+zone file from a clean tree, and every check passed, that one included. The runs of 26 October 2026
+left the OpenBao pods of zone A and zone B on istiod's node. On zone A the release was uninstalled
+and installed again from `zone-a.yaml` on 7 December 2026, its store started over
+([record](../evidences/token-path-zone-a-2026-12-07/README.md)), so its pods are no longer held
+there. For zone B the zone files record the re-install on its final name on 2 December 2026, but no
+record in the repository states that `ztd-openbao` was installed or upgraded then or since
+(`zone-b.yaml` states that the release has not been upgraded with the wallet's entry), so whether
+its pods still run on istiod's node is read on the zone. An install of the release frees them from
+istiod's node without resetting the store, and a proof run frees them and resets it. The proof's
+own placement is in the proof alone, and the charts and the policies carry none of it.
 
 The lanes admit no workload by address and are not widened to node addresses, which would admit
 every pod on every node (the one address the chart admits is the kubelet probe address of the parked
 ambient mode, rendered only in that mode). They need the pod network to keep a pod's address between
 nodes, as the tunnel does; should the provider's routing change to masquerade pod traffic between
 nodes, the proof's routing check fails and [troubleshooting](../troubleshooting.md) gives the
-diagnosis. The re-install on the final trust-domain names is a run of its own.
+diagnosis. The re-install on the final trust-domain names is not one of these runs: the zone files
+record it on 2 December 2026.
 
 ## 5. Admission control
 
@@ -494,28 +514,51 @@ follow [the rule below](#b-a-on-the-zones) ("The addresses"): a peer's outbound 
 | A | `egress.peer.address` of the zone gateway's release (`ztd-connector-gateway`) is zone B's entry address | `egress.peer.address` of the attested gateway's egress is zone B's attested ingress address; the zone gateway takes `egress.channel.enabled` and `egress.peer.serverName` (the entry's name, `ztd-edge.ztd-m3-b.svc.cluster.local`) instead |
 
 **How the values given at install reach the installer.** `scripts/install-zone/install.sh` reads one
-zone file, `ZONE_VALUES`, and the attestation paths from its environment; it takes no values file
-from the caller beyond that one. The attested gateway's values given at install therefore reach it in a copy of the zone's
-committed file made for the window and kept outside the repository (never under
-`deployment/helm/ztd/zones/`, whose files CI renders, all but the example), which sets `atlsGateway.install: true` and
-the keys below; the committed files keep `atlsGateway.install: false`. Whether the window keeps this
-copy, or the installer takes an install-time values file instead, is not decided yet. The copy holds
-no private key: it names the gateway's certificate Secret and carries certificates and addresses. Every later
-install of the release, each upgrade included, is made from the copy again, with the same values
-(the release takes no earlier values), and is installed alone:
-`ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`,
-after `install.sh render ztd-atls-gateway` from the same copy has rendered it (at this commit's chart,
-10 objects for zone B's ingress alone and 16 for zone A's two roles).
+zone file, `ZONE_VALUES`, and the attestation paths from its environment and, when `ZONE_VALUES_EXTRA`
+names one, an install-time values file, which it merges over the zone file once, before anything reads
+it, as Helm merges two `-f` files: a map over a map merges key by key, any other value (a list, a
+scalar, `null`) replaces; every step then reads the merged document (`scripts/install-zone/README.md`,
+"Install-time values"). The zone window's runbook ([step 5](zone-window.md#5-the-gateways-s0-to-s6))
+uses an install-time values file over the zone's committed file for the attested gateway's values
+given at install, at every install of the gateway (S2 on zone B, S3 on zone A, the upgrade that pins
+zone A's ingress address right after S3, and S10); the committed files keep
+`atlsGateway.install: false`, and the file sets `atlsGateway.install: true` and the keys below.
+The file is kept outside the repository; as the installer reads it once, it may be a process
+substitution, which leaves the day's values on no disk:
+`ZONE_VALUES_EXTRA=<(<command that prints them>)` (the README). A substitution is read by the one run
+it is given to, so each command takes its own, printing the same values. The run prints on stderr the
+file it layered and the key paths it set; `keys set: none` means it read an empty file, and the
+installer then refuses `ztd-atls-gateway` as an unknown release. The file holds no private key: it
+names the gateway's certificate Secret and carries certificates and addresses. Every later install of
+the release, each upgrade included, is made with the same values again (the release takes no earlier
+values) and is installed alone, after `render` with the same values has rendered it (at this commit's
+chart, 10 objects for zone B's ingress alone and 16 for zone A's two roles):
 
-| Set in the copy | S2, zone B (`ztd-m3-b`, the ingress) | S3, zone A (`ztd-data`, both roles) | Where the value comes from |
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
+ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
+```
+
+The fallback, only if the run with the install-time values file fails, is a copy of the zone's
+committed file made for the window and kept outside the repository (never under
+`deployment/helm/ztd/zones/`, whose files CI renders, all but the example), which sets
+`atlsGateway.install: true` and the same keys, given without `ZONE_VALUES_EXTRA`:
+`ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`,
+after `install.sh render ztd-atls-gateway` from the same copy; every later install of the release is
+then made from the copy again. The comment on `atlsGateway` in both zone files still calls the choice
+between the copy and the install-time values file "not decided yet".
+
+| Set in the install-time values file (in the fallback, the copy) | S2, zone B (`ztd-m3-b`, the ingress) | S3, zone A (`ztd-data`, both roles) | Where the value comes from |
 |---|---|---|---|
 | `atlsGateway.install` | `true` | `true` | the window |
 | `atlsGateway.values.tlsSecret` | yes | yes | the name of the zone's gateway certificate Secret (`kubernetes.io/tls`, URI SAN `spiffe://<zone>.trust.facis.cloud/gateway`, issued by the zone PKI), applied in the gateway's namespace before the install ([Channel certificates](../channel-certificates.md)) |
 | `atlsGateway.values.trustCaCert` | yes | yes | the PEM of the CA certificate(s) that issued both zones' gateway certificates |
 | `atlsGateway.values.ingress.sourceRanges` | yes | no: committed | zone B: zone A's egress address as a `/32`, until it is committed in zone B's file; zone A's file commits zone B's `160.44.14.15/32` |
-| `atlsGateway.values.ingress.service.loadBalancerIP` | yes | not at S3 | zone B: the attested ingress's own fixed address (step 2 below); zone A: the address the balancer assigns at S3, set in the copy right after S3 and given by the upgrade that pins it ("The addresses") |
+| `atlsGateway.values.ingress.service.loadBalancerIP` | yes | not at S3 | zone B: the attested ingress's own fixed address (step 2 below); zone A: the address the balancer assigns at S3, set in the install-time values file right after S3 and given by the upgrade that pins it ("The addresses") |
 | `atlsGateway.values.egress.peer.address` | no | yes | zone B's attested ingress address, its `loadBalancerIP` of S2 |
-| `atlsGateway.values.egress.enabled` | no: committed `false` | no: committed `true` | zone B's copy sets `true` at S10, with `egress.peer.address` zone A's ingress address |
+| `atlsGateway.values.egress.enabled` | no: committed `false` | no: committed `true` | zone B's install-time values file sets `true` at S10, with `egress.peer.address` zone A's ingress address |
 | environment `ATTESTATION_CA` | yes | yes | the metadata CA certificate the zone's material was signed under, the file given at S0; the installer gives it to the gateway as `attestation.metadataCaCert` (default `docs/contracts/keys/interim-metadata-ca.crt`) |
 | environment `ATTESTATION_MATERIAL` | empty | empty | read only for `ztd-estserver` and `ztd-cmcd`, at S0; an install of `ztd-atls-gateway` alone does not read it |
 
@@ -714,6 +757,8 @@ value, so the old Secrets and the release revisions before the swap are the way 
 only after the last step's checks pass. Values not installed yet take the new CA at their own step: zone B's
 entry's `clientCaCert` at S8, zone A's entry (its certificate and `clientCaCert`) at S9, zone B's zone
 gateway (`egress.peer.caCert`, its client certificate) at S10 and S11.
+For the December window [The zone window](zone-window.md#the-channel-cas-swap) records a different
+placement: the attested gateways take the new CAs at their first install, and the swap is not in S5.
 
 | Step | What | Passes when |
 |---|---|---|
@@ -765,9 +810,11 @@ ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a \
 
 (zone B: `zone-b.yaml` and `zerotrust-b`). The committed files do not install the attested gateway
 (`atlsGateway.install: false`), so this command does not name it, unlike the delivery command of
-[Attestation provisioning](../attestation-provisioning.md#delivery-to-a-zone): the gateway is installed at
-S2 and S3 from the window copy of the zone file ([above](#the-attested-channel-between-the-zones), "How the
-values given at install reach the installer"). An `install` that names no release is refused while the file
+[Attestation provisioning](../attestation-provisioning.md#delivery-to-a-zone): the zone window's runbook
+installs the gateway at S2 and S3 with an install-time values file over the committed file, the window
+copy of the zone file being the fallback if that run fails
+([above](#the-attested-channel-between-the-zones), "How the values given at install reach the
+installer"). An `install` that names no release is refused while the file
 leaves the telemetry facts empty, and naming these two releases skips that check
 ([The zone layout](#2-the-zone-layout)).
 
@@ -782,7 +829,7 @@ leaves the telemetry facts empty, and naming these two releases skips that check
 | S7 | zone A's `ztd-connector-gateway`: the tunnel port, its one caller zone A's entry, and TLS 1.3 only toward zone B's entry, by one upgrade that keeps the release's values (`--reset-then-reuse-values -f zones/zone-a.ztd-connector-gateway.yaml`); this comes before S8, never after (stop rule 3). A zone gateway upgraded from this commit's chart at the CA swap or at S6, as every step here is, is on TLS 1.3 only since then, and this upgrade adds the tunnel port alone; one still on an earlier chart offers TLS 1.2 at most until this upgrade. The tunnel port has no end at zone B before S8 and no caller before S9, and the chart ties it to this release's own channel mode only, so it installs now; then A → B | the release ready; A → B answered as at S6, the zone gateway's record with `tls` `TLSv1.3` (a zone gateway on TLS 1.3 only negotiates it with zone B's entry as S6 left it, whichever chart rendered that entry). Rollback, only while S8 is not made or after S8's own rollback: `helm -n ztd-data rollback ztd-connector-gateway <revision before S7>` |
 | S8 | zone B's `ztd-edge`: the allow list on and the tunnel's end, by one upgrade that keeps the release's values (`--reset-then-reuse-values -f zones/zone-b.ztd-edge.yaml`, the connector digest, `clientCaCert`, `tspa-public`'s Service port and the lane file given at install, as the file's header shows; `--force-conflicts` only as stated above); the new chart's render also makes the entry accept TLS 1.3 only (an entry upgraded from this commit's chart at the CA swap or at S6 already does since then), so this comes after S7, never before; then A → B, and one call presenting a certificate of the same CA whose name is not on the list | zone B's entry records an `allowed` decision naming zone A's zone gateway and the request with `tls` `TLSv1.3`; A → B answered as at S7; the unlisted certificate refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Rollback, before any rollback of S7: `helm -n ztd-m3-b rollback ztd-edge <revision before S8>` (a 503 `CHAN-TRUST-UNREACHABLE` on every call means the entry cannot read or verify the list) |
 | S9 | zone A's `ztd-edge`, its first install on the zone, with the allow list on and `ingress.peerAllowList.proxy` (the connector digest of S8 and `clientCaCert` given at install, as the file's header shows), and `ztd-participant`. Nothing of zone B's B → A releases is touched before this passes | the reader's record `trust-list refresh` with `outcome` `verified`; a tunnel record at zone A's zone gateway (`role` `tunnel:zone-b`, `authority` `tspa.facis.cloud:443`, 200, `tls` `TLSv1.3`) and one at zone B's entry (`CONNECT`, the same authority, 200, `tls` `TLSv1.3`); an `established` record at zone A's egress whose binding matches one of zone B's ingress in the read's window; zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), A → B still answered. Rollback: uninstall zone A's `ztd-edge` (no B → A traffic reaches it yet) |
-| S10 | zone B's egress role, its one caller `ztd-connector-gateway`, by an upgrade from zone B's window copy of its file (above, "How the values given at install reach the installer"), which keeps the A → B ingress block (the release takes no earlier values: a file without it would remove the ingress), with every install-time value of the release given again: the material, `ingress.sourceRanges` while not committed, zone B's own `ingress.service.loadBalancerIP`. The copy turns the egress on explicitly, since the committed file keeps it off: `egress.enabled: true`, and as `egress.peer.address` zone A's ingress address recorded at S3; nothing else changes | zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), zone B's ingress Service the same object with the same `status.loadBalancer.ingress` address, A → B still answered; the release ready |
+| S10 | zone B's egress role, its one caller `ztd-connector-gateway`, by an upgrade from its committed file with the install-time values file (the one the zone window's runbook uses; zone B's window copy of its file is the fallback if that run fails; above, "How the values given at install reach the installer"), which keeps the A → B ingress block (the release takes no earlier values: a file without it would remove the ingress), with every install-time value of the release given again: the material, `ingress.sourceRanges` while not committed, zone B's own `ingress.service.loadBalancerIP`. The install-time values file turns the egress on explicitly, since the committed file keeps it off: `egress.enabled: true`, and as `egress.peer.address` zone A's ingress address recorded at S3; nothing else changes | zone A's egress pods and zone B's ingress pods unchanged (same UIDs, same generation), zone B's ingress Service the same object with the same `status.loadBalancer.ingress` address, A → B still answered; the release ready |
 | S11 | zone B's `ztd-connector-gateway` in the channel mode, after its attested egress, never before (touches no live path) | the release ready |
 | S12 | the B → A channel, from zone B's stand-in caller `ztd-backend` through `ztd-connector-gateway` to its attested egress (the stand-in has no lane of its own into the channel) | for each zone A ingress pod, an `established` record whose binding matches one of zone B's egress, both `mutual_attestation`, TLS 1.3; then Gate 2 |
 | S13 | A → B end to end; B → A from `ztd-backend`, through `ztd-connector-gateway`, through every zone A node; A → B again; then, at zone A's entry, one call presenting a certificate of the same CA whose name is not on the list | each B → A call answered **502** by `ztd-participant`, with zone A's guard recording the same request as `denied` / `TOK-MISSING` (zone A has no Connector, so the call carries no token), and zone A's entry recording an `allowed` decision naming zone B's zone gateway, the zone gateway's record with `tls` `TLSv1.3`; a 503 `TOKEN_SESSION_NOT_READY`, a 503 `CHAN-TRUST-UNREACHABLE` (the entry cannot read or verify the list), or no guard decision, fails it; the unlisted certificate is refused **403** `CHAN-ZONE-UNKNOWN` with a `denied` decision. Zone A's allow list is not switched off while B → A traffic can reach its entry: to stop the direction, disable zone B's egress role by an upgrade |
@@ -882,6 +929,9 @@ an acceptance scenario, not by eye.
 
 ## Operations
 
+- **A maintenance window on both zones** (SPIRE, Istio, Argo CD's TLS 1.3 floor, TRAIN, then the
+  gateways' S0 to S6) follows [The zone window](zone-window.md), which orders the steps, gives for
+  each the command, check and rollback the repository states, and lists what it leaves open.
 - **Logs, metrics and traces** are collected in the zone by the OpenTelemetry Collector and sent to
   the demonstrator cluster. Metrics and traces are read through the Prometheus and Jaeger interfaces;
   the logs are written to one file per zone (`/var/lib/ztd-logs/<zone>.jsonl` on the volume

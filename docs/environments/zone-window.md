@@ -1,0 +1,1029 @@
+# The zone window — zone A and zone B
+
+One maintenance window on the two OSC zones ([T-Systems OSC](osc.md)): SPIRE, Istio, Argo CD's
+TLS 1.3 floor and a read of the new gateway measurements in TRAIN, and only then the gateways (S0 to
+S6 of [B → A on the zones](osc.md#b-a-on-the-zones)). This page is a procedure. It records nothing as
+done on the clusters, apart from the facts it marks as read from the zones on 9 December 2026 and what
+it marks as the team's findings of 9 December 2026.
+
+The order of the five steps below is the order of this window. Where `osc.md` or another page of
+the repository orders a step differently, or gives no order, the step says so.
+
+Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026.
+A sentence that rests on one of them says so ("decision of 9 December 2026"); it is the project's
+decision for this window, not a statement of the repository, unless the sentence also cites the
+repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026".
+What the team reported on that day is marked "the team's findings of 9 December 2026": what it read
+from the zones (at the UTC time given, where one is given), and also a local render, a proposed
+command, the command of a check and a forecast; neither a statement of the repository nor something
+this page ran.
+The SPIRE step follows a kind proof prepared for this window and not in this page's tree at `cd082cda`;
+what rests on it is marked "the kind proof", is shown on kind only, and cites its files, which are not
+in this page's tree until it lands.
+Every point that is still open is collected in [Not stated in the repository](#not-stated-in-the-repository).
+
+Each step has four parts: **Precondition**, **Command**, **Check** and **Rollback**. A part that neither
+the repository, a decision, the team's findings nor the kind proof gives reads "not stated in the
+repository".
+
+## Before the window
+
+You need:
+
+- the merged commit the window runs from, checked out. Every pin on this page is read from it. The
+  page was checked against `cd082cda`. The decision of 9 December 2026 asked for a commit that sets
+  `estserver.install`, `cmcd.install` and `atlsGateway.install` to `true` in both zone files. At
+  `cd082cda` both zone files set the first two: `estserver.install` and `cmcd.install` are `true`, with
+  the names of the objects the installer's step `attestation-material` writes in `ztd-mgmt`
+  (`metadataConfigMap: attestation-metadata`, `tlsSecret: estserver-tls`, `materialSecret:
+  cmcd-material`; the comment on `estserver` in each file). `atlsGateway.install` stays `false` in
+  both: "the gateway is installed in the zone window" from a copy of the file kept outside the
+  repository (the comment on `atlsGateway` in each file). The runbook uses an install-time values
+  file over the committed file to install it, the copy being the fallback if that run fails (see the
+  install values below). From a committed file alone the installer
+  refuses `ztd-atls-gateway` as an unknown release (`install.sh`, `unknown release`);
+- the tools of [Before you start](osc.md#before-you-start): Helm v4.3.0, kubectl, `jq`, `curl`,
+  `openssl`, `python3` with PyYAML, istioctl 1.31.5 and the `cilium` CLI. `install.sh` also needs
+  `sha256sum` or `shasum`, and Go to deliver attestation material (its header).
+  `scripts/train-resolve/zone-read.sh` needs kubectl, go, jq, curl and openssl (its header);
+- the kube contexts `zerotrust-a` and `zerotrust-b`. Decision of 9 December 2026: every run of
+  `scripts/install-zone/install.sh` has `KUBE_CONTEXT` and `ZONE_VALUES` exported. Without them the
+  installer targets the kind zone: `ZONE_VALUES` defaults to `deployment/helm/ztd/ci/values.yaml` ("the
+  kind zone") and `KUBE_CONTEXT` to `kind-ztd` (the header of `install.sh` and its lines 223 and 224;
+  the table in `scripts/install-zone/README.md`, "Usage"). The export does not reach
+  `scripts/argocd/install.sh` or the bare `kubectl` lines of this page: they act on kubectl's current
+  context. The gateway's installs (S2, S3, the upgrade that pins zone A's ingress address right after
+  S3, and S10) cannot run from the committed zone file alone, which keeps `atlsGateway.install: false`:
+  the runbook uses `ZONE_VALUES` for the committed file and `ZONE_VALUES_EXTRA` for an install-time
+  values file (see the install values below); the window's copy of the zone file in
+  `ZONE_VALUES` is the fallback if that run fails;
+- each zone's signed attestation material, signed before S0 from a commit that carries the gateway's
+  pinned digest and its measurements ([osc.md](osc.md#b-a-on-the-zones), the paragraph on the
+  atls-gateway image; [Attestation provisioning](../attestation-provisioning.md#delivery-to-a-zone)),
+  verified and delivered at S0 with `ATTESTATION_MATERIAL` and `ATTESTATION_CA` (decision of 9 December
+  2026; both are variables of `install.sh`, whose `ATTESTATION_CA` defaults to
+  `docs/contracts/keys/interim-metadata-ca.crt`). The same `ATTESTATION_CA` is given again at the
+  gateway's installs, S2 and S3: unless the zone file gives `atlsGateway.values.attestation.metadataCaCert`,
+  the installer gives the gateway that certificate too ("give the same value on every later install of
+  the gateway", the header of `install.sh`);
+- the signed proxy runtime for `ztd-m3-b`. At `cd082cda` `zone-b.yaml` pins it in
+  `mesh.namespaceProxyImages.ztd-m3-b`: `proxy-runtime@sha256:7686c8cb78cf18fb0ddaacd5525aaa8bfda60db78dc42b34c59cdec31d2a2910`,
+  "the candidate build of commit 01036c16 (its revision label), built and signed with the interim key
+  by the Release workflow's run on that commit (tag candidate-01036c162fe7), a single linux/amd64 image
+  on Istio proxyv2 1.31.5 with the glibc and D-Bus security updates of deployment/docker/proxy-runtime",
+  which "replaces the 1.31.4 runtime of 4 December" (`proxy-runtime@sha256:9ea7d6ae…`). The decision of
+  9 December 2026 named the Release run of `5ddffe84`; `01036c16` contains that commit. The pin is a
+  statement of the file, not of the zone: "The pin does not make the injector write it: the injector's
+  manual change and the namespace's restart are steps on the zone" (the comment on
+  `mesh.namespaceProxyImages` in `zone-b.yaml`; step 2 below);
+- the install values of S1 to S3: the gateways' TLS Secret, the CAs, the addresses and the source ranges
+  (decision of 9 December 2026), with the certificates of the new channel CAs (see
+  [The channel CAs swap](#the-channel-cas-swap)). The runbook uses the install-time values file
+  `ZONE_VALUES_EXTRA` (`scripts/install-zone/README.md`, "Install-time values") to give them to the
+  installer at every gateway install of the window (S2 on zone B, S3 on zone A, the
+  upgrade that pins zone A's address right after S3, S10); the window-only copy of the zone file
+  ([osc.md](osc.md#the-attested-channel-between-the-zones), "How the values given at install reach
+  the installer") is the fallback if that run fails. The comment on `atlsGateway` in both zone files
+  still calls the choice "not decided yet". Both are described at
+  [step 5](#5-the-gateways-s0-to-s6);
+- for step 1, the kubeconfig of each zone for `docs/evidences/bdd-mesh-zones-2026-11-24/readback.sh`,
+  which reads `KUBECONFIG`, not `KUBE_CONTEXT`, and needs bash 4 or later and OpenSSL 3 (its header);
+  and the kind proof of the SPIRE upgrade, prepared for this window and not in the tree at `cd082cda`
+  ([Evidence: the kind proof, pending merge](#evidence-the-kind-proof-pending-merge));
+- the read-only look at both zones and the server-side dry run that `osc.md` asks for before the
+  gateways ([B → A on the zones](osc.md#b-a-on-the-zones), "Every step runs with the operator's
+  go-ahead").
+
+## The order
+
+| # | Step | Zones | Order between the zones |
+|---|---|---|---|
+| 1 | [SPIRE, CRDs first](#1-spire-crds-first): the procedure of the kind proof, pending merge | A and B | zone A first (decision of 9 December 2026) |
+| 2 | [Istio 1.31.5](#2-istio-1315) | A and B | zone A first (decision of 9 December 2026) |
+| 3 | [Argo CD again, for the TLS 1.3 floor](#3-argo-cd-again-for-the-tls-13-floor) | A and B | zone A first (decision of 9 December 2026) |
+| 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | not stated in the repository |
+| 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so |
+| — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
+| — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | before the new TSPA image (decision of 9 December 2026), in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); no order relative to steps 1 to 5 |
+
+Zone A goes first for steps 1 to 3 because zone B carries the partners' `ztd-m3-b`, TRAIN and the
+TRAIN writer (decision of 9 December 2026). `osc.md` numbers its own steps 1 to 7 for a first install;
+this window is not that sequence. It gives no order for steps 1 to 4 of this page relative to each
+other.
+
+## 1. SPIRE, CRDs first
+
+Chart `spire` 0.30.4 (SPIRE v1.15.5, controller-manager 0.8.0), with chart `spire-crds` 0.6.1 first.
+The pins: `scripts/install-zone/install.sh` (`SPIRE_CRDS_VERSION`, `SPIRE_VERSION`),
+`deployment/helm/values/spire.yaml`, `deployment/helm/values/spire-crds.yaml`,
+`deployment/helm/values/README.md` and [OSS dependencies](../dependencies.md#identity-and-service-mesh).
+Zone A first, then zone B (decision of 9 December 2026).
+
+**From which versions.** Read from the zones on 9 December 2026: on both zones chart `spire` 0.30.2,
+server 1.15.3, controller-manager 0.7.0, the KeyManager `disk` on the PVC `spire-data`, a self-signed
+CA, `ca_ttl` 24h. The pins of the tree at `cd082cda` no longer name those versions. Its history and
+its zone records of 22 November 2026 do. The commit "Make the control planes of a zone refuse TLS below
+1.3" (`9931aedf`) moved the pins from chart `spire` 0.30.2 (SPIRE v1.15.3) and controller-manager 0.7.0.
+The zone records of 22 November 2026 name chart `spire` 0.30.2 or the server 1.15.3
+(`docs/evidences/tenants-zone-a-2026-11-22/before/releases.json`,
+`docs/evidences/guard-zone-a-2026-11-22/install.log`,
+`docs/evidences/dcr-mtls-zone-b-2026-11-22/environment.json`). The reason for the move is in that
+commit and in `spire.yaml`. The chart does not render SPIRE's plain TLS setting
+(`tls_config.min_tls_version`). The option it does render, `requirePQKEM`, needs a post-quantum hybrid
+key exchange, which exists only in TLS 1.3. Before v1.15.4 the server ignores that option on its listener.
+
+**The procedure: the kind proof, pending merge.** The procedure below is the one of a kind proof
+prepared for this window, not in the tree at `cd082cda`: the script `scripts/verify-spire-upgrade/`
+(`verify.sh`, a README and the fixture `fixtures/spire-0.30.2.yaml`) and its record
+`docs/evidences/spire-upgrade-kind-2026-12-09/`. Until it lands these paths do not exist in this
+page's tree, and every citation of them on this page is to the proof's files, marked "the kind proof".
+The proof ran on 9 December 2026 on a commit that does not contain `01036c16`; its
+`scripts/lifecycle.sh`, the SPIRE values and `readback.sh` are the same as at `cd082cda`, and its
+`install.sh` differs from the one at `cd082cda` only by the install-time values file
+(`ZONE_VALUES_EXTRA`), which this step does not set. On kind it upgraded
+chart `spire` 0.30.2 to 0.30.4 and rolled it back, with 45 checks and none failed: the same X.509
+roots, no more and no fewer, the same JWT keys, the same roots in the ConfigMap `spire-bundle`, the same
+active X.509 authority and server volume, and the same registration entries after the upgrade and
+after the rollback; the server's listener refused TLS 1.2 after the upgrade and accepted it again after
+the rollback. Its README states how the CA is kept: the server's PersistentVolumeClaim "holds the CA's
+keys (the chart's disk key manager) and the datastore". That is shown on kind, not on a zone.
+
+**What the check compares.** A decision of 9 December 2026: the trust domain and the continuity of
+the roots, not serial numbers: with `ca_ttl` 24h the serial in the read-back records of 4 December 2026
+is not a usable baseline. The kind proof's rule is stricter: on a zone the roots and the active
+authority "equal those recorded before the upgrade"; "The comparison on a zone is the same: the same
+roots before and after" (its README, "What it does not show"). By this page's reading, with a 24 h CA
+TTL the server prepares and activates a new authority on its own schedule, so a
+rotation between the two reads can change the active authority or add a root, with nothing wrong (a
+zone's bundle "may also hold a prepared or an old authority", the kind proof's README, "What it does
+not show"). So read 1 is taken immediately before the upgrade and read 3 immediately after it.
+
+!!! warning "Never the mesh-identity proof on a zone in service"
+    Do not run `scripts/verify-mesh-identity/verify.sh` on a zone in service as a check of this step.
+    It uninstalls the zone first, which regenerates the SPIRE root CA and every SVID
+    ([osc.md](osc.md#proving-steps-2-to-4-the-mesh-identity-proof)). The kind proof's README
+    prescribes read-only checks on a zone instead. `scripts/install-zone/README.md` ("Pins") says an upgrade reruns the
+    mesh-identity proof; on a zone in service this page does not.
+
+**Precondition.** The commit checked out; `KUBE_CONTEXT` and `ZONE_VALUES` of the zone exported
+(decision of 9 December 2026); the zone's kubeconfig for `readback.sh` (command step 4 below). Zone A:
+
+```bash
+export ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a
+```
+
+Then zone B: `zone-b.yaml` and `zerotrust-b`.
+
+**Command.** Five steps per zone, the kind proof's (its README, "What it does not show", and
+`verify.sh`), zone A first. This page calls them command steps 1 to 5, apart from the window's steps.
+
+**Command step 1. Read 1, immediately before the upgrade.** The roots of the trust bundle as SHA-256
+fingerprints, and the active X.509 authority. The proof reads them with
+`spire-server bundle show -format pem` and `spire-server localauthority x509 show -output json`
+(`verify.sh`, lines 184 and 193), splits the PEM into its certificates and takes the fingerprint of
+each (`roots`, lines 176 to 180), and keeps the authority's `.active.authority_id` (line 194), each
+read in a directory of its own (`snapshot`, lines 182 to 202). The lines below define the functions,
+make a new directory for the zone's reads, print it and take read 1 into it:
+
+```bash
+ss() { [ -n "$KUBE_CONTEXT" ] || { echo "KUBE_CONTEXT is not set: export it as in the Precondition" >&2; return 1; }
+  kubectl --context "$KUBE_CONTEXT" -n spire-system exec spire-server-0 -c spire-server -- /opt/spire/bin/spire-server "$@"; }
+roots() { local d f rc=0; d=$(mktemp -d) || return 1
+  awk -v d="$d" '/BEGIN CERTIFICATE/{n++} n{print > (d "/" n ".pem")}' "$1" || rc=1
+  for f in "$d"/*.pem; do [ -s "$f" ] || continue; openssl x509 -noout -fingerprint -sha256 -in "$f" >>"$d/fingerprints" || rc=1; done
+  [ "$(grep -c = "$d/fingerprints")" = "$(grep -c 'BEGIN CERTIFICATE' "$1")" ] || { echo "not every certificate of $1 was read" >&2; rc=1; }
+  [ "$rc" -eq 0 ] && sed 's/.*=//' "$d/fingerprints" | sort; rm -rf "$d"; return "$rc"; }
+filled() { grep -q '[^[:space:]]' "$1" 2>/dev/null; }
+snapshot() { local d=$READS/$1 rc=0; [ -d "$READS" ] || { echo "READS is not a directory" >&2; return 1; }
+  rm -f "$d/recorded" || return 1
+  [ -n "$KUBE_CONTEXT" ] || { echo "KUBE_CONTEXT is not set: export it as in the Precondition" >&2; return 1; }
+  mkdir -p "$d" && printf '%s\n' "$KUBE_CONTEXT" >"$d/context" || return 1
+  ss bundle show -format pem >"$d/bundle.pem" 2>"$d/bundle.err" || rc=1
+  roots "$d/bundle.pem" >"$d/roots.txt" 2>"$d/roots.err" || rc=1
+  ss localauthority x509 show -output json >"$d/authority.json" 2>"$d/authority.err" || rc=1
+  jq -r '.active.authority_id // .active.authorityId // empty' "$d/authority.json" >"$d/authority.txt" 2>"$d/jq.err" || rc=1
+  if [ "$rc" -eq 0 ] && filled "$d/roots.txt" && filled "$d/authority.txt" && ! grep -qx null "$d/authority.txt"; then
+    touch "$d/recorded"; echo "read $1 recorded in $d"
+  else echo "read $1 failed or came back blank, see $d" >&2; return 1; fi; }
+same() { local n f; for n in "$1" "$2"; do [ -e "$READS/$n/recorded" ] || { echo "read $n is not recorded" >&2; return 1; }
+    for f in context roots.txt authority.txt; do filled "$READS/$n/$f" || { echo "$READS/$n/$f is blank" >&2; return 1; }; done; done
+  cmp -s "$READS/$1/context" "$READS/$2/context" || { echo "reads $1 and $2 come from different contexts" >&2; return 1; }
+  diff "$READS/$1/roots.txt" "$READS/$2/roots.txt" && diff "$READS/$1/authority.txt" "$READS/$2/authority.txt"; }
+READS=$(mktemp -d "${TMPDIR:-/tmp}/spire-reads-$KUBE_CONTEXT.XXXXXX") && echo "the reads of this zone: $READS"
+snapshot 1
+```
+
+`snapshot 1` fails, with a message, when `KUBE_CONTEXT` is not set (then `kubectl` is not called),
+when either `spire-server` command or `jq` failed, when a certificate of the bundle cannot be read or
+the fingerprints differ in number from its certificates, or when either read came back blank (empty, only
+spaces or `null`); the proof checks the outputs before it goes on (lines 405 and 406, "the trust bundle
+and the X.509 CA are recorded"). The errors of the commands are kept in the read's directory
+(`bundle.err`, `roots.err`, `authority.err`, `jq.err`), which the message names. Every file of a read
+is written again on every call, and the file `recorded` is removed first and written only when the
+read passed, so a failed read never leaves an earlier one in its place. Each read also keeps the
+context it was taken from, in the file `context`. `READS` is a new directory per zone and per run,
+under `TMPDIR` or `/tmp`; nothing is written into the checkout. Keep the printed path: read 3 goes
+into the same directory. In a new shell, export `KUBE_CONTEXT` and `ZONE_VALUES` of the zone again as
+in the Precondition, paste the function lines again and set `READS` to that path, without the
+`mktemp` line. Zone B starts again with all the lines, which make a new directory.
+
+Where these lines differ from the proof's: `ss` is its function (line 152), with `KUBE_CONTEXT` for
+the proof's own context, and refuses an unset `KUBE_CONTEXT`. `roots` is its function (lines 176 to
+180), except that it takes its temporary directory from `mktemp -d` and removes it (the proof's is
+under the run's own directory, line 177), and that it fails when `openssl` cannot read a certificate
+or when the fingerprints differ in number from the `BEGIN CERTIFICATE` lines. `snapshot` keeps the proof's
+lines 184, 185, 193 and 194 for these two reads, with the proof's file names in a directory per read
+(the proof's is `$work/<name>`, line 183), and adds the exit codes of the commands, the files
+`recorded`, `context`, `roots.err` and `jq.err`, and a test that a read holds more than blank space;
+like the proof's lines, it has no `&&` between the bundle read and `roots`. On a blank authority id
+these lines are stricter than the proof's: its line 194 writes a line break alone for an id `""`, and
+the test of its lines 301 and 405 is `-s`, a file that is not empty. `same` compares two reads as the
+proof's `compare` does for the roots and the authority (lines 295 and 301, in `compare`, lines 293 to
+307), with `diff` instead of `cmp -s`, so a difference is printed, and refuses when a read has no
+`recorded`, when its `context`, `roots.txt` or `authority.txt` is blank, or when the two reads come
+from different contexts. The proof also records the JWT keys, the roots of the ConfigMap
+`spire-bundle`, the server's volume, the agents and the entries; on a zone its README names the roots
+and the active authority.
+
+**Command step 2. The upgrade**, two installer runs, as the proof runs them (`verify.sh`, lines 428
+and 433):
+
+```bash
+scripts/install-zone/install.sh install spire-crds
+scripts/install-zone/install.sh install spire
+```
+
+On kind, every SPIRE pod was ready on the pinned images 95 s after the upgrade started and the
+agent had re-attested at 96 s; a lane through two proxies, sampled at most 5 s apart, answered 200
+in each of 34 samples, with a caller's SVID valid and chaining to the roots of before, while the
+server was not ready in 5 samples and the agent in 17 (the kind proof's record). How long the
+restart takes on a zone is not stated. `spire-crds` stays at 0.6.1 (`SPIRE_CRDS_VERSION` in
+`install.sh`; the header of `spire-crds.yaml`: "spire-crds 0.6.1 (with spire 0.30.4, SPIRE
+v1.15.5)"); on kind the CRDs kept their generation.
+
+**Command step 3. Read 3, immediately after the upgrade**, with the functions of command step 1 and
+the same `READS`. Read 3 must be equal to read 1 (the kind proof's rule, `verify.sh`, lines 293 to
+307):
+
+```bash
+snapshot 3 && same 1 3
+```
+
+Then the agents: ready on every node (the `spire-agent` line of `readback.sh`, command step 4 of
+this step), and `ss agent list`.
+
+**Command step 4. A read-only check of the mesh**, with the zone's kubeconfig:
+`KUBECONFIG=<zone A's kubeconfig> docs/evidences/bdd-mesh-zones-2026-11-24/readback.sh a`
+(`b` for zone B). The script (its header and lines 6 to 33) needs `KUBECONFIG` and acts on that
+kubeconfig's current context, which it prints on its first line; its argument is only the zone's label in its output; it needs bash 4
+or later, OpenSSL 3, `jq` and `kubectl exec` into the proxies (`pilot-agent request GET`). It prints
+the desired and ready counts of the DaemonSets `istio-cni-node` and `spire-agent`, then one row per
+running pod with an `istio-proxy` container in the namespaces labelled `ztd.facis.io/plane`: its
+SPIFFE ID, the one expected (`spiffe://<trust domain>/ns/<namespace>/sa/<service account>`) and
+whether its certificate verifies against the bundle it reads from the ConfigMap `spire-bundle`. Its
+last line counts the meshed pods read and those with their own SPIFFE ID and verified. It gives no
+verdict of its own; by this page's reading the check passes when the two counts are equal and the
+`spire-agent` counts are equal.
+
+**Command step 5. Rollback**: see **Rollback** below.
+
+**Check.** With release names the installer judges each named release only by its own resources:
+"With release names it installs only those, in plan order, and judges each by its own release"
+(`scripts/install-zone/README.md`, "Usage"), and "the rest of the zone is not judged here" (`install.sh`,
+the end of `install`). It stops with a non-zero exit at the first release that does not reach a ready
+state. The README gives the zone-wide judgement, every pod of the plane and control-plane namespaces
+Ready, only for an `install` without release names, which both committed zone files refuse (see
+[step 2](#zone-a)). For this step it is not stated in the repository.
+The identity-band Jobs that check the server, the trust bundle and the entries belong to `zone-policy`
+([the identity-band checks](../workload-identity.md#the-identity-band-checks)), so they run in step 2,
+not here. The check of this step is reads 1 and 3 equal, the agents, and `readback.sh` (command steps
+3 and 4).
+
+If read 3 differs from read 1, stop. This page's reading, not the kind proof's, then judges whether
+only a rotation of the CA happened between the reads. `openssl x509` reads only the first certificate
+of a file, so each certificate of a read is taken on its own, as `roots` splits them, from
+`$READS/1/bundle.pem` and `$READS/3/bundle.pem`: every root of read 1 whose end date
+(`openssl x509 -noout -enddate`) has not passed is still in read 3, and the subject of every root added
+(`openssl x509 -noout -subject`) names the zone's trust domain, `zone.trustDomain` of the zone file
+(`zone-a.trust.facis.cloud`, `zone-b.trust.facis.cloud`), which the installer sets as the CA's common
+name (`global.spire.caSubject.commonName=zone.trustDomain`, `install.sh plan`). The rule does not use
+the authorities: the proof's files read only the active authority of
+`spire-server localauthority x509 show` (`.active.authority_id`), and what else that command lists is
+not stated in the repository or the proof (see [Not stated in the repository](#not-stated-in-the-repository)).
+
+**Rollback.** A release that does not become Ready is rolled back by the installer's lifecycle step
+([the zone layout](osc.md#2-the-zone-layout)). After a successful upgrade, the kind proof's rollback:
+the two releases in reverse order, `install spire`, then `install spire-crds`, with "the zones'
+installer" (`verify.sh`: the commands at lines 465 and 468 run `$FROM_INSTALL`, which the checks at
+lines 466 and 469 call "the zones' installer", as do the comment at line 350 and the check at line
+357). That installer is not a checkout of an earlier commit: it
+is a copy of the proof's own commit (`git archive HEAD`) in which `SPIRE_VERSION` and `SPIRE_SHA256` of
+`install.sh` are set back to 0.30.2 and its archive's digest, and `deployment/helm/values/spire.yaml` is
+replaced by the fixture (lines 353 to 356). The fixture is `spire.yaml` as it was before `9931aedf`, the
+commit that moved the pins from 0.30.2 to 0.30.4, and the two lines are the ones `9931aedf` replaced;
+`spire-crds` is 0.6.1 on both sides. On kind the root, the JWT key and the active authority stayed, and
+the server accepted TLS 1.2 again: the rollback goes back below the TLS 1.3 floor that `9931aedf` set
+for the SPIRE server. An installer checked out at the commit before `9931aedf` was not run by the
+proof; `install.sh` has changed since `9931aedf` in other lines too
+(`git diff 9931aedf cd082cda -- scripts/install-zone/install.sh`).
+In the window's tree the fixture's content is `git show 9931aedf^:deployment/helm/values/spire.yaml`, and
+the two lines are `SPIRE_VERSION` and `SPIRE_SHA256` of `git show 9931aedf^:scripts/install-zone/install.sh`.
+A command that builds that installer for a zone is not stated in the repository or the proof: the
+proof builds its copy inside its own run (lines 353 to 356), with the umbrella's dependencies built in
+the copy from its `Chart.lock` (lines 359 to 364).
+
+### Evidence: the kind proof, pending merge
+
+The kind proof of this upgrade (chart `spire` 0.30.2 with SPIRE 1.15.3 and controller-manager 0.7.0 to
+0.30.4 with 1.15.5 and 0.8.0, and back): `scripts/verify-spire-upgrade/` and its record
+`docs/evidences/spire-upgrade-kind-2026-12-09/` (`README.md`, `evidence.md`, `environment.json`,
+`samples.tsv`), run on 9 December 2026 from 11:48 to 11:58 UTC. Not in the tree at `cd082cda`; linked here
+once it lands. Its own limits (the record's README, "Limits"):
+
+- **One worker.** The cluster runs one agent, so "the run does not isolate an agent of v1.15.3 talking
+  to a server that requires a post-quantum key exchange".
+- **A young CA.** The kind CA is minutes old and has no prepared or old authority; a zone's bundle may
+  hold one from its own rotations, which the 24 h CA TTL drives.
+- **The server log.** "An empty excerpt does not show that no handshake failed: the probes' own
+  refused handshakes do not appear in it either."
+- **Expiry and handshakes.** With a 4 h SVID TTL nothing can expire within the run, so the validity
+  part of the gap check cannot fail. A lane call may ride a connection opened before the upgrade, and
+  the callee's SVID is not sampled: the run does not show "a new mutual TLS handshake made with
+  renewed SVIDs on both sides".
+- **Not a zone.** "kind proves neither the provider's storage nor its network."
+
+## 2. Istio 1.31.5
+
+Charts `base`, `istiod` and `cni` 1.31.5 and the injected `proxyv2` at
+`sha256:3a859d99…` (`deployment/helm/values/istiod.yaml`, `global.proxy.image` and
+`global.proxy_init.image`, mirrored in `deployment/helm/zone-policy/values.yaml`,
+`proxySocketPolicy.proxyImage`). The security floor is ISTIO-SECURITY-2026-010
+([OSS dependencies](../dependencies.md#identity-and-service-mesh)). `osc.md` gives the versions only;
+the procedure is in `scripts/install-zone/README.md`, "Upgrading a zone in place". Zone A first, then
+zone B (decision of 9 December 2026).
+
+Approved by the project lead on 9 December 2026: the zones stay on Istio 1.31.4 until this window,
+with GHSA-r567-vfff-9c27 open on them until then. It is the advisory of ISTIO-SECURITY-2026-010 that
+`docs/dependencies.md` ("Security floor") names as the one that applies to the zones: "Before 1.31.5,
+any workload with a mesh identity could stop istiod through port 15012".
+
+### Zone A
+
+**Precondition.** Step 1 done on the zone.
+
+**Command.** The installer, with the four Istio releases named, then `roll-proxies.sh`, which restarts
+the workloads whose proxy runs another `proxyv2` image:
+
+```bash
+export ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a
+scripts/install-zone/install.sh install istio-base istiod istio-cni zone-policy
+scripts/install-zone/roll-proxies.sh
+```
+
+The README's own block ("Upgrading a zone in place") is
+`KUBE_CONTEXT=<context> scripts/install-zone/install.sh install`, without `ZONE_VALUES` and without
+release names. Without `ZONE_VALUES` the installer reads the kind zone's file (see
+[Before the window](#before-the-window)), so export it. Naming the releases is a choice of this page,
+not of the README. Without names, from either committed zone file, `install` is refused before
+anything is rendered or installed: it includes `otel-node` and `otel-gateway`, and both files leave
+`telemetryExport.entry.address` and `telemetryExport.revocationStatusListUrl` empty
+([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files: "An
+install naming no release is refused while this file leaves the telemetry facts empty"). The README's
+own block, given a zone's `ZONE_VALUES`, is therefore refused on zone A and zone B. Once a file states those facts, an
+`install` without names upgrades every release of the zone's plan, not only the four the README names
+("The installer upgrades `istio-base`, `istiod`, `istio-cni` and `zone-policy` in order"), and stops at
+the first release whose precondition is not in the zone (osc.md, the same section). `install.sh plan`,
+with the same `ZONE_VALUES`, lists the plan without touching a cluster. At `cd082cda` it lists 16 for
+zone A: `ztd`, `spire-crds`, `spire`, the four above, `ztd-openbao`, `otel-node`, `otel-gateway`,
+`ztd-guard`, `ztd-estserver`, `ztd-cmcd`, `ztd-tcr`, `ztd-tenant-tenant-a` and `ztd-tenant-tenant-b`;
+and 13 for zone B: the same without `ztd-guard` and the two tenants. A run that names its releases,
+as every installer run of this page does, and names neither `otel-node` nor `otel-gateway`, skips
+the telemetry check (osc.md, the same section).
+Among the 16 of zone A is `ztd-guard`, of which the record of 4 December 2026 says: "`install.sh install ztd-guard`
+with the repository's guard chart (which probes `/readyz`) is not a path to zone A's guard"
+([rc2-zone-rollout-2026-12-04](../evidences/rc2-zone-rollout-2026-12-04/README.md), "Repository").
+That is the reason for the narrower list. `zone-a.yaml` also says, of the verification service's
+OpenBao role and key added on 9 December 2026, that "a change to the block stops the bootstrap until an
+administrator has applied it" and that "the next upgrade of ztd-openbao waits for that step, taken in
+zone A's window" (the comment on `openbaoKubernetesAuth`). The repository therefore places the step in
+zone A's window. The order is the upgrade first: the upgrade of `ztd-openbao` runs, and its bootstrap
+Job stops with "the Kubernetes auth configuration is not applied to this store"; an administrator then
+applies the bodies of the ConfigMap `ztd-openbao-bootstrap-kubernetes-auth` that the release renders, and
+writes the hash the failed Job names into the Secret's `kubernetes-auth` key, once all of it is applied
+([Kubernetes auth](../secrets.md#kubernetes-auth), "A store configured earlier";
+[Verification service, Zone A](../verification-service.md#zone-a), "OpenBao"). This page does not include that upgrade or that step; who runs the step, and where in this
+window, is not stated in the repository.
+
+An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` while
+`roll-proxies.sh` waits, behind the README's check that the current context is the zone.
+
+**Check.** With release names, the installer judges each named release only by its own resources
+(`scripts/install-zone/README.md`, "Usage"). The README gives the zone-wide judgement, every pod in the
+plane and control-plane namespaces Ready, only for a run without names. For this step it is not
+stated in the repository. `roll-proxies.sh` exits 0 only when no running container in the cluster
+runs a `proxyv2` image other than `proxySocketPolicy.proxyImage`. It names every pod left on another
+image (bare pods and Job pods are not restarted). The installer's `zone-policy` step runs the
+identity-band Jobs.
+
+**Rollback.** Rerun the installer from the previous commit, then `roll-proxies.sh` from the same
+commit. The README reruns `install` without names; this page names the same four releases, for the
+reason above. A rollback below the security floor reopens the advisories that set it. Prefer the rerun
+to a `helm rollback` of `istiod`, which can also bring back TLS 1.2 on ports 15012 and 15017
+(`scripts/install-zone/README.md`, "Rollback").
+
+### Zone B and `ztd-m3-b`
+
+`ztd-m3-b` runs the project's proxy runtime, not `proxyv2` (`mesh.namespaceProxyImages` in
+`zone-b.yaml`). In this window it moves to the signed runtime that `zone-b.yaml` pins at `cd082cda`,
+the candidate build of `01036c16` on proxyv2 1.31.5 with the glibc and D-Bus updates (see
+[Before the window](#before-the-window)). The file says the pin alone changes nothing on the zone:
+"the injector's manual change and the namespace's restart are steps on the zone". The README orders
+them: the manual change is rebuilt on the new release's template "at once" after the `istiod` upgrade
+(its step 3), then `install.sh install istio-cni` and `install.sh install zone-policy`, "with the zone
+file's `mesh.namespaceProxyImages` naming the image the injector now writes there" (step 4), then the
+namespace's restart (step 5) ("A namespace with its own proxy runtime"). Between the `istiod` step and
+the `zone-policy` step a plane pod created in that interval "is refused with a `FailedCreate` event"
+and retried by its controller; "such a pod can stay missing for a minute or two after that step"
+(the README, "Short admission refusals"). The README states why it should not stay behind: a namespace
+left on the previous runtime keeps Envoy's c-ares 1.34.6, before the 14 c-ares advisories fixed in
+1.34.7 and 1.34.9, three of them High; "Whether Envoy reaches the affected code is not established"
+(`scripts/install-zone/README.md`, "A namespace with its own proxy runtime"). The tree names c-ares
+there only, not in `docs/dependencies.md`.
+
+**Precondition.** Step 1 done on the zone, and step 2 on zone A. The new runtime signed, and
+`zone-b.yaml` naming it in `mesh.namespaceProxyImages.ztd-m3-b` (the case at `cd082cda`, see
+[Before the window](#before-the-window)). Zone B's `KUBE_CONTEXT` and `ZONE_VALUES` exported (decision of
+9 December 2026):
+
+```bash
+export ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml KUBE_CONTEXT=zerotrust-b
+```
+
+**Command.** Release by release, the README's five steps ("A namespace with its own proxy runtime"),
+with the command lines of the decision of 9 December 2026 for the injector:
+
+**Command step 1.** Save the injector's ConfigMap with its managed fields:
+`kubectl -n istio-system get configmap istio-sidecar-injector -o yaml --show-managed-fields`.
+
+**Command step 2.** `install.sh install istio-base`. Then the injector, by the decision's command lines: render
+`istiod`'s values and dry-run its upgrade on the server.
+
+```bash
+export RENDER_DIR=$(mktemp -d); scripts/install-zone/install.sh render istiod
+chart="${INSTALL_ZONE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone}/istio-1.31.5/istio-control/istio-discovery"
+helm --kube-context "$KUBE_CONTEXT" upgrade istiod "$chart" --namespace istio-system -f "$RENDER_DIR/istiod.values.yaml" --dry-run=server
+```
+
+If the dry run shows no conflict, the README's own step applies: `install.sh install istiod`. If the
+only conflict is `.data.config` of `istio-sidecar-injector`, the same upgrade without
+`--dry-run=server`:
+
+```bash
+helm --kube-context "$KUBE_CONTEXT" upgrade istiod "$chart" --namespace istio-system -f "$RENDER_DIR/istiod.values.yaml" \
+  --force-conflicts --rollback-on-failure --wait=watcher --timeout 10m
+```
+
+Any other conflict stops the step: the decision covers that one conflict only. These match `install.sh` as written: `render` writes `<release>.values.yaml` into `RENDER_DIR`, the
+cache is `INSTALL_ZONE_CACHE`, else `${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone`, and the
+`istiod` chart is `istio-control/istio-discovery` of the archive unpacked as
+`istio-$ISTIO_VERSION`, 1.31.5. The installer's own upgrade (`scripts/lifecycle.sh`) also passes
+`--install`, and reaches the zone through a kubeconfig holding only `KUBE_CONTEXT` instead of
+`--kube-context`. With `RENDER_DIR` still exported, the later `install` runs of this step write
+their renderings into the same directory. The README: "The manual change holds `.data.config` under
+another field manager, so the `istiod` upgrade can stop on a conflict there. The installer has no
+option to take that field over: only after a server-side dry run shows it is the only conflict, run
+that one `helm upgrade` by hand with the pinned `istiod` chart of the release archive (the
+installer's cache, `INSTALL_ZONE_CACHE`), the values `install.sh render istiod` writes
+(`RENDER_DIR`) and `--force-conflicts` added, keeping the installer's other flags
+(`scripts/lifecycle.sh`): `--namespace istio-system --rollback-on-failure --wait=watcher --timeout
+10m`". The README gives no full command line for the dry run or the manual upgrade; the lines above
+are the decision's. If the release does
+not become Ready, it is rolled back, "and Helm passes `--force-conflicts` to that rollback too, so
+the injector ConfigMap holds the previous release's template without the manual change: apply the
+saved ConfigMap's `.data` at once".
+
+**Command step 3.** At once, rebuild the `ztd-m3-b` override on the new release's template (the injector ConfigMap
+`istio-sidecar-injector` in the manifest `install.sh render istiod` writes, `$RENDER_DIR/istiod.yaml`,
+the whole rendered `istiod`) with the namespace's image, and apply it. Do not put the saved ConfigMap
+back.
+
+**Command step 4.** `install.sh install istio-cni`, then `install.sh install zone-policy`, with the zone file's
+`mesh.namespaceProxyImages` naming the image the injector now writes there.
+
+**Command step 5.** `scripts/install-zone/roll-proxies.sh`. It looks only for `proxyv2` images, so it neither restarts
+`ztd-m3-b`'s workloads nor reports their proxies. Restart that namespace's Deployments and
+StatefulSets by hand (`kubectl -n <namespace> rollout restart`, then `rollout status`), a database
+first.
+
+The `kubectl` lines of command steps 1 and 5 are the README's, and like the README's they carry no
+`--context`. They act on kubectl's current context, so check that it is `zerotrust-b` first, as the
+README checks it before `unseal.sh` (`kubectl config current-context`).
+
+The injector and `mesh.namespaceProxyImages` must name the same image: `zone-policy` admits only that
+image in `ztd-m3-b`, and refuses new pods there while the injector writes another.
+
+**Check.** The installer, run here with release names, judges each release only by its own resources
+(`scripts/install-zone/README.md`, "Usage"). The zone-wide judgement of a run without names does not
+happen on zone B in this step. The manual upgrade is judged by Helm's own wait (`--wait=watcher`).
+`roll-proxies.sh` as for zone A, for every namespace but `ztd-m3-b`. For `ztd-m3-b` the
+repository has no single command; it says to "check that every proxy there runs the namespace's
+image". Compare the image of the `istio-proxy` and `istio-validation` init containers of every pod in
+`ztd-m3-b` with `mesh.namespaceProxyImages.ztd-m3-b` in `zone-b.yaml`, and of every other meshed pod
+with `proxySocketPolicy.proxyImage` in `deployment/helm/zone-policy/values.yaml`.
+
+**Rollback.** If the manual `helm upgrade` of command step 2 fails, Helm rolls it back with
+`--force-conflicts`. Apply the saved ConfigMap's `.data` at once (the README). After `helm rollback`
+of `istiod`, apply the saved ConfigMap's `.data`, then roll back `istio-cni` and `zone-policy` and
+restart the namespace's workloads again (the README). The general rollback of zone A applies to the
+other releases.
+
+## 3. Argo CD again, for the TLS 1.3 floor
+
+The API server and the repo server accept TLS 1.3 only (`configs.params`,
+`server.tls.minversion` and `reposerver.tls.minversion` in `deployment/argocd/argocd-values.yaml`).
+An Argo CD installed before the setting takes it when the installer is run again
+([osc.md, step 5](osc.md#5-admission-control); `deployment/argocd/README.md`, "TLS"). Zone A first, then
+zone B (decision of 9 December 2026).
+
+**Precondition.** The zone's Argo CD installed. `scripts/argocd/install.sh` acts on kubectl's
+**current context**; it takes no `KUBE_CONTEXT`. The repository gives no command that sets it.
+
+**Command.** As `osc.md` gives it for the two OSC clusters, with the values each zone's Argo CD runs
+with, read from both zones on 9 December 2026 and kept for this rerun (decision of 9 December 2026):
+
+```bash
+BIN=<dir> TRUST_REPOSITORY=ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator CILIUM=1 \
+REPO_URL=<fork URL> REVISION=feat/admission-gitops \
+NAMESPACE_LABELS=apiserver-proxy.networking.gardener.cloud/inject=disable \
+scripts/argocd/install.sh
+```
+
+`<fork URL>` is the repository the zone's Argo CD already follows, read on each zone without changing
+it from the parent Application that `scripts/argocd/install.sh` creates, `ztd-admission` in `argocd`,
+whose single source carries it:
+`kubectl --context zerotrust-a -n argocd get application ztd-admission -o jsonpath='{.spec.source.repoURL}'`
+(zone B: `zerotrust-b`).
+
+No `POLICY_REPOSITORY`: both zones read the admission policy from Git (read from the zones on
+9 December 2026). The team's findings of 9 December 2026, 11:42 UTC: on both zones the four
+Applications follow the fork's branch `feat/admission-gitops` (commit `1c9eea7c`), with no package and
+no puller, and are `Synced/Healthy`. Without `REPO_URL` and `REVISION` the script follows
+`https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator.git` at `main` (its header); the team's
+findings add that such a run moves a zone to upstream `main` with the rules byte-identical, the chart
+rendering the same 4 objects, and that pointing the zones at the candidate would change one rule:
+`allowed-repositories` gains `allowedDigests`, empty by default.
+
+A run without `POLICY_REPOSITORY` does not send a zone that reads the policy package back to Git. The
+installer first reads what the zone has, the package repository on the parent Application
+`ztd-admission` and the release `policy-puller`; when either is there it refuses the run before it
+changes anything (exit 2). Its message names the repository when the parent Application carries one,
+and says "(policy puller installed)" when the release is there. `BACK_TO_GIT=1`, without `POLICY_REPOSITORY`, sends
+the zone back to Git: the puller, the repository and its lane go (`scripts/argocd/install.sh`, its
+header and lines 86 to 95 and 214 to 219; `deployment/argocd/README.md`, "Policy from the registry";
+[osc.md, step 5](osc.md#5-admission-control)). Once the puller is installed, every run therefore gives
+`POLICY_REPOSITORY` and `PULLER_IMAGE` again. With no package and no puller on either zone (the team's
+findings above), the command above is not refused. The
+`TRUST_REPOSITORY` above is the one of `admissionProvider.trust.repositories` in both zone files; the
+script stops when it is not among the provider's (its header).
+
+**Check.** The installer refuses a render whose two minimums are not 1.3, then ends with every
+Application `Synced/Healthy` and one `argocd_app_info` series with `sync_status="Synced"` per
+Application ([osc.md, step 5](osc.md#5-admission-control)). On the zone, the rows `argocd-server`
+and `argocd-repo-server` of `scripts/verify-tls-endpoints/verify.sh` probe the two listeners:
+
+```bash
+KUBE_CONTEXT=zerotrust-a ZTD_CONFIRM_CLUSTER=zerotrust-a scripts/verify-tls-endpoints/verify.sh
+```
+
+(zone B: `zerotrust-b` for both.)
+
+An endpoint passes when TLS 1.3 is accepted and every older version is refused. On a zone, every
+endpoint that the list (`scripts/verify-tls-endpoints/endpoints.yaml`) names for that zone counts,
+because `NOT_INSTALLED` is for kind only. A listed Service that is missing fails its row, and so does a
+Service with no ready pod on the listed port (`verify.sh`). At step 3 these rows cannot pass yet,
+because the steps that install their Services come later:
+
+- both zones: `estserver` (`ztd-mgmt/estserver`), installed at S0;
+- zone A: `attested-ingress-a` (`ztd-data/ztd-atls-gateway-ingress`), zone A's attested gateway,
+  installed at S3 ("if a zone fact is missing on the day: the egress only, and S3b adds the ingress
+  later", `osc.md`). Also `zone-entry-a` (`ztd-data/ztd-edge`), zone A's entry, installed at S9, after
+  this window;
+- zone B: `attested-ingress-b` (`ztd-m3-b/ztd-atls-gateway-ingress`), installed at S1 to S2. Also
+  `zone-entry-b` (`ztd-m3-b/ztd-edge`, port 8443): while `ztd-edge` is direct, its Service has only
+  port 443, and port 8443 exists only with `ingress.behindChannel` ([The attested channel between the
+  zones](osc.md#the-attested-channel-between-the-zones), steps 3 and 5). It is set at the cutover, S6.
+
+So an exit status 0 is not expected at step 3 on either zone. Whether the other rows pass is not
+stated in the repository. The check of this step is the two rows `argocd-server` and
+`argocd-repo-server` in the run's record (`evidence.md` and `endpoints.json` in its run directory, per
+the header of `verify.sh`). The same run's rows `spire-server`, `spire-controller-manager-webhook`,
+`istiod-xds` and `istiod-webhook` probe the listeners of steps 1 and 2. Read them the same way.
+
+**Rollback.** Not stated in the repository.
+
+## 4. TRAIN: verify the new gateway measurements
+
+Both zones pin one gateway image (`atlsGateway.values.image` in both zone files), so both records
+under `deployment/train/measurements/trust.facis.cloud/` (`zone-a/atls-gateway.json`,
+`zone-b/atls-gateway.json`) carry one value. `osc.md` asks for the records to be published in TRAIN
+before S1. Read from the zones on 9 December 2026: the new gateway measurements are already published in
+TRAIN. Publishing is therefore not an action of this window; the window verifies them with `zone-read.sh` on
+both zones (decision of 9 December 2026), before S0 in this page's order.
+
+Background, for a failed read. The writer (`deployment/helm/train-writer`, namespace `ztd-train-writer`,
+`trainWriter` in `zone-b.yaml`) applies the commits of `upstream.repo` at `upstream.branch`, at its
+next pass (`pollSeconds`, 60 by default); the chart's
+default branch is `main`, and the repository is given at install. Read from the zones on 9 December
+2026: zone B's writer follows the Fune5tiAtlas fork, branch `candidate/dec-integration`. Its log holds, for each commit it applies, a receipt `RECEIPT_JSON=` with
+the outcome of each record (`published`, `pruned`, `removed`); a refused record gets a `failure` receipt and
+**blocks** the framework: nothing later is applied until a commit changes the file or a record
+(`scripts/train-writer/README.md`). The same README describes the rollout form of a record
+(`<component>.previous.json` beside the new one, both values accepted until it is deleted); whether
+the published records use it is not stated.
+
+**Precondition.** The window's commit checked out: `zone-read.sh` expects the records it carries, and
+the framework's trust-list file `deployment/train/trust-lists/trust.facis.cloud.json`, whose `zones`
+declare zone `a` as `zone-a.trust.facis.cloud` and zone `b` as `zone-b.trust.facis.cloud`. A context
+"that may read the kube-system namespace and the mesh configuration" (the header of `zone-read.sh`).
+
+**Command.** In each zone, the read:
+
+```bash
+KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>
+KUBE_CONTEXT=zerotrust-b ZONE=b scripts/train-resolve/zone-read.sh --out <dir>
+```
+
+The order between the two zones is not stated in the repository. The repository also has
+`scripts/train-resolve/trust-zone-read.sh`, which runs `zone-read.sh` on zone A and on zone B under one
+run identifier, each with its own kubeconfig (`ZONE_A_KUBECONFIG`, `ZONE_B_KUBECONFIG`, its header),
+and checks that the two records are this run's and come from two clusters
+(`scripts/train-resolve/README.md`).
+This page keeps the two reads of the decision.
+
+At `cd082cda`, `zone-read.sh` runs 8 checks: first that the cluster of the context is the zone, that
+is, the trust domain of the cluster's mesh configuration is the domain the trust-list
+file declares for the zone; then the seven cases: accepted, the second answer from the verifier's cache,
+mismatch, no measurement, unpublished, a zone the framework does not declare, and a zone of another
+domain (`outside-framework`). The cluster check and the last case were added after `01036c16`. It
+refuses to start when the peer's gateway identity is not in the domain declared for the peer zone,
+and removes the three record files of an earlier run from `--out` before it reads (its header).
+
+The team's findings of 9 December 2026: this read ran at 10:13 UTC from the candidate `00ea0f16` on both
+zones, 6 checks of 6 passed on each, with the new measurement
+`bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6` (the value of both records under
+`deployment/train/measurements/trust.facis.cloud/`); both resolvers report `did:web:connector-a` and
+`did:web:connector-b` as active services with `didVerified` and `vcVerified` true, and the public list
+has 4 entries. That read was of the script before the cluster check and the outside-framework case:
+the script changed after `01036c16`, the two records did not. The latest record of `zone-read.sh`
+under `docs/evidences/` is
+[the trust relationship read on both zones, 9 December 2026](../evidences/bdd-zt-003-2026-12-09/README.md):
+`trust-zone-read.sh` at `2377a39c`, from 12:46:21 to 12:46:44 UTC, "zone A 8 of 8 checks, zone B 8 of 8,
+and the two records come from two clusters". The record states that the two scripts "were corrected
+afterwards for what happens when a run fails" and that "what a passing run asks and writes is
+unchanged". The earlier records are those of
+[zone A, 8 December 2026](../evidences/train-read-zone-a-2026-12-08/README.md) and
+[zone B, 5 December 2026](../evidences/train-read-zone-b-2026-12-05/README.md).
+
+**Check.**
+
+- `zone-read.sh` in both zones: one PASS line per check in `verdict.txt`, 8 at `cd082cda`, exit status
+  0 (the number of failed checks; 1 when the run could not start, 64 for a wrong call, its header). It
+  asks with the DID configuration check required (`-require-did-verified`).
+- No wait before the read. The wait of 300 s the request for this window had asked for covered a
+  publication made in the window, which is no longer part of it. The verifier caches a resolution for
+  300 s ([The cache and the window](../train-resolve.md#the-cache-and-the-window)), but `zone-read.sh`
+  starts a fresh verifier for every case, so no case answers from an earlier cache; the zone's
+  resolver keeps a trust list for `cacheTimeout` (`deployment/helm/tcr`, 1 minute by default), which
+  the publication before the window has outlasted.
+- The trust list's credential is signed anew only by a publication, at least every 30 days with `P30D`
+  ([Our TSPA image](../tspa-publish-api.md#11-our-tspa-image-2026-11-21), "Renewal"). The team's findings
+  of 9 December 2026: the next re-sign is just after 15 December 2026, 09:43:59 UTC.
+
+Caveats:
+
+- `zone-read.sh`'s `accepted` case expects the committed record of the peer's gateway. It fails when what TRAIN
+  holds is not that record, for example a value published from another commit than the one checked out.
+- The path of `scripts/attestation-provision/check-measurement.sh` that measures the image on a hosted
+  runner is a CI matter (`.github/workflows/attestation-provision.yml`), not part of the window.
+
+**Rollback.** None needed: `zone-read.sh` reads only, "nothing in the zone is changed" (its header).
+A failed read stops the window before S0.
+
+## 5. The gateways, S0 to S6
+
+Only after steps 1 to 4. The steps, their order and what passes are those of the table in
+[B → A on the zones](osc.md#b-a-on-the-zones), with the A → B steps 1 to 6 of
+[The attested channel between the zones](osc.md#the-attested-channel-between-the-zones) they refer
+to, apart from the CA swap, which the decision of 9 December 2026 moves (see
+[The channel CAs swap](#the-channel-cas-swap)). This page does not repeat them:
+
+| Step | In `osc.md` | For this window |
+|---|---|---|
+| S0 | on each zone, before its attester: `zone-policy`, then `ztd-estserver` and `ztd-cmcd` with the signed material verified and delivered first, then the umbrella's lanes `atls-gateway-to-cmcd` and `atls-gateway-to-tcr` | the lanes on both planes (decision of 9 December 2026) |
+| S1-S2 | zone B's attested ingress (A → B steps 1 and 2) | installed with the new channel CAs (decision of 9 December 2026); zone B's egress stays off until S10, as the committed `zone-b.yaml` keeps it (`egress.enabled: false`) |
+| S3 | zone A's `ztd-atls-gateway`, both roles, a first install; then Gate 1 | installed with the new channel CAs (decision of 9 December 2026) |
+| S4 | the A → B channel (A → B step 4) | as `osc.md` |
+| S5 | the prerequisites of the trust-list read, the CA swap among them | without the CA swap (decision of 9 December 2026) |
+| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md` |
+
+S7 and later are not part of this window.
+
+**Precondition.** Steps 1 to 4 done on both zones; each zone's signed material at hand; the read-only
+look and the server-side dry run of [Before the window](#before-the-window). `zone-policy` must hold
+the gateway's lanes before A → B step 2 on zone B and before A → B step 3 on zone A
+([The attested channel between the zones](osc.md#the-attested-channel-between-the-zones)). The
+window's commit checked out: at `cd082cda` both zone files install `ztd-estserver` and `ztd-cmcd` and
+keep `atlsGateway.install: false` (see [Before the window](#before-the-window)). Decisions of
+9 December 2026: every installer run has the zone's `KUBE_CONTEXT` and `ZONE_VALUES` exported; S0 has
+the signed material verified and delivered (`ATTESTATION_MATERIAL`, `ATTESTATION_CA`; `ATTESTATION_CA`
+again at S2 and S3, see [Before the window](#before-the-window)) and the lanes `atls-gateway-to-cmcd`
+and `atls-gateway-to-tcr` on both planes; S1 to S3 have the install values (the TLS Secret, the CAs,
+the addresses, the source ranges). Zone B's egress stays off until S10: the committed `zone-b.yaml`
+keeps it off, "so no install or upgrade from this file before S10 adds the role" (the comment on
+`egress` in `zone-b.yaml`), and S10's upgrade turns it on ([B → A on the zones](osc.md#b-a-on-the-zones),
+the row S10).
+
+**Command.** For S0, the repository's own command, "S0's command" in
+[B → A on the zones](osc.md#b-a-on-the-zones), on each zone after `zone-policy` (the order between the
+zones at S0 is not stated in the repository or the decisions). Zone A:
+
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a \
+  ATTESTATION_MATERIAL=<the directory holding the material of each zone, under its zone name> ATTESTATION_CA=<the metadata CA> \
+  scripts/install-zone/install.sh install ztd-estserver ztd-cmcd
+```
+
+(zone B: `zone-b.yaml` and `zerotrust-b`). `zone-policy` before it is
+`scripts/install-zone/install.sh install zone-policy` with the same `ZONE_VALUES` and `KUBE_CONTEXT`.
+Both zone files set `estserver.install` and `cmcd.install` to `true` at `cd082cda`, so the installer
+knows the two releases; it stops on a release name the plan does not hold ("unknown release",
+`install.sh`). The command does not name `ztd-atls-gateway`: the committed files do not install it,
+and from them the installer refuses that name as an unknown release. The gateway's command of
+[Attestation provisioning](../attestation-provisioning.md#delivery-to-a-zone)
+(`install ztd-estserver ztd-cmcd ztd-atls-gateway`, repeated in the release notes of
+`scripts/supplychain/release-set.sh`) is therefore not the command on zones A and B; that page says
+so too ("there the command names `ztd-estserver ztd-cmcd` only"). Naming the two releases also skips
+the telemetry check that refuses an `install` without names (osc.md, "S0's command"). For the
+umbrella's two lanes `osc.md` names no command. The release that carries them is stated: the umbrella
+`ztd` (release 1 of the plan) writes the gateway's lanes into `atlsGateway.namespace` "even with
+atlsGateway.install false" (the header of `install.sh`; [the zone layout](osc.md#2-the-zone-layout)),
+and `zone-policy` carries their mesh side, the rules `allow-atls-gateway-to-tcr` and
+`allow-atls-gateway-to-cmcd` (`osc.md`, "The attested channel between the zones").
+
+**The gateway's installs, S2 and S3, and every later install of the release.** The runbook uses an
+install-time values file, `ZONE_VALUES_EXTRA`, over the zone's committed file at every install of the
+attested gateway (S2 on zone B, S3 on zone A, the upgrade that pins zone A's address right after S3,
+S10), for the values given at install. A window-only copy of the zone file is the fallback, used only
+if the run with the values file fails. The comment on `atlsGateway` in both zone
+files still reads "Whether the window keeps that copy, or the installer takes an install-time values
+file instead, is not decided yet".
+
+**The install-time values file, `ZONE_VALUES_EXTRA`** (`scripts/install-zone/README.md`,
+"Install-time values"; the header of `install.sh`): "a second file, kept outside the repository,
+instead of editing a copy of the zone file", merged over the committed zone file once, before
+anything reads it. The README names as its keys the gateway's `tlsSecret`, `trustCaCert`,
+`ingress.sourceRanges`, `egress.peer.address`, `ingress.service.loadBalancerIP`, `egress.enabled`
+(zone B at S10, with `egress.peer.address`) and `atlsGateway.install`. The merge is Helm's for two
+`-f` files (maps merge key by key; a list such as `sourceRanges`, a scalar or `null` replaces), and
+`scripts/install-zone/values-extra_test.sh`, which CI runs without a cluster, sets
+`egress.enabled: true` in its extra file "as the zone window's upgrade does". Its limits, from the
+README: YAML merge keys are not followed and must not be used in the file; a file that is missing,
+unreadable, not YAML or not a map stops the run before anything is rendered or installed; the run
+prints the file and the key paths it set, never a value; a relative path is taken from the directory
+the installer is called from; and the same values are given to every later `install`, `render` and
+`uninstall` of that zone, because a run without them renders the zone file's values. "The file is read
+once, so it may be a process substitution, which leaves the day's values on no disk:
+`ZONE_VALUES_EXTRA=<(<command that prints them>)`" (the README). A substitution is read by the one run
+it is given to, so each command line carries its own, printing the same values, and
+`ZONE_VALUES_EXTRA` is not exported with one. A run that prints `keys set: none` read an empty file:
+the committed file's `atlsGateway.install: false` then stands, and the installer refuses
+`ztd-atls-gateway` as an unknown release. The file is proven on kind for a layered trust domain
+([install-values-kind-2026-12-09](../evidences/install-values-kind-2026-12-09/README.md)); the
+gateway's values are covered only by rendering them, in `values-extra_test.sh`, and not on a zone
+(that record, "What it does not prove").
+
+The keys the file sets at each install, from the table of
+[osc.md](osc.md#the-attested-channel-between-the-zones) (all under `atlsGateway.values` but
+`atlsGateway.install`). The release takes no earlier values, so each later install of the same
+zone's release sets every key of the install before it again:
+
+- S2, zone B (`zone-b.yaml`, `zerotrust-b`): `atlsGateway.install: true`, `tlsSecret`, `trustCaCert`,
+  `ingress.sourceRanges` (zone A's egress address, while not committed in zone B's file) and
+  `ingress.service.loadBalancerIP` (zone B's fixed attested-ingress address, open below).
+- S3, zone A (`zone-a.yaml`, `zerotrust-a`): `atlsGateway.install: true`, `tlsSecret`, `trustCaCert`
+  and `egress.peer.address` (zone B's attested ingress address, its `loadBalancerIP` of S2); zone A's
+  file commits its `ingress.sourceRanges`, and S3 sets no `loadBalancerIP`.
+- The upgrade right after S3, zone A: the keys of S3 and `ingress.service.loadBalancerIP`, the address
+  the balancer assigned at S3 (osc.md, "The addresses").
+- S10, zone B: the keys of S2 and `egress.enabled: true` with `egress.peer.address`, zone A's ingress
+  address recorded at S3.
+
+`ATTESTATION_CA` is not a key of the file: it stays an environment variable of each of these runs.
+The commands, in the README's form (`ZONE_VALUES` the committed file, `ZONE_VALUES_EXTRA` the day's
+values), with `render` before `install` as osc.md gives them; zone B's at S2 and at S10, each with the
+values of its own install:
+
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+KUBE_CONTEXT=zerotrust-b ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
+ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+KUBE_CONTEXT=zerotrust-b ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
+```
+
+Zone A's at S3 and at the upgrade right after it, each with the values of its own install:
+
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+KUBE_CONTEXT=zerotrust-a ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
+ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+KUBE_CONTEXT=zerotrust-a ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
+```
+
+**The fallback, a window-only copy of the zone file**, only if the run with the install-time values
+file fails ([osc.md](osc.md#the-attested-channel-between-the-zones), "How the values given at install
+reach the installer"): a copy of the zone's committed file made for the window and kept outside the
+repository, never under `deployment/helm/ztd/zones/`, which sets `atlsGateway.install: true` and the
+same keys as above. `attestation.metadataCaCert` is not set in the copy: the installer gives it from
+`ATTESTATION_CA`. Every later install of the release, each upgrade included, is then made from the
+copy again, with the same values, and is installed alone. The command, as osc.md gives it, after
+`install.sh render ztd-atls-gateway` from the same copy, without `ZONE_VALUES_EXTRA`:
+`ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`.
+
+At every one of these installs, the fallback's included, `ATTESTATION_CA` is given as at S0: unless
+`atlsGateway.values` gives it, the installer takes the certificate `ATTESTATION_CA` names as
+`attestation.metadataCaCert`, and it adds the zone's `deployment/attestation/<zone.name>.json` as
+`attestation.zone` (`install.sh`, lines 907 to 926, and its header on `ATTESTATION_CA`).
+Zone B's fixed address of its attested ingress, `ingress.service.loadBalancerIP` at S2 (A → B step 2,
+"its own fixed address"): who reserves it, and its value, are **OPEN**.
+
+For S1, S4 and S6 `osc.md` gives the values and the order and no command line; for S5 it gives the
+reads and checks of the prerequisites of the trust-list read. The other installer commands for the
+gateway are in the kind proofs (`scripts/verify-atls-gateway`, `scripts/verify-connector-channel`)
+and their records.
+
+**Check.** The "Passes when" column of the table in [B → A on the zones](osc.md#b-a-on-the-zones),
+with Gate 1 after S3 there, and A → B step 6 for the cutover. The installer's S0 run names its
+releases, so it judges each only by its own resources (`scripts/install-zone/README.md`, "Usage"). A
+zone-wide readiness judgement for S0 is not stated in the repository.
+
+**Rollback.** As `osc.md` gives it: the revert of both releases' values after the cutover, in the order
+A → B step 6 and the paragraph after it give. The way back of the CA swap does not apply to the attested
+gateways, which take the new CAs at their first install (see below). A step for which `osc.md` gives
+none has none stated.
+
+## The channel CAs swap
+
+The entry CA and the attested-gateway CA of [The channel's certificates](../channel-certificates.md).
+
+**In `osc.md`.** `osc.md` places the swap in S5, "in one window for both zones, before the cutover
+(S6)": first the attested gateways of both zones, zone B first, then the A → B entry pair (zone A's
+`ztd-connector-gateway`, then zone B's `ztd-edge`), then the checks after. The table, the checks and
+the way back are in [B → A on the zones](osc.md#b-a-on-the-zones), "The CA swap". Values not installed
+yet take the new CA at their own step: zone B's entry's `clientCaCert` at S8, zone A's entry at S9,
+zone B's zone gateway at S10 and S11 (`osc.md`).
+
+**For this window: a different placement.** Decision of 9 December 2026, which departs from `osc.md`:
+the attested gateways are installed at S2 (zone B) and S3 (zone A) directly with the new channel CAs,
+zone B first, and the CA swap is removed from S5. The CA keys are held outside the repository by the
+project, which issues the certificates. The attested gateways' row of `osc.md`'s swap, an upgrade of
+releases that already run on the old CA, therefore does not happen in this window; neither does its way
+back for them. The decision names the attested gateways only. Where the A → B entry pair (`osc.md`'s
+row "Entry pair") and the row "Checks after" go now that the swap is not in S5 is not stated in the
+decision or in the repository.
+
+**Precondition.** The certificates of the new CAs issued by the project, and the install values of
+S1 to S3 (see [The gateways, S0 to S6](#5-the-gateways-s0-to-s6)). Whether the leaf checks of
+`osc.md`'s row "Before the window" are run before S2 and S3 is not stated.
+
+**Command.** The installs of S2 and S3, with the new CAs' material among their install values: the new
+certificate's Secret applied in the gateway's namespace before the install, its name as `tlsSecret`,
+and the attested-gateway CA as `trustCaCert`. The command is the gateway's install of step 5, which
+the runbook makes from the install-time values file `ZONE_VALUES_EXTRA` over the committed zone file,
+the window's copy of the zone file being the fallback if that run fails (see
+[The gateways, S0 to S6](#5-the-gateways-s0-to-s6)).
+
+**Check.** The "Passes when" column of S1-S2 and S3 in `osc.md` (Gate 1 after S3), and the channel of
+S4.
+
+**Rollback.** For the attested gateways, `osc.md` rolls a role back "by an upgrade that disables it,
+which leaves the Service and its address" ("The addresses"), and its stop rule 1 forbids uninstalling
+zone A's `ztd-atls-gateway` or deleting `ztd-atls-gateway-ingress`.
+`osc.md`'s way back of the swap ("`helm rollback` of each release to the revision recorded before the
+window") has no earlier revision to return to here.
+
+## The TSPA's `well-known.validity`
+
+TSPA patch `deployment/docker/tspa/patches/0004-did-configuration-validity.patch` issues the
+did-configuration with `expirationDate` = issuance + `well-known.validity` and renews it while it is
+served ([Our TSPA image](../tspa-publish-api.md#11-our-tspa-image-2026-11-21)). The TSPA's
+configuration takes `"validity": "P30D"` in its `well-known` block (`well-known.validity`; the
+Docker proof `scripts/verify-tspa-vc/run.sh` writes it so).
+
+**Placement.** "Setting before image": the setting is in the TSPA's configuration when an image with
+0004 starts. Without it there is no did-configuration, the resolver's DID check fails, and a gateway
+that requires that check refuses its peer; both zone files set `requireDidVerified: true`. An image
+without 0004 ignores the setting, so the setting goes in first (`docs/tspa-publish-api.md`). Relative
+to steps 1 to 5 neither the repository nor the decisions state an order.
+
+Decision of 9 December 2026: the setting is the release values key
+`application.properties.well-known.validity` = `"P30D"`, set before the new TSPA image starts on
+zone B; the `well-known` block exists already in the release's values. The tree holds no TSPA chart
+and no values file, so the key is the decision's, not the repository's (`deployment/helm/tspa-public`,
+at `cd082cda`, is the chart of TRAIN's public entry, the Caddy in front of the TSPA, not of the
+TSPA). Not a statement of the
+repository but read from the script: `zone-read.sh` asks with `-require-did-verified`, so a TSPA
+that serves no did-configuration would fail step 4's read in both zones.
+
+**The live configuration.** The team's findings of 9 December 2026, read from zone B: the TSPA's
+configuration is the ConfigMap `trust-framework-administration-authority` in `ztd-train`, key
+`SPRING_APPLICATION_JSON`, which the pod reads only at start. Two settings differ between the
+ConfigMap and the values of the release (revision 5), both patched by hand in the ConfigMap. In the
+release's values they are the keys `application.properties.well-known.validity` (missing) and
+`application.properties.request.get.mapping` (`http://localhost:16003/tspa-service/tspa/v1/`). In the
+ConfigMap's JSON they are what the check below reads, `"well-known".validity` (`P30D`) and
+`request.get.mapping` (`https://tspa.facis.cloud/tspa-service/tspa/v1/`); how the chart maps the one onto
+the other is not stated in the repository or in the team's findings. A values upgrade with only `validity` would put the list's address back to
+localhost. To the decision's key the findings therefore add the second one: both are set in the same
+upgrade.
+
+**Precondition.** The new TSPA image not started yet on zone B; kubectl's current context is zone B's
+(`kubectl config current-context`): the `helm` and `kubectl` lines below carry no `--kube-context` or
+`--context`.
+
+**Command.** A proposal of the team's findings of 9 December 2026, **not run on a zone, not even as a
+dry run**; who runs it is still to be agreed. A values-only upgrade of the release `tspa` that sets both
+keys:
+
+```bash
+helm upgrade tspa <chart tspa-service-0.2.1> -n ztd-train --reset-then-reuse-values --set-string application.properties.well-known.validity=P30D --set-string application.properties.request.get.mapping=https://tspa.facis.cloud/tspa-service/tspa/v1/ --force-conflicts
+```
+
+The team rendered it locally: the ConfigMap equal to the live one, the Deployment unchanged. The chart
+is not in the repository; `<chart tspa-service-0.2.1>` stands for it. The evidence records
+name a release `tspa` in `ztd-train` on zone B, chart `tspa-service-0.2.1` and the Deployment
+`tspa-service` (lines 5 and 8 of `docs/evidences/trust-list-zone-b-2026-11-24/live-records.txt`, in
+the [trust-list record of 24 Nov 2026](../evidences/trust-list-zone-b-2026-11-24/README.md)); the
+release-candidate rollout record of 4 Dec 2026 left `tspa` out because its ConfigMap had been patched
+by hand and conflicted with the stored manifest
+([rc2-zone-rollout-2026-12-04](../evidences/rc2-zone-rollout-2026-12-04/README.md)).
+
+**Check.** Before the new image starts, the check of the team's findings of 9 December 2026:
+
+```bash
+kubectl -n ztd-train get configmap trust-framework-administration-authority -o jsonpath='{.data.SPRING_APPLICATION_JSON}' | jq '."well-known".validity, .request.get.mapping'
+```
+
+By this page's reading it passes when it prints the two values above, `P30D` and the `https://tspa.facis.cloud` address. After
+the image starts: `scripts/verify-tspa-vc/run.sh` proves the image on Docker, not on the zone. The
+nearest on-zone check in the repository is step 4's `zone-read.sh` in both zones, which requires the
+DID check.
+
+**Rollback.** Not stated in the repository or in the team's findings. Without a usable period nothing
+is tried again while the TSPA runs: "the setting cannot change while the TSPA runs"
+(`docs/tspa-publish-api.md`).
+
+## Not stated in the repository
+
+What remains open after the decisions, the team's findings of 9 December 2026 and the kind proof:
+
+- The kind proof of the SPIRE upgrade: [pending merge](#evidence-the-kind-proof-pending-merge); its
+  paths are given as plain text until it lands.
+- That the SPIRE upgrade keeps the CA and the trust bundle on a zone: shown on kind by the proof,
+  pending merge, not yet on a zone, until reads 1 and 3 of step 1 show it there. The proof's `verify.sh`
+  compares its reads within its own run on kind only; on a zone reads 1 and 3 are compared by this
+  page's lines.
+- What `spire-server localauthority x509 show` lists besides the active X.509 authority: the proof's
+  files read only `.active.authority_id`, so the rule for a read 3 that differs from read 1 does not
+  use the authorities.
+- The return to SPIRE 1.15.3: the proof's rollback, on kind only, with the window's installer set back
+  to the 0.30.2 pin and values; an installer checked out at the commit before `9931aedf` has not been
+  run, and a command that builds that installer for a zone is not stated.
+- What the kind proof does not show: an agent of 1.15.3 talking to a server of 1.15.5 (one worker
+  only); a new mutual TLS handshake with renewed SVIDs on both sides; how long the restart takes on a
+  zone.
+- A zone-wide readiness judgement after the installer runs that name their releases (steps 1 and 2,
+  S0).
+- A single command that checks the proxies of `ztd-m3-b`.
+- Whether the zones' admission admits the 1.31.5 `proxyv2` digest
+  (`admissionProvider.trust.allowedDigests` of the zone file, or `ALLOWED_DIGESTS` of
+  `scripts/admission/install.sh`, `deployment/admission/README.md`); the zone files set none.
+- The order of steps 1 to 4 relative to each other: the decisions give only the order between the
+  zones for steps 1 to 3, and the repository gives none.
+- How the current context is set for `scripts/argocd/install.sh`; a rollback of step 3.
+- The order between the zones for step 4; whether the published measurement records use the rollout
+  form (`<component>.previous.json`).
+- The upgrade of `ztd-openbao` on zone A and the administrator's step it waits for, which the
+  repository places in zone A's window: who runs the step, and where in this window; this page does
+  not include either.
+- Who runs the TSPA upgrade; the proposed upgrade of the team's findings has not been run on a zone,
+  not even as a dry run. The TSPA chart, which is not in the repository; a rollback of the TSPA
+  setting; its place relative to steps 1 to 5.
+- An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
+  `zone-policy` for their mesh side, is stated); the order between the zones at S0.
+- **OPEN:** zone B's fixed attested-ingress address (`ingress.service.loadBalancerIP` at S2): who
+  reserves it, and its value.
+- Where the A → B entry pair takes the entry CA, and where the row "Checks after" of `osc.md`'s swap
+  goes, now that the swap is not in S5; whether the leaf checks of its row "Before the window" are run
+  before S2 and S3.
+- A command line in `osc.md` for S1, S4 and S6.
+- Whether rows of `verify.sh` other than those named in step 3 pass on the zones during the window.
