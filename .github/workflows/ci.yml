@@ -647,6 +647,12 @@ jobs:
       - name: Render the zones' TRAIN resolver
         run: scripts/install-zone/tcr_test.sh
 
+      # The installer's install-time values file (ZONE_VALUES_EXTRA), layered over zone B's file: unset
+      # or empty renders as today, set it lands in the umbrella's and the gateway's values (maps merge,
+      # lists and null replace), its values are never printed, and a bad file stops the run.
+      - name: Layer an install-time values file over the zone file
+        run: scripts/install-zone/values-extra_test.sh
+
       # The umbrella's admission release, rendered the way the zone installer installs it: the kind
       # zone with admission.install and the provider settings of ci/admission-values.yaml. Release
       # gatekeeper must carry Gatekeeper with both webhooks scoped by the ztd-webhook-scope

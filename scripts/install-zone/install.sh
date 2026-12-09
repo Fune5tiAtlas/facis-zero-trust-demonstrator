@@ -140,6 +140,15 @@
 #
 # Environment:
 #   ZONE_VALUES   zone file             (default: deployment/helm/ztd/ci/values.yaml, the kind zone)
+#   ZONE_VALUES_EXTRA  an install-time values file layered over the zone file, for the values that
+#                 exist only on the day of an install and stay out of Git (the attested gateway's
+#                 tlsSecret, trustCaCert, ingress.sourceRanges, egress.peer.address, loadBalancerIP,
+#                 atlsGateway.install). Merged once, before anything reads the zone file, as Helm
+#                 merges two -f files: maps merge key by key, anything else (a list, a scalar, null)
+#                 replaces; every value keeps its text and quoting. Every step then reads the merged
+#                 document. The run names the file and the keys it set, never their values; a file
+#                 that is missing, unreadable, not YAML or not a map stops the run. Read once, so
+#                 <(...) works. Unset or empty: the zone file alone, as before.
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml, and the
@@ -165,7 +174,7 @@
 #   ATTESTATION_CONFIG_DIR  the zones' attestation configuration (default: deployment/attestation)
 #   ATTESTATION_PROVISION   the attestation-provision command, as words (default: the command
 #                       built from this repository's cmd/attestation-provision, which needs go)
-# The three paths are taken from the directory the installer is called from.
+# The three paths, and ZONE_VALUES_EXTRA, are taken from the directory the installer is called from.
 #
 # Mesh settings: the installer installs sidecar mode with the default, unrevisioned istiod (and the
 # Istio CNI plugin with ambient off). It refuses, before it renders or installs anything, a zone
@@ -290,10 +299,81 @@ die() { printf 'install-zone: %s\n' "$*" >&2; exit 1; }
 
 usage() { sed -n '2,/^# refused while observabilityBackends.entry.sourceRanges is empty\.$/p' "$0" | sed 's/^# \{0,1\}//'; }
 
-# zone_file: the zone file must exist before anything reads it.
+# zone_file: the zone file must exist before anything reads it; with ZONE_VALUES_EXTRA, the
+# install-time values file is layered over it first (zone_extra).
 zone_file() {
   [ -f "$ZONE_VALUES" ] || die "zone file not found: $ZONE_VALUES"
+  zone_extra
   load_steps
+}
+
+# zone_extra: once per run, merge ZONE_VALUES_EXTRA over the zone file into one document in the
+# run's directory, and point ZONE_VALUES at it, so that every reader after this - the zone facts,
+# the umbrella's values, the admission release, the checks - reads the same merged zone. ZONE_FILE
+# keeps the zone file as given, for what the run prints. The merge is Helm's for two -f files
+# (mergeMaps): a map over a map merges key by key; any other value, a list or null included,
+# replaces. It is done on the YAML nodes, not on loaded values: every scalar keeps its text and its
+# quoting, so Helm reads from the merged document exactly what it reads from the two files (a quoted
+# "y" stays a string, a plain 12:30 is not turned into a number). Only key paths are printed, never
+# a value. The file is read once, so a process substitution (<(...)) works and leaves nothing on disk.
+ZONE_FILE=$ZONE_VALUES
+ZONE_EXTRA=""
+zone_extra() {
+  if [ -z "${ZONE_VALUES_EXTRA:-}" ] || [ -n "$ZONE_EXTRA" ]; then return 0; fi
+  local extra keys
+  extra=$(caller_path "$ZONE_VALUES_EXTRA")
+  if [ ! -e "$extra" ] || [ -d "$extra" ]; then die "install-time values file not found: $extra (ZONE_VALUES_EXTRA)"; fi
+  [ -r "$extra" ] || die "install-time values file not readable: $extra (ZONE_VALUES_EXTRA)"
+  keys=$(python3 - "$ZONE_VALUES" "$extra" "$work/zone-effective.yaml" <<'PY'
+import sys, yaml
+from yaml.nodes import MappingNode, ScalarNode
+zone_path, extra_path, out_path = sys.argv[1:]
+def load(path, what):
+    try:
+        with open(path, encoding="utf-8") as f:
+            node = yaml.compose(f, Loader=yaml.SafeLoader)
+    except (OSError, yaml.YAMLError) as e:
+        sys.exit(f"install-zone: {what} {path} cannot be read as YAML: {type(e).__name__}")
+    if node is None:
+        return MappingNode("tag:yaml.org,2002:map", [])
+    if not isinstance(node, MappingNode):
+        sys.exit(f"install-zone: {what} {path} is not a map of values")
+    return node
+def name(key):
+    return key.value if isinstance(key, ScalarNode) else None
+def fresh(key):
+    # A key shared through an alias would carry the alias's anchor into the output; a copy does not.
+    return ScalarNode(key.tag, key.value, style=key.style) if isinstance(key, ScalarNode) else key
+def merge(a, b, path, keys):
+    pairs = [(fresh(k), v) for k, v in a.value]
+    at = {name(k): i for i, (k, _) in enumerate(pairs) if name(k) is not None}
+    for k, v in b.value:
+        n = name(k)
+        p = f"{path}.{n}" if path else str(n)
+        i = at.get(n) if n is not None else None
+        if i is not None and isinstance(v, MappingNode) and isinstance(pairs[i][1], MappingNode):
+            pairs[i] = (pairs[i][0], merge(pairs[i][1], v, p, keys))
+            continue
+        if i is None:
+            at[n] = len(pairs)
+            pairs.append((fresh(k), v))
+        else:
+            pairs[i] = (pairs[i][0], v)
+        keys.append(p)
+    return MappingNode(a.tag, pairs, flow_style=False)
+zone = load(zone_path, "the zone file")
+extra = load(extra_path, "the install-time values file")
+keys = []
+merged = merge(zone, extra, "", keys)
+with open(out_path, "w", encoding="utf-8") as f:
+    yaml.serialize(merged, f, Dumper=yaml.SafeDumper, allow_unicode=True)
+print(" ".join(keys))
+PY
+  ) || exit 1
+  ZONE_VALUES=$work/zone-effective.yaml
+  ZONE_EXTRA=$extra
+  printf 'install-zone: layered the install-time values file %s over the zone file %s; keys set: %s\n' \
+    "$extra" "${ZONE_FILE#"$REPO"/}" "${keys:-none}" >&2
 }
 
 # load_steps: the releases of the zone file's role (zone.role; participant when absent).
@@ -445,7 +525,7 @@ else:
         missing.append("observabilityBackends.entry.sourceRanges (the zones' egress addresses; the entry "
                        "is never published on a LoadBalancer without them)")
 if missing:
-    sys.exit(f"install-zone: the zone file {ZONE} does not state, for the telemetry releases: "
+    sys.exit(f"install-zone: the zone file {ZONE_LABEL} does not state, for the telemetry releases: "
              + "; ".join(missing) + ". Nothing was rendered or installed.")
 PY
 }
@@ -494,8 +574,11 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum 
 UMBRELLA_VALUES=$REPO/deployment/helm/ztd/values.yaml
 zone_py() {
   { cat <<'PY'
-import sys, yaml
+import os, sys, yaml
 UMBRELLA, ZONE = sys.argv[1], sys.argv[2]
+# What messages call the zone: the zone file as given, with the install-time values file when one
+# is layered (ZONE is then the run's merged copy, gone when the run ends).
+ZONE_LABEL = os.environ.get("ZONE_LABEL") or ZONE
 ARGS = sys.argv[3:]
 def merge(base, top):
     if isinstance(base, dict) and isinstance(top, dict):
@@ -511,7 +594,7 @@ def fact(doc, key):
         doc = doc.get(k) if isinstance(doc, dict) else None
     return doc
 PY
-    cat; } | python3 - "$UMBRELLA_VALUES" "$ZONE_VALUES" "$@"
+    cat; } | ZONE_LABEL=${ZONE_EXTRA:+$ZONE_FILE + install-time values $ZONE_EXTRA} python3 - "$UMBRELLA_VALUES" "$ZONE_VALUES" "$@"
 }
 
 # zone_fact <key>: one fact of the zone document, empty when absent; booleans print as true/false.
@@ -537,7 +620,7 @@ MESH_SCOPE=
 plan() {
   zone_file
   zone_mesh "$MESH_SCOPE"
-  say "Zone file: ${ZONE_VALUES#"$REPO"/}   role: $ROLE   context: $KUBE_CONTEXT"
+  say "Zone file: ${ZONE_FILE#"$REPO"/}${ZONE_EXTRA:+ + install-time values $ZONE_EXTRA}   role: $ROLE   context: $KUBE_CONTEXT"
   local i=0 step release ns chart values facts extra label
   for step in "${STEPS[@]}"; do
     IFS='|' read -r release ns chart values facts extra <<<"$step"
@@ -968,7 +1051,7 @@ for pair in filter(None, facts.split(",")):
         continue
     put(target, v)
 if missing:
-    sys.exit(f"install-zone: release {release}: the zone file {ZONE} does not state the zone fact "
+    sys.exit(f"install-zone: release {release}: the zone file {ZONE_LABEL} does not state the zone fact "
              + ", ".join(missing))
 import os
 
