@@ -52,8 +52,9 @@ accepting the gateway under the baseline. Then it releases the Lease. An entry t
 tampered value nor the baseline was written by someone else: it is left alone and the restore is
 refused (`409 TAMPER-ENTRY-CHANGED`). While a restore has not succeeded the lock stays.
 
-Any operator may restore, not only the one who tampered: the contract's recovery reset is this same
-call. The archived run names both and says whether the lock was taken over (`takenOver`).
+Any operator may restore, not only the one who tampered. The archived run names both and says
+whether the lock was taken over (`takenOver`). A restore by another operator is the part of the
+contract's recovery reset that restores the measurement, not the whole reset.
 
 A restore with no tamper recorded is not an error, but it does not answer from the missing record
 alone. It reads each gateway's entry from the public list, compares it with the gateway's measurement
@@ -116,6 +117,56 @@ the writer's own Lease from the tamper to the end of the restore:
 The hook's account needs `get` and `update` on that one Lease, and nothing else of the writer's. Without
 `TAMPER_LEASE` no other writer is excluded, and the result says so.
 
+## By hand, from a workstation
+
+Where ORCE does not run the hook in a zone, an operator runs the same worker from a workstation that
+holds the kubeconfigs of both zones, with `by-hand.sh`, while the journey itself is driven from ORCE.
+The worker is unchanged; `by-hand.sh` only brings within its reach what a workstation lacks.
+
+| The worker needs | `by-hand.sh` takes it from |
+|---|---|
+| Which list, and the TSPA's and the token issuer's addresses | The writer's Deployment in zone B: its `TRAIN_FRAMEWORK`, `TSPA_URL` and `OIDC_TOKEN_URL`, as they are. The hook writes where the writer whose Lease it holds would have written |
+| A path to those addresses, which are inside zone B | A `kubectl port-forward` to each Service they name, kept open for the length of the call, and a curl configuration (`connect-to`) that sends requests for the in-cluster name to it. The URL and the `Host` header stay the in-cluster ones |
+| The writer's Lease | Zone B's kubeconfig; the Lease is `train-writer-<framework>` in the writer's namespace |
+| The probe | `probe-kubectl.sh` through zone A's kubeconfig |
+| The publisher's client | `OIDC_CLIENT_ID`, and `OIDC_CLIENT_SECRET_FILE` or `OIDC_CLIENT_SECRET`. The writer reads the same client from OpenBao (`secret/train/tspa-client`, [scripts/train-writer](../train-writer/README.md)) |
+| The scenario lock and the baseline | `TAMPER_STATE_DIR` on the workstation, default `~/.local/state/ztd-scenario-tamper`. The restore runs on the machine that tampered, with the same directory |
+
+```sh
+export ZONE_A_KUBECONFIG=<zone A's kubeconfig> ZONE_B_KUBECONFIG=<zone B's kubeconfig>
+export TAMPER_LIST_URL=<the public trust list, where zone A's resolver reads it>
+export OIDC_CLIENT_ID=<the publisher's client> OIDC_CLIENT_SECRET_FILE=<a file that holds its secret>
+
+scripts/scenario-tamper/by-hand.sh preflight                                    # reads only
+scripts/scenario-tamper/by-hand.sh tamper --measurement <64 lowercase hex> --operator <name>
+#   ... the tampered-measurement journey, from ORCE ...
+scripts/scenario-tamper/by-hand.sh restore --operator <name>
+scripts/scenario-tamper/by-hand.sh status                                        # the lock this machine holds
+```
+
+- **`preflight`** changes nothing in either zone and sends no credential. It prints one line per
+  point, `ok` or `no`: both API servers, the writer and its Lease with its holder, the record, the
+  TSPA and the token issuer through the forwards, the public list's value for `gateway-b`, zone A's
+  verifying gateway and the probe's caller, and the lock on this machine. It ends `0` only when a
+  tamper could start.
+- **`tamper`** and **`restore`** run the same reads first and stop (exit `2`) when a point they need
+  does not hold. Then they show what will be written and where, and ask for the framework's name to
+  be typed; `--yes` skips the question, for a rehearsal. The worker's lines follow, and its exit
+  status. They are kept in `<state>/by-hand/<request id>.log`.
+- With the zones' figures a tamper takes about six and a half minutes before its result: 90 s after
+  taking the Lease from the live writer, then the 300 s cache window. A restore takes the cache window
+  again, then its probe. The Lease is written for an hour: a scenario left without a restore keeps the
+  writer out for that long at most.
+- An interrupt (Ctrl-C) before the worker's write leaves nothing: the worker releases the Lease and
+  drops its record. After the write it leaves the tamper recorded, the tampered value published and
+  the Lease held: `status` shows it, and `restore` puts the baseline back. The forwards end with the
+  script either way.
+- Any operator may restore, but only from the machine that holds the record. Without the record the
+  worker answers `409 TAMPER-STATE-LOST` and names the recovery (above).
+- The probe's caller is a workload the verifying gateway's egress admits and that has `curl`
+  (`TAMPER_PROBE_CALLER`, `TAMPER_PROBE_CALLER_CONTAINER`, `TAMPER_PROBE_URL`, in
+  `probe-kubectl.sh`). `preflight` says when zone A has none.
+
 ## Configuration
 
 | Variable | Meaning |
@@ -135,16 +186,21 @@ The hook's account needs `get` and `update` on that one Lease, and nothing else 
 
 ```sh
 scripts/scenario-tamper/tamper_test.sh          # the worker against the TSPA stand-in, the real publisher in between;
-                                                #   one case needs /proc, so run it on Linux too (it runs inside the ORCE image)
+                                                #   one case reads /proc on Linux and ps elsewhere, so run it on both
+                                                #   (it runs inside the ORCE image)
 node --test ui/nodes/*/test/*.test.mjs          # the node and the token verification
 ORCE_IMAGE=<image> scripts/verify-atls-gateway/train-tamper-hook.sh --out <kept run>   # two kind zones, through the image
+scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>                   # two kind zones, the worker by hand
 ```
 
 ## Not done here
 
 - The hook needs to reach the TSPA's write port and the writer's Lease. On the two kind zones the ORCE
-  pod reaches both. Where ORCE runs on another cluster than the TSPA, the worker has to run beside the
-  TSPA, or a path to it has to be opened; that is a deployment decision, not made here.
+  pod reaches both. Where ORCE runs on another cluster than the TSPA, the worker is run by hand from a
+  workstation (above); a deployment in which ORCE itself reaches them is not made here.
+- A caller for the probe in a zone. The zone files admit the connector gateway alone to the attested
+  gateway's egress (`atlsGateway.values.egress.callers`): which workload sends the probe's request
+  there, and to which address, is a decision of the zone's rollout.
 - The trust-list entries of measurements carry no `managed-by` marker, so the hook recognises its
   entry by the publisher's entry UUID and the record's lookup key, not by a marker.
 - `gateway-a` is refused, as in the contract.
