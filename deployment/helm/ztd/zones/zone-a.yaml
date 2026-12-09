@@ -220,8 +220,8 @@ cmcd:
 # to the credential, the verifier's status prefixes and the runner. Not installed yet: it needs the
 # Participant chain on zone A (connector, token store, PostgreSQL, Protected Resource, Participant in
 # ztd-data), a database for the verification service in ztd-mgmt and one for the runner, the
-# entry's DNS name and certificate, ORCE's egress range, and the images' digests from the release
-# that carries them. Each block's values are its chart's; the Secrets and ConfigMaps they name are
+# entry's DNS name and certificate, ORCE's egress range. The four images' digests are the candidate release's (14510f94, run
+# 48189578845), signed with the interim key. Each block's values are its chart's; the Secrets and ConfigMaps they name are
 # created out of band, never committed.
 demonstrator:
   issuer: https://issuer.zone-a.trust.facis.cloud
@@ -234,7 +234,7 @@ statusList:
   install: false
   namespace: ztd-mgmt
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/status-list, digest: ""}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/status-list, digest: "sha256:204c503356005f9f57985a782f5e1bbcc95df8b57f8d77d766542488fc79af3b"}
     openbao: {existingSecret: status-list-openbao}
     writers: [spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks]
     readers:
@@ -244,7 +244,7 @@ verificationService:
   install: false
   namespace: ztd-mgmt
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/verification-service, digest: ""}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/verification-service, digest: "sha256:e97def0f06beae3c85b69b5eb2ecb75ccfc31996989050f9deb3af0af688dcdb"}
     issuer: https://verification.zone-a.trust.facis.cloud
     callers:
       - spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/ztd-token-store
@@ -259,7 +259,7 @@ seedCredential:
   install: false
   namespace: ztd-mgmt
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/seed-credential, digest: ""}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/seed-credential, digest: "sha256:41202e6c0013fc95e2a1754f693b27e79cd59eff853cec051ca442ecd3924fd8"}
     openbao: {existingSecret: seed-credential-openbao}
     credential: {jti: "urn:uuid:7d3f0c2a-5b1e-4c8d-9a6f-2e4b8c1d0a01"}
     secret: {namespace: ztd-data, name: seeded-credential}
@@ -268,7 +268,7 @@ scenarioHooks:
   install: false
   namespace: ztd-data
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/scenario-hooks, digest: ""}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/scenario-hooks, digest: "sha256:e90d7bc28085257eedadf899dd0c43845de90263ec2a4789499f9e5d483b01eb"}
     participantURL: http://ztd-participant.ztd-data.svc:8080
     resourceURL: http://ztd-protected-resource.ztd-data.svc:8080
     database: {existingSecret: scenario-hooks-database}
