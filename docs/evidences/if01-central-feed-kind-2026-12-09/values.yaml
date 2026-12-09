@@ -1,5 +1,5 @@
 exposure: tls-proxy
-image: {repository: if01feed-registry-7585e2:5000/feed-bridge, digest: "sha256:f7c59f5719ac2f71ae2e8ad17ec0b2eb8eb0f87f0f5b5efb3d6dd204313ada33"}
+image: {repository: if01feed-registry-f11c8e:5000/feed-bridge, digest: "sha256:319983cdb203efc4f18b25ffa8bbc640dca5054f3462e786cccfe11b614685d2"}
 tlsProxy:
   image: {repository: docker.io/envoyproxy/envoy, digest: "sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394"}
   readers: [{namespace: ztd-orce, podLabels: {app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}}]
