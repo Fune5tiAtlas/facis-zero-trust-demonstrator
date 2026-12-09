@@ -687,9 +687,10 @@ not installed), and A → B answers as at S7.
 The zones install the atls-gateway image whose digest the zone files pin. The first installation takes the
 signed image built with the fix of the dialer's close: its digest is committed in both zone files, with the
 measurements generated from that image (the rootfs digest in `deployment/attestation/`, the records in
-`deployment/train/measurements/`). Before S1 those records are published in TRAIN, and each zone's attestation
-material is signed from a commit that carries them ([Attestation provisioning](../attestation-provisioning.md)):
-material signed for the earlier values is refused at delivery. An earlier image is not to be installed.
+`deployment/train/measurements/`). Each zone's attestation material is signed before S0, which delivers it,
+from a commit that carries those values ([Attestation provisioning](../attestation-provisioning.md)), and the
+records are published in TRAIN before S1. Material signed for the earlier values is refused at delivery. An
+earlier image is not to be installed.
 
 Every step runs with the operator's go-ahead, from the candidate commit that carries this direction's charts
 and zone values. Before the window: a read-only
