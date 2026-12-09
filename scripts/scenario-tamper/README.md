@@ -52,8 +52,9 @@ accepting the gateway under the baseline. Then it releases the Lease. An entry t
 tampered value nor the baseline was written by someone else: it is left alone and the restore is
 refused (`409 TAMPER-ENTRY-CHANGED`). While a restore has not succeeded the lock stays.
 
-Any operator may restore, not only the one who tampered: the contract's recovery reset is this same
-call. The archived run names both and says whether the lock was taken over (`takenOver`).
+Any operator may restore, not only the one who tampered. The archived run names both and says
+whether the lock was taken over (`takenOver`). A restore by another operator is the part of the
+contract's recovery reset that restores the measurement, not the whole reset.
 
 A restore with no tamper recorded is not an error, but it does not answer from the missing record
 alone. It reads each gateway's entry from the public list, compares it with the gateway's measurement

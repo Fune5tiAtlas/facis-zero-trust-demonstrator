@@ -255,8 +255,10 @@ compared by `gateway-b`, which then emits the refusal.
    hook is refused (`409`) before anything changes. More than one value means a rollout is in
    progress, and none means not published, which already fails closed
    ([ADR-0011 § 4.2](adr/0011-mock-tee-evidence-format-and-provisioning.md#42-carrier-and-wire-grammar-in-the-trust-list)).
-2. It replaces the whole set with the given measurement through the measurement publisher, the trust
-   list's single writer, and reads the entry back from the public trust list.
+2. It replaces the whole set with the given measurement through the measurement publisher, under the
+   trust-list writer's Lease, and reads the entry back from the public trust list. The hook takes
+   that Lease before the write and holds it until the restore, so the writer publishes nothing to the
+   list in between.
 3. It waits out the trust-list TTL (300 s), and the run opens a new channel: an established channel is
    not re-measured.
 
@@ -271,10 +273,15 @@ it. A gap is seen only once a later event arrives, so without this closing check
 producer would pass. A restart of the producer in the window, or a missing checkpoint, makes the
 proof inconclusive. A malformed value, or one in the published set, is refused (`400`).
 
-This is a scenario input: it never goes through IF-06, and reset step 2 restores the baseline. A
+This is a scenario input: it never goes through IF-06, and reset step 2 restores the baseline. Any
+operator may call the restore. When it is not the lock's holder, the run's record names both and
+marks the restore as a takeover (`takenOver`): that is the part of the recovery reset that restores
+the measurement, not the whole reset. A
 permanent measurement change is the `measurement` kind of the
-[Configuration change](#configuration-change) journey. Depends on the measurement publisher as the
-single writer of the trust list and on its `managed-by` marker, both planned. The hook runs on the
+[Configuration change](#configuration-change) journey. Depends on the measurement publisher and on
+the trust-list writer's Lease, which keep one writer on the list at a time. The `managed-by` marker
+is still planned: measurement entries do not carry it, and the hook recognises its entry by the
+publisher's identifier and the gateway's lookup key. The hook runs on the
 two-zone test cluster first; in the zones only in a test window agreed with the client, since the
 zone's attested traffic to that gateway is refused until the reset.
 
