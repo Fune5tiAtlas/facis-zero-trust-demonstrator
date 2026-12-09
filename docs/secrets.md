@@ -359,8 +359,11 @@ Secret is then deleted by hand, and the engines, policy and token need an admini
 
 **The workload side** (`openbao.auth` in the `connector` and `token-store` charts). `method: token`
 (the default) keeps the token file. `method: kubernetes` with `role` mounts a projected
-service-account token for `audience` (`expirationSeconds`, 600 by default, at most 86400 in the
-`token-store` and `verification-service` charts, rotated by the kubelet before it expires) at `/var/run/secrets/openbao/token`; the pods still mount no API token
+service-account token for `audience` (`expirationSeconds`, 600 by default, 600 to 86400, rotated by
+the kubelet before it expires) at `/var/run/secrets/openbao/token`; with `kubernetes` each chart
+refuses, in its templates, a mount that is not a path of plain segments and an audience that is not
+1 to 256 printable characters without a space (the connector's schema also keeps the audience to
+letters, digits and `._:/-`). The pods still mount no API token
 (`automountServiceAccountToken: false`), and a token for the `openbao` audience is refused by the
 API server. The services take `--openbao-auth-role` (`CONNECTOR_OPENBAO_AUTH_ROLE`,
 `TOKEN_STORE_OPENBAO_AUTH_ROLE`), exclusive with the token file, with `--openbao-auth-mount`
