@@ -1,0 +1,45 @@
+# The workload the tamper hook's probe sends its request from (probe-kubectl.sh, beside this file): a
+# pod with curl in the data plane of the zone whose gateway verifies, in the mesh, with an account of
+# its own. It serves nothing and calls nothing by itself: the probe execs one curl in it, towards the
+# attested gateway's egress, and reads the gateway's own record of the channel that request opened.
+#
+#   kubectl -n ztd-data apply -f scripts/scenario-tamper/probe-caller.yaml
+#
+# The egress admits a caller by its account and its pod labels, so the zone's values name this one
+# beside the callers they already have (deployment/helm/atls-gateway, egress.callers):
+#
+#   - {serviceAccount: ztd-caller, podSelector: {app.kubernetes.io/name: ztd-caller}}
+#
+# The names are the probe's defaults (TAMPER_PROBE_CALLER deploy/ztd-caller, container caller) and
+# the ones of the two-zone proof's caller (scripts/verify-atls-gateway/verify.sh), which this file
+# repeats. The image is CURL_IMAGE of scripts/tools/pins.env, the curl the umbrella's hooks run;
+# scripts/verify-atls-gateway/train-tamper-by-hand.sh refuses to run when the two differ, and runs
+# its probes from the caller this file makes.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: ztd-caller
+  labels: {app.kubernetes.io/name: ztd-caller, app.kubernetes.io/part-of: facis-zero-trust-demonstrator}
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ztd-caller
+  labels: {app.kubernetes.io/name: ztd-caller, app.kubernetes.io/part-of: facis-zero-trust-demonstrator}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app.kubernetes.io/name: ztd-caller}}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: ztd-caller, spiffe.io/spire-managed-identity: "true"}
+      annotations: {sidecar.istio.io/nativeSidecar: "true"}
+    spec:
+      serviceAccountName: ztd-caller
+      automountServiceAccountToken: false
+      securityContext: {runAsNonRoot: true, runAsUser: 65532, seccompProfile: {type: RuntimeDefault}}
+      containers:
+        - name: caller
+          image: docker.io/curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
+          command: [sleep, infinity]
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
