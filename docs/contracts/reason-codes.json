@@ -120,6 +120,7 @@
         "TOK-NO-UPSTREAM": { "meaning": "The token store has no valid upstream token for the route", "http": 409 },
         "TOK-CALLER-DENIED": { "meaning": "The caller's client certificate is not on the token store's allow-list", "http": 403 },
         "TOK-ROUTE-DENIED": { "meaning": "The peer zone, audience or target URI is not a configured route", "http": 403 },
+        "TOK-ROUTE-UNKNOWN": { "meaning": "The named route is not one of the token store's configured routes (acquire, retire)", "http": 404 },
         "TOK-STORE-UNAVAILABLE": { "meaning": "The token or replay store cannot be read or written - fail closed", "http": 503 },
         "TOK-SERVER-ERROR": { "meaning": "An internal error in the authorization surface - fail closed", "http": 500 },
         "TOK-KEYSET-UNAVAILABLE": { "meaning": "The issuer's key set (JWKS) cannot be fetched or is past its staleness bound, so no token can be verified - a dependency outage, fail closed", "http": 503 }
