@@ -10,7 +10,9 @@
 # YYYY-MM-DD, the last day it holds, in UTC), reason and tracking (non-empty), skipDirs and skipFiles
 # (lists of plain absolute paths at least two levels deep: no wildcard, comma, double quote, backslash,
 # whitespace, control character, "." or ".." segment, so that an entry is one path and never the
-# root or a top-level directory; what a deeper path hides is for the review of the file). An
+# root or a top-level directory; what a deeper path hides is for the review of the file), and
+# ignoreUnfixed (optional, true or false: true also leaves out the findings a distribution base
+# records no fix for, Trivy's --ignore-unfixed). An
 # exception that breaks any of these is refused before the scan.
 # <build directory>/vex.json (optional): exact component and revision statements, passed to Trivy as
 # VEX. Writes a valid exception to $GITHUB_STEP_SUMMARY when that is set. SCAN_IMAGE_TRIVY_CACHE
@@ -43,6 +45,7 @@ if [ -f "$exception" ]; then
       then "has no valid expiry date (expires: \(.expires | tojson), a real date as YYYY-MM-DD) - an exception must end"
     elif (.reason | text | not) then "gives no reason"
     elif (.tracking | text | not) then "gives no tracking of the upstream fix"
+    elif (.ignoreUnfixed != null and (.ignoreUnfixed | type) != "boolean") then "has an ignoreUnfixed that is not true or false"
     elif [.skipDirs, .skipFiles] | any(. != null and type != "array")
       then "has skipDirs or skipFiles that is not a list"
     elif [(.skipDirs // [])[], (.skipFiles // [])[]] | any(path | not)
@@ -57,13 +60,13 @@ if [ -f "$exception" ]; then
     echo "::error::$exception expired on $expires - renew it or remove the upstream findings"
     exit 1
   fi
-  mapfile -t skips < <(jq -r '((.skipDirs // [])[] | "--skip-dirs", .), ((.skipFiles // [])[] | "--skip-files", .)' <<<"$doc")
+  mapfile -t skips < <(jq -r '((.skipDirs // [])[] | "--skip-dirs", .), ((.skipFiles // [])[] | "--skip-files", .), (if .ignoreUnfixed then "--ignore-unfixed" else empty end)' <<<"$doc")
   {
     echo "### Scan exception for $image (expires $expires)"
     # Shown as text: one line each, nothing the summary's Markdown would read as markup.
     jq -r 'def shown: gsub("\\s+"; " ") | @html;
       (.reason | shown), "", (.tracking | shown), "",
-      "Excluded: " + (((.skipDirs // []) + (.skipFiles // [])) | join(", ") | @html)' <<<"$doc"
+      "Excluded: " + (((.skipDirs // []) + (.skipFiles // []) + (if .ignoreUnfixed then ["findings the distribution has no fix for"] else [] end)) | join(", ") | @html)' <<<"$doc"
   } >> "$summary"
 fi
 
