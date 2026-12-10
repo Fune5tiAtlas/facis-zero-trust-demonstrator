@@ -732,7 +732,7 @@ to, apart from the CA swap, which the decision of 9 December 2026 moves (see
 | S3 | zone A's `ztd-atls-gateway`, both roles, a first install; then Gate 1 | installed with the new channel CAs (decision of 9 December 2026) |
 | S4 | the A → B channel (A → B step 4) | as `osc.md` |
 | S5 | the prerequisites of the trust-list read, the CA swap among them | without the CA swap (decision of 9 December 2026) |
-| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md`; zone A's file of S6's values for the zone gateway also gives its whole `egress.callers` list, the kept list and `ztd-caller`, and `trustDomain` where the release's is not the mesh's (see [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)) |
+| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md`; zone A's file of S6's values for the zone gateway also gives its whole `egress.callers` list, the kept list and `ztd-caller`, and `trustDomain` where the release's is not the mesh's, without which the release's policies admit no caller, `ztd-caller` included; whether S6 sets it is not stated in the repository (see [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)) |
 
 S7 and later are not part of this window.
 
@@ -977,12 +977,20 @@ whose file does not name `trustDomain` keep it, and with it the admission of wha
 a `helm rollback` to the revision before S6 restores that revision's values, the earlier `trustDomain`
 included, so the list is refused again.
 
-**The kept list.** One list, fixed here, is the one every later step gives, checks or restores: the
-`callers` the first command printed, unchanged, when the release's `trustDomain` is the mesh's; when it
-is not and S6's file sets the mesh's, the reviewed entries alone. In that branch the printed list is
-never given again, neither in S6's file nor in the removal or the rollback: under the new
-`trustDomain` it would admit the entries the review left out. Command step 2, check 2, the removal
-after the scenario, the rollback and their read-backs all name the kept list.
+**The kept list.** One list, fixed here, is the one S6's file gives beside `ztd-caller` and the one
+the removal after the scenario and an upgrade of the rollback give without it: the `callers` the first
+command printed, unchanged, when the release's `trustDomain` is the mesh's; when it is not and S6's
+file sets the mesh's, the reviewed entries alone. In that case no file of this page gives the printed
+list again: under the new `trustDomain` it would admit the entries the review left out. A `helm
+rollback` to the revision before S6 gives no file: it restores that revision's values, the printed list
+with the earlier `trustDomain`, under which the policies admit no real workload, as before S6 (see
+the rollback below). When the release's `trustDomain` is not the mesh's and S6's file does not set
+it, the kept list is the printed list, unchanged, and the policies admit no real workload under the
+release's domain, `ztd-caller` included, so check 3 cannot pass and the probe cannot reach zone B
+through the zone gateway; this page's file of S6's values sets it (step 5, row S6), and whether S6
+does is in [Not stated in the repository](#not-stated-in-the-repository). Command step 2, check 2,
+the removal after the scenario and their read-backs name the kept list; the rollback's read-backs show
+the kept list or the printed one, by branch.
 
 Then the server-side dry run of the manifest:
 
@@ -1094,7 +1102,8 @@ kubectl --context zerotrust-a -n ztd-data get authorizationpolicy ztd-connector-
 Passes when the list is the kept list's entries and `ztd-caller`, the NetworkPolicy names
 `{"app.kubernetes.io/name":"ztd-caller"}` and the AuthorizationPolicy
 `<the release's trustDomain>/ns/ztd-data/sa/ztd-caller`, the trust domain the precondition printed and
-confirmed (or the one S6's file set), beside the earlier ones, as the chart renders them at `1d1520ed`.
+confirmed (or the one S6's file set), beside one principal for each other entry of the kept list, all
+under that same trust domain, as the chart renders them at `1d1520ed`.
 
 **Check 3. One call through the zone gateway, and its record:**
 
@@ -1148,12 +1157,21 @@ Who may `kubectl exec` into `ztd-data` is the cluster's RBAC, which the reposito
 (`osc.md`, "the rollback is reverting both releases' values"), and an upgrade with
 `--reset-then-reuse-values` whose file does not name `egress.callers` keeps the list of S6, `ztd-caller`
 included: the revert's file therefore names `egress.callers`, the kept list without `ztd-caller`, or
-the revert is a `helm rollback` to the revision before S6, which drops it. When S6's
-file set `trustDomain` (the precondition), the first branch keeps the new trust domain, and with it the
-admission of the list it gives, which is therefore the kept list, unless its file names the earlier one; the second restores the earlier
-one with the rest of that revision's values. After every branch of the rollback, read the list back
-(the second line above), and the release's `trustDomain` (the precondition's first command), before
-anything else.
+the revert is a `helm rollback` to the revision before S6, which drops it. What each branch's read-back
+shows:
+
+- The upgrade whose file names `egress.callers`: the kept list without `ztd-caller`, under the
+  `trustDomain` S6 left, which `--reset-then-reuse-values` keeps. Where that is the mesh's (as it was,
+  or as S6's file set it), the policies admit the list the file gives, which is why that list is the
+  kept list; a file that also sets `trustDomain` back to the earlier one makes them admit no real
+  workload, as before S6.
+- The `helm rollback` to the revision before S6: that revision's values, the printed list and the
+  release's earlier `trustDomain`. Where S6's file did not set `trustDomain`, the printed list is the
+  kept list and the domain is unchanged. Where S6's file set the mesh's, the policies again name the
+  printed list under the earlier domain and admit no real workload, as before S6.
+
+After every branch of the rollback, read the list back (the second line above), and the release's
+`trustDomain` (the precondition's first command), before anything else.
 
 Either leaves the release's revisions that name `ztd-caller` in its history (a `helm rollback` to one of
 them admits the account again, with no workload until the manifest is applied again), and the records
@@ -1378,8 +1396,9 @@ is not repeated: moment 1's restart comes before the baseline probe in any case.
 
 **Relation to the `ztd-openbao` open point.** Independent: the rerun is not that upgrade, does not include
 it and does not wait for it. `prove` reaches OpenBao only through the connector's and the store's own
-logins; it reads neither the release `ztd-openbao` nor its bootstrap Secret (the releases it reads are
-the six of `ztd-data`, lines 1129 to 1133). If the administrator's step is taken in this window before
+logins; it reads neither the release `ztd-openbao` nor its bootstrap Secret: it reads the six releases
+of `ztd-data` by name (`helm status`, lines 1129 to 1133) and lists the releases of `ztd-data` (`helm
+list -n ztd-data`, line 1358), and reads no release of `ztd-mgmt`. If the administrator's step is taken in this window before
 the rerun, cases A1 to A5 also show that the step left the connector's and the store's logins working.
 
 **Precondition.**
@@ -1399,6 +1418,8 @@ the rerun, cases A1 to A5 also show that the step left the connector's and the s
   stated in the repository:
   - read the namespaces `kube-system` (its UID, at the start and before every write, lines 211 and
     214) and `ztd-data` (its admission label, below);
+  - read the server's version (`kubectl version`, line 1355: the API server's path `/version`, not a
+    resource);
   - in `ztd-data`: read Helm's release records, with `helm status` (line 452) and `helm list` (line
     1358). Helm keeps them as Secrets of type `helm.sh/release.v1` in the release's namespace under its
     default storage ([BDD](../bdd.md), "Helm metadata"; nothing here sets another), so the account
@@ -1406,7 +1427,9 @@ the rerun, cases A1 to A5 also show that the step left the connector's and the s
     name. Create, read, list and delete ConfigMaps (its lock, lines 245 and 247, and the two it reads,
     lines 1163 and 1227), ServiceAccounts (`operator`, line 832) and Pods (`operator` and
     `participant-probe`, lines 834 and 1159; removed by label, line 140), and wait on Pods (`kubectl
-    wait`, lines 503, 836 and 1160); read and list Deployments; exec into pods (the calls from the two
+    wait`, lines 503, 836 and 1160) and on the ServiceAccount `operator` (the wait of line 503 is for
+    the helper objects of an earlier run, lines 827, 828 and 1157: the ServiceAccount `operator` and the
+    Pods `operator` and `participant-probe`); read and list Deployments; exec into pods (the calls from the two
     pods and the sidecars' counters, lines 728, 730 and 788); read pod logs; reach a pod through the
     API server's pod proxy (the readiness, line 762);
   - in `ztd-mgmt`: read the Pod `ztd-openbao-0` and exec into it, for this section's own `bao status`
@@ -1693,14 +1716,24 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   `environment.json`) shows a release of that name, chart `application-service-0.2.0`, revision 1,
   installed by `scripts/install-token-path/install.sh` from
   `deployment/helm/values/token-path/zone-a/ztd-participant.yaml` (`token` mode, its caller `operator`).
-  The S9 file's header command (`helm -n ztd-data upgrade --install ztd-participant`) is an upgrade
-  against the release that record shows, from the candidate's chart `application-service` 0.3.0
-  (`Chart.yaml`), not 0.2.0. Whether S9 replaces the slice's Participant, keeps it beside another release, or merges the
-  two files, what that leaves of `install.sh prove` (which reads the Participant in `token` mode), and
-  S9's rollback for it (the row uninstalls `ztd-edge` only): not stated in the repository. The comments
-  "zone A has no Connector" at the head of `zone-a.ztd-participant.yaml` and "with no Connector or token
-  store in zone A" in [the architecture page](../architecture.md#through-the-attested-channel) do not
-  agree with that record.
+  The S9 file's header command (`helm -n ztd-data upgrade --install ztd-participant
+  deployment/helm/application-service -f <that file> --set image.digest=<digest>`) is an upgrade of
+  the release that record shows, to the candidate's chart `application-service` 0.3.0 (`Chart.yaml`),
+  not 0.2.0. It carries neither `--reuse-values` nor `--reset-then-reuse-values`, the two flags under
+  which `helm upgrade --help` (Helm v4.3.0) merges the last release's values, so as written it gives
+  the release the chart's defaults, S9's file and the digest, and nothing of the slice's values. `helm template` of the chart at this commit
+  with S9's file, against the same with the slice's file: `PARTICIPANT_ADAPTER_MODE` `http-sample`
+  (the slice's: `token`, with the connector's address, the client's credentials and the outcome
+  signer's settings); the AuthorizationPolicy `ztd-participant-callers` names
+  `zone-a.trust.facis.cloud/ns/ztd-data/sa/ztd-edge` only (the slice's: `.../sa/operator`); the
+  NetworkPolicies admit `ztd-edge` only (the slice's: `operator`); no mount of the Secret
+  `ztd-participant-client` (the Secret is `install.sh`'s, not the release's). Read from the code
+  (`install.sh`, lines 1196 to 1290), `prove` then fails cases A1 to A7: A1 and A2 call the Participant
+  from the Pod `operator` and want mode `token` (lines 1204 and 1217), and A3 to A7 read what that
+  call leaves. R1 to R3, T1, D1 and N1 do not call the Participant: T1 and D1 are sent from the Pod
+  `participant-probe`, which carries no instance label, so neither of the Participant's NetworkPolicies
+  selects it. Whether S9 is to end the slice's Participant so, and S9's rollback for the Participant
+  (the row uninstalls `ztd-edge` only): not stated in the repository.
 - The TSPA chart, which is not in the repository; a rollback of the TSPA setting; where the new
   TSPA image starts relative to steps 1 to 5.
 - An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
@@ -1720,7 +1753,9 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   repository, read from the release before S6; whether the release still runs on the interim
   `zone-a.trust.invalid`, and if so whether S6's upgrade sets the mesh's trust domain, which newly
   admits every entry of the list (and the tunnel's caller) to zone B through the channel, and which
-  entries the kept list holds then (the review of the precondition).
+  entries the kept list holds then (the review of the precondition). This page's file of S6's values
+  sets it; without it, the release's policies admit no caller, `ztd-caller` included, and the probe
+  cannot reach zone B through the zone gateway.
 - Who may `kubectl exec` into `ztd-data` on zone A, and so send requests as `ztd-caller`: the
   cluster's RBAC, not stated in the repository.
 - Keeping `ztd-caller` and its entry beyond the tamper scenario: not decided; this page removes both
