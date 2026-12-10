@@ -18,7 +18,10 @@ Some of the questions this page left open were settled as decisions for this win
 and four on 10 December 2026: the workload that sends the tamper scenario's probe, the rerun of the
 token path's proof on zone A, the order of that rerun before the provisioning of the revocation
 scenario on zone A, and that the token path installer's read-only dry-runs may be run on zone A before
-the window. Seven more were taken later on 10 December 2026 by the project lead: the restart of zone
+the window (`install --dry-run` runs the installer's preflight first, which fetches the Secret
+`ztd-mgmt/ztd-openbao-bootstrap`, holding the unseal key, and the Secret `protected-resource-cloud-api`,
+holding the cloud API token; see [the token path's rerun](#the-token-paths-proof-on-zone-a-after-the-probes-caller),
+"Command"). Seven more were taken later on 10 December 2026 by the project lead: the restart of zone
 A's zone gateway for the pooled channel; who runs the tamper scenario on the zones and when, and the
 removal of its caller; the upgrade of zone A's `ztd-openbao` with the administrator's step, which
 the project lead takes, instead of a reinstall on a new store; S9's replacement of the slice's
@@ -135,7 +138,7 @@ You need:
 
 | # | Step | Zones | Order between the zones |
 |---|---|---|---|
-| — | The upgrade of zone A's `ztd-openbao` and the administrator's step ([step 2](#zone-a)) | A | at the start of the window, before the token path's rerun (decision of 10 December 2026 by the project lead, who takes the administrator's step); the sequence is the tree's: the upgrade fails and is rolled back, the administrator applies the bodies and records the hash of the offline render, the upgrade is run again. Its place relative to step 1 is not stated |
+| — | The upgrade of zone A's `ztd-openbao` and the administrator's step ([step 2](#zone-a)) | A | at the start of the window, before the token path's rerun (decision of 10 December 2026 by the project lead, who takes the administrator's step); the sequence is the tree's: the upgrade fails and is rolled back, the administrator applies the bodies and records the hash of the offline render, the upgrade is run again. Its place here, before step 1, is this page's reading of "at the start of the window", which the decision does not tie to step 1 (see [Not stated in the repository](#not-stated-in-the-repository)) |
 | 1 | [SPIRE, CRDs first](#1-spire-crds-first): the procedure of the kind proof, pending merge | A and B | zone A first (decision of 9 December 2026) |
 | 2 | [Istio 1.31.5](#2-istio-1315) | A and B | zone A first (decision of 9 December 2026) |
 | 3 | [Argo CD again, for the TLS 1.3 floor](#3-argo-cd-again-for-the-tls-13-floor) | A and B | zone A first (decision of 9 December 2026) |
@@ -478,7 +481,8 @@ again. This page's form for the upgrade, not the decision's, names the release a
 plan holds it (`install.sh plan` lists `ztd-openbao`):
 `ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a scripts/install-zone/install.sh install ztd-openbao`;
 who runs the upgrade (as opposed to the step), and its command line on the day, are not stated. "At the
-start of the window" is the decision's wording: whether it comes before step 1 is not stated. The
+start of the window" is the decision's wording; [The order](#the-order) gives this page's reading of
+it. The
 upgrade leaves the StatefulSet unchanged, so it does not restart the server (the
 [token path's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller), "What changed in the
 store's block"); this step's `roll-proxies.sh` does.
@@ -844,15 +848,15 @@ the row S10).
 **Command.** For S0, the repository's own command, "S0's command" in
 [B → A on the zones](osc.md#b-a-on-the-zones), on each zone after `zone-policy`, zone B first, as at
 S1 and S2 (decision of 10 December 2026 by the project lead; the repository states no order between
-the zones at S0). Zone A:
+the zones at S0). Zone B first:
 
 ```bash
-ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a \
+ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml KUBE_CONTEXT=zerotrust-b \
   ATTESTATION_MATERIAL=<the directory holding the material of each zone, under its zone name> ATTESTATION_CA=<the metadata CA> \
   scripts/install-zone/install.sh install ztd-estserver ztd-cmcd
 ```
 
-(zone B: `zone-b.yaml` and `zerotrust-b`). `zone-policy` before it is
+then zone A, the same with `zone-a.yaml` and `zerotrust-a`. `zone-policy` before it is
 `scripts/install-zone/install.sh install zone-policy` with the same `ZONE_VALUES` and `KUBE_CONTEXT`.
 Both zone files set `estserver.install` and `cmcd.install` to `true` at `cd082cda`, so the installer
 knows the two releases; it stops on a release name the plan does not hold ("unknown release",
@@ -1013,8 +1017,8 @@ in its channel mode, which it takes at S6 (A → B step 5 of
 [The attested channel between the zones](osc.md#the-attested-channel-between-the-zones)). Before S6
 a request through it goes to zone B's entry directly, opens no attested channel, and the probe finds
 no record of the verifier: the worker would answer `409 TAMPER-BASELINE-NOT-REPORTED`. The tamper
-scenario therefore runs only after S6 passes (A → B step 6). Who runs it, and when after S6, is not
-stated in the repository. Stated on 10 December 2026: the tamper journey of 11 December 2026 runs on
+scenario therefore runs only after S6 passes (A → B step 6). The repository does not state who runs it,
+or when after S6; the decision below does. Stated on 10 December 2026: the tamper journey of 11 December 2026 runs on
 kind. Decision of 10 December 2026 by the project lead: on the zones, the owner of the tamper scenario
 runs it right after S6 passes, in this window, and `ztd-caller` and its entry are removed at the end of
 the scenario. The two stand together: the journey of 11 December 2026 on kind, before the window; the
@@ -1269,8 +1273,8 @@ entry is not in force. A record may appear a few seconds after the call; read ag
 printed.
 
 **After the scenario.** The caller is the scenario's, not a standing workload: once the tamper scenario
-has ended with a restore that succeeded, and at the latest before the window ends, the entry and the
-workload are removed, in the reverse order of the commands. First the zone gateway's upgrade with the
+has ended with a restore that succeeded, and at the latest before the window ends (this page's rule
+for a scenario whose restore failed), the entry and the workload are removed, in the reverse order of the commands. First the zone gateway's upgrade with the
 list without `ztd-caller`, the command of step 2 with a file whose `egress.callers` is the kept list,
 then the read-back; then the manifest's objects, then a check that both are gone:
 
@@ -1286,8 +1290,8 @@ kubectl --context zerotrust-a -n ztd-data get deployment,serviceaccount,pods -l 
 Done when the list is the kept list, the AuthorizationPolicy names no `ztd-caller` principal and
 the last line prints `No resources found in ztd-data namespace.` Decision of 10 December 2026 by the
 project lead: `ztd-caller` and its entry are removed at the end of the scenario. This page's moment
-for it, above, stays: once the scenario has ended with a restore that succeeded, and at the latest
-before the window ends.
+for it, above, refines that: once the scenario has ended with a restore that succeeded; and, this
+page's rule for a scenario whose restore failed, at the latest before the window ends.
 
 **What the caller can reach.** The zone gateway treats its callers alike: its mesh rule admits a
 caller by principal and port alone (`templates/policies.yaml`, `ztd-connector-gateway-callers`), and
@@ -1492,7 +1496,7 @@ installs and upgrades nothing:
   (line 239). The zone installer waits for the Job (`wait-for-jobs`, `scripts/install-zone/install.sh`,
   line 277) and deploys through `scripts/lifecycle.sh`, which rolls a failed upgrade back
   (`--rollback-on-failure`, lines 42 and 221 to 227). So the upgrade fails until the administrator's
-  step (the open point at [step 2](#zone-a)) is taken, and the server keeps running with its data.
+  step ([step 2](#zone-a)) is taken, and the server keeps running with its data.
   Whether the failed Job, its log and the new bodies of the ConfigMap are still on the zone after that
   rollback is not stated in the repository: the kind proof of the refused upgrade runs `helm upgrade`
   without a rollback (`scripts/verify-openbao-kubernetes-auth/verify.sh`, lines 204 to 215). Both the
@@ -1522,8 +1526,9 @@ scenario's writer client comes from zone B's OpenBao: unless `BAO_KUBECONFIG` sa
 `by-hand.sh` gives `client-openbao.sh` zone B's kubeconfig, the writer's zone (lines 337 and 343).
 
 Stated on 10 December 2026: nothing else uses zone A's store; the TCR and the connector's zone gateway
-do not refer to it, and no token was issued from it by hand. The tree agrees for what this window
-installs up to S6 (the list above; the charts and renders in
+do not refer to it, and no token was issued from it by hand. The tree agrees for everything else this
+window installs up to S6, the window's own upgrade of `ztd-openbao`, the store's own release, aside
+(the list above; the charts and renders in
 [the variant](#variant-the-slice-reinstalled-on-a-new-store), "Who uses zone A's store"). A token
 issued by hand is not something the tree can show; that one rests on the statement.
 
@@ -1588,20 +1593,20 @@ A tamper held or in progress does not stop it. No check of the probe section has
 it. Check 2 is read-only and may be read again, to show the list unchanged. Check 3 is an A → B call and
 is not repeated: moment 1's restart comes before the baseline probe in any case.
 
-**Relation to the `ztd-openbao` open point.** Independent: the rerun is not that upgrade, does not include
+**Relation to the upgrade of `ztd-openbao` and the administrator's step.** Independent: the rerun is not that upgrade, does not include
 it and needs nothing of it (its place after the step is the decision below, not a need of `prove`). `prove` reaches OpenBao only through the connector's and the store's own
 logins; it reads neither the release `ztd-openbao` nor its bootstrap Secret: it reads the six releases
 of `ztd-data` by name (`helm status`, lines 1129 to 1133) and lists the releases of `ztd-data` (`helm
-list -n ztd-data`, line 1358), and reads no release of `ztd-mgmt`. If the administrator's step is taken in this window before
-the rerun, cases A1 to A5 also show that the step left the connector's and the store's logins working.
-Decision of 10 December 2026 by the project lead: the step is taken at the start of the window, before
-the rerun ([step 2](#zone-a)), so cases A1 to A5 also show that. The rule above, not during the
+list -n ztd-data`, line 1358), and reads no release of `ztd-mgmt`. Decision of 10 December 2026 by the project lead: the step is taken
+at the start of the window, before the rerun ([step 2](#zone-a)), so cases A1 to A5 also show that the
+step left the connector's and the store's logins working. The rule above, not during the
 administrator's step, still holds; the rerun stays independent of the step in what it runs and reads.
 
 **After S9.** Decision of 10 December 2026 by the project lead: S9, after this window, replaces the
-slice's Participant; its rollback for the Participant is
-`helm --kube-context zerotrust-a -n ztd-data rollback ztd-participant 1`; and the token path's rerun
-is repeated after S9. Revision 1 is the slice's release as the record of 7 December 2026
+slice's Participant; its rollback for the Participant is `helm rollback ztd-participant 1`; and the
+token path's rerun is repeated after S9. This page's form of that rollback, not the decision's, adds
+zone A's context and the release's namespace:
+`helm --kube-context zerotrust-a -n ztd-data rollback ztd-participant 1`. Revision 1 is the slice's release as the record of 7 December 2026
 (`environment.json`) and the read on the zones of 10 December 2026 show it; it is read again on the
 day (`helm --kube-context zerotrust-a -n ztd-data history ztd-participant`) before any rollback.
 
@@ -1609,8 +1614,8 @@ day (`helm --kube-context zerotrust-a -n ztd-data history ztd-participant`) befo
 with neither `--reuse-values` nor `--reset-then-reuse-values`) leaves the Participant in `http-sample`
 mode, admitting `ztd-edge` and not `operator`, with no client Secret mounted, and `prove` then fails
 cases A1 to A7 (read from the code; [Not stated in the repository](#not-stated-in-the-repository),
-the item on S9). A rerun repeated after S9 as written therefore does not pass, unless it follows the
-rollback above or is run expecting that outcome. This page does not resolve it. Whether "after S9"
+the item on S9). A rerun repeated after S9 as written therefore passes only after the rollback above;
+run without it, cases A1 to A7 fail as shown. This page does not resolve it. Whether "after S9"
 replaces this window's rerun, right after the probe's caller, or adds a second run, is not stated
 either.
 
@@ -1651,6 +1656,9 @@ either.
   The ClusterRoleBindings (line 558), `istio-system`, `ztd-system`, storage classes and the two Secrets
   the preflight reads by name are not needed: the preflight is not run (the command below).
 - Step 2's unseal done, and no administrator's step on `ztd-openbao` in progress.
+- The upgrade of `ztd-openbao` and the administrator's step done. That is the decision's order
+  (decision of 10 December 2026 by the project lead), not a need of `prove` (see the relation to the
+  upgrade and the step, above).
 - The probe section's checks 1 to 3 passed. That is the decided place, not a technical need: `prove`
   uses nothing of `ztd-caller` or the zone gateway (above), so a probe manifest refused at its dry run
   would not stop it from running; where the rerun goes in that case is not stated.
@@ -1774,8 +1782,9 @@ and token store use zone A's store. Their roles and keys are unchanged since 7 D
 and key serve the verification service, `install: false` in `zone-a.yaml`, which the rerun does not
 exercise.
 
-**Who uses zone A's store and its `ztd-postgres`, for this window's part.** Nothing this window
-installs up to S6, nor the probe's caller: from the charts and the zone file at `1d1520ed`, rendered
+**Who uses zone A's store and its `ztd-postgres`, for this window's part.** Nothing else this
+window installs up to S6 (the window's own upgrade of `ztd-openbao` being the store's own release),
+nor the probe's caller: from the charts and the zone file at `1d1520ed`, rendered
 offline where the installer could (`zone-policy`, `ztd-guard`, `ztd-estserver`, `ztd-cmcd`,
 `ztd-tenant-tenant-a`, `ztd-tenant-tenant-b`, `ztd-openbao`; `ztd-tcr` with `helm template` and a
 placeholder resolver, since its render reads the cluster's DNS Service), the charts
@@ -1962,38 +1971,39 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   is recorded at the item on `ztd-data` below; whether it also covers this item, whose check on the
   day is the read of the labels, not a dry run, is not stated.
 - How the current context is set for `scripts/argocd/install.sh`; a rollback of step 3.
-- Whether the published measurement records use the rollout form (`<component>.previous.json`). No
-  longer open: the order of steps 1 to 4 (SPIRE, Istio 1.31.5, Argo CD, TRAIN) and the order between
-  the zones at step 4, zone B first (decision of 10 December 2026 by the project lead).
+- Whether the published measurement records use the rollout form (`<component>.previous.json`).
+- No longer open: the order of steps 1 to 4 (SPIRE, Istio 1.31.5, Argo CD, TRAIN) and the order
+  between the zones at step 4, zone B first (decision of 10 December 2026 by the project lead).
 - The upgrade of `ztd-openbao` on zone A and the administrator's step
   ([step 2](#zone-a)): who runs the upgrade, as opposed to the step, and its command line on the
-  day; whether "at the start of the window" puts it before step 1. No longer open: the way (the
+  day; whether the decision's "at the start of the window" means before step 1, as
+  [The order](#the-order) reads it. No longer open: the way (the
   upgrade with the administrator's step, on the store and its data as they are, not a reinstall on a
   new store), who takes the step (the project lead) and where (at the start of the window, before the
   token path's rerun) (decision of 10 December 2026 by the project lead).
+- No longer open: whether anything outside the repository uses zone A's store (stated on 10 December
+  2026: nothing else does, and no token was issued from it by hand).
 - The rerun of the token path's proof on zone A
-  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): its place is decided,
-  after the probe's caller and before the provisioning of the revocation scenario on zone A
-  (decisions of 10 December 2026), and after the administrator's step (decision of 10 December 2026
-  by the project lead); who runs it, under which account (the rights are in the section),
+  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): who runs it, under which
+  account (the rights are in the section),
   and how long it takes on the day (the record's `prove` took three minutes); who runs the
   provisioning, and where after the rerun; whether the rerun comes before or after S6's pass (A → B
   step 6), which the decisions that put the scenario right after S6's pass and the rerun right after
   the probe's caller do not determine. Whether the `ztd-openbao` release on zone A matches the
-  candidate's render is read on the zone. No longer open: a reinstall of the slice on a new store
+  candidate's render is read on the zone. No longer open: its place, after the probe's caller and
+  before the provisioning of the revocation scenario on zone A (decisions of 10 December 2026), and
+  after the administrator's step (decision of 10 December 2026 by the project lead); a reinstall of the slice on a new store
   ([the variant](#variant-the-slice-reinstalled-on-a-new-store), not taken, decision of 10 December
   2026 by the project lead); OpenBao is restarted in step 2, not here.
 - The repetition of the token path's rerun after S9 (decision of 10 December 2026 by the project
   lead): whether it replaces this window's rerun or adds a second run; and **the conflict** that, by
-  this page's reading of the tree, `prove` fails cases A1 to A7 after S9 as written (the next item),
-  so a rerun after S9 passes only if it follows the rollback of the Participant or is run expecting
-  that outcome ([After S9](#the-token-paths-proof-on-zone-a-after-the-probes-caller)).
+  this page's reading of the tree, `prove` fails cases A1 to A7 after S9 as written (the item on S9
+  below), so a rerun after S9 passes only after the rollback of the Participant; run without it, cases
+  A1 to A7 fail as shown ([After S9](#the-token-paths-proof-on-zone-a-after-the-probes-caller)).
 - The installer's `--dry-run` commands, allowed on zone A before the window (decision of 10 December
   2026) and asked for the variant, which was not taken: whether they are still run, by whom, and
   whether `preflight` run alone, which is not a dry-run and fetches the bootstrap Secret that holds
-  the unseal key, is covered (`install --dry-run` runs the same preflight first). No longer open:
-  whether anything outside the repository uses zone A's store (stated on 10 December 2026: nothing
-  else does, and no token was issued from it by hand).
+  the unseal key, is covered (`install --dry-run` runs the same preflight first).
 - S9, after this window, on a zone A that holds the token path's slice: `osc.md` (row S9) installs
   `ztd-participant` from `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml`
   (`http-sample` mode, its caller `ztd-edge`), and the record of 7 December 2026
@@ -2020,16 +2030,19 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   record's facts): T1 and D1 are sent from the Pod
   `participant-probe`, which carries no instance label, so neither of the Participant's NetworkPolicies
   selects it. Whether S9 is to end the slice's Participant so, and S9's rollback for the Participant
-  (the row uninstalls `ztd-edge` only): not stated in the repository. Decided since (decision of
+  (the row uninstalls `ztd-edge` only): not stated in the repository. No longer open (decision of
   10 December 2026 by the project lead): S9 replaces the slice's Participant, and its rollback is
-  `helm --kube-context zerotrust-a -n ztd-data rollback ztd-participant 1`, revision 1 being the one
-  the record of 7 December 2026 and the read of 10 December 2026 show, read again on the day. The
-  token path's rerun repeated after S9 is the item before this one, with its conflict.
+  `helm rollback ztd-participant 1`, revision 1 being the one the record of 7 December 2026 and the
+  read of 10 December 2026 show, read again on the day; this page's form of it, not the decision's,
+  adds zone A's context and the release's namespace
+  (`helm --kube-context zerotrust-a -n ztd-data rollback ztd-participant 1`). The token path's rerun
+  repeated after S9 is the item on that repetition above, with its conflict.
 - The TSPA chart, which is not in the repository; a rollback of the TSPA setting; where the new
   TSPA image starts relative to steps 1 to 5.
 - An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
-  `zone-policy` for their mesh side, is stated). No longer open: the order between the zones at S0,
-  zone B first (decision of 10 December 2026 by the project lead).
+  `zone-policy` for their mesh side, is stated).
+- No longer open: the order between the zones at S0, zone B first (decision of 10 December 2026 by
+  the project lead).
 - **OPEN:** zone B's fixed attested-ingress address (`ingress.service.loadBalancerIP` at S2): who
   reserves it, and its value. Asked on 10 December 2026; still open as of that day.
 - Where the A → B entry pair takes the entry CA, and where the row "Checks after" of `osc.md`'s swap
@@ -2038,7 +2051,7 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
 - A command line in `osc.md` for S1, S4 and S6. For the zone gateway's `callers` at S6 this page uses
   the form of S7's upgrade ([The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)).
 - Whether rows of `verify.sh` other than those named in step 3 pass on the zones during the window.
-- The tamper scenario from S6 on: which workload sends the probe is settled (decision of 10 December
+- No longer open: the tamper scenario from S6 on. Which workload sends the probe is settled (decision of 10 December
   2026: `ztd-caller` through zone A's zone gateway), and so are who runs it and when (decision of
   10 December 2026 by the project lead: the owner of the tamper scenario, right after S6 passes, in
   this window). Stated on 10 December 2026: the tamper journey of 11 December 2026 runs on kind; both
@@ -2056,9 +2069,9 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   what zone B's entry and Participant answer and record for it on the zones is not stated.
 - Whether `ztd-data` on zone A carries the admission label `facis.ztd/admission-proof`, under which
   the probe caller's `docker.io` image would be refused, on the day: not in the committed files; read
-  on the zones on 10 December 2026, it did not; the server-side dry run shows it on the day. Decision
-  of 10 December 2026 by the project lead: the dry run on the day confirms; the procedure is
-  unchanged.
+  on the zones on 10 December 2026, it did not; the server-side dry run shows it on the day. No longer
+  open: what confirms it, the dry run on the day (decision of 10 December 2026 by the project lead);
+  the procedure is unchanged.
 - No longer open: the mitigation of the pooled channel for the tamper scenario's probe and the
   journey's call, the restart of zone A's zone gateway before each of the three moments (decision of
   10 December 2026 by the project lead; its reason and what the record shows are in
