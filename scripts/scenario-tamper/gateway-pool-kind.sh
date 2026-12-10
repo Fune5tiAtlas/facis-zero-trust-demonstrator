@@ -28,8 +28,9 @@
 #   gateway-pool-kind.sh retry     --out RUN   step 5: the probe retried with a cap instead of a restart
 #   gateway-pool-kind.sh mcd       --out RUN   step 4c: egress.peer.maxConnectionDuration instead of a restart
 #   gateway-pool-kind.sh restore   --out RUN   a run left tampered: the zone gateway restarted, then the restore
-#   gateway-pool-kind.sh teardown  --out RUN   the two kind clusters, the registry and the images that setup of
-#                                              RUN made, each proven to be this run's (below), or nothing
+#   gateway-pool-kind.sh teardown  --out RUN   the two kind clusters and the registry that setup of RUN made,
+#                                              each proven to be this run's (below), or nothing; the images
+#                                              setup recorded, any other left and printed
 #
 # steps, retry and mcd each need setup only, not each other, and each may be run alone, so a run can
 # stop after the main cycles when disk or time runs short. Each sets zone A's entry ztd-edge to no pod

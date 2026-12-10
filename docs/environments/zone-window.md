@@ -932,7 +932,7 @@ The tree names callers of the zone gateway only as examples or stand-ins: `backe
 zone A names is not stated, so they are read from the release first. A list given in a values file
 replaces the release's list: Helm merges a map key by key and replaces a list (the merge `osc.md`
 describes for two `-f` files). So the values given to an upgrade that names `egress.callers`
-carry the whole list, the entries the release has and `ztd-caller`.
+carry the whole list: the kept list (the precondition below) and `ztd-caller`.
 
 **Precondition.** S5 passed and S6 about to start; this read and the dry run are made then, not
 before the window. Zone A's commands below carry `--context zerotrust-a` or `--kube-context
@@ -943,7 +943,8 @@ its values:
 helm --kube-context zerotrust-a -n ztd-data get values ztd-connector-gateway -o json | jq -c '{trustDomain, callers: .egress.callers}'
 ```
 
-Keep the printed `callers`: unchanged, they are the kept list (defined below). The chart builds every caller's principal from the release's own
+Keep the printed `callers`. When the release's `trustDomain` is the mesh's, they are, unchanged, the
+kept list (defined below). The chart builds every caller's principal from the release's own
 `trustDomain` (`<trustDomain>/ns/ztd-data/sa/<account>`, `templates/policies.yaml`, the rule of
 `ztd-connector-gateway-callers`, and the same for the trust-list tunnel's one caller in
 `ztd-connector-gateway-tunnel` where the release has the tunnel, `egress.tunnel`, which comes at S7),
@@ -1346,7 +1347,8 @@ goes to zone B or through the zone gateway:
 - a call to the guard without a token (case T1);
 - a direct call to the resource (case D1).
 
-T1 and D1 do not reach the resource (case N1), so a run makes one request to the cloud API. T1 and D1 are
+T1 and D1 do not reach the resource (case N1), so the cloud API is reached for case A2's call only;
+the resource makes one request for each call it serves (`Request` calls `list` once). T1 and D1 are
 sent from the Pod `participant-probe`, which runs under the Participant's own ServiceAccount
 (`ztd-participant`, `serviceAccount.name` of `ztd-participant.yaml`; `install.sh`, line 1156) and is
 registered by SPIRE as every workload of the plane: for the run's length a second pod carries the
@@ -1392,21 +1394,23 @@ the rerun, cases A1 to A5 also show that the step left the connector's and the s
   (`docs/evidences/token-path-zone-a-2026-12-07/environment.json`): the command takes the expected UID
   from that file, and the script reads the live one and stops on any other (lines 33 to 35, 214 to
   222).
-- A context `zerotrust-a` with these rights; which account holds them is not stated in the repository:
-  - the namespace `kube-system`: `get` (the UID, at the start and before every write, lines 211 and
-    214);
-  - in `ztd-data`: `get` and `list` on Secrets, because `helm status` (line 452) and `helm list` (line
-    1358) read Helm's release records, which Helm keeps as Secrets of type `helm.sh/release.v1` in the
-    release's namespace under its default storage ([BDD](../bdd.md), "Helm metadata"; nothing here
-    sets another): in RBAC terms that right covers every Secret of `ztd-data`, though `prove` reads none
-    by name; `create`, `get`, `list` and `delete` on ConfigMaps (its lock, lines 245 and 247, and the
-    two it reads, lines 1163 and 1227), on ServiceAccounts (`operator`, line 832) and on Pods
-    (`operator` and `participant-probe`, lines 834 and 1159; removed by label, line 140); `watch` on
-    Pods (`kubectl wait`, lines 503, 836 and 1160); `get` and `list` on Deployments; `create` on
-    `pods/exec` (the calls from the two pods and the sidecars' counters, lines 728, 730 and 788); `get`
-    on `pods/log` and on `pods/proxy` (the readiness through the API server's pod proxy, line 762);
-  - in `ztd-mgmt`: `get` on the Pod `ztd-openbao-0` and `create` on `pods/exec` there, for this
-    section's own `bao status` only; `prove` reads nothing in `ztd-mgmt`.
+- A context `zerotrust-a` that may do what these commands and `prove` do, and no more is needed. Which
+  account holds those rights, and the RBAC verbs each operation takes on the zone's API server, are not
+  stated in the repository:
+  - read the namespaces `kube-system` (its UID, at the start and before every write, lines 211 and
+    214) and `ztd-data` (its admission label, below);
+  - in `ztd-data`: read Helm's release records, with `helm status` (line 452) and `helm list` (line
+    1358). Helm keeps them as Secrets of type `helm.sh/release.v1` in the release's namespace under its
+    default storage ([BDD](../bdd.md), "Helm metadata"; nothing here sets another), so the account
+    reads Secrets of `ztd-data`, a right that covers every Secret there, though `prove` reads none by
+    name. Create, read, list and delete ConfigMaps (its lock, lines 245 and 247, and the two it reads,
+    lines 1163 and 1227), ServiceAccounts (`operator`, line 832) and Pods (`operator` and
+    `participant-probe`, lines 834 and 1159; removed by label, line 140), and wait on Pods (`kubectl
+    wait`, lines 503, 836 and 1160); read and list Deployments; exec into pods (the calls from the two
+    pods and the sidecars' counters, lines 728, 730 and 788); read pod logs; reach a pod through the
+    API server's pod proxy (the readiness, line 762);
+  - in `ztd-mgmt`: read the Pod `ztd-openbao-0` and exec into it, for this section's own `bao status`
+    only; `prove` reads nothing in `ztd-mgmt`.
 
   The ClusterRoleBindings (line 558), `istio-system`, `ztd-system`, storage classes and the two Secrets
   the preflight reads by name are not needed: the preflight is not run (the command below).
@@ -1414,7 +1418,10 @@ the rerun, cases A1 to A5 also show that the step left the connector's and the s
 - The probe section's checks 1 to 3 passed. That is the decided place, not a technical need: `prove`
   uses nothing of `ztd-caller` or the zone gateway (above), so a probe manifest refused at its dry run
   would not stop it from running; where the rerun goes in that case is not stated.
-- `ztd-data` without `facis.ztd/admission-proof`, as for the probe's caller.
+- `ztd-data` without `facis.ztd/admission-proof=true`, as for the probe's caller (read below). With
+  it, Gatekeeper would refuse the helper pods `operator` and `participant-probe` (`install.sh`, line
+  529, the preflight's line), so `prove` would stop when it creates them, and its trap removes what it
+  made.
 - The token of the Secret `protected-resource-cloud-api` current. The resource reads it at each call
   (`services/protectedresource/cloud.go`, line 107), so with a token the API refuses, case A2 fails.
   Whoever owns the Secret confirms it (`deployment/helm/values/token-path/zone-a/README.md`).
@@ -1427,6 +1434,7 @@ but for the `exec` of `bao status`, which runs a command in the server's pod and
 git status --porcelain
 kubectl --context zerotrust-a get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
 jq -r .cluster_uid docs/evidences/token-path-zone-a-2026-12-07/environment.json
+kubectl --context zerotrust-a get namespace ztd-data -o jsonpath='{.metadata.labels.facis\.ztd/admission-proof}{"\n"}'
 for r in ztd-postgres ztd-connector ztd-token-store ztd-resource ztd-participant ztd-guard; do
   printf '%s ' "$r"; helm --kube-context zerotrust-a -n ztd-data status "$r" -o json | jq -r .info.status
 done
@@ -1438,6 +1446,7 @@ The precondition holds when:
 
 - the first line prints nothing;
 - the two UIDs are equal;
+- the namespace's line is not `true`;
 - each release prints `deployed`;
 - the pod shows all its containers ready;
 - `bao status` prints `Sealed` `false`.
