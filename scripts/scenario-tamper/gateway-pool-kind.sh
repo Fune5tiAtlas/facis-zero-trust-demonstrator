@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# Run on kind on 10 December 2026, every command once, from commit b65e45fe: its record is
-# docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10. Not run on the zones.
+# Run on kind on 10 December 2026 from commit b65e45fe, setup, preflight, steps, retry, mcd and teardown
+# once each (restore did not run): its record is docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10.
+# Not run on the zones. This script differs from b65e45fe's in its comments and in two pieces of code
+# changed after the run, neither of which ran in it: teardown's ownership proof (the registry bounded
+# by the run's logs on both sides; images matched by the exact references the run makes, and an image
+# whose ownership cannot be proven left and printed, not removed) and with_ts, which counts and reports
+# the log lines it cannot parse instead of dropping them without a word.
 #
 # The tamper scenario's probe and the journey's A -> B call through the Connector's zone gateway, on the
 # two kind zones of scripts/verify-connector-channel: a measurement, not a check. The zone gateway
@@ -46,12 +51,16 @@
 #              of the clusters' node containers, the registry's container and the run's images are recorded
 #              in RUN/owned, each proven first; when kind.sh refuses or fails, nothing is recorded.
 #   teardown   removes, by ID, only what it proves this run made (the section "ownership" of this script:
-#              not there before setup's time, made by this run's kind create or registry start, and among
-#              what setup recorded when it recorded): every node container of both clusters with its
-#              volumes, the registry's container with its volume, and the images of the run's names
-#              (127.0.0.1:5007/..., the kind node and registry images of scripts/tools/pins.env) that did
-#              not exist before. When one thing cannot be proven, it removes nothing and prints what to
-#              look at. The Docker network kind, the build cache and any image not of those names are left.
+#              not there before setup's time, made within this run's kind create or before the end of its
+#              registry start as the run's logs show, and among what setup recorded when it recorded):
+#              every node container of both clusters with its volumes, the registry's container with its
+#              volume, and the images setup recorded under the exact references the run makes (its five
+#              127.0.0.1:5007/... images, and the kind node and registry images as scripts/tools/pins.env
+#              pins them) that did not exist before. When one container cannot be proven, it removes
+#              nothing, prints what to look at and exits 125. An image whose ownership cannot be proven
+#              (setup recorded nothing, or not among what it recorded) is left and printed, never removed:
+#              a note on disk space, not a failure. The Docker network kind, the build cache and any image
+#              not of those references are left.
 #   steps      cycle 1, no restart where the runbook restarts (each comparison's control):
 #                A0 the zone gateway warmed, then the tamper, its probe through the warm gateway;
 #                A1 the zone gateway restarted, then the tamper again (the runbook's moment A, needed for
@@ -83,7 +92,8 @@
 #              R3 is refused on it, the zone gateway is restarted and the step run again with the plain
 #              probe, so the run ends untampered.
 #   mcd        step 4c, the listed zone gateway restarted once right after its upgrade, so that the new
-#              value is in force, and not again: its release upgraded
+#              value is in force, and not again while the setting is in force; once more after the values
+#              are given back (mcd_back), so that the old value is in force again: its release upgraded
 #              with egress.peer.maxConnectionDuration MCD_DURATION (default 1m) over the values it runs
 #              with (kind values of this run only); the rendered max_connection_duration read back. Then
 #              the attested egress's new channels counted while idle for MCD_IDLE seconds and under one
@@ -370,24 +380,38 @@ guarded() {
 #     the last write of the run's own kind create log (RUN/composition/atls-gateway/kind-create-<zone>.txt,
 #     scripts/verify-atls-gateway/verify.sh), and that log shows the nodes prepared and no error (a kind
 #     create that found a cluster of that name prints an error and creates nothing);
-#   - the registry container: not there before the marker, created after it, and the run's
-#     verify-atls-gateway.txt holds the line verify.sh prints only once its docker run of the registry has
-#     succeeded ("zone a: worker ...");
-#   - images: not there before the marker, and named as the run names them (127.0.0.1:5007/..., the kind
-#     node image and the registry image of scripts/tools/pins.env).
+#   - the registry container: not there before the marker, created after it and no later than the last
+#     write of the run's verify-atls-gateway.txt (RUN/composition, kind.sh), which holds the line verify.sh
+#     prints only once its docker run of the registry has succeeded ("zone a: worker ..."): the registry is
+#     created before that line is written, so a registry created after the file's last write is not this
+#     run's;
+#   - images: not there before the marker, and carrying one of the exact references the run makes: the
+#     five images verify.sh and kind.sh build and push, 127.0.0.1:5007/{atls-gateway,cmcd,estserver}:atls
+#     and 127.0.0.1:5007/{connector,tspa}:channel (or their digests in that registry), and the kind node
+#     image and the registry image as scripts/tools/pins.env pins them (tag or digest). An image found so
+#     is removed only when setup recorded it; otherwise its ownership is not proven, and it is left and
+#     printed, never removed: an image of these references pulled or built by another session between the
+#     marker and the record cannot be told from the run's own.
 # Once kind.sh has ended without refusing (exit status other than 125), setup proves the same and records
-# the IDs in RUN/owned; teardown then also refuses any container or image that is not among them. When
-# kind.sh exits 125 (a refusal, or a set-up that failed), or setup is ended before that, nothing is
-# recorded and teardown proves from the logs alone. A thing that cannot be proven stops teardown before it
-# removes anything: it prints what it could not prove and the commands to look, and removes nothing.
+# the IDs in RUN/owned; teardown then also refuses any container that is not among them. When kind.sh
+# exits 125 (a refusal, or a set-up that failed), or setup is ended before that, nothing is recorded:
+# teardown proves the containers from the logs alone, and removes no image. A container that cannot be
+# proven stops teardown before it removes anything: it prints what it could not prove and the commands to
+# look, removes nothing and exits 125. An image left behind is a note on disk space, not a failure.
 # Containers are removed with their anonymous volumes (docker rm -f -v) by ID, never by name.
 # shellcheck source=scripts/tools/pins.env disable=SC1091
 . "$root/scripts/tools/pins.env"
-own_image_refs="^(127\.0\.0\.1:5007/|${KIND_NODE_IMAGE%%[:@]*}[:@]|${REGISTRY_IMAGE%%[:@]*}[:@])"
+# shellcheck disable=SC2001 # a set of characters, not one string
+re_quote() { sed 's/[].[^$*+?(){}|\\]/\\&/g' <<<"$1"; }
+# The exact references, as Docker lists them in RepoTags and RepoDigests: NAME:TAG and NAME@DIGEST.
+own_pin_refs=()
+for p in "$KIND_NODE_IMAGE" "$REGISTRY_IMAGE"; do own_pin_refs+=("$(re_quote "${p%@*}")" "$(re_quote "${p%%:*}@${p#*@}")"); done
+own_image_refs="^(127\.0\.0\.1:5007/(atls-gateway|cmcd|estserver):atls|127\.0\.0\.1:5007/(connector|tspa):channel|127\.0\.0\.1:5007/(atls-gateway|cmcd|estserver|connector|tspa)@sha256:[0-9a-f]{64}|$(IFS='|'; echo "${own_pin_refs[*]}"))$"
+unset p
 epoch_of() { date -u -d "$1" +%s 2>/dev/null || echo 0; }
 # prove: one line per thing found, "container <what> <id>", "image <id> <ref>", or "unproven <what>: <why>".
 prove() {
-  local marker z c log ids id created upper refs
+  local marker z c log ids id created upper refs reg_log
   marker=$(sed -n 's/^marker \([0-9]*\) .*/\1/p' "$run/owned")
   [ -n "$marker" ] || { echo "unproven $run/owned: no marker line"; return 0; }
   for z in a b; do
@@ -406,9 +430,11 @@ prove() {
   done
   if id=$(docker inspect -f '{{.Id}}' "$registry" 2>/dev/null); then
     created=$(epoch_of "$(docker inspect -f '{{.Created}}' "$id" 2>/dev/null)")
+    reg_log=$comp/verify-atls-gateway.txt
     if grep -qxF "$id" "$run/pre-containers"; then echo "unproven $registry: container $id existed before the marker"
     elif [ "$created" -lt "$marker" ]; then echo "unproven $registry: container $id was created before the marker"
-    elif ! grep -q '^zone a: worker ' "$comp/verify-atls-gateway.txt" 2>/dev/null; then echo "unproven $registry: this run's verify-atls-gateway.txt does not show its registry started"
+    elif [ ! -f "$reg_log" ] || ! grep -q '^zone a: worker ' "$reg_log"; then echo "unproven $registry: this run's verify-atls-gateway.txt does not show its registry started"
+    elif upper=$(( $(stat -c %Y "$reg_log") + 5 )); [ "$created" -gt "$upper" ]; then echo "unproven $registry: container $id was created after the last write of this run's verify-atls-gateway.txt"
     else echo "container $registry $id"; fi
   fi
   for id in $(docker images -aq --no-trunc | sort -u); do
@@ -427,15 +453,24 @@ if [ "$cmd" = teardown ]; then
   if [ ! -f "$run/owned" ] || [ ! -f "$run/pre-containers" ] || [ ! -f "$run/pre-images" ]; then
     die "teardown: $run/owned does not exist: this run's setup made nothing before it ended, nothing is removed"
   fi
-  proven=$(prove)
-  if grep -q '^recorded ' "$run/owned"; then
-    while read -r typ what id _; do
-      case "$typ" in
-        container) grep -qxF "container $what $id" "$run/owned" || proven+=$'\n'"unproven $what: container $id is not the one setup recorded" ;;
-        image) grep -q "^image $what " "$run/owned" || proven+=$'\n'"unproven image $what: not among the images setup recorded" ;;
-      esac
-    done <<<"$proven"
-  fi
+  found=$(prove) proven=""
+  recorded=0
+  ! grep -q '^recorded ' "$run/owned" || recorded=1
+  # Containers: one not proven, or not the one setup recorded when it recorded, stops everything. Images:
+  # removed only when setup recorded them; any other is left and said ("left image ...").
+  while read -r typ what id rest; do
+    case "$typ" in
+      '') ;;
+      container)
+        if [ "$recorded" = 1 ] && ! grep -qxF "container $what $id" "$run/owned"; then proven+="unproven $what: container $id is not the one setup recorded"$'\n'
+        else proven+="container $what $id"$'\n'; fi ;;
+      image)
+        if [ "$recorded" = 0 ]; then proven+="left image $what $id: setup recorded nothing, so whose it is cannot be proven"$'\n'
+        elif ! grep -q "^image $what " "$run/owned"; then proven+="left image $what $id: not among the images setup recorded"$'\n'
+        else proven+="image $what $id"$'\n'; fi ;;
+      *) proven+="$typ $what $id${rest:+ $rest}"$'\n' ;;
+    esac
+  done <<<"$found"
   if grep -q '^unproven ' <<<"$proven"; then
     echo "gateway-pool-kind: teardown: what this run made cannot be proven, so nothing is removed:" >&2
     grep '^unproven ' <<<"$proven" | sed 's/^unproven /  /' >&2
@@ -447,8 +482,8 @@ if [ "$cmd" = teardown ]; then
   # shellcheck disable=SC2086 # one word per ID
   [ -z "$ids" ] || docker rm -f -v $ids
   rc=0
-  # An image: its tags of the run's names removed one by one, then the image by ID once no tag is left; an
-  # image that also carries another name is left, and said.
+  # An image: its tags of the run's references removed one by one, then the image by ID once no tag is
+  # left; an image that also carries another name is left, and said.
   while read -r id; do
     [ -n "$id" ] || continue
     for t in $(docker image inspect -f '{{join .RepoTags " "}}' "$id" 2>/dev/null); do
@@ -456,12 +491,16 @@ if [ "$cmd" = teardown ]; then
     done
     docker image inspect "$id" >/dev/null 2>&1 || continue
     if [ -n "$(docker image inspect -f '{{join .RepoTags " "}}' "$id")" ]; then
-      echo "gateway-pool-kind: teardown: the image $id carries a name not of this run, and is left" >&2; rc=125
+      proven+="left image $id: it carries a name that is not one of the run's references"$'\n'
     else
       docker rmi "$id" >/dev/null || { echo "gateway-pool-kind: teardown: the image $id was not removed" >&2; rc=125; }
     fi
   done < <(awk '$1 == "image" {print $2}' <<<"$proven")
-  printf '%s\n' "$proven" | sed '/^$/d' >"$run/removed-$(date -u +%Y%m%dT%H%M%SZ)"
+  if grep -q '^left image ' <<<"$proven"; then
+    echo "gateway-pool-kind: teardown: images left, not removed (disk space only; remove them by hand once they are known to be no one else's):" >&2
+    grep '^left image ' <<<"$proven" | sed 's/^left image /  /' >&2
+  fi
+  printf '%s' "$proven" | sed '/^$/d' >"$run/removed-$(date -u +%Y%m%dT%H%M%SZ)"
   mv "$run/owned" "$run/owned.removed-$(date -u +%Y%m%dT%H%M%SZ)"
   exit "$rc"
 fi
@@ -624,8 +663,19 @@ edge_give_back() {
 }
 
 # ---- records -------------------------------------------------------------------------------------------
-# with_ts: kubectl logs --timestamps lines as JSON objects with .ts, the runtime's receive time.
-with_ts() { sed -n 's/^\([0-9][^ ]*\) \({.*\)$/\1\t\2/p' | jq -R -c 'split("\t") | (.[1] | fromjson) + {ts: .[0]}' 2>/dev/null || true; }
+# with_ts: kubectl logs --timestamps lines as JSON objects with .ts, the runtime's receive time. Each line
+# is parsed on its own (fromjson?): one that is not a JSON object is left out, and the number left out is
+# said on standard error, so a malformed line neither stops the lines after it nor goes unsaid.
+with_ts() {
+  local lines parsed n_in n_out
+  lines=$(sed -n 's/^\([0-9][^ ]*\) \({.*\)$/\1\t\2/p')
+  [ -n "$lines" ] || return 0
+  parsed=$(jq -R -c 'index("\t") as $i | (.[$i + 1:] | fromjson?) as $r | select($r | type == "object") | $r + {ts: .[:$i]}' <<<"$lines" 2>/dev/null) || true
+  [ -z "$parsed" ] || printf '%s\n' "$parsed"
+  n_in=$(grep -c . <<<"$lines") n_out=$(grep -c . <<<"$parsed" || true)
+  [ "$n_in" = "$n_out" ] || echo "gateway-pool-kind: with_ts: $((n_in - n_out)) of $n_in log line(s) not parsed as a JSON object, left out" >&2
+  return 0
+}
 redact() { sed -E -e "s#$run#<run>#g" -e "s#$root#<repository>#g" \
   -e 's/(^|[^0-9.])[0-9]{1,3}([.][0-9]{1,3}){3}([^0-9.]|$)/\1<cluster-address>\3/g' \
   -e 's/(^|[^0-9.])[0-9]{1,3}([.][0-9]{1,3}){3}([^0-9.]|$)/\1<cluster-address>\3/g'; }
