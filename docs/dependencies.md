@@ -320,7 +320,7 @@ The JavaScript packages above are pinned by exact version with integrity hashes 
 | Docker Distribution registry | 2.8.3 (test service) | Apache-2.0 | a local registry for signing and verification tests in CI |
 | Traefik (Helm chart `traefik`) | chart 42.4.1, Traefik v3.7.19 (test rig) | MIT | the ingress controller of the TLS 1.3 proof on kind (`scripts/verify-tls13`); the IONOS cluster's own Traefik is not installed from this repository |
 | traefik/whoami | v1.11.0 (test rig) | Apache-2.0 | the application behind the ingress in that proof |
-| Prometheus | 3.5.0 (test service) | Apache-2.0 | evaluates the guard's alert rules against the real guard in the fail-closed proof |
+| Prometheus | v3.15.0 (test service) | Apache-2.0 | evaluates the guard's alert rules against the real guard in the fail-closed proof, and runs `promtool` in the alert rule tests; the same pin as the demonstrator's Prometheus ([Observability](#observability)) |
 | PyYAML | 6.0.4 | MIT | YAML parsing in the CI steps that render a zone and test `scripts/install-zone/roll-proxies.sh`, installed only when the runner's Python lacks it, by exact version and wheel SHA-256 (`scripts/tools/requirements-ci.txt`) |
 
 The admission provider talks to OCI registries through a small first-party client built on the Go
