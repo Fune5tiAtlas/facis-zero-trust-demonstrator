@@ -789,8 +789,8 @@ On the zone gateway the tunnel has a pool of its own in `peer` (the route's high
 connection), so a read never takes an idle connection of the application route, and the reader closes its
 connections after each read, so each read opens one channel of its own. The attested egress's 128
 connections hold: the zones 105 at most, kind 127. On the zones, zone A's Participant
-calls zone A's guard (`http-sample` mode); with no Connector or token store in zone A, the guard refuses
-the call (`denied`, `TOK-MISSING`) and the Participant answers 502, which is the zone check's answered
+calls zone A's guard in `http-sample` mode, which asks no connector for a token; the call carries
+none, so the guard refuses it (`denied`, `TOK-MISSING`) and the Participant answers 502, which is the zone check's answered
 request ([OSC](environments/osc.md)).
 The composed renders of both zones hold both directions (`deployment/helm/ztd/ci/composition/`: zone A's
 `ztd-edge` and zone B's zone gateway beside the earlier releases), and the checks above run on them. Hop

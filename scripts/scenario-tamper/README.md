@@ -186,6 +186,11 @@ scripts/scenario-tamper/by-hand.sh status                                       
   podSelector: {app.kubernetes.io/name: ztd-caller}}`. On a participant zone the file has no place:
   the attested egress admits the Connector's zone gateway alone, and the probe's request goes through
   that gateway (Not done here, below).
+  Zone A from S6 is the exception, by the decision of 10 December 2026: there the
+  [zone window](../../docs/environments/zone-window.md#the-tamper-probes-caller-from-s6)
+  applies `probe-caller.yaml` as a caller of zone A's zone gateway, `ztd-connector-gateway`, with the
+  entry above in that gateway's `egress.callers`, never in the attested egress's, and
+  `TAMPER_PROBE_URL=http://ztd-connector-gateway:8080/echo`, and removes both after the scenario.
 - For a journey on the two kind zones, `scripts/verify-atls-gateway/train-tamper-by-hand.sh --out
   <kept run> --prepare` sets them up (the stand-ins, the caller, an OpenBao that holds the client,
   the writer's objects) and writes the settings to source before the commands above. It may be run
@@ -239,6 +244,14 @@ scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>            
   and no Lease kept, and with `502 TAMPER-RESTORE-NOT-PROVEN` at a restore's end, the baseline
   published and the Lease still the hook's until a later restore is proven. The journey's own call
   is under the same rule: after a tamper it is refused only once it opens a new channel.
+  Zone A from S6 is the exception, by the decision of 10 December 2026: there the zone window page
+  (above) applies `probe-caller.yaml` as a caller of the zone gateway, never of the attested egress,
+  and adds no entry to the attested egress's callers. Which workload sends the request is settled for
+  zone A from S6 by that decision, and only there: `ztd-caller`. Against the zone gateway's pooled
+  channel the page restarts the zone gateway before each probe and before the journey's call: that is
+  the page's choice of mitigation, and which one the window uses is left to the project (measured on
+  kind on 10 December 2026 with `gateway-pool-kind.sh`, not on the zones:
+  [record](../../docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md)).
 - A token for the operator in a zone's OpenBao. `client-openbao.sh` needs one that may read
   `secret/data/train/tspa-client`; the writer's own role is bound to the writer's account and is not
   the operator's.

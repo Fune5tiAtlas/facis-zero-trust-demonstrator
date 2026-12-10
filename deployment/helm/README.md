@@ -14,6 +14,8 @@ documents its values in its own README.
 | OCM backbone | `deployment/helm/ocm-backbone` | in use on zone B (`ztd-mgmt`); proven on kind: the zone's Cassandra and NATS for the OCM W-Stack wallet lane, in the management plane | [ocm-backbone/README.md](ocm-backbone/README.md) |
 | OCM wallet | `deployment/helm/ocm-wallet` | in use on zone B (`ztd-mgmt`, its edge in `ztd-wallet`); proven on kind: one organisation's OCM W-Stack wallet (signer, storage, retrieval, did:web edge), one release per tenant | [ocm-wallet/README.md](ocm-wallet/README.md) |
 | Admission reconciler (app-of-apps) | `deployment/helm/admission-gitops` | new; rendered by Argo CD from Git, never installed with helm (design in [deployment/argocd/README.md](../argocd/README.md)) | [admission-gitops/README.md](admission-gitops/README.md) |
+
+| TRAIN DNS zone manager | `deployment/helm/train-zone-manager` | new; proven on kind, installed into a zone's management plane | [train-zone-manager/README.md](train-zone-manager/README.md) |
 | Lifecycle fixture (test data, never released) | `features/fixtures/charts/lifecycle-fixture` | in use by the acceptance scenarios | [README](../../features/fixtures/charts/lifecycle-fixture/README.md) |
 | ORCE | `deployment/helm/orce` | new; ORCE on IONOS behind the public ingress, deployed by `deploy-ionos.yml` | [orce/README.md](orce/README.md) |
 | Umbrella chart for a zone | `deployment/helm/ztd` | in use on kind; design in [docs/umbrella-chart.md](../../docs/umbrella-chart.md) | [ztd/README.md](ztd/README.md) |
