@@ -197,7 +197,7 @@ The recorded run is in [evidences/verified-presentation](evidences/verified-pres
   re-published with it.
 - A run with Kubernetes auth on a real zone: the service ran with the chart's `kubernetes` mode on
   kind, under the mesh, with a role whose policy reads and signs only its outcome key
-  ([the wallet presentation record](evidences/wallet-presentation-kind-2026-12-08/README.md)); zone
+  ([the wallet presentation record](evidences/wallet-presentation-kind-2026-12-10/README.md)); zone
   A's file carries its role and its key, not installed yet ([Zone A](#zone-a)).
 - Rotation of the outcome key: the service pins the version at start, so a rotation needs a
   restart and the consumers' trust sets must carry the new key first.

@@ -1,2 +1,0 @@
-{"time":"2026-12-08T22:31:38.552503971Z","msg":"upstream acquisition refused or failed","route":"report-summary","attempt":"a93a1f4b-30bb-4e06-a987-95e8ea7f098d","stage":null,"reason_code":"CRED-OUTCOME-NOT-VERIFIED","cause":"CRED-REVOKED","outcome_id":""}
-{"time":"2026-12-08T22:31:39.294130804Z","msg":"upstream acquisition refused or failed","route":"report-summary","attempt":"b4be54a9-99e1-4203-9bb5-f6b52aa6e7f7","stage":null,"reason_code":"CRED-OUTCOME-NOT-VERIFIED","cause":"CRED-REVOKED","outcome_id":""}

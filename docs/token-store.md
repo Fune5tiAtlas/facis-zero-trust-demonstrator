@@ -716,7 +716,7 @@ its key in OpenBao (or, when the whole lane does not come up, the wallet chart's
 credential issued for the wallet's key, and the store presenting
 with the `transit` holder through the connector's verified-presentation grant, then a credential
 bound to another key and a revoked one refused. The recorded run is
-[the wallet presentation record](evidences/wallet-presentation-kind-2026-12-08/README.md).
+[the wallet presentation record](evidences/wallet-presentation-kind-2026-12-10/README.md).
 
 **Commands.**
 
