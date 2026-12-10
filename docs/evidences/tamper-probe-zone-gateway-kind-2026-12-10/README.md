@@ -269,9 +269,16 @@ On kind, with this composition and these stand-ins, on the path `/echo`:
   step 4b the stand-in Participant's lines, counted without `with_ts`, equal the entry's requests,
   counted with it (1 per probe, 0 in the control). Seven calls of `calls.txt` answered `200`, `warm-2`
   to `warm-4` of cycle 2 and `warm-1` to `warm-4` of cycle 3, have no record in the zone gateway's log,
-  read right before the restart that followed them 1.5 to 5.8 s later; Envoy flushes its access log
-  every 10 s (the script's comment, `collect`), and the raw files do not tell a record not yet written
-  from a line left out.
+  read right before the restart that followed them 1.5 to 5.8 s later. The zone gateway's Envoy writes
+  its access log in batches: the chart passes it no flush flag (its arguments are `-c`, `--log-level`
+  and `--concurrency`, `deployment/helm/connector-gateway/templates/workload.yaml`, line 54), so
+  Envoy's default interval applies, and the log's `ts` values, the time each line reached the pod's log,
+  come in batches 10 s apart: in `steps/4a-restart-side-effects/gateway-a-listed.jsonl` the record of
+  `"time":"2026-12-10T13:09:11.371Z"` has `"ts":"2026-12-10T13:09:19.539430926Z"`, the ten after it up
+  to `"time":"2026-12-10T13:09:19.239Z"` the same second, and the next, of
+  `"time":"2026-12-10T13:09:19.958Z"`, `"ts":"2026-12-10T13:09:29.540292659Z"` (the script waits 12 s
+  for it, its comment in `collect`). The raw files do not tell a record not yet written from a line
+  left out.
 
 ## Files
 
