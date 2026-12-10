@@ -86,6 +86,7 @@ nav:
       - "BDD row ZT-33: 8 Dec": evidences/bdd-zt-033-2026-12-08/README.md
       - "Image-signing trust anchor served and linked: kind, 9 Dec": evidences/trust-anchor-kind-2026-12-09/README.md
       - "Image-signing trust anchor, install step rehearsed: zone B, 9 Dec": evidences/trust-anchor-zone-b-dry-run-2026-12-09/README.md
+      - "Ambient mesh, demonstrator cluster: 2026-11-23": evidences/ambient-mesh-demonstrator/2026-11-23.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
@@ -102,6 +103,7 @@ nav:
       - 0014 OCM W-Stack packaged by the demonstrator: adr/0014-ocm-wstack-packaged-by-the-demonstrator.md
       - 0016 OAuth2 library: adr/0016-oauth2-library-behind-the-connector-provider-contract.md
       - 0017 Central observability backends: adr/0017-central-observability-backends.md
+      - 0018 Service mesh on the demonstrator cluster: adr/0018-service-mesh-on-the-demonstrator-cluster.md
 
 markdown_extensions:
   - admonition

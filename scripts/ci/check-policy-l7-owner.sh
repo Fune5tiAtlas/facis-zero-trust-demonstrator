@@ -15,7 +15,15 @@
 #     Cilium's Envoy proxy; the charts render none);
 #   - a rendered allow-matrix policy (a NetworkPolicy annotated ztd.facis.io/allow-matrix, or an
 #     AuthorizationPolicy annotated ztd.facis.io/pair) without the annotation ztd.facis.io/l7-owner, or with
-#     a value other than sidecar or none;
+#     another value than the render's mesh mode allows for its row. Under mesh.mode sidecar a row records
+#     sidecar, and none only where the row says none: the DNS bypass workloads-to-dns (plaintext to the
+#     cluster resolver, outside the mesh) and an allowMatrix row of the zone facts with l7Owner none.
+#     Under mesh.mode ambient (the demonstrator cluster, zones/ionos.yaml, rendered as the installer
+#     renders it) there is no sidecar and no waypoint, ztunnel decides on L4 only, and every
+#     allow-matrix policy, the umbrella's, zone-policy's allow-<name> and its lane-port policies,
+#     records none; so does every one under mesh.mode none (no proxy at all). A rendering checked
+#     without a mesh mode (--manifest or --composition without --mode, a gateway chart's own render)
+#     may record sidecar or none;
 #   - a route policy of the connector-gateway, atls-gateway or application-service chart (annotated
 #     ztd.facis.io/connector-route, rendered with its ci/values.yaml and with each ci/<variant>-values.yaml
 #     layered on it; application-service's -entry policies, with connectorRoute) without its hop
@@ -73,9 +81,11 @@
 #
 #   scripts/ci/check-policy-l7-owner.sh [zone-file...]
 #       the zone files given, or by default the shipped ones and the CI zone file
-#   scripts/ci/check-policy-l7-owner.sh --manifest <label> <rendered-file>...
-#       check rendered manifests as they stand, named <label> in the report (the test uses it)
-#   scripts/ci/check-policy-l7-owner.sh --composition <label> <rendered-file>...
+#   scripts/ci/check-policy-l7-owner.sh --manifest <label> [--mode sidecar|ambient|none] <rendered-file>...
+#       check rendered manifests as they stand, named <label> in the report (the test uses it); with
+#       --mode, rendered in that mesh mode, without zone facts (under sidecar only workloads-to-dns may
+#       record none); without it, an allow-matrix owner may be sidecar or none
+#   scripts/ci/check-policy-l7-owner.sh --composition <label> [--mode sidecar|ambient|none] <rendered-file>...
 #       the same, checked as a zone's composed render (an upstream Service missing from them fails)
 #
 # Exit status: 0 when no Cilium object sends traffic to Cilium's L7 proxy and every allow-matrix policy
@@ -91,14 +101,17 @@ umbrella=$root/deployment/helm/ztd
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# scan <label> <render kind> <file>...: one FAIL line per finding, one OWNER line per allow-matrix
-# policy and one SKIP line per upstream not checked on stdout, then a summary line "<n> Cilium objects,
-# <m> allow-matrix policies"; exit 1 on a finding. The render kind is composition (a zone's composed
-# render: an upstream Service missing from it fails) or rendering (any other: it is a SKIP).
+# scan <label> <render kind> <mode> <zone facts or -> <file>...: one FAIL line per finding, one OWNER
+# line per allow-matrix policy and one SKIP line per upstream not checked on stdout, then a summary line
+# "<n> Cilium objects, <m> allow-matrix policies"; exit 1 on a finding. The render kind is composition
+# (a zone's composed render: an upstream Service missing from it fails) or rendering (any other: it is a
+# SKIP). The mode is the render's mesh mode (sidecar, ambient, none), or empty when the rendering has
+# none to hold it to (an owner may then be sidecar or none); the zone facts are a merged values file
+# (render_values, or the composition's zone file), or - for none.
 scan() {
   python3 - "$@" <<'PY'
 import sys, yaml
-label, RENDER, files = sys.argv[1], sys.argv[2], sys.argv[3:]
+label, RENDER, mode, facts_file, files = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 CILIUM = {"CiliumNetworkPolicy", "CiliumClusterwideNetworkPolicy"}
 ENVOY = {"CiliumEnvoyConfig", "CiliumClusterwideEnvoyConfig"}
 L7 = ("http", "kafka", "l7", "l7proto")
@@ -108,6 +121,17 @@ OWNERS = {"sidecar", "none"}
 HOPS = {"caller-to-gateway": "sidecar", "gateway-to-peer": "none", "outside-to-entry": "none",
         "entry-to-upstream": "sidecar", "gateway-to-channel": "sidecar", "channel-to-entry": "sidecar"}
 OUT_OF_MESH = {"gateway-to-peer", "outside-to-entry"}
+# The owner each row must record in this mode: none without a sidecar (ambient, none); under sidecar,
+# sidecar but for the rows that say none; without a mode, any of OWNERS.
+facts = (yaml.safe_load(open(facts_file)) or {}) if facts_file != "-" else {}
+NONE_ROWS = {"workloads-to-dns"} | {r.get("name") for r in (facts.get("allowMatrix") or [])
+                                    if isinstance(r, dict) and r.get("l7Owner") == "none"}
+def wanted(row):
+    if not mode:
+        return None
+    if mode != "sidecar":
+        return "none"
+    return "none" if row in NONE_ROWS else "sidecar"
 cilium = matrix = bad = 0
 routes, services = [], []   # (release, name, kind, namespace, annotations, spec); Service documents
 # The API groups whose *Policy kinds rule (d) collects; any other group is outside it (Known limits).
@@ -170,6 +194,10 @@ for f in files:
                 bad += 1
             elif owner not in OWNERS:
                 print(f"FAIL {label}: {release} {name}: allow-matrix policy of {row} names the L7 owner {owner!r}, not sidecar or none")
+                bad += 1
+            elif wanted(row) is not None and owner != wanted(row):
+                print(f"FAIL {label}: {release} {name}: allow-matrix policy of {row} names the L7 owner {owner!r}, "
+                      f"not {wanted(row)!r} as its row does under mesh.mode {mode}")
                 bad += 1
             else:
                 print(f"OWNER {label}: {release} {name} ({row}): {owner}")
@@ -815,12 +843,12 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-# report <label> <render kind> <mode text> <file>...: prints the findings and the upstreams not checked,
-# or the owners and a summary line; status of scan
+# report <label> <render kind> <mode text> <mode> <zone facts or -> <file>...: prints the findings and
+# the upstreams not checked, or the owners and a summary line; status of scan
 report() {
-  local label=$1 render=$2 what=$3 out rc
-  shift 3
-  out=$(scan "$label" "$render" "$@"); rc=$?
+  local label=$1 render=$2 what=$3 mode=$4 facts=$5 out rc
+  shift 5
+  out=$(scan "$label" "$render" "$mode" "$facts" "$@"); rc=$?
   grep -E '^(FAIL|SKIP)' <<<"$out"
   if [ $rc -eq 0 ]; then
     grep '^OWNER' <<<"$out" | sed 's/^OWNER /  /'
@@ -830,10 +858,16 @@ report() {
 }
 
 if [ "${1:-}" = --manifest ] || [ "${1:-}" = --composition ]; then
-  [ $# -ge 3 ] || { echo "usage: $0 --manifest|--composition <label> <rendered-file>..." >&2; exit 2; }
+  usage="usage: $0 --manifest|--composition <label> [--mode sidecar|ambient|none] <rendered-file>..."
+  [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
   render=rendering; [ "$1" = --manifest ] || render=composition
-  label=$2; shift 2
-  report "$label" "$render" "" "$@"
+  label=$2; mode=""; shift 2
+  if [ "$1" = --mode ]; then
+    [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
+    case $2 in sidecar|ambient|none) mode=$2 ;; *) echo "$usage" >&2; exit 2;; esac
+    shift 2
+  fi
+  report "$label" "$render" "" "$mode" - "$@"
   exit $?
 fi
 case ${1:-} in -*) echo "unknown option: $1" >&2; exit 2;; esac
@@ -882,7 +916,8 @@ for zone in "${zones[@]}"; do
     failures=$((failures + 1)); continue
   fi
   ZONE_TRUST_DOMAIN="" ZONE_MESH_MODE="$render_mode" \
-    report "$label" rendering " (mesh.mode $render_mode, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
+    report "$label" rendering " (mesh.mode $render_mode${render_overlay:+, with ${render_overlay#"$root"/}}, rendered by $render_releases)" \
+      "$render_mode" "$render_values" "${render_files[@]}" || failures=$((failures + 1))
 done
 # The composed render of each zone of the attested-channel composition: the releases of the zone with
 # the attested gateway and the Connector gateway beside it, checked together (one owner per path).
@@ -897,7 +932,7 @@ for zone in ${compositions[@]+"${compositions[@]}"}; do
 print(((yaml.safe_load(open(sys.argv[1])) or {}).get("zone") or {}).get("trustDomain") or "")' "$zfile") \
   ZONE_MESH_MODE=$(python3 -c 'import sys,yaml
 print(((yaml.safe_load(open(sys.argv[1])) or {}).get("mesh") or {}).get("mode") or "sidecar")' "$zfile") \
-    report "$label" composition " (composition, rendered by $render_releases)" "${render_files[@]}" || failures=$((failures + 1))
+    report "$label" composition " (composition, rendered by $render_releases)" "$render_mode" "$render_values" "${render_files[@]}" || failures=$((failures + 1))
 done
 # The two gateway charts, one rendering per role (their CI values and each variant layered on them):
 # the Connector's zone gateway and the attested-channel gateway annotate their hops the same way; and
@@ -914,7 +949,7 @@ for chart in connector-gateway atls-gateway application-service; do
     if ! helm template "$chart" "$gw" -n "$ns" -f "$gw/ci/values.yaml" ${extra[@]+"${extra[@]}"} >"$work/$chart.yaml" 2>"$work/gateway.err"; then
       echo "FAIL $label: $(head -1 "$work/gateway.err")"; failures=$((failures + 1)); continue
     fi
-    ZONE_TRUST_DOMAIN="" ZONE_MESH_MODE="" report "$label" rendering " ($chart)" "$work/$chart.yaml" || failures=$((failures + 1))
+    ZONE_TRUST_DOMAIN="" ZONE_MESH_MODE="" report "$label" rendering " ($chart)" "" - "$work/$chart.yaml" || failures=$((failures + 1))
   done
 done
 if [ "$failures" -gt 0 ]; then
