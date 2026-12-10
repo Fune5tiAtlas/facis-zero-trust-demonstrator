@@ -3,15 +3,18 @@
 One maintenance window on the two OSC zones ([T-Systems OSC](osc.md)): SPIRE, Istio, Argo CD's
 TLS 1.3 floor and a read of the new gateway measurements in TRAIN, and only then the gateways (S0 to
 S6 of [B → A on the zones](osc.md#b-a-on-the-zones)). This page is a procedure. It records nothing as
-done on the clusters, apart from the facts it marks as read from the zones on 9 or 10 December 2026
-and what it marks as the team's findings of 9 December 2026.
+done on the clusters, apart from the facts it marks as read from the zones on 9 or 10 December 2026,
+what it marks as the team's findings of 9 December 2026, and what it marks as stated on 10 December
+2026.
 
 The order of the five steps below is the order of this window. Where `osc.md` or another page of
 the repository orders a step differently, or gives no order, the step says so.
 
 Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026,
-and two on 10 December 2026: the workload that sends the tamper scenario's probe, and the rerun of the
-token path's proof on zone A.
+and four on 10 December 2026: the workload that sends the tamper scenario's probe, the rerun of the
+token path's proof on zone A, the order of that rerun before the provisioning of the revocation
+scenario on zone A, and that the token path installer's read-only dry-runs may be run on zone A before
+the window.
 A sentence that rests on one of them says so ("decision of 9 December 2026", "decision of 10 December 2026"); it is the project's
 decision for this window, not a statement of the repository, unless the sentence also cites the
 repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
@@ -19,6 +22,11 @@ or, when read from one zone, "read from zone B on 9 December 2026" (with the UTC
 given). Facts the project read from both zones on 10 December 2026, at about 15:25 UTC, read-only
 (`kubectl get` and `helm list`, no Secret read by name: Helm reads its own release records), are marked "read on the zones on 10 December 2026";
 this page did not make that read, and the live reads it gives stay the rule on the day. What the
+project stated on 10 December 2026, a statement and not a read or a decision, is marked "stated on
+10 December 2026": that no phase of `scripts/install-zone/provision-revocation.sh` was run with
+`--apply` there and what a read of zone A found that day (no time or method given), that nothing
+else uses zone A's OpenBao and no token was issued from it by hand, and that the tamper journey of
+11 December 2026 runs on kind. Where the repository can show part of one, the sentence says so. What the
 team reported on 9 December 2026 is marked "the team's findings of 9 December 2026": what
 it read from the zones (at the UTC time given, where one is given), and also a local render, a
 command and its run on zone B, the command of a check and a forecast; neither a statement of the
@@ -113,7 +121,7 @@ You need:
 | 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | not stated in the repository |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so |
 | — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade, both removed after the scenario |
-| — | [The token path's proof on zone A, after the probe's caller](#the-token-paths-proof-on-zone-a-after-the-probes-caller): `install.sh prove` on the slice installed on 7 December 2026 | A | right after the probe's caller is installed (decision of 10 December 2026): after that section's check 3, before the scenario's first restart; this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) is proposed, not decided, and not in this order |
+| — | [The token path's proof on zone A, after the probe's caller](#the-token-paths-proof-on-zone-a-after-the-probes-caller): `install.sh prove` on the slice installed on 7 December 2026 | A | right after the probe's caller is installed (decision of 10 December 2026): after that section's check 3, before the scenario's first restart; before the provisioning of the revocation scenario on zone A (decision of 10 December 2026); this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) is proposed, not decided, and not in this order |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
 | — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check |
 
@@ -966,7 +974,8 @@ in its channel mode, which it takes at S6 (A → B step 5 of
 a request through it goes to zone B's entry directly, opens no attested channel, and the probe finds
 no record of the verifier: the worker would answer `409 TAMPER-BASELINE-NOT-REPORTED`. The tamper
 scenario therefore runs only after S6 passes (A → B step 6). Who runs it, and when after S6, is not
-stated in the repository.
+stated in the repository. Stated on 10 December 2026: the tamper journey of 11 December 2026 runs on
+kind.
 
 **The zone gateway's values.** The zone gateway is not a release of the installer: `install.sh plan`
 for zone A lists 16 releases (see [step 2](#zone-a)), and `ztd-connector-gateway` is not one of them.
@@ -1452,10 +1461,26 @@ enrolment server, the attester, the guard, the TCR and the tenants do not name O
 scenario's writer client comes from zone B's OpenBao: unless `BAO_KUBECONFIG` says otherwise,
 `by-hand.sh` gives `client-openbao.sh` zone B's kubeconfig, the writer's zone (lines 337 and 343).
 
+Stated on 10 December 2026: nothing else uses zone A's store; the TCR and the connector's zone gateway
+do not refer to it, and no token was issued from it by hand. The tree agrees for what this window
+installs up to S6 (the list above; the charts and renders in
+[the variant](#variant-the-slice-reinstalled-on-a-new-store), "Who uses zone A's store"). A token
+issued by hand is not something the tree can show; that one rests on the statement.
+
 While zone A's OpenBao is sealed or down, the connector's and the store's readiness check `signing_key`
 answers `unreachable` and the pod leaves Ready without a restart. It comes back on the next successful
 login ([Secrets, Kubernetes auth](../secrets.md#kubernetes-auth), "The workload side"), and until then
 the token path refuses.
+
+**Order against the provisioning of the revocation scenario.** Decision of 10 December 2026: in the
+window the token path's rerun comes first and the provisioning of the revocation scenario on zone A
+(`scripts/install-zone/provision-revocation.sh`, which the repository places in no window) after it. The place of the
+rerun relative to the probe's caller stands as decided. Stated on 10 December 2026: no phase of that
+script was run with `--apply` on zone A, and a read of zone A that day found no status-list or
+seed-credential Secrets and no verification-service database there. Who runs the provisioning, and
+where after the rerun, is not stated. The tree's reason for this order concerns a reinstall, which
+the rerun is not: a reinstall after the provisioning would lose its work
+([the variant](#variant-the-slice-reinstalled-on-a-new-store), "Effect on what follows").
 
 **The probe, the scenario and the proof.** `prove` creates three kinds of objects in `ztd-data`, each
 labelled with its run: its lock, the ConfigMap `install-token-path-lock`; the ServiceAccount and Pod
@@ -1719,8 +1744,10 @@ with `helm template` and a placeholder resolver, since its render reads the clus
 
 A token issued by hand from zone A's store is not recorded in the repository. The policies
 `deployment/zone-a/openbao-status-list.hcl` and `openbao-seed-credential.hcl` are "Applied by the
-OpenBao owner with a periodic orphan token", for releases that are `install: false`; whether such a
-token, or any other, exists on the zone is the store owner's to say, not the repository's.
+OpenBao owner with a periodic orphan token", for releases that are `install: false`. Stated on
+10 December 2026: nothing else uses zone A's store, and no token was issued from it by hand; the
+tree agrees with the first for what this window installs up to S6 (the list above), and cannot show
+the second.
 
 **Commands, as far as the repository gives them.** The variant is not this page's procedure until it
 is decided, so its commands are named here, not laid out as steps to run. In the proposal's order, from
@@ -1754,7 +1781,8 @@ to 1111). The guard's readiness asks the connector's key set and the token store
 `/readyz` (`services/guard/prober.go`; the chart as it is); the release of 7 December probed
 `/healthz` and was not restarted (`guard.txt`). Which probe revision 5 runs is read on the zone.
 
-**Before the window, read only.** `install-token-path` has no `plan` or `render`; `--dry-run` is for
+**Before the window, read only.** Decision of 10 December 2026: the installer's dry-runs below may be
+run on zone A before the window; who runs them is not stated. `install-token-path` has no `plan` or `render`; `--dry-run` is for
 `install` and `uninstall` only (line 107). On zone A as it is:
 
 - `uninstall --yes --dry-run` prints its plan and writes nothing on the cluster (no lock). It reads
@@ -1788,8 +1816,14 @@ again, as for the rerun; nothing there has to be.
 gateway, which the variant does not touch: no conflict was found, so wherever it went before moment 1
 it would only delay moment 1 by its length; the variant has no decided place. S9 ([Not stated in the repository](#not-stated-in-the-repository))
 meets a `ztd-participant` at revision 1 again, from the slice's values. The provisioning of the
-revocation scenario (`scripts/install-zone/provision-revocation.sh`, in no page's order) comes after
-it, never before:
+revocation scenario (`scripts/install-zone/provision-revocation.sh`) comes after the token path's
+rerun by the decision of 10 December 2026 ([the rerun's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller),
+"Order against the provisioning of the revocation scenario");
+for the variant, which that decision does not place, the tree's reason is the same: the provisioning
+comes after it, never before, since a reinstall after it would lose its work. Stated on 10 December
+2026: nothing of it was provisioned on zone A as of that day (no phase run with `--apply`, and no
+status-list or seed-credential Secrets and no verification-service database found). What a run
+before the variant would lose:
 
 - `databases` creates the role and database `hooks` inside the claim `ztd-postgres` of `ztd-data`
   (lines 118 to 133), the Secret `ztd-data/scenario-hooks-database`, and upgrades the slice's
@@ -1962,7 +1996,8 @@ is tried again while the TSPA runs: "the setting cannot change while the TSPA ru
 
 ## Not stated in the repository
 
-What remains open after the decisions, the team's findings of 9 December 2026 and the kind proof:
+What remains open after the decisions, the team's findings of 9 December 2026, the statements of
+10 December 2026 and the kind proof:
 
 - The kind proof of the SPIRE upgrade: [pending merge](#evidence-the-kind-proof-pending-merge); its
   paths are given as plain text until it lands.
@@ -2000,24 +2035,29 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   [token path's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)). Who runs the
   step, and where in this window; this page does not include either.
 - The rerun of the token path's proof on zone A
-  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): its place is decided
-  (decision of 10 December 2026); who runs it, under which account (the rights are in the section),
-  and how long it takes on the day (the record's `prove` took three minutes). Whether a reinstall of
+  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): its place is decided,
+  after the probe's caller and before the provisioning of the revocation scenario on zone A
+  (decisions of 10 December 2026); who runs it, under which account (the rights are in the section),
+  and how long it takes on the day (the record's `prove` took three minutes); who runs the
+  provisioning, and where after the rerun. Whether a reinstall of
   the slice or a restart of zone A's OpenBao is wanted: the decision does not say, and the tree
   supports neither for this rerun (a reinstall would take `uninstall --yes` and the claim
   `ztd-postgres` deleted; OpenBao is restarted in step 2, not here). The new role and key are used by
   the verification service only, which the rerun does not exercise, and a change to the store's block
   does not require a start-over. Whether the `ztd-openbao` release on zone A matches the candidate's
   render is read on the zone.
-- [The variant](#variant-the-slice-reinstalled-on-a-new-store), proposed and not decided: whether the
-  reinstall on a new store is wanted, and where in the window; whether anything outside the
-  repository uses zone A's store (a token issued from it by hand, for one), which the repository
-  cannot show; the order against `scripts/install-zone/provision-revocation.sh`, which the repository
-  places in no window, but whose work the variant would lose if run after it; who keeps the copy of
-  `ztd-openbao-bootstrap`, and what it is for once the store's claim is deleted; how long the
-  uninstall and the claim's deletion take on a zone; whether the read-only commands are run on zone
-  A before the window, and by whom (`preflight` fetches the bootstrap Secret, which holds the unseal
-  key).
+- [The variant](#variant-the-slice-reinstalled-on-a-new-store), proposed and not decided: the
+  reinstall sequence itself (the slice removed, the claim deleted, the store started over, the slice
+  reinstalled, `prove`); whether the reinstall on a new store is wanted, and where in the window; who
+  keeps the copy of `ztd-openbao-bootstrap`, and what it is for once the store's claim is deleted; how
+  long the uninstall and the claim's deletion take on a zone. No longer open: whether anything outside
+  the repository uses zone A's store (stated on 10 December 2026: nothing else does, and no token was
+  issued from it by hand); the order against `scripts/install-zone/provision-revocation.sh` (decision
+  of 10 December 2026: the token path's rerun first, the provisioning after it; the tree's reason, for
+  a reinstall: one after the provisioning would lose its work, and stated on 10 December 2026, nothing
+  was provisioned on zone A as of that day); whether the read-only commands may be run on zone A
+  before the window (decision of 10 December 2026: they may; who runs them is not stated, and
+  `preflight` fetches the bootstrap Secret, which holds the unseal key).
 - S9, after this window, on a zone A that holds the token path's slice: `osc.md` (row S9) installs
   `ztd-participant` from `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml`
   (`http-sample` mode, its caller `ztd-edge`), and the record of 7 December 2026
@@ -2059,7 +2099,7 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - Whether rows of `verify.sh` other than those named in step 3 pass on the zones during the window.
 - The tamper scenario from S6 on: which workload sends the probe is settled (decision of 10 December
   2026: `ztd-caller` through zone A's zone gateway); who runs the scenario, and when after S6, is not
-  stated.
+  stated. Stated on 10 December 2026: the tamper journey of 11 December 2026 runs on kind.
 - The callers zone A's `ztd-connector-gateway` runs with, and its `trustDomain`: in no file of the
   repository. Read on the zones on 10 December 2026: one principal in its AuthorizationPolicy,
   `zone-a.trust.facis.cloud/ns/ztd-data/sa/backend`, under the mesh's trust domain. Not in that read,
