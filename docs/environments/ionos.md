@@ -264,7 +264,8 @@ zone file `deployment/helm/ztd/zones/ionos.yaml`
 `PeerAuthentication`, the lane-port policies and the no-sidecar admission policy). Istio comes from
 its own pin, 1.31.4. Installed on 2026-11-15 and proven the same day; the proof ran again on 2026-11-23 and every check
 passed ([evidence](../evidences/ambient-mesh-demonstrator/2026-11-23.md)). The record names the
-commit it ran on.
+commit it ran on, which a later rebase left off this history; a note in the record names the same
+change here, and the record has not been rerun since.
 
 Since the observability backends joined this cluster's zone file (`zone.role: demonstrator`, below),
 one installer run installs both: the six releases above, the umbrella still named `ztd` (the release
