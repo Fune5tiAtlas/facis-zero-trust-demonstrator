@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The IF-01 feed on a cluster without a mesh, as on the IONOS demonstrator cluster, proved on a
+# The IF-01 feed outside a mesh, as in the IONOS demonstrator cluster's backends' namespace, proved on a
 # throwaway kind cluster (deployment/helm/feed-bridge, exposure tls-proxy; docs/environments/ionos.md,
 # "The IF-01 feed").
 #

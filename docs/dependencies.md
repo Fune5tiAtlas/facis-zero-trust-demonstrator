@@ -376,6 +376,12 @@ acceptable release. One of its seven advisories applies:
   identity could stop istiod through port 15012. The unauthenticated port 15010 has no opening, and
   `scripts/verify-mesh-identity/verify.sh` shows it refused from a plane pod.
 
+  The ambient path's pin on the demonstrator cluster (1.31.4, `ISTIO_AMBIENT_*`) is inside the same
+  affected range, and the exception above does not cover it. There, port 15012 is opened to the
+  ztunnel pods only (`allow-mesh-control-plane-ingress` in `istio-system`), not to the plane
+  namespaces, whose pods hold no mesh certificate of their own in ambient mode; whether that is
+  accepted until the cluster moves to 1.31.5, or the move comes first, is open.
+
 The others do not apply to what the charts install, or are not exploitable as installed:
 
 | Advisory | Why it does not apply, or is not exploitable as installed |

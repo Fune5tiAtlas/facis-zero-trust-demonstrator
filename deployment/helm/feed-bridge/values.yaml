@@ -1,7 +1,7 @@
 image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/feed-bridge, digest: ""}
 # How the feed is reached (README.md):
 #   mesh       in a zone's mesh: STRICT mTLS and an AuthorizationPolicy by SPIFFE identity (default);
-#   tls-proxy  on a cluster without a mesh (the IONOS demonstrator cluster): the bridge on the
+#   tls-proxy  outside a mesh (the IONOS demonstrator cluster's backends' namespace): the bridge on the
 #              loopback, an Envoy in its pod terminating TLS with a cert-manager certificate and
 #              routing only the feed's GET paths, and the forwarder in its pod posting to /ingest.
 exposure: mesh

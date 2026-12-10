@@ -2,8 +2,8 @@
 
 - **Status:** Accepted on 2026-11-18 by the Project Leader
 - **Date:** 2026-11-14 (decided), 2026-11-18 (confirmed in writing and the deviation approved)
-- **Decided by:** Project Leader (Daniel Pires)
-- **Approval of the deviation:** the Project Leader (Daniel Pires), 2026-11-18. No separate approval
+- **Decided by:** Project Leader
+- **Approval of the deviation:** the Project Leader, 2026-11-18. No separate approval
   of the Technical Design Authority is required. The FACIS written agreement (F-05) is sought in the
   next F-05 update; its date and reference are added when it is recorded.
 - **Proposer:** the delivery team

@@ -1,4 +1,4 @@
-# Render-only: the feed on a cluster without a mesh (layered on values.yaml).
+# Render-only: the feed outside a mesh (layered on values.yaml).
 exposure: tls-proxy
 tlsProxy:
   readers: [{namespace: ztd-orce, podLabels: {app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}}]

@@ -23,9 +23,10 @@ the `producers` to `POST /ingest`, and a network policy limiting ingress to thos
 `scripts/verify-guard-catalogue/verify.sh` installs it on kind and proves that the UI's identity reads
 the feed while the Participant's identity is refused by the bridge's sidecar.
 
-## `exposure: tls-proxy`: on a cluster without a mesh
+## `exposure: tls-proxy`: outside a mesh
 
-For the IONOS demonstrator cluster, which runs no mesh and no SPIFFE identity
+For the IONOS demonstrator cluster, whose backends' namespace is outside its ambient mesh
+([ADR-0018](../../../docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md)) and has no SPIFFE identity
 ([docs/environments/ionos.md](../../../docs/environments/ionos.md), "The IF-01 feed"). The events come
 from the central observability entry's log files ([ADR-0017](../../../docs/adr/0017-central-observability-backends.md)).
 One pod, three containers:
