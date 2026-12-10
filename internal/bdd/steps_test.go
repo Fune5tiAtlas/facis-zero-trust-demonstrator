@@ -273,6 +273,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	registerObservabilityProof(ctx, dryRun)
 	registerTLSEndpoints(ctx, dryRun)
 	registerStructuredLogs(ctx)
+	registerZoneManager(ctx)
 	registerPending(ctx)
 }
 
