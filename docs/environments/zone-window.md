@@ -1686,6 +1686,21 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   supports neither for this rerun (a reinstall would take `uninstall --yes` and the claim
   `ztd-postgres` deleted; OpenBao is restarted in step 2, not here). Whether the `ztd-openbao` release
   on zone A matches the candidate's render is read on the zone.
+- S9, after this window, on a zone A that holds the token path's slice: `osc.md` (row S9) installs
+  `ztd-participant` from `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml`
+  (`http-sample` mode, its caller `ztd-edge`), and the record of 7 December 2026
+  ([token-path-zone-a-2026-12-07](../evidences/token-path-zone-a-2026-12-07/README.md),
+  `environment.json`) shows a release of that name, chart `application-service-0.2.0`, revision 1,
+  installed by `scripts/install-token-path/install.sh` from
+  `deployment/helm/values/token-path/zone-a/ztd-participant.yaml` (`token` mode, its caller `operator`).
+  The S9 file's header command (`helm -n ztd-data upgrade --install ztd-participant`) is an upgrade
+  against the release that record shows, from the candidate's chart `application-service` 0.3.0
+  (`Chart.yaml`), not 0.2.0. Whether S9 replaces the slice's Participant, keeps it beside another release, or merges the
+  two files, what that leaves of `install.sh prove` (which reads the Participant in `token` mode), and
+  S9's rollback for it (the row uninstalls `ztd-edge` only): not stated in the repository. The comments
+  "zone A has no Connector" at the head of `zone-a.ztd-participant.yaml` and "with no Connector or token
+  store in zone A" in [the architecture page](../architecture.md#through-the-attested-channel) do not
+  agree with that record.
 - The TSPA chart, which is not in the repository; a rollback of the TSPA setting; where the new
   TSPA image starts relative to steps 1 to 5.
 - An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
