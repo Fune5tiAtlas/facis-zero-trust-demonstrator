@@ -244,6 +244,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	registerSecretsBaseline(ctx, dryRun)
 	registerTLSEndpoints(ctx, dryRun)
 	registerStructuredLogs(ctx)
+	registerZoneManager(ctx)
 	registerPending(ctx)
 }
 
