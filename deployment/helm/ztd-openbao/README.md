@@ -39,8 +39,10 @@ The chart wraps the upstream `openbao` chart 0.28.3 (OpenBao v2.5.4), a dependen
   `allow-ztd-verify-openbao-to-server`, which select the server pods (`app.kubernetes.io/name:
   openbao`, this release's instance, `component: server`) and admit
   `<trustDomain>/ns/<management namespace>/sa/ztd-openbao-bootstrap` and
-  `…/sa/ztd-verify-openbao` on the API port 8200 only. No other identity reaches the server, and
-  the release needs no rule written elsewhere to install under the default deny (its
+  `…/sa/ztd-verify-openbao` on the API port 8200 only. This release admits no other identity to
+  the server: another caller is admitted by its own chart (the OCM wallet,
+  `deployment/helm/ocm-wallet`: its signer, its key and renewal Jobs and its publisher Job). The
+  release needs no rule written elsewhere to install under the default deny (its
   `--wait-for-jobs` waits for both jobs). Without a mesh (the chart's default `mesh.mode: none`,
   the secrets baseline on kind's own CNI) nothing is rendered: there is no `AuthorizationPolicy`
   CRD there. Nor with an external OpenBao, which is not in the zone's mesh;

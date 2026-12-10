@@ -13,7 +13,10 @@ tenant:
   transitMount: ""
 
 # Every image by digest only - the chart refuses a tag. The W-Stack images from the XFSC Harbor on
-# the client's registry host, the edge and the hook image from Docker Hub (tags in the comments).
+# the client's registry host, the edge, the hook and the publisher images from Docker Hub (tags in
+# the comments). The edge image, nginx, also runs the signer's LIST translator under the mesh; its
+# probes need sh and nc in the image (the alpine variant has both). The publisher image is a
+# Python 3 (its script uses the standard library only).
 images:
   signer:
     repository: node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/tsa/signer                                    # 2.3.9
@@ -33,10 +36,15 @@ images:
   hook:
     repository: docker.io/curlimages/curl                                                             # 8.10.1
     digest: ""
+  publisher:
+    repository: docker.io/library/python                                                              # 3.13-slim
+    digest: ""
 
 # The zone's OpenBao and this release's token: the Secret the umbrella's bootstrap wrote for the
 # matching serviceTokens entry (ztd-openbao-<name>, key openbao-token). Only the signer's engine
-# container reads it; the chart never carries a token.
+# container, the key Job, the renewal CronJob and the publisher Job (which reads the engine's
+# public keys) read it, and under the mesh the signer's LIST translator passes it on as a request
+# header; the chart never carries a token.
 openbao:
   address: http://ztd-openbao.ztd-mgmt.svc:8200
   existingSecret: ""
@@ -58,10 +66,22 @@ backbone:
 messaging:
   prefix: ""
 
-# The edge: nginx in front of the signer, TLS on 8443, serving /.well-known/did.json and
-# /.well-known/jwks.json with the tenant's identity headers set here and nowhere else. The certificate is a kubernetes.io/tls Secret the zone supplies
-# (tls.crt, tls.key) for `tenant.host`. LoadBalancer where the zone has one, NodePort on kind.
+# The edge: nginx on TLS 8443 serving two static files, /.well-known/did.json and
+# /.well-known/jwks.json, and nothing else. It runs in `namespace`, its own, outside the planes: a
+# namespace without a plane label and without sidecar injection, which exists before the install
+# (the chart does not create it, and refuses a system namespace or one that carries such a label) and in which the release lays its own default deny. The files come
+# from a ConfigMap the publisher Job fills after every install and upgrade: it asks the signer for
+# both with the tenant's identity headers, checks them against the engine's public keys and writes
+# them together; when that fails the edge keeps the pair published before. The certificate is a
+# kubernetes.io/tls Secret the zone supplies in that namespace (tls.crt, tls.key) for `tenant.host`;
+# the chart issues none, and nginx does not start without it. `serviceOnly: true` therefore renders
+# the Service and the namespace's network policies alone: the first step on a zone, which gives the
+# address the DNS record and the certificate need; the install proper follows with it false. It is
+# refused on a wallet that is already installed, where it would remove everything but the Service.
+# LoadBalancer where the zone has one, NodePort or ClusterIP on kind.
 edge:
+  namespace: ztd-wallet
+  serviceOnly: false
   service:
     type: ClusterIP
     nodePort: null
@@ -81,37 +101,60 @@ retrieval:
   disableTLS: false
   trustedCAConfigMap: ""
 
-# Mesh layer: with the zone's sidecar mesh, PeerAuthentication STRICT for every workload except the
-# edge's TLS port, which the world reaches without a sidecar. Off on a plain kind cluster.
+# Mesh layer: with the zone's sidecar mesh, PeerAuthentication STRICT for every workload of the
+# release namespace and the allow rules of the release's pairs, each caller by its SPIFFE identity
+# under `trustDomain` (the zone fact zone.trustDomain): inside the release, to the zone's OpenBao
+# (the pods `networkPolicy.openbaoSelector` selects) and to the zone's stores. Every pod there is
+# then annotated for a native sidecar, with which the key, renewal and publisher Jobs complete, and
+# the signer reaches OpenBao through its LIST translator. The edge is outside the mesh either way. For a zone
+# whose mesh.mode is sidecar; off on a cluster without the mesh. Left off on a meshed zone, the
+# lane's calls are refused by the mesh default deny.
 mesh:
   enabled: false
+trustDomain: ""
 
-# Every pod carries the SPIRE-managed-identity label the zone's policy selects (its SPIFFE ID ends in
-# its own ServiceAccount, <release>-<component>).
+# Every pod of the release namespace carries the SPIRE-managed-identity label the zone's policy
+# selects (its SPIFFE ID ends in its own ServiceAccount, <release>-<component>); the edge's does not.
 identity:
   spireManagedIdentity: true
 
-# Network layer. The umbrella's default deny covers the namespace; this chart opens, per pod, only
-# what the lane needs: the signer to OpenBao, the three services to NATS and Cassandra, the storage
-# service to the signer's engine, the edge to the signer, the edge's TLS port to the world (and,
-# with Cilium, to the node entities a LoadBalancer's traffic arrives from), and the retrieval
-# service to the issuers it fetches from (`issuerEgress`: CIDRs on 443, or pod/namespace selectors
-# inside the cluster). `openbaoSelector` selects the zone's OpenBao pods in this namespace. Inside the
-# namespace these policies narrow nothing while the umbrella's intra-plane lane is on
-# (networkPolicy.intraPlane, the default): they take effect for traffic from outside the namespace
-# and in a zone that turns that lane off. With `cilium`, a `edgeIngress.cidrs` narrower than the
-# any-address default is rendered as a CIDR set in the Cilium policy too.
+# Network layer. The umbrella's default deny covers the release namespace; this chart opens, per
+# pod, only what the lane needs: the signer to OpenBao, the three services to NATS and Cassandra,
+# the storage service to the signer's engine, the publisher Job to OpenBao, the signer and the
+# Kubernetes API (with `cilium` by the kube-apiserver entity; without it through the umbrella's
+# networkPolicy.kubeApi lane), and the retrieval service to the issuers it fetches from
+# (`issuerEgress`: CIDRs on 443, or pod/namespace selectors inside the cluster). `openbaoSelector`
+# selects the zone's OpenBao pods in this namespace. Inside the namespace these policies narrow
+# nothing while the umbrella's intra-plane lane is on (networkPolicy.intraPlane, the default): they
+# take effect for traffic from outside the namespace and in a zone that turns that lane off.
+# In the edge's namespace the release lays a default deny over every pod and opens the edge's TLS
+# port, with no egress at all. `edgeIngress.cidrs` is empty by default: the document is public, and
+# the port takes the world without a policy of the lane naming an address (ZT-25): with `cilium` by
+# entity (the world and the nodes, no pod), without it by a rule that names the port and no peer
+# (every source, pods included). A zone that narrows the world lists its CIDRs there, also rendered
+# as a CIDR set with `cilium`: those are addresses in a policy, which the repository's address
+# check refuses, so a zone that does it records why. `edgeIngress.inCluster` names pods admitted
+# over the cluster network (NetworkPolicyPeer objects with selectors): for kind, where a pod
+# resolves the DID through the edge's Service; on a zone a pod reaches the public address and
+# arrives as a node.
+# `kubeApi.ports` is the port the API server listens on behind the `kubernetes` Service (the
+# zone's networkPolicy.kubeApi.ports: 6443 on kind, 443 on zone B): with `cilium` the publisher's
+# lane opens the Service port 443 and these ports only.
 networkPolicy:
   enabled: true
   cilium: false
+  kubeApi:
+    ports: [6443]
   openbaoSelector:
     app.kubernetes.io/name: openbao
+    component: server
   edgeIngress:
-    cidrs: ["0.0.0.0/0", "::/0"]
+    cidrs: []
+    inCluster: []   # e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-mgmt}}, podSelector: {matchLabels: {app.kubernetes.io/component: retrieval}}}]
   issuerEgress:
     cidrs: []
     port: 443
-    peers: []   # NetworkPolicyPeer objects, e.g. [{podSelector: {matchLabels: {app.kubernetes.io/component: edge}}}]
+    peers: []   # NetworkPolicyPeer objects, e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-wallet}}, podSelector: {matchLabels: {app.kubernetes.io/component: edge}}}]
 
 # The release renews its own OpenBao token once a day (renew-self); the token's period is 768 h by
 # default, so a missed day or two is harmless.
@@ -119,7 +162,8 @@ tokenRenewal:
   schedule: "17 3 * * *"
 
 # Hooks on the umbrella's hook-weight scheme (docs/umbrella-chart.md): the key Job runs in the
-# platform band, 40 to 59, after the pods of an install or upgrade are up.
+# platform band, 40 to 59, after the pods of an install or upgrade are up, and the publisher Job
+# one step after it (so `weight` is 40 to 58).
 hooks:
   weight: 45
 
@@ -144,3 +188,6 @@ resources:
   hook:
     requests: { cpu: 10m, memory: 16Mi }
     limits: { memory: 64Mi }
+  publisher:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { memory: 96Mi }

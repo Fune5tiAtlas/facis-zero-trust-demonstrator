@@ -84,7 +84,8 @@ digest, from the XFSC Harbor on the client's registry host; the digests are in
 | `ocm-wstack/storage-service` | 1.3.3 | the wallet's credential store |
 | `ocm-wstack/credential-retrieval-service` | 1.1.7 | OID4VCI on the holder's side |
 | `library/cassandra`, `library/nats` (Docker Hub) | 5.0.5, 2.12.1 | the zone's stores behind the lane |
-| `nginxinc/nginx-unprivileged` (Docker Hub) | 1.29 | the edge that serves the did:web document |
+| `nginxinc/nginx-unprivileged` (Docker Hub) | 1.29 | the edge that serves the did:web document; under the mesh also the signer's `LIST` translator |
+| `library/python` (Docker Hub) | 3.13-slim | the publisher Job that checks and publishes the did:web document (standard library only) |
 
 ## Go dependencies
 

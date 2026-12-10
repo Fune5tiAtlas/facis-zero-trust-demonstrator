@@ -50,7 +50,11 @@ cert-manager and ExternalDNS, none of which the zones run.
    engine, so an engine is one identity and is never shared; the storage service's per-account
    encryption keys live in a second engine beside it (engines cannot nest), out of the document. The edge (nginx) terminates TLS and
    sets the identity headers the W-Stack's gateway would set; it serves the DID document and the
-   JWKS and nothing else. The document carries no `service` section: the W-Stack fills it
+   JWKS and nothing else. *Amended on 4 December 2026:* the edge no longer reaches the signer. It
+   runs in a namespace of its own, outside the planes and the mesh, and serves copies of the two
+   documents; a Job of the release asks the signer for them with those headers, checks them against
+   the engine's public keys and publishes them ([OCM wallet](../ocm-wallet.md#the-public-documents)).
+   The public entry then has no path into the zone. The document carries no `service` section: the W-Stack fills it
    from a TSA policy the demonstrator does not run, and the W-Stack's `did-configuration.json` is a
    signing request with a body rather than a servable document, so it is not exposed.
 4. **Keys in the zone's OpenBao, under service tokens its bootstrap issues.** Each
@@ -84,11 +88,20 @@ cert-manager and ExternalDNS, none of which the zones run.
 - The wallet's issuer side (issuance service, well-known service, pre-authorization bridge, a
   content signer, PostgreSQL and Redis) is a second slice; until it lands the proof stores a
   fixture credential through the storage subject.
+- *Amended on 8 December 2026:* an engine is still one identity, but no longer one signer. The
+  token store's holder of kind `transit` reads and signs with the tenant's wallet key to present a
+  credential bound to it ([Token store: presentation hook](../token-store.md#presentation-hook)),
+  so the store is a second signer for the organisation's DID; its policy grants that key's `read`
+  and `sign` and nothing else of the engine. This is accepted for the verified presentation and is
+  not the end state: the ways out are a holder key of the store's own, published as a second
+  verification method, or presentations signed by the W-Stack's own signer.
 
 ## Triggers to revisit
 
 - The client provides a W-Stack: the tenant layer is pointed at it and the backbone is dropped.
 - Admission reaches the management plane: mirror and sign the images.
 - Kubernetes auth is adopted for OpenBao: the service tokens become roles.
+- The store gets a holder key of its own, or the W-Stack's signer answers presentations: the store
+  stops signing with the wallet's key.
 - The delegated DNS zone and a certificate issuer exist: the hosts move off the interim names and
   the test-CA seam closes.

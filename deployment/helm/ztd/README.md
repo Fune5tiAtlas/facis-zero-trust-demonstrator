@@ -149,7 +149,11 @@ plane namespace (`allow-intra-plane`), so this chart renders nothing for it and 
 entry whose two endpoints are not in one namespace; the installer copies the entries to
 `zone-policy` after the matrix rows, where each becomes an allow rule by identity. Empty today: the
 component task that brings a same-plane caller adds its pair here. A release whose own pods call
-one another (the secret store's jobs and its server) declares those pairs in its own chart.
+one another (the secret store's jobs and its server) declares those pairs in its own chart. So does
+a release whose service accounts carry its release name, for the pairs from its pods to another
+release's pods in the same plane, so that the zone values need not repeat a release name chosen
+at install (the OCM wallet, `deployment/helm/ocm-wallet`, to the OpenBao server, NATS and
+Cassandra).
 
 ## Hook-weight scheme
 

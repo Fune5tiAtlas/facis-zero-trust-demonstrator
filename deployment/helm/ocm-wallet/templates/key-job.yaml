@@ -1,3 +1,4 @@
+{{- if not .Values.edge.serviceOnly }}
 {{- /*
 The tenant's key: created in its transit engine once the release's pods are up (post-install and
 post-upgrade, platform band: a pre-install hook would run before the ServiceAccount and the policy
@@ -26,9 +27,12 @@ spec:
     metadata:
       labels:
         {{- include "wallet.podLabels" $c | nindent 8 }}
+      {{- with include "wallet.meshAnnotations" . }}
+      # Under the zone's mesh the pod takes the native sidecar, which exits with it: OpenBao admits
+      # mesh identities only.
       annotations:
-        # A one-shot pod: a sidecar would keep it from completing under a sidecar mesh.
-        sidecar.istio.io/inject: "false"
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "wallet.component" $c }}
       automountServiceAccountToken: false
@@ -61,7 +65,7 @@ spec:
               for i in $(seq 1 30); do
                 code=$(bao GET "sys/mounts/$MOUNT/tune")
                 [ "$code" = 200 ] && break
-                [ "$i" = 30 ] && { echo "key: $MOUNT/ is not a mount this token can see (HTTP $code; is the engine's service token in place?)"; exit 1; }
+                [ "$i" = 30 ] && { echo "key: $MOUNT/ is not a mount this token can see (HTTP $code: $(head -c 120 "$W/body" 2>/dev/null | tr -d '\n'); an OpenBao error names the token or its policy, 'RBAC: access denied' the mesh allow rule to OpenBao)"; exit 1; }
                 sleep 5
               done
               code=$(bao POST "$MOUNT/keys/$KEY" '{"type":"ecdsa-p256","exportable":false}')
@@ -94,3 +98,4 @@ spec:
           emptyDir:
             medium: Memory
             sizeLimit: 1Mi
+{{- end }}

@@ -1,12 +1,12 @@
-{{- if .Values.networkPolicy.enabled }}
+{{- if and .Values.networkPolicy.enabled (not .Values.edge.serviceOnly) }}
 {{- $signer := dict "Release" .Release "component" "signer" -}}
 {{- $storage := dict "Release" .Release "component" "storage" -}}
 {{- $retrieval := dict "Release" .Release "component" "retrieval" -}}
-{{- $edge := dict "Release" .Release "component" "edge" -}}
+{{- $publisher := dict "Release" .Release "component" "publisher" -}}
 {{- $key := dict "Release" .Release "component" "key" -}}
 {{- $renew := dict "Release" .Release "component" "renew" -}}
 ---
-# The signer's pod: its HTTP from the edge and the retrieval service, its engine from the storage
+# The signer's pod: its HTTP from the publisher Job and the retrieval service, its engine from the storage
 # service; out to OpenBao, NATS and the resolver.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -24,7 +24,7 @@ spec:
     - from:
         - podSelector:
             matchLabels:
-              {{- include "wallet.selector" $edge | nindent 14 }}
+              {{- include "wallet.selector" $publisher | nindent 14 }}
         - podSelector:
             matchLabels:
               {{- include "wallet.selector" $retrieval | nindent 14 }}
@@ -187,33 +187,30 @@ spec:
         - { port: 443, protocol: TCP }
     {{- end }}
 ---
-# The edge: TLS from the world, out to the signer and the resolver only.
+# The publisher Job: out to OpenBao (the engine's public keys), the signer (the two documents) and
+# the resolver, in from nobody. Its update of the edge's ConfigMap goes to the Kubernetes API: with
+# Cilium by the policy below, with another CNI through the umbrella's networkPolicy.kubeApi lane.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "wallet.component" $edge }}
+  name: {{ include "wallet.component" $publisher }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "wallet.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "wallet.selector" $edge | nindent 6 }}
+      {{- include "wallet.selector" $publisher | nindent 6 }}
   policyTypes: [Ingress, Egress]
-  ingress:
-    # From the world (ipBlocks never match Cilium-managed pods) and from the lane's pods of this
-    # namespace, which resolve DIDs in-cluster.
-    - from:
-        {{- range .Values.networkPolicy.edgeIngress.cidrs }}
-        - ipBlock: { cidr: {{ . | quote }} }
-        {{- end }}
-        - podSelector:
-            matchLabels:
-              app.kubernetes.io/part-of: ocm
-      ports:
-        - { port: 8443, protocol: TCP }
+  ingress: []
   egress:
     {{- include "wallet.dnsEgress" . | nindent 4 }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.openbaoSelector | nindent 14 }}
+      ports:
+        - { port: 8200, protocol: TCP }
     - to:
         - podSelector:
             matchLabels:
@@ -222,40 +219,32 @@ spec:
         - { port: 8080, protocol: TCP }
 {{- if .Values.networkPolicy.cilium }}
 ---
-# Cilium does not match cluster nodes by address: a request a LoadBalancer or NodePort lands on
-# another node arrives source-translated to that node's address and is dropped by the ipBlock
-# above. This admits the TLS port from the node entities, and from the world only when
-# edgeIngress.cidrs is the any-address default (Cilium policies are additive: a narrower CIDR list
-# is kept by rendering the CIDRs here instead of the world entity).
+# Under Cilium a NetworkPolicy ipBlock does not select the API server (Cilium treats it as the
+# kube-apiserver entity, not as an address), so the publisher's lane to it is a Cilium policy to
+# that entity, for this Job's pods only, on the `kubernetes` Service port and the zone's API port
+# (networkPolicy.kubeApi.ports), as the umbrella's lane: without ports the rule would open every
+# port of the node the API server runs on.
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata:
-  name: {{ include "wallet.component" $edge }}
+  name: {{ printf "%s-kube-api" (include "wallet.component" $publisher) }}
   namespace: {{ .Release.Namespace }}
   labels:
     {{- include "wallet.labels" . | nindent 4 }}
 spec:
   endpointSelector:
     matchLabels:
-      {{- include "wallet.selector" $edge | nindent 6 }}
-  ingress:
-    - fromEntities: [remote-node, host]
+      {{- include "wallet.selector" $publisher | nindent 6 }}
+  egress:
+    - toEntities:
+        - kube-apiserver
       toPorts:
         - ports:
-            - { port: "8443", protocol: TCP }
-    {{- if has "0.0.0.0/0" .Values.networkPolicy.edgeIngress.cidrs }}
-    - fromEntities: [world]
-      toPorts:
-        - ports:
-            - { port: "8443", protocol: TCP }
-    {{- else }}
-    - fromCIDRSet:
-        {{- range .Values.networkPolicy.edgeIngress.cidrs }}
-        - cidr: {{ . | quote }}
-        {{- end }}
-      toPorts:
-        - ports:
-            - { port: "8443", protocol: TCP }
-    {{- end }}
+            {{- $ports := list "443" }}
+            {{- range .Values.networkPolicy.kubeApi.ports }}{{ $ports = append $ports (toString .) }}{{ end }}
+            {{- range (uniq $ports) }}
+            - port: {{ . | quote }}
+              protocol: TCP
+            {{- end }}
 {{- end }}
 {{- end }}

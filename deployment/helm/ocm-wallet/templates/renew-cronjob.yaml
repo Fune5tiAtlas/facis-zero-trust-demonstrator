@@ -1,3 +1,4 @@
+{{- if not .Values.edge.serviceOnly }}
 {{- /*
 The release renews its own OpenBao token (renew-self) once a day, so a zone left without upgrades
 keeps its wallet: the token is periodic (768 h by default) and only the bootstrap's reruns renewed it
@@ -24,9 +25,12 @@ spec:
         metadata:
           labels:
             {{- include "wallet.podLabels" $c | nindent 12 }}
+          {{- with include "wallet.meshAnnotations" . }}
+          # Under the zone's mesh the pod takes the native sidecar, which exits with it: OpenBao admits
+          # mesh identities only.
           annotations:
-            # A one-shot pod: a sidecar would keep it from completing under a sidecar mesh.
-            sidecar.istio.io/inject: "false"
+            {{- . | nindent 12 }}
+          {{- end }}
         spec:
           serviceAccountName: {{ include "wallet.component" (dict "Release" .Release "component" "key") }}
           automountServiceAccountToken: false
@@ -50,9 +54,10 @@ spec:
                 - |
                   umask 077
                   printf 'X-Vault-Token: %s' "$(cat /token/openbao-token)" > /work/h
-                  code=$(curl -sS -X POST -H "@/work/h" -o /dev/null -w '%{http_code}' "$BAO_ADDR/v1/auth/token/renew-self" || true)
+                  code=$(curl -sS -X POST -H "@/work/h" -o /work/body -w '%{http_code}' "$BAO_ADDR/v1/auth/token/renew-self" || true)
                   rm -f /work/h
-                  [ "$code" = 200 ] || { echo "renew: renew-self answered HTTP ${code:-000}"; exit 1; }
+                  [ "$code" = 200 ] || { echo "renew: renew-self answered HTTP ${code:-000}: $(head -c 120 /work/body 2>/dev/null | tr -d '\n')"; rm -f /work/body; exit 1; }
+                  rm -f /work/body
                   echo "renew: token renewed"
               resources:
                 {{- toYaml .Values.resources.hook | nindent 16 }}
@@ -75,3 +80,4 @@ spec:
               emptyDir:
                 medium: Memory
                 sizeLimit: 1Mi
+{{- end }}

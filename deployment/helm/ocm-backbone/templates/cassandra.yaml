@@ -48,8 +48,12 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "backbone.labels" . | nindent 8 }}
+        {{- include "backbone.podLabels" . | nindent 8 }}
         app.kubernetes.io/component: cassandra
+      {{- with include "backbone.meshAnnotations" . }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "backbone.cassandra" . }}
       automountServiceAccountToken: false
@@ -118,8 +122,11 @@ spec:
   volumeClaimTemplates:
     - metadata:
         name: data
+        # Only labels that never change: a StatefulSet's claim template cannot be updated, and the
+        # chart version among them would refuse the upgrade to the chart's next version.
         labels:
-          {{- include "backbone.labels" . | nindent 10 }}
+          app.kubernetes.io/name: {{ include "backbone.name" . }}
+          app.kubernetes.io/instance: {{ .Release.Name }}
           app.kubernetes.io/component: cassandra
       spec:
         accessModes: [ReadWriteOnce]

@@ -187,16 +187,75 @@ first bootstrap issues them all.
 
 On a meshed zone the server admits only the release's own pairs (the bootstrap and the verification
 hook, above): a component that calls it with its service token needs its own pair to the server
-declared as well. The OCM wallet lane runs without the mesh so far ([OCM wallet](ocm-wallet.md)).
+declared as well. The OCM wallet lane brings its own with `mesh.enabled`
+([OCM wallet](ocm-wallet.md#on-a-meshed-zone)).
 
-**Recovery (new or expired service token, expired verification token).** Generate a root token with
-the unseal key (`bao operator generate-root`, inside the OpenBao pod, the key on standard input as
-`scripts/secrets/unseal.sh` does), write it to the bootstrap Secret's `root-token` key, and run the
-bootstrap again (delete the bootstrap Job and `helm upgrade`, or upgrade with a changed
-`bootstrap.serviceTokens`). The Job issues what is missing, renews what exists and revokes the root
-token again. Then restart the component's pods, which read their token at start. For the
-verification token alone the manual route still works: issue a new periodic token with the
-`ztd-verify` policy and write it to `verify-token`.
+**Recovery (new or expired service token, expired verification token).** The bootstrap needs a
+root token again: generate one with the unseal key, write it to the `root-token` key of the Secret
+`ztd-openbao-bootstrap`, and run the bootstrap (an install with a changed `openbaoServiceTokens`
+runs it; with unchanged values, delete the Job `ztd-openbao-bootstrap-<hash>` first, since an
+upgrade with the same values runs no Job). The Job issues what is missing, renews what exists and
+revokes and removes the root token. Then restart the component's pods, which read their token at
+start. For the verification token alone the manual route still works: issue a new periodic token
+with the `ztd-verify` policy and write it to `verify-token`.
+
+OpenBao 2.5 refuses root generation with the unseal key as shipped (`bao operator generate-root
+-init` answers 405, unsupported operation): the listener option
+`disable_unauthed_generate_root_endpoints` has to be `false` while the token is generated. The
+server reads its configuration at start only, so the recovery costs **two restarts** of the server,
+each followed by `scripts/secrets/unseal.sh`; while the server is down or sealed, every component
+that calls it (the connector, the token store, the wallet's signer) fails its OpenBao calls. Do it
+outside a demonstration or a running proof. In the management namespace:
+
+1. **Open root generation.** In the ConfigMap `ztd-openbao-config`, key
+   `extraconfig-from-values.hcl`, add the line `disable_unauthed_generate_root_endpoints = false`
+   to the `listener "tcp"` block (`kubectl get configmap … -o json`, edit, `kubectl apply -f -`).
+   Delete the pod `ztd-openbao-0` and run `scripts/secrets/unseal.sh`. Check: the first command
+   of step 2 no longer answers 405.
+2. **Generate the root token.** In the pod: `bao operator generate-root -init -format=json` gives a
+   nonce and a one-time password; `bao operator generate-root -nonce=<nonce> -format=json -` takes
+   the unseal key on standard input (from the Secret's `unseal-key`, as `unseal.sh` reads it) and
+   gives the encoded token; the root token is the encoded token XOR the one-time password,
+   computed locally from the two answers so that neither reaches a command line (the CLI's
+   `-decode` with `-otp` does the same and takes both as arguments). Write it to the Secret's
+   `root-token` key from a file or standard input (`kubectl patch secret ztd-openbao-bootstrap
+   --type merge --patch-file /dev/stdin`), never as an argument. Check: the Secret lists
+   `root-token`.
+3. **Take the line out of the ConfigMap again, before any `helm upgrade`.** The release owns that
+   field: with the hand edit still in place the upgrade stops on a field-manager conflict
+   (`conflict occurred while applying object …/ztd-openbao-config`), its rollback fails on the
+   same conflict, and the release is left failed, with a bootstrap Job that has not succeeded. If
+   that happened, put the ConfigMap back, delete that Job (`ztd-openbao-bootstrap-<hash>`) and run
+   the install again.
+4. **Run the install** with the new `openbaoServiceTokens` entry (`scripts/install-zone/install.sh
+   install`). Check: the bootstrap Job's log reports `service token <name> issued` and `root token
+   revoked and removed`, the Secret `ztd-openbao-<name>` exists, and `ztd-openbao-bootstrap` no
+   longer lists `root-token`.
+5. **Close root generation.** Delete the pod once more and unseal it: until this restart the
+   running server still accepts root generation with the unseal key. Check:
+   `bao operator generate-root -init` answers 405 again.
+
+Between steps 2 and 4 a root token sits in the bootstrap Secret beside the unseal key, on a server
+that accepts root generation with that key: keep the window short and do not stop there. To back
+out before step 4, revoke the token (`bao token revoke -self` with it), remove `root-token` from
+the Secret, take the line out of the ConfigMap, and restart and unseal the server.
+
+`scripts/verify-ocm-wallet/mesh.sh` runs the five steps on a kind zone with their checks, by way of
+the refused install of step 3 ([record](evidences/ocm-wallet-mesh-kind-2026-12-07/README.md)); the
+back-out is not part of that run. The participant zones
+have run their recoveries so far with a reviewed recovery procedure (`openbao_recover.py`), which
+makes the same listener change.
+
+On a participant zone the wallet's token is not issued by these five steps, which put a root token
+into the bootstrap Secret: that procedure's script has a mode for it,
+`openbao_recover.py run --approved-zone-b-recovery --wallet-service-token` (the script is kept on the
+recovery's own branch and is reviewed there before each use; it is not part of this tree). A temporary
+administrator creates the two engines, the policy and the token and writes the Secret
+`ztd-openbao-ocm-wallet` with the hash this chart renders for the zone file's entry, checks and
+renews the token, and is revoked; the release's next upgrade finds the Secret's hash equal to its
+own and issues nothing. The mode refuses names that exist and removes what it created when it
+fails. It is bound to one name and mount (`ocm-wallet`, `ocm/zone-b`): the zone file's entry must
+be the same. Zone B ran it on 8 December 2026 ([record](evidences/ocm-wallet-zone-b-2026-12-08/README.md)).
 
 **Removing an entry.** Deleting an entry from `openbaoServiceTokens` does not revoke its token or
 delete its policy, engines or Secret (the chart cannot without the root token). Decommission by hand

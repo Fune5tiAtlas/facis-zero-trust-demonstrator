@@ -1,3 +1,4 @@
+{{- if not .Values.edge.serviceOnly }}
 {{- /*
 The credential retrieval service: it takes a credential offer for this tenant (over NATS or its
 API), runs the OID4VCI pre-authorized flow against the issuer, has the holder proof signed by the
@@ -40,6 +41,10 @@ spec:
     metadata:
       labels:
         {{- include "wallet.podLabels" $c | nindent 8 }}
+      {{- with include "wallet.meshAnnotations" . }}
+      annotations:
+        {{- . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "wallet.component" $c }}
       automountServiceAccountToken: false
@@ -137,3 +142,4 @@ spec:
               - key: ca.crt
                 path: ca.crt
       {{- end }}
+{{- end }}

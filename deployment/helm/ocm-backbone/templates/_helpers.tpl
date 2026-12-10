@@ -8,6 +8,21 @@ app.kubernetes.io/part-of: ocm
 helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- end -}}
 
+{{/* Pod labels: the release labels and the identity label the zone's registration selects. */}}
+{{- define "backbone.podLabels" -}}
+{{ include "backbone.labels" . }}
+{{- if .Values.identity.spireManagedIdentity }}
+spiffe.io/spire-managed-identity: "true"
+{{- end }}
+{{- end -}}
+
+{{/* Pod annotations under the zone's mesh: the proxy as a native sidecar, which exits with a one-shot pod. */}}
+{{- define "backbone.meshAnnotations" -}}
+{{- if .Values.mesh.enabled -}}
+sidecar.istio.io/nativeSidecar: "true"
+{{- end -}}
+{{- end -}}
+
 {{/* The pods of one component, and only them. */}}
 {{- define "backbone.selector" -}}
 app.kubernetes.io/name: {{ include "backbone.name" . }}
@@ -54,6 +69,16 @@ app.kubernetes.io/component: {{ .component }}
 {{- if not (regexMatch "^[0-9]+[MG]$" (.Values.cassandra.heap.max | toString)) -}}{{- fail "cassandra.heap.max must be a JVM size such as 1G or 512M" -}}{{- end -}}
 {{- if not (regexMatch "^[0-9]+[MG]$" (.Values.cassandra.heap.new | toString)) -}}{{- fail "cassandra.heap.new must be a JVM size such as 200M" -}}{{- end -}}
 {{- if not (kindIs "bool" .Values.networkPolicy.enabled) -}}{{- fail "networkPolicy.enabled must be a boolean, not a string" -}}{{- end -}}
+{{- if not (kindIs "bool" .Values.mesh.enabled) -}}{{- fail "mesh.enabled must be a boolean, not a string" -}}{{- end -}}
+{{- if not (kindIs "bool" .Values.identity.spireManagedIdentity) -}}{{- fail "identity.spireManagedIdentity must be a boolean, not a string" -}}{{- end -}}
+{{- if .Values.mesh.enabled -}}
+{{- if or (not (kindIs "string" .Values.trustDomain)) (not (regexMatch "^[a-z0-9]([-a-z0-9_]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9_]*[a-z0-9])?)*$" (.Values.trustDomain | toString))) (not .Values.trustDomain) -}}
+{{- fail "trustDomain must be the zone's SPIFFE trust domain (zone.trustDomain: lowercase DNS labels, without a scheme) with mesh.enabled: the keyspace Job's allow rule names its identity" -}}
+{{- end -}}
+{{- if not .Values.identity.spireManagedIdentity -}}
+{{- fail "identity.spireManagedIdentity must be true with mesh.enabled: a pod without the label gets no identity from the zone, and its sidecar holds it back" -}}
+{{- end -}}
+{{- end -}}
 {{- $w := int .Values.hooks.weight -}}
 {{- if or (lt $w 40) (gt $w 59) -}}
 {{- fail "hooks.weight must be inside the platform band, 40 to 59" -}}
