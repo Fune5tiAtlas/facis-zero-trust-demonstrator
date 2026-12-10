@@ -336,17 +336,20 @@ release archive). The container images the charts run are pinned separately, by 
 `deployment/helm/values/`: the SPIRE server, agent, controller-manager and SPIFFE CSI driver, the
 CSI node-driver registrar, the server's `busybox` init container and `kubectl` hook image, and
 Istio's `pilot`, `proxyv2` (the injected proxy and the injected `istio-validation` init container)
-and `install-cni`; the two injected `proxyv2` references carry the 1.31.5 digest without the tag, so
-the admission digest allow-list can name them exactly. The images the charts already pin by digest are left
+and `install-cni`, and on the IONOS cluster's ambient path also `ztunnel`; the two injected `proxyv2`
+references carry the 1.31.5 digest without the tag, so the admission digest allow-list can name them
+exactly. The images the charts already pin by digest are left
 as they ship. One image stays a tag: `busybox:1.28` in Istio's `grpc-simple` injection template,
-which only a pod that chooses its injection templates would run, and the `zone-policy` admission
-policy refuses such a pod in every plane namespace. The values the repository sets on the charts
+which only a pod that chooses its injection templates would run, and `zone-policy` refuses such a
+pod in every plane namespace: on the sidecar path its admission policy `proxy-takes-spire-socket`, on
+the demonstrator cluster's ambient path its admission policy `no-sidecar-in-planes`. The values the repository sets on the charts
 are listed with their reasons in `deployment/helm/values/README.md`.
 
 | Component | Version | Installed through | Licence | Why |
 |---|---|---|---|---|
 | SPIRE (server, agent, controller-manager, SPIFFE CSI driver) | v1.15.5 | chart `spire` 0.30.4 and chart `spire-crds` 0.6.1, from the SPIFFE hardened charts `https://spiffe.github.io/helm-charts-hardened/` | Apache-2.0 | the only issuer of workload and mesh identities (ZT-24): attests every pod and serves its SVID over the CSI-mounted Workload API socket and to the mesh proxy over SDS |
 | Istio, sidecar mode | 1.31.5 | charts `base`, `istiod` and `cni` 1.31.5, from the Istio release archive `istio-1.31.5-linux-amd64.tar.gz` (`manifests/charts`), pinned by its published sha256; the lowest acceptable release is set by [ISTIO-SECURITY-2026-010](https://istio.io/latest/news/security/istio-security-2026-010/) (see below) | Apache-2.0 | the service mesh of [ADR-0009](adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md): native sidecars that take their certificates from SPIRE, mesh-wide STRICT mTLS, the CNI plugin chained behind Cilium |
+| Istio, ambient mode (the IONOS demonstrator cluster) | 1.31.4 | charts `base`, `istiod`, `cni` and `ztunnel` 1.31.4, from the Istio release archive `istio-1.31.4-linux-amd64.tar.gz` (`manifests/charts`), pinned apart from the zones' release by its published sha256 (`ISTIO_AMBIENT_*` in the installer); images `pilot`, `proxyv2`, `install-cni` and `ztunnel` 1.31.4 by digest | Apache-2.0 | the mesh of [ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md): ambient mode on the provider's Calico, one ztunnel per node, istiod's CA as the certificate source (no SPIRE), mesh-wide STRICT mTLS; 1.31.4 (6 November 2026) is the release of the security bulletin [ISTIO-SECURITY-2026-009](https://istio.io/latest/news/security/istio-security-2026-009/) |
 | Cilium | 1.20.2 on kind (1.19.6, then 1.20.2, in the upgrade proof); 1.19.6 in tunnel mode on the participant clusters | kind: chart `cilium/cilium` 1.20.2, by `scripts/dev/kind-cilium-up.sh`, the version a kind run of `scripts/verify-mesh-identity/verify.sh` shows; `scripts/verify-cni-chaining-upgrade/verify.sh` installs chart 1.19.6 on its own disposable kind cluster through the same script and upgrades it to the pin (`CILIUM_CRDS_VERSION`, 1.20.2) from `https://helm.cilium.io/`, checking the CNI chain on both sides; the participant clusters of zone A and zone B: installed and upgraded by the provider (Gardener), never by the zone, found at 1.19.6 with tunnel routing (VXLAN), the version and routing mode a participant-cluster run of the same script shows in its preconditions and `environment.json` (see `scripts/verify-mesh-identity/README.md`) (the chaining and the mesh on every node, with calls between nodes, are proven on the provider's network by the participant-cluster run, not by a kind pass on 1.20.2; that run, on 1.19.6 in tunnel mode, has passed on both zones with the keep opt-in) | Apache-2.0 | the CNI and the enforcer of the network policies, with `cni.exclusive=false` (`cni-exclusive=false` in `cilium-config`) so that the Istio plugin can chain |
 | istioctl | 1.31.5 | the operator's machine | Apache-2.0 | reads a proxy's secrets and sync status in the proof; never installs |
 
@@ -373,7 +376,14 @@ acceptable release. One of its seven advisories applies:
   identity could stop istiod through port 15012. The unauthenticated port 15010 has no opening, and
   `scripts/verify-mesh-identity/verify.sh` shows it refused from a plane pod.
 
-The others do not apply to what the charts install, or are not exploitable as installed:
+  The ambient path's pin on the demonstrator cluster (1.31.4, `ISTIO_AMBIENT_*`) is inside the same
+  affected range, and the exception above does not cover it. There, no plane namespace reaches
+  port 15012: it is opened to the ztunnel pods (`allow-mesh-control-plane-ingress`) and, as every
+  port inside the namespace, to the other `istio-system` pods (`allow-intra-plane`), and the plane
+  pods hold no mesh certificate of their own in ambient mode. Whether that is accepted until the
+  cluster moves to 1.31.5, or the move comes first, is open and needs an approval.
+
+On the zones, the others do not apply to what the charts install, or are not exploitable as installed:
 
 | Advisory | Why it does not apply, or is not exploitable as installed |
 |---|---|
@@ -381,14 +391,20 @@ The others do not apply to what the charts install, or are not exploitable as in
 | [GHSA-vwc3-94w5-r373](https://github.com/istio/istio/security/advisories/GHSA-vwc3-94w5-r373) (CVE-2026-145372, 7.7) | needs `PILOT_ENABLE_GATEWAY_API=false`; the default is `true` (`pilot/pkg/features/experimental.go`), and neither `deployment/helm/values/istiod.yaml` nor the chart sets it |
 | [GHSA-7vw6-2xxx-fch6](https://github.com/istio/istio/security/advisories/GHSA-7vw6-2xxx-fch6) (CVE-2026-145370, 7.7) | not exploitable as installed, given who may create a `RequestAuthentication`: the default configuration is affected, but the attacker must be able to create or update a `RequestAuthentication`, or control a JWKS endpoint that one names; no chart in `deployment/` installs a `RequestAuthentication`, and no RBAC rule in the repository names Istio's API groups (the rules on every API group grant only reads) |
 | [GHSA-g435-phf9-7g5m](https://github.com/istio/istio/security/advisories/GHSA-g435-phf9-7g5m) (CVE-2026-145371, 7.7) | needs ambient mode and a namespace enrolled in a waypoint; the charts render `ServiceEntry` resources, but the zones run sidecar mode (`cni.ambient.enabled: false`) and no waypoint |
-| [GHSA-2crx-44xc-8wq7](https://github.com/istio/istio/security/advisories/GHSA-2crx-44xc-8wq7) (CVE-2026-145367, 6.8) | ztunnel only; the advisory states that "Sidecars and waypoint proxies enforce these restrictions", and the zones run no ztunnel |
+| [GHSA-2crx-44xc-8wq7](https://github.com/istio/istio/security/advisories/GHSA-2crx-44xc-8wq7) (CVE-2026-145367, 6.8) | ztunnel only; the advisory states that "Sidecars and waypoint proxies enforce these restrictions", and the zones run no ztunnel (the demonstrator cluster does, below) |
 | [GHSA-94hp-7c48-x2x3](https://github.com/istio/istio/security/advisories/GHSA-94hp-7c48-x2x3) (CVE-2026-145369, 6.4) | not exploitable as installed, given who may create a `Gateway`: it needs a managed Gateway API gateway for the attacker's `Gateway` to merge into; the charts install no `Gateway` of either kind, no RBAC rule in the repository names the Gateway API's or Istio's API groups (the rules on every API group grant only reads), and "Sidecars and ambient workloads are not affected" |
-| `CA_TRUSTED_NODE_ACCOUNTS` (a fix of the bulletin without an advisory) | concerns istiod's own CA, which issues no workload certificate here (SPIRE does), and the values never set it |
+| `CA_TRUSTED_NODE_ACCOUNTS` (a fix of the bulletin without an advisory) | concerns istiod's own CA, which issues no workload certificate on the zones (SPIRE does), and the values never set it; on the demonstrator cluster it issues every identity (below) |
 
 These verdicts cover what the repository installs. A zone whose live state differs (a
 `RequestAuthentication`, a `Gateway`, an RBAC rule on Istio's API groups, istiod's environment) is
 read before its upgrade, and a difference changes the verdict here. The upgrade to 1.31.5 closes all
 seven either way.
+
+These verdicts are the zones'. On the demonstrator cluster's ambient path (Istio 1.31.4, ADR-0018)
+they do not carry over: it runs ztunnel (GHSA-2crx-44xc-8wq7), istiod's CA issues every workload
+identity there (`CA_TRUSTED_NODE_ACCOUNTS`), and it runs ambient mode, without a waypoint
+(GHSA-g435-phf9-7g5m). The bulletin has not been assessed for that path; that assessment, or the
+move to 1.31.5, belongs to the open decision on its pin under GHSA-r567-vfff-9c27 above.
 
 A later bulletin that raises the floor for an advisory that applies moves the pin the same way.
 
