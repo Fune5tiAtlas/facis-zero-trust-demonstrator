@@ -100,6 +100,16 @@ that is not ready. The scraper must be in the mesh, scrape every 5 s with a 1 s 
 the rules every 5 s; [Fail-closed behaviour](../../../docs/fail-closed.md) has the timing, what each
 outage does to a request, and what is proven.
 
+The demonstrator's Prometheus (`deployment/helm/values/prometheus.yaml`) does not load this file, and
+no zone sets `metrics.scraper`. That Prometheus scrapes nothing in a zone: its rules read only what
+the zone collectors send by remote write, with `ztd_source="collector"`, and none of them scrapes the
+guard. Loaded as it is, the file would fail the trust check of
+`scripts/verify-observability/test-alert-rules.sh` (no `ztd_source="collector"` in its selectors or
+labels) and `ZtdGuardTargetAbsent` would fire for good. Through the collectors, the worst case
+also grows: the guard's check (5 s, 2 s timeout) plus the missing-target budget of
+[ADR-0017](../../../docs/adr/0017-central-observability-backends.md) (23 s with `for: 10s`) is 30 s,
+not below.
+
 ## Audience boundary
 
 Set `config.inbound_audience` to `https://guard.facis.invalid` and

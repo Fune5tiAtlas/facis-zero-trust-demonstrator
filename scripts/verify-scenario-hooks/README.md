@@ -17,10 +17,13 @@ Needs docker, go, helm, kind, kubectl, curl, jq, openssl, python3 with PyYAML an
   with the seeded holder), the connector, the Participant and the Protected Resource (both from the
   application-service chart, `POST /reset` admitted to the runner only), the runner, and PostgreSQL.
 - `ztd-mgmt`: OpenBao in dev mode (transit), the status list, the verification service with its own
-  PostgreSQL, and the seed Job.
+  PostgreSQL (on a volume, so stopping it is not a wipe), and the seed Job. The verification service
+  reaches OpenBao through its own Service, `verification-openbao`; every other workload uses
+  `ztd-openbao`, so group 5 can cut the verifier off alone.
 - The four new releases use the values `scripts/install-zone/install.sh render` writes for a kind copy
   of zone A's file (`zone-kind.yaml` in the evidence), with this run's images, Secrets, trust domain
-  (`cluster.local`, istiod's CA) and the issuers' names over them.
+  (`cluster.local`, istiod's CA) and the issuers' names over them; the verification service's
+  OpenBao address is the run's own `verification-openbao` Service, which its OpenBao row cuts off.
 
 ## What it checks
 
@@ -36,10 +39,22 @@ Needs docker, go, helm, kind, kubectl, curl, jq, openssl, python3 with PyYAML an
    an older generation `409 HOOK-STALE-GENERATION`.
 4. **Fail closed**: with the status list scaled to zero and its cache expired, the acquisition is not
    activated and the resource is not reached.
+5. **Fail closed without the verifier**: three outages, each with the route's live token retired
+   first and undone afterwards: the verification service scaled to zero, its PostgreSQL scaled to
+   zero, and its OpenBao cut off (`verification-openbao` selecting no pod, then its own selector
+   again). Each time the explicit acquisition is not activated (the store answers 503 and the
+   runner's step fails `502 HOOK-STEP-FAILED`), the store audits it `upstream.failed`
+   `ACQ-OUTCOME-UNAVAILABLE` and nothing else, the connector issues no token to the route and
+   consumes no outcome for it, and the resource records no request; restored, one acquisition
+   activates and the connector's rows move by exactly that token and its outcome. Without OpenBao
+   the verification service also records the presentation it could not sign (`signer-failed`), and
+   whether its pod stayed Ready is recorded as found, not judged.
 
 Records in the output folder: `verdict.txt`, `calls.txt` (every runner call with its answer; no
-token), `hook_request.txt` (the runner's ledger without bodies), `environment.json`, `images.txt`,
-the install logs and `zone-kind.yaml`.
+token), `hook_request.txt` (the runner's ledger without bodies), `store_acquisitions.txt` (the
+store's `upstream.*` audit rows: kind and reason code), `verification_request.txt` (the verification
+service's requests and what became of them), `environment.json`, `images.txt`, the install logs and
+`zone-kind.yaml`.
 
 ## Limits
 
@@ -57,6 +72,12 @@ the install logs and `zone-kind.yaml`.
 - FIXTURE trust: the verification service trusts the demonstrator issuer through a pinned trust list,
   not TRAIN. OpenBao runs in dev mode with its root token. No guard on the path: the explicit
   acquisition never calls the resource, and the resource's log is the evidence that nothing reached it.
+- Group 5's first two outages reach the store the same way: without its pods, or with its pod out
+  of Ready once PostgreSQL is gone, the verification service has no endpoint in the mesh. Its own
+  `503` without PostgreSQL and `500` without OpenBao are shown by
+  `scripts/verify-verification-service`. The runner reports an acquisition that failed rather than
+  was refused as a step failure; the store's reason code is in its audit rows, not in the runner's
+  answer.
 - The holder Secret is the token store's credentials Secret (the seed Job's `secret.name` is set to
   it); zone A's file names a separate `seeded-credential` Secret, which the token store's install must
   then mount.
