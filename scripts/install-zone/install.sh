@@ -485,9 +485,9 @@ load_steps() {
   esac
   select_path
   # The releases below take their identity from SPIRE and their caller from the sidecars' sanitised
-  # XFCC (ADR-0009): only the sidecar path has both. A zone file that opts into one on another path is
+  # XFCC (ADR-0009): only the sidecar path has both. A participant zone file in ambient mode that opts into one is
   # refused before anything is rendered or installed.
-  if [ "$ROLE" = participant ] && [ "$MESH_PATH" != sidecar ]; then
+  if [ "$ROLE" = participant ] && [ "$MESH_PATH" = ambient ]; then
     local opted="" block
     for block in guard estserver cmcd tcr atlsGateway statusList verificationService seedCredential scenarioHooks tenants; do
       if [ "$(zone_fact "$block.install")" = true ]; then opted="$opted $block.install"; fi

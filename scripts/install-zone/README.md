@@ -317,6 +317,13 @@ rendered or installed, exit non-zero and name the key, its value and the reason,
 install-zone: the zone file sets mesh.revision "canary" with mesh.mode "ambient", but this installer installs the default, unrevisioned istiod in sidecar mode (the zones) or in ambient mode (ADR-0018) only; a revisioned mesh needs its own installer support
 ```
 
+On a participant zone in ambient mode, the releases that take their identity from SPIRE and their
+caller from the sidecars' sanitised `X-Forwarded-Client-Cert` (ADR-0009) are refused too: a zone
+file that sets `guard`, `estserver`, `cmcd`, `tcr`, `atlsGateway`, `statusList`,
+`verificationService`, `seedCredential`, `scenarioHooks` or `tenants` `.install` with
+`mesh.mode: ambient` stops before anything is rendered, naming the keys. They run on the sidecar
+path only.
+
 A revisioned zone would otherwise be labelled by the umbrella for an injector that is never
 installed, and the install would report success with no proxy in any plane namespace. A
 participant zone without a mesh (`mesh.mode: none`) is not installed by this installer: it installs

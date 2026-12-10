@@ -1001,6 +1001,28 @@ jobs:
             grep -q "mesh\.$key" "$out.err" || { echo "the refusal does not name mesh.$key" >&2; exit 1; }
             [ -z "$(ls -A "$out")" ] || { echo "install-zone rendered into $out before refusing" >&2; exit 1; }
           done
+          # A participant zone in ambient mode takes none of the releases that need SPIRE identities and the
+          # sidecars' XFCC sanitising (the guard, the attester, the resolver, the tenants, the revocation
+          # releases): opting into one is refused, naming it, before anything is rendered.
+          for block in tenants guard; do
+            zone="$RUNNER_TEMP/zone-ambient-$block.yaml"
+            out="$RUNNER_TEMP/refused-ambient-$block"
+            mkdir -p "$out"
+            python3 - deployment/helm/ztd/ci/values.yaml "$block" "$zone" <<'PY'
+          import sys, yaml
+          source, block, target = sys.argv[1:]
+          zone = yaml.safe_load(open(source))
+          zone.setdefault("mesh", {})["mode"] = "ambient"
+          zone.setdefault(block, {})["install"] = True
+          yaml.safe_dump(zone, open(target, "w"), sort_keys=False)
+          PY
+            if ZONE_VALUES="$zone" RENDER_DIR="$out" scripts/install-zone/install.sh render 2>"$out.err"; then
+              echo "install-zone rendered an ambient zone with $block.install" >&2; exit 1
+            fi
+            cat "$out.err"
+            grep -q "$block\.install.*need the sidecar path" "$out.err" || { echo "the refusal does not name $block.install" >&2; exit 1; }
+            [ -z "$(ls -A "$out")" ] || { echo "install-zone rendered into $out before refusing" >&2; exit 1; }
+          done
           # The ambient path (ADR-0018): the demonstrator cluster's zone file (zone.role demonstrator,
           # mesh.mode ambient) with the overlay plans the six releases of the ambient path in order,
           # its umbrella named ztd, then the four backends' releases, with no SPIRE or OpenBao
