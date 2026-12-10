@@ -245,8 +245,9 @@ scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>            
   published and the Lease still the hook's until a later restore is proven. The journey's own call
   is under the same rule: after a tamper it is refused only once it opens a new channel.
   For zone A from S6 the zone window page (above) answers both points: the workload is `ztd-caller`,
-  and the zone gateway is restarted before each probe and before the journey's call (read from the
-  code, unmeasured: the kind measurement `gateway-pool-kind.sh` has not run).
+  and the zone gateway is restarted before each probe and before the journey's call (measured on kind
+  on 10 December 2026 with `gateway-pool-kind.sh`, not on the zones:
+  [record](../../docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md)).
 - A token for the operator in a zone's OpenBao. `client-openbao.sh` needs one that may read
   `secret/data/train/tspa-client`; the writer's own role is bound to the writer's account and is not
   the operator's.

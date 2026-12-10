@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# NOT RUN. This script has not been executed, on kind or anywhere: it is checked only by reading, by
-# bash -n and by ShellCheck, and it has produced no record. Nothing on any page rests on its output.
+# Run on kind on 10 December 2026, every command once, from commit b65e45fe: its record is
+# docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10. Not run on the zones.
 #
 # The tamper scenario's probe and the journey's A -> B call through the Connector's zone gateway, on the
 # two kind zones of scripts/verify-connector-channel: a measurement, not a check. The zone gateway
@@ -41,8 +41,8 @@
 #              ztd-caller, not the zone gateways). The prepare mode makes the caller again from
 #              probe-caller.yaml. The composition already names ztd-caller as a caller of both zone gateways
 #              (verify-connector-channel/kind.sh, egress.callers), and not of the attested egress. Zone A's
-#              entry ztd-edge, whose trust-list reader opens one A -> B channel a minute through the zone
-#              gateway's tunnel port, is scaled to no pod. Once kind.sh has ended without refusing, the IDs
+#              entry ztd-edge, whose trust-list reader opens one A -> B channel every 30 s through the zone
+#              gateway's tunnel port (refresh 1m, each read half a refresh ahead), is scaled to no pod. Once kind.sh has ended without refusing, the IDs
 #              of the clusters' node containers, the registry's container and the run's images are recorded
 #              in RUN/owned, each proven first; when kind.sh refuses or fails, nothing is recorded.
 #   teardown   removes, by ID, only what it proves this run made (the section "ownership" of this script:
@@ -82,7 +82,8 @@
 #              --concurrency 2 and no idle timeout a pooled connection may outlive any cap). When R1 or
 #              R3 is refused on it, the zone gateway is restarted and the step run again with the plain
 #              probe, so the run ends untampered.
-#   mcd        step 4c, no restart of the listed zone gateway after its upgrade: its release upgraded
+#   mcd        step 4c, the listed zone gateway restarted once right after its upgrade, so that the new
+#              value is in force, and not again: its release upgraded
 #              with egress.peer.maxConnectionDuration MCD_DURATION (default 1m) over the values it runs
 #              with (kind values of this run only); the rendered max_connection_duration read back. Then
 #              the attested egress's new channels counted while idle for MCD_IDLE seconds and under one
@@ -768,7 +769,7 @@ started() { # FILE WHAT: the step's first line
 
 if [ "$cmd" = setup ]; then
   st=$run/setup; mkdir -p "$st"
-  # Zone A's reader quiet: no A -> B channel a minute from its tunnel reads (each step sets it again).
+  # Zone A's reader quiet: no A -> B channel every 30 s from its tunnel reads (each step sets it again).
   a -n ztd-data scale deploy/ztd-edge --replicas=0 >/dev/null
   a -n ztd-data wait --for=delete pod -l app.kubernetes.io/name=ztd-edge --timeout=120s >/dev/null 2>&1 || true
   a -n ztd-data get configmap ztd-atls-gateway-egress -o jsonpath='{.data.gateway\.json}' | jq -c '{role, target: "<peer>", train}' >"$st/egress-config.json"
@@ -891,7 +892,8 @@ if [ "$cmd" = steps ]; then
     [ -n "$last" ] && break; sleep 5
   done
   echo "$(now) reader's first read since its start: ${last:-none}" | tee -a "$d/summary.txt"
-  # the next read is due one minute after the last: restart the gateway 5 s before it
+  # restart the gateway 5 s before a read: one minute after the first read (the reader reads every 30 s
+  # with refresh 1m, so a read is due then as well)
   if [ -n "$last" ]; then
     due=$(( $(date -u -d "$last" +%s) + 60 ))
     wait_s=$(( due - 5 - $(date -u +%s) ))

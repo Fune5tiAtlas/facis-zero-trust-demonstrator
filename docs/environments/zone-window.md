@@ -883,7 +883,8 @@ exception: `ztd-caller` is never a row of the attested egress's `egress.callers`
 point `scripts/scenario-tamper/README.md` left to "the zone's rollout of the gateways" ("Not done
 here"). Unlike the rest of this page, this section was checked against `1d1520ed`, with the comment at
 the head of `probe-caller.yaml` as rewritten beside it: `probe-caller.yaml` and `by-hand.sh` are not in
-the tree at `cd082cda`. Nothing in it has run on a zone or on kind.
+the tree at `cd082cda`. Nothing in it has run on a zone; the pooled channel and the restarts below
+were measured on kind on 10 December 2026 ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md)).
 
 **Why the zone gateway, and why from S6.** The attested egress admits the zone gateway alone:
 `scripts/ci/check-policy-l7-owner.sh` fails a zone file whose `atlsGateway.values.egress.callers` names
@@ -1145,9 +1146,10 @@ them admits the account again, with no workload until the manifest is applied ag
 of its requests in the logs of zone A's zone gateway and attested egress and of zone B's entry and
 Participant.
 
-**The pooled channel and the restart.** Read from the code at this commit, not measured: the kind
-measurement `scripts/scenario-tamper/gateway-pool-kind.sh` has not run, and every cost below is
-UNMEASURED until it does. The attested egress opens one attested channel per accepted TCP connection
+**The pooled channel and the restart.** Read from the code at this commit, and measured on kind on
+10 December 2026 by `scripts/scenario-tamper/gateway-pool-kind.sh` at `b65e45fe` ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md): two
+kind clusters, the composition of `scripts/verify-connector-channel`, stand-in workloads, the path
+`/echo`, cache windows of 12 and 60 s, one run of each step); not measured on the zones. The attested egress opens one attested channel per accepted TCP connection
 (`internal/connectorgateway/gateway.go`, lines 146 to 166, and `forward`, lines 193 to 223: one
 `atls.Dial` per connection, then its `established` record) and checks the peer's measurement, TRAIN
 included, only in that handshake (`internal/atls/conn.go`, `verdict`, lines 227 to 248). A channel ends
@@ -1161,7 +1163,14 @@ finishes" (`values.yaml`); the chart sets no idle timeout and no cap of requests
 runs `--concurrency 2` (`workload.yaml`, line 54), one pool per worker; the tunnel has a pool of its own
 (`config.yaml`, line 111). So a call through the zone gateway can ride a channel opened before the
 peer's measurement changed in TRAIN, and then shows neither a refusal nor a new `established` record.
-That reuse is how every Connector call through the zone gateway behaves, not something this section
+On kind it did: after the tamper, ten calls through a warm zone gateway were answered `200` and the
+attested egress wrote no decision, and the worker's baseline and restore probes through it found no
+record (`409 TAMPER-BASELINE-NOT-REPORTED`, `502 TAMPER-RESTORE-NOT-PROVEN`). A request goes to the
+Envoy worker of the connection it arrives on, and on kind the requests arrived over the pooled
+connections of the caller's and the zone gateway's sidecars (two each, read once after the retry
+step), so the caller does not choose which worker's pool serves it: in one sequence of five calls after
+the tamper, three were answered (`200`) with no decision and two opened channels and were refused
+(`503`), consistent with two worker pools, one empty; no per-worker count was read. That reuse is how every Connector call through the zone gateway behaves, not something this section
 introduces: the repository bounds the window of an established channel by the channel's lifetime
 ([Staleness matrix](../architecture.md#staleness-matrix), row "Trust list / measurement": "≤ 300 s +
 channel lifetime 15 min ⇒ ≤ ~20 min for an established channel"). The restarts below are hygiene for
@@ -1205,23 +1214,39 @@ it lists one pod, the new one; until then nothing is sent through the zone gatew
 
 Each restart guarantees only that the next request opens a new channel: no other A → B call may cross
 the zone gateway between the restart and the probe or the journey's call, since a connection it opens
-in either worker's pool can carry the next request. Its cost, UNMEASURED: the zone gateway runs one
-replica (`workload.yaml`, line 20) with no update strategy set, a `preStop` sleep of 5 s and the
-comment "A replaced pod keeps serving while the network drops its endpoint, so a rollout loses no
-call" (lines 64 to 66); whether calls in flight on the replaced pod fail, and for how long, is not
-measured on kind or on a zone; each worker's first call after it waits for one attested handshake. The
+in either worker's pool can carry the next request. On kind each moment behaved as written: after the
+restart before the tamper the baseline was proven every time (four tampers); after the restart before
+the journey every call was refused, `503` with two `refused` records `CHAN-MEASUREMENT-MISMATCH` each
+(the route's one retry), twenty calls in two cycles; the restore restarted inside its 60 s cache window
+was proven. Without moment 3's restart, after moment 2's restart and its refused calls, the restore was
+proven too: the pool held no channel. The zone gateway runs one replica (`workload.yaml`, line 20) with
+no update strategy set, a `preStop` sleep of 5 s and the comment "A replaced pod keeps serving while the
+network drops its endpoint, so a rollout loses no call" (lines 64 to 66). The cost measured on kind,
+once: 182 calls, one every 0.8 s across a restart, all answered `200`; the first through the new pod
+took 0.14 s, waiting for its attested handshake, against 0.011 to 0.079 s (median 0.018 s) for the
+others; a restart took 12 to 35 s until one pod was left (13 restarts). Not measured on a zone. The
 tunnel's reads are not in this window: the tunnel port comes at S7 and its one caller, zone A's entry,
 at S9 (`osc.md`, rows S7 and S9). From S9 on, a restart cuts a read in flight, which the reader retries
 after 5 s, doubled up to 60 s, while zone A's entry admits from the list it holds for at most 5 minutes
 ([osc.md](osc.md#b-a-on-the-zones), "How long zone A admits without a read"), and a tunnel read's own
 channel can put an `established` record into the probe's window, which `probe-kubectl.sh` would take
-(it keeps the last record for the peer). Two alternatives, not tested; the kind measurement has a step
-for each, not run either. The probe retried with a cap (its step `retry`): repeated until the attested
-egress records a new decision for the peer, which happens only when a pooled connection closes or a new
-one is opened, so it may not happen within any cap. A short `egress.peer.maxConnectionDuration` (its
-step `mcd`), which the chart refuses at 14m30s or more in the channel mode (`_helpers.tpl`, line 34): it
-bounds how old a pooled channel can be, does not by itself make the next probe open one, costs one
-attested handshake per period in each worker's pool while calls flow, and changes the release's values.
+(it keeps the last record for the peer). On kind the one read that fell during a restart was not cut and
+was verified (consistent with the replaced pod serving it while it drained); a restart that cuts a read
+was not seen. Two alternatives, each measured once on kind, at its own step of the measurement. The probe
+retried with a cap (step `retry`, at most 20 tries and 300 s): repeated until the attested egress
+records a new decision for the peer, which happens only when a pooled connection closes or a new one is
+opened. Before the tamper it reached its cap, 20 tries in 249 s with no record, so the tamper stopped
+with `409`; after the tamper and at the restore it got a record after 2 tries (17 s) and 4 tries
+(40 s), consistent with a try landing on a worker whose pool was empty. A short `egress.peer.maxConnectionDuration`
+(step `mcd`, 1m), which the chart refuses at 14m30s or more in the channel mode (`_helpers.tpl`, line
+34): it bounds how old a pooled channel can be and changes the release's values; on kind it opened no
+channel in 180 s idle and one every 61 s under one call every 2 s, and the first call after the
+tamper's result was refused, the pooled channel being older than 60 s by then. It was not measured on
+the probe before the tamper or at the restore, and it does not by itself make the next probe open a
+channel within less than its duration. This page keeps the restart at the three moments: it is the one
+of the three measured at all three moments, and it worked at each; the retry did not reach a record
+before the tamper, and the duration was not measured on the probe. The choice of mitigation is the
+project's (see the list below).
 
 ## The channel CAs swap
 
@@ -1411,9 +1436,14 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - Whether `ztd-data` on zone A carries the admission label `facis.ztd/admission-proof`, under which
   the probe caller's `docker.io` image would be refused: not in the committed files; the server-side dry
   run shows it.
-- **Pending:** the kind measurement `scripts/scenario-tamper/gateway-pool-kind.sh`, which has not run:
-  the pooled channel, the three restarts of the zone gateway against no restart, and their cost (calls
-  in flight, the tunnel's reads; its step 4a); what each probe through the zone gateway leaves on zone B
-  (step 4b); and the two alternatives to the restart, a short `egress.peer.maxConnectionDuration`
-  (step 4c, `mcd`) and the probe retried with a cap (step 5, `retry`). Until it runs, the paragraph
-  "The pooled channel and the restart" is read from the code only.
+- The mitigation of the pooled channel for the tamper scenario's probe and the journey's call: this
+  page uses the restart of zone A's zone gateway before each of the three moments; the probe retried
+  with a cap and a short `egress.peer.maxConnectionDuration` are the alternatives. Measured on kind on
+  10 December 2026, once each ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md)): the restart worked at all three moments and lost no
+  call of 182 in flight; the retry reached its cap of 20 tries (249 s) before the tamper and got a
+  record after 2 and 4 tries at the other two moments; a duration of 1m cost no handshake while idle
+  and one a minute under steady calls, and refused the first call after the tamper's result, but was
+  not measured on the probe. Which one the window uses is not decided; none is measured on the zones.
+  What a probe through the zone gateway leaves on zone B, on kind: one request at the entry, one
+  decision of its allow list and one line of the stand-in Participant, and one decision at the
+  attested ingress for each channel it opens (two when refused: the route's retry).
