@@ -3,8 +3,8 @@
 One maintenance window on the two OSC zones ([T-Systems OSC](osc.md)): SPIRE, Istio, Argo CD's
 TLS 1.3 floor and a read of the new gateway measurements in TRAIN, and only then the gateways (S0 to
 S6 of [B → A on the zones](osc.md#b-a-on-the-zones)). This page is a procedure. It records nothing as
-done on the clusters, apart from the facts it marks as read from the zones on 9 December 2026 and what
-it marks as the team's findings of 9 December 2026.
+done on the clusters, apart from the facts it marks as read from the zones on 9 or 10 December 2026
+and what it marks as the team's findings of 9 December 2026.
 
 The order of the five steps below is the order of this window. Where `osc.md` or another page of
 the repository orders a step differently, or gives no order, the step says so.
@@ -16,7 +16,10 @@ A sentence that rests on one of them says so ("decision of 9 December 2026", "de
 decision for this window, not a statement of the repository, unless the sentence also cites the
 repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
 or, when read from one zone, "read from zone B on 9 December 2026" (with the UTC time, where one is
-given). What the team reported on that day is marked "the team's findings of 9 December 2026": what
+given). Facts the project read from both zones on 10 December 2026, at about 15:25 UTC, read-only
+(`kubectl get` and `helm list`, no Secret read), are marked "read on the zones on 10 December 2026";
+this page did not make that read, and the live reads it gives stay the rule on the day. What the
+team reported on 9 December 2026 is marked "the team's findings of 9 December 2026": what
 it read from the zones (at the UTC time given, where one is given), and also a local render, a
 command and its run on zone B, the command of a check and a forecast; neither a statement of the
 repository nor something this page ran.
@@ -425,6 +428,29 @@ window, is not stated in the repository.
 An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` while
 `roll-proxies.sh` waits, behind the README's check that the current context is the zone.
 
+Admission and the new `proxyv2`, read on the zones on 10 December 2026: on both zones Gatekeeper holds
+four constraints, `ztd-allowed-repositories` (one repository prefix, the project's on `ghcr.io`),
+`ztd-image-digest`, `ztd-naming` (`^ztd-[a-z0-9-]+$`) and `ztd-verified-images` (provider
+`ztd-image-verifier`), all `deny`, with 0 violations, and all select only namespaces labelled
+`facis.ztd/admission-proof=true`, as the committed constraints do (`deployment/admission/constraints/`).
+The labelled namespaces were `ztd-adm-001` and `ztd-adm-002` on zone A, and those two and `ztd-m3-b` on
+zone B. The proxies ran `docker.io/istio/proxyv2:1.31.4@sha256:04f0f4a8…`, 28 on zone A and 26 on zone
+B, and `ztd-m3-b`'s ran the project's `proxy-runtime` from `ghcr.io` under two digests (12 and 4
+pods). So on that day `docker.io/istio/proxyv2` ran only in namespaces the constraints do not select,
+and a 1.31.5 `proxyv2` injected in those namespaces is outside them as the 1.31.4 one is; in
+`ztd-m3-b`, which is labelled, the proxies run the image of `mesh.namespaceProxyImages.ztd-m3-b`, not
+`proxyv2` ([Zone B and `ztd-m3-b`](#zone-b-and-ztd-m3-b)). In a namespace that carries the label on the
+day, a pod restarted with `docker.io`'s `proxyv2` is refused by `ztd-allowed-repositories`, the zone
+files setting no `allowedDigests`. This page's choice: read the labels again on the day, read-only,
+before each zone's installer run, and compare them with the read above:
+
+```bash
+kubectl --context zerotrust-a get namespaces -l facis.ztd/admission-proof=true -o name
+kubectl --context zerotrust-b get namespaces -l facis.ztd/admission-proof=true -o name
+```
+
+Which namespaces the 1.31.5 `proxyv2` then reaches under the label is the day's read, not this page's.
+
 **Check.** With release names, the installer judges each named release only by its own resources
 (`scripts/install-zone/README.md`, "Usage"). The README gives the zone-wide judgement, every pod in the
 plane and control-plane namespaces Ready, only for a run without names. For this step it is not
@@ -732,7 +758,7 @@ to, apart from the CA swap, which the decision of 9 December 2026 moves (see
 | S3 | zone A's `ztd-atls-gateway`, both roles, a first install; then Gate 1 | installed with the new channel CAs (decision of 9 December 2026) |
 | S4 | the A → B channel (A → B step 4) | as `osc.md` |
 | S5 | the prerequisites of the trust-list read, the CA swap among them | without the CA swap (decision of 9 December 2026) |
-| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md`; zone A's file of S6's values for the zone gateway also gives its whole `egress.callers` list, the kept list and `ztd-caller`, and `trustDomain` where the release's is not the mesh's, without which the release's policies admit no caller, `ztd-caller` included; whether S6 sets it is not stated in the repository (see [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)) |
+| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md`; zone A's file of S6's values for the zone gateway also gives its whole `egress.callers` list, the kept list and `ztd-caller`, and `trustDomain: <the mesh's trust domain>` only in the fallback where the release's `trustDomain` is not the mesh's; read on the zones on 10 December 2026, the release ran under the mesh's, so the expected file has no `trustDomain` (command step 2 of [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)) |
 
 S7 and later are not part of this window.
 
@@ -935,7 +961,13 @@ The tree names callers of the zone gateway only as examples or stand-ins: `backe
 [Zero Trust Connector routing](../architecture.md#zero-trust-connector-routing-zt-26)) and
 `ztd-participant` (the CI composition,
 `deployment/helm/ztd/ci/composition/zone-a.ztd-connector-gateway.yaml`); which callers the release on
-zone A names is not stated, so they are read from the release first. A list given in a values file
+zone A names is not stated in the repository, so they are read from the release first (read on the zones
+on 10 December 2026: one, service account `backend`, in the precondition below). Read on the zones on
+10 December 2026, the release `ztd-connector-gateway` was at revision 3, chart
+`connector-gateway-0.1.0` (the tree's chart version), and its ConfigMap's `envoy.yaml` was in the
+direct mode: a listener on port 8080 of every address, cluster `peer` to zone B's entry address on
+port 443 with `trusted_ca` from `peer-ca.crt`, no channel mode; S6 is its change to the channel mode,
+as above. A list given in a values file
 replaces the release's list: Helm merges a map key by key and replaces a list (the merge `osc.md`
 describes for two `-f` files). So the values given to an upgrade that names `egress.callers`
 carry the whole list: the kept list (the precondition below) and `ztd-caller`.
@@ -969,7 +1001,19 @@ Confirm that the release's `trustDomain` is the one this prints, which should be
 `zone-a.trust.facis.cloud` (`zone.trustDomain` of `deployment/helm/ztd/zones/zone-a.yaml`; the read of
 9 December 2026 found it as the cluster's, see [osc.md](osc.md)).
 
-If the release's is another one, access moves the other way from what the change looks like: the mesh's
+Read on the zones on 10 December 2026: the mesh's trust domain (the ConfigMap `istio`) was
+`zone-a.trust.facis.cloud`, and the AuthorizationPolicy `ztd-connector-gateway-callers` (ALLOW,
+selector `app.kubernetes.io/name=ztd-connector-gateway`) named one principal,
+`zone-a.trust.facis.cloud/ns/ztd-data/sa/backend`. The chart builds that principal from the release's
+`trustDomain` and the entry's service account (above), so on that day the release ran under the mesh's
+trust domain, not `zone-a.trust.invalid`, with one entry, service account `backend`; its `podSelector`
+is not in that read. The expected case at S6 is therefore the one where the two printed domains are
+the same, and the kept list the printed `callers`, expected to be that one entry; the operator still
+takes the list from the day's `helm get values` read above, which is the rule. The paragraph below is
+the fallback, not the expected case per that read.
+
+**Fallback: the release's `trustDomain` is not the mesh's.** If the release's is another one, access
+moves the other way from what the change looks like: the mesh's
 identities are all under its own trust domain, so the release's AuthorizationPolicies, which admit only
 the principals they name, admit no real workload today: no caller of the list, and no tunnel caller,
 reaches zone B through the zone gateway's channel. Setting `trustDomain: <the printed mesh trust
@@ -984,19 +1028,20 @@ a `helm rollback` to the revision before S6 restores that revision's values, the
 included, so the list is refused again.
 
 **The kept list.** One list, fixed here, is the one S6's file gives beside `ztd-caller` and the one
-the removal after the scenario and an upgrade of the rollback give without it: the `callers` the first
-command printed, unchanged, when the release's `trustDomain` is the mesh's; when it is not and S6's
-file sets the mesh's, the reviewed entries alone. In that case no file of this page gives the printed
-list again: under the new `trustDomain` it would admit the entries the review left out. A `helm
-rollback` to the revision before S6 gives no file: it restores that revision's values, the printed list
-with the earlier `trustDomain`, under which the policies admit no real workload, as before S6 (see
-the rollback below). When the release's `trustDomain` is not the mesh's and S6's file does not set
-it, the kept list is the printed list, unchanged, and the policies admit no real workload under the
-release's domain, `ztd-caller` included, so check 3 cannot pass and the probe cannot reach zone B
-through the zone gateway; this page's file of S6's values sets it (step 5, row S6), and whether S6
-does is in [Not stated in the repository](#not-stated-in-the-repository). Command step 2, check 2,
-the removal after the scenario and their read-backs name the kept list; the rollback's read-backs show
-the kept list or the printed one, by branch.
+the removal after the scenario and an upgrade of the rollback give without it. When the release's
+`trustDomain` is the mesh's (the expected case, per the read of 10 December 2026 above), it is the
+`callers` the first command printed, unchanged, and this page's file of S6's values carries no
+`trustDomain`. In the fallback, when the release's is not the mesh's, it is the reviewed entries
+alone, and this page's file of S6's values carries `trustDomain: <the mesh's trust domain>` (command
+step 2; step 5, row S6). No file of this page then gives the printed list again: under the new
+`trustDomain` it would admit the entries the review left out. A `helm rollback` to the revision before
+S6 gives no file: it restores that revision's values, the printed list with the earlier `trustDomain`,
+under which the policies admit no real workload, as before S6 (see the rollback below). An S6 upgrade
+in the fallback whose file leaves `trustDomain` out, which is not this page's file, keeps the printed
+list under the release's own domain: the policies admit no real workload, `ztd-caller` included, so
+check 3 cannot pass and the probe cannot reach zone B through the zone gateway. Command step 2, check
+2, the removal after the scenario and their read-backs name the kept list; the rollback's read-backs
+show the kept list or the printed one, by branch.
 
 Then the server-side dry run of the manifest:
 
@@ -1026,8 +1071,12 @@ ClusterSPIFFEID `plane-workloads` by its label `spiffe.io/spire-managed-identity
 `CURL_IMAGE` of `scripts/tools/pins.env`, from `docker.io`: in a namespace under the admission label it
 would be refused, as the admission preflight of 22 November 2026 lists `docker.io` images of
 `ztd-data` as `ADM-REGISTRY-DENIED` "for comparison"
-(`docs/evidences/tenants-zone-a-2026-11-22/admission-preflight.txt`). Whether the live namespace
-carries the label is not stated; the dry run shows it.
+(`docs/evidences/tenants-zone-a-2026-11-22/admission-preflight.txt`). Read on the zones on 10 December
+2026, `ztd-data` on zone A carried `istio-injection=enabled`, `ztd.facis.io/plane=data`,
+`ztd.facis.io/zone=zone-a` and the Helm chart label `ztd-0.4.0`, and no `facis.ztd/admission-proof`;
+the four constraints, all `deny`, select only namespaces with that label (zone A's were `ztd-adm-001`
+and `ztd-adm-002`), so on that day they did not select `ztd-data` and the caller's `docker.io` image
+was outside them. The server-side dry run above stays the check on the day.
 
 **Command.** In this order:
 
@@ -1045,12 +1094,17 @@ lane out of the cluster.
 
 **Command step 2. The `callers` entry, in S6's upgrade of the zone gateway.** `osc.md` gives S6's
 values (`egress.channel.enabled`, `egress.peer.serverName`) and no command line. The file of S6's
-values, kept outside the repository, also gives the whole list:
+values, kept outside the repository, also gives the whole list, and `trustDomain` in the fallback
+only (the kept list above):
 
 ```yaml
+# Only in the fallback, where the release's trustDomain (the precondition's first command) is not the
+# mesh's (its second command); left out in the expected case, where they are the same:
+# trustDomain: <the mesh's trust domain, as the precondition's second command printed it>
 egress:
   callers:
-    # every entry of the kept list (the precondition), unchanged, then:
+    # every entry of the kept list (above): the printed callers, unchanged, in the expected case; the
+    # reviewed entries in the fallback. Then:
     - {serviceAccount: ztd-caller, podSelector: {app.kubernetes.io/name: ztd-caller}}
 ```
 
@@ -1107,9 +1161,18 @@ kubectl --context zerotrust-a -n ztd-data get authorizationpolicy ztd-connector-
 
 Passes when the list is the kept list's entries and `ztd-caller`, the NetworkPolicy names
 `{"app.kubernetes.io/name":"ztd-caller"}` and the AuthorizationPolicy
-`<the release's trustDomain>/ns/ztd-data/sa/ztd-caller`, the trust domain the precondition printed and
-confirmed (or the one S6's file set), beside one principal for each other entry of the kept list, all
-under that same trust domain, as the chart renders them at `1d1520ed`.
+`<trust domain>/ns/ztd-data/sa/ztd-caller` beside one principal for each other entry of the kept list,
+all under one trust domain, as the chart renders them at `1d1520ed`. The trust domain to expect, by
+case of the kept list:
+
+- the expected case, the release's `trustDomain` the mesh's: the one the precondition printed for
+  both, which the read of 10 December 2026 found to be `zone-a.trust.facis.cloud` (the policy's one
+  principal on that day: `zone-a.trust.facis.cloud/ns/ztd-data/sa/backend`);
+- the fallback, S6's file setting the mesh's: the mesh's, as the precondition's second command printed
+  it, for every principal, the reviewed entries' and `ztd-caller`'s;
+- the fallback with an S6 file that leaves `trustDomain` out (not this page's): the release's own
+  domain, as the precondition's first command printed it, not the mesh's. The principals then match no
+  workload, check 3 fails and the probe cannot work through the zone gateway: stop the scenario here.
 
 **Check 3. One call through the zone gateway, and its record:**
 
@@ -1299,7 +1362,12 @@ the section before it, this section was checked against `1d1520ed`. Nothing in i
 the installed slice" (its header, lines 7 to 20). The slice is the five releases `ztd-postgres`,
 `ztd-connector`, `ztd-token-store`, `ztd-resource` and `ztd-participant` in `ztd-data` (line 91), behind
 the zone's `ztd-guard`. The zone file states they are "in the zone since 7 Dec 2026" (the comment on
-`guard` in `zone-a.yaml`). The rerun is `prove` alone, and it installs and upgrades nothing:
+`guard` in `zone-a.yaml`). Read on the zones on 10 December 2026, the releases of `ztd-data` on zone A
+were these five, each at revision 1 (`ztd-connector` chart `connector-0.2.0`, `ztd-token-store`
+`token-store-0.3.0`, `ztd-participant` `application-service-0.2.0`, as in the record's
+`environment.json`), `ztd-guard` at revision 5 (4 in that record) and `ztd-connector-gateway` at
+revision 3: no `ztd-edge`, and no attested egress or ingress yet. The rerun is `prove` alone, and it
+installs and upgrades nothing:
 
 - `prove` stops unless the five releases and `ztd-guard` are deployed (lines 1129 to 1133), and changes
   no release. `install` refuses a slice that is there: its preflight reads each deployed release, the
@@ -1697,9 +1765,11 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - A zone-wide readiness judgement after the installer runs that name their releases (steps 1 and 2,
   S0).
 - A single command that checks the proxies of `ztd-m3-b`.
-- Whether the zones' admission admits the 1.31.5 `proxyv2` digest
-  (`admissionProvider.trust.allowedDigests` of the zone file, or `ALLOWED_DIGESTS` of
-  `scripts/admission/install.sh`, `deployment/admission/README.md`); the zone files set none.
+- Whether the zones' admission admits the 1.31.5 `proxyv2` digest in a namespace under the admission
+  label (`admissionProvider.trust.allowedDigests` of the zone file, or `ALLOWED_DIGESTS` of
+  `scripts/admission/install.sh`, `deployment/admission/README.md`); the zone files set none. Read on
+  the zones on 10 December 2026, no labelled namespace ran `proxyv2` (step 2), so the question arises
+  only for a namespace labelled since; the read of the labels on the day shows it.
 - The order of steps 1 to 4 relative to each other: the decisions give only the order between the
   zones for steps 1 to 3, and the repository gives none.
 - How the current context is set for `scripts/argocd/install.sh`; a rollback of step 3.
@@ -1720,7 +1790,8 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   `ztd-participant` from `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml`
   (`http-sample` mode, its caller `ztd-edge`), and the record of 7 December 2026
   ([token-path-zone-a-2026-12-07](../evidences/token-path-zone-a-2026-12-07/README.md),
-  `environment.json`) shows a release of that name, chart `application-service-0.2.0`, revision 1,
+  `environment.json`) shows a release of that name, chart `application-service-0.2.0`, revision 1
+  (read on the zones on 10 December 2026: the same chart and revision),
   installed by `scripts/install-token-path/install.sh` from
   `deployment/helm/values/token-path/zone-a/ztd-participant.yaml` (`token` mode, its caller `operator`).
   The S9 file's header command (`helm -n ztd-data upgrade --install ztd-participant
@@ -1737,7 +1808,8 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   `ztd-participant-client` (the Secret is `install.sh`'s, not the release's). Read from the code
   (`install.sh`, lines 1196 to 1290), `prove` then fails cases A1 to A7: A1 and A2 call the Participant
   from the Pod `operator` and want mode `token` (lines 1204 and 1217), and A3 to A7 read what that
-  call leaves. R1 to R3, T1, D1 and N1 do not call the Participant: T1 and D1 are sent from the Pod
+  call leaves. The others, R1 to R3, T1, D1, N1 and E1, do not call the Participant (E1 reads the
+  record's facts): T1 and D1 are sent from the Pod
   `participant-probe`, which carries no instance label, so neither of the Participant's NetworkPolicies
   selects it. Whether S9 is to end the slice's Participant so, and S9's rollback for the Participant
   (the row uninstalls `ztd-edge` only): not stated in the repository.
@@ -1757,12 +1829,12 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   2026: `ztd-caller` through zone A's zone gateway); who runs the scenario, and when after S6, is not
   stated.
 - The callers zone A's `ztd-connector-gateway` runs with, and its `trustDomain`: in no file of the
-  repository, read from the release before S6; whether the release still runs on the interim
-  `zone-a.trust.invalid`, and if so whether S6's upgrade sets the mesh's trust domain, which newly
-  admits every entry of the list (and the tunnel's caller) to zone B through the channel, and which
-  entries the kept list holds then (the review of the precondition). This page's file of S6's values
-  sets it; without it, the release's policies admit no caller, `ztd-caller` included, and the probe
-  cannot reach zone B through the zone gateway.
+  repository. Read on the zones on 10 December 2026: one principal in its AuthorizationPolicy,
+  `zone-a.trust.facis.cloud/ns/ztd-data/sa/backend`, under the mesh's trust domain. Not in that read,
+  and so read from the release before S6: the entry's `podSelector`, the release's values as `helm get
+  values` prints them, and whether they are the same on the day. In the fallback (the release's
+  `trustDomain` not the mesh's), which entries the kept list keeps after the review is the project's to
+  decide; this page's file of S6's values then sets the mesh's.
 - Who may `kubectl exec` into `ztd-data` on zone A, and so send requests as `ztd-caller`: the
   cluster's RBAC, not stated in the repository.
 - Keeping `ztd-caller` and its entry beyond the tamper scenario: not decided; this page removes both
@@ -1770,8 +1842,8 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - A path for the probe's request whose answer on zone B is stated: `/echo` is the kind stand-in's;
   what zone B's entry and Participant answer and record for it on the zones is not stated.
 - Whether `ztd-data` on zone A carries the admission label `facis.ztd/admission-proof`, under which
-  the probe caller's `docker.io` image would be refused: not in the committed files; the server-side dry
-  run shows it.
+  the probe caller's `docker.io` image would be refused, on the day: not in the committed files; read
+  on the zones on 10 December 2026, it did not; the server-side dry run shows it on the day.
 - The mitigation of the pooled channel for the tamper scenario's probe and the journey's call: this
   page uses the restart of zone A's zone gateway before each of the three moments; the probe retried
   with a cap and a short `egress.peer.maxConnectionDuration` are the alternatives. Measured on kind on
