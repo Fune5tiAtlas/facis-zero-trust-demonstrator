@@ -9,6 +9,9 @@
 # what it left); and with_ts, whose b65e45fe form formatted every step's records and left out a line it
 # could not parse without saying so, where this one counts and reports such lines. Whether that run's
 # with_ts left a line out is not in its raw output.
+# b65e45fe is that commit before the branch's rebase, no longer on the branch; a4429bcc carries it: this
+# script at a4429bcc is b65e45fe's byte for byte, and the other files the run used differ, if at all, in
+# comments only (the record says which).
 #
 # The tamper scenario's probe and the journey's A -> B call through the Connector's zone gateway, on the
 # two kind zones of scripts/verify-connector-channel: a measurement, not a check. The zone gateway

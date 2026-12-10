@@ -8,6 +8,19 @@ module cache read-only, since Go is not installed on the host), from a clean che
 line (`commit b65e45fe0e3274f820cec53f0d73bfeae100853d, dirty: 0 path(s)`); the output of preflight and
 of teardown carries no such line.
 
+`b65e45fe` is that commit as it was before this branch was rebased onto a later integration
+candidate, and it is no longer on the branch; the raw files keep the hash the run printed. The
+rebased commit that carries it is `a4429bcc` ("Document the tamper probe's caller at zone A's zone
+gateway from S6"). Outside `docs/` the two trees differ in three files only, each in its comments or
+prose: `scripts/scenario-tamper/README.md`, the comment at the head of
+`scripts/scenario-tamper/probe-caller.yaml` and the comment at the head of
+`scripts/verify-atls-gateway/train-tamper-by-hand.sh`. The objects of `probe-caller.yaml`, which the
+prepare mode of `train-tamper-by-hand.sh` applies as zone A's caller, and that script's commands are
+the same at both. Every other path outside `docs/` is identical, among them `scripts/scenario-tamper/gateway-pool-kind.sh`,
+`tamper.sh`, `by-hand.sh`, `probe-kubectl.sh` and `client-openbao.sh` beside it,
+`scripts/verify-connector-channel/`, the rest of `scripts/verify-atls-gateway/`, and the charts and
+code the composition built and installed (`deployment/`, `cmd/`, `internal/`).
+
 `scripts/scenario-tamper/gateway-pool-kind.sh` measures what the zone window's runbook writes for the
 tamper scenario's probe from S6 on ([The zone window](../../environments/zone-window.md#the-tamper-probes-caller-from-s6)):
 the probe sent from `ztd-caller` through zone A's zone gateway

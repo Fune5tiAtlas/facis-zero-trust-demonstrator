@@ -1179,7 +1179,8 @@ of its requests in the logs of zone A's zone gateway and attested egress and of 
 Participant.
 
 **The pooled channel and the restart.** Read from the code at this commit, and measured on kind on
-10 December 2026 by `scripts/scenario-tamper/gateway-pool-kind.sh` at `b65e45fe` ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md): two
+10 December 2026 by `scripts/scenario-tamper/gateway-pool-kind.sh` at `b65e45fe`, a commit from before a
+rebase that `a4429bcc` carries, the script the same byte for byte ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md): two
 kind clusters, the composition of `scripts/verify-connector-channel`, stand-in workloads, the path
 `/echo`, cache windows of 12 and 60 s, one run of each step); not measured on the zones. The attested egress opens one attested channel per accepted TCP connection
 (`internal/connectorgateway/gateway.go`, lines 146 to 166, and `forward`, lines 193 to 223: one
