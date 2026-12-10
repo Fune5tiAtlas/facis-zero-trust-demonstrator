@@ -377,10 +377,11 @@ acceptable release. One of its seven advisories applies:
   `scripts/verify-mesh-identity/verify.sh` shows it refused from a plane pod.
 
   The ambient path's pin on the demonstrator cluster (1.31.4, `ISTIO_AMBIENT_*`) is inside the same
-  affected range, and the exception above does not cover it. There, port 15012 is opened to the
-  ztunnel pods only (`allow-mesh-control-plane-ingress` in `istio-system`), not to the plane
-  namespaces, whose pods hold no mesh certificate of their own in ambient mode; whether that is
-  accepted until the cluster moves to 1.31.5, or the move comes first, is open.
+  affected range, and the exception above does not cover it. There, no plane namespace reaches
+  port 15012: it is opened to the ztunnel pods (`allow-mesh-control-plane-ingress`) and, as every
+  port inside the namespace, to the other `istio-system` pods (`allow-intra-plane`), and the plane
+  pods hold no mesh certificate of their own in ambient mode. Whether that is accepted until the
+  cluster moves to 1.31.5, or the move comes first, is open and needs an approval.
 
 The others do not apply to what the charts install, or are not exploitable as installed:
 

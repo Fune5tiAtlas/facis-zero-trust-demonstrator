@@ -180,7 +180,10 @@
 #                 operator installs the demonstrator cluster from a local, uncommitted copy of
 #                 zones/ionos.yaml that holds the API endpoint addresses and the zones' egress ranges.
 #                 It may set networkPolicy.kubeApi.cidrs and observabilityBackends.entry.sourceRanges
-#                 only; an overlay that sets any other key (mesh.mode among them) is refused
+#                 only; an overlay that sets any other key (mesh.mode among them) is refused.
+#                 The restriction is the overlay's alone: ZONE_VALUES_EXTRA, layered after it, is
+#                 not limited to these keys (mesh.mode and mesh.revision stay refused by zone_mesh),
+#                 and CI renders neither the local copy nor that file.
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml, and the
@@ -2143,6 +2146,9 @@ PY
 
 uninstall() {
   zone_file
+  # The same refusals as plan, render and install: a zone file whose mesh settings this installer
+  # does not take selects no release list to remove.
+  zone_mesh
   preflight
   say "Mesh path: $(path_label)"
   local i step release ns rest line
