@@ -1,14 +1,21 @@
-# The workload the tamper hook's probe sends its request from (probe-kubectl.sh, beside this file): a
-# pod with curl in the data plane of the zone whose gateway verifies, in the mesh, with an account of
-# its own. It serves nothing and calls nothing by itself: the probe execs one curl in it, towards the
-# attested gateway's egress, and reads the gateway's own record of the channel that request opened.
+# The workload the tamper hook's probe sends its request from (probe-kubectl.sh, beside this file) on
+# a cluster whose attested egress admits a caller of its own, the two-zone test cluster: a pod with
+# curl in the data plane of the zone whose gateway verifies, in the mesh, with an account of its own.
+# It serves nothing and calls nothing by itself: the probe execs one curl in it, towards the attested
+# gateway's egress, and reads the gateway's own record of the channel that request opened.
 #
 #   kubectl -n ztd-data apply -f scripts/scenario-tamper/probe-caller.yaml
 #
-# The egress admits a caller by its account and its pod labels, so the zone's values name this one
-# beside the callers they already have (deployment/helm/atls-gateway, egress.callers):
+# The egress admits a caller by its account and its pod labels, so the egress's values name this one
+# (deployment/helm/atls-gateway, egress.callers), as the two-zone proof's do
+# (scripts/verify-atls-gateway/verify.sh):
 #
 #   - {serviceAccount: ztd-caller, podSelector: {app.kubernetes.io/name: ztd-caller}}
+#
+# Not on a participant zone. A zone file's egress.callers admits the Connector's zone gateway alone
+# (ZT-26; scripts/ci/check-policy-l7-owner.sh fails a zone file that names another account there), so
+# this file is not applied there: the probe's request goes through the zone gateway, from a workload
+# that gateway admits (README.md beside this file, "Not done here").
 #
 # The names are the probe's defaults (TAMPER_PROBE_CALLER deploy/ztd-caller, container caller) and
 # the ones of the two-zone proof's caller (scripts/verify-atls-gateway/verify.sh), which this file

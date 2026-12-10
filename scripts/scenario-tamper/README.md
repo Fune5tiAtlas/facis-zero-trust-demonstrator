@@ -177,12 +177,15 @@ scripts/scenario-tamper/by-hand.sh status                                       
   `by-hand.sh` stops when the public list does not hold the record's value alone for the gateway, and
   the worker answers `409 TAMPER-STATE-LOST` when the Lease still names a scenario; the recovery is
   the one above.
-- The probe's caller is a workload the verifying gateway's egress admits and that has `curl`
-  (`TAMPER_PROBE_CALLER`, `TAMPER_PROBE_CALLER_CONTAINER`, `TAMPER_PROBE_URL`, in
-  `probe-kubectl.sh`). `preflight` says when zone A has none. `probe-caller.yaml` is that workload
-  under the probe's default names: applied in the verifying zone's data plane, and named in the
-  gateway's `egress.callers` as `{serviceAccount: ztd-caller, podSelector: {app.kubernetes.io/name:
-  ztd-caller}}`.
+- The probe's caller is a workload with `curl` that is admitted on the way to the verifying gateway's
+  egress (`TAMPER_PROBE_CALLER`, `TAMPER_PROBE_CALLER_CONTAINER`, `TAMPER_PROBE_URL`, in
+  `probe-kubectl.sh`). `preflight` says when zone A has none. On the two kind zones the egress admits
+  a caller of its own, and `probe-caller.yaml` is that workload under the probe's default names:
+  applied in the verifying zone's data plane, and named in the gateway's `egress.callers` by the
+  proof's values (`scripts/verify-atls-gateway/verify.sh`) as `{serviceAccount: ztd-caller,
+  podSelector: {app.kubernetes.io/name: ztd-caller}}`. On a participant zone the file has no place:
+  the attested egress admits the Connector's zone gateway alone, and the probe's request goes through
+  that gateway (Not done here, below).
 - For a journey on the two kind zones, `scripts/verify-atls-gateway/train-tamper-by-hand.sh --out
   <kept run> --prepare` sets them up (the stand-ins, the caller, an OpenBao that holds the client,
   the writer's objects) and writes the settings to source before the commands above. It may be run
@@ -221,9 +224,21 @@ scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>            
 - The hook needs to reach the TSPA's write port and the writer's Lease. On the two kind zones the ORCE
   pod reaches both. Where ORCE runs on another cluster than the TSPA, the worker is run by hand from a
   workstation (above); a deployment in which ORCE itself reaches them is not made here.
-- A caller for the probe in a zone. The zone files admit the connector gateway alone to the attested
-  gateway's egress (`atlsGateway.values.egress.callers`). `probe-caller.yaml` is the workload and the
-  entry to add; applying it and adding the entry belong to the zone's rollout of the gateways.
+- The probe on a participant zone. The zone files admit the Connector's zone gateway alone to the
+  attested gateway's egress (`atlsGateway.values.egress.callers`; ZT-26, which
+  `scripts/ci/check-policy-l7-owner.sh` holds every zone file to), so `probe-caller.yaml` is not
+  applied there and no entry is added for it. The probe's request goes through the zone gateway
+  instead, once that gateway is in its channel mode (after the A → B cutover,
+  `docs/environments/osc.md`): `TAMPER_PROBE_CALLER` names a workload the zone gateway admits and
+  that has `curl`, `TAMPER_PROBE_URL` the zone gateway's address. That path was not run, and two
+  points are open on it. Which workload sends the request is not settled. And the zone gateway keeps
+  a connection to the attested egress for up to 14 minutes, one connection being one channel
+  (`docs/atls-gateway.md`): a request sent on a connection already open would start no handshake, so
+  the egress would record no decision and the probe would print nothing. The worker answers a probe
+  that prints nothing with `409 TAMPER-BASELINE-NOT-REPORTED` at a tamper's start, nothing written
+  and no Lease kept, and with `502 TAMPER-RESTORE-NOT-PROVEN` at a restore's end, the baseline
+  published and the Lease still the hook's until a later restore is proven. The journey's own call
+  is under the same rule: after a tamper it is refused only once it opens a new channel.
 - A token for the operator in a zone's OpenBao. `client-openbao.sh` needs one that may read
   `secret/data/train/tspa-client`; the writer's own role is bound to the writer's account and is not
   the operator's.
