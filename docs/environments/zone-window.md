@@ -9,8 +9,9 @@ it marks as the team's findings of 9 December 2026.
 The order of the five steps below is the order of this window. Where `osc.md` or another page of
 the repository orders a step differently, or gives no order, the step says so.
 
-Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026.
-A sentence that rests on one of them says so ("decision of 9 December 2026"); it is the project's
+Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026,
+and one, the workload that sends the tamper scenario's probe, on 10 December 2026.
+A sentence that rests on one of them says so ("decision of 9 December 2026", "decision of 10 December 2026"); it is the project's
 decision for this window, not a statement of the repository, unless the sentence also cites the
 repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
 or, when read from one zone, "read from zone B on 9 December 2026" (with the UTC time, where one is
@@ -104,6 +105,7 @@ You need:
 | 3 | [Argo CD again, for the TLS 1.3 floor](#3-argo-cd-again-for-the-tls-13-floor) | A and B | zone A first (decision of 9 December 2026) |
 | 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | not stated in the repository |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so |
+| — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade, both removed after the scenario |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
 | — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check |
 
@@ -872,6 +874,355 @@ A → B step 6 and the paragraph after it give. The way back of the CA swap does
 gateways, which take the new CAs at their first install (see below). A step for which `osc.md` gives
 none has none stated.
 
+## The tamper probe's caller, from S6
+
+Decision of 10 December 2026: the tamper scenario's probe (`scripts/scenario-tamper/probe-kubectl.sh`,
+which the worker `tamper.sh` runs through `by-hand.sh`) sends its request through zone A's zone
+gateway, `ztd-connector-gateway`, from S6 on. It is not a deviation from ZT-26 and no check gets an
+exception: `ztd-caller` is never a row of the attested egress's `egress.callers`. This settles the
+point `scripts/scenario-tamper/README.md` left to "the zone's rollout of the gateways" ("Not done
+here"). Unlike the rest of this page, this section was checked against `1d1520ed`, with the comment at
+the head of `probe-caller.yaml` as rewritten beside it: `probe-caller.yaml` and `by-hand.sh` are not in
+the tree at `cd082cda`. Nothing in it has run on a zone or on kind.
+
+**Why the zone gateway, and why from S6.** The attested egress admits the zone gateway alone:
+`scripts/ci/check-policy-l7-owner.sh` fails a zone file whose `atlsGateway.values.egress.callers` names
+any account but `ztd-connector-gateway` ("every caller reaches the channel through it", its finding),
+the rule `osc.md` states for zone B's stand-in caller: "zone B's traffic reaches the channel through
+the Connector's zone gateway only (ZT-26)". The comment at the head of `probe-caller.yaml` says the
+same: on kind the two-zone proof admits the caller where its harness says, and on the zones it is a
+caller of zone A's zone gateway, never of the attested egress. The
+zone gateway admits its callers by its own `egress.callers` (`deployment/helm/connector-gateway`,
+README, "Egress": the NetworkPolicy and the AuthorizationPolicy `ztd-connector-gateway-callers`, hop
+`caller-to-gateway`); an entry there is one exact service account and labels that are not empty (the
+same README), and neither `check-policy-l7-owner.sh` nor `check-policy-addresses.sh` restricts which
+workload it names. Run offline at `1d1520ed`: both checks on the attested-channel composition with the
+entry added to its zone gateway, and `check-policy-addresses.sh` on the zone gateway's render for zone A
+in the channel mode (a stand-in list, `backend`, and the entry), exit 0 with the same output as without
+the entry; `check-policy-l7-owner.sh --composition` on zone A's own render with that zone gateway exits
+1 with and without the entry alike, on one finding only: the attested ingress's upstream, zone A's entry
+`ztd-edge`, which comes at S9, is not in the render. The zone gateway reaches the attested egress only
+in its channel mode, which it takes at S6 (A → B step 5 of
+[The attested channel between the zones](osc.md#the-attested-channel-between-the-zones)). Before S6
+a request through it goes to zone B's entry directly, opens no attested channel, and the probe finds
+no record of the verifier: the worker would answer `409 TAMPER-BASELINE-NOT-REPORTED`. The tamper
+scenario therefore runs only after S6 passes (A → B step 6). Who runs it, and when after S6, is not
+stated in the repository.
+
+**The zone gateway's values.** The zone gateway is not a release of the installer: `install.sh plan`
+for zone A lists 16 releases (see [step 2](#zone-a)), and `ztd-connector-gateway` is not one of them.
+It is a Helm release of its own, upgraded by `helm upgrade` (`osc.md`, row S7), so `ZONE_VALUES_EXTRA`
+does not reach it. No file of the repository holds its `callers`: its file
+`deployment/helm/connector-gateway/zones/zone-a.ztd-connector-gateway.yaml` sets the trust-list tunnel
+only, and says that "the release's other values (callers, peer, the client certificate) are the ones
+it runs with" and that the file "is applied by an upgrade that keeps them". The routing record says of
+the peer only, "zone B's entry address and CA", that it was "given at install, not committed"
+([connector-routing evidence](../evidences/connector-routing/README.md), "Live state left in place");
+when the callers were given is not stated.
+The tree names callers of the zone gateway only as examples or stand-ins: `backend` (the table of
+[Zero Trust Connector routing](../architecture.md#zero-trust-connector-routing-zt-26)) and
+`ztd-participant` (the CI composition,
+`deployment/helm/ztd/ci/composition/zone-a.ztd-connector-gateway.yaml`); which callers the release on
+zone A names is not stated, so they are read from the release first. A list given in a values file
+replaces the release's list: Helm merges a map key by key and replaces a list (the merge `osc.md`
+describes for two `-f` files). So the values given to an upgrade that names `egress.callers`
+carry the whole list, the entries the release has and `ztd-caller`.
+
+**Precondition.** S5 passed and S6 about to start; this read and the dry run are made then, not
+before the window. Zone A's commands below carry `--context zerotrust-a` or `--kube-context
+zerotrust-a`. The trust domain and the callers the release runs with, read-only, and nothing else of
+its values:
+
+```bash
+helm --kube-context zerotrust-a -n ztd-data get values ztd-connector-gateway -o json | jq -c '{trustDomain, callers: .egress.callers}'
+```
+
+Keep the printed `callers`. The chart builds every caller's principal from the release's own
+`trustDomain` (`<trustDomain>/ns/ztd-data/sa/<account>`, `templates/policies.yaml`, the rule of
+`ztd-connector-gateway-callers`, and the same for the trust-list tunnel's one caller in
+`ztd-connector-gateway-tunnel` where the release has the tunnel, `egress.tunnel`, which comes at S7),
+given at install and kept by `--reset-then-reuse-values`; no file of the repository holds the release's
+value, and the routing record of 21 November 2026 was made on `zone-a.trust.invalid`
+([zone A](../evidences/connector-routing/zone-a-2026-11-21.md)). Then the mesh's own trust domain, read
+live and read-only, as the repository's scripts read it (`scripts/verify-atls-gateway/train-tamper-by-hand.sh`,
+`scripts/train-resolve/zone-read.sh`: the `trustDomain:` line of the `mesh` key of the ConfigMap `istio`
+in `istio-system`):
+
+```bash
+kubectl --context zerotrust-a -n istio-system get configmap istio -o jsonpath='{.data.mesh}' | sed -n 's/^trustDomain: *//p'
+```
+
+Confirm that the release's `trustDomain` is the one this prints, which should be the zone's
+`zone-a.trust.facis.cloud` (`zone.trustDomain` of `deployment/helm/ztd/zones/zone-a.yaml`; the read of
+9 December 2026 found it as the cluster's, see [osc.md](osc.md)).
+
+If the release's is another one, access moves the other way from what the change looks like: the mesh's
+identities are all under its own trust domain, so the release's AuthorizationPolicies, which admit only
+the principals they name, admit no real workload today: no caller of the list, and no tunnel caller,
+reaches zone B through the zone gateway's channel. Setting `trustDomain: <the printed mesh trust
+domain>` in the file of S6's values (command step 2; the chart's key `trustDomain`, required in the
+egress role, `templates/_helpers.tpl`) newly admits every entry of the list at once, the stand-ins and
+examples among them, to zone B through the channel, and the tunnel's caller where the tunnel exists,
+not only `ztd-caller`. Review the printed list before that upgrade, entry by entry, and give in S6's
+file only the entries that are to reach zone B; the list is the project's, not this page's. The new
+`trustDomain` then stays: the removal after the scenario and a revert by an upgrade with
+`--reset-then-reuse-values` whose file does not name `trustDomain` keep it, and with it the admission
+of the list they leave; a `helm rollback` to the revision before S6 restores that revision's values,
+the earlier `trustDomain` included, so the list is refused again. Then the server-side dry run of the
+manifest:
+
+```bash
+kubectl --context zerotrust-a -n ztd-data apply --dry-run=server -f scripts/scenario-tamper/probe-caller.yaml
+```
+
+A refusal in the dry run stops this section: the manifest is not applied, and `ztd-data` is never
+relabelled or exempted for it. The dry run reaches the admission of the manifest's two objects, the
+ServiceAccount and the Deployment, not of the pod: the admission policy `proxy-takes-spire-socket` matches
+pods only (`deployment/helm/zone-policy/templates/validatingadmissionpolicy-proxy-spire-socket.yaml`,
+`resources` `pods`, `pods/ephemeralcontainers`, `pods/status`), so it acts when the Deployment's pod is
+created; a refusal then leaves `rollout status` of command step 1 waiting until its timeout, with the
+reason in the events of the Deployment's ReplicaSet (`kubectl --context zerotrust-a -n ztd-data describe
+replicaset -l app.kubernetes.io/name=ztd-caller`), and the manifest's objects are deleted (the
+`delete` line of "After the scenario" below).
+
+What admits it, as rendered from the committed files (`install.sh render ztd` and `render
+zone-policy` for zone A): `ztd-data` carries `ztd.facis.io/plane: data` and `istio-injection: enabled`
+and no `facis.ztd/admission-proof`, since `zone-a.yaml` leaves `admission.enforceDataPlane` at the
+chart's `false` (`deployment/helm/ztd/values.yaml`). The Gatekeeper constraints select only
+namespaces with that label (`deployment/admission/constraints/`), so they do not select `ztd-data`.
+`zone-policy`'s admission policies `proxy-takes-spire-socket` and `l7-owner-is-the-mesh` bind every
+plane namespace; by this page's reading the manifest carries none of the annotations the first
+refuses (it carries `sidecar.istio.io/nativeSidecar`), and its pod gets its identity from the
+ClusterSPIFFEID `plane-workloads` by its label `spiffe.io/spire-managed-identity: "true"`. The image is
+`CURL_IMAGE` of `scripts/tools/pins.env`, from `docker.io`: in a namespace under the admission label it
+would be refused, as the admission preflight of 22 November 2026 lists `docker.io` images of
+`ztd-data` as `ADM-REGISTRY-DENIED` "for comparison"
+(`docs/evidences/tenants-zone-a-2026-11-22/admission-preflight.txt`). Whether the live namespace
+carries the label is not stated; the dry run shows it.
+
+**Command.** In this order:
+
+**Command step 1. The manifest, before S6's upgrade of the zone gateway.**
+
+```bash
+kubectl --context zerotrust-a -n ztd-data apply -f scripts/scenario-tamper/probe-caller.yaml
+kubectl --context zerotrust-a -n ztd-data rollout status deploy/ztd-caller --timeout=240s
+```
+
+Until the upgrade the zone gateway's mesh rule names its earlier callers only, so the caller is
+refused there (a `403` "RBAC: access denied" from the zone gateway's proxy, as for the impostor of
+the [routing record on zone A](../evidences/connector-routing/zone-a-2026-11-21.md)), and it has no
+lane out of the cluster.
+
+**Command step 2. The `callers` entry, in S6's upgrade of the zone gateway.** `osc.md` gives S6's
+values (`egress.channel.enabled`, `egress.peer.serverName`) and no command line. The file of S6's
+values, kept outside the repository, also gives the whole list:
+
+```yaml
+egress:
+  callers:
+    # every entry the precondition's read printed, unchanged, then:
+    - {serviceAccount: ztd-caller, podSelector: {app.kubernetes.io/name: ztd-caller}}
+```
+
+The upgrade, in the form `osc.md` gives for S7 (this page's form for S6):
+
+```bash
+helm --kube-context zerotrust-a -n ztd-data upgrade ztd-connector-gateway deployment/helm/connector-gateway \
+  --reset-then-reuse-values -f <the file of S6's values>
+```
+
+`--reset-then-reuse-values` resets the values "to the ones built into the chart, apply the last
+release's values and merge in any overrides from the command line via --set and -f" (`helm upgrade
+--help`, Helm v4.3.0). An upgrade whose file does not name `egress.callers`
+keeps the list the release holds, and one whose file names it gives the whole list again. S7 is after
+this window, and the removal ("After the scenario" below) comes before the window ends;
+S7's upgrade (`--reset-then-reuse-values -f zones/zone-a.ztd-connector-gateway.yaml`, `osc.md` row S7)
+passes a file that does not name `egress.callers`, so it keeps whatever list the release holds then.
+Read the list back after every upgrade and every rollback of the release (check 2's first line).
+
+**Command step 3. The probe's variables**, for `scripts/scenario-tamper/by-hand.sh` (its README, "By
+hand"), in the shell it runs from:
+
+```bash
+export TAMPER_PROBE_NAMESPACE=ztd-data TAMPER_PROBE_CALLER=deploy/ztd-caller TAMPER_PROBE_CALLER_CONTAINER=caller
+export TAMPER_PROBE_URL=http://ztd-connector-gateway:8080/echo
+```
+
+The first three are the defaults of `probe-kubectl.sh`; `TAMPER_PROBE_URL` replaces its default
+`http://ztd-atls-gateway-egress:8080/echo`, the attested egress, which does not admit `ztd-caller`.
+`TAMPER_PROBE_GATEWAY_SELECTOR` and `TAMPER_PROBE_GATEWAY_CONTAINER` keep their defaults: the record the
+probe reads is still the attested egress's own (`decision`, `peer`, `train`). `/echo` is the path of
+the kind stand-in; on the zones the request goes through zone B's entry to its upstream, zone B's
+Participant, whose answer to it is not stated in the repository. The probe does not read the answer
+(`probe-kubectl.sh`: "The request's own result is not looked at").
+
+**Check.** Three checks, each read-only but the call of check 3.
+
+**Check 1. The caller ready with its proxy** (`istio-proxy` is a native sidecar, an init container):
+
+```bash
+kubectl --context zerotrust-a -n ztd-data get pods -l app.kubernetes.io/name=ztd-caller \
+  -o jsonpath='{range .items[*]}{.metadata.name}{" "}{range .status.initContainerStatuses[*]}{.name}={.ready}{" "}{end}{range .status.containerStatuses[*]}{.name}={.ready}{" "}{end}{"\n"}{end}'
+```
+
+Passes when one pod prints `istio-proxy=true` and `caller=true`.
+
+**Check 2. The release and its two objects name it:**
+
+```bash
+helm --kube-context zerotrust-a -n ztd-data get values ztd-connector-gateway -o json | jq -c '.egress.callers'
+kubectl --context zerotrust-a -n ztd-data get networkpolicy ztd-connector-gateway-callers -o jsonpath='{.spec.ingress[*].from[*].podSelector.matchLabels}{"\n"}'
+kubectl --context zerotrust-a -n ztd-data get authorizationpolicy ztd-connector-gateway-callers -o jsonpath='{.spec.rules[*].from[*].source.principals}{"\n"}'
+```
+
+Passes when the list is the precondition's entries and `ztd-caller`, the NetworkPolicy names
+`{"app.kubernetes.io/name":"ztd-caller"}` and the AuthorizationPolicy
+`<the release's trustDomain>/ns/ztd-data/sa/ztd-caller`, the trust domain the precondition printed and
+confirmed (or the one S6's file set), beside the earlier ones, as the chart renders them at `1d1520ed`.
+
+**Check 3. One call through the zone gateway, and its record:**
+
+```bash
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+kubectl --context zerotrust-a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 20 -o /dev/null -w '%{http_code}\n' "http://ztd-connector-gateway:8080/echo?msg=caller-check"
+kubectl --context zerotrust-a -n ztd-data logs deploy/ztd-connector-gateway -c envoy --since-time="$since" | grep caller-check
+```
+
+Passes when the zone gateway's record holds the request: `role` `egress:zone-b`, `path` with
+`msg=caller-check`, `tls` `TLSv1.3`, `status` the answer zone B gave (the record's fields:
+`gateway.accessLog` in the chart's `_helpers.tpl`). What that answer is on the zones is not stated;
+`osc.md`'s pass for S6 is A → B step 6, "a call through every zone B node is answered", and this
+call is not that check. A `403` "RBAC: access denied" with no record of the zone gateway means the
+entry is not in force. A record may appear a few seconds after the call; read again if none is
+printed.
+
+**After the scenario.** The caller is the scenario's, not a standing workload: once the tamper scenario
+has ended with a restore that succeeded, and at the latest before the window ends, the entry and the
+workload are removed, in the reverse order of the commands. First the zone gateway's upgrade with the
+list without `ztd-caller`, the command of step 2 with a file whose `egress.callers` is the list the
+precondition read, then the read-back; then the manifest's objects, then a check that both are gone:
+
+```bash
+helm --kube-context zerotrust-a -n ztd-data upgrade ztd-connector-gateway deployment/helm/connector-gateway \
+  --reset-then-reuse-values -f <a file whose egress.callers is the precondition's list>
+helm --kube-context zerotrust-a -n ztd-data get values ztd-connector-gateway -o json | jq -c '.egress.callers'
+kubectl --context zerotrust-a -n ztd-data get authorizationpolicy ztd-connector-gateway-callers -o jsonpath='{.spec.rules[*].from[*].source.principals}{"\n"}'
+kubectl --context zerotrust-a -n ztd-data delete -f scripts/scenario-tamper/probe-caller.yaml
+kubectl --context zerotrust-a -n ztd-data get deployment,serviceaccount,pods -l app.kubernetes.io/name=ztd-caller
+```
+
+Done when the list is the precondition's, the AuthorizationPolicy names no `ztd-caller` principal and
+the last line prints `No resources found in ztd-data namespace.` Keeping the caller beyond the scenario
+is a decision this page does not take (see [Not stated in the repository](#not-stated-in-the-repository)).
+
+**What the caller can reach.** The zone gateway treats its callers alike: its mesh rule admits a
+caller by principal and port alone (`templates/policies.yaml`, `ztd-connector-gateway-callers`), and
+its route sends any method and path to the peer (`templates/config.yaml`, a route on the prefix `/`).
+So whoever can run a command in `ztd-caller` can send any request to zone B's entry, as every caller of
+the zone gateway can. Zone B sees such a request as zone A's zone gateway: it arrives on that gateway's
+TLS with that gateway's client certificate (`deployment/helm/connector-gateway/README.md`, the entry behind the channel:
+"the client certificate the entry sees is the peer gateway's own"), and nothing tells it apart from the
+Connector's own traffic. The zone gateway's own access record has no field for the caller either
+(`gateway.accessLog`, `templates/_helpers.tpl`: time, role, peer, method, authority, path, tls, status,
+flags, upstream, user agent and request id).
+Who may `kubectl exec` into `ztd-data` is the cluster's RBAC, which the repository does not state.
+
+**Rollback.** In the same order as the removal above. When the cutover itself is reverted
+([step 5](#5-the-gateways-s0-to-s6), the revert of `osc.md`), the revert's own values name no callers
+(`osc.md`, "the rollback is reverting both releases' values"), and an upgrade with
+`--reset-then-reuse-values` whose file does not name `egress.callers` keeps the list of S6, `ztd-caller`
+included: the revert's file therefore names `egress.callers`, the precondition's list without
+`ztd-caller`, or the revert is a `helm rollback` to the revision before S6, which drops it. When S6's
+file set `trustDomain` (the precondition), the first branch keeps the new trust domain, and with it the
+admission of the list it leaves, unless its file names the earlier one; the second restores the earlier
+one with the rest of that revision's values. After every branch of the rollback, read the list back
+(the second line above), and the release's `trustDomain` (the precondition's first command), before
+anything else.
+
+Either leaves the release's revisions that name `ztd-caller` in its history (a `helm rollback` to one of
+them admits the account again, with no workload until the manifest is applied again), and the records
+of its requests in the logs of zone A's zone gateway and attested egress and of zone B's entry and
+Participant.
+
+**The pooled channel and the restart.** Read from the code at this commit, not measured: the kind
+measurement `scripts/scenario-tamper/gateway-pool-kind.sh` has not run, and every cost below is
+UNMEASURED until it does. The attested egress opens one attested channel per accepted TCP connection
+(`internal/connectorgateway/gateway.go`, lines 146 to 166, and `forward`, lines 193 to 223: one
+`atls.Dial` per connection, then its `established` record) and checks the peer's measurement, TRAIN
+included, only in that handshake (`internal/atls/conn.go`, `verdict`, lines 227 to 248). A channel ends
+at its `ValidUntil` (`gateway.go`, line 217), the earlier of the attestation's time plus the channel
+lifetime, 15 minutes by default (`internal/atls/config.go`, line 23), and the end of the peer's evidence
+(`internal/atls/peer.go`, line 60). The zone gateway keeps HTTP/1.1 connections to the attested egress
+in a pool, the cluster `peer` (`deployment/helm/connector-gateway/templates/config.yaml`, lines 94 to
+131): each is closed after `max_connection_duration`, from `egress.peer.maxConnectionDuration`, 14
+minutes when empty in the channel mode (`_helpers.tpl`, line 163), "once idle; a request in flight
+finishes" (`values.yaml`); the chart sets no idle timeout and no cap of requests per connection; Envoy
+runs `--concurrency 2` (`workload.yaml`, line 54), one pool per worker; the tunnel has a pool of its own
+(`config.yaml`, line 111). So a call through the zone gateway can ride a channel opened before the
+peer's measurement changed in TRAIN, and then shows neither a refusal nor a new `established` record.
+That reuse is how every Connector call through the zone gateway behaves, not something this section
+introduces: the repository bounds the window of an established channel by the channel's lifetime
+([Staleness matrix](../architecture.md#staleness-matrix), row "Trust list / measurement": "≤ 300 s +
+channel lifetime 15 min ⇒ ≤ ~20 min for an established channel"). The restarts below are hygiene for
+the scenario's probe and the journey's call, not a fix of that window. The runbook restarts zone A's
+zone gateway at three moments:
+
+```bash
+kubectl --context zerotrust-a -n ztd-data rollout restart deploy/ztd-connector-gateway
+kubectl --context zerotrust-a -n ztd-data rollout status deploy/ztd-connector-gateway --timeout=300s
+for _ in $(seq 1 120); do
+  [ "$(kubectl --context zerotrust-a -n ztd-data get pods -l app.kubernetes.io/name=ztd-connector-gateway -o name | wc -l)" -eq 1 ] && break
+  sleep 1
+done
+kubectl --context zerotrust-a -n ztd-data get pods -l app.kubernetes.io/name=ztd-connector-gateway
+```
+
+`rollout status` returns once the new pod is ready, while the replaced pod still serves through its
+`preStop` sleep (`workload.yaml`, lines 64 to 66) with its pool; a request sent then can ride that pool.
+The loop waits until one pod is left (at most 120 s); the last line shows it. The restart is done when
+it lists one pod, the new one; until then nothing is sent through the zone gateway.
+
+1. **Before the baseline probe**: immediately before `by-hand.sh tamper`. The worker's baseline probe
+   comes after the writer's Lease and, when it replaced a live writer, its quiet period of 90 s
+   (`tamper.sh`, lines 421 to 428 and 458). After the restart the probe's request finds no pooled
+   connection and opens a channel, whose record under the published entry the worker requires; a probe
+   that rides an older channel finds no record, and the worker answers `409
+   TAMPER-BASELINE-NOT-REPORTED`, having changed nothing.
+2. **Before the journey's A → B call**: after the tamper's result, which comes after its cache window
+   (`tamper.sh`, line 506), and before the journey's first call. The journey's call then opens a channel
+   under the tampered entry, and the attested egress refuses it (`refused`, with the TRAIN check's
+   `code`), instead of riding the channel the baseline probe opened, which can stay in the pool for 14
+   minutes.
+3. **Before the restore probe**: the probe runs inside `by-hand.sh restore`, after the restore's cache
+   window (`tamper.sh`, lines 628 to 639). From a second terminal, once the restore prints its
+   `cache-expiry` event as `running`, run the restart's lines above. The probe then opens a channel
+   under the restored entry; one that rides an older channel finds no record, and the worker answers
+   `502 TAMPER-RESTORE-NOT-PROVEN` and keeps the lock. The restart, the replaced pod gone, must end
+   before the cache window (`TAMPER_TTL_SECONDS`, 300 s on the zones) does. When nothing has been sent
+   through the zone gateway since the restart of moment 2, every channel since then was refused and
+   the pool holds none; this restart then guards against a call sent during the restore.
+
+Each restart guarantees only that the next request opens a new channel: no other A → B call may cross
+the zone gateway between the restart and the probe or the journey's call, since a connection it opens
+in either worker's pool can carry the next request. Its cost, UNMEASURED: the zone gateway runs one
+replica (`workload.yaml`, line 20) with no update strategy set, a `preStop` sleep of 5 s and the
+comment "A replaced pod keeps serving while the network drops its endpoint, so a rollout loses no
+call" (lines 64 to 66); whether calls in flight on the replaced pod fail, and for how long, is not
+measured on kind or on a zone; each worker's first call after it waits for one attested handshake. The
+tunnel's reads are not in this window: the tunnel port comes at S7 and its one caller, zone A's entry,
+at S9 (`osc.md`, rows S7 and S9). From S9 on, a restart cuts a read in flight, which the reader retries
+after 5 s, doubled up to 60 s, while zone A's entry admits from the list it holds for at most 5 minutes
+([osc.md](osc.md#b-a-on-the-zones), "How long zone A admits without a read"), and a tunnel read's own
+channel can put an `established` record into the probe's window, which `probe-kubectl.sh` would take
+(it keeps the last record for the peer). Two alternatives, not tested; the kind measurement has a step
+for each, not run either. The probe retried with a cap (its step `retry`): repeated until the attested
+egress records a new decision for the peer, which happens only when a pooled connection closes or a new
+one is opened, so it may not happen within any cap. A short `egress.peer.maxConnectionDuration` (its
+step `mcd`), which the chart refuses at 14m30s or more in the channel mode (`_helpers.tpl`, line 34): it
+bounds how old a pooled channel can be, does not by itself make the next probe open one, costs one
+attested handshake per period in each worker's pool while calls flow, and changes the release's values.
+
 ## The channel CAs swap
 
 The entry CA and the attested-gateway CA of [The channel's certificates](../channel-certificates.md).
@@ -1040,5 +1391,29 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - Where the A → B entry pair takes the entry CA, and where the row "Checks after" of `osc.md`'s swap
   goes, now that the swap is not in S5; whether the leaf checks of its row "Before the window" are run
   before S2 and S3.
-- A command line in `osc.md` for S1, S4 and S6.
+- A command line in `osc.md` for S1, S4 and S6. For the zone gateway's `callers` at S6 this page uses
+  the form of S7's upgrade ([The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)).
 - Whether rows of `verify.sh` other than those named in step 3 pass on the zones during the window.
+- The tamper scenario from S6 on: which workload sends the probe is settled (decision of 10 December
+  2026: `ztd-caller` through zone A's zone gateway); who runs the scenario, and when after S6, is not
+  stated.
+- The callers zone A's `ztd-connector-gateway` runs with, and its `trustDomain`: in no file of the
+  repository, read from the release before S6; whether the release still runs on the interim
+  `zone-a.trust.invalid`, and if so whether S6's upgrade sets the mesh's trust domain, which newly
+  admits every entry of the list (and the tunnel's caller) to zone B through the channel, and which
+  entries the list keeps then.
+- Who may `kubectl exec` into `ztd-data` on zone A, and so send requests as `ztd-caller`: the
+  cluster's RBAC, not stated in the repository.
+- Keeping `ztd-caller` and its entry beyond the tamper scenario: not decided; this page removes both
+  after the scenario.
+- A path for the probe's request whose answer on zone B is stated: `/echo` is the kind stand-in's;
+  what zone B's entry and Participant answer and record for it on the zones is not stated.
+- Whether `ztd-data` on zone A carries the admission label `facis.ztd/admission-proof`, under which
+  the probe caller's `docker.io` image would be refused: not in the committed files; the server-side dry
+  run shows it.
+- **Pending:** the kind measurement `scripts/scenario-tamper/gateway-pool-kind.sh`, which has not run:
+  the pooled channel, the three restarts of the zone gateway against no restart, and their cost (calls
+  in flight, the tunnel's reads; its step 4a); what each probe through the zone gateway leaves on zone B
+  (step 4b); and the two alternatives to the restart, a short `egress.peer.maxConnectionDuration`
+  (step 4c, `mcd`) and the probe retried with a cap (step 5, `retry`). Until it runs, the paragraph
+  "The pooled channel and the restart" is read from the code only.

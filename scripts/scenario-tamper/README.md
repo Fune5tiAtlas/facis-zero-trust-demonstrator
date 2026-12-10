@@ -186,6 +186,11 @@ scripts/scenario-tamper/by-hand.sh status                                       
   podSelector: {app.kubernetes.io/name: ztd-caller}}`. On a participant zone the file has no place:
   the attested egress admits the Connector's zone gateway alone, and the probe's request goes through
   that gateway (Not done here, below).
+  From S6 on, the
+  [zone window](../../docs/environments/zone-window.md#the-tamper-probes-caller-from-s6)
+  applies `probe-caller.yaml` on zone A as a caller of zone A's zone gateway, `ztd-connector-gateway`:
+  the entry above in that release's `egress.callers`, never in the attested egress's, with
+  `TAMPER_PROBE_URL=http://ztd-connector-gateway:8080/echo`, and removes both after the scenario.
 - For a journey on the two kind zones, `scripts/verify-atls-gateway/train-tamper-by-hand.sh --out
   <kept run> --prepare` sets them up (the stand-ins, the caller, an OpenBao that holds the client,
   the writer's objects) and writes the settings to source before the commands above. It may be run
@@ -239,6 +244,9 @@ scripts/verify-atls-gateway/train-tamper-by-hand.sh --out <kept run>            
   and no Lease kept, and with `502 TAMPER-RESTORE-NOT-PROVEN` at a restore's end, the baseline
   published and the Lease still the hook's until a later restore is proven. The journey's own call
   is under the same rule: after a tamper it is refused only once it opens a new channel.
+  For zone A from S6 the zone window page (above) answers both points: the workload is `ztd-caller`,
+  and the zone gateway is restarted before each probe and before the journey's call (read from the
+  code, unmeasured: the kind measurement `gateway-pool-kind.sh` has not run).
 - A token for the operator in a zone's OpenBao. `client-openbao.sh` needs one that may read
   `secret/data/train/tspa-client`; the writer's own role is bound to the writer's account and is not
   the operator's.
