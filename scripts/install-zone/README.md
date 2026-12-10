@@ -317,18 +317,18 @@ rendered or installed, exit non-zero and name the key, its value and the reason,
 install-zone: the zone file sets mesh.revision "canary" with mesh.mode "ambient", but this installer installs the default, unrevisioned istiod in sidecar mode (the zones) or in ambient mode (ADR-0018) only; a revisioned mesh needs its own installer support
 ```
 
+A revisioned zone would otherwise be labelled by the umbrella for an injector that is never
+installed, and the install would report success with no proxy in any plane namespace. A
+participant zone without a mesh (`mesh.mode: none`) is not installed by this installer: it installs
+the umbrella alone through `scripts/lifecycle.sh`. The demonstrator role takes `none` or `ambient`. CI runs the refusals (a revision in either mode, and an unknown
+mode) against copies of the kind zone file.
+
 On a participant zone in ambient mode, the releases that take their identity from SPIRE and their
 caller from the sidecars' sanitised `X-Forwarded-Client-Cert` (ADR-0009) are refused too: a zone
 file that sets `guard`, `estserver`, `cmcd`, `tcr`, `atlsGateway`, `statusList`,
 `verificationService`, `seedCredential`, `scenarioHooks` or `tenants` `.install` with
 `mesh.mode: ambient` stops before anything is rendered, naming the keys. They run on the sidecar
 path only.
-
-A revisioned zone would otherwise be labelled by the umbrella for an injector that is never
-installed, and the install would report success with no proxy in any plane namespace. A
-participant zone without a mesh (`mesh.mode: none`) is not installed by this installer: it installs
-the umbrella alone through `scripts/lifecycle.sh`. The demonstrator role takes `none` or `ambient`. CI runs the refusals (a revision in either mode, and an unknown
-mode) against copies of the kind zone file.
 
 On the sidecar path the installer also refuses a `zone-policy` whose proxy image or status port
 differs from istiod's (the admission policy would refuse every injected pod). The ambient path
