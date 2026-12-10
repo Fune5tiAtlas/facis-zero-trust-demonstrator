@@ -88,6 +88,18 @@ They uninstall in the reverse order; the backbone keeps its Cassandra claim acro
 design. What the lane is, how the DID document is served and what survives a restart are in
 [OCM wallet](ocm-wallet.md) and the charts' READMEs under `deployment/helm/ocm-*/`.
 
+The TRAIN DNS zone manager also installs into the management plane:
+
+```bash
+helm upgrade --install train-zone-manager deployment/helm/train-zone-manager -n ztd-mgmt \
+  -f <zone values> --wait --wait-for-jobs
+```
+
+It needs the plane's egress lane to the Kubernetes API (`networkPolicy.kubeApi` in the zone file)
+for the hook that records the zone's DS, and a zone with a load balancer for its public address;
+what it installs, how its keys survive a reinstall and how the delegation records are derived are in
+the chart's README under `deployment/helm/train-zone-manager/` and in [TRAIN DNS zone](train-dns.md).
+
 ### Admission policy from Git
 
 Gatekeeper, the provider and the policy catalogue install with `scripts/admission/install.sh`
