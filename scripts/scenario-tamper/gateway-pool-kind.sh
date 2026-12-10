@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Run on kind on 10 December 2026 from commit b65e45fe, setup, preflight, steps, retry, mcd and teardown
 # once each (restore did not run): its record is docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10.
-# Not run on the zones. This script differs from b65e45fe's in its comments and in two pieces of code
-# changed after the run, neither of which ran in it: teardown's ownership proof (the registry bounded
-# by the run's logs on both sides; images matched by the exact references the run makes, and an image
-# whose ownership cannot be proven left and printed, not removed) and with_ts, which counts and reports
-# the log lines it cannot parse instead of dropping them without a word.
+# Not run on the zones. This script differs from b65e45fe's in its comments and in three pieces of code
+# changed after the run, each of which ran in that run only in its b65e45fe form: teardown's ownership
+# proof (now the registry bounded by the run's logs on both sides; images matched by the exact references
+# the run makes, and an image whose ownership cannot be proven left and printed, not removed); the name
+# of the file teardown writes (RUN/removed-<time> then, RUN/teardown-<time> now, since it also names
+# what it left); and with_ts, whose b65e45fe form formatted every step's records and left out a line it
+# could not parse without saying so, where this one counts and reports such lines. Whether that run's
+# with_ts left a line out is not in its raw output.
 #
 # The tamper scenario's probe and the journey's A -> B call through the Connector's zone gateway, on the
 # two kind zones of scripts/verify-connector-channel: a measurement, not a check. The zone gateway
@@ -61,7 +64,11 @@
 #              nothing, prints what to look at and exits 125. An image whose ownership cannot be proven
 #              (setup recorded nothing, or not among what it recorded) is left and printed, never removed:
 #              a note on disk space, not a failure. The Docker network kind, the build cache and any image
-#              not of those references are left.
+#              not of those references are left. It writes RUN/teardown-<time>, its lines: "container
+#              <cluster or registry> <id>", removed; "image <id> <reference>", an image setup recorded,
+#              whose tags of the run's references it removes before the image by ID (a failure said on
+#              standard error, exit 125); "left image ...", an image it left, and why (an image that also
+#              carries another name has both lines). RUN/owned becomes RUN/owned.removed-<time>.
 #   steps      cycle 1, no restart where the runbook restarts (each comparison's control):
 #                A0 the zone gateway warmed, then the tamper, its probe through the warm gateway;
 #                A1 the zone gateway restarted, then the tamper again (the runbook's moment A, needed for
@@ -501,7 +508,8 @@ if [ "$cmd" = teardown ]; then
     echo "gateway-pool-kind: teardown: images left, not removed (disk space only; remove them by hand once they are known to be no one else's):" >&2
     grep '^left image ' <<<"$proven" | sed 's/^left image /  /' >&2
   fi
-  printf '%s' "$proven" | sed '/^$/d' >"$run/removed-$(date -u +%Y%m%dT%H%M%SZ)"
+  # What it found and did, removed or left: not "removed", since it names what it left too.
+  printf '%s' "$proven" | sed '/^$/d' >"$run/teardown-$(date -u +%Y%m%dT%H%M%SZ)"
   mv "$run/owned" "$run/owned.removed-$(date -u +%Y%m%dT%H%M%SZ)"
   exit "$rc"
 fi

@@ -41,7 +41,7 @@ scripts/scenario-tamper/gateway-pool-kind.sh teardown --out <run>
 
 | Part | In this run | On the zones |
 |---|---|---|
-| Zones | two kind clusters, `ztd-atls-a` and `ztd-atls-b`, each one control plane and one worker, Cilium 1.20.2 (`CILIUM_CHART_VERSION` of `scripts/tools/pins.env` at `b65e45fe`, the version `scripts/verify-atls-gateway/verify.sh` installs; not in the raw output), the composition of `scripts/verify-connector-channel` | the participant zones |
+| Zones | two kind clusters, `ztd-atls-a` and `ztd-atls-b`, each one control plane and one worker, Cilium 1.20.2 (`scripts/verify-atls-gateway/verify.sh` at `b65e45fe` installs the chart with a literal `--version 1.20.2`, line 211; not in the raw output), the composition of `scripts/verify-connector-channel` | the participant zones |
 | Caller | `ztd-caller` from `probe-caller.yaml`, in the mesh, named in the zone gateways' `egress.callers` by the composition | the same manifest, named in zone A's zone gateway's list at S6 |
 | Zone gateway | `ztd-connector-gateway` in the channel mode, one replica, Envoy `--concurrency 2`, `max_connection_duration: 840s` (`setup/ztd-connector-gateway-envoy.yaml`) | the same chart |
 | Zone B's answer | the stand-in Participant behind zone B's entry, on the path `/echo` | the Participant; its answer to `/echo` is not stated |
@@ -241,11 +241,24 @@ On kind, with this composition and these stand-ins, on the path `/echo`:
   new value is in force, and not again while the setting is in force; once more after the values are
   given back (13:29:21.389 to 13:29:35.822, `steps/4c-max-connection-duration/summary.txt`).
 - The script at the head of the branch differs from `b65e45fe` in its comments and, since this run, in
-  two pieces of code: teardown's proof of what the run made (the registry bounded by the run's logs on
-  both sides; images matched by the exact references the run makes, and an image whose ownership is not
-  proven left and printed rather than removed) and `with_ts`, which now counts and reports the log lines
-  it cannot parse. This run's teardown and records ran with `b65e45fe`'s versions; the changed code did
-  not run here.
+  three pieces of code: teardown's proof of what the run made (now the registry bounded by the run's
+  logs on both sides; images matched by the exact references the run makes, and an image whose ownership
+  is not proven left and printed rather than removed), the name of the file teardown writes
+  (`removed-<time>` in the script at `b65e45fe`, its line 463; `teardown-<time>` now; the record holds
+  neither), and `with_ts`, which now counts and reports the log lines it cannot parse. In this run
+  teardown's proof ran in its `b65e45fe` form, and so did `with_ts`, which formatted every step's
+  records and left out a line it could not parse without saying so. Whether any line was left out is not
+  in the raw output. What the raw files do show: in each step that kept both files the decision records
+  of zone A's attested egress and of zone B's attested ingress, read from the two clusters' logs, are
+  equal in number (4, 25, 22, 9, 7 and 9 in `steps/1-no-restart`, `2-runbook`, `3-c-control`,
+  `4a-restart-side-effects`, `4c-max-connection-duration` and `5-retry`), as step 4b above says of
+  cycles 1 to 3; both went through `with_ts`, so the match does not rule out a line left out of each. In
+  step 4b the stand-in Participant's lines, counted without `with_ts`, equal the entry's requests,
+  counted with it (1 per probe, 0 in the control). Seven calls of `calls.txt` answered `200`, `warm-2`
+  to `warm-4` of cycle 2 and `warm-1` to `warm-4` of cycle 3, have no record in the zone gateway's log,
+  read right before the restart that followed them 1.5 to 5.8 s later; Envoy flushes its access log
+  every 10 s (the script's comment, `collect`), and the raw files do not tell a record not yet written
+  from a line left out.
 
 ## Files
 
