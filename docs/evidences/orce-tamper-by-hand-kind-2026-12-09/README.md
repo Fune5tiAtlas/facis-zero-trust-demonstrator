@@ -182,8 +182,13 @@ outside the Lease.
 - The caller on the zones. `probe-caller.yaml` was applied on the kind zone only. Read on the
   verifying zone the same day, without a change: its data plane has the same two admission policies
   as the kind zone's, the workload already there carries the same mesh label, annotation and user,
-  and the image runs there under the same digest. The entry in the gateway's `egress.callers` is the
-  zone's rollout's to add.
+  and the image runs there under the same digest. That read says the pod would be admitted into the
+  namespace, and no more: this record first left the entry in the gateway's `egress.callers` to the
+  zone's rollout, which a zone file may not carry (corrected on 10 December 2026). A zone's attested
+  egress admits the Connector's zone gateway alone (ZT-26, held by
+  `scripts/ci/check-policy-l7-owner.sh`), so on a zone the file is not applied and the probe's
+  request goes through the zone gateway, a path that no run here shows
+  ([scripts/scenario-tamper](../../../scripts/scenario-tamper/README.md), "Not done here").
 - The zones' times: a 300 s cache window on each side, and a Lease written for an hour. One forward
   to the zones' TSPA Service, left without traffic for 330 s, still carried a read afterwards (the
   same day, read only).

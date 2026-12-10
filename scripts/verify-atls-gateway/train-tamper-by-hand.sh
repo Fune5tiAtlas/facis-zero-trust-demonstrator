@@ -14,8 +14,9 @@
 #   writer     in zone B, as on the zones: the writer's Deployment as its chart names it, scaled to no
 #              pod, which says which list is written and through which addresses; its Lease and
 #              checkpoint; and the real scripts/train-writer/writer.py run from here, one pass at a time
-#   caller     zone A's caller is made again from scripts/scenario-tamper/probe-caller.yaml, the file a
-#              zone's rollout applies: every call and every probe below goes out from that pod
+#   caller     zone A's caller is made again from scripts/scenario-tamper/probe-caller.yaml, the file
+#              kept for a cluster whose attested egress admits a caller of its own, as this one's
+#              does: every call and every probe below goes out from that pod
 #   store      in zone B, as on the zones: an OpenBao as the pod ztd-mgmt/ztd-openbao-0 (here in dev
 #              mode, in memory, listening inside its pod only), holding the writer's client at
 #              secret/train/tspa-client, and an operator's token that may read that path and nothing
