@@ -1,3 +1,0 @@
-Release "ocm-wallet" does not exist. Installing it now.
-Error: resource Deployment/ztd-mgmt/ocm-wallet-storage not ready. status: InProgress, message: Available: 0/1
-context deadline exceeded
