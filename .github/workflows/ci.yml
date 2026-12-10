@@ -1027,10 +1027,12 @@ jobs:
           d = sys.argv[1]
           def docs(name):
               return [x for x in yaml.safe_load_all(open(os.path.join(d, name + ".yaml"))) if x]
-          if sorted(os.listdir(d)) != sorted(f + ".yaml" for f in
+          # The rendered releases; the installer also writes each release's values file beside it.
+          rendered = sorted(f for f in os.listdir(d) if not f.endswith(".values.yaml"))
+          if rendered != sorted(f + ".yaml" for f in
                   ["ztd", "istio-base", "istiod", "istio-cni", "ztunnel", "zone-policy",
                    "telemetry-issuers", "otel-entry", "prometheus", "jaeger"]):
-              sys.exit(f"ambient render: releases {sorted(os.listdir(d))}")
+              sys.exit(f"ambient render: releases {rendered}")
           # The umbrella: the planes of the ambient path and the backends' namespace, together.
           ns = {x["metadata"]["name"]: x["metadata"].get("labels") or {} for x in docs("ztd") if x["kind"] == "Namespace"}
           if (sorted(ns) != ["istio-system", "ztd-data", "ztd-mgmt", "ztd-observability"]
@@ -1077,11 +1079,20 @@ jobs:
               if len(found) != 1:
                   sys.exit(f"ambient render: zone-policy renders {len(found)} {kind} {name}")
               return found[0]
-          # Exactly these objects: the pairs' allow rules (one per allow-matrix row), the lane-port
-          # DENY, the default deny, STRICT, the denial log and the two admission policies.
+          # Exactly these objects: the pairs' allow rules (one per allow-matrix row the zone runs, and
+          # the intra-plane pair), the lane-port DENY policies (one per source namespace and
+          # destination; lanes that share them and their ports share one), the default deny, STRICT,
+          # the denial log and the two admission policies; no XFCC EnvoyFilter, which is the sidecars'.
           pairs = sorted(("AuthorizationPolicy", "allow-" + r) for r in ("atls-gateway-to-cmcd", "atls-gateway-to-tcr",
-                         "backend-to-verification-service", "pdp-adapter-to-tsa", "workloads-to-otel-collector"))
-          want = sorted(pairs + [("AuthorizationPolicy", "default-deny"), ("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector"),
+                         "cmcd-to-estserver", "connector-to-openbao", "pdp-adapter-to-tsa",
+                         "scenario-hooks-to-status-list", "scenario-hooks-to-verification-service",
+                         "token-store-to-openbao", "token-store-to-verification-service", "workloads-to-otel-collector"))
+          lane_ports = {"lane-ports-connector-to-openbao": ("openbao", ["8200"], "connector-to-openbao,token-store-to-openbao"),
+                        "lane-ports-scenario-hooks-to-status-list": ("status-list", ["8080"], "scenario-hooks-to-status-list"),
+                        "lane-ports-token-store-to-verification-service": ("verification-service", ["8080"],
+                            "token-store-to-verification-service,scenario-hooks-to-verification-service"),
+                        "lane-ports-workloads-to-otel-collector": ("otel-collector", ["4317", "4318"], "workloads-to-otel-collector")}
+          want = sorted(pairs + [("AuthorizationPolicy", "default-deny")] + [("AuthorizationPolicy", n) for n in lane_ports] + [
                                  ("PeerAuthentication", "default"), ("Telemetry", "mesh-default"),
                                  ("ValidatingAdmissionPolicy", "l7-owner-is-the-mesh"), ("ValidatingAdmissionPolicy", "no-sidecar-in-planes"),
                                  ("ValidatingAdmissionPolicyBinding", "l7-owner-is-the-mesh"),
@@ -1090,6 +1101,12 @@ jobs:
           got = sorted((x["kind"], x["metadata"]["name"]) for x in zp)
           if got != want:
               sys.exit(f"ambient render: zone-policy renders {got}")
+          for name, (app, ports, lanes) in lane_ports.items():
+              lp = named("AuthorizationPolicy", name)
+              if (lp["metadata"]["namespace"], lp["spec"].get("action"), lp["spec"]["selector"]["matchLabels"].get("app.kubernetes.io/name"),
+                      lp["spec"]["rules"], (lp["metadata"].get("annotations") or {}).get("ztd.facis.io/allow-matrix")) != (
+                      "ztd-mgmt", "DENY", app, [{"from": [{"source": {"namespaces": ["ztd-data"]}}], "to": [{"operation": {"notPorts": ports}}]}], lanes):
+                  sys.exit(f"ambient render: lane-port policy {name} is {lp['metadata'].get('annotations')} {lp['spec']}")
           if [x for x in zp if x["kind"] == "PeerAuthentication"][0]["spec"]["mtls"]["mode"] != "STRICT":
               sys.exit("ambient render: the PeerAuthentication is not STRICT")
           ap = named("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector")
@@ -1174,6 +1191,20 @@ jobs:
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":4317}]}},{\"name\":\"d\",\"from\":{\"plane\":\"data\"},\"to\":{\"plane\":\"management\",\"podSelector\":{\"tier\":\"x\"}}}]" "overlaps"
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":\"otlp\"}]}}]" "not a number"
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":4317,\"endPort\":4320}]}}]" "port range"
+          # Lanes from one source namespace to one destination with different source pods but the
+          # same ports share one DENY policy on those ports: the union is each lane's own.
+          helm template zone-policy deployment/helm/zone-policy -n istio-system \
+            --set spire.enabled=false --set trustDomain=ci.trust.invalid \
+            --set-json "lanePorts={\"namespaces\":{\"management\":\"ztd-mgmt\",\"data\":\"ztd-data\"},\"allowMatrix\":[{\"name\":\"a\",\"from\":{\"plane\":\"data\",\"podSelector\":{\"x\":\"a\"}},\"to\":{$otel,\"ports\":[{\"port\":4317}]}},{\"name\":\"c\",\"from\":{\"plane\":\"data\",\"podSelector\":{\"x\":\"c\"}},\"to\":{$otel,\"ports\":[{\"port\":4317}]}}]}" \
+            >"$RUNNER_TEMP/lanes-same.yaml"
+          python3 - "$RUNNER_TEMP/lanes-same.yaml" <<'PY'
+          import sys, yaml
+          deny = [x for x in yaml.safe_load_all(open(sys.argv[1])) if x and x["metadata"]["name"].startswith("lane-ports-")]
+          if (len(deny) != 1 or deny[0]["metadata"]["annotations"]["ztd.facis.io/allow-matrix"] != "a,c"
+                  or deny[0]["spec"]["rules"][0]["to"] != [{"operation": {"notPorts": ["4317"]}}]):
+              sys.exit(f"lanes with the same ports: {[(x['metadata'], x['spec']) for x in deny]}")
+          print("lanes a and c, different source pods and the same port: one DENY policy on 4317")
+          PY
           # zone-policy pins the injected proxy's image and status port; a copy of the tree whose
           # zone-policy image or status port differs from istiod's must be refused before anything
           # renders, and the refusal must name the value that differs.
