@@ -3,9 +3,21 @@
 Run of 2026-12-10 on a workstation with 7.75 GiB for Docker (Docker 28.5.1, linux/arm64,
 [`environment.json`](environment.json)), from 10:27:18 to 10:49:46 UTC (1348 s):
 `scripts/verify-wallet-presentation/verify.sh` from commit `2e072240` of the integration candidate,
-with no uncommitted change (`"tree": "clean"`), and `STEP_TIMEOUT=30m` for the zone installer.
-30 cases, all passed ([`verdict.txt`](verdict.txt), [`cases.md`](cases.md)). Paths of the
-workstation in the records are written `<out>`.
+with no uncommitted change (`"tree": "clean"`, read by the script at the end of the run). The run
+set `STEP_TIMEOUT=30m` in its environment, which raised the step limit of the zone installer
+(10 minutes by default) and of the token path's installer (6 minutes by default); the guard's
+install keeps its own 5 minutes. That setting, the other kind clusters stopped for the run and the
+attempts listed under Earlier runs are known from the workstation's console, not from this
+record's files. 30 cases, all passed
+([`verdict.txt`](verdict.txt), [`cases.md`](cases.md)). Paths of the workstation in the records are
+written `<out>`. Files the run wrote in subdirectories are kept here under other names (the cases
+name two of them, `install-token-path/cases.md` and `zone/openbao-bootstrap.log`, by their original
+paths): `install-token-path/cases.md`, `verdict.txt` and
+`environment.json` are [`prove-cases.md`](prove-cases.md), [`prove-verdict.txt`](prove-verdict.txt)
+and [`slice-environment.json`](slice-environment.json); `zone/cases.md`,
+`zone/openbao-bootstrap.log` and `zone/values/zone-additions.yaml` are
+[`zone-cases.md`](zone-cases.md), [`zone-openbao-bootstrap.log`](zone-openbao-bootstrap.log) and
+[`values/zone-additions.yaml`](values/zone-additions.yaml).
 
 One kind node with Cilium 1.20.2, laid out by the zone installer from the kind zone file with the
 token path's additions and this proof's ([`values/zone-extra.yaml`](values/zone-extra.yaml), merged
@@ -23,8 +35,9 @@ the releases' update times left out).
 
 **The wallet lane.** The whole OCM wallet lane came up beside the rest (`ocm-backbone`, then
 `ocm-wallet`, each installed with `--wait`): the wallet chart's key Job created the wallet's key,
-and the wallet's edge served it. The wallet's storage service restarted 3 times (`Error`) while
-Cassandra was starting, then ran; no pod was Pending or OOMKilled
+and the wallet's edge served it. The wallet's storage service restarted 3 times, the last ending in `Error`, after
+`ocm-backbone` had been reported ready, then ran; its own log was not kept, so the cause is not
+shown here. No pod was Pending or OOMKilled
 ([`wallet-lane-pods.txt`](wallet-lane-pods.txt), [`install-ocm-wallet.log`](install-ocm-wallet.log)).
 
 ## What it shows
@@ -46,7 +59,6 @@ Each case's sentence in [`cases.md`](cases.md) says what was read; this table is
 Memory ([`memory.txt`](memory.txt)): the node used 2.2 GiB with the zone, 3.2 GiB with the slice
 and the verifier, 5.1 GiB with the whole lane and 5.2 GiB after the path and the refusals. The
 scheduler held 95 % of the node's allocatable memory in requests with the lane, 97 % after the path.
-The user's other kind clusters were stopped for the run.
 
 ## What it does not show
 

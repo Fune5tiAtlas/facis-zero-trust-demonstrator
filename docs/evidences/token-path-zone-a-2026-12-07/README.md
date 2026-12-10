@@ -6,16 +6,17 @@ Run of 2026-12-07 on zone A (context `zerotrust-a`, Kubernetes v1.34.7), from a 
 14 cases, all passed ([`verdict.txt`](verdict.txt), [`cases.md`](cases.md), from 17:06 to 17:09
 UTC).
 
-The run was not made from a clean, published commit. It started from commit `1bb09a4c` with
+The run was not made from a clean commit of this repository. It started from commit `1bb09a4c` with
 uncommitted changes ([`environment.json`](environment.json): `"tree": "dirty"`), and the record does
 not list those changes. That commit is not in this repository's history: the record came in with a
 later commit, whose tree differs from the run's. What the record itself shows of the changes is
 case R3: its sentence is written only by the install script's branch for a readiness probe other
-than `/readyz` (last paragraph below). The install script and the slice's values in this tree are
-the ones the record was first committed with. The zone file `deployment/helm/ztd/zones/zone-a.yaml`,
-from which the store was installed again, has changed since: a signing key and a role in the
-store's block, and further releases. A run from a clean,
-published commit has not been made yet.
+than `/readyz` (last paragraph below). The commit that brought the record into this history,
+`9fb3e96d`, holds the install script and the slice's values as they were first committed with
+the record, R3's branch included; both have changed since. The zone file
+`deployment/helm/ztd/zones/zone-a.yaml`, from which the store was installed again, has changed
+since as well: a signing key and a role in the store's block, the guard's Envoy image, and further
+releases among other changes. A run from a clean commit of this repository has not been made yet.
 
 ## What was done on the zone
 
