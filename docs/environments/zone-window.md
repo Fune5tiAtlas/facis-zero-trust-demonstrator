@@ -884,21 +884,27 @@ none has none stated.
 Decision of 10 December 2026: the tamper scenario's probe (`scripts/scenario-tamper/probe-kubectl.sh`,
 which the worker `tamper.sh` runs through `by-hand.sh`) sends its request through zone A's zone
 gateway, `ztd-connector-gateway`, from S6 on. It is not a deviation from ZT-26 and no check gets an
-exception: `ztd-caller` is never a row of the attested egress's `egress.callers`. This settles the
-point `scripts/scenario-tamper/README.md` left to "the zone's rollout of the gateways" ("Not done
-here"). Unlike the rest of this page, this section was checked against `1d1520ed`, with the comment at
-the head of `probe-caller.yaml` as rewritten beside it: `probe-caller.yaml` and `by-hand.sh` are not in
-the tree at `cd082cda`. Nothing in it has run on a zone; the pooled channel and the restarts below
-were measured on kind on 10 December 2026 ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md)).
+exception: `ztd-caller` is never a row of the attested egress's `egress.callers`. For zone A from S6
+this answers the two points `scripts/scenario-tamper/README.md` leaves open ("Not done here"): which
+workload sends the request, and the zone gateway's pooled channel (the restart below). That README
+says, of a participant zone, that `probe-caller.yaml` "has no place" and "is not applied there", and
+that "Which workload sends the request is not settled"; this page applies it on zone A as a caller of
+the zone gateway, on the decision of 10 December 2026, reading those sentences as about the attested
+egress, whose callers the zone files hold to the zone gateway alone. That reading is this page's. Unlike the rest of this page, this section was checked
+against `1d1520ed`, and its statements of `scripts/scenario-tamper/` against `3cb0609f`, which
+outside `docs/` differs from `1d1520ed` only in the comments and prose of `README.md` and
+`probe-caller.yaml` there and of `scripts/verify-atls-gateway/train-tamper-by-hand.sh`:
+`probe-caller.yaml` and `by-hand.sh` are not in the tree at `cd082cda`. Nothing in it has run on a
+zone; the pooled channel and the restarts below were measured on kind on 10 December 2026 ([record](../evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md)).
 
 **Why the zone gateway, and why from S6.** The attested egress admits the zone gateway alone:
 `scripts/ci/check-policy-l7-owner.sh` fails a zone file whose `atlsGateway.values.egress.callers` names
 any account but `ztd-connector-gateway` ("every caller reaches the channel through it", its finding),
 the rule `osc.md` states for zone B's stand-in caller: "zone B's traffic reaches the channel through
 the Connector's zone gateway only (ZT-26)". The comment at the head of `probe-caller.yaml` says the
-same: on kind the two-zone proof admits the caller where its harness says, and on the zones it is a
-caller of zone A's zone gateway, never of the attested egress. The
-zone gateway admits its callers by its own `egress.callers` (`deployment/helm/connector-gateway`,
+same: the two-zone test cluster's attested egress names the caller, a zone file's admits the zone
+gateway alone, and from S6 on zone A the caller is one of zone A's zone gateway, never of the attested
+egress. The zone gateway admits its callers by its own `egress.callers` (`deployment/helm/connector-gateway`,
 README, "Egress": the NetworkPolicy and the AuthorizationPolicy `ztd-connector-gateway-callers`, hop
 `caller-to-gateway`); an entry there is one exact service account and labels that are not empty (the
 same README), and neither `check-policy-l7-owner.sh` nor `check-policy-addresses.sh` restricts which
