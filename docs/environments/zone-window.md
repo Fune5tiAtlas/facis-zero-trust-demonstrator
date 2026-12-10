@@ -10,7 +10,8 @@ The order of the five steps below is the order of this window. Where `osc.md` or
 the repository orders a step differently, or gives no order, the step says so.
 
 Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026,
-and one, the workload that sends the tamper scenario's probe, on 10 December 2026.
+and two on 10 December 2026: the workload that sends the tamper scenario's probe, and the rerun of the
+token path's proof on zone A.
 A sentence that rests on one of them says so ("decision of 9 December 2026", "decision of 10 December 2026"); it is the project's
 decision for this window, not a statement of the repository, unless the sentence also cites the
 repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
@@ -94,7 +95,11 @@ You need:
   ([Evidence: the kind proof, pending merge](#evidence-the-kind-proof-pending-merge));
 - the read-only look at both zones and the server-side dry run that `osc.md` asks for before the
   gateways ([B → A on the zones](osc.md#b-a-on-the-zones), "Every step runs with the operator's
-  go-ahead").
+  go-ahead");
+- for the rerun of the token path's proof on zone A
+  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): zone A's `kube-system`
+  UID, and the word of the owner of the Secret `protected-resource-cloud-api` that its token is
+  current on the day.
 
 ## The order
 
@@ -106,6 +111,7 @@ You need:
 | 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | not stated in the repository |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so |
 | — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade, both removed after the scenario |
+| — | [The token path's proof on zone A, after the probe's caller](#the-token-paths-proof-on-zone-a-after-the-probes-caller): `install.sh prove` on the slice installed on 7 December 2026 | A | right after the probe's caller is installed (decision of 10 December 2026): after that section's check 3, before the scenario's first restart; this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
 | — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check |
 
@@ -1248,6 +1254,220 @@ of the three measured at all three moments, and it worked at each; the retry did
 before the tamper, and the duration was not measured on the probe. The choice of mitigation is the
 project's (see the list below).
 
+## The token path's proof on zone A, after the probe's caller
+
+Decision of 10 December 2026: the proof of the token path's slice on zone A
+([token-path-zone-a-2026-12-07](../evidences/token-path-zone-a-2026-12-07/README.md)) runs again in zone
+A's window, from the candidate with no local changes, right after the probe's caller is installed. Like
+the section before it, this section was checked against `1d1520ed`. Nothing in it has run on a zone.
+
+**What runs again, and what does not.** The proof is the command `prove` of
+`scripts/install-token-path/install.sh`: "the checks that decide row ZT-73 (authorized upstreaming) on
+the installed slice" (its header, lines 7 to 20). The slice is the five releases `ztd-postgres`,
+`ztd-connector`, `ztd-token-store`, `ztd-resource` and `ztd-participant` in `ztd-data` (line 91), behind
+the zone's `ztd-guard`. The zone file states they are "in the zone since 7 Dec 2026" (the comment on
+`guard` in `zone-a.yaml`). The rerun is `prove` alone, and it installs and upgrades nothing:
+
+- `prove` stops unless the five releases and `ztd-guard` are deployed (lines 1129 to 1133), and changes
+  no release. `install` refuses a slice that is there: its preflight reads each deployed release, the
+  objects the install made and the claim `ztd-postgres` as not ready (lines 608 to 616, 629, 636 to
+  639). With `--resume` it keeps a deployed release (line 884). Installing the slice again would take
+  `uninstall --yes`, which removes the five releases and the Secrets and ConfigMaps the install made,
+  and the claim deleted by hand (line 1452). The tree gives no reason for that, and this page does not do it.
+- The script does not touch OpenBao: "Not here: OpenBao" (lines 72 to 74), and `uninstall` leaves
+  `ztd-openbao` (line 1453). On 7 December 2026 the store was started over by hand before the install,
+  from [Secrets, Teardown](../secrets.md#teardown), "The store alone" (the record's table, 16:54 to
+  16:57). That step is not repeated. It is for a store "used by nothing yet", and "Everything the old
+  store held is gone: never on a store a workload uses" (the same section). Since 7 December the slice's
+  connector and token store sign with the keys `connector-at` and `ztd-token-store` that the bootstrap
+  created then. The store also keeps the token store's upstream tokens under its key-value prefix
+  (`store.kv_prefix` of `deployment/helm/values/token-path/zone-a/slice.json`).
+- What changed in the store's block since 7 December: on 9 December 2026 `openbaoKubernetesAuth` of
+  `zone-a.yaml` gained the verification service's role `ztd-verification-service` and its key
+  `verification-service-outcome`. The roles `ztd-connector` and `ztd-token-store` and their keys did not
+  change. That change does not restart OpenBao. Rendered offline with the candidate's installer and
+  chart (`install.sh render ztd-openbao`; neither the chart's templates nor the installer's
+  `ztd-openbao` step changed since the record's commit), from `zone-a.yaml` as at the record's commit
+  and as at `1d1520ed`, the StatefulSet `ztd-openbao` is the same in both, its pod template included. What differs is the ConfigMap
+  `ztd-openbao-bootstrap-kubernetes-auth` (the new role's, policy's and key's bodies), the bootstrap
+  Job's name and its `AUTH_HASH`. An upgrade of `ztd-openbao` from the candidate therefore reruns the
+  bootstrap Job alone. The Job stops at the recorded hash until the administrator's step (the open point
+  at [step 2](#zone-a)), and the server keeps running. The release on the zone was installed from a tree
+  with local changes (`"tree": "dirty"` in the record's `environment.json`), so what it runs is read on
+  the zone, not from this render.
+
+This window restarts OpenBao in step 2, not here. `roll-proxies.sh` restarts every StatefulSet whose
+pods carry a `proxyv2` image other than the pinned one (`scripts/install-zone/roll-proxies.sh`, its
+header, lines 11 to 15), and the server is meshed. After that restart it stays sealed until
+`scripts/secrets/unseal.sh` runs ([step 2](#zone-a)).
+
+**Who uses zone A's OpenBao.** From the committed zone file at `1d1520ed`, whose plan lists the same 16
+releases as at [step 2](#zone-a):
+
+- the slice's `ztd-connector` and `ztd-token-store`, each logging in with Kubernetes auth;
+- the release's own bootstrap Job and verification hook (`ztd-verify-openbao`), which run at an install
+  or upgrade of `ztd-openbao`.
+
+`statusList`, `verificationService` and `seedCredential`, which would use it, are `install: false`, and the
+zone file sets no `openbaoServiceTokens`. The charts of the zone gateway, the attested gateway, the
+enrolment server, the attester, the guard, the TCR and the tenants do not name OpenBao. The tamper
+scenario's writer client comes from zone B's OpenBao: unless `BAO_KUBECONFIG` says otherwise,
+`by-hand.sh` gives `client-openbao.sh` zone B's kubeconfig, the writer's zone (lines 337 and 343).
+
+While zone A's OpenBao is sealed or down, the connector's and the store's readiness check `signing_key`
+answers `unreachable` and the pod leaves Ready without a restart. It comes back on the next successful
+login ([Secrets, Kubernetes auth](../secrets.md#kubernetes-auth), "The workload side"), and until then
+the token path refuses.
+
+**The probe, the scenario and the proof.** `prove` creates three kinds of objects in `ztd-data`, each
+labelled with its run: its lock, the ConfigMap `install-token-path-lock`; the ServiceAccount and Pod
+`operator`; and the Pod `participant-probe`. It removes them by that label when it ends, its trap
+included (the header, lines 56 to 65; lines 1134, 1155 to 1159, 1347 and 1348). None of its calls
+goes to zone B or through the zone gateway:
+
+- the Participant's call, through the guard and the token store to the resource, which reads the cloud API;
+- a call to the guard without a token;
+- a direct call to the resource.
+
+It reads the logs of the connector, the store, the guard and the resource, and the counters of their
+sidecars. It upgrades and restarts nothing: not `ztd-connector-gateway`, `ztd-atls-gateway` or
+`ztd-guard` (the guard's one restart is in `install` only, lines 1073 to 1113), and not OpenBao. It does
+not touch `ztd-caller` or the zone gateway's `egress.callers` and `trustDomain`, and it sends nothing
+through the zone gateway, so no channel enters its pool and the attested egress records nothing for it.
+
+The scenario touches nothing `prove` reads. Its lock is on the workstation (`TAMPER_STATE_DIR`), its
+Lease is in zone B, its client is in zone B's OpenBao, and its restarts are of zone A's zone gateway.
+Neither order invalidates the other, so the requested place stands: after the probe section's check 3,
+before the restart of moment 1 and `by-hand.sh tamper`.
+
+The rule, this page's and not stated in the repository:
+
+- not while zone A's OpenBao is sealed (from step 2's restart until `unseal.sh` has run);
+- not during the administrator's step on `ztd-openbao`, which writes the Kubernetes auth configuration
+  and the roles the connector and the store log in with (`config.json`, `role-ztd-connector.json` and
+  `role-ztd-token-store.json` of that ConfigMap, as rendered).
+
+A tamper held or in progress does not stop it. No check of the probe section has to be repeated after
+it. Check 2 is read-only and may be read again, to show the list unchanged. Check 3 is an A → B call and
+is not repeated: moment 1's restart comes before the baseline probe in any case.
+
+**Relation to the `ztd-openbao` open point.** Independent: the rerun is not that upgrade, does not include
+it and does not wait for it. `prove` reaches OpenBao only through the connector's and the store's own
+logins. The preflight's OpenBao line wants the bootstrap Secret with `state` configured, a
+`kubernetes-auth` key and no `root-token` (lines 550 and 551, "which roles it holds is not read here"),
+which the store holds since 7 December. That line does not compare the hash. The preflight also wants
+`ztd-openbao` deployed (lines 534 to 538). The lifecycle step rolls a failed upgrade back
+(`scripts/lifecycle.sh`, `--rollback-on-failure`, line 42), so by this page's reading the release reads
+deployed in either case. If the administrator's step is taken in this window before the rerun, cases
+A1 to A5 also show that the step left the connector's and the store's logins working.
+
+**Precondition.**
+
+- The candidate is checked out with no local changes: `git status --porcelain` prints nothing. The
+  script does not refuse a tree with changes. It records the commit and `clean` or `dirty` in
+  `environment.json` (lines 1356 and 1357) and writes its records to `--out`, by default
+  `.dev/install-token-path`, which git ignores (`/.dev/` in `.gitignore`). Never give the record's
+  folder as `--out`: `prove` deletes its earlier results there (lines 1138 to 1141).
+- The tools of the script's header: kubectl, helm, jq 1.6 or later, openssl, python3 with PyYAML (line 81).
+- Zone A's `kube-system` UID, read and compared with `cluster_uid` of the record's `environment.json`.
+  The script stops on any other (lines 33 to 35, 221 and 222).
+- A context `zerotrust-a` that may do what `prove` does in `ztd-data`: create and delete its Pods,
+  ServiceAccount and ConfigMap, exec into pods, read logs and Deployments, and reach the API server's
+  pod proxy. It also reads Helm releases. Which account holds those rights is not stated in the repository.
+- Step 2's unseal done, and no administrator's step on `ztd-openbao` in progress.
+- The probe section's checks 1 to 3 passed.
+- `ztd-data` without `facis.ztd/admission-proof`, as for the probe's caller.
+- The token of the Secret `protected-resource-cloud-api` current. The resource reads it at each call
+  (`services/protectedresource/cloud.go`, line 107), so with a token the API refuses, case A2 fails.
+  Whoever owns the Secret confirms it (`deployment/helm/values/token-path/zone-a/README.md`).
+
+Read-only. None of these lines reads the bootstrap Secret or prints a token. `helm status` reads
+Helm's own release records, as the script does (line 452):
+
+```bash
+git status --porcelain
+kubectl --context zerotrust-a get namespace kube-system -o jsonpath='{.metadata.uid}{"\n"}'
+jq -r .cluster_uid docs/evidences/token-path-zone-a-2026-12-07/environment.json
+for r in ztd-postgres ztd-connector ztd-token-store ztd-resource ztd-participant ztd-guard; do
+  printf '%s ' "$r"; helm --kube-context zerotrust-a -n ztd-data status "$r" -o json | jq -r .info.status
+done
+kubectl --context zerotrust-a -n ztd-mgmt get pod ztd-openbao-0
+kubectl --context zerotrust-a -n ztd-mgmt exec ztd-openbao-0 -c openbao -- bao status
+```
+
+The precondition holds when:
+
+- the first line prints nothing;
+- the two UIDs are equal;
+- each release prints `deployed`;
+- the pod shows all its containers ready;
+- `bao status` prints `Sealed` `false`.
+
+The server's readiness probe is `bao status` (the StatefulSet as rendered), so a sealed server is not
+ready. `scripts/secrets/unseal.sh` asks the same command (its line 14).
+
+**Command.** The record's run, without its store and install steps: the preflight, then `prove`, from
+the checkout's root:
+
+```bash
+export EXPECTED_CLUSTER_UID=<zone A's kube-system UID, as read above> KUBE_CONTEXT=zerotrust-a
+scripts/install-token-path/install.sh preflight --resume --values deployment/helm/values/token-path/zone-a
+scripts/install-token-path/install.sh prove --values deployment/helm/values/token-path/zone-a
+```
+
+The values' README gives the preflight without `--resume`. On an installed slice that form prints
+`NOT READY` for the releases and the objects the install made. With `--resume` they read kept (lines
+612, 628 and 638), and the preflight passes when it ends `preflight: ready`. It reads only, but it
+fetches two Secret objects, `protected-resource-cloud-api` and `ztd-mgmt/ztd-openbao-bootstrap`, for
+their key names, and never prints or stores their values (the header, lines 78 to 81).
+
+`prove` waits:
+
+- up to 300 s for the Pod `operator` (line 836);
+- up to 300 s for the Pod `participant-probe` (line 1160);
+- up to 120 s for the Participant to report ready (line 1199);
+- up to 180 s for a helper object of an earlier run that is being deleted (line 503).
+
+`STEP_TIMEOUT` and `GUARD_WAIT` are `install`'s. **Expected duration**, the record's and not a promise:
+on 7 December 2026 `prove` ran from 17:06 to 17:09 UTC, after a first run at 17:02. Its duration on the
+day is not stated in the repository.
+
+**Check.**
+
+```bash
+head -1 .dev/install-token-path/verdict.txt
+jq -r '[.commit, .tree, .cluster_uid] | join(" ")' .dev/install-token-path/environment.json
+git rev-parse HEAD
+kubectl --context zerotrust-a -n ztd-data get pod,serviceaccount,configmap -l ztd.facis.io/created-by=install-token-path,ztd.facis.io/run
+kubectl --context zerotrust-a -n ztd-mgmt get pod ztd-openbao-0
+kubectl --context zerotrust-a -n ztd-mgmt exec ztd-openbao-0 -c openbao -- bao status
+```
+
+It passes when:
+
+- the script exited 0 and the verdict reads `PASS (14 case(s) passed, 0 failed)`. These are the
+  record's cases: R1 to R3, the readiness of the connector, the store and the guard; A1 to A7, the
+  authorized call; T1, D1 and N1, the two refused calls; and E1, the run's facts. The script exits
+  non-zero when a case fails (lines 1380 to 1386);
+- `environment.json` names the commit `git rev-parse HEAD` prints, `clean`, and zone A's UID;
+- the `kubectl get` of the run's objects prints `No resources found in ztd-data namespace.`;
+- OpenBao still reads as in the precondition.
+
+Cases R1 and R2 are the health of the two services that use OpenBao on the zone. Of the probe section,
+check 2 may be read again; nothing there has to be.
+
+**Rollback.** None needed: `prove` installs, upgrades and restarts nothing, and removes what it made. A
+run that died without its trap leaves its objects. The next run stops and prints the command that
+removes them by that run's label, to be run by hand and only when no other run is active (the header,
+lines 60 to 65; `removal`, line 179):
+
+```bash
+kubectl --context zerotrust-a -n ztd-data delete pod,serviceaccount,configmap -l ztd.facis.io/created-by=install-token-path,ztd.facis.io/run=<that run's id>
+```
+
+Never `uninstall --yes` as a rollback: it removes the slice. A failed case is a finding of the proof, not
+a step to undo. What follows from one is not stated in the repository.
+
 ## The channel CAs swap
 
 The entry CA and the attested-gateway CA of [The channel's certificates](../channel-certificates.md).
@@ -1407,6 +1627,13 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - The upgrade of `ztd-openbao` on zone A and the administrator's step it waits for, which the
   repository places in zone A's window: who runs the step, and where in this window; this page does
   not include either.
+- The rerun of the token path's proof on zone A
+  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): who runs it, under which
+  account in `ztd-data`, and how long it takes on the day (the record's `prove` took three minutes). The
+  tree gives no reason to install the slice again rather than prove it as it stands, and a reinstall
+  would take `uninstall --yes` and the claim `ztd-postgres` deleted. Whether the `ztd-openbao` release
+  on zone A, installed on 7 December 2026 from a tree with local changes, matches the candidate's
+  render is read on the zone.
 - The TSPA chart, which is not in the repository; a rollback of the TSPA setting; where the new
   TSPA image starts relative to steps 1 to 5.
 - An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
