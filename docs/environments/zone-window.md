@@ -113,7 +113,7 @@ You need:
 | 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | not stated in the repository |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so |
 | — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade, both removed after the scenario |
-| — | [The token path's proof on zone A, after the probe's caller](#the-token-paths-proof-on-zone-a-after-the-probes-caller): `install.sh prove` on the slice installed on 7 December 2026 | A | right after the probe's caller is installed (decision of 10 December 2026): after that section's check 3, before the scenario's first restart; this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao |
+| — | [The token path's proof on zone A, after the probe's caller](#the-token-paths-proof-on-zone-a-after-the-probes-caller): `install.sh prove` on the slice installed on 7 December 2026 | A | right after the probe's caller is installed (decision of 10 December 2026): after that section's check 3, before the scenario's first restart; this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) is proposed, not decided, and not in this order |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
 | — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check |
 
@@ -1392,11 +1392,22 @@ installs and upgrades nothing:
   and as at `1d1520ed`, the StatefulSet `ztd-openbao` is the same in both, its pod template included. What differs is the ConfigMap
   `ztd-openbao-bootstrap-kubernetes-auth` (the new role's, policy's and key's bodies), the bootstrap
   Job's name and its `AUTH_HASH`. An upgrade of `ztd-openbao` from the candidate therefore runs the
-  bootstrap Job again, under its new name, and the verification hook `ztd-verify-openbao`, which runs
-  after every install and upgrade (`post-install,post-upgrade`,
-  `deployment/helm/ztd-openbao/templates/verify-hook.yaml`); the StatefulSet is not changed. The Job
-  stops at the recorded hash until the administrator's step (the open point at [step 2](#zone-a)), and
-  the server keeps running. The record's `environment.json` reads `"tree": "dirty"`, but `prove` writes
+  bootstrap Job again, under its new name; the StatefulSet is not changed. The verification hook
+  `ztd-verify-openbao` (`post-install,post-upgrade`,
+  `deployment/helm/ztd-openbao/templates/verify-hook.yaml`) runs only once the release's regular
+  resources are ready (`templates/bootstrap.yaml`, lines 2 to 4), so not on an upgrade whose Job fails. The Job
+  finds the store `configured` with another recorded hash and exits with "the Kubernetes auth
+  configuration is not applied to this store" (`templates/_helpers.tpl`, lines 467 and 468; the
+  chart's table, `templates/bootstrap.yaml`, lines 31 to 33), retried up to its `backoffLimit` of 3
+  (line 239). The zone installer waits for the Job (`wait-for-jobs`, `scripts/install-zone/install.sh`,
+  line 277) and deploys through `scripts/lifecycle.sh`, which rolls a failed upgrade back
+  (`--rollback-on-failure`, lines 42 and 221 to 227). So the upgrade fails until the administrator's
+  step (the open point at [step 2](#zone-a)) is taken, and the server keeps running with its data.
+  Whether the failed Job, its log and the new bodies of the ConfigMap are still on the zone after that
+  rollback is not stated in the repository: the kind proof of the refused upgrade runs `helm upgrade`
+  without a rollback (`scripts/verify-openbao-kubernetes-auth/verify.sh`, lines 204 to 215). Both the
+  bodies and the hash are in the offline render; the hash, the rendered `AUTH_HASH`, is
+  `ab3cf372ac4c06a1` from `zone-a.yaml` at `1d1520ed`. The record's `environment.json` reads `"tree": "dirty"`, but `prove` writes
   it at its end, 17:09, from `git status` then (`install.sh`, lines 1356 and 1357), and the record says
   the script was changed after the first `prove` at 17:02 ("It now states the probe as deployed"): it
   does not show the tree of the store's install at 16:54 to 16:57. What the release on the zone runs is
@@ -1617,6 +1628,191 @@ kubectl --context zerotrust-a -n ztd-data delete pod,serviceaccount,configmap -l
 Never `uninstall --yes` as a rollback: it removes the slice. A failed case is a finding of the proof, not
 a step to undo. What follows from one is not stated in the repository.
 
+### Variant: the slice reinstalled on a new store
+
+Proposed, not decided; not part of this page's procedure until decided. The rerun above stays what the
+decision of 10 December 2026 names. Nothing below has run on a zone.
+
+**The proposal.** Because the store's block changed since 7 December, zone A's store would be started
+over, after the slice that uses it is removed: (1) `uninstall --yes` of the slice; (2) the
+claim `ztd-postgres` of `ztd-data` deleted; (3) the store started over, with a copy of the Secret
+`ztd-openbao-bootstrap` kept outside the cluster; (4) `install` of the slice; (5) `prove`.
+
+**What the repository says of its premise.** A change to the store's block does not require a
+start-over. The repository gives two ways to bring the new role and key into a configured store:
+
+- the upgrade of `ztd-openbao` and the administrator's step, on the store as it is, with its data:
+  "An administrator applies the same configuration" ([Kubernetes auth](../secrets.md#kubernetes-auth),
+  "A store configured earlier"). It is the way `zone-a.yaml` names for this change: "a change to the
+  block stops the bootstrap until an administrator has applied it: [...] the next upgrade of
+  ztd-openbao waits for that step, taken in zone A's window" (the comment on `openbaoKubernetesAuth`);
+- [Teardown](../secrets.md#teardown), "The store alone": the release uninstalled, the claim
+  `data-ztd-openbao-0` and the Secret `ztd-openbao-bootstrap` deleted, the release installed again,
+  whose bootstrap initialises a new, empty store with a new unseal key and root token. Its own
+  condition: "a store bootstrapped before its zone file stated `openbaoKubernetesAuth`, and used by
+  nothing yet"; "Everything the old store held is gone: never on a store a workload uses".
+
+The installer's preflight names both, the second "only for a store nothing uses, by starting it over
+in an agreed window" (`scripts/install-token-path/install.sh`, line 553). On 7 December 2026 the store
+met that condition: it had been bootstrapped without the block, and nothing used it (the record's
+table). Today it was bootstrapped with the block, and the slice's connector and token store use it
+(above). The proposal meets the condition of "nothing uses it" only because it removes the slice
+first. Actions 1, 2, 4 and 5 do not need action 3: the roles `ztd-connector` and `ztd-token-store`
+and their keys are unchanged since 7 December, and the preflight asks only that the bootstrap Secret
+is `configured`, records a `kubernetes-auth` key and holds no `root-token`, not which hash (lines 550
+and 551). Without action 3 the old install's entries under the store's key-value prefix stay
+(`uninstall`, line 1453); what they mean to a new install is not stated in the repository. A restart is not a start-over: a restarted server keeps its data, comes back sealed and applies
+nothing ([After a restart](../secrets.md#after-a-restart-manual-unseal)).
+
+The new role `ztd-verification-service` and key `verification-service-outcome` serve the verification
+service, `install: false` in `zone-a.yaml`. Nothing the rerun exercises uses them: the slice's
+connector checks the outcome against its fixture verifier's key (`ztd-connector-verification`), and
+`install.sh` does not name the verification service. ZT-73 is "The participant backend can authorize
+and connect the ZT Connector and can successfully call over the trusted channel the protected
+resource. The protected resource verifies successfully the incoming call according to policies and
+responds with an answer." (SRS, Table 9); `prove` alone decides it on the installed slice (its header,
+lines 17 and 18), as on 7 December. The record says "A run from a clean commit of this repository has
+not been made yet" (its README, line 19): the rerun gives `prove` from a clean checkout on the slice
+installed then; the variant would also give the install from one.
+
+**Who uses zone A's store and its `ztd-postgres`, for this window's part.** From the charts and the
+zone file at `1d1520ed`, rendered offline where the installer could (`zone-policy`, `ztd-guard`,
+`ztd-estserver`, `ztd-cmcd`, `ztd-tenant-tenant-a`, `ztd-tenant-tenant-b`, `ztd-openbao`; `ztd-tcr`
+with `helm template` and a placeholder resolver, since its render reads the cluster's DNS Service):
+
+- the store: the slice's connector and token store, and the release's own bootstrap Job and hook
+  (above). The charts `connector-gateway` (the zone gateway and `ztd-edge`), `atls-gateway`, `cmcd`,
+  `estserver`, `tcr`, `tenant` and `application-service` name neither OpenBao nor PostgreSQL;
+  `zone-policy` renders only the two lanes `allow-connector-to-openbao` and
+  `allow-token-store-to-openbao`; SPIRE's and Istio's values (`deployment/helm/values/spire*.yaml`,
+  `istio*.yaml`) and `scripts/argocd` (step 3) name neither. The gateways' certificates are Secrets applied beside the releases
+  ([Channel certificates](../channel-certificates.md)), the attester's and enrolment server's material
+  is written by the installer's step `attestation-material` from the signed material, the telemetry
+  client certificate is copied from the demonstrator cluster (`install.sh`, `telemetry-client-certs`),
+  and `probe-caller.yaml` mounts nothing of either. The tamper scenario's writer client is zone B's
+  store (above);
+- `ztd-postgres` of `ztd-data`: the slice's connector and token store and their schema Jobs, and,
+  once provisioned, the runner `scenario-hooks` (below): the accounts its `callers` and
+  `networkPolicy.ingressFrom` admit (`deployment/helm/values/token-path/zone-a/ztd-postgres.yaml`). `ztd-guard` reaches the token store through its API, not the
+  database.
+
+A token issued by hand from zone A's store is not recorded in the repository. The policies
+`deployment/zone-a/openbao-status-list.hcl` and `openbao-seed-credential.hcl` are "Applied by the
+OpenBao owner with a periodic orphan token", for releases that are `install: false`; whether such a
+token, or any other, exists on the zone is the store owner's to say, not the repository's.
+
+**Commands, as far as the repository gives them.** From the checkout's root, with
+`EXPECTED_CLUSTER_UID` and `KUBE_CONTEXT=zerotrust-a` exported as for the rerun:
+
+```bash
+# (1) Destructive: the five releases, the schema hooks' leftovers and the Secrets and ConfigMaps the
+#     install labelled (install.sh, lines 1391 to 1451).
+scripts/install-token-path/install.sh uninstall --yes --values deployment/helm/values/token-path/zone-a
+# (2) Destructive: the slice's database (the claim outlives the release: helm.sh/resource-policy keep,
+#     deployment/helm/ztd-postgres/templates/postgres.yaml, line 20; install.sh, line 1452). The
+#     namespace is named: once provisioned, ztd-mgmt holds a claim of the same name (below).
+kubectl --context zerotrust-a -n ztd-data delete persistentvolumeclaim ztd-postgres
+# (3) Destructive: the store, by docs/secrets.md, Teardown, "The store alone" (not copied here).
+# (4) Read only, then writes: the slice from the candidate's values.
+scripts/install-token-path/install.sh preflight --values deployment/helm/values/token-path/zone-a
+scripts/install-token-path/install.sh install --values deployment/helm/values/token-path/zone-a
+# (5) Writes only its own run's objects: prove, as in the rerun's command above.
+```
+
+`uninstall` leaves the claim, `ztd-openbao` ("the two roles, the signing keys, the store's tokens under
+its key-value prefix") and `ztd-guard` (lines 1452 and 1453), objects under a release's label that are
+not Helm hooks, and any Secret it did not label. `install` then makes new database passwords, new
+client registrations (other client ids than the record's `environment.json`) and new Secrets, and
+installs the candidate's charts and values: `application-service` 0.3.0 for `ztd-resource` and
+`ztd-participant` (0.2.0 on the zone), and `ztd-postgres` with the caller `scenario-hooks` added on
+9 December 2026. It does not touch OpenBao and needs no store token: its preflight wants `ztd-openbao`
+deployed and its bootstrap Secret `configured`, with a `kubernetes-auth` key and no `root-token`
+(lines 542 to 556), and the Secret `protected-resource-cloud-api` with a current token. It restarts
+`ztd-guard` once, and only when the guard reports unavailable replicas after `GUARD_WAIT` (lines 1089
+to 1111). The guard's readiness asks the connector's key set and the token store when it probes
+`/readyz` (`services/guard/prober.go`; the chart as it is); the release of 7 December probed
+`/healthz` and was not restarted (`guard.txt`). Which probe revision 5 runs is read on the zone.
+
+**Before the window, read only.** `install-token-path` has no `plan` or `render`; `--dry-run` is for
+`install` and `uninstall` only (line 107). On zone A as it is:
+
+- `uninstall --yes --dry-run` prints its plan and writes nothing on the cluster (no lock). It reads
+  `kube-system`'s UID, the five releases' Helm records (Secrets of `ztd-data`) and the objects it would
+  remove, the Secrets among them, fetched by name;
+- `preflight` writes nothing on the cluster and, with the slice installed, exits 1 by design (lines 629,
+  636 to 639: the releases, the objects and the claim exist). It fetches the Secret
+  `ztd-mgmt/ztd-openbao-bootstrap`, which holds the unseal key, and `protected-resource-cloud-api`, for
+  their key names; Helm records in `ztd-system`, `istio-system`, `ztd-mgmt` and `ztd-data`; the
+  ClusterRoleBindings; the guard's and the mesh's ConfigMaps;
+- `install --dry-run` runs the whole preflight first and, when any line is not ready, stops with
+  "the zone is not ready: nothing was written" (line 918): before the uninstall it prints no plan.
+
+Each writes its log to `--out` on the workstation; the run's exit trap deletes only objects the run
+made, and these make none (lines 141 to 163). `scripts/install-zone/install.sh render
+ztd-openbao`, with `ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml`, reads no cluster and shows what
+the new store's bootstrap would apply. "The store alone" has no dry run.
+
+```bash
+scripts/install-token-path/install.sh uninstall --yes --dry-run --values deployment/helm/values/token-path/zone-a
+scripts/install-token-path/install.sh preflight --values deployment/helm/values/token-path/zone-a
+```
+
+**Effect on the steps before it.** None of the window's releases up to S6, nor the probe's caller,
+reads or writes zone A's store or the claim (the list above): the variant removes and restarts none of
+them. The store is down from the uninstall of `ztd-openbao` until the new bootstrap has unsealed it;
+the slice is absent from its uninstall until `install` ends. The probe section's check 2 may be read
+again, as for the rerun; nothing there has to be.
+
+**Effect on what follows.** The tamper scenario's three moments use zone B's store and zone A's zone
+gateway, which the variant does not touch: no conflict was found, so in the decided place it only
+delays moment 1 by its length. S9 ([Not stated in the repository](#not-stated-in-the-repository))
+meets a `ztd-participant` at revision 1 again, from the slice's values. The provisioning of the
+revocation scenario (`scripts/install-zone/provision-revocation.sh`, in no page's order) comes after
+it, never before:
+
+- `databases` creates the role and database `hooks` inside the claim `ztd-postgres` of `ztd-data`
+  (lines 118 to 133), the Secret `ztd-data/scenario-hooks-database`, and upgrades the slice's
+  `ztd-postgres` (line 134). Run before, the role and database go with the claim, the Secret stays
+  (`uninstall` does not remove what it did not label), and the next `databases` stops: "scenario-hooks-database
+  exists without the role hooks" (line 123). `verification-postgres` in `ztd-mgmt`, with its own claim
+  `ztd-postgres`, is not touched;
+- `secrets` stores tokens of zone A's store in `status-list-openbao` and `seed-credential-openbao` and
+  keeps an existing Secret as it is (lines 31 and 56): run before, those tokens die with the store and
+  the Secrets keep them;
+- `trust-issuer` and `trust-outcome` copy public keys of the store's transit keys into ConfigMaps
+  (lines 84 to 96, 156 to 172): run before, they name keys the new store does not hold.
+
+**Duration.** The record's, not a promise: the copy of the bootstrap Secret at 16:53, the store's
+start-over 16:54 to 16:57, `preflight` at 16:57, `install` 16:57 to 17:01, a first `prove` at 17:02 and
+`prove` 17:06 to 17:09 UTC. The record has no uninstall and no claim deletion: 7 December was the
+slice's first install. The scripts' limits: `uninstall`, 5 minutes per release (line 1432); `install`,
+`STEP_TIMEOUT` (6 minutes) per release (line 898), `GUARD_WAIT` (180 s) and 300 s after a restart for
+the guard, 120 s for the policy evaluator (lines 1089 to 1113), 300 s for the Pod `operator` (line
+836); the zone
+installer, `STEP_TIMEOUT` (10 minutes) for `ztd-openbao` (`scripts/install-zone/install.sh`, line 225).
+
+**Rollback.** None restores what the variant removes. The store's data (the keys `connector-at` and
+`ztd-token-store`, the token store's upstream tokens, any token issued from it) and the database (the
+connector's and the token store's databases, the client registrations) cannot be undone, and the
+repository gives no way back to the slice of 7 December once its releases are uninstalled. A failed
+`install` goes on with `install --resume`, or starts over with `uninstall --yes` (the header, lines
+49 to 54; line 614). The copy of `ztd-openbao-bootstrap` is "The store's state, kept outside the
+cluster (the unseal key is in it: a private place)" ("The store alone", step 1); the repository does not say what
+it is used for afterwards. It holds the old store's key, not the new one's, and a bootstrap that finds
+a Secret beside an uninitialised store refuses to initialise ("the Secret is never overwritten",
+`templates/bootstrap.yaml`, line 16). This page does not handle that Secret.
+
+**Order against the probe.** The decided place holds for the rerun. For the variant the repository
+gives no reason for or against a place: none of its objects is the probe's or the scenario's, and the
+scenario's lock and Lease are on the workstation and in zone B.
+
+**Relation to the `ztd-openbao` open point.** The variant replaces the administrator's step for the
+Kubernetes auth block: a new store's bootstrap holds the root token, applies the whole block of the
+candidate's zone file, the role `ztd-verification-service` and the key `verification-service-outcome`
+included, records its hash and then revokes the root token (`templates/_helpers.tpl`, lines 414 to 456
+and 471 to 488). An administrator is still needed for what the bootstrap does not write, such as the
+tokens of `openbao-status-list.hcl` and `openbao-seed-credential.hcl`, as on the store as it is.
+
 ## The channel CAs swap
 
 The entry CA and the attested-gateway CA of [The channel's certificates](../channel-certificates.md).
@@ -1784,8 +1980,19 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
   and how long it takes on the day (the record's `prove` took three minutes). Whether a reinstall of
   the slice or a restart of zone A's OpenBao is wanted: the decision does not say, and the tree
   supports neither for this rerun (a reinstall would take `uninstall --yes` and the claim
-  `ztd-postgres` deleted; OpenBao is restarted in step 2, not here). Whether the `ztd-openbao` release
-  on zone A matches the candidate's render is read on the zone.
+  `ztd-postgres` deleted; OpenBao is restarted in step 2, not here). The new role and key are used by
+  the verification service only, which the rerun does not exercise, and a change to the store's block
+  does not require a start-over. Whether the `ztd-openbao` release on zone A matches the candidate's
+  render is read on the zone.
+- [The variant](#variant-the-slice-reinstalled-on-a-new-store), proposed and not decided: whether the
+  reinstall on a new store is wanted, and where in the window; whether anything outside the
+  repository uses zone A's store (a token issued from it by hand, for one), which the repository
+  cannot show; the order against `scripts/install-zone/provision-revocation.sh`, which the repository
+  places in no window, but whose work the variant would lose if run after it; who keeps the copy of
+  `ztd-openbao-bootstrap`, and what it is for once the store's claim is deleted; how long the
+  uninstall and the claim's deletion take on a zone; whether the read-only commands are run on zone
+  A before the window, and by whom (`preflight` fetches the bootstrap Secret, which holds the unseal
+  key).
 - S9, after this window, on a zone A that holds the token path's slice: `osc.md` (row S9) installs
   `ztd-participant` from `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml`
   (`http-sample` mode, its caller `ztd-edge`), and the record of 7 December 2026
