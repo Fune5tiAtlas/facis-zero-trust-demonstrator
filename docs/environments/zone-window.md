@@ -24,7 +24,7 @@ given). Facts the project read from both zones on 10 December 2026, at about 15:
 this page did not make that read, and the live reads it gives stay the rule on the day. What the
 project stated on 10 December 2026, a statement and not a read or a decision, is marked "stated on
 10 December 2026": that no phase of `scripts/install-zone/provision-revocation.sh` was run with
-`--apply` there and what a read of zone A found that day (no time or method given), that nothing
+`--apply` on zone A and what a read of zone A found that day (no time or method given), that nothing
 else uses zone A's OpenBao and no token was issued from it by hand, and that the tamper journey of
 11 December 2026 runs on kind. Where the repository can show part of one, the sentence says so. What the
 team reported on 9 December 2026 is marked "the team's findings of 9 December 2026": what
@@ -1474,7 +1474,9 @@ the token path refuses.
 
 **Order against the provisioning of the revocation scenario.** Decision of 10 December 2026: in the
 window the token path's rerun comes first and the provisioning of the revocation scenario on zone A
-(`scripts/install-zone/provision-revocation.sh`, which the repository places in no window) after it. The place of the
+(`scripts/install-zone/provision-revocation.sh`, whose header says "The phases follow the window's
+order, each after the install it depends on", lines 8 to 10, and names neither the window nor a place
+in this page's order) after it. The place of the
 rerun relative to the probe's caller stands as decided. Stated on 10 December 2026: no phase of that
 script was run with `--apply` on zone A, and a read of zone A that day found no status-list or
 seed-credential Secrets and no verification-service database there. Who runs the provisioning, and
@@ -1781,9 +1783,13 @@ to 1111). The guard's readiness asks the connector's key set and the token store
 `/readyz` (`services/guard/prober.go`; the chart as it is); the release of 7 December probed
 `/healthz` and was not restarted (`guard.txt`). Which probe revision 5 runs is read on the zone.
 
-**Before the window, read only.** Decision of 10 December 2026: the installer's dry-runs below may be
-run on zone A before the window; who runs them is not stated. `install-token-path` has no `plan` or `render`; `--dry-run` is for
-`install` and `uninstall` only (line 107). On zone A as it is:
+**Before the window, read only.** Decision of 10 December 2026: the installer's dry-runs may be run on
+zone A before the window. `install-token-path` has no `plan` or `render`; `--dry-run` is for
+`install` and `uninstall` only (line 107), so the decision covers `uninstall --yes --dry-run` and
+`install --dry-run`. Whether it also covers `preflight` run alone, which is not a dry-run, is not
+stated. `install --dry-run` runs the preflight first (`install`, lines 917 and 918: "== preflight",
+then `preflight || die`), so the allowed dry-run makes the same reads as `preflight`, the bootstrap
+Secret's fetch included. Who runs them is not stated. On zone A as it is:
 
 - `uninstall --yes --dry-run` prints its plan and writes nothing on the cluster (no lock). It reads
   `kube-system`'s UID, the five releases' Helm records (Secrets of `ztd-data`) and the objects it would
@@ -1821,9 +1827,14 @@ rerun by the decision of 10 December 2026 ([the rerun's section](#the-token-path
 "Order against the provisioning of the revocation scenario");
 for the variant, which that decision does not place, the tree's reason is the same: the provisioning
 comes after it, never before, since a reinstall after it would lose its work. Stated on 10 December
-2026: nothing of it was provisioned on zone A as of that day (no phase run with `--apply`, and no
-status-list or seed-credential Secrets and no verification-service database found). What a run
-before the variant would lose:
+2026: no phase of `scripts/install-zone/provision-revocation.sh` was run with `--apply` on zone A, and
+a read of zone A that day found no status-list or seed-credential Secrets and no verification-service
+database there. This page's conclusion, and only for what that covers: those objects were not there
+that day. The script also writes the role and database `hooks` in `ztd-data`'s `ztd-postgres` and the
+Secret `scenario-hooks-database` (lines 118 to 133), the runner's bearer and TLS Secrets
+`scenario-hooks-bearer` and `scenario-hooks-tls` (lines 147 to 152) and the trust ConfigMaps
+`verification-service-trust` and `scenario-hooks-trust` (lines 163 and 171), which the stated read does
+not name. What a run before the variant would lose:
 
 - `databases` creates the role and database `hooks` inside the claim `ztd-postgres` of `ztd-data`
   (lines 118 to 133), the Secret `ztd-data/scenario-hooks-database`, and upgrades the slice's
@@ -2050,14 +2061,19 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   reinstall sequence itself (the slice removed, the claim deleted, the store started over, the slice
   reinstalled, `prove`); whether the reinstall on a new store is wanted, and where in the window; who
   keeps the copy of `ztd-openbao-bootstrap`, and what it is for once the store's claim is deleted; how
-  long the uninstall and the claim's deletion take on a zone. No longer open: whether anything outside
-  the repository uses zone A's store (stated on 10 December 2026: nothing else does, and no token was
-  issued from it by hand); the order against `scripts/install-zone/provision-revocation.sh` (decision
-  of 10 December 2026: the token path's rerun first, the provisioning after it; the tree's reason, for
-  a reinstall: one after the provisioning would lose its work, and stated on 10 December 2026, nothing
-  was provisioned on zone A as of that day); whether the read-only commands may be run on zone A
-  before the window (decision of 10 December 2026: they may; who runs them is not stated, and
-  `preflight` fetches the bootstrap Secret, which holds the unseal key).
+  long the uninstall and the claim's deletion take on a zone; the variant's order against
+  `scripts/install-zone/provision-revocation.sh` (the decision of 10 December 2026 orders the token
+  path's rerun and the provisioning, the rerun first, not the variant; the tree's reason, for a
+  reinstall: one after the provisioning would lose its work; stated on 10 December 2026: no phase of
+  that script was run with `--apply` on zone A, and a read of zone A that day found no status-list or
+  seed-credential Secrets and no verification-service database, which does not name the script's
+  other objects); who runs the installer's `--dry-run` commands before the window, and whether
+  `preflight` run alone, which is not a dry-run and fetches the bootstrap Secret that holds the unseal
+  key, is covered (`install --dry-run` runs the same preflight first). No longer open: whether
+  anything outside the repository uses zone A's store (stated on 10 December 2026: nothing else does,
+  and no token was issued from it by hand); whether the installer's `--dry-run` commands, `uninstall
+  --yes --dry-run` and `install --dry-run`, may be run on zone A before the window (decision of
+  10 December 2026: they may).
 - S9, after this window, on a zone A that holds the token path's slice: `osc.md` (row S9) installs
   `ztd-participant` from `deployment/helm/application-service/zones/zone-a.ztd-participant.yaml`
   (`http-sample` mode, its caller `ztd-edge`), and the record of 7 December 2026
