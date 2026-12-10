@@ -383,7 +383,7 @@ acceptable release. One of its seven advisories applies:
   pods hold no mesh certificate of their own in ambient mode. Whether that is accepted until the
   cluster moves to 1.31.5, or the move comes first, is open and needs an approval.
 
-The others do not apply to what the charts install, or are not exploitable as installed:
+On the zones, the others do not apply to what the charts install, or are not exploitable as installed:
 
 | Advisory | Why it does not apply, or is not exploitable as installed |
 |---|---|
@@ -391,14 +391,20 @@ The others do not apply to what the charts install, or are not exploitable as in
 | [GHSA-vwc3-94w5-r373](https://github.com/istio/istio/security/advisories/GHSA-vwc3-94w5-r373) (CVE-2026-145372, 7.7) | needs `PILOT_ENABLE_GATEWAY_API=false`; the default is `true` (`pilot/pkg/features/experimental.go`), and neither `deployment/helm/values/istiod.yaml` nor the chart sets it |
 | [GHSA-7vw6-2xxx-fch6](https://github.com/istio/istio/security/advisories/GHSA-7vw6-2xxx-fch6) (CVE-2026-145370, 7.7) | not exploitable as installed, given who may create a `RequestAuthentication`: the default configuration is affected, but the attacker must be able to create or update a `RequestAuthentication`, or control a JWKS endpoint that one names; no chart in `deployment/` installs a `RequestAuthentication`, and no RBAC rule in the repository names Istio's API groups (the rules on every API group grant only reads) |
 | [GHSA-g435-phf9-7g5m](https://github.com/istio/istio/security/advisories/GHSA-g435-phf9-7g5m) (CVE-2026-145371, 7.7) | needs ambient mode and a namespace enrolled in a waypoint; the charts render `ServiceEntry` resources, but the zones run sidecar mode (`cni.ambient.enabled: false`) and no waypoint |
-| [GHSA-2crx-44xc-8wq7](https://github.com/istio/istio/security/advisories/GHSA-2crx-44xc-8wq7) (CVE-2026-145367, 6.8) | ztunnel only; the advisory states that "Sidecars and waypoint proxies enforce these restrictions", and the zones run no ztunnel |
+| [GHSA-2crx-44xc-8wq7](https://github.com/istio/istio/security/advisories/GHSA-2crx-44xc-8wq7) (CVE-2026-145367, 6.8) | ztunnel only; the advisory states that "Sidecars and waypoint proxies enforce these restrictions", and the zones run no ztunnel (the demonstrator cluster does, below) |
 | [GHSA-94hp-7c48-x2x3](https://github.com/istio/istio/security/advisories/GHSA-94hp-7c48-x2x3) (CVE-2026-145369, 6.4) | not exploitable as installed, given who may create a `Gateway`: it needs a managed Gateway API gateway for the attacker's `Gateway` to merge into; the charts install no `Gateway` of either kind, no RBAC rule in the repository names the Gateway API's or Istio's API groups (the rules on every API group grant only reads), and "Sidecars and ambient workloads are not affected" |
-| `CA_TRUSTED_NODE_ACCOUNTS` (a fix of the bulletin without an advisory) | concerns istiod's own CA, which issues no workload certificate here (SPIRE does), and the values never set it |
+| `CA_TRUSTED_NODE_ACCOUNTS` (a fix of the bulletin without an advisory) | concerns istiod's own CA, which issues no workload certificate on the zones (SPIRE does), and the values never set it; on the demonstrator cluster it issues every identity (below) |
 
 These verdicts cover what the repository installs. A zone whose live state differs (a
 `RequestAuthentication`, a `Gateway`, an RBAC rule on Istio's API groups, istiod's environment) is
 read before its upgrade, and a difference changes the verdict here. The upgrade to 1.31.5 closes all
 seven either way.
+
+These verdicts are the zones'. On the demonstrator cluster's ambient path (Istio 1.31.4, ADR-0018)
+they do not carry over: it runs ztunnel (GHSA-2crx-44xc-8wq7), istiod's CA issues every workload
+identity there (`CA_TRUSTED_NODE_ACCOUNTS`), and it runs ambient mode, without a waypoint
+(GHSA-g435-phf9-7g5m). The bulletin has not been assessed for that path; that assessment, or the
+move to 1.31.5, belongs to the open decision on its pin under GHSA-r567-vfff-9c27 above.
 
 A later bulletin that raises the floor for an advisory that applies moves the pin the same way.
 

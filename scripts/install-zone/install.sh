@@ -300,7 +300,7 @@ ISTIO_ARCHIVE_SHA256=043cd2de1613a7e17a9bc8337b9b382c7901ed8d4d83dc88325b816bedd
 # the security advisory of 6 Nov 2026, from the release archive like the zones' pin above, kept
 # apart from it: the ambient mesh on the demonstrator cluster was proved on this release, and the
 # zones' release moves on its own (rerunning scripts/verify-mesh-identity/verify.sh on the zones).
-# scripts/verify-mesh-identity/verify.sh on the zones). An upgrade of this pin changes the version,
+# It is below the zones' security floor (docs/dependencies.md). An upgrade of this pin changes the version,
 # the sha256 and the image digests of deployment/helm/values/*-ambient.yaml and ztunnel.yaml, then
 # reruns scripts/verify-ambient-mesh/verify.sh.
 ISTIO_AMBIENT_VERSION=1.31.4
@@ -484,6 +484,16 @@ load_steps() {
     *) die "the zone file sets zone.role \"$ROLE\"; it is participant or demonstrator" ;;
   esac
   select_path
+  # The releases below take their identity from SPIRE and their caller from the sidecars' sanitised
+  # XFCC (ADR-0009): only the sidecar path has both. A zone file that opts into one on another path is
+  # refused before anything is rendered or installed.
+  if [ "$ROLE" = participant ] && [ "$MESH_PATH" != sidecar ]; then
+    local opted="" block
+    for block in guard estserver cmcd tcr atlsGateway statusList verificationService seedCredential scenarioHooks tenants; do
+      if [ "$(zone_fact "$block.install")" = true ]; then opted="$opted $block.install"; fi
+    done
+    [ -z "$opted" ] || die "the zone file sets$opted with mesh.mode $MESH_PATH: these releases need the sidecar path (SPIRE identities, the sidecars' XFCC sanitising; ADR-0009), which the $MESH_PATH path does not provide"
+  fi
   # The guard, when a participant zone file opts in; "guard" as values file means the zone file's
   # guard.values (merged_values).
   if [ "$ROLE" = participant ] && [ "$(zone_fact guard.install)" = true ]; then
@@ -591,7 +601,8 @@ PY
 # LoadBalancer, the zones' egress addresses.
 telemetry_facts() {
   local want=" $* " r s include=false
-  # The admission release alone publishes no telemetry path (IONOS can take it before its entry).
+  # The admission release alone publishes no telemetry path (IONOS can take it before its entry, from
+  # the operator's copy of its zone file or with ZONE_OVERLAY: the committed file lacks the API addresses).
   [ "$(admission_only "$@")" != admission-only ] || return 0
   if [ "$ROLE" = participant ]; then
     if [ $# -eq 0 ]; then
@@ -694,7 +705,8 @@ select_path() {
     # The ambient path, its umbrella `ztd` holding the planes and the backends' namespace (the
     # release the demonstrator cluster already holds, upgraded in place), then the backends.
     demonstrator/ambient) STEPS=("${AMBIENT_STEPS[@]}" "${DEMONSTRATOR_STEPS[@]:1}") ;;
-    demonstrator/*) STEPS=("${DEMONSTRATOR_STEPS[@]}") ;;
+    # A demonstrator without the ambient mesh runs none (a mode it does not take is refused by zone_mesh).
+    demonstrator/*) STEPS=("${DEMONSTRATOR_STEPS[@]}"); MESH_PATH=none ;;
   esac
   if [ "$MESH_PATH" = ambient ]; then
     ISTIO_SEL_VERSION=$ISTIO_AMBIENT_VERSION
@@ -723,6 +735,13 @@ sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum 
 # Python program, read from stdin, after the definitions below; its arguments follow the umbrella's
 # values file and the zone file, which the program finds as UMBRELLA and ZONE.
 UMBRELLA_VALUES=$REPO/deployment/helm/ztd/values.yaml
+# zone_label: the zone file as the facts' messages name it - empty (the zone file's own path) without
+# an overlay or an install-time file, otherwise the zone file and what was layered over it.
+zone_label() {
+  if [ -n "${ZONE_OVERLAY:-}" ]; then printf '%s' "$ZONE_LABEL${ZONE_EXTRA:+ + install-time values $ZONE_EXTRA}"
+  elif [ -n "$ZONE_EXTRA" ]; then printf '%s' "$ZONE_FILE + install-time values $ZONE_EXTRA"
+  fi
+}
 zone_py() {
   { cat <<'PY'
 import os, sys, yaml
@@ -745,7 +764,7 @@ def fact(doc, key):
         doc = doc.get(k) if isinstance(doc, dict) else None
     return doc
 PY
-    cat; } | ZONE_LABEL=${ZONE_EXTRA:+$ZONE_FILE + install-time values $ZONE_EXTRA} python3 - "$UMBRELLA_VALUES" "$ZONE_VALUES" "$@"
+    cat; } | ZONE_LABEL=$(zone_label) python3 - "$UMBRELLA_VALUES" "$ZONE_VALUES" "$@"
 }
 
 # zone_fact <key>: one fact of the zone document, empty when absent; booleans print as true/false.
