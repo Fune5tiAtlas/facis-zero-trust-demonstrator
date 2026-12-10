@@ -4,8 +4,9 @@ Run of 2026-12-10, 11:44 to 13:31 UTC, on a Linux host (x86_64, 6 CPUs, 11 GiB m
 `kindest/node` v1.35.8, kubectl 1.37.1, Helm 4.3.0, Docker 29.8.2, cilium-cli 0.20.1; Go 1.27.0 in the
 `golang:1.27.0` container, called through a `go` wrapper on `PATH` that runs it offline with the
 module cache read-only, since Go is not installed on the host), from a clean checkout of commit
-`b65e45fe` (`git status --porcelain` empty). Every step below ran from that commit with the tree clean:
-each step's first line says so (`commit b65e45fe0e3274f820cec53f0d73bfeae100853d, dirty: 0 path(s)`).
+`b65e45fe` (`git status --porcelain` empty). Setup, steps, retry and mcd each say so in their first
+line (`commit b65e45fe0e3274f820cec53f0d73bfeae100853d, dirty: 0 path(s)`); the output of preflight and
+of teardown carries no such line.
 
 `scripts/scenario-tamper/gateway-pool-kind.sh` measures what the zone window's runbook writes for the
 tamper scenario's probe from S6 on ([The zone window](../../environments/zone-window.md#the-tamper-probes-caller-from-s6)):
@@ -22,7 +23,7 @@ check: it records what happened and passes or fails nothing.
 | Cycles 1 to 3, steps 4b and 4a | `gateway-pool-kind.sh steps` | 12:57:51 to 13:11:56 | exit 0 (`steps/`) |
 | Step 5: the probe retried with a cap | `gateway-pool-kind.sh retry` | 13:12:20 to 13:19:33 | exit 0 (`steps/5-retry/`) |
 | Step 4c: `egress.peer.maxConnectionDuration` 1m | `gateway-pool-kind.sh mcd` | 13:20:33 to 13:29:36 | exit 0; the release's values given back, rendered `840s` as before (`steps/4c-max-connection-duration/`) |
-| Teardown | `gateway-pool-kind.sh teardown` | 13:30:24 to 13:30:49 | exit 0: the four node containers, the registry and the seven images the run made, by ID (`terminal-teardown.txt`) |
+| Teardown | `gateway-pool-kind.sh teardown` | the time after it: 13:30:49 (its start is not in the raw output) | exit 0: `terminal-teardown.txt` holds five container IDs (the IDs `docker rm` printed; by the script, the node containers of the two clusters and the registry, which the file does not name), `teardown exit 0` and the time. Which images were removed is not in the raw output (`docker rmi`'s output went to `/dev/null`) |
 
 Reproduce (a fresh `--out` outside the repository, from a shell without `GATEWAY_POOL_KIND_CLEARED`,
 exported functions, `DOCKER_HOST`, `DOCKER_CONTEXT` or proxy variables):
@@ -40,7 +41,7 @@ scripts/scenario-tamper/gateway-pool-kind.sh teardown --out <run>
 
 | Part | In this run | On the zones |
 |---|---|---|
-| Zones | two kind clusters, `ztd-atls-a` and `ztd-atls-b`, each one control plane and one worker, Cilium 1.20.2, the composition of `scripts/verify-connector-channel` | the participant zones |
+| Zones | two kind clusters, `ztd-atls-a` and `ztd-atls-b`, each one control plane and one worker, Cilium 1.20.2 (`CILIUM_CHART_VERSION` of `scripts/tools/pins.env` at `b65e45fe`, the version `scripts/verify-atls-gateway/verify.sh` installs; not in the raw output), the composition of `scripts/verify-connector-channel` | the participant zones |
 | Caller | `ztd-caller` from `probe-caller.yaml`, in the mesh, named in the zone gateways' `egress.callers` by the composition | the same manifest, named in zone A's zone gateway's list at S6 |
 | Zone gateway | `ztd-connector-gateway` in the channel mode, one replica, Envoy `--concurrency 2`, `max_connection_duration: 840s` (`setup/ztd-connector-gateway-envoy.yaml`) | the same chart |
 | Zone B's answer | the stand-in Participant behind zone B's entry, on the path `/echo` | the Participant; its answer to `/echo` is not stated |
@@ -152,7 +153,7 @@ landed on a worker whose pool held no channel and opened one, refused under the 
 `503`s of R2, and its second try) or accepted under the restored one (R3's fourth try). The probe
 does not choose where a try lands.
 
-### Step 4c: `egress.peer.maxConnectionDuration` 1m, no restart after the upgrade's own (`steps/4c-max-connection-duration/`)
+### Step 4c: `egress.peer.maxConnectionDuration` 1m, no restart of the listed zone gateway while the setting was in force but the upgrade's own (`steps/4c-max-connection-duration/`)
 
 - The release upgraded over its own values with the setting: `rendered max_connection_duration: 60s`
   (before: `840s`), the zone gateway restarted once to take it.
@@ -169,8 +170,9 @@ does not choose where a try lands.
   result opened a channel. The time from the result to the first refusal was 0 s here because the
   tamper itself (13:27:56 to 13:28:16) and the unlisted zone gateway's restart before it took longer
   than the 60 s.
-- The restore, its probes through the unlisted zone gateway: exit 0; the release's values given back:
-  `rendered max_connection_duration: 840s; the same as before: yes`.
+- The restore, its probes through the unlisted zone gateway: exit 0; the release's values given back,
+  then the listed zone gateway restarted once more so that the old value is in force (13:29:21.389 to
+  13:29:35.822): `rendered max_connection_duration: 840s; the same as before: yes`.
 
 ### Against what the code reading expected
 
@@ -236,7 +238,14 @@ On kind, with this composition and these stand-ins, on the path `/echo`:
   minute after the first read less 5 s, fell 5 s before a read.
 - The script's header at `b65e45fe` says step 4c makes no restart of the listed zone gateway after
   its upgrade (corrected in a later commit); it restarts it once, right after the upgrade, so that the
-  new value is in force, and not afterwards.
+  new value is in force, and not again while the setting is in force; once more after the values are
+  given back (13:29:21.389 to 13:29:35.822, `steps/4c-max-connection-duration/summary.txt`).
+- The script at the head of the branch differs from `b65e45fe` in its comments and, since this run, in
+  two pieces of code: teardown's proof of what the run made (the registry bounded by the run's logs on
+  both sides; images matched by the exact references the run makes, and an image whose ownership is not
+  proven left and printed rather than removed) and `with_ts`, which now counts and reports the log lines
+  it cannot parse. This run's teardown and records ran with `b65e45fe`'s versions; the changed code did
+  not run here.
 
 ## Files
 
