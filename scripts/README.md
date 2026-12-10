@@ -229,9 +229,15 @@ the newest migration is reverted, and ready again after an upgrade whose hook ap
 secret in no record; a registration the policy refuses, exit 1 with its specific error; exactly the
 two `registration.*` rows in `audit_event` and the two IF-01 events on the connector's stdout,
 correlated with the two requests; no secret, token or header in any record; the pod as its own
-ServiceAccount with the identity label and no restart; a clean drain; and an uninstall that leaves
-the schema in place. Records and the verdict go to `--out` (default the git-ignored
-`.dev/connector-evidence/`). Needs docker, helm, kind, kubectl, curl and jq, and the pinned Istio CRDs
+ServiceAccount with the identity label and no restart; PostgreSQL scaled to zero, then OpenBao cut
+off (its Service's selector pointed at no pod, the connections already open dropped, and the
+selector restored exactly), each after the start: `/readyz` 503 naming the dependency, a token
+request from a client pod refused (401 `invalid_client` without PostgreSQL, 500 `server_error`
+without OpenBao), `connector register` refused at its registrar token, no token and no client row
+written, and the same pod ready again without a restart and issuing a token once the dependency is
+back; a clean drain; and an uninstall that leaves the schema in place. Records and the verdict go to
+`--out` (default the git-ignored `.dev/connector-evidence/`). Needs docker, helm, kind, kubectl,
+curl, jq and openssl, and the pinned Istio CRDs
 for the chart's PeerAuthentication (`BIN=`'s `istio-crds/`, or fetched); `BIN=` as above. The
 `Connector` workflow runs it on every change to the connector, its image, either chart, the proof
 or the pinned images. Design: [Connector service](../docs/connector.md).

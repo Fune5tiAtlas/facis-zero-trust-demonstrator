@@ -197,6 +197,19 @@ incomplete, because the demonstrator's claim is about what it refuses.
 
 A pair written `ZT-46/ZT-81` is one shared execution (one scenario, both rows).
 
+### Fail-secure behaviour (ZT-52)
+
+ZT-52 is one Annex scenario for every control-plane component its criterion names: the Policy
+Engine, TRAIN, SPIRE and OCM, each with access denied and the failure detected and alerted within
+30 seconds. A row is decided as a whole, so the scenario stays pending until each component has both:
+
+| Component | Access denied | Detected and alerted within 30 s |
+|---|---|---|
+| Policy Engine (with the guard's key set and token store) | `TestGuardFailsClosedPerDependency` (`services/token-store/internal/server`): `503 POL-PDP-UNAVAILABLE` from the real guard ([Fail-closed behaviour](fail-closed.md)); on kind, `scripts/verify-guard-catalogue` (`pdp-down`, and `tsa-down` with `--tsa`) | in the same test, in a Prometheus that scrapes the guard directly; the demonstrator's Prometheus does not load the guard's rules (`deployment/helm/guard/README.md`, "Dependencies") |
+| TRAIN | ZT-18's proof: an unavailable trust list refuses the peer `503 CHAN-TRUST-UNREACHABLE` | not wired: the resolution probe of [TRAIN DNS](train-dns.md#how-a-failure-stays-quiet-and-the-alert-that-does-not-let-it) is specified only |
+| SPIRE | not exercised | the SPIRE alerts, measured on a cluster by `scripts/verify-observability/verify.sh` |
+| OCM (the status list and the verification service) | `scripts/verify-scenario-hooks`, on kind: with the status list away (its cache expired), then the verification service, its PostgreSQL or its OpenBao away, the acquisition is not activated and the resource is not reached (and, for the verification service, the connector issues no token) | the status list: `revocation-endpoint-alerts` of `scripts/verify-observability/verify.sh`; the verification service: not wired |
+
 ## The deployment-lifecycle pack
 
 `features/js/lifecycle.feature` covers TDR-BDD-01..04: deploy, invalid parameters (three

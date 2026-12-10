@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -268,14 +269,19 @@ type running struct {
 	addr, opsAddr string
 	out, errOut   *syncBuffer
 	exit          chan int
-	sawDraining   bool // /readyz answered draining after the signal
+	returned      atomic.Bool // run has returned, whether or not its exit code was read
+	sawDraining   bool        // /readyz answered draining after the signal
 }
 
 // start runs serve in the background and waits for it to report its listeners.
 func start(t *testing.T, args []string) *running {
 	t.Helper()
 	r := &running{out: &syncBuffer{}, errOut: &syncBuffer{}, exit: make(chan int, 1)}
-	go func() { r.exit <- run(args, r.out, r.errOut) }()
+	go func() {
+		code := run(args, r.out, r.errOut)
+		r.returned.Store(true)
+		r.exit <- code
+	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for r.opsAddr == "" && time.Now().Before(deadline) {
 		for _, line := range strings.Split(r.out.String(), "\n") {

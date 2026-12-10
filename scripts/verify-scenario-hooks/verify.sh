@@ -10,7 +10,7 @@
 #
 #   scripts/verify-scenario-hooks/verify.sh [--out DIR]   default .dev/scenario-hooks (git-ignored)
 #
-# Four groups, each line PASS or FAIL in verdict.txt; a FAIL fails the script:
+# Five groups, each line PASS or FAIL in verdict.txt; a FAIL fails the script:
 #   1 revoke   read-status 0, publish-status 1, read-status 1, the real cache wait, retire, the probe
 #              answers "revoked", the explicit acquisition is refused CRED-OUTCOME-NOT-VERIFIED with
 #              cause CRED-REVOKED, and nothing reached the resource
@@ -21,6 +21,9 @@
 #              identity's status-list PUT and token-store retire and acquire 403; a replayed request id
 #              answered from the ledger; an older generation 409
 #   4 closed   the status list gone: the acquisition is refused, the resource not reached
+#   5 verifier the verification service gone, its PostgreSQL gone, its OpenBao cut off: each time the
+#              acquisition fails ACQ-OUTCOME-UNAVAILABLE, the connector issues nothing, the resource is
+#              not reached; restored, one acquisition activates again
 #
 # Needs docker, go, helm, kind, kubectl, curl, jq, openssl, python3 with PyYAML, bash 4+.
 # KEEP=1 leaves the cluster running.
@@ -80,14 +83,19 @@ export KUBECONFIG="$work/kubeconfig"
 cluster_owned=false
 registry_owned=false
 pf_pid=""
+undo=""   # the function that ends the outage in force, if any; the EXIT trap runs it too
 
 failures=0
 pass() { echo "PASS  $*" | tee -a "$out/verdict.txt"; }
 fail() { echo "FAIL  $*" | tee -a "$out/verdict.txt"; failures=$((failures + 1)); }
+# note: a behaviour found and recorded, not judged; it counts as neither a pass nor a failure.
+note() { echo "NOTE  $*" | tee -a "$out/verdict.txt"; }
 step() { echo; echo "== $*"; }
 # shellcheck disable=SC2329 # invoked by the EXIT trap
 cleanup() {
   [ -z "$pf_pid" ] || kill "$pf_pid" 2>/dev/null || true
+  # The outage in force is ended on a cluster that stays: kept, or not this run's own.
+  if [ -n "$undo" ] && { [ -n "${KEEP:-}" ] || [ "$cluster_owned" != true ]; }; then "$undo" >/dev/null 2>&1 || true; fi
   if [ -n "${KEEP:-}" ]; then echo "kept: cluster $cluster, KUBECONFIG=$KUBECONFIG"; return; fi
   if [ "$cluster_owned" = true ]; then kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; fi
   if [ "$registry_owned" = true ]; then docker rm -f "$reg_name" >/dev/null 2>&1 || true; fi
@@ -159,6 +167,7 @@ scoped_token() {
 # caps TOKEN PATH: the token's capabilities on PATH, sorted, comma-separated ("deny" when none).
 caps() { bao token capabilities "$1" "$2" </dev/null | tr -d '[] ' | tr ',' '\n' | sort | paste -sd, -; }
 pg_data() { kubectl -n "$data" exec deploy/ztd-postgres -c postgres -- psql -U postgres -d "${2:-postgres}" -Atc "$1"; }
+pg_mgmt() { kubectl -n "$mgmt" exec deploy/verification-postgres -c postgres -- psql -U postgres -d verification -Atc "$1"; }
 wait_until() {
   local deadline=$(( $(date +%s) + $1 ))
   shift
@@ -251,7 +260,22 @@ spec:
 ---
 EOF
 }
-postgres() { # postgres NAME LABEL
+# postgres NAME LABEL [CLAIM]: with CLAIM the data lives on that PersistentVolumeClaim, so the
+# database is stopped and brought back, not wiped, when the Deployment is scaled to zero and back.
+postgres() {
+  local pgdata="" mounts="" volumes=""
+  if [ -n "${3-}" ]; then
+    cat <<EOF
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: $3}
+spec: {accessModes: [ReadWriteOnce], resources: {requests: {storage: 1Gi}}}
+---
+EOF
+    pgdata=", {name: PGDATA, value: /var/lib/postgresql/data/pgdata}"
+    mounts="          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]"
+    volumes="      volumes: [{name: data, persistentVolumeClaim: {claimName: $3}}]"
+  fi
   cat <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -266,8 +290,10 @@ spec:
       containers:
         - name: postgres
           image: "$POSTGRES_IMAGE"
-          env: [{name: POSTGRES_PASSWORD, value: verify}]
+          env: [{name: POSTGRES_PASSWORD, value: verify}$pgdata]
           readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}, periodSeconds: 2}
+$mounts
+$volumes
 ---
 apiVersion: v1
 kind: Service
@@ -282,7 +308,8 @@ EOF
   postgres ztd-postgres ztd-postgres
 } > "$work/data.yaml"
 {
-  postgres verification-postgres verification-postgres
+  # The verifier's PostgreSQL is stopped in group 5 and must come back with its database and table.
+  postgres verification-postgres verification-postgres verification-postgres-data
   cat <<EOF
 apiVersion: apps/v1
 kind: Deployment
@@ -307,6 +334,13 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: {name: ztd-openbao}
+spec: {selector: {app.kubernetes.io/name: openbao}, ports: [{name: http, port: 8200}]}
+---
+# The verification service's own name for the same OpenBao: group 5 cuts the verifier off by this
+# Service alone, while the token store, the connector and the status list keep reaching ztd-openbao.
+apiVersion: v1
+kind: Service
+metadata: {name: verification-openbao}
 spec: {selector: {app.kubernetes.io/name: openbao}, ports: [{name: http, port: 8200}]}
 EOF
 } > "$work/mgmt.yaml"
@@ -380,7 +414,7 @@ verifier_token=$(scoped_token verification-service) && [ -n "$verifier_token" ] 
 kubectl -n "$mgmt" create secret generic verification-service-openbao --from-literal=openbao-token="$verifier_token" >/dev/null
 # shellcheck disable=SC2046
 if helm install ztd-verification-service deployment/helm/verification-service -n "$mgmt" -f "$work/render/ztd-verification-service.values.yaml" \
-  $(img verification-service) --set issuer="$vs_issuer" \
+  $(img verification-service) --set issuer="$vs_issuer" --set openbao.address="http://verification-openbao.$mgmt.svc:8200" \
   --set-json "callers=[\"$(id "$data" ztd-token-store)\",\"$(id "$data" scenario-hooks)\"]" \
   --wait --timeout 5m > "$out/verification-service-install.txt" 2>&1; then
   pass "the verification service is ready (its outcome key in transit, the FIXTURE trust list loaded)"
@@ -834,8 +868,200 @@ else
   fail "status-list upgrade back to key version 1: $(tail -3 "$work/upgrade-v1.txt")"
 fi
 
+step "5 Fail closed without the verification service, its PostgreSQL or its OpenBao"
+# An acquisition that gets no signed outcome is not a refusal: the store fails it
+# ACQ-OUTCOME-UNAVAILABLE ("outcome source failed", services/token-store/internal/acquire/acquire.go),
+# audits it upstream.failed and answers /internal/acquire 503 "failed"
+# (services/token-store/internal/server/acquire.go). The runner's acquire-route takes an activation
+# or a refusal only, so the step fails 502 HOOK-STEP-FAILED naming that 503. The mesh may retry the
+# store's 503, so the store may audit the attempt more than once: every such row must carry that code.
+# Each outage begins with the route's live token retired, so only a new acquisition can answer, and
+# is ended before the next row, by the EXIT trap too should the run stop inside it.
+#
+# db_now: the data plane PostgreSQL's clock, from which the connector's rows are counted; ERR when
+# it cannot be read.
+db_now() { pg_data "SELECT now()" connector 2>/dev/null | grep -E '^[0-9]{4}-' || echo ERR; }
+# connector_issued SINCE: the access tokens the connector issued to the store's route and the
+# outcomes it consumed for it since SINCE, "tokens outcomes". Both tables keep the client id
+# (services/token-store/internal/schema/migrations, which the connector's database runs). ERR when
+# the read fails, so a failed read never passes as "nothing issued".
+connector_issued() {
+  [ "$1" != ERR ] && [[ "$route_id" =~ ^[A-Za-z0-9._:-]+$ ]] || { echo ERR; return; }
+  pg_data "SELECT (SELECT count(*) FROM oauth2_token WHERE client_id = '$route_id' AND requested_at >= '$1') || ' ' ||
+    (SELECT count(*) FROM verified_outcome WHERE client_id = '$route_id' AND received_at >= '$1')" connector 2>/dev/null \
+    | grep -E '^[0-9]+ [0-9]+$' || echo ERR
+}
+store_audit_mark() { pg_data "SELECT coalesce(max(event_id), 0) FROM audit_event" tokenstore 2>/dev/null | grep -E '^[0-9]+$' || echo ERR; }
+# store_acquisitions MARK: the store's acquisition audit rows after MARK (an acquisition's outcome,
+# not the sweep's or a successful renewal's rows) as distinct "kind reason"
+# pairs, comma-separated; empty when there is none, ERR when they cannot be read.
+store_acquisitions() {
+  local rows
+  [ "$1" != ERR ] || { echo ERR; return; }
+  rows=$(pg_data "SELECT kind || ' ' || coalesce(reason_code, '-') FROM audit_event WHERE event_id > $1 AND kind IN ('upstream.acquired', 'upstream.failed', 'upstream.refused')" tokenstore 2>/dev/null) \
+    || { echo ERR; return; }
+  printf '%s\n' "$rows" | grep . | sort -u | paste -sd, - || true
+}
+signer_failures() { pg_mgmt "SELECT count(*) FROM verification_request WHERE detail = 'signer-failed'" 2>/dev/null | grep -E '^[0-9]+$' || echo ERR; }
+# endpoints_of SERVICE: the pods behind a Service of $mgmt, from its EndpointSlices.
+endpoints_of() {
+  kubectl -n "$mgmt" get endpointslices -l "kubernetes.io/service-name=$1" -o jsonpath='{range .items[*].endpoints[*]}{.targetRef.name}{" "}{end}'
+}
+# shellcheck disable=SC2329 # invoked through wait_until
+no_endpoints() { local e; e=$(endpoints_of "$1") && [ -z "${e// /}" ]; }
+has_endpoints() { local e; e=$(endpoints_of "$1") && [ -n "${e// /}" ]; }
+# shellcheck disable=SC2329 # invoked through wait_until
+# ready_endpoints SERVICE: a pod behind SERVICE is ready in its EndpointSlices (a slice also lists
+# the pods that are not).
+ready_endpoints() {
+  local e
+  e=$(kubectl -n "$mgmt" get endpointslices -l "kubernetes.io/service-name=$1" \
+    -o jsonpath='{range .items[*].endpoints[?(@.conditions.ready==true)]}{.targetRef.name}{" "}{end}') && [ -n "${e// /}" ]
+}
+# closed LABEL ID MARK SINCE BEFORE: the acquisition attempted during an outage fails closed.
+closed() {
+  local label=$1 code got issued
+  code=$(hook acquire-route "$2" 5)
+  if [ "$code" = 502 ] && [ "$(jq -r .error.code "$work/answer.json")" = HOOK-STEP-FAILED ] && grep -q 'answered 503' "$work/answer.json"; then
+    pass "$label: the acquisition is not activated: the runner's step fails 502 HOOK-STEP-FAILED on the store's 503"
+  else
+    fail "$label: acquire-route $code $(tr -d '\n' < "$work/answer.json" 2>/dev/null | head -c 300)"
+  fi
+  got=$(store_acquisitions "$3")
+  if [ "$got" = "upstream.failed ACQ-OUTCOME-UNAVAILABLE" ]; then
+    pass "$label: the store audited the attempt upstream.failed ACQ-OUTCOME-UNAVAILABLE and nothing else"
+  else
+    fail "$label: the store's acquisition audit rows are '$got', want upstream.failed ACQ-OUTCOME-UNAVAILABLE only"
+  fi
+  issued=$(connector_issued "$4")
+  if [ "$issued" = "0 0" ]; then
+    pass "$label: the connector issued no token to the route and consumed no outcome for it"
+  else
+    fail "$label: the connector's tokens and outcomes for the route since the outage began: $issued, want 0 0"
+  fi
+  if unchanged "$5"; then pass "$label: the resource was not reached ($5 records before and after)"; else fail "$label: resource records $5 -> $(resource_requests)"; fi
+}
+# recovered LABEL ID SINCE: restored, one acquisition activates, and the connector's rows for the
+# route move by exactly that token and its outcome: the count the outage left at 0 0 is live.
+recovered() {
+  local issued
+  expect "$1: acquire-route activated again" 200 '{"outcome":"activated"}' acquire-route "$2" 5
+  issued=$(connector_issued "$3")
+  if [ "$issued" = "1 1" ]; then
+    pass "$1: the connector issued that one token and consumed its outcome (0 0 -> 1 1)"
+  else
+    fail "$1: the connector's tokens and outcomes for the route after the restore: $issued, want 1 1"
+  fi
+}
+
+# The verification service scaled to zero.
+verifier_back() {
+  kubectl -n "$mgmt" scale deploy/verification-service --replicas=1 >/dev/null &&
+    kubectl -n "$mgmt" rollout status deploy/verification-service --timeout=180s >/dev/null 2>&1
+}
+expect "retire before the verification-service checks" 200 true retire-fixture-token v0 5 '"participant-reader"'
+mark=$(store_audit_mark); since=$(db_now); before=$(resource_requests)
+undo=verifier_back
+kubectl -n "$mgmt" scale deploy/verification-service --replicas=0 >/dev/null
+if kubectl -n "$mgmt" wait --for=delete pod -l app.kubernetes.io/name=verification-service --timeout=120s >/dev/null 2>&1; then
+  pass "the verification service is scaled to zero"
+else
+  fail "the verification service's pods did not go away"
+fi
+closed "verification service gone" v1 "$mark" "$since" "$before"
+if verifier_back; then pass "the verification service is back and ready"; else fail "the verification service did not come back ready"; fi
+undo=""
+# The store's sidecar learns the new pod from the mesh a moment after it is Ready.
+wait_until 60 ready_endpoints verification-service || true
+sleep 5
+recovered "verification service back" v2 "$since"
+
+# Its PostgreSQL scaled to zero. The service then leaves Ready, so the mesh holds no endpoint for it
+# and the store's call fails as in the row above; the service's own 503 without its database is
+# shown by scripts/verify-verification-service.
+verifier_postgres_back() {
+  kubectl -n "$mgmt" scale deploy/verification-postgres --replicas=1 >/dev/null &&
+    kubectl -n "$mgmt" rollout status deploy/verification-postgres --timeout=180s >/dev/null 2>&1 &&
+    kubectl -n "$mgmt" wait --for=condition=Ready pod -l app.kubernetes.io/name=verification-service --timeout=180s >/dev/null 2>&1
+}
+# verifier_pods: each verification-service pod with its server container's restart count.
+verifier_pods() {
+  kubectl -n "$mgmt" get pod -l app.kubernetes.io/name=verification-service \
+    -o jsonpath='{range .items[*]}{.metadata.name}={.status.containerStatuses[?(@.name=="server")].restartCount} {end}'
+}
+expect "retire before the verifier's PostgreSQL checks" 200 true retire-fixture-token v3 5 '"participant-reader"'
+mark=$(store_audit_mark); since=$(db_now); before=$(resource_requests); pods_before=$(verifier_pods) || true
+undo=verifier_postgres_back
+kubectl -n "$mgmt" scale deploy/verification-postgres --replicas=0 >/dev/null
+if kubectl -n "$mgmt" wait --for=delete pod -l app.kubernetes.io/name=verification-postgres --timeout=120s >/dev/null 2>&1 &&
+  kubectl -n "$mgmt" wait --for=condition=Ready=false pod -l app.kubernetes.io/name=verification-service --timeout=120s >/dev/null 2>&1; then
+  pass "the verifier's PostgreSQL is scaled to zero and the verification service has left Ready"
+else
+  fail "the verifier's PostgreSQL did not go away, or the verification service stayed Ready without it"
+fi
+closed "verifier's PostgreSQL gone" v4 "$mark" "$since" "$before"
+if verifier_postgres_back && [ -n "$pods_before" ] && [ "$(verifier_pods)" = "$pods_before" ]; then
+  pass "the verifier's PostgreSQL is back on its volume and the same verification-service pod is ready again, not restarted ($pods_before)"
+else
+  fail "the verifier's PostgreSQL or the verification service did not come back ready, or the pod changed ($pods_before -> $(verifier_pods 2>&1))"
+fi
+undo=""
+wait_until 60 ready_endpoints verification-service || true
+sleep 5   # the mesh's push of the endpoint back, as above
+recovered "verifier's PostgreSQL back" v5 "$since"
+
+# Its OpenBao cut off: the verifier's own Service selects no pod, then its own selector again. A
+# partition, not a stop, as scripts/verify-token-store-failures does it: the dev-mode server keeps
+# the outcome key. The service opens the request and judges the presentation; signing the outcome
+# fails, which the service answers 500 and records signer-failed (services/verification-service/server.go).
+vs_bao_selector=$(kubectl -n "$mgmt" get service verification-openbao -o json | jq -cS .spec.selector)
+[ "$(jq -r type <<<"$vs_bao_selector")" = object ] || { fail "the verifier's OpenBao Service has no selector to restore"; exit 1; }
+verifier_openbao_back() {
+  kubectl -n "$mgmt" patch service verification-openbao --type=json \
+    -p "[{\"op\":\"replace\",\"path\":\"/spec/selector\",\"value\":$vs_bao_selector}]" >/dev/null
+}
+expect "retire before the verifier's OpenBao checks" 200 true retire-fixture-token v6 5 '"participant-reader"'
+mark=$(store_audit_mark); since=$(db_now); before=$(resource_requests); unsigned=$(signer_failures)
+undo=verifier_openbao_back
+kubectl -n "$mgmt" patch service verification-openbao --type=json \
+  -p '[{"op":"replace","path":"/spec/selector","value":{"app.kubernetes.io/name":"nobody"}}]' >/dev/null
+if wait_until 60 no_endpoints verification-openbao && has_endpoints ztd-openbao; then
+  pass "the verifier's OpenBao Service selects no pod; ztd-openbao, the other workloads' Service, still has its endpoint"
+else
+  fail "the verifier's OpenBao Service still has endpoints: $(endpoints_of verification-openbao 2>&1)"
+fi
+sleep 5   # the mesh's push of the empty endpoint set to the verifier's sidecar
+closed "verifier's OpenBao cut off" v7 "$mark" "$since" "$before"
+after=$(signer_failures)
+if [ "$unsigned" != ERR ] && [ "$after" != ERR ] && [ "$after" -gt "$unsigned" ]; then
+  pass "verifier's OpenBao cut off: the verification service recorded the presentation it could not sign, signer-failed ($unsigned -> $after)"
+else
+  fail "verifier's OpenBao cut off: signer-failed records $unsigned -> $after"
+fi
+sleep 10   # two more of the readiness probe's 5 s periods with OpenBao cut off
+if ready=$(kubectl -n "$mgmt" get pod -l app.kubernetes.io/name=verification-service \
+  -o jsonpath='{.items[*].status.conditions[?(@.type=="Ready")].status}' 2>/dev/null) && [ -n "$ready" ]; then
+  # Recorded, not judged: /readyz asks the trust set and PostgreSQL only
+  # (services/verification-service/main.go), and docs/verification-service.md says the pod stays Ready.
+  note "found behaviour, recorded: with its OpenBao cut off the verification service's Ready condition is $ready (its readiness does not ask OpenBao)"
+else
+  fail "verifier's OpenBao cut off: the verification service's Ready condition could not be read"
+fi
+verifier_openbao_back
+undo=""
+if [ "$(kubectl -n "$mgmt" get service verification-openbao -o json | jq -cS .spec.selector)" = "$vs_bao_selector" ] &&
+  wait_until 60 has_endpoints verification-openbao; then
+  pass "the verifier's OpenBao Service has exactly its own selector again ($vs_bao_selector) and an endpoint"
+else
+  fail "the verifier's OpenBao Service was not restored: selector $(kubectl -n "$mgmt" get service verification-openbao -o jsonpath='{.spec.selector}' 2>&1)"
+fi
+sleep 5   # the mesh's push of the endpoint back
+recovered "verifier's OpenBao back" v8 "$since"
+
 step "Records"
 pg_data "SELECT request_id, step, generation, operator, state, status FROM hook_request ORDER BY created_at" hooks > "$out/hook_request.txt" 2>&1 || true
+pg_data "SELECT event_id, at, kind, reason_code FROM audit_event WHERE kind LIKE 'upstream.%' ORDER BY event_id" tokenstore > "$out/store_acquisitions.txt" 2>&1 || true
+pg_mgmt "SELECT request_id, created_at, consumed_at IS NOT NULL, status, reason_code, detail FROM verification_request ORDER BY created_at" > "$out/verification_request.txt" 2>&1 || true
 for i in "${images[@]}"; do printf '%s %s\n' "$i" "${digest[$i]}"; done > "$out/images.txt"
 jq -Rn --arg commit "$(git rev-parse HEAD)" --argjson dirty "$dirty" \
   --arg kind "$KIND_NODE_IMAGE" --arg istio "$istio_version" --arg pg "$POSTGRES_IMAGE" --arg bao "$OPENBAO_IMAGE" \
