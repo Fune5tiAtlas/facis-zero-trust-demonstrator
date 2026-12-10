@@ -17,9 +17,11 @@
 # this file is not applied there: the probe's request goes through the zone gateway, from a workload
 # that gateway admits (README.md beside this file, "Not done here").
 #
-# From S6 on, the zone window applies it on zone A as a caller of zone A's zone gateway
-# (deployment/helm/connector-gateway, egress.callers; docs/environments/zone-window.md, "The tamper
-# probe's caller, from S6"), never of the attested egress, with TAMPER_PROBE_URL the zone gateway's.
+# Zone A from S6 is the exception, by the decision of 10 December 2026, to the sentence above and to
+# the opening lines' cluster and target: there the zone window applies it as a caller of zone A's zone
+# gateway (deployment/helm/connector-gateway, egress.callers; docs/environments/zone-window.md, "The
+# tamper probe's caller, from S6"), never of the attested egress, whose callers keep the zone gateway
+# alone, and the probe's curl goes to the zone gateway (TAMPER_PROBE_URL the zone gateway's).
 # On kind the composition also names it in the egress.callers of both zone gateways
 # (scripts/verify-connector-channel/kind.sh).
 #

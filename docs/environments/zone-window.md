@@ -17,7 +17,7 @@ decision for this window, not a statement of the repository, unless the sentence
 repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
 or, when read from one zone, "read from zone B on 9 December 2026" (with the UTC time, where one is
 given). Facts the project read from both zones on 10 December 2026, at about 15:25 UTC, read-only
-(`kubectl get` and `helm list`, no Secret read), are marked "read on the zones on 10 December 2026";
+(`kubectl get` and `helm list`, no Secret read by name: Helm reads its own release records), are marked "read on the zones on 10 December 2026";
 this page did not make that read, and the live reads it gives stay the rule on the day. What the
 team reported on 9 December 2026 is marked "the team's findings of 9 December 2026": what
 it read from the zones (at the UTC time given, where one is given), and also a local render, a
@@ -417,13 +417,26 @@ That is the reason for the narrower list. `zone-a.yaml` also says, of the verifi
 OpenBao role and key added on 9 December 2026, that "a change to the block stops the bootstrap until an
 administrator has applied it" and that "the next upgrade of ztd-openbao waits for that step, taken in
 zone A's window" (the comment on `openbaoKubernetesAuth`). The repository therefore places the step in
-zone A's window. The order is the upgrade first: the upgrade of `ztd-openbao` runs, and its bootstrap
-Job stops with "the Kubernetes auth configuration is not applied to this store"; an administrator then
-applies the bodies of the ConfigMap `ztd-openbao-bootstrap-kubernetes-auth` that the release renders, and
-writes the hash the failed Job names into the Secret's `kubernetes-auth` key, once all of it is applied
-([Kubernetes auth](../secrets.md#kubernetes-auth), "A store configured earlier";
-[Verification service, Zone A](../verification-service.md#zone-a), "OpenBao"). This page does not include that upgrade or that step; who runs the step, and where in this
-window, is not stated in the repository.
+zone A's window. The order is the upgrade first: the upgrade of `ztd-openbao` runs, its bootstrap
+Job exits with "the Kubernetes auth configuration is not applied to this store" (`templates/_helpers.tpl`
+of `deployment/helm/ztd-openbao`, lines 467 and 468), and the upgrade fails: the zone installer waits
+for the Job (`wait-for-jobs`, `scripts/install-zone/install.sh`, line 277) and deploys through
+`scripts/lifecycle.sh`, which rolls a failed upgrade back (`--rollback-on-failure`, lines 42 and 221
+to 227). The administrator's step comes next: [Kubernetes auth](../secrets.md#kubernetes-auth), "A
+store configured earlier", has an administrator apply the bodies of "the ConfigMap
+`ztd-openbao-bootstrap-kubernetes-auth` the release renders" and write "the hash the failed Job names"
+into the Secret's `kubernetes-auth` key, once all of it is applied
+([Verification service, Zone A](../verification-service.md#zone-a), "OpenBao"). Whether the failed
+Job and the new bodies are still on the zone after the rollback is not stated in the repository; both
+the bodies and the hash are in the offline render (`install.sh render ztd-openbao`), as the
+[token path's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller) shows ("What changed
+in the store's block"). The rollback leaves the release at its previous revision, so the new
+configuration reaches the release only through an upgrade run again after the step. The Job stops
+only while the hash recorded in the Secret differs from the rendered one (the same lines of
+`_helpers.tpl`; the chart's table, `templates/bootstrap.yaml`, lines 31 to 33); with the rendered hash
+recorded it goes on to the table's last row, `state=configured` (lines 34 and 35). This page does not
+include that upgrade or that step; who runs the step, and where in this window, is not stated in the
+repository.
 
 An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` while
 `roll-proxies.sh` waits, behind the README's check that the current context is the zone.
@@ -436,8 +449,12 @@ four constraints, `ztd-allowed-repositories` (one repository prefix, the project
 The labelled namespaces were `ztd-adm-001` and `ztd-adm-002` on zone A, and those two and `ztd-m3-b` on
 zone B. The proxies ran `docker.io/istio/proxyv2:1.31.4@sha256:04f0f4a8…`, 28 on zone A and 26 on zone
 B, and `ztd-m3-b`'s ran the project's `proxy-runtime` from `ghcr.io` under two digests (12 and 4
-pods). So on that day `docker.io/istio/proxyv2` ran only in namespaces the constraints do not select,
-and a 1.31.5 `proxyv2` injected in those namespaces is outside them as the 1.31.4 one is; in
+pods). The read gives no namespace for the 28 and 26 proxies. Its basis for the rest: the four
+constraints, `ztd-allowed-repositories` included, which admits only the project's prefix on
+`ghcr.io`, reported 0 violations, and `ztd-m3-b`'s proxies ran the `ghcr.io` `proxy-runtime`. What
+follows from that, as far as the constraints' report shows: on that day no pod of a labelled
+namespace was reported running `docker.io/istio/proxyv2`, and a 1.31.5 `proxyv2` injected where the
+1.31.4 one ran is outside the constraints as the 1.31.4 one is; in
 `ztd-m3-b`, which is labelled, the proxies run the image of `mesh.namespaceProxyImages.ztd-m3-b`, not
 `proxyv2` ([Zone B and `ztd-m3-b`](#zone-b-and-ztd-m3-b)). In a namespace that carries the label on the
 day, a pod restarted with `docker.io`'s `proxyv2` is refused by `ztd-allowed-repositories`, the zone
@@ -758,7 +775,7 @@ to, apart from the CA swap, which the decision of 9 December 2026 moves (see
 | S3 | zone A's `ztd-atls-gateway`, both roles, a first install; then Gate 1 | installed with the new channel CAs (decision of 9 December 2026) |
 | S4 | the A → B channel (A → B step 4) | as `osc.md` |
 | S5 | the prerequisites of the trust-list read, the CA swap among them | without the CA swap (decision of 9 December 2026) |
-| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md`; zone A's file of S6's values for the zone gateway also gives its whole `egress.callers` list, the kept list and `ztd-caller`, and `trustDomain: <the mesh's trust domain>` only in the fallback where the release's `trustDomain` is not the mesh's; read on the zones on 10 December 2026, the release ran under the mesh's, so the expected file has no `trustDomain` (command step 2 of [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)) |
+| S6 | the A → B cutover (A → B step 5); passes by A → B step 6 | as `osc.md`; zone A's file of S6's values for the zone gateway also gives its whole `egress.callers` list, the kept list and `ztd-caller`, and `trustDomain: <the mesh's trust domain>` only in the fallback where the release's `trustDomain` is not the mesh's; from the principal read on the zones on 10 December 2026 and the chart, which builds it from the release's `trustDomain` (as the precondition derives it), the release ran under the mesh's, so the expected file has no `trustDomain` (command step 2 of [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6)) |
 
 S7 and later are not part of this window.
 
@@ -914,9 +931,13 @@ exception: `ztd-caller` is never a row of the attested egress's `egress.callers`
 this answers the two points `scripts/scenario-tamper/README.md` leaves open ("Not done here"): which
 workload sends the request, and the zone gateway's pooled channel (the restart below). That README
 says, of a participant zone, that `probe-caller.yaml` "has no place" and "is not applied there", and
-that "Which workload sends the request is not settled"; this page applies it on zone A as a caller of
-the zone gateway, on the decision of 10 December 2026, reading those sentences as about the attested
-egress, whose callers the zone files hold to the zone gateway alone. That reading is this page's. Unlike the rest of this page, this section was checked
+that "Which workload sends the request is not settled"; the head of `probe-caller.yaml` says "Not on
+a participant zone". Both files now mark zone A from S6 as the exception to those sentences, by the
+decision of 10 December 2026 ("Zone A from S6 is the exception, by the decision of 10 December
+2026"): there the file is applied as a caller of the zone gateway, never of the attested egress, whose
+callers the zone files hold to the zone gateway alone, and the README says the workload is settled
+for zone A from S6, and only there. Those exception sentences were added after `3cb0609f`; the
+sentences they qualify are as at `3cb0609f`. Unlike the rest of this page, this section was checked
 against `1d1520ed`, and its statements of `scripts/scenario-tamper/` against `3cb0609f`, which
 outside `docs/` differs from `1d1520ed` only in the comments and prose of `README.md` and
 `probe-caller.yaml` there and of `scripts/verify-atls-gateway/train-tamper-by-hand.sh`:
@@ -1701,23 +1722,23 @@ A token issued by hand from zone A's store is not recorded in the repository. Th
 OpenBao owner with a periodic orphan token", for releases that are `install: false`; whether such a
 token, or any other, exists on the zone is the store owner's to say, not the repository's.
 
-**Commands, as far as the repository gives them.** From the checkout's root, with
-`EXPECTED_CLUSTER_UID` and `KUBE_CONTEXT=zerotrust-a` exported as for the rerun:
+**Commands, as far as the repository gives them.** The variant is not this page's procedure until it
+is decided, so its commands are named here, not laid out as steps to run. In the proposal's order, from
+the checkout's root, with `EXPECTED_CLUSTER_UID` and `KUBE_CONTEXT=zerotrust-a` exported as for the
+rerun, and `--values deployment/helm/values/token-path/zone-a` on each run of the script:
 
-```bash
-# (1) Destructive: the five releases, the schema hooks' leftovers and the Secrets and ConfigMaps the
-#     install labelled (install.sh, lines 1391 to 1451).
-scripts/install-token-path/install.sh uninstall --yes --values deployment/helm/values/token-path/zone-a
-# (2) Destructive: the slice's database (the claim outlives the release: helm.sh/resource-policy keep,
-#     deployment/helm/ztd-postgres/templates/postgres.yaml, line 20; install.sh, line 1452). The
-#     namespace is named: once provisioned, ztd-mgmt holds a claim of the same name (below).
-kubectl --context zerotrust-a -n ztd-data delete persistentvolumeclaim ztd-postgres
-# (3) Destructive: the store, by docs/secrets.md, Teardown, "The store alone" (not copied here).
-# (4) Read only, then writes: the slice from the candidate's values.
-scripts/install-token-path/install.sh preflight --values deployment/helm/values/token-path/zone-a
-scripts/install-token-path/install.sh install --values deployment/helm/values/token-path/zone-a
-# (5) Writes only its own run's objects: prove, as in the rerun's command above.
-```
+1. Destructive: `scripts/install-token-path/install.sh`'s command `uninstall` with `--yes`, which
+   removes the five releases, the schema hooks' leftovers and the Secrets and ConfigMaps the install
+   labelled (`install.sh`, lines 1391 to 1451).
+2. Destructive: the slice's database, the claim `ztd-postgres`, deleted by hand with the `kubectl
+   delete` the script prints for it (`install.sh`, lines 639 and 1452; the claim outlives the release:
+   `helm.sh/resource-policy: keep`, `deployment/helm/ztd-postgres/templates/postgres.yaml`, line 20),
+   with the context `zerotrust-a` and the namespace named, `-n ztd-data`: once provisioned, `ztd-mgmt`
+   holds a claim of the same name (below).
+3. Destructive: the store, by [Secrets, Teardown](../secrets.md#teardown), "The store alone" (not
+   copied here).
+4. Read only, then writes: the script's `preflight`, then its `install`, from the candidate's values.
+5. Writes only its own run's objects: `prove`, as in [the rerun's command](#the-token-paths-proof-on-zone-a-after-the-probes-caller).
 
 `uninstall` leaves the claim, `ztd-openbao` ("the two roles, the signing keys, the store's tokens under
 its key-value prefix") and `ztd-guard` (lines 1452 and 1453), objects under a release's label that are
@@ -1739,8 +1760,8 @@ to 1111). The guard's readiness asks the connector's key set and the token store
 - `uninstall --yes --dry-run` prints its plan and writes nothing on the cluster (no lock). It reads
   `kube-system`'s UID, the five releases' Helm records (Secrets of `ztd-data`) and the objects it would
   remove, the Secrets among them, fetched by name;
-- `preflight` writes nothing on the cluster and, with the slice installed, exits 1 by design (lines 629,
-  636 to 639: the releases, the objects and the claim exist). It fetches the Secret
+- `preflight` writes nothing on the cluster and, with the slice installed, exits 1 by design (lines 614,
+  629, 636 to 639: the releases, the objects and the claim exist). It fetches the Secret
   `ztd-mgmt/ztd-openbao-bootstrap`, which holds the unseal key, and `protected-resource-cloud-api`, for
   their key names; Helm records in `ztd-system`, `istio-system`, `ztd-mgmt` and `ztd-data`; the
   ClusterRoleBindings; the guard's and the mesh's ConfigMaps;
@@ -1764,8 +1785,8 @@ the slice is absent from its uninstall until `install` ends. The probe section's
 again, as for the rerun; nothing there has to be.
 
 **Effect on what follows.** The tamper scenario's three moments use zone B's store and zone A's zone
-gateway, which the variant does not touch: no conflict was found, so in the decided place it only
-delays moment 1 by its length. S9 ([Not stated in the repository](#not-stated-in-the-repository))
+gateway, which the variant does not touch: no conflict was found, so wherever it went before moment 1
+it would only delay moment 1 by its length; the variant has no decided place. S9 ([Not stated in the repository](#not-stated-in-the-repository))
 meets a `ztd-participant` at revision 1 again, from the slice's values. The provisioning of the
 revocation scenario (`scripts/install-zone/provision-revocation.sh`, in no page's order) comes after
 it, never before:
@@ -1963,17 +1984,21 @@ What remains open after the decisions, the team's findings of 9 December 2026 an
 - A single command that checks the proxies of `ztd-m3-b`.
 - Whether the zones' admission admits the 1.31.5 `proxyv2` digest in a namespace under the admission
   label (`admissionProvider.trust.allowedDigests` of the zone file, or `ALLOWED_DIGESTS` of
-  `scripts/admission/install.sh`, `deployment/admission/README.md`); the zone files set none. Read on
-  the zones on 10 December 2026, no labelled namespace ran `proxyv2` (step 2), so the question arises
-  only for a namespace labelled since; the read of the labels on the day shows it.
+  `scripts/admission/install.sh`, `deployment/admission/README.md`); the zone files set none. From the
+  read on the zones on 10 December 2026 (0 violations of the constraints, `ztd-allowed-repositories`
+  included, and `ztd-m3-b`'s proxies on the `ghcr.io` `proxy-runtime`; step 2) it follows that no
+  labelled namespace was reported running `docker.io`'s `proxyv2`, so the question arises for a
+  namespace labelled since, or one the read did not show; the read of the labels on the day shows it.
 - The order of steps 1 to 4 relative to each other: the decisions give only the order between the
   zones for steps 1 to 3, and the repository gives none.
 - How the current context is set for `scripts/argocd/install.sh`; a rollback of step 3.
 - The order between the zones for step 4; whether the published measurement records use the rollout
   form (`<component>.previous.json`).
-- The upgrade of `ztd-openbao` on zone A and the administrator's step it waits for, which the
-  repository places in zone A's window: who runs the step, and where in this window; this page does
-  not include either.
+- The upgrade of `ztd-openbao` on zone A and the administrator's step, which the repository places in
+  zone A's window: the upgrade fails and is rolled back, the administrator applies the bodies and
+  records the hash of the offline render, and the upgrade is run again ([step 2](#zone-a); the
+  [token path's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)). Who runs the
+  step, and where in this window; this page does not include either.
 - The rerun of the token path's proof on zone A
   ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): its place is decided
   (decision of 10 December 2026); who runs it, under which account (the rights are in the section),
