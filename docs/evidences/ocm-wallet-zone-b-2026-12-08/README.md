@@ -58,7 +58,10 @@ Cilium) listed after it ([`route-check-objects-after.txt`](route-check-objects-a
 names), and its Service in `ztd-mgmt` was read by name after it: not found. No list was taken before
 this run. Against the list after the 8 December run, the only differences are Job pods: a run of the
 wallet's renewal CronJob on 11 December, and the hook Jobs of an upgrade of the `ztd-openbao` release
-on 8 December at 23:33 UTC, after this record's install; neither is read here.
+on 8 December at 23:33 UTC, after this record's install; the proof reads neither.
+That upgrade was the zone owner's administration window of that night: by the owner's account, the
+server's pod did not change, the wallet's token was renewed, and the release's verify hook passed (its
+pod, `ztd-verify-openbao`, created at 23:33:14 UTC, reads `Succeeded`).
 
 The TRAIN writer's pod held its Lease when read before and after the run, and had held it without a
 break since 8 December, so no tamper of the trust list held it while the proof read the list.
