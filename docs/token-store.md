@@ -281,7 +281,9 @@ image, its chart or the pinned images:
   each, and every statement the script ran is listed, so "no manual database surgery" is checked,
   not assumed. The matrix, what each row expects and what is left to the Go tests are in
   `scripts/verify-token-store-failures/README.md`; the records are the negative evidence of the
-  token-storage requirement.
+  token-storage requirement. The run of 11 December 2026 is recorded in
+  [token-store-failures-kind-2026-12-11](evidences/token-store-failures-kind-2026-12-11/README.md)
+  ([Fail-closed behaviour](fail-closed.md#the-token-store)).
 - **Key custody in the Go tests.** Against a real OpenBao (`TRANSIT_TEST_ADDR`,
   `TRANSIT_TEST_TOKEN`): the transit client's rotation and signing floor
   (`TestOpenBaoMinSigningVersionRefusesOlderVersions`), the database refusing a second active
