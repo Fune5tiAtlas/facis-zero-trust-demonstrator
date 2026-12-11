@@ -41,3 +41,6 @@ kubeconfig*
 
 # the connector binary built in place by go build
 /services/connector/connector
+
+# Python bytecode from the scripts
+__pycache__/
