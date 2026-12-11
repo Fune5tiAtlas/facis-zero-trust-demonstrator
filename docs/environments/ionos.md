@@ -2,7 +2,9 @@
 
 The third cluster. It is meant to run the delivery machinery and the visualization surface, and
 holds no demonstration workload: nothing that participates in a zone-to-zone call runs here, so a
-failure in the pipeline cannot be mistaken for a failure in the demonstrator.
+failure in the pipeline cannot be mistaken for a failure in the demonstrator. The TRAIN DNS zone
+manager's chart (`deployment/helm/train-zone-manager`) is not installed here: the TRAIN DNS runs on
+zone B.
 
 !!! note "Status"
     The cluster was provided on 23 September 2026. Of what this guide installs, ORCE, the BDD pool
