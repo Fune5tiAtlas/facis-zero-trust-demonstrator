@@ -75,7 +75,7 @@ Each check is named by what it proves; the result is `passed`, `failed` or `pend
 | `silent-component-is-a-gap` | the client application of that request hands on a span ID and emits no telemetry: the stored trace names that span as a parent it does not hold, and no other; the same request with the caller's span exported leaves no missing parent |
 | `revocation-probe-reports` | the probe reports the status list up, down within one probe interval of it stopping, and up again |
 | `export-buffered-while-down` | a span sent and metrics produced during a 60 s outage of the entry arrive afterwards (waiting up to 3 min for them, because the collectors reconnect with gRPC's backoff); a full queue counts what it refuses, and no container restarts |
-| `unknown-client-refused` | the entry refuses no certificate, a foreign CA, another zone's certificate and TLS 1.2, and accepts the zone's own |
+| `unknown-client-refused` | the entry refuses no certificate, a foreign CA, another zone's certificate and TLS 1.2, and accepts the zone's own; it first waits (up to 120 s) until the entry accepts the zone's own certificate, so that it does not depend on how fast the entry came back from the outage before it |
 | `zone-taken-from-listener` | a metric and a span claiming another zone are stored under the listener's zone only |
 | `other-egress-refused` | the zone gateway's pods reach the entry and no other external address |
 | `no-route-into-zone` | from the demonstrator side, the zone gateway and a node collector are refused (Prometheus reached as the control) |

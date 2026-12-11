@@ -573,6 +573,12 @@ tls_try() { # tls_try <extra curl args...>: curl's exit status of a TLS handshak
     --connect-to "$SERVER_NAME:$ZPORT:$ENTRY_HOST:$ZPORT" "https://$SERVER_NAME:$ZPORT/" "$@" </dev/null
   echo $?
 }
+# The entry may still be coming back from export-buffered-while-down (or any earlier stop): the
+# refusals below mean something only once it accepts the zone's own certificate, so wait for that
+# first (up to 120 s), whatever ran before.
+own_cert_accepted() { [ "$(tls_try --cert /etc/ztd-telemetry/tls.crt --key /etc/ztd-telemetry/tls.key)" = 0 ]; }
+entry_back=yes
+until_true 120 own_cert_accepted || entry_back=no
 ok_cert=$(tls_try --cert /etc/ztd-telemetry/tls.crt --key /etc/ztd-telemetry/tls.key)
 no_cert=$(tls_try)
 tls12=$(tls_try --cert /etc/ztd-telemetry/tls.crt --key /etc/ztd-telemetry/tls.key --tls-max 1.2)
@@ -593,7 +599,9 @@ if [ -n "$OTHER_ZONE" ] && [ "$MODE" = kind ]; then
 fi
 # 0: handshake done (any HTTP answer); 35/56: refused in the handshake.
 refused_code() { [ "$1" != 0 ] && [ "$1" != 28 ] && [ "$1" != 7 ]; }
-if [ "$ok_cert" = 0 ] && refused_code "$no_cert" && refused_code "$foreign" && refused_code "$tls12" && { [ "$other" = skipped ] || refused_code "$other"; }; then
+if [ "$entry_back" = no ]; then
+  record unknown-client-refused failed "the entry did not accept the zone's own certificate within 120 s (curl exit $ok_cert), so its refusals prove nothing: no certificate $no_cert, foreign CA $foreign, other zone $other, TLS 1.2 $tls12"
+elif [ "$ok_cert" = 0 ] && refused_code "$no_cert" && refused_code "$foreign" && refused_code "$tls12" && { [ "$other" = skipped ] || refused_code "$other"; }; then
   record unknown-client-refused passed "listener $ZPORT: own certificate accepted; refused (curl exit): no certificate $no_cert, foreign CA $foreign, ${OTHER_ZONE:+certificate of ${OTHER_ZONE%%:*} $other, }TLS 1.2 $tls12"
 else record unknown-client-refused failed "own certificate $ok_cert, no certificate $no_cert, foreign CA $foreign, other zone $other, TLS 1.2 $tls12"; fi
 
