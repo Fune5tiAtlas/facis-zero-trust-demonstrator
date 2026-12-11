@@ -3,9 +3,9 @@
 The Technical Development Requirements prescribe six architecture decisions for the project. They
 are binding and not reopened here; this page records how each is applied, where to see it, and
 what is not in place yet. The project's own decisions are the numbered records in the
-[overview](index.md). Two deviations are open, both from ADR 005, neither approved and both declared in
+[overview](index.md). Two deviations are open, both from ADR 005, neither approved yet and both declared in
 [Specification changes](../specifications.md#tls-1-2-endpoints): the managed API servers and the enrolment
-server, which accept TLS 1.2, and the public ingress of the IONOS cluster, which accepts it until its TLS
+server, which accept TLS 1.2 (accepted by the Project Leader on 9 December 2026; the Technical Design Authority's approval is pending, through the deviation package), and the public ingress of the IONOS cluster, which accepts it until its TLS
 option is applied.
 
 Status as of 23 September 2026 (the M2 BDD submission).
@@ -86,7 +86,7 @@ pending.
   servers have it in `deployment/argocd/argocd-values.yaml`, and its installer refuses a render without it.
   `scripts/verify-tls-endpoints/verify.sh` probes them on an installed zone. The managed API servers
   and the enrolment server accept TLS 1.2 ([declared deviation](../specifications.md#tls-1-2-endpoints),
-  not approved).
+  not approved yet: accepted by the Project Leader on 9 December 2026; the Technical Design Authority's approval is pending, through the deviation package).
 
 **Not yet:** TLS 1.3 on ORCE's endpoints. The ORCE chart exposes ORCE through the IONOS ingress,
 whose TLS 1.3 minimum is the controller's default TLSOption; neither is applied to the cluster yet. The rows that check the baseline at run
