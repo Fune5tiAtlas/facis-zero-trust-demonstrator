@@ -209,7 +209,10 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 	} else {
 		args = append(args, "--publish", fmt.Sprintf("127.0.0.1:%d:%d", listenerPort, listenerPort), "--publish", fmt.Sprintf("127.0.0.1:%d:%d", adminPort, adminPort))
 	}
-	args = append(args, image, "envoy", "--config-yaml", bootstrap, "--log-level", "warn")
+	// --use-dynamic-base-id: in the host's network namespace Envoy's hot-restart domain sockets are
+	// shared with every other Envoy on the host, and a second one on the default base id 0 exits at
+	// once ("unable to bind domain socket with base_id=0").
+	args = append(args, image, "envoy", "--config-yaml", bootstrap, "--log-level", "warn", "--use-dynamic-base-id")
 	if out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput(); err != nil {
 		t.Fatalf("docker run: %v: %s", err, out)
 	}
