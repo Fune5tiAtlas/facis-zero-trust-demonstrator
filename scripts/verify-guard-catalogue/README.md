@@ -100,7 +100,8 @@ the same guard pod is ready and serves again, as for the catalogue's outages.
 The record is `cases.jsonl` (one line per case: the answer, the correlation id, both events,
 whether the resource's log holds the id, the verdict), each answer (`<case>.http`), the events, the
 resource's log, the bundle sidecar's log (`bundle activated`), the bundle's data
-(`bundle-data.json`), the namespace's objects as installed and `environment.json`; for `tsa-down`
+(`bundle-data.json`), the namespace's objects as installed (`guard-namespace.yaml`, the run's OpenBao
+dev root token written `<redacted>`) and `environment.json`; for `tsa-down`
 also the guard's `/readyz` during and after the outage (`tsa-down-readyz.json`,
 `tsa-down-recovered-readyz.json`), the resource's log read after the request (`tsa-down-resource.log`)
 and the allowed request served again (`tsa-down-recovered.http`). The row ZT-20 of the BDD pack runs
