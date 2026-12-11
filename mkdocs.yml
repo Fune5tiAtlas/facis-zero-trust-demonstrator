@@ -96,6 +96,7 @@ nav:
       - "Fail closed, revocation and the verification service behind the token store: kind, 11 Dec": evidences/scenario-hooks-kind-2026-12-11/README.md
       - "Fail closed, the verification service without OpenBao or PostgreSQL: kind, 11 Dec": evidences/verification-service-kind-2026-12-11/README.md
       - "Fail closed, the connector without PostgreSQL or OpenBao: kind, 11 Dec": evidences/connector-kind-2026-12-11/README.md
+      - "Published release verified again from its set, with a control: v0.1.0-rc.5, 11 Dec": evidences/release-verified-2026-12-11/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
