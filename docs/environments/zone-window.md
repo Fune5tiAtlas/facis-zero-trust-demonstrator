@@ -34,7 +34,8 @@ after the tamper); that "after the tamper" means after the scenario's restore, w
 restored; that the probe's caller is removed when the owner of the tamper scenario announces the end
 of the scenario, before the token path's rerun; who removes the probe's caller, the owner of the mesh;
 that the reads for the Trust Zone row also cover the mutual resolution of the complete-zone checks of
-15 December 2026; the place of the new TSPA
+15 December 2026; that the dependency checks of 15 December 2026 run after the token path's proof, on
+both zones, and only read; the place of the new TSPA
 image and of the release trust anchor's `serve.sh`, right before step 4; and who runs those two, step
 4 and the reads for the Trust Zone row, the owner of the TRAIN publication. Stated on 11 December 2026
 by the project lead: the commit the window runs from ([Before the window](#before-the-window)). And,
@@ -1914,6 +1915,8 @@ kubectl --context zerotrust-a -n ztd-data delete pod,serviceaccount,configmap -l
 
 Never `uninstall --yes` as a rollback: it removes the slice. A failed case is a finding of the proof, not
 a step to undo. What follows from one is not stated in the repository.
+
+Decision of 11 December 2026 by the project lead: the dependency checks of 15 December run after the token path's proof, on both zones, and only read: each installed component's /readyz with every dependency ok, and the installed versions and digests compared with release-manifest.json of v0.1.0-rc.5, except on zone A the five images of the token path's slice, compared with the zone A values and recorded as a known difference. Nothing is cut off on the zones. The run is recorded under docs/evidences/ like the others.
 
 ### Variant: the slice reinstalled on a new store
 
