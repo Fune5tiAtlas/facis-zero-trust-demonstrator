@@ -491,7 +491,7 @@ because such a policy is enforced by the proxy of its destination and istiod run
 whether istiod serves only clients it has authenticated is Istio's default behaviour, neither pinned in the zone's values nor proven by
 the evidence. It is declared in [Specifications](specifications.md) as a reading of ZT-55: on the
 demonstrator cluster approved by the Project Leader on 2026-11-18 (ADR-0018), on the participant
-zones proposed, the Project Leader's approval pending; the row that disposes it, with istiod's client authentication pinned
+zones approved by the Project Leader on 2026-12-11; the row that disposes it, with istiod's client authentication pinned
 and proven, is left to a follow-up. istiod's CA answers on the same port and cannot be switched
 off; a certificate it issues is refused by every meshed peer, whose `ROOTCA` is SPIRE's bundle
 alone, as every run of the mesh identity proof shows (see `scripts/verify-mesh-identity/README.md`). The other three openings keep
