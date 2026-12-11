@@ -203,7 +203,7 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 		bootstrap = strings.Replace(bootstrap, change[0], change[1], 1)
 	}
 	name := fmt.Sprintf("ztd-guard-grpc-%d", os.Getpid())
-	args := []string{"run", "--detach", "--rm", "--name", name}
+	args := []string{"run", "--detach", "--name", name} // no --rm: an Envoy that exits keeps its logs for waitForEnvoy; the cleanup removes it
 	if hostNetwork {
 		args = append(args, "--network", "host")
 	} else {
