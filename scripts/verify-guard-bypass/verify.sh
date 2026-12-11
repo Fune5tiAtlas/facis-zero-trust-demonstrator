@@ -8,6 +8,10 @@
 # answer's status and body, the guard's allowed decision event, the resource's record of the request,
 # and the RBAC allowed counters of the guard's and the resource's sidecars, which admit one SPIFFE
 # identity each. A third probe calls the guard itself without a token and must be refused by it.
+# The reset goes through URL and must answer 2xx, and the ready state must follow that reset (its
+# history starts with the reset's own transition). A Participant on the current application-service
+# chart refuses /reset to its callers and Connector route hop, admitting it to the scenario-hook runner
+# alone (resetCallers) or to no caller, so the proof fails on such a zone.
 #
 # The direct callers are two short-lived probe Jobs, never Service endpoints (their readiness never
 # passes). Both carry the guard's pod label, which is the only opening: the resource's network policy
@@ -82,17 +86,35 @@ k get networkpolicy -o json | jq '[.items[] | select(.spec.podSelector.matchLabe
 
 echo "== 1. The guarded path succeeds"
 pub() { curl -sS -m 30 --cacert "$ca" -H 'Content-Type: application/json' "$@"; }
-pub -X POST --data '{}' "$url/reset" > "$out/reset.json" || true
-for _ in $(seq 1 60); do
-  state=$(pub "$url/state" | jq -r '.state // empty' 2>/dev/null || true)
-  [ "$state" = ready ] && break
-  sleep 2
-done
-pub "$url/state" > "$out/state.json" || true
-if jq -e '.state == "ready" and ([.history[].state] | index("presenting") < index("acquiring_token") and index("acquiring_token") < index("ready"))' "$out/state.json" >/dev/null 2>&1; then
-  pass "authorized: after the reset the Participant presented, acquired its token and is ready"
+pub -o "$out/reset.json" -w '%{http_code}\n' -X POST --data '{}' "$url/reset" > "$out/reset-status.txt" || true
+reset_status=$(cat "$out/reset-status.txt")
+# The reset clears the history and answers it as one transition, idle by reset, at the reset's own
+# time: that time marks this run's reset, so a state from before it (or from another reset) never passes.
+reset_at=$(jq -r 'select(.history | length == 1) | .history[0] | select(.state == "idle" and .reason == "reset") | .at // empty' "$out/reset.json" 2>/dev/null || true)
+if [[ $reset_status == 2[0-9][0-9] ]] && [ -n "$reset_at" ]; then
+  pass "reset: $url/reset answered $reset_status (idle by reset at $reset_at)"
 else
-  fail "authorized: the Participant is not ready after the reset: $(head -c 300 "$out/state.json")"
+  # The current application-service chart refuses /reset on the public route, whatever resetCallers
+  # holds, so this proof fails here on a zone that runs it.
+  fail "reset: $url/reset answered ${reset_status:-no status} without a 2xx reset snapshot: $(head -c 200 "$out/reset.json" 2>/dev/null | tr '\r\n' '  ')"
+fi
+# Ready, after this run's reset: the history starts with its idle transition and then presents,
+# acquires the token and is ready, in that order.
+# shellcheck disable=SC2016 # $at, $p, $t and $r are jq variables
+after_reset='.state == "ready" and .history[0].state == "idle" and .history[0].reason == "reset" and .history[0].at == $at
+  and ([.history[].state] | index("presenting") as $p | index("acquiring_token") as $t | index("ready") as $r
+       | $p != null and $t != null and $r != null and $p < $t and $t < $r)'
+if [ -n "$reset_at" ]; then
+  for _ in $(seq 1 60); do
+    pub "$url/state" 2>/dev/null | jq -e --arg at "$reset_at" "$after_reset" >/dev/null 2>&1 && break
+    sleep 2
+  done
+fi
+pub "$url/state" > "$out/state.json" || true
+if [ -n "$reset_at" ] && jq -e --arg at "$reset_at" "$after_reset" "$out/state.json" >/dev/null 2>&1; then
+  pass "authorized: after the reset at $reset_at the Participant presented, acquired its token and is ready"
+else
+  fail "authorized: the Participant is not ready after a reset of this run: $(head -c 300 "$out/state.json")"
 fi
 stats "$out/guarded-stats-guard-before.txt" "$guard_pod"
 stats "$out/guarded-stats-resource-before.txt"
