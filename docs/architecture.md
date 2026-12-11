@@ -246,9 +246,10 @@ reaches remains denied by the catch-all row.
 
 **The other direction.** This matrix holds the paths a data-plane workload initiates. The paths a
 management-plane workload initiates toward the data plane are disposed under
-[Management plane → data plane](#management-plane-data-plane) below: none is permitted.
-The observability collectors' paths (their scrapes inside a zone and their export out of it) are
-listed under [Observability placement](#observability-placement-zt-55-zt-26).
+[Management plane → data plane](#management-plane-data-plane) below: none is permitted. The paths the
+management plane initiates to other destinations, such as the observability collectors' scrapes
+inside the management plane and their export out of the zone, are outside both tables;
+[Observability placement](#observability-placement-zt-55-zt-26) lists them with their own controls.
 
 Each row of the matrix is justified below. A permitted row states the requirement that needs the
 path, which end initiates it, and the surface it is limited to. A denied row states what reaching
