@@ -325,4 +325,8 @@ on ([OSC](environments/osc.md)). `scripts/verify-connector-channel/` proves that
   hook applies it, a client registered by a pod running `connector register` out of the connector's
   image, a registration the policy refuses with its specific error, exactly the two audit rows and
   the two events for them, the identity (ServiceAccount, label, no restart), a clean drain, and an
-  uninstall that leaves the schema in place. Its records are the run's artefact.
+  uninstall that leaves the schema in place; and PostgreSQL, then OpenBao, taken away after the start:
+  not ready naming the dependency, token requests and `connector register` refused, nothing written,
+  the same pod ready again with no restart. Its records are the run's artefact; the run of 11 December
+  2026 is recorded in [connector-kind-2026-12-11](evidences/connector-kind-2026-12-11/README.md)
+  ([Fail-closed behaviour](fail-closed.md#the-connector)).

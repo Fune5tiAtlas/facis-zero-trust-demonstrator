@@ -89,6 +89,13 @@ nav:
       - "Tamper probe through the zone gateway, the pooled channel: kind, 10 Dec": evidences/tamper-probe-zone-gateway-kind-2026-12-10/README.md
       - "Ambient mesh, demonstrator cluster: 2026-11-23": evidences/ambient-mesh-demonstrator/2026-11-23.md
       - "SPIRE upgraded to the pin and rolled back with the same CA: kind, 9 Dec": evidences/spire-upgrade-kind-2026-12-09/README.md
+      - "Fail closed, the guard's catalogue with each dependency away: kind, 11 Dec": evidences/guard-catalogue-kind-2026-12-11/README.md
+      - "Fail closed, guarding through the TSA and the TSA away: kind, 11 Dec": evidences/guard-catalogue-tsa-kind-2026-12-11/README.md
+      - "Fail closed, the guard's Go test with the alerts: 11 Dec": evidences/guard-fail-closed-go-2026-12-11/README.md
+      - "Fail closed, the token store's failure catalogue: kind, 11 Dec": evidences/token-store-failures-kind-2026-12-11/README.md
+      - "Fail closed, revocation and the verification service behind the token store: kind, 11 Dec": evidences/scenario-hooks-kind-2026-12-11/README.md
+      - "Fail closed, the verification service without OpenBao or PostgreSQL: kind, 11 Dec": evidences/verification-service-kind-2026-12-11/README.md
+      - "Fail closed, the connector without PostgreSQL or OpenBao: kind, 11 Dec": evidences/connector-kind-2026-12-11/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md

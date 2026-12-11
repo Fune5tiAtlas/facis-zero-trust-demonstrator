@@ -183,9 +183,13 @@ request with 500 (`signer-failed` in the service's record) while the pod stays R
 | Handlers, refusals, single use under concurrency, callers | `go test ./services/verification-service/...` with `TOKEN_STORE_TEST_DATABASE_URL` | PostgreSQL | issuer, holder and status list generated per test (`verificationtest.Provision`); pinned trust list; outcomes signed with a process key |
 | Trust sources | same package | json-gold, Ed25519, a VC signed by our TSPA image | TCR, DID document, VC and list served by a TLS test server; refusal VCs signed by the tests |
 | End to end | `go test -run TestEndToEnd ./services/token-store/internal/renew/` with the database and `TRANSIT_TEST_*` variables; `VP_E2E_RECORD=<file>` keeps the transcript | the service binary, PostgreSQL, OpenBao transit, the token store's acquisition and renewal worker, the connector binary, a protected resource with `internal/tokenverify` | per-run issuer and holder, pinned trust list, status list from a test server; the mesh: the hook's transport sets the forwarded identity |
-| Chart on kind | `scripts/verify-verification-service/verify.sh` | the image by digest, PostgreSQL and OpenBao in the cluster, readiness, `trust-set`, caller refusals, single use, PostgreSQL loss | no mesh (Istio CRDs inert); the script sets the forwarded identity through the pod proxy |
+| Chart on kind | `scripts/verify-verification-service/verify.sh` | the image by digest, PostgreSQL and OpenBao in the cluster, readiness, `trust-set`, caller refusals, single use, PostgreSQL loss, OpenBao cut off | no mesh (Istio CRDs inert); the script sets the forwarded identity through the pod proxy |
 
-The recorded run is in [evidences/verified-presentation](evidences/verified-presentation/local-2026-11-21.md).
+The recorded run is in [evidences/verified-presentation](evidences/verified-presentation/local-2026-11-21.md). The chart on kind
+without OpenBao and without PostgreSQL is recorded in
+[verification-service-kind-2026-12-11](evidences/verification-service-kind-2026-12-11/README.md);
+what each outage does to the token store and the connector is in
+[Fail-closed behaviour](fail-closed.md#the-verification-service).
 
 ## Not yet shown
 
