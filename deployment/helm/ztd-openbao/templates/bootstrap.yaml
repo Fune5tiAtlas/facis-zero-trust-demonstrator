@@ -71,6 +71,12 @@ no sidecar) under the Cilium lane below. The native sidecar exits with the boots
 {{- if and $auth.enabled (not $auth.roles) }}
 {{- fail "kubernetesAuth.enabled needs at least one role" }}
 {{- end }}
+{{- /* a role's policy is written under the role's name: never over a policy the bootstrap or OpenBao owns */}}
+{{- range $auth.roles }}
+{{- if or (has .name (list "default" "root" "ztd-verify")) (hasPrefix "ztd-svc-" .name) }}
+{{- fail (printf "kubernetesAuth.roles: the name %q is taken (default, root, ztd-verify and ztd-svc-* are OpenBao's and the bootstrap's own policies)" .name) }}
+{{- end }}
+{{- end }}
 {{- $ns := .Values.managementNamespace }}
 {{- /* the upstream chart's fullname: the release name when it contains "openbao", else <release>-openbao */}}
 {{- $server := ternary .Release.Name (printf "%s-openbao" .Release.Name) (contains "openbao" .Release.Name) }}
