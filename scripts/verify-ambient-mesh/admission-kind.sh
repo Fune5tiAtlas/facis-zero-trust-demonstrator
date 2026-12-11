@@ -46,6 +46,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# The umbrella declares gatekeeper, admission and admission-pool; build them before it renders.
+helm repo add ztd-gatekeeper https://open-policy-agent.github.io/gatekeeper/charts >/dev/null 2>&1 || true
+helm dependency build deployment/helm/ztd >/dev/null
 RENDER_DIR="$work/render" ZONE_VALUES=deployment/helm/ztd/zones/ionos.yaml \
   ZONE_OVERLAY=deployment/helm/ztd/ci/ionos.overlay.yaml scripts/install-zone/install.sh render >/dev/null
 # From the render: the plane Namespaces (ztd), the policy and its binding (zone-policy), the mesh's
