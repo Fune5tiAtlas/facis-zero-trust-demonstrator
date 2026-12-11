@@ -4,8 +4,8 @@ One maintenance window on the two OSC zones ([T-Systems OSC](osc.md)): SPIRE, Is
 TLS 1.3 floor and a read of the new gateway measurements in TRAIN, and only then the gateways (S0 to
 S6 of [B → A on the zones](osc.md#b-a-on-the-zones)). This page is a procedure. It records nothing as
 done on the clusters, apart from the facts it marks as read from the zones on 9 or 10 December 2026,
-what it marks as the team's findings of 9 December 2026, and what it marks as stated on 10 December
-2026.
+what it marks as the team's findings of 9 December 2026, what it marks as stated on 10 December
+2026, and what it marks as read from zone B or stated on 11 December 2026.
 
 The order of the five steps below is the order of this window (for steps 1 to 4, decision of
 10 December 2026 by the project lead). Where `osc.md` or another page of the repository orders a
@@ -20,17 +20,27 @@ token path's proof on zone A, the order of that rerun before the provisioning of
 scenario on zone A, and that the token path installer's read-only dry-runs may be run on zone A before
 the window (`install --dry-run` runs the installer's preflight first, which fetches the Secret
 `ztd-mgmt/ztd-openbao-bootstrap`, holding the unseal key, and the Secret `protected-resource-cloud-api`,
-holding the cloud API token; see [the token path's rerun](#the-token-paths-proof-on-zone-a-after-the-probes-caller),
+holding the cloud API token; see [the token path's rerun](#the-token-paths-proof-on-zone-a-after-the-tamper),
 "Command"). Seven more were taken later on 10 December 2026 by the project lead: the restart of zone
 A's zone gateway for the pooled channel; who runs the tamper scenario on the zones and when, and the
 removal of its caller; the upgrade of zone A's `ztd-openbao` with the administrator's step, which
 the project lead takes, instead of a reinstall on a new store; S9's replacement of the slice's
-Participant, its rollback and a rerun of the token path's proof after it; the order of steps 1 to 4
+Participant and its rollback; the order of steps 1 to 4
 and the order between the zones at step 4 and S0; the server-side dry run on the day for admission;
 and the planned date of the window. Zone B's fixed attested-ingress address was asked then too, and
-stays open.
+stays open. More were taken on 11 December 2026 by the project lead: the order after S6 (the probe
+caller's checks, the reads for the Trust Zone row, the tamper scenario, and the token path's rerun
+after the tamper); who removes the probe's caller, the owner of the mesh; the place of the new TSPA
+image and of the release trust anchor's `serve.sh`, right before step 4; and who runs those two, step
+4 and the reads for the Trust Zone row, the owner of the TRAIN publication. Stated on 11 December 2026
+by the project lead: the commit the window runs from ([Before the window](#before-the-window)). And,
+as the owner of the token path stated it on 11 December 2026 from the project lead's decision of
+10 December 2026, the token path's rerun runs once, in this window, and not again after S9.
 A sentence that rests on one of them says so ("decision of 9 December 2026", "decision of 10 December
-2026", and, for the later seven, "decision of 10 December 2026 by the project lead"); it is the project's
+2026", for the later seven, "decision of 10 December 2026 by the project lead", "decision of
+11 December 2026 by the project lead", and, for the single run of the token path, "decision of
+10 December 2026 by the project lead, as the owner of the token path stated it on 11 December 2026");
+it is the project's
 decision for this window, not a statement of the repository, unless the sentence also cites the
 repository. Facts read from the zones on that day are marked "read from the zones on 9 December 2026",
 or, when read from one zone, "read from zone B on 9 December 2026" (with the UTC time, where one is
@@ -41,7 +51,11 @@ project stated on 10 December 2026, a statement and not a read or a decision, is
 10 December 2026": that no phase of `scripts/install-zone/provision-revocation.sh` was run with
 `--apply` on zone A and what a read of zone A found that day (no time or method given), that nothing
 else uses zone A's OpenBao and no token was issued from it by hand, and that the tamper journey of
-11 December 2026 runs on kind. Where the repository can show part of one, the sentence says so. What the
+11 December 2026 runs on kind. What the owner of the TRAIN publication read from zone B on 11 December
+2026, read-only, for the steps before step 4, is marked "read from zone B on 11 December 2026", and
+what that owner or the owner of the tamper scenario stated that day "stated on 11 December 2026"; this
+page did not make those reads either. The earlier statements and agreements that owner's text dates
+("stated on 7 December 2026", "agreed on 9 December 2026") are given as that owner relayed them. Where the repository can show part of one, the sentence says so. What the
 team reported on 9 December 2026 is marked "the team's findings of 9 December 2026": what
 it read from the zones (at the UTC time given, where one is given), and also a local render, a
 command and its run on zone B, the command of a check and a forecast; neither a statement of the
@@ -61,8 +75,11 @@ You need:
 
 - the client's confirmation of the date: the window is planned for 14 December 2026, pending it
   (decision of 10 December 2026 by the project lead);
-- the merged commit the window runs from, checked out. Every pin on this page is read from it. The
-  page was checked against `cd082cda`. The decision of 9 December 2026 asked for a commit that sets
+- the merged commit the window runs from, checked out. Every pin on this page is read from it. Stated
+  on 11 December 2026 by the project lead: the window runs from `v0.1.0-rc.5`, cut that day from the
+  integration candidate at `0aac0975`. The digests for the zone files and for the rehearsals come from
+  that release. What enters the candidate after the tag is not part of the window, except a fix that
+  blocks it. The page was checked against `cd082cda`, and its steps before step 4 against `0aac0975`. The decision of 9 December 2026 asked for a commit that sets
   `estserver.install`, `cmcd.install` and `atlsGateway.install` to `true` in both zone files. At
   `cd082cda` both zone files set the first two: `estserver.install` and `cmcd.install` are `true`, with
   the names of the objects the installer's step `attestation-material` writes in `ztd-mgmt`
@@ -125,7 +142,7 @@ You need:
   gateways ([B → A on the zones](osc.md#b-a-on-the-zones), "Every step runs with the operator's
   go-ahead");
 - for the rerun of the token path's proof on zone A
-  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): the word of the owner of the Secret `protected-resource-cloud-api` that its token is current on the
+  ([its section](#the-token-paths-proof-on-zone-a-after-the-tamper)): the word of the owner of the Secret `protected-resource-cloud-api` that its token is current on the
   day (the expected `kube-system` UID is the 7 December record's `cluster_uid`);
 - for the upgrade of zone A's `ztd-openbao` and the administrator's step, at the start of the window
   (decision of 10 December 2026 by the project lead, who takes the step;
@@ -142,12 +159,15 @@ You need:
 | 1 | [SPIRE, CRDs first](#1-spire-crds-first): the procedure of the kind proof, pending merge | A and B | zone A first (decision of 9 December 2026) |
 | 2 | [Istio 1.31.5](#2-istio-1315) | A and B | zone A first (decision of 9 December 2026) |
 | 3 | [Argo CD again, for the TLS 1.3 floor](#3-argo-cd-again-for-the-tls-13-floor) | A and B | zone A first (decision of 9 December 2026) |
-| 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | zone B first (decision of 10 December 2026 by the project lead) |
+| — | [The new TSPA image](#the-new-tspa-image-right-before-step-4) | B | right before step 4, run by the owner of the TRAIN publication (decision of 11 December 2026 by the project lead); `tspa.facis.cloud` does not answer while the new pod starts (one replica, `Recreate`, read from zone B on 11 December 2026) |
+| — | [The release trust anchor served, before step 4](#the-release-trust-anchor-served-before-step-4): `scripts/trust-anchor/serve.sh`, then `check.sh` | B | right after the new TSPA image and before step 4, run by the owner of the TRAIN publication (decision of 11 December 2026 by the project lead); TRAIN's public entry does not answer while its new pod starts (the header of `serve.sh`) |
+| 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | zone B first (decision of 10 December 2026 by the project lead), right after the two rows above; run on both zones by the owner of the TRAIN publication (decision of 11 December 2026 by the project lead) |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so, and at S0 (decision of 10 December 2026 by the project lead) |
-| — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); the scenario run by the owner of the tamper scenario right after S6 passes, in this window, and `ztd-caller` and its entry removed at the end of the scenario (decision of 10 December 2026 by the project lead); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade |
-| — | [The token path's proof on zone A, after the probe's caller](#the-token-paths-proof-on-zone-a-after-the-probes-caller): `install.sh prove` on the slice installed on 7 December 2026 | A | right after the probe's caller is installed (decision of 10 December 2026): after that section's check 3, before the scenario's first restart; before the provisioning of the revocation scenario on zone A (decision of 10 December 2026); this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. After the upgrade of `ztd-openbao` and the administrator's step (decision of 10 December 2026 by the project lead). Its place against S6's pass is not determined (see [Not stated in the repository](#not-stated-in-the-repository)). [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) was not taken. Repeated after S9, after this window (decision of 10 December 2026 by the project lead), against what the tree shows for S9 ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)) |
+| — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); the scenario run by the owner of the tamper scenario right after S6 passes, in this window, and `ztd-caller` and its entry removed at the end of the scenario (decision of 10 December 2026 by the project lead); after the caller's checks 1 to 3 come the reads for the Trust Zone row, then the scenario, and the token path's proof after the tamper (decisions of 10 and 11 December 2026 by the project lead); `ztd-caller` and its entry removed by the owner of the mesh, who installs them at S6, when the owner of the tamper scenario says the scenario has ended (decision of 11 December 2026 by the project lead); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade |
+| — | [The reads for the Trust Zone row, after the caller's checks](#the-reads-for-the-trust-zone-row-after-the-callers-checks): `scripts/train-resolve/trust-zone-read.sh` and `scripts/verify-atls-gateway/zone-record.sh` | read on A and B | after the probe's caller's checks 1 to 3 and before the scenario's first restart, never between the tamper and its restore, run by the owner of the TRAIN publication; the A → B channel of S6 is enough (decision of 11 December 2026 by the project lead) |
+| — | [The token path's proof on zone A, after the tamper](#the-token-paths-proof-on-zone-a-after-the-tamper): `install.sh prove` on the slice installed on 7 December 2026 | A | after the tamper and before S9 (decision of 11 December 2026 by the project lead), so after the probe's caller (decision of 10 December 2026) and the reads for the Trust Zone row; once, in this window, not repeated after S9 (decision of 10 December 2026 by the project lead, as the owner of the token path stated it on 11 December 2026); before the provisioning of the revocation scenario on zone A (decision of 10 December 2026); this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. After the upgrade of `ztd-openbao` and the administrator's step (decision of 10 December 2026 by the project lead). [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) was not taken |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
-| — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check |
+| — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check (the row of the new TSPA image, above) |
 
 Zone A goes first for steps 1 to 3 because zone B carries the partners' `ztd-m3-b`, TRAIN and the
 TRAIN writer (decision of 9 December 2026). Steps 1 to 4 run in the order SPIRE, Istio 1.31.5, Argo
@@ -464,7 +484,7 @@ into the Secret's `kubernetes-auth` key, once all of it is applied
 ([Verification service, Zone A](../verification-service.md#zone-a), "OpenBao"). Whether the failed
 Job and the new bodies are still on the zone after the rollback is not stated in the repository; both
 the bodies and the hash are in the offline render (`install.sh render ztd-openbao`), as the
-[token path's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller) shows ("What changed
+[token path's section](#the-token-paths-proof-on-zone-a-after-the-tamper) shows ("What changed
 in the store's block"). The rollback leaves the release at its previous revision, so the new
 configuration reaches the release only through an upgrade run again after the step. The Job stops
 only while the hash recorded in the Secret differs from the rendered one (the same lines of
@@ -484,7 +504,7 @@ who runs the upgrade (as opposed to the step), and its command line on the day, 
 start of the window" is the decision's wording; [The order](#the-order) gives this page's reading of
 it. The
 upgrade leaves the StatefulSet unchanged, so it does not restart the server (the
-[token path's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller), "What changed in the
+[token path's section](#the-token-paths-proof-on-zone-a-after-the-tamper), "What changed in the
 store's block"); this step's `roll-proxies.sh` does.
 
 An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` while
@@ -721,6 +741,51 @@ the header of `verify.sh`). The same run's rows `spire-server`, `spire-controlle
 
 **Rollback.** Not stated in the repository.
 
+## The release trust anchor served, before step 4
+
+`scripts/trust-anchor/serve.sh` serves the release's `did.json` at TRAIN's public entry
+(`deployment/helm/tspa-public`, values `deployment/helm/tspa-public/zones/zone-b.yaml`), the install
+step of the image-signing trust anchor ([Trust anchor](../ci-cd.md#trust-anchor-didweb)). Decision of
+9 December 2026: the real run waits for the window, because the entry does not answer while its new
+pod starts. Decision of 11 December 2026 by the project lead: it runs on zone B right after
+[the new TSPA image](#the-new-tspa-image-right-before-step-4) and before step 4, run by the owner of
+the TRAIN publication.
+
+From the script's header: the first run on a zone is an adoption, because the entry runs there
+already, created with kubectl; one new pod is expected, "with the entry away while it starts: one
+replica, Recreate"; it is not rolled back on failure, "a failed run is run again"; the kubeconfig in
+use must be one file. It needs helm (v4), kubectl and jq. Read from zone B on 11 December 2026:
+`ztd-train` holds the releases `tspa`, `tspa-republish` and `train-zone-manager`, and none for the
+entry.
+
+**Precondition.** The `did.json` and the manifest of the window's release
+([Before the window](#before-the-window)). The dry run of 9 December 2026 on zone B, with the
+document of `v0.1.0-rc.4`, is recorded
+([trust-anchor-zone-b-dry-run-2026-12-09](../evidences/trust-anchor-zone-b-dry-run-2026-12-09/README.md)).
+
+**Command.** The dry run, then the run, with `KUBECONFIG` naming zone B's file alone:
+
+```bash
+KUBECONFIG=<zone B's kubeconfig> KUBE_CONTEXT=zerotrust-b scripts/trust-anchor/serve.sh --did-json <did.json> --values deployment/helm/tspa-public/zones/zone-b.yaml --dry-run
+KUBECONFIG=<zone B's kubeconfig> KUBE_CONTEXT=zerotrust-b scripts/trust-anchor/serve.sh --did-json <did.json> --values deployment/helm/tspa-public/zones/zone-b.yaml
+```
+
+**Check.** `check.sh` keeps asking for the served document for `WAIT` seconds and compares it with the
+release's; run from the repository's root (the manifest's `publicKey` is the key's file under
+`docs/contracts/keys/`, [Trust anchor](../ci-cd.md#trust-anchor-didweb)), with `--out` a directory
+outside the checkout, as for the reads after S6. It needs curl and jq, and go for `--key` (its header):
+
+```bash
+WAIT=180 scripts/trust-anchor/check.sh --did-json <did.json> --key "$(jq -r .publicKey <release manifest>)" --manifest <release manifest> --out <dir of the anchor check>
+```
+
+It passes with the stages `served`, `key` and `release`, exit status 0 (the number of failed checks).
+The stage `linked` needs the anchor's entry in the trust list. That entry is sent only after `served`
+passes (agreed on 9 December 2026; [Trust anchor](../ci-cd.md#trust-anchor-didweb), "Only then link
+it") and is not a step of this page.
+
+**Rollback.** Not stated in the repository beyond the header's "a failed run is run again".
+
 ## 4. TRAIN: verify the new gateway measurements
 
 Both zones pin one gateway image (`atlsGateway.values.image` in both zone files), so both records
@@ -745,6 +810,9 @@ the published records use it is not stated.
 the framework's trust-list file `deployment/train/trust-lists/trust.facis.cloud.json`, whose `zones`
 declare zone `a` as `zone-a.trust.facis.cloud` and zone `b` as `zone-b.trust.facis.cloud`. A context
 "that may read the kube-system namespace and the mesh configuration" (the header of `zone-read.sh`).
+The window's commit is `v0.1.0-rc.5` ([Before the window](#before-the-window)). The new TSPA image
+and the release trust anchor's `serve.sh` have run right before this step
+([The order](#the-order); decision of 11 December 2026 by the project lead).
 
 **Command.** In each zone, the read, zone B first (decision of 10 December 2026 by the project lead):
 
@@ -753,12 +821,18 @@ KUBE_CONTEXT=zerotrust-b ZONE=b scripts/train-resolve/zone-read.sh --out <dir>
 KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>
 ```
 
+**Who runs it.** Decision of 11 December 2026 by the project lead: the owner of the TRAIN publication
+runs the read on both zones, zone B first. It comes right after the new TSPA image and the release
+trust anchor's `serve.sh`, so it is also the on-zone proof that TRAIN answers again and that the DID
+verifies.
+
 The order between the two zones is not stated in the repository; it is the decision's. The repository also has
 `scripts/train-resolve/trust-zone-read.sh`, which runs `zone-read.sh` on zone A and on zone B under one
 run identifier, each with its own kubeconfig (`ZONE_A_KUBECONFIG`, `ZONE_B_KUBECONFIG`, its header),
 and checks that the two records are this run's and come from two clusters
 (`scripts/train-resolve/README.md`).
-This page keeps the two reads of the decision.
+This page keeps the two reads of the decision; `trust-zone-read.sh` runs later, as one of
+[the reads for the Trust Zone row, after the caller's checks](#the-reads-for-the-trust-zone-row-after-the-callers-checks).
 
 At `cd082cda`, `zone-read.sh` runs 8 checks: first that the cluster of the context is the zone, that
 is, the trust domain of the cluster's mesh configuration is the domain the trust-list
@@ -1022,12 +1096,17 @@ or when after S6; the decision below does. Stated on 10 December 2026: the tampe
 kind. Decision of 10 December 2026 by the project lead: on the zones, the owner of the tamper scenario
 runs it right after S6 passes, in this window, and `ztd-caller` and its entry are removed at the end of
 the scenario. The two stand together: the journey of 11 December 2026 on kind, before the window; the
-scenario on the zones in the window. Inside "right after S6", this page's sequence is: the probe's
-caller installed at S6 (command steps 1 and 2) and its checks 1 to 3; the token path's rerun right
-after the probe's caller (decision of 10 December 2026); then the scenario with its three restarts;
-then the removal ("After the scenario" below). Whether the rerun comes before or after S6's pass (A →
-B step 6), and so whether the scenario follows S6's pass directly, is not determined by the decisions
-and is left open ([Not stated in the repository](#not-stated-in-the-repository)).
+scenario on the zones in the window. Inside "right after S6", the sequence is (decisions of 10 and
+11 December 2026 by the project lead): the probe's caller installed at S6 (command steps 1 and 2) and
+its checks 1 to 3; [the reads for the Trust Zone row](#the-reads-for-the-trust-zone-row-after-the-callers-checks);
+the scenario with its three restarts; the token path's proof on zone A, after the tamper and before
+S9 ([its section](#the-token-paths-proof-on-zone-a-after-the-tamper)). The owner of the tamper
+scenario sends the journey's A → B call with the probe's exec (stated by that owner on 11 December
+2026) and tells the owner of the mesh when the scenario has ended; the owner of the mesh then removes
+`ztd-caller` and its entry ("After the scenario" below). Two points of this sequence are not decided:
+whether the decision's "after the tamper" means after the scenario's restore, and whether the
+caller's removal comes before or after the token path's proof (both in
+[Not stated in the repository](#not-stated-in-the-repository)).
 
 **The zone gateway's values.** The zone gateway is not a release of the installer: `install.sh plan`
 for zone A lists 16 releases (see [step 2](#zone-a)), and `ztd-connector-gateway` is not one of them.
@@ -1090,7 +1169,7 @@ selector `app.kubernetes.io/name=ztd-connector-gateway`) named one principal,
 `trustDomain` and the entry's service account (above), so on that day the release ran under the mesh's
 trust domain, not `zone-a.trust.invalid`, with one entry, service account `backend`; its `podSelector`
 is not in that read. The expected case at S6 is therefore the one where the two printed domains are
-the same, and the kept list the printed `callers`, expected to be that one entry; the operator still
+the same, and the kept list the printed `callers`, expected to be that one entry; the owner of the mesh still
 takes the list from the day's `helm get values` read above, which is the rule. The paragraph below is
 the fallback, not the expected case per that read.
 
@@ -1272,11 +1351,17 @@ call is not that check. A `403` "RBAC: access denied" with no record of the zone
 entry is not in force. A record may appear a few seconds after the call; read again if none is
 printed.
 
+The reads for the Trust Zone row come next, after check 3 and before the scenario's first restart
+([their section](#the-reads-for-the-trust-zone-row-after-the-callers-checks)).
+
 **After the scenario.** The caller is the scenario's, not a standing workload: once the tamper scenario
 has ended with a restore that succeeded, and at the latest before the window ends (this page's rule
 for a scenario whose restore failed), the entry and the workload are removed, in the reverse order of the commands. First the zone gateway's upgrade with the
 list without `ztd-caller`, the command of step 2 with a file whose `egress.callers` is the kept list,
-then the read-back; then the manifest's objects, then a check that both are gone:
+then the read-back; then the manifest's objects, then a check that both are gone. The owner of the
+mesh, who installs the caller and its entry at S6, removes them so, with the zone gateway's upgrade
+and the `kubectl delete -f` below, when the owner of the tamper scenario says the scenario has ended
+(decision of 11 December 2026 by the project lead):
 
 ```bash
 helm --kube-context zerotrust-a -n ztd-data upgrade ztd-connector-gateway deployment/helm/connector-gateway \
@@ -1444,11 +1529,63 @@ open a channel within less than its duration"
 decision's reason. The alternatives' measurements stay as reported above. None of the three is
 measured on the zones.
 
-## The token path's proof on zone A, after the probe's caller
+## The reads for the Trust Zone row, after the caller's checks
+
+Decision of 11 December 2026 by the project lead: after the checks of `ztd-caller` (checks 1 to 3 of
+[the probe's section](#the-tamper-probes-caller-from-s6)) and before the tamper scenario's first
+restart (moment 1), never between the scenario's `tamper` and `restore`, the owner of the TRAIN
+publication takes the two reads that the Trust Zone row (Annex A, ZT-03) needs:
+`scripts/train-resolve/trust-zone-read.sh`, in one run across both zones, and
+`scripts/verify-atls-gateway/zone-record.sh`, the channel's record at both ends, zone A's attested
+egress and zone B's attested ingress.
+
+Step 4 does not serve the row. The row's condition, stated on 7 December 2026, asks for the
+resolution made by workloads on both zones in one run, both contexts recorded, the positives on both
+sides and the outside name refused in the same run; step 4 is two runs, one per zone, before the
+gateways. The row also needs the channel's record at both ends, which exists only after S6. The
+channel A → B of S6 is enough for the row (the decision). Between `tamper` and `restore` TRAIN holds
+the tampered value, so by this page's reading the accepted case of the first read would fail there.
+
+Both reads only read: nothing in either zone is changed (their headers, "Reads only").
+
+**Precondition.** Each `--out` a directory of its own outside the checkout: both write a
+`verdict.txt`, `trust-zone-read.sh` removes what an earlier run left in its directory, and records
+inside the repository count as uncommitted files of the tree (the header of `trust-zone-read.sh`);
+the token path's proof, later, wants a checkout with no local changes. `zone-record.sh` needs kubectl,
+python3 with PyYAML and a jq that keeps a long number's text, jq 1.7 or later; it refuses jq 1.6 (its
+header).
+
+**Command.**
+
+```bash
+ZONE_A_KUBECONFIG=<zone A's kubeconfig> ZONE_B_KUBECONFIG=<zone B's kubeconfig> scripts/train-resolve/trust-zone-read.sh --out <dir of the trust read>
+KUBECONFIG=<one file with both contexts> ZONE_A_CONTEXT=zerotrust-a ZONE_B_CONTEXT=zerotrust-b scripts/verify-atls-gateway/zone-record.sh --out <dir of the channel record>
+```
+
+`zone-record.sh` takes both contexts from one `KUBECONFIG` (its header). Two kubeconfig files that
+give their user entry one name cannot be joined as they are (the header of `trust-zone-read.sh`).
+This page's way, not stated in the repository: the second read uses a temporary file in which each
+user entry carries its context's name, deleted right after.
+
+**Check.** Each passes when it exits 0, the number of its failed checks (their headers). The first
+read: each zone passes its checks under one run identifier, and the two records come from two
+clusters (`verdict.txt`). The second: `verdict.txt` records one channel at both ends as established
+after mutual attestation, TLS 1.3, with the same channel binding, each end naming the other zone's
+gateway and the TRAIN entry that vouched for it (its header).
+
+**Rollback.** None needed: both read only.
+
+The row itself moves in a later change, outside this window.
+
+## The token path's proof on zone A, after the tamper
 
 Decision of 10 December 2026: the proof of the token path's slice on zone A
 ([token-path-zone-a-2026-12-07](../evidences/token-path-zone-a-2026-12-07/README.md)) runs again in zone
-A's window, from the candidate with no local changes, right after the probe's caller is installed. Like
+A's window, from the candidate with no local changes, "right after the probe's caller is installed";
+the decision of 11 December 2026 by the project lead refines that place: it runs after the tamper and before S9, after the probe caller's
+checks and [the reads for the Trust Zone row](#the-reads-for-the-trust-zone-row-after-the-callers-checks). It runs once, in
+this window, and is not repeated after S9; its record is that run's (decision of 10 December 2026 by
+the project lead, as the owner of the token path stated it on 11 December 2026). Like
 the section before it, this section was checked against `1d1520ed`. Nothing in it has run on a zone.
 
 **What runs again, and what does not.** The proof is the command `prove` of
@@ -1542,7 +1679,8 @@ window the token path's rerun comes first and the provisioning of the revocation
 (`scripts/install-zone/provision-revocation.sh`, whose header says "The phases follow the window's
 order, each after the install it depends on", lines 8 to 10, and names neither the window nor a place
 in this page's order) after it. The place of the
-rerun relative to the probe's caller stands as decided. Stated on 10 December 2026: no phase of that
+rerun, after the tamper, stands as decided (decision of 11 December 2026 by the project lead). Stated
+on 10 December 2026: no phase of that
 script was run with `--apply` on zone A, and a read of zone A that day found no status-list or
 seed-credential Secrets and no verification-service database there. Who runs the provisioning, and
 where after the rerun, is not stated. The tree's reason for this order concerns a reinstall, which
@@ -1580,7 +1718,7 @@ through the zone gateway, so no channel enters its pool and the attested egress 
 The scenario touches nothing `prove` reads. Its lock is on the workstation (`TAMPER_STATE_DIR`), its
 Lease is in zone B, its client is in zone B's OpenBao, and its restarts are of zone A's zone gateway.
 Neither order invalidates the other, and the tree shows no conflict with the decided place: after the
-probe section's check 3, before the restart of moment 1 and `by-hand.sh tamper`.
+tamper, before S9 (decision of 11 December 2026 by the project lead).
 
 The rule, this page's and not stated in the repository:
 
@@ -1589,9 +1727,10 @@ The rule, this page's and not stated in the repository:
   and the roles the connector and the store log in with (`config.json`, `role-ztd-connector.json` and
   `role-ztd-token-store.json` of that ConfigMap, as rendered).
 
-A tamper held or in progress does not stop it. No check of the probe section has to be repeated after
-it. Check 2 is read-only and may be read again, to show the list unchanged. Check 3 is an A → B call and
-is not repeated: moment 1's restart comes before the baseline probe in any case.
+That `prove` and the scenario touch nothing of each other describes what `prove` reads, not when it
+may run: its place is the decision's, after the tamper, with the meaning of that against the
+scenario's restore left open ([Not stated in the repository](#not-stated-in-the-repository)). No check of the probe section has to
+be repeated before it.
 
 **Relation to the upgrade of `ztd-openbao` and the administrator's step.** Independent: the rerun is not that upgrade, does not include
 it and needs nothing of it (its place after the step is the decision below, not a need of `prove`). `prove` reaches OpenBao only through the connector's and the store's own
@@ -1603,21 +1742,14 @@ step left the connector's and the store's logins working. The rule above, not du
 administrator's step, still holds; the rerun stays independent of the step in what it runs and reads.
 
 **After S9.** Decision of 10 December 2026 by the project lead: S9, after this window, replaces the
-slice's Participant; its rollback for the Participant is `helm rollback ztd-participant 1`; and the
-token path's rerun is repeated after S9. This page's form of that rollback, not the decision's, adds
+slice's Participant; its rollback for the Participant is `helm rollback ztd-participant 1`. The token
+path's rerun is not repeated after S9: it runs once, in this window (decision of 10 December 2026 by
+the project lead, as the owner of the token path stated it on 11 December 2026). This page's form of
+that rollback, not the decision's, adds
 zone A's context and the release's namespace:
 `helm --kube-context zerotrust-a -n ztd-data rollback ztd-participant 1`. Revision 1 is the slice's release as the record of 7 December 2026
 (`environment.json`) and the read on the zones of 10 December 2026 show it; it is read again on the
 day (`helm --kube-context zerotrust-a -n ztd-data history ztd-participant`) before any rollback.
-
-**Conflict, the tree against the decision.** S9 as `osc.md` writes it (its file, its header command
-with neither `--reuse-values` nor `--reset-then-reuse-values`) leaves the Participant in `http-sample`
-mode, admitting `ztd-edge` and not `operator`, with no client Secret mounted, and `prove` then fails
-cases A1 to A7 (read from the code; [Not stated in the repository](#not-stated-in-the-repository),
-the item on S9). A rerun repeated after S9 as written therefore passes only after the rollback above;
-run without it, cases A1 to A7 fail as shown. This page does not resolve it. Whether "after S9"
-replaces this window's rerun, right after the probe's caller, or adds a second run, is not stated
-either.
 
 **Precondition.**
 
@@ -1659,7 +1791,9 @@ either.
 - The upgrade of `ztd-openbao` and the administrator's step done. That is the decision's order
   (decision of 10 December 2026 by the project lead), not a need of `prove` (see the relation to the
   upgrade and the step, above).
-- The probe section's checks 1 to 3 passed. That is the decided place, not a technical need: `prove`
+- After the tamper, as the decision words it (whether that means after the scenario's restore is open:
+  [Not stated in the repository](#not-stated-in-the-repository)), and S9 not run (decision of 11 December 2026 by the project lead), after the probe section's checks
+  1 to 3 and the reads for the Trust Zone row. That is the decided place, not a technical need: `prove`
   uses nothing of `ztd-caller` or the zone gateway (above), so a probe manifest refused at its dry run
   would not stop it from running; where the rerun goes in that case is not stated.
 - `ztd-data` without `facis.ztd/admission-proof=true`, as for the probe's caller (read below). With
@@ -1809,7 +1943,7 @@ revocation scenario after it, never before: a reinstall would lose its work (the
 die with the store, and the trust ConfigMaps name keys a new store does not hold;
 `scripts/install-zone/provision-revocation.sh`, lines 118 to 172). With the variant not taken, the
 decided order of the rerun and the provisioning applies
-([the rerun's section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)).
+([the rerun's section](#the-token-paths-proof-on-zone-a-after-the-tamper)).
 
 ## The channel CAs swap
 
@@ -1863,8 +1997,8 @@ Docker proof `scripts/verify-tspa-vc/run.sh` writes it so).
 0004 starts. Without it there is no did-configuration, the resolver's DID check fails, and a gateway
 that requires that check refuses its peer; both zone files set `requireDidVerified: true`. An image
 without 0004 ignores the setting, so the setting goes in first (`docs/tspa-publish-api.md`). The
-setting is in place (below); where the new TSPA image starts relative to steps 1 to 5 is stated
-neither by the repository nor by the decisions.
+setting is in place (below); the new TSPA image starts right before step 4
+([The new TSPA image, right before step 4](#the-new-tspa-image-right-before-step-4)).
 
 Decision of 9 December 2026: the setting is the release values key
 `application.properties.well-known.validity` = `"P30D"`, set before the new TSPA image starts on
@@ -1928,19 +2062,61 @@ printed `"P30D"` and `"https://tspa.facis.cloud/tspa-service/tspa/v1/"`:
 kubectl -n ztd-train get configmap trust-framework-administration-authority -o jsonpath='{.data.SPRING_APPLICATION_JSON}' | jq '."well-known".validity, .request.get.mapping'
 ```
 
-By this page's reading it passes when it prints the two values above, `P30D` and the `https://tspa.facis.cloud` address. After
-the image starts: `scripts/verify-tspa-vc/run.sh` proves the image on Docker, not on the zone. The
-nearest on-zone check in the repository is step 4's `zone-read.sh` in both zones, which requires the
-DID check.
+By this page's reading it passes when it prints the two values above, `P30D` and the `https://tspa.facis.cloud` address. The
+check after the image starts is the new image's, below.
 
-**Rollback.** Not stated in the repository or in the team's findings. Without a usable period nothing
-is tried again while the TSPA runs: "the setting cannot change while the TSPA runs"
-(`docs/tspa-publish-api.md`).
+**Rollback.** Of the setting: not stated in the repository or in the team's findings. Without a
+usable period nothing is tried again while the TSPA runs: "the setting cannot change while the TSPA
+runs" (`docs/tspa-publish-api.md`).
+
+### The new TSPA image, right before step 4
+
+Decision of 11 December 2026 by the project lead: the new TSPA image, with 0004, starts on zone B right
+before step 4, run by the owner of the TRAIN publication; [the release trust anchor's
+`serve.sh`](#the-release-trust-anchor-served-before-step-4) follows it. Read from zone B on
+11 December 2026: the Deployment `tspa-service` has one replica and the `Recreate` strategy and runs
+`tspa:candidate-2c34b1e72933`, and the did-configuration it serves carries an `expirationDate` of
+4 December 2025. With `Recreate` the old pod stops before the new one starts, so `tspa.facis.cloud`
+does not answer in between. Before step 4 that gap meets no attested gateway and no tamper scenario,
+and step 4's read, which requires the DID check, then shows on both zones that TRAIN answers again
+and that the DID verifies. Not measured: how long the gap lasts, and what a gap during S0 to S6 would
+do to a channel.
+
+**Precondition.** The setting's check above prints both values. The image is the `tspa` image of the
+window's release ([Before the window](#before-the-window)), by tag and digest, read from the release
+manifest (the release builds one image per `deployment/docker/*/Dockerfile`, named after its
+directory, `scripts/supplychain/build-push.sh`). kubectl's current context is zone B's, as above.
+
+**Command.** A server dry run of the change, then an upgrade of the release `tspa` that changes the
+image and nothing else. The chart is not in the repository (above), so the key `image.tag` is the
+chart's as the owner of the TRAIN publication gives it, not the repository's:
+
+```bash
+helm -n ztd-train get values tspa -o yaml | helm template tspa <chart tspa-service-0.2.1> -n ztd-train --skip-tests -f - --set-string image.tag=<tag>@<digest> | kubectl -n ztd-train apply --server-side --field-manager=helm --force-conflicts --dry-run=server -f -
+helm upgrade tspa <chart tspa-service-0.2.1> -n ztd-train --reset-then-reuse-values --set-string image.tag=<tag>@<digest> --force-conflicts
+kubectl -n ztd-train rollout status deploy/tspa-service --timeout=300s
+```
+
+Stated on 11 December 2026 by the owner of the TRAIN publication: rendered that day with the release's values and the tag of
+`v0.1.0-rc.4`, without touching the zone, it gave four objects, which differ in one line, the image.
+The image itself has run on Docker only (`scripts/verify-tspa-vc/run.sh`), not on a zone.
+
+**Check.** The served did-configuration carries an `expirationDate` 30 days after its
+`issuanceDate`:
+
+```bash
+curl -s https://tspa.facis.cloud/.well-known/did-configuration.json | jq -c '[.. | objects | to_entries[] | select(.key | test("issuanceDate|expirationDate")) | {(.key): .value}]'
+```
+
+On the zone, the check is then step 4's `zone-read.sh` in both zones, which requires the DID check.
+
+**Rollback.** Not rehearsed. By this page's reading, the same upgrade with the image the release
+holds today (`tspa:candidate-2c34b1e72933` on 11 December 2026, above).
 
 ## Not stated in the repository
 
 What remains open after the decisions, the team's findings of 9 December 2026, the statements of
-10 December 2026 and the kind proof:
+10 and 11 December 2026 and the kind proof:
 
 - The kind proof of the SPIRE upgrade: [pending merge](#evidence-the-kind-proof-pending-merge); its
   paths are given as plain text until it lands.
@@ -1984,22 +2160,26 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
 - No longer open: whether anything outside the repository uses zone A's store (stated on 10 December
   2026: nothing else does, and no token was issued from it by hand).
 - The rerun of the token path's proof on zone A
-  ([its section](#the-token-paths-proof-on-zone-a-after-the-probes-caller)): who runs it, under which
+  ([its section](#the-token-paths-proof-on-zone-a-after-the-tamper)): who runs it, under which
   account (the rights are in the section),
   and how long it takes on the day (the record's `prove` took three minutes); who runs the
-  provisioning, and where after the rerun; whether the rerun comes before or after S6's pass (A → B
-  step 6), which the decisions that put the scenario right after S6's pass and the rerun right after
-  the probe's caller do not determine. Whether the `ztd-openbao` release on zone A matches the
-  candidate's render is read on the zone. No longer open: its place, after the probe's caller and
-  before the provisioning of the revocation scenario on zone A (decisions of 10 December 2026), and
+  provisioning, and where after the rerun. Whether the `ztd-openbao` release on zone A matches the
+  candidate's render is read on the zone. What "after the tamper" means and the caller's removal are
+  the two items below. No longer open: its place, after the tamper and before S9
+  (decision of 11 December 2026 by the project lead), after the probe's caller and before the
+  provisioning of the revocation scenario on zone A (decisions of 10 December 2026), and
   after the administrator's step (decision of 10 December 2026 by the project lead); a reinstall of the slice on a new store
   ([the variant](#variant-the-slice-reinstalled-on-a-new-store), not taken, decision of 10 December
   2026 by the project lead); OpenBao is restarted in step 2, not here.
-- The repetition of the token path's rerun after S9 (decision of 10 December 2026 by the project
-  lead): whether it replaces this window's rerun or adds a second run; and **the conflict** that, by
-  this page's reading of the tree, `prove` fails cases A1 to A7 after S9 as written (the item on S9
-  below), so a rerun after S9 passes only after the rollback of the Participant; run without it, cases
-  A1 to A7 fail as shown ([After S9](#the-token-paths-proof-on-zone-a-after-the-probes-caller)).
+- **OPEN:** whether the decision's "after the tamper" (the token path's proof, decision of
+  11 December 2026 by the project lead) means after the scenario's restore, that is after the scenario
+  has ended, or after the scenario's `tamper` alone. Neither text of the decision says which; this page
+  does not read it as allowing the proof between `tamper` and `restore`, nor as forbidding it.
+- **OPEN:** the removal of `ztd-caller` against the token path's proof: which comes first is not
+  decided.
+- No longer open: a repetition of the token path's rerun after S9. The rerun runs once, in this
+  window, and is not repeated after S9; its record is that run's (decision of 10 December 2026 by the
+  project lead, as the owner of the token path stated it on 11 December 2026).
 - The installer's `--dry-run` commands, allowed on zone A before the window (decision of 10 December
   2026) and asked for the variant, which was not taken: whether they are still run, by whom, and
   whether `preflight` run alone, which is not a dry-run and fetches the bootstrap Secret that holds
@@ -2036,9 +2216,15 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   read of 10 December 2026 show, read again on the day; this page's form of it, not the decision's,
   adds zone A's context and the release's namespace
   (`helm --kube-context zerotrust-a -n ztd-data rollback ztd-participant 1`). The token path's rerun
-  repeated after S9 is the item on that repetition above, with its conflict.
-- The TSPA chart, which is not in the repository; a rollback of the TSPA setting; where the new
-  TSPA image starts relative to steps 1 to 5.
+  is not repeated after S9 (the item on that repetition above).
+- The TSPA chart, which is not in the repository; a rollback of the TSPA setting.
+- The new TSPA image on a zone: it has run on Docker only; how long `tspa.facis.cloud` is away while
+  it starts is not measured; its rollback is not rehearsed.
+- A rollback of the release trust anchor's `serve.sh` beyond its header's "a failed run is run again".
+- No longer open: where the new TSPA image starts and the release trust anchor's `serve.sh` runs,
+  right before step 4 in that order, who runs them and step 4 (the owner of the TRAIN publication),
+  and who removes `ztd-caller` (the owner of the mesh) (decision of 11 December 2026 by the project
+  lead).
 - An installer command for the umbrella's lanes of S0 (the release that carries them, `ztd`, with
   `zone-policy` for their mesh side, is stated).
 - No longer open: the order between the zones at S0, zone B first (decision of 10 December 2026 by
@@ -2055,7 +2241,9 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   2026: `ztd-caller` through zone A's zone gateway), and so are who runs it and when (decision of
   10 December 2026 by the project lead: the owner of the tamper scenario, right after S6 passes, in
   this window). Stated on 10 December 2026: the tamper journey of 11 December 2026 runs on kind; both
-  stand. Its place against the token path's rerun is in the item on the rerun above.
+  stand. Its place against the reads for the Trust Zone row and the token path's rerun (decision of
+  11 December 2026 by the project lead) is in [the probe's section](#the-tamper-probes-caller-from-s6)
+  and the items on the rerun above.
 - The callers zone A's `ztd-connector-gateway` runs with, and its `trustDomain`: in no file of the
   repository. Read on the zones on 10 December 2026: one principal in its AuthorizationPolicy,
   `zone-a.trust.facis.cloud/ns/ztd-data/sa/backend`, under the mesh's trust domain. Not in that read,
