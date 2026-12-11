@@ -359,7 +359,8 @@ serves the same charts at 1.31.5, file for file; on 2026-10-06 Istio's Helm repo
 at 1.31.0-rc.0.
 
 **Security floor.** The sidecar release is held outside the affected range of every advisory that
-applies to the zones as they are installed, with one approved exception, below. Approved by the project
+applies to the zones as they are installed, with one approved exception, below; the demonstrator
+cluster's ambient path carries an accepted risk of its own, also below. Approved by the project
 lead on 9 December 2026: the zones stay on Istio 1.31.4 until
 [the zone window](environments/zone-window.md#2-istio-1315), with GHSA-r567-vfff-9c27 open on them
 until then. The floor is set by the Istio security bulletin
@@ -380,8 +381,12 @@ acceptable release. One of its seven advisories applies:
   affected range, and the exception above does not cover it. There, no plane namespace reaches
   port 15012: it is opened to the ztunnel pods (`allow-mesh-control-plane-ingress`) and, as every
   port inside the namespace, to the other `istio-system` pods (`allow-intra-plane`), and the plane
-  pods hold no mesh certificate of their own in ambient mode. Whether that is accepted until the
-  cluster moves to 1.31.5, or the move comes first, is open and needs an approval.
+  pods hold no mesh certificate of their own in ambient mode. That narrows the exposure but does not
+  remove it, and only the upgrade to 1.31.5 fixes the advisory. The NACK also works on port 15010
+  without credentials; whether the rendered NetworkPolicies are the ones applied on the cluster, and
+  whether Calico filters host-network pods, was not confirmed. Accepted risk, decided by the Project Leader
+  on 10 December 2026 and confirmed on 11 December 2026: the demonstrator cluster stays on 1.31.4,
+  with GHSA-r567-vfff-9c27 open on it, until the cluster moves to 1.31.5.
 
 On the zones, the others do not apply to what the charts install, or are not exploitable as installed:
 
@@ -403,8 +408,23 @@ seven either way.
 These verdicts are the zones'. On the demonstrator cluster's ambient path (Istio 1.31.4, ADR-0018)
 they do not carry over: it runs ztunnel (GHSA-2crx-44xc-8wq7), istiod's CA issues every workload
 identity there (`CA_TRUSTED_NODE_ACCOUNTS`), and it runs ambient mode, without a waypoint
-(GHSA-g435-phf9-7g5m). The bulletin has not been assessed for that path; that assessment, or the
-move to 1.31.5, belongs to the open decision on its pin under GHSA-r567-vfff-9c27 above.
+(GHSA-g435-phf9-7g5m). Assessed for that path on 11 December 2026, against what the repository
+installs there, only GHSA-r567-vfff-9c27 (CVE-2026-145368) applies, accepted as a risk above:
+
+- GHSA-2crx-44xc-8wq7 (ztunnel) does not apply: the AuthorizationPolicies there name only
+  `principals` in `ionos.trust.invalid`, and no `trustDomains`, `notTrustDomains` or
+  `trustDomainAliases` field appears under `deployment/`. It would apply if that trust domain were
+  federated with aliases.
+- GHSA-jjv7-h974-mjch does not apply: istiod's own CA signs, with no external signer.
+- GHSA-vwc3-94w5-r373 does not apply: `PILOT_ENABLE_GATEWAY_API` keeps its default, `true`.
+- GHSA-7vw6-2xxx-fch6 does not apply as installed: no `RequestAuthentication` is installed.
+- GHSA-g435-phf9-7g5m does not apply: no namespace is enrolled in a waypoint.
+- GHSA-94hp-7c48-x2x3 is unlikely: it needs untrusted users allowed to create Istio resources.
+- `CA_TRUSTED_NODE_ACCOUNTS`: the ambient path uses it (ztunnel requests the workloads'
+  certificates), but with a single trust domain it is not a practical risk there.
+
+Not established by that assessment: the NetworkPolicies and the RBAC actually applied on the
+cluster, and whether Calico filters host-network pods. The upgrade to 1.31.5 closes all seven there too.
 
 A later bulletin that raises the floor for an advisory that applies moves the pin the same way.
 

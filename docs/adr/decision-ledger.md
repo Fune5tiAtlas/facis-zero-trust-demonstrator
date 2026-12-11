@@ -14,8 +14,8 @@ here before it counts as settled.
 
 | Decision | Number | Record | Status | Spike and evidence |
 |---|---|---|---|---|
-| Service mesh mode | 0001 | [Istio Ambient with Cilium](0001-service-mesh-mode-istio-ambient-with-cilium.md) | Accepted (governing); proposed to be superseded by 0009 | Mesh feasibility gate (WP05) |
-| Service mesh mode, fallback | 0009 | Istio sidecar with Cilium — in pull request #20 | Proposed, supersedes 0001 | Mesh identity evidence in pull request #20 |
+| Service mesh mode | 0001 | [Istio Ambient with Cilium](0001-service-mesh-mode-istio-ambient-with-cilium.md) | Superseded by 0009 | Mesh feasibility gate (WP05) |
+| Service mesh mode, fallback | 0009 | [Istio sidecar with Cilium](0009-service-mesh-mode-istio-sidecar-with-cilium.md) | Accepted on 2026-10-23 by the Technical Design Authority and the Project Leader, supersedes 0001; the demonstrator cluster's mesh is decided by 0018 (dated note of 11 December 2026) | Mesh identity evidence in pull request #20 |
 | Service mesh on the demonstrator cluster | 0018 | [Istio ambient on Calico, without SPIRE](0018-service-mesh-on-the-demonstrator-cluster.md) | Accepted by the Project Leader on 2026-11-18, with the deviation (ZT-24, SRS § 5.1.2, ZT-60 on that cluster) approved; no separate approval of the Technical Design Authority is required; the FACIS written agreement (F-05) is not yet recorded | `scripts/verify-ambient-mesh/verify.sh`, passed on 2026-11-15 and again on 2026-11-23 ([record](../evidences/ambient-mesh-demonstrator/2026-11-23.md)) |
 | Admission: cosign verification provider | 0002 | [Gatekeeper external data provider](0002-gatekeeper-external-data-provider-for-cosign-verification.md) | Accepted (governing) | First-party provider in `services/admission-provider`; CI admission jobs |
 | Admission provider: fork or first-party | 0014 | not written | Settled by 0002: built first-party, no separate record needed | as 0002 |
