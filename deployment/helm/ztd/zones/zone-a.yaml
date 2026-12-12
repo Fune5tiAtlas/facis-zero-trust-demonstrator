@@ -386,7 +386,7 @@ scenarioHooks:
   namespace: ztd-data
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/scenario-hooks, digest: "sha256:6d6114bd15dd38f40c65fe02c59b3aa86f130bc25ea458b3f9eaaf78263b87b4"}
-    participantURL: http://ztd-participant.ztd-data.svc:8080
+    participantURL: http://ztd-participant.ztd-data.svc:8085
     resourceURL: http://ztd-protected-resource.ztd-data.svc:8080
     database: {existingSecret: scenario-hooks-database}
     bearer: {existingSecret: scenario-hooks-bearer}
