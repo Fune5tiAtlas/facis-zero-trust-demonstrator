@@ -703,7 +703,7 @@ the Helm it builds from source is back under the gate. The TSPA image carries on
 dependencies of the upstream TRAIN trust-framework manager inside its WAR, expiring the same day; the
 Tomcat it runs on and its operating system packages stay under the gate. The TRAIN zone manager
 image carries one for the Debian packages of its base that Debian has no fix for, expiring
-18 December 2026.
+31 December 2026.
 
 A finding that does not apply can instead be stated, one CVE and one exact package version at a time,
 in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, which lists what it
