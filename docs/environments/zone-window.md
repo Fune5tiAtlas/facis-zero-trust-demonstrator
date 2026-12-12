@@ -38,13 +38,16 @@ that the reads for the Trust Zone row also cover the mutual resolution of the co
 both zones, and only read; where the token path's rerun goes after a restore of the tamper scenario
 that failed; the place of the new TSPA
 image and of the release trust anchor's `serve.sh`, right before step 4; and who runs those two, step
-4 and the reads for the Trust Zone row, the owner of the TRAIN publication. Stated on 11 December 2026
+4 and the reads for the Trust Zone row, the owner of the TRAIN publication. One more was taken on
+12 December 2026 by the project lead: after a restore of the tamper scenario that failed, the removal
+of the probe's caller in two halves, the workload at once and the zone gateway's upgrade once the zone
+is restored. Stated on 11 December 2026
 by the project lead: the commit the window runs from ([Before the window](#before-the-window)). And,
 as the owner of the token path stated it on 11 December 2026 from the project lead's decision of
 10 December 2026, the token path's rerun runs once, in this window, and not again after S9.
 A sentence that rests on one of them says so ("decision of 9 December 2026", "decision of 10 December
 2026", for the later seven, "decision of 10 December 2026 by the project lead", "decision of
-11 December 2026 by the project lead", and, for the single run of the token path, "decision of
+11 December 2026 by the project lead", "decision of 12 December 2026 by the project lead", and, for the single run of the token path, "decision of
 10 December 2026 by the project lead, as the owner of the token path stated it on 11 December 2026");
 it is the project's
 decision for this window, not a statement of the repository, unless the sentence also cites the
@@ -169,9 +172,9 @@ You need:
 | — | [The release trust anchor served, before step 4](#the-release-trust-anchor-served-before-step-4): `scripts/trust-anchor/serve.sh`, then `check.sh` | B | right after the new TSPA image and before step 4, run by the owner of the TRAIN publication (decision of 11 December 2026 by the project lead); TRAIN's public entry does not answer while its new pod starts (the header of `serve.sh`) |
 | 4 | [TRAIN: verify the new gateway measurements](#4-train-verify-the-new-gateway-measurements) | read on A and B | zone B first (decision of 10 December 2026 by the project lead), right after the two rows above; run on both zones by the owner of the TRAIN publication (decision of 11 December 2026 by the project lead) |
 | 5 | [The gateways, S0 to S6](#5-the-gateways-s0-to-s6) | as `osc.md` orders them | zone B first where `osc.md` says so, and at S0 (decision of 10 December 2026 by the project lead) |
-| — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); the scenario run by the owner of the tamper scenario right after S6 passes, in this window, and `ztd-caller` and its entry removed at the end of the scenario (decision of 10 December 2026 by the project lead); after the caller's checks 1 to 3 come the reads for the Trust Zone row, then the scenario up to its restore, then the caller's removal, and then the token path's proof (decisions of 10 and 11 December 2026 by the project lead); `ztd-caller` and its entry removed by the owner of the mesh, who installs them at S6, when the owner of the tamper scenario announces the end of the scenario, before the token path's proof (decision of 11 December 2026 by the project lead); this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade |
+| — | [The tamper probe's caller, from S6](#the-tamper-probes-caller-from-s6): `probe-caller.yaml` and its `callers` entry at zone A's zone gateway | A | from S6 on, through the zone gateway, the tamper scenario only after S6 passes (decision of 10 December 2026); the scenario run by the owner of the tamper scenario right after S6 passes, in this window, and `ztd-caller` and its entry removed at the end of the scenario (decision of 10 December 2026 by the project lead); after the caller's checks 1 to 3 come the reads for the Trust Zone row, then the scenario up to its restore, then the caller's removal, and then the token path's proof (decisions of 10 and 11 December 2026 by the project lead); `ztd-caller` and its entry removed by the owner of the mesh, who installs them at S6, when the owner of the tamper scenario announces the end of the scenario, before the token path's proof (decision of 11 December 2026 by the project lead); after a restore of the scenario that failed, the two halves of the removal apart: the workload removed at once, and the zone gateway's upgrade with the kept list right after the restore by hand, before the token path's proof, or, if the zone is not restored within the window, on the morning of 15 December 2026, before the token path's proof (decision of 12 December 2026 by the project lead); with a restore that succeeded, the reverse order of the commands, unchanged; this page's choice: the manifest before S6's upgrade of the zone gateway, the entry given in that upgrade |
 | — | [The reads for the Trust Zone row, after the caller's checks](#the-reads-for-the-trust-zone-row-after-the-callers-checks): `scripts/train-resolve/trust-zone-read.sh` and `scripts/verify-atls-gateway/zone-record.sh` | read on A and B | after the probe's caller's checks 1 to 3 and before the scenario's first restart, never between the tamper and its restore, run by the owner of the TRAIN publication; the A → B channel of S6 is enough (decision of 11 December 2026 by the project lead) |
-| — | [The token path's proof on zone A, after the tamper](#the-token-paths-proof-on-zone-a-after-the-tamper): `install.sh prove` on the slice installed on 7 December 2026 | A | after the tamper and before S9 (decision of 11 December 2026 by the project lead), "after the tamper" meaning after the scenario's restore, with the zone already restored, and after the removal of `ztd-caller` and its entry (decision of 11 December 2026 by the project lead); after a restore of the scenario that failed, right after the restore by hand, or, if the zone is not restored within the window, on the morning of 15 December 2026, before the dependency checks (decision of 11 December 2026 by the project lead), so after the probe's caller (decision of 10 December 2026) and the reads for the Trust Zone row; once, in this window, not repeated after S9 (decision of 10 December 2026 by the project lead, as the owner of the token path stated it on 11 December 2026); before the provisioning of the revocation scenario on zone A (decision of 10 December 2026); this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. After the upgrade of `ztd-openbao` and the administrator's step (decision of 10 December 2026 by the project lead). [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) was not taken |
+| — | [The token path's proof on zone A, after the tamper](#the-token-paths-proof-on-zone-a-after-the-tamper): `install.sh prove` on the slice installed on 7 December 2026 | A | after the tamper and before S9 (decision of 11 December 2026 by the project lead), "after the tamper" meaning after the scenario's restore, with the zone already restored, and after the removal of `ztd-caller` and its entry (decision of 11 December 2026 by the project lead); after a restore of the scenario that failed, right after the restore by hand, or, if the zone is not restored within the window, on the morning of 15 December 2026, before the dependency checks (decision of 11 December 2026 by the project lead), in both cases after the zone gateway's upgrade with the kept list (decision of 12 December 2026 by the project lead), so after the probe's caller (decision of 10 December 2026) and the reads for the Trust Zone row; once, in this window, not repeated after S9 (decision of 10 December 2026 by the project lead, as the owner of the token path stated it on 11 December 2026); before the provisioning of the revocation scenario on zone A (decision of 10 December 2026); this page's rule: not while zone A's OpenBao is sealed, nor during the administrator's step on `ztd-openbao`. It installs nothing and restarts no OpenBao. After the upgrade of `ztd-openbao` and the administrator's step (decision of 10 December 2026 by the project lead). [A reinstall of the slice on a new store](#variant-the-slice-reinstalled-on-a-new-store) was not taken |
 | — | [The channel CAs swap](#the-channel-cas-swap) | A and B | no swap at S5: the attested gateways take the new CAs at their first install, S2 (zone B) and S3 (zone A) (decision of 9 December 2026) |
 | — | [The TSPA's `well-known.validity`](#the-tspas-well-knownvalidity) | B | the setting is in the release's values as well as the ConfigMap since the upgrade of 9 December 2026 (read from zone B on 9 December 2026), set before the new TSPA image (decision of 9 December 2026) in one upgrade with `request.get.mapping` (the team's findings of 9 December 2026); the window only starts the new TSPA image, with 0004, after the section's check (the row of the new TSPA image, above) |
 
@@ -1113,7 +1116,10 @@ scenario sends the journey's A → B call with the probe's exec (stated by that 
 removes `ztd-caller` and its entry ("After the scenario" below), before the token path's proof.
 Decision of 11 December 2026 by the project lead: the decision's "after the tamper" means after the
 scenario's restore, with the zone already restored, and the caller is removed when the owner of the
-tamper scenario announces the end of the scenario, before the token path's proof.
+tamper scenario announces the end of the scenario, before the token path's proof. Decision of
+12 December 2026 by the project lead: if the scenario's restore fails, the removal comes in two halves,
+the workload at once and the zone gateway's upgrade with the kept list once the zone is restored,
+before the token path's proof ("After a restore that failed" below).
 
 **The zone gateway's values.** The zone gateway is not a release of the installer: `install.sh plan`
 for zone A lists 16 releases (see [step 2](#zone-a)), and `ztd-connector-gateway` is not one of them.
@@ -1287,7 +1293,10 @@ helm --kube-context zerotrust-a -n ztd-data upgrade ztd-connector-gateway deploy
 release's values and merge in any overrides from the command line via --set and -f" (`helm upgrade
 --help`, Helm v4.3.0). An upgrade whose file does not name `egress.callers`
 keeps the list the release holds, and one whose file names it gives the whole list again. S7 is after
-this window, and the removal ("After the scenario" below) comes before the window ends;
+this window, and the removal ("After the scenario" below) comes in the window, except the zone
+gateway's upgrade after a restore that failed when the zone is not restored within the window, which
+moves to the morning of 15 December 2026 (decision of 12 December 2026 by the project lead); where
+S7 falls against that morning is not stated.
 S7's upgrade (`--reset-then-reuse-values -f zones/zone-a.ztd-connector-gateway.yaml`, `osc.md` row S7)
 passes a file that does not name `egress.callers`, so it keeps whatever list the release holds then.
 Read the list back after every upgrade and every rollback of the release (check 2's first line).
@@ -1362,8 +1371,7 @@ The reads for the Trust Zone row come next, after check 3 and before the scenari
 ([their section](#the-reads-for-the-trust-zone-row-after-the-callers-checks)).
 
 **After the scenario.** The caller is the scenario's, not a standing workload: once the tamper scenario
-has ended with a restore that succeeded, and at the latest before the window ends (this page's rule
-for a scenario whose restore failed), the entry and the workload are removed, in the reverse order of the commands. First the zone gateway's upgrade with the
+has ended with a restore that succeeded, the entry and the workload are removed, in the reverse order of the commands. First the zone gateway's upgrade with the
 list without `ztd-caller`, the command of step 2 with a file whose `egress.callers` is the kept list,
 then the read-back; then the manifest's objects, then a check that both are gone. The owner of the
 mesh, who installs the caller and its entry at S6, removes them so, with the zone gateway's upgrade
@@ -1386,8 +1394,27 @@ the last line prints `No resources found in ztd-data namespace.` Decision of 10 
 project lead: `ztd-caller` and its entry are removed at the end of the scenario. This page's moment
 for it, above, refines that: once the scenario has ended with a restore that succeeded, which the
 announcement of its end follows, and before the token path's proof (decision of 11 December 2026 by
-the project lead); and, this page's rule for a scenario whose restore failed, at the latest before
-the window ends.
+the project lead). For a scenario whose restore failed, the paragraph below applies (decision of
+12 December 2026 by the project lead).
+
+**After a restore that failed.** Decision of 12 December 2026 by the project lead: if the scenario's
+restore fails, the two halves of the removal are taken apart, and the reverse order above does not
+hold.
+
+1. The workload goes at once: the `kubectl delete -f scripts/scenario-tamper/probe-caller.yaml`
+   above and the check that nothing is left (the last line prints
+   `No resources found in ztd-data namespace.`). It touches neither the zone gateway nor the tampered
+   zone, and it closes what matters: nothing is left to call zone B's entry through the zone gateway
+   as `ztd-caller`.
+2. The zone gateway's upgrade with the kept list (the `helm upgrade` above with a file whose
+   `egress.callers` is the kept list, and its read-back) waits for the restored zone: it comes right
+   after the restore by hand, before the token path's proof. If the zone is not restored within the
+   window, it moves to the morning of 15 December 2026, before the token path's proof, which moved
+   there by the decision of 11 December 2026. Until then, the list's `ztd-caller` entry names a
+   service account that no longer exists. Done when the list is the kept list and the
+   AuthorizationPolicy names no `ztd-caller` principal.
+
+With a restore that succeeded nothing changes: the reverse order of the commands, as above.
 
 **What the caller can reach.** The zone gateway treats its callers alike: its mesh rule admits a
 caller by principal and port alone (`templates/policies.yaml`, `ztd-connector-gateway-callers`), and
@@ -1401,7 +1428,8 @@ Connector's own traffic. The zone gateway's own access record has no field for t
 flags, upstream, user agent and request id).
 Who may `kubectl exec` into `ztd-data` is the cluster's RBAC, which the repository does not state.
 
-**Rollback.** In the same order as the removal above. When the cutover itself is reverted
+**Rollback.** In the same order as the removal of "After the scenario" above (the zone gateway's
+upgrade, then the manifest's objects). When the cutover itself is reverted
 ([step 5](#5-the-gateways-s0-to-s6), the revert of `osc.md`), the revert's own values name no callers
 (`osc.md`, "the rollback is reverting both releases' values"), and an upgrade with
 `--reset-then-reuse-values` whose file does not name `egress.callers` keeps the list of S6, `ztd-caller`
@@ -1606,7 +1634,11 @@ call the restore, not only the one who tampered: [Scenarios, Tamper](../scenario
 `scripts/scenario-tamper/README.md`), and the token path's proof follows right after. If the zone is
 not restored within the window, the token path's proof moves to the morning of 15 December 2026,
 before the dependency checks, and nothing runs on a tampered zone (decision of 11 December 2026 by the
-project lead). It runs once, in
+project lead). In both cases the zone gateway's upgrade with the kept list, the second half of the
+caller's removal, comes before it, right after the restore by hand or on that morning, and the
+probe's workload is already gone, removed at once (decision of 12 December 2026
+by the project lead; "After a restore that failed" in
+[the probe's section](#the-tamper-probes-caller-from-s6)). It runs once, in
 this window, and is not repeated after S9; its record is that run's (decision of 10 December 2026 by
 the project lead, as the owner of the token path stated it on 11 December 2026). Like
 the section before it, this section was checked against `1d1520ed`. Nothing in it has run on a zone.
@@ -1827,6 +1859,9 @@ day (`helm --kube-context zerotrust-a -n ztd-data history ztd-participant`) befo
   after; if the zone is not restored within the window, the rerun moves to the morning of
   15 December 2026, before the dependency checks, and nothing runs on a tampered zone (decision of
   11 December 2026 by the project lead; [the section's opening](#the-token-paths-proof-on-zone-a-after-the-tamper)).
+  In that case the removal of `ztd-caller` and its entry is done in two halves: the workload at once, and the
+  zone gateway's upgrade with the kept list right before the rerun, after the restore by hand or on
+  that morning (decision of 12 December 2026 by the project lead).
 - `ztd-data` without `facis.ztd/admission-proof=true`, as for the probe's caller (read below). With
   it, Gatekeeper would refuse the helper pods `operator` and `participant-probe` (`install.sh`, line
   529, the preflight's line), so `prove` would stop when it creates them, and its trap removes what it
@@ -1929,6 +1964,10 @@ Never `uninstall --yes` as a rollback: it removes the slice. A failed case is a 
 a step to undo. What follows from one is not stated in the repository.
 
 Decision of 11 December 2026 by the project lead: the dependency checks of 15 December run after the token path's proof, on both zones, and only read (when the token path's proof moves to the morning of 15 December because the zone was not restored within the window, they follow it that day; decision of 11 December 2026 by the project lead): each installed component's /readyz with every dependency ok, and the installed versions and digests compared with release-manifest.json of v0.1.0-rc.5, except on zone A the five images of the token path's slice, compared with the zone A values and recorded as a known difference. Nothing is cut off on the zones. The run is recorded under docs/evidences/ like the others.
+When the tamper scenario's restore failed and the zone was not restored within the window, the order
+on the morning of 15 December is the zone gateway's upgrade with the kept list (the second half of
+the probe caller's removal, decision of 12 December 2026 by the project lead), then the token path's
+proof, then the dependency checks.
 
 ### Variant: the slice reinstalled on a new store
 
@@ -2216,6 +2255,15 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
 - No longer open: the removal of `ztd-caller` against the token path's proof. The owner of the mesh
   removes `ztd-caller` and its entry when the owner of the tamper scenario announces the end of the
   scenario, before the token path's proof (decision of 11 December 2026 by the project lead).
+- No longer open: the removal of `ztd-caller` and its entry after a restore of the tamper scenario
+  that failed. Its two halves are taken apart: the workload at once (`kubectl delete -f
+  scripts/scenario-tamper/probe-caller.yaml` and the check that nothing is left), and the zone
+  gateway's upgrade with the kept list right after the restore by hand, before the token path's
+  proof, or, if the zone is not restored within the window, on the morning of 15 December 2026,
+  before the token path's proof; until then the list's `ztd-caller` entry names a service account
+  that no longer exists. With a restore that succeeded, the reverse order of the commands stands
+  (decision of 12 December 2026 by the project lead;
+  [the probe's section](#the-tamper-probes-caller-from-s6)).
 - No longer open: a repetition of the token path's rerun after S9. The rerun runs once, in this
   window, and is not repeated after S9; its record is that run's (decision of 10 December 2026 by the
   project lead, as the owner of the token path stated it on 11 December 2026).
