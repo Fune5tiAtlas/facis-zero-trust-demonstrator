@@ -95,6 +95,9 @@ spec:
             {{- if eq .Values.openbao.auth.method "kubernetes" }}
             - {name: openbao-sa-token, mountPath: /var/run/secrets/openbao, readOnly: true}
             {{- end }}
+            {{- if .Values.runtime.holderSecret }}
+            - {name: holder, mountPath: /var/run/token-store/holder, readOnly: true}
+            {{- end }}
           {{- end }}
           ports:
             - name: http
@@ -151,5 +154,15 @@ spec:
                   audience: {{ .Values.openbao.auth.audience | quote }}
                   expirationSeconds: {{ int .Values.openbao.auth.expirationSeconds }}
                   path: token
+        {{- end }}
+        {{- with .Values.runtime.holderSecret }}
+        - name: holder
+          secret:
+            secretName: {{ . | quote }}
+            defaultMode: 0440
+            items:
+              {{- range $.Values.runtime.holderKeys }}
+              - {key: {{ . | quote }}, path: {{ . | quote }}}
+              {{- end }}
         {{- end }}
       {{- end }}

@@ -18,6 +18,11 @@
 #                                   installed slice, with the readiness of the three services
 #   uninstall --yes [--dry-run]     the five releases in reverse order and the objects the install
 #                                   created; the PostgreSQL claim, ztd-openbao and ztd-guard are left
+#   revocation-route [--rollback] [--dry-run] [--overlay DIR]
+#                                   after the revocation scenario's provisioning: the store's route of
+#                                   slice.json's revocation_route, presenting the seeded credential
+#                                   through the verification service, with the runner as its retire,
+#                                   acquire and reset caller; --rollback undoes it (section below)
 #
 # --values DIR holds ztd-postgres.yaml, ztd-connector.yaml, ztd-token-store.yaml, ztd-resource.yaml,
 # ztd-participant.yaml (the values of the five releases; charts: deployment/helm/ztd-postgres,
@@ -90,9 +95,9 @@ STEP_TIMEOUT=${STEP_TIMEOUT:-6m}
 GUARD_WAIT=${GUARD_WAIT:-180s}
 releases=(ztd-postgres ztd-connector ztd-token-store ztd-resource ztd-participant)
 
-usage() { sed -n '7,20p' "$root/scripts/install-token-path/install.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '7,25p' "$root/scripts/install-token-path/install.sh" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 command=${1:-}; [ $# -gt 0 ] && shift
-values_dir=""; out=.dev/install-token-path; dry_run=false; resume=false; yes=false
+values_dir=""; overlay_dir=""; out=.dev/install-token-path; dry_run=false; resume=false; yes=false; rollback=false
 while [ $# -gt 0 ]; do
   case "$1" in
     --values) [ $# -ge 2 ] || usage; values_dir=$2; shift 2 ;;
@@ -100,11 +105,14 @@ while [ $# -gt 0 ]; do
     --dry-run) dry_run=true; shift ;;
     --resume) resume=true; shift ;;
     --yes) yes=true; shift ;;
+    --overlay) [ $# -ge 2 ] || usage; overlay_dir=$2; shift 2 ;;
+    --rollback) rollback=true; shift ;;
     *) usage ;;
   esac
 done
-case "$command" in preflight | install | prove | uninstall) ;; *) usage ;; esac
-if [ "$dry_run" = true ] && [ "$command" != install ] && [ "$command" != uninstall ]; then echo "install-token-path: --dry-run is for install and uninstall" >&2; exit 2; fi
+case "$command" in preflight | install | prove | uninstall | revocation-route) ;; *) usage ;; esac
+if [ "$dry_run" = true ] && [ "$command" != install ] && [ "$command" != uninstall ] && [ "$command" != revocation-route ]; then echo "install-token-path: --dry-run is for install, uninstall and revocation-route" >&2; exit 2; fi
+if [ "$rollback" = true ] && [ "$command" != revocation-route ]; then echo "install-token-path: --rollback is for revocation-route" >&2; exit 2; fi
 [ -d "$values_dir" ] || { echo "install-token-path: --values DIR is required and must be a directory" >&2; exit 2; }
 for tool in kubectl helm jq openssl python3; do
   command -v "$tool" >/dev/null || { echo "install-token-path: missing $tool" >&2; exit 2; }
@@ -115,6 +123,11 @@ jq -n --rawfile probe /dev/null '$probe' >/dev/null 2>&1 || { echo "install-toke
 umask 077
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 values_dir="$(cd "$values_dir" && pwd)"
+if [ "$command" = revocation-route ]; then
+  overlay_dir=${overlay_dir:-$values_dir/revocation-route}
+  [ -d "$overlay_dir" ] || { echo "install-token-path: --overlay $overlay_dir is not a directory" >&2; exit 2; }
+  overlay_dir="$(cd "$overlay_dir" && pwd)"
+fi
 
 # The run's start: in the names of its logs, so that no run erases another's, and in its lock.
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -909,6 +922,49 @@ install_release() {
   fi
 }
 
+# registrar_session: the registrar's DPoP key and token, from the pod operator (operator_up first);
+# then register NAME SCOPE AUDIENCE registers one client. Used by install and revocation-route.
+registrar_session() {
+  ec_key "$secret/registrar.pem"
+  printf 'user = "%s:%s"\n' "$registrar" "$(cat "$secret/registrar-secret")" > "$secret/registrar.curl"
+  registrar_token() {
+    local code
+    confirmed "the registrar's token request at $token_url"
+    code=$(curl_config="$secret/registrar.curl" dpop_call "$secret/registrar.pem" POST "$token_url" "" "$secret/registrar.http" \
+      --data-urlencode grant_type=client_credentials --data-urlencode scope=connector:client_registration \
+      --data-urlencode "audience=$(fact '.connector.registrar_audiences | join(" ")')")
+    [ "$code" = 200 ]
+  }
+  # The operator's sidecar can learn of the connector a moment after its rollout.
+  if ! wait_until 90 registrar_token; then
+    # Both clocks: the proof carries this machine's time and the connector judges it by its own.
+    local here there="not read"
+    here=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    if try "the clock of the pod operator" k -n "$ns" exec operator -c curl -- date -u +%Y-%m-%dT%H:%M:%SZ; then there=$answer; else there="not read ($unread)"; fi
+    die "the registrar obtained no token at $token_url; the connector's last answer: '$(if [ -s "$secret/registrar.http" ]; then sed -n 1p "$secret/registrar.http" | tr -d '\r'; else echo "none: $(tail -1 "$work/curl.err" | cut -c1-160)"; fi)', its error: '$(if [ -s "$secret/registrar.http" ]; then body_of "$secret/registrar.http" | jq -r '[.error, .error_description] | map(select(. != null)) | join(": ")' 2>&1 | cut -c1-200; fi)'. Causes to look at: the connector or the mesh rule for the account operator is not ready yet; the registrar's secret in Secret $n_connector is not the one the connector started with; or clock skew: the DPoP proof carries this machine's time (iat) and the connector judges it by the cluster's. This machine: $here; the cluster (pod operator): $there. Nothing was registered; after the cause is removed: install --resume"
+  fi
+  # Without a final newline: the proof's ath is the hash of the token itself.
+  body_of "$secret/registrar.http" | jq -j '.access_token // empty' > "$secret/registration-token"
+  [ -s "$secret/registration-token" ] || die "the connector's answer holds no registration token"
+  printf 'header = "Authorization: DPoP %s"\n' "$(cat "$secret/registration-token")" > "$secret/register.curl"
+  # register NAME SCOPE AUDIENCE: one client; its id to $work/client-NAME.id, its secret to the private directory.
+  register() {
+    local code
+    confirmed "the registration of the client $1 at $register_url"
+    code=$(curl_config="$secret/register.curl" dpop_call "$secret/registrar.pem" POST "$register_url" "$(ath_of "$secret/registration-token")" "$secret/register-$1.http" \
+      -H 'Content-Type: application/json' --data-binary \
+      "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
+        token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}')")
+    [ -n "$code" ] || die "registration of $1: no answer ($(tail -1 "$work/curl.err" | cut -c1-160)). The request may have reached the connector and created a client named $1, whose secret is then lost: look for it at the connector before install --resume, which registers it again"
+    [ "$code" = 201 ] || die "registration of $1 refused: HTTP $code"
+    body_of "$secret/register-$1.http" | jq -r '.client_id // empty' > "$work/client-$1.id"
+    body_of "$secret/register-$1.http" | jq -j '.client_secret // empty' > "$secret/client-$1.secret"
+    [ -s "$work/client-$1.id" ] && [ -s "$secret/client-$1.secret" ] || die "registration of $1: the answer holds no client id or secret"
+    say "registered client $1: $(cat "$work/client-$1.id") (scope $2, audience $3)"
+    printf '%s %s %s %s\n' "$1" "$(cat "$work/client-$1.id")" "$2" "$3" >> "$out/registrations.txt"
+  }
+}
+
 # ---------------------------------------------------------------- install
 install() {
   local state route name scope key id pair
@@ -990,44 +1046,7 @@ install() {
     [ -s "$secret/fixture.pem" ] || read_back "$n_fixture" issuer-private.pem "$secret/fixture.pem"
     openssl ec -in "$secret/fixture.pem" -pubout -out "$work/issuer.pem" 2>"$work/openssl.err" || die "openssl could not read the fixture key: $(tail -1 "$work/openssl.err")"
     operator_up
-    ec_key "$secret/registrar.pem"
-    printf 'user = "%s:%s"\n' "$registrar" "$(cat "$secret/registrar-secret")" > "$secret/registrar.curl"
-    registrar_token() {
-      local code
-      confirmed "the registrar's token request at $token_url"
-      code=$(curl_config="$secret/registrar.curl" dpop_call "$secret/registrar.pem" POST "$token_url" "" "$secret/registrar.http" \
-        --data-urlencode grant_type=client_credentials --data-urlencode scope=connector:client_registration \
-        --data-urlencode "audience=$(fact '.connector.registrar_audiences | join(" ")')")
-      [ "$code" = 200 ]
-    }
-    # The operator's sidecar can learn of the connector a moment after its rollout.
-    if ! wait_until 90 registrar_token; then
-      # Both clocks: the proof carries this machine's time and the connector judges it by its own.
-      local here there="not read"
-      here=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-      if try "the clock of the pod operator" k -n "$ns" exec operator -c curl -- date -u +%Y-%m-%dT%H:%M:%SZ; then there=$answer; else there="not read ($unread)"; fi
-      die "the registrar obtained no token at $token_url; the connector's last answer: '$(if [ -s "$secret/registrar.http" ]; then sed -n 1p "$secret/registrar.http" | tr -d '\r'; else echo "none: $(tail -1 "$work/curl.err" | cut -c1-160)"; fi)', its error: '$(if [ -s "$secret/registrar.http" ]; then body_of "$secret/registrar.http" | jq -r '[.error, .error_description] | map(select(. != null)) | join(": ")' 2>&1 | cut -c1-200; fi)'. Causes to look at: the connector or the mesh rule for the account operator is not ready yet; the registrar's secret in Secret $n_connector is not the one the connector started with; or clock skew: the DPoP proof carries this machine's time (iat) and the connector judges it by the cluster's. This machine: $here; the cluster (pod operator): $there. Nothing was registered; after the cause is removed: install --resume"
-    fi
-    # Without a final newline: the proof's ath is the hash of the token itself.
-    body_of "$secret/registrar.http" | jq -j '.access_token // empty' > "$secret/registration-token"
-    [ -s "$secret/registration-token" ] || die "the connector's answer holds no registration token"
-    printf 'header = "Authorization: DPoP %s"\n' "$(cat "$secret/registration-token")" > "$secret/register.curl"
-    # register NAME SCOPE AUDIENCE: one client; its id to $work/client-NAME.id, its secret to the private directory.
-    register() {
-      local code
-      confirmed "the registration of the client $1 at $register_url"
-      code=$(curl_config="$secret/register.curl" dpop_call "$secret/registrar.pem" POST "$register_url" "$(ath_of "$secret/registration-token")" "$secret/register-$1.http" \
-        -H 'Content-Type: application/json' --data-binary \
-        "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
-          token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}')")
-      [ -n "$code" ] || die "registration of $1: no answer ($(tail -1 "$work/curl.err" | cut -c1-160)). The request may have reached the connector and created a client named $1, whose secret is then lost: look for it at the connector before install --resume, which registers it again"
-      [ "$code" = 201 ] || die "registration of $1 refused: HTTP $code"
-      body_of "$secret/register-$1.http" | jq -r '.client_id // empty' > "$work/client-$1.id"
-      body_of "$secret/register-$1.http" | jq -j '.client_secret // empty' > "$secret/client-$1.secret"
-      [ -s "$work/client-$1.id" ] && [ -s "$secret/client-$1.secret" ] || die "registration of $1: the answer holds no client id or secret"
-      say "registered client $1: $(cat "$work/client-$1.id") (scope $2, audience $3)"
-      printf '%s %s %s %s\n' "$1" "$(cat "$work/client-$1.id")" "$2" "$3" >> "$out/registrations.txt"
-    }
+    registrar_session
     if [ "$need_store" = true ]; then
       # The outcome key under the name the values mount it by; the routes on a descriptor of their
       # own, as the calls in the loop have their standard input.
@@ -1387,6 +1406,233 @@ prove() {
   fi
 }
 
+# ---------------------------------------------------------------- revocation-route
+# revocation-route [--dry-run]: after the revocation scenario's provisioning on the zone (the four
+# releases of scripts/install-zone/provision-revocation.sh), the store's route participant-reader:
+# slice.json's revocation_route and the overlay values in --overlay DIR (default <values>/revocation-route).
+# The route presents the seed Job's credential through the verification service, and the runner is
+# the store's retire and acquire caller and the Participant's and resource's reset caller. It
+# registers the route's client (only when its secret is not in the store's Secret yet), keeps the
+# two ConfigMaps' pre-switch data once (<name>-base), writes the store's acquisition and the
+# connector's trusted issuers and scope map from those copies, restarts the connector, and upgrades
+# ztd-token-store, ztd-resource and ztd-participant with -f <values> -f <overlay>. Run again, it
+# rewrites the same objects from the same copies.
+# revocation-route --rollback [--dry-run]: the two ConfigMaps back from their -base copies, the
+# connector restarted, the three releases upgraded with the base values alone, the copies removed.
+# The route's client stays registered at the connector and its secret in the store's Secret (no
+# route names it any longer); a later revocation-route reuses them.
+rev() { jq -r "$1" "$work/revocation.json"; }
+revocation_facts() {
+  python3 - "$values_dir" "$overlay_dir" "$work/facts.json" "$work/revocation.json" <<'PY' || exit 1
+import json, os, sys
+import yaml
+vdir, odir, facts_path, out = sys.argv[1:5]
+def stop(msg): sys.exit(f"install-token-path: revocation-route: {msg}")
+facts = json.load(open(facts_path))
+r = facts["slice"].get("revocation_route")
+if not r: stop("slice.json has no revocation_route")
+for k in ("name", "tenant", "scope", "client_name", "client_secret_key", "scope_map", "verification", "outcome_keys", "holder_secret", "runner"):
+    if not r.get(k): stop(f"slice.json: revocation_route.{k} is not set")
+if r["name"] in [x["name"] for x in facts["slice"]["routes"]]: stop(f"route {r['name']} is already one of slice.json's routes")
+if r["client_secret_key"] in facts["store"]["credential_keys"]: stop(f"{r['client_secret_key']} is already one of the store's keys")
+if r["scope"] not in r["scope_map"].get("scopes", []): stop("revocation_route.scope_map does not give the route's scope")
+def load(n):
+    p = os.path.join(odir, n + ".yaml")
+    if not os.path.isfile(p): stop(f"{p} is missing")
+    return yaml.safe_load(open(p)) or {}
+ts, re_, pa = load("ztd-token-store"), load("ztd-resource"), load("ztd-participant")
+base_ts = yaml.safe_load(open(os.path.join(vdir, "ztd-token-store.yaml")))
+runner = [{"namespace": r["runner"]["namespace"], "name": r["runner"]["name"]}]
+rt = ts.get("runtime") or {}
+want_keys = sorted(facts["store"]["credential_keys"] + [r["client_secret_key"]])
+if sorted(rt.get("credentialKeys") or []) != want_keys: stop(f"overlay ztd-token-store: runtime.credentialKeys must be {want_keys}")
+if rt.get("holderSecret") != r["holder_secret"]: stop(f"overlay ztd-token-store: runtime.holderSecret must be {r['holder_secret']}")
+for k in ("retireCallers", "acquireCallers"):
+    if rt.get(k) != runner: stop(f"overlay ztd-token-store: runtime.{k} must be {runner}")
+for n, doc in (("ztd-resource", re_), ("ztd-participant", pa)):
+    if doc.get("resetCallers") != runner: stop(f"overlay {n}: resetCallers must be {runner}")
+holder_keys = (rt.get("holderKeys") or (base_ts.get("runtime") or {}).get("holderKeys") or ["credential.sdjwt", "holder-key.pem"])
+json.dump({"route": r, "holder_keys": holder_keys, "runner_id": f"spiffe://{facts['trust_domain']}/ns/{r['runner']['namespace']}/sa/{r['runner']['name']}"}, open(out, "w"), indent=1)
+PY
+}
+# jwk_pem FILE-JSON-JWK OUT: an EC P-256 JWK's public key as PEM (SubjectPublicKeyInfo).
+jwk_pem() {
+  { printf '3059301306072a8648ce3d020106082a8648ce3d030107034200'; printf '04'
+    for c in x y; do jq -r ".$c" "$1" | tr '_-' '/+' | awk '{l=length($0)%4; if(l==2)$0=$0"=="; else if(l==3)$0=$0"="; print}' | base64 -d | od -An -tx1 | tr -d ' \n'; done
+  } | xxd -r -p | openssl pkey -pubin -inform DER -out "$2" 2>"$work/openssl.err" || die "the verifier's outcome key is not an EC P-256 public key: $(tail -1 "$work/openssl.err")"
+}
+revocation_route() {
+  local name status missing pair rollback=$rollback base_acq="$n_acquisition-base" base_ver="$n_verification-base" have_base
+  revocation_facts
+  local route rname rscope rkey rclient vissuer outcome_cm outcome_key holder
+  route=$(rev .route); rname=$(rev .route.name); rscope=$(rev .route.scope); rkey=$(rev .route.client_secret_key)
+  rclient=$(rev .route.client_name); vissuer=$(rev .route.verification.issuer)
+  outcome_cm=$(rev .route.outcome_keys.configmap); outcome_key=$(rev .route.outcome_keys.key); holder=$(rev .route.holder_secret)
+  mkdir -p "$out/values/revocation-route"
+  say "== preflight ($([ "$rollback" = true ] && echo rollback || echo switch))"
+  missing=0
+  bad() { say "NOT READY  $*"; missing=$((missing + 1)); }
+  ok() { say "ready      $*"; }
+  for name in "${releases[@]}" ztd-guard; do
+    status=$(release_status "$name")
+    if [ "$status" = deployed ]; then ok "release $name is deployed"; else bad "release $name: ${status:-not installed}$([ "$status" = unreadable ] && echo ": $(helm_said)")"; fi
+  done
+  for pair in "${connector_group[@]}" "${store_group[@]}" "configmap $n_clients"; do
+    # shellcheck disable=SC2086 # two words
+    if exists $pair && ours $pair; then ok "${pair/ //} exists, created by this script"; else bad "${pair/ //} is absent or was not created by this script"; fi
+  done
+  group_state "configmap $base_acq" "configmap $base_ver"; have_base=$group
+  if [ "$rollback" = true ]; then
+    if [ "$have_base" = all ] && ours configmap "$base_acq" && ours configmap "$base_ver"; then ok "the pre-switch copies $base_acq and $base_ver exist, created by this script"
+    else bad "the pre-switch copies $base_acq and $base_ver are not both there and this script's ($have_base): nothing to roll back to"; fi
+  else
+    for pair in "ztd-status-list $mgmt" "ztd-verification-service $mgmt" "ztd-seed-credential $mgmt" "ztd-scenario-hooks $ns"; do
+      status=$(release_status "${pair% *}" "${pair#* }")
+      if [ "$status" = deployed ]; then ok "release ${pair% *} is deployed in ${pair#* }"; else bad "release ${pair% *} in ${pair#* }: ${status:-not installed} (scripts/install-zone/provision-revocation.sh and the zone installer install it)"; fi
+    done
+    keys_of secret "$holder"
+    if [[ " $keys " == *" credential.sdjwt "* ]] && [[ " $keys " == *" holder-key.pem "* ]]; then ok "Secret $holder holds credential.sdjwt and holder-key.pem (the seed Job's; values not read)"
+    else bad "Secret $holder does not hold credential.sdjwt and holder-key.pem (keys read: '${keys:-none}'): the seed Job has not written the credential"; fi
+    if try "ConfigMap $ns/$outcome_cm" k -n "$ns" get configmap "$outcome_cm" --ignore-not-found -o json && [ -n "$answer" ] \
+      && jq -e --arg k "$outcome_key" --arg iss "$vissuer" '.data[$k] | fromjson | .[$iss].keys | length == 1' <<<"$answer" >/dev/null 2>&1; then
+      ok "ConfigMap $outcome_cm names one outcome key of $vissuer (provision-revocation.sh trust-outcome)"
+      jq -r --arg k "$outcome_key" '.data[$k]' <<<"$answer" > "$work/outcome-keys.json"
+    else bad "ConfigMap $ns/$outcome_cm has no $outcome_key with exactly one key of $vissuer${unread:+ ($unread)}"; fi
+    for pair in "authorizationpolicy.security.istio.io $mgmt allow-token-store-to-verification-service" "networkpolicy.networking.k8s.io $mgmt allow-token-store-to-verification-service-ingress" "networkpolicy.networking.k8s.io $ns allow-token-store-to-verification-service-egress"; do
+      local lkind lns lname
+      read -r lkind lns lname <<<"$pair"
+      if try "${lkind%%.*} $lns/$lname" k -n "$lns" get "$lkind" "$lname" --ignore-not-found -o name && [ -n "$answer" ]; then ok "the lane ${lkind%%.*} $lns/$lname exists"
+      else bad "the lane ${lkind%%.*} $lns/$lname does not exist${unread:+: $unread} (the zone's releases ztd and zone-policy render it)"; fi
+    done
+    case "$have_base" in
+      none) ok "no pre-switch copies yet: they are made from the current ConfigMaps" ;;
+      all) if ours configmap "$base_acq" && ours configmap "$base_ver"; then ok "the pre-switch copies exist: the switch is rewritten from them"; else bad "$base_acq or $base_ver exists and is not this script's"; fi ;;
+      *) bad "only one of $base_acq and $base_ver exists: restore the other by hand or remove it (revocation-route --rollback needs both)" ;;
+    esac
+  fi
+  for name in ztd-token-store ztd-resource ztd-participant; do
+    if [ "$rollback" = true ]; then set -- -f "$values_dir/$name.yaml"; else set -- -f "$values_dir/$name.yaml" -f "$overlay_dir/$name.yaml"; fi
+    if helm template "$name" "$(chart_of "$name")" -n "$ns" "$@" >/dev/null 2>"$work/template.err"; then ok "chart $(chart_of "$name") renders $*"
+    else bad "chart $(chart_of "$name") refuses $*: $(tail -1 "$work/template.err" | cut -c1-300)"; fi
+  done
+  [ "$missing" = 0 ] || die "revocation-route: $missing line(s) not ready: nothing was written"
+  take_lock
+  [ "$dry_run" = false ] || say "== the plan (--dry-run: nothing is written)"
+
+  # restore_cm NAME FROM: the ConfigMap NAME's data replaced by the copy FROM's (both this script's).
+  restore_cm() {
+    ask "ConfigMap $ns/$2" k -n "$ns" get configmap "$2" -o json
+    jq --arg n "$1" --arg by "$created_by" --arg bl "$by_label" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, labels: {($bl): $by}}, data: .data}' <<<"$answer" > "$work/cm-$1.json"
+    write "replace ConfigMap $ns/$1 with the data of $ns/$2" -- k -n "$ns" replace -f "$work/cm-$1.json"
+  }
+  restart_connector() {
+    write "kubectl rollout restart deployment/ztd-connector (it reads its trusted issuers and scope map at start)" -- k -n "$ns" rollout restart deploy/ztd-connector
+    [ "$dry_run" = true ] || k -n "$ns" rollout status deploy/ztd-connector --timeout="$STEP_TIMEOUT" >/dev/null 2>"$work/read.err" || die "the connector did not roll out after its restart: $(tail -1 "$work/read.err" | cut -c1-200)"
+  }
+  upgrade() { # NAME VALUES...
+    local name=$1 chart
+    shift
+    chart=$(chart_of "$name")
+    if [ "$dry_run" = true ]; then say "would: helm --kube-context $ctx upgrade $name $chart -n $ns $* --wait --timeout $STEP_TIMEOUT"; return 0; fi
+    confirmed "helm upgrade $name"
+    say "upgrading release $name ($chart $*) ... (log: $out/revocation-route-$name-$stamp.log)"
+    h upgrade "$name" "$chart" -n "$ns" "$@" --wait --wait-for-jobs --timeout "$STEP_TIMEOUT" > "$out/revocation-route-$name-$stamp.log" 2>&1 \
+      || { tail -6 "$out/revocation-route-$name-$stamp.log" | cut -c1-300 | sed 's/^/           /'; die "release $name was not upgraded; its previous revision stays (helm history $name -n $ns)"; }
+    say "upgraded   release $name"
+  }
+
+  if [ "$rollback" = true ]; then
+    say "== 1 the two ConfigMaps from their pre-switch copies"
+    restore_cm "$n_acquisition" "$base_acq"
+    restore_cm "$n_verification" "$base_ver"
+    restart_connector
+    say "== 2 the three releases on their base values"
+    for name in ztd-token-store ztd-resource ztd-participant; do upgrade "$name" -f "$values_dir/$name.yaml"; done
+    say "== 3 the copies removed"
+    for name in "$base_acq" "$base_ver"; do
+      write "delete ConfigMap $ns/$name (this script's)" -- k -n "$ns" delete configmap -l "$by_label=$created_by" --field-selector "metadata.name=$name" --ignore-not-found
+    done
+    say "rolled back: the store's acquisition and the connector's trust as before the switch; the route's client $rclient stays registered and its secret stays in Secret $n_store under $rkey"
+    return 0
+  fi
+
+  say "== 1 the route's client"
+  keys_of secret "$n_store"
+  local client_id=""
+  if [[ " $keys " == *" $rkey "* ]]; then
+    ask "ConfigMap $ns/$n_clients" k -n "$ns" get configmap "$n_clients" -o json
+    client_id=$(jq -r --arg r "$rname" '.data[$r + "-client-id"] // empty' <<<"$answer")
+    [ -n "$client_id" ] || die "Secret $n_store holds $rkey but ConfigMap $n_clients has no $rname-client-id: the client's id is lost; remove the key $rkey from the Secret by hand, then run again (a new client is registered)"
+    say "kept       client $rclient: $client_id (its secret is in Secret $n_store under $rkey)"
+  elif [ "$dry_run" = true ]; then
+    operator_up
+    say "would: obtain the registrar's token at $token_url and register the client $rclient (scope $rscope, audience $upstream) at $register_url"
+    say "would: add the key $rkey to Secret $n_store and the key $rname-client-id to ConfigMap $n_clients; delete this run's Pod and ServiceAccount operator"
+  else
+    [ -s "$secret/registrar-secret" ] || read_back "$n_connector" "$(fact .connector.registrar_secret)" "$secret/registrar-secret"
+    operator_up
+    registrar_session
+    register "$rclient" "$rscope" "$upstream"
+    client_id=$(cat "$work/client-$rclient.id")
+    jq -n --arg k "$rkey" --rawfile v "$secret/client-$rclient.secret" '{data: {($k): ($v | @base64)}}' > "$secret/patch.json"
+    write "add the key $rkey to Secret $ns/$n_store (this script's)" -- k -n "$ns" patch secret "$n_store" --type merge --patch-file "$secret/patch.json"
+    jq -n --arg k "$rname-client-id" --arg v "$client_id" '{data: {($k): $v}}' > "$work/patch-clients.json"
+    write "add the key $rname-client-id to ConfigMap $ns/$n_clients (no secret)" -- k -n "$ns" patch configmap "$n_clients" --type merge --patch-file "$work/patch-clients.json"
+    operator_down
+  fi
+
+  say "== 2 the pre-switch copies"
+  if [ "$have_base" = none ]; then
+    for pair in "$n_acquisition $base_acq" "$n_verification $base_ver"; do
+      ask "ConfigMap $ns/${pair% *}" k -n "$ns" get configmap "${pair% *}" -o json
+      jq --arg n "${pair#* }" --arg by "$created_by" --arg bl "$by_label" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, labels: {($bl): $by}}, data: .data}' <<<"$answer" > "$work/copy.json"
+      write "create ConfigMap $ns/${pair#* } (the data of ${pair% *} before the switch; no secret)" -- k -n "$ns" create -f "$work/copy.json"
+    done
+  else
+    say "kept       $base_acq and $base_ver (the switch is written from them)"
+  fi
+
+  say "== 3 the store's acquisition and the connector's trust"
+  if [ "$dry_run" = true ]; then
+    say "would: replace ConfigMap $ns/$n_acquisition: the copy's acquisition.json plus the trusted issuer $vissuer (/etc/token-store/outcome.pem) and the route $rname (verification_outcomes, holder kind file in /var/run/token-store/holder), and the key outcome.pem"
+    say "would: replace ConfigMap $ns/$n_verification: the copy's trusted issuers plus $vissuer's outcome key, the copy's scope map plus $(rev '.route.scope_map | @json')"
+  else
+    local kid
+    kid=$(jq -r --arg iss "$vissuer" '.[$iss].keys[0].kid' "$work/outcome-keys.json")
+    jq -r --arg iss "$vissuer" '.[$iss].keys[0]' "$work/outcome-keys.json" > "$work/outcome-jwk.json"
+    jwk_pem "$work/outcome-jwk.json" "$work/outcome.pem"
+    ask "ConfigMap $ns/$base_acq" k -n "$ns" get configmap "$base_acq" -o json
+    jq -r '.data["acquisition.json"]' <<<"$answer" > "$work/acq-base.json"
+    jq -r '.data["issuer.pem"]' <<<"$answer" > "$work/issuer.pem"
+    jq --argjson r "$route" --arg kid "$kid" --arg cid "$client_id" --arg aud "$upstream" --arg url "$(fact .connector.url)" --arg pz "$(fact .slice.peer_zone)" \
+       --argjson hk "$(rev '.holder_keys | @json')" \
+      '.trusted_issuers += [{issuer: $r.verification.issuer, kid: $kid, public_key_file: "/etc/token-store/outcome.pem"}]
+       | .routes += [{name: $r.name, peer_zone: $pz, audience: $aud, tenant: $r.tenant, connector_url: $url, client_id: $cid,
+           client_secret_file: ("/var/run/token-store/credentials/" + $r.client_secret_key),
+           verification_outcomes: {url: $r.verification.url, timeout_seconds: ($r.verification.timeout_seconds // 8),
+             holder: {kind: "file", credential_file: ("/var/run/token-store/holder/" + $hk[0]), key_file: ("/var/run/token-store/holder/" + $hk[1])}}}]' \
+      "$work/acq-base.json" > "$work/acquisition.json"
+    cp "$work/acquisition.json" "$out/values/revocation-route/acquisition.json"
+    configmap_doc "$work/cm-acq.json" "$n_acquisition" "acquisition.json=$work/acquisition.json" "issuer.pem=$work/issuer.pem" "outcome.pem=$work/outcome.pem"
+    write "replace ConfigMap $ns/$n_acquisition (route $rname added)" -- k -n "$ns" replace -f "$work/cm-acq.json"
+    ask "ConfigMap $ns/$base_ver" k -n "$ns" get configmap "$base_ver" -o json
+    jq -r --arg k "$(fact .connector.issuers_key)" '.data[$k]' <<<"$answer" | jq --slurpfile o "$work/outcome-keys.json" '. + $o[0]' > "$work/trusted-issuers.json"
+    jq -r --arg k "$(fact .connector.scope_map_key)" '.data[$k]' <<<"$answer" | jq --argjson e "$(rev '.route.scope_map | @json')" '. + [$e]' > "$work/scope-map.json"
+    cp "$work/trusted-issuers.json" "$work/scope-map.json" "$out/values/revocation-route/"
+    configmap_doc "$work/cm-ver.json" "$n_verification" "$(fact .connector.issuers_key)=$work/trusted-issuers.json" "$(fact .connector.scope_map_key)=$work/scope-map.json"
+    write "replace ConfigMap $ns/$n_verification ($vissuer trusted, scope map entry added)" -- k -n "$ns" replace -f "$work/cm-ver.json"
+  fi
+  restart_connector
+
+  say "== 4 the three releases with the overlay"
+  for name in ztd-token-store ztd-resource ztd-participant; do
+    cp "$overlay_dir/$name.yaml" "$out/values/revocation-route/$name.yaml"
+    upgrade "$name" -f "$values_dir/$name.yaml" -f "$overlay_dir/$name.yaml"
+  done
+  if [ "$dry_run" = true ]; then say "the plan ends here: nothing was written"
+  else say "switched: route $rname presents through $(rev .route.verification.url); next: prove (the fixture routes), then the runner's revoke and reset"; fi
+}
+
 # ---------------------------------------------------------------- uninstall
 uninstall() {
   local name pair leftover status statuses="" kind
@@ -1438,7 +1684,8 @@ uninstall() {
   # that label. All of them are read before the first is removed: one that could not be read stops
   # the run (exists, ours) with none of them removed.
   local present="" foreign=""
-  for pair in "${participant_group[@]}" "${store_group[@]}" "${connector_group[@]}" "${database_group[@]}"; do
+  # The pre-switch copies of revocation-route, when it ran: with the slice they copy.
+  for pair in "${participant_group[@]}" "${store_group[@]}" "configmap $n_acquisition-base" "configmap $n_verification-base" "${connector_group[@]}" "${database_group[@]}"; do
     # shellcheck disable=SC2086 # two words
     if ! exists $pair; then say "absent     ${pair/ //}"; continue; fi
     # shellcheck disable=SC2086 # two words
@@ -1458,4 +1705,5 @@ case "$command" in
   install) install ;;
   prove) prove ;;
   uninstall) uninstall ;;
+  revocation-route) revocation_route ;;
 esac

@@ -28,6 +28,8 @@
 #   VERIFIER_TOKEN_FILE       secrets, optional: only while verificationService.values.openbao.auth is token
 #   HOOKS_TLS_CERT, HOOKS_TLS_KEY   secrets, only while scenario-hooks-tls is missing: the runner's public certificate
 #   BAO_TOKEN_FILE            trust-*: a token that may read transit/keys/<key> (public keys only)
+#   PROVISION_ZONE_FILE, PROVISION_VALUES_DIR   a rehearsal's copies of the zone file and of
+#                             deployment/helm/values/token-path/zone-a (default: those two)
 # An existing Secret is kept as it is; a ConfigMap is replaced.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -35,8 +37,9 @@ cd "$(dirname "$0")/../.."
 apply=no
 [ "${1:-}" = --apply ] && { apply=yes; shift; }
 phase=${1:-}
-zone=deployment/helm/ztd/zones/zone-a.yaml
-values=deployment/helm/values/token-path/zone-a
+# A rehearsal names its own copies; on the zone, the defaults.
+zone=${PROVISION_ZONE_FILE:-deployment/helm/ztd/zones/zone-a.yaml}
+values=${PROVISION_VALUES_DIR:-deployment/helm/values/token-path/zone-a}
 mgmt=ztd-mgmt data=ztd-data
 k() { kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} "$@"; }
 h() { helm ${KUBE_CONTEXT:+--kube-context "$KUBE_CONTEXT"} "$@"; }
