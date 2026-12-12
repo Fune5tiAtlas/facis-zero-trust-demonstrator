@@ -1542,6 +1542,17 @@ revocation_route() {
     [ "$dry_run" = true ] || k -n "$ns" rollout status deploy/ztd-connector --timeout="$STEP_TIMEOUT" >/dev/null 2>"$work/read.err" || die "the connector did not roll out after its restart: $(tail -1 "$work/read.err" | cut -c1-200); after the cause is removed: revocation-route --rollback"
   }
 
+  # settle RELEASE: its Deployments' pods are exactly their replicas (an old pod terminating after
+  # Helm's wait is not counted as gone): what prove reads next is one pod per Deployment.
+  settle() {
+    settled() {
+      ask "the Deployments and pods of release $1" k -n "$ns" get deploy,pods -l "app.kubernetes.io/instance=$1" -o json
+      jq -e '([.items[] | select(.kind == "Deployment") | .spec.replicas] | add) as $want
+        | [.items[] | select(.kind == "Pod" and (.metadata.ownerReferences // [] | any(.kind == "ReplicaSet")))] as $pods
+        | ($pods | length) == $want and all($pods[]; .metadata.deletionTimestamp == null and .status.phase == "Running")' <<<"$answer" >/dev/null
+    }
+    wait_until 180 settled "$1" || die "release $1: its pods did not settle to its replicas within 180s"
+  }
   if [ "$rollback" = true ]; then
     ask "ConfigMap $ns/$base_acq" k -n "$ns" get configmap "$base_acq" -o json
     local revs revs2
@@ -1566,6 +1577,7 @@ revocation_route() {
       confirmed "helm rollback $name ${pair#*=}"
       h rollback "$name" "${pair#*=}" -n "$ns" --wait --timeout "$STEP_TIMEOUT" > "$out/revocation-rollback-$name-$stamp.log" 2>&1 \
         || die "release $name was not rolled back to revision ${pair#*=}: $(tail -1 "$out/revocation-rollback-$name-$stamp.log" | cut -c1-200); the copies are kept, run --rollback again"
+      settle "$name"
       say "rolled back release $name to revision ${pair#*=}"
     done
     say "== 3 the copies removed"
@@ -1684,6 +1696,7 @@ revocation_route() {
     say "upgrading release $name ... (log: $out/revocation-route-$name-$stamp.log)"
     h upgrade "$name" "$(chart_of "$name")" -n "$ns" "$@" --wait --wait-for-jobs --timeout "$STEP_TIMEOUT" > "$out/revocation-route-$name-$stamp.log" 2>&1 \
       || { tail -6 "$out/revocation-route-$name-$stamp.log" | cut -c1-300 | sed 's/^/           /'; die "release $name was not upgraded (it may be left failed); undo the whole switch with: revocation-route --rollback"; }
+    settle "$name"
     say "upgraded   release $name"
   done
   if [ "$dry_run" = true ]; then say "the plan ends here: nothing was written"
