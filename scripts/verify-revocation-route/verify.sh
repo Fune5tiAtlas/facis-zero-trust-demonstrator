@@ -35,6 +35,7 @@
 # Needs what verify-token-path-zone needs, and OpenSSL 3 as the first openssl. Never run by CI.
 # shellcheck disable=SC2015 # pass and fail never fail: "A && pass || fail" is if-then-else here
 set -euo pipefail
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "needs bash 4 or later (associative arrays): $BASH_VERSION" >&2; exit 2; }
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 out=.dev/revocation-route
@@ -49,15 +50,12 @@ host_reg=${REVOCATION_ROUTE_HOST_REGISTRY:-127.0.0.1:5011}
 reg="$reg_name:5000"
 keep=false; case "${KEEP:-}" in '' | 0 | false | no) ;; *) keep=true ;; esac
 if [ -e "$out" ] && [ ! -d "$out" ]; then echo "--out $out is not a directory" >&2; exit 1; fi
-if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/verdict.txt" ]; then
-  echo "--out $out is not empty and holds no verdict.txt of an earlier run: it is not emptied" >&2; exit 1
-fi
+if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then echo "--out $out is not empty: give a new or empty directory" >&2; exit 1; fi
 if [ -z "${ZONE_OUT:-}" ] && { kind get clusters 2>/dev/null | grep -Fxq "$cluster" || docker inspect "$reg_name" >/dev/null 2>&1; }; then
   echo "refusing to replace an existing local cluster ($cluster) or registry ($reg_name)" >&2; exit 1
 fi
 umask 077
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
-rm -rf "${out:?}"/*
 mkdir -p "$out/values"; : > "$out/cases.md"; : > "$out/calls.txt"
 ns=ztd-data mgmt=ztd-mgmt
 work=$(mktemp -d); secret="$work/secret"; mkdir -p "$secret" "$work/kind-values/revocation-route"
@@ -120,9 +118,12 @@ storage=$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1]))
 pg_image=$(python3 -c 'import sys, yaml; v = yaml.safe_load(open(sys.argv[1]))["image"]; print(v["repository"] + "|" + v["digest"])' "$zone/values/ztd-postgres.yaml")
 # pin NAME REF TAG: a release image, pulled by digest and pushed to the kind registry; its digest there.
 pin() {
-  docker pull -q "$2" >/dev/null && docker tag "$2" "$host_reg/$1:$3" && docker push -q "$host_reg/$1:$3" >/dev/null
-  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$host_reg/$1:$3" | grep -F "$host_reg/$1@" | head -1 | sed 's/.*@//'
+  local tag="$host_reg/$1:$3-$run"
+  docker pull -q "$2" >/dev/null || return 1
+  docker tag "$2" "$tag" || return 1
+  docker push "$tag" 2>/dev/null | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -1
 }
+run=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ghcr=ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator
 declare -A rel
 for pair in connector:ef6ee90cdb82f4db855d5fce8327d4c9cb1e0ec1e163af7fc50bd8ff0e03c711:rc2 token-store:037c6361ee3e5564556449a6fa5dbd92bd2bda9ce096266b1034d1dbb399085c:rc2 \
@@ -134,9 +135,8 @@ for pair in connector:ef6ee90cdb82f4db855d5fce8327d4c9cb1e0ec1e163af7fc50bd8ff0e
 done
 declare -A digest
 for name in status-list verification-service seed-credential scenario-hooks; do
-  docker image inspect "$host_reg/$name:verify" >/dev/null 2>&1 || docker build -q -f "deployment/docker/$name/Dockerfile" -t "$host_reg/$name:verify" . >/dev/null
-  docker push -q "$host_reg/$name:verify" >/dev/null
-  digest[$name]=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$host_reg/$name:verify" | grep -F "$host_reg/$name@" | head -1 | sed 's/.*@//')
+  docker build -q -f "deployment/docker/$name/Dockerfile" -t "$host_reg/$name:verify-$run" . >/dev/null
+  digest[$name]=$(docker push "$host_reg/$name:verify-$run" 2>/dev/null | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -1)
   [[ ${digest[$name]} =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "1 no digest for $name"; exit 1; }
 done
 
@@ -278,6 +278,7 @@ if scripts/install-token-path/install.sh revocation-route --values "$work/kind-s
 else fail "4b revocation-route: $(tail -4 "$out/route.log" | tr '\n' ' ')"; exit 1; fi
 acq=$(k -n "$ns" get configmap ztd-token-store-acquisition -o jsonpath='{.data.acquisition\.json}')
 if jq -e '[.routes[] | select(.name == "participant-reader" and .verification_outcomes.holder.kind == "file")] | length == 1' <<<"$acq" >/dev/null \
+  && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$reg/token-store@${rel[token-store-rc5]}" ] \
   && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.volumes[?(@.name=="holder")].secret.secretName}')" = seeded-credential ]; then
   pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file), its pod mounts Secret seeded-credential and runs $(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19) (the rc.5 store: ${rel[token-store-rc5]:0:19})"
 else fail "4c the route or the holder mount is missing"; fi
@@ -292,8 +293,8 @@ pf_pid=$!
 wait_until 30 curl -sk -o /dev/null https://127.0.0.1:18443/ || true
 hook() { # STEP ID GENERATION [VALUE]: the answer in $work/answer.json, the status printed
   local body code
-  body=$(jq -nc --arg id "$2" --argjson g "$3" --arg v "${4-}" \
-    '{requestId: $id, scenarioId: "kind-route", generation: $g, operator: {preferredUsername: "kind-operator", subject: "kind-operator-sub"}} + (if $v == "" then {} else {value: ($v | fromjson)} end)')
+  body=$(jq -nc --arg id "$2" --arg run "$run" --argjson g "$3" --arg v "${4-}" \
+    '{requestId: ($id + "-" + $run), scenarioId: "kind-route", generation: $g, operator: {preferredUsername: "kind-operator", subject: "kind-operator-sub"}} + (if $v == "" then {} else {value: ($v | fromjson)} end)')
   printf 'header = "Authorization: Bearer %s"\n' "$(cat "$secret/bearer")" > "$secret/curl.cfg"
   code=$(curl -sS -m 250 -K "$secret/curl.cfg" --cacert "$work/tls.crt" -o "$work/answer.json" -w '%{http_code}' -X POST \
     -H 'Content-Type: application/json' --data "$body" "https://localhost:18443/steps/$1" 2>/dev/null || echo 000)
@@ -353,8 +354,10 @@ got_image=$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.s
 [ "$got_image" = "$want_image" ] && [ -z "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.volumes[?(@.name=="holder")].name}')" ] \
   && [ -z "$(k -n "$ns" get configmap -l ztd.facis.io/created-by=install-token-path -o name | grep -- '-base$' || true)" ] \
   && pass "8c the store runs its base image again without the holder mount, and the pre-switch copies are removed" || fail "8c store image $got_image (want $want_image) or holder mount or copies left"
-if ! k -n "$ns" get authorizationpolicy ztd-participant-reset ztd-protected-resource-reset >/dev/null 2>"$work/ap.err" && grep -q NotFound "$work/ap.err" \
-  && [ -z "$(k -n "$ns" get deploy ztd-token-store -o json | jq -r '.spec.template.spec.containers[0].env[] | select(.name | test("RETIRE|ACQUIRE")) | .name')" ]; then
+gone() { ! k -n "$ns" get authorizationpolicy "$1" >/dev/null 2>"$work/ap.err" && grep -q NotFound "$work/ap.err"; }
+store_env=$(k -n "$ns" get deploy ztd-token-store -o json | jq -r '[.spec.template.spec.containers[0].env[].name] | join(" ")') || store_env=ERR
+if gone ztd-participant-reset && gone ztd-protected-resource-reset && [ "$store_env" != ERR ] \
+  && [[ " $store_env " != *" TOKEN_STORE_RETIRE_CALLERS "* ]] && [[ " $store_env " != *" TOKEN_STORE_ACQUIRE_CALLERS "* ]]; then
   pass "8e the runner's grants are gone: no reset AuthorizationPolicy on the Participant or the resource (read: NotFound), no retire or acquire callers on the store"
 else fail "8e a grant of the switch is still there"; fi
 if scripts/install-token-path/install.sh prove --values "$work/kind-slice" --out "$out/prove-after" > "$out/prove-after.log" 2>&1; then

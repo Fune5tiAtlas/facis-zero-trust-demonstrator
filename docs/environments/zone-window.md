@@ -1746,9 +1746,14 @@ the zone's owner, the switch of the token store to the presented credential:
 (`--dry-run` first), which registers the store's route `participant-reader`, writes its acquisition
 and the connector's trust of the verifier, and upgrades `ztd-token-store` to release v0.1.0-rc.5's
 image (the retire and acquire endpoints) and `ztd-resource` and `ztd-participant` with the runner as
-their reset caller; then `install.sh prove` once more on the fixture routes. Rehearsed on kind by
-`scripts/verify-revocation-route/verify.sh`. Its undo is `revocation-route --rollback` (decision of
-12 December 2026 by the project lead). The tree's reason for this order concerns a reinstall, which
+their reset caller; then `install.sh prove` once more on the fixture routes. Its rehearsal on kind is
+`scripts/verify-revocation-route/verify.sh`. Its undo is `revocation-route --rollback`, which rolls the
+three releases back to the revisions it recorded before the switch (decision of 12 December 2026 by
+the project lead). Open, for the project lead: S9 upgrades `ztd-participant` from
+`zones/zone-a.ztd-participant.yaml` (`http-sample` mode, caller `ztd-edge`) without
+`--reuse-values`, which replaces the switch's reset caller and takes the Participant out of token
+mode, so the runner's `reset-participant` and `observe-bootstrap` no longer apply after S9; and a
+rollback of S9 names the revision read before S9, which after the switch is no longer revision 1. The tree's reason for this order concerns a reinstall, which
 the rerun is not: a reinstall after the provisioning would lose its work
 ([the variant](#variant-the-slice-reinstalled-on-a-new-store), not taken).
 

@@ -123,7 +123,7 @@ jq -n --rawfile probe /dev/null '$probe' >/dev/null 2>&1 || { echo "install-toke
 umask 077
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 values_dir="$(cd "$values_dir" && pwd)"
-if [ "$command" = revocation-route ]; then
+if [ "$command" = revocation-route ] && [ "$rollback" = false ]; then
   overlay_dir=${overlay_dir:-$values_dir/revocation-route}
   [ -d "$overlay_dir" ] || { echo "install-token-path: --overlay $overlay_dir is not a directory" >&2; exit 2; }
   overlay_dir="$(cd "$overlay_dir" && pwd)"
@@ -1544,9 +1544,17 @@ revocation_route() {
 
   if [ "$rollback" = true ]; then
     ask "ConfigMap $ns/$base_acq" k -n "$ns" get configmap "$base_acq" -o json
-    local revs
+    local revs revs2
     revs=$(jq -r --arg a "$revs_key" '.metadata.annotations[$a] // empty' <<<"$answer")
-    [[ $revs =~ ^ztd-token-store=[0-9]+,ztd-resource=[0-9]+,ztd-participant=[0-9]+$ ]] || die "the copy $base_acq records no pre-switch revisions ('$revs'): nothing is rolled back"
+    ask "ConfigMap $ns/$base_ver" k -n "$ns" get configmap "$base_ver" -o json
+    revs2=$(jq -r --arg a "$revs_key" '.metadata.annotations[$a] // empty' <<<"$answer")
+    [[ $revs =~ ^ztd-token-store=[1-9][0-9]*,ztd-resource=[1-9][0-9]*,ztd-participant=[1-9][0-9]*$ ]] && [ "$revs" = "$revs2" ] \
+      || die "the copies $base_acq and $base_ver do not record the same positive pre-switch revisions ('$revs', '$revs2'): nothing is rolled back"
+    for pair in ${revs//,/ }; do
+      if ! { try "revision ${pair#*=} of release ${pair%=*}" h history "${pair%=*}" -n "$ns" -o json && jq -e --argjson r "${pair#*=}" 'any(.[]; .revision == $r)' <<<"$answer" >/dev/null; }; then
+        die "release ${pair%=*} no longer keeps its revision ${pair#*=} (helm history): nothing is rolled back"
+      fi
+    done
     say "== 1 the two ConfigMaps from their pre-switch copies"
     restore_cm "$n_acquisition" "$base_acq"
     restore_cm "$n_verification" "$base_ver"
@@ -1567,6 +1575,29 @@ revocation_route() {
     else say "rolled back: the store's acquisition and the connector's trust as before the switch, the three releases at their pre-switch revisions; the route's client $rclient stays registered and its secret stays in Secret $n_store under $rkey"; fi
     return 0
   fi
+
+  # The planned configuration, built and checked before the first write (and in a dry run): from the
+  # copies when they exist, from the current ConfigMaps otherwise; the client id is filled in later.
+  local src_acq=$n_acquisition src_ver=$n_verification kid
+  [ "$have_base" != all ] || { src_acq=$base_acq; src_ver=$base_ver; }
+  kid=$(jq -r --arg iss "$vissuer" '.[$iss].keys[0].kid' "$work/outcome-keys.json")
+  jq -r --arg iss "$vissuer" '.[$iss].keys[0]' "$work/outcome-keys.json" > "$work/outcome-jwk.json"
+  jwk_pem "$work/outcome-jwk.json" "$work/outcome.pem"
+  ask "ConfigMap $ns/$src_acq" k -n "$ns" get configmap "$src_acq" -o json
+  jq -r '.data["acquisition.json"]' <<<"$answer" > "$work/acq-base.json"
+  jq -r '.data["issuer.pem"]' <<<"$answer" > "$work/issuer.pem"
+  jq -e --arg iss "$vissuer" --arg kid "$kid" --arg r "$rname" '([.trusted_issuers[] | select(.issuer == $iss or .kid == $kid)] | length == 0) and ([.routes[] | select(.name == $r)] | length == 0)' "$work/acq-base.json" >/dev/null \
+    || die "the pre-switch acquisition ($src_acq) already trusts $vissuer or the kid $kid, or has a route $rname: nothing was written"
+  ask "ConfigMap $ns/$src_ver" k -n "$ns" get configmap "$src_ver" -o json
+  jq -r --arg k "$(fact .connector.issuers_key)" '.data[$k]' <<<"$answer" > "$work/ti-base.json"
+  jq -r --arg k "$(fact .connector.scope_map_key)" '.data[$k]' <<<"$answer" > "$work/sm-base.json"
+  jq -e --arg iss "$vissuer" --arg kid "$kid" '(has($iss) | not) and ([.[].keys[]?.kid] | index($kid) | not)' "$work/ti-base.json" >/dev/null \
+    || die "the connector's pre-switch trusted issuers ($src_ver) already name $vissuer or the kid $kid: nothing was written"
+  jq -e --argjson e "$(rev '.route.scope_map | @json')" 'map(select(.role == $e.role and (.entitlement // "") == ($e.entitlement // ""))) | length == 0' "$work/sm-base.json" >/dev/null \
+    || die "the connector's pre-switch scope map ($src_ver) already maps role $(rev .route.scope_map.role) with entitlement $(rev .route.scope_map.entitlement): nothing was written"
+  jq --slurpfile o "$work/outcome-keys.json" '. + $o[0]' "$work/ti-base.json" > "$work/trusted-issuers.json"
+  jq --argjson e "$(rev '.route.scope_map | @json')" '. + [$e]' "$work/sm-base.json" > "$work/scope-map.json"
+  say "planned    the store trusts $vissuer (kid $kid) and gains the route $rname; the connector trusts it and maps $(rev '.route.scope_map | @json')"
 
   say "== 1 the pre-switch state"
   if [ "$have_base" = none ]; then
@@ -1623,15 +1654,6 @@ revocation_route() {
     say "would: replace ConfigMap $ns/$n_acquisition: the copy's acquisition.json plus the trusted issuer $vissuer (/etc/token-store/outcome.pem) and the route $rname (verification_outcomes, holder kind file in /var/run/token-store/holder), and the key outcome.pem"
     say "would: replace ConfigMap $ns/$n_verification: the copy's trusted issuers plus $vissuer's outcome key, the copy's scope map plus $(rev '.route.scope_map | @json')"
   else
-    local kid
-    kid=$(jq -r --arg iss "$vissuer" '.[$iss].keys[0].kid' "$work/outcome-keys.json")
-    jq -r --arg iss "$vissuer" '.[$iss].keys[0]' "$work/outcome-keys.json" > "$work/outcome-jwk.json"
-    jwk_pem "$work/outcome-jwk.json" "$work/outcome.pem"
-    ask "ConfigMap $ns/$base_acq" k -n "$ns" get configmap "$base_acq" -o json
-    jq -r '.data["acquisition.json"]' <<<"$answer" > "$work/acq-base.json"
-    jq -r '.data["issuer.pem"]' <<<"$answer" > "$work/issuer.pem"
-    jq -e --arg iss "$vissuer" --arg kid "$kid" '[.trusted_issuers[] | select(.issuer == $iss or .kid == $kid)] | length == 0' "$work/acq-base.json" >/dev/null \
-      || die "the pre-switch acquisition already trusts $vissuer or the kid $kid: nothing written"
     jq --argjson r "$(rev .route)" --arg kid "$kid" --arg cid "$client_id" --arg aud "$upstream" --arg url "$(fact .connector.url)" --arg pz "$(fact .slice.peer_zone)" \
       '.trusted_issuers += [{issuer: $r.verification.issuer, kid: $kid, public_key_file: "/etc/token-store/outcome.pem"}]
        | .routes += [{name: $r.name, peer_zone: $pz, audience: $aud, tenant: $r.tenant, connector_url: $url, client_id: $cid,
@@ -1644,13 +1666,6 @@ revocation_route() {
     configmap_doc "$work/cm-acq.json" "$n_acquisition" "acquisition.json=$work/acquisition.json" "issuer.pem=$work/issuer.pem" "outcome.pem=$work/outcome.pem"
     mine configmap "$n_acquisition"
     write "replace ConfigMap $ns/$n_acquisition (route $rname added)" -- k -n "$ns" replace -f "$work/cm-acq.json"
-    ask "ConfigMap $ns/$base_ver" k -n "$ns" get configmap "$base_ver" -o json
-    jq -r --arg k "$(fact .connector.issuers_key)" '.data[$k]' <<<"$answer" > "$work/ti-base.json"
-    jq -r --arg k "$(fact .connector.scope_map_key)" '.data[$k]' <<<"$answer" > "$work/sm-base.json"
-    jq -e --arg iss "$vissuer" --arg kid "$kid" 'has($iss) | not and ([.[].keys[]?.kid] | index($kid) | not)' "$work/ti-base.json" >/dev/null \
-      || die "the connector's pre-switch trusted issuers already name $vissuer or the kid $kid: nothing more written"
-    jq --slurpfile o "$work/outcome-keys.json" '. + $o[0]' "$work/ti-base.json" > "$work/trusted-issuers.json"
-    jq --argjson e "$(rev '.route.scope_map | @json')" '. + [$e]' "$work/sm-base.json" > "$work/scope-map.json"
     cp "$work/trusted-issuers.json" "$work/scope-map.json" "$out/values/revocation-route/"
     configmap_doc "$work/cm-ver.json" "$n_verification" "$(fact .connector.issuers_key)=$work/trusted-issuers.json" "$(fact .connector.scope_map_key)=$work/scope-map.json"
     mine configmap "$n_verification"
