@@ -1738,8 +1738,9 @@ rerun, after the tamper, that is after the scenario's restore and the caller's r
 decided (decision of 11 December 2026 by the project lead). Stated
 on 10 December 2026: no phase of that
 script was run with `--apply` on zone A, and a read of zone A that day found no status-list or
-seed-credential Secrets and no verification-service database there. Who runs the provisioning, and
-where after the rerun, is not stated. The tree's reason for this order concerns a reinstall, which
+seed-credential Secrets and no verification-service database there. The zone's owner runs every
+phase of the provisioning with `--apply` in this window, after the rerun, with the four installs its
+phases name (decision of 12 December 2026 by the project lead). The tree's reason for this order concerns a reinstall, which
 the rerun is not: a reinstall after the provisioning would lose its work
 ([the variant](#variant-the-slice-reinstalled-on-a-new-store), not taken).
 
@@ -2234,8 +2235,8 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
 - The rerun of the token path's proof on zone A
   ([its section](#the-token-paths-proof-on-zone-a-after-the-tamper)): who runs it, under which
   account (the rights are in the section),
-  and how long it takes on the day (the record's `prove` took three minutes); who runs the
-  provisioning, and where after the rerun. Whether the `ztd-openbao` release on zone A matches the
+  and how long it takes on the day (the record's `prove` took three minutes). No longer open: the provisioning, run by the zone's owner in this window after the rerun
+  (decision of 12 December 2026 by the project lead). Whether the `ztd-openbao` release on zone A matches the
   candidate's render is read on the zone. No longer open: its place, after the tamper and before S9
   (decision of 11 December 2026 by the project lead), with the two items below, after the probe's caller and before the
   provisioning of the revocation scenario on zone A (decisions of 10 December 2026), and
