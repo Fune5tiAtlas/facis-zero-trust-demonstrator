@@ -111,7 +111,11 @@ trust domain; calls across the node boundary through both proxies over mutual TL
 SPIFFE ID seen by the receiver; an unregistered workload's call refused; one attested SPIRE agent per
 node; and every SPIRE entry written by the registration rule for the pod of its node's agent, every
 certificate read matched to an entry. The services it meshes are its own stand-ins and the OpenBao
-server; the demonstrator's own services do not run on any cluster yet.
+server. Some of the demonstrator's own services run on the zones (zone A's token path slice since
+7 December 2026, zone B's `ztd-m3-b` slice and its wallet), but no run shows every service protected;
+zone A's record [`token-path-zone-a-2026-12-07`](evidences/token-path-zone-a-2026-12-07/README.md)
+shows that slice's calls in mutual TLS and the direct call refused by the resource's sidecar, from a
+tree with uncommitted changes, so it is a partial fact, not acceptance evidence.
 
 | Cluster | ZT-01 | ZT-23 | ZT-24 |
 |---|---|---|---|
