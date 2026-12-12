@@ -1,0 +1,13 @@
+# What zone A's file adds for the revocation scenario's verifier (deployment/helm/ztd/zones/zone-a.yaml,
+# openbaoKubernetesAuth): its outcome key and its role, applied by the OpenBao bootstrap.
+openbaoKubernetesAuth:
+  signingKeys: [verification-service-outcome]
+  roles:
+    - name: ztd-verification-service
+      namespace: ztd-mgmt
+      serviceAccount: verification-service
+      audience: openbao
+      ttl: 1h
+      policy: |
+        path "transit/keys/verification-service-outcome" { capabilities = ["read"] }
+        path "transit/sign/verification-service-outcome" { capabilities = ["update"] }

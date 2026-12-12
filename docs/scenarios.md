@@ -232,14 +232,20 @@ store's answer to a later substitution whose on-demand acquisition is refused, a
 the explicit acquisition the run ends before that. Any
 other profile or credential is refused (`400`). Restore: reset steps 1 and 3.
 
-Depends on, all planned:
+Depends on (on zone A: [the window's provisioning and switch](environments/zone-window.md)):
 
-- a status-list service that signs the list with the demonstrator issuer's key. None runs in the
-  committed zone configuration (`telemetryExport.revocationStatusListUrl` is empty in the zone files);
+- a status-list service that signs the list with the demonstrator issuer's key: the release
+  `ztd-status-list`, installed by `scripts/install-zone/provision-revocation.sh` and the zone
+  installer;
 - the route acquiring through the token store's presentation hook (`verification_outcomes`,
-  [Token store](token-store.md#presentation-hook)). The Participant today signs fixture outcomes
-  itself and presents nothing, so a live revocation needs that route;
-- a token-store operation that retires a route's live upstream token (step 3).
+  [Token store](token-store.md#presentation-hook)). The Participant signs fixture outcomes itself and
+  presents nothing, so a live revocation needs that route: on zone A, the route `participant-reader`
+  of `scripts/install-token-path/install.sh revocation-route`, which presents the seed Job's
+  credential through the verification service (rehearsed on kind by
+  `scripts/verify-revocation-route/verify.sh`);
+- a token-store operation that retires a route's live upstream token (step 3): the store's
+  `POST /internal/retire`, from release v0.1.0-rc.5's token store on, which `revocation-route`
+  installs on zone A.
 
 Fixture runs use `features/fixtures/oid4vp/status-lists/clear.jwt` and `revoked.jwt`. Revocation
 changes the list's content, not its availability, so the zone gateway's probe of the list stays up.

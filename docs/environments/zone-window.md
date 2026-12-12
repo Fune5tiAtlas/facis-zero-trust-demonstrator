@@ -1740,7 +1740,15 @@ on 10 December 2026: no phase of that
 script was run with `--apply` on zone A, and a read of zone A that day found no status-list or
 seed-credential Secrets and no verification-service database there. The zone's owner runs every
 phase of the provisioning with `--apply` in this window, after the rerun, with the four installs its
-phases name (decision of 12 December 2026 by the project lead). The tree's reason for this order concerns a reinstall, which
+phases name (decision of 12 December 2026 by the project lead). Right after it, in this window and by
+the zone's owner, the switch of the token store to the presented credential:
+`scripts/install-token-path/install.sh revocation-route --values deployment/helm/values/token-path/zone-a`
+(`--dry-run` first), which registers the store's route `participant-reader`, writes its acquisition
+and the connector's trust of the verifier, and upgrades `ztd-token-store` to release v0.1.0-rc.5's
+image (the retire and acquire endpoints) and `ztd-resource` and `ztd-participant` with the runner as
+their reset caller; then `install.sh prove` once more on the fixture routes. Rehearsed on kind by
+`scripts/verify-revocation-route/verify.sh`. Its undo is `revocation-route --rollback` (decision of
+12 December 2026 by the project lead). The tree's reason for this order concerns a reinstall, which
 the rerun is not: a reinstall after the provisioning would lose its work
 ([the variant](#variant-the-slice-reinstalled-on-a-new-store), not taken).
 

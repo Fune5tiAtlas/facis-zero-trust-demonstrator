@@ -904,6 +904,18 @@ keys and the verifier's outcome key) and its database, bearer and TLS Secrets. T
 `scripts/verify-tls-endpoints/endpoints.yaml`, where it stands as a comment: the TLS run on zone A fails on
 a `LoadBalancer` Service that the list does not name.
 
+The four releases do not change the token path's slice. The live revoke and reset need its store to
+present the seeded credential and the runner to reach the store and the two services:
+`scripts/install-token-path/install.sh revocation-route` does that after the provisioning, from
+`slice.json`'s `revocation_route` and the overlay values in
+`deployment/helm/values/token-path/zone-a/revocation-route`. Before it, the token path's slice reads
+these preconditions (its preflight): the five releases and the four revocation releases deployed, the
+Secret `seeded-credential` written by the seed Job, the outcome key in `scenario-hooks-trust`, and the
+umbrella's lane `token-store-to-verification-service`. It keeps the store's acquisition and the
+connector's trust as they were in two copies (`ztd-token-store-acquisition-base`,
+`ztd-connector-verification-base`), from which `revocation-route --rollback` restores them; the route's
+client stays registered at the connector after a rollback.
+
 ## Teardown
 
 Components uninstall in the reverse order of their installation; the layout goes last. The
