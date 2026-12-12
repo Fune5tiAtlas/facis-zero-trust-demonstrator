@@ -67,11 +67,10 @@ runtime:
   # Callers of POST /internal/acquire (the revocation run's explicit acquisition of a named route), as
   # retireCallers: the store's allow-list (TOKEN_STORE_ACQUIRE_CALLERS) and a mesh rule for that path only.
   acquireCallers: []  # - {namespace: ztd-data, name: scenario-hooks}
-  # A second Secret holding a presentation holder's files (the seed Job's credential.sdjwt and
+  # A second Secret holding a presentation holder's files (the seed Job's keys credential.sdjwt and
   # holder-key.pem), mounted read-only at /var/run/token-store/holder, those two keys only; a route's
   # holder {kind: file} names them there. Empty: nothing mounted.
   holderSecret: ""
-  holderKeys: [credential.sdjwt, holder-key.pem]
 
 # The zone's trust domain: the callers' SPIFFE IDs are spiffe://<trustDomain>/ns/<namespace>/sa/<name>.
 trustDomain: ""

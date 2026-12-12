@@ -5,13 +5,15 @@
 # zone A's values. What is kind's own: the zone itself (scripts/verify-token-path-zone/verify.sh with
 # TOKEN_PATH_STOP_AFTER_ZONE, plus this directory's zone-extra.yaml: the verifier's role and outcome
 # key, as zone A's file has them); the images, built from the working tree; the two OpenBao service
-# tokens of the provisioning, issued here under a root token generated with the kind store's unseal
-# key and revoked at once (on the zone, the store's owner issues them); a self-signed certificate
-# for the runner; the runner reached by port-forward.
+# tokens of the provisioning, logged in here with three kind-only Kubernetes auth roles of
+# zone-extra.yaml (on the zone, the store's owner issues them); a self-signed certificate for the
+# runner; the runner reached by port-forward; the route's scope report:summary, which the kind
+# connector delegates (zone A's is report:read, delegated there).
 #
 # Groups; a FAIL fails the script:
 #   1 zone        the zone laid out (or reused with ZONE_OUT)
-#   2 slice       install-token-path install, then prove before the switch
+#   2 slice       install-token-path install on the kind values with zone A's rc.2 images (connector,
+#                 token store, resource, Participant), then prove before the switch
 #   3 provision   provision-revocation.sh databases, secrets, trust-issuer, trust-outcome and the four
 #                 releases installed between them, as on the zone
 #   4 switch      revocation-route --dry-run, then revocation-route
@@ -46,6 +48,13 @@ reg_name=${REVOCATION_ROUTE_REGISTRY_NAME:-kind-registry-revocation-route}
 host_reg=${REVOCATION_ROUTE_HOST_REGISTRY:-127.0.0.1:5011}
 reg="$reg_name:5000"
 keep=false; case "${KEEP:-}" in '' | 0 | false | no) ;; *) keep=true ;; esac
+if [ -e "$out" ] && [ ! -d "$out" ]; then echo "--out $out is not a directory" >&2; exit 1; fi
+if [ -d "$out" ] && [ -n "$(ls -A "$out")" ] && [ ! -f "$out/verdict.txt" ]; then
+  echo "--out $out is not empty and holds no verdict.txt of an earlier run: it is not emptied" >&2; exit 1
+fi
+if [ -z "${ZONE_OUT:-}" ] && { kind get clusters 2>/dev/null | grep -Fxq "$cluster" || docker inspect "$reg_name" >/dev/null 2>&1; }; then
+  echo "refusing to replace an existing local cluster ($cluster) or registry ($reg_name)" >&2; exit 1
+fi
 umask 077
 mkdir -p "$out"; out="$(cd "$out" && pwd)"
 rm -rf "${out:?}"/*
@@ -96,7 +105,8 @@ if [ -n "${ZONE_OUT:-}" ]; then
   kind export kubeconfig --name "$cluster" --kubeconfig "$KUBECONFIG" >/dev/null
   pass "1 the zone laid out by verify-token-path-zone is reused ($zone)"
 else
-  zone="$out/zone"; owned=true
+  zone="$out/zone"
+  owned=true   # refused above when either name existed: what is there after this is the run's
   TOKEN_PATH_STOP_AFTER_ZONE=1 TOKEN_PATH_ZONE_EXTRA="$root/scripts/verify-revocation-route/zone-extra.yaml" TOKEN_PATH_KIND_CLUSTER="$cluster" \
     TOKEN_PATH_REGISTRY_NAME="$reg_name" TOKEN_PATH_HOST_REGISTRY="$host_reg" scripts/verify-token-path-zone/verify.sh --out "$zone" > "$out/zone.log" 2>&1 \
     || { fail "1 the zone was not laid out: $(tail -3 "$out/zone.log" | tr '\n' ' ')"; exit 1; }
@@ -108,6 +118,20 @@ export EXPECTED_CLUSTER_UID="$uid" KUBE_CONTEXT="kind-$cluster"
 td=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["trustDomain"])' "$zone/values/ztd-token-store.yaml")
 storage=$(python3 -c 'import sys, yaml; print((yaml.safe_load(open(sys.argv[1])).get("storage") or {}).get("storageClass") or "")' "$zone/values/ztd-postgres.yaml")
 pg_image=$(python3 -c 'import sys, yaml; v = yaml.safe_load(open(sys.argv[1]))["image"]; print(v["repository"] + "|" + v["digest"])' "$zone/values/ztd-postgres.yaml")
+# pin NAME REF TAG: a release image, pulled by digest and pushed to the kind registry; its digest there.
+pin() {
+  docker pull -q "$2" >/dev/null && docker tag "$2" "$host_reg/$1:$3" && docker push -q "$host_reg/$1:$3" >/dev/null
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$host_reg/$1:$3" | grep -F "$host_reg/$1@" | head -1 | sed 's/.*@//'
+}
+ghcr=ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator
+declare -A rel
+for pair in connector:ef6ee90cdb82f4db855d5fce8327d4c9cb1e0ec1e163af7fc50bd8ff0e03c711:rc2 token-store:037c6361ee3e5564556449a6fa5dbd92bd2bda9ce096266b1034d1dbb399085c:rc2 \
+  protected-resource:71f274f0d978df1668e460e829eaa18be16674fa1bc4d439e1ebabaa9dab9dca:rc2 participant:7480fc44520072e2c8f24a1254e4469e5efd84a9938b91b68099e7d16e3b4b62:rc2 \
+  token-store:ad9bc67673f04a025957f760be1068605a7ee988878cc7f4fbf647ecd0d2b5f9:rc5; do
+  IFS=: read -r name dg tag <<<"$pair"
+  rel[$name-$tag]=$(pin "$name" "$ghcr/$name@sha256:$dg" "$tag")
+  [[ ${rel[$name-$tag]} =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "1 the release image $name ($tag) could not be pinned into the kind registry"; exit 1; }
+done
 declare -A digest
 for name in status-list verification-service seed-credential scenario-hooks; do
   docker image inspect "$host_reg/$name:verify" >/dev/null 2>&1 || docker build -q -f "deployment/docker/$name/Dockerfile" -t "$host_reg/$name:verify" . >/dev/null
@@ -118,33 +142,54 @@ done
 
 # ---------------------------------------------------------------- 2 slice
 step "2 slice"
-if scripts/install-token-path/install.sh install --values "$zone/values" --out "$out/install" > "$out/install.log" 2>&1; then
+# The kind values with zone A's release images: rc.2 connector (and its schema Job's token store),
+# token store, resource and Participant; and the route's slice entry, with kind's delegated scope.
+mkdir -p "$work/kind-slice/revocation-route"; cp -R "$zone/values/." "$work/kind-slice/"
+python3 - "$work/kind-slice" "$reg" "${rel[connector-rc2]}" "${rel[token-store-rc2]}" "${rel[protected-resource-rc2]}" "${rel[participant-rc2]}" deployment/helm/values/token-path/zone-a <<'PY'
+import json, sys, yaml
+d, reg, co, ts, pr, pa, src = sys.argv[1:8]
+def setimg(f, repo, dg, extra=None):
+    v = yaml.safe_load(open(f"{d}/{f}.yaml"))
+    v["image"] = {"repository": f"{reg}/{repo}", "digest": dg}
+    if extra: extra(v)
+    yaml.safe_dump(v, open(f"{d}/{f}.yaml", "w"), sort_keys=False)
+setimg("ztd-connector", "connector", co, lambda v: v.get("schema") and v["schema"].update(image={"repository": f"{reg}/token-store", "digest": ts}))
+setimg("ztd-token-store", "token-store", ts)
+setimg("ztd-resource", "protected-resource", pr)
+setimg("ztd-participant", "participant", pa)
+s = json.load(open(f"{d}/slice.json"))
+r = json.load(open(f"{src}/slice.json"))["revocation_route"]
+co_v = yaml.safe_load(open(f"{d}/ztd-connector.yaml"))
+delegable = (co_v.get("oauth") or {}).get("registrarDelegableScopes") or []
+if r["scope"] not in delegable:
+    r["scope"] = delegable[0]; r["scope_map"]["scopes"] = [delegable[0]]
+s["revocation_route"] = r
+json.dump(s, open(f"{d}/slice.json", "w"), indent=1)
+PY
+cp "$work/kind-slice/slice.json" "$out/values/slice.json"
+if scripts/install-token-path/install.sh install --values "$work/kind-slice" --out "$out/install" > "$out/install.log" 2>&1; then
   pass "2a install-token-path install exits 0 on the kind values"
 else fail "2a install: $(tail -3 "$out/install.log" | tr '\n' ' ')"; exit 1; fi
-if scripts/install-token-path/install.sh prove --values "$zone/values" --out "$out/prove-before" > "$out/prove-before.log" 2>&1; then
+if scripts/install-token-path/install.sh prove --values "$work/kind-slice" --out "$out/prove-before" > "$out/prove-before.log" 2>&1; then
   pass "2b prove before the switch: $(head -1 "$out/prove-before/verdict.txt")"
 else fail "2b prove before the switch: $(head -1 "$out/prove-before/verdict.txt" 2>/dev/null)"; exit 1; fi
 
 # ---------------------------------------------------------------- 3 provision
 step "3 provision (provision-revocation.sh, the four releases between its phases)"
-# The kind store's owner: a root token generated with its unseal key, used for the two service tokens
-# and the public-key reads, and revoked at the end of this group.
-bao() { k -n "$mgmt" exec -i ztd-openbao-0 -c openbao -- sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; exec bao "$@"' sh "$@"; }
-k -n "$mgmt" get secret ztd-openbao-bootstrap -o jsonpath='{.data.unseal-key}' | base64 -d > "$secret/unseal"
-k -n "$mgmt" exec ztd-openbao-0 -c openbao -- bao operator generate-root -cancel >/dev/null 2>&1 || true
-init=$(k -n "$mgmt" exec ztd-openbao-0 -c openbao -- bao operator generate-root -init -format=json)
-nonce=$(jq -r .nonce <<<"$init"); otp=$(jq -r .otp <<<"$init"); printf '%s' "$otp" > "$secret/otp"
-enc=$(k -n "$mgmt" exec -i ztd-openbao-0 -c openbao -- bao operator generate-root -nonce="$nonce" -format=json - < "$secret/unseal" | jq -r .encoded_root_token)
-k -n "$mgmt" exec ztd-openbao-0 -c openbao -- bao operator generate-root -decode="$enc" -otp="$otp" > "$secret/root"
-[ -s "$secret/root" ] || { fail "3a no root token generated"; exit 1; }
-for p in status-list seed-credential; do
-  { cat "$secret/root"; echo; } > "$secret/in"
-  (cat "$secret/in"; cat "deployment/zone-a/openbao-$p.hcl") | bao policy write "ztd-$p" - >/dev/null
-  (cat "$secret/in") | bao token create -orphan -no-default-policy -policy="ztd-$p" -period=768h -format=json | jq -r .auth.client_token > "$secret/$p-token"
-  [ -s "$secret/$p-token" ] || { fail "3a no token for $p"; exit 1; }
-done
-cp "$secret/root" "$secret/bao-read-token"
-pass "3a the two service tokens issued under ztd-status-list and ztd-seed-credential (deployment/zone-a/openbao-*.hcl)"
+# The kind store's owner: three accounts only this rehearsal logs in with (zone-extra.yaml), their
+# tokens for the provisioning's files.
+# shellcheck disable=SC2016 # expanded by the pod's shell
+login() { # ROLE OUT: a token of that role, from a service-account token for the audience openbao
+  k -n "$mgmt" get serviceaccount "$1" >/dev/null 2>&1 || k -n "$mgmt" create serviceaccount "$1" >/dev/null
+  k -n "$mgmt" create token "$1" --audience openbao --duration 10m > "$secret/jwt"
+  k -n "$mgmt" exec -i ztd-openbao-0 -c openbao -- sh -c 'read -r JWT; bao write -format=json auth/kubernetes/login role="$1" jwt="$JWT"' sh "$1" < "$secret/jwt" \
+    | jq -r '.auth.client_token // empty' > "$2"
+  rm -f "$secret/jwt"
+  [ -s "$2" ]
+}
+if login kind-status-list "$secret/status-list-token" && login kind-seed-credential "$secret/seed-credential-token" && login kind-key-reader "$secret/bao-read-token"; then
+  pass "3a the provisioning's three OpenBao tokens, logged in with the kind-only roles of zone-extra.yaml (the policies of deployment/zone-a/openbao-status-list.hcl and openbao-seed-credential.hcl, and a public-key reader)"
+else fail "3a an OpenBao login failed"; exit 1; fi
 
 # Kind copies of zone A's file and values: this cluster's trust domain, storage class and images.
 python3 - deployment/helm/ztd/zones/zone-a.yaml "$work/zone-a-kind.yaml" "$td" "$reg" \
@@ -158,7 +203,8 @@ for b, c in (("statusList", "status-list"), ("verificationService", "verificatio
     d[b]["install"] = True
     d[b]["values"]["image"] = {"repository": f"{reg}/{c}", "digest": dig[c]}
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = ["203.0.113.10/32"]
-yaml.safe_dump(d, open(dst, "w"), sort_keys=False)
+text = yaml.safe_dump(d, sort_keys=False).replace("spiffe://zone-a.trust.facis.cloud/", f"spiffe://{td}/")
+open(dst, "w").write(text)
 PY
 python3 - "$zone/values/ztd-postgres.yaml" deployment/helm/values/token-path/zone-a/verification-postgres.yaml "$work/kind-values" "$td" "$storage" "$pg_image" <<'PY'
 import sys, yaml
@@ -200,25 +246,24 @@ prov trust-outcome && pass "3g provision-revocation.sh --apply trust-outcome" ||
 rel ztd-seed-credential "$mgmt" seed-credential --wait --wait-for-jobs && pass "3h ztd-seed-credential installed: the Job wrote $ns/seeded-credential" || { fail "3h seed: $(tail -3 "$out/ztd-seed-credential-install.log" | tr '\n' ' ')"; exit 1; }
 rel ztd-scenario-hooks "$ns" scenario-hooks && k -n "$ns" rollout status deploy/scenario-hooks --timeout=240s >/dev/null \
   && pass "3i ztd-scenario-hooks installed and rolled out" || { fail "3i runner: $(tail -3 "$out/ztd-scenario-hooks-install.log" | tr '\n' ' ')"; exit 1; }
-printf '%s\n' "$(cat "$secret/root")" | bao token revoke -self >/dev/null && pass "3j the generated root token is revoked" || fail "3j the root token was not revoked"
 
 # ---------------------------------------------------------------- 4 switch
 step "4 switch (install.sh revocation-route)"
-# The kind copies: this cluster's trust domain, and the store's image from the slice's (built from the
-# tree, which has the retire and acquire endpoints) in place of the release's digest.
-mkdir -p "$work/kind-slice/revocation-route"; cp -R "$zone/values/." "$work/kind-slice/"
-python3 - deployment/helm/values/token-path/zone-a "$work/kind-slice" "$td" <<'PY'
+# The overlay's kind copies: this cluster's trust domain, the rc.5 store pinned here, and the
+# credential keys, ingress and egress of the kind base plus the route's.
+python3 - deployment/helm/values/token-path/zone-a "$work/kind-slice" "$td" "$reg" "${rel[token-store-rc5]}" <<'PY'
 import json, sys, yaml
-src, dst, td = sys.argv[1:4]
+src, dst, td, reg, ts5 = sys.argv[1:6]
 s = json.load(open(f"{dst}/slice.json"))
-s["revocation_route"] = json.load(open(f"{src}/slice.json"))["revocation_route"]
-json.dump(s, open(f"{dst}/slice.json", "w"), indent=1)
-store_image = yaml.safe_load(open(f"{dst}/ztd-token-store.yaml"))["image"]
+base = yaml.safe_load(open(f"{dst}/ztd-token-store.yaml"))
 for n in ("ztd-token-store", "ztd-resource", "ztd-participant"):
-    t = open(f"{src}/revocation-route/{n}.yaml").read().replace("zone-a.trust.facis.cloud", td)
-    d = yaml.safe_load(t)
+    d = yaml.safe_load(open(f"{src}/revocation-route/{n}.yaml").read().replace("zone-a.trust.facis.cloud", td))
     if n == "ztd-token-store":
-        d["image"] = store_image
+        d["image"] = {"repository": f"{reg}/token-store", "digest": ts5}
+        d["runtime"]["credentialKeys"] = (base["runtime"].get("credentialKeys") or []) + [s["revocation_route"]["client_secret_key"]]
+        bnp = base.get("networkPolicy") or {}
+        d["networkPolicy"]["ingressFrom"] = (bnp.get("ingressFrom") or []) + [{"podSelector": {"matchLabels": {"app.kubernetes.io/name": "scenario-hooks"}}}]
+        d["networkPolicy"]["egress"] = (bnp.get("egress") or []) + [{"to": [{"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "ztd-mgmt"}}, "podSelector": {"matchLabels": {"app.kubernetes.io/name": "verification-service"}}}], "ports": [{"port": 8080, "protocol": "TCP"}]}]
     yaml.safe_dump(d, open(f"{dst}/revocation-route/{n}.yaml", "w"), sort_keys=False)
 PY
 cp -R "$work/kind-slice/revocation-route" "$out/values/revocation-route"
@@ -234,7 +279,7 @@ else fail "4b revocation-route: $(tail -4 "$out/route.log" | tr '\n' ' ')"; exit
 acq=$(k -n "$ns" get configmap ztd-token-store-acquisition -o jsonpath='{.data.acquisition\.json}')
 if jq -e '[.routes[] | select(.name == "participant-reader" and .verification_outcomes.holder.kind == "file")] | length == 1' <<<"$acq" >/dev/null \
   && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.volumes[?(@.name=="holder")].secret.secretName}')" = seeded-credential ]; then
-  pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file) and its pod mounts Secret seeded-credential"
+  pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file), its pod mounts Secret seeded-credential and runs $(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19) (the rc.5 store: ${rel[token-store-rc5]:0:19})"
 else fail "4c the route or the holder mount is missing"; fi
 if scripts/install-token-path/install.sh revocation-route --values "$work/kind-slice" --out "$out/route-again" > "$out/route-again.log" 2>&1 && grep -q '^kept       client' "$out/route-again.log"; then
   pass "4d run again: the client is kept (not registered twice) and the switch rewritten from the pre-switch copies"
@@ -257,8 +302,15 @@ hook() { # STEP ID GENERATION [VALUE]: the answer in $work/answer.json, the stat
 }
 value() { jq -c .value "$work/answer.json" 2>/dev/null; }
 expect() { local label=$1 ws=$2 wv=$3 code; shift 3; code=$(hook "$@"); if [ "$code" = "$ws" ] && [ "$(value)" = "$wv" ]; then pass "$label: $code $(value)"; else fail "$label: $code $(head -c 300 "$work/answer.json" 2>/dev/null)"; fi; }
-requests() { k -n "$ns" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null | grep -c -E 'protected resource request (completed|refused)' || true; }
+requests() { # the resource's request records, with its pod's UID and restarts: ERR when unread
+  local log id
+  id=$(k -n "$ns" get pods -l app.kubernetes.io/name=ztd-protected-resource -o jsonpath='{.items[0].metadata.uid}/{.items[0].status.containerStatuses[?(@.name=="ztd-protected-resource")].restartCount}') || { echo ERR; return; }
+  log=$(k -n "$ns" logs deploy/ztd-protected-resource -c ztd-protected-resource 2>/dev/null) || { echo ERR; return; }
+  echo "$id:$(printf '%s\n' "$log" | grep -c -E 'protected resource request (completed|refused)' || true)"
+}
 step "5 revoke"
+code=$(hook acquire-route r0 1)
+[ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "5- acquire-route activated before the revoke: the route has a live token to retire" || fail "5- acquire-route before the revoke: $code $(head -c 300 "$work/answer.json")"
 before=$(requests)
 expect "5a read-status before the revoke" 200 0 read-status r1 1
 expect "5b publish-status 1" 200 1 publish-status r2 1 1
@@ -269,7 +321,7 @@ expect "5d cache-expiry" 200 true cache-expiry r4 1 '{"statusListSeconds":60}'
 expect "5f retire-fixture-token" 200 true retire-fixture-token r5 1 '"participant-reader"'
 expect "5g verify-revocation" 200 '"revoked"' verify-revocation r6 1
 expect "5h acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route r7 1
-[ "$(requests)" = "$before" ] && pass "5i no request reached the protected resource during the revoke ($before records before and after)" || fail "5i the resource saw requests: $before -> $(requests)"
+[ "$before" != ERR ] && [ "$(requests)" = "$before" ] && pass "5i no request reached the protected resource during the revoke ($before records before and after)" || fail "5i the resource saw requests: $before -> $(requests)"
 step "6 reset"
 expect "6a publish-status 0" 200 0 publish-status s1 2 0
 expect "6b read-status 0" 200 0 read-status s2 2
@@ -296,12 +348,16 @@ else fail "8a rollback: $(tail -4 "$out/rollback.log" | tr '\n' ' ')"; fi
 [ "$(k -n "$ns" get configmap ztd-token-store-acquisition -o json | jq -S .data)" = "$(cat "$work/acq-before.json")" ] \
   && [ "$(k -n "$ns" get configmap ztd-connector-verification -o json | jq -S .data)" = "$(cat "$work/ver-before.json")" ] \
   && pass "8b the store's acquisition and the connector's ConfigMap are byte for byte their pre-switch data" || fail "8b a ConfigMap differs from its pre-switch data"
-want_image=$(python3 -c 'import sys, yaml; v = yaml.safe_load(open(sys.argv[1]))["image"]; print(v["repository"] + "@" + v["digest"])' "$zone/values/ztd-token-store.yaml")
+want_image="$reg/token-store@${rel[token-store-rc2]}"
 got_image=$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}')
 [ "$got_image" = "$want_image" ] && [ -z "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.volumes[?(@.name=="holder")].name}')" ] \
   && [ -z "$(k -n "$ns" get configmap -l ztd.facis.io/created-by=install-token-path -o name | grep -- '-base$' || true)" ] \
   && pass "8c the store runs its base image again without the holder mount, and the pre-switch copies are removed" || fail "8c store image $got_image (want $want_image) or holder mount or copies left"
-if scripts/install-token-path/install.sh prove --values "$zone/values" --out "$out/prove-after" > "$out/prove-after.log" 2>&1; then
+if ! k -n "$ns" get authorizationpolicy ztd-participant-reset ztd-protected-resource-reset >/dev/null 2>"$work/ap.err" && grep -q NotFound "$work/ap.err" \
+  && [ -z "$(k -n "$ns" get deploy ztd-token-store -o json | jq -r '.spec.template.spec.containers[0].env[] | select(.name | test("RETIRE|ACQUIRE")) | .name')" ]; then
+  pass "8e the runner's grants are gone: no reset AuthorizationPolicy on the Participant or the resource (read: NotFound), no retire or acquire callers on the store"
+else fail "8e a grant of the switch is still there"; fi
+if scripts/install-token-path/install.sh prove --values "$work/kind-slice" --out "$out/prove-after" > "$out/prove-after.log" 2>&1; then
   pass "8d prove after the rollback: $(head -1 "$out/prove-after/verdict.txt")"
 else fail "8d prove after the rollback: $(head -1 "$out/prove-after/verdict.txt" 2>/dev/null)"; fi
 
@@ -309,5 +365,6 @@ else fail "8d prove after the rollback: $(head -1 "$out/prove-after/verdict.txt"
 jq -n --arg commit "$(git rev-parse HEAD)" --arg tree "$([ -z "$(git status --porcelain)" ] && echo clean || echo dirty)" --arg uid "$uid" --arg td "$td" \
   --arg kubernetes "$(k version -o json | jq -r .serverVersion.gitVersion)" \
   --argjson images "$(for n in "${!digest[@]}"; do printf '{"%s":"%s"}' "$n" "${digest[$n]}"; done | jq -s add)" \
-  '{commit: $commit, tree: $tree, cluster_uid: $uid, trustDomain: $td, kubernetes: $kubernetes, revocation_images: $images}' > "$out/environment.json"
+  --argjson release "$(for n in "${!rel[@]}"; do printf '{"%s":"%s"}' "$n" "${rel[$n]}"; done | jq -s add)" \
+  '{commit: $commit, tree: $tree, cluster_uid: $uid, trustDomain: $td, kubernetes: $kubernetes, revocation_images_from_tree: $images, release_images_in_kind_registry: $release}' > "$out/environment.json"
 completed=true

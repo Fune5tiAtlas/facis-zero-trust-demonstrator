@@ -161,8 +161,7 @@ spec:
             secretName: {{ . | quote }}
             defaultMode: 0440
             items:
-              {{- range $.Values.runtime.holderKeys }}
-              - {key: {{ . | quote }}, path: {{ . | quote }}}
-              {{- end }}
+              - {key: credential.sdjwt, path: credential.sdjwt}
+              - {key: holder-key.pem, path: holder-key.pem}
         {{- end }}
       {{- end }}

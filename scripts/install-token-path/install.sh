@@ -1411,22 +1411,25 @@ prove() {
 # releases of scripts/install-zone/provision-revocation.sh), the store's route participant-reader:
 # slice.json's revocation_route and the overlay values in --overlay DIR (default <values>/revocation-route).
 # The route presents the seed Job's credential through the verification service, and the runner is
-# the store's retire and acquire caller and the Participant's and resource's reset caller. It
-# registers the route's client (only when its secret is not in the store's Secret yet), keeps the
-# two ConfigMaps' pre-switch data once (<name>-base), writes the store's acquisition and the
-# connector's trusted issuers and scope map from those copies, restarts the connector, and upgrades
-# ztd-token-store, ztd-resource and ztd-participant with -f <values> -f <overlay>. Run again, it
-# rewrites the same objects from the same copies.
-# revocation-route --rollback [--dry-run]: the two ConfigMaps back from their -base copies, the
-# connector restarted, the three releases upgraded with the base values alone, the copies removed.
-# The route's client stays registered at the connector and its secret in the store's Secret (no
-# route names it any longer); a later revocation-route reuses them.
+# the store's retire and acquire caller and the Participant's and resource's reset caller. In order:
+# the pre-switch state kept once (the two ConfigMaps' data, in ConfigMaps <name>-base, with the three
+# releases' Helm revisions as an annotation); the route's client registered, only when its secret is
+# not in the store's Secret yet (secret and id in one patch); the store's acquisition and the
+# connector's trusted issuers and scope map written from the copies, the connector restarted; the
+# three releases upgraded with -f <values> -f <overlay>, the store rolled on its configuration's
+# checksum. Run again, it rewrites the same objects from the same copies.
+# revocation-route --rollback [--dry-run]: the two ConfigMaps back from their copies, the connector
+# restarted, each of the three releases rolled back to its recorded pre-switch revision (helm
+# rollback: the manifests as they were, whatever the charts in this tree now render), the copies
+# removed. Also after a switch that stopped half-way, a release left failed included. The route's
+# client stays registered at the connector and its secret in the store's Secret; a later
+# revocation-route reuses them.
 rev() { jq -r "$1" "$work/revocation.json"; }
 revocation_facts() {
-  python3 - "$values_dir" "$overlay_dir" "$work/facts.json" "$work/revocation.json" <<'PY' || exit 1
+  python3 - "$values_dir" "$overlay_dir" "$work/facts.json" "$work/revocation.json" "$rollback" <<'PY' || exit 1
 import json, os, sys
 import yaml
-vdir, odir, facts_path, out = sys.argv[1:5]
+vdir, odir, facts_path, out, rollback = sys.argv[1:6]
 def stop(msg): sys.exit(f"install-token-path: revocation-route: {msg}")
 facts = json.load(open(facts_path))
 r = facts["slice"].get("revocation_route")
@@ -1436,163 +1439,186 @@ for k in ("name", "tenant", "scope", "client_name", "client_secret_key", "scope_
 if r["name"] in [x["name"] for x in facts["slice"]["routes"]]: stop(f"route {r['name']} is already one of slice.json's routes")
 if r["client_secret_key"] in facts["store"]["credential_keys"]: stop(f"{r['client_secret_key']} is already one of the store's keys")
 if r["scope"] not in r["scope_map"].get("scopes", []): stop("revocation_route.scope_map does not give the route's scope")
-def load(n):
-    p = os.path.join(odir, n + ".yaml")
-    if not os.path.isfile(p): stop(f"{p} is missing")
-    return yaml.safe_load(open(p)) or {}
-ts, re_, pa = load("ztd-token-store"), load("ztd-resource"), load("ztd-participant")
-base_ts = yaml.safe_load(open(os.path.join(vdir, "ztd-token-store.yaml")))
+co = yaml.safe_load(open(os.path.join(vdir, "ztd-connector.yaml")))
+if r["scope"] not in ((co.get("oauth") or {}).get("registrarDelegableScopes") or []):
+    stop(f"ztd-connector: oauth.registrarDelegableScopes lacks the route's scope {r['scope']}")
+if any(e.get("role") == r["scope_map"].get("role") and e.get("entitlement", "") == r["scope_map"].get("entitlement", "") for e in facts["slice"]["scope_map"]):
+    stop("revocation_route.scope_map's role and entitlement are already mapped in slice.json's scope_map")
 runner = [{"namespace": r["runner"]["namespace"], "name": r["runner"]["name"]}]
-rt = ts.get("runtime") or {}
-want_keys = sorted(facts["store"]["credential_keys"] + [r["client_secret_key"]])
-if sorted(rt.get("credentialKeys") or []) != want_keys: stop(f"overlay ztd-token-store: runtime.credentialKeys must be {want_keys}")
-if rt.get("holderSecret") != r["holder_secret"]: stop(f"overlay ztd-token-store: runtime.holderSecret must be {r['holder_secret']}")
-for k in ("retireCallers", "acquireCallers"):
-    if rt.get(k) != runner: stop(f"overlay ztd-token-store: runtime.{k} must be {runner}")
-for n, doc in (("ztd-resource", re_), ("ztd-participant", pa)):
-    if doc.get("resetCallers") != runner: stop(f"overlay {n}: resetCallers must be {runner}")
-holder_keys = (rt.get("holderKeys") or (base_ts.get("runtime") or {}).get("holderKeys") or ["credential.sdjwt", "holder-key.pem"])
-json.dump({"route": r, "holder_keys": holder_keys, "runner_id": f"spiffe://{facts['trust_domain']}/ns/{r['runner']['namespace']}/sa/{r['runner']['name']}"}, open(out, "w"), indent=1)
+if rollback != "true":
+    def load(n):
+        p = os.path.join(odir, n + ".yaml")
+        if not os.path.isfile(p): stop(f"{p} is missing")
+        return yaml.safe_load(open(p)) or {}
+    ts, re_, pa = load("ztd-token-store"), load("ztd-resource"), load("ztd-participant")
+    rt = ts.get("runtime") or {}
+    want_keys = sorted(facts["store"]["credential_keys"] + [r["client_secret_key"]])
+    if sorted(rt.get("credentialKeys") or []) != want_keys: stop(f"overlay ztd-token-store: runtime.credentialKeys must be {want_keys}")
+    if rt.get("holderSecret") != r["holder_secret"]: stop(f"overlay ztd-token-store: runtime.holderSecret must be {r['holder_secret']}")
+    for k in ("retireCallers", "acquireCallers"):
+        if rt.get(k) != runner: stop(f"overlay ztd-token-store: runtime.{k} must be {runner}")
+    for n, doc in (("ztd-resource", re_), ("ztd-participant", pa)):
+        if doc.get("resetCallers") != runner: stop(f"overlay {n}: resetCallers must be {runner}")
+json.dump({"route": r}, open(out, "w"), indent=1)
 PY
 }
-# jwk_pem FILE-JSON-JWK OUT: an EC P-256 JWK's public key as PEM (SubjectPublicKeyInfo).
+# jwk_pem JWK-FILE OUT: an EC P-256 JWK's public key as PEM (SubjectPublicKeyInfo).
 jwk_pem() {
   { printf '3059301306072a8648ce3d020106082a8648ce3d030107034200'; printf '04'
     for c in x y; do jq -r ".$c" "$1" | tr '_-' '/+' | awk '{l=length($0)%4; if(l==2)$0=$0"=="; else if(l==3)$0=$0"="; print}' | base64 -d | od -An -tx1 | tr -d ' \n'; done
   } | xxd -r -p | openssl pkey -pubin -inform DER -out "$2" 2>"$work/openssl.err" || die "the verifier's outcome key is not an EC P-256 public key: $(tail -1 "$work/openssl.err")"
 }
 revocation_route() {
-  local name status missing pair rollback=$rollback base_acq="$n_acquisition-base" base_ver="$n_verification-base" have_base
+  local name status pair have_base base_acq="$n_acquisition-base" base_ver="$n_verification-base" revs_key=ztd.facis.io/pre-switch-revisions
+  local rname rscope rkey rclient vissuer outcome_cm outcome_key holder missing=0
   revocation_facts
-  local route rname rscope rkey rclient vissuer outcome_cm outcome_key holder
-  route=$(rev .route); rname=$(rev .route.name); rscope=$(rev .route.scope); rkey=$(rev .route.client_secret_key)
+  rname=$(rev .route.name); rscope=$(rev .route.scope); rkey=$(rev .route.client_secret_key)
   rclient=$(rev .route.client_name); vissuer=$(rev .route.verification.issuer)
   outcome_cm=$(rev .route.outcome_keys.configmap); outcome_key=$(rev .route.outcome_keys.key); holder=$(rev .route.holder_secret)
   mkdir -p "$out/values/revocation-route"
   say "== preflight ($([ "$rollback" = true ] && echo rollback || echo switch))"
-  missing=0
   bad() { say "NOT READY  $*"; missing=$((missing + 1)); }
   ok() { say "ready      $*"; }
   for name in "${releases[@]}" ztd-guard; do
     status=$(release_status "$name")
-    if [ "$status" = deployed ]; then ok "release $name is deployed"; else bad "release $name: ${status:-not installed}$([ "$status" = unreadable ] && echo ": $(helm_said)")"; fi
+    case "$status:$name:$rollback" in
+      deployed:*) ok "release $name is deployed" ;;
+      failed:ztd-token-store:true | failed:ztd-resource:true | failed:ztd-participant:true) ok "release $name is in status failed: rolled back to its recorded revision" ;;
+      *) bad "release $name: ${status:-not installed}$([ "$status" = unreadable ] && echo ": $(helm_said)")" ;;
+    esac
   done
   for pair in "${connector_group[@]}" "${store_group[@]}" "configmap $n_clients"; do
     # shellcheck disable=SC2086 # two words
     if exists $pair && ours $pair; then ok "${pair/ //} exists, created by this script"; else bad "${pair/ //} is absent or was not created by this script"; fi
   done
   group_state "configmap $base_acq" "configmap $base_ver"; have_base=$group
+  if [ "$have_base" = partly ]; then bad "only one of $base_acq and $base_ver exists: the pre-switch state is incomplete; restore the other by hand or remove it"
+  elif [ "$have_base" = all ] && ! { ours configmap "$base_acq" && ours configmap "$base_ver"; }; then bad "$base_acq or $base_ver exists and is not this script's"; fi
   if [ "$rollback" = true ]; then
-    if [ "$have_base" = all ] && ours configmap "$base_acq" && ours configmap "$base_ver"; then ok "the pre-switch copies $base_acq and $base_ver exist, created by this script"
-    else bad "the pre-switch copies $base_acq and $base_ver are not both there and this script's ($have_base): nothing to roll back to"; fi
+    if [ "$have_base" = all ]; then ok "the pre-switch copies $base_acq and $base_ver exist"; else bad "the pre-switch copies are not there ($have_base): nothing to roll back to"; fi
   else
+    [ "$have_base" != all ] || ok "the pre-switch copies exist: the switch is written from them"
+    [ "$have_base" != none ] || ok "no pre-switch copies yet: they are made from the current ConfigMaps and releases"
     for pair in "ztd-status-list $mgmt" "ztd-verification-service $mgmt" "ztd-seed-credential $mgmt" "ztd-scenario-hooks $ns"; do
       status=$(release_status "${pair% *}" "${pair#* }")
-      if [ "$status" = deployed ]; then ok "release ${pair% *} is deployed in ${pair#* }"; else bad "release ${pair% *} in ${pair#* }: ${status:-not installed} (scripts/install-zone/provision-revocation.sh and the zone installer install it)"; fi
+      if [ "$status" = deployed ]; then ok "release ${pair% *} is deployed in ${pair#* }"; else bad "release ${pair% *} in ${pair#* }: ${status:-not installed} (the provisioning installs it)"; fi
     done
     keys_of secret "$holder"
     if [[ " $keys " == *" credential.sdjwt "* ]] && [[ " $keys " == *" holder-key.pem "* ]]; then ok "Secret $holder holds credential.sdjwt and holder-key.pem (the seed Job's; values not read)"
     else bad "Secret $holder does not hold credential.sdjwt and holder-key.pem (keys read: '${keys:-none}'): the seed Job has not written the credential"; fi
+    # The verifier's one outcome key, and only it: an exact issuer, one P-256 key, a kid no fixture issuer uses.
     if try "ConfigMap $ns/$outcome_cm" k -n "$ns" get configmap "$outcome_cm" --ignore-not-found -o json && [ -n "$answer" ] \
-      && jq -e --arg k "$outcome_key" --arg iss "$vissuer" '.data[$k] | fromjson | .[$iss].keys | length == 1' <<<"$answer" >/dev/null 2>&1; then
-      ok "ConfigMap $outcome_cm names one outcome key of $vissuer (provision-revocation.sh trust-outcome)"
-      jq -r --arg k "$outcome_key" '.data[$k]' <<<"$answer" > "$work/outcome-keys.json"
-    else bad "ConfigMap $ns/$outcome_cm has no $outcome_key with exactly one key of $vissuer${unread:+ ($unread)}"; fi
+      && jq -r --arg k "$outcome_key" '.data[$k] // empty' <<<"$answer" > "$work/outcome-all.json" \
+      && jq -e --arg iss "$vissuer" '.[$iss].keys | length == 1 and (.[0] | .kty == "EC" and .crv == "P-256" and (.kid | type == "string" and length > 0) and (.x | length == 43) and (.y | length == 43) and (has("d") | not))' "$work/outcome-all.json" >/dev/null 2>&1; then
+      jq --arg iss "$vissuer" '{($iss): .[$iss]}' "$work/outcome-all.json" > "$work/outcome-keys.json"
+      ok "ConfigMap $outcome_cm names one public P-256 outcome key of $vissuer, kid $(jq -r --arg iss "$vissuer" '.[$iss].keys[0].kid' "$work/outcome-keys.json") (only that issuer is taken)"
+    else bad "ConfigMap $ns/$outcome_cm has no $outcome_key with exactly one public P-256 key of $vissuer${unread:+ ($unread)}"; fi
+    local lkind lns lname
     for pair in "authorizationpolicy.security.istio.io $mgmt allow-token-store-to-verification-service" "networkpolicy.networking.k8s.io $mgmt allow-token-store-to-verification-service-ingress" "networkpolicy.networking.k8s.io $ns allow-token-store-to-verification-service-egress"; do
-      local lkind lns lname
       read -r lkind lns lname <<<"$pair"
       if try "${lkind%%.*} $lns/$lname" k -n "$lns" get "$lkind" "$lname" --ignore-not-found -o name && [ -n "$answer" ]; then ok "the lane ${lkind%%.*} $lns/$lname exists"
       else bad "the lane ${lkind%%.*} $lns/$lname does not exist${unread:+: $unread} (the zone's releases ztd and zone-policy render it)"; fi
     done
-    case "$have_base" in
-      none) ok "no pre-switch copies yet: they are made from the current ConfigMaps" ;;
-      all) if ours configmap "$base_acq" && ours configmap "$base_ver"; then ok "the pre-switch copies exist: the switch is rewritten from them"; else bad "$base_acq or $base_ver exists and is not this script's"; fi ;;
-      *) bad "only one of $base_acq and $base_ver exists: restore the other by hand or remove it (revocation-route --rollback needs both)" ;;
-    esac
+    for name in ztd-token-store ztd-resource ztd-participant; do
+      if helm template "$name" "$(chart_of "$name")" -n "$ns" -f "$values_dir/$name.yaml" -f "$overlay_dir/$name.yaml" >/dev/null 2>"$work/template.err"; then ok "chart $(chart_of "$name") renders $name with the overlay"
+      else bad "chart $(chart_of "$name") refuses $name with the overlay: $(tail -1 "$work/template.err" | cut -c1-300)"; fi
+    done
   fi
-  for name in ztd-token-store ztd-resource ztd-participant; do
-    if [ "$rollback" = true ]; then set -- -f "$values_dir/$name.yaml"; else set -- -f "$values_dir/$name.yaml" -f "$overlay_dir/$name.yaml"; fi
-    if helm template "$name" "$(chart_of "$name")" -n "$ns" "$@" >/dev/null 2>"$work/template.err"; then ok "chart $(chart_of "$name") renders $*"
-    else bad "chart $(chart_of "$name") refuses $*: $(tail -1 "$work/template.err" | cut -c1-300)"; fi
-  done
   [ "$missing" = 0 ] || die "revocation-route: $missing line(s) not ready: nothing was written"
   take_lock
   [ "$dry_run" = false ] || say "== the plan (--dry-run: nothing is written)"
 
+  # mine KIND NAME: read again under the lock, just before a write: still there and this script's.
+  mine() { if ! { exists "$1" "$2" && ours "$1" "$2"; }; then die "$1 $ns/$2 is gone or no longer this script's: stopped before writing it"; fi; }
   # restore_cm NAME FROM: the ConfigMap NAME's data replaced by the copy FROM's (both this script's).
   restore_cm() {
+    mine configmap "$1"; mine configmap "$2"
     ask "ConfigMap $ns/$2" k -n "$ns" get configmap "$2" -o json
     jq --arg n "$1" --arg by "$created_by" --arg bl "$by_label" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, labels: {($bl): $by}}, data: .data}' <<<"$answer" > "$work/cm-$1.json"
     write "replace ConfigMap $ns/$1 with the data of $ns/$2" -- k -n "$ns" replace -f "$work/cm-$1.json"
   }
   restart_connector() {
     write "kubectl rollout restart deployment/ztd-connector (it reads its trusted issuers and scope map at start)" -- k -n "$ns" rollout restart deploy/ztd-connector
-    [ "$dry_run" = true ] || k -n "$ns" rollout status deploy/ztd-connector --timeout="$STEP_TIMEOUT" >/dev/null 2>"$work/read.err" || die "the connector did not roll out after its restart: $(tail -1 "$work/read.err" | cut -c1-200)"
-  }
-  upgrade() { # NAME VALUES...
-    local name=$1 chart
-    shift
-    chart=$(chart_of "$name")
-    if [ "$dry_run" = true ]; then say "would: helm --kube-context $ctx upgrade $name $chart -n $ns $* --wait --timeout $STEP_TIMEOUT"; return 0; fi
-    confirmed "helm upgrade $name"
-    say "upgrading release $name ($chart $*) ... (log: $out/revocation-route-$name-$stamp.log)"
-    h upgrade "$name" "$chart" -n "$ns" "$@" --wait --wait-for-jobs --timeout "$STEP_TIMEOUT" > "$out/revocation-route-$name-$stamp.log" 2>&1 \
-      || { tail -6 "$out/revocation-route-$name-$stamp.log" | cut -c1-300 | sed 's/^/           /'; die "release $name was not upgraded; its previous revision stays (helm history $name -n $ns)"; }
-    say "upgraded   release $name"
+    [ "$dry_run" = true ] || k -n "$ns" rollout status deploy/ztd-connector --timeout="$STEP_TIMEOUT" >/dev/null 2>"$work/read.err" || die "the connector did not roll out after its restart: $(tail -1 "$work/read.err" | cut -c1-200); after the cause is removed: revocation-route --rollback"
   }
 
   if [ "$rollback" = true ]; then
+    ask "ConfigMap $ns/$base_acq" k -n "$ns" get configmap "$base_acq" -o json
+    local revs
+    revs=$(jq -r --arg a "$revs_key" '.metadata.annotations[$a] // empty' <<<"$answer")
+    [[ $revs =~ ^ztd-token-store=[0-9]+,ztd-resource=[0-9]+,ztd-participant=[0-9]+$ ]] || die "the copy $base_acq records no pre-switch revisions ('$revs'): nothing is rolled back"
     say "== 1 the two ConfigMaps from their pre-switch copies"
     restore_cm "$n_acquisition" "$base_acq"
     restore_cm "$n_verification" "$base_ver"
     restart_connector
-    say "== 2 the three releases on their base values"
-    for name in ztd-token-store ztd-resource ztd-participant; do upgrade "$name" -f "$values_dir/$name.yaml"; done
-    say "== 3 the copies removed"
-    for name in "$base_acq" "$base_ver"; do
-      write "delete ConfigMap $ns/$name (this script's)" -- k -n "$ns" delete configmap -l "$by_label=$created_by" --field-selector "metadata.name=$name" --ignore-not-found
+    say "== 2 the three releases back to their pre-switch revisions ($revs)"
+    for pair in ${revs//,/ }; do
+      name=${pair%=*}
+      if [ "$dry_run" = true ]; then say "would: helm --kube-context $ctx rollback $name ${pair#*=} -n $ns --wait --timeout $STEP_TIMEOUT"; continue; fi
+      confirmed "helm rollback $name ${pair#*=}"
+      h rollback "$name" "${pair#*=}" -n "$ns" --wait --timeout "$STEP_TIMEOUT" > "$out/revocation-rollback-$name-$stamp.log" 2>&1 \
+        || die "release $name was not rolled back to revision ${pair#*=}: $(tail -1 "$out/revocation-rollback-$name-$stamp.log" | cut -c1-200); the copies are kept, run --rollback again"
+      say "rolled back release $name to revision ${pair#*=}"
     done
-    say "rolled back: the store's acquisition and the connector's trust as before the switch; the route's client $rclient stays registered and its secret stays in Secret $n_store under $rkey"
+    say "== 3 the copies removed"
+    write "delete ConfigMaps $ns/$base_acq and $ns/$base_ver (this script's, by name and label)" -- \
+      k -n "$ns" delete configmap -l "$by_label=$created_by,ztd.facis.io/pre-switch=true" --ignore-not-found
+    if [ "$dry_run" = true ]; then say "the plan ends here: nothing was written"
+    else say "rolled back: the store's acquisition and the connector's trust as before the switch, the three releases at their pre-switch revisions; the route's client $rclient stays registered and its secret stays in Secret $n_store under $rkey"; fi
     return 0
   fi
 
-  say "== 1 the route's client"
-  keys_of secret "$n_store"
+  say "== 1 the pre-switch state"
+  if [ "$have_base" = none ]; then
+    local revs="" r
+    for name in ztd-token-store ztd-resource ztd-participant; do
+      ask "the revision of release $name" h status "$name" -n "$ns" -o json
+      r=$(jq -er '.version' <<<"$answer") || die "could not read the revision of release $name"
+      revs="$revs${revs:+,}$name=$r"
+    done
+    : > "$work/copies.list"
+    for pair in "$n_acquisition $base_acq" "$n_verification $base_ver"; do
+      mine configmap "${pair% *}"
+      ask "ConfigMap $ns/${pair% *}" k -n "$ns" get configmap "${pair% *}" -o json
+      jq --arg n "${pair#* }" --arg by "$created_by" --arg bl "$by_label" --arg ak "$revs_key" --arg revs "$revs" \
+        '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, labels: {($bl): $by, "ztd.facis.io/pre-switch": "true"}, annotations: {($ak): $revs}}, data: .data}' <<<"$answer" >> "$work/copies.list"
+    done
+    jq -s '{apiVersion: "v1", kind: "List", items: .}' "$work/copies.list" > "$work/copies.json"
+    write "create ConfigMaps $ns/$base_acq and $ns/$base_ver in one call (the data before the switch, and the revisions $revs; no secret)" -- k -n "$ns" create -f "$work/copies.json"
+  else
+    say "kept       $base_acq and $base_ver (the switch is written from them)"
+  fi
+
+  say "== 2 the route's client"
   local client_id=""
+  keys_of secret "$n_store"
   if [[ " $keys " == *" $rkey "* ]]; then
-    ask "ConfigMap $ns/$n_clients" k -n "$ns" get configmap "$n_clients" -o json
-    client_id=$(jq -r --arg r "$rname" '.data[$r + "-client-id"] // empty' <<<"$answer")
-    [ -n "$client_id" ] || die "Secret $n_store holds $rkey but ConfigMap $n_clients has no $rname-client-id: the client's id is lost; remove the key $rkey from the Secret by hand, then run again (a new client is registered)"
-    say "kept       client $rclient: $client_id (its secret is in Secret $n_store under $rkey)"
+    [[ " $keys " == *" $rkey-client-id "* ]] || die "Secret $n_store holds $rkey without $rkey-client-id: the client's id is lost; remove the key $rkey from the Secret by hand, then run again (a new client is registered)"
+    if [ "$dry_run" = false ]; then read_back "$n_store" "$rkey-client-id" "$work/client-id"; client_id=$(cat "$work/client-id"); fi
+    say "kept       client $rclient${client_id:+: $client_id} (its secret and id are in Secret $n_store)"
   elif [ "$dry_run" = true ]; then
     operator_up
     say "would: obtain the registrar's token at $token_url and register the client $rclient (scope $rscope, audience $upstream) at $register_url"
-    say "would: add the key $rkey to Secret $n_store and the key $rname-client-id to ConfigMap $n_clients; delete this run's Pod and ServiceAccount operator"
+    say "would: add the keys $rkey and $rkey-client-id to Secret $n_store in one patch, and $rname-client-id to ConfigMap $n_clients; delete this run's Pod and ServiceAccount operator"
   else
     [ -s "$secret/registrar-secret" ] || read_back "$n_connector" "$(fact .connector.registrar_secret)" "$secret/registrar-secret"
     operator_up
     registrar_session
     register "$rclient" "$rscope" "$upstream"
     client_id=$(cat "$work/client-$rclient.id")
-    jq -n --arg k "$rkey" --rawfile v "$secret/client-$rclient.secret" '{data: {($k): ($v | @base64)}}' > "$secret/patch.json"
-    write "add the key $rkey to Secret $ns/$n_store (this script's)" -- k -n "$ns" patch secret "$n_store" --type merge --patch-file "$secret/patch.json"
-    jq -n --arg k "$rname-client-id" --arg v "$client_id" '{data: {($k): $v}}' > "$work/patch-clients.json"
-    write "add the key $rname-client-id to ConfigMap $ns/$n_clients (no secret)" -- k -n "$ns" patch configmap "$n_clients" --type merge --patch-file "$work/patch-clients.json"
+    jq -n --arg k "$rkey" --rawfile v "$secret/client-$rclient.secret" --arg id "$client_id" '{data: {($k): ($v | @base64), ($k + "-client-id"): ($id | @base64)}}' > "$secret/patch.json"
+    mine secret "$n_store"
+    write "add the keys $rkey and $rkey-client-id to Secret $ns/$n_store (this script's), in one patch" -- k -n "$ns" patch secret "$n_store" --type merge --patch-file "$secret/patch.json"
     operator_down
   fi
-
-  say "== 2 the pre-switch copies"
-  if [ "$have_base" = none ]; then
-    for pair in "$n_acquisition $base_acq" "$n_verification $base_ver"; do
-      ask "ConfigMap $ns/${pair% *}" k -n "$ns" get configmap "${pair% *}" -o json
-      jq --arg n "${pair#* }" --arg by "$created_by" --arg bl "$by_label" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n, labels: {($bl): $by}}, data: .data}' <<<"$answer" > "$work/copy.json"
-      write "create ConfigMap $ns/${pair#* } (the data of ${pair% *} before the switch; no secret)" -- k -n "$ns" create -f "$work/copy.json"
-    done
-  else
-    say "kept       $base_acq and $base_ver (the switch is written from them)"
+  if [ "$dry_run" = false ]; then
+    jq -n --arg k "$rname-client-id" --arg v "$client_id" '{data: {($k): $v}}' > "$work/patch-clients.json"
+    mine configmap "$n_clients"
+    write "set the key $rname-client-id of ConfigMap $ns/$n_clients (no secret)" -- k -n "$ns" patch configmap "$n_clients" --type merge --patch-file "$work/patch-clients.json"
   fi
 
   say "== 3 the store's acquisition and the connector's trust"
+  local sum=""
   if [ "$dry_run" = true ]; then
     say "would: replace ConfigMap $ns/$n_acquisition: the copy's acquisition.json plus the trusted issuer $vissuer (/etc/token-store/outcome.pem) and the route $rname (verification_outcomes, holder kind file in /var/run/token-store/holder), and the key outcome.pem"
     say "would: replace ConfigMap $ns/$n_verification: the copy's trusted issuers plus $vissuer's outcome key, the copy's scope map plus $(rev '.route.scope_map | @json')"
@@ -1604,22 +1630,30 @@ revocation_route() {
     ask "ConfigMap $ns/$base_acq" k -n "$ns" get configmap "$base_acq" -o json
     jq -r '.data["acquisition.json"]' <<<"$answer" > "$work/acq-base.json"
     jq -r '.data["issuer.pem"]' <<<"$answer" > "$work/issuer.pem"
-    jq --argjson r "$route" --arg kid "$kid" --arg cid "$client_id" --arg aud "$upstream" --arg url "$(fact .connector.url)" --arg pz "$(fact .slice.peer_zone)" \
-       --argjson hk "$(rev '.holder_keys | @json')" \
+    jq -e --arg iss "$vissuer" --arg kid "$kid" '[.trusted_issuers[] | select(.issuer == $iss or .kid == $kid)] | length == 0' "$work/acq-base.json" >/dev/null \
+      || die "the pre-switch acquisition already trusts $vissuer or the kid $kid: nothing written"
+    jq --argjson r "$(rev .route)" --arg kid "$kid" --arg cid "$client_id" --arg aud "$upstream" --arg url "$(fact .connector.url)" --arg pz "$(fact .slice.peer_zone)" \
       '.trusted_issuers += [{issuer: $r.verification.issuer, kid: $kid, public_key_file: "/etc/token-store/outcome.pem"}]
        | .routes += [{name: $r.name, peer_zone: $pz, audience: $aud, tenant: $r.tenant, connector_url: $url, client_id: $cid,
            client_secret_file: ("/var/run/token-store/credentials/" + $r.client_secret_key),
            verification_outcomes: {url: $r.verification.url, timeout_seconds: ($r.verification.timeout_seconds // 8),
-             holder: {kind: "file", credential_file: ("/var/run/token-store/holder/" + $hk[0]), key_file: ("/var/run/token-store/holder/" + $hk[1])}}}]' \
+             holder: {kind: "file", credential_file: "/var/run/token-store/holder/credential.sdjwt", key_file: "/var/run/token-store/holder/holder-key.pem"}}}]' \
       "$work/acq-base.json" > "$work/acquisition.json"
     cp "$work/acquisition.json" "$out/values/revocation-route/acquisition.json"
+    sum=$(cat "$work/acquisition.json" "$work/issuer.pem" "$work/outcome.pem" | openssl dgst -sha256 -r | cut -c1-16)
     configmap_doc "$work/cm-acq.json" "$n_acquisition" "acquisition.json=$work/acquisition.json" "issuer.pem=$work/issuer.pem" "outcome.pem=$work/outcome.pem"
+    mine configmap "$n_acquisition"
     write "replace ConfigMap $ns/$n_acquisition (route $rname added)" -- k -n "$ns" replace -f "$work/cm-acq.json"
     ask "ConfigMap $ns/$base_ver" k -n "$ns" get configmap "$base_ver" -o json
-    jq -r --arg k "$(fact .connector.issuers_key)" '.data[$k]' <<<"$answer" | jq --slurpfile o "$work/outcome-keys.json" '. + $o[0]' > "$work/trusted-issuers.json"
-    jq -r --arg k "$(fact .connector.scope_map_key)" '.data[$k]' <<<"$answer" | jq --argjson e "$(rev '.route.scope_map | @json')" '. + [$e]' > "$work/scope-map.json"
+    jq -r --arg k "$(fact .connector.issuers_key)" '.data[$k]' <<<"$answer" > "$work/ti-base.json"
+    jq -r --arg k "$(fact .connector.scope_map_key)" '.data[$k]' <<<"$answer" > "$work/sm-base.json"
+    jq -e --arg iss "$vissuer" --arg kid "$kid" 'has($iss) | not and ([.[].keys[]?.kid] | index($kid) | not)' "$work/ti-base.json" >/dev/null \
+      || die "the connector's pre-switch trusted issuers already name $vissuer or the kid $kid: nothing more written"
+    jq --slurpfile o "$work/outcome-keys.json" '. + $o[0]' "$work/ti-base.json" > "$work/trusted-issuers.json"
+    jq --argjson e "$(rev '.route.scope_map | @json')" '. + [$e]' "$work/sm-base.json" > "$work/scope-map.json"
     cp "$work/trusted-issuers.json" "$work/scope-map.json" "$out/values/revocation-route/"
     configmap_doc "$work/cm-ver.json" "$n_verification" "$(fact .connector.issuers_key)=$work/trusted-issuers.json" "$(fact .connector.scope_map_key)=$work/scope-map.json"
+    mine configmap "$n_verification"
     write "replace ConfigMap $ns/$n_verification ($vissuer trusted, scope map entry added)" -- k -n "$ns" replace -f "$work/cm-ver.json"
   fi
   restart_connector
@@ -1627,7 +1661,15 @@ revocation_route() {
   say "== 4 the three releases with the overlay"
   for name in ztd-token-store ztd-resource ztd-participant; do
     cp "$overlay_dir/$name.yaml" "$out/values/revocation-route/$name.yaml"
-    upgrade "$name" -f "$values_dir/$name.yaml" -f "$overlay_dir/$name.yaml"
+    set -- -f "$values_dir/$name.yaml" -f "$overlay_dir/$name.yaml"
+    # The store loads its routes and keys at start: a new checksum rolls it whenever they change.
+    [ "$name" != ztd-token-store ] || [ -z "$sum" ] || set -- "$@" --set-string "podAnnotations.ztd\.facis\.io/acquisition-sha256=$sum"
+    if [ "$dry_run" = true ]; then say "would: helm --kube-context $ctx upgrade $name $(chart_of "$name") -n $ns $* --wait --timeout $STEP_TIMEOUT"; continue; fi
+    confirmed "helm upgrade $name"
+    say "upgrading release $name ... (log: $out/revocation-route-$name-$stamp.log)"
+    h upgrade "$name" "$(chart_of "$name")" -n "$ns" "$@" --wait --wait-for-jobs --timeout "$STEP_TIMEOUT" > "$out/revocation-route-$name-$stamp.log" 2>&1 \
+      || { tail -6 "$out/revocation-route-$name-$stamp.log" | cut -c1-300 | sed 's/^/           /'; die "release $name was not upgraded (it may be left failed); undo the whole switch with: revocation-route --rollback"; }
+    say "upgraded   release $name"
   done
   if [ "$dry_run" = true ]; then say "the plan ends here: nothing was written"
   else say "switched: route $rname presents through $(rev .route.verification.url); next: prove (the fixture routes), then the runner's revoke and reset"; fi
