@@ -1749,11 +1749,11 @@ image (the retire and acquire endpoints) and `ztd-resource` and `ztd-participant
 their reset caller; then `install.sh prove` once more on the fixture routes. Its rehearsal on kind is
 `scripts/verify-revocation-route/verify.sh`. Its undo is `revocation-route --rollback`, which rolls the
 three releases back to the revisions it recorded before the switch (decision of 12 December 2026 by
-the project lead). Open, for the project lead: S9 upgrades `ztd-participant` from
+the project lead). S9 runs after the demonstration of 18 December 2026, so the Participant stays in token mode with the runner as its reset caller until then (decision of 12 December 2026 by the project lead): S9 upgrades `ztd-participant` from
 `zones/zone-a.ztd-participant.yaml` (`http-sample` mode, caller `ztd-edge`) without
 `--reuse-values`, which replaces the switch's reset caller and takes the Participant out of token
 mode, so the runner's `reset-participant` and `observe-bootstrap` no longer apply after S9; and a
-rollback of S9 names the revision read before S9, which after the switch is no longer revision 1. The tree's reason for this order concerns a reinstall, which
+rollback of S9 names the revision read before S9, which after the switch is no longer revision 1, so S9 reads that revision on the day. The tree's reason for this order concerns a reinstall, which
 the rerun is not: a reinstall after the provisioning would lose its work
 ([the variant](#variant-the-slice-reinstalled-on-a-new-store), not taken).
 
