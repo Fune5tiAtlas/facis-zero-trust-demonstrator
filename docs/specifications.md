@@ -44,7 +44,7 @@ carried into its next update. A reading found after that package was submitted i
 carried into the next update of the package. A reading that FACIS declines is handled as a plan change
 under the written-agreement rule, not absorbed into the implementation.
 
-Ten readings postdate that package and are not yet part of a submitted one: the CI workflow reading,
+Eleven readings postdate that package and are not yet part of a submitted one: the CI workflow reading,
 added when the first Go module arrived; the reuse of the attestation component's own report format for
 the mock attestation; the channel binding the report actually carries; the placement of the expected
 launch digest in the trust list; the meshed namespaces' opening to istiod's xDS port under ZT-55,
