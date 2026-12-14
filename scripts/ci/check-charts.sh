@@ -14,9 +14,9 @@
 # ci/<variant>-post-renderer file, which names a Helm post-renderer plugin directory (relative to
 # the repository, or absolute), is rendered and dry-run through that plugin, installed for this run only (the
 # admission release through deployment/admission/webhook-scope, as the zone installer installs it;
-# helm lint takes no post-renderer). A chart with dependencies is built from its committed
-# Chart.lock first, and its archives must match the sha256 digests committed in its
-# dependencies.sha256 (scripts/ci/verify-chart-dependencies.sh).
+# helm lint takes no post-renderer). A chart with dependencies is built from its committed Chart.lock
+# first, and its archives must match the sha256 digests committed in its dependencies.sha256
+# (scripts/ci/verify-chart-dependencies.sh).
 #
 # --server-dry-run makes `helm install --dry-run=server` mandatory: the current kube context is used,
 # and no reachable cluster is a failure, never a pass. Without it the server dry-run is recorded as
