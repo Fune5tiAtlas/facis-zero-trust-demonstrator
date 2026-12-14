@@ -1264,8 +1264,9 @@ install() {
     fi
   fi
   # An enforced data plane needs the allow-list in the constraint too: where Argo CD keeps the policy,
-  # the zone file reaches only the provider, so the live constraint is checked before release ztd.
-  if [ "$ROLE" = participant ] && wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
+  # the zone file reaches only the provider, so the live constraint is checked before release ztd
+  # (every path but the demonstrator without a mesh, whose umbrella renders no data plane).
+  if [ "$MESH_PATH" != none ] && wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
   # Every release is checked to render, with its zone facts, before the first one is installed; the
   # verdict of the pairs coupling is kept in the log.
   render ${want[@]+"${want[@]}"} >"$work/render.log"
