@@ -29,8 +29,10 @@ verify, a missing tool or argument.
 The records go to `--out` (default `.dev/zone-dependencies-<context>`): `cases.md`, `verdict.txt`,
 `environment.json` (the cluster, the release, the manifest's SHA-256, the known differences and this
 tree's commit), `images.tsv`, `releases.tsv`, `pods.json`, `helm.json` and
-`readyz/<namespace>.<pod>.<container>.{http,json}`. They hold no secret. Copy the ones a record
-needs into `docs/evidences/`.
+`readyz/<namespace>.<pod>.<container>.{http,json}`. `pods.json` is the API server's full list of
+every pod on the zone, environment values included, other projects' pods too: it stays local and is
+never copied into the repository. The others hold no secret; copy the ones a record needs into
+`docs/evidences/`.
 
 ## Limits
 

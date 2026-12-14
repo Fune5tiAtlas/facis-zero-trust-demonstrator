@@ -25,7 +25,9 @@
 #                 is read from the sidecar's ISTIO_KUBE_APP_PROBERS and that port is asked
 #
 # Records go to --out (default .dev/zone-dependencies-<context>, git-ignored): cases.md, verdict.txt,
-# environment.json, images.tsv, releases.tsv, readyz/<namespace>.<pod>.<container>.{http,json}.
+# environment.json, images.tsv, releases.tsv, readyz/<namespace>.<pod>.<container>.{http,json}, and
+# pods.json and helm.json as read. pods.json holds every pod's spec, environment values included: it
+# stays local and is never copied into the repository.
 # --out is emptied first; a directory that is not empty and holds no verdict.txt is refused.
 #
 #   KUBE_CONTEXT=<context> EXPECTED_CLUSTER_UID=<uid> scripts/verify-zone-dependencies/check.sh \
