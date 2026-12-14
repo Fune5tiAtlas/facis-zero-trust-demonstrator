@@ -409,6 +409,51 @@ there as everywhere in the plane namespaces.
 | the API lane (`kubeApi`) | `none` | the API server is outside the mesh; a Cilium L3/L4 policy to the `kube-apiserver` entity |
 | workloads → DNS ([Supporting services](#supporting-services-outside-the-management-plane)) | `none` | plaintext DNS to a resolver without a proxy; `allow-dns-egress` carries `ztd.facis.io/l7-owner: none`, and a DNS-aware Cilium rule stays admitted (ZT-26 bypass) |
 
+### Management plane → data plane
+
+The acceptance test of ZT-55 (Annex A, BDD-ZT-055) tests reachability from both planes. The allow
+matrix above disposes the paths a data-plane workload initiates toward the management plane; this
+table disposes the paths a management-plane workload initiates toward the data plane. A
+management-plane workload is any pod of a namespace labelled management plane, the SPIRE and Istio
+namespaces among them. No such path is permitted: the zone renders no rule at either layer that
+admits one, so each is denied by the default deny alone.
+
+| From management-plane workload → (row) | Allowed? | Enforcement (NetworkPolicy; mesh AuthorizationPolicy) | Principal admitted | Test |
+|---|---|---|---|---|
+| any management-plane workload → any data-plane workload (`management-to-data`) | **DENY** | NetworkPolicy: DENY; mesh: DENY | none | `@ZT-55 @BDD-ZT-055` |
+
+The verdict is read from the zone's declared policy, not set here:
+
+- **NetworkPolicy.** The umbrella renders `default-deny`, for ingress and egress, in every plane
+  namespace. The only ingress it admits into a data-plane namespace from a pod is `allow-intra-plane`,
+  which selects the namespace's own pods. Every row of the allow matrix renders its egress rule in the
+  caller's namespace and its ingress rule in the destination's, and no row has a data-plane
+  destination. The egress of a management-plane namespace is limited to name resolution, its own
+  namespace, istiod's xDS port and the API server ([Declared openings](#declared-openings-of-the-network-baseline)),
+  and, for the zone gateway of the observability stack, the SPIRE server's metrics ports and the
+  telemetry entry outside the zone ([Observability placement](#observability-placement-zt-55-zt-26)):
+  none of them reaches a data-plane namespace.
+- **Mesh.** The `default-deny` AuthorizationPolicy admits nothing. Every `allow-<row>` policy selects a
+  destination in a management-plane namespace, and `intraPlanePairs` is empty, so a data-plane
+  workload's proxy refuses every management-plane caller with `403 RBAC: access denied` and logs the
+  refusal with both SPIFFE IDs. A caller without a proxy, such as a pod of the SPIRE or Istio
+  namespace, has no identity: the destination's proxy resets its plain-text connection under the
+  mesh-wide mutual TLS mode `STRICT` (`PeerAuthentication` `default` of `zone-policy`), and writes no
+  denial line, because the denial log records authorization refusals only. No data-plane destination
+  runs without a proxy: the admission policy's capture rule refuses a pod without one in an injected
+  plane namespace, and the reachability scenario fails on a data-plane workload it finds without one.
+- **Replies and collection.** The reply of a permitted row travels on the connection its data-plane
+  caller opened, so it is not a path initiated from the management plane. No collection pulled from
+  the data plane is deployed: the observability collectors scrape only management-plane targets and
+  their own node, and the central Prometheus scrapes no target in a zone
+  ([Observability placement](#observability-placement-zt-55-zt-26)). A pull from a data-plane workload
+  would be a new row of this table with its own justification.
+
+The reachability scenario `@ZT-55 @BDD-ZT-055` probes this row from every management-plane namespace
+toward every Service of every data-plane namespace, at both layers. Before probing, it checks the rule
+above against the rendered umbrella and against the policies the cluster holds, and it fails on a rule
+that admits this direction, naming it as an opening this section does not dispose.
+
 ### Supporting services (outside the management plane)
 
 The allow matrix covers destinations in the management plane, so a permitted destination outside
