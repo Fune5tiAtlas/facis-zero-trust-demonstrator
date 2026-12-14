@@ -61,7 +61,7 @@ http://{{ include "status-list.name" . }}.{{ .Release.Namespace }}.svc.cluster.l
 {{- fail "writers must name the scenario-hook runner's SPIFFE ID; nobody else sets entries" -}}
 {{- end -}}
 {{- if not .Values.readers -}}
-{{- fail "readers must name the verifiers' SPIFFE IDs; the mesh refuses every other reader" -}}
+{{- fail "readers must name the SPIFFE IDs that read the lists (the verifiers' at least); the mesh refuses every other reader" -}}
 {{- end -}}
 {{- include "status-list.ids" .Values.writers -}}
 {{- include "status-list.ids" .Values.readers -}}

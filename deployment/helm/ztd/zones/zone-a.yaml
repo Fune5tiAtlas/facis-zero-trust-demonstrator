@@ -354,6 +354,7 @@ statusList:
     readers:
       - spiffe://zone-a.trust.facis.cloud/ns/ztd-mgmt/sa/verification-service
       - spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks
+      - spiffe://zone-a.trust.facis.cloud/ns/ztd-mgmt/sa/otel-gateway   # the zone gateway's availability probe
 verificationService:
   install: false
   namespace: ztd-mgmt
