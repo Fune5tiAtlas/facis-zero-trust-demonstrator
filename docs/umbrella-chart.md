@@ -182,7 +182,9 @@ The admission stack - Gatekeeper, the image-verification provider
 templates, exemptions and constraints of [deployment/admission](../deployment/admission)) and the
 admission pool ([deployment/helm/admission-pool](../deployment/helm/admission-pool)) - is part of this
 chart: the pinned Gatekeeper chart and the two local charts are dependencies (`gatekeeper`,
-`admissionProvider`, `admissionPool`, locked in `Chart.lock`), and `templates/admission-policy.yaml`
+`admissionProvider`, `admissionPool`, locked in `Chart.lock`; the Gatekeeper archive pinned by its
+sha256 in `dependencies.sha256`, the two local ones checked against their chart directories by
+`scripts/ci/verify-chart-dependencies.sh`), and `templates/admission-policy.yaml`
 renders the policy from `files/admission`, links to `deployment/admission`, so the policy keeps one
 copy. A zone file opts in with `admission.install: true` and carries the settings
 (`gatekeeper.replicas`, `admissionProvider.*`, `admissionPool.*`); the default is off, so an upgrade

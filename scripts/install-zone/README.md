@@ -20,7 +20,7 @@ on failure), each waiting on the previous:
 | 8 | `ztd-openbao` | the management namespace (`ztd-mgmt`) | `deployment/helm/ztd-openbao`, its `openbao` 0.28.3 dependency built from `Chart.lock` | chart defaults + zone facts; also waits for its Jobs, which reach the server through the release's own allow rules |
 | 9 | `otel-node` | `ztd-otel-node` | `opentelemetry-collector` 0.176.1 (pinned in `scripts/tools/pins.env`) | `deployment/helm/values/otel-node.yaml` + derived values |
 | 10 | `otel-gateway` | the management namespace | `opentelemetry-collector` 0.176.1 | `deployment/helm/values/otel-gateway.yaml` + derived values |
-| 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
+| 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; either role, only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
 The umbrella creates the plane namespaces the later releases install into; the lifecycle step never
 creates one, and the installer creates only the umbrella's release namespace (`ztd-system`) and
@@ -47,12 +47,13 @@ installed. The installer creates two namespaces, both before its first release: 
 namespace, `ztd-system`, which holds the release record and its verification job, when the umbrella is
 in the run, and, when release 11 is, `gatekeeper-system`, Gatekeeper's own. Release 11 renders the admission policy (constraint templates, constraints, exemptions) only where
 the zone file leaves `admission.policy.managedBy` at `helm` (kind, IONOS); on zone A and zone B
-(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11, its stages, and the adoption of an admission stack that `scripts/admission/install.sh`
-installed (`ADMISSION_ADOPT=1`) are described in
-[docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-umbrella). The umbrella's
-dependencies come from `deployment/helm/ztd/charts`: run `helm dependency build deployment/helm/ztd`
-first, and again after a change to `deployment/helm/admission` or `admission-pool`; the installer
-checks the Gatekeeper chart there against its pinned digest.
+(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11,
+its stages, and the adoption of an admission stack that `scripts/admission/install.sh` installed
+(`ADMISSION_ADOPT=1`) are described in
+[docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-umbrella). The admission
+release's dependencies come from `deployment/helm/ztd/charts`: run `helm dependency build
+deployment/helm/ztd` first, and again after a change to `deployment/helm/admission` or
+`admission-pool`; the installer checks the Gatekeeper chart there against its pinned digest.
 
 ## Usage
 
