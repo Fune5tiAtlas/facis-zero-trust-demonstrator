@@ -446,7 +446,7 @@ select_path() {
 path_label() {
   case $MESH_PATH in
     ambient) echo "ambient (Istio $ISTIO_SEL_VERSION, istiod's CA, no SPIRE; ADR-0018)" ;;
-    none) echo "none (no mesh: the central observability backends only)" ;;
+    none) echo "none (no mesh)" ;;
     *) echo "sidecar (Istio $ISTIO_SEL_VERSION, SPIRE; ADR-0009)" ;;
   esac
 }
