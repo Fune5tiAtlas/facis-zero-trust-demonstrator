@@ -219,9 +219,10 @@ reaches remains denied by the catch-all row.
 
 **The other direction.** This matrix holds the paths a data-plane workload initiates. The paths a
 management-plane workload initiates toward the data plane are disposed under
-[Management plane → data plane](#management-plane-data-plane) below: none is permitted.
-The observability collectors' paths (their scrapes inside a zone and their export out of it) are
-listed under [Observability placement](#observability-placement-zt-55-zt-26).
+[Management plane → data plane](#management-plane-data-plane) below: none is permitted. The paths the
+management plane initiates to other destinations, such as the observability collectors' scrapes
+inside the management plane and their export out of the zone, are outside both tables;
+[Observability placement](#observability-placement-zt-55-zt-26) lists them with their own controls.
 
 Each row of the matrix is justified below. A permitted row states the requirement that needs the
 path, which end initiates it, and the surface it is limited to. A denied row states what reaching
@@ -347,7 +348,10 @@ The verdict is read from the zone's declared policy, not set here:
   which selects the namespace's own pods. Every row of the allow matrix renders its egress rule in the
   caller's namespace and its ingress rule in the destination's, and no row has a data-plane
   destination. The egress of a management-plane namespace is limited to name resolution, its own
-  namespace, istiod's xDS port and the API server ([Declared openings](#declared-openings-of-the-network-baseline)).
+  namespace, istiod's xDS port and the API server ([Declared openings](#declared-openings-of-the-network-baseline)),
+  and, for the zone gateway of the observability stack, the SPIRE server's metrics ports and the
+  telemetry entry outside the zone ([Observability placement](#observability-placement-zt-55-zt-26)):
+  none of them reaches a data-plane namespace.
 - **Mesh.** The `default-deny` AuthorizationPolicy admits nothing. Every `allow-<row>` policy selects a
   destination in a management-plane namespace, and `intraPlanePairs` is empty, so a data-plane
   workload's proxy refuses every management-plane caller with `403 RBAC: access denied` and logs the
@@ -358,9 +362,11 @@ The verdict is read from the zone's declared policy, not set here:
   runs without a proxy: the admission policy's capture rule refuses a pod without one in an injected
   plane namespace, and the reachability scenario fails on a data-plane workload it finds without one.
 - **Replies and collection.** The reply of a permitted row travels on the connection its data-plane
-  caller opened, so it is not a path initiated from the management plane. No pulled collection, such
-  as metrics scraped by the observability interfaces, is deployed. One would be a new row of this
-  table with its own justification.
+  caller opened, so it is not a path initiated from the management plane. No collection pulled from
+  the data plane is deployed: the observability collectors scrape only management-plane targets and
+  their own node, and the central Prometheus scrapes no target in a zone
+  ([Observability placement](#observability-placement-zt-55-zt-26)). A pull from a data-plane workload
+  would be a new row of this table with its own justification.
 
 The reachability scenario `@ZT-55 @BDD-ZT-055` probes this row from every management-plane namespace
 toward every Service of every data-plane namespace, at both layers. Before probing, it checks the rule
