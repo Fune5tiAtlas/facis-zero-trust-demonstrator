@@ -2,7 +2,7 @@
 
 golangci-lint has version 2.13.2 built with go1.27.0 from (unknown, modified: ?, mod sum: "h1:bCyq3E4vo9qwzifjpzJqYndEt7Ncva80qkk8G2B4TXU=") on (unknown)
 go version go1.27.0 linux/amd64
-tree: 40a833484155e1b4d3db1415c7c870d2a4f5861b
+tree: 6d44a0aa7fd6f291dcc5a17c17ae5ab61f3049a9
 
 ## 1. Clean tree: no package outside internal/atls imports CMC
 $ golangci-lint run ./...
