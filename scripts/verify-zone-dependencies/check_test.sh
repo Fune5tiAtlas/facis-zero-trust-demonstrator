@@ -5,17 +5,20 @@
 # port-forward, and a helm that lists fixture releases. The manifests are signed with a throwaway key
 # by the real cosign, as the release workflow signs them (no transparency log). A PASS the zone has
 # not earned is the failure this file looks for: an image pinned for another release or namespace
-# taken as known, a pod that runs nothing taken as ready, a probe read on the wrong path or cut
-# short, a workload of the project left unjudged, a run that stopped half-way leaving records.
+# taken as known, a container running another image than its release declares, a pod that runs nothing
+# taken as ready, a probe read on the wrong path or cut short, a workload or namespace of the project
+# left unjudged, a run that stopped half-way leaving records.
 #
 #   scripts/verify-zone-dependencies/check_test.sh
 #
-# Needs bash, jq, curl, cosign, openssl, git and python3. No cluster, and no network beyond 127.0.0.1.
+# Needs bash, jq, curl, cosign, openssl, git and python3 with PyYAML. No cluster, and no network
+# beyond 127.0.0.1. The charts' pins are read from the repository's deployment/helm.
 # Exit status: the number of failed cases; 64 when a tool is missing.
 set -uo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 check=$here/check.sh
 for tool in jq curl cosign openssl git python3; do command -v "$tool" >/dev/null || { echo "check_test: missing tool: $tool" >&2; exit 64; }; done
+python3 -c 'import yaml' 2>/dev/null || { echo "check_test: missing tool: PyYAML for python3" >&2; exit 64; }
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -31,6 +34,10 @@ lacks() { ! grep -qF -- "$2" "$1"; }
 quiet() { "$@" >/dev/null; }
 digest() { printf 'sha256:%s' "$(printf '%064d' 0 | tr 0 "$1")"; }
 repo=ghcr.io/example/facis-zero-trust-demonstrator
+# The TSA chart's mirrors (nats, tsa-policy) and the digests it pins, read as check.sh reads them.
+chart_pin() { python3 "$here/yaml-images.py" pins "$here/../../deployment/helm/$1/values.yaml" | jq -r --arg n "$2" 'select(.name == $n) | .digest'; }
+NATS=$(chart_pin tsa-policy nats) TSAP=$(chart_pin tsa-policy tsa-policy)
+[[ "$NATS" == sha256:* ]] && [[ "$TSAP" == sha256:* ]] || { echo "check_test: the tsa-policy chart pins no nats and tsa digest" >&2; exit 64; }
 
 # ---- the stand-ins ----------------------------------------------------------------------------
 mkdir -p "$work/bin"
@@ -94,6 +101,10 @@ cat >"$work/bin/helm" <<'EOF'
 #!/usr/bin/env bash
 case "$*" in
   "version --short") echo "${FAKE_HELM_VERSION:-v4.0.0-stand-in}" ;;
+  *" get manifest "*)
+    [ ! -f "$FAKE/manifest.down" ] || { echo "Error: the release storage is down" >&2; exit 1; }
+    set -- $*; shift 4 # --kube-context X get manifest RELEASE -n NAMESPACE
+    f="$FAKE/manifests/$3.$1.yaml"; [ ! -f "$f" ] || cat "$f" ;;
   # As Helm does: no flag lists a release in status unknown.
   *" list "*) echo "$*" >"$FAKE/helm.args"; jq '[.[] | select(.status != "unknown")]' "$FAKE/helm.json" ;;
   *) echo "helm stand-in: unexpected $*" >&2; exit 99 ;;
@@ -138,14 +149,17 @@ EOF
 echo "pins nothing" >"$work/known/README.md"
 
 # ---- the zones ----------------------------------------------------------------------------------
-# [NS=namespace] pod NAME RELEASE PHASE IMAGE IMAGE_ID PROBE [INIT_CONTAINERS] [PORTS] [READY]: one pod,
-# in namespace ztd unless NS says; the container is ready by the kubelet when it runs an image in a
+# [NS=namespace] [OWNER=Kind/name [HASH=pod-template-hash]] pod NAME RELEASE PHASE IMAGE IMAGE_ID PROBE
+# [INIT_CONTAINERS] [PORTS] [READY]: one pod, in namespace ztd unless NS says, with no instance label
+# when RELEASE is empty, controlled by OWNER when set; the container is ready by the kubelet when it runs an image in a
 # running pod, unless READY says. An init container's status takes its image (or its "x-id") as its
 # imageID and, with restartPolicy Always, is ready in a running pod unless its "x-ready" says.
 pod() {
   jq -n --arg ns "${NS:-ztd}" --arg n "$1" --arg r "$2" --arg phase "$3" --arg image "$4" --arg id "$5" --argjson probe "$6" \
-    --argjson init "${7:-[]}" --argjson ports "${8:-[]}" --arg ready "${9:-}" '
-    {metadata: {namespace: $ns, name: $n, labels: (if $r == "" then {} else {"app.kubernetes.io/instance": $r} end)},
+    --argjson init "${7:-[]}" --argjson ports "${8:-[]}" --arg ready "${9:-}" --arg owner "${OWNER:-}" --arg hash "${HASH:-}" '
+    {metadata: ({namespace: $ns, name: $n,
+                 labels: ((if $r == "" then {} else {"app.kubernetes.io/instance": $r} end) + (if $hash == "" then {} else {"pod-template-hash": $hash} end))}
+                + (if $owner == "" then {} else {ownerReferences: [{kind: ($owner | split("/")[0]), name: ($owner | split("/")[1]), controller: true}]} end)),
      spec: {initContainers: $init,
             containers: [{name: "app", image: $image, ports: $ports} + (if $probe == null then {} else {readinessProbe: {httpGet: $probe}} end)]},
      status: ({phase: $phase,
@@ -184,6 +198,18 @@ zone() { # dir: an empty zone, UID uid-1, with the namespaces ztd (data plane), 
   echo '[]' >"$1/helm.json"
 }
 pods() { jq -s '{items: .}' >"$1/pods.json"; }
+named() { jq --arg c "$1" '.spec.containers[0].name = $c | .status.containerStatuses[0].name = $c'; } # pod json: its container's name
+declares() { # zone namespace release kind workload container image [container image]...: what helm get manifest prints
+  local zone=$1 ns=$2 rel=$3 kind=$4 wl=$5; shift 5
+  mkdir -p "$zone/manifests"
+  { echo "---"; echo "# Source: chart/templates/x.yaml"
+    jq -n --arg k "$kind" --arg w "$wl" --args '[$ARGS.positional | range(0; length; 2) as $i | {name: .[$i], image: .[$i + 1]}] as $c |
+      {apiVersion: "apps/v1", kind: $k, metadata: {name: $w}} +
+      (if $k == "Pod" then {spec: {containers: $c}}
+       elif $k == "CronJob" then {spec: {jobTemplate: {spec: {template: {spec: {containers: $c}}}}}}
+       else {spec: {template: {spec: {containers: $c}}}} end)' "$@"
+  } >>"$zone/manifests/$ns.$rel.yaml"
+}
 deployment() { # [NS=namespace] name replicas ready image
   jq -n --arg ns "${NS:-ztd}" --arg n "$1" --argjson want "$2" --argjson ready "$3" --arg image "$4" \
     '{kind: "Deployment", metadata: {namespace: $ns, name: $n}, spec: {replicas: $want, template: {spec: {containers: [{name: "app", image: $image}]}}},
@@ -199,7 +225,8 @@ daemonset() { # name desired ready image
 # named port with a plain-text body; an rc.5 token-store on HTTPS /healthz behind a registry with a
 # port; a TSA-like pod with a git native sidecar and a migration init container; a third-party
 # database by digest; a finished Job on an unknown image; a pod in a namespace named by --namespaces;
-# another project's pods and releases, one on a demonstrator image and chart.
+# containers named after their chart's image keys running those images, the TSA's mirrors among
+# them; another project's pod and release.
 good=$work/good
 zone "$good"
 {
@@ -222,14 +249,29 @@ zone "$good"
   pod p-pg ztd-postgres Running "docker.io/library/postgres:16@$Q" "docker.io/library/postgres@$Q" null
   NS=ztd-train pod p-train ztd-train Running "$repo/tcr@$T" "$repo/tcr@$T" null
   NS=theirs pod p-other secret-project Running "docker.io/library/nginx:1" "docker.io/library/nginx@$X" null
-  NS=theirs pod p-coincident their-connector Running "$repo/connector@$X" "$repo/connector@$X" null
+  NS=theirs pod p-lookalike secret-project Running "docker.io/someone/connector:1" "docker.io/someone/connector@$X" null
+  NS=theirs pod p-oldjob secret-project Succeeded "$repo/connector@$X" "$repo/connector@$X" null
+  # As the charts render them: no instance label, a Deployment's pod (tcr's), bound by its release's manifest.
+  OWNER=ReplicaSet/ztd-tcr-7f9c HASH=7f9c pod p-tcr "" Running "$repo/tcr@$T" "$repo/tcr@$T" '{"path":"/readyz","port":8080}' "$(sidecar /readyz 8080)" | named tcr
+  OWNER=Job/ztd-puller-29001234 pod p-cron "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  NS=ztd-mgmt OWNER=ReplicaSet/ztd-tcr-7f9c HASH=7f9c pod p-tcr2 "" Running "docker.io/library/postgres:16@$Q" "docker.io/library/postgres@$Q" null | named tcr
+  OWNER=ReplicaSet/ztd-guard-1a HASH=1a pod p-guard "" Running "$repo/participant@$D2" "$repo/participant@$D2" null | named envoy
+  OWNER=ReplicaSet/ztd-tenant-2b HASH=2b pod p-tenant "" Running "docker.io/envoyproxy/envoy:v1@$Q" "docker.io/envoyproxy/envoy@$Q" '{"path":"/ready","port":8080}' | named data
+  OWNER=StatefulSet/ztd-tsa-policy pod p-tsap "" Running "$repo/tsa-policy@$TSAP" "$repo/tsa-policy@$TSAP" null \
+    "[{\"name\":\"nats\",\"image\":\"$repo/nats@$NATS\",\"restartPolicy\":\"Always\"}]" | named tsa
 } | pods "$good"
+declares "$good" ztd ztd-tcr Deployment ztd-tcr tcr "$repo/tcr@$T"
+declares "$good" ztd ztd-puller CronJob ztd-puller app "$repo/connector@$D1"
+declares "$good" ztd ztd-guard Deployment ztd-guard envoy "$repo/participant@$D2"
+declares "$good" ztd ztd-tenant Deployment ztd-tenant data "docker.io/envoyproxy/envoy:v1@$Q"
+declares "$good" ztd ztd-tsa-policy StatefulSet ztd-tsa-policy tsa "$repo/tsa-policy@$TSAP" nats "$repo/nats@$NATS"
 body "$good" p-conn 8080 200 /readyz http '{"ready":true,"checks":{"database":"ok","openbao":true}}'
 body "$good" p-part 8085 200 /health http 'OK'
 body "$good" p-ts 8443 200 /healthz https '{"ready":true,"down":[]}'
 body "$good" p-side 9090 200 /readyz http '{"ready":true}'
 body "$good" p-dslash 8080 200 //127.0.0.1:1/readyz http '{"ready":true}'
 body "$good" p-dots 8080 200 /x/../readyz http '{"ready":true}'
+body "$good" p-tcr 8080 200 /readyz http '{"ready":true}'
 {
   deployment connector 1 1 "$repo/connector@$K1"
   deployment postgres 1 1 "docker.io/library/postgres:16@$Q"
@@ -240,8 +282,12 @@ jq -n '[{namespace: "ztd", name: "ztd-connector", chart: "connector-0.1.0-rc.5",
         {namespace: "ztd", name: "ztd-token-store", chart: "token-store-0.1.0", status: "deployed", revision: "1"},
         {namespace: "ztd-mgmt", name: "ztd-mesh", chart: "istio-base-1.31.4", status: "deployed", revision: 2},
         {namespace: "ztd", name: "ztd-gone", chart: "connector-0.1.0-rc.4", status: "uninstalled", revision: 4},
-        {namespace: "theirs", name: "secret-project", chart: "nginx-1.2.3", status: "failed", revision: 1},
-        {namespace: "theirs", name: "their-connector", chart: "connector-1.0.0", status: "failed", revision: 1}]' >"$good/helm.json"
+        {namespace: "ztd", name: "ztd-tcr", chart: "tcr-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-tsa-policy", chart: "tsa-policy-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-guard", chart: "guard-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-tenant", chart: "tenant-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-puller", chart: "policy-puller-0.1.0", status: "deployed", revision: 1},
+        {namespace: "theirs", name: "secret-project", chart: "nginx-1.2.3", status: "failed", revision: 1}]' >"$good/helm.json"
 
 run() { # zone out args...: runs the check from $work, relative paths; sets rc and log
   local zone_dir=$1 out_dir=$2; shift 2
@@ -285,13 +331,25 @@ expect "native sidecar, named port, /health, plain body" has "$o/cases.md" "PASS
 expect "  the stand-in was asked /health" has "$good/bodies/ztd.p-part.8085.seen" "/health"
 expect "an HTTPS probe is read over HTTPS on its path" has "$o/cases.md" "PASS  3a ztd/p-ts/app: /healthz 200"
 expect "  the read is recorded with curl's exit" has "$o/readyz/ztd.p-ts.app.http" "HTTP 200, curl exit 0"
-expect "pods outside the project are counted" has "$o/cases.md" "INFO  2b 2 pod(s) outside the project's namespaces, not judged; 1 of them run a demonstrator image"
-expect "  and their namespace is named on the terminal only" bash -c 'grep -qF "terminal only" "$1" && grep -qF "image runs: theirs" "$1"' _ "$log"
-expect "  nor judged" lacks "$o/cases.md" "p-coincident"
+expect "pods outside the project are counted: a finished one, or another project's image of the same name, fails nothing" \
+  bash -c '[ "$2" = 0 ] && grep -qF "INFO  2b 3 pod(s) outside the project'"'"'s namespaces, not judged" "$1"' _ "$o/cases.md" "$rc"
+expect "  not judged" lacks "$o/cases.md" "p-other"
+expect "a container on the image its release declares for it passes, with no instance label" has "$o/cases.md" "PASS  2a ztd/p-tcr/tcr: tcr@555555555555 is the v9.9.9-rc.5 image"
+expect "  and its readiness is read" has "$o/cases.md" "PASS  3a ztd/p-tcr/tcr: /readyz 200"
+expect "  the sidecar the Istio injector adds to it is judged by its image alone" has "$o/cases.md" "PASS  2a ztd/p-tcr/istio-proxy: proxyv2@eeeeeeeeeeee runs the digest it is referenced by"
+expect "a CronJob's pod is bound through its Job" has "$o/cases.md" "PASS  2a ztd/p-cron/app: connector@111111111111 is the v9.9.9-rc.5 image"
+expect "a release declares the workloads of its own namespace: one of that name elsewhere is not bound" has "$o/cases.md" "PASS  2a ztd-mgmt/p-tcr2/tcr: postgres@ffffffffffff runs the digest it is referenced by"
+expect "a release image the release declares (the zone's values chose it) is judged against the release" has "$o/cases.md" "PASS  2a ztd/p-guard/envoy: participant@222222222222 is the v9.9.9-rc.5 image"
+expect "a third-party image the release declares is judged as third-party" has "$o/cases.md" "PASS  2a ztd/p-tenant/data: envoy@ffffffffffff runs the digest it is referenced by"
+expect "  its readiness is the kubelet's" has "$o/cases.md" "PASS  3a ztd/p-tenant/data: not a demonstrator image; ready by the kubelet"
+expect "a mirror at the digest its chart pins passes" has "$o/cases.md" "PASS  2a ztd/p-tsap/tsa: tsa-policy@${TSAP:7:12} is a mirror, at the digest deployment/helm/tsa-policy pins"
+expect "  in a native sidecar too" has "$o/cases.md" "PASS  2a ztd/p-tsap/nats: nats@${NATS:7:12} is a mirror, at the digest deployment/helm/tsa-policy pins"
+expect "the charts' pins are recorded, without registry hosts" \
+  quiet jq -e -s 'any(.[]; .chart == "tsa-policy" and .name == "nats") and all(.[]; has("repository") | not)' "$o/chart-pins.jsonl"
 expect "the releases of the reference charts are judged" has "$o/cases.md" "PASS  2c release ztd/ztd-token-store (token-store-0.1.0) deployed, revision 1; chart 0.1.0-rc.5 in the release"
 expect "another release of the project's namespaces is judged too" has "$o/cases.md" "PASS  2c release ztd-mgmt/ztd-mesh (istio-base-1.31.4) deployed, revision 2; not a chart of the release"
-expect "other projects' releases are counted, failed or not, of a demonstrator chart or not" has "$o/cases.md" "INFO  2c 2 release(s) outside the project's namespaces, not judged"
-expect "  nor named in any record, nor their namespace" bash -c '! grep -rqE "secret-project|their-connector|p-coincident|p-other|theirs" "$1"' _ "$o"
+expect "other projects' releases are counted, failed or not" has "$o/cases.md" "INFO  2c 1 release(s) outside the project's namespaces, not judged"
+expect "  nor named in any record, nor their namespace" bash -c '! grep -rqE "secret-project|p-other|p-lookalike|p-oldjob|theirs" "$1"' _ "$o"
 expect "helm is asked for every status (Helm 4: no status filter), past the default page" \
   bash -c 'grep -qF -- "list -A --max 100000" "$1" && ! grep -qE -- "--(deployed|failed|pending|superseded|uninstalling|uninstalled)" "$1"' _ "$good/helm.args"
 expect "an uninstalled release kept in history is not judged" lacks "$o/cases.md" "ztd-gone"
@@ -340,10 +398,26 @@ expect "  the replacement did happen" has "$work/rc5-swap/release-manifest.json"
 expect "  and the hash recorded is the verified one's" \
   bash -c '[ "$(jq -r .manifestSha256 "$1/environment.json")" = "$( (sha256sum "$2" 2>/dev/null || shasum -a 256 "$2") | cut -d" " -f1)" ]' _ "$work/out-swap" "$work/rc5/release-manifest.json"
 
-# Without --namespaces, the namespace with no label is outside.
+# Without --namespaces, the namespace with no label is outside: its demonstrator image fails the run.
 run "$good" out-nons --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
-expect "a namespace not labelled and not named is not judged" bash -c '[ "$2" = 0 ] && ! grep -qF "p-train" "$1/cases.md"' _ "$work/out-nons" "$rc"
-expect "  it is counted" has "$work/out-nons/cases.md" "INFO  2b 3 pod(s) outside the project's namespaces, not judged; 2 of them run a demonstrator image"
+expect "a namespace of the project left out of --namespaces fails the run" \
+  bash -c '[ "$2" = 1 ] && grep -qF "FAIL  2b 1 pod(s) outside the project'"'"'s namespaces run an image of the demonstrator" "$1/cases.md"' _ "$work/out-nons" "$rc"
+expect "  its pods are counted, not judged" bash -c 'grep -qF "INFO  2b 4 pod(s) outside" "$1" && ! grep -qF "p-train" "$1"' _ "$work/out-nons/cases.md"
+expect "  the namespace is named on the terminal only" bash -c 'grep -qF "repository runs: ztd-train" "$1" && ! grep -rqF "ztd-train" "$2"' _ "$log" "$work/out-nons"
+# Another project's pod on a demonstrator image, and its release of a chart of the release: both
+# fail the run (a namespace of the project left out, most likely), named on the terminal only.
+cp -R "$good" "$work/outside"
+{ jq -c '.items[]' "$good/pods.json"; NS=theirs pod p-coincident their-connector Running "$repo/connector@$X" "$repo/connector@$X" null; } | pods "$work/outside"
+jq '. + [{namespace: "theirs", name: "their-connector", chart: "connector-1.0.0-rc.1", status: "failed", revision: 1}]' "$good/helm.json" >"$work/outside/helm.json"
+run "$work/outside" out-outside --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train "${known[@]}"
+o=$work/out-outside
+expect "a demonstrator image outside the project's namespaces fails" \
+  bash -c '[ "$2" = 1 ] && grep -qF "FAIL  2b 1 pod(s) outside the project'"'"'s namespaces run an image of the demonstrator" "$1/cases.md"' _ "$o" "$rc"
+expect "  a release of a chart of the release outside them too, counted apart from the others" \
+  bash -c 'grep -qF "FAIL  2c 1 release(s) of a chart of v9.9.9-rc.5 outside the project'"'"'s namespaces" "$1" && grep -qF "INFO  2c 2 release(s) outside" "$1"' _ "$o/cases.md"
+expect "  their namespace is named on the terminal only" \
+  bash -c 'grep -qF "repository runs: theirs" "$1" && grep -qF "chart of v9.9.9-rc.5: theirs" "$1"' _ "$log"
+expect "  and in no record, nor their names" bash -c '! grep -rqE "secret-project|their-connector|p-coincident|p-other|p-lookalike|theirs" "$1"' _ "$o"
 
 # ---- a zone that fails --------------------------------------------------------------------------
 badz=$work/bad
@@ -380,6 +454,17 @@ zone "$badz"
   pod q-eph ztd-connector Running "$repo/connector@$D1" "$repo/connector@$D1" null \
     | jq '.spec.ephemeralContainers = [{name: "debugger", image: "docker.io/library/busybox:1"}] | .status.ephemeralContainerStatuses = [{name: "debugger", imageID: "docker.io/library/busybox@'"$Q"'"}]'
   pod q-pgdown ztd-postgres Running "docker.io/library/postgres:16@$Q" "docker.io/library/postgres@$Q" null '[]' '[]' false
+  OWNER=ReplicaSet/ztd-tcr-7f9c HASH=7f9c pod q-swap "" Running "docker.io/library/postgres:16@$Q" "docker.io/library/postgres@$Q" '{"path":"/readyz","port":8080}' | named tcr
+  OWNER=ReplicaSet/ztd-tcr-7f9c HASH=7f9c pod q-demo "" Running "$repo/connector@$D1" "$repo/connector@$D1" null | named tcr
+  OWNER=ReplicaSet/ztd-tcr-abcd HASH=7f9c pod q-hash "" Running "docker.io/library/postgres:16@$Q" "docker.io/library/postgres@$Q" null | named tcr
+  OWNER=StatefulSet/ztd-store pod q-sts "" Running "$repo/participant@$D2" "$repo/participant@$D2" null
+  OWNER=ReplicaSet/ztd-tcr-7f9c HASH=7f9c pod q-extra "" Running "$repo/tcr@$T" "$repo/tcr@$T" null \
+    "[{\"name\":\"extra\",\"image\":\"docker.io/library/busybox:1@$Q\",\"restartPolicy\":\"Always\"},
+      {\"name\":\"istio-init\",\"image\":\"$proxy\"},{\"name\":\"istio-validation\",\"image\":\"$proxy\"}]" | named tcr
+  OWNER=Job/ztd-puller-29001234 pod q-cron "" Running "docker.io/library/busybox:1@$Q" "docker.io/library/busybox@$Q" null
+  pod q-nats "" Running "$repo/nats@$X" "$repo/nats@$X" null | named nats
+  OWNER=StatefulSet/ztd-tsa-policy pod q-natsx "" Running "$repo/nats@$NATS" "$repo/nats@$NATS" null | named tsa
+  pod q-nl ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz\n","port":8080}'
 } | pods "$badz"
 body "$badz" q-drain 8080 200 /readyz http '{"ready":true,"draining":true}'
 body "$badz" q-down 8080 503 /readyz http '{"ready":false,"down":["postgres"],"checks":{"postgres":"unreachable"}}'
@@ -388,6 +473,8 @@ body "$badz" q-404 8080 200 /readyz http '{"ready":true}'
 body "$badz" q-cut 8080 200 /readyz http '{"ready":true}' '{"truncate":true}'
 body "$badz" q-slow 8080 200 /readyz http '{"ready":true}' '{"sleep":7}'
 body "$badz" q-escape 8080 200 /readyz http '{"ready":true}'
+body "$badz" q-swap 8080 200 /readyz http '{"ready":false}'
+body "$badz" q-nl 8080 200 /readyz http '{"ready":true}'
 body "$badz" q-trail 8080 200 /readyz http '{"ready":false} 5'
 body "$badz" q-trail2 8080 200 /readyz http '{"ready":false}x'
 body "$badz" q-trail3 8080 200 /readyz http ' {"ready":false'
@@ -399,7 +486,15 @@ body "$badz" q-trail4 8080 200 /readyz http "$(printf '\xef\xbb\xbf')"'[{ready:f
 } | jq -s '{items: .}' >"$badz/workloads.json"
 jq -n '[{namespace: "ztd", name: "ztd-connector", chart: "connector-0.1.0-rc.5", status: "failed", revision: 2},
         {namespace: "ztd-mgmt", name: "ztd-mesh", chart: "istio-base-1.31.4", status: "pending-upgrade", revision: 3},
-        {namespace: "ztd-mgmt", name: "ztd-lost", chart: "token-store-0.1.0-rc.5", status: "unknown", revision: 1}]' >"$badz/helm.json"
+        {namespace: "ztd-mgmt", name: "ztd-lost", chart: "token-store-0.1.0-rc.5", status: "unknown", revision: 1},
+        {namespace: "ztd", name: "ztd-tcr", chart: "tcr-0.1.0-rc.5", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-tsa-policy", chart: "tsa-policy-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-store", chart: "token-store-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-puller", chart: "policy-puller-0.1.0", status: "deployed", revision: 1}]' >"$badz/helm.json"
+declares "$badz" ztd ztd-tcr Deployment ztd-tcr tcr "$repo/tcr@$T"
+declares "$badz" ztd ztd-tsa-policy StatefulSet ztd-tsa-policy tsa "$repo/tsa-policy@$TSAP" nats "$repo/nats@$NATS"
+declares "$badz" ztd ztd-store StatefulSet ztd-store app "$repo/token-store@$D3"
+declares "$badz" ztd ztd-puller CronJob ztd-puller app "$repo/connector@$D1"
 run "$badz" out-bad --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
 o=$work/out-bad
 expect "a zone that fails: exit 1" [ "$rc" = 1 ]
@@ -413,6 +508,20 @@ expect "a pin in a comment is no pin, in the pod's own release" has "$o/cases.md
 expect "  and their lines name no pin" lacks "$o/cases.md" "token-store@cccccccccccc is neither the v9.9.9-rc.5 image nor a known difference ("
 expect "a probe path that is not a path fails, and nothing is read" \
   bash -c 'grep -qF "FAIL  3a ztd/q-escape/app: the readiness probe'"'"'s path does not start with /" "$1" && [ ! -e "$2" ]' _ "$o/cases.md" "$badz/bodies/ztd.q-escape.8080.seen"
+expect "a probe path ending in a newline fails, and nothing is read" \
+  bash -c 'grep -qF "FAIL  3a ztd/q-nl/app: the readiness probe'"'"'s path does not start with /" "$1" && [ ! -e "$2" ]' _ "$o/cases.md" "$badz/bodies/ztd.q-nl.8080.seen"
+expect "a container running another image than its release declares for it fails" has "$o/cases.md" "FAIL  2a ztd/q-swap/tcr: runs library/postgres:16@$Q, not the image release ztd-tcr declares for it (example/facis-zero-trust-demonstrator/tcr@$T)"
+expect "  even a third-party image by its own digest; and its readiness is read over HTTP" has "$o/cases.md" "FAIL  3a ztd/q-swap/tcr: /readyz 200 (ready false)"
+expect "  another image of the release too" has "$o/cases.md" "FAIL  2a ztd/q-demo/tcr: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-tcr declares for it"
+expect "  a StatefulSet's pod too" has "$o/cases.md" "FAIL  2a ztd/q-sts/app: runs example/facis-zero-trust-demonstrator/participant@$D2, not the image release ztd-store declares for it"
+expect "a container added to a declared workload fails" has "$o/cases.md" "FAIL  2a ztd/q-extra/extra: runs library/busybox:1@$Q in a container release ztd-tcr does not declare"
+expect "  its declared container still passes" has "$o/cases.md" "PASS  2a ztd/q-extra/tcr: tcr@555555555555 is the v9.9.9-rc.5 image"
+expect "  the Istio injector's init containers are judged by their image alone" \
+  bash -c 'grep -qF "PASS  2a ztd/q-extra/istio-init: proxyv2@eeeeeeeeeeee runs the digest" "$1" && grep -qF "PASS  2a ztd/q-extra/istio-validation: proxyv2@eeeeeeeeeeee runs the digest" "$1"' _ "$o/cases.md"
+expect "a CronJob's pod on another image than its release declares fails" has "$o/cases.md" "FAIL  2a ztd/q-cron/app: runs library/busybox:1@$Q, not the image release ztd-puller declares for it"
+expect "a ReplicaSet whose name does not end in the pod's hash binds nothing" has "$o/cases.md" "PASS  2a ztd/q-hash/tcr: postgres@ffffffffffff runs the digest it is referenced by"
+expect "a mirror at a digest no chart pins fails" has "$o/cases.md" "FAIL  2a ztd/q-nats/nats: nats@999999999999 is neither the v9.9.9-rc.5 image nor a known difference"
+expect "a mirror in a container its release declares another image for fails" has "$o/cases.md" "FAIL  2a ztd/q-natsx/tsa: runs example/facis-zero-trust-demonstrator/nats@$NATS, not the image release ztd-tsa-policy declares for it"
 expect "a 200 whose JSON object has more after it fails" has "$o/cases.md" "FAIL  3a ztd/q-trail/app: /readyz 200 (the body is not one JSON object)"
 expect "  text after it too" has "$o/cases.md" "FAIL  3a ztd/q-trail2/app: /readyz 200 (the body is not one JSON object)"
 expect "  a body that starts as an object and does not parse too" has "$o/cases.md" "FAIL  3a ztd/q-trail3/app: /readyz 200 (the body is not one JSON object)"
@@ -443,6 +552,10 @@ expect "a third-party image by tag fails" has "$o/cases.md" "FAIL  2a ztd/q-tag/
 expect "a third-party image running another digest fails" has "$o/cases.md" "FAIL  2a ztd/q-other/app: redis runs 999999999999, not the digest ffffffffffff it is referenced by"
 expect "an image named as one of the release's, from another repository, is judged against the release" has "$o/cases.md" "FAIL  2a ztd/q-mirror/app: connector@999999999999 is neither"
 expect "kubectl's own words stay out of the records" lacks "$o/cases.md" "nothing listens"
+manifest "$work/rc5n" v9.9.9-rc.5 "$(jq -c --arg d "$D1" '.images + [{name: "nats", digest: $d}]' "$work/rc5/release-manifest.json")"
+run "$good" out-rc5n --manifest rc5n --tag v9.9.9-rc.5 --namespaces ztd-train "${known[@]}"
+expect "an image of the release is judged against it, never as a mirror" \
+  bash -c '[ "$2" = 1 ] && grep -qF "FAIL  2a ztd/p-tsap/nats: nats@${3:7:12} is neither the v9.9.9-rc.5 image" "$1/cases.md"' _ "$work/out-rc5n" "$rc" "$NATS"
 run "$badz" out-bad-nokn --manifest rc5 --tag v9.9.9-rc.5
 expect "without --known an rc.2 image fails" has "$work/out-bad-nokn/cases.md" "FAIL  2a ztd/q-conn/app: connector@aaaaaaaaaaaa is not the v9.9.9-rc.5 image"
 run "$good" out-nsmissing --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train,ztd-nowhere "${known[@]}"
@@ -503,11 +616,43 @@ cp -R "$good" "$work/norel"; jq '[.[] | select(.namespace == "theirs" or .name =
 run "$work/norel" out-norel --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
 expect "no release of the reference charts in the project's namespaces fails, whatever runs elsewhere" \
   bash -c '[ "$2" = 1 ] && grep -qF "FAIL  2c no Helm release of a chart of v9.9.9-rc.5 in the project" "$1/cases.md"' _ "$work/out-norel" "$rc"
-mkdir -p "$work/norepo/scripts/verify-zone-dependencies"; cp "$check" "$work/norepo/scripts/verify-zone-dependencies/"
-check_real=$check; check=$work/norepo/scripts/verify-zone-dependencies/check.sh
+tree() { # dir: a copy of the script and the charts
+  mkdir -p "$1/scripts/verify-zone-dependencies" "$1/deployment"
+  cp "$check" "$here/yaml-images.py" "$1/scripts/verify-zone-dependencies/"; cp -R "$here/../../deployment/helm" "$1/deployment/"
+}
+check_real=$check
+tree "$work/norepo"; check=$work/norepo/scripts/verify-zone-dependencies/check.sh
 run "$good" out-norepo --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
+stopped "a tree git cannot read" out-norepo
+expect "  it says so" has "$log" "git ls-tree failed"
+check=$check_real; tree "$work/repo"; check=$work/repo/scripts/verify-zone-dependencies/check.sh
+git -C "$work/repo" init -q && git -C "$work/repo" add -A && git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qm tree
+# A chart that is not committed pins nothing.
+mkdir -p "$work/repo/deployment/helm/zz-local"; echo "image: {repository: $repo/evil, digest: \"$X\"}" >"$work/repo/deployment/helm/zz-local/values.yaml"
+cp -R "$good" "$work/evil"; { jq -c '.items[]' "$good/pods.json"; pod p-evil "" Running "$repo/evil@$X" "$repo/evil@$X" null; } | pods "$work/evil"
+run "$work/evil" out-evil --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train "${known[@]}"
+expect "a chart's pin that is not committed is no mirror" \
+  bash -c '[ "$2" = 1 ] && grep -qF "FAIL  2a ztd/p-evil/app: evil@999999999999 is neither" "$1/cases.md"' _ "$work/out-evil" "$rc"
+# Nor one staged and not committed: the pins are HEAD's.
+echo "evil2: {repository: $repo/evil2, digest: \"$X\"}" >>"$work/repo/deployment/helm/tcr/values.yaml"; git -C "$work/repo" add -A
+cp -R "$good" "$work/evil2"; { jq -c '.items[]' "$good/pods.json"; pod p-evil2 "" Running "$repo/evil2@$X" "$repo/evil2@$X" null; } | pods "$work/evil2"
+run "$work/evil2" out-evil2 --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train "${known[@]}"
+expect "  nor a pin staged and not committed" \
+  bash -c '[ "$2" = 1 ] && grep -qF "FAIL  2a ztd/p-evil2/app: evil2@999999999999 is neither" "$1/cases.md"' _ "$work/out-evil2" "$rc"
+echo 'image: [' >"$work/repo/deployment/helm/tcr/values.yaml"
+git -C "$work/repo" -c user.name=t -c user.email=t@example.invalid commit -qam broken
+run "$good" out-nocharts --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
 check=$check_real
-stopped "a tree git cannot read (its commit unknown)" out-norepo
+stopped "charts whose values cannot be read" out-nocharts
+expect "  it says so" has "$log" "the charts' pins could not be read from deployment/helm"
+cp -R "$good" "$work/nomanifest"; touch "$work/nomanifest/manifest.down"
+run "$work/nomanifest" out-nomanifest --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train "${known[@]}"
+stopped "a release whose manifest cannot be read" out-nomanifest
+expect "  it says which" has "$log" "the manifest of release ztd/ztd-connector could not be read"
+cp -R "$good" "$work/badmanifest"; echo 'kind: [' >"$work/badmanifest/manifests/ztd.ztd-tcr.yaml"
+run "$work/badmanifest" out-badmanifest --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train "${known[@]}"
+stopped "a release manifest that is not YAML" out-badmanifest
+expect "  it says which" has "$log" "the manifest of release ztd/ztd-tcr could not be read as YAML"
 mkdir -p "$work/out-theirs"; echo keep >"$work/out-theirs/theirs"; echo PASS >"$work/out-theirs/verdict.txt"
 run "$good" out-theirs --manifest rc5 --tag v9.9.9-rc.5
 expect "an --out with someone else's files is refused (exit 2)" [ "$rc" = 2 ]
