@@ -9,7 +9,8 @@
 # in a policy of another pod selector than the chart's fails too; an overlay that sets more than the
 # two address keys, writes one as a dotted key, brings a key in by a merge key or holds a second
 # document is refused by the check and by the installer; --overlay without --zone is refused; a
-# missing render overlay fails its zone. Every input is written to a temporary directory.
+# missing render overlay fails its zone; that zone's admission release renders no network policy and
+# nothing of release ztd at any stage. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -181,13 +182,44 @@ fi
 
 mkdir -p "$work/ionos"
 helm template ztd "$root/deployment/helm/ztd" -n ztd-system -f "$ionos" -f "$overlay" >"$work/ionos/ztd.yaml"
-# The admission release (gatekeeper.enabled) of the same zone renders none of these policies: they are
-# release ztd's, and a second owner would fail its install or take them over on an adoption.
-title="the demonstrator cluster's admission release renders no network policy"
-if ! helm template gatekeeper "$root/deployment/helm/ztd" -n gatekeeper-system -f "$ionos" -f "$overlay" \
-    --set gatekeeper.enabled=true >"$work/ionos-admission.yaml" 2>"$work/log"; then fail "$title" "it does not render"
-elif grep -E '^kind: .*NetworkPolicy$' "$work/ionos-admission.yaml" >"$work/log"; then fail "$title" "it renders one"
-else echo "ok    $title"; fi
+# The admission release of the same zone, opted in with admission.install and rendered by the installer
+# at each of its four stages: no network policy, no plane namespace and no other object of release
+# ztd, for which it would be a second owner (its install would fail, an adoption would take them over).
+python3 - "$ionos" "$work/ionos-admission.yaml" <<'PY'
+import sys, yaml
+zone = yaml.safe_load(open(sys.argv[1]))
+zone.setdefault("admission", {})["install"] = True
+yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
+PY
+for stage in 1 2 3 4; do
+  title="the demonstrator cluster's admission release, stage $stage, renders no network policy and nothing of release ztd"
+  if ! ADMISSION_STAGE=$stage ZONE_VALUES=$work/ionos-admission.yaml ZONE_OVERLAY=$overlay \
+      RENDER_DIR=$work/admission-$stage "$root/scripts/install-zone/install.sh" render gatekeeper >"$work/log" 2>&1; then
+    fail "$title" "it does not render"
+  elif ! python3 - "$stage" "$work/ionos/ztd.yaml" "$work/admission-$stage/gatekeeper.yaml" >"$work/log" 2>&1 <<'PY'
+import sys, yaml
+stage = int(sys.argv[1])
+ztd, admission = ([d for d in yaml.safe_load_all(open(p)) if d] for p in sys.argv[2:])
+def key(d):
+    return d["kind"], d["metadata"].get("namespace", ""), d["metadata"]["name"]
+# The stage really is the one asked for, so that an empty or wrong render cannot pass.
+kinds = {d["kind"] for d in admission}
+got = ("ValidatingWebhookConfiguration" in kinds, "Provider" in kinds,
+       any(d["apiVersion"].startswith("constraints.gatekeeper.sh/") for d in admission), "Namespace" in kinds)
+if got != (True, stage >= 2, stage >= 3, stage >= 4):
+    sys.exit(f"not stage {stage}: Gatekeeper, provider, constraints, pool rendered: {got}")
+planes = {d["metadata"]["name"] for d in ztd if d["kind"] == "Namespace"}
+if not {"ztd-mgmt", "ztd-data", "istio-system"} <= planes:
+    sys.exit(f"release ztd renders the namespaces {sorted(planes)}, not the planes")
+theirs = {key(d) for d in ztd}
+bad = [key(d) for d in admission if d["kind"].endswith("NetworkPolicy") or key(d) in theirs
+       or d["metadata"].get("namespace") in planes]
+if bad:
+    sys.exit("\n".join("/".join(k) for k in bad))
+PY
+  then fail "$title" "it renders them, or not the stage"
+  else echo "ok    $title"; fi
+done
 # plant <case>: the ionos rendering of the release ztd with one case planted, into $work/<case>/ztd.yaml.
 plant() {
   mkdir -p "$work/$1"
