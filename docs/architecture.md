@@ -389,6 +389,18 @@ toward every Service of every data-plane namespace, at both layers. Before probi
 above against the rendered umbrella and against the policies the cluster holds, and it fails on a rule
 that admits this direction, naming it as an opening this section does not dispose.
 
+**On the demonstrator cluster.** The verdict is the same on the IONOS cluster in ambient mode
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)): its umbrella renders no rule that
+names the management plane as a source in the data plane, and the mesh's `default-deny` admits nothing.
+How the mesh refuses differs. No pod has a proxy of its own: the destination node's ztunnel decides at
+L4, so a refused caller reads a reset connection, never a `403`, and the refusal is a line of ztunnel's
+log ([On the ambient mesh](workload-identity.md#mesh-authorization)). In place of the capture rule,
+`no-sidecar-in-planes` refuses a pod that opts out of the mesh. Traffic from the node's network namespace passes both layers there,
+as the ZT-55 reading in [Specifications](specifications.md) declares. The reachability scenario does not
+run on that cluster: its verifier accepts a local kind cluster or a participant cluster only. The
+cluster's own proof, `scripts/verify-ambient-mesh/verify.sh`, calls from the data plane only and does
+not probe this direction.
+
 ### Supporting services (outside the management plane)
 
 The allow matrix covers destinations in the management plane, so a permitted destination outside
