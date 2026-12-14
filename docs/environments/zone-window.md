@@ -461,9 +461,9 @@ release names. Without `ZONE_VALUES` the installer reads the kind zone's file (s
 [Before the window](#before-the-window)), so export it. Naming the releases is a choice of this page,
 not of the README. Without names, from either committed zone file, `install` is refused before
 anything is rendered or installed: it includes `otel-node` and `otel-gateway`, and both files leave
-`telemetryExport.entry.address` and `telemetryExport.revocationStatusListUrl` empty
-([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files: "An
-install naming no release is refused while this file leaves the telemetry facts empty"). The README's
+`telemetryExport.entry.address` empty, and zone B's also `telemetryExport.revocationStatusListUrl`
+([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files says that an
+install naming no release is refused while that is so). The README's
 own block, given a zone's `ZONE_VALUES`, is therefore refused on zone A and zone B. Once a file states those facts, an
 `install` without names upgrades every release of the zone's plan, not only the four the README names
 ("The installer upgrades `istio-base`, `istiod`, `istio-cni` and `zone-policy` in order"), and stops at
@@ -1122,7 +1122,7 @@ the workload at once and the zone gateway's upgrade with the kept list once the 
 before the token path's proof ("After a restore that failed" below).
 
 **The zone gateway's values.** The zone gateway is not a release of the installer: `install.sh plan`
-for zone A lists 16 releases (see [step 2](#zone-a)), and `ztd-connector-gateway` is not one of them.
+for zone A does not list `ztd-connector-gateway`.
 It is a Helm release of its own, upgraded by `helm upgrade` (`osc.md`, row S7), so `ZONE_VALUES_EXTRA`
 does not reach it. No file of the repository holds its `callers`: its file
 `deployment/helm/connector-gateway/zones/zone-a.ztd-connector-gateway.yaml` sets the trust-list tunnel
@@ -1999,8 +1999,7 @@ configured earlier"). "The store alone" is for a store "used by nothing yet", "n
 workload uses", and the installer's preflight names it "only for a store nothing uses, by starting it
 over in an agreed window" (`scripts/install-token-path/install.sh`, line 553); the slice's connector
 and token store use zone A's store. Their roles and keys are unchanged since 7 December; the new role
-and key serve the verification service, `install: false` in `zone-a.yaml`, which the rerun does not
-exercise.
+and key serve the verification service, which the rerun does not exercise.
 
 **Who uses zone A's store and its `ztd-postgres`, for this window's part.** Nothing else this
 window installs up to S6 (the window's own upgrade of `ztd-openbao` being the store's own release),

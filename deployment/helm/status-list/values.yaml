@@ -17,7 +17,7 @@ lists: []   # e.g. [{name: participant, size: 1024}]
 writers: []
 
 # The SPIFFE IDs allowed to read the lists (GET /lists/<name>.jwt): the verification service's,
-# and the runner's (its read-back).
+# the runner's (its read-back) and, where the zone gateway probes the list, the gateway's.
 readers: []
 
 # OpenBao: the signing key lives in transit and never leaves it; the lists' state is in KV v2
@@ -51,7 +51,7 @@ mesh:
 networkPolicy:
   enabled: false
   # Peers allowed to the API port (NetworkPolicy `from` entries): the verification service, the
-  # scenario-hook runner.
+  # scenario-hook runner and, where it probes the list, the zone gateway.
   ingressFrom: []
   # Egress beyond DNS: OpenBao.
   egress: []

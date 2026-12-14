@@ -13,7 +13,7 @@ Status (7 December 2026): built and tested with a stand-in of OpenBao; not insta
 
 | Method and path | Who | Answer |
 |---|---|---|
-| `GET /lists/{name}.jwt` | the readers (mesh rule): the verification service, the runner | `200 application/statuslist+jwt`, `Cache-Control: no-store`; signed per request, ES256, `iss` the issuer, `sub` the list's canonical URI, `ttl` 30 s, `exp` 5 minutes after `iat`, 1 bit per entry |
+| `GET /lists/{name}.jwt` | the readers (mesh rule): the verification service, the runner and, on zone A, the zone gateway (its availability probe) | `200 application/statuslist+jwt`, `Cache-Control: no-store`; signed per request, ES256, `iss` the issuer, `sub` the list's canonical URI, `ttl` 30 s, `exp` 5 minutes after `iat`, 1 bit per entry |
 | `PUT /lists/{name}/entries/{idx}`, body `0` or `1` | the writers only: the mesh rule and the service's own check of the forwarded identity | `200 {"index", "value", "version"}` once the state is written |
 | `GET /healthz`, `GET /readyz` (ops port 9090) | the kubelet | ready while OpenBao answers with the pinned signing key |
 

@@ -392,9 +392,9 @@ The telemetry releases of a participant zone also need `telemetryExport.entry` (
 `inCluster` on kind), `telemetryExport.revocationStatusListUrl`, the namespace `ztd-otel-node` with
 `mesh: false` in `planes.extra` and `networkPolicy.observabilityScrape.enabled`; whenever a run
 includes `otel-node` or `otel-gateway` (every run without release names), a zone file without them is
-refused before anything is rendered, naming what is missing. Zone A and zone B leave the entry's
-address and the URL empty until the demonstrator role is installed, so their telemetry releases are
-refused and their other releases are not.
+refused before anything is rendered, naming what is missing. Until the demonstrator role is
+installed, both zone files leave the entry's address empty, and zone B's file also leaves the URL
+empty, so their telemetry releases are refused and their other releases are not.
 
 A release whose zone fact is missing does not render, and the message names the fact and the
 release. Every fact is written into the release's generated values file, never passed with
