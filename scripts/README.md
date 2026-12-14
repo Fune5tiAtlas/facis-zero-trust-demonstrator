@@ -15,6 +15,8 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
 | `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
 | `verify-observability/test-alert-rules.sh`, `check-rendered-images.sh` | the alert rules and the detection budget; the observability images pinned and licensed (no cluster, CI) |
+| `verify-plane-separation/verify.sh` | executes the plane-separation allow matrix against an installed zone and attributes every refusal to its layer (network, mesh); `verify-plane-separation/plan.sh` the part that reads no cluster (rows, cross-check, probe plan, per-row decision), sourced; `verify-plane-separation/verify_test.sh` its offline cases |
+| `lib/` | sourced by the cluster proofs, never run: `proof.sh` (CI refusal, context guard, run directory, check accounting, redaction), `probe.sh` (placement, probes and outcome classes, denial log, Cilium reads, capture-rule lift, routing check), `doc-table.sh` (the heading-based reader of the architecture document's tables, shared with `check-plane-separation.sh`) |
 | `mesh-mode/check-upstream-state.sh` | the upstream-state record behind ADR-0009 and its reopen check |
 | `ci/check-charts.sh` | the chart quality gate: lint, render and (release) server dry-run of every chart; `ci/check-charts_test.sh` its cases |
 | `ci/check-policy-addresses.sh` | no address in a policy: renders the umbrella, `zone-policy` and `ztd-openbao` with every shipped zone file and the CI zone file and fails on any `ipBlock`, CIDR rule or address literal in a NetworkPolicy, CiliumNetworkPolicy or AuthorizationPolicy; `ci/check-policy-addresses_test.sh` its cases |
@@ -97,3 +99,19 @@ the schema empty. Records and the verdict go to `--out` (default the git-ignored
 for the chart's PeerAuthentication (`BIN=`'s `istio-crds/`, or fetched); `BIN=` as above. The
 `Connector` workflow runs it on every change to the connector, its image, either chart, the proof
 or the pinned images. Design: [Connector service](../docs/connector.md).
+
+## Token-store failure catalogue (`verify-token-store-failures/`)
+
+`verify.sh` proves the token store's failure matrix on a throwaway kind cluster: the store from the
+chart in runtime mode on PostgreSQL and OpenBao from the pinned images, the real connector from the
+working tree as the peer zone's issuer with one route registered through dynamic client
+registration, and the script as the guard, substituting and replay-checking with the forwarded
+client certificate the sidecar would set. One failure at a time: a caller and a target the routes
+refuse, a replay storm, PostgreSQL unreachable and PostgreSQL crash-recovered, OpenBao unreachable,
+the issuer down through a renewal, every token expired, a renewer that died holding its claim. Each
+row is recorded with the status, the reason code, the readiness words and the audit rows the
+design documents for it; recovery is the dependency coming back, and every statement the script
+ran against the database is listed. Records, `matrix.tsv` and the verdict go to `--out` (default
+the git-ignored `.dev/token-store-failures/`); the matrix is in its
+[README](verify-token-store-failures/README.md). Needs docker, helm, kind, kubectl, curl, jq and
+openssl. The `Token store` workflow runs it as its own job.
