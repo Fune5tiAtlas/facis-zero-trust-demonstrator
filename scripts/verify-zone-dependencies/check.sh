@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
 # The dependency checks of a complete zone (docs/environments/zone-window.md, "the dependency checks of
 # 15 December"): read-only, one zone per run. It changes nothing on the zone: it reads the cluster's
-# identity, its namespaces, pods, workloads and Helm releases, and each component's readiness
-# endpoint, the last through `kubectl port-forward` to the pod (the API server's pod proxy does not
-# return the bodies on the zones). A FAIL fails the script.
+# identity, its namespaces, pods, ReplicaSets, Jobs, workloads and Helm releases (their manifests,
+# hooks and values), and each component's readiness endpoint, the last through `kubectl port-forward`
+# to the pod (the API server's pod proxy does not return the bodies on the zones). A FAIL fails the
+# script.
 #
 # What is the project's is decided by namespace: the namespaces labelled ztd.facis.io/plane (the
-# umbrella's plane namespaces) and those named by --namespaces. Everything in them is judged;
-# everything outside them is counted, never named in the records, and a pod not finished on an image
-# of the demonstrator's repository, or a release of a chart of the reference release, outside them
-# fails.
+# umbrella's plane namespaces), those the zone is expected to have (--zone) and those named by
+# --namespaces. Everything in them is judged; everything outside them is counted, never named in the
+# records, and a pod not finished on an image of the demonstrator's repository, or a release of a
+# chart of the reference release, outside them fails.
+#
+# What the zone should run is read from the commit checked out (HEAD), whatever the working tree
+# holds: the charts (deployment/helm), the zone files, istiod's values, the digests pinned for a
+# deployment (deployment/helm, deployment/admission, deployment/argocd, scripts/tools/pins.env), the
+# zone's list of namespaces and image-aliases.
 #
 #   1 release     release-manifest.json of the reference release, verified with cosign and required
 #                 to be the release named by --tag; with --known, the release the known differences
@@ -17,28 +23,42 @@
 #                 manifest names, which must be one of the committed release keys (the interim key
 #                 when it names none), unless PUBLIC_KEY is set. Both manifests are copied first;
 #                 the copies are verified, read and hashed. (c) the project's namespaces: at least
-#                 one, and each one --namespaces names exists
+#                 one; with --zone, each namespace the zone is expected to have exists (the plane
+#                 namespaces of deployment/helm/ztd/zones/<zone>.yaml over the umbrella's defaults,
+#                 and those zones/<zone>.namespaces lists beside this script), whatever runs there;
+#                 each one --namespaces names exists
 #   2 images      (a) every container (init and ephemeral containers included) of every pod of the
 #                 project's namespaces not finished. A container of a workload that a Helm release of
-#                 the project's namespaces declares (helm get manifest; the pod's controller, a
-#                 ReplicaSet taken as its Deployment, a Job <name>-<digits> as its CronJob) runs
-#                 exactly the image the release declares for it, and is then judged as below; a
-#                 container the release does not declare in that workload fails, but for those the
-#                 Istio injector adds and ephemeral ones. A demonstrator image (its repository holds
-#                 IMAGE_REPOSITORY_MATCH, or its name is that of an image of the reference release):
-#                 the digest it runs (status imageID) is that of the image of the same name in the
-#                 reference manifest (PASS); with --known, a digest that the values file of one of
-#                 --known-releases pins for that name, in a pod of that release (its
+#                 the project's namespaces declares (helm get manifest and helm get hooks, at the
+#                 revision helm list shows; the pod's controller, a ReplicaSet taken as the Deployment
+#                 that controls it and a Job as the CronJob that controls it, as the API says) runs
+#                 exactly the image the release declares for it; when the release's chart is one of
+#                 this tree's (deployment/helm, no dependencies), the chart is rendered (helm
+#                 template) with the release's own values and the chart's image repositories put back
+#                 over them; where the chart itself names the container's image, the container runs
+#                 an image of that name or one that image-aliases beside this script accepts in its
+#                 place (where the chart names none, the values' name is not checked: an INFO). A
+#                 container the release does not declare in that workload fails, but ephemeral ones
+#                 and those the Istio injector adds (istio-proxy, istio-init, istio-validation) on the
+#                 proxy image expected in that namespace (mesh.namespaceProxyImages of the zone file,
+#                 else global.proxy.image and global.proxy_init.image of
+#                 deployment/helm/values/istiod.yaml); and a running pod of a declared workload that
+#                 lacks a container its release declares fails. Then, by image: a demonstrator image
+#                 (its repository holds IMAGE_REPOSITORY_MATCH, or its name is that of an image of the
+#                 reference release): the digest it runs (status imageID) is that of the image of the
+#                 same name in the reference manifest (PASS); with --known, a digest that the values
+#                 file of one of --known-releases pins for that name, in a pod of that release (its
 #                 app.kubernetes.io/instance) in --known-namespace, and that is an image of the known
 #                 release, is a known difference (KNOWN, not a failure); a demonstrator image whose
-#                 name is no image of the reference release (a mirror) passes at a digest that a
-#                 deployment/helm/<chart>/values.yaml of the commit checked out (HEAD) pins for it.
-#                 Another image: referenced by digest, and that digest is the one it runs. Anything
-#                 else FAILs, a container that runs no image yet included. Pods already finished
-#                 (Succeeded, Failed) are listed, not judged. (b) the pods outside the project's namespaces are counted;
-#                 those not finished on an image of the demonstrator's repository fail. (c) the Helm
-#                 releases of the project's namespaces must be deployed, and at least one of them
-#                 must be of a chart of the reference release; the chart version is listed, not
+#                 name is no image of the reference release (a mirror) passes in a container that a
+#                 release of a chart of this tree declares on that image, at a digest that chart's
+#                 values.yaml pins for it. Another image: referenced by digest, that digest is the one
+#                 it runs, and this tree pins that digest for a deployment. Anything else FAILs,
+#                 a container that runs no image yet included. Pods already finished (Succeeded,
+#                 Failed) are listed, not judged. (b) the pods outside the project's namespaces are
+#                 counted; those not finished on an image of the demonstrator's repository fail. (c)
+#                 the Helm releases of the project's namespaces must be deployed, and at least one of
+#                 them must be of a chart of the reference release; the chart version is listed, not
 #                 judged (the zones are installed from the repository, whose charts carry their
 #                 Chart.yaml versions); releases outside are counted, and those of a chart of the
 #                 reference release fail. Every status Helm lists is judged but uninstalled (Helm
@@ -53,29 +73,32 @@
 #                 object fails);
 #                 otherwise (no probe, a TCP, gRPC or exec probe, another image) the kubelet says the
 #                 container is ready. Where the Istio sidecar rewrote the probe
-#                 (/app-health/<container>/readyz), the application's own probe is read from the
-#                 sidecar's ISTIO_KUBE_APP_PROBERS. (b) every Deployment, StatefulSet and DaemonSet of
-#                 the project's namespaces has all its desired replicas ready
+#                 (/app-health/<container>/readyz, a path judged as above first), the application's
+#                 own probe is read from the sidecar's ISTIO_KUBE_APP_PROBERS. (b) every Deployment,
+#                 StatefulSet and DaemonSet of the project's namespaces has all its desired replicas
+#                 ready
 #
 # Records go to --out (default .dev/zone-dependencies-<context>, git-ignored), written only when the
 # run completes: cases.md, verdict.txt, environment.json, images.tsv, releases.tsv, workloads.tsv,
 # known.jsonl (with --known), chart-pins.jsonl, readyz/<namespace>.<pod>.<container>.{http,body} and
-# the marker .zone-dependencies. The namespace, pod and Helm lists and the releases' manifests the
-# cases are read from stay in a temporary directory, removed at exit: they hold every pod's
-# environment and other projects' names. Images are recorded without their registry host;
-# kubectl's error text, and the namespaces outside the project where an image of the demonstrator's
-# repository runs, go to the terminal only. An --out that is not empty is
-# replaced only when it holds the marker of an earlier run; anything else is refused.
+# the marker .zone-dependencies. The namespace, pod and Helm lists, the releases' manifests, hooks and
+# values (which may hold secrets) and the renders the cases are read from stay in a temporary
+# directory, removed at exit: they hold every pod's environment and other projects' names. Images are
+# recorded without their registry host; kubectl's and helm's error text, and the namespaces outside
+# the project where an image of the demonstrator's repository runs, go to the terminal only. An --out
+# that is not empty is replaced only when it holds the marker of an earlier run; anything else is
+# refused.
 #
 #   KUBE_CONTEXT=<context> EXPECTED_CLUSTER_UID=<uid> scripts/verify-zone-dependencies/check.sh \
-#     --manifest DIR --tag TAG [--namespaces NS,...] [--out DIR] \
+#     --manifest DIR --tag TAG [--zone ZONE] [--namespaces NS,...] [--out DIR] \
 #     [--known VALUES_DIR --known-release DIR --known-tag TAG --known-namespace NS --known-releases R,...]
 #
 #   --manifest DIR        release-manifest.json and release-manifest.json.sig of the reference
 #                         release (gh release download <tag> -p 'release-manifest.json*' -D DIR)
 #   --tag TAG             the reference release's tag (v0.1.0-rc.5): the manifest must say it
-#   --namespaces NS,...   the project's namespaces that carry no ztd.facis.io/plane label (the
-#                         lists of each zone are in the README)
+#   --zone ZONE           the zone (zone-a, zone-b): its namespaces must all exist and are the
+#                         project's, and its namespaces' proxy images are those its zone file sets
+#   --namespaces NS,...   more project namespaces (a cluster with no zone list, such as kind)
 #   --known VALUES_DIR    the values files (*.yaml, one per release, named after it, subdirectories
 #                         read too) whose image digests are known differences on this zone (zone A:
 #                         deployment/helm/values/token-path/zone-a)
@@ -90,9 +113,8 @@
 #   PUBLIC_KEY            a key to verify both manifests with, in place of the one they name
 #   IMAGE_REPOSITORY_MATCH  what marks a demonstrator image (default /facis-zero-trust-demonstrator/)
 #   READYZ_TIMEOUT        seconds for each readiness read (default 10)
-# Relative paths are taken from the directory the script is started in; the charts' images from this
-# tree's committed deployment/helm. Needs bash 5, kubectl, helm, jq, curl, cosign, git and python3
-# with PyYAML.
+# Relative paths are taken from the directory the script is started in. Needs bash 5, kubectl, helm,
+# jq, curl, cosign, git, tar and python3 with PyYAML.
 # Exit 0: every case passed; 1: a case failed; 2: the checks did not run or did not complete, and
 # nothing was written to --out.
 set -Eeuo pipefail
@@ -106,10 +128,10 @@ abs() { local p="$1"; while [ "${#p}" -gt 1 ] && [ "${p%/}" != "$p" ]; do p="${p
   case "$p" in /*) printf '%s' "$p" ;; *) printf '%s/%s' "$here" "$p" ;; esac; }
 # A path as the records show it: from the repository root, or only its last part when outside it.
 show() { case "$1" in "$root"/*) printf '%s' "${1#"$root"/}" ;; /*) printf '%s' "${1##*/}" ;; *) printf '%s' "$1" ;; esac; }
-manifest_dir="" tag="" known_values="" known_release="" known_tag="" known_ns="" known_rels="" extra_ns="" out=""
+manifest_dir="" tag="" known_values="" known_release="" known_tag="" known_ns="" known_rels="" extra_ns="" zone="" out=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --manifest | --tag | --known | --known-release | --known-tag | --known-namespace | --known-releases | --namespaces | --out)
+    --manifest | --tag | --known | --known-release | --known-tag | --known-namespace | --known-releases | --namespaces | --zone | --out)
       [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
       case "$1" in
         --manifest) manifest_dir="$(abs "$2")" ;;
@@ -120,6 +142,7 @@ while [ $# -gt 0 ]; do
         --known-namespace) known_ns="$2" ;;
         --known-releases) known_rels="$2" ;;
         --namespaces) extra_ns="$2" ;;
+        --zone) zone="$2" ;;
         --out) out="$(abs "$2")" ;;
       esac
       shift 2 ;;
@@ -132,6 +155,7 @@ done
 label='[a-z0-9]([-a-z0-9]*[a-z0-9])?'
 release_re="$label(\.$label)*"
 [ -z "$extra_ns" ] || [[ "$extra_ns" =~ ^$label(,$label)*$ ]] || die "--namespaces takes namespace names separated by commas"
+[ -z "$zone" ] || [[ "$zone" =~ ^$label$ ]] || die "--zone takes a zone's name (zone-a, zone-b)"
 known_releases=()
 if [ -n "$known_values$known_release$known_tag$known_ns$known_rels" ]; then
   [ -n "$known_values" ] && [ -n "$known_release" ] && [ -n "$known_tag" ] && [ -n "$known_ns" ] && [ -n "$known_rels" ] \
@@ -143,7 +167,7 @@ if [ -n "$known_values$known_release$known_tag$known_ns$known_rels" ]; then
 fi
 extra_namespaces=()
 [ -z "$extra_ns" ] || IFS=, read -ra extra_namespaces <<<"$extra_ns"
-for tool in kubectl helm jq curl cosign git python3; do command -v "$tool" >/dev/null || die "$tool is not on PATH"; done
+for tool in kubectl helm jq curl cosign git tar python3; do command -v "$tool" >/dev/null || die "$tool is not on PATH"; done
 match="${IMAGE_REPOSITORY_MATCH:-/facis-zero-trust-demonstrator/}"
 timeout="${READYZ_TIMEOUT:-10}"
 [[ "$timeout" =~ ^[1-9][0-9]*$ ]] || die "READYZ_TIMEOUT must be a positive number of seconds"
@@ -190,6 +214,14 @@ uid="$(k get namespace kube-system -o jsonpath='{.metadata.uid}')" || die "conte
 [ -n "${EXPECTED_CLUSTER_UID:-}" ] || die "EXPECTED_CLUSTER_UID is not set: the cluster of $KUBE_CONTEXT answers $uid"
 [ "$uid" = "$EXPECTED_CLUSTER_UID" ] || die "context $KUBE_CONTEXT is not the expected cluster (kube-system UID $uid): nothing else was read"
 echo "context $KUBE_CONTEXT: kube-system UID $uid"
+
+# What the zone should run, as committed (HEAD, whatever the working tree holds): deployment/ and the
+# pinned tools' digests, exported into the temporary directory and read from there only.
+tree="$work/tree"
+mkdir -p "$tree"
+git cat-file -e HEAD:scripts/tools/pins.env 2>/dev/null || die "git cannot read HEAD:scripts/tools/pins.env in $root"
+git archive --format=tar HEAD deployment scripts/tools/pins.env | tar -x -C "$tree" || die "git archive HEAD failed in $root"
+yaml_images="$root/scripts/verify-zone-dependencies/yaml-images.py"
 
 # 1 release
 # The manifest and its signature are copied before anything is read from them, and only the copies
@@ -254,39 +286,96 @@ fi
 # The project's namespaces.
 k get namespaces -o json >"$work/namespaces.json" || die "the namespaces could not be listed"
 jq -r '.items[] | select(.metadata.labels // {} | has("ztd.facis.io/plane")) | .metadata.name' "$work/namespaces.json" | sort -u >"$work/labelled.txt"
+# Expected: namespace TAB why. With --zone, the zone file's planes and the zone's list, as committed.
+: >"$work/expected-ns.tsv"
+zone_json='{"planes": [], "proxyImages": {}}'
+if [ -n "$zone" ]; then
+  zone_file="deployment/helm/ztd/zones/$zone.yaml" zone_list="scripts/verify-zone-dependencies/zones/$zone.namespaces"
+  [ -f "$tree/$zone_file" ] || die "--zone $zone: HEAD has no $zone_file"
+  git show "HEAD:$zone_list" >"$work/zone.namespaces" 2>/dev/null || die "--zone $zone: HEAD has no $zone_list"
+  zone_json="$(python3 "$yaml_images" zone "$tree/deployment/helm/ztd/values.yaml" "$tree/$zone_file" 2>"$work/yaml.err")" \
+    || die "$zone_file could not be read: $(tail -1 "$work/yaml.err")"
+  jq -r --arg why "a plane of $zone_file" '.planes[] | [., $why] | @tsv' <<<"$zone_json" >>"$work/expected-ns.tsv"
+  while read -r ns _ || [ -n "$ns" ]; do # a last line without a newline too
+    [ -n "$ns" ] || continue
+    [[ "$ns" =~ ^$label$ ]] || die "$zone_list: '$ns' is not a namespace name"
+    printf '%s\tlisted in %s\n' "$ns" "$zone_list" >>"$work/expected-ns.tsv"
+  done < <(sed -E 's/#.*$//' "$work/zone.namespaces")
+  [ -s "$work/expected-ns.tsv" ] || die "--zone $zone: neither $zone_file nor $zone_list names a namespace"
+fi
+for ns in "${extra_namespaces[@]}"; do printf '%s\tnamed by --namespaces\n' "$ns" >>"$work/expected-ns.tsv"; done
 : >"$work/named.txt"
-for ns in "${extra_namespaces[@]}"; do
+: >"$work/seen.txt"
+while IFS=$'\t' read -r ns why; do
+  if grep -qxF -- "$ns" "$work/seen.txt"; then continue; fi
+  echo "$ns" >>"$work/seen.txt"
   if jq -e --arg n "$ns" 'any(.items[]; .metadata.name == $n)' "$work/namespaces.json" >/dev/null; then
     echo "$ns" >>"$work/named.txt"
   else
-    result FAIL 1c "namespace $ns, named by --namespaces, does not exist"
+    result FAIL 1c "namespace $ns, $why, does not exist"
   fi
-done
+done <"$work/expected-ns.tsv"
 sort -u "$work/labelled.txt" "$work/named.txt" >"$work/members.txt"
 members="$(jq -R . "$work/members.txt" | jq -sc .)"
 if [ -s "$work/members.txt" ]; then
-  result PASS 1c "$(wc -l <"$work/members.txt" | tr -d ' ') project namespace(s): $(paste -sd, "$work/members.txt" | sed 's/,/, /g') ($(wc -l <"$work/labelled.txt" | tr -d ' ') labelled ztd.facis.io/plane)"
+  result PASS 1c "$(wc -l <"$work/members.txt" | tr -d ' ') project namespace(s): $(paste -sd, "$work/members.txt" | sed 's/,/, /g') ($(wc -l <"$work/labelled.txt" | tr -d ' ') labelled ztd.facis.io/plane${zone:+; the expected namespaces of $zone})"
 else
-  result FAIL 1c "no project namespace: none is labelled ztd.facis.io/plane, and --namespaces names none that exists"
+  result FAIL 1c "no project namespace: none is labelled ztd.facis.io/plane, and none that is expected exists"
 fi
 [ -z "$known_ns" ] || grep -qxF -- "$known_ns" "$work/members.txt" \
   || die "--known-namespace $known_ns is not one of the project's namespaces"
 
 # 2 images
-yaml_images="$root/scripts/verify-zone-dependencies/yaml-images.py"
-# The digests the charts' values.yaml pin, as committed (HEAD, whatever the working tree holds): a
-# mirror is taken at one of them.
-tracked="$(git ls-tree -r --name-only HEAD -- deployment/helm)" || die "git ls-tree failed in $root"
+# The digests the charts' values.yaml pin: a mirror is taken at one of them, in its own chart's
+# releases. Then every digest the tree pins for a deployment, outside comments: an image that is not
+# the demonstrator's is taken only at one of them, a sha256 digest fixing the content whatever name it
+# is pinned with. Those of deployment/helm (but the charts' ci/ test values, examples/ and Chart.lock),
+# deployment/admission (but its tests/), deployment/argocd and scripts/tools/pins.env; not those of
+# the Dockerfiles' build stages, the TRAIN measurements or a test fixture, nor a document's mention
+# (Markdown).
 values_files=()
-while IFS= read -r f; do
-  [[ "$f" =~ ^deployment/helm/([^/]+)/values\.yaml$ ]] || continue
-  mkdir -p "$work/charts/${BASH_REMATCH[1]}"
-  git show "HEAD:$f" >"$work/charts/${BASH_REMATCH[1]}/values.yaml" || die "git show HEAD:$f failed"
-  values_files+=("$work/charts/${BASH_REMATCH[1]}/values.yaml")
-done <<<"$tracked"
+for f in "$tree"/deployment/helm/*/values.yaml; do [ -f "$f" ] && values_files+=("$f"); done
 [ "${#values_files[@]}" -gt 0 ] || die "no chart values.yaml is committed under deployment/helm"
 python3 "$yaml_images" pins "${values_files[@]}" >"$rec/chart-pins.jsonl" 2>"$work/yaml.err" \
   || die "the charts' pins could not be read from deployment/helm: $(tail -1 "$work/yaml.err")"
+pin_sources=()
+for f in deployment/helm deployment/admission deployment/argocd scripts/tools/pins.env; do
+  [ ! -e "$tree/$f" ] || pin_sources+=("$f")
+done
+# Paths relative to the tree (yaml-images.py reads them under it), so that the patterns below never
+# meet the temporary directory's own path.
+(cd "$tree" && find "${pin_sources[@]}" -type f ! -name '*.md' ! -name Chart.lock \
+    ! -path '*/ci/*' ! -path '*/examples/*' ! -path '*/tests/*' -print0) >"$work/pin-files" \
+  || die "the tree's pin files could not be listed"
+xargs -0 python3 "$yaml_images" digests "$tree" <"$work/pin-files" >"$work/digests.jsonl" 2>"$work/yaml.err" \
+  || die "the tree's pinned digests could not be read: $(tail -1 "$work/yaml.err")"
+# The images accepted where a chart names another (image-aliases beside this script, from HEAD):
+# chart name -> the names accepted in its place.
+aliases_file=scripts/verify-zone-dependencies/image-aliases
+git show "HEAD:$aliases_file" >"$work/image-aliases" 2>/dev/null || die "HEAD has no $aliases_file"
+image_name='^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$'
+: >"$work/aliases.tsv"
+while read -r from to extra || [ -n "$from" ]; do # a last line without a newline too
+  [ -n "$from" ] || continue
+  { [ -n "$to" ] && [ -z "$extra" ] && [[ "$from" =~ $image_name ]] && [[ "$to" =~ $image_name ]]; } \
+    || die "$aliases_file: '$from${to:+ $to}${extra:+ $extra}' is not an image name and the one accepted in its place"
+  printf '%s\t%s\n' "$from" "$to" >>"$work/aliases.tsv"
+done < <(sed -E 's/#.*$//' "$work/image-aliases")
+jq -R -s 'split("\n") | map(select(. != "") | split("\t")) | reduce .[] as $a ({}; .[$a[0]] += [$a[1]])' \
+  "$work/aliases.tsv" >"$work/aliases.json"
+# The injected proxies: istiod's values, and the zone's namespaces with a proxy of their own.
+[ -f "$tree/deployment/helm/values/istiod.yaml" ] || die "HEAD has no deployment/helm/values/istiod.yaml"
+istio_json="$(python3 "$yaml_images" istio "$tree/deployment/helm/values/istiod.yaml" 2>"$work/yaml.err")" \
+  || die "deployment/helm/values/istiod.yaml could not be read: $(tail -1 "$work/yaml.err")"
+# The charts of this tree, by the name their Chart.yaml gives: name TAB directory TAB whether it has
+# dependencies (a chart with dependencies needs them fetched to render: not rendered here).
+: >"$work/tree-charts.tsv"
+for f in "$tree"/deployment/helm/*/Chart.yaml; do
+  [ -f "$f" ] || continue
+  n="$(sed -nE 's/^name:[[:space:]]*["'\'']?([^"'\''[:space:]]+).*/\1/p' "$f" | head -1)"
+  deps=no; grep -qE '^dependencies:' "$f" && deps=yes
+  [ -z "$n" ] || printf '%s\t%s\t%s\n' "$n" "$(dirname "$f")" "$deps" >>"$work/tree-charts.tsv"
+done
 # The Helm releases, read now for the images they declare, judged in 2c. Every status Helm
 # lists: Helm 4 lists them all by default, Helm 3 only with --all; the uninstalled ones kept by
 # --keep-history are left out. Helm never lists a release in status unknown. --max 0 is the server's
@@ -298,35 +387,85 @@ helm --kube-context "$KUBE_CONTEXT" list -A "${helm_all[@]}" --max 100000 -o jso
   || die "the Helm releases could not be listed"
 jq -c '[.[] | select(.status != "uninstalled")]' "$work/helm.json" >"$work/helm.live.json"
 mv "$work/helm.live.json" "$work/helm.json"
+# An image reference's name: registry[:port]/path/name[:tag][@digest] -> name.
+# shellcheck disable=SC2016 # jq, not shell
+iname='def iname: split("@")[0] | split("/") | last | split(":")[0];'
 # chart is <name>-<version>; a version with a pre-release part (0.1.0-rc.5) holds a dash too.
 # shellcheck disable=SC2016 # jq, not shell
 chart_name='def cname: (capture("^(?<n>.+)-[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$").n) // sub("-[^-]*$"; "");'
-# The containers each release of the project's namespaces declares (helm get manifest, read only; the
-# manifests stay in the temporary directory): a container of one of those workloads must run the
-# image its release declares for it.
-jq -r --argjson members "$members" '.[] | select(.namespace as $n | any($members[]; . == $n)) | [.namespace, .name] | @tsv' \
-  "$work/helm.json" >"$work/member-releases.tsv"
+# The containers each release of the project's namespaces declares (helm get manifest and helm get
+# hooks, at the revision helm list shows, read only; the manifests stay in the temporary directory):
+# a container of one of those workloads must run the image its release declares for it. And, when
+# the release's chart is one of this tree's, the images that chart names for those containers: the
+# chart rendered with the release's own values (helm get values, which may hold secrets: never
+# recorded) and, given after them, the chart's own image repositories, so that each container's image
+# keeps the release's digest and takes the chart's name.
+jq -r --argjson members "$members" "$chart_name"'.[] | select(.namespace as $n | any($members[]; . == $n)) |
+  [.namespace, .name, (.revision | tostring), (.chart | cname)] | @tsv' "$work/helm.json" >"$work/member-releases.tsv"
 : >"$work/declared.jsonl"
-while IFS=$'\t' read -r ns rel; do
-  helm --kube-context "$KUBE_CONTEXT" get manifest "$rel" -n "$ns" >"$work/manifest.yaml" 2>"$work/helm.err" \
-    || die "the manifest of release $ns/$rel could not be read: $(tail -1 "$work/helm.err" | cut -c1-200)"
-  python3 "$yaml_images" manifest "$rel" "$ns" <"$work/manifest.yaml" >>"$work/declared.jsonl" 2>"$work/yaml.err" \
-    || die "the manifest of release $ns/$rel could not be read as YAML: $(tail -1 "$work/yaml.err")"
+: >"$work/expected.jsonl"
+: >"$work/rendered.tsv"
+mkdir -p "$work/default-names"
+while IFS=$'\t' read -r ns rel revision cname; do
+  [[ "$revision" =~ ^[1-9][0-9]*$ ]] || die "helm list gives release $ns/$rel the revision '$revision'"
+  for what in manifest hooks; do
+    helm --kube-context "$KUBE_CONTEXT" get "$what" "$rel" -n "$ns" --revision "$revision" >"$work/manifest.yaml" 2>"$work/helm.err" \
+      || die "the $what of release $ns/$rel (revision $revision) could not be read: $(tail -1 "$work/helm.err" | cut -c1-200)"
+    python3 "$yaml_images" manifest "$rel" "$ns" <"$work/manifest.yaml" >>"$work/declared.jsonl" 2>"$work/yaml.err" \
+      || die "the $what of release $ns/$rel could not be read as YAML: $(tail -1 "$work/yaml.err")"
+  done
+  chart_row="$(awk -F'\t' -v n="$cname" '$1 == n' "$work/tree-charts.tsv" | head -1)"
+  if [ -z "$chart_row" ]; then
+    printf '%s\t%s\tno chart of this tree\n' "$ns" "$rel" >>"$work/rendered.tsv"; continue
+  fi
+  IFS=$'\t' read -r _ chart_dir deps <<<"$chart_row"
+  if [ "$deps" = yes ]; then
+    printf '%s\t%s\tnot rendered: the chart has dependencies\n' "$ns" "$rel" >>"$work/rendered.tsv"; continue
+  fi
+  helm --kube-context "$KUBE_CONTEXT" get values "$rel" -n "$ns" --revision "$revision" -o yaml >"$work/values.yaml" 2>"$work/helm.err" \
+    || die "the values of release $ns/$rel (revision $revision) could not be read: $(tail -1 "$work/helm.err" | cut -c1-200)"
+  python3 "$yaml_images" image-defaults "$chart_dir/values.yaml" >"$work/defaults.json" 2>"$work/yaml.err" \
+    || die "$(show "$chart_dir")/values.yaml could not be read: $(tail -1 "$work/yaml.err")"
+  # The names the chart itself gives its images.
+  jq -r "$iname"'[.. | strings | iname] | unique | join(" ")' "$work/defaults.json" >"$work/default-names/$ns.$rel"
+  if helm template "$rel" "$chart_dir" --namespace "$ns" -f "$work/values.yaml" -f "$work/defaults.json" >"$work/render.yaml" 2>"$work/helm.err"; then
+    python3 "$yaml_images" manifest "$rel" "$ns" <"$work/render.yaml" >>"$work/expected.jsonl" 2>"$work/yaml.err" \
+      || die "the render of release $ns/$rel could not be read as YAML: $(tail -1 "$work/yaml.err")"
+    printf '%s\t%s\trendered from %s\n' "$ns" "$rel" "${chart_dir#"$tree"/}" >>"$work/rendered.tsv"
+  else
+    # Helm's words may quote the values: on the terminal, not in the records.
+    echo "check: helm template of release $ns/$rel: $({ grep -m1 '^Error' "$work/helm.err" || tail -1 "$work/helm.err"; } | cut -c1-300)" >&2
+    printf '%s\t%s\tdoes not render\n' "$ns" "$rel" >>"$work/rendered.tsv"
+    result FAIL 2a "release $ns/$rel does not render from ${chart_dir#"$tree"/} of this tree with its own values (helm's words on the terminal)"
+  fi
 done <"$work/member-releases.tsv"
-rm -f "$work/manifest.yaml"
+rm -f "$work/manifest.yaml" "$work/values.yaml" "$work/render.yaml"
+# The member releases with their chart's directory in this tree and whether it was rendered.
+: >"$work/rels.jsonl"
+while IFS=$'\t' read -r ns rel revision cname; do
+  dir="$(awk -F'\t' -v n="$cname" '$1 == n { print $2; exit }' "$work/tree-charts.tsv")"
+  status="$(awk -F'\t' -v ns="$ns" -v r="$rel" '$1 == ns && $2 == r { print $3; exit }' "$work/rendered.tsv")"
+  names=""; [ ! -f "$work/default-names/$ns.$rel" ] || names="$(cat "$work/default-names/$ns.$rel")"
+  jq -nc --arg ns "$ns" --arg r "$rel" --arg c "$cname" --arg d "${dir##*/}" --arg s "$status" --arg names "$names" \
+    '{namespace: $ns, release: $r, chart: $c, dir: $d, status: $s, rendered: ($s | startswith("rendered")),
+      defaultNames: ($names | split(" ") | map(select(. != "")))}' >>"$work/rels.jsonl"
+done <"$work/member-releases.tsv"
 : >"$work/bound.tsv"
 k get pods -A -o json >"$work/pods.json" || die "the pods could not be listed"
+# The controllers of the pods' controllers, as the API says: a ReplicaSet's Deployment, a Job's CronJob.
+k get replicasets,jobs -A -o json >"$work/owners.json" || die "the ReplicaSets and Jobs could not be listed"
 # A demonstrator image: its repository holds the match, or its name is that of an image of the
 # release. A jq filter, applied to an image reference, with $match and $names bound.
 # shellcheck disable=SC2016 # jq, not shell
 is_demo='(. as $i | ($i | contains($match)) or any($names[]; . == ($i | split("@")[0] | split("/") | last | split(":")[0])))'
 # One line per container of the project's pods; "-" for a value that is not there, so that no field is
 # empty. Kind: main, init, sidecar (an init container with restartPolicy Always) or ephemeral. The
-# workload: the pod's controller, a ReplicaSet taken as its Deployment (its name less the
-# pod-template-hash), or the pod itself; and, for a Job <name>-<digits>, the CronJob <name> that may
-# have made it.
-jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" '
+# workload: the pod's controller, or the Deployment that controls its ReplicaSet, or the CronJob that
+# controls its Job, or the pod itself.
+jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" --slurpfile owners "$work/owners.json" '
   ($ref[0].images | map(.name)) as $names |
+  ($owners[0].items | map({key: "\(.kind)/\(.metadata.namespace)/\(.metadata.name)",
+                           value: ((.metadata.ownerReferences // []) | map(select(.controller == true)) | .[0])}) | from_entries) as $own |
   .items[] | .metadata as $m | .status as $s | select(any($members[]; . == $m.namespace)) |
   ((.spec.initContainers // []) | map(. + {kind: (if .restartPolicy == "Always" then "sidecar" else "init" end)})) +
   ((.spec.containers // []) | map(. + {kind: "main"})) +
@@ -338,62 +477,96 @@ jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" '
    (($image | capture("@(?<d>sha256:[0-9a-f]{64})$").d) // "-"),
    ($s.phase // "Unknown"), (($m.labels // {})["app.kubernetes.io/instance"] // "-"),
    ((($m.ownerReferences // []) | map(select(.controller == true)) | .[0]) as $o |
-    (($m.labels // {})["pod-template-hash"] // "") as $h |
     if $o == null then "Pod", $m.name
-    elif $o.kind == "ReplicaSet" and $h != "" and ($o.name | endswith("-" + $h)) then "Deployment", ($o.name | .[0:(length - ($h | length) - 1)])
-    else $o.kind, $o.name end),
-   ((($m.ownerReferences // []) | map(select(.controller == true)) | .[0]) as $o |
-    if $o != null and $o.kind == "Job" then ($o.name | capture("^(?<c>.+)-[0-9]+$").c // "-") else "-" end)] | @tsv' \
+    else $own["\($o.kind)/\($m.namespace)/\($o.name)"] as $up |
+      if $up != null and (($o.kind == "ReplicaSet" and $up.kind == "Deployment") or ($o.kind == "Job" and $up.kind == "CronJob"))
+      then $up.kind, $up.name else $o.kind, $o.name end end)] | @tsv' \
   "$work/pods.json" | sort -u >"$work/containers.tsv"
+# The image the Istio injector is expected to put in a container of a namespace.
+proxy_for() { # namespace container
+  jq -r --arg ns "$1" --arg c "$2" --argjson istio "$istio_json" \
+    '.proxyImages[$ns] // (if $c == "istio-proxy" then $istio.proxy else $istio.proxyInit end)' <<<"$zone_json"
+}
 printf 'namespace\tpod\tcontainer\tkind\timage (no registry)\tdigest\tphase\trelease\tverdict\n' >"$rec/images.tsv"
 awk -F'\t' '$5 == "demo" { found = 1 } END { exit !found }' "$work/containers.tsv" \
   || result FAIL 2a "no container of the project's namespaces runs a demonstrator image (repository matching $match)"
-while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload cron; do
+while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload; do
   # registry[:port]/path/name[:tag][@digest] -> name
   name="${image%%@*}"; name="${name##*/}"; name="${name%%:*}"
   where="$ns/$pod/$container"
   # Bound: a release of the pod's namespace declares this workload. The images it declares for this
-  # container, whether one of them is a demonstrator image, and the releases declaring the workload.
-  declared="$(jq -r -s --arg ns "$ns" --arg k "$wkind" --arg w "$workload" --arg cron "$cron" --arg c "$container" \
-      --arg match "$match" --slurpfile ref "$ref" '
+  # container, whether one of them is a demonstrator image, the releases declaring the workload, those
+  # of them rendered from this tree's chart, the image names those renders give this container, and
+  # the directories of the declaring releases' charts.
+  declared="$(jq -r -s --arg ns "$ns" --arg k "$wkind" --arg w "$workload" --arg c "$container" \
+      --arg match "$match" --slurpfile ref "$ref" --slurpfile exp "$work/expected.jsonl" --slurpfile rels "$work/rels.jsonl" \
+      --slurpfile al "$work/aliases.json" "$iname"'
     ($ref[0].images | map(.name)) as $names |
-    [.[] | select(.namespace == $ns and ((.kind == $k and .workload == $w) or ($cron != "-" and .kind == "CronJob" and .workload == $cron)))] as $wl |
+    [.[] | select(.namespace == $ns and .kind == $k and .workload == $w)] as $wl |
+    ($wl | map(.release) | unique) as $by |
+    [$rels[] | select(.namespace == $ns and (.release | IN($by[])))] as $r |
+    ($r | map(select(.rendered) | .release)) as $rendered |
+    ($r | map(select(.rendered) | .defaultNames[])) as $defaults |
+    ([$exp[] | select(.namespace == $ns and .kind == $k and .workload == $w and .container == $c and (.release | IN($rendered[]))) |
+       .image | iname] | unique) as $expected |
     [$wl[] | select(.container == $c)] |
     [(map(.image) | unique | join(" ")), (if any(.[]; .image | '"$is_demo"') then "demo" else "other" end),
-     ($wl | map(.release) | unique | join(", "))] | join("|")' "$work/declared.jsonl")"
+     ($by | join(", ")), ($rendered | join(", ")), ($expected | join(" ")),
+     ($r | map(select(.dir != "") | .dir) | unique | join(" ")),
+     ([$expected[] | select(IN($defaults[]))] | join(" ")),
+     ([$expected[] | select(IN($defaults[])) | ($al[0][.] // [])[]] | unique | join(" "))] | join("|")' "$work/declared.jsonl")"
   # | splits fields that may be empty (a tab would not: it is whitespace to read).
-  IFS='|' read -r declared_images declared_who declared_by <<<"$declared"
+  IFS='|' read -r declared_images declared_who declared_by rendered_by expected_names chart_dirs chart_names aliased_names <<<"$declared"
+  # Where the chart itself names the container's image (chart_names), the container runs an image of
+  # that name, or one image-aliases accepts in its place (aliased_names). Where it names none, the
+  # release's values give the name: not confirmed, with an INFO below.
   [ -z "$declared_images" ] || [ "$declared_who" != demo ] || printf '%s\t%s\t%s\n' "$ns" "$pod" "$container" >>"$work/bound.tsv"
+  istio=no
+  case "$container" in istio-proxy | istio-init | istio-validation) istio=yes ;; esac
   if [ "$phase" = Succeeded ] || [ "$phase" = Failed ]; then
     verdict=INFO; result INFO 2a "$where ($name): pod $phase, not judged"
   elif [ "$digest" = - ]; then
     verdict=FAIL; result FAIL 2a "$where ($name): runs no image yet (pod $phase)"
   elif [ -n "$declared_by" ] && [ -z "$declared_images" ] && [ "$kind" != ephemeral ] \
-      && [ "$container" != istio-proxy ] && [ "$container" != istio-init ] && [ "$container" != istio-validation ]; then
-    # Added to the workload after its release installed it: no webhook of the zones adds it.
-    verdict=FAIL; result FAIL 2a "$where: runs $(no_registry "$image") in a container release $declared_by does not declare"
+      && { [ "$istio" = no ] || [ "$image" != "$(proxy_for "$ns" "$container")" ]; }; then
+    # Added to the workload after its release installed it: no webhook of the zones adds it, but the
+    # Istio injector, which puts the proxy image the zone expects in that namespace.
+    if [ "$istio" = yes ]; then
+      verdict=FAIL; result FAIL 2a "$where: runs $(no_registry "$image"), not the proxy image the Istio injector is expected to put there in $ns ($(no_registry "$(proxy_for "$ns" "$container")"))"
+    else
+      verdict=FAIL; result FAIL 2a "$where: runs $(no_registry "$image") in a container release $declared_by does not declare"
+    fi
   elif [ -n "$declared_images" ] && [[ " $declared_images " != *" $image "* ]]; then
     verdict=FAIL; result FAIL 2a "$where: runs $(no_registry "$image"), not the image release $declared_by declares for it ($(no_registry "${declared_images%% *}"))"
+  elif [ -n "$declared_images" ] && [ -n "$rendered_by" ] && [ -z "$expected_names" ]; then
+    verdict=FAIL; result FAIL 2a "$where: release $rendered_by declares it, and its chart in this tree (deployment/helm/${chart_dirs// /, deployment/helm/}) renders no such container"
+  elif [ -n "$chart_names" ] && [[ " $expected_names $aliased_names " != *" $name "* ]]; then
+    # The release's values put another image there than its chart names.
+    verdict=FAIL; result FAIL 2a "$where: runs $name, not the image the chart deployment/helm/${chart_dirs%% *} names for it ($expected_names${aliased_names:+, or in its place $aliased_names, $aliases_file})"
   elif [ "$who" = other ]; then
     # Not the demonstrator's: admitted by its digest (deployment/admission, ADM-NOT-DIGEST), so it must
-    # name one and run it.
+    # name one and run it, and the tree must pin that digest for it.
+    committed="$(jq -r -s --arg d "$digest" '[.[] | select(.digest == $d) | .file] | sort | .[0] // ""' "$work/digests.jsonl")"
     if [ "$pinned" = - ]; then
       verdict=FAIL; result FAIL 2a "$where: $(no_registry "$image") is not referenced by digest"
-    elif [ "$pinned" = "$digest" ]; then
-      verdict=PASS; result PASS 2a "$where: $name@${digest:7:12} runs the digest it is referenced by"
-    else
+    elif [ "$pinned" != "$digest" ]; then
       verdict=FAIL; result FAIL 2a "$where: $name runs ${digest:7:12}, not the digest ${pinned:7:12} it is referenced by"
+    elif [ -z "$committed" ]; then
+      verdict=FAIL; result FAIL 2a "$where: $name@${digest:7:12} runs the digest it is referenced by, which this tree pins for no deployment (deployment/helm, deployment/admission, deployment/argocd, scripts/tools/pins.env)"
+    else
+      verdict=PASS; result PASS 2a "$where: $name@${digest:7:12} runs the digest it is referenced by, pinned in $committed"
     fi
   elif jq -e --arg n "$name" --arg d "$digest" 'any(.images[]; .name == $n and .digest == $d)' "$ref" >/dev/null; then
     verdict=PASS; result PASS 2a "$where: $name@${digest:7:12} is the $tag image"
   elif [ -n "$known_values" ] && jq -e -s --arg n "$name" --arg d "$digest" --arg r "$instance" --arg ns "$ns" \
       'any(.[]; .name == $n and .digest == $d and .release == $r and .namespace == $ns and .inKnownRelease)' "$rec/known.jsonl" >/dev/null; then
     verdict=KNOWN; result KNOWN 2a "$where: $name@${digest:7:12} is a known difference, pinned for release $instance in $ns and an image of $known_tag"
-  elif mirror="$(jq -r -s --arg n "$name" --arg d "$digest" --slurpfile ref "$ref" \
-        'if any($ref[0].images[]; .name == $n) then "" else ([.[] | select(.name == $n and .digest == $d) | .chart][0] // "") end' \
+  elif [ -n "$declared_images" ] && mirror="$(jq -r -s --arg n "$name" --arg d "$digest" --arg dirs "$chart_dirs" --slurpfile ref "$ref" \
+        'if any($ref[0].images[]; .name == $n) then "" else
+           ([.[] | select(.name == $n and .digest == $d and (.chart | IN($dirs | split(" ")[]))) | .chart][0] // "") end' \
         "$rec/chart-pins.jsonl")" && [ -n "$mirror" ]; then
-    # Not an image of a release: a mirror of an upstream image (the TSA's nats and tsa-policy), taken at
-    # the digest a chart pins and at no other.
+    # Not an image of a release: a mirror of an upstream image (the TSA's nats and tsa-policy), in a
+    # container a release of that chart declares on it, at the digest that chart pins and at no other.
     verdict=PASS; result PASS 2a "$where: $name@${digest:7:12} is a mirror, at the digest deployment/helm/$mirror pins"
   else
     if [ -z "$known_values" ]; then
@@ -406,8 +579,28 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
     fi
     verdict=FAIL; result FAIL 2a "$where: $name@${digest:7:12} $why"
   fi
+  # Rendered, but the chart names no image for this container, the release's values giving it: the
+  # name is not confirmed by the chart (said when the verdict is not already a FAIL or an INFO).
+  if [ -n "$expected_names" ] && [ -z "$chart_names" ] && [ "$verdict" != FAIL ] && [ "$verdict" != INFO ]; then
+    result INFO 2a "$where: deployment/helm/${chart_dirs%% *} names no image for this container, the release's values put $name there: the name is not confirmed by the chart"
+  fi
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ns" "$pod" "$container" "$kind" "$(no_registry "$image")" "$digest" "$phase" "$instance" "$verdict" >>"$rec/images.tsv"
 done <"$work/containers.tsv"
+# A running pod of a declared workload holds every container its release declares there.
+awk -F'\t' '$9 == "Running" { print $1 "\t" $2 "\t" $11 "\t" $12 }' "$work/containers.tsv" | sort -u >"$work/running.tsv"
+while IFS=$'\t' read -r ns pod wkind workload; do
+  jq -r -s --arg ns "$ns" --arg p "$pod" --arg k "$wkind" --arg w "$workload" --slurpfile pods "$work/pods.json" '
+    ([$pods[0].items[] | select(.metadata.namespace == $ns and .metadata.name == $p) |
+      ((.spec.initContainers // []) + (.spec.containers // []))[] | .name]) as $has |
+    [.[] | select(.namespace == $ns and .kind == $k and .workload == $w and (.container | IN($has[]) | not))] |
+    group_by(.container)[] | "\(.[0].container)\t\(map(.release) | unique | join(", "))"' "$work/declared.jsonl" \
+  | while IFS=$'\t' read -r container by; do
+      printf '%s\t%s\t%s\t%s\t%s\n' "$ns" "$pod" "$container" "$by" "$wkind $workload"
+    done
+done <"$work/running.tsv" >"$work/missing.tsv"
+while IFS=$'\t' read -r ns pod container by wl; do
+  result FAIL 2a "$ns/$pod: release $by declares the container $container in $wl, and this running pod has none"
+done <"$work/missing.tsv"
 # Outside the project's namespaces: counted. A pod not finished there whose image's repository holds
 # the match (another project's images may share a name with the release's) fails, its namespace
 # named on the terminal: a namespace of the project left out, most likely.
@@ -428,7 +621,7 @@ jq -r --argjson members "$members" '.[] | select(.namespace as $n | any($members
 outside_releases="$(jq --argjson members "$members" '[.[] | select(.namespace as $n | any($members[]; . == $n) | not)] | length' "$work/helm.json")"
 outside_ours="$(jq --argjson members "$members" --slurpfile ref "$ref" "$chart_name"' ($ref[0].charts | map(.name)) as $charts |
   [.[] | select(.namespace as $n | any($members[]; . == $n) | not) | select(.chart | cname | IN($charts[]))] | length' "$work/helm.json")"
-printf 'namespace\trelease\tchart\tstatus\trevision\tin %s\n' "$tag" >"$rec/releases.tsv"
+printf 'namespace\trelease\tchart\tstatus\trevision\tin %s\timages named by\n' "$tag" >"$rec/releases.tsv"
 judged_releases=0
 while IFS=$'\t' read -r ns rel chart status revision; do
   # chart is <name>-<version>; a version with a pre-release part (0.1.0-rc.5) holds a dash too.
@@ -443,7 +636,8 @@ while IFS=$'\t' read -r ns rel chart status revision; do
   else
     inrel="not a chart of the release"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$ns" "$rel" "$chart" "$status" "$revision" "$inrel" >>"$rec/releases.tsv"
+  named_by="$(awk -F'\t' -v ns="$ns" -v r="$rel" '$1 == ns && $2 == r { print $3; exit }' "$work/rendered.tsv")"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ns" "$rel" "$chart" "$status" "$revision" "$inrel" "${named_by:--}" >>"$rec/releases.tsv"
   if [ "$status" = deployed ]; then result PASS 2c "release $ns/$rel ($chart) deployed, revision $revision; $inrel"
   else result FAIL 2c "release $ns/$rel ($chart) is $status, revision $revision"; fi
 done <"$work/releases.in"
@@ -469,7 +663,12 @@ kubelet_ready() { # why
   if [ "$ready" = true ]; then result PASS 3a "$ns/$pod/$container: $1; ready by the kubelet"
   else result FAIL 3a "$ns/$pod/$container: $1; not ready by the kubelet"; fi
 }
-while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload cron; do
+# A probe's path, nothing else: "@host:port/..." or a space would send curl elsewhere or split the
+# request. Judged in the JSON, before the shell takes it: $(...) drops a trailing newline.
+path_ok() { # probe json
+  [ "$(jq -r '(.path // "/") | type == "string" and test("\\A/[^[:space:][:cntrl:]]*\\z")' <<<"$1")" = true ]
+}
+while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload; do
   # Init containers that ran to completion, and ephemeral ones, have no readiness.
   [ "$kind" = main ] || [ "$kind" = sidecar ] || continue
   case "$phase" in
@@ -487,25 +686,29 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   spec="$(spec_of "$container")"
   probe="$(jq -c '.readinessProbe.httpGet // empty' <<<"$spec")"
   if [ -z "$probe" ]; then kubelet_ready "${side}no HTTP readiness probe"; continue; fi
+  # The path is judged for the probe as the pod gives it, and again for the application's probe
+  # behind the sidecar.
+  if ! path_ok "$probe"; then
+    result FAIL 3a "$ns/$pod/$container: the readiness probe's path does not start with / or holds a space or control character"
+    continue
+  fi
   # The Istio sidecar rewrites the probe to its own port (/app-health/<container>/readyz) and keeps
   # the application's probe in its ISTIO_KUBE_APP_PROBERS. With native sidecars (the zones' istiod
-  # sets ENABLE_NATIVE_SIDECARS) istio-proxy is an init container.
+  # sets ENABLE_NATIVE_SIDECARS) istio-proxy is an init container. The key is taken from the JSON.
   how=""
-  if [[ "$(jq -r '.path // ""' <<<"$probe")" == /app-health/* ]]; then
+  if [ "$(jq -r '.path // "" | startswith("/app-health/")' <<<"$probe")" = true ]; then
     how=", the application's probe behind the sidecar's"
-    prober="$(jq -c --arg k "$(jq -r .path <<<"$probe")" '[((.spec.initContainers // []) + .spec.containers)[] |
+    prober="$(jq -c --argjson probe "$probe" '[((.spec.initContainers // []) + .spec.containers)[] |
       select(.name == "istio-proxy") | .env[]? | select(.name == "ISTIO_KUBE_APP_PROBERS") | .value][0] // "{}" |
-      (try fromjson catch {}) | if type == "object" then .[$k] // empty else empty end' <<<"$podjson")"
+      (try fromjson catch {}) | if type == "object" then .[$probe.path] // empty else empty end' <<<"$podjson")"
     [ -n "$prober" ] || { result FAIL 3a "$ns/$pod/$container: the probe is the sidecar's and the application's probe is not in ISTIO_KUBE_APP_PROBERS"; continue; }
     # The sidecar also takes over TCP and gRPC probes: those are not HTTP reads.
     probe="$(jq -c 'if type == "object" then .httpGet // empty else empty end' <<<"$prober")"
     if [ -z "$probe" ]; then kubelet_ready "${side}its readiness probe behind the sidecar is not HTTP"; continue; fi
-  fi
-  # A path, nothing else: "@host:port/..." or a space would send curl elsewhere or split the request.
-  # Judged in the JSON, before the shell takes it: $(...) drops a trailing newline.
-  if [ "$(jq -r '(.path // "/") | type == "string" and test("\\A/[^[:space:][:cntrl:]]*\\z")' <<<"$probe")" != true ]; then
-    result FAIL 3a "$ns/$pod/$container: the readiness probe's path does not start with / or holds a space or control character"
-    continue
+    if ! path_ok "$probe"; then
+      result FAIL 3a "$ns/$pod/$container: the application's readiness probe's path does not start with / or holds a space or control character"
+      continue
+    fi
   fi
   port="$(port_of "$spec" "$(jq -r '.port | tostring' <<<"$probe")")"
   path="$(jq -r '.path // "/"' <<<"$probe")"
@@ -604,10 +807,10 @@ manifest_sha="$(sha256 "$ref")" || die "the manifest could not be hashed"
 at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 jq -n --arg context "$KUBE_CONTEXT" --arg uid "$uid" --arg tag "$tag" \
   --arg manifest "$manifest_sha" --argjson known "$known_json" --argjson namespaces "$members" \
-  --arg commit "$commit" --argjson clean "$clean" --arg at "$at" \
+  --arg commit "$commit" --argjson clean "$clean" --arg at "$at" --arg zone "$zone" \
   --arg kubectl "$v_kubectl" --arg helm "$v_helm" --arg cosign "$v_cosign" --arg jq "$v_jq" --arg curl "$v_curl" \
   '{context: $context, clusterUid: $uid, release: $tag, manifestSha256: $manifest, knownDifferences: $known,
-    namespaces: $namespaces, commit: $commit, clean: $clean, at: $at,
+    zone: (if $zone == "" then null else $zone end), namespaces: $namespaces, commit: $commit, clean: $clean, at: $at,
     tools: {kubectl: $kubectl, helm: $helm, cosign: $cosign, jq: $jq, curl: $curl}}' \
   >"$rec/environment.json"
 if [ "$fails" -eq 0 ]; then
