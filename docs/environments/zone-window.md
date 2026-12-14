@@ -634,7 +634,18 @@ saved ConfigMap's `.data` at once".
 **Command step 3.** At once, rebuild the `ztd-m3-b` override on the new release's template (the injector ConfigMap
 `istio-sidecar-injector` in the manifest `install.sh render istiod` writes, `$RENDER_DIR/istiod.yaml`,
 the whole rendered `istiod`) with the namespace's image, and apply it. Do not put the saved ConfigMap
-back.
+back. `scripts/install-zone/rebuild-injector-override.py` writes the patch: in the `sidecar` template
+only, each of the four image choices takes the namespace's image when the pod's namespace is
+`ztd-m3-b`, as the manual change of 2 December 2026 did on 1.31.4, and it stops on any other count.
+
+```bash
+IMG=$(python3 -c "import yaml;print(yaml.safe_load(open('$ZONE_VALUES'))['mesh']['namespaceProxyImages']['ztd-m3-b'])")
+scripts/install-zone/rebuild-injector-override.py "$RENDER_DIR/istiod.yaml" "$IMG" > "$RENDER_DIR/injector-patch.json" &&
+  kubectl --context "$KUBE_CONTEXT" -n istio-system patch configmap istio-sidecar-injector --type merge --patch-file "$RENDER_DIR/injector-patch.json"
+```
+
+Then check every recreated pod of `ztd-m3-b` (command step 5): `istio-proxy` and `istio-validation`
+run the namespace's image.
 
 **Command step 4.** `install.sh install istio-cni`, then `install.sh install zone-policy`, with the zone file's
 `mesh.namespaceProxyImages` naming the image the injector now writes there.
