@@ -44,6 +44,10 @@ throwaway namespace when it created it:
 | `proof-outsider` | `ztd-proof-plain` | client in a throwaway namespace outside the mesh and the planes, created and deleted by the run |
 | `proof-plain-lane` | management plane | a NetworkPolicy, not a pod: ingress from `ztd-proof-plain` to `proof-tsa` on 8080 only, so that check 5's plaintext call meets an open network lane |
 
+The proof cannot pass while the zone sets `admission.enforceDataPlane: true`: Gatekeeper then denies
+the stand-ins in the data plane, whose public images are neither from an allowed repository nor on
+the digest allow-list.
+
 A pod opted out of the mesh in a plane namespace is no longer possible as a stand-in:
 `no-sidecar-in-planes` refuses it (check 10).
 
