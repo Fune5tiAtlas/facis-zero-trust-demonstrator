@@ -154,7 +154,7 @@ secrets)
     say "create secret $data/scenario-hooks-tls (kubernetes.io/tls) for $(openssl x509 -in "$HOOKS_TLS_CERT" -noout -subject -enddate | paste -sd' ' -)"
     if [ $apply = yes ]; then k -n "$data" create secret tls scenario-hooks-tls --cert="$HOOKS_TLS_CERT" --key="$HOOKS_TLS_KEY" >/dev/null; fi
   fi
-  echo "The runner's bearer is in $data/scenario-hooks-bearer; ORCE reads it from there, it is not printed."
+  echo "The runner's bearer is in $data/scenario-hooks-bearer; it is not printed. ORCE runs on another cluster: copy the value to ORCE's own Secret through a private channel."
   ;;
 trust-issuer)
   need_file BAO_TOKEN_FILE
