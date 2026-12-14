@@ -15,7 +15,7 @@ helm upgrade --install ztd deployment/helm/ztd -n ztd-system --create-namespace 
   -f deployment/helm/ztd/zones/<zone>.yaml --wait
 ```
 
-A zone that sets `admission.install: true` gets an eighth release from the installer: this chart
+A zone that sets `admission.install: true` gets one more release from the installer, the last: this chart
 again, as release `gatekeeper` in `gatekeeper-system` (the admission release), rendering only the
 admission stack - Gatekeeper, the image-verification provider, the admission policy and the
 admission pool. Why a second release, its four install stages and the migration from

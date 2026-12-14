@@ -23,7 +23,6 @@ ADR-0009), ten releases:
 | 8 | `ztd-openbao` | the management namespace (`ztd-mgmt`) | `deployment/helm/ztd-openbao`, its `openbao` 0.28.3 dependency built from `Chart.lock` | chart defaults + zone facts; also waits for its Jobs, which reach the server through the release's own allow rules |
 | 9 | `otel-node` | `ztd-otel-node` | `opentelemetry-collector` 0.176.1 (pinned in `scripts/tools/pins.env`) | `deployment/helm/values/otel-node.yaml` + derived values |
 | 10 | `otel-gateway` | the management namespace | `opentelemetry-collector` 0.176.1 | `deployment/helm/values/otel-gateway.yaml` + derived values |
-| 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; either role, only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
 **The ambient path** (`mesh.mode: ambient`: the demonstrator cluster on its provider's Calico,
 without SPIRE, [ADR-0018](../../docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md)), six
@@ -38,6 +37,13 @@ releases, with Istio from its own pin and no SPIRE or OpenBao release:
 | 5 | `ztunnel` | `istio-system` | `ztunnel` 1.31.4 (`manifests/charts/ztunnel` of the same archive) | `deployment/helm/values/ztunnel.yaml` |
 | 6 | `zone-policy` | `istio-system` | `deployment/helm/zone-policy` with `spire.enabled: false` | chart defaults + zone facts (the allow matrix and the plane namespaces as `lanePorts`, and the pairs and plane namespaces as on the sidecar path): the STRICT `PeerAuthentication`, the lane-port `AuthorizationPolicy`s, the admission policy `no-sidecar-in-planes`, the mesh default deny with one allow rule per pair, and the denial log; nothing of SPIRE |
 
+**The admission release**, on every path and in either role, after the path's releases and the
+demonstrator's, only when the zone file sets `admission.install: true` (off in every shipped zone file):
+
+| Release | Namespace | Chart | Values |
+|---|---|---|---|
+| `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
+
 The umbrella creates every namespace the later releases install into; the lifecycle step never
 creates one. `ztd-openbao` and the zone gateway come after istiod and the registration rule of
 `zone-policy`, so their pods are created with a sidecar, a SPIRE entry and an SVID
@@ -47,10 +53,10 @@ the zone's client certificate, the Secret `ztd-telemetry-client` in `ztd-otel-no
 namespace, which the demonstrator role's step `telemetry-client-certs` creates. `install` stops before
 `otel-node` when that Secret is missing, says so and prints the command; the releases before it stay
 installed. The installer creates two namespaces: the umbrella's release namespace, `ztd-system`, which holds
-the release record and its verification job, and, for release 11, `gatekeeper-system`, Gatekeeper's
-own. Release 11 renders the admission policy (constraint templates, constraints, exemptions) only where
+the release record and its verification job, and, for release `gatekeeper`, `gatekeeper-system`, Gatekeeper's
+own. Release `gatekeeper` renders the admission policy (constraint templates, constraints, exemptions) only where
 the zone file leaves `admission.policy.managedBy` at `helm` (kind, IONOS); on zone A and zone B
-(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11,
+(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release `gatekeeper`,
 its stages, and the adoption of an admission stack that `scripts/admission/install.sh` installed
 (`ADMISSION_ADOPT=1`) are described in
 [docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-umbrella). The admission
@@ -138,7 +144,8 @@ With `mesh.mode: ambient` (IONOS, [ADR-0018](../../docs/adr/0018-service-mesh-on
 the demonstrator cluster also runs the ambient mesh: the ambient path's six releases come first,
 its umbrella named `ztd` (the release the IONOS cluster holds, so an install upgrades it in place),
 rendering the plane namespaces and openings of the ambient path as well as the backends' namespace,
-then `istio-base`, `istiod`, `istio-cni`, `ztunnel` and `zone-policy`, then releases 2 to 5 above.
+then `istio-base`, `istiod`, `istio-cni`, `ztunnel` and `zone-policy`, then releases 2 to 5 above
+(and `gatekeeper` last, when the zone opts in).
 `ztd-demonstrator` is the name without a mesh only, where on kind the demonstrator shares the cluster
 with the kind zone's `ztd`. `mesh.mode` is `none` or `ambient` there, never `sidecar`.
 

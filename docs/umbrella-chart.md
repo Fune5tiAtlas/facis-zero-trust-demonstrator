@@ -196,7 +196,8 @@ proxy and `istio-validation` init container included. They run Istio's own `prox
 project does not sign; [istiod.yaml](../deployment/helm/values/istiod.yaml) references it by digest
 only, and that exact reference must be on the admission digest allow-list
 (`admissionProvider.trust.allowedDigests` in the zone file for the admission release below, or
-`ALLOWED_DIGESTS` of `scripts/admission/install.sh`). Where Helm owns the policy (standalone, or
+`ALLOWED_DIGESTS` of `scripts/admission/install.sh`). The ambient path injects no proxy, so on the IONOS
+cluster there is no such image to list. Where Helm owns the policy (standalone, or
 `admission.policy.managedBy: helm`), that one list reaches both the provider's `trust.allowedDigests`
 and the `ztd-allowed-repositories` constraint. Where Argo CD keeps the policy (zone A and zone B,
 `managedBy: argocd`) the zone file reaches the provider only: the same digests must be added to the
@@ -311,7 +312,9 @@ the policy from outside the release; the run checks no policy object gets a Helm
    `gatekeeper.replicas`. If the zone enforces its data plane (`admission.enforceDataPlane`), run
    `scripts/admission/preflight-data-plane.sh <data-plane namespace>`; it must exit 0.
 2. **Build and render.** `helm dependency build deployment/helm/ztd`; set `admission.install: true`
-   in the zone file; `ZONE_VALUES=<zone file> RENDER_DIR=<dir> scripts/install-zone/install.sh render gatekeeper`
+   in the zone file (on IONOS the operator's local copy, with the addresses the committed file leaves
+   empty: [IONOS, stage 7](environments/ionos.md#7-the-service-mesh-ambient-no-spire));
+   `ZONE_VALUES=<zone file> RENDER_DIR=<dir> scripts/install-zone/install.sh render gatekeeper`
    writes the manifest and the values it was rendered with.
 3. **Dry run against the cluster** (read-only), with the rendered values of stage 4:
    `helm upgrade gatekeeper deployment/helm/ztd -n gatekeeper-system -f <RENDER_DIR>/gatekeeper.values.yaml

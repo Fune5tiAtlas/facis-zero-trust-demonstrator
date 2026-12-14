@@ -333,9 +333,12 @@ kubectl --context <ionos-context> get endpointslices -n default \
   -o jsonpath='{.items[*].endpoints[*].addresses[*]}'
 ```
 
-**Install** (idempotent):
+**Install** (idempotent). The umbrella renders only with its dependencies built, the admission charts
+included, which are off here until the admission stack moves into the umbrella (stage 6):
 
 ```bash
+helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts
+helm dependency build deployment/helm/ztd
 # the six releases of the ambient path, then the four backends' releases
 ZONE_VALUES=.dev/ionos.local.yaml KUBE_CONTEXT=<ionos-context> \
   scripts/install-zone/install.sh plan

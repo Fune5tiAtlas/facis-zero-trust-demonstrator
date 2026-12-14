@@ -38,22 +38,6 @@
 # stops before otel-node when that Secret is missing (install the umbrella first, so the namespaces
 # exist, then run telemetry-client-certs from the demonstrator side, then install again).
 #
-#  11 gatekeeper   gatekeeper-system  either role, only when the zone file sets admission.install: the
-#                                admission release of the umbrella chart - Gatekeeper, the
-#                                image-verification provider, the admission policy and the admission pool
-#
-# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
-# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
-# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
-# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
-# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
-# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
-# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
-# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
-# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
-# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
-# releases are dropped afterwards, their objects kept.
-#
 # The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
 # the same cluster as the kind zone) without a mesh is five releases and one step, all into the
 # backends' namespace (observabilityBackends.namespace) except the umbrella. In ambient mode (IONOS)
@@ -89,6 +73,22 @@
 #                                the zone's allow matrix as lanePorts), the mesh default deny, one
 #                                allow rule per allow-matrix row and intra-plane pair (L7 owner
 #                                none), the denial log; no mesh tracing (tracing.enabled false)
+#
+# Last on every path and in either role, only when the zone file sets admission.install:
+#     gatekeeper   gatekeeper-system  the admission release of the umbrella chart - Gatekeeper, the
+#                                image-verification provider, the admission policy and the admission pool
+#
+# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
+# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
+# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
+# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
+# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
+# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
+# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
+# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
+# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
+# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
+# releases are dropped afterwards, their objects kept.
 #
 # Usage:
 #   scripts/install-zone/install.sh install [release...]
