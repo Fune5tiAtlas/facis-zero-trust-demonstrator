@@ -893,7 +893,7 @@ jobs:
           d = sys.argv[1]
           def docs(name):
               return [x for x in yaml.safe_load_all(open(os.path.join(d, name + ".yaml"))) if x]
-          if sorted(os.listdir(d)) != sorted(f + ".yaml" for f in
+          if sorted(f for f in os.listdir(d) if not f.endswith(".values.yaml")) != sorted(f + ".yaml" for f in
                   ["ztd", "istio-base", "istiod", "istio-cni", "ztunnel", "zone-policy",
                    "telemetry-issuers", "otel-entry", "prometheus", "jaeger"]):
               sys.exit(f"ambient render: releases {sorted(os.listdir(d))}")
