@@ -461,9 +461,9 @@ release names. Without `ZONE_VALUES` the installer reads the kind zone's file (s
 [Before the window](#before-the-window)), so export it. Naming the releases is a choice of this page,
 not of the README. Without names, from either committed zone file, `install` is refused before
 anything is rendered or installed: it includes `otel-node` and `otel-gateway`, and both files leave
-`telemetryExport.entry.address` and `telemetryExport.revocationStatusListUrl` empty
-([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files: "An
-install naming no release is refused while this file leaves the telemetry facts empty"). The README's
+`telemetryExport.entry.address` empty, zone B's `telemetryExport.revocationStatusListUrl` too
+([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files says that an
+install naming no release is refused while that is so). The README's
 own block, given a zone's `ZONE_VALUES`, is therefore refused on zone A and zone B. Once a file states those facts, an
 `install` without names upgrades every release of the zone's plan, not only the four the README names
 ("The installer upgrades `istio-base`, `istiod`, `istio-cni` and `zone-policy` in order"), and stops at

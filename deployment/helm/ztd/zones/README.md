@@ -18,7 +18,8 @@ central observability backends (`observabilityBackends`), outside both trust dom
 path's mesh releases between its umbrella and the backends
 (`docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md`). The participant files name their listener on the
 demonstrator cluster's entry (`telemetryExport.entry.port`: zone A 4317, zone B 4417); the entry's
-address and the revocation status-list URL are recorded once the demonstrator role is installed, and
+address and, for zone B, the revocation status-list URL are recorded once the demonstrator role is
+installed (zone A's file states its URL, the status list's Service in the zone), and
 until then the installer refuses the two telemetry releases and no other.
 The umbrella reads the whole file; the SPIRE, Istio, `zone-policy` and `ztd-openbao` releases read
 the zone facts they need from the umbrella's defaults with this file on top (the trust domain, the
