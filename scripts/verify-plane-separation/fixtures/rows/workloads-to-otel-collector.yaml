@@ -43,7 +43,7 @@ metadata:
   namespace: __TO__
   labels: { app.kubernetes.io/part-of: verify-plane-separation }
 spec:
-  selector: { app.kubernetes.io/name: otel-collector }
+  selector: { app.kubernetes.io/name: otel-collector, app.kubernetes.io/part-of: verify-plane-separation }
   ports:
     - { name: http-4317, port: 4317 }
     - { name: http-4318, port: 4318 }

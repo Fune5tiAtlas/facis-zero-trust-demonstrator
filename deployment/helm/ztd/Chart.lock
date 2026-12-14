@@ -9,4 +9,4 @@ dependencies:
   repository: file://../admission-pool
   version: 0.1.0
 digest: sha256:6cdffbfc961d312e74464e9079b6b525dd68d57065090e566e5b8bd01a308c18
-generated: "2026-11-21T16:37:20.173084-01:00"
+generated: "2026-11-30T12:14:28.707303-01:00"
