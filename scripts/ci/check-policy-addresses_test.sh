@@ -181,6 +181,13 @@ fi
 
 mkdir -p "$work/ionos"
 helm template ztd "$root/deployment/helm/ztd" -n ztd-system -f "$ionos" -f "$overlay" >"$work/ionos/ztd.yaml"
+# The admission release (gatekeeper.enabled) of the same zone renders none of these policies: they are
+# release ztd's, and a second owner would fail its install or take them over on an adoption.
+title="the demonstrator cluster's admission release renders no network policy"
+if ! helm template gatekeeper "$root/deployment/helm/ztd" -n gatekeeper-system -f "$ionos" -f "$overlay" \
+    --set gatekeeper.enabled=true >"$work/ionos-admission.yaml" 2>"$work/log"; then fail "$title" "it does not render"
+elif grep -E '^kind: .*NetworkPolicy$' "$work/ionos-admission.yaml" >"$work/log"; then fail "$title" "it renders one"
+else echo "ok    $title"; fi
 # plant <case>: the ionos rendering of the release ztd with one case planted, into $work/<case>/ztd.yaml.
 plant() {
   mkdir -p "$work/$1"
