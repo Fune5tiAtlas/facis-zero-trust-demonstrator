@@ -226,6 +226,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	registerAPIDockProofs(ctx, dryRun)
 	registerObservabilityProof(ctx, dryRun)
 	registerZoneManager(ctx)
+	registerPlaneSeparationProof(ctx, dryRun)
 	registerPending(ctx)
 }
 
