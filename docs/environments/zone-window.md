@@ -461,7 +461,7 @@ release names. Without `ZONE_VALUES` the installer reads the kind zone's file (s
 [Before the window](#before-the-window)), so export it. Naming the releases is a choice of this page,
 not of the README. Without names, from either committed zone file, `install` is refused before
 anything is rendered or installed: it includes `otel-node` and `otel-gateway`, and both files leave
-`telemetryExport.entry.address` empty, zone B's `telemetryExport.revocationStatusListUrl` too
+`telemetryExport.entry.address` empty, and zone B's also `telemetryExport.revocationStatusListUrl`
 ([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files says that an
 install naming no release is refused while that is so). The README's
 own block, given a zone's `ZONE_VALUES`, is therefore refused on zone A and zone B. Once a file states those facts, an

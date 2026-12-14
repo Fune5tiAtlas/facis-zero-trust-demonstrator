@@ -24,9 +24,9 @@ You need:
   zone A and `zerotrust-b` for zone B; the mesh-identity proof accepts those two names only;
 - network reachability from both clusters to the registries the pinned images are pulled from;
 - the zone files `deployment/helm/ztd/zones/zone-a.yaml` and `zone-b.yaml`. Both leave the
-  telemetry entry's address empty, and zone B's the status-list URL too, so an `install` that names no release is
-  refused before anything is rendered or installed; name the releases instead
-  ([The zone layout](#2-the-zone-layout)). Their trust domains
+  telemetry entry's address empty, and zone B's file also leaves the status-list URL empty, so an
+  `install` that names no release is refused before anything is rendered or installed; name the
+  releases instead ([The zone layout](#2-the-zone-layout)). Their trust domains
   are `zone-a.trust.facis.cloud` and `zone-b.trust.facis.cloud`, the names `zone-a.<zone>` and
   `zone-b.<zone>` under the DNS zone delegated to the trust framework, `trust.facis.cloud`; the zone
   files record that both zones were re-installed on these names on 2 December 2026, after the interim
@@ -168,9 +168,9 @@ ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a \
 (zone B: `zone-b.yaml` and `zerotrust-b`). The installer itself has no cluster guard; the
 mesh-identity proof below runs it behind an explicit opt-in. An `install` that names no release
 includes `otel-node` and `otel-gateway`, and from either committed file it is refused before anything
-is rendered or installed: the file leaves `telemetryExport.entry.address` empty, and zone B's
-`telemetryExport.revocationStatusListUrl` too ([Observability](#observability)). Once a file states
-them, such an `install` goes release by release in `plan` order and stops, non-zero, at the first
+is rendered or installed: both files leave `telemetryExport.entry.address` empty, and zone B's file also
+leaves `telemetryExport.revocationStatusListUrl` empty ([Observability](#observability)). Once a file
+states both, such an `install` goes release by release in `plan` order and stops, non-zero, at the first
 release whose precondition is not in the zone: at `otel-node` (step 9) the zone's telemetry client
 certificate, at `ztd-estserver` (zone A step 12, zone B step 11) the zone's signed attestation
 material, which reaches the zone at S0 ([B → A on the zones](#b-a-on-the-zones)), as both files install
@@ -331,8 +331,8 @@ Both export to the demonstrator cluster's entry, whose address is a zone-file va
 (`telemetryExport.entry`): during the contingency period the public address of its `LoadBalancer`,
 reached over the zone's public egress; after the move, the CUG address. The zone's client certificate
 is copied in by the demonstrator side (`install.sh telemetry-client-certs`). Until the demonstrator
-role is installed, the entry's address is empty in both zone files, the status-list URL in zone B's only, and the
-installer refuses a run that includes either release, an `install` that names no release among them,
+role is installed, the entry's address is empty in both zone files and the status-list URL in zone
+B's file only, and the installer refuses a run that includes either release, an `install` that names no release among them,
 as a whole, before anything is rendered or installed; a run that names other releases only is
 unaffected. The proof is
 `scripts/verify-observability/verify.sh` with `ZONE_CONTEXT` and `DEMONSTRATOR_CONTEXT`; its record
@@ -819,7 +819,7 @@ installs the gateway at S2 and S3 with an install-time values file over the comm
 copy of the zone file being the fallback if that run fails
 ([above](#the-attested-channel-between-the-zones), "How the values given at install reach the
 installer"). An `install` that names no release is refused while the file
-leaves the telemetry facts empty, and naming these two releases skips that check
+leaves a telemetry fact empty, and naming these two releases skips that check
 ([The zone layout](#2-the-zone-layout)).
 
 | Step | What | Passes when |

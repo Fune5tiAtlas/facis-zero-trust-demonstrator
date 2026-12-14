@@ -1367,8 +1367,8 @@ jobs:
 
       # The telemetry releases of a zone: the installer refuses, before it renders anything, a
       # participant zone file without the entry or without the revocation status-list URL (zone A's
-      # file has no entry address until the demonstrator role is installed, and its other releases still
-      # render), and a demonstrator file on a cluster with a LoadBalancer and no source ranges. The
+      # file has no entry address until the demonstrator role is installed, and its other releases
+      # still render), and a demonstrator file on a cluster with a LoadBalancer and no source ranges. The
       # mesh's tracing: istiod renders the OpenTelemetry provider of the zone gateway, and zone-policy
       # the mesh-wide Telemetry resource that enables it, under the same name.
       - name: Render the telemetry releases and their refusals
