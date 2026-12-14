@@ -10,7 +10,8 @@
 # two address keys, writes one as a dotted key, brings a key in by a merge key or holds a second
 # document is refused by the check and by the installer; --overlay without --zone is refused; a
 # missing render overlay fails its zone; that zone's admission release renders no network policy and
-# nothing of release ztd at any stage. Every input is written to a temporary directory.
+# nothing of release ztd at any stage; and the installer refuses to enforce its data plane while the
+# live constraint lacks an allow-listed digest (stubbed cluster tools). Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -444,6 +445,44 @@ if "$work/tree/scripts/ci/check-policy-addresses.sh" "$work/tree/deployment/helm
 elif ! grep -q 'FAIL deployment/helm/ztd/zones/ionos\.yaml: the render overlay deployment/helm/ztd/ci/ionos\.overlay\.yaml is missing' "$work/log"; then
   fail "a missing render overlay fails the zone, naming it" "the output does not name the missing overlay"
 else echo "ok    a missing render overlay fails the zone, naming it"; fi
+
+# 9. The installer's allow-list preflight on the demonstrator cluster's ambient umbrella, which renders a
+#    data plane: with the data plane enforced and the policy kept by Argo CD, `install ztd` is refused
+#    while the live constraint lacks a digest of the zone's allow-list. No cluster: kubectl and helm are
+#    stubs on PATH and the kubeconfig is empty; the stub helm fails, so a run that passes the
+#    preflight stops at its first render, before any deploy.
+mkdir -p "$work/stub"
+cat >"$work/stub/kubectl" <<'STUB'
+#!/bin/sh
+case "$*" in
+  "--context stub version"*) ;;
+  "config view"*) echo '{"apiVersion": "v1", "kind": "Config"}' ;;
+  "get k8sztdallowedrepositories ztd-allowed-repositories -o json") echo "$STUB_CONSTRAINT" ;;
+  *) echo "stub kubectl: unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB
+printf '#!/bin/sh\necho "stub helm: $*" >&2\nexit 1\n' >"$work/stub/helm"
+chmod +x "$work/stub/kubectl" "$work/stub/helm"
+digest=registry.example.invalid/image@sha256:$(printf 'a%.0s' $(seq 64))
+python3 - "$ionos" "$work/ionos-enforced.yaml" "$digest" <<'PY'
+import sys, yaml
+zone = yaml.safe_load(open(sys.argv[1]))
+zone["admission"] = {"install": False, "enforceDataPlane": True, "policy": {"managedBy": "argocd"}}
+zone["admissionProvider"]["trust"]["allowedDigests"] = [sys.argv[3]]
+yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
+PY
+# preflight <title> <allowedDigests of the live constraint> <text the stopped run must print>
+preflight() {
+  if PATH="$work/stub:$PATH" KUBECONFIG=/dev/null KUBE_CONTEXT=stub ZONE_VALUES=$work/ionos-enforced.yaml \
+      ZONE_OVERLAY=$overlay STUB_CONSTRAINT="{\"spec\": {\"parameters\": {\"allowedDigests\": [$2]}}}" \
+      "$root/scripts/install-zone/install.sh" install ztd >"$work/log" 2>&1; then fail "$1" "exit 0"
+  elif ! grep -qF -- "$3" "$work/log"; then fail "$1" "the output does not hold: $3"
+  else echo "ok    $1"; fi
+}
+preflight "the ambient umbrella is refused while Argo CD's constraint lacks an allow-listed digest" "" \
+  "ztd-allowed-repositories lacks the allow-listed digest(s) $digest"
+preflight "the ambient umbrella passes that preflight once the constraint holds the digest" "\"$digest\"" \
+  "release ztd does not render"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"
