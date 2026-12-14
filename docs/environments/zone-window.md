@@ -1122,7 +1122,7 @@ the workload at once and the zone gateway's upgrade with the kept list once the 
 before the token path's proof ("After a restore that failed" below).
 
 **The zone gateway's values.** The zone gateway is not a release of the installer: `install.sh plan`
-for zone A lists 16 releases (see [step 2](#zone-a)), and `ztd-connector-gateway` is not one of them.
+for zone A does not list `ztd-connector-gateway`.
 It is a Helm release of its own, upgraded by `helm upgrade` (`osc.md`, row S7), so `ZONE_VALUES_EXTRA`
 does not reach it. No file of the repository holds its `callers`: its file
 `deployment/helm/connector-gateway/zones/zone-a.ztd-connector-gateway.yaml` sets the trust-list tunnel
@@ -1999,8 +1999,7 @@ configured earlier"). "The store alone" is for a store "used by nothing yet", "n
 workload uses", and the installer's preflight names it "only for a store nothing uses, by starting it
 over in an agreed window" (`scripts/install-token-path/install.sh`, line 553); the slice's connector
 and token store use zone A's store. Their roles and keys are unchanged since 7 December; the new role
-and key serve the verification service, `install: false` in `zone-a.yaml`, which the rerun does not
-exercise.
+and key serve the verification service, which the rerun does not exercise.
 
 **Who uses zone A's store and its `ztd-postgres`, for this window's part.** Nothing else this
 window installs up to S6 (the window's own upgrade of `ztd-openbao` being the store's own release),

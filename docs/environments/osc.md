@@ -174,7 +174,10 @@ them, such an `install` goes release by release in `plan` order and stops, non-z
 release whose precondition is not in the zone: at `otel-node` (step 9) the zone's telemetry client
 certificate, at `ztd-estserver` (zone A step 12, zone B step 11) the zone's signed attestation
 material, which reaches the zone at S0 ([B → A on the zones](#b-a-on-the-zones)), as both files install
-the enrolment server and the attester (`ztd-estserver`, `ztd-cmcd`). The releases before the stop stay
+the enrolment server and the attester (`ztd-estserver`, `ztd-cmcd`). On zone A it then reaches
+`ztd-status-list`, `ztd-verification-service` and `ztd-seed-credential` (steps 15 to 17), which need their
+provisioned Secrets and ConfigMaps ([Live revocation and reset](#live-revocation-and-reset-on-zone-a)); on
+a provisioned zone each such run also runs the seed Job again. The releases before the stop stay
 deployed, the later ones are not reached. Before either stop comes the upgrade of `ztd-openbao`
 (step 8), which restarts the OpenBao server on a zone that still carries the old placement: zone B
 may, zone A no longer does; the store keeps its data ([the secret store](#the-secret-store)). Name
@@ -895,9 +898,16 @@ one `participant-reader` credential and writes it into the token store's holder 
 `scenarioHooks` (the runner, in `ztd-data`, behind its own entry). The zone file's `demonstrator` block
 holds the issuer, its key and the list once; the installer derives the canonical status-list URI from it
 and gives it to the three releases that need it (`scripts/install-zone/revocation_test.sh` checks they
-agree). All four are `install: false` on zone A until the Participant chain runs there, the verification
-service has its database in `ztd-mgmt` and the runner its own, the entry has its DNS name and certificate,
-and ORCE's egress range is known. Out of band, before the install: the OpenBao token Secrets, the
+agree). In zone A's file the first three are `install: true`, so they are in its plan; install each by
+name, after the phase of `scripts/install-zone/provision-revocation.sh` it depends on (the script's header
+gives the order): the verification service needs its database in `ztd-mgmt`. The phases provision the
+runner too: `databases` also creates its role and database in `ztd-data`'s `ztd-postgres` and upgrades that
+release, and `secrets` needs the runner's certificate and key (`HOOKS_TLS_CERT`, `HOOKS_TLS_KEY`) unless
+the Secret `scenario-hooks-tls` exists. Without them it stops non-zero; with
+`--apply`, the OpenBao token Secrets and the runner's bearer are already written by then. `scenarioHooks` stays
+`install: false` until the Participant chain runs there, the runner has its database, the entry has its DNS
+name and certificate, and ORCE's egress range is known; the range is given at install
+(`ZONE_VALUES_EXTRA`), never committed. Out of band, before the install: the OpenBao token Secrets, the
 verifier's trust ConfigMap (issuer keys and the FIXTURE trust list), the runner's trust ConfigMap (issuer
 keys and the verifier's outcome key) and its database, bearer and TLS Secrets. The commit that sets
 `scenarioHooks.install` to true also adds the runner's entry to
