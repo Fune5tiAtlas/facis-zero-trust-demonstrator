@@ -39,7 +39,7 @@ metadata:
   namespace: __TO__
   labels: { app.kubernetes.io/part-of: verify-plane-separation }
 spec:
-  selector: { app.kubernetes.io/name: tcr }
+  selector: { app.kubernetes.io/name: tcr, app.kubernetes.io/part-of: verify-plane-separation }
   ports:
     - { name: http-8080, port: 8080 }
 ---
