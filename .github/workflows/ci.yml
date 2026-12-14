@@ -288,6 +288,25 @@ jobs:
       - name: Test the data-plane preflight
         run: scripts/admission/preflight-data-plane_test.sh
 
+  # The dependency checks of a complete zone (scripts/verify-zone-dependencies/check.sh) against a
+  # stand-in kubectl and helm and two manifests signed with a key made for the run: one case for each
+  # way a zone can pass without earning it (an image pinned for another release, a pod that runs
+  # nothing, a probe read on the wrong path) and for each run that must stop without records. No
+  # cluster; the checks themselves are run by hand against the zones.
+  zone-dependencies:
+    name: Zone dependency checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the pinned cosign
+        run: scripts/tools/install.sh "$RUNNER_TEMP/bin" cosign
+
+      - name: Run the dependency checks' cases against the stand-ins
+        run: PATH="$RUNNER_TEMP/bin:$PATH" bash scripts/verify-zone-dependencies/check_test.sh
+
   # The trust-framework DNS inspector against local NSD servers that each break one thing it must
   # catch (a wrong DS digest, an unsigned server, a diverging NS set, a resolver without the URI),
   # and through a signed parent zone and a validating Unbound for the delegation path. The servers
