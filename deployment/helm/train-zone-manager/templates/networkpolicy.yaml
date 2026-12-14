@@ -1,0 +1,82 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if not .Values.networkPolicy.cilium }}
+---
+# DNS to the world: port 53, UDP and TCP, from any address, to the zone manager pod only. Under the
+# umbrella's default deny this is the one ingress the namespace gains. The API port is not here.
+# Rendered only where Cilium is not the CNI: under Cilium the CiliumNetworkPolicy below admits the
+# world by entity, an ipBlock covers no identity of the cluster and so adds nothing to it, and a
+# policy with an address is what scripts/ci/check-policy-addresses.sh refuses (ZT-25). The CI
+# renders the chart with Cilium (ci/values.yaml), so this branch stays unrendered there, as the
+# umbrella's API lane without Cilium does.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tzm.name" . }}-dns-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tzm.labels" . | nindent 4 }}
+  annotations:
+    ztd.facis.io/allow-matrix: world-to-train-dns
+    ztd.facis.io/enforced-by: networkPolicy
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tzm.selector" . | nindent 6 }}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - ipBlock: { cidr: 0.0.0.0/0 }
+        - ipBlock: { cidr: "::/0" }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+{{- end }}
+{{- if .Values.networkPolicy.cilium }}
+---
+# Under Cilium this is the one DNS ingress policy: the same two ports from the world entity, and from
+# the node entities, because Cilium does not match cluster nodes by address and a query that a
+# LoadBalancer or NodePort lands on another node arrives source-translated to that node's address.
+# No address is named; a pod of the cluster holds none of these entities and stays refused.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ include "tzm.name" . }}-dns-ingress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tzm.labels" . | nindent 4 }}
+spec:
+  endpointSelector:
+    matchLabels:
+      {{- include "tzm.selector" . | nindent 6 }}
+  ingress:
+    - fromEntities: [world, remote-node, host]
+      toPorts:
+        - ports:
+            - { port: "53", protocol: UDP }
+            - { port: "53", protocol: TCP }
+{{- end }}
+{{- if .Values.networkPolicy.issuerEgress.cidrs }}
+---
+# The API verifies bearer tokens against the OIDC issuer; when the issuer is outside the plane this
+# opens egress to it, and to nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tzm.name" . }}-issuer-egress
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "tzm.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tzm.selector" . | nindent 6 }}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        {{- range .Values.networkPolicy.issuerEgress.cidrs }}
+        - ipBlock: { cidr: {{ . | quote }} }
+        {{- end }}
+      ports:
+        - { port: {{ .Values.networkPolicy.issuerEgress.port }}, protocol: TCP }
+{{- end }}
+{{- end }}
