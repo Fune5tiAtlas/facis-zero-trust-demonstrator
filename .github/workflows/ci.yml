@@ -1528,7 +1528,7 @@ jobs:
     name: Release charts
     needs:
       [tests, lint, images, pipeline-gates, admission-interop, gator, admission-kind, admission-gitops,
-       contracts, bdd, charts, release-set, bdd-cluster, bdd-cluster-report]
+       contracts, bdd, charts, release-set, bdd-cluster, bdd-cluster-report, zone-dependencies]
     if: >-
       ${{ !cancelled() && github.event_name == 'release'
       && needs.tests.result == 'success'
@@ -1543,6 +1543,7 @@ jobs:
       && needs.bdd.result == 'success'
       && needs.charts.result == 'success'
       && needs.release-set.result == 'success'
+      && needs.zone-dependencies.result == 'success'
       && contains(fromJSON('["success", "skipped"]'), needs.bdd-cluster.result)
       && contains(fromJSON('["success", "skipped"]'), needs.bdd-cluster-report.result) }}
     runs-on: ubuntu-latest
