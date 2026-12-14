@@ -208,12 +208,12 @@ atlsGateway:
 # The zone's TRAIN Trust Content Resolver (deployment/helm/tcr), release ztd-tcr in the management
 # plane, which the gateway's train check above asks. Installed before the gateway, on its own: it only
 # reads TRAIN. dns.hosts is left out: the installer gives the cluster DNS Service's address, read from
-# the zone. Image: the release v0.1.0-rc.2 build, by digest.
+# the zone. Image: the release v0.1.0-rc.5 build, by digest.
 tcr:
   install: true
   namespace: ztd-mgmt
   values:
-    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/tcr, digest: "sha256:2b98fe1abd68b833f42b861da38cf700f12968d6e7fa6221bdb20afc046497ff"}
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/tcr, digest: "sha256:fc919ca8e166805263e1e648323557f39a897bdbe49f16621e1826a333610c2f"}
     egress:
       dns: {ports: [8053]}   # the pod port of the cluster DNS, as networkPolicy.dns above
       # The names the resolver reaches over HTTPS, and nothing else:
