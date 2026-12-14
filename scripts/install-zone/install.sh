@@ -142,9 +142,9 @@
 # Every namespace the releases install into is created by the umbrella; the one namespace this
 # script creates is the umbrella's own release namespace, which holds only the release record and
 # its verification job, and gatekeeper-system, the admission release's (Gatekeeper's own namespace).
-# The umbrella's dependencies are taken from deployment/helm/ztd/charts: run `helm dependency build
-# deployment/helm/ztd` after a change to deployment/helm/admission or admission-pool. Needs helm,
-# kubectl, jq, curl, python3 with PyYAML, and sha256sum or shasum.
+# The admission release's dependencies are taken from deployment/helm/ztd/charts: run `helm
+# dependency build deployment/helm/ztd` after a change to deployment/helm/admission or
+# admission-pool. Needs helm, kubectl, jq, curl, python3 with PyYAML, and sha256sum or shasum.
 # No release is placed on a node: the scheduler places every pod, ztd-openbao's included.
 #
 # The telemetry releases need two zone facts: the entry (telemetryExport.entry.address, or
@@ -268,9 +268,9 @@ PY
       fi
     done
   fi
-  # The admission release, when the zone file opts in (either role); "admission" as values file means
+  # The admission release, in either role, when the zone file opts in; "admission" as values file means
   # the zone file with Gatekeeper's values and the stage settings (merged_values).
-  if [ "$(python3 -c 'import sys, yaml; z = yaml.safe_load(open(sys.argv[1])) or {}; print((z.get("admission") or {}).get("install") is True)' "$ZONE_VALUES" 2>/dev/null)" = True ]; then
+  if [ "$(zone_fact admission.install)" = true ]; then
     STEPS+=("gatekeeper|$admission_ns|umbrella|admission||")
   fi
 }
@@ -326,8 +326,7 @@ PY
 # namespace) only the admission switches are checked, so a zone without a mesh, such as IONOS, can
 # take the admission release.
 zone_mesh() {
-  # A demonstrator labels no plane namespace for a mesh: only its admission switches are checked.
-  python3 - "$ZONE_VALUES" "$([ "$ROLE" = demonstrator ] && echo admission-only || echo "${1:-}")" <<'PY' || exit 1
+  python3 - "$ZONE_VALUES" "${1:-}" <<'PY' || exit 1
 import sys, yaml
 zone_file, scope_only = sys.argv[1], sys.argv[2] == "admission-only"
 zone = yaml.safe_load(open(zone_file)) or {}
@@ -403,9 +402,15 @@ step_ns() {
 
 # MESH_SCOPE: "admission-only" while a run renders or installs release gatekeeper alone (zone_mesh).
 MESH_SCOPE=
+# zone_checks: zone_mesh for the zone file's role. A demonstrator cluster has no mesh, so only the
+# admission switches are checked there.
+zone_checks() {
+  if [ "$ROLE" = participant ]; then zone_mesh "$MESH_SCOPE"; else zone_mesh admission-only; fi
+}
+
 plan() {
   zone_file
-  zone_mesh "$MESH_SCOPE"
+  zone_checks
   say "Zone file: ${ZONE_VALUES#"$REPO"/}   role: $ROLE   context: $KUBE_CONTEXT"
   local i=0 step release ns chart values facts extra label
   for step in "${STEPS[@]}"; do
@@ -936,7 +941,7 @@ render() {
   local want=("$@") step release ns chart values facts extra path out flags
   zone_file
   MESH_SCOPE=$(admission_only ${want[@]+"${want[@]}"})
-  zone_mesh "$MESH_SCOPE"
+  zone_checks
   known_releases ${want[@]+"${want[@]}"}
   telemetry_facts ${want[@]+"${want[@]}"}
   # The coupling of zone-policy to istiod is checked whenever either of them is rendered.
@@ -1218,10 +1223,10 @@ install() {
   local want=("$@")
   zone_file
   MESH_SCOPE=$(admission_only ${want[@]+"${want[@]}"})
-  zone_mesh "$MESH_SCOPE"
+  zone_checks
+  known_releases ${want[@]+"${want[@]}"}
   telemetry_facts ${want[@]+"${want[@]}"}
   preflight
-  known_releases ${want[@]+"${want[@]}"}
   # Adopting the standalone admission objects is the operator's decision, refused before anything.
   if wanted gatekeeper ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" gatekeeper|"* ]]; then
     local old
@@ -1232,7 +1237,7 @@ install() {
   fi
   # An enforced data plane needs the allow-list in the constraint too: where Argo CD keeps the policy,
   # the zone file reaches only the provider, so the live constraint is checked before release ztd.
-  if wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
+  if [ "$ROLE" = participant ] && wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
   # Every release is checked to render, with its zone facts, before the first one is installed; the
   # verdict of the pairs coupling is kept in the log.
   render ${want[@]+"${want[@]}"} >"$work/render.log"
@@ -1241,7 +1246,7 @@ install() {
   [ "$ROLE" = demonstrator ] && cert_manager_present
   local umbrella_ns
   umbrella_ns=$(IFS='|' read -r _ ns _ <<<"${STEPS[0]}"; echo "$ns")
-  if wanted ztd ${want[@]+"${want[@]}"}; then
+  if wanted "${STEPS[0]%%|*}" ${want[@]+"${want[@]}"}; then
     kctx get namespace "$umbrella_ns" >/dev/null 2>&1 || kctx create namespace "$umbrella_ns" >/dev/null
   fi
   local i=0 step release ns chart values facts extra
@@ -1250,19 +1255,21 @@ install() {
     i=$((i + 1))
     wanted "$release" ${want[@]+"${want[@]}"} || continue
     ns=$(step_ns "$ns")
-    if [ "$ROLE" = participant ] && [ "$release" = otel-node ] && ! client_secret_present; then
-      die "stopped before $release: the zone's telemetry client certificate is not in the zone yet"
-    fi
     if [ "$values" = admission ]; then
       kctx get namespace "$ns" >/dev/null 2>&1 || kctx create namespace "$ns" >/dev/null
       install_admission "$i" "$ns"
       continue
     fi
+    if [ "$ROLE" = participant ] && [ "$release" = otel-node ] && ! client_secret_present; then
+      die "stopped before $release: the zone's telemetry client certificate is not in the zone yet"
+    fi
     merged_values "$release" "$values" "$facts" "$work/$release.values.yaml" || exit 1
     say "step $i/${#STEPS[@]}: $release into $ns ..."
     deploy "$i" "$release" "$ns" "$(chart_path "$chart")" "$work/$release.values.yaml" "$extra"
   done
-  if [ ${#want[@]} -gt 0 ]; then
+  if [ ${#want[@]} -gt 0 ] && [ "${want[*]}" = gatekeeper ]; then
+    return 0
+  elif [ ${#want[@]} -gt 0 ]; then
     # A subset: each release waited for its own resources; the rest of the zone is not judged here.
     say "installed: ${want[*]}"
   else
