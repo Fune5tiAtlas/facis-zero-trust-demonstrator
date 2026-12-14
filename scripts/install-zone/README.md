@@ -20,7 +20,7 @@ on failure), each waiting on the previous:
 | 8 | `ztd-openbao` | the management namespace (`ztd-mgmt`) | `deployment/helm/ztd-openbao`, its `openbao` 0.28.3 dependency built from `Chart.lock` | chart defaults + zone facts; also waits for its Jobs, which reach the server through the release's own allow rules |
 | 9 | `otel-node` | `ztd-otel-node` | `opentelemetry-collector` 0.176.1 (pinned in `scripts/tools/pins.env`) | `deployment/helm/values/otel-node.yaml` + derived values |
 | 10 | `otel-gateway` | the management namespace | `opentelemetry-collector` 0.176.1 | `deployment/helm/values/otel-gateway.yaml` + derived values |
-| 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
+| 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; either role, only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
 The umbrella creates every namespace the later releases install into; the lifecycle step never
 creates one. `ztd-openbao` and the zone gateway come after istiod and the registration rule of
@@ -34,12 +34,13 @@ installed. The installer creates two namespaces: the umbrella's release namespac
 the release record and its verification job, and, for release 11, `gatekeeper-system`, Gatekeeper's
 own. Release 11 renders the admission policy (constraint templates, constraints, exemptions) only where
 the zone file leaves `admission.policy.managedBy` at `helm` (kind, IONOS); on zone A and zone B
-(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11, its stages, and the adoption of an admission stack that `scripts/admission/install.sh`
-installed (`ADMISSION_ADOPT=1`) are described in
-[docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-umbrella). The umbrella's
-dependencies come from `deployment/helm/ztd/charts`: run `helm dependency build deployment/helm/ztd`
-first, and again after a change to `deployment/helm/admission` or `admission-pool`; the installer
-checks the Gatekeeper chart there against its pinned digest.
+(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11,
+its stages, and the adoption of an admission stack that `scripts/admission/install.sh` installed
+(`ADMISSION_ADOPT=1`) are described in
+[docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-umbrella). The admission
+release's dependencies come from `deployment/helm/ztd/charts`: run `helm dependency build
+deployment/helm/ztd` first, and again after a change to `deployment/helm/admission` or
+`admission-pool`; the installer checks the Gatekeeper chart there against its pinned digest.
 
 ## Usage
 
@@ -66,10 +67,10 @@ scripts/install-zone/install.sh install
 | `STEP_TIMEOUT` | `10m` | the timeout of each release |
 | `RENDER_DIR` | unset | with `render`, write each release's manifest there, and the values it was rendered with (`<release>.values.yaml`) |
 | `INSTALL_ZONE_CACHE` | `~/.cache/ztd-install-zone` | where the pinned charts and the built OpenBao dependency are kept |
-| `ADMISSION_POLICY_TIMEOUT` | `300` | with `admission.policy.managedBy: argocd`, how long each wait for Argo CD's policy (constraint CRDs, then enforced constraints) lasts before the installer stops |
-| `ADMISSION_ADOPT` | unset | `1` lets release `gatekeeper` adopt the objects of `scripts/admission/install.sh`; without it the installer refuses, before anything, a zone that still has them |
 | `TELEMETRY_ZONES` | unset | demonstrator role: `<zone>=<context>[,...]`, the zones whose client certificate `telemetry-client-certs` copies |
 | `TELEMETRY_ZONE_MGMT_NAMESPACE` | `ztd-mgmt` | demonstrator role: the zones' management namespace for that copy |
+| `ADMISSION_POLICY_TIMEOUT` | `300` | with `admission.policy.managedBy: argocd`, how long each wait for Argo CD's policy (constraint CRDs, then enforced constraints) lasts before the installer stops |
+| `ADMISSION_ADOPT` | unset | `1` lets release `gatekeeper` adopt the objects of `scripts/admission/install.sh`; without it the installer refuses, before anything, a zone that still has them |
 
 - **`install`** first renders all the role's releases (or the named ones) with their zone facts, so
   a missing fact or a failed coupling (below) stops the run before anything is installed, and prints
@@ -90,10 +91,9 @@ scripts/install-zone/install.sh install
 - Every command first checks that the zone file exists, and stops with `zone file not found:
   <path>` and a non-zero exit when it does not. `help` (or `-h`, `--help`) prints the usage and
   exits 0; any other word prints the usage and `unknown command '<word>'` on stderr and exits 2.
-- **`uninstall`** removes the releases in reverse order (`gatekeeper` when the zone opts in,
-  `otel-gateway`, `otel-node`, `ztd-openbao`, `zone-policy`, `istio-cni`, `istiod`, `istio-base`,
-  `spire`, `spire-crds`, then the umbrella, which takes the namespaces, the OpenBao volume and its
-  bootstrap Secret with it) and
+- **`uninstall`** removes the releases in reverse order (`gatekeeper` when the zone opts in, `otel-gateway`, `otel-node`, `ztd-openbao`, `zone-policy`, `istio-cni`,
+  `istiod`, `istio-base`, `spire`, `spire-crds`, then the umbrella, which takes the namespaces, the
+  OpenBao volume and its bootstrap Secret with it) and
   removes the CRDs each release owned, including the ones Istio's `base` chart marks to be kept by
   Helm. Delete the workloads in the plane namespaces first: a pod that still mounts the SPIFFE CSI
   volume when the driver goes holds its namespace in `Terminating`.
