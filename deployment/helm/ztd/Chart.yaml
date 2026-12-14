@@ -7,7 +7,7 @@ description: >-
   platform components plug into; the telemetry export and SPIRE metrics lane of a zone; and, on the
   demonstrator cluster (zone.role demonstrator), the namespace of the central observability backends.
 type: application
-version: 0.4.0
+version: 0.5.0
 appVersion: "0.1.0"
 keywords:
   - facis

@@ -81,6 +81,7 @@ networkPolicy:
           app: istiod
         port: 15017
 
+
 # Admission (deployment/admission). Recorded 2026-11-21 from the live releases that
 # scripts/admission/install.sh installed (helm get values gatekeeper|admission -n gatekeeper-system).
 # install stays false until the migration in docs/umbrella-chart.md ("Admission in the umbrella")

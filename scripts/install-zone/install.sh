@@ -105,6 +105,22 @@
 # only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
 # releases are dropped afterwards, their objects kept.
 #
+#  11 gatekeeper   gatekeeper-system  either role, only when the zone file sets admission.install: the
+#                                admission release of the umbrella chart - Gatekeeper, the
+#                                image-verification provider, the admission policy and the admission pool
+#
+# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
+# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
+# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
+# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
+# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
+# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
+# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
+# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
+# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
+# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
+# releases are dropped afterwards, their objects kept.
+#
 # The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
 # the same cluster as the kind zone) without a mesh is five releases and one step, all into the
 # backends' namespace (observabilityBackends.namespace) except the umbrella. In ambient mode (IONOS)
@@ -243,10 +259,11 @@
 # checks, after rendering and before it changes the cluster, that every other namespace the run's
 # releases write into exists or is a Namespace of the umbrella rendered in this run, and otherwise
 # stops, naming the namespace and the release, with nothing changed.
-# The umbrella's dependencies are taken from deployment/helm/ztd/charts: run `helm dependency build
-# deployment/helm/ztd` after a change to deployment/helm/admission or admission-pool. Needs helm,
-# kubectl, jq, curl, python3 with PyYAML, and sha256sum or shasum; delivering attestation material
-# also needs go, to build the verifier, unless ATTESTATION_PROVISION names a built attestation-provision.
+# The admission release's dependencies are taken from deployment/helm/ztd/charts: run `helm
+# dependency build deployment/helm/ztd` after a change to deployment/helm/admission or
+# admission-pool. Needs helm, kubectl, jq, curl, python3 with PyYAML, and sha256sum or shasum;
+# delivering attestation material also needs go, to build the verifier, unless ATTESTATION_PROVISION
+# names a built attestation-provision.
 # No release is placed on a node: the scheduler places every pod, ztd-openbao's included.
 #
 # The telemetry releases need two zone facts: the entry (telemetryExport.entry.address, or
@@ -587,9 +604,9 @@ PY
       fi
     done
   fi
-  # The admission release, when the zone file opts in (either role); "admission" as values file means
+  # The admission release, in either role, when the zone file opts in; "admission" as values file means
   # the zone file with Gatekeeper's values and the stage settings (merged_values).
-  if [ "$(python3 -c 'import sys, yaml; z = yaml.safe_load(open(sys.argv[1])) or {}; print((z.get("admission") or {}).get("install") is True)' "$ZONE_VALUES" 2>/dev/null)" = True ]; then
+  if [ "$(zone_fact admission.install)" = true ]; then
     STEPS+=("gatekeeper|$admission_ns|umbrella|admission||")
   fi
 }
@@ -959,8 +976,10 @@ chart_path() {
 # with its serviceAccount, or wholePlane when its podSelector is {} (the row's selector, enforcedBy
 # and the destination's serviceAccount stay in the umbrella); the destination's plane or namespace,
 # podSelector and ports; and the row's l7Owner when it has one (every allowMatrix row; an
-# intraPlanePairs entry has none and zone-policy defaults it to sidecar). Paths travel as arguments,
-# never inside the source.
+# intraPlanePairs entry has none and zone-policy defaults it to sidecar). Then the derived values of
+# the observability releases: the pinned images of scripts/tools/pins.env, and what follows from the
+# zone file beyond a single fact (the collectors' exporter, the entry's listeners per zone, the
+# silent-zone rules per zone, the volumes). Paths travel as arguments, never inside the source.
 # "admission": the zone file over Gatekeeper's values and pins, with the switches of stage
 # $ADMISSION_STAGE (default 4, everything).
 # Then the derived values of the observability releases: the pinned images of
@@ -1372,6 +1391,13 @@ if bad:
 PY
 }
 
+# admission_only <want...>: "admission-only" when the release gatekeeper alone is named.
+admission_only() { [ "$*" != gatekeeper ] || echo admission-only; }
+
+# wanted <release> <want...>: the release is among the wanted ones, or none are named.
+wanted() { local r=$1; shift; [ $# -eq 0 ] || [[ " $* " == *" $r "* ]]; }
+
+# known_releases <name...>: every name is a release of this zone.
 # pairs_coupling <zone-policy manifest>: the allow rules zone-policy rendered must be exactly one per
 # row of the umbrella's allowMatrix and intraPlanePairs (read from the zone document, not from the
 # values the installer handed over, so a wrong copy is caught too): AuthorizationPolicy allow-<name>
@@ -1426,13 +1452,6 @@ print(f"pairs coupling: {len(got)} allow rules of zone-policy match the {len(wan
 PY
 }
 
-# admission_only <want...>: "admission-only" when the release gatekeeper alone is named.
-admission_only() { [ "$*" != gatekeeper ] || echo admission-only; }
-
-# wanted <release> <want...>: the release is among the wanted ones, or none are named.
-wanted() { local r=$1; shift; [ $# -eq 0 ] || [[ " $* " == *" $r "* ]]; }
-
-# known_releases <name...>: every name is a release of this zone.
 known_releases() {
   local step name names=""
   for step in "${STEPS[@]}"; do names="$names ${step%%|*}"; done
@@ -2097,7 +2116,9 @@ install() {
     say "step $i/${#STEPS[@]}: $release into $ns ..."
     deploy "$i" "$release" "$ns" "$(chart_path "$chart")" "$work/$release.values.yaml" "$extra"
   done
-  if [ ${#want[@]} -gt 0 ]; then
+  if [ ${#want[@]} -gt 0 ] && [ "${want[*]}" = gatekeeper ]; then
+    return 0
+  elif [ ${#want[@]} -gt 0 ]; then
     # A subset: each release waited for its own resources; the rest of the zone is not judged here.
     say "installed: ${want[*]}"
   else
