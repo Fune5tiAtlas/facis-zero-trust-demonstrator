@@ -107,7 +107,12 @@ run_case() {
     PROBE_LIST=status-list-probe ZONE_URL=${3:-$ZONE_URL}
     EVIDENCE=$STUB_DIR/evidence LOG=$STUB_DIR/evidence/run.log work=$STUB_DIR/work FAILED=${CHECKS_FAILED:-0}
     exec 3>&1
-    say() { printf '%s\n' "$*" | tee -a "$LOG" >&3; }
+    say() {
+      printf '%s\n' "$*" | tee -a "$LOG" >&3
+      if [ -e "$STUB_DIR/term-at-not-determined" ] && [[ $1 == "NOT DETERMINED"* ]]; then
+        rm -f "$STUB_DIR/term-at-not-determined"; kill -TERM "$BASHPID"
+      fi
+    }
     refuse() { echo "verify-observability: refusing: $*" >&2; exit 125; }
     kz() { kubectl --context "$ZCTX" "$@"; }
     kd() { kubectl --context "$DCTX" "$@"; }
@@ -236,6 +241,27 @@ expect_rc 125; expect_relay "$t/probe.yaml"
 probe_objects_deleted && fail "the proof's objects were deleted while the switch is in doubt"
 grep -q 'NOT DETERMINED: the run was interrupted' "$STUB_DIR/out" || fail "NOT DETERMINED not reported: $(cat "$STUB_DIR/out")"
 cmp -s "$STUB_DIR/evidence/otel-gateway-relay.found-at-cleanup.fixed.yaml" "$t/zone.yaml" || fail "the recovery file is not the zone's configuration"
+
+# A TERM lands inside not_determined (at its first message, the stub's say sends it): the cleanup
+# keeps the proof's objects and exits 125, never 143 with the objects deleted.
+PRE='cp "$t/probe.yaml" "$STUB_DIR/edit-before-patch"; touch "$STUB_DIR/term-at-not-determined"' \
+  run_case term-inside-not-determined "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/probe.yaml"
+[ ! -e "$STUB_DIR/term-at-not-determined" ] || fail "the TERM was not sent"
+probe_objects_deleted && fail "the proof's objects were deleted after a TERM inside not_determined"
+# No command can be hooked between two assignments, so the order itself is checked: in every
+# function of restore.sh, the switch is marked as not the proof's (URL_SWITCHED=no) only after the
+# objects are marked kept (PROBE_URL_LEFT=yes) where both are set, and in not_determined as its last
+# command.
+CASES=$((CASES + 1)); echo "case: keep flag set before the switch is cleared"
+awk '/^[a-z_]+\(\) \{/ {fn = $1; left = 0; cleared = 0; last = ""}
+     /PROBE_URL_LEFT=yes/ {left = NR; if (cleared && cleared < NR && fn != "restore_probe_url()") bad = bad " " fn}
+     /URL_SWITCHED=no/ {cleared = NR}
+     fn == "not_determined()" && /^}/ {if (last !~ /^  URL_SWITCHED=no$/ || !left) bad = bad " not_determined"}
+     fn == "restore_probe_url()" && /URL_SWITCHED=no/ && /;;$/ {ok_restore = 1}
+     !/^}/ && NF {last = $0}
+     END {if (!ok_restore) bad = bad " restore_probe_url"; if (bad) {print bad; exit 1}}' "$here/restore.sh" \
+  || fail "a switch is cleared before its objects are marked kept"
 
 # The patch is refused and the configuration in force cannot be parsed: it may point at the probe.
 printf 'receivers: [unclosed\n' >"$t/unparsable.yaml"
