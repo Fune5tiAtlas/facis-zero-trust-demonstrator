@@ -167,21 +167,104 @@ def manifest(release, namespace, stream):
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The commands that do nothing with their arguments, but the assignments of ${NAME:=word} and
-# ${NAME=word} (ASSIGN), which they do make. Of such an assignment only the variables its word
-# reads count (REF: $NAME, ${NAME, ${#NAME, ${!NAME, and a name in $((...)) or $[...], ARITH): the
-# name it sets counts where a later command reads it, and the rest of the word is literal text. The
-# word may hold ${...} expansions of its own (ASSIGN reads past those).
+# ${NAME=word} (ASSIGN), which they do make. Of such an assignment only what its word runs or reads
+# counts (assigned_refs): the name it sets counts where a later command reads it, and the rest of the
+# word is literal text.
 NOOP = {":", "true", "false"}
-ASSIGN = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?=((?:\$\{[^{}]*\}|[^}])*)\}")
-REF = re.compile(r"\$\{[#!]?([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)")
-ARITH = re.compile(r"\$\(\((.*?)\)\)|\$\[(.*?)\]", re.S)
+ASSIGN = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?=")
+REF = re.compile(r"\$\$|\$\{[#!]?([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)")
+# The expansions a word may hold, each with what closes it: a parameter's, arithmetic (and its older
+# form), a command substitution.
+OPENERS = (("${", "}"), ("$((", "))"), ("$[", "]"), ("$(", ")"))
+# What closes a body: arithmetic, a command substitution, a group or index in them, backquotes.
+BODIES = ("))", ")", "]", "`")
+
+
+def word_end(text, i):
+    """From i, just inside ${NAME:=: the index of the } that closes it, past the expansions the word
+    holds, balanced (arithmetic's own parentheses and brackets, quotes and backquotes included: a }
+    in those is text), and the outermost bodies of its arithmetic and command substitutions."""
+    stack, bodies, held = [("}", i)], [], [0]  # held: the bodies open
+
+    def push(close, start):
+        stack.append((close, start))
+        held[0] += close in BODIES
+
+    def pop(at):
+        # A body is kept only where no body holds it: the outer one's text holds the inner's.
+        close, start = stack.pop()
+        if close in BODIES:
+            held[0] -= 1
+            if not held[0]:
+                bodies.append(text[start:at])
+
+    while i < len(text) and stack:
+        close = stack[-1][0]
+        if text[i] == "\\":
+            i += 2
+            continue
+        if text.startswith("$$", i):
+            i += 2  # the shell's process ID
+            continue
+        if close == "`":
+            if text[i] == "`":
+                pop(i)
+            i += 1
+            continue
+        if text[i] == "`":
+            push("`", i + 1)
+            i += 1
+            continue
+        opener = next(((o, c) for o, c in OPENERS if text.startswith(o, i)), None)
+        if opener:
+            push(opener[1], i + len(opener[0]))
+            i += len(opener[0])
+        elif text.startswith(close, i) and close != '"':
+            pop(i)
+            i += len(close)
+        elif text[i] == "'" and close == ")":
+            end = text.find("'", i + 1)  # quoting, in a command: nothing in it is expanded
+            i = len(text) if end < 0 else end + 1
+        elif text[i] == '"' and close != "'":
+            if close == '"':
+                stack.pop()
+            else:
+                push('"', i + 1)
+            i += 1
+        elif text[i] == "'" and close != '"':
+            # Single quotes the shell leaves to expand (a word in double quotes or a here-document; in
+            # code their text is blanked before): a } in them is text, an expansion in them is read.
+            push("'", i + 1)
+            i += 1
+        elif text[i] == "(" and close in ("))", ")"):
+            push(")", i + 1)  # a group in arithmetic, or parentheses in a command
+            i += 1
+        elif text[i] == "[" and close == "]":
+            push("]", i + 1)  # an index in $[...]
+            i += 1
+        else:
+            i += 1
+    # Not closed: the outermost body open, to the end.
+    start = next((start for close, start in stack if close in BODIES), None)
+    if start is not None:
+        bodies.append(text[start:i])
+    return i, bodies
 
 
 def assigned_refs(expands):
-    """The variables the words of a no-op's ${NAME:=word} assignments read."""
-    return [w for m in ASSIGN.finditer(expands)
-            for w in [a or b for a, b in REF.findall(m.group(1))]
-            + [w for e in ARITH.findall(m.group(1)) for w in WORD.findall(e[0] or e[1])]]
+    """What the words of a no-op's ${NAME:=word} assignments run or read: the variables they expand
+    ($NAME, ${NAME, ${#NAME, ${!NAME), the names in their arithmetic ($((...)), $[...]), and the
+    words of their command substitutions ($(...), `...`), which run."""
+    words, end = [], 0
+    for m in ASSIGN.finditer(expands):
+        if m.start() < end:
+            continue  # inside the word read before, its reads taken with it
+        end, bodies = word_end(expands, m.end())
+        words += [a or b for a, b in REF.findall(expands[m.end():end]) if a or b]
+        words += [w for body in bodies for w in WORD.findall(body)]
+    return words
+
+
 # Before a command's first word: an assignment that applies to that command only, a redirection (its
 # word in the same token or the next), and the shell's reserved words. command, builtin and env run
 # the command named after them (env after its assignments); any other command that runs another
@@ -197,27 +280,50 @@ DELIMITER_END = set(" \t\n;&|()<>")
 
 class ShellWords:
     """The words of a pretty-printed shell script's commands. Frames: code (the script, or a command
-    substitution, each with the command being read), single and double quotes, and arithmetic
-    ($((...)), ((...)), where << is a shift). A command ends at ; & | ( ) or a newline in code; one
-    whose first word is a no-op adds only the variables its expanded assignments read (expands: the
-    command without what single quotes and backslashes hold). A here-document opened in a command
+    substitution, $(...) or backquoted, each with the command being read), single and double quotes,
+    ${...} and $[...], and arithmetic ($((...)), ((...)), where << is a shift). A command ends at
+    ; & | ( ) or a newline in code; one whose first word is a no-op adds only the variables its
+    expanded assignments read (expands: the command without what single quotes and backslashes hold,
+    nor its command substitutions, each a command of its own). A here-document opened in a command
     (outside quotes and arithmetic) is read from the next newline in code up to its delimiter,
-    without its comment lines; for a no-op command, only the variables read by the assignments of a
-    body whose delimiter is not quoted. In a quoted string that goes on over lines, a line whose
+    without its comment lines; for a no-op command, a body whose delimiter is not quoted is read as
+    double quotes are, its command substitutions commands of their own, and only the variables its
+    assignments read count. In a quoted string that goes on over lines, a line whose
     first character but blanks is # is left out (a script in a string, such as python3 -c '...')."""
 
-    def __init__(self, text, path):
+    def __init__(self, text, path, heredoc=False):
         self.text, self.path, self.words, self.pending = text, path, [], []
-        self.stack = [self.new_code(False)]
+        self.stack, self.open_bq, self.body = [], 0, heredoc
+        self.push(self.new_code(False))
+        if heredoc:
+            self.push({"kind": "hd"})
 
     @staticmethod
-    def new_code(sub):
+    def new_code(sub, bq=False):
         # buf: the command as written; expands: the same, with what single quotes hold blanked (no
         # expansion happens there).
-        return {"kind": "code", "buf": [], "expands": [], "depth": 0, "sub": sub}
+        return {"kind": "code", "buf": [], "expands": [], "depth": 0, "sub": sub, "bq": bq}
+
+    @staticmethod
+    def new_param(opener, blank):
+        # blank: its single quotes quote (in code); in double quotes or a here-document they are
+        # text, what they hold expanded.
+        return {"kind": "param", "close": "}" if opener == "${" else "]", "depth": 0, "blank": blank}
+
+    @staticmethod
+    def new_sq(blank, ansi):
+        return {"kind": "sq", "blank": blank, "ansi": ansi}
+
+    def push(self, frame):
+        # Each frame keeps the code frame it is read in: the command its text is added to.
+        if frame["kind"] != "code":
+            frame["code"] = self.code()
+        self.open_bq += frame.get("bq", False)
+        self.stack.append(frame)
 
     def code(self):
-        return next(f for f in reversed(self.stack) if f["kind"] == "code")
+        top = self.stack[-1]
+        return top if top["kind"] == "code" else top["code"]
 
     def add(self, chars, quoted=False):
         frame = self.code()
@@ -309,6 +415,7 @@ class ShellWords:
     def bodies(self, i):
         """At the start of the line after a newline in code: the pending here-documents' bodies."""
         for delimiter, dash, noop, quoted in self.pending:
+            expanded = []
             while True:
                 if i >= len(self.text):
                     sys.exit("%s: a here-document is not closed by %s" % (self.path, delimiter))
@@ -321,39 +428,95 @@ class ShellWords:
                 if noop:
                     # An unquoted delimiter: the body is expanded, comment-like lines too.
                     if not quoted:
-                        expands = re.sub(r"\\.", "  ", line)
-                        self.words += assigned_refs(expands)
+                        expanded.append(line + "\n")
                 elif not line.lstrip().startswith("#"):
                     self.words += WORD.findall(line)
+            if expanded:
+                self.words += ShellWords("".join(expanded), self.path, heredoc=True).run()
         self.pending = []
         return i
+
+    def close_bq(self):
+        """At a backquote inside a backquoted command: bash ends that command there, whatever is open
+        in it."""
+        while True:
+            frame = self.stack.pop()
+            if frame["kind"] == "code":
+                self.flush(frame)
+                if frame["bq"]:
+                    self.open_bq -= 1
+                    return
+
+    def expansion(self, i, blank):
+        """At i in code, double quotes, a ${...} or a here-document: the expansion opened there, its
+        frame pushed, and the index after its opener; None for none."""
+        t, two = self.text, self.text[i:i + 2]
+        if two == "$$":
+            self.add(two)  # the shell's process ID
+            return i + 2
+        if t[i] == "`":
+            self.push(self.new_code(False, bq=True))
+            return i + 1
+        if t.startswith("$((", i):
+            self.push({"kind": "arith", "depth": 0}); self.add("$((")
+            return i + 3
+        if two == "$(":
+            self.push(self.new_code(True))
+            return i + 2
+        if two in ("${", "$["):
+            self.push(self.new_param(two, blank)); self.add(two)
+            return i + 2
+        return None
 
     def run(self):
         t, i = self.text, 0
         while i < len(t):
             frame, c, two = self.stack[-1], t[i], t[i:i + 2]
             kind = frame["kind"]
+            if c == "`" and self.open_bq:
+                self.close_bq(); i += 1; continue
             if kind == "sq":
                 if c == "\\" and frame["ansi"]:
-                    self.add(t[i:i + 2], True); i += 2; continue
+                    self.add(t[i:i + 2], frame["blank"]); i += 2; continue
                 if c == "'":
                     self.stack.pop()
-                self.add(c, True); i += 1
+                self.add(c, frame["blank"]); i += 1
                 if c == "\n":
                     i = self.skip_comment_lines(i)
                 continue
-            if kind == "dq":
+            if kind in ("dq", "hd"):
+                # A here-document's body is expanded as double quotes are, its " is text.
                 if c == "\\":
                     self.add(t[i:i + 2], True); i += 2; continue
-                if c == '"':
+                if c == '"' and kind == "dq":
                     self.stack.pop(); self.add(c); i += 1; continue
-                if t.startswith("$((", i):
-                    self.stack.append({"kind": "arith", "depth": 0}); self.add("$(("); i += 3; continue
-                if two == "$(":
-                    self.stack.append(self.new_code(True)); i += 2; continue
+                j = self.expansion(i, False)
+                if j is not None:
+                    i = j; continue
                 self.add(c); i += 1
-                if c == "\n":
+                if c == "\n" and kind == "dq":
                     i = self.skip_comment_lines(i)
+                continue
+            if kind == "param":
+                # ${...} or $[...]: ( ) ; & | and a newline in it are its text, not a command's end.
+                if c == "\\":
+                    self.add(t[i:i + 2], True); i += 2; continue
+                if c == "'":
+                    blank = frame["blank"]
+                    self.push(self.new_sq(blank, blank and t[i - 1:i] == "$")); self.add(c, blank); i += 1; continue
+                if c == '"':
+                    self.push({"kind": "dq"}); self.add(c); i += 1; continue
+                j = self.expansion(i, frame["blank"])
+                if j is not None:
+                    i = j; continue
+                if c == "[" and frame["close"] == "]":
+                    frame["depth"] += 1
+                elif c == frame["close"]:
+                    if frame["depth"] == 0:
+                        self.stack.pop()
+                    else:
+                        frame["depth"] -= 1
+                self.add(c); i += 1
                 continue
             if kind == "arith":
                 if c == "(":
@@ -368,14 +531,14 @@ class ShellWords:
             if c == "\\":
                 self.add(t[i:i + 2], True); i += 2; continue
             if c == "'":
-                self.stack.append({"kind": "sq", "ansi": i > 0 and t[i - 1] == "$"}); self.add(c, True); i += 1; continue
+                self.push(self.new_sq(True, t[i - 1:i] == "$")); self.add(c, True); i += 1; continue
             if c == '"':
-                self.stack.append({"kind": "dq"}); self.add(c); i += 1; continue
-            if t.startswith("$((", i) or (two == "((" and not "".join(frame["buf"]).strip()):
-                n = 3 if c == "$" else 2
-                self.stack.append({"kind": "arith", "depth": 0}); self.add(t[i:i + n]); i += n; continue
-            if two == "$(":
-                self.stack.append(self.new_code(True)); i += 2; continue
+                self.push({"kind": "dq"}); self.add(c); i += 1; continue
+            if two == "((" and not "".join(frame["buf"]).strip():
+                self.push({"kind": "arith", "depth": 0}); self.add(two); i += 2; continue
+            j = self.expansion(i, True)
+            if j is not None:
+                i = j; continue
             if two == "<<" and t[i + 2:i + 3] != "<" and (i == 0 or t[i - 1] != "<"):
                 i = self.heredoc(i); continue
             if c == "(":
@@ -398,6 +561,15 @@ class ShellWords:
                     i = self.bodies(i)
                 continue
             self.add(c); i += 1
+        if self.body:
+            # A no-op's here-document: what is still open ends with the body (bash reads it only when
+            # it expands it); only the variables its assignments read count.
+            while len(self.stack) > 1:
+                frame = self.stack.pop()
+                if frame["kind"] == "code":
+                    self.flush(frame)
+            self.words += assigned_refs("".join(self.stack[0]["expands"]))
+            return self.words
         if len(self.stack) != 1 or self.pending:
             sys.exit("%s: a quoted string, a command substitution or a here-document is not closed" % self.path)
         self.flush(self.stack[0])

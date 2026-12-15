@@ -141,13 +141,18 @@ records the commit: run it from the tree the zone was installed from.
     here-document or of a string over several lines (a script given to `python3 -c`), and without
     the commands that do nothing (`:`, `true`, `false`) and their here-documents, but for the
     variables their `${NAME:=word}` assignments read where the shell expands them (`$VAR`,
-    `${VAR…}` or a name in `$((…))` or `$[…]` in the word, not its literal text, nor `NAME`, which counts where a command reads it;
-    not in single quotes, not behind a backslash; in a here-document only when its delimiter is not
-    quoted). A command's first word
-    comes after its own assignments (`FOO=1 true`), its redirections, and `command`, `builtin` or
-    `env` with their options; any other command that runs another (`nice`, `xargs`, …) counts as a
-    command of its own. A Python file through its syntax tree, without comments and without
-    a statement that is only a name, an attribute or a constant. Such as
+    `${VAR…}` or a name in `$((…))` or `$[…]` in the word; the word read to the `}` that closes it,
+    past the expansions it holds, nested or not; not its literal text, nor `NAME`, which counts
+    where a command reads it, nor `$$`, the shell's process ID; not in single quotes outside double
+    quotes, not behind a backslash; in a here-document only when its delimiter is not quoted, the
+    body read as double quotes are). A `$(…)` or backquoted command, among a no-op's arguments, in
+    its assignments or in its here-document, runs, and counts as a command of its own; the
+    `( ) ; & |` inside a `${…}` or `$[…]` end no command (bash 5.3's `${ command; }` is not read as
+    one: what it reads does not count, and the image's check fails rather than passes). A
+    command's first word comes after its own assignments (`FOO=1 true`), its redirections, and
+    `command`, `builtin` or `env` with their options; any other command that runs another (`nice`,
+    `xargs`, …) counts as a command of its own. A Python file through its syntax tree, without
+    comments and without a statement that is only a name, an attribute or a constant. Such as
     Gatekeeper's, Argo CD's and the observability images; those pinned for CI, kind or the tests
     (`OPA_IMAGE`, `KIND_NODE_IMAGE`, `TEST_BASE_IMAGE`) are not. The Dockerfiles' build stages
     (`deployment/docker`), the TRAIN measurements, the test fixtures and Markdown pin no deployment.
@@ -157,8 +162,9 @@ records the commit: run it from the tree the zone was installed from.
   - a values file of one of `--known-releases` (`<release>.yaml` under `--known`) pins its digest for
     that image name;
   - that release, in `--known-namespace`, owns the pod's workload: it declares the workload, and the
-    workload's Helm annotations, where it has them, name that release (they pick one where more
-    than one release declares the workload). The pod's
+    workload's Helm annotations, where it has either, are both present and name that release
+    (`meta.helm.sh/release-name`, `meta.helm.sh/release-namespace`; they pick one where more than
+    one release declares the workload). The pod's
     `app.kubernetes.io/instance` label is not read: whoever writes the pod sets it. The pod runs in
     `--known-namespace` too;
   - the digest is an image of the same name in the verified known release.
@@ -177,16 +183,17 @@ records the commit: run it from the tree the zone was installed from.
     or holds a space or a control character (a trailing newline included), fails unread. The read
     must complete (curl exit 0) with `200`. The body is not recorded: the records keep its size and
     SHA-256, and, for one JSON object, the fields judged: a value shown only when it is a status
-    word (`ok`, `up`, `down`, `failed`, `unreachable`, …) or a boolean or number, a check's or a
-    dependency's name only when it is an identifier of up to 32 characters without a dot (a dotted
-    name may be a host's, such as `postgres.ztd-mgmt.svc`), anything else as
-    "(a text, not recorded)", a check's name numbered ("(a text, not recorded) 1", …) so that no
-    check takes the place of another; the case line shows the same. A body that is one JSON object
-    must not say `ready: false` or `draining`, name a dependency `down`, or give a check other than
-    `ok` (or `true`); a body that starts with `{` or `[` (after any space or byte order mark) and is
-    not one JSON object fails. Behind the Istio sidecar, the application's probe comes from the
-    sidecar's `ISTIO_KUBE_APP_PROBERS`, looked up by the rewritten probe's path once that path is
-    judged as above; the application's path is then judged the same way.
+    word (`ok`, `up`, `down`, `failed`, `unreachable`, …) or a boolean or number, anything else as
+    "(a text, not recorded)"; no name the body gives: each check and each dependency down by its
+    place (`check 1`, `dependency 2`, …), since a name may be a host's (`openbao`,
+    `postgres.ztd-mgmt.svc`); the case line shows the same. `down` is a list or a text of the
+    dependencies down (`false`, `""`, `null` or no `down` for none); any other value is not
+    understood and fails. A body that is one JSON object must not say `ready: false` or `draining`,
+    name a dependency `down`, or give a check other than `ok` (or `true`); a body that starts with
+    `{` or `[` (after any space or byte order mark) and is not one JSON object fails. Behind the
+    Istio sidecar, the application's probe comes from the sidecar's `ISTIO_KUBE_APP_PROBERS`, looked
+    up by the rewritten probe's path once that path is judged as above; the application's path is
+    then judged the same way.
   - Any other container (no HTTP probe, a TCP, gRPC or exec probe, another image) must be ready by
     the kubelet; a native sidecar's readiness comes from the init container statuses.
 - **Workloads:** every Deployment, StatefulSet and DaemonSet of the project's namespaces has all its
