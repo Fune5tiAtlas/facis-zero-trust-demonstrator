@@ -152,10 +152,11 @@ every mode, and in this mode its access record adds `tls`, the version the zone 
 authority, `ingress.tunnel.authority`, from a peer the allow list admitted, is ended here
 (`connect_config`) at one fixed cluster, the Service `tspa-public` of the namespace `ztd-train` on
 `ingress.tunnel.port` (443): TRAIN's public read-only entry, whatever the client asked for. That entry
-answers only `GET` and `HEAD` of four public documents (the DID document, the DID configuration and each
-framework's list and credential) and 404 or 405 to anything else. The reader requests three of them (the
-list, its credential and the DID document), but the tunnel lets the four be read: it carries the reader's
-TLS end to end, so neither gateway can tell the documents apart. The end is
+answers only `GET` and `HEAD` of five public documents (the DID document, the DID configuration, each
+framework's list and credential, and the DID document of the release signing keys) and 404 or 405 to
+anything else. The reader requests three of them (the list, its credential and the DID document), but the
+tunnel lets the five be read: it carries the reader's TLS end to end, so neither gateway can tell the
+documents apart. The end is
 fixed, not a list of what it may not be: `ingress.tunnel.service` and `ingress.tunnel.namespace` state it
 and the chart refuses any other value (the cluster's own API Service, a workload of the data plane, the
 same name in another namespace), as it refuses the TSPA's API (the Service `tspa` or `tspa-service`, the

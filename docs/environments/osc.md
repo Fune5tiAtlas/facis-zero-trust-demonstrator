@@ -680,11 +680,13 @@ them in its file (`zone: a`) and has no lane out of the cluster: every fetch is 
 entry; zone B's entry admits the zone gateway by the allow list and ends the tunnel at the Service
 `ztd-train/tspa-public` whatever the client asked for (`ingress.tunnel`). The reader's TLS runs inside, end
 to end to the public entry's certificate, TLS 1.3 only ([The proxy](../connector.md#train-allow-list-of-the-zone-entry-zt-18)).
-The tunnel reaches only `tspa-public`, which answers only `GET` and `HEAD` of four public documents (the
-DID document `did.json`, the DID configuration `did-configuration.json` and each framework's list and
-credential) and 404 or 405 to anything else. The reader requests three of them (the list, its credential
-and the DID document), but the tunnel lets the four be read, since neither gateway can tell the documents
-apart (the fourth approved by the project lead on 8 December 2026). Each zone gateway
+The tunnel reaches only `tspa-public`, which answers only `GET` and `HEAD` of five public documents (the
+DID document `did.json`, the DID configuration `did-configuration.json`, each framework's list and
+credential, and the release signing keys' DID document `ztd/release-keys/did.json`) and 404 or 405 to
+anything else. The reader requests three of them (the list, its credential and the DID document
+`did.json`), but the tunnel lets the five be read, since neither gateway can tell the documents apart (the
+fourth, the DID configuration, approved by the project lead on 8 December 2026, and the fifth, the release
+signing keys' document, on 9 December 2026). Each zone gateway
 presents its client certificate, minted outside the repository: zone A's `ztd-connector-gateway` the name
 `did:web:connector-a.trust.facis.cloud`, zone B's `did:web:connector-b.trust.facis.cloud`
 (`egress.peer.clientTlsSecret`, a `kubernetes.io/tls` Secret applied beside the release). Both names
