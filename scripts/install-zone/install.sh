@@ -69,6 +69,22 @@
 # only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
 # releases are dropped afterwards, their objects kept.
 #
+#  11 gatekeeper   gatekeeper-system  either role, only when the zone file sets admission.install: the
+#                                admission release of the umbrella chart - Gatekeeper, the
+#                                image-verification provider, the admission policy and the admission pool
+#
+# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
+# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
+# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
+# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
+# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
+# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
+# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
+# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
+# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
+# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
+# releases are dropped afterwards, their objects kept.
+#
 # The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
 # the same cluster as the kind zone) is five releases and one step, all into the backends' namespace
 # (observabilityBackends.namespace) except the umbrella:
@@ -117,6 +133,7 @@
 #                       certificate goes into ztd-otel-node and the management namespace
 #                       (TELEMETRY_ZONE_MGMT_NAMESPACE, default ztd-mgmt) of that context; the key
 #                       passes through a temporary directory that is removed, never the repository
+#   ADMISSION_ADOPT=1   let the admission release adopt the objects of scripts/admission/install.sh
 #
 # Mesh settings: the installer installs sidecar mode with the default, unrevisioned istiod (and the
 # Istio CNI plugin with ambient off). It refuses, before it renders or installs anything, a zone
@@ -332,7 +349,8 @@ PY
 # namespace) only the admission switches are checked, so a zone without a mesh, such as IONOS, can
 # take the admission release.
 zone_mesh() {
-  python3 - "$ZONE_VALUES" "${1:-}" <<'PY' || exit 1
+  # A demonstrator labels no plane namespace for a mesh: only its admission switches are checked.
+  python3 - "$ZONE_VALUES" "$([ "$ROLE" = demonstrator ] && echo admission-only || echo "${1:-}")" <<'PY' || exit 1
 import sys, yaml
 zone_file, scope_only = sys.argv[1], sys.argv[2] == "admission-only"
 zone = yaml.safe_load(open(zone_file)) or {}
@@ -567,8 +585,10 @@ chart_path() {
 # with its serviceAccount, or wholePlane when its podSelector is {} (the row's selector, enforcedBy
 # and the destination's serviceAccount stay in the umbrella); the destination's plane or namespace,
 # podSelector and ports; and the row's l7Owner when it has one (every allowMatrix row; an
-# intraPlanePairs entry has none and zone-policy defaults it to sidecar). Paths travel as arguments,
-# never inside the source.
+# intraPlanePairs entry has none and zone-policy defaults it to sidecar). Then the derived values of
+# the observability releases: the pinned images of scripts/tools/pins.env, and what follows from the
+# zone file beyond a single fact (the collectors' exporter, the entry's listeners per zone, the
+# silent-zone rules per zone, the volumes). Paths travel as arguments, never inside the source.
 # "admission": the zone file over Gatekeeper's values and pins, with the switches of stage
 # $ADMISSION_STAGE (default 4, everything).
 # Then the derived values of the observability releases: the pinned images of
@@ -861,6 +881,13 @@ if bad:
 PY
 }
 
+# admission_only <want...>: "admission-only" when the release gatekeeper alone is named.
+admission_only() { [ "$*" != gatekeeper ] || echo admission-only; }
+
+# wanted <release> <want...>: the release is among the wanted ones, or none are named.
+wanted() { local r=$1; shift; [ $# -eq 0 ] || [[ " $* " == *" $r "* ]]; }
+
+# known_releases <name...>: every name is a release of this zone.
 # pairs_coupling <zone-policy manifest>: the allow rules zone-policy rendered must be exactly one per
 # row of the umbrella's allowMatrix and intraPlanePairs (read from the zone document, not from the
 # values the installer handed over, so a wrong copy is caught too): AuthorizationPolicy allow-<name>
@@ -913,13 +940,6 @@ print(f"pairs coupling: {len(got)} allow rules of zone-policy match the {len(wan
 PY
 }
 
-# admission_only <want...>: "admission-only" when the release gatekeeper alone is named.
-admission_only() { [ "$*" != gatekeeper ] || echo admission-only; }
-
-# wanted <release> <want...>: the release is among the wanted ones, or none are named.
-wanted() { local r=$1; shift; [ $# -eq 0 ] || [[ " $* " == *" $r "* ]]; }
-
-# known_releases <name...>: every name is a release of this zone.
 known_releases() {
   local step name names=""
   for step in "${STEPS[@]}"; do names="$names ${step%%|*}"; done

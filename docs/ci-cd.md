@@ -118,24 +118,6 @@ The gate and the secrets baseline (TDR-BDD-08) run on a disposable cluster in `r
 decides both rows with a sheet of its own; the pull-request sheet and the client-target sheets list
 them as not run.
 
-## Cilium upgrades
-
-The mesh relies on the Istio CNI plugin chained after Cilium on every node, and ADR-0001 and ADR-0009
-require that order to be checked again after every Cilium upgrade. The pipeline only renders, so the
-check is a proof run on a disposable kind cluster: `scripts/verify-cni-chaining-upgrade/verify.sh`
-installs the zone over Cilium at the zones' version, upgrades Cilium with `helm upgrade --reset-then-reuse-values` (the release's own values over the new chart's defaults),
-and checks before and after the upgrade the chain on every node, `cni-exclusive=false`, an allow-matrix
-lane served through the proxies and the default deny; after the upgrade also a pod created after it,
-which must hold a SPIRE-issued certificate for its own SPIFFE ID and be served on its lane
-([the proof](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/verify-cni-chaining-upgrade)).
-Run it, and keep its run directory with the change, whenever the pinned Cilium version
-(`CILIUM_CRDS_VERSION` in `scripts/tools/pins.env`, the default of `scripts/dev/kind-cilium-up.sh`) or
-the zones' version changes. On the participant clusters the provider upgrades Cilium; there the mesh
-identity proof detects the upgrade at its next run, failing when the running Cilium differs from the
-zone file's `cni.cilium.version`, and its chain section is the re-check after the recorded version is
-updated
-([OSC environment](environments/osc.md#1-cni-verify-the-providers-cilium)).
-
 ## Admission reconciler
 
 The `admission-gitops` job proves the path from Git to the cluster that
@@ -163,6 +145,24 @@ older release is refused as a rollback; a stopped registry changes nothing. Each
 on the parent Application's annotations and Events, where a zone's operator reads it. Last, the zone
 is re-installed without `POLICY_REPOSITORY`: the puller, the repository and its lane are gone, and
 every child reads Git again with the checkout's catalogue.
+
+## Cilium upgrades
+
+The mesh relies on the Istio CNI plugin chained after Cilium on every node, and ADR-0001 and ADR-0009
+require that order to be checked again after every Cilium upgrade. The pipeline only renders, so the
+check is a proof run on a disposable kind cluster: `scripts/verify-cni-chaining-upgrade/verify.sh`
+installs the zone over Cilium at the zones' version, upgrades Cilium with `helm upgrade --reset-then-reuse-values` (the release's own values over the new chart's defaults),
+and checks before and after the upgrade the chain on every node, `cni-exclusive=false`, an allow-matrix
+lane served through the proxies and the default deny; after the upgrade also a pod created after it,
+which must hold a SPIRE-issued certificate for its own SPIFFE ID and be served on its lane
+([the proof](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/verify-cni-chaining-upgrade)).
+Run it, and keep its run directory with the change, whenever the pinned Cilium version
+(`CILIUM_CRDS_VERSION` in `scripts/tools/pins.env`, the default of `scripts/dev/kind-cilium-up.sh`) or
+the zones' version changes. On the participant clusters the provider upgrades Cilium; there the mesh
+identity proof detects the upgrade at its next run, failing when the running Cilium differs from the
+zone file's `cni.cilium.version`, and its chain section is the re-check after the recorded version is
+updated
+([OSC environment](environments/osc.md#1-cni-verify-the-providers-cilium)).
 
 ## Image signing
 
@@ -629,11 +629,11 @@ the image's Dockerfile may exclude named paths from the gate, or, with `ignoreUn
 findings a distribution base records no fix for (Trivy's `--ignore-unfixed`). It must carry an
 expiry date, the reason and the tracking of the upstream fix; the job prints it into the run summary
 and fails the build once it has expired. The ORCE image carries one for the upstream ORCE runtime and
-kubectl, expiring 18 December 2026; the Helm it builds from source is back under the gate. The TSPA
+kubectl, expiring 31 December 2026; the Helm it builds from source is back under the gate. The TSPA
 image carries one for the dependencies of the upstream TRAIN trust-framework manager inside its WAR,
 expiring 31 December 2026; the Tomcat it runs on and its operating system packages stay under the
 gate. The TRAIN zone manager image carries one for the Debian packages of its base that Debian has
-no fix for, expiring 18 December 2026.
+no fix for, expiring 31 December 2026.
 
 ## Repository protection and least privilege
 

@@ -115,6 +115,7 @@ admissionProvider:
       ZGTwuAuoCwoIlaVI5RbLNt9Hiwe4/39DPyX+2qZonfl9p16mexhlc+vltw==
       -----END PUBLIC KEY-----
 
+
 # The telemetry export to the demonstrator cluster (docs/adr/0017-central-observability-backends.md).
 # This zone's listener on the entry is 4317. The entry's address (the public address of its
 # LoadBalancer during the contingency period, the CUG address after the move) and the revocation
