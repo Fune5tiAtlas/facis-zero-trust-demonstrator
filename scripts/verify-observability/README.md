@@ -29,18 +29,54 @@ scripts/verify-observability/verify.sh
 ```
 
 It installs only its fixtures (`fixtures/`: the two pairs the mesh default deny needs to serve them,
-client to echo and zone gateway to status list (`mesh-pairs.yaml`), the meshed echo `tools/trace-echo`, the static server of
-the fixture status list `features/fixtures/xfsc/status/allow.json`, a meshed data-plane client, a
+client to echo and zone gateway to the proof's status list (`mesh-pairs.yaml`), the meshed echo `tools/trace-echo`, the proof's own
+status list `status-list-probe` (a static server of `features/fixtures/xfsc/status/allow.json`), a meshed data-plane client, a
 stand-in with the zone gateway's labels, a probe on the demonstrator side, a reader of the exported
 log files that mounts the entry's volume read-only, a probe in a scratch namespace) and removes them
 at the end. Under the mesh default deny of `zone-policy`, the two calls inside one plane namespace
-that only the proof makes, the client to the echo and the zone gateway to the status list's stand-in,
+that only the proof makes, the client to the echo and the zone gateway to the proof's status list,
 are declared as the proof's own pairs (`fixtures/mesh-pairs.yaml`: one ALLOW rule each, by the
 caller's SPIFFE principal on port 8080; the client has a service account of its own); the calls into
 the zone gateway use the zone's own row `workloads-to-otel-collector`. To inject failures it stops and restores components: the
 SPIRE server (scaled to 0), one SPIRE agent and one node collector (a temporary `nodeSelector` that
 matches no node), the zone gateway's egress (its policy deleted and the gateway restarted), the
-status list, and the entry (60 s, twice, then one pod deletion for `logs-exported`). Every change is undone on exit, interrupted or not.
+proof's status list, and the entry (60 s, twice, then one pod deletion for `logs-exported`). Every change is undone on exit, interrupted or not.
+
+### The status list the proof stops
+
+The revocation checks never stop the zone's status list. The proof installs a list of its own, the
+Deployment and the Service `status-list-probe` in the management namespace, labelled
+`app.kubernetes.io/name: status-list-probe`: no selector of the proof matches the zone's `status-list`
+(release `ztd-status-list`), and none of the zone's matches the proof's pod. `revocation-probe-reports`
+and `revocation-endpoint-alerts` scale `deploy/status-list-probe` to 0 and back to 1, and nothing else.
+At the end the proof removes its objects of the management namespace by name.
+
+The zone gateway probes one URL (`telemetryExport.revocationStatusListUrl`, which the installer
+writes into the gateway's configuration: the key `relay` of the ConfigMap `otel-gateway`). During the
+proof that URL is `http://status-list-probe.<management namespace>.svc.cluster.local:8080/status/1`:
+
+- on kind the zone file names it, and the proof changes nothing;
+- on a zone that probes its own status list, the proof first reads the gateway's configuration,
+  keeps it as found (`otel-gateway-relay.before.yaml` in the run directory), replaces the one
+  occurrence of the URL and deletes the gateway's pods so that the new ones read it. On exit,
+  interrupted or not, it patches the configuration it kept back, compares the ConfigMap with it byte
+  for byte and deletes the gateway's pods again. The record states both URLs.
+
+If the configuration cannot be put back the run says so, prints the two commands that do it by hand
+and exits 125. A run that finds the gateway on the proof's URL while the zone file names another
+(an earlier run was killed before it could clean up) refuses to start; put the configuration that
+run kept back, then run the proof:
+
+```bash
+jq -n --rawfile relay <run directory>/otel-gateway-relay.before.yaml '{data: {relay: $relay}}' \
+  | kubectl --context <zone context> -n <management namespace> patch configmap otel-gateway --type=merge --patch-file /dev/stdin
+kubectl --context <zone context> -n <management namespace> delete pod -l app.kubernetes.io/instance=otel-gateway,component=standalone-collector
+```
+
+While the proof runs, the zone's own status list is not probed, so `RevocationEndpointDown` cannot
+report it. The content of the ConfigMap is the same after the run; its field `data.relay` is then
+recorded under kubectl's field manager (the two patches), so a later install of the release
+`otel-gateway` that changes the gateway's configuration may report a field conflict with it.
 
 ## Running it against a zone and the demonstrator cluster
 
@@ -52,7 +88,8 @@ ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml ECHO_IMAGE=<the signed trace-e
 ```
 
 `ZTD_CONFIRM_CLUSTER` is required because the run stops and restores the zone's SPIRE server, an
-agent, a node collector and the zone gateway. Checks that need the kind host (the agents' listening
+agent, a node collector and the zone gateway, and changes the gateway's probe URL for its duration
+(see above). The zone's status list keeps running. Checks that need the kind host (the agents' listening
 sockets read from the node) skip that part and keep the probe
 from a pod. The record names the transport (`telemetryExport.entry.transport`): the contingency over
 public transit until the CUG, then `cug`; after the move the proof runs again and its record is
@@ -73,7 +110,7 @@ Each check is named by what it proves; the result is `passed`, `failed` or `pend
 | `workload-otlp-accepted` | a data-plane workload's OTLP/HTTP span (4318) and OTLP/gRPC call (4317) are accepted and stored with the zone; another gateway port is refused |
 | `correlated-trace` | one trace holds a proxy's span and the echo's span as its child |
 | `silent-component-is-a-gap` | the client application of that request hands on a span ID and emits no telemetry: the stored trace names that span as a parent it does not hold, and no other; the same request with the caller's span exported leaves no missing parent |
-| `revocation-probe-reports` | the probe reports the status list up, down within one probe interval of it stopping, and up again |
+| `revocation-probe-reports` | the probe reports the proof's status list (`status-list-probe`) up, down within one probe interval of it stopping, and up again |
 | `export-buffered-while-down` | a span sent and metrics produced during a 60 s outage of the entry arrive afterwards (waiting up to 3 min for them, because the collectors reconnect with gRPC's backoff); a full queue counts what it refuses, and no container restarts |
 | `unknown-client-refused` | the entry refuses no certificate, a foreign CA, another zone's certificate and TLS 1.2, and accepts the zone's own; it first waits (up to 120 s) until the entry accepts the zone's own certificate, so that it does not depend on how fast the entry came back from the outage before it |
 | `zone-taken-from-listener` | a metric and a span claiming another zone are stored under the listener's zone only |
@@ -86,7 +123,7 @@ Each check is named by what it proves; the result is `passed`, `failed` or `pend
 | `missing-target-alerts` | the SPIRE server, then one agent, stop: an alert naming the zone (and the node) within 30 s, resolved on recovery |
 | `vanished-agent-alerts` | a node collector stops with its agent's series: an alert within 30 s |
 | `silent-zone-alerts` | the zone gateway's egress is cut: a silent-zone alert within 30 s, resolved when it returns |
-| `revocation-endpoint-alerts` | the status list stops: an alert naming the zone and the URL within 30 s, resolved when it answers |
+| `revocation-endpoint-alerts` | the proof's status list stops: an alert naming the zone and the probed URL within 30 s, resolved when it answers |
 | `no-private-key-in-records` | no private-key material in the rendered manifests of both roles or in the record |
 | `logs-exported` | the two IF-01 records of one request are found by `correlation_id` in the exported file of the zone that produced them (`/var/lib/ztd-logs/<zone>.jsonl` and its backups), each with its zone, pod and timestamp, and in no other zone's file; a record claiming another zone, sent through the zone's listener, is in the listener's zone's file only; every file is intact after the receiving collector's pod is deleted and comes back, and the export resumes into it |
 
@@ -109,4 +146,5 @@ difference between them), the rendered manifests of both roles (`render/`) and t
 `ZTD_EVIDENCE_DIR`, or a new directory under
 `${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-observability/<context>/`, printed as the last line.
 The repository holds no record of a run. Exit status: 0 when every check passed (pending ones are
-listed, not counted), 1-124 the number of failed checks, 125 refused or not run.
+listed, not counted), 1-124 the number of failed checks, 125 refused or not run, or the gateway's
+probe URL not put back.

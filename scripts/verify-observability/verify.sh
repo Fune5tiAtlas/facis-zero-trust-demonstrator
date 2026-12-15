@@ -5,8 +5,16 @@
 # demonstrator cluster. Expects both roles installed with scripts/install-zone/install.sh (see
 # README.md next to this file); installs only its own fixtures (fixtures/), and removes them at the end.
 # It stops and restores components of the zone to inject failures (the SPIRE server, one agent, one
-# node collector, the zone gateway's egress, the status list, the entry); every change is undone on
-# exit, interrupted or not.
+# node collector, the zone gateway's egress, the entry) and its own status list, status-list-probe;
+# every change is undone on exit, interrupted or not.
+#
+# The status list it stops is never the zone's: the revocation checks stop and restore the proof's own
+# static list (Deployment and Service status-list-probe in the management namespace, with a label of
+# their own). Where the zone gateway probes another URL (a zone whose status list is installed), the
+# proof points the probe at http://status-list-probe.<management namespace>.svc.cluster.local:8080/status/1
+# for the run (the key relay of the ConfigMap otel-gateway, then new gateway pods) and puts the
+# configuration back, byte for byte, on exit; the configuration it found is also kept in the run
+# directory (otel-gateway-relay.before.yaml). On kind the zone file already names that URL.
 #
 # Checks, each named by what it proves:
 #   pod-logs-collected          a pod's log lines, JSON and plain text, reach the zone's exported file
@@ -21,7 +29,7 @@
 #   correlated-trace            one trace holds the proxy's span and the echo's child span
 #   silent-component-is-a-gap   a caller that hands on a span and emits no telemetry is the one
 #                               missing parent of the stored trace; with its span exported, none
-#   revocation-probe-reports    the probe reports the status list up, and down when it stops
+#   revocation-probe-reports    the probe reports the proof's status list up, and down when it stops
 #   export-buffered-while-down  telemetry of a 60 s outage of the entry arrives afterwards; a full
 #                               queue counts what it refuses and no workload restarts
 #   unknown-client-refused      the entry refuses no certificate, a foreign CA, another zone's
@@ -38,7 +46,7 @@
 #   missing-target-alerts       the SPIRE server, then one agent, stop: an alert within 30 s, resolved
 #   vanished-agent-alerts       a node collector stops with its agent's series: an alert within 30 s
 #   silent-zone-alerts          the gateway's egress is cut: a silent-zone alert within 30 s, resolved
-#   revocation-endpoint-alerts  the status list stops: an alert within 30 s, resolved
+#   revocation-endpoint-alerts  the proof's status list stops: an alert within 30 s, resolved
 #   no-private-key-in-records   no private-key material in the rendered manifests or the record
 #   logs-exported               the records of one request are found by correlation_id in the exported
 #                               file of their zone, with zone, pod and timestamp, and in no other
@@ -56,7 +64,7 @@
 #   scripts/verify-observability/verify.sh --help    this text
 #
 # Exit status: 0 every check passed (pending checks are listed, not counted); 1-124 the number of
-# failed checks; 125 refused or not run.
+# failed checks; 125 refused or not run, or the gateway's probe URL could not be put back.
 #
 # Environment:
 #   KUBE_CONTEXT          kind mode: the kind context holding both roles (default kind-ztd)
@@ -151,6 +159,11 @@ CLIENT_IMAGE=$(fact "$CHART/values.yaml" verification.image)
 ECHO_IMAGE=${ECHO_IMAGE:-ztd-proof/trace-echo:dev}
 RUN_ID=obs-$(date -u +%Y%m%dT%H%M%SZ)-$RANDOM
 NS_SCRATCH=ztd-obs-scratch
+# The proof's own status list (fixtures/status-list-probe.yaml) and the URL the zone gateway probes
+# during the proof. The zone's status list (Deployment and Service status-list) is never named here.
+PROBE_LIST=status-list-probe
+PROBE_URL=http://$PROBE_LIST.$NSM.svc.cluster.local:8080/status/1
+ZONE_URL=$(fact "$ZONE_VALUES" telemetryExport.revocationStatusListUrl)
 
 STARTED=$(date -u +%Y%m%dT%H%M%SZ)
 EVIDENCE=${ZTD_EVIDENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-observability/$ZCTX/$STARTED}
@@ -179,16 +192,95 @@ restore_all() {
   for (( i=${#RESTORE[@]}-1; i>=0; i-- )); do eval "${RESTORE[$i]}" >>"$LOG" 2>&1 || true; done
   RESTORE=()
 }
+# ---- the revocation probe's URL during the proof
+# The zone gateway reads the URL from its configuration (key relay of the ConfigMap otel-gateway, as
+# the installer rendered it from telemetryExport.revocationStatusListUrl) when it starts. relay.orig
+# is that configuration as found; the restore patches the same bytes back and compares.
+GW_CONFIG=otel-gateway
+URL_SWITCHED=no
+PROBE_URL_LEFT=no
+ORIG_URL=""
+gw_relay() { kz -n "$NSM" get configmap "$GW_CONFIG" -o json | jq -j '.data.relay'; }
+gw_put_relay() { # gw_put_relay <file>: the file, byte for byte, as the gateway's configuration
+  jq -n --rawfile relay "$1" '{data: {relay: $relay}}' >"$work/relay-patch.json" \
+    && kz -n "$NSM" patch configmap "$GW_CONFIG" --type=merge --patch-file "$work/relay-patch.json"
+}
+gw_restart() { kz -n "$NSM" delete pod -l "$GW_PODS" && kz -n "$NSM" rollout status deploy/otel-gateway --timeout=180s; }
+# probe_url_plan: reads the gateway's configuration and decides, before the proof changes anything.
+# Sets ORIG_URL; writes relay.orig and, when the URL must change, relay.probe (the same text with the
+# one occurrence of the URL replaced).
+probe_url_plan() {
+  gw_relay >"$work/relay.orig" 2>>"$LOG" && [ -s "$work/relay.orig" ] \
+    || refuse "the zone gateway's configuration (configmap $NSM/$GW_CONFIG) cannot be read"
+  ORIG_URL=$(python3 - "$work/relay.orig" "$PROBE_URL" "$work/relay.probe" <<'PY'
+import sys, yaml
+text = open(sys.argv[1]).read()
+probe = sys.argv[2]
+try:
+    targets = yaml.safe_load(text)["receivers"]["http_check/revocation"]["targets"]
+    url = targets[0]["endpoint"]
+except (KeyError, IndexError, TypeError, yaml.YAMLError):
+    sys.exit("the configuration has no http_check/revocation target")
+if len(targets) != 1 or not url:
+    sys.exit("the configuration does not name exactly one revocation probe URL")
+if url != probe:
+    if text.count(url) != 1:
+        sys.exit(f"the URL {url} is not written exactly once in the configuration")
+    switched = text.replace(url, probe)
+    doc = yaml.safe_load(switched)
+    doc["receivers"]["http_check/revocation"]["targets"][0]["endpoint"] = url
+    if doc != yaml.safe_load(text):
+        sys.exit("replacing the URL would change more than the probe's target")
+    open(sys.argv[3], "w").write(switched)
+print(url)
+PY
+  ) || refuse "the revocation probe's URL cannot be taken from configmap $NSM/$GW_CONFIG"
+  if [ "$ORIG_URL" = "$PROBE_URL" ] && [ "$ZONE_URL" != "$PROBE_URL" ]; then
+    refuse "the zone gateway already probes the proof's list ($PROBE_URL) and the zone file names $ZONE_URL: an earlier run did not put the URL back. Put back the configuration it kept (otel-gateway-relay.before.yaml in its run directory; the commands are in README.md), then run the proof"
+  fi
+}
+switch_probe_url() { # the gateway probes the proof's list from here on; no-op when it already does
+  [ "$ORIG_URL" != "$PROBE_URL" ] || return 0
+  cp "$work/relay.orig" "$EVIDENCE/otel-gateway-relay.before.yaml" || return 1
+  URL_SWITCHED=yes
+  gw_put_relay "$work/relay.probe" >>"$LOG" 2>&1 && gw_restart >>"$LOG" 2>&1 || return 1
+  say "revocation probe: $ORIG_URL -> $PROBE_URL for the run (configmap $NSM/$GW_CONFIG, gateway restarted); the configuration as found: $EVIDENCE/otel-gateway-relay.before.yaml"
+}
+restore_probe_url() { # the configuration as found, compared after the patch; then new gateway pods
+  [ "$URL_SWITCHED" = yes ] || return 0
+  gw_put_relay "$work/relay.orig" >>"$LOG" 2>&1
+  if gw_relay 2>>"$LOG" | cmp -s - "$work/relay.orig"; then
+    URL_SWITCHED=no
+    if gw_restart >>"$LOG" 2>&1; then
+      say "revocation probe: $ORIG_URL again (configmap $NSM/$GW_CONFIG is byte for byte as found, gateway restarted)"
+    else
+      PROBE_URL_LEFT=yes
+      say "NOT RESTARTED: configmap $NSM/$GW_CONFIG is byte for byte as found ($ORIG_URL), but the gateway's pods were not seen restarted and may still probe $PROBE_URL. Restart them by hand:"
+      say "  kubectl --context $ZCTX -n $NSM delete pod -l $GW_PODS"
+    fi
+  else
+    PROBE_URL_LEFT=yes
+    say "NOT RESTORED: the zone gateway still probes $PROBE_URL instead of $ORIG_URL. Put the configuration back by hand:"
+    say "  jq -n --rawfile relay $EVIDENCE/otel-gateway-relay.before.yaml '{data: {relay: \$relay}}' | kubectl --context $ZCTX -n $NSM patch configmap $GW_CONFIG --type=merge --patch-file /dev/stdin"
+    say "  kubectl --context $ZCTX -n $NSM delete pod -l $GW_PODS"
+  fi
+}
 cleanup() {
   restore_all
+  restore_probe_url
   kz -n "$NSD" delete pod obs-client --ignore-not-found --wait=false >/dev/null 2>&1
   kz -n "$NSD" delete deploy,svc,authorizationpolicy,serviceaccount -l app.kubernetes.io/part-of=verify-observability --ignore-not-found --wait=false >/dev/null 2>&1
   kz -n "$NSM" delete pod obs-gateway-standin --ignore-not-found --wait=false >/dev/null 2>&1
-  kz -n "$NSM" delete deploy,svc,authorizationpolicy -l app.kubernetes.io/part-of=verify-observability --ignore-not-found --wait=false >/dev/null 2>&1
+  # In the management namespace the proof's objects are removed by name, never by a label: a label
+  # selector would also remove an object of the zone that carries the proof's label.
+  kz -n "$NSM" delete "deployment.apps/$PROBE_LIST" "service/$PROBE_LIST" \
+    "authorizationpolicy.security.istio.io/proof-gateway-to-$PROBE_LIST" --ignore-not-found --wait=false >/dev/null 2>&1
   kz -n "$NSM" delete configmap status-list-fixture --ignore-not-found >/dev/null 2>&1
   kd -n "$NSB" delete pod obs-demonstrator-probe log-export-reader --ignore-not-found --wait=false >/dev/null 2>&1
   kz delete namespace "$NS_SCRATCH" --ignore-not-found --wait=false >/dev/null 2>&1
   rm -rf "$work"
+  # The trap keeps the run's exit status, except when the gateway was left on the proof's URL.
+  [ "$PROBE_URL_LEFT" = no ] || exit 125
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -203,18 +295,21 @@ fixture() { # fixture <file>: the fixture with its placeholders filled
       "$HERE/fixtures/$1"
 }
 say "verify-observability $RUN_ID: mode $MODE, zone $ZONE on $ZCTX, demonstrator on $DCTX, transport $TRANSPORT"
+probe_url_plan
 jq -r '.output.statusListCredential' "$REPO/features/fixtures/xfsc/status/allow.json" >"$work/status-list.json"
 kz -n "$NSM" create configmap status-list-fixture --from-file=status-list.json="$work/status-list.json" \
   --dry-run=client -o yaml | kz apply -f - >>"$LOG"
 kz create namespace "$NS_SCRATCH" --dry-run=client -o yaml | kz apply -f - >>"$LOG"
 # The proof's own pairs first (fixtures/mesh-pairs.yaml): under the mesh default deny they let the
-# client call the echo and the zone gateway probe the status list.
-for f in mesh-pairs.yaml status-list.yaml trace-echo.yaml client.yaml gateway-standin.yaml node-address-probe.yaml; do
+# client call the echo and the zone gateway probe the proof's status list.
+for f in mesh-pairs.yaml status-list-probe.yaml trace-echo.yaml client.yaml gateway-standin.yaml node-address-probe.yaml; do
   fixture "$f" | kz apply -f - >>"$LOG" || { say "fixture $f could not be applied"; exit 125; }
 done
 fixture demonstrator-probe.yaml | kd apply -f - >>"$LOG"
 fixture log-export-reader.yaml | kd apply -f - >>"$LOG"
-kz -n "$NSM" rollout status deploy/status-list --timeout=180s >>"$LOG" 2>&1
+kz -n "$NSM" rollout status "deploy/$PROBE_LIST" --timeout=180s >>"$LOG" 2>&1 || { say "the proof's status list ($PROBE_LIST) is not available"; exit 125; }
+# Only now, with the proof's list serving, does the gateway's probe move to it.
+switch_probe_url || { say "the revocation probe could not be pointed at $PROBE_URL"; exit 125; }
 kz -n "$NSD" rollout status deploy/trace-echo --timeout=180s >>"$LOG" 2>&1
 for p in "$NSD/obs-client" "$NSM/obs-gateway-standin" "$NS_SCRATCH/obs-node-address-probe"; do
   kz -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=180s >>"$LOG" 2>&1 || { say "fixture $p not Ready"; exit 125; }
@@ -494,15 +589,15 @@ else record silent-component-is-a-gap failed "trace $gap_tid (silent caller, spa
 probe_up() { [ "$(pqv "max(last_over_time(httpcheck_status{zone=\"$ZONE\",http_status_class=\"2xx\",ztd_source=\"collector\"}[10s]))")" = 1 ] && [ -z "$(pqv "max(last_over_time(httpcheck_error{zone=\"$ZONE\",ztd_source=\"collector\"}[10s])) > 0")" ]; }
 probe_down() { [ -n "$(pqv "max(last_over_time(httpcheck_error{zone=\"$ZONE\",ztd_source=\"collector\"}[10s])) > 0")" ] || [ "$(pqv "max(last_over_time(httpcheck_status{zone=\"$ZONE\",http_status_class=\"2xx\",ztd_source=\"collector\"}[10s]))")" = 0 ]; }
 if until_true 60 probe_up; then
-  RESTORE+=("kz -n $NSM scale deploy/status-list --replicas=1")
-  kz -n "$NSM" scale deploy/status-list --replicas=0 >>"$LOG"; t0=$(date +%s)
+  RESTORE+=("kz -n $NSM scale deploy/$PROBE_LIST --replicas=1")
+  kz -n "$NSM" scale "deploy/$PROBE_LIST" --replicas=0 >>"$LOG"; t0=$(date +%s)
   if until_true 40 probe_down; then t=$(( $(date +%s) - t0 ))
-    kz -n "$NSM" scale deploy/status-list --replicas=1 >>"$LOG"; pop_restore
-    kz -n "$NSM" rollout status deploy/status-list --timeout=120s >>"$LOG" 2>&1
-    if until_true 60 probe_up; then record revocation-probe-reports passed "status list up, then down ${t}s after it stopped (probe every 5 s, seen at the backends), up again"
+    kz -n "$NSM" scale "deploy/$PROBE_LIST" --replicas=1 >>"$LOG"; pop_restore
+    kz -n "$NSM" rollout status "deploy/$PROBE_LIST" --timeout=120s >>"$LOG" 2>&1
+    if until_true 60 probe_up; then record revocation-probe-reports passed "the proof's status list ($PROBE_URL) up, then down ${t}s after it stopped (probe every 5 s, seen at the backends), up again"
     else record revocation-probe-reports failed "down after ${t}s, not up again"; fi
-  else record revocation-probe-reports failed "the stopped status list is not reported down within 40 s"; restore_all; fi
-else record revocation-probe-reports failed "the status list is not reported up"; fi
+  else record revocation-probe-reports failed "the stopped status list ($PROBE_LIST) is not reported down within 40 s"; restore_all; fi
+else record revocation-probe-reports failed "the proof's status list ($PROBE_URL) is not reported up"; fi
 
 # ---------------------------------------------------------------- buffering
 entry_scale() { kd -n "$NSB" scale deploy/otel-entry --replicas="$1" >>"$LOG"; }
@@ -703,10 +798,10 @@ fi
 
 f_rev=".labels.alertname == \"RevocationEndpointDown\" and .labels.zone == \"$ZONE\""
 if alert_check revocation-endpoint-alerts "status list stopped" "$f_rev" \
-      "kz -n $NSM scale deploy/status-list --replicas=0" \
-      "kz -n $NSM scale deploy/status-list --replicas=1; kz -n $NSM rollout status deploy/status-list --timeout=120s"; then
+      "kz -n $NSM scale deploy/$PROBE_LIST --replicas=0" \
+      "kz -n $NSM scale deploy/$PROBE_LIST --replicas=1; kz -n $NSM rollout status deploy/$PROBE_LIST --timeout=120s"; then
   t=$ALERT_T
-  record revocation-endpoint-alerts passed "RevocationEndpointDown for $ZONE and its status-list URL after ${t}s; resolved when it answered again"
+  record revocation-endpoint-alerts passed "RevocationEndpointDown for $ZONE and the probed URL ($PROBE_URL, the proof's status list) after ${t}s; resolved when it answered again"
 fi
 
 # ---------------------------------------------------------------- no scrape into a zone
@@ -810,6 +905,8 @@ else record logs-exported failed "${lx_why%; }"; fi
   echo "- Zone: $ZONE on context \`$ZCTX\` ($(kz version -o json 2>/dev/null | jq -r .serverVersion.gitVersion))"
   echo "- Demonstrator: context \`$DCTX\` ($(kd version -o json 2>/dev/null | jq -r .serverVersion.gitVersion)), backends in \`$NSB\`"
   echo "- Transport in use: **$TRANSPORT** (telemetryExport.entry.transport), entry $ENTRY_HOST:$ZPORT"
+  if [ "$ORIG_URL" = "$PROBE_URL" ]; then echo "- Revocation probe: \`$PROBE_URL\`, the proof's own status list (the URL the zone file names)"
+  else echo "- Revocation probe: \`$PROBE_URL\`, the proof's own status list, for the run only; before and after it: \`$ORIG_URL\`"; fi
   echo "- Started: $STARTED, finished: $(date -u +%Y%m%dT%H%M%SZ)"
   echo
   echo "| Check | Result | Detail |"

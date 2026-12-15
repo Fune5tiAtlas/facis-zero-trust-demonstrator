@@ -517,7 +517,9 @@ telemetryExport:
       app.kubernetes.io/instance: otel-gateway
   # The revocation status-list URL the zone gateway probes every 5 s (ZT-51, availability only). It must
   # be reachable under the zone's policies without a further egress: an in-zone address (on kind, the
-  # proof's static server of the fixture status list in the management namespace).
+  # observability proof's own status list, the Service status-list-probe in the management namespace;
+  # on a zone that names its status list here, the proof points the probe at that Service for its run
+  # and puts this URL back).
   revocationStatusListUrl: ""
   # The Secret, in the node collectors' namespace and in the management namespace, that holds the
   # zone's client certificate, its key and the telemetry root CA (keys tls.crt, tls.key, ca.crt). It is
