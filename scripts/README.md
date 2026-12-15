@@ -30,6 +30,7 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `verify-spire-upgrade/verify.sh` | evidence that a zone's SPIRE upgrades from the zones' release to the pin and rolls back with the same CA, trust bundle and registrations, the SVIDs valid throughout and the server refusing TLS below 1.3 after the upgrade, on a disposable kind cluster |
 | `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
 | `verify-observability/test-alert-rules.sh`, `check-rendered-images.sh` | the alert rules and the detection budget; the observability images pinned and licensed (no cluster, CI) |
+| `verify-observability/test-restore.sh` | the probe URL's switch and restore, the refusals and the final result of `verify.sh` (`restore.sh`), with a stub kubectl (no cluster, CI) |
 | `verify-ambient-mesh/verify.sh` | proof of the Istio ambient mesh on the demonstrator cluster (no SPIRE, ADR-0018), with stand-ins; writes its dated record under `docs/evidences/ambient-mesh-demonstrator/` |
 | `verify-ambient-mesh/admission-kind.sh` | the admission cases of that proof against the rendered `no-sidecar-in-planes`, in a throwaway kind cluster (CI job "Ambient admission (kind)") |
 | `mesh-mode/check-upstream-state.sh` | the upstream-state record behind ADR-0009 and its reopen check |

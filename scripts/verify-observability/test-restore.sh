@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# Offline tests of restore.sh, the part of verify.sh that changes the zone gateway's revocation probe
+# URL and puts it back, refuses an unsafe start and publishes the final result after the cleanup. No
+# cluster: kubectl is a stub that keeps the ConfigMap otel-gateway in a file, applies JSON patches with
+# their test operation, can fail the gateway's restart, edit the ConfigMap concurrently or hold
+# objects of an earlier proof, and logs every call. Each case runs the sequence of verify.sh (refusals,
+# plan, trap cleanup EXIT, switch, the run, exit) in a subshell and checks the exit status, the
+# ConfigMap afterwards, the run directory and the calls made. Needs bash, jq and python3 with PyYAML.
+# shellcheck disable=SC2016,SC2015,SC2317
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+mkdir -p "$t/bin"
+cat >"$t/bin/kubectl" <<'STUB'
+#!/usr/bin/env bash
+# A kubectl for the tests: state in $STUB_DIR.
+printf '%s\n' "$*" >>"$STUB_DIR/calls.log"
+a=()
+while [ $# -gt 0 ]; do case $1 in --context|-n) shift 2;; *) a+=("$1"); shift;; esac; done
+set -- "${a[@]}"
+cm=$STUB_DIR/configmap.json
+case "$1 $2 ${3:-}" in
+  "get configmap otel-gateway")
+    [ ! -e "$STUB_DIR/get-fails" ] || exit 1
+    cat "$cm";;
+  "patch configmap otel-gateway")
+    if [ -e "$STUB_DIR/edit-before-patch" ]; then # someone else's edit, just before this patch
+      jq --rawfile r "$STUB_DIR/edit-before-patch" '.data.relay = $r' "$cm" >"$cm.new" && mv "$cm.new" "$cm"
+      rm -f "$STUB_DIR/edit-before-patch"
+    fi
+    for x in "$@"; do case $x in --patch-file=*) f=${x#*=};; esac; done
+    for ((i = 1; i < $#; i++)); do [ "${!i}" = --patch-file ] && { j=$((i + 1)); f=${!j}; }; done
+    python3 -I - "$cm" "$f" <<'PY'
+import json, sys
+cm = json.load(open(sys.argv[1]))
+for op in json.load(open(sys.argv[2])):
+    assert op["path"] == "/data/relay", op
+    if op["op"] == "test" and cm["data"]["relay"] != op["value"]:
+        sys.exit("error: testing value /data/relay failed: test failed")
+    if op["op"] == "replace":
+        cm["data"]["relay"] = op["value"]
+json.dump(cm, open(sys.argv[1], "w"))
+PY
+    ;;
+  "rollout status deploy/otel-gateway")
+    [ ! -e "$STUB_DIR/restart-fails" ] || exit 1;;
+  "get authorizationpolicy.security.istio.io proof-gateway-to-status-list")
+    [ ! -e "$STUB_DIR/old-policy" ] || echo authorizationpolicy.security.istio.io/proof-gateway-to-status-list;;
+  "get deployment.apps status-list"|"get service status-list")
+    [ ! -e "$STUB_DIR/old-status-list" ] \
+      || echo '{"metadata": {"name": "status-list", "labels": {"app.kubernetes.io/part-of": "verify-observability"}}}';;
+  *) ;;
+esac
+STUB
+chmod +x "$t/bin/kubectl"
+export PATH="$t/bin:$PATH"
+
+NSM=ztd-mgmt
+PROBE_URL=http://status-list-probe.$NSM.svc.cluster.local:8080/status/1
+ZONE_URL=http://status-list.$NSM.svc.cluster.local:8080/status/1
+relay_with() { # relay_with <endpoint line> [comment]: a gateway configuration
+  printf '%sreceivers:\n  http_check/revocation:\n    targets:\n      - endpoint: %s\n        method: GET\n    collection_interval: 5s\nexporters:\n  otlp: {}\n' "${2:-}" "$1"
+}
+relay_with "$ZONE_URL" >"$t/zone.yaml"
+relay_with "$PROBE_URL" >"$t/probe.yaml"
+printf '%s# edited during the run\n' "$(cat "$t/zone.yaml")" >"$t/third.yaml"
+# The endpoint in an escaped form and the literal URL once, in a comment: a text replacement changes
+# the comment, not the target.
+relay_with "\"http:\\x2F\\x2Fstatus-list.$NSM.svc.cluster.local:8080/status/1\"" "# probes $ZONE_URL
+" >"$t/comment.yaml"
+
+FAILS=0
+CASES=0
+fail() { echo "  FAIL: $*"; FAILS=$((FAILS + 1)); }
+relay_now() { jq -j '.data.relay' "$STUB_DIR/configmap.json"; }
+set_relay() { jq --rawfile r "$1" '.data.relay = $r' "$STUB_DIR/configmap.json" >"$STUB_DIR/c.new" && mv "$STUB_DIR/c.new" "$STUB_DIR/configmap.json"; }
+# run_case <name> <initial relay file> [zone url]: runs the sequence of verify.sh with restore.sh.
+# Environment of the case: PRE (commands run on the fresh stub state, before the run), DURING (commands run after the switch), COMPLETE (yes: the run reaches its
+# end), CHECKS_FAILED, EXTRA_RESTORE (restore commands added during the run).
+run_case() {
+  CASES=$((CASES + 1))
+  echo "case: $1"
+  export STUB_DIR=$t/$1
+  rm -rf "$STUB_DIR"; mkdir -p "$STUB_DIR/evidence" "$STUB_DIR/work"
+  jq -n --rawfile r "$2" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: "otel-gateway"}, data: {relay: $r}}' >"$STUB_DIR/configmap.json"
+  eval "${PRE:-:}"
+  (
+    ZCTX=${CTX:-kind-test} DCTX=${CTX:-kind-test} NSD=ztd-data NSB=ztd-obs NS_SCRATCH=ztd-obs-scratch
+    GW_PODS=app.kubernetes.io/instance=otel-gateway,component=standalone-collector
+    PROBE_LIST=status-list-probe ZONE_URL=${3:-$ZONE_URL}
+    EVIDENCE=$STUB_DIR/evidence LOG=$STUB_DIR/evidence/run.log work=$STUB_DIR/work FAILED=${CHECKS_FAILED:-0}
+    say() { printf '%s\n' "$*" | tee -a "$LOG"; }
+    refuse() { echo "verify-observability: refusing: $*" >&2; exit 125; }
+    kz() { kubectl --context "$ZCTX" "$@"; }
+    kd() { kubectl --context "$DCTX" "$@"; }
+    # shellcheck source-path=SCRIPTDIR source=restore.sh
+    . "$here/restore.sh"
+    RESTORE_RETRY_DELAY=0
+    refuse_old_proof_objects
+    probe_url_plan
+    trap cleanup EXIT
+    switch_probe_url || exit 125
+    if [ -n "${EXTRA_RESTORE:-}" ]; then eval "RESTORE+=($EXTRA_RESTORE)"; fi
+    echo '{"checks": []}' >"$EVIDENCE/record.json"; echo "# record" >"$EVIDENCE/evidence.md"
+    eval "${DURING:-:}"
+    [ "${COMPLETE:-yes}" = yes ] && RUN_COMPLETE=yes
+    exit 0
+  ) >"$STUB_DIR/out" 2>&1
+  RC=$?
+  # Never, in any case, a delete of the zone's status list.
+  if grep -E '(^| )delete( |$)' "$STUB_DIR/calls.log" | grep -Eq '(deploy(ment)?(\.apps)?|svc|service)[/ ]status-list( |$)'; then
+    fail "a delete names the zone's status list"
+  fi
+}
+expect_rc() { [ "$RC" = "$1" ] || fail "exit $RC, expected $1 ($(tail -3 "$STUB_DIR/out" | tr '\n' ' '))"; }
+expect_relay() { relay_now | cmp -s - "$1" || fail "configmap relay is not $(basename "$1")"; }
+probe_objects_deleted() { grep -q "delete deployment.apps/status-list-probe service/status-list-probe" "$STUB_DIR/calls.log"; }
+patches() { grep -c '^.* patch configmap otel-gateway' "$STUB_DIR/calls.log"; }
+last_line_is_run_dir() { [ "$(tail -1 "$STUB_DIR/out")" = "$STUB_DIR/evidence" ] || fail "the last line is not the run directory"; }
+
+run_case switched-and-restored "$t/zone.yaml"
+expect_rc 0; expect_relay "$t/zone.yaml"; last_line_is_run_dir
+probe_objects_deleted || fail "the proof's objects were not deleted"
+[ "$(patches)" = 2 ] || fail "$(patches) patches, expected 2"
+grep -q '"op":"test"' "$STUB_DIR/work/relay-patch.json" 2>/dev/null && fail "the work directory was left"
+n_restored=$(grep -n 'revocation probe: .* again' "$STUB_DIR/out" | cut -d: -f1); n_failed=$(grep -n '^failed: ' "$STUB_DIR/out" | cut -d: -f1)
+[ -n "$n_restored" ] && [ -n "$n_failed" ] && [ "$n_failed" -gt "$n_restored" ] || fail "the final count is not published after the restore"
+[ "$(jq .failed "$STUB_DIR/evidence/record.json")" = 0 ] || fail "record.json has no final count"
+grep -q '^## Revocation probe after the run' "$STUB_DIR/evidence/evidence.md" || fail "evidence.md lacks the restore outcome"
+cmp -s "$STUB_DIR/evidence/otel-gateway-relay.before.yaml" "$t/zone.yaml" || fail "the configuration as found is not kept"
+
+DURING='set_relay "$t/third.yaml"' run_case third-value-kept "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/third.yaml"
+cmp -s "$STUB_DIR/evidence/otel-gateway-relay.found-at-restore.yaml" "$t/third.yaml" || fail "the third configuration is not kept in the run directory"
+probe_objects_deleted && fail "the proof's objects were deleted while the URL is not confirmed back"
+grep -q 'Objects of the proof kept in' "$STUB_DIR/out" || fail "the kept objects are not reported"
+grep -q '^## Objects of the proof kept' "$STUB_DIR/evidence/evidence.md" || fail "evidence.md lacks the kept objects"
+grep -q 'third configuration' "$STUB_DIR/evidence/evidence.md" || fail "evidence.md lacks the third configuration"
+
+DURING='set_relay "$t/zone.yaml"' run_case already-original "$t/zone.yaml"
+expect_rc 0; expect_relay "$t/zone.yaml"
+[ "$(patches)" = 1 ] || fail "$(patches) patches, expected 1 (the switch only)"
+[ "$(grep -c 'rollout status deploy/otel-gateway' "$STUB_DIR/calls.log")" = 2 ] || fail "the gateway was not restarted after the run"
+probe_objects_deleted || fail "the proof's objects were not deleted"
+
+DURING='touch "$STUB_DIR/restart-fails"' run_case restart-fails "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/zone.yaml"; last_line_is_run_dir
+probe_objects_deleted && fail "the proof's objects were deleted while the restart is not confirmed"
+grep -q 'NOT RESTARTED' "$STUB_DIR/out" || fail "NOT RESTARTED not reported"
+grep -q 'delete deployment.apps/status-list-probe' "$STUB_DIR/out" || fail "no command to remove the kept objects"
+
+DURING='cp "$t/third.yaml" "$STUB_DIR/edit-before-patch"' run_case edited-during-restore "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/third.yaml"
+probe_objects_deleted && fail "the proof's objects were deleted"
+
+# The edit lands between the plan and the switch: the switch's test fails, the proof wrote nothing,
+# so there is nothing to put back and nothing to keep.
+PRE='cp "$t/third.yaml" "$STUB_DIR/edit-before-patch"' run_case edited-before-switch "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/third.yaml"
+[ "$(patches)" = 1 ] || fail "$(patches) patches, expected 1 (the refused switch)"
+grep -q 'edited after the proof read it' "$STUB_DIR/out" || fail "the concurrent edit is not reported"
+grep -q 'NOT RESTORED' "$STUB_DIR/out" && fail "a refused switch is reported as a failed restore"
+probe_objects_deleted || fail "the proof's objects were kept although it changed nothing"
+
+COMPLETE=no DURING='exit 130' run_case interrupted "$t/zone.yaml"
+expect_rc 130; expect_relay "$t/zone.yaml"
+grep -q '^failed: ' "$STUB_DIR/out" && fail "an interrupted run published a final count"
+
+CHECKS_FAILED=2 EXTRA_RESTORE='"false" "{ kz get nothing >/dev/null && false; } && kd get nothing" "true"' run_case restore-kept-and-counted "$t/zone.yaml"
+expect_rc 4; expect_relay "$t/zone.yaml"; last_line_is_run_dir
+grep -q '^NOT RESTORED (run it by hand): false$' "$STUB_DIR/out" || fail "the failed restore is not named"
+grep -qF 'NOT RESTORED (run it by hand): { kubectl --context kind-test get nothing >/dev/null && false; } && kubectl --context kind-test get nothing' "$STUB_DIR/out" \
+  || fail "a restore is not printed as typed: $(grep 'run it by hand: {' "$STUB_DIR/out")"
+[ "$(grep -c 'restore failed, kept to be tried again: false' "$STUB_DIR/out")" = 2 ] || fail "the failed restore was not tried twice"
+[ "$(jq -c '[.failed, .failedChecks, (.restoresNotDone | length)]' "$STUB_DIR/evidence/record.json")" = '[4,2,2]' ] || fail "record.json: $(jq -c . "$STUB_DIR/evidence/record.json")"
+grep -q '^failed: 4 (2 checks, 2 restores not done)$' "$STUB_DIR/out" || fail "the final count does not include the restores"
+
+# A context with '/' and '&' (an EKS ARN, say): the commands printed to be run by hand keep it whole,
+# quoted, in the output and in evidence.md; restores, kept objects and the probe URL's commands alike.
+ctx='arn:aws:eks:eu-central-1:1:cluster/a&b'; qctx=$(printf %q "$ctx")
+CTX=$ctx EXTRA_RESTORE='"{ kz get nothing >/dev/null && false; } && kd get nothing"' DURING='touch "$STUB_DIR/restart-fails"' \
+  run_case context-with-slash-and-ampersand "$t/zone.yaml"
+expect_rc 125
+want="{ kubectl --context $qctx get nothing >/dev/null && false; } && kubectl --context $qctx get nothing"
+grep -qF "NOT RESTORED (run it by hand): $want" "$STUB_DIR/out" || fail "restore not printed as typed: $(grep 'run it by hand' "$STUB_DIR/out")"
+grep -qF -- "- \`$want\`" "$STUB_DIR/evidence/evidence.md" || fail "evidence.md lists the restore otherwise: $(grep -A2 'Restores not done' "$STUB_DIR/evidence/evidence.md")"
+grep -qF "kubectl --context $qctx -n ztd-mgmt delete pod -l" "$STUB_DIR/out" || fail "the restart command lacks the quoted context"
+grep -qF "kubectl --context $qctx -n ztd-mgmt delete deployment.apps/status-list-probe" "$STUB_DIR/out" || fail "the removal of the kept objects lacks the quoted context"
+# The printed command runs as printed: through a shell, with the stub, it names the whole context.
+printf '%s\n' "$want" | sed 's/ && false//' >"$t/typed.sh"; : >"$STUB_DIR/calls.log"
+bash "$t/typed.sh"; grep -qxF -- "--context $ctx get nothing" "$STUB_DIR/calls.log" || fail "the printed command does not run with the context: $(cat "$STUB_DIR/calls.log")"
+
+run_case comment-holds-the-url "$t/comment.yaml"
+expect_rc 125; expect_relay "$t/comment.yaml"
+[ "$(patches)" = 0 ] || fail "patched"
+grep -q 'does not make the probe' "$STUB_DIR/out" || fail "refused for another reason: $(tail -1 "$STUB_DIR/out")"
+grep -q ' delete ' "$STUB_DIR/calls.log" && fail "a refused start deleted something"
+
+PRE='touch "$STUB_DIR/old-status-list"' run_case old-proof "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/zone.yaml"
+grep -q 'earlier version of the proof' "$STUB_DIR/out" || fail "refused for another reason: $(tail -1 "$STUB_DIR/out")"
+grep -Eq ' (delete|patch) ' "$STUB_DIR/calls.log" && fail "a refused start changed something"
+
+PRE='touch "$STUB_DIR/old-policy"' run_case old-pair "$t/zone.yaml"
+expect_rc 125
+grep -Eq ' (delete|patch) ' "$STUB_DIR/calls.log" && fail "a refused start changed something"
+
+run_case kind-names-the-probe "$t/probe.yaml" "$PROBE_URL"
+expect_rc 0; expect_relay "$t/probe.yaml"
+[ "$(patches)" = 0 ] || fail "patched on kind"
+
+run_case left-by-an-earlier-run "$t/probe.yaml"
+expect_rc 125; expect_relay "$t/probe.yaml"
+grep -q 'already probes the proof' "$STUB_DIR/out" || fail "refused for another reason"
+
+# verify.sh itself, up to its refusals (the stub answers every other call): each refuses with 125
+# before it applies, patches or deletes anything.
+verify_refuses() { # verify_refuses <name> <expected message> : runs verify.sh on the prepared STUB_DIR
+  CASES=$((CASES + 1))
+  echo "case: verify.sh $1"
+  ZTD_EVIDENCE_DIR=$STUB_DIR/evidence KUBE_CONTEXT=kind-test "$here/verify.sh" >"$STUB_DIR/out" 2>&1
+  RC=$?
+  expect_rc 125
+  grep -q -- "$2" "$STUB_DIR/out" || fail "refused for another reason: $(tail -1 "$STUB_DIR/out")"
+  grep -Eq ' (apply|create|patch|delete|scale) ' "$STUB_DIR/calls.log" && fail "a refused start changed something: $(grep -E ' (apply|create|patch|delete|scale) ' "$STUB_DIR/calls.log" | head -1)"
+}
+prepare() { # prepare <name>: a fresh stub state with the zone's configuration
+  export STUB_DIR=$t/verify-$1
+  rm -rf "$STUB_DIR"; mkdir -p "$STUB_DIR/evidence"; : >"$STUB_DIR/calls.log"
+  jq -n --rawfile r "$t/zone.yaml" '{data: {relay: $r}}' >"$STUB_DIR/configmap.json"
+}
+prepare earlier-run; echo 'an earlier run' >"$STUB_DIR/evidence/run.log"
+verify_refuses "with an earlier run's records" 'holds the records of an earlier run (run.log)'
+prepare old-status-list; touch "$STUB_DIR/old-status-list"
+verify_refuses "with the earlier proof's status-list" 'earlier version of the proof'
+prepare old-pair; touch "$STUB_DIR/old-policy"
+verify_refuses "with the earlier proof's pair" 'earlier version of the proof'
+# A refused start writes no run.log, so the same run directory is accepted again: the retry is refused
+# for the same reason, not as a directory holding an earlier run.
+[ ! -e "$STUB_DIR/evidence/run.log" ] || fail "a refused start left run.log"
+: >"$STUB_DIR/calls.log"
+verify_refuses "again in the same run directory" 'earlier version of the proof'
+
+echo "$CASES cases, $FAILS failures"
+[ "$FAILS" = 0 ]
