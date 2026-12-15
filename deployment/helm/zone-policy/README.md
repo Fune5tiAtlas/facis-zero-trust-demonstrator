@@ -80,7 +80,7 @@ naming a path, a method, a host or an address:
   the pair says, as the umbrella's policies do under `mesh.mode: ambient`: no proxy is injected
   there and ztunnel enforces the rules on L4 only ([A zone without SPIRE](#a-zone-without-spire)).
 - **Caller identity over XFCC** (sidecar mode only: in ambient mode no sidecar runs and none is
-  rendered). `xfcc-sanitize-set`, an `EnvoyFilter` in the root namespace, sets
+  rendered, so the installer refuses the guard and the tenants, which read the header, on that path). `xfcc-sanitize-set`, an `EnvoyFilter` in the root namespace, sets
   `forward_client_cert_details: SANITIZE_SET` on every inbound sidecar: the destination replaces any
   `X-Forwarded-Client-Cert` a client sent with the one it builds from the certificate it verified,
   so the guard and the token store, which take their caller from it, see only the authenticated

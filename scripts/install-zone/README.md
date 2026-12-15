@@ -37,6 +37,11 @@ releases, with Istio from its own pin and no SPIRE or OpenBao release:
 | 5 | `ztunnel` | `istio-system` | `ztunnel` 1.31.4 (`manifests/charts/ztunnel` of the same archive) | `deployment/helm/values/ztunnel.yaml` |
 | 6 | `zone-policy` | `istio-system` | `deployment/helm/zone-policy` with `spire.enabled: false` | chart defaults + zone facts (the allow matrix and the plane namespaces as `lanePorts`, and the pairs and plane namespaces as on the sidecar path): the STRICT `PeerAuthentication`, the lane-port `AuthorizationPolicy`s, the admission policy `no-sidecar-in-planes`, the mesh default deny with one allow rule per pair, and the denial log; nothing of SPIRE |
 
+A participant zone file in ambient mode that sets `guard.install`, `tenants.install` or
+`tenants.guard.install` is refused before anything is rendered or installed: the guard and the tenants
+take their caller from the `X-Forwarded-Client-Cert` header, which only the sidecars sanitise
+(`xfcc-sanitize-set`, [ADR-0009](../../docs/adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md)); no sidecar runs on this path.
+
 **The admission release**, on every path and in either role, after the path's releases and the
 demonstrator's, only when the zone file sets `admission.install: true` (off in every shipped zone file):
 

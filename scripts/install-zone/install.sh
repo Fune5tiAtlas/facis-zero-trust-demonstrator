@@ -447,6 +447,19 @@ if not scope_only:
             sys.exit(f'install-zone: the zone file sets mesh.mode "{mode}", but {scope}; '
                      'another mesh mode needs its own installer support (a zone without a mesh installs '
                      'the umbrella alone through scripts/lifecycle.sh)')
+        # The guard and the tenants take their caller from the X-Forwarded-Client-Cert header that the
+        # sidecars sanitise (xfcc-sanitize-set, ADR-0009); in ambient mode no sidecar runs, so a client
+        # could name any caller. They install on the sidecar path only.
+        def on(path):
+            d = zone
+            for k in path.split("."):
+                d = d.get(k) if isinstance(d, dict) else None
+            return d is True or d == "true"   # as zone_fact prints it for the steps below
+        opted = [k for k in ("guard.install", "tenants.install", "tenants.guard.install") if on(k)]
+        if str(mode) == "ambient" and opted:
+            sys.exit(f'install-zone: the zone file sets {", ".join(opted)} with mesh.mode ambient, but these '
+                     'releases take their caller from the X-Forwarded-Client-Cert header that only the '
+                     'sidecar path sanitises (ADR-0009); install them on a zone in sidecar mode')
     if revision is not None and str(revision).strip() != "":
         sys.exit(f'install-zone: the zone file sets mesh.revision "{revision}" with mesh.mode '
                  f'"{mode or "sidecar"}", but {scope}; a revisioned mesh needs its own installer support')
