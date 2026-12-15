@@ -292,8 +292,9 @@ jobs:
   # stand-in kubectl and helm and two manifests signed with a key made for the run: one case for each
   # way a zone can pass without earning it (an image pinned for another release, a pod that runs
   # nothing, a probe read on the wrong path, a container running another image than its release
-  # declares) and for each run that must stop without records. No cluster; the checks themselves are
-  # run by hand against the zones. The charts' pins and the releases' manifests are read with PyYAML.
+  # declares or than its chart names) and for each run that must stop without records. No cluster;
+  # the checks themselves are run by hand against the zones. The charts' pins and the releases'
+  # manifests are read with PyYAML; one case renders the tcr chart with the real helm.
   zone-dependencies:
     name: Zone dependency checks
     runs-on: ubuntu-latest
@@ -302,14 +303,19 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.3.0
+
+      # PyYAML falls back to a pinned, hash-checked wheel (scripts/tools/requirements-ci.txt) when
+      # the runner's Python lacks it.
       - name: Install the pinned cosign and PyYAML
         run: |
           scripts/tools/install.sh "$RUNNER_TEMP/bin" cosign
-          if ! python3 -c 'import yaml' 2>/dev/null; then
-            . scripts/tools/pins.env
-            echo "pyyaml==$PYYAML_VERSION --hash=sha256:$PYYAML_SHA256" >"$RUNNER_TEMP/pyyaml.txt"
-            python3 -m pip install --user --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/pyyaml.txt"
-          fi
+          python3 -c 'import yaml' 2>/dev/null ||
+            python3 -m pip install --user --require-hashes --only-binary :all: --no-deps \
+              -r scripts/tools/requirements-ci.txt
 
       - name: Run the dependency checks' cases against the stand-ins
         run: PATH="$RUNNER_TEMP/bin:$PATH" bash scripts/verify-zone-dependencies/check_test.sh
