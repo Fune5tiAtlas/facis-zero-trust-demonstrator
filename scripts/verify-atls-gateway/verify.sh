@@ -135,7 +135,10 @@ platform=linux/$(docker version -f '{{.Server.Arch}}')
 for image in atls-gateway cmcd estserver; do
   docker build -q --platform "$platform" -f "deployment/docker/$image/Dockerfile" -t "$host_reg/$image:atls" . >/dev/null
 done
-[ -f deployment/helm/ztd/charts/gatekeeper-3.23.1.tgz ] || { helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts >/dev/null 2>&1 || true; helm dependency build deployment/helm/ztd >/dev/null; }
+# Built on every run: the admission charts are packaged from the checkout, and an archive of an earlier
+# state of them is refused below.
+helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts >/dev/null 2>&1 || true
+helm dependency build deployment/helm/ztd >/dev/null
 scripts/ci/verify-chart-dependencies.sh deployment/helm/ztd >/dev/null
 
 # --- 2. the PKIs of the run ------------------------------------------------------------------------

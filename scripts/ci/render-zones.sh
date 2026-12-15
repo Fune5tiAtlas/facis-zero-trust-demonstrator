@@ -26,6 +26,16 @@
 #                                 with the zone file and the overlay deep-merged on top, lists replaced,
 #                                 as the installer merges them: the zone facts the checks read); on a
 #                                 failure sets render_error (one line) and returns 1.
+#   composition_zones <umbrella>  prints the composition's CI zones, <umbrella>/ci/composition/zone-<x>.yaml,
+#                                 one per line
+#   render_composition <root> <zone> <dir>
+#                                 the composed render of one zone of the attested-channel composition
+#                                 (docs/atls-gateway.md, "Interface for the routing"): <zone> layered on
+#                                 <umbrella>/ci/values.yaml, rendered as render_zone does (the attested
+#                                 gateway included), plus each Connector gateway release beside it,
+#                                 <zone without .yaml>.<release>.yaml rendered from deployment/helm/connector-gateway
+#                                 into atlsGateway.namespace as <dir>/mesh/<release>.yaml. Sets the same
+#                                 variables as render_zone.
 #   overlay_keys <overlay>        non-zero, naming them on stderr, when the overlay sets a key outside
 #                                 those scripts/install-zone/overlay-keys.py allows (or is not one YAML
 #                                 document, or holds a dotted key)
@@ -127,5 +137,44 @@ print((z.get(sys.argv[2]) or {}).get("install") is True)' "$zone" "${block%%:*}"
       fi
     done
   fi
+  return 0
+}
+
+composition_zones() {
+  local z
+  for z in "$1"/ci/composition/zone-*.yaml; do
+    case $(basename "$z") in zone-*.*.yaml) continue;; esac
+    [ -f "$z" ] && printf '%s\n' "$z"
+  done
+}
+
+render_composition() {
+  local root=$1 zone=$2 dir=$3 ns f release
+  mkdir -p "$dir"
+  if ! python3 - "$root/deployment/helm/ztd/ci/values.yaml" "$zone" "$dir/zone.yaml" <<'PY'; then
+import sys, yaml
+def merge(base, top):
+    if isinstance(base, dict) and isinstance(top, dict):
+        return {**base, **{k: merge(base[k], v) if k in base else v for k, v in top.items()}}
+    return top
+base, top = (yaml.safe_load(open(f)) or {} for f in sys.argv[1:3])
+yaml.safe_dump(merge(base, top), open(sys.argv[3], "w"), sort_keys=False)
+PY
+    render_files=(); render_releases=""; render_mode=""
+    render_error="the composition zone cannot be layered on the CI zone file"; return 1
+  fi
+  render_zone "$root" "$dir/zone.yaml" "$dir" || return 1
+  ns=$(python3 -c 'import sys,yaml
+print(((yaml.safe_load(open(sys.argv[1])) or {}).get("atlsGateway") or {}).get("namespace") or "")' "$dir/zone.yaml")
+  [ -n "$ns" ] || { render_error="the composition zone sets no atlsGateway.namespace"; return 1; }
+  for f in "${zone%.yaml}".*.yaml; do
+    [ -f "$f" ] || continue
+    release=$(basename "${f%.yaml}"); release=${release#*.}
+    if ! helm template "$release" "$root/deployment/helm/connector-gateway" -n "$ns" -f "$f" >"$dir/mesh/$release.yaml" 2>"$dir/$release.err"; then
+      render_error="$release does not render: $(grep -v '^$' "$dir/$release.err" | head -3 | tr '\n' ' ')"
+      return 1
+    fi
+    render_files+=("$dir/mesh/$release.yaml"); render_releases+=", $release"
+  done
   return 0
 }
