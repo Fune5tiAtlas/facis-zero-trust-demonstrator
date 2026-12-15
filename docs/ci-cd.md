@@ -33,6 +33,7 @@ and is declared as such in [Specification changes](specifications.md#readings-an
 | `.github/workflows/admission-evidence.yml` | manual only | Runs the admission evidence pack on one cluster from the protected `admission-evidence` environment and keeps the pack as an artefact, linked to this run and to the fixture run it used (see [Admission evidence](#admission-evidence)) |
 | `.github/workflows/connector.yml` | pull requests touching the connector service, the shared client and DPoP packages, the images of the connector and the token store, either chart, the proof or the pinned images; pushes to `main`; manual | Installs the connector chart on kind against a PostgreSQL and an OpenBao from the pinned images, its migration hook applying the schema with the token-store image, waits for the connector to be ready on all four checks, reverts the newest migration and has an upgrade apply it again, registers a client through the registrar with the connector's own image, has the policy refuse a registration with its specific error, and reads both decisions back from the audit trail and the security-state feed; the records are the run's artefact and the verdict goes to the job summary |
 | `.github/workflows/attestation-provision.yml` | pull requests touching the provisioning command, package, zone files or proof; manual | Runs the provisioning package's unit tests and `scripts/attestation-provision/prove.sh`: every zone provisioned from Git through its own `estserver` and `cmcd`, a measurement change, and a refused signer. Uploads the run's records |
+| `.github/workflows/atls-gateway.yml` | pull requests touching the gateway process, the attested channel, the two images, the two charts, the zone attestation files, the zone installer or the proof; manual | Runs the gateway binary's tests over the test attesters, then `scripts/verify-atls-gateway/verify.sh --kind`: two kind zones installed through `scripts/install-zone` with the attester and the gateway built from the commit, a call each way over the mutually attested channel, a plain-TLS stranger refused, the attester away and back, the configuration tampered and restored. Uploads the run's records and writes the verdict to the job summary |
 | `.github/workflows/atls-channel-binding.yml` | pull requests touching the attested channel, its probe or its proof scripts; manual | Re-runs the three attested-channel proofs (`scripts/atls-probe/`) as plain processes, uploads the run's records and writes the verdicts to the job summary. It never writes the committed evidence |
 
 ## The service pipeline
@@ -631,9 +632,11 @@ the image's Dockerfile may exclude named paths from the gate, or, with `ignoreUn
 findings a distribution base records no fix for (Trivy's `--ignore-unfixed`). It must carry an
 expiry date, the reason and the tracking of the upstream fix; the job prints it into the run summary
 and fails the build once it has expired. The ORCE image carries one for the upstream ORCE runtime and
-kubectl, expiring 31 December 2026; the Helm it builds from source is back under the gate. The TRAIN zone manager
-image carries one for the Debian packages of its base that Debian has no fix for, expiring
-31 December 2026.
+kubectl, expiring 31 December 2026; the Helm it builds from source is back under the gate. The TSPA
+image carries one for the dependencies of the upstream TRAIN trust-framework manager inside its WAR,
+expiring 18 December 2026; the Tomcat it runs on and its operating system packages stay under the gate.
+The TRAIN zone manager image carries one for the Debian packages of its base that Debian has no fix
+for, expiring 31 December 2026.
 
 ## Repository protection and least privilege
 
