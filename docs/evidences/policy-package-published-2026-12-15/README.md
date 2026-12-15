@@ -1,0 +1,78 @@
+# The admission policy package published to the client's registry, read back and verified
+
+On 2026-12-15 at 14:28 UTC the [policy package](../../ci-cd.md#policy-package) was built, pushed to the
+client's registry and signed by `policy-publish.yml`, its first run against that registry to succeed.
+The run was on the `main` of the project lead's fork, not on the upstream repository. This record reads
+the package back without credentials, compares it with the commit, and verifies its signature, with a
+control.
+
+It is partial proof for ZT-12, whose row stays `pending`: see [Not shown here](#not-shown-here).
+
+## What was published
+
+| What | Value |
+|---|---|
+| Package | `<registry>/zt/policy/admission@sha256:a140097fcb80a1a1169d69f4d7a82972cc7f29aecd4e3e74d2b835db622b1dd3` ([manifest.json](manifest.json), the bytes the digest names) |
+| Tags | `main`, the one a zone's puller follows, and `0.0.0-fdb424203b02`; both at that digest at 16:01:18 UTC |
+| Commit | `fdb424203b027a2a883b2225326a1554cefb7b7d`, a merge of upstream `main` (`ce1af3c8`) into the fork's `main`. It differs from upstream in one file, `.github/workflows/deploy-ionos.yml`; the catalogue and the publish scripts are upstream's |
+| Run | 49563181598, started by the push of that commit, attempt 1: the catalogue's `gator` suite, the key check, the package, the push, the signature and its verification all passed ([run.json](run.json)) |
+
+`<registry>` stands for the registry's host, which is the first part of the repository variable
+`POLICY_REGISTRY`.
+
+The same registry repository still holds the tag of a rehearsal of 31 October 2026,
+`0.0.0-rehearsal-20261031-2003`. The interim key does not verify its signature, and `main` does not
+point at it.
+
+## What was verified afterwards
+
+| Check | Result |
+|---|---|
+| The package built again from the commit is the published one | the same bytes, sha256 `5eb3e0fa…3bcab` ([package.txt](package.txt)) |
+| The signature verifies against the committed interim key | exit status 0 ([verify.txt](verify.txt)) |
+| Control: the same verification with another key, made for this | refused, `no matching signatures`, exit status 12 ([control.txt](control.txt)) |
+
+Reproduce on linux/amd64, from a checkout of the commit, with the pinned cosign
+(`scripts/tools/install.sh .tools/bin cosign`):
+
+```
+scripts/supplychain/policy-package.sh deployment/admission built.tar.gz
+.tools/bin/cosign verify --key docs/contracts/keys/interim-cosign.pub --insecure-ignore-tlog=true \
+  <registry>/zt/policy/admission@sha256:a140097fcb80a1a1169d69f4d7a82972cc7f29aecd4e3e74d2b835db622b1dd3
+```
+
+## Who could change the source
+
+| When | State of the fork's `main` |
+|---|---|
+| At the publication, 14:28 UTC | No branch rule. Four accounts could write to the repository, one as admin and three with write; the commit arrived by a direct push |
+| From 15:32:32 UTC | A rule on `main`, active: a pull request with one approval, no force push, no deletion ([rule.json](rule.json)) |
+
+**The package is older than the rule**, by about one hour: the rule did not protect this publication.
+Both were read after the publication: the accounts and the missing rule at 15:23 UTC, the accounts again
+at 16:03 UTC, with the same result.
+
+The workflow was disabled in the fork at 15:26:43 UTC, by decision of the project lead, so that the
+tag `main` does not move before the freeze of 18 December 2026, 14:00 CET.
+
+## Not shown here
+
+- A publication from the upstream repository's `main`. Its last run before this one, on 2026-12-14,
+  failed and published nothing.
+- An approval of the publication. The fork's `release` environment has no required reviewer, only a
+  list of refs: `main`, `candidate/*`, `fixtures/*`, `feat/m2-bdd-pack` and `v*` tags. That only
+  `main` publishes is held by the workflow's own first job, not by the environment.
+- Gatekeeper using the package on a zone, and a zone refusing an unavailable or invalid package.
+- The client's key. The signature is by the interim key, with no transparency log.
+- Who may bypass the rule: the list is visible to the repository's admin only.
+
+## Files
+
+| File | What |
+|---|---|
+| `inputs.txt` | the commit, the package, the times, the host, the tool and the key |
+| `manifest.json` | the package's manifest, as read from the registry |
+| `run.json` | the publication run: its jobs, steps and times |
+| `package.txt` | the package built again, compared with the published layer |
+| `verify.txt`, `control.txt` | the signature's verification, and the same with another key |
+| `rule.json` | the rule on the fork's `main`, as read at 15:56:49 UTC |
