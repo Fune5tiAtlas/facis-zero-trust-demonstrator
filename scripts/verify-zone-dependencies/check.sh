@@ -57,8 +57,10 @@
 #                 (its repository holds IMAGE_REPOSITORY_MATCH, or its name is that of an image of the
 #                 reference release): the digest it runs (status imageID) is that of the image of the
 #                 same name in the reference manifest (PASS); with --known, a digest that the values
-#                 file of one of --known-releases pins for that name, in a pod of that release (its
-#                 app.kubernetes.io/instance) in --known-namespace, and that is an image of the known
+#                 file of one of --known-releases pins for that name, in a pod in --known-namespace of
+#                 a workload that release, installed in --known-namespace, owns (it declares the
+#                 workload, and the workload's Helm annotations, where it has them, name it; the
+#                 pod's app.kubernetes.io/instance is not read), and that is an image of the known
 #                 release, is a known difference (KNOWN, not a failure); a demonstrator image whose
 #                 name is no image of the reference release (a mirror) passes in a container that a
 #                 release of a chart of this tree declares on that image, at a digest that chart's
@@ -592,13 +594,13 @@ jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" -
   [$m.namespace, $m.name, $c.name, $c.kind, (if ($image | '"$is_demo"') then "demo" else "other" end), $image,
    (($id | capture("(?<d>sha256:[0-9a-f]{64})").d) // "-"),
    (($image | capture("@(?<d>sha256:[0-9a-f]{64})$").d) // "-"),
-   ($s.phase // "Unknown"), (($m.labels // {})["app.kubernetes.io/instance"] // "-"), $wl[0], $wl[1], $wl[2], $wl[3]] |
+   ($s.phase // "Unknown"), $wl[0], $wl[1], $wl[2], $wl[3]] |
   # No field empty: tab is whitespace to read, which would merge it with the next.
   map(if . == "" then "-" else . end) | @tsv' \
   "$work/pods.json" | sort -u >"$work/containers.tsv"
 # A pod not finished whose controller is not confirmed: FAIL for a kind read here, INFO otherwise
 # (once a pod).
-awk -F'\t' '$13 != "ok" && $9 != "Succeeded" && $9 != "Failed" { print $1 "\t" $2 "\t" $13 }' "$work/containers.tsv" | sort -u >"$work/controllers.tsv"
+awk -F'\t' '$12 != "ok" && $9 != "Succeeded" && $9 != "Failed" { print $1 "\t" $2 "\t" $12 }' "$work/containers.tsv" | sort -u >"$work/controllers.tsv"
 while IFS=$'\t' read -r ns pod why; do
   result "${why%%:*}" 2a "$ns/$pod: ${why#*:}"
 done <"$work/controllers.tsv"
@@ -607,10 +609,12 @@ proxy_for() { # namespace container
   jq -r --arg ns "$1" --arg c "$2" --argjson istio "$istio_json" \
     '.proxyImages[$ns] // (if $c == "istio-proxy" then $istio.proxy else $istio.proxyInit end)' <<<"$zone_json"
 }
+# The release column: the release that owns the pod's workload (namespace/name), "-" when no one
+# release is known to; not the pod's own app.kubernetes.io/instance label.
 printf 'namespace\tpod\tcontainer\tkind\timage (no registry)\tdigest\tphase\trelease\tverdict\n' >"$rec/images.tsv"
 awk -F'\t' '$5 == "demo" { found = 1 } END { exit !found }' "$work/containers.tsv" \
   || result FAIL 2a "no container of the project's namespaces runs a demonstrator image (repository matching $match)"
-while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload ctl owner; do
+while IFS=$'\t' read -r ns pod container kind who image digest pinned phase wkind workload ctl owner; do
   # registry[:port]/path/name[:tag][@digest] -> name
   name="${image%%@*}"; name="${name##*/}"; name="${name%%:*}"
   where="$ns/$pod/$container"
@@ -658,10 +662,13 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
      ([$ex[] | select(.image | startswith($mk)) | (.image | iname) as $n | ((.image | capture("@(?<d>sha256:[0-9a-f]{64})$").d) // "") as $d |
        select($d != "" and ("\($n)@\($d)" | IN($pins[]))) | "\($n)@\($d)"] | unique | join(" ")),
      $from, ($r | map(select(.status | startswith("not rendered: mode adopt")) | .release) | join(", ")),
-     (if ($by | length) > 1 then $by | map("\(.ns)/\(.r)") | join(", ") else "" end)] | join("|")' "$work/declared.jsonl")"
+     (if ($by | length) > 1 then $by | map("\(.ns)/\(.r)") | join(", ") else "" end),
+     # The release that owns the workload: the one release declaring it, unless the Helm annotations
+     # of the object name another (a release that took the object over).
+     (if ($by | length) == 1 and ($owner == "-" or "\($by[0].ns)/\($by[0].r)" == $owner) then "\($by[0].ns)/\($by[0].r)" else "" end)] | join("|")' "$work/declared.jsonl")"
   # | splits fields that may be empty (a tab would not: it is whitespace to read).
   IFS='|' read -r declared_images declared_who declared_by rendered_by expected_names chart_dirs chart_names aliased_names \
-    declared_roles expected_roles expected_who chart_digests names_from adopted_by conflict <<<"$declared"
+    declared_roles expected_roles expected_who chart_digests names_from adopted_by conflict owner_release <<<"$declared"
   # Where the chart itself names the container's image, or chart-images names the one expected there
   # (chart_names), the container runs an image of that name, or one image-aliases accepts in its place
   # (aliased_names). Where neither does, the release's values give the name: not confirmed, with an
@@ -725,9 +732,13 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
     fi
   elif jq -e --arg n "$name" --arg d "$digest" 'any(.images[]; .name == $n and .digest == $d)' "$ref" >/dev/null; then
     verdict=PASS; result PASS 2a "$where: $name@${digest:7:12} is the $tag image"
-  elif [ -n "$known_values" ] && jq -e -s --arg n "$name" --arg d "$digest" --arg r "$instance" --arg ns "$ns" \
-      'any(.[]; .name == $n and .digest == $d and .release == $r and .namespace == $ns and .inKnownRelease)' "$rec/known.jsonl" >/dev/null; then
-    verdict=KNOWN; result KNOWN 2a "$where: $name@${digest:7:12} is a known difference, pinned for release $instance in $ns and an image of $known_tag"
+  elif [ -n "$known_values" ] && [ -n "$owner_release" ] \
+      && jq -e -s --arg n "$name" --arg d "$digest" --arg r "${owner_release#*/}" --arg rns "${owner_release%%/*}" --arg ns "$ns" \
+      'any(.[]; .name == $n and .digest == $d and .release == $r and .namespace == $rns and .namespace == $ns and .inKnownRelease)' "$rec/known.jsonl" >/dev/null; then
+    # The release that owns the pod's workload (it declares the workload, and the workload's Helm
+    # annotations, where it has them, name it), not the pod's own instance label, which whoever
+    # writes the pod sets.
+    verdict=KNOWN; result KNOWN 2a "$where: $name@${digest:7:12} is a known difference, pinned for release ${owner_release#*/} in ${owner_release%%/*}, which owns its workload, and an image of $known_tag"
   elif [ -n "$declared_images" ] && mirror="$(jq -r -s --arg n "$name" --arg d "$digest" --arg dirs "$chart_dirs" --slurpfile ref "$ref" \
         'if any($ref[0].images[]; .name == $n) then "" else
            ([.[] | select(.name == $n and .digest == $d and (.chart | IN($dirs | split(" ")[]))) | .chart][0] // "") end' \
@@ -742,7 +753,8 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
       why="is neither the $tag image nor a known difference"
       pinned_for="$(jq -r -s --arg n "$name" --arg d "$digest" '[.[] | select(.name == $n and .digest == $d) |
         "pinned for release \(.release) in \(.namespace)\(if .inKnownRelease then "" else ", not an image of the known release" end)"] | join("; ")' "$rec/known.jsonl")"
-      [ -z "$pinned_for" ] || why="$why ($pinned_for; this pod: release $instance in $ns)"
+      if [ -n "$owner_release" ]; then owned="its workload is release ${owner_release#*/}'s in ${owner_release%%/*}"; else owned="no one release is known to own its workload"; fi
+      [ -z "$pinned_for" ] || why="$why ($pinned_for; this pod in $ns: $owned)"
     fi
     verdict=FAIL; result FAIL 2a "$where: $name@${digest:7:12} $why"
   fi
@@ -753,12 +765,12 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   elif [ -n "$adopted_by" ] && [ -z "$rendered_by" ] && [ "$verdict" != FAIL ] && [ "$verdict" != INFO ]; then
     result INFO 2a "$where: release $adopted_by is in mode adopt and not rendered: the name $name is not confirmed by the chart"
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ns" "$pod" "$container" "$kind" "$(no_registry "$image")" "$digest" "$phase" "$instance" "$verdict" >>"$rec/images.tsv"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ns" "$pod" "$container" "$kind" "$(no_registry "$image")" "$digest" "$phase" "${owner_release:--}" "$verdict" >>"$rec/images.tsv"
 done <"$work/containers.tsv"
 # A running pod of a declared workload holds every container its release declares there.
 # Its controller confirmed, and of the release its object names where more than one declares it (a
 # conflict is a FAIL above).
-awk -F'\t' '$9 == "Running" && $13 == "ok" { print $1 "\t" $2 "\t" $11 "\t" $12 "\t" $14 }' "$work/containers.tsv" | sort -u >"$work/running.tsv"
+awk -F'\t' '$9 == "Running" && $12 == "ok" { print $1 "\t" $2 "\t" $10 "\t" $11 "\t" $13 }' "$work/containers.tsv" | sort -u >"$work/running.tsv"
 while IFS=$'\t' read -r ns pod wkind workload owner; do
   jq -r -s --arg ns "$ns" --arg p "$pod" --arg k "$wkind" --arg w "$workload" --arg owner "$owner" --slurpfile pods "$work/pods.json" '
     ([$pods[0].items[] | select(.metadata.namespace == $ns and .metadata.name == $p) |
@@ -843,7 +855,7 @@ kubelet_ready() { # why
 path_ok() { # probe json
   [ "$(jq -r '(.path // "/") | type == "string" and test("\\A/[^[:space:][:cntrl:]]*\\z")' <<<"$1")" = true ]
 }
-while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload _; do
+while IFS=$'\t' read -r ns pod container kind who image digest pinned phase wkind workload _; do
   # Init containers that ran to completion, and ephemeral ones, have no readiness.
   [ "$kind" = main ] || [ "$kind" = sidecar ] || continue
   case "$phase" in
@@ -934,28 +946,35 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   if [ "$curl_rc" = 0 ] && [ "$parsed" = 0 ] && jq -e -s 'length == 1 and (.[0] | type == "object")' "$body" >/dev/null 2>&1; then
     # What the case and the record show of the body: a value only as one of the status words below
     # (a boolean, a number, null as they are), a check's or a dependency's name only as a short
-    # identifier; anything else by its type, so that no error text, address or token is recorded.
+    # identifier without a dot (a dotted name may be a host's, such as postgres.ztd-mgmt.svc);
+    # anything else by its type, so that no error text, address, host name or token is recorded.
+    # shellcheck disable=SC2016 # jq, not shell
     shown='def other: if type == "string" then "(a text, not recorded)" else "(\(type), not recorded)" end;
       def status: if type == "boolean" or type == "number" or type == "null" then .
         elif type == "string" and (ascii_downcase | IN("ok", "up", "down", "true", "false", "yes", "no", "pass", "passed",
           "fail", "failed", "failing", "error", "degraded", "unreachable", "unavailable", "timeout", "pending", "starting",
           "ready", "not ready", "not ok", "unknown", "healthy", "unhealthy", "warn", "warning", "skipped", "disabled")) then .
         else other end;
-      def name: if type == "string" and test("\\A[A-Za-z][A-Za-z0-9._-]{0,31}\\z") then . else other end;
-      def kept: if . == null then null else status end;'
+      def name: if type == "string" and test("\\A[A-Za-z][A-Za-z0-9_-]{0,31}\\z") then . else other end;
+      def kept: if . == null then null else status end;
+      # "checks": false is no object of checks: not understood (// would take false for missing).
+      # The entries of an object with their names shown: those not shown numbered, so that none takes
+      # the place of another.
+      def shown_entries: [foreach to_entries[] as $e (0; if ($e.key | name) == $e.key then . else . + 1 end;
+        {key: (if ($e.key | name) == $e.key then $e.key else "(a text, not recorded) \(.)" end), value: $e.value})];'
     jq "$shown"' {ready: (.ready | kept), draining: (.draining | kept),
                   down: (.down | if type == "array" then map(name) elif . == null then null else name end),
-                  checks: (.checks | if type == "object" then with_entries(.key |= name | .value |= status) else kept end)}
+                  checks: (.checks | if type == "object" then shown_entries | map(.value |= status) | from_entries else kept end)}
                 | with_entries(select(.value != null))' "$body" >"$file.json"
     problems="$(jq -r "$shown"'[ (if .ready == false then "ready false" else empty end),
                          (if .draining == true then "draining" else empty end),
                          (.down // [] | if type == "array" then .[] | "down: \(name)"
                                         elif . == "" then empty else "down: \(name)" end),
-                         (.checks // {} | if type == "object" then to_entries[] | select(.value != "ok" and .value != true) |
-                                            "\(.key | name): \(.value | status)"
+                         (.checks | if . == null then {} else . end | if type == "object" then shown_entries[] | select(.value != "ok" and .value != true) |
+                                            "\(.key): \(.value | status)"
                                           else "checks not understood: \(status)" end)
                        ] | join(", ")' "$body")"
-    checks="$(jq -r "$shown"'.checks // {} | if type == "object" and length > 0 then " (" + (to_entries | map("\(.key | name) \(.value | status)") | join(", ")) + ")" else "" end' "$body")"
+    checks="$(jq -r "$shown"'.checks | if . == null then {} else . end | if type == "object" and length > 0 then " (" + (shown_entries | map("\(.key) \(.value | status)") | join(", ")) + ")" else "" end' "$body")"
   elif [[ "$first" == [\{\[] ]] || [[ "$values" == [\{\[]* ]]; then
     # It starts as a JSON object or array and is not one object (it does not parse, or more follows):
     # not a body to pass on its status.
