@@ -410,7 +410,8 @@ before.
   is a whole namespace, the render fails on a matrix whose policies would hold another lane to the
   wrong ports: a lane that names ports without a destination `podSelector`; lanes between the same
   namespaces and to the same destination of which only some name ports, or whose source
-  `podSelector`s differ; a lane that names ports whose destination selector overlaps another lane's
+  `podSelector`s and ports both differ (lanes to one destination with the same ports share one
+  policy, named after the first lane, and lose nothing); a lane that names ports whose destination selector overlaps another lane's
   between the same namespaces (two selectors are disjoint only when they share a label key with
   different values); and a port given by name or as a range (`endPort`). The installer fills `lanePorts` from the
   zone document on its ambient path only.
