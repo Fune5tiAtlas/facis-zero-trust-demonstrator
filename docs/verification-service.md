@@ -270,8 +270,9 @@ what each outage does to the token store and the connector is in
   kind, under the mesh, with a role whose policy reads and signs only its outcome key
   ([the wallet presentation record](evidences/wallet-presentation-kind-2026-12-10/README.md)); zone
   A's file carries its role and its key, not installed yet ([Zone A](#zone-a)).
-- The [W-Stack second check](#w-stack-second-check) on a cluster: the contract was checked against
-  the real signer 2.3.9 and sd-jwt-service 1.2.14 locally, not yet on kind or on a zone.
+- The [W-Stack second check](#w-stack-second-check) on a zone: it ran on kind behind the token path,
+  with the real signer 2.3.9 under `log-redact` and sd-jwt-service 1.2.14
+  ([the W-Stack record](evidences/wallet-presentation-wstack-kind-2026-12-15/README.md)).
 - Rotation of the outcome key: the service pins the version at start, so a rotation needs a
   restart and the consumers' trust sets must carry the new key first.
 

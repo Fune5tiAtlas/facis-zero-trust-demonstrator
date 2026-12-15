@@ -258,8 +258,9 @@ edge's move is recorded: [record of 7 December 2026](evidences/ocm-wallet-kind-2
   signature, its `sd_hash` or the requested claims, and trusts the key the credential's header
   carries; the demonstrator's policy keeps those checks, and the W-Stack's answer only adds to it. A
   caller of the signer's port reaches signing as well, since neither the network policy nor the
-  mesh narrows it by path (the port is plain TCP to the mesh, `appProtocol: tcp`). Checked locally
-  against the real images; not run on kind or on a zone yet.
+  mesh narrows it by path (the port is plain TCP to the mesh, `appProtocol: tcp`). Run on kind
+  behind the token path ([the W-Stack record](evidences/wallet-presentation-wstack-kind-2026-12-15/README.md));
+  not on a zone yet.
 - **Images.** Pulled from the client's Harbor by digest, unsigned; the management plane is not
   under admission today. When it is, mirror and sign them into the project's registry.
 - **Names and certificates.** Zone B's wallet has its public name under the zone's trust domain and
