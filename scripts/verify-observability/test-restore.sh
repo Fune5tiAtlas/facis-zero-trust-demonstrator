@@ -6,7 +6,8 @@
 # objects of an earlier proof, and logs every call. Each case runs the sequence of verify.sh (refusals,
 # plan, trap cleanup EXIT, switch, the run, exit) in a subshell and checks the exit status, the
 # ConfigMap afterwards, the run directory and the calls made. Needs bash, jq and python3 with PyYAML.
-# shellcheck disable=SC2016,SC2015,SC2317
+# Each case sets the variables of verify.sh in its own subshell, on purpose (SC2030, SC2031).
+# shellcheck disable=SC2016,SC2015,SC2317,SC2030,SC2031
 set -uo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 t=$(mktemp -d)
@@ -23,7 +24,13 @@ cm=$STUB_DIR/configmap.json
 case "$1 $2 ${3:-}" in
   "get configmap otel-gateway")
     [ ! -e "$STUB_DIR/get-fails" ] || exit 1
+    if [ -e "$STUB_DIR/run-log-at-read" ]; then # another run takes the run directory meanwhile
+      echo "another run" >"$(cat "$STUB_DIR/run-log-at-read")"; rm -f "$STUB_DIR/run-log-at-read"
+    fi
     cat "$cm";;
+  "get NetworkPolicy allow-telemetry-export-egress")
+    [ -e "$STUB_DIR/networkpolicy.json" ] || exit 1
+    cat "$STUB_DIR/networkpolicy.json";;
   "patch configmap otel-gateway")
     if [ -e "$STUB_DIR/edit-before-patch" ]; then # someone else's edit, just before this patch
       jq --rawfile r "$STUB_DIR/edit-before-patch" '.data.relay = $r' "$cm" >"$cm.new" && mv "$cm.new" "$cm"
@@ -69,6 +76,8 @@ printf '%s# edited during the run\n' "$(cat "$t/zone.yaml")" >"$t/third.yaml"
 # the comment, not the target.
 relay_with "\"http:\\x2F\\x2Fstatus-list.$NSM.svc.cluster.local:8080/status/1\"" "# probes $ZONE_URL
 " >"$t/comment.yaml"
+# Two receivers share the targets through an anchor and an alias.
+printf 'receivers:\n  http_check/revocation:\n    targets: &t\n      - endpoint: %s\n        method: GET\n  http_check/other:\n    targets: *t\nexporters:\n  otlp: {}\n' "$ZONE_URL" >"$t/anchor.yaml"
 
 FAILS=0
 CASES=0
@@ -191,6 +200,64 @@ grep -qF "kubectl --context $qctx -n ztd-mgmt delete deployment.apps/status-list
 printf '%s\n' "$want" | sed 's/ && false//' >"$t/typed.sh"; : >"$STUB_DIR/calls.log"
 bash "$t/typed.sh"; grep -qxF -- "--context $ctx get nothing" "$STUB_DIR/calls.log" || fail "the printed command does not run with the context: $(cat "$STUB_DIR/calls.log")"
 
+# Another writer made the same switch first (the same bytes): the proof's patch is refused, and it
+# cannot tell who switched. The configuration stays in force, so do the proof's objects; exit 125.
+PRE='cp "$t/probe.yaml" "$STUB_DIR/edit-before-patch"' run_case switched-by-another-writer "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/probe.yaml"
+[ "$(patches)" = 1 ] || fail "$(patches) patches, expected 1 (the refused switch; nothing undone)"
+probe_objects_deleted && fail "the proof's objects were deleted while another switch probes them"
+grep -q 'NOT DETERMINED' "$STUB_DIR/out" || fail "NOT DETERMINED not reported"
+grep -q 'found-at-switch.yaml.*--rawfile to' "$STUB_DIR/out" || fail "no command to restore the service"
+cmp -s "$STUB_DIR/evidence/otel-gateway-relay.found-at-switch.yaml" "$t/probe.yaml" || fail "the configuration in force is not kept"
+
+# Another writer's third configuration that also points at the proof's URL: the same.
+printf '%s# another writer\n' "$(cat "$t/probe.yaml")" >"$t/probe-other.yaml"
+PRE='cp "$t/probe-other.yaml" "$STUB_DIR/edit-before-patch"' run_case third-value-on-the-probe "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/probe-other.yaml"
+probe_objects_deleted && fail "the proof's objects were deleted while a third configuration probes them"
+grep -q 'NOT DETERMINED' "$STUB_DIR/out" || fail "NOT DETERMINED not reported"
+
+# Two receivers share the targets through an anchor: replacing the URL changes both, so the plan
+# refuses (resetting the one target in the shared map would have hidden the other change).
+run_case shared-through-an-anchor "$t/anchor.yaml"
+expect_rc 125; expect_relay "$t/anchor.yaml"
+[ "$(patches)" = 0 ] || fail "patched"
+grep -q 'would change more than the probe' "$STUB_DIR/out" || fail "refused for another reason: $(tail -1 "$STUB_DIR/out")"
+
+# The egress policy is cut only after a snapshot read, written and verified (kind, namespace, name).
+snapshot_case() { # snapshot_case <name> <expected status> <setup>
+  CASES=$((CASES + 1)); echo "case: snapshot $1"
+  export STUB_DIR=$t/snapshot-$1; rm -rf "$STUB_DIR"; mkdir -p "$STUB_DIR/evidence"
+  eval "$3"
+  ( ZCTX=kind-test LOG=$STUB_DIR/log NSM=ztd-mgmt
+    kz() { kubectl --context "$ZCTX" "$@"; }
+    # shellcheck source-path=SCRIPTDIR source=restore.sh
+    . "$here/restore.sh"
+    snapshot_object NetworkPolicy ztd-mgmt allow-telemetry-export-egress "$STUB_DIR/evidence/egress.json" ) >/dev/null 2>&1
+  RC=$?
+  expect_rc "$2"
+  if [ "$2" = 0 ]; then
+    jq -e '.metadata.name == "allow-telemetry-export-egress" and (.metadata | has("resourceVersion") | not) and (has("status") | not)' "$STUB_DIR/evidence/egress.json" >/dev/null || fail "the snapshot is not the policy without its server fields"
+  else
+    [ ! -e "$STUB_DIR/evidence/egress.json" ] || fail "a failed snapshot left a file"
+  fi
+}
+np() { jq -n --arg k "$1" --arg ns "$2" --arg n "$3" '{apiVersion: "networking.k8s.io/v1", kind: $k, metadata: {name: $n, namespace: $ns, resourceVersion: "1", uid: "u"}, spec: {}, status: {}}' >"$STUB_DIR/networkpolicy.json"; }
+snapshot_case verified 0 'np NetworkPolicy ztd-mgmt allow-telemetry-export-egress'
+snapshot_case read-fails 1 ':'
+snapshot_case other-namespace 1 'np NetworkPolicy other allow-telemetry-export-egress'
+snapshot_case other-name 1 'np NetworkPolicy ztd-mgmt something-else'
+snapshot_case other-kind 1 'np ConfigMap ztd-mgmt allow-telemetry-export-egress'
+snapshot_case not-written 1 'np NetworkPolicy ztd-mgmt allow-telemetry-export-egress; chmod a-w "$STUB_DIR/evidence"'
+chmod u+w "$t/snapshot-not-written/evidence"
+
+# The removal of an injected policy is registered before the policy is applied.
+CASES=$((CASES + 1)); echo "case: injected policies registered before the apply"
+awk '/VERIFY_INJECT_FAULT:-}" = (spire-lane-is-narrow|other-egress-refused) \]; then$/ {inblock = 1; reg = 0; next}
+     inblock && /RESTORE\+=/ {reg = 1}
+     inblock && /kz apply -f -/ {if (!reg) bad = 1; n++; inblock = 0}
+     END {exit !(n == 2 && !bad)}' "$here/verify.sh" || fail "an injected policy is applied before its removal is registered"
+
 run_case comment-holds-the-url "$t/comment.yaml"
 expect_rc 125; expect_relay "$t/comment.yaml"
 [ "$(patches)" = 0 ] || fail "patched"
@@ -241,6 +308,11 @@ verify_refuses "with the earlier proof's pair" 'earlier version of the proof'
 [ ! -e "$STUB_DIR/evidence/run.log" ] || fail "a refused start left run.log"
 : >"$STUB_DIR/calls.log"
 verify_refuses "again in the same run directory" 'earlier version of the proof'
+# Another run takes the run directory between the checks and the reservation of run.log: this run
+# refuses and leaves the other's run.log as it is.
+prepare reserved-meanwhile; echo "$STUB_DIR/evidence/run.log" >"$STUB_DIR/run-log-at-read"
+verify_refuses "with run.log taken meanwhile" 'another run uses'
+[ "$(cat "$STUB_DIR/evidence/run.log")" = "another run" ] || fail "the other run's run.log was overwritten"
 
 echo "$CASES cases, $FAILS failures"
 [ "$FAILS" = 0 ]

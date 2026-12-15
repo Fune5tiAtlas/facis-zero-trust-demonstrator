@@ -19,7 +19,8 @@
 # directory (otel-gateway-relay.before.yaml). Both changes are JSON patches that first test that the
 # key still holds what the proof expects, so a concurrent edit is never overwritten: a third
 # configuration found at the end is left as it is, kept (otel-gateway-relay.found-at-restore.yaml)
-# and reported. While the URL is not confirmed back, the proof's status list and its pair stay
+# and reported; a refused switch with the proof's URL already in force (another writer's) is left in
+# force too (exit 125). While the URL is not confirmed back, the proof's status list and its pair stay
 # installed and are reported. On kind the zone file already names that URL. A start is refused when
 # objects of an earlier version of the proof (status-list with the proof's label, the pair
 # proof-gateway-to-status-list) are in the management namespace; the proof never deletes them.
@@ -88,8 +89,9 @@
 #                         built from deployment/docker/trace-echo and loaded into kind)
 #   VERIFY_INJECT_FAULT   spire-lane-is-narrow | other-egress-refused: open the path that check must
 #                         find closed, so that it fails (proof that the check can fail)
-#   ZTD_EVIDENCE_DIR      the run directory, refused when it holds an earlier run's run.log (default: a new
-#                         directory ~/.local/state/ztd/verify-observability/<context>/<UTC>)
+#   ZTD_EVIDENCE_DIR      the run directory, refused when it holds a run.log, which a run reserves by an
+#                         exclusive create (default: a new directory
+#                         ~/.local/state/ztd/verify-observability/<context>/<UTC>)
 # shellcheck disable=SC2016,SC2317,SC2015,SC2129
 set -uo pipefail
 usage() { sed -n '2,/^# shellcheck disable=SC2016,SC2317,SC2015,SC2129$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
@@ -218,7 +220,10 @@ declare -A DETECT
 say "verify-observability $RUN_ID: mode $MODE, zone $ZONE on $ZCTX, demonstrator on $DCTX, transport $TRANSPORT"
 refuse_old_proof_objects
 probe_url_plan
-cp "$LOG" "$EVIDENCE/run.log" || refuse "cannot write $EVIDENCE/run.log"
+# run.log is reserved by an exclusive create (noclobber, O_EXCL), so of two runs given the same
+# directory only one writes its records there; the other refuses before it changes anything.
+( set -o noclobber; cat "$LOG" >"$EVIDENCE/run.log" ) 2>/dev/null \
+  || refuse "$EVIDENCE/run.log exists (another run uses $EVIDENCE) or cannot be written: give each run a new directory"
 LOG=$EVIDENCE/run.log
 trap cleanup EXIT
 
@@ -440,6 +445,8 @@ else record gateway-holds-svid failed "entries for $gw_id: ${entry:-0}; ready co
 # ---------------------------------------------------------------- declared lanes
 server_ip=$(kz -n spire-system get pod spire-server-0 -o jsonpath='{.status.podIP}')
 if [ "${VERIFY_INJECT_FAULT:-}" = spire-lane-is-narrow ]; then
+  # The removal is registered before the apply, so the cleanup removes the policies whatever happens.
+  RESTORE+=("kz -n $NSM delete networkpolicy obs-injected-fault-egress --ignore-not-found && kz -n spire-system delete networkpolicy obs-injected-fault-ingress --ignore-not-found")
   kz apply -f - >>"$LOG" <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -457,7 +464,6 @@ spec:
   policyTypes: [Ingress]
   ingress: [{ from: [{ namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: $NSM } } }], ports: [{ port: 8081 }] }]
 EOF
-  RESTORE+=("kz -n $NSM delete networkpolicy obs-injected-fault-egress --ignore-not-found && kz -n spire-system delete networkpolicy obs-injected-fault-ingress --ignore-not-found")
   sleep 5
 fi
 c9988=$(standin curl -s -o /dev/null -w '%{http_code}' --max-time 5 "http://$server_ip:9988/metrics")
@@ -659,6 +665,8 @@ else record zone-taken-from-listener failed "metric stored with zone '$szone', s
 
 # ---------------------------------------------------------------- egress, reverse direction, exposure
 if [ "${VERIFY_INJECT_FAULT:-}" = other-egress-refused ]; then
+  # The removal is registered before the apply, so the cleanup removes the policy whatever happens.
+  RESTORE+=("kz -n $NSM delete networkpolicy obs-injected-fault-world --ignore-not-found")
   kz apply -f - >>"$LOG" <<EOF
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -668,7 +676,6 @@ spec:
   policyTypes: [Egress]
   egress: [{ to: [{ ipBlock: { cidr: 0.0.0.0/0 } }] }]
 EOF
-  RESTORE+=("kz -n $NSM delete networkpolicy obs-injected-fault-world --ignore-not-found")
   sleep 5
 fi
 world=$(standin curl -sk -o /dev/null -w '%{http_code}' --max-time 8 https://1.1.1.1/)
@@ -722,12 +729,13 @@ if alert_check vanished-agent-alerts "node collector on ${agent_nodes%%,*}" "$f_
   record vanished-agent-alerts passed "SpireAgentsMissing for $ZONE after ${t}s; resolved on recovery"
 fi
 
-kz -n "$NSM" get networkpolicy allow-telemetry-export-egress -o json \
-  | jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.generation, .metadata.managedFields, .status)' >"$EVIDENCE/allow-telemetry-export-egress.json"
-# Kept in the run directory, so that a restore left to be done by hand still finds it.
+# The policy is deleted only once its snapshot, kept in the run directory (so that a restore left to
+# be done by hand still finds it), was read, written and verified (kind, namespace and name).
 egress_q=$(printf %q "$EVIDENCE/allow-telemetry-export-egress.json")
 f_silent=".labels.alertname == \"ZoneSilent\" and .labels.zone == \"$ZONE\""
-if alert_check silent-zone-alerts "egress of $ZONE's gateway cut" "$f_silent" \
+if ! snapshot_object NetworkPolicy "$NSM" allow-telemetry-export-egress "$EVIDENCE/allow-telemetry-export-egress.json"; then
+  record silent-zone-alerts failed "the snapshot of networkpolicy $NSM/allow-telemetry-export-egress could not be taken and verified; the egress was not cut"
+elif alert_check silent-zone-alerts "egress of $ZONE's gateway cut" "$f_silent" \
       "kz -n $NSM delete networkpolicy allow-telemetry-export-egress; kz -n $NSM delete pod -l $GW_PODS" \
       "{ kz get -f $egress_q >/dev/null 2>&1 || kz create -f $egress_q; } && kz -n $NSM delete pod -l $GW_PODS && kz -n $NSM rollout status deploy/otel-gateway --timeout=180s"; then
   t=$ALERT_T

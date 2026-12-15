@@ -1,4 +1,4 @@
-# shellcheck shell=bash disable=SC2154,SC2015
+# shellcheck shell=bash disable=SC2154,SC2015,SC2016
 # Sourced by verify.sh (and by test-restore.sh, with a stub kubectl): the undoing of everything the
 # proof changes, the revocation probe's URL during the proof, the refusals that come before the proof
 # changes anything, and the cleanup with the run's final result. Not run on its own.
@@ -65,11 +65,35 @@ gw_swap() { # gw_swap <expected file> <new file>: data.relay becomes the new tex
     '[{op: "test", path: "/data/relay", value: $from}, {op: "replace", path: "/data/relay", value: $to}]' >"$work/relay-patch.json" \
     && kz -n "$NSM" patch configmap "$GW_CONFIG" --type=json --patch-file "$work/relay-patch.json"
 }
+relay_targets_probe() { # relay_targets_probe <file>: the configuration's revocation target is PROBE_URL
+  python3 -c '
+import sys, yaml
+try:
+    t = yaml.safe_load(open(sys.argv[1]))["receivers"]["http_check/revocation"]["targets"]
+    sys.exit(0 if any(x.get("endpoint") == sys.argv[2] for x in t) else 1)
+except Exception:
+    sys.exit(2)
+' "$1" "$PROBE_URL" 2>/dev/null
+}
 relay_state() { # relay_state: data.relay now, as original, probe, other or unreadable (copy in relay.now)
   if ! gw_relay "$work/relay.now" 2>>"$LOG"; then echo unreadable
   elif cmp -s "$work/relay.now" "$work/relay.orig"; then echo original
   elif cmp -s "$work/relay.now" "$work/relay.probe"; then echo probe
   else echo other; fi
+}
+# snapshot_object <kind> <namespace> <name> <file>: the object, without its server-set fields, in the
+# file; succeeds only when it was read and written, and the file holds that kind, namespace and name.
+snapshot_object() {
+  local check='.kind == $k and .metadata.namespace == $ns and .metadata.name == $n' rc
+  rm -f "$4"
+  kz -n "$2" get "$1" "$3" -o json >"$4.read" 2>>"$LOG" \
+    && jq -e --arg k "$1" --arg ns "$2" --arg n "$3" "$check" "$4.read" >/dev/null \
+    && jq 'del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.generation, .metadata.managedFields, .status)' "$4.read" >"$4" \
+    && jq -e --arg k "$1" --arg ns "$2" --arg n "$3" "$check" "$4" >/dev/null
+  rc=$?
+  rm -f "$4.read"
+  [ "$rc" = 0 ] || rm -f "$4"
+  return "$rc"
 }
 gw_restart() { kz -n "$NSM" delete pod -l "$GW_PODS" && kz -n "$NSM" rollout status deploy/otel-gateway --timeout=180s; }
 # probe_url_plan: reads the gateway's configuration and decides, before the proof changes anything.
@@ -106,9 +130,19 @@ if url != probe:
     # the target written in another form).
     if endpoint != probe:
         sys.exit(f"replacing {url} in the configuration's text does not make the probe's target {probe}")
-    # Then the rest: with that target put back, the candidate is the configuration as found.
-    doc["receivers"]["http_check/revocation"]["targets"][0]["endpoint"] = url
-    if doc != yaml.safe_load(text):
+    # Then the rest: the candidate equals the configuration as found everywhere but at that one
+    # path. Compared path by path, nothing changed: a node shared through an anchor and its aliases
+    # is compared again at each of its other paths, where the replacement shows.
+    TARGET = ("receivers", "http_check/revocation", "targets", 0, "endpoint")
+    def same(a, b, path=()):
+        if path == TARGET:
+            return True
+        if isinstance(a, dict) and isinstance(b, dict):
+            return a.keys() == b.keys() and all(same(a[k], b[k], path + (k,)) for k in a)
+        if isinstance(a, list) and isinstance(b, list):
+            return len(a) == len(b) and all(same(x, y, path + (i,)) for i, (x, y) in enumerate(zip(a, b)))
+        return type(a) is type(b) and a == b
+    if not same(yaml.safe_load(text), doc):
         sys.exit("replacing the URL would change more than the probe's target")
     open(sys.argv[3], "w").write(switched)
 print(url)
@@ -143,6 +177,22 @@ switch_probe_url() { # the gateway probes the proof's list from here on; no-op w
   local patched=yes state
   gw_swap "$work/relay.orig" "$work/relay.probe" >>"$LOG" 2>&1 || patched=no
   state=$(relay_state)
+  # The proof made the switch only if its patch succeeded. A refused patch with the proof's URL in
+  # force (the same bytes, another configuration that names it, or one that cannot be read) was
+  # someone else's switch, or cannot be told apart from it: that configuration stays, and so do the
+  # proof's status list and pair, which it may be probing.
+  if [ "$patched" = no ] && { [ "$state" = probe ] || [ "$state" = unreadable ] || { [ "$state" = other ] && relay_targets_probe "$work/relay.now"; }; }; then
+    URL_SWITCHED=no
+    PROBE_URL_LEFT=yes
+    local found="$EVIDENCE/otel-gateway-relay.found-at-switch.yaml" what
+    if [ "$state" = unreadable ]; then what="could not be read"; else what="already points the probe at $PROBE_URL"; cp "$work/relay.now" "$found" 2>>"$LOG"; fi
+    PROBE_OUTCOME="NOT DETERMINED: the proof's patch of configmap $NSM/$GW_CONFIG was refused, and the configuration in force $what: another writer (another run of the proof?) made that switch, or it cannot be told who did. Left in force, with the proof's status list and pair; kept as otel-gateway-relay.found-at-switch.yaml"
+    say "NOT DETERMINED: the switch of the revocation probe's URL was refused and configmap $NSM/$GW_CONFIG $what: someone else made that switch, or it cannot be told who did. The proof leaves it in force, and its status list with it."
+    say "  To restore the service once that writer is done: compare $(q "$found") with $(q "$EVIDENCE/otel-gateway-relay.before.yaml"), and put the zone's URL ($ORIG_URL) back by hand, guarded by a test of what is in force:"
+    say "  jq -n --rawfile from $(q "$found") --rawfile to $(q "$EVIDENCE/otel-gateway-relay.before.yaml") '[{op: \"test\", path: \"/data/relay\", value: \$from}, {op: \"replace\", path: \"/data/relay\", value: \$to}]' | kubectl --context $(q "$ZCTX") -n $(q "$NSM") patch configmap $GW_CONFIG --type=json --patch-file /dev/stdin"
+    say "  then restart the gateway (kubectl --context $(q "$ZCTX") -n $(q "$NSM") delete pod -l $GW_PODS) and remove the proof's objects (below)."
+    return 1
+  fi
   case $patched/$state in
     */probe) ;;
     */original|no/other)
