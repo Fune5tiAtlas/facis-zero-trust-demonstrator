@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../../img/favicon.ico" />
+    <title>T-Systems OSC - FACIS Zero Trust Demonstrator</title>
+    <link rel="stylesheet" href="../../css/theme.css" />
+    <link rel="stylesheet" href="../../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "T-Systems OSC";
+        var mkdocs_page_input_path = "environments/osc.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href="../.." class="icon icon-home"> FACIS Zero Trust Demonstrator
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../..">Home</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../features/">Features and journeys</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../architecture/">Architecture</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../usage/">Using the demonstrator</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../deployment/">Deployment</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../umbrella-chart/">Umbrella chart</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../ocm-wallet/">OCM wallet</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../workload-identity/">Workload identity</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Environments</span></p>
+              <ul class="current">
+                  <li class="toctree-l1"><a class="reference internal" href="../">Overview</a>
+                  </li>
+                  <li class="toctree-l1 current"><a class="reference internal current" href="#">T-Systems OSC</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#before-you-start">Before you start</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#1-cni-verify-the-providers-cilium">1. CNI: verify the provider's Cilium</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#2-the-zone-layout">2. The zone layout</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#3-workload-identity">3. Workload identity</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#4-mesh">4. Mesh</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#the-secret-store">The secret store</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#observability">Observability</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#proving-steps-2-to-4-the-mesh-identity-proof">Proving steps 2 to 4: the mesh-identity proof</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#what-has-been-run">What has been run</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#5-admission-control">5. Admission control</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#6-the-demonstrator-workloads">6. The demonstrator workloads</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#7-the-trust-boundary-between-the-zones">7. The trust boundary between the zones</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#teardown">Teardown</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#operations">Operations</a>
+    </li>
+    </ul>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../ionos/">IONOS Cloud</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../application-workloads/">Application workloads</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../capabilities/">Capability sheets</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../packaging/">Packaging and containers</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../application-services/">Application services</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../application-services-verification/">Application service verification</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../flows/">Orchestrated flows</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../scenarios/">Scenario decisions</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../keycloak/">Keycloak integration</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../demonstrator-handoff/">Demonstrator UI and identity</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../identity-model/">Identity model</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../oauth2-provider/">Connector OAuth2 provider</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../connector/">Connector service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../token-store/">Token store</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../policy-hook/">Guard policy hook</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../tsa-policy/">TSA policy evaluation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../verification-service/">Verification service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../api-docs/">API documentation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../contracts/">Interface contracts</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../attested-channel/">Attested channel control</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../attestation-provisioning/">Attestation evidence provisioning</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../tspa-publish-api/">TRAIN trust-list publishing</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../train-dns/">TRAIN DNS zone</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">BDD acceptance</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../bdd/">Harness and pack</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../bdd-catalogue/">Catalogue</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidence-m3/">M3 evidence</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../ci-cd/">CI/CD</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../secrets/">Secrets</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../troubleshooting/">Troubleshooting</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../dependencies/">OSS dependencies</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../licenses/">Licenses</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../../specifications/">Specification changes</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Evidence</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidences/mesh-mode-upstream-state/">Mesh mode, upstream state: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidences/mesh-mode-upstream-state/upstream-state/">Mesh mode, upstream state: record</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidences/admission/zone-a-2026-11-21/">Admission pack: zone A, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidences/admission/ionos-2026-11-21/">Admission pack: IONOS, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidences/cmc-atls-channel-binding/">Attested channel binding: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../evidences/cmc-atls-channel-binding/session-loss/reconnect-findings/">Attested channel binding: session-loss findings</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Architecture decisions</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/decision-ledger/">Decision ledger</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/tdr-decisions/">TDR decisions ADR 001–006</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0001-service-mesh-mode-istio-ambient-with-cilium/">0001 Service mesh mode (superseded by 0009)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0002-gatekeeper-external-data-provider-for-cosign-verification/">0002 Gatekeeper external data provider</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0003-oauth2-authorisation-surface-in-the-go-connector/">0003 OAuth2 surface in the Go connector</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0004-openbao-as-x509-key-value-store/">0004 OpenBao as X.509 key-value store</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0005-three-cluster-reading-of-the-target-environment/">0005 Three-cluster target environment</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">0009 Service mesh mode (sidecar, supersedes 0001)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0008-envoy-ext-authz-as-the-guard-policy-hook/">0008 Guard policy hook</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0010-session-attestation-through-cmcd/">0010 Session attestation through cmcd</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0011-mock-tee-evidence-format-and-provisioning/">0011 Mock TEE evidence</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0014-ocm-wstack-packaged-by-the-demonstrator/">0014 OCM W-Stack packaged by the demonstrator</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0016-oauth2-library-behind-the-connector-provider-contract/">0016 OAuth2 library</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../../adr/0017-central-observability-backends/">0017 Central observability backends</a>
+                  </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="../..">FACIS Zero Trust Demonstrator</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href="../.." class="icon icon-home" aria-label="Docs"></a></li>
+          <li class="breadcrumb-item">Environments</li>
+      <li class="breadcrumb-item active">T-Systems OSC</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/edit/main/docs/environments/osc.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="t-systems-open-sovereign-cloud-zone-a-and-zone-b">T-Systems Open Sovereign Cloud — zone A and zone B<a class="headerlink" href="#t-systems-open-sovereign-cloud-zone-a-and-zone-b" title="Permanent link">&para;</a></h1>
+<p>The two demonstration zones. Zone A holds the participant backend that makes the call; zone B holds
+the protected resource it calls. Each is a separate cluster with its own workload identity,
+admission control and policy enforcement, and the interesting part of the demonstrator is what
+happens between them.</p>
+<p>The two clusters were provided on 9 October 2026 and the facts on this page were read off them on
+10 October 2026; the provider's Cilium was read again on 25 October 2026, after the provider moved it
+to 1.19.6 and to a VXLAN overlay on 21 October. Steps 1 to 4 have been run on both: the proof on
+every node has been run on the local kind cluster with the default kind zone file and on zone A and
+zone B with their zone files and the keep opt-in, the release <code>ztd-openbao</code> included, and every check
+passed; both zones are left installed on their interim trust domains (see
+<a href="#what-has-been-run">What has been run</a>).
+Steps 5 to 7 have not been run.</p>
+<h2 id="before-you-start">Before you start<a class="headerlink" href="#before-you-start" title="Permanent link">&para;</a></h2>
+<p>You need:</p>
+<ul>
+<li>a kubeconfig for each of the two clusters, with rights to create namespaces and cluster-scoped
+  resources. This guide uses the context names the delivered kubeconfigs carry: <code>zerotrust-a</code> for
+  zone A and <code>zerotrust-b</code> for zone B; the mesh-identity proof accepts those two names only;</li>
+<li>network reachability from both clusters to the registries the pinned images are pulled from;</li>
+<li>the zone files <code>deployment/helm/ztd/zones/zone-a.yaml</code> and <code>zone-b.yaml</code>. Their trust domains
+  are <strong>interim</strong>, <code>zone-a.trust.invalid</code> and <code>zone-b.trust.invalid</code>, until the DNS zone delegated
+  to the trust framework is named and the Technical Design Authority confirms the final names
+  <code>zone-a.&lt;zone&gt;</code> and <code>zone-b.&lt;zone&gt;</code>; a zone installed on an interim name is re-installed with the
+  final one (<a href="../../workload-identity/#the-trust-domain">Workload identity</a>);</li>
+<li>the DNS zone delegation for the trust framework in place before the trust-list steps (5 to 7),
+  which resolve the trust framework's records;</li>
+<li>Helm v4.3.0, the version the pipeline pins, kubectl, <code>jq</code>, <code>curl</code>, <code>openssl</code> and <code>python3</code> with
+  PyYAML (the zone installer and the proof), istioctl 1.31.1 and the <code>cilium</code> CLI;</li>
+<li>this repository checked out.</li>
+</ul>
+<p>Check the version first — everything below assumes 1.29 or later, and the mesh needs 1.33 or later:</p>
+<pre><code class="language-bash">kubectl --context zerotrust-a version -o json | jq -r '.serverVersion.gitVersion'   # v1.34.7
+</code></pre>
+<h2 id="1-cni-verify-the-providers-cilium">1. CNI: verify the provider's Cilium<a class="headerlink" href="#1-cni-verify-the-providers-cilium" title="Permanent link">&para;</a></h2>
+<p>Cilium on these clusters is installed and upgraded by the provider (Gardener). It is <strong>not</strong>
+installed by us and must not be re-installed, upgraded or reconfigured: the zone only verifies it.
+The Istio CNI plugin chains behind it, which needs <code>cni-exclusive=false</code>, and the provider already
+sets it. For each context:</p>
+<pre><code class="language-bash">kubectl --context zerotrust-a -n kube-system get ds cilium \
+  -o jsonpath='{.spec.template.spec.containers[0].image}{&quot;\n&quot;}'          # .../cilium:v1.19.6
+kubectl --context zerotrust-a -n kube-system get cm cilium-config \
+  -o jsonpath='{.data.cni-exclusive} {.data.bpf-lb-sock-hostns-only}{&quot;\n&quot;}'   # false true
+kubectl --context zerotrust-a -n kube-system get cm cilium-config \
+  -o jsonpath='{.data.routing-mode} {.data.tunnel-protocol} {.data.ipv4-native-routing-cidr}{&quot;\n&quot;}'   # tunnel vxlan
+kubectl --context zerotrust-a -n kube-system get ds cilium                 # 3 desired, 3 ready
+</code></pre>
+<p><strong>Verify:</strong> the image tag is <code>v1.19.6</code>, <code>cni-exclusive</code> is <code>false</code>, <code>bpf-lb-sock-hostns-only</code> is
+<code>true</code> (socket load-balancing stays in the host namespace, so the sidecars see service traffic),
+the routing mode is <code>tunnel</code> with the <code>vxlan</code> protocol and no native-routing range, and every Cilium
+pod is ready. In tunnel mode a pod's traffic to a pod on another node keeps the pod's address, so
+the destination sees the source pod and its identity, and the policies that admit pods by namespace
+or label match across nodes. In native routing with masquerading on, a node whose pod range lies
+outside <code>ipv4-native-routing-cidr</code> would reach the other nodes' pods with the node's address
+instead; the proof's routing check fails on that, naming the nodes. The proof reads the same values
+and checks at its end that the DaemonSet and its ConfigMap are unchanged by the run.</p>
+<p><strong>After a provider upgrade of Cilium.</strong> ADR-0001 and ADR-0009 require the CNI chaining order to be
+checked again after every Cilium upgrade. Nothing in the repository can observe or trigger the
+provider's upgrades here, so each zone file records the Cilium version the zone is verified against
+(<code>cni.cilium.version</code>, <code>1.19.6</code> in <code>zone-a.yaml</code> and <code>zone-b.yaml</code>), and the mesh identity proof
+(<code>scripts/verify-mesh-identity/verify.sh</code>, see <a href="#proving-steps-2-to-4-the-mesh-identity-proof">the mesh-identity proof</a>)
+compares it with the tag of the <code>cilium</code> DaemonSet's image in its preconditions: after a provider
+upgrade the proof's next run fails, naming the recorded and the running version. Then update
+<code>cni.cilium.version</code> in the zone file to the running version and re-run the proof: its section
+<code>default-deny-with-chained-cni</code> is the re-check, reading every node's CNI configuration through the
+Istio CNI agent and failing unless the Istio plugin comes after Cilium, with <code>cni-exclusive=false</code>.
+The upgrade itself is proven on kind by <code>scripts/verify-cni-chaining-upgrade/verify.sh</code>, from this
+zones' version to the repository's pin (<a href="../../ci-cd/#cilium-upgrades">CI/CD</a>). Here the upgrade is
+detected at the proof's next run, not at the moment it happens: a narrower reading of the ADRs'
+"after every Cilium upgrade", for the reason above.</p>
+<p>Facts read off both clusters on 10 October 2026:</p>
+<table>
+<thead>
+<tr>
+<th>Fact</th>
+<th>zone A (<code>zerotrust-a</code>) and zone B (<code>zerotrust-b</code>)</th>
+<th>Read with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Kubernetes</td>
+<td><code>v1.34.7</code></td>
+<td><code>kubectl version</code></td>
+</tr>
+<tr>
+<td>Nodes</td>
+<td>three workers, Garden Linux 2150.7.0, containerd 2.2.6, provider IDs <code>onmetal://</code></td>
+<td><code>kubectl get nodes -o wide</code></td>
+</tr>
+<tr>
+<td>Cilium (read on 25 October 2026)</td>
+<td>1.19.6, the provider's DaemonSet, <code>cni-exclusive=false</code>, <code>bpf-lb-sock-hostns-only=true</code>, kube-proxy replacement, <code>policy-cidr-match-mode=nodes</code>; tunnel routing (<code>routing-mode=tunnel</code>, <code>tunnel-protocol=vxlan</code>, no <code>ipv4-native-routing-cidr</code>), with iptables masquerading on (<code>enable-ipv4-masquerade=true</code>, <code>enable-bpf-masquerade=false</code>) for traffic that leaves the node outside the tunnel</td>
+<td><code>kubectl -n kube-system get ds cilium</code>, <code>get cm cilium-config</code>; <code>cilium-dbg status</code> in a Cilium pod (<code>Routing: Network: Tunnel [vxlan]</code>)</td>
+</tr>
+<tr>
+<td>StorageClass</td>
+<td><code>default</code> (the default class, <code>csi.onmetal.de</code>)</td>
+<td><code>kubectl get storageclass</code></td>
+</tr>
+<tr>
+<td>CoreDNS</td>
+<td>in <code>kube-system</code>, labelled <code>k8s-app=kube-dns</code> (the chart default), listening on 8053 behind the Service's port 53</td>
+<td><code>kubectl -n kube-system get svc kube-dns</code></td>
+</tr>
+<tr>
+<td>Pod mutation by the provider</td>
+<td><code>kubernetes-service-host.resources.gardener.cloud</code> sets <code>KUBERNETES_SERVICE_HOST</code> to the API server's public name in every new pod, except in namespaces labelled <code>apiserver-proxy.networking.gardener.cloud/inject: disable</code></td>
+<td><code>kubectl get mutatingwebhookconfiguration gardener-resource-manager-shoot</code></td>
+</tr>
+<tr>
+<td>API server</td>
+<td>outside the cluster, reached through the provider's <code>apiserver-proxy</code> pods; the <code>kubernetes</code> Service's endpoint port is 443</td>
+<td><code>kubectl get endpointslices -n default -l kubernetes.io/service-name=kubernetes</code></td>
+</tr>
+<tr>
+<td>inotify instances</td>
+<td>8192 on every node</td>
+<td>through each node's Cilium agent (below)</td>
+</tr>
+<tr>
+<td>Before the first install</td>
+<td>empty: no namespace beyond <code>default</code>, <code>kube-system</code>, <code>kube-public</code>, <code>kube-node-lease</code></td>
+<td><code>kubectl get ns</code></td>
+</tr>
+</tbody>
+</table>
+<p>The inotify instance limit is read on every node through its Cilium agent, read-only:</p>
+<pre><code class="language-bash">for p in $(kubectl --context zerotrust-a -n kube-system get pod -l k8s-app=cilium -o name); do
+  kubectl --context zerotrust-a -n kube-system exec &quot;$p&quot; -c cilium-agent -- cat /proc/sys/fs/inotify/max_user_instances
+done
+</code></pre>
+<h2 id="2-the-zone-layout">2. The zone layout<a class="headerlink" href="#2-the-zone-layout" title="Permanent link">&para;</a></h2>
+<p>Steps 2 to 4 and the secret store are one command. The zone installer installs the zone from its
+zone file as eight Helm releases, in this order, each through the deployment lifecycle step (<code>scripts/lifecycle.sh</code>: a
+server-side dry run, then <code>helm upgrade --install --wait</code> with rollback on failure), each waiting on
+the previous, and stops at the first release that fails, naming it:</p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Release</th>
+<th>Namespace</th>
+<th>Chart</th>
+<th>Step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>ztd</code></td>
+<td><code>ztd-system</code></td>
+<td><code>deployment/helm/ztd</code>, the umbrella</td>
+<td>2</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>spire-crds</code></td>
+<td><code>spire-system</code></td>
+<td><code>spire-crds</code> 0.6.1</td>
+<td>3</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>spire</code></td>
+<td><code>spire-system</code></td>
+<td><code>spire</code> 0.30.2 (SPIRE v1.15.3)</td>
+<td>3</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>istio-base</code></td>
+<td><code>istio-system</code></td>
+<td>Istio <code>base</code> 1.31.1</td>
+<td>4</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>istiod</code></td>
+<td><code>istio-system</code></td>
+<td>Istio <code>istiod</code> 1.31.1</td>
+<td>4</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>istio-cni</code></td>
+<td><code>istio-system</code></td>
+<td>Istio <code>cni</code> 1.31.1</td>
+<td>4</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>zone-policy</code></td>
+<td><code>istio-system</code></td>
+<td><code>deployment/helm/zone-policy</code></td>
+<td>3 and 4</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>ztd-openbao</code></td>
+<td><code>ztd-mgmt</code></td>
+<td><code>deployment/helm/ztd-openbao</code>, wrapping <code>openbao</code> 0.28.3 (OpenBao v2.5.4)</td>
+<td><a href="#the-secret-store">the secret store</a></td>
+</tr>
+</tbody>
+</table>
+<p>The zone files record each cluster: <code>deployment/helm/ztd/zones/zone-a.yaml</code> and <code>zone-b.yaml</code>
+(<code>zones/zone-a.example.yaml</code> shows each fact with the command that reads it). Each states:</p>
+<ul>
+<li><code>zone.name</code> <code>zone-a</code> or <code>zone-b</code>, <code>zone.kubernetesVersion: v1.34.7</code>, <code>zone.storageClass: default</code>,
+  <code>zone.loadBalancer.type: cloud</code> (the provider provisions LoadBalancer Services; nothing in the
+  zone exercises one yet);</li>
+<li><code>zone.trustDomain</code>: the zone's SPIFFE trust domain, a name under the DNS zone delegated to the
+  trust framework, one per zone, today the interim <code>zone-a.trust.invalid</code> / <code>zone-b.trust.invalid</code>.
+  It is fixed in the SPIRE root CA at install
+  (<a href="../../workload-identity/#the-trust-domain">Workload identity</a>); without it nothing renders;</li>
+<li><code>mesh.mode: sidecar</code>, <code>cni.cilium.enabled: true</code>, the control-plane namespaces <code>spire-system</code>
+  and <code>istio-system</code> in <code>planes.extra</code> with <code>mesh: false</code>, and the openings <code>meshControlPlane</code>,
+  <code>controlPlaneWebhooks</code> and <code>identityServer</code> enabled;</li>
+<li><code>networkPolicy.kubeApi</code> enabled with port 443 and no address: under Cilium the API lane and the
+  openings are entity policies, and no IP-based rule is written;</li>
+<li>the DNS bypass to CoreDNS (<code>k8s-app=kube-dns</code>, the chart default) on port <strong>8053</strong>, the port its
+  pods listen on behind the <code>kube-dns</code> Service's port 53 (a network policy matches the pod's port);</li>
+<li><code>planes.namespaceLabels</code> with <code>apiserver-proxy.networking.gardener.cloud/inject: disable</code> on every
+  namespace the umbrella creates. Without it the provider's webhook
+  <code>kubernetes-service-host.resources.gardener.cloud</code> sets <code>KUBERNETES_SERVICE_HOST</code> in every new pod
+  to the API server's public name, which Cilium sees as <code>world</code>: SPIRE and istiod could not reach
+  the API through the <code>kubeApi</code> lane, which admits the <code>kube-apiserver</code> entity only. With the label
+  the pods use the <code>kubernetes</code> Service, as on any other cluster.</li>
+</ul>
+<p>The releases after the umbrella read the zone facts they need from the umbrella's defaults with the
+zone file on top, so the management namespace (<code>ztd-mgmt</code>) and the Cilium switch reach <code>ztd-openbao</code>
+without the zone file repeating them; <code>zone.storageClass</code> it states.</p>
+<p>Then plan, and install:</p>
+<pre><code class="language-bash">ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a \
+  scripts/install-zone/install.sh plan
+ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a \
+  scripts/install-zone/install.sh install
+</code></pre>
+<p>(zone B: <code>zone-b.yaml</code> and <code>zerotrust-b</code>). The installer itself has no cluster guard; the
+mesh-identity proof below runs it behind an explicit opt-in.</p>
+<p>The installer exits 0 only when every release is deployed and every pod of the plane and
+control-plane namespaces is Ready; run again, it changes nothing. Its
+<a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/install-zone">README</a>
+lists the tools it needs.</p>
+<p>The first release, the umbrella, lays the zone down before any component is installed: the
+management and data-plane namespaces and the two control-plane namespaces, default-deny network
+policies in both directions, the declared openings, the allow-matrix lanes from the data plane
+into the management plane, and the hook-weight bands the jobs of the components plug into. It
+creates every namespace the later releases install into; they create none.</p>
+<p><strong>Verify:</strong> <code>ztd-mgmt</code> and <code>ztd-data</code> exist with their <code>ztd.facis.io/plane</code> label and the mesh
+label for the zone's mode, <code>spire-system</code> and <code>istio-system</code> with the plane label and without the
+mesh label, each holds a <code>default-deny</code> NetworkPolicy, and the release's post-install verification
+job completed; the release fails on its own if the layout is not what the chart declared. The
+design, the bands and the evidence script are in <a href="../../umbrella-chart/">Umbrella chart</a>.</p>
+<h2 id="3-workload-identity">3. Workload identity<a class="headerlink" href="#3-workload-identity" title="Permanent link">&para;</a></h2>
+<p>Releases 2 and 3 install SPIRE into <code>spire-system</code>, in this order: <code>spire-crds</code> (its CRDs), then
+<code>spire</code> (the server, the agents on every node, the SPIFFE CSI driver and the controller-manager), so
+that SVIDs reach workloads through a mounted volume rather than through a secret. Release 7,
+<code>zone-policy</code>, registers the workloads by
+selector: every pod with <code>spiffe.io/spire-managed-identity: "true"</code> in a plane namespace gets
+<code>spiffe://&lt;trust domain&gt;/ns/&lt;namespace&gt;/sa/&lt;service account&gt;</code>. The registration is a regular
+resource that the controller-manager reconciles into entries, never a hook job; the jobs that check
+the server, the trust bundle and the entries sit in the <code>identity</code> band of the hook-weight scheme
+and fail the release when identity is not there. The same release puts the mesh default deny in
+place, with one allow rule by SPIFFE identity per allow-matrix row and the denial log; the installer
+fills the rows from the zone values (<a href="../../workload-identity/#mesh-authorization">Mesh authorization</a>).
+Details: <a href="../../workload-identity/">Workload identity</a>.</p>
+<p>The zone facts this step needs, in the zone file <code>deployment/helm/ztd/zones/&lt;zone&gt;.yaml</code>:</p>
+<ul>
+<li><code>zone.trustDomain</code>: the zone's SPIFFE trust domain, a name under the DNS zone delegated to the
+  trust framework (interim <code>zone-a.trust.invalid</code> / <code>zone-b.trust.invalid</code> until the Technical Design
+  Authority confirms the final names), fixed in the SPIRE root CA at install;</li>
+<li><code>spire-system</code> in <code>planes.extra</code> with <code>mesh: false</code>, and the openings <code>identityServer</code> and
+  <code>controlPlaneWebhooks</code> enabled;</li>
+<li><code>networkPolicy.kubeApi</code> enabled with the API server's port, which the agents and the
+  controller-manager need.</li>
+</ul>
+<p>The same installer command as step 2 installs these releases, after <code>ztd</code>:</p>
+<pre><code class="language-bash">ZONE_VALUES=deployment/helm/ztd/zones/&lt;zone&gt;.yaml KUBE_CONTEXT=&lt;context&gt; \
+  scripts/install-zone/install.sh install
+</code></pre>
+<p><strong>Verify:</strong> the installer reports <code>spire-crds</code>, <code>spire</code> and <code>zone-policy</code> deployed (the identity checks passed);
+<code>kubectl -n spire-system exec spire-server-0 -c spire-server -- /opt/spire/bin/spire-server agent
+list</code> shows one attested agent per node that runs workloads; a labelled test pod receives, over the
+mounted socket, an SVID whose SPIFFE ID matches its service account
+(<a href="../../workload-identity/#checking-an-identity">Checking an identity</a>). The record of the mesh-identity
+proof now carries the registration inventory too (section 14, <code>registration-inventory</code>): every
+entry on the server next to the pod that holds it and its certificate in use, by SPIFFE ID
+(<a href="../../workload-identity/#declared-workloads-and-the-registration-inventory">declared workloads</a>).</p>
+<h2 id="4-mesh">4. Mesh<a class="headerlink" href="#4-mesh" title="Permanent link">&para;</a></h2>
+<p>Releases 4 to 6 install Istio in sidecar mode, with the default, unrevisioned istiod (sidecar under
+<a href="../../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a>, which superseded the ambient
+baseline of ADR-0001; ambient is the parked alternative) into <code>istio-system</code>: its CRDs, istiod, and
+the Istio CNI plugin chained behind Cilium. Sidecar mode is the only mode the installer installs:
+it refuses, before it renders or installs anything, a zone file whose <code>mesh.mode</code> is not <code>sidecar</code>
+(absent counts as sidecar) or whose <code>mesh.revision</code> is set, and names the setting. The plane namespaces already carry the matching label,
+<code>istio-injection=enabled</code>. Sidecars are injected as native sidecar containers, which is why the
+cluster's Kubernetes version is recorded in the zone file against that requirement. The sidecar
+takes its certificate and its trust bundle from the SPIRE agent over SDS, never from istiod, and
+release 7 makes mutual TLS <code>STRICT</code> mesh-wide, so a workload without a SPIRE entry has no mesh
+identity and no mesh connection. Exactly one component enforces L7 policy on any given traffic
+path — where the sidecar does it, Cilium is held to L3/L4 for that path, and the assignment is
+recorded in the mesh configuration.</p>
+<p><strong>Verify:</strong> every pod in a plane namespace carries the injected proxy as a native sidecar
+(<code>istio-proxy</code> among its init containers with <code>restartPolicy: Always</code>); <code>istioctl proxy-config
+secret &lt;pod&gt;</code> shows <code>default</code> and <code>ROOTCA</code> issued by the SPIRE CA; a request between two meshed
+workloads carries a SPIRE-issued identity. The mesh identity proof shows all of it, on kind and on
+these clusters: the next section.</p>
+<h3 id="the-secret-store">The secret store<a class="headerlink" href="#the-secret-store" title="Permanent link">&para;</a></h3>
+<p>Release 8, <code>ztd-openbao</code>, installs OpenBao into the management plane after <code>zone-policy</code>, so its
+server, its bootstrap Job and its verification hook are created with a sidecar, a SPIRE entry and an
+SVID (<a href="../../secrets/">Secrets</a>). The bootstrap initialises and unseals the server and keeps the unseal
+key in the Secret <code>ztd-openbao-bootstrap</code>; the verification hook fails the release unless the store is
+unsealed with KV version 2 and transit.</p>
+<p><strong>Verify:</strong> the installer reports <code>ztd-openbao</code> deployed (the verification hook passed);
+<code>kubectl -n ztd-mgmt logs job/ztd-verify-openbao -c verify</code> ends with <code>OpenBao verified</code>; the
+mesh-identity proof lists <code>ztd-mgmt/ztd-openbao-0</code> as a matched declared workload. After a restart
+the installer did not cause, the server is sealed until <code>scripts/secrets/unseal.sh</code> is run against
+the zone's cluster (the script uses the current kube context).</p>
+<p><strong>Placement.</strong> No release of the zone is held to a node: the OpenBao server and both of its jobs
+carry no node affinity or node selector, and the scheduler places them. The server's volume
+(StorageClass <code>default</code>, <code>csi.onmetal.de</code>, <code>WaitForFirstConsumer</code>) has no node affinity, and the
+three nodes of a zone share one availability zone, so a server that lands on another node finds its
+volume there.</p>
+<p>Earlier the zone files of zone A and zone B held the server and its jobs on istiod's node, a
+temporary pin set while the provider's pod network masqueraded pod traffic between nodes (a meshed
+pod on another node than istiod could not reach istiod on 15012 and stayed in <code>Init:1/2</code>). The pin
+went once the proof on every node had passed on both zones (26 October 2026, with the pin in place),
+and a zone file that still sets it is refused by the umbrella's schema. The zones as installed by
+those runs still carry it: their OpenBao pods stay on istiod's node until the zone is installed
+again. The next <code>scripts/install-zone/install.sh install</code> of a zone, an upgrade of the release,
+drops the placement: the server restarts wherever the scheduler places it, its volume attaches
+there, and the bootstrap unseals it with the stored key, so the store keeps its data. Only a proof
+run, whose clean slate uninstalls the zone, resets the store. Neither has been run on the zones
+since (<a href="#what-has-been-run">What has been run</a>).</p>
+<h3 id="observability">Observability<a class="headerlink" href="#observability" title="Permanent link">&para;</a></h3>
+<p>The zone runs collectors only; the backends are on the demonstrator cluster
+(<a href="../../adr/0017-central-observability-backends/">ADR-0017</a>). Two releases, last in the zone's order:</p>
+<ul>
+<li><code>otel-node</code>, the node collectors: a host-network DaemonSet in <code>ztd-otel-node</code> (no mesh) that reads
+  every pod's log lines from <code>/var/log/pods</code> (read-only) and scrapes its node's SPIRE agent on the
+  loopback. It is not pinned: it runs on every node the SPIRE agents run on, and a node that joins the
+  zone gets one without any change to the zone file. It reaches the demonstrator cluster from the
+  host.</li>
+<li><code>otel-gateway</code>, the zone gateway, in the management namespace, meshed: OTLP from the workloads and
+  the proxies, the SPIRE server and controller-manager scrapes, node readiness, the probe of the
+  revocation status list. It is not pinned: the scheduler places it, like every pod of the zone, and
+  the workloads and the proxies reach it under mTLS from any node.</li>
+</ul>
+<p>Both export to the demonstrator cluster's entry, whose address is a zone-file value
+(<code>telemetryExport.entry</code>): during the contingency period the public address of its <code>LoadBalancer</code>,
+reached over the zone's public egress; after the move, the CUG address. The zone's client certificate
+is copied in by the demonstrator side (<code>install.sh telemetry-client-certs</code>). Until the demonstrator
+role is installed, the entry's address and the status-list URL are empty in the zone files and the
+installer refuses these two releases; the zone's other releases are unaffected. The proof is
+<code>scripts/verify-observability/verify.sh</code> with <code>ZONE_CONTEXT</code> and <code>DEMONSTRATOR_CONTEXT</code>; its record
+names the transport in use.</p>
+<h2 id="proving-steps-2-to-4-the-mesh-identity-proof">Proving steps 2 to 4: the mesh-identity proof<a class="headerlink" href="#proving-steps-2-to-4-the-mesh-identity-proof" title="Permanent link">&para;</a></h2>
+<p><code>scripts/verify-mesh-identity/verify.sh</code> installs the zone from the empty cluster with the zone
+installer, twice, and proves every verification of steps 2 to 4 with stand-in pods: the SVID over
+the CSI socket, the proxy's certificate from SPIRE, the trust domain shared by SPIRE, the SVID and
+the mesh, the Istio plugin chained behind the provider's Cilium, the default deny with both
+control planes inside it, the server version against the native-sidecar floor, and the provider's
+CNI unchanged. It places a meshed stand-in on every node and shows each one Ready with a
+SPIRE-issued certificate, a call from every node to the next one across a node boundary, and the
+refused paths with the caller on another node than the peer; no pod is held to istiod's node. Its
+routing check fails the run when the pod network would masquerade pod traffic between nodes, and
+stops it among the preconditions, before anything is uninstalled or installed. It refuses these
+clusters unless the run is confirmed: the context is <code>zerotrust-a</code>
+or <code>zerotrust-b</code>, <code>ZTD_CONFIRM_CLUSTER</code> equals it, the API server host begins with
+<code>api.&lt;context&gt;.</code>, and every node is an <code>onmetal://</code> node named for that cluster
+(<a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/verify-mesh-identity">verify-mesh-identity</a>).</p>
+<p>Run and torn down, leaving the cluster as it was found (empty):</p>
+<pre><code class="language-bash">KUBE_CONTEXT=zerotrust-a ZTD_CONFIRM_CLUSTER=zerotrust-a \
+  ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml scripts/verify-mesh-identity/verify.sh
+</code></pre>
+<p>Run and left installed, when every check passed:</p>
+<pre><code class="language-bash">KUBE_CONTEXT=zerotrust-a ZTD_CONFIRM_CLUSTER=zerotrust-a ZTD_KEEP_ZONE=zerotrust-a \
+  ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml scripts/verify-mesh-identity/verify.sh
+</code></pre>
+<p>With <code>ZTD_KEEP_ZONE</code>, a run whose every check passed leaves the eight releases installed in
+<code>ztd-system</code>, <code>spire-system</code>, <code>istio-system</code> and <code>ztd-mgmt</code> with the two plane namespaces, removes its
+stand-in pods, and ends its evidence with "What remains installed": the releases <code>deployed</code>, the
+OpenBao server ready, the SPIRE
+server and controller-manager ready, one agent and one CSI driver pod ready per node, one attested
+agent per node, and the trust domain in use. A run that stops before its clean slate (a failed
+routing check, or an error or interrupt among the preconditions) uninstalls and installs nothing:
+the cluster is left as found, a zone it already runs included. Past the clean slate, a failed check
+or an interrupted run tears the zone down whatever the opt-in; without it the run always does. A kept zone runs on its <strong>interim trust
+domain</strong> until the re-install with the final name; it is not acceptance evidence until then. A
+re-run of the proof on a kept zone starts from its clean slate, which uninstalls the zone first
+(and so regenerates the SPIRE root CA and every SVID).</p>
+<p>SPIRE's metrics endpoints are exposed on fixed ports (the server and the agents on 9988, the
+agents' bound to the node's loopback; the controller-manager on 8082). The zone's telemetry releases
+scrape them (<a href="#observability">Observability</a>, below).</p>
+<p>Each run writes its record (<code>evidence.md</code>, <code>environment.json</code>) to a run directory outside the
+repository, <code>ZTD_EVIDENCE_DIR</code> when set, else a new directory under
+<code>${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-mesh-identity/&lt;context&gt;/</code>, and prints that
+directory as its last line; every IPv4 and IPv6 address of the cluster is written as <code>&lt;address&gt;</code> in it. The
+repository holds no record of a run: a record is proof of a state at a time and goes with the task
+that asked for it. What a run shows, section by section, is in
+<code>scripts/verify-mesh-identity/README.md</code>.</p>
+<h3 id="what-has-been-run">What has been run<a class="headerlink" href="#what-has-been-run" title="Permanent link">&para;</a></h3>
+<p>Both zones are <strong>left installed</strong> on their interim trust domains by the runs of the proof on every
+node below. The provider's Cilium routes in tunnel mode (VXLAN), read off both clusters on 25 October
+2026 and again by the routing check of those runs.</p>
+<p>The proof on every node, with none of its own pods pinned, has been run on the local kind cluster (two workers, a
+fresh cluster from <code>scripts/dev/kind-cilium-up.sh</code>) with the default kind zone file
+(<code>deployment/helm/ztd/ci/values.yaml</code>), and on 26 October 2026 on zone A and zone B (three nodes
+each) with <code>zones/zone-a.yaml</code> and <code>zones/zone-b.yaml</code> and the keep opt-in, each time with the eight
+releases, <code>ztd-openbao</code> included, from a clean tree, and every check passed. In each run the routing
+check passed in tunnel mode, the store's bootstrap reached <code>configured</code> and its verification hook
+passed, a meshed stand-in ran Ready on every node with a SPIRE-issued certificate, each node's
+stand-in called the next node's across the node boundary (three calls on each zone) with the
+caller's SPIFFE ID seen by the receiver and both proxies counting mutual TLS, and the cross-plane call
+and the unregistered workload's call were refused from a node other than the peer's. On both zones
+the OpenBao server and its jobs ran on istiod's node, where the zone files and the installer of that
+date still pinned them, and the record of what remains found the eight releases deployed and none of
+the proof's fixtures left; the zones were kept. A run on a zone resets its secret store: the clean
+slate uninstalls the zone, and the reinstall bootstraps a new, empty store. What a run shows, section
+by section, is in <code>scripts/verify-mesh-identity/README.md</code>.</p>
+<p>That pin has since been removed (<a href="#the-secret-store">the secret store</a>): no release of a zone is held
+to a node, and the proof checks on every cluster that no pod of <code>ztd-openbao</code> carries a node
+affinity. After the removal the proof was run again on a fresh kind cluster with the default kind
+zone file from a clean tree, and every check passed, that one included. Zone A and zone B have not been installed again since, so
+their OpenBao pods still run on istiod's node as those runs left them. An install of a zone frees
+them from istiod's node without resetting the store, and a proof run frees them and resets it; neither has
+been made yet. The proof's own placement is in the proof alone, and the charts
+and the policies carry none of it.</p>
+<p>The lanes admit no workload by address and are not widened to node addresses, which would admit
+every pod on every node (the one address the chart admits is the kubelet probe address of the parked
+ambient mode, rendered only in that mode). They need the pod network to keep a pod's address between
+nodes, as the tunnel does; should the provider's routing change to masquerade pod traffic between
+nodes, the proof's routing check fails and <a href="../../troubleshooting/">troubleshooting</a> gives the
+diagnosis. The re-install on the final trust-domain names is a run of its own.</p>
+<h2 id="5-admission-control">5. Admission control<a class="headerlink" href="#5-admission-control" title="Permanent link">&para;</a></h2>
+<p>OPA Gatekeeper is installed together with the signature-verification external-data provider. From
+this point an image whose Cosign signature does not verify against the client key material cannot
+start.</p>
+<p><strong>Verify:</strong> deploy an unsigned image and confirm it is refused, and that the refusal names the
+reason code rather than a generic admission error. A cluster where that image starts is not
+configured.</p>
+<p>The policy catalogue is then handed to the zone's Argo CD, which keeps it equal to Git from there on
+(<a href="../../deployment/argocd/README.md">deployment/argocd</a>). The two OSC clusters are Gardener shoots
+with Cilium, so the installer gets the Cilium lane to the API server and the namespace label that
+keeps the platform's API proxy out of it:</p>
+<pre><code class="language-bash">BIN=&lt;dir&gt; TRUST_REPOSITORY=&lt;the zone's trusted repository prefix&gt; CILIUM=1 \
+NAMESPACE_LABELS=apiserver-proxy.networking.gardener.cloud/inject=disable \
+scripts/argocd/install.sh
+</code></pre>
+<p><strong>Verify:</strong> the installer ends with every Application <code>Synced/Healthy</code> and one <code>argocd_app_info</code>
+series with <code>sync_status="Synced"</code> per Application; <code>scripts/argocd/drift-check.sh</code> then reports
+the seconds until a hand-edited constraint is put back.</p>
+<h2 id="6-the-demonstrator-workloads">6. The demonstrator workloads<a class="headerlink" href="#6-the-demonstrator-workloads" title="Permanent link">&para;</a></h2>
+<p>The demonstrator services install into the data plane as regular resources; the jobs they bring
+sit in the <code>workloads</code> band of the hook-weight scheme. A workload cannot become READY before its
+identity exists: its container does not start until the SPIFFE CSI driver has mounted the socket
+directory, and it holds no SVID until the agent answers on that socket with a matching
+registration.</p>
+<p><strong>Verify:</strong> the management and data-plane namespaces both reconcile, no pod is in <code>CrashLoopBackOff</code>,
+and the demonstrator UI answers.</p>
+<h2 id="7-the-trust-boundary-between-the-zones">7. The trust boundary between the zones<a class="headerlink" href="#7-the-trust-boundary-between-the-zones" title="Permanent link">&para;</a></h2>
+<p>With both zones up, the attested channel between them is exercised. Both ends present evidence of
+the software they are running, and that evidence is bound to the TLS connection it was presented on.</p>
+<p><strong>Verify:</strong> run the successful journey end to end from zone A, then the tampered-measurement
+journey, and confirm the second one aborts the handshake before any application traffic flows.</p>
+<h2 id="teardown">Teardown<a class="headerlink" href="#teardown" title="Permanent link">&para;</a></h2>
+<p>Components uninstall in the reverse order of their installation; the layout goes last. The
+installer does it for the eight releases, <code>ztd-openbao</code> first, which destroys the store (its volume
+and its bootstrap Secret go with the management namespace). Helm removes the SPIRE CRDs with
+<code>spire-crds</code>; Istio's <code>base</code> chart marks its CRDs to be kept by Helm, so the installer deletes the
+CRDs that release owned:</p>
+<pre><code class="language-bash">ZONE_VALUES=deployment/helm/ztd/zones/&lt;zone&gt;.yaml KUBE_CONTEXT=&lt;context&gt; \
+  scripts/install-zone/install.sh uninstall
+</code></pre>
+<p>The umbrella's release namespace <code>ztd-system</code> remains: the installer creates it before the first
+release and no release owns it. It holds nothing once the umbrella is uninstalled; delete it last
+(this is also how a zone kept by the proof is removed by hand; the proof's own teardown does both):</p>
+<pre><code class="language-bash">kubectl --context &lt;context&gt; delete namespace ztd-system
+</code></pre>
+<p><strong>Verify:</strong> no namespace, CRD or secret belonging to the demonstrator survives. This is asserted by
+an acceptance scenario, not by eye.</p>
+<h2 id="operations">Operations<a class="headerlink" href="#operations" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Logs, metrics and traces</strong> are collected in the zone by the OpenTelemetry Collector and sent to
+  the demonstrator cluster. Metrics and traces are read through the Prometheus and Jaeger interfaces;
+  the logs are written to one file per zone (<code>/var/lib/ztd-logs/&lt;zone&gt;.jsonl</code> on the volume
+  <code>otel-entry-logs</code>) and read from a pod that mounts the volume read-only
+  (<a href="../../troubleshooting/">Troubleshooting</a>). There is no Grafana and no log query service in this
+  deployment, and <a href="../../specifications/#readings-and-additions">why</a> is recorded.</li>
+<li><strong>A refusal is diagnosed by its reason code</strong>, not by grepping for stack traces — see
+  <a href="../../troubleshooting/">Troubleshooting</a>.</li>
+<li><strong>Certificate and key material</strong> lives in OpenBao and is never written into a chart value or a
+  container image.</li>
+</ul>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../" class="btn btn-neutral float-left" title="Overview"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../ionos/" class="btn btn-neutral float-right" title="IONOS Cloud">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Apache-2.0</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../ionos/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "../..";</script>
+    <script src="../../js/theme_extra.js"></script>
+    <script src="../../js/theme.js"></script>
+      <script src="../../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

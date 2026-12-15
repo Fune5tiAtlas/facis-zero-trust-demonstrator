@@ -1,0 +1,1199 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>Workload identity - FACIS Zero Trust Demonstrator</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Workload identity";
+        var mkdocs_page_input_path = "workload-identity.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> FACIS Zero Trust Demonstrator
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../features/">Features and journeys</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../architecture/">Architecture</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../usage/">Using the demonstrator</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../deployment/">Deployment</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../umbrella-chart/">Umbrella chart</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ocm-wallet/">OCM wallet</a>
+                </li>
+              </ul>
+              <ul class="current">
+                <li class="toctree-l1 current"><a class="reference internal current" href="#">Workload identity</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#the-identity-path">The identity path</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#where-the-control-planes-live">Where the control planes live</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-trust-domain">The trust domain</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#registration">Registration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#declared-workloads-and-the-registration-inventory">Declared workloads and the registration inventory</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-identity-band-checks">The identity-band checks</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#openings-under-the-default-deny">Openings under the default deny</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-sds-contract">The SDS contract</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-proxy">The proxy</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#the-capture-rule">The capture rule</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#mesh-authorization">Mesh authorization</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#telemetry">Telemetry</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#installing-it">Installing it</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#checking-an-identity">Checking an identity</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#what-a-run-of-the-proof-shows">What a run of the proof shows</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Environments</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/osc/">T-Systems OSC</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/ionos/">IONOS Cloud</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/application-workloads/">Application workloads</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/capabilities/">Capability sheets</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../packaging/">Packaging and containers</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services/">Application services</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services-verification/">Application service verification</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../flows/">Orchestrated flows</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../scenarios/">Scenario decisions</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../keycloak/">Keycloak integration</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../demonstrator-handoff/">Demonstrator UI and identity</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../identity-model/">Identity model</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../oauth2-provider/">Connector OAuth2 provider</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../connector/">Connector service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../token-store/">Token store</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../policy-hook/">Guard policy hook</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tsa-policy/">TSA policy evaluation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../verification-service/">Verification service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../api-docs/">API documentation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../contracts/">Interface contracts</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attested-channel/">Attested channel control</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attestation-provisioning/">Attestation evidence provisioning</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tspa-publish-api/">TRAIN trust-list publishing</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../train-dns/">TRAIN DNS zone</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">BDD acceptance</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd/">Harness and pack</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd-catalogue/">Catalogue</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidence-m3/">M3 evidence</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ci-cd/">CI/CD</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../secrets/">Secrets</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../dependencies/">OSS dependencies</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../licenses/">Licenses</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../specifications/">Specification changes</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Evidence</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/">Mesh mode, upstream state: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/upstream-state/">Mesh mode, upstream state: record</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/zone-a-2026-11-21/">Admission pack: zone A, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/ionos-2026-11-21/">Admission pack: IONOS, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/">Attested channel binding: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/session-loss/reconnect-findings/">Attested channel binding: session-loss findings</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Architecture decisions</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/decision-ledger/">Decision ledger</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/tdr-decisions/">TDR decisions ADR 001–006</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0001-service-mesh-mode-istio-ambient-with-cilium/">0001 Service mesh mode (superseded by 0009)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0002-gatekeeper-external-data-provider-for-cosign-verification/">0002 Gatekeeper external data provider</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0003-oauth2-authorisation-surface-in-the-go-connector/">0003 OAuth2 surface in the Go connector</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0004-openbao-as-x509-key-value-store/">0004 OpenBao as X.509 key-value store</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0005-three-cluster-reading-of-the-target-environment/">0005 Three-cluster target environment</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">0009 Service mesh mode (sidecar, supersedes 0001)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0008-envoy-ext-authz-as-the-guard-policy-hook/">0008 Guard policy hook</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0010-session-attestation-through-cmcd/">0010 Session attestation through cmcd</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0011-mock-tee-evidence-format-and-provisioning/">0011 Mock TEE evidence</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0014-ocm-wstack-packaged-by-the-demonstrator/">0014 OCM W-Stack packaged by the demonstrator</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0016-oauth2-library-behind-the-connector-provider-contract/">0016 OAuth2 library</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0017-central-observability-backends/">0017 Central observability backends</a>
+                  </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">FACIS Zero Trust Demonstrator</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+      <li class="breadcrumb-item active">Workload identity</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/edit/main/docs/workload-identity.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="workload-identity">Workload identity<a class="headerlink" href="#workload-identity" title="Permanent link">&para;</a></h1>
+<p>Every workload of a zone proves who it is with an X.509 SVID that SPIRE issues, and the service
+mesh uses that SVID, and nothing else, for its mutual TLS. This page describes the identity path as
+the repository installs it: where its parts live and why, how the zone's trust domain is named, how
+a workload is registered, which network openings the two control planes need under the default
+deny, the contract between the SPIRE agent and the mesh proxy, and how to check on a live cluster
+that an identity is SPIRE's. <a href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a>
+records why the mesh runs in sidecar mode; <code>scripts/verify-mesh-identity/verify.sh</code> is the executed
+proof, on the kind cluster or a participant cluster, and <code>scripts/verify-mesh-identity/README.md</code> says what a run
+shows.</p>
+<h2 id="the-identity-path">The identity path<a class="headerlink" href="#the-identity-path" title="Permanent link">&para;</a></h2>
+<pre><code>SPIRE server ◄── agent (DaemonSet, host network) ──► kubelet (localhost): attests the pod
+(spire-system)        │ Workload API socket
+     ▲                ▼
+     │      SPIFFE CSI driver ── read-only volume csi.spiffe.io ──► istio-proxy of the pod
+controller-manager                                                 (native sidecar)
+  reconciles the ClusterSPIFFEID                                   │ SDS: &quot;default&quot;, &quot;ROOTCA&quot;
+  into entries on the server                                       ▼
+                                                     mesh mTLS with the SPIRE SVID, STRICT
+istiod (istio-system): configuration (xDS) and injection only, never a workload certificate
+</code></pre>
+<ol>
+<li>A pod that carries <code>spiffe.io/spire-managed-identity: "true"</code> in a plane namespace is selected by
+   the zone's <code>ClusterSPIFFEID</code>; the SPIRE controller-manager writes a registration entry for it on
+   the SPIRE server.</li>
+<li>The injected proxy mounts the SPIFFE CSI driver's volume, which carries the SPIRE agent's
+   Workload API socket. The agent attests the calling pod through the kubelet and, when an entry
+   matches, serves its SVID and the trust bundle over the Envoy SDS API.</li>
+<li>The proxy uses that certificate for every mesh connection. The mesh-wide <code>PeerAuthentication</code>
+   is <code>STRICT</code>, so a proxy without a certificate can neither reach a peer nor be reached.</li>
+</ol>
+<h2 id="where-the-control-planes-live">Where the control planes live<a class="headerlink" href="#where-the-control-planes-live" title="Permanent link">&para;</a></h2>
+<p>Both control planes are management-plane namespaces of the umbrella chart, created through
+<code>planes.extra</code> with <code>mesh: false</code>: <code>spire-system</code> holds the SPIRE server, the controller-manager,
+the agents and the CSI driver; <code>istio-system</code> holds istiod and the Istio CNI node agent. They get
+the plane label, the default deny and the baseline lanes, and no injection label, so no SPIRE or
+mesh control-plane pod receives a sidecar; the umbrella's verification job fails the release if
+either carries one.</p>
+<p>The reason is the test the <a href="../architecture/">architecture</a> uses for the management plane: whether
+reaching a component grants the ability to alter what the system runs, trusts or holds. The SPIRE
+server issues every identity of the zone, and istiod pushes the configuration of every proxy; both
+pass that test. A separate namespace for each keeps the openings each one needs (below) scoped to
+it, instead of applying them to every management component in <code>ztd-mgmt</code>. <code>istio-system</code> keeps its
+name because Istio's mesh root namespace, and with it the mesh-wide <code>PeerAuthentication</code>, lives
+there by convention.</p>
+<h2 id="the-trust-domain">The trust domain<a class="headerlink" href="#the-trust-domain" title="Permanent link">&para;</a></h2>
+<p>Each zone is its own SPIFFE trust domain; zones never federate. The <strong>trust domain of a zone is a
+name under the DNS zone delegated to the trust framework, one per zone</strong> (<code>zone-a.&lt;zone&gt;</code>,
+<code>zone-b.&lt;zone&gt;</code>): the delegated zone is the one the trust framework already requires as a
+precondition, in which the trust-list pointers and the connector's <code>did:web</code> identifier are
+published. One delegation, one owner, no second delegation requested for the trust domains. The
+trust domain itself is never resolved; only the trust framework's records are.</p>
+<table>
+<thead>
+<tr>
+<th>Zone</th>
+<th><code>zone.trustDomain</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>kind (local proof)</td>
+<td><code>kind.facis-ztd.local</code>, the local fixture zone the trust-list verification uses; a <code>.local</code> name is acceptable here and nowhere else</td>
+</tr>
+<tr>
+<td>zone A, zone B (final)</td>
+<td><code>zone-a.&lt;zone&gt;</code> and <code>zone-b.&lt;zone&gt;</code>, where <code>&lt;zone&gt;</code> is the delegated trust-framework zone; recorded in the zone files once the zone is named and the Technical Design Authority confirms the names</td>
+</tr>
+<tr>
+<td>zone A, zone B (interim)</td>
+<td><code>zone-a.trust.invalid</code> and <code>zone-b.trust.invalid</code>, in <code>zones/zone-a.yaml</code> and <code>zones/zone-b.yaml</code> until then, so that SPIRE and the mesh can be installed and proven on the participant clusters before the delegation lands. <code>.invalid</code> is reserved and can never resolve or be delegated, so an interim name is never taken for a real one. A zone installed on an interim name is re-installed with the final one, and is not acceptance evidence until then</td>
+</tr>
+<tr>
+<td>IONOS</td>
+<td>none: <code>mesh.mode: none</code>, no identity path</td>
+</tr>
+</tbody>
+</table>
+<p><code>zone.trustDomain</code> is a zone fact with no default; the umbrella's schema requires it wherever
+<code>mesh.mode</code> is not <code>none</code>. The zone installer passes the same value to SPIRE
+(<code>global.spire.trustDomain</code>) and to the mesh (<code>meshConfig.trustDomain</code>), so the three cannot
+disagree; a mismatch would otherwise fail only at the first mTLS handshake. <strong>The name is fixed at
+install:</strong> it is baked into the SPIRE server's root CA, so changing it means reinstalling SPIRE and
+reissuing every identity. That is why a zone installed on an interim name is re-installed (a new
+SPIRE CA, new SVIDs) when the final name is confirmed. The <code>spiffe://zone-a…</code> examples in the attested
+channel documentation and in test fixtures are illustrative.</p>
+<h2 id="registration">Registration<a class="headerlink" href="#registration" title="Permanent link">&para;</a></h2>
+<p>The <code>zone-policy</code> chart renders one <code>ClusterSPIFFEID</code>, <code>plane-workloads</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Field</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SPIFFE ID</td>
+<td><code>spiffe://&lt;trust domain&gt;/ns/&lt;namespace&gt;/sa/&lt;service account&gt;</code></td>
+</tr>
+<tr>
+<td>pod selector</td>
+<td><code>spiffe.io/spire-managed-identity: "true"</code></td>
+</tr>
+<tr>
+<td>namespace selector</td>
+<td>the umbrella's plane label <code>ztd.facis.io/plane</code> exists</td>
+</tr>
+</tbody>
+</table>
+<p>The label, not the namespace alone, is the switch: a pod without it gets no entry, no SVID and,
+under STRICT, no mesh connection, even in a meshed plane namespace. The demonstrator workloads'
+charts set the label on their pods. The registration is a regular resource that the
+controller-manager reconciles, never a hook job: a workload waiting for an entry that a hook
+creates would make <code>helm install --wait</code> time out (<a href="../umbrella-chart/#the-hook-weight-scheme">umbrella chart</a>).
+The SPIRE chart's own registrations (one of which would give every pod an identity) are switched
+off in its values file. No registration exists for an ingress gateway, because none is installed:
+the edge of the demonstrator is the Zero Trust Connector.</p>
+<h3 id="declared-workloads-and-the-registration-inventory">Declared workloads and the registration inventory<a class="headerlink" href="#declared-workloads-and-the-registration-inventory" title="Permanent link">&para;</a></h3>
+<p>A <strong>declared workload</strong> is a workload that holds a SPIFFE certificate and runs in a plane namespace
+(one with the label <code>ztd.facis.io/plane</code>). The <strong>registration inventory</strong> is the set of
+registration entries on the SPIRE server. Nothing is declared by a written list or by what the
+charts render: the declaration is the identity itself, where the registration rule allows it, and
+both sides are read from the live zone, by SPIFFE ID.</p>
+<p>The section <code>registration-inventory</code> of the proof (section 14 of a record, see
+<a href="#what-a-run-of-the-proof-shows">what a run of the proof shows</a>) compares the two in both
+directions. It reads the entries once (<code>spire-server entry show</code>), then the pods once: every pod of
+a plane namespace, and every pod of any other namespace that has an <code>istio-proxy</code> container or a
+<code>csi.spiffe.io</code> volume, so that a certificate outside a plane cannot hide. The certificate in use is
+read from a meshed pod's proxy (<code>istioctl proxy-config secret</code>, its <code>default</code> secret) and from an
+unmeshed pod's Workload API client over the mounted socket (<code>spire-agent api fetch x509</code>). A reader
+that ran and failed (the read errors or times out) is a failed check of its own, never taken for a
+pod without a certificate, unless the pod, looked up again by name and uid, no longer exists: it
+was deleted after the listing, and its entry reads "without a certificate in use, the pod is gone";
+a pod that is terminating with the reader's container stopped since is recorded as not running. A
+reader whose container is not running reads nothing, as nothing is in use; a terminating pod is
+read like any other while its reader runs, since its containers keep running through the grace
+period. No value a pod's author chooses, such as a mount path, can shift which pod or reader a
+read is recorded against. There is no floor on how many entries are matched: a zone whose entries nothing holds, or that
+has none, passes. Each
+entry is set next to the pod its <code>k8s:pod-uid</code> selector names and the certificate read from that
+pod, with one outcome:</p>
+<table>
+<thead>
+<tr>
+<th>Outcome</th>
+<th>Condition</th>
+<th>Fails the run</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>matched</td>
+<td>the pod runs in a plane namespace with the identity label, and its certificate in use carries the entry's SPIFFE ID and chains to the SPIRE CA</td>
+<td>no</td>
+</tr>
+<tr>
+<td>entry without a certificate in use</td>
+<td>the pod is gone (also when it was deleted between the listing and its read, checked by name and uid), or runs without a certificate the proof can read (its proxy or client answers that it holds none or is not running, or it has neither: not observable from outside)</td>
+<td>no; the record names the reason (a read that failed is its own failed check)</td>
+</tr>
+<tr>
+<td>entry outside a plane namespace</td>
+<td>the entry's namespace carries no plane label</td>
+<td>yes</td>
+</tr>
+<tr>
+<td>entry not created by the registration rule</td>
+<td>no <code>k8s:pod-uid</code> selector or a selector the rule does not write, a field the rule leaves unset (admin, downstream, DNS names, federation, hint, store, TTLs, expiry), a pod without the identity label, a parent other than the SPIRE agent of the pod's node, a SPIFFE ID other than <code>/ns/&lt;namespace&gt;/sa/&lt;service account&gt;</code> of that pod, or a namespace that cannot be told (no pod, no <code>k8s:ns</code> selector, an ID not of the template's shape)</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>Then, the other way round, every certificate read from the pods: a <strong>certificate without an
+entry</strong> (no entry of its own pod lists its SPIFFE ID), a <strong>certificate outside a plane namespace</strong>,
+or one that does not chain to the SPIRE CA fails the run, with its issuer printed. Two pods that
+share a service account share a SPIFFE ID but have an entry each, so a certificate is matched to
+the entry of its own pod, not to any entry with the same ID. Last, the record lists the <strong>plane pods
+without an identity</strong>: every pod of a plane namespace from which no certificate was read, with its
+labels, so that the record says in one place which plane workloads are outside the mesh (the
+control planes' own pods, in the namespaces without the injection label, on one line). That list
+fails nothing; STRICT and the admission policy own it. The secret store is a declared workload: the
+release <code>ztd-openbao</code> is installed after <code>zone-policy</code>, so its server pod <code>ztd-mgmt/ztd-openbao-0</code>
+carries the identity label and a proxy from its first start, and the record lists it as matched with
+its SPIFFE ID (<code>…/ns/ztd-mgmt/sa/ztd-openbao</code>); two checks fail the run if it is not matched or if
+any pod of that release is a plane pod without an identity. Its finished job pods (bootstrap,
+verification) are gone to the reader, their entries ones without a certificate in use.</p>
+<p><strong>Provenance.</strong> An entry was created by the registration rule when its selector is the
+<code>k8s:pod-uid</code> of a pod of a plane namespace that carries the identity label, its parent is the
+SPIRE agent of the node that pod runs on (<code>/spire/agent/k8s_psat/&lt;cluster&gt;/&lt;node uid&gt;</code>), and its
+SPIFFE ID is the rule's template for that pod's namespace and service account. The
+controller-manager writes exactly that shape: one <code>k8s:pod-uid</code> selector per entry, no <code>k8s:ns</code> or
+<code>k8s:sa</code> (a <code>k8s:ns</code> or <code>k8s:sa</code> selector that names another namespace or service account than the
+pod's is reported), and none of the fields the <code>ClusterSPIFFEID</code> of <code>zone-policy</code> leaves unset:
+<code>admin</code>, <code>downstream</code>, <code>dns_names</code>, <code>federates_with</code>, <code>hint</code>, <code>store_svid</code>, the X.509 and JWT TTLs
+and <code>expires_at</code>. An entry that sets one of them, a downstream or admin entry above all, is
+reported whatever its selectors and ID; a change to the <code>ClusterSPIFFEID</code> that sets one changes
+this rule with it. An entry whose pod is gone is still checked for the template's shape of its
+ID and for a parent that is the SPIRE agent of a node of the cluster. A <code>spire-server entry create</code> by hand that matched it
+would be indistinguishable and harmless; any other hand-made entry is reported and fails the run.
+Entries are never created by hand: a missing one is a missing label.</p>
+<p>The proof's own pods (the label <code>app.kubernetes.io/part-of: verify-mesh-identity</code> that every fixture
+carries, or a pod of <code>fixtures/stand-ins.yaml</code>) appear as matched and are marked <code>fixture</code>; on a participant zone kept after the run, the record of what
+remains shows no stand-in entry and no stand-in certificate.</p>
+<h2 id="the-identity-band-checks">The identity-band checks<a class="headerlink" href="#the-identity-band-checks" title="Permanent link">&para;</a></h2>
+<p><code>zone-policy</code> carries three post-install and post-upgrade Jobs in the <code>identity</code> band of the
+hook-weight scheme (through a copy of the umbrella's hook helper). They only read, through the
+Kubernetes API, and a failure fails the release:</p>
+<table>
+<thead>
+<tr>
+<th>Job</th>
+<th>Weight</th>
+<th>Asserts</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>server-healthy</code></td>
+<td>20</td>
+<td>the SPIRE server's StatefulSet is Ready (its readiness probe is the server's health endpoint) and every agent is Ready</td>
+</tr>
+<tr>
+<td><code>trust-bundle-published</code></td>
+<td>25</td>
+<td>the server has published its trust bundle (<code>spire-bundle</code>), and the controller-manager and the mesh both run with the zone's trust domain</td>
+</tr>
+<tr>
+<td><code>registrations-reconciled</code></td>
+<td>30</td>
+<td>the controller-manager has reconciled the <code>ClusterSPIFFEID</code> with no entry or render failure, and every labelled pod of the plane namespaces past Pending (running, or finished, as a completed job's pod is) is selected, so its entry exists on the server</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What the Jobs read.</strong> The Jobs hold no SPIRE credential and never call the SPIRE server, so they
+read Kubernetes objects that stand for the server's state: <code>server-healthy</code> reads the readiness of
+the server's StatefulSet, which the server's own health endpoint drives through the readiness
+probe, not the endpoint itself; <code>registrations-reconciled</code> reads the counters the controller-manager
+writes into the <code>ClusterSPIFFEID</code> status after it has set the entries on the server, not the entries
+themselves. On a zone with no labelled pod past Pending (a fresh install, before any workload),
+<code>registrations-reconciled</code> has nothing to compare and passes on the absence of failures alone. The
+entries themselves are read on the server by each run of the mesh identity proof
+(<code>spire-server entry show</code>, in the record a run writes; see <code>scripts/verify-mesh-identity/README.md</code>).</p>
+<h2 id="openings-under-the-default-deny">Openings under the default deny<a class="headerlink" href="#openings-under-the-default-deny" title="Permanent link">&para;</a></h2>
+<p>The control planes sit under the same default deny as every plane namespace. These openings are
+added, each only when the zone file enables it, and nothing else opens toward <code>spire-system</code> or
+<code>istio-system</code>. They are declared openings of the network baseline, entries of the
+cluster-administration class of the connector bypass list, listed beside the DNS bypass in the
+<a href="../architecture/#declared-openings-of-the-network-baseline">architecture</a>; they are not rows of the
+allow matrix. The first is the one whose source is pods — every pod of every plane namespace with
+the mesh label, <code>ztd-mgmt</code> among them — and so a path from the data plane into the management
+plane the allow matrix does not yet dispose; the architecture declares it and what is left to a
+follow-up.</p>
+<table>
+<thead>
+<tr>
+<th>Opening</th>
+<th>Source</th>
+<th>Destination</th>
+<th>Port</th>
+<th>Rendered as</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>meshControlPlane</code></td>
+<td>every pod of a plane namespace with the mesh label</td>
+<td>istiod</td>
+<td>15012 (xDS)</td>
+<td><code>NetworkPolicy</code> egress in each meshed namespace, ingress in <code>istio-system</code></td>
+</tr>
+<tr>
+<td><code>controlPlaneWebhooks</code></td>
+<td>the API server: entities <code>kube-apiserver</code>, <code>host</code>, <code>remote-node</code>; where the zone names it, the provider's pod that relays the API server's calls (<code>fromEndpoints</code>; Gardener's <code>vpn-shoot</code> on zone A and zone B)</td>
+<td>istiod's webhook; the controller-manager's webhook (in the SPIRE server pod)</td>
+<td>15017; 9443</td>
+<td><code>CiliumNetworkPolicy</code> ingress in <code>istio-system</code> and <code>spire-system</code></td>
+</tr>
+<tr>
+<td><code>identityServer</code></td>
+<td>the SPIRE agents on the host network: entities <code>host</code>, <code>remote-node</code></td>
+<td>the SPIRE server</td>
+<td>8081</td>
+<td><code>CiliumNetworkPolicy</code> ingress in <code>spire-system</code></td>
+</tr>
+<tr>
+<td><code>kubeApi</code></td>
+<td>every pod of a management-plane namespace</td>
+<td>the API server: entity <code>kube-apiserver</code></td>
+<td>the API server's port (6443 on kind)</td>
+<td><code>CiliumNetworkPolicy</code> egress; required wherever <code>mesh.mode</code> is not <code>none</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong>Why by entity.</strong> The API server and the host-networked agents are not pods, so a Kubernetes
+<code>NetworkPolicy</code> cannot name them: a <code>podSelector</code> does not match them, and an <code>ipBlock</code> matches
+node addresses under Cilium only with <code>policy-cidr-match-mode=nodes</code>, a cluster setting the client
+clusters may not offer. Cilium names them as identities (entities). The proof showed one more fact:
+a self-hosted API server runs on the host network of a control-plane node, and its calls into a pod
+on another node arrive with that node's identity (<code>remote-node</code>; <code>host</code> on its own node), not as
+<code>kube-apiserver</code>, which matches only the API server's own address. The webhook opening therefore
+names the three entities, on the webhook port of the webhook pod only. The price is that any
+host-networked endpoint of any node may open a connection to those two ports; every other port of
+both control planes stays closed. A zone whose API server is managed outside its nodes can narrow
+<code>networkPolicy.controlPlaneWebhooks.fromEntities</code> to <code>[kube-apiserver]</code> in its zone file. The
+participant clusters of zone A and zone B (Gardener) showed the other case: the API server runs
+outside the cluster and reaches in-cluster webhooks through the provider's <code>vpn-shoot</code> pod in
+<code>kube-system</code>, which is not on the host network. On the provider's VXLAN tunnel its call arrives
+as the <code>vpn-shoot</code> pod, also from another node: read with Hubble on both zones on 26 October 2026,
+with istiod and the SPIRE server on a node other than <code>vpn-shoot</code>'s, every call to the two webhook
+ports carried that pod's identity, none <code>remote-node</code> or <code>host</code> (a call from the webhook pod's own
+node was not read then). Under the earlier masquerading native routing a call from another node
+arrived as that node, and one from the webhook pod's own node as the <code>vpn-shoot</code> pod. No entity
+names that pod, so without an opening for it the webhook times out. Their zone files therefore add <code>networkPolicy.controlPlaneWebhooks.fromEndpoints</code>
+with that pod's namespace and labels (<code>app: vpn-shoot</code>, <code>type: tunnel</code>): the same two webhook
+ports, opened to that one pod by identity; no workload lane admits a pod by address, and the lanes
+are not widened to node addresses (the one address the chart admits is the kubelet probe address
+of the parked ambient mode, rendered only in that mode). Every Cilium rule sets
+<code>enableDefaultDeny</code> false: it adds its lane and leaves the deny to the baseline's <code>default-deny</code>.</p>
+<p><strong>Nothing else.</strong> The sidecar reaches its agent over the mounted socket and the agent reaches the
+kubelet over the host's loopback (the chart's <code>hostNetwork: auto</code> with <code>kubeletAddress.mode: auto</code>),
+so neither needs an opening. A stand-in pod in a plane namespace reaches neither control plane on
+any port but istiod's xDS port.</p>
+<p><strong>Another CNI.</strong> With a mesh and without Cilium (<code>cni.cilium.enabled: false</code>) the umbrella refuses
+to render: the control planes cannot be opened under the default deny. A zone on another CNI needs
+a declared derogation of the preferred stack, written with the client before the zone is
+installed, with its own way of expressing these openings.</p>
+<h2 id="the-sds-contract">The SDS contract<a class="headerlink" href="#the-sds-contract" title="Permanent link">&para;</a></h2>
+<p>Istio's proxy asks the agent's SDS endpoint for fixed resource names: <code>default</code> for its workload
+certificate and <code>ROOTCA</code> for its validation context. The agent's own defaults serve its own bundle
+under <code>ROOTCA</code> and every bundle, federated ones included, under <code>ALL</code>. The <code>spire</code> release's values
+file fixes the names as the contract with the mesh, so that every bundle is served under the name
+the proxy asks for and federation would later change nothing:</p>
+<table>
+<thead>
+<tr>
+<th>Agent value</th>
+<th>Set to</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>spire-agent.sds.enabled</code></td>
+<td><code>true</code></td>
+<td>the SDS endpoint is off by default</td>
+</tr>
+<tr>
+<td><code>defaultSVIDName</code></td>
+<td><code>default</code></td>
+<td>the name the proxy asks for its workload certificate</td>
+</tr>
+<tr>
+<td><code>defaultAllBundlesName</code></td>
+<td><code>ROOTCA</code></td>
+<td>the name the proxy asks for its validation context; served with every bundle, so federation later changes nothing</td>
+</tr>
+<tr>
+<td><code>defaultBundleName</code></td>
+<td><code>null</code> (the string)</td>
+<td>disables the own-bundle resource, which defaults to <code>ROOTCA</code>, so that no two resources answer one name</td>
+</tr>
+</tbody>
+</table>
+<p><strong>What a wrong name produces.</strong> If the agent serves nothing under <code>ROOTCA</code> (the name changed on
+either side), the proxy holds an SVID and no root bundle, and every handshake fails
+certificate validation, a failure that looks like a trust-domain or namespace mistake. If it served
+nothing under <code>default</code>, the proxy would hold no certificate at all and never become ready.
+<code>istioctl proxy-config secret &lt;pod&gt;</code> shows either at once: both <code>default</code> and <code>ROOTCA</code> must be
+<code>ACTIVE</code> (see <a href="../troubleshooting/">Troubleshooting</a>). The proof reads the root bundle back from the
+proxy, so a missing bundle cannot pass unnoticed.</p>
+<h2 id="the-proxy">The proxy<a class="headerlink" href="#the-proxy" title="Permanent link">&para;</a></h2>
+<p>The <code>istiod</code> release configures the mesh for SPIRE:</p>
+<ul>
+<li><strong>SPIRE as the only certificate source.</strong> The <code>spire</code> injection template, added to the default
+  templates mesh-wide rather than chosen per pod (so a workload does not leave it out by leaving out
+  an annotation), turns the proxy's <code>workload-socket</code> volume into the CSI driver's read-only volume
+  at <code>/var/run/secrets/workload-spiffe-uds</code>. When the proxy finds the agent's socket there, it takes its
+  certificate (<code>default</code>) and its trust bundle (<code>ROOTCA</code>) over SDS and never asks istiod's CA.</li>
+<li><strong>No mesh proxy without the socket in a plane namespace.</strong> istiod's CA cannot be switched off: it
+  also signs istiod's own serving certificates (xDS on 15012, the webhooks on 15017), and with
+  <code>ENABLE_CA_SERVER=false</code> istiod starts without them and its webhooks fail. A pod that named its
+  own injection templates (<code>inject.istio.io/templates: sidecar</code>), overrode the <code>istio-proxy</code>
+  container, or ran Istio's agent itself (the <code>proxyv2</code> image, <code>proxy sidecar</code>) under another
+  container name with its own <code>istio-token</code> volume would get an agent without the socket, and that
+  agent would take a certificate from istiod's CA. The <code>zone-policy</code> release therefore installs the
+  admission policy <code>proxy-takes-spire-socket</code>: in every namespace with the plane label, a pod may
+  not carry <code>inject.istio.io/templates</code>, and every mesh proxy of a pod must mount the
+  <code>csi.spiffe.io</code> volume at <code>/var/run/secrets/workload-spiffe-uds</code>. A mesh proxy is any container,
+  init container or ephemeral container named <code>istio-proxy</code>, running the <code>proxyv2</code> image (any
+  registry or tag), or naming <code>pilot-agent</code> in its command or arguments; the injector's
+  <code>istio-validation</code> init container, which only checks the traffic redirection, is exempt. Pod
+  creation, pod updates and ephemeral containers are all checked.</li>
+<li><strong>What the policy does not cover, and why it holds anyway.</strong> Outside the plane namespaces the
+  policy does not apply, and istiod still injects a pod labelled <code>sidecar.istio.io/inject: "true"</code>
+  there with the templates it names, but such a proxy cannot reach istiod's CA: the
+  <code>meshControlPlane</code> opening admits the plane namespaces only. Inside a plane namespace, a program
+  that bears none of the policy's marks (Istio's agent copied into another image under another
+  name, or any other client of the CA API) can still call istiod's CA on 15012 with its pod's
+  service-account token and obtain a certificate under istiod's root. No peer trusts that root:
+  every proxy's <code>ROOTCA</code> is SPIRE's bundle only, so such a certificate opens no mesh connection.
+  The proof shows it: a certificate signed with istiod's CA key for an enrolled pod's own SPIFFE
+  ID is refused by a meshed peer, while that pod's SPIRE SVID is accepted (check
+  <code>mesh-identity-issued-by-spire</code> of the proof, <code>scripts/verify-mesh-identity/README.md</code>). Closing the CA itself needs istiod's serving
+  certificates from another issuer, left to a later change.</li>
+<li><strong>STRICT.</strong> The mesh-wide <code>PeerAuthentication</code> <code>default</code> in <code>istio-system</code> is <code>STRICT</code>. A workload
+  without an entry gets no certificate, so its proxy never becomes ready and, being a native
+  sidecar, holds the application container back; any plaintext connection from its network
+  namespace is refused by the peer. In the default permissive mode a peer would accept plaintext.
+  A future plaintext exception is a namespaced <code>PeerAuthentication</code>, recorded per path. Mesh mTLS
+  runs at TLS 1.3 at least (<code>meshConfig.meshMTLS.minProtocolVersion: TLSV1_3</code> in the <code>istiod</code>
+  release, the security baseline of ADR 005; Istio's default is TLS 1.2): the proof shows a peer's
+  proxy accepting a TLS 1.3 handshake with a SPIRE SVID and refusing one capped at TLS 1.2 (check
+  <code>mesh-identity-issued-by-spire</code> of the proof, <code>scripts/verify-mesh-identity/README.md</code>).</li>
+<li><strong>Native sidecars.</strong> <code>ENABLE_NATIVE_SIDECARS=true</code> in istiod injects the proxy as an init
+  container with <code>restartPolicy: Always</code>: it starts before the application and stops after it, and
+  Jobs end. This needs Kubernetes 1.33 or later; the umbrella refuses to render sidecar mode for a
+  zone whose recorded <code>zone.kubernetesVersion</code> is older, and the proof asserts the live version.</li>
+<li><strong>The CNI plugin, chained.</strong> The <code>istio-cni</code> release appends the Istio plugin to the CNI
+  configuration Cilium wrote (<code>cni.chained: true</code>; Cilium runs with <code>cni.exclusive=false</code>), so no
+  <code>istio-init</code> container needs elevated privileges. The plugin redirects the pod's traffic through
+  its proxy; Cilium keeps enforcing the network policies.</li>
+</ul>
+<h3 id="the-capture-rule">The capture rule<a class="headerlink" href="#the-capture-rule" title="Permanent link">&para;</a></h3>
+<p>STRICT protects only the traffic that goes through the proxy, and which traffic does is decided by
+the pod's capture annotations, which the CNI plugin reads to build its redirect rules. A registered
+pod annotated <code>traffic.sidecar.istio.io/excludeInboundPorts: "8080"</code> has that port delivered
+straight to the application: the peer's proxy never sees the connection, and an unregistered pod of
+the same namespace reaches it in plaintext through the intra-plane lane. A pod could get the same
+effect by switching the capture off (<code>sidecar.istio.io/interceptionMode: NONE</code>), by moving the
+proxy's status port onto an application port (<code>status.sidecar.istio.io/port</code>, since the status port
+is the one inbound port the injector excludes), or by having no proxy at all
+(<code>sidecar.istio.io/inject: "false"</code>).</p>
+<p>The admission policy <code>proxy-takes-spire-socket</code> therefore holds a third rule in every namespace
+with the plane label. It cannot refuse the capture annotations' presence: the injector writes four
+of them onto <strong>every</strong> pod it injects (<code>sidecar.istio.io/interceptionMode</code>,
+<code>traffic.sidecar.istio.io/includeInboundPorts</code>, <code>excludeInboundPorts</code> and
+<code>includeOutboundIPRanges</code>), from the pod's own value when the pod sets one and from the chart default
+otherwise, and the policy runs after the injector, so a requested value and a written one look the
+same. The rule is an equality with the injector's defaults instead:</p>
+<ul>
+<li>each of the four that the pod carries must equal its default: <code>REDIRECT</code>, <code>*</code>, the status port
+  alone (<code>15020</code>, the <code>zone-policy</code> value <code>proxySocketPolicy.statusPort</code>, which must equal the
+  <code>istiod</code> release's <code>global.proxy.statusPort</code>), and <code>*</code>;</li>
+<li>none of the annotations the injector writes only on request may be present:
+  <code>traffic.sidecar.istio.io/excludeOutboundIPRanges</code>, <code>includeOutboundPorts</code>,
+  <code>excludeOutboundPorts</code>, <code>excludeInterfaces</code>, <code>kubevirtInterfaces</code> and
+  <code>istio.io/reroute-virtual-interfaces</code>;</li>
+<li>nor those that move or replace the capture or the proxy: <code>status.sidecar.istio.io/port</code>;
+  <code>proxy.istio.io/config</code>, which can point the proxy at another discovery server;
+  <code>sidecar.istio.io/proxyImage</code>, which swaps the proxy's image; <code>sidecar.istio.io/bootstrapOverride</code>,
+  which replaces Envoy's bootstrap; <code>sidecar.istio.io/userVolume</code> and <code>userVolumeMount</code>, which mount
+  the pod's own volumes into the proxy; and <code>proxy.istio.io/overrides</code>, which the injector writes
+  when the pod brings its own container named <code>istio-proxy</code> and merges it over the injected proxy,
+  the pod's image, environment and mounts winning. The injector writes none of these on a pod that
+  does not ask for them;</li>
+<li>nor, in a namespace with the injection label (<code>istio-injection</code> or <code>istio.io/rev</code>), the injection
+  opt-out <code>sidecar.istio.io/inject</code>, as an annotation or a label and whatever its value: a pod
+  without a proxy there is reachable in plaintext like an excluded port, and <code>"true"</code> is already the
+  namespace default.</li>
+</ul>
+<p>The opt-out is refused only in injected namespaces because the plane entries the zone file declares
+<code>mesh: false</code> (<code>istio-system</code>, <code>spire-system</code>) carry the plane label but no injection label, and
+Istio's own pods there, istiod and the <code>istio-cni</code> node agents, carry <code>sidecar.istio.io/inject:
+"false"</code>: refusing it there would stop their controllers from recreating them, and without istiod
+no plane pod could be injected at all. The umbrella writes the injection label from the plane
+entry's <code>mesh</code> field, its verification hook fails the release when a <code>mesh: false</code> namespace
+carries one or a meshed namespace lacks it, and relabelling a namespace is the privilege that
+already removes the plane label the policy is bound on, so the scope adds no new trust. Every other
+clause of the rule applies in those namespaces too.</p>
+<p>A fourth rule of the same policy, the proxy rule, holds every mesh proxy to the injector's own. A
+proxy of another image, or a second <code>proxyv2</code> container with its own <code>--templateFile</code>,
+<code>PROXY_CONFIG</code> or bootstrap, that mounts the SPIRE socket would pass the socket rule and could
+accept plaintext on the inbound capture port; and <code>proxy.istio.io/overrides</code> does not catch every
+path, since a pod that arrives with <code>sidecar.istio.io/status</code> already set has its own <code>istio-proxy</code>
+merged over the injected one without that annotation. A mesh proxy is therefore admitted only in a
+namespace with the injection label, only under the name <code>istio-proxy</code> (no second proxy under
+another name), with the image <code>proxySocketPolicy.proxyImage</code> (which must equal the <code>istiod</code>
+release's <code>global.proxy.image</code>; the installer refuses a zone where they differ), no command, the
+arguments the 1.31.1 injector writes (<code>proxy sidecar --domain $(POD_NAMESPACE).svc.&lt;cluster
+domain&gt;</code> and the three log-level flags, with only <code>--stsPort</code>, <code>--log_as_json</code> or
+<code>--outlierLogPath</code> besides), no <code>envFrom</code>, only the environment variables the injector writes, with
+<code>PILOT_CERT_PROVIDER</code>, <code>CA_ADDR</code>, <code>ISTIO_META_INTERCEPTION_MODE</code> and <code>TRUST_DOMAIN</code> at the
+injector's values and <code>PROXY_CONFIG</code> an empty object (the zone sets no per-pod proxy
+configuration), and only the injector's volume mounts at the injector's paths, none with <code>subPath</code>,
+<code>subPathExpr</code> or mount propagation, over volumes of the injector's kinds (the SPIRE socket a
+<code>csi.spiffe.io</code> volume, <code>istio-podinfo</code> the downward API, <code>istio-token</code> a projected service-account
+token only, the CA root and CRL their configMaps, the rest <code>emptyDir</code>). The socket rule itself
+requires the socket mount whole: with a <code>subPath</code> the agent would find a file or a subdirectory of
+the volume where it looks for the socket, no socket, and fall back to istiod's CA. The allowed
+variables include the two the injector's code adds from pod annotations after the template,
+<code>ISTIO_KUBE_APP_PROBERS</code> (rewritten application probes) and <code>ISTIO_PROMETHEUS_ANNOTATIONS</code> (a pod
+annotated <code>prometheus.io/*</code>, since the mesh merges the application's metrics). The proxy's
+lifecycle, probes and <code>securityContext</code> are pinned as well, so that no command of the pod runs in
+the proxy container as UID 1337 and the proxy gains no capability: the lifecycle is none, or the
+injector's <code>pilot-agent wait</code> (<code>postStart</code>) and <code>pilot-agent request … POST drain</code> (<code>preStop</code>); no
+liveness probe, and startup and readiness probes only as <code>httpGet /healthz/ready</code> on <code>15021</code>; the
+<code>securityContext</code> UID and GID 1337, non-root, without privilege escalation, read-only, every
+capability dropped and none added. A pod annotated <code>sidecar.istio.io/capNetBindService: "true"</code>, for
+which the injector runs the proxy as root, is refused by this rule.</p>
+<p>The policy also runs on every pod update, and on every update of <code>pods/status</code>, which can change a
+pod's annotations and labels too (the agent rereads its annotations from the downward-API file
+<code>istio-podinfo</code> whenever the proxy restarts). The capture and proxy rules look only at what an
+update changes: an annotation or label whose value is unchanged, and a container whose name and
+image are unchanged (nothing else of an existing container can change), is not checked again. A pod
+admitted before an Istio upgrade, whose proxy still runs the previous image, therefore keeps taking
+labels, annotations and finalizer changes; an update that adds a refused annotation, changes an
+image or adds an ephemeral proxy is checked in full. An update may not remove
+<code>sidecar.istio.io/status</code> or a capture annotation the injector wrote, nor change
+<code>sidecar.istio.io/status</code>: without the status annotation the CNI plugin sets up no redirect the
+next time it runs for the pod, and the proxy would run with nothing captured. The template and
+socket rules do not run on a status update, which cannot change the pod's spec, so the kubelet's and
+the controllers' status updates of a running pod are never refused.</p>
+<p>An ordinary pod satisfies both rules with exactly what the injector writes, and the proof shows it
+admitted with the status-port exclusion and <code>REDIRECT</code>, next to the refusal of an excluded
+application port, capture mode <code>NONE</code>, a moved status port, a proxy-config override, an opt-out, a
+swapped proxy image and a pod-supplied <code>istio-proxy</code>, the proxy rule's refusal of an
+<code>istio-proxy</code> with another image, of a second proxy, and of an <code>istio-proxy</code> of the injector's
+image with a pod-supplied <code>postStart</code> hook or <code>NET_ADMIN</code>, the socket rule's refusal of a socket
+mount with a <code>subPath</code>, the admission of a pod with
+<code>prometheus.io/*</code> annotations, the admission of the istiod and
+<code>istio-cni</code> pods in <code>istio-system</code> and their refusal in the data plane, and a label admitted on a
+running pod while an added exclusion is refused, through <code>pods/status</code> as well, and the removal of
+<code>sidecar.istio.io/status</code> from a running injected pod refused (check <code>mesh-identity-issued-by-spire</code> of the proof, <code>scripts/verify-mesh-identity/README.md</code>). A workload that needs a capture exception or a
+proxy setting gets it mesh-wide through the charts (<code>meshConfig.defaultConfig</code>, or a value that
+widens the rule) in its own change, never through a pod annotation. Interception mode <code>TPROXY</code>,
+which also captures, is refused with the rest: the zone does not use it.</p>
+<p>What the rule does not cover: capture is iptables inside the pod's network namespace, so a
+host-networked pod or a container with <code>NET_ADMIN</code> steps around it without any annotation. And the
+redirect rules let the proxy's own UID and GID, 1337, leave without capture (otherwise the proxy
+would capture itself), so an application container that runs as UID or GID 1337, through its
+<code>securityContext</code> or its image's <code>USER</code>, sends its outbound traffic past the proxy. The injector
+also skips host-networked pods, so such a pod could bring its own <code>istio-proxy</code> with its own
+environment. Those belong to a Pod Security Admission level on the plane namespaces, with a rule on
+<code>runAsUser</code> and <code>runAsGroup</code> (an image's <code>USER</code> is not visible at admission, so that rule must
+require an explicit non-1337 user), which the namespaces do not carry today and which is the next
+change, not this policy. And with the mesh's <code>enablePrometheusMerge</code>, the proxy's agent fetches the
+metrics path a pod names in its <code>prometheus.io/*</code> annotations from the application and serves it on
+the status port, which is outside the capture, so that one path is readable in plaintext, as on any
+Istio sidecar with the merge on. The probe rewrite (<code>ISTIO_KUBE_APP_PROBERS</code>, on by default, and
+needed because the kubelet's plaintext probes would otherwise meet STRICT) does the same for every
+<code>httpGet</code> probe path of an application container: the agent fetches it from the application and
+serves it on the status port (<code>/app-health/&lt;container&gt;/readyz</code>, <code>livez</code>, <code>startupz</code>), readable in
+plaintext by any pod of the namespace. The pod chooses its probe paths and the injector writes
+whatever they are, so the variable is not pinned; a probe path must reveal nothing beyond health.
+The proxy's other environment values (<code>ISTIO_META_CLUSTER_ID</code>, <code>ISTIO_META_NODE_NAME</code>,
+<code>ISTIO_META_WORKLOAD_NAME</code>, <code>ISTIO_META_OWNER</code>, <code>OTEL_RESOURCE_ATTRIBUTES</code>, also through
+<code>valueFrom</code>) are not pinned either: they change how istiod files and labels the proxy (registry
+lookup, telemetry), not its certificate, which SPIRE issues for the pod's service account. And an
+ephemeral container that targets <code>istio-proxy</code>, or <code>shareProcessNamespace</code>, lets another container
+(as root, or as UID 1337) reach the proxy's process; refusing those belongs to the same Pod Security
+follow-up.</p>
+<h2 id="mesh-authorization">Mesh authorization<a class="headerlink" href="#mesh-authorization" title="Permanent link">&para;</a></h2>
+<p>STRICT peer authentication makes every mesh connection carry a SPIRE identity; mesh authorization
+decides which identity may reach which workload (ZT-25, ZT-49, ZT-62). It is the mesh layer of the
+plane separation (<a href="../architecture/#allow-matrix-data-plane-management-plane">Architecture §6</a>), on
+top of the network layer's NetworkPolicies, and it names identities only: no path, method, host or
+address (no L7 rule is set here).</p>
+<p><strong>The default deny.</strong> The <code>zone-policy</code> release renders the <code>AuthorizationPolicy</code> <code>default-deny</code>
+with an empty spec in the mesh root namespace, <code>istio-system</code>. It is an ALLOW policy without rules:
+it matches nothing, and a workload with an ALLOW policy in force refuses every request no ALLOW
+policy matches, so every meshed workload of the zone refuses what no pair admits, with
+<code>403 RBAC: access denied</code> (Istio's "allow-nothing"). It is not a DENY policy, because Istio
+evaluates DENY before ALLOW and a DENY that matched everything would refuse the pairs as well. In
+the root namespace it covers every namespace of the mesh, so a plane namespace a component task adds
+is covered without a resource of its own. The SPIRE and Istio control planes and the Kubernetes API
+are not meshed and are not concerned; neither are the identity-band checks, which call only the API.</p>
+<p><strong>Declaring a pair.</strong> A pair is admitted by one <code>AuthorizationPolicy</code> <code>allow-&lt;name&gt;</code> in the
+destination's namespace that selects the destination by its pod labels and admits the caller by its
+SPIFFE principal, <code>&lt;trust domain&gt;/ns/&lt;namespace&gt;/sa/&lt;service account&gt;</code> (the SPIFFE ID without its
+scheme), or, for a source that is a whole plane, by its namespace, on the destination's ports when
+the pair names any. Pairs are declared in three places:</p>
+<table>
+<thead>
+<tr>
+<th>Where</th>
+<th>For</th>
+<th>Rendered by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>a row of the umbrella's <code>allowMatrix</code>, with the caller's <code>from.serviceAccount</code> (none for a whole-plane source, <code>from.podSelector: {}</code>)</td>
+<td>a data-plane workload → a management-plane destination</td>
+<td>the same row renders the NetworkPolicy pair in the umbrella; <code>scripts/install-zone/install.sh</code> copies the rows into <code>zone-policy</code>'s <code>pairs</code>, and its one pair template renders the mesh rule</td>
+</tr>
+<tr>
+<td>an entry of the umbrella's <code>intraPlanePairs</code> (same shape)</td>
+<td>two components of different releases in one plane namespace, which the network layer already lets through (<code>allow-intra-plane</code>)</td>
+<td><code>zone-policy</code>, the same template, after the matrix rows; nothing at the network layer. Empty today</td>
+</tr>
+<tr>
+<td>the release's own chart</td>
+<td>the pods of one release calling one another</td>
+<td>that release: <code>ztd-openbao</code> admits its bootstrap Job (<code>…/sa/ztd-openbao-bootstrap</code>) and verification hook (<code>…/sa/ztd-verify-openbao</code>) to its server on port 8200 (<a href="../secrets/">Secrets</a>)</td>
+</tr>
+<tr>
+<td>the caller's own chart, when its service accounts carry the release name</td>
+<td>the pods of that release calling pods of another release in the same plane namespace; a decision, not a limit of the umbrella: the entry would repeat in the zone values a release name chosen at install (one release per organization)</td>
+<td>that release, by the caller's principal and the destination's port: <code>ocm-wallet</code> admits its signer and its key and renewal Jobs to the OpenBao server on 8200, its three services to NATS on 4222, its storage and retrieval services to Cassandra on 9042 (<a href="../ocm-wallet/#on-a-meshed-zone">OCM wallet</a>). The rule lives in the caller's release and selects the destination by its pod labels; the coupling check below does not count it, as it does not count a release's own pairs</td>
+</tr>
+</tbody>
+</table>
+<p>A row is written once, in the zone values, and both layers render it. <strong>The coupling check</strong> keeps
+them equal: once <code>zone-policy</code> is rendered, the installer refuses the zone unless its <code>allow-*</code>
+rules are exactly one per <code>allowMatrix</code> row and <code>intraPlanePairs</code> entry, each with the row's
+namespaces, selector, principal or source namespace and ports, and none besides
+(<code>pairs_coupling</code>, next to the proxy coupling <code>mesh_coupling</code>); CI runs it with every render and
+against a copy of the tree that drops a rule. A pod that carries a row's labels under another
+service account passes the network lane and is refused here. A pod without a proxy inside a plane
+namespace is not a way around the mesh: the admission policy refuses it in a namespace with the
+injection label (<a href="#the-capture-rule">the capture rule</a>), and STRICT refuses its plaintext.</p>
+<p><strong>The denial log.</strong> The <code>istiod</code> release defines an access-log provider, <code>denial-log</code>
+(<code>meshConfig.extensionProviders</code>: an Envoy file access log to the proxy's stdout, one JSON object
+per line), and <code>zone-policy</code> renders the mesh-wide <code>Telemetry</code> <code>mesh-default</code> in <code>istio-system</code>,
+which enables it for refusals only: its filter is the authorization decision,
+<code>response.code_details.startsWith("rbac_access_denied") || connection.termination_details.startsWith("rbac_access_denied") || response.code_details == "filter_chain_not_found"</code>
+(the RBAC filter's detail for an HTTP request, the termination detail for a TCP connection, and the
+listener's detail for a connection without mutual TLS, which no filter chain of a STRICT listener
+takes), never the status code, so a served request and an application's own 403 are not logged. The destination's
+proxy is the one place that holds both identities, its own certificate and the caller's, so the line
+is read there:</p>
+<pre><code class="language-bash">kubectl -n &lt;namespace&gt; logs &lt;pod&gt; -c istio-proxy | grep rbac_access_denied
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Label</th>
+<th>Envoy operator</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>source</code></td>
+<td><code>%DOWNSTREAM_PEER_URI_SAN%</code></td>
+<td>the caller's SPIFFE ID</td>
+</tr>
+<tr>
+<td><code>destination</code></td>
+<td><code>%DOWNSTREAM_LOCAL_URI_SAN%</code></td>
+<td>the refusing workload's SPIFFE ID</td>
+</tr>
+<tr>
+<td><code>authority</code></td>
+<td><code>%REQ(:authority)%</code></td>
+<td>the host the caller asked for</td>
+</tr>
+<tr>
+<td><code>code</code></td>
+<td><code>%RESPONSE_CODE%</code></td>
+<td><code>403</code> for HTTP, <code>0</code> for a refused TCP connection</td>
+</tr>
+<tr>
+<td><code>detail</code></td>
+<td><code>%RESPONSE_CODE_DETAILS%</code></td>
+<td>for an HTTP request, <code>rbac_access_denied_matched_policy[none]</code>: no ALLOW policy matched</td>
+</tr>
+<tr>
+<td><code>termination</code></td>
+<td><code>%CONNECTION_TERMINATION_DETAILS%</code></td>
+<td>for a TCP connection (a port the pair does not name, served as TCP), the same decision; <code>detail</code> is then empty</td>
+</tr>
+<tr>
+<td><code>flags</code>, <code>time</code></td>
+<td><code>%RESPONSE_FLAGS%</code>, <code>%START_TIME%</code></td>
+<td>Envoy's response flags and the request's start</td>
+</tr>
+<tr>
+<td><code>address</code></td>
+<td><code>%DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%</code></td>
+<td>the caller's address: all that is known of a caller without an identity</td>
+</tr>
+</tbody>
+</table>
+<p>No body and no other header is logged. A workload outside the mesh (one without a proxy, or
+without a SPIRE entry, whose proxy has no certificate) presents no identity: STRICT closes its
+connection before authorization, so no denial line names it. The listener writes a line for the
+closed connection instead: <code>source</code> and <code>destination</code> empty, <code>detail</code> <code>filter_chain_not_found</code>,
+<code>flags</code> <code>NR</code> and the caller's <code>address</code>
+(<code>kubectl -n &lt;namespace&gt; logs &lt;pod&gt; -c istio-proxy | grep filter_chain_not_found</code>). The line is evidence in Envoy's format, not an
+IF-01 event; its form as a security-state event is pending the observability work
+(<a href="../api-docs/#if-04-observability-and-evidence">IF-04</a>).</p>
+<p><strong>The reachability proof.</strong> That the two layers hold together on a running zone is shown by
+<code>scripts/verify-plane-separation/verify.sh</code>, the verifier the Annex scenario for ZT-55 runs
+(<a href="../bdd/#tags">BDD: Tags</a>). It executes the allow matrix of
+<a href="../architecture/#allow-matrix-data-plane-management-plane">Architecture §6</a> from every data-plane
+namespace and attributes each refusal to its layer. The denial line above is its evidence for the
+mesh layer:</p>
+<ul>
+<li>a caller with a row's labels under another identity is refused by the destination's proxy;</li>
+<li>a denied destination with a proxy refuses a prober admitted only for the probe by a network
+  opening that the verifier applies and removes.</li>
+</ul>
+<h2 id="telemetry">Telemetry<a class="headerlink" href="#telemetry" title="Permanent link">&para;</a></h2>
+<p>The <code>spire</code> release switches on the Prometheus endpoint of the server and of the agents. The ports
+are the contract with the observability collectors of the zone
+(<a href="../adr/0017-central-observability-backends/">ADR-0017</a>), which scrape them every 5 s without widening
+any endpoint:</p>
+<ul>
+<li><strong>The agents</strong> run on the host network, where no network policy reaches them, so their endpoint is
+  bound to the node's loopback rather than the chart's <code>0.0.0.0</code>: it answers only a collector that
+  runs on the node's host network, never a pod or another host. The node collectors (release
+  <code>otel-node</code>, a DaemonSet on the host network in <code>ztd-otel-node</code>) are that collector: each scrapes
+  <code>127.0.0.1:9988</code> of its own node and labels the samples with the node. No path from another node or
+  from a pod address is opened, and the observability proof checks that a pod asking a node address on
+  9988 is refused (<code>agents-stay-on-loopback</code>).</li>
+<li><strong>The server and the controller-manager</strong> are scraped by the zone gateway (release <code>otel-gateway</code>,
+  meshed, in the management namespace) through the umbrella's declared lane <code>observabilityScrape</code>:
+  <code>spire-system</code> opens 9988 and 8082 to the gateway's pods and nothing else, and the ClusterIP
+  Service <code>spire-server-metrics</code> gives the scrape a stable address, so a stopped server shows as a
+  failed scrape (<code>up == 0</code>), not as a vanished target. The registration port 8081 stays closed to the
+  gateway (<code>spire-lane-is-narrow</code>).</li>
+</ul>
+<p>A missing target, an agent whose series vanish with its node collector and a silent zone each raise
+an alert within 30 seconds on the demonstrator cluster (<a href="../troubleshooting/#observability-and-alerts">Troubleshooting</a>).</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Endpoint</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SPIRE server</td>
+<td>pod port 9988, <code>/metrics</code></td>
+</tr>
+<tr>
+<td>SPIRE agents</td>
+<td><code>127.0.0.1:9988</code> on each node (host network, loopback only)</td>
+</tr>
+<tr>
+<td>SPIRE controller-manager</td>
+<td>pod port 8082 (the chart's default)</td>
+</tr>
+</tbody>
+</table>
+<h2 id="installing-it">Installing it<a class="headerlink" href="#installing-it" title="Permanent link">&para;</a></h2>
+<p>The zone installer, <code>scripts/install-zone/install.sh</code>, installs the identity path with the rest of
+the zone, from one zone file, as eight releases in order; see
+<a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/install-zone">its README</a>
+and the <a href="../environments/osc/#3-workload-identity">zone installation guide</a>. The upstream charts and
+their pins are in <a href="../dependencies/#identity-and-service-mesh">OSS dependencies</a>; every value the
+repository sets on them is listed with its reason in <code>deployment/helm/values/README.md</code>.</p>
+<h2 id="checking-an-identity">Checking an identity<a class="headerlink" href="#checking-an-identity" title="Permanent link">&para;</a></h2>
+<p>Read a pod's SVID through the socket, with a Workload API client in a container that mounts the
+<code>csi.spiffe.io</code> volume (the proof's stand-in uses SPIRE's agent image):</p>
+<pre><code class="language-bash">kubectl -n ztd-data exec &lt;pod&gt; -c &lt;client&gt; -- \
+  /opt/spire/bin/spire-agent api fetch x509 -socketPath /run/spiffe/socket
+</code></pre>
+<p>It prints the SPIFFE ID, <code>spiffe://&lt;trust domain&gt;/ns/&lt;namespace&gt;/sa/&lt;service account&gt;</code>. Then read
+what the proxy presents in the mesh and confirm it is SPIRE's:</p>
+<pre><code class="language-bash">istioctl proxy-config secret &lt;pod&gt; -n ztd-data            # &quot;default&quot; and &quot;ROOTCA&quot;, both ACTIVE
+istioctl proxy-config secret &lt;pod&gt; -n ztd-data -o json \
+  | jq -r '.dynamicActiveSecrets[] | select(.name == &quot;default&quot;)
+           | .secret.tlsCertificate.certificateChain.inlineBytes' \
+  | base64 -d | openssl x509 -noout -subject -issuer -ext subjectAltName
+kubectl -n spire-system exec spire-server-0 -c spire-server -- \
+  /opt/spire/bin/spire-server bundle show                 # the SPIRE CA the issuer must name
+</code></pre>
+<p>A SPIRE-issued certificate has <code>O = SPIRE</code> in its subject, the SPIRE server CA as its issuer, the
+pod's SPIFFE ID as its URI SAN, and the <code>ROOTCA</code> bundle is the SPIRE server's CA, not istiod's
+(<code>istio-ca-root-cert</code>).</p>
+<h2 id="what-a-run-of-the-proof-shows">What a run of the proof shows<a class="headerlink" href="#what-a-run-of-the-proof-shows" title="Permanent link">&para;</a></h2>
+<p><code>scripts/verify-mesh-identity/verify.sh</code> installs the zone on the kind cluster (or a confirmed
+participant cluster) from an empty cluster, twice, and writes its record to a run directory outside
+the repository, printed as its last line; the repository holds no record of a run
+(<code>scripts/verify-mesh-identity/README.md</code> describes the run directory and each section of a
+record). A run shows:</p>
+<table>
+<thead>
+<tr>
+<th>Check</th>
+<th>Proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>routing check (preconditions)</td>
+<td>the pod network keeps a pod's address between nodes: tunnel routing, or native routing with masquerading off or with every node's pod range inside <code>ipv4-native-routing-cidr</code>; when it fails, or <code>cilium-config</code> cannot be read, the run stops before anything is uninstalled or installed</td>
+</tr>
+<tr>
+<td><code>install-order-idempotent</code></td>
+<td>the eight releases install in order with no manual step, every pod is Ready, and a second run leaves every release's manifest identical; the pairs coupling held, and the secret store installs under the mesh default deny through its own pairs</td>
+</tr>
+<tr>
+<td><code>svid-over-csi-socket</code></td>
+<td>a labelled pod gets, over the mounted socket, the SVID of its service account in the zone's trust domain, chained to the SPIRE CA; an unlabelled pod gets no entry and no SVID</td>
+</tr>
+<tr>
+<td><code>native-sidecar-version</code></td>
+<td>the server is 1.33 or later and the proxy is an init container with <code>restartPolicy: Always</code></td>
+</tr>
+<tr>
+<td><code>mesh-identity-issued-by-spire</code></td>
+<td>the proxy's certificate has <code>O = SPIRE</code>, the SPIRE CA as issuer and the SVID's URI SAN, and its <code>ROOTCA</code> bundle is the SPIRE CA; under the capture rule (<code>capture-at-injector-defaults</code>), a pod in a plane namespace with an excluded application port, capture mode <code>NONE</code>, a moved status port, a proxy-config override, an injection opt-out, a swapped proxy image or a pod-supplied <code>istio-proxy</code> is refused at admission, an ordinary pod is admitted carrying the injector's status-port exclusion and <code>REDIRECT</code>, and the istiod and <code>istio-cni</code> pods, which opt out of injection, are admitted in <code>istio-system</code></td>
+</tr>
+<tr>
+<td><code>unregistered-workload-cut-off</code></td>
+<td>an unlabelled pod's proxy has no certificate, its application never starts, and the peer refuses a call from it, made from a node other than the peer's, while the labelled pod's call succeeds; the same call from a pod without a proxy is refused too, and the peer's proxy logs both refused connections with the caller's address (<code>out-of-mesh-call-blocked-and-logged</code>)</td>
+</tr>
+<tr>
+<td><code>traffic-through-the-proxies</code></td>
+<td>the peer sees the caller's own SPIFFE ID (<code>sa/caller</code>, its own service account) in <code>X-Forwarded-Client-Cert</code> and both proxies count the request as mTLS</td>
+</tr>
+<tr>
+<td><code>mesh-on-every-node</code></td>
+<td>on every node with a SPIRE agent, a meshed stand-in of its own is Ready and its proxy holds a SPIRE-issued certificate for that stand-in's own SPIFFE ID, one check per node</td>
+</tr>
+<tr>
+<td><code>cross-node-calls</code></td>
+<td>every node's meshed stand-in calls the next node's across a node boundary; the receiver sees the caller's own SPIFFE ID and both proxies count the request as mTLS, one check per call</td>
+</tr>
+<tr>
+<td><code>stand-in-identities</code></td>
+<td>every meshed stand-in runs in a service account of its own, named after the pod, and its proxy holds a SPIRE-issued certificate for <code>spiffe://&lt;trust domain&gt;/ns/&lt;namespace&gt;/sa/&lt;pod&gt;</code>; the matrix lane's caller <code>ztd-policy-evaluator</code> and the refused caller <code>data-plain</code> carry different SPIFFE IDs, and so do the management-plane stand-ins one from another</td>
+</tr>
+<tr>
+<td><code>default-deny-with-chained-cni</code></td>
+<td>the Istio plugin runs after Cilium, <code>cni-exclusive=false</code>, and the umbrella's cross-plane denial (from a node other than the peer's) and matrix lane hold with the proxies in place, the lane served through its mesh rule; every refusal is recorded with the layer that refused it (network, mesh or handshake)</td>
+</tr>
+<tr>
+<td><code>mesh-default-deny</code></td>
+<td>under the mesh default deny, an impostor with the matrix lane's pod labels but its own service account, and a registered neighbour in the peer's namespace without a pair, pass the network layer and are refused by the destination's proxy with <code>RBAC: access denied</code>, each refusal logged there as one line with both SPIFFE IDs; the lane's caller and the proof's own pair are served, and neither they nor an application's own 403 leave a line</td>
+</tr>
+<tr>
+<td><code>control-planes-under-default-deny</code></td>
+<td>only the declared openings exist in the two namespaces, the agents and the proxies are served, and a stand-in pod's probes on every other port are denied</td>
+</tr>
+<tr>
+<td><code>registration-inventory</code></td>
+<td>every entry on the SPIRE server, by SPIFFE ID, next to the pod that holds it and the certificate in use with that ID; no entry outside a plane namespace or not created by the registration rule, and every certificate in use has an entry of its own pod in a plane namespace (<a href="#declared-workloads-and-the-registration-inventory">declared workloads</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>It also shows the identity-band checks failing a release when a declared registration has no
+entry, the render guards, and a teardown that leaves no namespace, no SPIRE or Istio CRD and no
+webhook behind.</p>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../ocm-wallet/" class="btn btn-neutral float-left" title="OCM wallet"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../environments/" class="btn btn-neutral float-right" title="Overview">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Apache-2.0</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../ocm-wallet/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../environments/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

@@ -1,0 +1,1473 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>Architecture - FACIS Zero Trust Demonstrator</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Architecture";
+        var mkdocs_page_input_path = "architecture.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> FACIS Zero Trust Demonstrator
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../features/">Features and journeys</a>
+                </li>
+              </ul>
+              <ul class="current">
+                <li class="toctree-l1 current"><a class="reference internal current" href="#">Architecture</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#6-plane-separation-and-staleness-windows">6. Plane separation and staleness windows</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#trust-boundaries-diagram-03">Trust boundaries (diagram 03)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#management-plane-roles-zt-55">Management-plane roles (ZT-55)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#allow-matrix-data-plane-management-plane">Allow matrix (data plane → management plane)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#management-plane-data-plane">Management plane → data plane</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#l7-owner-of-the-paths-outside-the-matrix">L7 owner of the paths outside the matrix</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#management-plane-data-plane_1">Management plane → data plane</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#supporting-services-outside-the-management-plane">Supporting services (outside the management plane)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#pairs-and-the-interface-contracts">Pairs and the interface contracts</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#declared-openings-of-the-network-baseline">Declared openings of the network baseline</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#observability-placement-zt-55-zt-26">Observability placement (ZT-55, ZT-26)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#zero-trust-connector-routing-zt-26">Zero Trust Connector routing (ZT-26)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#staleness-matrix">Staleness matrix</a>
+    </li>
+        </ul>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../usage/">Using the demonstrator</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../deployment/">Deployment</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../umbrella-chart/">Umbrella chart</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ocm-wallet/">OCM wallet</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../workload-identity/">Workload identity</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Environments</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/osc/">T-Systems OSC</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/ionos/">IONOS Cloud</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/application-workloads/">Application workloads</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/capabilities/">Capability sheets</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../packaging/">Packaging and containers</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services/">Application services</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services-verification/">Application service verification</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../flows/">Orchestrated flows</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../scenarios/">Scenario decisions</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../keycloak/">Keycloak integration</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../demonstrator-handoff/">Demonstrator UI and identity</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../identity-model/">Identity model</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../oauth2-provider/">Connector OAuth2 provider</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../connector/">Connector service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../token-store/">Token store</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../policy-hook/">Guard policy hook</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tsa-policy/">TSA policy evaluation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../verification-service/">Verification service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../api-docs/">API documentation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../contracts/">Interface contracts</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attested-channel/">Attested channel control</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attestation-provisioning/">Attestation evidence provisioning</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tspa-publish-api/">TRAIN trust-list publishing</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../train-dns/">TRAIN DNS zone</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">BDD acceptance</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd/">Harness and pack</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd-catalogue/">Catalogue</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidence-m3/">M3 evidence</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ci-cd/">CI/CD</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../secrets/">Secrets</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../dependencies/">OSS dependencies</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../licenses/">Licenses</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../specifications/">Specification changes</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Evidence</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/">Mesh mode, upstream state: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/upstream-state/">Mesh mode, upstream state: record</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/zone-a-2026-11-21/">Admission pack: zone A, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/ionos-2026-11-21/">Admission pack: IONOS, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/">Attested channel binding: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/session-loss/reconnect-findings/">Attested channel binding: session-loss findings</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Architecture decisions</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/decision-ledger/">Decision ledger</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/tdr-decisions/">TDR decisions ADR 001–006</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0001-service-mesh-mode-istio-ambient-with-cilium/">0001 Service mesh mode (superseded by 0009)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0002-gatekeeper-external-data-provider-for-cosign-verification/">0002 Gatekeeper external data provider</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0003-oauth2-authorisation-surface-in-the-go-connector/">0003 OAuth2 surface in the Go connector</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0004-openbao-as-x509-key-value-store/">0004 OpenBao as X.509 key-value store</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0005-three-cluster-reading-of-the-target-environment/">0005 Three-cluster target environment</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">0009 Service mesh mode (sidecar, supersedes 0001)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0008-envoy-ext-authz-as-the-guard-policy-hook/">0008 Guard policy hook</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0010-session-attestation-through-cmcd/">0010 Session attestation through cmcd</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0011-mock-tee-evidence-format-and-provisioning/">0011 Mock TEE evidence</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0014-ocm-wstack-packaged-by-the-demonstrator/">0014 OCM W-Stack packaged by the demonstrator</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0016-oauth2-library-behind-the-connector-provider-contract/">0016 OAuth2 library</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0017-central-observability-backends/">0017 Central observability backends</a>
+                  </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">FACIS Zero Trust Demonstrator</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+      <li class="breadcrumb-item active">Architecture</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/edit/main/docs/architecture.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="architecture">Architecture<a class="headerlink" href="#architecture" title="Permanent link">&para;</a></h1>
+<h2 id="6-plane-separation-and-staleness-windows">6. Plane separation and staleness windows<a class="headerlink" href="#6-plane-separation-and-staleness-windows" title="Permanent link">&para;</a></h2>
+<h3 id="trust-boundaries-diagram-03">Trust boundaries (diagram 03)<a class="headerlink" href="#trust-boundaries-diagram-03" title="Permanent link">&para;</a></h3>
+<p>Each trust zone is one cluster and its own SPIFFE trust domain (ZT-24, SRS 3.1.2). The two domains
+meet only through the attested channel and a TRAIN verdict; they are never merged. The
+management-plane components whose placement this section records, the SPIRE server, the zone's
+OpenTelemetry collectors (the zone gateway and the node collectors) and the CMC daemon (cmcd), run
+in the same cluster as the zone's data-plane workloads and therefore inside the zone's trust domain:
+the separation between the planes is a namespace and policy boundary, not an identity boundary.
+Data-plane calls into the management plane are denied by default at both the NetworkPolicy layer and
+the mesh AuthorizationPolicy layer, and are permitted only along the paths the allow matrix below
+lists, which are named mTLS pairs and the declared observability export under ZT-26 (SRS 3.1.2), with
+one path the matrix does not yet dispose: the meshed namespaces' opening to istiod's xDS port,
+declared under <a href="#declared-openings-of-the-network-baseline">Declared openings</a>. ZT-55 names the first
+of those two layers the <em>Kubernetes network policy layer</em>, a layer and not a resource kind: in the
+zones it is enforced by Cilium, through Kubernetes <code>NetworkPolicy</code> objects and, where a source is not
+a pod, <code>CiliumNetworkPolicy</code> objects. In this section <em>NetworkPolicy</em> names that layer. The
+management-plane components whose placement is not yet recorded, TRAIN (TCR and TSPA), the TSA
+policy engine and OCM's verification service, are drawn outside both zones under the same rule until
+their placement is decided; the four provisional rows of the allow matrix are theirs. OCM's wallet
+lane (the organisation's signer, credential storage and credential retrieval, with its <code>did:web</code>
+document) is placed: it runs in each zone's management plane, and the edge that serves the document
+in a namespace of its own outside both planes (<a href="../ocm-wallet/">OCM wallet</a>,
+ADR-0014), and the diagram will show it once the verification service is placed with it. A workload
+without an SVID or running an unsigned image cannot join or start. The demonstrator cluster (IONOS) is drawn as its own
+grouping outside both trust domains: it holds the observability backends, a recorded placement
+(<a href="#observability-placement-zt-55-zt-26">Observability placement</a>), and each zone has one outward
+edge to it, from its management plane: the ZT-26 observability export. No edge leads from it into a
+zone.</p>
+<p><img alt="Diagram 03, trust boundaries: zone-a and zone-b are separate SPIFFE trust domains, each holding its data plane and the management-plane components placed in it (SPIRE server, the zone's OpenTelemetry collectors, cmcd), with data-plane calls into that management plane denied by default except along the allow-matrix paths and the declared xDS opening; each zone exports telemetry outward only to the observability backends on the demonstrator cluster (IONOS), drawn outside both trust domains; the zones meet only through the attested channel and a TRAIN verdict; TRAIN, the TSA policy engine and OCM are drawn outside both zones under the same rule; anything without an SVID or with an unsigned image is denied" src="../diagrams/03-trust-boundaries.svg" /></p>
+<p>Source: <a href="../diagrams/03-trust-boundaries.mmd"><code>diagrams/03-trust-boundaries.mmd</code></a>. The diagram only
+illustrates; every path it draws is listed in the <a href="#allow-matrix-data-plane-management-plane">allow matrix</a> below.</p>
+<h3 id="management-plane-roles-zt-55">Management-plane roles (ZT-55)<a class="headerlink" href="#management-plane-roles-zt-55" title="Permanent link">&para;</a></h3>
+<p>ZT-55 (SRS 3.3) names five management-plane components that must be strictly separated from the data
+plane network. In this demonstrator they are reachable from the data plane only through the paths
+the allow matrix below permits explicitly at both layers; those paths are dedicated control channels
+(named mTLS pairs), except the observability export path, which is a declared bypass under ZT-26.
+The table binds each of them, in the order the requirement names them, to the service or services
+that implement it in this demonstrator. The allow matrix below lists the permitted paths toward
+these roles and refers to the roles by name, so coverage of the five components can be checked here
+before the permitted paths are read.</p>
+<p>The table also binds roles ZT-55 does not name. The first is attestation, implemented by CMC. ZT-55
+characterises the management plane with parenthetical examples rather than enumerating it, and its
+operative sentence is that compromise of the data plane must not grant any access to
+management-plane components. CMC is placed in the management plane by that test: cmcd holds the
+zone's attestation keys, enrolled through the estserver, and the pipeline-signed reference metadata
+(ZT-71) that the peer zone's trust decision rests on, so a workload able to alter it could alter
+what the system trusts. It is bound here because the data plane has a permitted path to it, which
+the allow matrix names by role.</p>
+<p>It binds a second: the secret store, OpenBao (ZT-11). It holds the zone's signing keys, which never
+leave it, and the token store's upstream credentials, so it is management plane by the same test.
+The connector and the token store reach it on its API port, each by its own identity, for transit,
+KV and their Kubernetes auth login; the allow matrix names those two paths by role.</p>
+<p>Every role in the table below is bound to at least one service; none is unimplemented.</p>
+<p>The supply boundary records who provides the software, not who deploys or operates it.
+<em>Project-built</em> means this project provides the software: it builds or packages it and owns its
+configuration. <em>Client-supplied</em> means the software is provided to the demonstrator by the client
+as part of the XFSC stack; a client-supplied role stays client-supplied when this project deploys
+and operates it, as it does for all three below. The column is kept because client-supplied
+software is the demonstrator's largest external dependency: its provenance, its versions and its
+interfaces are fixed outside this project. It says nothing about enforcement. The layer that
+enforces a path to a role follows network topology — where the destination runs relative to its
+source — not who supplies the service; see the allow matrix below.</p>
+<table>
+<thead>
+<tr>
+<th>ZT-55 role</th>
+<th>Implementing service(s)</th>
+<th>Supply boundary</th>
+<th>Evidence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Policy Engine</td>
+<td>TSA policy engine (Trust Services API)</td>
+<td>XFSC component, deployed by the project at a pinned version</td>
+<td><a href="../tsa-policy/">TSA policy evaluation</a>; <a href="../dependencies/#external-xfsc-components">External XFSC components</a></td>
+</tr>
+<tr>
+<td>TRAIN</td>
+<td>TCR (trust-list resolution); TSPA (trust-list publication)</td>
+<td>Client-supplied</td>
+<td><a href="../dependencies/#external-xfsc-components">External XFSC components</a>; <a href="../tspa-publish-api/#3-what-tspa-is-in-the-zt-35-flow">TSPA in the ZT-35 flow</a></td>
+</tr>
+<tr>
+<td>SPIRE control plane</td>
+<td>SPIRE server and its controller-manager</td>
+<td>Project-built</td>
+<td><a href="../environments/osc/#3-workload-identity">Workload identity</a></td>
+</tr>
+<tr>
+<td>OCM</td>
+<td>OCM W-Stack: the wallet lane (signer, credential storage, credential retrieval, one release per organisation, in the zone's management plane; its public edge in the namespace <code>ztd-wallet</code>, outside the planes) is packaged and run by the project from the published XFSC images; the verification service the backend calls is the next slice</td>
+<td>Client-supplied software, project-packaged</td>
+<td><a href="../ocm-wallet/">OCM wallet</a>; <a href="../dependencies/#external-xfsc-components">External XFSC components</a></td>
+</tr>
+<tr>
+<td>Observability stack</td>
+<td>the zone's OpenTelemetry collectors (the zone gateway and the node collectors); the backends on the demonstrator cluster: the receiving collector, Prometheus, Jaeger</td>
+<td>Project-built</td>
+<td><a href="#observability-placement-zt-55-zt-26">Observability placement</a>; <a href="../adr/0017-central-observability-backends/">ADR-0017</a>; <a href="../environments/osc/#operations">Operations</a></td>
+</tr>
+<tr>
+<td>Attestation</td>
+<td>cmcd, the per-zone CMC daemon, and its enrolment server (estserver)</td>
+<td>Project-built</td>
+<td><a href="../specifications/">Specifications</a>; <a href="../environments/osc/#7-the-trust-boundary-between-the-zones">trust boundary between the zones</a></td>
+</tr>
+<tr>
+<td>Secret store</td>
+<td>OpenBao, the release <code>ztd-openbao</code> (transit signing keys, KV, the Kubernetes auth method)</td>
+<td>Project-built</td>
+<td><a href="../secrets/">Secrets</a>; <a href="../secrets/#kubernetes-auth">Kubernetes auth</a></td>
+</tr>
+</tbody>
+</table>
+<h3 id="allow-matrix-data-plane-management-plane">Allow matrix (data plane → management plane)<a class="headerlink" href="#allow-matrix-data-plane-management-plane" title="Permanent link">&para;</a></h3>
+<p>Default DENY at both layers (NetworkPolicy and mesh AuthorizationPolicy). Each ALLOW row below is
+permitted explicitly at both the NetworkPolicy layer and the mesh AuthorizationPolicy layer, and
+nothing else reaches the management plane, with the one exception declared under
+<a href="#declared-openings-of-the-network-baseline">Declared openings</a>: istiod's xDS port, which no row disposes yet. In this demonstrator, a <em>dedicated control channel</em> in
+the ZT-55 sense is a named, mTLS-authenticated source → destination pair; the rows marked <em>named
+pair</em> are such channels toward the roles they name. The observability export row is not a named
+pair: it is permitted as a declared bypass under ZT-26, defined below the matrix. The ZT-55 role
+column names the role from the table above that the destination serves. Any management-plane
+destination without its own row is denied by the catch-all row.</p>
+<p>At the mesh layer the default deny is the <code>AuthorizationPolicy</code> <code>default-deny</code> of the <code>zone-policy</code>
+release, an ALLOW policy with an empty spec in the mesh root namespace <code>istio-system</code>: every meshed
+workload refuses every request that no pair's allow rule admits, with <code>403 RBAC: access denied</code>, and
+logs the refusal with both SPIFFE IDs. Each permitted row below is a row of the umbrella's
+<code>allowMatrix</code>, rendered at both layers from that one entry: a NetworkPolicy pair selected by pod
+labels (<code>allow-&lt;row&gt;-egress</code>, <code>allow-&lt;row&gt;-ingress</code>) and an <code>AuthorizationPolicy</code> <code>allow-&lt;row&gt;</code> that
+admits the caller's SPIFFE identity, given in the Principal column.</p>
+<p>ZT-55 (SRS 3.3) requires the separation to be enforced at both the Kubernetes network policy layer
+and the service mesh layer, so every row states its disposition at both. The enforcement column
+holds layers only: for each row it gives the NetworkPolicy disposition and the mesh
+AuthorizationPolicy disposition, and nothing else. A permitted row is permitted explicitly at both
+layers; a denied row is denied at both.</p>
+<p>On the path of every permitted row the <strong>mesh's L7 proxy</strong> is the single L7 enforcement owner, and
+the NetworkPolicy layer is held to L3/L4 for that path. Under sidecar mode, the current baseline
+(<a href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a>), that proxy is the
+destination's Envoy sidecar. Ambient mode is parked: the excursion that keeps it renderable deploys
+no waypoint, so no proxy owns L7 there and the record reads <code>none</code>; a return to ambient brings its
+waypoints and their owner value in its own change. A zone whose <code>mesh.mode</code> is <code>none</code> has no mesh
+layer and so no L7 proxy; it does not meet ZT-55's rule that both layers enforce the separation, and
+is outside this matrix. Two L7 decision points on one path would make the fail-closed behaviour
+ZT-55 depends on non-deterministic (SRS 2.3.3, Table 4: L7 policies must not be enforced by Istio
+and Cilium simultaneously), so each path has exactly one.</p>
+<p>The place of record for the assignment is the mesh configuration, per path: the field <code>l7Owner</code> of
+the path's row in the umbrella's <code>allowMatrix</code> (<code>sidecar</code> or <code>none</code>, required by the chart's schema;
+<code>sidecar</code> on every row below). Both layers' policies of the row carry it as the annotation
+<code>ztd.facis.io/l7-owner</code>: the NetworkPolicy pair the umbrella renders and the <code>AuthorizationPolicy</code>
+<code>allow-&lt;row&gt;</code> the <code>zone-policy</code> release renders from the same row, which the installer's coupling
+check keeps equal to the pair. The annotation reads <code>none</code> in a zone whose <code>mesh.mode</code> is <code>none</code> or
+the parked <code>ambient</code>. The other layer is held to L3/L4 at admission: the <code>zone-policy</code> rule
+<code>l7-owner-is-the-mesh</code> refuses any Cilium policy in a plane namespace, and any cluster-wide one,
+that sends traffic to Cilium's L7 proxy (an HTTP, Kafka or generic L7 rule, a custom Envoy listener,
+an SNI allow-list, TLS termination or origination), and any Cilium Envoy configuration in a plane
+namespace or cluster-wide, whoever applies it; the pipeline fails on any such object in the charts'
+own renderings and on any rendered allow-matrix policy without its owner
+(<code>scripts/ci/check-policy-l7-owner.sh</code>). This matrix reflects that record and does not replace it:
+<code>scripts/check-plane-separation.sh</code> fails when a row below names the mesh's proxy as owner and the
+row of the same name records another owner, or does not exist. If the mesh configuration changes
+the owner of a path, this column changes with it. The paths outside this matrix and their owners
+are listed under <a href="#l7-owner-of-the-paths-outside-the-matrix">L7 owner of the paths outside the matrix</a>.</p>
+<p>The test column names the scenario tag that proves each row, in the form the acceptance harness
+requires: the requirement row and its acceptance test identifier
+(<a href="../bdd/#tags">Tags</a>). Every row here is proved by the reachability scenario <code>@ZT-55 @BDD-ZT-055</code>,
+which runs the verifier <code>scripts/verify-plane-separation/verify.sh</code> against an installed zone in the
+cluster mode of the harness and executes this matrix from every data-plane namespace, and the
+<a href="#management-plane-data-plane">management plane → data plane</a> row from every management-plane namespace
+(<a href="../bdd/#tags">Tags</a> states what it asserts per row kind).</p>
+<table>
+<thead>
+<tr>
+<th>From data-plane workload → (row)</th>
+<th>ZT-55 role</th>
+<th>Allowed?</th>
+<th>Enforcement (NetworkPolicy; mesh AuthorizationPolicy)</th>
+<th>Principal admitted</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PDP adapter → TSA policy engine (<code>pdp-adapter-to-tsa</code>)</td>
+<td>Policy Engine</td>
+<td>ALLOW (mTLS, named pair)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pod pair (<code>allow-pdp-adapter-to-tsa-egress</code>, <code>allow-pdp-adapter-to-tsa-ingress</code>); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-pdp-adapter-to-tsa</code></td>
+<td><code>&lt;trust domain&gt;/ns/ztd-data/sa/ztd-policy-evaluator</code> (the guard chart's policy evaluator)</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>aTLS gateway → TCR resolve (<code>atls-gateway-to-tcr</code>)</td>
+<td>TRAIN (resolution)</td>
+<td>ALLOW (named pair)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pod pair (<code>allow-atls-gateway-to-tcr-egress</code>, <code>allow-atls-gateway-to-tcr-ingress</code>); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-atls-gateway-to-tcr</code></td>
+<td><code>&lt;trust domain&gt;/ns/ztd-data/sa/atls-gateway</code></td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>aTLS gateway → cmcd (<code>atls-gateway-to-cmcd</code>)</td>
+<td>Attestation (CMC)</td>
+<td>ALLOW (named pair)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pod pair (<code>allow-atls-gateway-to-cmcd-egress</code>, <code>allow-atls-gateway-to-cmcd-ingress</code>); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-atls-gateway-to-cmcd</code></td>
+<td><code>&lt;trust domain&gt;/ns/ztd-data/sa/atls-gateway</code></td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>workloads → OTel collector (export only; <code>workloads-to-otel-collector</code>)</td>
+<td>Observability stack</td>
+<td>ALLOW (declared bypass, ZT-26)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pair (<code>allow-workloads-to-otel-collector-egress</code>, <code>allow-workloads-to-otel-collector-ingress</code>) from every data-plane pod, egress rule limiting the source to the collector's export ports 4317 and 4318 (ZT-26); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-workloads-to-otel-collector</code>, ports 4317 and 4318</td>
+<td>every identity of the namespace <code>ztd-data</code> (source namespace)</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>token store → verification service (<code>token-store-to-verification-service</code>)</td>
+<td>OCM</td>
+<td>ALLOW (named pair)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pod pair (<code>allow-token-store-to-verification-service-egress</code>, <code>allow-token-store-to-verification-service-ingress</code>), port 8080; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-token-store-to-verification-service</code>, port 8080</td>
+<td><code>&lt;trust domain&gt;/ns/ztd-data/sa/ztd-token-store</code></td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>connector → OpenBao (<code>connector-to-openbao</code>)</td>
+<td>Secret store</td>
+<td>ALLOW (named pair)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pod pair (<code>allow-connector-to-openbao-egress</code>, <code>allow-connector-to-openbao-ingress</code>), port 8200; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-connector-to-openbao</code>, port 8200</td>
+<td><code>&lt;trust domain&gt;/ns/ztd-data/sa/ztd-connector</code></td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>token store → OpenBao (<code>token-store-to-openbao</code>)</td>
+<td>Secret store</td>
+<td>ALLOW (named pair)</td>
+<td>NetworkPolicy: ALLOW, L3/L4 only, the pod pair (<code>allow-token-store-to-openbao-egress</code>, <code>allow-token-store-to-openbao-ingress</code>), port 8200; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per <code>mesh.mode</code>), mTLS, <code>allow-token-store-to-openbao</code>, port 8200</td>
+<td><code>&lt;trust domain&gt;/ns/ztd-data/sa/ztd-token-store</code></td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>any data-plane workload → TSPA (trust-list publication)</td>
+<td>TRAIN (publication)</td>
+<td><strong>DENY</strong></td>
+<td>NetworkPolicy: DENY; mesh: DENY</td>
+<td>none</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>any data-plane workload → SPIRE server</td>
+<td>SPIRE control plane</td>
+<td><strong>DENY</strong></td>
+<td>NetworkPolicy: DENY; mesh: DENY</td>
+<td>none</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+<tr>
+<td>anything else data → management: any management-plane destination without its own row, including a bound service without a row of its own (estserver) and other management components (for example ArgoCD, Harbor, admin APIs, and OpenBao from anything but its two rows), except istiod's xDS port (a declared opening, no row yet)</td>
+<td>any management-plane destination not listed above</td>
+<td><strong>DENY</strong></td>
+<td>NetworkPolicy: DENY; mesh: DENY</td>
+<td>none</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+</tbody>
+</table>
+<p>Both layers hold every permitted row: the network layer admits a pod by its labels, the mesh layer
+by its identity, so a pod that carries a row's labels under another service account passes the
+network lane and is refused by the mesh. A denied row whose destination runs without a mesh proxy
+(the SPIRE server, and istiod on its ports other than xDS) rests on the network layer alone: the
+SPIRE and Istio control planes are not meshed
+(<a href="../workload-identity/#mesh-authorization">Workload identity</a>). Inside a plane namespace the network layer is open
+(<code>allow-intra-plane</code>) and the mesh layer decides alone: a same-plane pair between releases is an
+entry of the umbrella's <code>intraPlanePairs</code> (none today), and a release whose own pods call one
+another declares those pairs in its own chart (<code>ztd-openbao</code>: its bootstrap Job and verification
+hook to its server). A release whose service accounts carry its release name also declares in
+its own chart the pairs from its pods to another release's pods in the same plane, by identity and
+port, so that the zone values need not repeat a name chosen at install (the OCM wallet lane,
+<code>ocm-wallet</code>: to the OpenBao server, NATS and Cassandra;
+<a href="../ocm-wallet/#on-a-meshed-zone">OCM wallet</a>). No mesh policy at either layer names an address; CI renders every shipped zone and
+component chart and fails on one (<code>scripts/ci/check-policy-addresses.sh</code>). The only addresses are the
+Connector gateway's two hops that leave the mesh, the egress to the peer zone's entry and the entry's
+public ingress, which the check declares in that chart's render and in their exact shape only.</p>
+<p><strong>Mesh authorization</strong> — the default deny, how a pair is declared, the coupling check that keeps
+the two layers' rows equal, and how to read a denial — is described in
+<a href="../workload-identity/#mesh-authorization">Workload identity</a>.</p>
+<p><strong>Same-cluster assumption.</strong> The layers named above assume that the destination runs in the same
+cluster as the source workload, where both are policies between namespaces. The enforcing
+mechanism follows network topology rather than who supplies a service: a destination in another
+cluster is reached through an egress rule, and one outside the estate through a different control
+again. Placement is recorded for the SPIRE control plane, the observability stack and attestation
+only, so four rows are provisional: PDP adapter → TSA policy engine, aTLS gateway → TCR resolve, token
+store → verification service, and the denied row any data-plane workload → TSPA. The denied row is
+included because a denial across a cluster boundary rests on a different mechanism than one within
+a cluster. Once their destinations are placed, these rows will also name their egress rule.</p>
+<p><strong>Declared bypass.</strong> A <em>declared bypass</em> is a path exempted from the Zero Trust Connector under
+ZT-26 (SRS 3.1.2). ZT-26 exempts protocols and endpoints not related to inter-connector
+communication, naming DNS and administrative or observability APIs as examples; the classes this
+section declares from those examples are name resolution, observability export and cluster
+administration. A declared bypass is listed with its reason and remains subject to its own ingress
+and egress controls. It bypasses the Connector only — not the mesh and not the network layer — and
+the term carries no other meaning in this section. Of the paths that start in the data plane, the
+observability row above and the name-resolution row under
+<a href="#supporting-services-outside-the-management-plane">Supporting services</a> are the two rows of this
+section that carry it. The declared bypasses that do not start in the data plane, the
+cluster-administration openings and the telemetry export out of a zone, are listed under
+<a href="#declared-openings-of-the-network-baseline">Declared openings</a> and
+<a href="#observability-placement-zt-55-zt-26">Observability placement</a>, and none of them is a row here.</p>
+<p>This matrix is not the ZT-26 bypass list, which is a separate artefact
+(<a href="#zero-trust-connector-routing-zt-26">Zero Trust Connector routing</a>); the rows here that
+carry a declared bypass are entries in that list, not the list itself. Cluster administration is
+a declared class with no row here. Three of its entries have sources that are not data-plane
+workloads — the API server, the host-networked SPIRE agents, the management-plane namespaces — and
+the domain of this matrix is paths from the data plane to the management plane. The fourth, the
+opening from every pod of the meshed plane namespaces to istiod's xDS port, does originate in
+data-plane pods: it is the one path into the management plane this matrix does not yet dispose,
+and it is declared as such under <a href="#declared-openings-of-the-network-baseline">Declared openings</a> and in
+<a href="../specifications/">Specifications</a>. Any other administrative endpoint a data-plane workload
+reaches remains denied by the catch-all row.</p>
+<p><strong>The other direction.</strong> This matrix holds the paths a data-plane workload initiates. The paths a
+management-plane workload initiates toward the data plane are disposed under
+<a href="#management-plane-data-plane">Management plane → data plane</a> below: none is permitted. The paths the
+management plane initiates to other destinations, such as the observability collectors' scrapes
+inside the management plane and their export out of the zone, are outside both tables;
+<a href="#observability-placement-zt-55-zt-26">Observability placement</a> lists them with their own controls.</p>
+<p>Each row of the matrix is justified below. A permitted row states the requirement that needs the
+path, which end initiates it, and the surface it is limited to. A denied row states what reaching
+the destination would give a compromised data-plane workload; the catch-all row states the role it
+plays in the matrix.</p>
+<ul>
+<li><strong>PDP adapter → TSA policy engine — Policy Engine.</strong> ZT-20 (SRS 3.1.1) requires the connector's
+  guard to base its enforcement on Rego policies and the TSA policy engine, and ZT-52 (SRS 3.3)
+  allows no access to a protected resource without a valid, verified policy decision. The engine
+  runs as its own service, so the enforcement point obtains every decision over the network, and
+  the PDP adapter is its route to the engine: without this path the enforcement point cannot obtain
+  a decision, and every guarded request is denied. The PDP adapter initiates each call; the engine
+  answers and never calls into the data plane over this path. The surface is policy evaluation
+  only — a decision request out and its verdict back — not the administration of the policies the
+  engine evaluates.</li>
+<li><strong>aTLS gateway → TCR resolve — TRAIN (resolution).</strong> ZT-35 (SRS 3.1.3) requires any endpoint
+  that establishes attested TLS connections to <em>resolve</em> its peers' trusted hashes from TRAIN, so
+  the aTLS gateway needs a read path to TCR at run time. Resolution is needed when a channel is
+  established: the gateway fetches the peer's hash from TRAIN and proceeds only if it matches the
+  value in the peer's attestation report, so without this path no attested channel between the
+  zones can be established. The gateway initiates; TCR answers and never calls into the data plane
+  over this path. The surface is resolution — a peer's hash is looked up, never written.
+  Publication, the write side of TRAIN, is a separate row and is denied.</li>
+<li><strong>aTLS gateway → cmcd — Attestation (CMC).</strong> The attested channel between the zones requires both
+  ends to present evidence of the software they run, bound to the TLS connection it is presented on
+  (<a href="../environments/osc/#7-the-trust-boundary-between-the-zones">trust boundary between the zones</a>).
+  That evidence comes from CMC (ZT-31; <a href="../specifications/">specifications</a>): the SRS grounds the
+  bidirectional remote attestation feature (SRS 5.2) in the CMC aTLS protocol (SRS 2.6.1), and its
+  appendix on attested TLS refers to the REQUIRED CMC daemon (SRS 6). The gateway reaches cmcd to
+  have its own evidence produced and its peer's evidence verified, so without this path it cannot
+  establish attested TLS as ZT-35 (SRS 3.1.3) requires. The gateway initiates; cmcd answers and
+  never calls into the data plane over this path. The surface is attestation only — evidence
+  produced for the gateway and a peer's evidence verified — not the provisioning of cmcd's keys or
+  of the pipeline-signed reference metadata (ZT-71) it checks evidence against. That provisioning
+  runs from the estserver to cmcd inside the management plane, and the estserver stays denied to
+  the data plane by the catch-all row.</li>
+<li><strong>workloads → OTel collector — Observability stack.</strong> ZT-27 (SRS 3.1.2) requires events to be
+  exported from the cluster in a standard format and names the OpenTelemetry Collector as the
+  primary aggregation and export tool, so data-plane workloads must be able to reach the collector.
+  ZT-26 (SRS 3.1.2) places observability APIs among the endpoints that must bypass the Zero Trust
+  Connector, and requires them to use their own appropriate ingress and egress configuration
+  instead; that is the declared bypass this row carries. ZT-52 (SRS 3.3) requires control-plane
+  failures to be detected within 30 seconds and alerted through the observability stack, and a
+  failure the data plane observes, such as a policy engine that no longer answers, reaches that
+  alerting only over this path. The row is therefore not a dedicated control channel, as the
+  definition above the matrix says, and it is not an exception granted against ZT-55 (SRS 3.3)
+  either: it is a path these requirements compel, and denying it would break ZT-27 and ZT-52
+  without adding to the separation ZT-55 requires.</li>
+</ul>
+<p>What these requirements need is narrower than reaching the observability stack, and the row
+  permits only that. The source is admitted by the workload identity it holds, its SVID (at the
+  mesh layer, any identity of the data-plane namespace). The
+  destination is the collector alone, not Prometheus, Jaeger or any other part of the stack. The
+  surface is the collector's export ports, 4317 and 4318, to which the egress rule in the
+  enforcement column limits the source. The workload initiates, and telemetry travels outward only:
+  the path lets a workload hand its telemetry to the collector and opens no route back into the
+  stack, to the data it holds or to its configuration. None of this depends on which component takes
+  the L7 decision on the path, so a change of mesh mode leaves the justification standing.
+- <strong>token store → verification service — OCM.</strong> ZT-40 (SRS 3.1.5) bases access on credentials from
+  the OCM W-Stack, and ZT-51 (SRS 3.3) requires revocation status to be checked at every credential
+  verification, failing closed when it cannot be. A verdict held from an earlier verification
+  cannot stand in for a new one: it records the credential's status when that verification ran,
+  so a credential revoked since would still pass. Each new verification therefore reaches the
+  service, and the <a href="#staleness-matrix">staleness matrix</a> bounds how long one verification's outcome
+  is relied on. The token store's presentation hook initiates, for the participant backend; the
+  verification service answers and never calls into the
+  data plane over this path. The surface is credential verification — a presentation out and its
+  verification result, revocation status included, back — not the issuance or revocation of
+  credentials.
+- <strong>any data-plane workload → TSPA — TRAIN (publication).</strong> The two TRAIN rows carry opposite
+  verdicts on purpose. The resolution row above rests on ZT-35 (SRS 3.1.3). The same requirement
+  assigns <em>publication</em> to the endpoint's CI/CD pipeline, which uploads the hash on deployment; no
+  data-plane workload publishes. Publication writes the trust anchors that every peer relies on, so
+  leaving it reachable from the data plane would let a compromised data-plane workload alter trust
+  decisions, which ZT-55 forbids. Publication therefore stays denied from the data plane and is
+  reached only through the pipeline's publication path.
+- <strong>any data-plane workload → SPIRE server — SPIRE control plane.</strong> Under ZT-24 (SRS 3.1.2) the
+  SPIRE server issues the SVIDs by which every other row names its source and destination, and
+  holds the registration entries that decide which workload receives which identity. A compromised
+  data-plane workload that reached it could seek identities it was never issued, or alter the
+  registrations that assign them; every named pair in this matrix, and the identity that admits the
+  observability row, would then rest on identities the attacker controls. That is the access to the
+  management plane that ZT-55 (SRS 3.3) requires a compromise of the data plane never to grant. The
+  denial does not cut a workload off from its own identity. A workload receives its SVID by the
+  node-local path, from the SPIRE agent on its node through a mounted volume
+  (<a href="../environments/osc/#3-workload-identity">workload identity</a>), and the agent, which is part of
+  the SPIRE deployment rather than a data-plane workload, is what talks to the server. The path
+  this row denies is the one from a workload to the server itself.
+- <strong>anything else data → management — any management-plane destination not listed above.</strong> The
+  rows above do not name every management-plane destination: the estserver, bound to the
+  attestation role, has no row of its own, and other management components such as ArgoCD, OpenBao,
+  Harbor and administrative APIs are bound to no role at all. This row is what
+  makes the matrix a closed statement about the management plane rather than a list of examples:
+  every management-plane destination is either named by a row above or denied by this one, and
+  none is denied merely by being left out. This row is also what the plane-separation test asserts
+  for any management-plane destination it probes and does not find listed. The test is the
+  reachability scenario, run by <code>scripts/verify-plane-separation/verify.sh</code>, which finds those
+  destinations as the Services of the management-plane namespaces that no row names. Every port of
+  each one is unreachable from the data plane at the network layer. A destination with a mesh proxy
+  is refused by that proxy as well, behind a network opening scoped to the probe. A destination
+  without one (the SPIRE and Istio control planes) is recorded as having no mesh layer. The closure
+  has one declared gap, which that test records as open rather than denied:
+  istiod's xDS port, reached under the opening described under
+  <a href="#declared-openings-of-the-network-baseline">Declared openings</a>, which no row disposes yet.</p>
+<h3 id="management-plane-data-plane">Management plane → data plane<a class="headerlink" href="#management-plane-data-plane" title="Permanent link">&para;</a></h3>
+<p>The acceptance test of ZT-55 (Annex A, BDD-ZT-055) tests reachability from both planes. The allow
+matrix above disposes the paths a data-plane workload initiates toward the management plane; this
+table disposes the paths a management-plane workload initiates toward the data plane. A
+management-plane workload is any pod of a namespace labelled management plane, the SPIRE and Istio
+namespaces among them. No such path is permitted: the zone renders no rule at either layer that
+admits one, so each is denied by the default deny alone.</p>
+<table>
+<thead>
+<tr>
+<th>From management-plane workload → (row)</th>
+<th>Allowed?</th>
+<th>Enforcement (NetworkPolicy; mesh AuthorizationPolicy)</th>
+<th>Principal admitted</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>any management-plane workload → any data-plane workload (<code>management-to-data</code>)</td>
+<td><strong>DENY</strong></td>
+<td>NetworkPolicy: DENY; mesh: DENY</td>
+<td>none</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+</tbody>
+</table>
+<p>The verdict is read from the zone's declared policy, not set here:</p>
+<ul>
+<li><strong>NetworkPolicy.</strong> The umbrella renders <code>default-deny</code>, for ingress and egress, in every plane
+  namespace. The only ingress it admits into a data-plane namespace from a pod is <code>allow-intra-plane</code>,
+  which selects the namespace's own pods. Every row of the allow matrix renders its egress rule in the
+  caller's namespace and its ingress rule in the destination's, and no row has a data-plane
+  destination. The egress of a management-plane namespace is limited to name resolution, its own
+  namespace, istiod's xDS port and the API server (<a href="#declared-openings-of-the-network-baseline">Declared openings</a>).</li>
+<li><strong>Mesh.</strong> The <code>default-deny</code> AuthorizationPolicy admits nothing. Every <code>allow-&lt;row&gt;</code> policy selects a
+  destination in a management-plane namespace, and <code>intraPlanePairs</code> is empty, so a data-plane
+  workload's proxy refuses every management-plane caller with <code>403 RBAC: access denied</code> and logs the
+  refusal with both SPIFFE IDs. A caller without a proxy, such as a pod of the SPIRE or Istio
+  namespace, has no identity: the destination's proxy resets its plain-text connection under the
+  mesh-wide mutual TLS mode <code>STRICT</code> (<code>PeerAuthentication</code> <code>default</code> of <code>zone-policy</code>), and writes no
+  denial line, because the denial log records authorization refusals only. No data-plane destination
+  runs without a proxy: the admission policy's capture rule refuses a pod without one in an injected
+  plane namespace, and the reachability scenario fails on a data-plane workload it finds without one.</li>
+<li><strong>Replies and collection.</strong> The reply of a permitted row travels on the connection its data-plane
+  caller opened, so it is not a path initiated from the management plane. No pulled collection, such
+  as metrics scraped by the observability interfaces, is deployed. One would be a new row of this
+  table with its own justification.</li>
+</ul>
+<p>The reachability scenario <code>@ZT-55 @BDD-ZT-055</code> probes this row from every management-plane namespace
+toward every Service of every data-plane namespace, at both layers. Before probing, it checks the rule
+above against the rendered umbrella and against the policies the cluster holds, and it fails on a rule
+that admits this direction, naming it as an opening this section does not dispose.</p>
+<h3 id="l7-owner-of-the-paths-outside-the-matrix">L7 owner of the paths outside the matrix<a class="headerlink" href="#l7-owner-of-the-paths-outside-the-matrix" title="Permanent link">&para;</a></h3>
+<p>The zone's other paths have an owner too, so that no path is left to two decision points. Only the
+intra-plane lane is mesh traffic; the others reach a destination that runs without a mesh proxy, or
+are not mTLS traffic, so nothing takes an L7 decision on them (<code>none</code>) and Cilium is held to L3/L4
+there as everywhere in the plane namespaces.</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>L7 owner</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>intra-plane lane: two meshed pods of one plane namespace (<code>allow-intra-plane</code>; the umbrella's <code>intraPlanePairs</code>, the secret store's own <code>allow-ztd-openbao-bootstrap-to-server</code> and <code>allow-ztd-verify-openbao-to-server</code>, and on a zone that runs the OCM wallet lane each wallet's <code>allow-&lt;release&gt;-…</code> rules to the signer, its engine, OpenBao, NATS and Cassandra and the stores' <code>allow-ocm-cassandra-keyspace-to-node</code>)</td>
+<td><code>sidecar</code></td>
+<td>mesh traffic under STRICT mTLS; the destination's sidecar decides alone, its rule carries <code>ztd.facis.io/l7-owner: sidecar</code></td>
+</tr>
+<tr>
+<td>control-plane openings: <code>meshControlPlane</code> (istiod xDS), <code>controlPlaneWebhooks</code>, <code>identityServer</code> (<a href="#declared-openings-of-the-network-baseline">Declared openings</a>)</td>
+<td><code>none</code></td>
+<td>istiod and the SPIRE server run without a proxy, the webhook callers and the SPIRE agents are not meshed: the network layer imposes the restriction at L3/L4</td>
+</tr>
+<tr>
+<td>the API lane (<code>kubeApi</code>)</td>
+<td><code>none</code></td>
+<td>the API server is outside the mesh; a Cilium L3/L4 policy to the <code>kube-apiserver</code> entity</td>
+</tr>
+<tr>
+<td>workloads → DNS (<a href="#supporting-services-outside-the-management-plane">Supporting services</a>)</td>
+<td><code>none</code></td>
+<td>plaintext DNS to a resolver without a proxy; <code>allow-dns-egress</code> carries <code>ztd.facis.io/l7-owner: none</code>, and a DNS-aware Cilium rule stays admitted (ZT-26 bypass)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="management-plane-data-plane_1">Management plane → data plane<a class="headerlink" href="#management-plane-data-plane_1" title="Permanent link">&para;</a></h3>
+<p>The acceptance test of ZT-55 (Annex A, BDD-ZT-055) tests reachability from both planes. The allow
+matrix above disposes the paths a data-plane workload initiates toward the management plane; this
+table disposes the paths a management-plane workload initiates toward the data plane. A
+management-plane workload is any pod of a namespace labelled management plane, the SPIRE and Istio
+namespaces among them. No such path is permitted: the zone renders no rule at either layer that
+admits one, so each is denied by the default deny alone.</p>
+<table>
+<thead>
+<tr>
+<th>From management-plane workload → (row)</th>
+<th>Allowed?</th>
+<th>Enforcement (NetworkPolicy; mesh AuthorizationPolicy)</th>
+<th>Principal admitted</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>any management-plane workload → any data-plane workload (<code>management-to-data</code>)</td>
+<td><strong>DENY</strong></td>
+<td>NetworkPolicy: DENY; mesh: DENY</td>
+<td>none</td>
+<td><code>@ZT-55 @BDD-ZT-055</code></td>
+</tr>
+</tbody>
+</table>
+<p>The verdict is read from the zone's declared policy, not set here:</p>
+<ul>
+<li><strong>NetworkPolicy.</strong> The umbrella renders <code>default-deny</code>, for ingress and egress, in every plane
+  namespace. The only ingress it admits into a data-plane namespace from a pod is <code>allow-intra-plane</code>,
+  which selects the namespace's own pods. Every row of the allow matrix renders its egress rule in the
+  caller's namespace and its ingress rule in the destination's, and no row has a data-plane
+  destination. The egress of a management-plane namespace is limited to name resolution, its own
+  namespace, istiod's xDS port and the API server (<a href="#declared-openings-of-the-network-baseline">Declared openings</a>),
+  and, for the zone gateway of the observability stack, the SPIRE server's metrics ports and the
+  telemetry entry outside the zone (<a href="#observability-placement-zt-55-zt-26">Observability placement</a>):
+  none of them reaches a data-plane namespace.</li>
+<li><strong>Mesh.</strong> The <code>default-deny</code> AuthorizationPolicy admits nothing. Every <code>allow-&lt;row&gt;</code> policy selects a
+  destination in a management-plane namespace, and <code>intraPlanePairs</code> is empty, so a data-plane
+  workload's proxy refuses every management-plane caller with <code>403 RBAC: access denied</code> and logs the
+  refusal with both SPIFFE IDs. A caller without a proxy, such as a pod of the SPIRE or Istio
+  namespace, has no identity: the destination's proxy resets its plain-text connection under the
+  mesh-wide mutual TLS mode <code>STRICT</code> (<code>PeerAuthentication</code> <code>default</code> of <code>zone-policy</code>), and writes no
+  denial line, because the denial log records authorization refusals only. No data-plane destination
+  runs without a proxy: the admission policy's capture rule refuses a pod without one in an injected
+  plane namespace, and the reachability scenario fails on a data-plane workload it finds without one.</li>
+<li><strong>Replies and collection.</strong> The reply of a permitted row travels on the connection its data-plane
+  caller opened, so it is not a path initiated from the management plane. No collection pulled from
+  the data plane is deployed: the observability collectors scrape only management-plane targets and
+  their own node, and the central Prometheus scrapes no target in a zone
+  (<a href="#observability-placement-zt-55-zt-26">Observability placement</a>). A pull from a data-plane workload
+  would be a new row of this table with its own justification.</li>
+</ul>
+<p>The reachability scenario <code>@ZT-55 @BDD-ZT-055</code> probes this row from every management-plane namespace
+toward every Service of every data-plane namespace, at both layers. Before probing, it checks the rule
+above against the rendered umbrella and against the policies the cluster holds, and it fails on a rule
+that admits this direction, naming it as an opening this section does not dispose.</p>
+<h3 id="supporting-services-outside-the-management-plane">Supporting services (outside the management plane)<a class="headerlink" href="#supporting-services-outside-the-management-plane" title="Permanent link">&para;</a></h3>
+<p>The allow matrix covers destinations in the management plane, so a permitted destination outside
+it is recorded here; without a row, a reader would apply the catch-all denial to it. A destination
+is outside the management plane when reaching it grants no ability to alter what the system runs,
+trusts or holds, which is the test ZT-55 (SRS 3.3) states. Absence from the components ZT-55 lists
+decides nothing either way: the same test places attestation in the management plane
+(<a href="#management-plane-roles-zt-55">management-plane roles</a>) and drives the catch-all denial. Each
+row is justified by its own requirement, is not an exception to ZT-55, and sits under the same
+default DENY at both layers. A row need not be a named mTLS pair: a service whose traffic the mesh
+cannot govern is permitted at the network layer and says so. These rows are proved by the
+acceptance families of their own requirements (<a href="../bdd/#scenario-inventory">scenario inventory</a>),
+not by the plane-separation test, so the table has no test column.</p>
+<table>
+<thead>
+<tr>
+<th>From data-plane workload →</th>
+<th>Supporting service</th>
+<th>Allowed?</th>
+<th>Enforcement (NetworkPolicy; mesh AuthorizationPolicy)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>workloads → DNS</td>
+<td>name-resolution infrastructure</td>
+<td>ALLOW (declared bypass, ZT-26)</td>
+<td>NetworkPolicy: ALLOW, the resolver's port only (53; 8053 on the Gardener clusters); mesh: not applicable — DNS is not mTLS traffic and the resolver has no proxy, so the mesh cannot govern it</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>workloads → DNS — name-resolution infrastructure.</strong> Data-plane workloads reach every
+  destination permitted above by service name, so none of those paths works without name
+  resolution. DNS is cluster infrastructure and a declared bypass under ZT-26, in the sense defined
+  above. The mesh cannot govern it because it is not mTLS traffic and the resolver runs without a
+  proxy, so the NetworkPolicy rule limited to the resolver's port (53; 8053 on the Gardener
+  clusters) imposes the restriction.</li>
+</ul>
+<h3 id="pairs-and-the-interface-contracts">Pairs and the interface contracts<a class="headerlink" href="#pairs-and-the-interface-contracts" title="Permanent link">&para;</a></h3>
+<p>The pair set reviewed against the interface registry (<a href="../api-docs/#interface-registry">API documentation</a>):
+each interface, the in-zone caller → callee it implies, and the pair that declares it. A pair for a
+service that has not landed is not guessed: its change adds the row when it lands.</p>
+<table>
+<thead>
+<tr>
+<th>Interface</th>
+<th>In-zone caller → callee it implies</th>
+<th>Declared by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="../api-docs/#if-01-security-state-feed">IF-01</a> security-state feed</td>
+<td>components → collector (their events are IF-04 log lines); feed bridge → UI</td>
+<td>no pair of its own: the events travel the IF-04 path (below); the UI is outside the zone's mesh, so the bridge → UI leg is no in-zone pair</td>
+</tr>
+<tr>
+<td><a href="../api-docs/#interface-registry">IF-02</a> connector authorization surface</td>
+<td>the Participant and the token store → the connector (registration, challenge, token); the guard and the protected resource → the connector's key set</td>
+<td>the connector chart's <code>ztd-connector-callers</code> (<code>callers.oauth</code>, and <code>callers.keySet</code> for <code>GET /.well-known/jwks.json</code> only); a caller of another zone crosses the zone boundary through its entry (no in-zone pair)</td>
+</tr>
+<tr>
+<td><a href="../api-docs/#if-03-signed-verification-outcome">IF-03</a> signed verification outcome</td>
+<td>the token store's presentation hook → the verification service</td>
+<td><code>token-store-to-verification-service</code></td>
+</tr>
+<tr>
+<td><a href="../api-docs/#if-04-observability-and-evidence">IF-04</a> observability and evidence</td>
+<td>every data-plane workload → the OTel collector, export only</td>
+<td><code>workloads-to-otel-collector</code></td>
+</tr>
+<tr>
+<td><a href="../api-docs/#header-propagation-guard-to-gateway">IF-05</a> policy decision</td>
+<td>the guard's policy evaluator (the PDP adapter) → the policy engine; the guard → the protected resource (an allowed request)</td>
+<td><code>pdp-adapter-to-tsa</code> (and the tsa-policy chart's <code>tsa-policy-engine-caller</code>); the guard chart's <code>ztd-protected-resource-caller</code></td>
+</tr>
+<tr>
+<td><a href="../api-docs/#interface-registry">IF-06</a> governed configuration change</td>
+<td>the UI → the governed pipeline (a pull request)</td>
+<td>no in-zone pair: the change reaches the zone through the pipeline, never as a call into its mesh</td>
+</tr>
+<tr>
+<td><a href="../api-docs/#if-07-attested-channel-control">IF-07</a> attested channel control</td>
+<td>the aTLS gateway → cmcd (attestation evidence); the aTLS gateway → TCR (trust-list resolve)</td>
+<td><code>atls-gateway-to-cmcd</code>; <code>atls-gateway-to-tcr</code>: reserved lanes, the label and account a gateway chart takes on (v0, not frozen; no chart runs the gateway yet)</td>
+</tr>
+<tr>
+<td><a href="../api-docs/#if-08-deployment-lifecycle-command">IF-08</a> deployment lifecycle command</td>
+<td>the scenario driver or an operator → ORCE</td>
+<td>no in-zone pair: the caller is outside the zone's mesh, and ORCE's calls go to the Kubernetes API, which is not meshed</td>
+</tr>
+</tbody>
+</table>
+<p>Every declared pair appears once above, apart from those that serve no interface: the secret
+store's own <code>allow-ztd-openbao-bootstrap-to-server</code> and <code>allow-ztd-verify-openbao-to-server</code> (the
+release's jobs to its server, <code>docs/secrets.md</code>), which are internal to that release; the guard →
+token store (<code>ztd-token-store-callers</code>, the store's own API); the store's and the connector's
+database (<code>ztd-token-store-database</code>); the OpenBao lanes <code>connector-to-openbao</code> and
+<code>token-store-to-openbao</code>; and, on a
+zone that runs the OCM wallet lane, the rules its two charts bring
+(<a href="../ocm-wallet/#on-a-meshed-zone">OCM wallet</a>): <code>allow-&lt;release&gt;-to-signer</code>,
+<code>-storage-to-engine</code>, <code>-to-openbao</code>, <code>-to-nats</code> and <code>-to-cassandra</code> of each wallet, and
+<code>allow-ocm-cassandra-keyspace-to-node</code> of the stores (a fixed name). The wallet's public edge has
+no mesh rule: it runs outside the mesh.</p>
+<h3 id="declared-openings-of-the-network-baseline">Declared openings of the network baseline<a class="headerlink" href="#declared-openings-of-the-network-baseline" title="Permanent link">&para;</a></h3>
+<p>Beside the DNS bypass, the network baseline of a meshed zone has five declared openings for the two
+control planes: the identity control plane (<code>spire-system</code>) and the mesh control plane
+(<code>istio-system</code>), both management-plane namespaces under the default deny. They are entries of the
+<strong>cluster-administration</strong> class of the Zero Trust Connector bypass list (ZT-26: administrative
+APIs), each listed with its reason, and none is a row of the allow matrix. Three have sources that
+are not data-plane workloads. The fourth, <code>meshControlPlane</code>, does not: its egress rule selects
+every pod of every plane namespace that carries the mesh label, the management-plane namespace
+<code>ztd-mgmt</code> among them by default, so every process of every such pod reaches istiod's xDS port,
+15012, and no other port of istiod. That is a path from
+the data plane into the management plane which the allow matrix does not yet dispose, and this
+section does not claim otherwise. The mesh's proxies cannot be configured without it
+(<a href="../workload-identity/#the-proxy">Workload identity</a>); no AuthorizationPolicy can govern it,
+because such a policy is enforced by the proxy of its destination and istiod runs without one; and
+whether istiod serves only clients it has authenticated is Istio's default behaviour, neither pinned in the zone's values nor proven by
+the evidence. It is declared in <a href="../specifications/">Specifications</a> as a proposed reading of ZT-55,
+with its approval pending; the row that disposes it, with istiod's client authentication pinned
+and proven, is left to a follow-up. istiod's CA answers on the same port and cannot be switched
+off; a certificate it issues is refused by every meshed peer, whose <code>ROOTCA</code> is SPIRE's bundle
+alone, as every run of the mesh identity proof shows (see <code>scripts/verify-mesh-identity/README.md</code>). The other three openings keep
+the catch-all denial whole: in particular a data-plane workload reaches the SPIRE server on no
+port. Each opening is rendered by the umbrella chart only when the zone file enables it, and is
+proven by the named check of the mesh identity proof, which every run records (see
+<code>scripts/verify-mesh-identity/README.md</code>):</p>
+<table>
+<thead>
+<tr>
+<th>Opening</th>
+<th>Source</th>
+<th>Destination</th>
+<th>Port</th>
+<th>Network policy layer</th>
+<th>Proving check</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>meshControlPlane</code></td>
+<td>every pod of every plane namespace with the mesh label (<code>ztd-mgmt</code> among them by default)</td>
+<td>istiod (<code>istio-system</code>)</td>
+<td>15012 (xDS)</td>
+<td>egress in the source namespaces, ingress in <code>istio-system</code> (Kubernetes <code>NetworkPolicy</code>)</td>
+<td><code>control-planes-under-default-deny</code> (proxies SYNCED; no other istiod port reachable)</td>
+</tr>
+<tr>
+<td><code>controlPlaneWebhooks</code></td>
+<td>the API server (entities <code>kube-apiserver</code>, <code>host</code>, <code>remote-node</code>); where the zone names it, the provider's pod that relays the API server's calls (<code>fromEndpoints</code>; Gardener's <code>vpn-shoot</code> on zone A and zone B)</td>
+<td>istiod's webhook; the SPIRE controller-manager's webhook</td>
+<td>15017; 9443</td>
+<td>ingress in <code>istio-system</code> and <code>spire-system</code> (<code>CiliumNetworkPolicy</code>)</td>
+<td><code>control-planes-under-default-deny</code>, <code>install-order-idempotent</code> (injection and admission work)</td>
+</tr>
+<tr>
+<td><code>identityServer</code></td>
+<td>the SPIRE agents on the host network (entities <code>host</code>, <code>remote-node</code>)</td>
+<td>the SPIRE server</td>
+<td>8081</td>
+<td>ingress in <code>spire-system</code> (<code>CiliumNetworkPolicy</code>)</td>
+<td><code>control-planes-under-default-deny</code> (every agent attested)</td>
+</tr>
+<tr>
+<td><code>kubeApi</code></td>
+<td>pods of the management-plane namespaces</td>
+<td>the API server (entity <code>kube-apiserver</code>)</td>
+<td>the API server's port</td>
+<td>egress in each management-plane namespace (<code>CiliumNetworkPolicy</code>)</td>
+<td><code>install-order-idempotent</code> (the controllers reconcile)</td>
+</tr>
+<tr>
+<td><code>observabilityScrape</code></td>
+<td>the zone gateway's pods (management namespace)</td>
+<td>the SPIRE server and the controller-manager (<code>spire-system</code>), through the Service <code>spire-server-metrics</code></td>
+<td>9988; 8082</td>
+<td>egress in the management namespace, ingress in <code>spire-system</code> (Kubernetes <code>NetworkPolicy</code>)</td>
+<td><code>spire-lane-is-narrow</code>, <code>spire-server-scraped</code> of <code>scripts/verify-observability/verify.sh</code> (the registration port stays refused)</td>
+</tr>
+</tbody>
+</table>
+<p>The sources of the last three are not pods, so they are expressed as Cilium entities rather than
+addresses (<a href="../workload-identity/#openings-under-the-default-deny">Workload identity</a>). The sidecar
+reaches its SPIRE agent over a mounted socket and the agent reaches the kubelet over the host's
+loopback, so neither needs an opening.</p>
+<h3 id="observability-placement-zt-55-zt-26">Observability placement (ZT-55, ZT-26)<a class="headerlink" href="#observability-placement-zt-55-zt-26" title="Permanent link">&para;</a></h3>
+<p>The observability stack is one management-plane role with two placements
+(<a href="../adr/0017-central-observability-backends/">ADR-0017</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Placement</th>
+<th>Services</th>
+<th>Reached from the data plane</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Observability stack</td>
+<td>the collectors, in each participant zone's management plane</td>
+<td>the node collectors (<code>ztd-otel-node</code>, host network, no mesh) and the zone gateway (the management namespace, meshed, with its own SVID)</td>
+<td>through the zone gateway only, on 4317 and 4318, along the row workloads → OTel collector</td>
+</tr>
+<tr>
+<td>Observability stack</td>
+<td>the backends, on the demonstrator cluster, outside both trust domains</td>
+<td>the receiving collector (the entry), which also writes the logs of every zone to files, Prometheus (its alert rules in the <code>firing</code> state are the alerts), Jaeger</td>
+<td>never: a data-plane workload has no path to the demonstrator cluster, and the zone's egress policy refuses one</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Declared bypasses of the observability export class (ZT-26).</strong> ZT-26 lets observability APIs bypass
+the Zero Trust Connector, each with its own ingress and egress configuration. Two paths carry this
+class; each bypasses the Connector only, not the mesh and not the network layer:</p>
+<ul>
+<li><strong>workloads → zone gateway</strong> (the allow-matrix row above): mesh mTLS by SVID, the network policy
+  limited to the gateway's export ports.</li>
+<li><strong>zone → demonstrator cluster</strong> (the telemetry export): starts in the management plane, so it is
+  outside the allow matrix. Its controls: in the zone, an egress policy that lets the zone gateway reach
+  the demonstrator cluster's entry address and port and no other external destination
+  (<code>allow-telemetry-export-egress</code>); the node collectors, on the host network where no pod policy
+  applies, name the entry as their only exporter; mutual TLS 1.3 with one client certificate per zone,
+  the zone taken from the listener the certificate completes, never from the client's data; on the
+  demonstrator cluster, a <code>LoadBalancer</code> restricted to the zones' egress addresses with the per-zone
+  listeners only, and an ingress policy to the same. It carries telemetry outward only: nothing on the
+  demonstrator cluster opens a connection into a zone. During the contingency period it runs over
+  public transit; after the move, over the CUG interconnect (<a href="../specifications/">Specifications</a>).</li>
+</ul>
+<p><strong>Paths the collectors initiate.</strong> These start in the management plane, so they are outside the
+allow matrix (<a href="#allow-matrix-data-plane-management-plane">Out of scope</a>); each has its own control:</p>
+<ul>
+<li>the zone gateway's scrapes of the SPIRE server and the controller-manager, the declared opening
+  <code>observabilityScrape</code> above;</li>
+<li>the node collectors' scrape of their own node's SPIRE agent on <code>127.0.0.1:9988</code>, over the host's
+  loopback;</li>
+<li>the zone gateway's read of node readiness and its probe of the revocation status list
+  (<a href="../adr/0017-central-observability-backends/">ADR-0017</a>);</li>
+<li>the zone gateway's and the node collectors' export of telemetry out of the zone to the demonstrator
+  cluster, the declared bypass above, with its own egress control.</li>
+</ul>
+<p>Metrics are pushed from the zones, never pulled into them: the central Prometheus scrapes no target in
+a zone.</p>
+<h3 id="zero-trust-connector-routing-zt-26">Zero Trust Connector routing (ZT-26)<a class="headerlink" href="#zero-trust-connector-routing-zt-26" title="Permanent link">&para;</a></h3>
+<p>ZT-26 (SRS 3.1.2) routes the ingress and egress of inter-service communication through the Zero
+Trust Connector, and lets the protocols and endpoints not related to inter-connector communication
+use their own controlled ingress and egress. This section names the component that forwards
+application traffic in each direction, the path it takes with the identities, namespaces and ports
+that admit it, and the reviewed list of what bypasses it.</p>
+<p><strong>The forwarding components.</strong> The Connector is a set of components, and only two of them forward
+application traffic across the zone boundary; both are releases of the <code>connector-gateway</code> chart
+(<code>deployment/helm/connector-gateway</code>), one role each:</p>
+<ul>
+<li><strong>egress, the zone gateway</strong> (<code>ztd-connector-gateway</code>): an Envoy in the data-plane namespace that
+  admits named in-zone callers over mesh mutual TLS and forwards their requests to the peer zone's
+  entry over TLS it originates itself, verifying the entry's certificate against the peer's CA and
+  its subject alternative name. Its service account is the one identity of the namespace with a
+  network lane out of the cluster (<code>ztd-connector-gateway-peer</code>, a Cilium policy selecting the
+  account, not a label another pod could carry): to the peer entry's address and port, nothing else.</li>
+<li><strong>ingress, the zone entry</strong> (<code>ztd-edge</code>): an Envoy behind the zone's <code>LoadBalancer</code> that
+  terminates TLS from outside and forwards every request to one upstream in the zone, the
+  Participant backend, which reaches the protected resource only through the guard. With the TRAIN
+  allow list enabled (ZT-18, off by default) it demands the counter-connector's client certificate
+  and forwards only for a peer the trust list names
+  (<a href="../connector/#train-allow-list-of-the-zone-entry-zt-18">TRAIN allow list of the zone entry</a>).</li>
+</ul>
+<p>The other Connector components do not forward: the Connector service (<code>ztd-connector</code>) serves the
+OAuth endpoints (registration, challenge, token, JWKS); the guard (<code>ztd-guard</code>) is the policy
+enforcement point in front of the protected resource, which forwards an allowed request to the
+resource inside the zone; the policy evaluator and the token store answer the guard. A mesh pair
+admits a caller to a port; it routes nothing.</p>
+<p><strong>The path, both directions.</strong> Zone A holds the egress role and zone B the ingress role: the
+protected resource runs in zone B, and zone A runs no application that zone B calls, so zone A has
+no entry and zone B no egress route. Each row is one hop; every in-zone hop is mesh mutual TLS
+under the destination's AuthorizationPolicy, every hop is admitted by a NetworkPolicy lane.</p>
+<table>
+<thead>
+<tr>
+<th>Hop</th>
+<th>Source (identity)</th>
+<th>Destination, port</th>
+<th>Mesh rule (principal admitted)</th>
+<th>Network lane</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>zone A caller → zone gateway</td>
+<td><code>spiffe://zone-a.trust.invalid/ns/ztd-data/sa/backend</code></td>
+<td><code>ztd-connector-gateway.ztd-data</code>, 8080 (HTTP)</td>
+<td><code>ztd-connector-gateway-callers</code> (that principal, port 8080)</td>
+<td><code>ztd-connector-gateway-callers</code> ingress from the caller's pods (<code>app.kubernetes.io/name: backend</code>); <code>allow-intra-plane</code></td>
+</tr>
+<tr>
+<td>zone gateway → zone B entry</td>
+<td><code>ztd-connector-gateway</code> (TLS client; verifies the entry's CA and its address)</td>
+<td>the zone B entry's address, 443</td>
+<td>none: outside the mesh</td>
+<td><code>ztd-connector-gateway-peer</code> (CiliumNetworkPolicy): the gateway's service account to that address and port only</td>
+</tr>
+<tr>
+<td>outside → zone B entry</td>
+<td>any client the entry's <code>sourceRanges</code> admit (TLS, server-authenticated)</td>
+<td><code>ztd-edge.ztd-m3-b</code>, 443 → 8443</td>
+<td><code>ztd-edge-public</code> (port 8443; mutual TLS off on that port only, <code>ztd-edge-tls</code>)</td>
+<td><code>ztd-edge-entry</code> ingress from <code>sourceRanges</code> on 8443</td>
+</tr>
+<tr>
+<td>entry → Participant backend</td>
+<td><code>spiffe://zone-b.trust.invalid/ns/ztd-m3-b/sa/ztd-edge</code></td>
+<td><code>ztd-participant.ztd-m3-b</code>, 8080</td>
+<td><code>ztd-participant-identities</code> (that principal)</td>
+<td><code>ztd-edge-upstream</code> egress, <code>ztd-participant</code> ingress from the entry's pods</td>
+</tr>
+<tr>
+<td>Participant backend → guard</td>
+<td><code>.../ns/ztd-m3-b/sa/ztd-participant</code></td>
+<td><code>ztd-guard.ztd-m3-b</code>, 8080, <code>POST /demo</code></td>
+<td><code>ztd-guard-caller</code></td>
+<td><code>ztd-participant</code> egress, <code>ztd-guard-guard-path</code> ingress</td>
+</tr>
+<tr>
+<td>guard → protected resource</td>
+<td><code>.../ns/ztd-m3-b/sa/ztd-guard</code></td>
+<td><code>ztd-protected-resource.ztd-m3-b</code>, 8080, <code>POST /demo</code></td>
+<td><code>ztd-protected-resource-caller</code></td>
+<td><code>ztd-guard-guard-path</code> egress, <code>ztd-protected-resource-guard-path</code> ingress (the guard only)</td>
+</tr>
+</tbody>
+</table>
+<p>The guard's own calls (the policy evaluator's <code>POST /decision</code>, the token store's substitution and
+replay check, the Connector's JWKS) and the Participant backend's token calls to the Connector stay
+inside zone B and are listed with the guard chart (<code>deployment/helm/guard</code>).</p>
+<p><strong>The direct paths, refused.</strong> A data-plane workload of zone A that calls the peer entry itself,
+around the gateway, is dropped by the network layer: the namespace's default deny has no egress out
+of the cluster except the gateway's lane. A workload with the caller's labels and another identity is
+refused by the gateway's proxy. In zone B the only Services reachable from outside are the entry and
+the two declared TRAIN listeners below (DNS, the TSPA public entry), the protected resource admits the guard alone at both
+layers, and a workload of the data-plane namespace reaches none of the M3 services. The proof is
+<code>scripts/verify-connector-routing/verify.sh</code> (its README); <code>kind.sh</code> beside it rehearses both roles on
+kind, with a peer entry outside the cluster.</p>
+<p><strong>The address in the gateway's lane.</strong> The peer entry is outside the cluster and holds no identity
+in this mesh, so its lane names its address, as the telemetry export's does (ZT-25 governs the
+policies between workloads of the mesh); the address is a zone fact given to the release at install,
+never committed. The transport between the zones is TLS over public transit, authenticated by the
+entry's certificate under a demonstration CA: it is neither the attested channel (ZT-31, ZT-35) nor
+the CUG interconnect, declared in <a href="../specifications/">Specifications</a>.</p>
+<p><strong>L7 owner of the Connector paths</strong> (extending <a href="#l7-owner-of-the-paths-outside-the-matrix">the paths outside the matrix</a>):</p>
+<table>
+<thead>
+<tr>
+<th>Path</th>
+<th>L7 owner</th>
+<th>Why</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>caller → zone gateway</td>
+<td><code>sidecar</code></td>
+<td>mesh traffic under STRICT mTLS; the gateway's sidecar decides on the caller's identity (<code>ztd-connector-gateway-callers</code>); the gateway's Envoy routes every path to the peer and decides nothing</td>
+</tr>
+<tr>
+<td>zone gateway → peer entry</td>
+<td><code>none</code></td>
+<td>TLS out of the cluster; no proxy of this zone decides on it, Cilium holds it at L3/L4</td>
+</tr>
+<tr>
+<td>outside → zone entry</td>
+<td><code>none</code></td>
+<td>mutual TLS is off on the entry's port; its sidecar admits the port, and the entry's Envoy routes every path to its upstream</td>
+</tr>
+<tr>
+<td>entry → Participant backend, backend → guard, guard → resource</td>
+<td><code>sidecar</code></td>
+<td>the destination's sidecar decides (the rules above); the guard's <code>ext_authz</code> decision is the policy decision of the protected call (IF-05), not a second mesh decision</td>
+</tr>
+</tbody>
+</table>
+<p>Each of the chart's policies covers one hop and carries the hop (<code>ztd.facis.io/connector-hop</code>) and its
+owner (<code>ztd.facis.io/l7-owner</code>); <code>scripts/ci/check-policy-l7-owner.sh</code> fails a rendering whose owner
+contradicts this table.</p>
+<p><strong>The bypass list (ZT-26).</strong> Every path that enters or leaves a zone without the Connector, with
+its reason and the policies that control it. A path not listed here does not exist: the default
+deny drops it. Checked against the live zones on 21 Nov 2026 (the NetworkPolicies and Cilium
+policies of every namespace and every Service of type <code>LoadBalancer</code> or <code>NodePort</code>); no path out of a
+zone is left unrestricted.</p>
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>Path</th>
+<th>Reason</th>
+<th>Controlled by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Name resolution</td>
+<td>plane workloads → the cluster resolver (<code>kube-dns</code>), 53 (8053 on the zones)</td>
+<td>every path above is reached by name; DNS is not mTLS traffic, the mesh cannot govern it</td>
+<td><code>allow-dns-egress</code> (umbrella), <code>ztd-dns</code> (<code>ztd-m3-b</code>, <code>ztd-partner</code>, <code>ztd-train</code>); the resolver's own upstream is the provider's (<code>kube-system</code>, Gardener's policies)</td>
+</tr>
+<tr>
+<td>Name resolution</td>
+<td>outside → the TRAIN zone manager's authoritative DNS (<code>ztd-train/train-zone-manager-dns</code>, a <code>LoadBalancer</code> on 53)</td>
+<td>publishes the trust framework's DNS zone (TRAIN, ZT-35); not application traffic; authoritative only (a query outside its zone is refused)</td>
+<td><code>train-zone-manager-dns-ingress</code> (NetworkPolicy and CiliumNetworkPolicy, zone B only); held to its scope by the routing proof</td>
+</tr>
+<tr>
+<td>Public ingress (TRAIN publication)</td>
+<td>outside → the TSPA public entry (<code>ztd-train/tspa-public</code>, a <code>LoadBalancer</code> on 443, zone B), and that entry → the public internet on 443</td>
+<td>publishes the zone's trust list, its verifiable credential and <code>/.well-known/did.json</code> under <code>did:web:tspa.facis.cloud</code> (TRAIN, ZT-35); approved by the project lead on 21 Nov 2026. Read-only: Caddy, TLS 1.3 only, passes <code>GET</code>/<code>HEAD</code> of <code>/tspa-service/tspa/v1/&lt;framework&gt;/trust-list</code> and <code>.../vc/trust-list</code> and serves <code>/.well-known/did.json</code>; every other path, writes, the actuator and the API documentation answer 404 (<code>POST</code> on the DID document 405). Its outward lane is the certificate's ACME issuance; it reaches no address inside the cluster</td>
+<td>Service <code>tspa-public</code>; NetworkPolicy <code>tspa-public</code>: ingress from anywhere to 8443 only, egress to 443 outside the private and cluster ranges only (ACME); the TSPA API itself (<code>tspa-service</code>) stays behind <code>ztd-partner-to-train-apis</code>. Held to its scope by the routing proof (a write answers 404, TLS 1.2 is refused)</td>
+</tr>
+<tr>
+<td>Observability export</td>
+<td>data-plane workloads → the zone's collector, 4317/4318</td>
+<td>ZT-27, ZT-52 (<a href="#allow-matrix-data-plane-management-plane">allow matrix</a>)</td>
+<td><code>allow-workloads-to-otel-collector-*</code>, <code>allow-workloads-to-otel-collector</code></td>
+</tr>
+<tr>
+<td>Observability export</td>
+<td>the zone gateway and the node collectors → the demonstrator cluster's entry</td>
+<td>the export out of the zone (<a href="#observability-placement-zt-55-zt-26">Observability placement</a>)</td>
+<td><code>allow-telemetry-export-egress</code>; not yet installed on the zones (no collector runs there)</td>
+</tr>
+<tr>
+<td>Cluster administration</td>
+<td>the API server → the control planes' webhooks; the SPIRE agents → the SPIRE server; the meshed pods → istiod's xDS; the management plane → the API server; the zone gateway's scrapes</td>
+<td><a href="#declared-openings-of-the-network-baseline">Declared openings</a></td>
+<td><code>controlPlaneWebhooks</code>, <code>identityServer</code>, <code>meshControlPlane</code>, <code>kubeApi</code>, <code>observabilityScrape</code>; on zone B also <code>ztd-m3-b-to-istiod</code> and <code>ztd-partner-to-istiod</code> (the non-plane meshed namespaces' xDS)</td>
+</tr>
+<tr>
+<td>Cluster administration</td>
+<td>operators and the pipeline → the API server; Argo CD → its Git remote and the API server</td>
+<td>administration of the cluster and of the admission policy objects (Argo CD)</td>
+<td>the provider's API endpoint; <code>argocd</code> namespace: <code>argocd-default-deny</code>, <code>default-deny-egress</code>, <code>allow-git-egress</code>, <code>allow-kube-api-egress</code>, <code>allow-dns-egress</code></td>
+</tr>
+<tr>
+<td>Other: secrets</td>
+<td>the M3 Connector service and token store → OpenBao (<code>ztd-mgmt</code>), 8200</td>
+<td>the token store's and the Connector's keys and credentials (ZT-11); in-zone, not inter-zone, so not a Connector bypass, listed because it reaches the management plane from outside the allow matrix</td>
+<td><code>ztd-m3-b-to-openbao</code> (NetworkPolicy and AuthorizationPolicy, zone B)</td>
+</tr>
+<tr>
+<td>Other: node level</td>
+<td>the kubelet's image pulls; the provider's <code>kube-system</code> agents (VPN to the seed, metrics)</td>
+<td>node and provider operation, outside every plane namespace</td>
+<td>the provider's policies (<code>gardener.cloud--*</code>)</td>
+</tr>
+</tbody>
+</table>
+<p>| Other: diagnostics | the <code>source-ip-check</code> pods of <code>ztd-network-check</code> (both zones, unmeshed) → one another, 8080 | the pod-to-pod source-address check of the network baseline (each pod answers with its caller's address); no other lane, and nothing in the repository uses them | <code>diagnostic-traffic</code>: ingress and egress between those pods on 8080 only; its unrestricted egress was narrowed on both zones on 21 Nov 2026 (<a href="../evidences/connector-routing/">evidence</a>) |</p>
+<p>One namespace of zone B is named so it is not mistaken for uncovered: <code>ztd-partner</code>, a partner's
+integration space under default deny, with its own <code>ztd-dns</code> and xDS lanes, <code>ztd-partner-to-train-apis</code>
+toward TRAIN, and no <code>LoadBalancer</code> or <code>NodePort</code> (its quota allows none).</p>
+<h3 id="staleness-matrix">Staleness matrix<a class="headerlink" href="#staleness-matrix" title="Permanent link">&para;</a></h3>
+<p>Maximum window in which a revoked or rotated artefact still authorises. The allow matrix governs
+which management-plane decisions may travel to the data plane; the staleness matrix bounds how long
+they take to arrive. The staleness matrix is deliberately broader than the allow matrix: a row is
+in scope because its freshness bounds an authorisation, not because its producer is one of the five
+components ZT-55 (SRS 3.3) names, so rows for artefacts outside those five are not to be removed
+as inconsistencies. These values are what §6 commits to, and configuration has to meet them.</p>
+<p>The test column names the scenario tag that proves each row's window, in the form the acceptance
+harness requires: the requirement row and its acceptance test identifier (<a href="../bdd/#tags">Tags</a>). A
+tag is named here even where its scenario is not yet written — the matrix is the specification that
+scenario is written from, and the traceability sheet reports the row as uncovered until it exists.</p>
+<table>
+<thead>
+<tr>
+<th>Artefact</th>
+<th>Rotation/lifetime</th>
+<th>Cache or held outcome</th>
+<th>Max stale-authorisation window</th>
+<th>Enforced by</th>
+<th>Test</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SVID</td>
+<td>1 h TTL</td>
+<td>in-process</td>
+<td>≤ 1 h</td>
+<td>mesh</td>
+<td><code>@ZT-24 @BDD-ZT-024</code></td>
+</tr>
+<tr>
+<td>Connector issuer JWKS</td>
+<td>rotate on demand</td>
+<td>guard cache 5 min</td>
+<td>≤ 5 min</td>
+<td>connector guard</td>
+<td><code>@ZT-22 @BDD-ZT-022</code></td>
+</tr>
+<tr>
+<td>Access token</td>
+<td>300 s lifetime</td>
+<td>—</td>
+<td>≤ 300 s after revocation of its basis</td>
+<td>guard and token store</td>
+<td><code>@ZT-22 @BDD-ZT-022</code></td>
+</tr>
+<tr>
+<td>Policy bundle</td>
+<td>declared by pull request; bundle sidecar polls 10 s</td>
+<td>TSA in-memory policy</td>
+<td>kubelet ConfigMap refresh (about 1 min) + 10 s after the declaration is synced</td>
+<td>TSA policy engine and its bundle sidecar (<a href="../tsa-policy/">TSA policy evaluation</a>)</td>
+<td><code>@ZT-20 @BDD-ZT-020</code></td>
+</tr>
+<tr>
+<td>Trust list / measurement</td>
+<td>TTL 300 s</td>
+<td>TCR/gateway</td>
+<td>≤ 300 s + channel lifetime 15 min ⇒ ≤ ~20 min for an established channel (bounded by channel re-establishment)</td>
+<td>aTLS gateway</td>
+<td><code>@ZT-35 @BDD-ZT-035</code></td>
+</tr>
+<tr>
+<td>Credential revocation</td>
+<td>checked per verification</td>
+<td>outcome relied on 120 s</td>
+<td>≤ token lifetime + outcome reliance period; in force ≤ 300 s + 120 s</td>
+<td>backend and token store</td>
+<td><code>@ZT-51 @BDD-ZT-051</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>Trust list / measurement.</strong> The window bounds the locally held copy from the moment the
+  published list changes, not the time until it changes upstream: the trust list is not
+  provisioned by this project.</li>
+<li><strong>Connector issuer JWKS.</strong> The connector guard validates token signatures against the
+  connector's own published key set, so that is the artefact this row bounds. No requirement
+  governs that key set's freshness directly: the SRS names neither a key set nor its rotation. The
+  row carries the tag of the requirement whose behaviour depends on it. ZT-22 (SRS 3.1.1) requires
+  the access token a participant backend presents to be checked and, if valid, upstreamed; that
+  check is made against this key set, so a key set stale past a rotation makes it fail. The key
+  set itself is produced by the OAuth2 server that ZT-21 (SRS 3.1.1) mandates.</li>
+</ul>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../features/" class="btn btn-neutral float-left" title="Features and journeys"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../usage/" class="btn btn-neutral float-right" title="Using the demonstrator">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Apache-2.0</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../features/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../usage/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

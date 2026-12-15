@@ -1,0 +1,903 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>Umbrella chart - FACIS Zero Trust Demonstrator</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Umbrella chart";
+        var mkdocs_page_input_path = "umbrella-chart.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> FACIS Zero Trust Demonstrator
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../features/">Features and journeys</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../architecture/">Architecture</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../usage/">Using the demonstrator</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../deployment/">Deployment</a>
+                </li>
+              </ul>
+              <ul class="current">
+                <li class="toctree-l1 current"><a class="reference internal current" href="#">Umbrella chart</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#what-the-chart-lays-down">What the chart lays down</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-mesh-mode-is-one-label">The mesh mode is one label</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#admission-in-the-data-plane-is-an-opt-in-label">Admission in the data plane is an opt-in label</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#admission-in-the-umbrella">Admission in the umbrella</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#migration-runbook-live-zone-standalone-to-umbrella">Migration runbook (live zone, standalone to umbrella)</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-hook-weight-scheme">The hook-weight scheme</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#zone-values-without-defaults">Zone values without defaults</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#release-namespace-and-teardown">Release namespace and teardown</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#verifying-it">Verifying it</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ocm-wallet/">OCM wallet</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../workload-identity/">Workload identity</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Environments</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/osc/">T-Systems OSC</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/ionos/">IONOS Cloud</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/application-workloads/">Application workloads</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/capabilities/">Capability sheets</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../packaging/">Packaging and containers</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services/">Application services</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services-verification/">Application service verification</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../flows/">Orchestrated flows</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../scenarios/">Scenario decisions</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../keycloak/">Keycloak integration</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../demonstrator-handoff/">Demonstrator UI and identity</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../identity-model/">Identity model</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../oauth2-provider/">Connector OAuth2 provider</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../connector/">Connector service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../token-store/">Token store</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../policy-hook/">Guard policy hook</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tsa-policy/">TSA policy evaluation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../verification-service/">Verification service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../api-docs/">API documentation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../contracts/">Interface contracts</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attested-channel/">Attested channel control</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attestation-provisioning/">Attestation evidence provisioning</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tspa-publish-api/">TRAIN trust-list publishing</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../train-dns/">TRAIN DNS zone</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">BDD acceptance</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd/">Harness and pack</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd-catalogue/">Catalogue</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidence-m3/">M3 evidence</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ci-cd/">CI/CD</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../secrets/">Secrets</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../dependencies/">OSS dependencies</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../licenses/">Licenses</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../specifications/">Specification changes</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Evidence</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/">Mesh mode, upstream state: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/upstream-state/">Mesh mode, upstream state: record</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/zone-a-2026-11-21/">Admission pack: zone A, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/ionos-2026-11-21/">Admission pack: IONOS, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/">Attested channel binding: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/session-loss/reconnect-findings/">Attested channel binding: session-loss findings</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Architecture decisions</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/decision-ledger/">Decision ledger</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/tdr-decisions/">TDR decisions ADR 001–006</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0001-service-mesh-mode-istio-ambient-with-cilium/">0001 Service mesh mode (superseded by 0009)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0002-gatekeeper-external-data-provider-for-cosign-verification/">0002 Gatekeeper external data provider</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0003-oauth2-authorisation-surface-in-the-go-connector/">0003 OAuth2 surface in the Go connector</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0004-openbao-as-x509-key-value-store/">0004 OpenBao as X.509 key-value store</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0005-three-cluster-reading-of-the-target-environment/">0005 Three-cluster target environment</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">0009 Service mesh mode (sidecar, supersedes 0001)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0008-envoy-ext-authz-as-the-guard-policy-hook/">0008 Guard policy hook</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0010-session-attestation-through-cmcd/">0010 Session attestation through cmcd</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0011-mock-tee-evidence-format-and-provisioning/">0011 Mock TEE evidence</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0014-ocm-wstack-packaged-by-the-demonstrator/">0014 OCM W-Stack packaged by the demonstrator</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0016-oauth2-library-behind-the-connector-provider-contract/">0016 OAuth2 library</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0017-central-observability-backends/">0017 Central observability backends</a>
+                  </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">FACIS Zero Trust Demonstrator</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+      <li class="breadcrumb-item active">Umbrella chart</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/edit/main/docs/umbrella-chart.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="umbrella-chart">Umbrella chart<a class="headerlink" href="#umbrella-chart" title="Permanent link">&para;</a></h1>
+<p>The zone is laid down once, by one chart, before any component is installed. Everything that
+follows — identity, mesh, admission, the platform services, the demonstrator workloads — installs
+into the layout the umbrella made, and the jobs those components bring run in the order its
+hook-weight bands prescribe. The chart is <code>deployment/helm/ztd</code>; this page is its design, and the
+chart's <code>README.md</code> documents its values.</p>
+<h2 id="what-the-chart-lays-down">What the chart lays down<a class="headerlink" href="#what-the-chart-lays-down" title="Permanent link">&para;</a></h2>
+<p><strong>Two planes, as namespaces.</strong> Management components (SPIRE server, ArgoCD, OpenBao, Harbor, TSPA,
+estserver, admin APIs) live in management-plane namespaces; the demonstrator workloads live in
+data-plane namespaces. The chart creates <code>ztd-mgmt</code> and <code>ztd-data</code>, plus any namespace a component
+task adds through <code>planes.extra</code>, and labels each with <code>ztd.facis.io/plane</code> and the mesh label for
+the zone's mode. Nothing crosses a plane without being named.</p>
+<p><strong>The two control planes, as management-plane namespaces.</strong> A meshed zone lists <code>spire-system</code> (the
+SPIRE server, controller-manager, agents and CSI driver) and <code>istio-system</code> (istiod and the Istio
+CNI agent) in <code>planes.extra</code> with <code>mesh: false</code>: they get the plane label, the default deny and the
+baseline lanes, and <strong>no injection label</strong>, so no control-plane pod receives a sidecar. The chart
+creates them, because the releases that install into them run through the lifecycle step, which
+never creates a namespace. Why both are in the management plane is in
+<a href="../workload-identity/#where-the-control-planes-live">Workload identity</a>.</p>
+<p><strong>The node collectors' namespace.</strong> A participant zone lists <code>ztd-otel-node</code> in <code>planes.extra</code> with
+<code>mesh: false</code>: the management-plane namespace of the node collectors (release <code>otel-node</code>), which run
+on the host network and never receive a sidecar. It gets the plane label, the default deny and the
+baseline lanes like the control planes; a host-network pod is not subject to its pod policies, so the
+node collectors' egress is fixed by their configuration, which names the demonstrator cluster's entry
+as their only exporter (<a href="../adr/0017-central-observability-backends/">ADR-0017</a>).</p>
+<p><strong>Default deny at the network layer.</strong> Every plane namespace gets a <code>default-deny</code> NetworkPolicy in
+both directions. These openings follow, each declared in <a href="../architecture/">Architecture §6</a>, beside
+the DNS bypass, and each rendered only when the zone enables it:</p>
+<table>
+<thead>
+<tr>
+<th>Lane</th>
+<th>Rendered as</th>
+<th>Why it exists</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>workloads → DNS</td>
+<td><code>allow-dns-egress</code>, the resolver pods' port (<code>networkPolicy.dns.ports</code>: 53, 8053 on the Gardener clusters) to the cluster resolver only</td>
+<td>the declared DNS bypass</td>
+</tr>
+<tr>
+<td>pods within one plane namespace</td>
+<td><code>allow-intra-plane</code></td>
+<td>who may talk is decided on identity by the mesh layer, not on IP: the mesh-wide default deny of <code>zone-policy</code> and the pairs of <code>intraPlanePairs</code></td>
+</tr>
+<tr>
+<td>management → Kubernetes API (<code>kubeApi</code>)</td>
+<td><code>allow-kube-api-egress</code>: with Cilium a <code>CiliumNetworkPolicy</code> to the <code>kube-apiserver</code> entity on the <code>kubernetes</code> Service port 443 and on the zone's API port; without Cilium an <code>ipBlock</code> egress to the zone's endpoint</td>
+<td>the SPIRE server, its controller-manager and istiod call the API; required wherever the mesh runs</td>
+</tr>
+<tr>
+<td>meshed plane namespaces → istiod (<code>meshControlPlane</code>)</td>
+<td><code>allow-mesh-control-plane-egress</code> in each namespace with the mesh label, <code>allow-mesh-control-plane-ingress</code> in <code>istio-system</code>, port 15012</td>
+<td>the sidecars fetch their configuration over xDS</td>
+</tr>
+<tr>
+<td>API server → webhooks (<code>controlPlaneWebhooks</code>)</td>
+<td><code>allow-control-plane-openings</code> in <code>istio-system</code> (istiod, 15017) and <code>spire-system</code> (controller-manager, 9443), a <code>CiliumNetworkPolicy</code> from the <code>kube-apiserver</code>, <code>host</code> and <code>remote-node</code> entities</td>
+<td>injection and the admission of <code>PeerAuthentication</code> and <code>ClusterSPIFFEID</code></td>
+</tr>
+<tr>
+<td>SPIRE agents → SPIRE server (<code>identityServer</code>)</td>
+<td>in the same <code>allow-control-plane-openings</code> of <code>spire-system</code>, from the <code>host</code> and <code>remote-node</code> entities, port 8081</td>
+<td>the agents run on the host network and attest to the server</td>
+</tr>
+<tr>
+<td>zone gateway → SPIRE metrics (<code>observabilityScrape</code>)</td>
+<td><code>allow-observability-scrape-egress</code> in the management namespace (the gateway's pods, by <code>telemetryExport.gateway.podSelector</code>), <code>allow-observability-scrape-ingress</code> in <code>spire-system</code> (the server pod), ports 9988 and 8082 only; and the ClusterIP Service <code>spire-server-metrics</code> on those two ports</td>
+<td>the zone gateway scrapes the SPIRE server and the controller-manager; a stopped server shows as a failed scrape (<code>up == 0</code>), not as a vanished target. A management-plane path, outside the allow matrix</td>
+</tr>
+<tr>
+<td>zone gateway → the demonstrator cluster's entry (<code>telemetryExport.entry</code>)</td>
+<td><code>allow-telemetry-export-egress</code> in the management namespace: the gateway's pods to the entry's address (<code>address</code>, a /32) on this zone's port, and no other external destination; on kind, where the entry is a pod of the same cluster, to its namespace and labels (<code>inCluster</code>)</td>
+<td>the declared ZT-26 bypass of the observability export; rendered once the zone file names the entry. The address is the transport switch: the public entry during the contingency period, the CUG address after the move</td>
+</tr>
+</tbody>
+</table>
+<p>The openings whose source is not a pod (the API server, the host-networked agents) are Cilium
+policies by entity, because a Kubernetes NetworkPolicy cannot name those sources; with a mesh and
+without Cilium the chart refuses to render and names the derogation another CNI needs. Each Cilium
+rule adds its lane and leaves the deny to <code>default-deny</code> (<code>enableDefaultDeny</code> false). The reasoning
+and the proof are in <a href="../workload-identity/#openings-under-the-default-deny">Workload identity</a>.</p>
+<p><strong>The API lane under Cilium.</strong> Cilium does not select an API server that runs on a cluster node by its
+address: it treats it as the <code>kube-apiserver</code> entity, and a NetworkPolicy <code>ipBlock</code> never matches it,
+so an address lane would stay shut. With <code>cni.cilium.enabled</code> the lane is therefore the entity policy,
+and the zone file's <code>cidrs</code> are recorded, not rendered. It opens the <code>kubernetes</code> Service port, 443,
+and the zone's endpoint port (<code>ports</code>): with kube-proxy, Cilium sees the Service port before
+kube-proxy translates it, without kube-proxy the endpoint port. Opening every port instead would open
+the whole node the API server runs on, the kubelet included. The evidence (section 7) shows the lane
+open from the management plane only, on a kind cluster with Cilium chained as the zones run it.</p>
+<p><strong>The allow matrix, as data.</strong> The lanes of the ZT-55 matrix are entries in <code>allowMatrix</code>, each
+with a source and a destination selector and the source's service account
+(<code>from.serviceAccount</code>, required when the source names a workload, refused for a whole-plane
+source); the chart renders an egress rule in the source namespace and an ingress rule in the
+destination namespace for every lane. The selectors and accounts are the label and identity
+contract with the component charts:</p>
+<table>
+<thead>
+<tr>
+<th>Lane</th>
+<th>From (data plane)</th>
+<th>Caller's service account</th>
+<th>To (management plane)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pdp-adapter-to-tsa</code></td>
+<td><code>app.kubernetes.io/name=ztd-policy-evaluator</code> (the guard chart's PDP adapter)</td>
+<td><code>ztd-policy-evaluator</code></td>
+<td><code>tsa-policy-engine</code></td>
+</tr>
+<tr>
+<td><code>atls-gateway-to-cmcd</code></td>
+<td><code>atls-gateway</code> (reserved: no chart runs the gateway yet, IF-07 v0)</td>
+<td><code>atls-gateway</code></td>
+<td><code>cmcd</code></td>
+</tr>
+<tr>
+<td><code>atls-gateway-to-tcr</code></td>
+<td><code>atls-gateway</code> (reserved, as above)</td>
+<td><code>atls-gateway</code></td>
+<td><code>tcr</code></td>
+</tr>
+<tr>
+<td><code>workloads-to-otel-collector</code></td>
+<td>every data-plane pod</td>
+<td>none: the whole plane (the namespace)</td>
+<td><code>otel-collector</code>, ports 4317 and 4318 only</td>
+</tr>
+<tr>
+<td><code>token-store-to-verification-service</code></td>
+<td><code>ztd-token-store</code> (<code>app.kubernetes.io/component=server</code>)</td>
+<td><code>ztd-token-store</code></td>
+<td><code>verification-service</code>, port 8080 only</td>
+</tr>
+<tr>
+<td><code>connector-to-openbao</code></td>
+<td><code>ztd-connector</code></td>
+<td><code>ztd-connector</code></td>
+<td><code>openbao</code> (<code>component=server</code>), port 8200 only</td>
+</tr>
+<tr>
+<td><code>token-store-to-openbao</code></td>
+<td><code>ztd-token-store</code> (<code>app.kubernetes.io/component=server</code>)</td>
+<td><code>ztd-token-store</code></td>
+<td><code>openbao</code> (<code>component=server</code>), port 8200 only</td>
+</tr>
+</tbody>
+</table>
+<p><code>intraPlanePairs</code> takes entries of the same shape for a pair inside one plane namespace between
+components of different releases. The chart renders nothing for them, as <code>allow-intra-plane</code> already
+opens the namespace at L3/L4, and refuses one whose endpoints are not in one namespace. The list is
+empty; the component task that brings a same-plane caller adds its pair there. Two kinds of pair are
+declared by the release itself instead, in its own chart: those between its own pods, and those from
+a release whose service accounts carry its release name to another release's pods
+(<a href="../workload-identity/#mesh-authorization">Workload identity</a>).</p>
+<p>The identity provider's token endpoint is not a lane. No data-plane workload calls it: the
+participant backend obtains its authorization from the connector, and Keycloak serves the viewer's
+login and the pipeline (<a href="../keycloak/#connector-boundary">Keycloak integration</a>). A permitted lane
+without a caller would only widen what the matrix exists to limit.</p>
+<p>Every row records its single L7 enforcement owner in <code>l7Owner</code>, <code>sidecar</code> (the destination's Envoy
+sidecar) or <code>none</code>, required by the schema; the five shipped rows are <code>sidecar</code>. <code>cilium</code> is not a
+value: under the mesh-wide STRICT mTLS Cilium sees only ciphertext on these paths, and the
+<code>zone-policy</code> release refuses, in plane namespaces, Cilium policies that send traffic to Cilium's L7 proxy and Cilium Envoy configurations (<code>l7-owner-is-the-mesh</code>). Both
+NetworkPolicies of a row and its mesh rule <code>allow-&lt;name&gt;</code> carry the owner as the annotation
+<code>ztd.facis.io/l7-owner</code>, written <code>none</code> when <code>mesh.mode</code> is <code>none</code> or the parked <code>ambient</code>, which has
+no per-pod proxy and deploys no waypoint (<a href="../architecture/#allow-matrix-data-plane-management-plane">Architecture</a>).</p>
+<p>Every row is enforced at both layers (<code>enforcedBy</code> documents the layer the architecture holds
+responsible, not a choice between them). The network layer opens the L3/L4 lane here. The mesh
+layer is rendered by the <code>zone-policy</code> release, which installs after Istio's CRDs: a mesh-wide
+default deny and, for every <code>allowMatrix</code> row and <code>intraPlanePairs</code> entry, an <code>AuthorizationPolicy</code>
+<code>allow-&lt;name&gt;</code> in the destination namespace that admits the caller by its SPIFFE identity
+(<code>&lt;trust domain&gt;/ns/&lt;namespace&gt;/sa/&lt;serviceAccount&gt;</code>), or the source namespace for a whole-plane
+source. <code>scripts/install-zone/install.sh</code> copies the rows from the zone values to <code>zone-policy</code> and
+refuses a zone whose mesh rules are not exactly one per row (<a href="../workload-identity/#mesh-authorization">Workload
+identity</a>). Anything else from the data plane into the
+management plane is denied by both layers, which is the negative case the evidence script proves.</p>
+<p><strong>The demonstrator role.</strong> With <code>zone.role: demonstrator</code> (the IONOS cluster,
+<code>deployment/helm/ztd/zones/ionos.yaml</code>; on kind <code>ci/demonstrator-values.yaml</code>) the chart renders no
+plane namespace, no allow matrix and no control-plane opening: the demonstrator cluster sits outside
+both trust domains. It renders the backends' namespace (<code>observabilityBackends.namespace</code>,
+<code>ztd-observability</code>), labelled <code>ztd.facis.io/role: observability-backends</code> and without plane or mesh
+label, with <code>default-deny</code>, <code>allow-dns-egress</code>, <code>allow-between-backends</code> (the entry to Prometheus and
+Jaeger, inside the namespace), and <code>allow-telemetry-entry-ingress</code>: the
+entry's pods, on the per-zone listener ports only, from the zones' egress addresses
+(<code>observabilityBackends.entry.sourceRanges</code>; on kind from the in-cluster sources). Prometheus
+and Jaeger get no opening from outside. The schema refuses a demonstrator with a mesh,
+and one without a zone listener; the installer refuses one with a LoadBalancer and no source ranges.
+The verification job checks the backends' namespace, its role label, no plane or mesh label, and its
+default deny. The release is named <code>ztd-demonstrator</code>, so on kind both roles share the cluster.</p>
+<h2 id="the-mesh-mode-is-one-label">The mesh mode is one label<a class="headerlink" href="#the-mesh-mode-is-one-label" title="Permanent link">&para;</a></h2>
+<p><a href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a> baselines Istio sidecar mode
+with Cilium as the CNI, superseding the ambient baseline of ADR-0001 through the fallback clause
+that record foresaw: the mesh cannot take SPIRE-issued identities under ambient with community
+Istio. Ambient is parked, not abandoned. Between the two modes the layout differs in one namespace
+label — <code>istio-injection=enabled</code> or <code>istio.io/dataplane-mode=ambient</code>, never both on the same
+namespace — so <code>mesh.mode</code> in the zone file is the only thing that changes, and the chart is the
+same either way: the default is <code>sidecar</code>, the value <code>ambient</code> stays accepted, and the evidence
+script switches a live install from the sidecar baseline to ambient and back. Istio itself is
+installed by the mesh step after the umbrella; until then the label is inert.</p>
+<p>One piece is mode-specific, and it belongs to the parked mode. Under Istio ambient with Cilium as
+the CNI, the kubelet's health probes reach ambient pods SNAT-ed to <code>169.254.7.127</code>, an address Cilium
+does not exempt from policy, so a default-deny NetworkPolicy would fail every probe. Istio's platform
+prerequisites prescribe a cluster-wide Cilium policy admitting that address, and the chart renders it
+only when the mode is ambient and Cilium is enabled; in the sidecar baseline of ADR-0009 nothing of
+the kind is rendered, and the template stays so that returning to ambient costs a zone value, not a
+chart change.</p>
+<h2 id="admission-in-the-data-plane-is-an-opt-in-label">Admission in the data plane is an opt-in label<a class="headerlink" href="#admission-in-the-data-plane-is-an-opt-in-label" title="Permanent link">&para;</a></h2>
+<p>The Gatekeeper image policy (<a href="../deployment/admission">deployment/admission</a>) applies only to
+namespaces labelled <code>facis.ztd/admission-proof=true</code>. The umbrella sets that label on one namespace,
+the data-plane namespace (<code>planes.data.namespace</code>), and only when the zone sets
+<code>admission.enforceDataPlane: true</code>; the default is off. The management plane, any <code>planes.extra</code>
+namespace (a second data-plane namespace included) and the control-plane namespaces
+(<code>gatekeeper-system</code>, <code>istio-system</code>, <code>spire-system</code>, <code>kube-system</code>) never get it, and
+<code>planes.namespaceLabels</code>, which applies to every namespace the umbrella creates, may not set it. The
+CI chart job renders both settings and checks exactly that.</p>
+<p>Turning it on puts every workload of the data plane under the image policy, the injected Istio
+proxy and <code>istio-validation</code> init container included. They run Istio's own <code>proxyv2</code> image, which the
+project does not sign; <a href="../deployment/helm/values/istiod.yaml">istiod.yaml</a> references it by digest
+only, and that exact reference must be on the admission digest allow-list
+(<code>admissionProvider.trust.allowedDigests</code> in the zone file for the admission release below, or
+<code>ALLOWED_DIGESTS</code> of <code>scripts/admission/install.sh</code>). Where Helm owns the policy (standalone, or
+<code>admission.policy.managedBy: helm</code>), that one list reaches both the provider's <code>trust.allowedDigests</code>
+and the <code>ztd-allowed-repositories</code> constraint. Where Argo CD keeps the policy (zone A and zone B,
+<code>managedBy: argocd</code>) the zone file reaches the provider only: the same digests must be added to the
+<code>allowedDigests</code> of the constraint in Argo CD's policy source and synced, and
+<code>scripts/admission/preflight-data-plane.sh &lt;namespace&gt;</code> must pass - it checks the namespace's images
+against both the provider's policy and the live constraint - before the data plane is enforced. The
+zone installer refuses <code>enforceDataPlane</code> with <code>managedBy: argocd</code> while the live constraint lacks a
+digest of the zone's <code>admissionProvider.trust.allowedDigests</code>. Before turning it on, run
+<code>scripts/admission/preflight-data-plane.sh &lt;namespace&gt;</code> (read-only), which names every image there
+that would be denied. With the label on, a Gatekeeper or provider outage denies admission in the data
+plane (fail closed), and <code>scripts/admission/fault-injection.sh</code> expects it to.</p>
+<h2 id="admission-in-the-umbrella">Admission in the umbrella<a class="headerlink" href="#admission-in-the-umbrella" title="Permanent link">&para;</a></h2>
+<p>The admission stack - Gatekeeper, the image-verification provider
+(<a href="../deployment/helm/admission">deployment/helm/admission</a>), the admission policy (constraint
+templates, exemptions and constraints of <a href="../deployment/admission">deployment/admission</a>) and the
+admission pool (<a href="../deployment/helm/admission-pool">deployment/helm/admission-pool</a>) - is part of this
+chart: the pinned Gatekeeper chart and the two local charts are dependencies (<code>gatekeeper</code>,
+<code>admissionProvider</code>, <code>admissionPool</code>, locked in <code>Chart.lock</code>; the Gatekeeper archive pinned by its
+sha256 in <code>dependencies.sha256</code>, the two local ones checked against their chart directories by
+<code>scripts/ci/verify-chart-dependencies.sh</code>), and <code>templates/admission-policy.yaml</code>
+renders the policy from <code>files/admission</code>, links to <code>deployment/admission</code>, so the policy keeps one
+copy. A zone file opts in with <code>admission.install: true</code> and carries the settings
+(<code>gatekeeper.replicas</code>, <code>admissionProvider.*</code>, <code>admissionPool.*</code>); the default is off, so an upgrade
+of the chart changes nothing on a zone that has not opted in.</p>
+<p><strong>Namespace model: a second release of this chart.</strong> The stack is not part of release <code>ztd</code>. The zone
+installer installs this chart a second time, as release <code>gatekeeper</code> in <code>gatekeeper-system</code> - the
+<em>admission release</em> - and only there are the admission parts switched on (<code>gatekeeper.enabled</code> and
+the stage switches, which the installer sets and a zone file may not). With <code>gatekeeper.enabled</code> the
+chart renders the admission stack and nothing of release <code>ztd</code>; without it, any admission part is
+refused. The reasons are in the Gatekeeper chart itself: it puts every object in
+<code>.Release.Namespace</code> (26 places, including the webhook's exempt namespace and the Service URL) and
+its Deployment selectors carry <code>release: &lt;release name&gt;</code>, which is immutable. Inside release <code>ztd</code>
+Gatekeeper would land in <code>ztd-system</code>; under any release name but <code>gatekeeper</code> its Deployments
+would have to be deleted and recreated - a webhook outage, and with <code>failurePolicy: Fail</code> a denial
+of every admission in the labelled namespaces. As release <code>gatekeeper</code> in <code>gatekeeper-system</code>,
+Gatekeeper and the provider stay co-located, the provider's Provider URL and server certificate
+names (<code>.Release.Namespace</code>) are unchanged, and its TLS Secret is looked up where it already is, so
+the provider CA survives the migration. The provider chart's Deployment selector no longer follows
+the release name: it is fixed to <code>app.kubernetes.io/instance: admission</code>, the name it was first
+installed under, so the same Deployment is adopted in place.</p>
+<p><strong>Install order: four stages of one release.</strong> A Helm dependency cannot make a constraint wait for
+the CRD Gatekeeper generates from its template, so on a first install the installer deploys the
+admission release four times, each through <code>scripts/lifecycle.sh</code> (server-side dry run, then
+<code>helm upgrade --install --wait</code>), each waiting for what the next needs:</p>
+<table>
+<thead>
+<tr>
+<th>Stage</th>
+<th>Adds</th>
+<th>The next stage waits for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td>Gatekeeper</td>
+<td>its CRDs (<code>providers</code>, <code>constrainttemplates</code>, <code>configs</code>) Established</td>
+</tr>
+<tr>
+<td>2</td>
+<td>the provider, the constraint templates, the exemptions</td>
+<td>the four constraint CRDs Established</td>
+</tr>
+<tr>
+<td>3</td>
+<td>the four constraints</td>
+<td>every constraint enforced by every Ready webhook replica (<code>scripts/admission/enforced.sh</code>)</td>
+</tr>
+<tr>
+<td>4</td>
+<td>the admission pool (the labelled <code>ztd-adm-*</code> namespaces and the tester identity)</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>No deploy renders less than the release already holds (its deployed switches): on an upgrade the
+stages below it are not deployed again, whatever a readiness check says at that moment, so a
+readiness blip can never make Helm delete an installed component; a stage above it is skipped only
+when its successor's condition already holds (the migration, where everything is in place). Stage 4
+goes out in two steps: first with the pool namespaces that already exist, so a changed policy is
+applied without touching the pool; then, once every constraint's current generation is enforced by
+every Ready webhook replica, with any new pool namespace. Enforcement therefore exists before any
+labelled namespace does, on a first install and on an upgrade. After the last stage the installer runs the checks of
+<code>scripts/admission/install.sh</code>: both webhooks scoped to <code>facis.ztd/admission-proof=true</code>, the
+response cache off, every constraint enforced. Every render, dry run and deploy of the admission
+release goes through the <code>ztd-webhook-scope</code> post-renderer, and only of that release: release <code>ztd</code>
+has no webhook, and the post-renderer fails unless it scopes exactly two.</p>
+<p><strong>Who owns the policy: <code>admission.policy.managedBy</code>.</strong> The policy objects (constraint templates,
+constraints, exemptions) have one owner per cluster. <code>helm</code> (the default; kind and IONOS): the
+admission release renders them, as above. <code>argocd</code> (zone A and zone B): the Argo CD on the cluster
+keeps them from Git - Applications <code>admission-templates</code>, <code>admission-constraints</code> and
+<code>admission-exemptions</code>, created by the app-of-apps Application <code>ztd-admission</code>, which itself manages
+only those three Applications and their AppProject, nothing of Gatekeeper or the provider. The
+admission release then installs Gatekeeper, the provider and the pool only, renders no policy object
+(the chart refuses one), and so never takes ownership of one, in an install or an adoption. Stage 3
+deploys nothing: after stage 2 the installer waits for the constraint CRDs that Gatekeeper generates
+from Argo CD's templates, then for Argo CD's constraints to be enforced by every Ready webhook
+replica, and only then deploys stage 4 (the pool). If Argo CD has not provided them within
+<code>ADMISSION_POLICY_TIMEOUT</code> seconds (default 300) per wait, the installer stops and names the
+Applications to check.</p>
+<p><strong>Handing the policy from Helm to Argo CD.</strong> Switching a cluster whose release renders the policy
+from <code>helm</code> to <code>argocd</code> would make Helm delete the policy objects it holds, so the installer refuses
+that switch, before any deploy, while the release holds a policy object without
+<code>helm.sh/resource-policy: keep</code>. The handoff: (1) set <code>admission.policy.keep: true</code> (managedBy still
+<code>helm</code>) and run <code>install gatekeeper</code>, which marks every policy object keep; (2) point Argo CD's
+Applications at the same objects; (3) set <code>managedBy: argocd</code> and run <code>install gatekeeper</code> again:
+the release stops rendering the policy and Helm leaves every object in place (proven by kind-e2e,
+umbrella layout, POLICY=helm).</p>
+<p><strong>Standalone path.</strong> <code>scripts/admission/install.sh</code> stays supported and unchanged for a zone that has
+not opted in; it refuses a zone in the umbrella layout except as the rollback below. The fault,
+evidence and end-to-end scripts detect the layout (<code>admission_layout</code> in
+<code>scripts/admission/checks.sh</code>) and change the provider through whichever release owns it, with
+<code>--reuse-values</code> and the recorded replica counts, never resetting other values.</p>
+<h3 id="migration-runbook-live-zone-standalone-to-umbrella">Migration runbook (live zone, standalone to umbrella)<a class="headerlink" href="#migration-runbook-live-zone-standalone-to-umbrella" title="Permanent link">&para;</a></h3>
+<p>Not run on a live cluster yet. Proven on kind: <code>LAYOUT=migrate</code> and <code>LAYOUT=rollback</code> of
+<code>scripts/admission/kind-e2e.sh</code>, and <code>POLICY=argocd</code> for the Argo CD split (a stand-in applies
+the policy from outside the release; the run checks no policy object gets a Helm owner).</p>
+<ol>
+<li><strong>Preflight.</strong> On zone A and zone B the policy stays with Argo CD: the zone files set
+   <code>admission.policy.managedBy: argocd</code>, and its Applications must be Synced and Healthy
+   (<code>kubectl -n argocd get applications</code>); nothing of them changes. On IONOS (<code>helm</code>) the release
+   adopts the policy objects that <code>install.sh</code> applied. Then: <code>helm list -n gatekeeper-system</code> shows <code>gatekeeper</code> (chart <code>gatekeeper-3.23.1</code>),
+   <code>admission</code> and <code>admission-pool</code>. Compare the zone file's admission settings with the live ones:
+   <code>helm get values admission -n gatekeeper-system</code> against <code>admissionProvider</code> (image digest,
+   repositories, key, allowed digests, replicas) and <code>helm get values gatekeeper</code> replicas against
+   <code>gatekeeper.replicas</code>. If the zone enforces its data plane (<code>admission.enforceDataPlane</code>), run
+   <code>scripts/admission/preflight-data-plane.sh &lt;data-plane namespace&gt;</code>; it must exit 0.</li>
+<li><strong>Build and render.</strong> <code>helm dependency build deployment/helm/ztd</code>; set <code>admission.install: true</code>
+   in the zone file; <code>ZONE_VALUES=&lt;zone file&gt; RENDER_DIR=&lt;dir&gt; scripts/install-zone/install.sh render gatekeeper</code>
+   writes the manifest and the values it was rendered with.</li>
+<li><strong>Dry run against the cluster</strong> (read-only), with the rendered values of stage 4:
+   <code>helm upgrade gatekeeper deployment/helm/ztd -n gatekeeper-system -f &lt;RENDER_DIR&gt;/gatekeeper.values.yaml
+   --post-renderer ztd-webhook-scope --take-ownership --dry-run=server</code>, then
+   <code>kubectl diff --server-side --force-conflicts -f &lt;the MANIFEST part of that output&gt;</code>. Expected:
+   Gatekeeper and the provider (its TLS Secret is looked up, not regenerated) unchanged;
+   <code>app.kubernetes.io/instance</code> of the seven pool objects <code>admission-pool</code> → <code>gatekeeper</code>; Helm's
+   ownership annotations on the adopted objects. On zone A and zone B the manifest holds no policy
+   object, so Argo CD's are untouched. The 2026-11-21 dry runs showed exactly that on zone A and
+   zone B; on IONOS also the policy objects adopted unchanged except the constraint template
+   <code>k8sztdallowedrepositories</code> gaining <code>allowedDigests</code> - the digest allow-list, which IONOS does
+   not run yet. Any other change is a difference between the zone file and the live values, to
+   settle first. A dry run persists nothing (the release revision stays).</li>
+<li><strong>Adopt.</strong> <code>ZONE_VALUES=&lt;zone file&gt; KUBE_CONTEXT=&lt;context&gt; ADMISSION_ADOPT=1
+   scripts/install-zone/install.sh install gatekeeper</code> (or <code>install</code> for the whole zone). Release
+   <code>gatekeeper</code> is upgraded to this chart with <code>--take-ownership</code> and without rollback on failure
+   (rolling an adoption back would delete the adopted objects); on success the records of releases
+   <code>admission</code> and <code>admission-pool</code> are dropped (their Helm Secrets), their objects kept. A failed
+   adoption is re-run, not rolled back.</li>
+<li><strong>Verify.</strong> <code>helm list -n gatekeeper-system</code> shows only <code>gatekeeper</code> with chart <code>ztd-&lt;version&gt;</code>;
+   the Deployments <code>gatekeeper-controller-manager</code>, <code>gatekeeper-audit</code> and <code>ztd-admission-provider</code>
+   keep their UIDs and the Secret <code>ztd-admission-provider-tls</code> its CA; then the evidence pack
+   (<code>scripts/admission/evidence-pack.sh &lt;zone&gt;</code>, no provider inputs needed in this layout).</li>
+<li><strong>Rollback</strong> to the standalone layout, if needed: <code>FROM_UMBRELLA=1 scripts/admission/install.sh</code>
+   with the usual inputs. It checks them, drops release <code>gatekeeper</code>'s records while that release is
+   still the umbrella's - every object stays and keeps serving - and installs <code>gatekeeper</code>,
+   <code>admission</code> and <code>admission-pool</code> again with <code>--take-ownership</code>. It is resumable: an interrupted
+   rollback is re-run with the same command; then set <code>admission.install: false</code> in the zone file again. <code>install.sh</code>
+   applies the policy with kubectl, as it always has; on zone A and zone B Argo CD keeps owning it.</li>
+</ol>
+<h2 id="the-hook-weight-scheme">The hook-weight scheme<a class="headerlink" href="#the-hook-weight-scheme" title="Permanent link">&para;</a></h2>
+<p>Helm orders two things. Regular resources — of the chart and of every subchart together — are
+created in Helm's fixed order of kinds, with no waiting between them. Hooks are ordered by
+<code>helm.sh/hook-weight</code> within their phase, and Helm waits for each hook Job to finish before the next.
+Nothing else is ordered, so the scheme is about hooks, and hooks are for Jobs: waits and checks.</p>
+<p>Two rules follow from how Helm runs hooks:</p>
+<ul>
+<li><strong>A long-lived component is never a hook.</strong> Hook resources are not tracked as part of the
+  release and would survive <code>helm uninstall</code>.</li>
+<li><strong>Nothing a regular resource needs in order to become ready is a post-install hook.</strong> With
+  <code>--wait</code>, Helm runs the post-install hooks only after every regular resource is ready
+  (<a href="https://helm.sh/docs/topics/charts_hooks/">Helm, chart hooks</a>). A resource that waits for
+  something a post-install hook creates therefore waits for a hook that waits for the resource,
+  and the install times out.</li>
+</ul>
+<p>Six bands of twenty weights, addressed by name so that the order between the jobs of different
+components is a lookup and not a convention remembered by hand:</p>
+<table>
+<thead>
+<tr>
+<th>Band</th>
+<th>Weights</th>
+<th>Jobs it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>preflight</code></td>
+<td>0–19</td>
+<td>checks that must hold before anything is installed</td>
+</tr>
+<tr>
+<td><code>identity</code></td>
+<td>20–39</td>
+<td>SPIRE: checks on the server, the trust bundle and the registration entries</td>
+</tr>
+<tr>
+<td><code>platform</code></td>
+<td>40–59</td>
+<td>jobs of OpenBao (the <code>ztd-openbao</code> chart's verification hook, offset 10), Harbor, TSPA, estserver, observability, admission and the OCM wallet lane (keyspace, key, then the publisher)</td>
+</tr>
+<tr>
+<td><code>policy</code></td>
+<td>60–79</td>
+<td>jobs of the mesh and admission policy that depends on identity and platform</td>
+</tr>
+<tr>
+<td><code>workloads</code></td>
+<td>80–99</td>
+<td>jobs of the demonstrator workloads</td>
+</tr>
+<tr>
+<td><code>verification</code></td>
+<td>100–119</td>
+<td>read-back checks that fail the release when the layout is wrong</td>
+</tr>
+</tbody>
+</table>
+<p>Helm runs the hooks of a phase from the lowest weight and stops at the first one that fails, so a
+failed install names the earliest band that is wrong.</p>
+<p>A component names its band and an offset inside it:</p>
+<pre><code class="language-yaml">metadata:
+  annotations:
+    {{ include &quot;ztd.hook.annotations&quot; (dict &quot;phase&quot; &quot;post-install,post-upgrade&quot; &quot;band&quot; &quot;identity&quot; &quot;offset&quot; 5) | nindent 4 }}
+</code></pre>
+<p>The helper refuses an unknown band or an offset outside the band at render time. The chart's own
+post-install verification job is the first use of the scheme, in the <code>verification</code> band: it reads
+the layout back through the API and fails the release if a plane namespace, its plane label, its
+mesh label or its <code>default-deny</code> policy is missing, or if a control-plane namespace carries an
+injection label. The <code>zone-policy</code> chart uses the <code>identity</code> band (20–39) through a copy of the
+helper, so the scheme reads the same across the charts: <code>server-healthy</code> (20),
+<code>trust-bundle-published</code> (25), <code>registrations-reconciled</code> (30). The <code>ztd-openbao</code> chart uses the
+<code>platform</code> band through another copy: <code>ztd-verify-openbao</code> (50), whose ServiceAccount is a hook
+of weight 49 so that Helm creates it just before the Job.</p>
+<p><strong>The bands order jobs within a release; the installer orders the releases.</strong> A zone is eight
+releases (the umbrella, the SPIRE and Istio upstream charts, <code>zone-policy</code>, <code>ztd-openbao</code>), installed
+in a fixed order by <code>scripts/install-zone/install.sh</code>, each waiting on the previous. A component
+whose pods must hold a mesh identity from their first start is installed after <code>zone-policy</code>, as
+OpenBao is: whatever the umbrella creates exists before istiod and the registration rule, so it
+could never get a sidecar or an SVID at creation. Helm's hook weights only
+order the hooks of one release, so the bands say where a job sits inside its own chart and what it
+checks; which release's jobs run first is the installer's order. The installer is the unit that
+reaches all-Ready from an empty cluster and repeats idempotently
+(<a href="../deployment/#installing-a-zone">Deployment</a>).</p>
+<p><strong>Identity before workloads.</strong> The guarantee that a workload cannot become READY before its identity
+exists does not come from a weight. It comes from two facts of the identity path. The SPIFFE CSI
+volume is an ephemeral inline mount: the kubelet does not start the container until the driver,
+which ships in the agent's DaemonSet, has bind-mounted the socket directory, so a workload cannot
+even start on a node without the identity infrastructure. And the socket only answers once the
+agent is up and a registration entry matches the workload, so a workload whose readiness depends on
+holding its SVID is not READY until then. A registration is therefore a regular resource, which
+the SPIRE controller-manager reconciles into an entry on the server, and never a post-install hook:
+by the second rule above, a workload waiting for an entry that a hook creates would make
+<code>helm install --wait</code> time out. The bands order the jobs around that path, the checks on identity
+ahead of the checks on the workloads; the identity path is what makes the order a fact rather than
+a hope.</p>
+<h2 id="zone-values-without-defaults">Zone values without defaults<a class="headerlink" href="#zone-values-without-defaults" title="Permanent link">&para;</a></h2>
+<p><code>zone.kubernetesVersion</code>, <code>zone.storageClass</code> and <code>zone.loadBalancer.type</code> are facts about a cluster
+that the cluster baseline records. The chart has no defaults for them and refuses to render until
+the zone file states them, so a zone is never installed on assumed values. Where the mesh runs the
+zone file also states <code>zone.trustDomain</code>, the zone's SPIFFE trust domain (the DNS zone delegated to
+the trust zone; <a href="../workload-identity/#the-trust-domain">Workload identity</a>), and enables the API
+lane; the schema refuses a meshed zone without either. In sidecar mode the chart also refuses a
+<code>zone.kubernetesVersion</code> below 1.33, because native sidecar containers need it. A zone that enables
+Cilium also states <code>cni.cilium.version</code>, the Cilium version it is verified against (the tag of the
+<code>cilium</code> DaemonSet's image without the leading <code>v</code>, bare <code>major.minor.patch</code>); the schema refuses a
+zone with Cilium and without it, or with another form such as <code>v1.19.6</code>. The mesh identity proof
+compares it with the running Cilium and fails on a difference, naming both, so that an upgrade of
+Cilium by the provider is detected at the proof's next run. The zone files live in
+<code>deployment/helm/ztd/zones/</code>; the CI chart job and the local kind cluster use
+<code>deployment/helm/ztd/ci/values.yaml</code>, filled the same way with what that cluster is.</p>
+<p><code>zone.role</code> is <code>participant</code> (the default) or <code>demonstrator</code>; the schema refuses any other value, and
+<code>scripts/ci/check-charts.sh</code> renders each case under <code>deployment/helm/ztd/ci/refused/</code> and expects the
+refusal to name the value. A participant zone that installs the telemetry releases also states
+<code>telemetryExport.entry</code> (the entry's address and this zone's port) and
+<code>telemetryExport.revocationStatusListUrl</code>; the installer refuses those releases without them.</p>
+<h2 id="release-namespace-and-teardown">Release namespace and teardown<a class="headerlink" href="#release-namespace-and-teardown" title="Permanent link">&para;</a></h2>
+<p>Helm cannot own or label the namespace it installs into, so the release lives in <code>ztd-system</code>, a
+namespace with no plane semantics that holds the release record and the hook jobs. The plane
+namespaces belong to the release and go with <code>helm uninstall ztd -n ztd-system</code>; components
+uninstall before the layout, in the reverse order of their installation.</p>
+<p>The chart is cluster-scoped by nature. It creates the plane namespaces, the cluster role and binding
+of its verification job, and, only in the parked ambient mode with Cilium (not in the sidecar
+baseline of <a href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a>), one cluster-wide
+Cilium policy; it ships no CRD (its Cilium policies are instances of Cilium's own CRDs and are
+rendered only where Cilium is enabled). An identity confined to one namespace cannot install it.
+That is the design point to settle before the umbrella replaces the fixture chart as the release
+under test of the deployment-lifecycle scenarios (TDR-BDD-01 to TDR-BDD-04), whose deployer works
+inside its pool namespaces and never creates one.</p>
+<p>The CRDs of the identity path and of the mesh are not the umbrella's: each upstream chart is its own
+release and installs, upgrades and removes the CRDs it ships in its templates (<code>spire-crds</code>, Istio's
+<code>base</code>). A wrapper chart could not render a custom resource next to its CRD in one release, and
+copying the CRDs into a wrapper's <code>crds/</code> folder would leave them never upgraded and never removed.
+The installer's uninstall removes the CRDs Istio's <code>base</code> chart marks to be kept by Helm, so that
+every CRD leaves with the release that brought it.</p>
+<h2 id="verifying-it">Verifying it<a class="headerlink" href="#verifying-it" title="Permanent link">&para;</a></h2>
+<p>Locally, <code>scripts/dev/kind-cilium-up.sh</code> gives a kind cluster with Cilium chained the way
+the zones run it, and <code>scripts/verify-umbrella/verify.sh</code> produces the evidence: install from an
+empty cluster in sidecar mode, the baseline, and assert the sidecar label with no ambient label and
+no host-probe policy; install again to show nothing changes; read the layout back; prove with
+stand-in pods that a data-plane workload reaches nothing in the management plane except through a
+matrix lane; switch the live release to the parked ambient mode with the script's excursion fixture
+(<code>ambient-values.yaml</code>) and assert the ambient label and the host-probe policy while the denial and
+the lane still hold; return to sidecar and assert the baseline layout again; and tear down without
+leaving a namespace behind. The last run's <code>evidence.md</code> sits next to the script.</p>
+<p>The evidence also carries the negative proof of the CI chart gate. Section 8 shows the chart refused
+without a zone file and with an unknown mesh mode by <code>helm lint</code> and by <code>helm template</code> alike, because
+both validate the values against <code>values.schema.json</code>; and refused with the API lane enabled but no
+CIDRs on a zone without Cilium (where the lane is an <code>ipBlock</code>) by <code>helm template</code> alone, because
+that guard is a <code>fail</code> call in a template, and Helm's lint
+mode renders <code>fail</code> as a no-op by design (Helm v4.3.0 logs the message at INFO and reports the chart
+as passing). The "Chart lint and render" job runs lint and then template with <code>ci/values.yaml</code>, so
+each of those cases is a red job: the schema cases at the lint step, the CIDR case at the render
+step. The chart is verified with Helm v4.3.0, the version the pipeline pins. The release workflow's
+chart gate (TDR-BDD-11) adds a server-side dry-run against a disposable cluster that serves the
+Cilium and Gatekeeper CRDs, and no candidate is built unless it passes; a later chart publishing or
+promotion job must need the same gate. The chart installs no OpenBao: the secret store is the
+release <code>ztd-openbao</code>, the last of a zone, from <code>deployment/helm/ztd-openbao</code>
+(<a href="../secrets/">Secrets</a>), and the schema refuses the values this chart once took for it.</p>
+<p>The umbrella's evidence covers the layout alone; the identity path and the mesh installed into it,
+with the eight releases, are proven by <code>scripts/verify-mesh-identity/verify.sh</code>
+(what a run shows: <code>scripts/verify-mesh-identity/README.md</code>).</p>
+<p>What waits for the client clusters is the first acceptance criterion — the layout on all three
+clusters — and the per-zone values the baseline records, including the API endpoint for the
+management-plane lane. The two OSC clusters are provided, and the mesh-identity proof has run on
+zone A and zone B (<a href="../environments/osc/#what-has-been-run">Open Sovereign Cloud — what has been run</a>).
+The IONOS cluster is provided too, and <code>zones/ionos.yaml</code> is recorded from it, but the chart is not
+installed there: that cluster holds no demonstration workload, its CNI is the provider-managed Calico
+rather than the Cilium of <a href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a>, and
+SPIRE and the mesh there are in progress, with the Istio CNI plugin chained behind Calico (<a href="../specifications/#the-mesh-and-spire-on-each-cluster">the mesh
+and SPIRE on each cluster</a>). Until that work
+installs them the IONOS zone file is validated against that cluster's API with a server-side dry
+run, which persists nothing.</p>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../deployment/" class="btn btn-neutral float-left" title="Deployment"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../ocm-wallet/" class="btn btn-neutral float-right" title="OCM wallet">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Apache-2.0</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../deployment/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../ocm-wallet/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

@@ -1,0 +1,1262 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>CI/CD - FACIS Zero Trust Demonstrator</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "CI/CD";
+        var mkdocs_page_input_path = "ci-cd.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> FACIS Zero Trust Demonstrator
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../features/">Features and journeys</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../architecture/">Architecture</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../usage/">Using the demonstrator</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../deployment/">Deployment</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../umbrella-chart/">Umbrella chart</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ocm-wallet/">OCM wallet</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../workload-identity/">Workload identity</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Environments</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/osc/">T-Systems OSC</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/ionos/">IONOS Cloud</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/application-workloads/">Application workloads</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/capabilities/">Capability sheets</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../packaging/">Packaging and containers</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services/">Application services</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services-verification/">Application service verification</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../flows/">Orchestrated flows</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../scenarios/">Scenario decisions</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../keycloak/">Keycloak integration</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../demonstrator-handoff/">Demonstrator UI and identity</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../identity-model/">Identity model</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../oauth2-provider/">Connector OAuth2 provider</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../connector/">Connector service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../token-store/">Token store</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../policy-hook/">Guard policy hook</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tsa-policy/">TSA policy evaluation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../verification-service/">Verification service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../api-docs/">API documentation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../contracts/">Interface contracts</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attested-channel/">Attested channel control</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attestation-provisioning/">Attestation evidence provisioning</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tspa-publish-api/">TRAIN trust-list publishing</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../train-dns/">TRAIN DNS zone</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">BDD acceptance</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd/">Harness and pack</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd-catalogue/">Catalogue</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidence-m3/">M3 evidence</a>
+                  </li>
+              </ul>
+              <ul class="current">
+                <li class="toctree-l1 current"><a class="reference internal current" href="#">CI/CD</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#workflows-in-this-repository">Workflows in this repository</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#the-service-pipeline">The service pipeline</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#go-module-layout">Go module layout</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#go-version">Go version</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#chart-gate">Chart gate</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#admission-reconciler">Admission reconciler</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#cilium-upgrades">Cilium upgrades</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#image-signing">Image signing</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#release-sbom">Release SBOM</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#policy-package">Policy package</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#chart-release">Chart release</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#release">Release</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#signing-configuration">Signing configuration</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#signing-runner">Signing runner</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#signing-environment-audit">Signing environment audit</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#signing-log-audit">Signing log audit</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#key-source">Key source</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#trust-anchor-didweb">Trust anchor (did:web)</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#image-registry">Image registry</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#lifecycle-scenarios-on-the-client-targets">Lifecycle scenarios on the client targets</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#cluster-reachability">Cluster reachability</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#admission-evidence">Admission evidence</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#image-scan-exceptions">Image scan exceptions</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#repository-protection-and-least-privilege">Repository protection and least privilege</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#branch-protection">Branch protection</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#release-tags-and-the-release-environment">Release tags and the release environment</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#token-scopes">Token scopes</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#action-pinning">Action pinning</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#licence-scanning">Licence scanning</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#documentation-publication">Documentation publication</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#adding-a-workflow">Adding a workflow</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../secrets/">Secrets</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../dependencies/">OSS dependencies</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../licenses/">Licenses</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../specifications/">Specification changes</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Evidence</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/">Mesh mode, upstream state: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/upstream-state/">Mesh mode, upstream state: record</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/zone-a-2026-11-21/">Admission pack: zone A, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/ionos-2026-11-21/">Admission pack: IONOS, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/">Attested channel binding: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/session-loss/reconnect-findings/">Attested channel binding: session-loss findings</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Architecture decisions</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/decision-ledger/">Decision ledger</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/tdr-decisions/">TDR decisions ADR 001–006</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0001-service-mesh-mode-istio-ambient-with-cilium/">0001 Service mesh mode (superseded by 0009)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0002-gatekeeper-external-data-provider-for-cosign-verification/">0002 Gatekeeper external data provider</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0003-oauth2-authorisation-surface-in-the-go-connector/">0003 OAuth2 surface in the Go connector</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0004-openbao-as-x509-key-value-store/">0004 OpenBao as X.509 key-value store</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0005-three-cluster-reading-of-the-target-environment/">0005 Three-cluster target environment</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">0009 Service mesh mode (sidecar, supersedes 0001)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0008-envoy-ext-authz-as-the-guard-policy-hook/">0008 Guard policy hook</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0010-session-attestation-through-cmcd/">0010 Session attestation through cmcd</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0011-mock-tee-evidence-format-and-provisioning/">0011 Mock TEE evidence</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0014-ocm-wstack-packaged-by-the-demonstrator/">0014 OCM W-Stack packaged by the demonstrator</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0016-oauth2-library-behind-the-connector-provider-contract/">0016 OAuth2 library</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0017-central-observability-backends/">0017 Central observability backends</a>
+                  </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">FACIS Zero Trust Demonstrator</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+      <li class="breadcrumb-item active">CI/CD</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/edit/main/docs/ci-cd.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="cicd">CI/CD<a class="headerlink" href="#cicd" title="Permanent link">&para;</a></h1>
+<p>Continuous integration for this repository <strong>references the shared Eclipse XFSC workflows</strong> in
+<a href="https://github.com/eclipse-xfsc/dev-ops/tree/main/.github/workflows"><code>eclipse-xfsc/dev-ops</code></a>
+rather than copying them. Keeping the bodies upstream is what the Technical Development
+Requirements ask for, and it means a fix to a shared workflow reaches this repository without a
+pull request here.</p>
+<p>Two workflows are the exception, and run in this repository instead: the licence scan and the SBOM.
+The shared versions cannot process this module — see <a href="#go-version">Go version</a> for why and for what
+would let them be referenced again. This is a departure from the Technical Development Requirements
+and is declared as such in <a href="../specifications/#readings-and-additions">Specification changes</a>.</p>
+<h2 id="workflows-in-this-repository">Workflows in this repository<a class="headerlink" href="#workflows-in-this-repository" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Workflow</th>
+<th>Triggers</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.github/workflows/eclipse-dash.yml</code></td>
+<td>every pull request, schedule, release, manual</td>
+<td>Runs the Eclipse Dash licence scanner on <code>go.sum</code> and files IP review requests for dependencies</td>
+</tr>
+<tr>
+<td><code>.github/workflows/sbom.yml</code></td>
+<td>schedule, release, manual, <code>candidate/**</code> push</td>
+<td>Generates, checks and signs a CycloneDX SBOM for every release that lacks a verifying one, and attaches both</td>
+</tr>
+<tr>
+<td><code>.github/workflows/docs.yml</code></td>
+<td>push to <code>main</code> affecting <code>docs/</code>, manual</td>
+<td>Builds the MkDocs site and publishes it to the <code>gh-pages</code> branch</td>
+</tr>
+<tr>
+<td><code>.github/workflows/workflow-hygiene.yml</code></td>
+<td>every pull request, manual</td>
+<td>Fails the pull request when an action is not pinned to a commit or a token scope is too wide</td>
+</tr>
+<tr>
+<td><code>.github/workflows/ci.yml</code></td>
+<td>every pull request, push to <code>main</code>, published release, manual</td>
+<td>Go lint and tests, image build with the Linux assertion and a Trivy scan, chart lint and dry-run render, the release set check, the admission catalogue and the admission reconciler each on a kind cluster (see <a href="#admission-reconciler">Admission reconciler</a>), the policy package against a local registry (see <a href="#policy-package">Policy package</a>); on a release published by hand, the chart gate once more and the chart packaging and publication (see <a href="#chart-release">Chart release</a>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/policy-publish.yml</code></td>
+<td>push to <code>main</code> touching the admission catalogue, manual</td>
+<td>Packages the admission policy catalogue as one OCI artefact, pushes it to the policy registry, signs it by digest with the interim key and verifies the signature (see <a href="#policy-package">Policy package</a>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/release.yml</code></td>
+<td>manual, push to a <code>candidate/**</code> branch, push of a tag <code>v*</code></td>
+<td>Release candidate: the chart gate (see <a href="#chart-gate">Chart gate</a>), then builds, pushes, signs and attests every image by digest and verifies each one (see <a href="#image-signing">Image signing</a>); beside it the secrets baseline (see <a href="../secrets/#the-baseline-proof-tdr-bdd-08">Secrets</a>). On a tag, the release: the charts packaged at the tag's version, the repository SBOM signed, the BDD suite run, and the GitHub release created with every artefact and the notes that list each one with its digest (see <a href="#release">Release</a>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/deploy-ionos.yml</code></td>
+<td>a successful run of <code>release.yml</code> for a tag <code>v*</code>, manual with a release tag</td>
+<td>Verifies the release manifest and the ORCE image signature against the committed key, deploys the ORCE chart from the release to the IONOS cluster with <code>helm upgrade --install --rollback-on-failure</code> and the namespaced deployer of the protected environment <code>ionos</code>, then checks the rollout, the running digest and HTTPS on the host; off until <code>IONOS_DEPLOY_ENABLED</code> is <code>true</code> (see <a href="../environments/ionos/#deploying-from-the-pipeline">IONOS</a>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/signing-environment-audit.yml</code></td>
+<td>manual only</td>
+<td>Proves that the <code>release</code> environment refuses a run from a ref outside its allowlist and records the verdict (see <a href="#signing-environment-audit">Signing environment audit</a>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/measurement-determinism.yml</code></td>
+<td>pull request and push to <code>main</code> touching the check, manual</td>
+<td>Measures one fixture on a hosted runner, in a container, and on a deliberately divergent checkout, and requires the normalised measurement to be the same on all three</td>
+</tr>
+<tr>
+<td><code>.github/workflows/token-store.yml</code></td>
+<td>pull requests touching the token store, the connector, the Participant, the Protected Resource (their services and their <code>cmd/</code> entry points), the shared <code>internal/</code> packages, the images of the token store, the connector, the Participant and the Protected Resource, the chart or the pinned images; pushes to <code>main</code>; manual</td>
+<td>Runs the whole token path against a PostgreSQL and an OpenBao from the pinned images, once with opaque and once with signed access tokens, and fails on any skipped test: the schema migrations and queries, the store (replay check, acquisition and its recovery, substitution, renewal) with the real connector binary as the peer zone, the connector's conformance suite on the database stores, the shared packages, and the Participant and Protected Resource end to end through the real connector, their <code>cmd/</code> entry points included; then the chart's lifecycle (install, upgrade, uninstall) and the service's readiness against PostgreSQL and OpenBao on kind; then the failure catalogue on kind, every induced failure of the store with its reason code and recovery; the records of both are the run's artefacts and the verdicts go to the job summary</td>
+</tr>
+<tr>
+<td><code>.github/workflows/ocm-wallet.yml</code></td>
+<td>pull request and push to <code>main</code> touching the OCM wallet lane (the <code>ocm-*</code> charts, the umbrella, <code>ztd-openbao</code>, the proof, the pins, the scripts and checks it calls), manual</td>
+<td>Installs the umbrella, <code>ztd-openbao</code> with two service tokens, <code>ocm-backbone</code> and two <code>ocm-wallet</code> releases on kind and runs <code>scripts/verify-ocm-wallet/verify.sh</code>, which also checks the charts' mesh variants as rendered (the mesh itself is not run in CI); publishes the records as the artifact <code>ocm-wallet-lane</code></td>
+</tr>
+<tr>
+<td><code>.github/workflows/policy-hook.yml</code></td>
+<td>pull requests touching the policy-hook probe, its script, the guard, the policy evaluator, the guard chart, the pinned Envoy image or the policy fixtures; manual</td>
+<td>Runs the guard policy-hook proofs (<code>scripts/verify-policy-hook/verify.sh</code>) against Envoy from the pinned image, uploads the records as an artefact and writes the verdict and the latency numbers to the job summary; then sends gRPC and REST calls through an Envoy of the same pinned image, configured with the guard chart's rendered bootstrap, to the guard's runtime and the policy evaluator's rules (<code>TestGuardedGRPCThroughEnvoy</code>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/admission-evidence.yml</code></td>
+<td>manual only</td>
+<td>Runs the admission evidence pack on one cluster from the protected <code>admission-evidence</code> environment and keeps the pack as an artefact, linked to this run and to the fixture run it used (see <a href="#admission-evidence">Admission evidence</a>)</td>
+</tr>
+<tr>
+<td><code>.github/workflows/connector.yml</code></td>
+<td>pull requests touching the connector service, the shared client and DPoP packages, the images of the connector and the token store, either chart, the proof or the pinned images; pushes to <code>main</code>; manual</td>
+<td>Installs the connector chart on kind against a PostgreSQL and an OpenBao from the pinned images, its migration hook applying the schema with the token-store image, waits for the connector to be ready on all four checks, reverts the newest migration and has an upgrade apply it again, registers a client through the registrar with the connector's own image, has the policy refuse a registration with its specific error, and reads both decisions back from the audit trail and the security-state feed; the records are the run's artefact and the verdict goes to the job summary</td>
+</tr>
+<tr>
+<td><code>.github/workflows/attestation-provision.yml</code></td>
+<td>pull requests touching the provisioning command, package, zone files or proof; manual</td>
+<td>Runs the provisioning package's unit tests and <code>scripts/attestation-provision/prove.sh</code>: every zone provisioned from Git through its own <code>estserver</code> and <code>cmcd</code>, a measurement change, and a refused signer. Uploads the run's records</td>
+</tr>
+<tr>
+<td><code>.github/workflows/atls-channel-binding.yml</code></td>
+<td>pull requests touching the attested channel, its probe or its proof scripts; manual</td>
+<td>Re-runs the three attested-channel proofs (<code>scripts/atls-probe/</code>) as plain processes, uploads the run's records and writes the verdicts to the job summary. It never writes the committed evidence</td>
+</tr>
+</tbody>
+</table>
+<h2 id="the-service-pipeline">The service pipeline<a class="headerlink" href="#the-service-pipeline" title="Permanent link">&para;</a></h2>
+<p><code>ci.yml</code> is one pipeline shape that every service in the monorepo reuses, so quality is consistent
+and nobody hand-rolls their own:</p>
+<table>
+<thead>
+<tr>
+<th>Job</th>
+<th>What it does</th>
+<th>Blocking</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Go tests</code></td>
+<td>Calls the shared <code>go-test.yml</code>, which runs the tests of every Go module it finds</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>Go lint</code></td>
+<td><code>golangci-lint run --config .golangci.yml ./...</code>, with a pinned golangci-lint built by the Go version <code>go.mod</code> names. <code>.golangci.yml</code> adds <code>depguard</code> to the standard linters: only <code>internal/atls</code> may import the CMC attested-TLS library, and the test-only <code>internal/atls/atlstest</code> may not be imported from non-test code</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>Image build and scan</code></td>
+<td>Builds each context under <code>deployment/docker/</code> for <code>linux/amd64</code>, asserts the built image's OS, then scans it with Trivy for HIGH and CRITICAL vulnerabilities</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>Chart lint and render</code></td>
+<td><code>scripts/ci/check-charts.sh</code>: <code>helm lint</code> and a <code>helm template</code> render of every chart under <code>deployment/helm/</code> and <code>features/fixtures/charts/</code>, dependencies built from <code>Chart.lock</code> and their archives checked against the sha256 committed in the chart's <code>dependencies.sha256</code>, and a dependency taken from this repository (<code>file://</code>, the umbrella's <code>admission</code> and <code>admission-pool</code>) against the chart directory it was packaged from, file by file (<code>scripts/ci/verify-chart-dependencies.sh</code>); then <code>scripts/ci/check-charts_test.sh</code>, the cases that hold the script to refusing a package when a chart fails. Two checks then read the policies the umbrella, <code>zone-policy</code> and <code>ztd-openbao</code> render with every shipped zone file and the CI zone file (render path <code>scripts/ci/render-zones.sh</code>), each with its test: <code>scripts/ci/check-policy-addresses.sh</code>, no IP address in a policy (ZT-25), and <code>scripts/ci/check-policy-l7-owner.sh</code>, no Cilium policy with a port field that sends traffic to Cilium's L7 proxy (an <code>http</code>, <code>kafka</code>, <code>l7</code> or <code>l7proto</code> rule, <code>listener</code>, <code>serverNames</code>, <code>terminatingTLS</code>, <code>originatingTLS</code>), no Cilium Envoy configuration, and every rendered allow-matrix policy carrying its single L7 owner <code>ztd.facis.io/l7-owner</code> (SRS 2.3.3, Table 4; ADR-0009)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>Release set</code></td>
+<td><code>scripts/supplychain/release-set_test.sh</code>: the cases that hold the release's set check to refusing a set with a piece missing or at another version, and to listing every artefact with its digest — see <a href="#release">Release</a></td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>Release charts</code></td>
+<td>On a release published by hand only, once every other gate job of the workflow has passed: runs the chart gate with its server dry-run on a disposable cluster, packages the charts under <code>deployment/helm/</code> at the release version, attaches them to the release with their checksums and, when a registry is configured, pushes them as OCI chart artefacts — see <a href="#chart-release">Chart release</a>. A release the release workflow creates carries its charts already</td>
+<td>yes — a release whose gates fail ships no chart</td>
+</tr>
+<tr>
+<td><code>TRAIN zone manager image</code></td>
+<td><code>scripts/train-zone-manager/image_test.sh</code>, through the <code>@image</code> regression feature: the zone manager image is built from its pinned upstream commit with its patches and driven in Docker through first start, restart and re-sign, each case with its negative half (see <code>deployment/docker/train-zone-manager/</code>)</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>TRAIN zone manager chart (kind)</code></td>
+<td><code>scripts/train-zone-manager/chart_test.sh</code>, through the <code>@chart</code> regression feature: the chart is installed on a throwaway kind cluster laid out like a zone and driven through install, reinstall on kept volumes, restore from backup, re-sign, ports and planes, each case with its negative half (see <code>deployment/helm/train-zone-manager/</code>)</td>
+<td>yes</td>
+</tr>
+</tbody>
+</table>
+<p>ZT-13 requires Linux images. The pipeline reads the OS back off the built image with
+<code>docker image inspect</code> and fails if it is anything but <code>linux/amd64</code>, rather than trusting the
+Dockerfile to be right. The platform it read is printed in the job output either way.</p>
+<p>Each job passes quietly while the thing it checks does not exist yet — no Go module, no build
+context, no chart — so the pipeline is green on an empty skeleton and starts enforcing the moment
+the first service lands.</p>
+<h3 id="go-module-layout">Go module layout<a class="headerlink" href="#go-module-layout" title="Permanent link">&para;</a></h3>
+<p>The demonstrator is <strong>one Go module at the repository root</strong>, with each service a package under
+<code>services/</code> and shared code in <code>internal/</code>. This is not a style preference: the Eclipse Dash
+scanner and the shared SBOM generator both read the root <code>go.sum</code>, and a module per service would
+leave the licence gate and the release SBOM with nothing to read.</p>
+<h3 id="go-version">Go version<a class="headerlink" href="#go-version" title="Permanent link">&para;</a></h3>
+<p><code>go.mod</code> declares <strong>Go 1.27</strong>. The version is not chosen freely: a module cannot declare a lower Go
+version than its dependencies, and <code>authelia.com/provider/oauth2</code> v0.3.2, which the connector's
+OAuth2 provider is built on, requires Go 1.27.</p>
+<p>Nothing in the shared org workflows reads <code>go.mod</code>. Each sets up its own fixed Go version, and
+<code>actions/setup-go</code> disables automatic toolchain download, so an older Go stops with
+<code>go.mod requires go &gt;= 1.27</code> before it does any work. How each job gets its Go version:</p>
+<table>
+<thead>
+<tr>
+<th>Job</th>
+<th>How it gets Go</th>
+<th>Consequence</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>Go tests</code> (shared <code>go-test.yml</code>)</td>
+<td><code>go-version</code> input, default 1.24</td>
+<td><code>ci.yml</code> passes <code>1.27</code>; keep it in step with <code>go.mod</code> by hand</td>
+</tr>
+<tr>
+<td><code>Go lint</code>, BDD suite, <code>sbom.yml</code></td>
+<td><code>go-version-file: go.mod</code></td>
+<td>follow <code>go.mod</code> by themselves</td>
+</tr>
+<tr>
+<td>Licence scan in <code>eclipse-dash.yml</code></td>
+<td>none</td>
+<td>the Eclipse Dash tool reads <code>go.sum</code> and needs no Go toolchain</td>
+</tr>
+<tr>
+<td>shared <code>eclipse-dash-licence-go.yml</code></td>
+<td>hard-coded 1.21, no input</td>
+<td>cannot run on this module — not used</td>
+</tr>
+<tr>
+<td>shared <code>sbom-golang.yml</code></td>
+<td>hard-coded 1.23.8, no input</td>
+<td>cannot run on this module — not used</td>
+</tr>
+</tbody>
+</table>
+<p>The last two are why the licence scan and the SBOM run locally. The licence job does what the shared
+one does — the same Eclipse Dash tool with the same review arguments — and the SBOM job keeps the
+shared rule of attaching an SBOM to every release that lacks one, with the pinned actions and declared
+permissions this repository requires of its own workflows. The SBOM job goes further than the shared
+one: it uses the pinned Syft, the same tool as the image SBOMs, checks the result and signs it (see
+<a href="#release-sbom">Release SBOM</a>). They can go back to
+being references once the shared workflows accept a Go version or read <code>go.mod</code>; that is a change to
+propose in <code>eclipse-xfsc/dev-ops</code>.</p>
+<h2 id="chart-gate">Chart gate<a class="headerlink" href="#chart-gate" title="Permanent link">&para;</a></h2>
+<p>No release candidate is built unless every chart passes (TDR-BDD-11). The <code>chart-gate</code> job of
+<code>release.yml</code> creates a disposable kind cluster, installs the CRDs the charts render against (Cilium's
+network policies, Gatekeeper's external-data <code>Provider</code> and Argo CD's <code>Application</code> and <code>AppProject</code>,
+each from a chart or manifest pinned in <code>scripts/tools/pins.env</code>), and
+runs the row in cluster mode: <code>scripts/ci/check-charts.sh --server-dry-run</code> lints, renders and
+dry-runs every chart against that API server, and two deliberately broken charts under
+<code>features/fixtures/broken-charts/</code> must be refused by the check each targets — one by <code>helm lint</code>,
+one only by the server dry-run (it ships a resource whose API the cluster does not serve). The step
+also checks that the <code>candidate</code> job needs the gate. The <code>candidate</code> job has <code>needs: [chart-gate]</code>,
+and so has the <code>release</code> job; any later job that publishes charts or creates a release must need it
+too, or run it again. On a release tag the gate job itself packages the charts, on the cluster it
+just ran on (see <a href="#release">Release</a>); the <code>Release charts</code> job of <code>ci.yml</code> runs on a release
+published by hand, which no gate run is tied to, so it creates the same disposable cluster and runs
+the same script with <code>--server-dry-run</code> before it packages anything (see <a href="#chart-release">Chart release</a>).</p>
+<p>A server dry-run renders the chart, discovers the API and its schemas and checks existing resources.
+It does not run admission webhooks or hooks, and proves nothing about the release at runtime: that is
+what the lifecycle scenarios and the secrets baseline install for real. Without <code>--server-dry-run</code>,
+as in the pull-request job, the script records the server dry-run as not run, never as passed.</p>
+<p>The gate and the secrets baseline (TDR-BDD-08) run on a disposable cluster in <code>release.yml</code>, which
+decides both rows with a sheet of its own; the pull-request sheet and the client-target sheets list
+them as not run.</p>
+<h2 id="admission-reconciler">Admission reconciler<a class="headerlink" href="#admission-reconciler" title="Permanent link">&para;</a></h2>
+<p>The <code>admission-gitops</code> job proves the path from Git to the cluster that
+<a href="../deployment/argocd/README.md">deployment/argocd</a> builds: a kind cluster with Gatekeeper and the
+pinned Argo CD, handed the admission policy of the revision under test by <code>scripts/argocd/install.sh</code>,
+fetched from the repository the revision came from (the pull request's head repository and commit, or
+the pushed commit). The job checks out that same commit, not the merge commit, so the catalogue the
+cluster converged to can be compared file by file with the checkout. It then proves what the zones
+rely on: every Application <code>Synced/Healthy</code>, the zone's repository prefix patched into the
+allowed-repositories constraint, a hand-edited constraint put back (<code>scripts/argocd/drift-check.sh</code>),
+a hand-edited child Application put back by its parent, and one <code>argocd_app_info</code> series with
+<code>sync_status="Synced"</code> per Application in the controller's metrics. What it cannot prove on a
+disposable cluster is a change <em>merged</em> after the install reaching the cluster: that is the same
+reconciliation the self-heal exercises, and it is observed on the zones after a merge.</p>
+<p>The same job then proves the path from the registry (<a href="#policy-package">Policy package</a>, consumed as
+<a href="../deployment/argocd/README.md#policy-from-the-registry">Policy from the registry</a>): the catalogue
+is published with the release scripts and an ephemeral key to a registry on the kind network, the
+zone is re-installed with <code>POLICY_REPOSITORY</code>, and every child reads the package by digest with the
+same content as the checkout; the lane the puller read it through goes to the registry's address and
+port only. Then what the puller must refuse and must apply: a tampered package
+published to the channel tag with another key is refused and the zone is unchanged; a release signed
+with the trusted key is applied and its change is in the cluster; the channel tag moved back to the
+older release is refused as a rollback; a stopped registry changes nothing. Each refusal is checked
+on the parent Application's annotations and Events, where a zone's operator reads it. Last, the zone
+is re-installed without <code>POLICY_REPOSITORY</code>: the puller, the repository and its lane are gone, and
+every child reads Git again with the checkout's catalogue.</p>
+<h2 id="cilium-upgrades">Cilium upgrades<a class="headerlink" href="#cilium-upgrades" title="Permanent link">&para;</a></h2>
+<p>The mesh relies on the Istio CNI plugin chained after Cilium on every node, and ADR-0001 and ADR-0009
+require that order to be checked again after every Cilium upgrade. The pipeline only renders, so the
+check is a proof run on a disposable kind cluster: <code>scripts/verify-cni-chaining-upgrade/verify.sh</code>
+installs the zone over Cilium at the zones' version, upgrades Cilium with <code>helm upgrade --reset-then-reuse-values</code> (the release's own values over the new chart's defaults),
+and checks before and after the upgrade the chain on every node, <code>cni-exclusive=false</code>, an allow-matrix
+lane served through the proxies and the default deny; after the upgrade also a pod created after it,
+which must hold a SPIRE-issued certificate for its own SPIFFE ID and be served on its lane
+(<a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/tree/main/scripts/verify-cni-chaining-upgrade">the proof</a>).
+Run it, and keep its run directory with the change, whenever the pinned Cilium version
+(<code>CILIUM_CRDS_VERSION</code> in <code>scripts/tools/pins.env</code>, the default of <code>scripts/dev/kind-cilium-up.sh</code>) or
+the zones' version changes. On the participant clusters the provider upgrades Cilium; there the mesh
+identity proof detects the upgrade at its next run, failing when the running Cilium differs from the
+zone file's <code>cni.cilium.version</code>, and its chain section is the re-check after the recorded version is
+updated
+(<a href="../environments/osc/#1-cni-verify-the-providers-cilium">OSC environment</a>).</p>
+<h2 id="image-signing">Image signing<a class="headerlink" href="#image-signing" title="Permanent link">&para;</a></h2>
+<p>The candidate job of <code>release.yml</code> builds every image under <code>deployment/docker/</code> for <code>linux/amd64</code>,
+labels it <code>eu.facis.ztd.signing-key=&lt;source&gt;</code> (<code>interim</code> by default) and pushes it to
+<code>ghcr.io/&lt;owner&gt;/&lt;repository&gt;/&lt;name&gt;</code>.
+Then, for each image digest:</p>
+<ol>
+<li><code>scripts/supplychain/sbom.sh</code> — the Syft SBOM of the image, scanned by digest, enriched by Grype with
+   the known vulnerabilities (CycloneDX JSON);</li>
+<li><code>go run ./cmd/mockattest</code> — the mock attestation (ZT-71), checked against the schema admission
+   enforces;</li>
+<li><code>scripts/supplychain/sign-attest.sh</code> — the cosign signature and both attestations, the same commands
+   the CI interop and kind tests use;</li>
+<li>verification of every digest against the committed public key of the selected source
+   (<code>docs/contracts/keys/interim-cosign.pub</code> by default), with the admission provider's own code
+   (<code>cmd/imageverify</code>) and with <code>cosign verify</code> / <code>verify-attestation</code>.</li>
+</ol>
+<p>The key is the one the repository variable <code>SIGNING_KEY_SOURCE</code> selects (<a href="#key-source">Key source</a>);
+by default the <code>COSIGN_INTERIM_KEY</code> secret (with <code>COSIGN_INTERIM_PASSWORD</code>) of the protected
+<code>release</code> environment. Without it, or without its committed public key, the job fails before
+anything is signed. The interim key is not the client trust chain; it is replaced by the client key
+and Harbor. The job creates no tag and no release.</p>
+<p>It checks the key before it builds anything: the secret must be set and must be the private half of
+the committed public key, so a missing environment, secret or key file stops the job before an image
+is pushed. GHCR creates new packages as private; the job verifies them with its own token, but a
+cluster pulls and verifies anonymously unless the admission provider is given read credentials, so
+the candidate packages must be made public in the package settings (once per package) before such a
+cluster can admit them. With Harbor (<a href="#image-registry">Image registry</a>) the push and the checks use
+two different robot accounts.</p>
+<h2 id="release-sbom">Release SBOM<a class="headerlink" href="#release-sbom" title="Permanent link">&para;</a></h2>
+<p><code>sbom.yml</code> gives every published release two assets: <code>sbom.json</code>, the CycloneDX inventory of the Go
+module at the release tag, and <code>sbom.json.sig</code>, its signature. For each release, <code>scripts/supplychain/repo-sbom.sh</code>:</p>
+<ol>
+<li>scans the tag's checkout with the pinned Syft, Go module only (the images have their own SBOMs);</li>
+<li>checks it with <code>go run ./cmd/sbomcheck</code>: valid CycloneDX against the schemas admission uses, and every
+   module the tag's tidy <code>go.mod</code> requires present at the required version, replacements resolved. With
+   module graph pruning a tidy <code>go.mod</code> lists every module that supplies a package to any build or test, on
+   any platform and build tag, so transitive dependencies are included;</li>
+<li>signs it with <code>cosign sign-blob</code> and the selected key (<a href="#key-source">Key source</a>), in the profile
+   the images use (key-based, no transparency log), and verifies the signature against that source's
+   public key before anything is uploaded.</li>
+</ol>
+<p>A release counts as done only when both assets are attached and the signature verifies against a key
+of the set — every public key committed under <code>docs/contracts/keys/</code>. A release that carries neither
+file is signed from its tag on the next run; the monthly run, or one started by hand, covers every
+release (<code>scripts/supplychain/sbom-backfill.sh</code>). A half-finished upload, or a pair that verifies
+against no key of the set, is regenerated only when its release was signed with the current key — the
+key its <code>release-manifest.json</code> names, or the interim key for a release without one — and otherwise
+fails the run for a person to decide: an existing asset of an old release is never replaced under a
+new key. Which assets a release carries is read from its asset list; a listing or a download that
+fails fails the run for that release, so an unreadable asset is never taken for a missing one.
+Removing a public key from the set is how a key is retired; the releases it signed then fail that run. A release the
+<a href="#release">release workflow</a> creates carries the pair from the start, written by the same script with
+the same key, so this workflow finds it verifying and leaves it.</p>
+<p>To verify a release's SBOM:</p>
+<pre><code class="language-bash">gh release download &lt;tag&gt; --pattern 'sbom.json*' --pattern release-manifest.json
+# the key the release was signed with; a release without a manifest was signed with the interim key
+key=$(jq -r .publicKey release-manifest.json 2&gt;/dev/null || echo docs/contracts/keys/interim-cosign.pub)
+cosign verify-blob --key &quot;$key&quot; --insecure-ignore-tlog=true --signature sbom.json.sig sbom.json
+</code></pre>
+<p>The interim key is replaced by the client key with the rest of the signing chain. The key lives in the
+<code>release</code> environment; for the run that a published release starts — which runs on the tag — to reach
+it, the environment must admit the release tags (<code>v*</code>) as well as <code>main</code> and <code>candidate/*</code>. That is a
+repository setting; until it is applied, the monthly or a manual run signs new releases.</p>
+<h2 id="policy-package">Policy package<a class="headerlink" href="#policy-package" title="Permanent link">&para;</a></h2>
+<p>ZT-12 and ZT-37 want the admission policy distributed through a registry, as tarball packages over
+OCI, published by a GitHub Action from a repository only authorised maintainers write to. Git stays
+where the policy is authored and reviewed; the registry becomes where a zone is meant to read it
+from. <code>policy-publish.yml</code> is that action; the zone's side is the puller of
+<a href="../deployment/argocd/README.md#policy-from-the-registry">Policy from the registry</a>, which verifies
+the signature before Argo CD applies anything, and a zone installed without a package repository
+keeps reading Git (<a href="#admission-reconciler">Admission reconciler</a>).</p>
+<p>The package is the catalogue's cluster objects at their Git paths — <code>templates/</code>, <code>constraints/</code>
+(with its kustomization) and <code>exemptions.yaml</code>, nothing else — so an Application that reads the
+package names the path it names in Git, and the zone's repository prefix is still patched in by the
+consumer, never written into the package. <code>scripts/supplychain/policy-package.sh</code> builds it
+reproducibly: the same files give the same bytes, whatever the checkout's owner, times and modes, so
+the same commit publishes the same digest and the registry can be compared with Git.
+<code>scripts/supplychain/policy-publish.sh</code> then pushes it with ORAS as one layer of media type
+<code>application/vnd.oci.image.layer.v1.tar+gzip</code> — the one shape Argo CD reads from an <code>oci://</code> source,
+so the consumer needs no unpacking of its own — with the version, the commit and the source
+repository as manifest annotations, signs the manifest by digest with the profile of
+<a href="#image-signing">Image signing</a> (interim key, no transparency log) and verifies the signature against
+the committed public key, and moves the channel tag <code>main</code> to the signed digest: the tag a zone's
+puller follows, since version tags have no order a consumer could pick the newest by. The last line
+it prints is the digest reference, the one thing a consumer pins: a tag can be moved to other
+content, a digest cannot, and the puller verifies what the tag points at, never the tag. The
+<code>created</code> annotation, the commit's time, is covered by the signature and orders the packages: a
+channel tag moved back to an older release is refused by the puller as a rollback.</p>
+<p>The workflow runs in the protected <code>release</code> environment, from <code>main</code> only — on a push that touches
+the catalogue, or by hand with a version; a manual run on any other ref fails in a first job that has
+no environment, so an unreviewed branch never reaches the key or the registry — and packages nothing
+until <code>gator verify</code> has passed on the catalogue and the signing key has been checked against the
+public key. The run is the log of the publication — who started it, who approved the environment,
+the digest in the run summary — and the annotations tie the artefact to its commit. The registry is
+the repository variable <code>POLICY_REGISTRY</code> (for example <code>harbor.example.org/facis/policy</code>) with the
+<code>POLICY_REGISTRY_USER</code> and <code>POLICY_REGISTRY_PASSWORD</code> secrets of a robot account, as
+<code>CHART_REGISTRY</code> is for the charts. The publish script hands that credential to ORAS and cosign
+through a Docker config private to the run, with no <code>docker login</code>: a login first asks the registry
+for a token with no scope, which a Harbor robot account granted its repositories by scope can be
+refused while the push itself is not. While no registry is configured the package goes to
+<code>ghcr.io/&lt;owner&gt;/&lt;repository&gt;/policy/admission</code> with the job token, where GHCR creates it private,
+so it is made public once in the package settings before a cluster can read it anonymously. The
+interim key is not the client trust chain; it is replaced by the client key and Harbor.</p>
+<p><code>scripts/supplychain/policy-package_test.sh</code> holds the two scripts to this in the <code>policy-package</code>
+job, against a <code>registry:2</code> on the runner and ephemeral keys: the package holds the cluster objects
+and nothing else, two checkouts give the same bytes, a catalogue missing a member is refused, the
+artefact is one layer of the media type above, the same bytes published again are the same digest,
+pulling the signed digest back gives the bytes that were packaged, a signature by another key is
+refused, and a tampered package published to the same tag with another key moves the tag to a digest
+the trusted key never signed while the signed digest still verifies. Each refusal is checked for its
+reason, so a registry that cannot be reached is a failure, not a refusal. The registry asks for no
+credential, so the suite proves that the credential file the script writes is one the tools read,
+not that it authenticates; the first run against the policy registry proves that.</p>
+<h2 id="chart-release">Chart release<a class="headerlink" href="#chart-release" title="Permanent link">&para;</a></h2>
+<p>The Technical Development Requirements deliver the Helm charts with each release. The candidate
+stage above creates no tag and no release; the charts are delivered by the <a href="#release">release</a> stage
+of <code>release.yml</code>, which the push of a release tag starts: its chart gate packages them, at the tag's
+version, on the cluster it just proved them on, and the release job attaches them to the release it
+creates. A release published by hand on GitHub gets its charts from the <code>Release charts</code> job of
+<code>ci.yml</code> instead, and only after every gate job of that workflow has passed — the lifecycle jobs
+included, which may be skipped while the repository variable is off but not failed or cancelled.
+That job runs the <a href="#chart-gate">chart gate</a> once more, on a disposable kind cluster of its own with
+the same CRDs: no gate run is tied to a release published by hand, and a published chart must not
+skip the server dry-run. Lint, render and the server dry-run are the gate in front of the package,
+so a chart that fails any of them is never released, which is the rule of Annex A row TDR-BDD-11.
+The pull-request job, the release gate and both release jobs run the same <code>scripts/ci/check-charts.sh</code>,
+which checks every chart first and packages only when all of them pass, so the gate a pull request
+clears is the gate the release is held to. Each package is then checked again as its source was,
+with the chart's own values: the version now differs from <code>Chart.yaml</code>, and a template that reads
+it renders differently. One failing package leaves no package at all.
+<code>scripts/ci/check-charts_test.sh</code> holds the script to that in the chart job, against charts it
+writes itself: a set that passes is packaged at the version with matching checksums, and one failing
+chart leaves no package, at the source or once packaged.</p>
+<p>A release is tagged <code>vX.Y.Z</code>, or <code>vX.Y.Z-prerelease</code>. The charts are packaged at that version — the
+tag drives <code>--version</code> and <code>--app-version</code>, over the development version in each <code>Chart.yaml</code> — so
+the release and every chart in it carry one version, and the documentation of a release describes
+the charts it ships. A tag that is not semantic versioning stops the job before it names a package,
+and so does build metadata (<code>+</code>): the charts put their version into the <code>helm.sh/chart</code> label, and
+<code>+</code> is not allowed in a label value. The packages and a <code>SHA256SUMS</code> file are attached to the
+release as assets.</p>
+<p>Publication to a registry stays off until one exists. When the repository variable <code>CHART_REGISTRY</code>
+names the OCI path for charts (for example <code>harbor.example.org/facis/charts</code>) and the secrets
+<code>CHART_REGISTRY_USER</code> and <code>CHART_REGISTRY_PASSWORD</code> hold a robot account allowed to push there, both
+release jobs also push every package with <code>helm push</code> and print the digest of each into the run
+summary; the release job records it in the manifest as well. That digest is what a zone file pins:
+the lifecycle workflow accepts a chart only as a local path or as an <code>oci://</code> reference pinned by
+digest.</p>
+<p>Locally, <code>scripts/ci/check-charts.sh</code> runs the same check, and
+<code>scripts/ci/check-charts.sh --package dist --version 0.0.0-local</code> the same packaging, for a look at
+what a release would ship; with a cluster in the current kube context, <code>--server-dry-run</code> adds the
+gate's dry-run to both.</p>
+<h2 id="release">Release<a class="headerlink" href="#release" title="Permanent link">&para;</a></h2>
+<p>A release is one push of a tag <code>vX.Y.Z</code> (or <code>vX.Y.Z-prerelease</code>) by a maintainer. The tag starts
+<code>release.yml</code> as a candidate branch does, and that run becomes the release: the <a href="#chart-gate">chart gate</a>,
+the images and the <a href="../secrets/#the-baseline-proof-tdr-bdd-08">secrets baseline</a> run as on a candidate,
+with the tag's version as the image tag, and the <code>release</code> job then gathers everything the run
+produced and creates the GitHub release from it. One version, the tag's, is carried by every
+artefact: the charts are packaged at it (<code>--version</code> and <code>--app-version</code>), the images are tagged with
+it, and the release job checks that each image's version tag still names the digest that was signed
+before anything is listed.</p>
+<p>The release job, in order:</p>
+<ol>
+<li><code>scripts/supplychain/repo-sbom.sh</code> — the <a href="#release-sbom">repository SBOM</a>, signed and verified, with
+   the script and the key <code>sbom.yml</code> uses;</li>
+<li>the BDD suite for the tag, as the <code>bdd</code> job of <code>ci.yml</code> runs it on a pull request, with one
+   difference: the two rows this run proved on a cluster, TDR-BDD-08 and TDR-BDD-11, come from the
+   audit's and the gate's reports instead of the dry-run listing — a listing beside a real report
+   keeps a row from passing (<a href="../bdd/#the-traceability-sheet">BDD acceptance</a>). <code>bddreport
+   --require-complete</code> then merges every report of the run into one sheet;</li>
+<li>the chart push, when <code>CHART_REGISTRY</code> is set (<a href="#chart-release">Chart release</a>), each digest
+   recorded;</li>
+<li><code>scripts/supplychain/release-set.sh</code> — the set, checked: every image reference is a digest and has
+   the SBOM attested to it, bound to that digest as admission binds it; every chart package is at the
+   version and in <code>SHA256SUMS</code>; the repository SBOM has its signature; the mock attestation and the
+   cucumber-JSON are there, with the sheet merged from them. A piece missing or at another version
+   refuses the set, and no release is created. The script writes <code>release-manifest.json</code> — every
+   asset with its SHA-256, and the images and charts with what each digest belongs to — and
+   <code>RELEASE_NOTES.md</code>, the same list for the release page with the commands that check it;</li>
+<li>the manifest signed with the selected key (<code>cosign sign-blob</code>, the profile of the images) and
+   verified;</li>
+<li><code>scripts/supplychain/verify-release.sh</code> — the last gate: the manifest must name the selected
+   source's public key and its signature must verify; the upload set must be exactly the signed
+   list — every asset of the manifest present with its signed SHA-256, nothing it does not list;
+   <code>sbom.json.sig</code> must verify, and every image of
+   the manifest must carry, by digest, a signature and both attestations that verify against that
+   key, read with the job's read credentials. One that does not stops the job: the tag stays without
+   a release (<code>scripts/supplychain/verify-release_test.sh</code> holds it to that);</li>
+<li><code>gh release create</code>, with the notes and every asset. A rerun completes or replaces the release
+   with its own set: an asset of the same name is overwritten, one the set does not carry is removed.</li>
+</ol>
+<p>The release carries: the chart packages and their <code>SHA256SUMS</code>; <code>sbom.json</code> and <code>sbom.json.sig</code>;
+one <code>&lt;image&gt;.cdx.json</code> per image and <code>mock-attestation.json</code>; <code>did.json</code> when <code>SIGNING_DID_WEB</code> is
+set (<a href="#trust-anchor-didweb">Trust anchor</a>); the cucumber-JSON of every run as
+<code>bdd-*.json</code>, with <code>bdd-traceability.md</code> and <code>.csv</code>; <code>release-manifest.json</code> and its <code>.sig</code>. The
+images themselves are in the registry, listed in the notes and the manifest by digest.
+<code>scripts/supplychain/release-set_test.sh</code> holds the script to the refusals above, against sets it
+writes itself; the <code>Release set</code> job of <code>ci.yml</code> runs it on every pull request.</p>
+<p>To consume a release:</p>
+<pre><code class="language-bash">gh release download vX.Y.Z
+sha256sum -c SHA256SUMS
+key=$(jq -r .publicKey release-manifest.json)       # a path in this repository's docs/contracts/keys/, never a downloaded key
+cosign verify-blob --key &quot;$key&quot; --insecure-ignore-tlog=true \
+  --signature release-manifest.json.sig release-manifest.json
+jq -r '.images[].reference' release-manifest.json   # what a zone file pins: repository@sha256:&lt;digest&gt;
+</code></pre>
+<p>Each image's <code>reference</code> is <code>repository@sha256:&lt;digest&gt;</code>, without the tag: the admission policy
+denies a reference that carries a tag and a digest together (<code>ADM-NOT-DIGEST</code>). The release version
+is the image's <code>tag</code> field.</p>
+<p>Two rules of GitHub shape this. A release created with the workflow's own token starts no other
+workflow (<code>workflow_dispatch</code> and <code>repository_dispatch</code> are the exceptions), so the <code>Release charts</code>
+job of <code>ci.yml</code>, <code>sbom.yml</code> and the lifecycle jobs do not run for it: the charts and the SBOM are
+delivered by the release job with the same scripts, and the lifecycle rows (TDR-BDD-01..04, 06) stay
+with the runs on <code>main</code> and on demand. And the <code>release</code> environment, which holds the key, admits
+only the refs it is configured for: for a tag run to reach it the environment must admit <code>v*</code>, the
+same repository setting the <a href="#release-sbom">release SBOM</a> needs; without it the run stops at the
+images job, before an image is pushed.</p>
+<p>A release published by hand on GitHub is not the set: <code>ci.yml</code> attaches its charts and <code>sbom.yml</code>
+its SBOM, but no image is built for it and no notes list it.</p>
+<h2 id="signing-configuration">Signing configuration<a class="headerlink" href="#signing-configuration" title="Permanent link">&para;</a></h2>
+<p>Every job that holds signing key material uses the protected <code>release</code> environment: the
+candidate and release jobs of <code>release.yml</code>, the job of <code>sbom.yml</code> and the job of
+<code>admission-fixtures.yml</code>. Each part below is off until the input named for it exists; until then
+the workflows behave as they did with the interim key on GitHub's hosted runner.</p>
+<h3 id="signing-runner">Signing runner<a class="headerlink" href="#signing-runner" title="Permanent link">&para;</a></h3>
+<p>The three signing workflows run their signing job on the runner the repository variable
+<code>SIGNING_RUNNER</code> names: a JSON array of runner labels, for example
+<code>["self-hosted","ztd-signing"]</code>. A first job, <code>Signing runner</code>, checks the value with
+<code>scripts/supplychain/runner-labels.sh</code> and hands it to <code>runs-on</code> through <code>fromJSON</code>; a value that
+is not a non-empty array of plain labels fails that job, so no signing job starts on a runner nobody
+chose. Unset, the jobs run on <code>ubuntu-latest</code>. The chart gate, the secrets baseline and the audits
+hold no key and stay on hosted runners.</p>
+<p>Activation: register the runner with the repository, give it the labels, check it is online
+(Settings → Actions → Runners), then set <code>SIGNING_RUNNER</code>. The runner needs Docker with Buildx, Git,
+<code>jq</code>, <code>gh</code> and Python 3; Go, Helm and Node are installed by the jobs, cosign, Syft and Grype by
+<code>scripts/tools/install.sh</code> (linux/amd64). <code>scripts/supplychain/runner-labels_test.sh</code> holds the
+check to its refusals.</p>
+<h3 id="signing-environment-audit">Signing environment audit<a class="headerlink" href="#signing-environment-audit" title="Permanent link">&para;</a></h3>
+<p>That a signing workflow refuses an unauthorised trigger cannot be asserted inside the protected job:
+a job the environment refuses never starts. <code>signing-environment-audit.yml</code> proves it from outside,
+started by hand: its <code>Environment audit</code> job (no secret; <code>contents: write</code> for a disposable branch,
+<code>actions: write</code> to dispatch, <code>checks: read</code> for annotations) creates a branch it owns,
+<code>audit/env-probe-&lt;run id&gt;-&lt;attempt&gt;</code>, at the current commit, or takes the <code>probe_ref</code> input, dispatches the same workflow on it in probe mode,
+waits for that run and decides with <code>scripts/supplychain/env-audit.sh</code>: <strong>refused</strong> when the
+<code>Environment probe</code> job — which names the <code>release</code> environment and holds nothing — failed with
+GitHub's "not allowed to deploy" annotation — read from the job's check run, <code>check_run_url</code> — before
+any step ran; <strong>admitted</strong> when a step ran;
+<strong>inconclusive</strong> otherwise (for example, the job waiting for a reviewer). Only <em>refused</em> passes. The
+record, <code>env-audit.json</code>, is the run's artefact and is the evidence for ZT-10. Annotations that
+cannot be read fail the audit. The owned branch's deletion is armed before the branch is created,
+retried, and counts a branch already gone as deleted; a branch it cannot delete fails the audit, so
+none is left behind silently. A <code>probe_ref</code> given by hand is never deleted. An allowlisted ref (<code>main</code>, <code>candidate/*</code>, <code>v*</code>) is refused as a probe.</p>
+<p>Activation: apply the environment allowlist (<a href="#release-tags-and-the-release-environment">Release tags and the release environment</a>),
+then run the workflow from <code>main</code> and keep the artefact. Two points are <em>inferred, not yet observed</em>:
+that the job token may create a branch at a commit that carries workflow files (if it may not, create
+a branch outside the allowlist by hand and pass it as <code>probe_ref</code>), and the exact wording of GitHub's
+refusal, matched loosely (<code>not allowed to deploy to release</code> or <code>environment protection rules</code>).
+<code>scripts/supplychain/env-audit_test.sh</code> holds the verdict to its cases.</p>
+<h3 id="signing-log-audit">Signing log audit<a class="headerlink" href="#signing-log-audit" title="Permanent link">&para;</a></h3>
+<p>No log of a job that holds the key may show key material (ZT-10). Each signing workflow ends with
+a <code>Signing log audit</code> job that runs once the signing jobs have completed, successful or failed, reads
+their published logs through the API (<code>actions: read</code>, no secret) and runs
+<code>scripts/secrets/log_audit.py signing-audit</code>: PEM private-key blocks, the same blocks base64-encoded,
+cosign's encrypted-key markers, a password or token variable printed with a value instead of <code>***</code>,
+and Vault/OpenBao token shapes. It records counts and verdicts only, never a matched text, in the
+<code>signing-log-audit</code> artefact, and fails on any hit. A job that never started — skipped, or refused by
+the environment — is recorded and not scanned; a run in which none of the named jobs exists fails,
+because the names no longer match the workflow. The canary audit of the secrets baseline is a
+separate mode of the same script and is unchanged. <code>scripts/secrets/log_audit_test.py</code> holds the
+patterns and the verdicts to their cases.</p>
+<h3 id="key-source">Key source<a class="headerlink" href="#key-source" title="Permanent link">&para;</a></h3>
+<p><code>SIGNING_KEY_SOURCE</code> selects where the signing key comes from; <code>scripts/supplychain/key-source.sh</code>
+turns it into the cosign key reference and the one public key every check verifies against, and the
+<code>Select the signing key</code> step writes both into the job's environment (references and paths, never
+key material). <code>check-key.sh</code> then requires the key to be reachable and to be the private half of
+that public key before anything is built.</p>
+<table>
+<thead>
+<tr>
+<th><code>SIGNING_KEY_SOURCE</code></th>
+<th>cosign key</th>
+<th>Inputs</th>
+<th>Public key</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>interim</code> (default)</td>
+<td><code>env://COSIGN_INTERIM_KEY</code></td>
+<td>secrets <code>COSIGN_INTERIM_KEY</code>, <code>COSIGN_INTERIM_PASSWORD</code></td>
+<td><code>docs/contracts/keys/interim-cosign.pub</code></td>
+</tr>
+<tr>
+<td><code>client</code></td>
+<td><code>env://COSIGN_CLIENT_KEY</code></td>
+<td>secrets <code>COSIGN_CLIENT_KEY</code> (a cosign key file), <code>COSIGN_CLIENT_PASSWORD</code></td>
+<td><code>docs/contracts/keys/client-cosign.pub</code></td>
+</tr>
+<tr>
+<td><code>openbao-transit</code></td>
+<td><code>hashivault://&lt;SIGNING_TRANSIT_KEY&gt;</code></td>
+<td>variables <code>SIGNING_TRANSIT_KEY</code>, <code>SIGNING_VAULT_ADDR</code>, optional <code>SIGNING_TRANSIT_PATH</code> (default <code>transit</code>); secret <code>SIGNING_VAULT_TOKEN</code></td>
+<td><code>docs/contracts/keys/openbao-transit-cosign.pub</code></td>
+</tr>
+</tbody>
+</table>
+<p>With <code>openbao-transit</code> the private key never leaves OpenBao: cosign's HashiCorp Vault KMS asks the
+transit engine to sign. OpenBao serves the same transit API, so this is expected to work unchanged —
+<em>an inference, not yet run against the deployed OpenBao</em>. The transit key must be of a type cosign
+accepts (<code>ecdsa-p256</code> is the safe choice), the token's policy needs only <code>read</code> on
+<code>&lt;mount&gt;/keys/&lt;key&gt;</code> and <code>update</code> on <code>&lt;mount&gt;/sign/&lt;key&gt;</code>, and the signing runner must reach
+<code>SIGNING_VAULT_ADDR</code>. The signing steps receive only the selected source's secrets — the others are
+passed as empty — and a secret left empty stays empty: a client key without a password is used
+without one, never with the interim password.</p>
+<p>Activation, per source: commit the source's public key under <code>docs/contracts/keys/</code> by pull request
+(<code>cosign public-key --key hashivault://&lt;key&gt;</code> prints it for transit), add its secrets to the
+<code>release</code> environment and its variables to the repository, then set <code>SIGNING_KEY_SOURCE</code>. The
+committed public key is the only verification key of the source: the release manifest and notes,
+<code>sbom.yml</code> and the did:web anchor all read it from there. <code>scripts/supplychain/keys_test.sh</code> holds the
+selection, the key check and the SBOM key set to their refusals.</p>
+<h3 id="trust-anchor-didweb">Trust anchor (did:web)<a class="headerlink" href="#trust-anchor-didweb" title="Permanent link">&para;</a></h3>
+<p>ZT-11 asks for the trust anchor to be provided via did:web and linked over TRAIN.
+<code>go run ./cmd/didweb -did &lt;host[:port][/path]&gt; -key &lt;public key&gt; [-key ...]</code> writes the DID document:
+one <code>JsonWebKey2020</code> verification method per key, its fragment the key's RFC 7638 thumbprint, each an
+assertion method; the same keys give the same bytes in any order (<code>cmd/didweb/main_test.go</code>, which
+also checks the thumbprint against RFC 7638's own example). Once the repository variable
+<code>SIGNING_DID_WEB</code> names where the document is served, the release job generates it from the selected
+source's public key, the release carries it as <code>did.json</code>, and the manifest names the DID as
+<code>trustAnchor</code>. Unset, no document is generated and <code>trustAnchor</code> is <code>null</code>.</p>
+<p>The document is served, unchanged, at the URL a did:web resolver reads: <code>https://&lt;host&gt;/.well-known/did.json</code>
+for a bare host (<code>did:web:&lt;host&gt;</code>), <code>https://&lt;host&gt;/&lt;path&gt;/did.json</code> for a host with a path
+(<code>did:web:&lt;host&gt;:&lt;path segments&gt;</code>); <code>didweb</code> prints the URL. Then TRAIN links it: the signing DID is
+entered in the trust list of the framework through TSPA, so a verifier that resolves the framework's
+chain (<code>_scheme._trust.&lt;zone&gt;</code> → trust list, <a href="../train-dns/">TRAIN DNS zone</a>) finds the key the
+releases are signed with. The key material stays where the <a href="#key-source">key source</a> keeps it — in
+OpenBao's transit engine with <code>openbao-transit</code>; only the public key is published.</p>
+<p>The anchor's place is decided by the project lead: the image-signing trust anchor is
+<code>did:web:tspa.facis.cloud:ztd:release-keys</code>, served at
+<code>https://tspa.facis.cloud/ztd/release-keys/did.json</code>, next to TSPA. TSPA keeps its own root DID,
+<code>did:web:tspa.facis.cloud</code> at <code>/.well-known/did.json</code>; the path form keeps the two documents apart,
+since one host has one root document. <code>cmd/didweb</code> maps that DID to that URL (path form, not
+<code>.well-known</code>), held by its test.</p>
+<p>Activation: set the repository variable <code>SIGNING_DID_WEB</code> to <code>tspa.facis.cloud/ztd/release-keys</code>;
+cut a release; have TSPA's web server serve the release's <code>did.json</code>, unchanged, at
+<code>https://tspa.facis.cloud/ztd/release-keys/did.json</code>; check it
+(<code>curl -fsS https://tspa.facis.cloud/ztd/release-keys/did.json | cmp - did.json</code>); and register
+<code>did:web:tspa.facis.cloud:ztd:release-keys</code> in the trust list through TSPA. A new signing key (a change
+of key source) means a new <code>did.json</code> from the next release, served in place of the old one.</p>
+<h3 id="image-registry">Image registry<a class="headerlink" href="#image-registry" title="Permanent link">&para;</a></h3>
+<p>The images and their signatures go to this repository's GHCR namespace until the repository
+variables <code>HARBOR_HOST</code> (a host, optional <code>:port</code>, no scheme) and <code>HARBOR_PROJECT</code> name a Harbor
+project; <code>scripts/supplychain/registry.sh</code> then answers <code>&lt;HARBOR_HOST&gt;/&lt;HARBOR_PROJECT&gt;</code> for the
+candidate images, the release job and the admission fixtures. Two Harbor robot accounts, as
+secrets of the <code>release</code> environment:</p>
+<table>
+<thead>
+<tr>
+<th>Secrets</th>
+<th>Used for</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>HARBOR_PUSH_USER</code>, <code>HARBOR_PUSH_PASSWORD</code></td>
+<td>the push of the images, their signatures and attestations</td>
+</tr>
+<tr>
+<td><code>HARBOR_READ_USER</code>, <code>HARBOR_READ_PASSWORD</code></td>
+<td>every check after the push: <code>cmd/imageverify</code>, <code>cosign verify</code> and <code>verify-attestation</code> (a Docker config of their own, <code>VERIFY_DOCKER_CONFIG</code>), and the release job, which only reads</td>
+</tr>
+</tbody>
+</table>
+<p>On GHCR both roles are the job token, as before. The credentials are chosen by the registry's kind,
+never by fallback: with <code>HARBOR_HOST</code> set, an empty Harbor secret stays empty and
+<code>scripts/supplychain/registry-login.sh</code> fails before anything is sent, so the job token never goes to
+Harbor. Activation: create the project and the two robot
+accounts in Harbor (push: push and pull on the project; read: pull only), add the four secrets,
+set the two variables, and add the Harbor path to the admission chart's <code>trust.repositories</code>. A
+cluster that pulls from a private project needs the read account as well: an image pull secret for
+the workloads, and <code>registryAuth.secretName</code> for the admission provider (the <code>admission</code> chart,
+<code>deployment/helm/admission/README.md</code>).
+<code>scripts/supplychain/registry_test.sh</code> holds the selection to its refusals.</p>
+<h2 id="lifecycle-scenarios-on-the-client-targets">Lifecycle scenarios on the client targets<a class="headerlink" href="#lifecycle-scenarios-on-the-client-targets" title="Permanent link">&para;</a></h2>
+<p>The <code>bdd</code> job runs on every pull request: <code>bddpack -check</code>, the strict and catalogue runs of both
+runners and the cluster dry run, then <code>bddreport --require-complete</code> over the five reports, so a
+row that is uncovered or failed fails the job (see <a href="../bdd/#the-harness">BDD acceptance</a>). The dry
+run exists only in this job: where a cluster run happens, its real report is used instead.</p>
+<p>The <code>bdd-cluster</code> job runs the cluster scenarios (TDR-BDD-01..04 and TDR-BDD-06) against each client
+target, and <code>bdd-cluster-report</code> merges every target into one traceability sheet in which a row is
+proven only if it passed everywhere. They run on pushes to <code>main</code>, on every published release and
+on demand — never on pull requests — and one run at a time per target. Evidence is published even
+when the run fails, and the job keeps its failure. See <a href="../bdd/">BDD acceptance</a> for what they prove. Each target's evidence and the cross-target
+sheet also carry a <code>bdd-catalogue.md</code> rendered from that run (<code>bddpack -evidence</code>), whose evidence
+basis column says what each row was proven with — for example the fixture release.</p>
+<p>Both jobs stay off until the repository variable <code>BDD_CLUSTER_ENABLED</code> is <code>true</code>. A target
+<code>&lt;KEY&gt;</code> (for example <code>IONOS</code>) then needs, as repository secrets, <code>BDD_&lt;KEY&gt;_OBSERVER_KUBECONFIG</code>
+(the read-only observer identity — never an administrator credential), <code>BDD_&lt;KEY&gt;_ORCE_URL</code>,
+<code>BDD_&lt;KEY&gt;_ORCE_READ_TOKEN</code>, <code>BDD_&lt;KEY&gt;_ORCE_HTTP_USER</code> and <code>BDD_&lt;KEY&gt;_ORCE_HTTP_PASS</code>, and as a
+repository variable <code>BDD_&lt;KEY&gt;_ORCE_LOGS_CMD</code>, plus its entry in the job's matrix.</p>
+<h2 id="cluster-reachability">Cluster reachability<a class="headerlink" href="#cluster-reachability" title="Permanent link">&para;</a></h2>
+<p>The <code>cluster-reachability</code> job checks, for each client cluster (IONOS, OSC zone A, OSC zone B), that
+the API server answers the pipeline and that the observer identity authenticates (<code>kubectl version</code>,
+<code>kubectl auth whoami</code>). It runs on pushes to <code>main</code>, on releases and on demand, never on pull requests,
+and does not depend on <code>BDD_CLUSTER_ENABLED</code>. A target is checked once its secret
+<code>BDD_&lt;KEY&gt;_OBSERVER_KUBECONFIG</code> is set (<code>IONOS</code>, <code>ZONE_A</code>, <code>ZONE_B</code>); until then the run says it was
+not checked, and never that it was reachable. Once the secrets are in place, the repository variable
+<code>CLUSTER_REACHABILITY_REQUIRED</code> (comma-separated targets, for example <code>ionos,zone-a,zone-b</code>) makes the
+check mandatory: a listed target whose secret is missing fails the job instead of being skipped.</p>
+<p>The OSC zones have no BDD pool, so their observer is the service account in
+<a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/blob/main/deployment/ci/reachability-observer.yaml">deployment/ci/reachability-observer.yaml</a>: the
+manifest grants it nothing, so it holds only what every authenticated identity is bound to by default
+(API discovery, the server version, a review of its own access). A cluster administrator applies it,
+checks its effective rights (<code>kubectl auth can-i --list --as=system:serviceaccount:ztd-ci:ztd-ci-observer</code>),
+builds the kubeconfig from the token in <code>ztd-ci/ztd-ci-observer-token</code> and hands it to a maintainer
+for the secret. The token does not expire; deleting that Secret revokes it.</p>
+<h2 id="admission-evidence">Admission evidence<a class="headerlink" href="#admission-evidence" title="Permanent link">&para;</a></h2>
+<p><code>admission-evidence.yml</code> runs <code>scripts/admission/evidence-pack.sh</code> on one cluster (<code>zone-a</code>, <code>zone-b</code> or
+<code>ionos</code>) with the fixture list of a named "Admission fixtures" run, and uploads the pack as the
+artefact <code>admission-evidence-&lt;target&gt;</code>. The pack's index records this run and the fixture run, so the
+evidence names the pipeline runs that produced it. The fault cases take the provider and Gatekeeper
+down and remove the webhook for a short time before restoring them, so the job is started by hand, one
+cluster at a time (a concurrency group per cluster), from the protected environment
+<code>admission-evidence</code>, which should require a reviewer. It needs, in that environment:</p>
+<table>
+<thead>
+<tr>
+<th>Name</th>
+<th>Kind</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ADMISSION_ZONE_A_ADMIN_KUBECONFIG</code>, <code>ADMISSION_ZONE_B_ADMIN_KUBECONFIG</code>, <code>ADMISSION_IONOS_ADMIN_KUBECONFIG</code></td>
+<td>secret</td>
+<td>an administrator kubeconfig for the cluster (the fault cases scale Gatekeeper and the provider)</td>
+</tr>
+</tbody>
+</table>
+<p>Until it is set, the job stops with a notice and records nothing. The provider's settings - image,
+trust keys, repositories, digest allow-list, registry credentials, replicas - are read from the
+cluster before any fault and are what every restore puts back; nothing the job is given replaces them.
+The key the index names is the selected signing key source (<code>SIGNING_KEY_SOURCE</code>, as for the
+fixtures). The job builds the umbrella chart's dependencies from <code>Chart.lock</code> first (the umbrella
+layout's restore upgrades release <code>gatekeeper</code> from it), and the fault script dry-runs its restore
+before it injects anything, refusing to start if the restore could not run. Namespaces carrying the
+admission label are never counted as outside admission, whatever the job passes.</p>
+<h2 id="image-scan-exceptions">Image scan exceptions<a class="headerlink" href="#image-scan-exceptions" title="Permanent link">&para;</a></h2>
+<p>Every image is scanned and a HIGH or CRITICAL finding fails the build. When a finding sits in an
+upstream component that this project cannot fix in its own layer, a <code>scan-exception.json</code> next to
+the image's Dockerfile may exclude named paths from the gate, or, with <code>ignoreUnfixed</code>, the
+findings a distribution base records no fix for (Trivy's <code>--ignore-unfixed</code>). It must carry an
+expiry date, the reason and the tracking of the upstream fix; the job prints it into the run summary
+and fails the build once it has expired. The ORCE image carries one for the upstream ORCE runtime and
+kubectl, expiring 31 December 2026; the Helm it builds from source is back under the gate. The TRAIN zone manager
+image carries one for the Debian packages of its base that Debian has no fix for, expiring
+31 December 2026.</p>
+<h2 id="repository-protection-and-least-privilege">Repository protection and least privilege<a class="headerlink" href="#repository-protection-and-least-privilege" title="Permanent link">&para;</a></h2>
+<p>The demonstrator applies its own zero-trust posture to the delivery machine (ZT-56): nothing reaches
+<code>main</code> unreviewed, and no pipeline holds a credential wider than the job in front of it needs.</p>
+<h3 id="branch-protection">Branch protection<a class="headerlink" href="#branch-protection" title="Permanent link">&para;</a></h3>
+<p><code>main</code> is protected by a ruleset an organisation administrator applies — it is an Eclipse XFSC
+organisation setting and cannot be declared from this repository's tree. The required ruleset:</p>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Setting</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Direct pushes to <code>main</code></td>
+<td>Blocked; changes arrive by pull request</td>
+</tr>
+<tr>
+<td>Approving reviews</td>
+<td>At least one, from someone other than the author</td>
+</tr>
+<tr>
+<td>Stale approvals</td>
+<td>Dismissed when new commits are pushed</td>
+</tr>
+<tr>
+<td>Required status checks</td>
+<td><code>Workflow hygiene</code>, <code>Licence gate</code>, <code>Go lint</code>, <code>Image build and scan</code>, <code>Chart lint and render</code></td>
+</tr>
+<tr>
+<td>Force pushes and branch deletion</td>
+<td>Blocked</td>
+</tr>
+<tr>
+<td>Enforcement</td>
+<td>Applies to administrators</td>
+</tr>
+</tbody>
+</table>
+<h3 id="release-tags-and-the-release-environment">Release tags and the release environment<a class="headerlink" href="#release-tags-and-the-release-environment" title="Permanent link">&para;</a></h3>
+<p>A release exists only as the output of <code>release.yml</code> on a tag <code>v*</code>, and the run refuses to publish
+anything whose signatures do not verify (<a href="#release">Release</a>, step 6). What the repository tree cannot
+enforce are the two settings that keep anyone else from reaching the key or from creating a tag;
+a repository administrator applies them:</p>
+<table>
+<thead>
+<tr>
+<th>Setting</th>
+<th>Required value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Tag ruleset, target <code>refs/tags/v*</code></td>
+<td>Restrict creations, updates and deletions; bypass list: the release maintainers only. A tag cannot be moved to another commit once its release exists</td>
+</tr>
+<tr>
+<td>Environment <code>release</code>, deployment branches and tags</td>
+<td>Selected refs only: <code>main</code>, <code>candidate/*</code> and tags <code>v*</code> (plus <code>fixtures/*</code> while the admission fixtures are published) — no other branch, no pull-request ref</td>
+</tr>
+<tr>
+<td>Environment <code>release</code>, secrets</td>
+<td>Only the inputs of the selected key source and the Harbor robot accounts (<a href="#signing-configuration">Signing configuration</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>With the ruleset a tag that was not pushed by a maintainer does not exist, and with the allowlist a
+run from any other ref stops before the signing job starts: GitHub refuses the job with
+"not allowed to deploy to release", and no step — none of the key — runs. The
+<a href="#signing-environment-audit">signing environment audit</a> records that refusal.</p>
+<h3 id="token-scopes">Token scopes<a class="headerlink" href="#token-scopes" title="Permanent link">&para;</a></h3>
+<p>The repository's default workflow token is read-only — an administrator setting applied alongside the
+ruleset above. Every workflow then declares its own top-level <code>permissions:</code> block rather than
+relying on that default, and a job that needs more than read access grants it at the job level with
+a comment naming the reason: <code>docs.yml</code> writes to <code>gh-pages</code>, <code>sbom.yml</code> uploads the SBOM onto a
+release, the release candidate job pushes images and signatures to GHCR (<code>packages: write</code>), the
+release job creates the release with its set (<code>contents: write</code>) and reads the image manifests back
+(<code>packages: read</code>), and the <code>Release charts</code> job attaches the packaged charts to a release. The
+signing log audits read job logs (<code>actions: read</code>), and the signing environment audit creates and
+deletes its probe branch and dispatches its probe (<code>contents: write</code>, <code>actions: write</code>, <code>checks: read</code>). Wildcard
+scopes (<code>write-all</code>) are never used.</p>
+<h3 id="action-pinning">Action pinning<a class="headerlink" href="#action-pinning" title="Permanent link">&para;</a></h3>
+<p>Third-party actions are referenced by full commit SHA with the version in a trailing comment, so a
+moved tag cannot change what runs in the pipeline:</p>
+<pre><code class="language-yaml">uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+</code></pre>
+<p>The shared <code>eclipse-xfsc/dev-ops</code> workflows stay on <code>@main</code> on purpose: the Technical Development
+Requirements ask for the shared bodies to be referenced rather than copied, and pinning them would
+stop fixes reaching this repository. The residual risk is accepted for workflows inside the
+project's own organisation and does not extend to anything outside it. Dependabot proposes the SHA
+bumps weekly.</p>
+<p><code>scripts/check-workflow-hygiene.sh</code> enforces all three rules — pinning, a declared permissions block,
+and no wildcard write scope — on every pull request. Run it locally before pushing:</p>
+<pre><code class="language-bash">scripts/check-workflow-hygiene.sh
+</code></pre>
+<h2 id="licence-scanning">Licence scanning<a class="headerlink" href="#licence-scanning" title="Permanent link">&para;</a></h2>
+<p>Every third-party dependency must clear Eclipse Dash before it ships. The scan is a <strong>blocking
+pull-request gate</strong>: a dependency Dash marks <code>restricted</code> fails the <code>Licence gate</code> job and the
+merge is refused.</p>
+<p>The scanner reads <code>go.sum</code>, so the gate skips itself while no Go module exists — a
+preceding job looks for the file and the scan runs only when it is there. The workflow itself is
+not filtered by path, so the required check is always reported: a skipped job counts as passing,
+whereas a workflow that never starts leaves the pull request waiting forever.</p>
+<p>On a run that can see the organisation's review token the scanner files IP review requests for
+whatever it cannot clear. A pull request from a fork cannot see that secret, so there the same tool
+runs check-only: it files nothing, but it still fails on a licence that is not approved. If the
+licence services cannot be reached the job fails and asks to be rerun, rather than pass unverified.</p>
+<p>Dependencies that Dash cannot clear automatically go to the Eclipse IP team for review. A dependency
+under a licence that the project cannot accept is replaced, not waived — and where the requirements
+prescribe the component and leave no alternative, it goes to the client as a written licence
+exception before it is merged. The process and the OpenBao worked example are in
+<a href="../dependencies/#licence-exceptions">OSS dependencies</a>.</p>
+<h2 id="documentation-publication">Documentation publication<a class="headerlink" href="#documentation-publication" title="Permanent link">&para;</a></h2>
+<p><code>docs.yml</code> builds the MkDocs site and pushes it to the <code>gh-pages</code> branch, both at the branch root
+and under <code>docs/</code>. GitHub Pages must be enabled on the repository with its source set to that
+branch — a one-time repository setting a maintainer applies. The folder may be <code>/</code> (preferred) or
+<code>/docs</code>; the site is identical in both.</p>
+<h2 id="adding-a-workflow">Adding a workflow<a class="headerlink" href="#adding-a-workflow" title="Permanent link">&para;</a></h2>
+<p>Reference the shared workflow rather than reimplementing it, unless it cannot run on this module
+(see <a href="#go-version">Go version</a>):</p>
+<pre><code class="language-yaml">jobs:
+  call-remote-workflow:
+    secrets: inherit
+    uses: eclipse-xfsc/dev-ops/.github/workflows/&lt;workflow&gt;.yml@main
+</code></pre>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../evidence-m3/" class="btn btn-neutral float-left" title="M3 evidence"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../secrets/" class="btn btn-neutral float-right" title="Secrets">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Apache-2.0</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../evidence-m3/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../secrets/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>

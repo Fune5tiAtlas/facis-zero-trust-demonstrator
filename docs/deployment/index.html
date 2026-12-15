@@ -1,0 +1,511 @@
+<!DOCTYPE html>
+<html class="writer-html5" lang="en" >
+<head>
+    <meta charset="utf-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+      <link rel="shortcut icon" href="../img/favicon.ico" />
+    <title>Deployment - FACIS Zero Trust Demonstrator</title>
+    <link rel="stylesheet" href="../css/theme.css" />
+    <link rel="stylesheet" href="../css/theme_extra.css" />
+        <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/styles/github.min.css" />
+    
+      <script>
+        // Current page data
+        var mkdocs_page_name = "Deployment";
+        var mkdocs_page_input_path = "deployment.md";
+        var mkdocs_page_url = null;
+      </script>
+    
+    <!--[if lt IE 9]>
+      <script src="../js/html5shiv.min.js"></script>
+    <![endif]-->
+      <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.8.0/highlight.min.js"></script>
+      <script>hljs.highlightAll();</script> 
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side stickynav">
+    <div class="wy-side-scroll">
+      <div class="wy-side-nav-search">
+          <a href=".." class="icon icon-home"> FACIS Zero Trust Demonstrator
+        </a><div role="search">
+  <form id ="rtd-search-form" class="wy-form" action="../search.html" method="get">
+      <input type="text" name="q" placeholder="Search docs" aria-label="Search docs" title="Type search term here" />
+  </form>
+</div>
+      </div>
+
+      <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="Navigation menu">
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="..">Home</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../features/">Features and journeys</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../architecture/">Architecture</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../usage/">Using the demonstrator</a>
+                </li>
+              </ul>
+              <ul class="current">
+                <li class="toctree-l1 current"><a class="reference internal current" href="#">Deployment</a>
+    <ul class="current">
+    <li class="toctree-l2"><a class="reference internal" href="#preconditions">Preconditions</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#installing-a-zone">Installing a zone</a>
+        <ul>
+    <li class="toctree-l3"><a class="reference internal" href="#components-after-the-umbrella">Components after the umbrella</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#admission-policy-from-git">Admission policy from Git</a>
+    </li>
+    <li class="toctree-l3"><a class="reference internal" href="#through-the-orce-workflow">Through the ORCE workflow</a>
+    </li>
+        </ul>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#teardown">Teardown</a>
+    </li>
+    <li class="toctree-l2"><a class="reference internal" href="#reproducibility">Reproducibility</a>
+    </li>
+    </ul>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../umbrella-chart/">Umbrella chart</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ocm-wallet/">OCM wallet</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../workload-identity/">Workload identity</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Environments</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/osc/">T-Systems OSC</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/ionos/">IONOS Cloud</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/application-workloads/">Application workloads</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../environments/capabilities/">Capability sheets</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../packaging/">Packaging and containers</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services/">Application services</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../application-services-verification/">Application service verification</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../flows/">Orchestrated flows</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../scenarios/">Scenario decisions</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../keycloak/">Keycloak integration</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../demonstrator-handoff/">Demonstrator UI and identity</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../identity-model/">Identity model</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../oauth2-provider/">Connector OAuth2 provider</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../connector/">Connector service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../token-store/">Token store</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../policy-hook/">Guard policy hook</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tsa-policy/">TSA policy evaluation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../verification-service/">Verification service</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../api-docs/">API documentation</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../contracts/">Interface contracts</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attested-channel/">Attested channel control</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../attestation-provisioning/">Attestation evidence provisioning</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../tspa-publish-api/">TRAIN trust-list publishing</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../train-dns/">TRAIN DNS zone</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">BDD acceptance</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd/">Harness and pack</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../bdd-catalogue/">Catalogue</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidence-m3/">M3 evidence</a>
+                  </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../ci-cd/">CI/CD</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../secrets/">Secrets</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../troubleshooting/">Troubleshooting</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../dependencies/">OSS dependencies</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../licenses/">Licenses</a>
+                </li>
+              </ul>
+              <ul>
+                <li class="toctree-l1"><a class="reference internal" href="../specifications/">Specification changes</a>
+                </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Evidence</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/">Mesh mode, upstream state: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/mesh-mode-upstream-state/upstream-state/">Mesh mode, upstream state: record</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/zone-a-2026-11-21/">Admission pack: zone A, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/admission/ionos-2026-11-21/">Admission pack: IONOS, 21 Nov</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/">Attested channel binding: about</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../evidences/cmc-atls-channel-binding/session-loss/reconnect-findings/">Attested channel binding: session-loss findings</a>
+                  </li>
+              </ul>
+              <p class="caption"><span class="caption-text">Architecture decisions</span></p>
+              <ul>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/">Overview</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/decision-ledger/">Decision ledger</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/tdr-decisions/">TDR decisions ADR 001–006</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0001-service-mesh-mode-istio-ambient-with-cilium/">0001 Service mesh mode (superseded by 0009)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0002-gatekeeper-external-data-provider-for-cosign-verification/">0002 Gatekeeper external data provider</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0003-oauth2-authorisation-surface-in-the-go-connector/">0003 OAuth2 surface in the Go connector</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0004-openbao-as-x509-key-value-store/">0004 OpenBao as X.509 key-value store</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0005-three-cluster-reading-of-the-target-environment/">0005 Three-cluster target environment</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">0009 Service mesh mode (sidecar, supersedes 0001)</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0008-envoy-ext-authz-as-the-guard-policy-hook/">0008 Guard policy hook</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0010-session-attestation-through-cmcd/">0010 Session attestation through cmcd</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0011-mock-tee-evidence-format-and-provisioning/">0011 Mock TEE evidence</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0014-ocm-wstack-packaged-by-the-demonstrator/">0014 OCM W-Stack packaged by the demonstrator</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0016-oauth2-library-behind-the-connector-provider-contract/">0016 OAuth2 library</a>
+                  </li>
+                  <li class="toctree-l1"><a class="reference internal" href="../adr/0017-central-observability-backends/">0017 Central observability backends</a>
+                  </li>
+              </ul>
+      </div>
+    </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+      <nav class="wy-nav-top" role="navigation" aria-label="Mobile navigation menu">
+          <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+          <a href="..">FACIS Zero Trust Demonstrator</a>
+        
+      </nav>
+      <div class="wy-nav-content">
+        <div class="rst-content"><div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href=".." class="icon icon-home" aria-label="Docs"></a></li>
+      <li class="breadcrumb-item active">Deployment</li>
+    <li class="wy-breadcrumbs-aside">
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/edit/main/docs/deployment.md" class="icon icon-github"> Edit on GitHub</a>
+    </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+            <div class="section" itemprop="articleBody">
+              
+                <h1 id="deployment-and-teardown">Deployment and teardown<a class="headerlink" href="#deployment-and-teardown" title="Permanent link">&para;</a></h1>
+<p>How a zone is installed and removed, whichever cluster it is on. For the step-by-step setup of a
+specific cluster, with the check that proves each stage, see <a href="../environments/">Environments</a>.</p>
+<h2 id="preconditions">Preconditions<a class="headerlink" href="#preconditions" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Kubernetes <strong>1.29 or later</strong> on each target cluster.</li>
+<li>A CNI that supports the mesh baseline recorded in
+  <a href="../adr/0009-service-mesh-mode-istio-sidecar-with-cilium/">ADR-0009</a>: Cilium with
+  <code>cni.exclusive=false</code>, Istio in sidecar mode chained behind it.</li>
+<li>Kubernetes <strong>1.33 or later</strong> on a cluster that runs the mesh, for the native sidecar containers
+  that record decides on; 1.29 stays the floor for a cluster without the mesh.</li>
+<li>A container registry reachable from the clusters, with credentials available to the cluster.</li>
+<li>DNS delegation for the trust-framework zone, as described in <a href="../train-dns/">TRAIN DNS zone</a>.</li>
+</ul>
+<h2 id="installing-a-zone">Installing a zone<a class="headerlink" href="#installing-a-zone" title="Permanent link">&para;</a></h2>
+<p>A zone installs as eight Helm releases, in a fixed order, from one zone file, with one command:</p>
+<pre><code class="language-bash">ZONE_VALUES=deployment/helm/ztd/zones/&lt;zone&gt;.yaml KUBE_CONTEXT=&lt;context&gt; \
+  scripts/install-zone/install.sh install
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Release</th>
+<th>Namespace</th>
+<th>What it installs</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>ztd</code></td>
+<td><code>ztd-system</code></td>
+<td>the umbrella chart: the plane namespaces and the control-plane namespaces, default deny, declared openings, allow-matrix lanes, hook-weight bands</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>spire-crds</code></td>
+<td><code>spire-system</code></td>
+<td>the SPIRE controller-manager's CRDs (upstream chart)</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>spire</code></td>
+<td><code>spire-system</code></td>
+<td>SPIRE server, agents, CSI driver, controller-manager (upstream chart)</td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>istio-base</code></td>
+<td><code>istio-system</code></td>
+<td>Istio's CRDs (upstream chart)</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>istiod</code></td>
+<td><code>istio-system</code></td>
+<td>the mesh control plane, sidecar mode, SPIRE as the certificate source (upstream chart)</td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>istio-cni</code></td>
+<td><code>istio-system</code></td>
+<td>the Istio CNI plugin, chained behind Cilium (upstream chart)</td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>zone-policy</code></td>
+<td><code>istio-system</code></td>
+<td>the workload registration, mesh-wide STRICT mTLS, the mesh default deny and the allow rules of the declared pairs by identity, the denial log, the identity-band checks</td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>ztd-openbao</code></td>
+<td><code>ztd-mgmt</code></td>
+<td>OpenBao, its bootstrap Job and its verification hook (project chart wrapping the upstream chart); last, so its pods are created with a sidecar and an SVID (<a href="../secrets/">Secrets</a>)</td>
+</tr>
+</tbody>
+</table>
+<p>The umbrella lays the zone down first: the management and data planes as distinct namespaces,
+default-deny network policies in both directions, the allow-matrix lanes between the planes, and
+the hook-weight bands that order the jobs within each release; the installer orders the releases.
+Every release runs through the deployment lifecycle step (<code>scripts/lifecycle.sh</code>), the same step the
+ORCE workflow below runs, and the installer stops at the first release that fails and names it. A
+second run changes nothing. That workload identity exists before any workload becomes ready is a
+property of the identity path, not of an install order, as the
+<a href="../umbrella-chart/#the-hook-weight-scheme">hook-weight scheme</a> explains.</p>
+<p>The upstream charts are installed as they ship, pinned by version, each owning, upgrading and
+removing its own CRDs (<a href="../dependencies/#identity-and-service-mesh">OSS dependencies</a>); the values
+the repository sets on them live in <code>deployment/helm/values/</code>. The upstream OpenBao chart is the one
+exception: it is a dependency of the project chart <code>deployment/helm/ztd-openbao</code>, built from that
+chart's <code>Chart.lock</code> and checked against the archive digest committed beside it. Every release after the umbrella reads the zone facts it needs from the
+umbrella's defaults with the zone file on top. The release namespace of the
+umbrella holds its release and its hook jobs and is not a plane namespace. The zone file is written
+from what the cluster baseline recorded; the charts have no defaults for it. The design, the
+hook-weight scheme and the evidence are in <a href="../umbrella-chart/">Umbrella chart</a> and
+<a href="../workload-identity/">Workload identity</a>, and chart values are documented with each chart under
+<code>deployment/helm/</code>.</p>
+<h3 id="components-after-the-umbrella">Components after the umbrella<a class="headerlink" href="#components-after-the-umbrella" title="Permanent link">&para;</a></h3>
+<p>Each component installs into the plane the layout gives it, with its own chart and its own README
+under <code>deployment/helm/</code>. The OCM W-Stack wallet lane installs into the management plane: the
+zone's stores once, then one wallet per organisation of the zone. The wallet's public edge goes
+into a namespace of its own, <code>ztd-wallet</code>, outside the planes: created by hand without a label,
+never by the umbrella. The zone file must already name
+the wallet's service token (<code>openbaoServiceTokens</code>, which the installer passes to <code>ztd-openbao</code>;
+<a href="../secrets/#service-tokens">Secrets</a>). The wallet is installed in two steps, because its
+certificate needs the edge's address first (<a href="../ocm-wallet/#installing-on-a-zone">OCM wallet</a>).
+The lane has been on zone B since 8 Dec 2026 (values in <code>deployment/helm/values/ocm-wallet/zone-b</code>,
+<a href="../evidences/ocm-wallet-zone-b-2026-12-08/">record</a>). The commands:</p>
+<pre><code class="language-bash">helm upgrade --install ocm-backbone deployment/helm/ocm-backbone -n ztd-mgmt \
+  -f &lt;zone values&gt; --wait --wait-for-jobs
+kubectl create namespace ztd-wallet
+helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n ztd-mgmt \
+  -f &lt;zone values&gt; --set edge.serviceOnly=true --wait
+# the DNS record to the Service's address, then the certificate Secret in ztd-wallet
+helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n ztd-mgmt \
+  -f &lt;zone values&gt; --wait --wait-for-jobs
+</code></pre>
+<p>On a zone whose <code>mesh.mode</code> is <code>sidecar</code> both take <code>mesh.enabled=true</code> and
+<code>trustDomain=&lt;zone.trustDomain&gt;</code>, set on the command line or in a values file of the lane (the zone
+file carries neither key): the charts then bring the allow rules of the lane's pairs
+(<a href="../ocm-wallet/#on-a-meshed-zone">OCM wallet</a>).</p>
+<p>They uninstall in the reverse order; the backbone keeps its Cassandra claim across uninstalls by
+design. What the lane is, how the DID document is served and what survives a restart are in
+<a href="../ocm-wallet/">OCM wallet</a> and the charts' READMEs under <code>deployment/helm/ocm-*/</code>.</p>
+<p>The TRAIN DNS zone manager also installs into the management plane:</p>
+<pre><code class="language-bash">helm upgrade --install train-zone-manager deployment/helm/train-zone-manager -n ztd-mgmt \
+  -f &lt;zone values&gt; --wait --wait-for-jobs
+</code></pre>
+<p>It needs the plane's egress lane to the Kubernetes API (<code>networkPolicy.kubeApi</code> in the zone file)
+for the hook that records the zone's DS, and a zone with a load balancer for its public address;
+what it installs, how its keys survive a reinstall and how the delegation records are derived are in
+the chart's README under <code>deployment/helm/train-zone-manager/</code> and in <a href="../train-dns/">TRAIN DNS zone</a>.</p>
+<h3 id="admission-policy-from-git">Admission policy from Git<a class="headerlink" href="#admission-policy-from-git" title="Permanent link">&para;</a></h3>
+<p>Gatekeeper, the provider and the policy catalogue install with <code>scripts/admission/install.sh</code>
+(<a href="../deployment/admission/README.md">deployment/admission</a>). From then on the catalogue is kept equal
+to Git by an Argo CD in the zone, installed after it:</p>
+<pre><code class="language-bash">BIN=&lt;dir with the Argo CD chart&gt; TRUST_REPOSITORY=&lt;the zone's trusted repository prefix&gt; CILIUM=1 \
+NAMESPACE_LABELS=apiserver-proxy.networking.gardener.cloud/inject=disable \
+scripts/argocd/install.sh
+</code></pre>
+<p>A change merged to <code>deployment/admission/</code> on the revision the zone follows reaches the cluster on the
+next reconciliation, a constraint edited in the cluster is put back, and the sync status is exported
+as metrics. The layout, the lanes it needs and how it is operated are in
+<a href="../deployment/argocd/README.md">deployment/argocd/README.md</a>.</p>
+<p>To read the policy from the registry instead (ZT-12), where the publication workflow pushes it as a
+signed package, add <code>POLICY_REPOSITORY=&lt;registry host&gt;/&lt;path of the package&gt;</code> and
+<code>PULLER_IMAGE=&lt;policy-puller image&gt;@sha256:&lt;digest&gt;</code>: the installer adds the puller that verifies
+each package's signature before Argo CD reads it by digest, with a lane to the registry only (by its
+name under <code>CILIUM=1</code>)
+(<a href="../deployment/argocd/README.md#policy-from-the-registry">Policy from the registry</a>).</p>
+<h3 id="through-the-orce-workflow">Through the ORCE workflow<a class="headerlink" href="#through-the-orce-workflow" title="Permanent link">&para;</a></h3>
+<p>The same install, redeploy and uninstall run through ORCE with zero manual steps: a
+<code>POST /lifecycle</code> command (<a href="../api-docs/">IF-08</a>) that the <code>ztd-lifecycle</code> node validates, checks
+with a server-side dry-run and applies with Helm, reporting a machine-readable result in the ORCE
+context. The <code>helm</code> commands on this page are the engine-level equivalent.</p>
+<h2 id="teardown">Teardown<a class="headerlink" href="#teardown" title="Permanent link">&para;</a></h2>
+<p>Components uninstall in the reverse order of their installation, <code>ztd-openbao</code> first; the layout goes
+last:</p>
+<pre><code class="language-bash">ZONE_VALUES=deployment/helm/ztd/zones/&lt;zone&gt;.yaml KUBE_CONTEXT=&lt;context&gt; \
+  scripts/install-zone/install.sh uninstall
+</code></pre>
+<p>Teardown must leave no orphaned namespaces, CRDs or secrets. Every CRD leaves with the release that
+brought it; the installer removes the ones Istio's <code>base</code> chart marks to be kept by Helm. This is
+verified by the teardown section of every run of the mesh identity proof (<code>scripts/verify-mesh-identity/README.md</code>) and by an acceptance scenario rather than by inspection.</p>
+<h2 id="reproducibility">Reproducibility<a class="headerlink" href="#reproducibility" title="Permanent link">&para;</a></h2>
+<p>Every environment is reproducible from this repository plus its values files. No step is performed
+by hand against a cluster; anything that cannot be expressed in a chart or a script belongs in
+<code>scripts/</code>.</p>
+              
+            </div>
+          </div><footer>
+    <div class="rst-footer-buttons" role="navigation" aria-label="Footer Navigation">
+        <a href="../usage/" class="btn btn-neutral float-left" title="Using the demonstrator"><span class="icon icon-circle-arrow-left"></span> Previous</a>
+        <a href="../umbrella-chart/" class="btn btn-neutral float-right" title="Umbrella chart">Next <span class="icon icon-circle-arrow-right"></span></a>
+    </div>
+
+  <hr/>
+
+  <div role="contentinfo">
+    <!-- Copyright etc -->
+      <p>Apache-2.0</p>
+  </div>
+
+  Built with <a href="https://www.mkdocs.org/">MkDocs</a> using a <a href="https://github.com/readthedocs/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>.
+</footer>
+          
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+
+  <div class="rst-versions" role="note" aria-label="Versions">
+  <span class="rst-current-version" data-toggle="rst-current-version">
+    
+        <span>
+          <a href="https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator" class="fa fa-github" style="color: #fcfcfc"> GitHub</a>
+        </span>
+    
+    
+      <span><a href="../usage/" style="color: #fcfcfc">&laquo; Previous</a></span>
+    
+    
+      <span><a href="../umbrella-chart/" style="color: #fcfcfc">Next &raquo;</a></span>
+    
+  </span>
+</div>
+    <script src="../js/jquery-3.6.0.min.js"></script>
+    <script>var base_url = "..";</script>
+    <script src="../js/theme_extra.js"></script>
+    <script src="../js/theme.js"></script>
+      <script src="../search/main.js"></script>
+    <script>
+        jQuery(function () {
+            SphinxRtdTheme.Navigation.enable(true);
+        });
+    </script>
+
+</body>
+</html>
