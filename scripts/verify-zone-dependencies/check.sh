@@ -34,14 +34,17 @@
 #                 revision helm list shows, the release in that namespace or another; the pod's
 #                 controller, a ReplicaSet taken as the Deployment that controls it and a Job as the
 #                 CronJob that controls it, as the API says, each the object of the UID its reference
-#                 gives, else a FAIL, or an INFO for a kind not read here) runs exactly the image the
-#                 release declares for it, as the kind (container, init container, native sidecar) it
-#                 declares; when the release's chart is one of this tree's (deployment/helm, no
+#                 gives, else a FAIL, or an INFO for a kind not read here, and the pod bound to no
+#                 release; workloads of apps/v1, batch/v1 and v1 only; of two releases declaring it,
+#                 the one its object's Helm annotations name, else each container FAILs) runs exactly
+#                 the image the release declares for it, as the kind (container, init container,
+#                 native sidecar) it declares; when the release's chart is one of this tree's (deployment/helm, no
 #                 dependencies; not the Keycloak chart in mode adopt, which takes the zone's own
 #                 objects), the chart is rendered (helm template) with the release's own values and
 #                 the chart's image repositories, and the digests it pins beside them, put back over
-#                 them: the container runs as the kind the render gives; where the chart itself names
-#                 the container's image, or chart-images beside this script names the one expected
+#                 them, behind a random host under .invalid: the container runs as the kind the
+#                 render gives; where the chart itself names the container's image (its rendered image
+#                 behind that host), or chart-images beside this script names the one expected
 #                 there, the container runs an image of that name or one that image-aliases beside
 #                 this script accepts in its place (where neither names one, the values' name is not
 #                 checked: an INFO). A container the release does not declare in that workload fails,
@@ -128,6 +131,8 @@
 set -Eeuo pipefail
 # Older bash (macOS's /bin/bash 3.2) treats an empty array as unbound and keeps the wrong exit codes.
 [ "${BASH_VERSINFO[0]}" -ge 5 ] || { echo "check: needs bash 5 or later, not $BASH_VERSION" >&2; exit 2; }
+# The installers are read as this bash parses them (--pretty-print, bash 5.2 or later).
+"$BASH" --pretty-print /dev/null >/dev/null 2>&1 || { echo "check: needs a bash that has --pretty-print (5.2 or later), not $BASH_VERSION" >&2; exit 2; }
 here="$(pwd)"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -236,6 +241,10 @@ for f in scripts/install-zone scripts/install-token-path scripts/argocd/install.
 done
 git archive --format=tar HEAD deployment scripts/tools/pins.env "${installers[@]}" | tar -x -C "$tree" || die "git archive HEAD failed in $root"
 yaml_images="$root/scripts/verify-zone-dependencies/yaml-images.py"
+# The host image-defaults gives the chart's own image names behind: under .invalid, never resolved,
+# and random for each run, so that no release's values can hold it.
+chart_marker="chart-default-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n').ztd.invalid/"
+[[ "$chart_marker" =~ ^chart-default-[0-9a-f]{16}\.ztd\.invalid/$ ]] || die "no random marker could be made"
 
 # 1 release
 # The manifest and its signature are copied before anything is read from them, and only the copies
@@ -347,16 +356,19 @@ fi
 # ci/ test values, examples/ and Chart.lock), deployment/admission (but its tests/), deployment/argocd
 # and scripts/tools/pins.env; not those of the Dockerfiles' build stages, the TRAIN measurements or a
 # test fixture, nor a document's mention (Markdown). Of pins.env, only the lines of the variables a
-# zone's installer uses (a word on a line that is not a comment in scripts/install-zone, scripts/install-token-path,
-# scripts/argocd/install.sh and scripts/admission/install.sh, their tests left out): the images pinned
-# there for CI, kind or the tests (OPA's, the kind node's) are installed on no zone. The variables kept
-# are recorded (pins-env.txt).
+# zone's installer uses (scripts/install-zone, scripts/install-token-path, scripts/argocd/install.sh
+# and scripts/admission/install.sh, their tests left out): a word of their code as yaml-images.py
+# installer-words reads it, the shell scripts as this bash parses them, so that a comment, at the
+# start of a line or after a command, and a command that does nothing (`:`, `true`, `false`) do not
+# count. The images pinned there for CI, kind or the tests (OPA's, the kind node's) are installed on
+# no zone. The variables kept are recorded (pins-env.txt).
 : >"$work/installed.txt"
 if [ "${#installers[@]}" -gt 0 ]; then
-  (cd "$tree" && find "${installers[@]}" -type f ! -name '*_test.sh' ! -name '*-test.sh' ! -name '*.md' -print0) \
-    | xargs -0 sed -E '/^[[:space:]]*#/d' >"$work/installers.txt" || die "the tree's installers could not be read"
+  (cd "$tree" && find "${installers[@]}" -type f ! -name '*_test.sh' ! -name '*-test.sh' ! -name '*.md' -print0 \
+    | CHECK_BASH="$BASH" xargs -0 python3 "$yaml_images" installer-words) >"$work/installer-words.txt" 2>"$work/yaml.err" \
+    || die "the tree's installers could not be read: $(tail -1 "$work/yaml.err")"
   while IFS= read -r var; do
-    ! grep -qwF -- "$var" "$work/installers.txt" || echo "$var" >>"$work/installed.txt"
+    ! grep -qxF -- "$var" "$work/installer-words.txt" || echo "$var" >>"$work/installed.txt"
   done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)=.*/\2/p' "$tree/scripts/tools/pins.env")
 fi
 awk 'NR == FNR { keep[$0] = 1; next }
@@ -446,13 +458,16 @@ chart_name='def cname: (capture("^(?<n>.+)-[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.
 # chart rendered with the release's own values (helm get values, which may hold secrets: never
 # recorded) and, given after them, the chart's own image repositories and the digests it pins beside
 # them, so that each container's image takes the chart's name, and its digest where the chart pins
-# one (the release's elsewhere).
+# one (the release's elsewhere). Those repositories are given behind the host
+# $chart_marker (yaml-images.py image-defaults): a rendered image behind it is one the
+# chart names for that very container; any other the release's values gave, whatever chart image it
+# names (the Keycloak chart's PostgreSQL given the Keycloak image is not named by the chart).
 jq -r --argjson members "$members" "$chart_name"'.[] | select(.namespace as $n | any($members[]; . == $n)) |
   [.namespace, .name, (.revision | tostring), (.chart | cname)] | @tsv' "$work/helm.json" >"$work/member-releases.tsv"
 : >"$work/declared.jsonl"
 : >"$work/expected.jsonl"
 : >"$work/rendered.tsv"
-mkdir -p "$work/default-names" "$work/default-digests"
+mkdir -p "$work/default-digests"
 while IFS=$'\t' read -r ns rel revision cname; do
   [[ "$revision" =~ ^[1-9][0-9]*$ ]] || die "helm list gives release $ns/$rel the revision '$revision'"
   for what in manifest hooks; do
@@ -481,11 +496,14 @@ while IFS=$'\t' read -r ns rel revision cname; do
       printf '%s\t%s\tnot rendered: mode adopt takes the zone'\''s own objects\n' "$ns" "$rel" >>"$work/rendered.tsv"; continue
     fi
   fi
-  python3 "$yaml_images" image-defaults "$chart_dir/values.yaml" >"$work/defaults.json" 2>"$work/yaml.err" \
+  python3 "$yaml_images" image-defaults "$chart_dir/values.yaml" "$chart_marker" >"$work/defaults.json" 2>"$work/yaml.err" \
     || die "$(show "$chart_dir")/values.yaml could not be read: $(tail -1 "$work/yaml.err")"
-  # The names the chart itself gives its images, and the digests it pins for them.
-  jq -r "$iname"'[.. | strings | select(startswith("sha256:") | not) | iname] | unique | join(" ")' "$work/defaults.json" >"$work/default-names/$ns.$rel"
-  jq -r '[.. | strings | capture("(?<d>sha256:[0-9a-f]{64})$").d] | unique | join(" ")' "$work/defaults.json" >"$work/default-digests/$ns.$rel"
+  # The digests the chart pins, each with the name of the image it pins it for (name@digest): a
+  # repository's digest beside it, an image's in its reference.
+  jq -r "$iname"'[.. | objects | ((select((.repository | type) == "string" and (.digest | type) == "string") |
+      "\(.repository | iname)@\(.digest)"),
+    (.image | strings | select(test("@sha256:[0-9a-f]{64}$")) | "\(iname)@\(capture("@(?<d>sha256:[0-9a-f]{64})$").d)"))] |
+    unique | join(" ")' "$work/defaults.json" >"$work/default-digests/$ns.$rel"
   if helm template "$rel" "$chart_dir" --namespace "$ns" -f "$work/values.yaml" -f "$work/defaults.json" >"$work/render.yaml" 2>"$work/helm.err"; then
     python3 "$yaml_images" manifest "$rel" "$ns" <"$work/render.yaml" >>"$work/expected.jsonl" 2>"$work/yaml.err" \
       || die "the render of release $ns/$rel could not be read as YAML: $(tail -1 "$work/yaml.err")"
@@ -503,12 +521,11 @@ rm -f "$work/manifest.yaml" "$work/values.yaml" "$work/render.yaml"
 while IFS=$'\t' read -r ns rel revision cname; do
   dir="$(awk -F'\t' -v n="$cname" '$1 == n { print $2; exit }' "$work/tree-charts.tsv")"
   status="$(awk -F'\t' -v ns="$ns" -v r="$rel" '$1 == ns && $2 == r { print $3; exit }' "$work/rendered.tsv")"
-  names="" digests=""
-  [ ! -f "$work/default-names/$ns.$rel" ] || names="$(cat "$work/default-names/$ns.$rel")"
+  digests=""
   [ ! -f "$work/default-digests/$ns.$rel" ] || digests="$(cat "$work/default-digests/$ns.$rel")"
-  jq -nc --arg ns "$ns" --arg r "$rel" --arg c "$cname" --arg d "${dir##*/}" --arg s "$status" --arg names "$names" --arg digests "$digests" \
+  jq -nc --arg ns "$ns" --arg r "$rel" --arg c "$cname" --arg d "${dir##*/}" --arg s "$status" --arg digests "$digests" \
     '{namespace: $ns, release: $r, chart: $c, dir: $d, status: $s, rendered: ($s | startswith("rendered")),
-      defaultNames: ($names | split(" ") | map(select(. != ""))), defaultDigests: ($digests | split(" ") | map(select(. != "")))}' >>"$work/rels.jsonl"
+      defaultPins: ($digests | split(" ") | map(select(. != "")))}' >>"$work/rels.jsonl"
 done <"$work/member-releases.tsv"
 : >"$work/bound.tsv"
 k get pods -A -o json >"$work/pods.json" || die "the pods could not be listed"
@@ -530,8 +547,12 @@ is_demo='(. as $i | ($i | contains($match)) or any($names[]; . == ($i | split("@
 jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" --slurpfile owners "$work/owners.json" '
   ($ref[0].images | map(.name)) as $names |
   ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"] as $read |
+  # The release an object names as its own (Helm writes these annotations on the objects of a
+  # release, not on its hooks): namespace/name, or "-".
+  def helm_owner: (.metadata.annotations // {}) as $a | ($a["meta.helm.sh/release-name"] // "") as $r |
+    if ($r | type) == "string" and $r != "" then "\($a["meta.helm.sh/release-namespace"] // "")/\($r)" else "-" end;
   ($owners[0].items | map(select(.metadata.uid != null) | {key: .metadata.uid,
-     value: {kind, namespace: .metadata.namespace, name: .metadata.name,
+     value: {kind, namespace: .metadata.namespace, name: .metadata.name, rel: helm_owner,
              ctrl: ((.metadata.ownerReferences // []) | map(select(.controller == true)) | .[0])}}) | from_entries) as $byuid |
   def same($o; $ns): ($o.uid // "") as $u | $byuid[$u] as $x |
     $u != "" and $x != null and $x.kind == $o.kind and $x.name == $o.name and $x.namespace == $ns;
@@ -539,14 +560,15 @@ jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" -
     else "INFO:\($what) is a \($o.kind)/\($o.name), a kind not read here: not confirmed" end;
   .items[] | .metadata as $m | .status as $s | select(any($members[]; . == $m.namespace)) |
   ((($m.ownerReferences // []) | map(select(.controller == true)) | .[0]) as $o |
-   if $o == null then ["Pod", $m.name, "ok"]
-   elif same($o; $m.namespace) | not then [$o.kind, $o.name, why($o; "its controller")]
+   if $o == null then ["Pod", $m.name, "ok", helm_owner]
+   elif same($o; $m.namespace) | not then [$o.kind, $o.name, why($o; "its controller"), "-"]
    else $byuid[$o.uid] as $x | $x.ctrl as $up |
      if $up == null or (($o.kind == "ReplicaSet" and $up.kind == "Deployment") or ($o.kind == "Job" and $up.kind == "CronJob") | not) then
-       [$o.kind, $o.name, (if $up == null or ($o.kind != "ReplicaSet" and $o.kind != "Job") then "ok"
-                           else why($up; "the controller of \($o.kind)/\($o.name)") end)]
-     elif same($up; $m.namespace) then [$up.kind, $up.name, "ok"]
-     else [$up.kind, $up.name, why($up; "the controller of \($o.kind)/\($o.name)")] end end |
+       (if $up == null or ($o.kind != "ReplicaSet" and $o.kind != "Job") then "ok"
+        else why($up; "the controller of \($o.kind)/\($o.name)") end) as $w |
+       [$o.kind, $o.name, $w, (if $w == "ok" then $x.rel else "-" end)]
+     elif same($up; $m.namespace) then [$up.kind, $up.name, "ok", $byuid[$up.uid].rel]
+     else [$up.kind, $up.name, why($up; "the controller of \($o.kind)/\($o.name)"), "-"] end end |
    # A pod being deleted may outlive its controller: said, not failed.
    (if $m.deletionTimestamp != null and (.[2] | startswith("FAIL:")) then .[2] = "INFO:\(.[2][5:]), the pod is being deleted" else . end)) as $wl |
   ((.spec.initContainers // []) | map(. + {kind: (if .restartPolicy == "Always" then "sidecar" else "init" end)})) +
@@ -557,7 +579,7 @@ jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" -
   [$m.namespace, $m.name, $c.name, $c.kind, (if ($image | '"$is_demo"') then "demo" else "other" end), $image,
    (($id | capture("(?<d>sha256:[0-9a-f]{64})").d) // "-"),
    (($image | capture("@(?<d>sha256:[0-9a-f]{64})$").d) // "-"),
-   ($s.phase // "Unknown"), (($m.labels // {})["app.kubernetes.io/instance"] // "-"), $wl[0], $wl[1], $wl[2]] |
+   ($s.phase // "Unknown"), (($m.labels // {})["app.kubernetes.io/instance"] // "-"), $wl[0], $wl[1], $wl[2], $wl[3]] |
   # No field empty: tab is whitespace to read, which would merge it with the next.
   map(if . == "" then "-" else . end) | @tsv' \
   "$work/pods.json" | sort -u >"$work/containers.tsv"
@@ -575,10 +597,13 @@ proxy_for() { # namespace container
 printf 'namespace\tpod\tcontainer\tkind\timage (no registry)\tdigest\tphase\trelease\tverdict\n' >"$rec/images.tsv"
 awk -F'\t' '$5 == "demo" { found = 1 } END { exit !found }' "$work/containers.tsv" \
   || result FAIL 2a "no container of the project's namespaces runs a demonstrator image (repository matching $match)"
-while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload _; do
+while IFS=$'\t' read -r ns pod container kind who image digest pinned phase instance wkind workload ctl owner; do
   # registry[:port]/path/name[:tag][@digest] -> name
   name="${image%%@*}"; name="${name##*/}"; name="${name%%:*}"
   where="$ns/$pod/$container"
+  # A pod whose controller is not confirmed (2a above) is bound to no release: its controller's kind
+  # and name alone could name another object, such as a StatefulSet of another API group.
+  [ "$ctl" = ok ] || { wkind=-; workload=-; }
   # Bound: a release declares this workload (in the pod's namespace; the release itself may be in
   # another, its own, as the wallet's in the management plane). The images it declares for this
   # container, whether one of them is a demonstrator image, the releases declaring the workload, those
@@ -588,20 +613,24 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   # release declares and the render gives the container, whether the render gives it a demonstrator
   # image, and the digests the chart pins for the names it gives (name@digest).
   declared="$(jq -r -s --arg ns "$ns" --arg k "$wkind" --arg w "$workload" --arg c "$container" \
-      --arg match "$match" --slurpfile ref "$ref" --slurpfile exp "$work/expected.jsonl" --slurpfile rels "$work/rels.jsonl" \
-      --slurpfile al "$work/aliases.json" --slurpfile ci "$work/chart-images.json" "$iname"'
+      --arg match "$match" --arg mk "$chart_marker" --slurpfile ref "$ref" --slurpfile exp "$work/expected.jsonl" --slurpfile rels "$work/rels.jsonl" \
+      --arg owner "$owner" --slurpfile al "$work/aliases.json" --slurpfile ci "$work/chart-images.json" "$iname"'
     ($ref[0].images | map(.name)) as $names |
-    [.[] | select(.namespace == $ns and .kind == $k and .workload == $w)] as $wl |
+    # Where more than one release declares the workload, the one its object names (its Helm
+    # annotations); where it names none of them, the conflict is said below.
+    [.[] | select(.namespace == $ns and .kind == $k and .workload == $w)] as $all |
+    (if $owner != "-" and any($all[]; "\(.releaseNamespace)/\(.release)" == $owner)
+     then [$all[] | select("\(.releaseNamespace)/\(.release)" == $owner)] else $all end) as $wl |
     ($wl | map({ns: .releaseNamespace, r: .release}) | unique) as $by |
     [$rels[] | . as $x | select(any($by[]; .ns == $x.namespace and .r == $x.release))] as $r |
     ($r | map(select(.rendered))) as $rr |
     [$exp[] | . as $e | select(.namespace == $ns and .kind == $k and .workload == $w and .container == $c and
        any($rr[]; .namespace == $e.releaseNamespace and .release == $e.release))] as $ex |
     ($ex | map(.image | iname) | unique) as $expected |
-    ($rr | map(.defaultNames[])) as $defaults |
-    ($rr | map(.defaultDigests[])) as $digests |
-    # chart-images only where the chart names no image for the container itself.
-    ([$expected[] | select(IN($defaults[]))] | unique) as $own |
+    ($rr | map(.defaultPins[])) as $pins |
+    # The names the chart gives this container itself: its rendered image behind the marker host.
+    # chart-images only where the chart names none.
+    ([$ex[] | select(.image | startswith($mk)) | .image | iname] | unique) as $own |
     (if ($expected | length) == 0 then [] elif ($own | length) > 0 then $own
      else [$rr[] | ($ci[0][.chart][$c] // [])[]] | unique end) as $chart |
     (if ($own | length) == 0 and ($chart | length) > 0 then "chart-images" else "" end) as $from |
@@ -613,12 +642,13 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
      ([$chart[] | ($al[0][.] // [])[]] | unique | join(" ")),
      (map(.role) | unique | join(" ")), ($ex | map(.role) | unique | join(" ")),
      (if any($ex[]; .image | '"$is_demo"') then "demo" else "other" end),
-     ([$ex[] | (.image | iname) as $n | ((.image | capture("@(?<d>sha256:[0-9a-f]{64})$").d) // "") as $d |
-       select($d != "" and ($n | IN($defaults[])) and ($d | IN($digests[]))) | "\($n)@\($d)"] | unique | join(" ")),
-     $from, ($r | map(select(.status | startswith("not rendered: mode adopt")) | .release) | join(", "))] | join("|")' "$work/declared.jsonl")"
+     ([$ex[] | select(.image | startswith($mk)) | (.image | iname) as $n | ((.image | capture("@(?<d>sha256:[0-9a-f]{64})$").d) // "") as $d |
+       select($d != "" and ("\($n)@\($d)" | IN($pins[]))) | "\($n)@\($d)"] | unique | join(" ")),
+     $from, ($r | map(select(.status | startswith("not rendered: mode adopt")) | .release) | join(", ")),
+     (if ($by | length) > 1 then $by | map("\(.ns)/\(.r)") | join(", ") else "" end)] | join("|")' "$work/declared.jsonl")"
   # | splits fields that may be empty (a tab would not: it is whitespace to read).
   IFS='|' read -r declared_images declared_who declared_by rendered_by expected_names chart_dirs chart_names aliased_names \
-    declared_roles expected_roles expected_who chart_digests names_from adopted_by <<<"$declared"
+    declared_roles expected_roles expected_who chart_digests names_from adopted_by conflict <<<"$declared"
   # Where the chart itself names the container's image, or chart-images names the one expected there
   # (chart_names), the container runs an image of that name, or one image-aliases accepts in its place
   # (aliased_names). Where neither does, the release's values give the name: not confirmed, with an
@@ -635,6 +665,9 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
     verdict=INFO; result INFO 2a "$where ($name): pod $phase, not judged"
   elif [ "$digest" = - ]; then
     verdict=FAIL; result FAIL 2a "$where ($name): runs no image yet (pod $phase)"
+  elif [ -n "$conflict" ]; then
+    # Each release's images and roles would pass the other's: the one responsible must be known.
+    verdict=FAIL; result FAIL 2a "$where: the releases $conflict each declare $wkind/$workload in $ns, and its Helm annotations name none of them: the release responsible is not known"
   elif [ -n "$declared_by" ] && [ -z "$declared_images" ] && [ "$kind" != ephemeral ] \
       && { [ "$istio" = no ] || [ "$image" != "$(proxy_for "$ns" "$container")" ]; }; then
     # Added to the workload after its release installed it: no webhook of the zones adds it, but the
@@ -710,13 +743,19 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$ns" "$pod" "$container" "$kind" "$(no_registry "$image")" "$digest" "$phase" "$instance" "$verdict" >>"$rec/images.tsv"
 done <"$work/containers.tsv"
 # A running pod of a declared workload holds every container its release declares there.
-awk -F'\t' '$9 == "Running" { print $1 "\t" $2 "\t" $11 "\t" $12 }' "$work/containers.tsv" | sort -u >"$work/running.tsv"
-while IFS=$'\t' read -r ns pod wkind workload; do
-  jq -r -s --arg ns "$ns" --arg p "$pod" --arg k "$wkind" --arg w "$workload" --slurpfile pods "$work/pods.json" '
+# Its controller confirmed, and of the release its object names where more than one declares it (a
+# conflict is a FAIL above).
+awk -F'\t' '$9 == "Running" && $13 == "ok" { print $1 "\t" $2 "\t" $11 "\t" $12 "\t" $14 }' "$work/containers.tsv" | sort -u >"$work/running.tsv"
+while IFS=$'\t' read -r ns pod wkind workload owner; do
+  jq -r -s --arg ns "$ns" --arg p "$pod" --arg k "$wkind" --arg w "$workload" --arg owner "$owner" --slurpfile pods "$work/pods.json" '
     ([$pods[0].items[] | select(.metadata.namespace == $ns and .metadata.name == $p) |
       ((.spec.initContainers // []) + (.spec.containers // []))[] | .name]) as $has |
-    [.[] | select(.namespace == $ns and .kind == $k and .workload == $w and (.container | IN($has[]) | not))] |
-    group_by(.container)[] | "\(.[0].container)\t\(map(.release) | unique | join(", "))"' "$work/declared.jsonl" \
+    [.[] | select(.namespace == $ns and .kind == $k and .workload == $w)] as $all |
+    (if $owner != "-" and any($all[]; "\(.releaseNamespace)/\(.release)" == $owner)
+     then [$all[] | select("\(.releaseNamespace)/\(.release)" == $owner)] else $all end) as $wl |
+    if ($wl | map("\(.releaseNamespace)/\(.release)") | unique | length) > 1 then empty else
+      [$wl[] | select(.container | IN($has[]) | not)] |
+      group_by(.container)[] | "\(.[0].container)\t\(map(.release) | unique | join(", "))" end' "$work/declared.jsonl" \
   | while IFS=$'\t' read -r container by; do
       printf '%s\t%s\t%s\t%s\t%s\n' "$ns" "$pod" "$container" "$by" "$wkind $workload"
     done

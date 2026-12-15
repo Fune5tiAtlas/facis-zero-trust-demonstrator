@@ -75,8 +75,13 @@ records the commit: run it from the tree the zone was installed from.
     must be the object of the UID its owner reference gives, of that kind, name and namespace: one
     of those kinds (`apps/v1`, `batch/v1`) that does not match fails, but in a pod being deleted
     (an `INFO` line) and in a finished pod (not judged); a controller of another kind or API group
-    (an operator's, not read here) gets an `INFO` line, not confirmed, and its pod is judged by its
-    images alone. The workload may be in another namespace than the
+    (an operator's, not read here) gets an `INFO` line, not confirmed. A pod whose controller is not
+    confirmed is bound to no release, whatever a release declares under that kind and name, and is
+    judged by its images alone; only the `apps/v1`, `batch/v1` and `v1` workloads of a release count
+    as declared. Where two releases declare the same workload, the one its object names
+    (`meta.helm.sh/release-name` and `-namespace`, which Helm writes on a release's objects) is the
+    one it is judged against; where it names neither, each of its containers fails: the release
+    responsible is not known. The workload may be in another namespace than the
     release that declares it (the wallet's edge in `ztd-wallet`, its release in the management
     plane). An image swapped after the install, for a third-party one or another of the release's,
     fails. So does a container that runs as another kind than the release declares it (a native
@@ -85,12 +90,17 @@ records the commit: run it from the tree the zone was installed from.
     without dependencies), the chart is rendered (`helm template`) with the release's own values
     (`helm get values`), then with the chart's own image repositories, and the digests its
     `values.yaml` pins beside them, over them (`yaml-images.py image-defaults`): the render takes
-    the chart's names and pinned digests. Where the chart itself names the container's image, or
+    the chart's names and pinned digests. Those repositories are given behind a host under
+    `.invalid`, random for each run (`chart-default-<16 hex>.ztd.invalid/`, which no release's values
+    can hold), so that the render tells which containers take their image from
+    the chart and which from the release's values: the chart names a container's image only where
+    its rendered image is behind that host. Where the chart itself names the container's image, or
     [`chart-images`](chart-images) names the one expected there (the Keycloak chart's PostgreSQL in
     mode `new`), the container must run an image of that name, or one that
     [`image-aliases`](image-aliases) accepts in its place (`envoy-runtime` where the guard,
     connector-gateway, feed-bridge and tenant charts name Envoy's image, `envoy`): values that put
-    another image there (another of the release's, or a third-party one) fail. Where neither names
+    another image there (another of the release's, or a third-party one, or an image the chart names
+    for another of its containers, such as the Keycloak image for the PostgreSQL) fail. Where neither names
     an image for the container, the values give the name: an `INFO` line says it is not confirmed by
     the chart. The container must also run as the kind the render gives it (container, init
     container or native sidecar). A release that does not render fails, but the Keycloak chart in
@@ -120,9 +130,15 @@ records the commit: run it from the tree the zone was installed from.
     `examples/` and `Chart.lock`), `deployment/admission` (but its `tests/`), `deployment/argocd` or
     `scripts/tools/pins.env`, in whatever form the pin takes (a reference, a repository and digest,
     SPIRE's and OpenBao's `tag: "<version>@sha256:..."`). Of `pins.env`, only the images a zone's
-    installer installs count: the variables named on a line that is not a comment in
-    `scripts/install-zone`, `scripts/install-token-path`, `scripts/argocd/install.sh` and
-    `scripts/admission/install.sh` (their tests left out), such as
+    installer installs count: the variables named in the code of `scripts/install-zone`,
+    `scripts/install-token-path`, `scripts/argocd/install.sh` and `scripts/admission/install.sh`
+    (their tests left out), as `yaml-images.py installer-words` reads it: a shell script as bash
+    parses it (`bash --pretty-print`, which runs no command, with `BASH_ENV` and `ENV` unset), without
+    comments, at the start of a line or after a command, without the comment lines of a
+    here-document or of a string over several lines (a script given to `python3 -c`), and without
+    the commands that do nothing (`:`, `true`, `false`) and their here-documents, but for their
+    `${NAME:=word}` assignments; a Python file through its syntax tree, without comments and without
+    a statement that is only a name, an attribute or a constant. Such as
     Gatekeeper's, Argo CD's and the observability images; those pinned for CI, kind or the tests
     (`OPA_IMAGE`, `KIND_NODE_IMAGE`, `TEST_BASE_IMAGE`) are not. The Dockerfiles' build stages
     (`deployment/docker`), the TRAIN measurements, the test fixtures and Markdown pin no deployment.
@@ -233,8 +249,13 @@ The `Zone dependency checks` job of `ci.yml` runs it, and `Release charts` waits
   `adopt`, which fails there, is not rendered.
 - Where the container's chart pins no digest for its image, a third-party digest is taken wherever
   the tree pins it for a deployment, whatever name it is pinned with: the digest fixes the content,
-  not which component may run it. A `pins.env` variable counts when an installer names it on a line
-  that is not a comment, used or not.
+  not which component may run it. A `pins.env` variable counts when an installer's code names it in
+  a command other than `:`, `true` and `false`, whatever that command does with it (an `echo` counts).
+  The check needs bash 5.2 or later for `--pretty-print`, which parses without the installer's
+  `shopt` settings: an installer that turns on `extglob` and uses its patterns stops the check
+  (exit 2).
+- Where the container's chart pins a digest for its image, that digest is the one pinned beside the
+  repository of that name (or in the reference of that name), not any other the chart pins.
 - The name check leaves out the containers whose chart names no image and that
   [`chart-images`](chart-images) does not list, the values giving it (the application-service,
   ztd-postgres and train-writer charts). The `INFO` line marks each; the digest
