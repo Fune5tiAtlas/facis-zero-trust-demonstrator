@@ -20,6 +20,10 @@ It is partial proof for ZT-12, whose row stays `pending`: see [Not shown here](#
 `<registry>` stands for the registry's host, which is the first part of the repository variable
 `POLICY_REGISTRY`.
 
+The same registry repository still holds the tag of a rehearsal of 31 October 2026,
+`0.0.0-rehearsal-20261031-2003`. The interim key does not verify its signature, and `main` does not
+point at it.
+
 ## What was verified afterwards
 
 | Check | Result |
@@ -45,7 +49,8 @@ scripts/supplychain/policy-package.sh deployment/admission built.tar.gz
 | From 15:32:32 UTC | A rule on `main`, active: a pull request with one approval, no force push, no deletion ([rule.json](rule.json)) |
 
 **The package is older than the rule**, by about one hour: the rule did not protect this publication.
-The accounts were read after the publication, at 15:24 and 16:03 UTC, with the same result.
+Both were read after the publication: the accounts and the missing rule at 15:23 UTC, the accounts again
+at 16:03 UTC, with the same result.
 
 The workflow was disabled in the fork at 15:26:43 UTC, by decision of the project lead, so that the
 tag `main` does not move before the freeze of 18 December 2026, 14:00 CET.
