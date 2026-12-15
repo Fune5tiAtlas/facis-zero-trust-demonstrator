@@ -72,7 +72,8 @@ proof that URL is `http://status-list-probe.<management namespace>.svc.cluster.l
 - on a zone that probes its own status list, the proof first reads the gateway's configuration,
   keeps it as found (`otel-gateway-relay.before.yaml` in the run directory), replaces the one
   occurrence of the URL and accepts the result only when the probe's target read back from it is the
-  proof's URL and nothing else differs. It writes it with a JSON patch whose first operation tests that
+  proof's URL and nothing else differs (compared path by path, so a part shared through a YAML anchor
+  and its aliases counts at each of its places). It writes it with a JSON patch whose first operation tests that
   the key still holds the configuration as found (`otel-gateway-relay.probe.yaml` keeps what it
   wrote), and deletes the gateway's pods so that the new ones read it. On exit, interrupted or not, it
   reads the key again: still the proof's configuration, it patches the one it kept back, again behind a
@@ -95,6 +96,12 @@ status list and the pair that admits the gateway (Deployment and Service `status
 AuthorizationPolicy `proof-gateway-to-status-list-probe`, ConfigMap `status-list-fixture`) and prints
 them with the command that removes them, to run once the gateway's configuration is back and its pods
 are restarted.
+
+If the switch's own patch is refused while the key already points the probe at the proof's URL (the
+same configuration, or another that names it), or cannot be read, another writer (another run of the
+proof, say) made that switch, or it cannot be told who did. The run then says `NOT DETERMINED`, leaves
+that configuration in force (kept as `otel-gateway-relay.found-at-switch.yaml`), keeps the proof's
+objects, prints how to put the zone's URL back once that writer is done, and exits 125.
 
 A run that finds the gateway on the proof's URL while the zone file names another (an earlier run
 was killed, with SIGKILL, before it could clean up) refuses to start, before it installs or deletes
@@ -157,7 +164,7 @@ Each check is named by what it proves; the result is `passed`, `failed` or `pend
 | `metrics-survive-restart` | the samples of the minute before a Prometheus restart are all there after it |
 | `missing-target-alerts` | the SPIRE server, then one agent, stop: an alert naming the zone (and the node) within 30 s, resolved on recovery |
 | `vanished-agent-alerts` | a node collector stops with its agent's series: an alert within 30 s |
-| `silent-zone-alerts` | the zone gateway's egress is cut: a silent-zone alert within 30 s, resolved when it returns |
+| `silent-zone-alerts` | the zone gateway's egress is cut: a silent-zone alert within 30 s, resolved when it returns; the policy is deleted only after its snapshot (`allow-telemetry-export-egress.json` in the run directory) was read, written and verified, else the check fails and nothing is cut |
 | `revocation-endpoint-alerts` | the proof's status list stops: an alert naming the zone and the proof's URL (`http_url`) within 30 s, resolved when it answers |
 | `no-private-key-in-records` | no private-key material in the rendered manifests of both roles or in the record |
 | `logs-exported` | the two IF-01 records of one request are found by `correlation_id` in the exported file of the zone that produced them (`/var/lib/ztd-logs/<zone>.jsonl` and its backups), each with its zone, pod and timestamp, and in no other zone's file; a record claiming another zone, sent through the zone's listener, is in the listener's zone's file only; every file is intact after the receiving collector's pod is deleted and comes back, and the export resumes into it |
@@ -182,7 +189,9 @@ difference between them), the rendered manifests of both roles (`render/`) and t
 `${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-observability/<context>/`, printed as the last line.
 Each run writes to a directory of its own: `ZTD_EVIDENCE_DIR` may exist (CI keeps its install logs
 there), but a run refuses one that holds an earlier run's `run.log`, and the default directory must be
-new. A refused start writes no `run.log`, so the same directory can be used again after it. The final result (`failed: <n> (<checks> checks, <restores> restores not done)`, also appended to
+new. A refused start writes no `run.log`, so the same directory can be used again after it. Once past
+its refusals, a run reserves `run.log` with an exclusive create, before it changes anything: of two runs
+given the same directory, the second refuses. The final result (`failed: <n> (<checks> checks, <restores> restores not done)`, also appended to
 `evidence.md` and written to `record.json` as `failed`, `failedChecks` and `restoresNotDone`) is
 published only after the cleanup. The repository holds no record of a run. Exit status: 0 when every
 check passed (pending ones are listed, not counted), 1-124 the number of failed checks and restores not
