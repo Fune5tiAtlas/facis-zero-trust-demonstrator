@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -197,6 +198,71 @@ func TestIssueBindsACredentialToTheGivenKey(t *testing.T) {
 	if v.VCT != "https://facis.example/credentials/operator" || v.Claims["entitlement"] != nil || v.JTI == first {
 		t.Errorf("a second credential without an entitlement: %+v", v)
 	}
+	if h := headerOf(t, strings.SplitN(string(readFile(t, out)), "~", 2)[0]); h["jwk"] != nil {
+		t.Errorf("a header jwk without --header-jwk: %v", h)
+	}
+	issueTo("--header-jwk")
+	h := headerOf(t, strings.SplitN(string(readFile(t, out)), "~", 2)[0])
+	if h["kid"] != IssuerKid || !sameJWK(t, h["jwk"], &sdjwtfixture.TestIssuerKey().PublicKey) {
+		t.Errorf("with --header-jwk the header is %v, not the kid with the issuer's public key", h)
+	}
+}
+
+// With --header-jwk, regenerate writes the issuer's public key beside the kid in every status
+// list's header; without it, in none.
+func TestRegenerateHeaderJWK(t *testing.T) {
+	for _, with := range []bool{false, true} {
+		dir := t.TempDir()
+		args := []string{"regenerate", "--out", dir, "--status-uri", "http://status.test/lists/a.jwt"}
+		if with {
+			args = append(args, "--header-jwk")
+		}
+		var stderr bytes.Buffer
+		if code := run(args, &stderr); code != 0 {
+			t.Fatalf("regenerate %v: exit %d, %s", with, code, stderr.String())
+		}
+		for _, name := range statusLists {
+			h := headerOf(t, strings.TrimSpace(string(readFile(t, filepath.Join(dir, "status-lists", name+".jwt")))))
+			if with != (h["jwk"] != nil) || h["kid"] != IssuerKid {
+				t.Errorf("--header-jwk %v: list %s header %v", with, name, h)
+			}
+			if with && !sameJWK(t, h["jwk"], &sdjwtfixture.TestIssuerKey().PublicKey) {
+				t.Errorf("list %s: the header jwk is not the issuer's public key", name)
+			}
+			now, _ := time.Parse(time.RFC3339, DefaultNow)
+			trusted := if03.Issuers{Issuer: {IssuerKid: &sdjwtfixture.TestIssuerKey().PublicKey}}
+			if _, err := statuslist.Parse(strings.TrimSpace(string(readFile(t, filepath.Join(dir, "status-lists", name+".jwt")))),
+				trusted, Issuer, "http://status.test/lists/a.jwt", now); (err != nil) != (name == "expired") {
+				t.Errorf("list %s read by the verifier: %v", name, err)
+			}
+		}
+	}
+}
+
+func headerOf(t *testing.T, jws string) map[string]any {
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString(strings.SplitN(jws, ".", 2)[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h map[string]any
+	if err := json.Unmarshal(raw, &h); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func sameJWK(t *testing.T, v any, want *ecdsa.PublicKey) bool {
+	t.Helper()
+	raw, _ := json.Marshal(v)
+	var k jose.JWK
+	if err := json.Unmarshal(raw, &k); err != nil {
+		return false
+	}
+	var members map[string]any
+	_ = json.Unmarshal(raw, &members)
+	pub, err := k.PublicKey()
+	return err == nil && pub.Equal(want) && members["d"] == nil
 }
 
 func TestIssueRefusesWhatItCannotBind(t *testing.T) {

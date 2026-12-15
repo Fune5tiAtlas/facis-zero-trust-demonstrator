@@ -49,6 +49,8 @@ flags (each defaults to STATUS_LIST_<NAME>, e.g. --openbao-url and STATUS_LIST_O
   --openbao-token-file PATH file holding the OpenBao token, read on every call
   --lists LIST              comma-separated name:size of the lists served
   --writers IDS             comma-separated SPIFFE IDs allowed to set entries (the scenario-hook runner)
+  --header-jwk true|false   write the signing key beside the kid, for verifiers that take it from the
+                            header (the W-Stack's sd-jwt-service) (default false)
 `
 
 type options struct {
@@ -58,7 +60,7 @@ type options struct {
 	writers                                                              []string
 	initList                                                             string
 	initSize                                                             int
-	keepExisting                                                         bool
+	keepExisting, headerJWK                                              bool
 }
 
 func main() {
@@ -143,7 +145,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		return pin(ctx, kv, o, k)
 	}
 	s := &server{kv: kv, resolve: resolve, issuer: o.issuer, base: strings.TrimRight(o.publicBase, "/"),
-		lists: o.lists, writers: writers, log: log, now: time.Now}
+		lists: o.lists, writers: writers, log: log, now: time.Now, headerJWK: o.headerJWK}
 	return serve(ctx, o, s)
 }
 
@@ -208,7 +210,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		return fallback
 	}
 	var o options
-	var lists, writers, version, size string
+	var lists, writers, version, size, headerJWK string
 	fs.StringVar(&o.addr, "addr", def("addr", ":8080"), "")
 	fs.StringVar(&o.opsAddr, "ops-addr", def("ops-addr", ":9090"), "")
 	fs.StringVar(&o.publicBase, "public-base-url", def("public-base-url", ""), "")
@@ -222,8 +224,15 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	fs.StringVar(&o.initList, "list", "", "")
 	fs.StringVar(&size, "size", "0", "")
 	fs.BoolVar(&o.keepExisting, "keep-existing", false, "")
+	fs.StringVar(&headerJWK, "header-jwk", def("header-jwk", "false"), "")
 	if err := fs.Parse(args); err != nil {
 		return o, err
+	}
+	switch headerJWK {
+	case "true", "false":
+		o.headerJWK = headerJWK == "true"
+	default:
+		return o, errors.New("--header-jwk must be true or false")
 	}
 	var err error
 	if o.keyVersion, err = strconv.Atoi(version); err != nil || o.keyVersion < 0 {

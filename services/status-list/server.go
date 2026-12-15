@@ -98,12 +98,16 @@ type server struct {
 	mu      sync.Mutex
 	key     transit.KeyVersion
 	kid     string
-	issuer  string
-	base    string
-	lists   map[string]int
-	writers meshcaller.Authenticator
-	log     *slog.Logger
-	now     func() time.Time
+	// headerJWK writes the signing key beside the kid (for the W-Stack's sd-jwt-service); pub is
+	// that key, read once.
+	headerJWK bool
+	pub       *ecdsa.PublicKey
+	issuer    string
+	base      string
+	lists     map[string]int
+	writers   meshcaller.Authenticator
+	log       *slog.Logger
+	now       func() time.Time
 }
 
 func (s *server) routes() http.Handler {
@@ -150,6 +154,20 @@ func (s *server) signingKey(ctx context.Context) (transit.KeyVersion, string, er
 	return s.key, s.kid, nil
 }
 
+// publicKey is the signing key's public key, read from OpenBao once.
+func (s *server) publicKey(ctx context.Context, key transit.KeyVersion) (*ecdsa.PublicKey, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.pub == nil {
+		pub, err := s.kv.PublicKey(ctx, key)
+		if err != nil {
+			return nil, err
+		}
+		s.pub = pub
+	}
+	return s.pub, nil
+}
+
 func (s *server) uri(name string) string { return s.base + "/lists/" + name + ".jwt" }
 
 // get signs the list at its current state, per request.
@@ -176,10 +194,18 @@ func (s *server) get(w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusServiceUnavailable, map[string]string{"error": "signer unavailable"})
 		return
 	}
+	var pub *ecdsa.PublicKey
+	if s.headerJWK {
+		if pub, err = s.publicKey(r.Context(), key); err != nil {
+			s.log.ErrorContext(r.Context(), "signing key not read", "err", err)
+			answer(w, http.StatusServiceUnavailable, map[string]string{"error": "signer unavailable"})
+			return
+		}
+	}
 	now := s.now()
 	jwt, err := statuslistfixture.Sign(r.Context(), statuslistfixture.Options{
 		Signer: func(ctx context.Context, in []byte) ([]byte, error) { return s.kv.Sign(ctx, key, in) },
-		Kid:    kid, Issuer: s.issuer, Subject: s.uri(name), Bits: 1, Size: st.Size, Set: set,
+		Kid:    kid, HeaderJWK: pub, Issuer: s.issuer, Subject: s.uri(name), Bits: 1, Size: st.Size, Set: set,
 		IssuedAt: now, ExpiresAt: now.Add(listLifetime), TTL: listTTL,
 	})
 	if err != nil {

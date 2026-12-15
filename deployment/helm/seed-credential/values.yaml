@@ -16,6 +16,11 @@ openbao:
   # one zone setting: a rotation then cannot move the credential off the version the list and the
   # verifier's issuer-keys file use.
   keyVersion: 0
+  # Write the issuer's public key beside the kid (the jwk header), for a verifier that takes it from
+  # the header: the W-Stack's sd-jwt-service. The demonstrator's verifiers still use the kid's key,
+  # and refuse a jwk that is not that key. Set it as status-list's headerJWK (the zone file's
+  # demonstrator.headerJWK sets both).
+  headerJWK: false
 
 # The demonstrator issuer and the credential it issues.
 issuer: ""            # e.g. https://issuer.zone-a.trust.facis.cloud
@@ -27,6 +32,18 @@ credential:
   statusIndex: 0
   validity: 2160h
   minRemaining: 168h
+
+# The holder: empty, the Job generates a key and writes it beside the credential (holderKeyKey) for
+# the token store's file holder. Set, the credential is bound to the latest version of the
+# organisational wallet's transit key, transitMount/transitKey (the ocm-wallet release's
+# tenant.transitMount and tenant.key, e.g. ocm/zone-a and wallet-zone-a), which the Job only reads
+# (the token needs read on <transitMount>/keys/<transitKey>); the Secret then carries no holder key,
+# and the token store presents with its transit holder (set its runtime.holderKeyInSecret: false
+# first). A rotation of that key reissues the credential at the next run. Not with the scenario-hook
+# runner's revocation run, which presents the credential with the holder key itself.
+holder:
+  transitMount: ""
+  transitKey: ""
 
 # The Secret the token store's file holder reads (its runtime.credentialsSecret). With create, the
 # chart creates it empty and keeps it on uninstall; without, it must exist (e.g. a Secret that also

@@ -71,6 +71,10 @@ runtime:
   # holder-key.pem), mounted read-only at /var/run/token-store/holder, those two keys only; a route's
   # holder {kind: file} names them there. Empty: nothing mounted.
   holderSecret: ""
+  # false for a credential bound to the organisational wallet's transit key (seed-credential's
+  # holder.transitKey): that Secret carries no holder key, so only credential.sdjwt is mounted, and
+  # a route's holder {kind: transit} presents it with the wallet key.
+  holderKeyInSecret: true
 
 # The zone's trust domain: the callers' SPIFFE IDs are spiffe://<trustDomain>/ns/<namespace>/sa/<name>.
 trustDomain: ""

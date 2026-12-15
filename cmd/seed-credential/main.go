@@ -1,8 +1,11 @@
 // Command seed-credential issues the demonstrator's one seeded credential: a participant-reader
-// SD-JWT VC signed by the demonstrator issuer's key in OpenBao transit, bound to a holder key it
-// generates, pointing at the zone's status list. It writes the credential and the holder key into
-// the Secret the token store's file holder reads, and keeps an existing credential that still
-// verifies (docs/seed-credential.md).
+// SD-JWT VC signed by the demonstrator issuer's key in OpenBao transit, pointing at the zone's status
+// list. It is bound to a holder key it generates, or, with --holder-transit-key, to the latest
+// version of the organisational wallet's transit key, which it only reads. It writes the credential,
+// and a generated holder key, into the Secret the token store's holder reads, and keeps an existing
+// credential that still verifies (docs/seed-credential.md). With --header-jwk the issuer's public
+// key is written beside the kid, for verifiers that take it from the header (the W-Stack's
+// sd-jwt-service).
 //
 //	seed-credential issue        issue (or keep) the credential and write it to the Secret
 //	seed-credential issuer-key   print {"<issuer>": {"keys": [<issuer JWK>]}} for the verifier's issuer-keys file
@@ -58,6 +61,10 @@ flags (each defaults to SEED_CREDENTIAL_<NAME>):
   --secret NAME               the Secret, created empty beforehand
   --credential-key KEY        data key of the credential (default credential.sdjwt)
   --holder-key-key KEY        data key of the holder key, PEM (default holder-key.pem)
+  --holder-transit-mount PATH the wallet's transit engine (ocm/<tenant>); with --holder-transit-key
+  --holder-transit-key NAME   bind to that transit key's latest version instead of a generated key;
+                              the Secret then carries no holder key
+  --header-jwk true|false     write the issuer's public key beside the kid (default false)
   --rotate                    reissue even when the kept credential still verifies
 `
 
@@ -71,9 +78,10 @@ const (
 type options struct {
 	openBaoURL, openBaoTokenFile, signingKey, issuer, vct, jti, organisation, statusURI string
 	namespace, secret, credentialKey, holderKeyKey                                      string
+	holderTransitMount, holderTransitKey                                                string
 	statusIndex, keyVersion                                                             int
 	validity, minRemaining                                                              time.Duration
-	rotate                                                                              bool
+	rotate, headerJWK                                                                   bool
 }
 
 func main() {
@@ -113,7 +121,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		log.Error("issuer key not read", "err", err)
 		return 1
 	}
-	iss := issuer{name: o.issuer, kid: fmt.Sprintf("%s-v%d", key.Name, key.Version), pub: pub,
+	iss := issuer{name: o.issuer, kid: fmt.Sprintf("%s-v%d", key.Name, key.Version), pub: pub, headerJWK: o.headerJWK,
 		sign: func(ctx context.Context, in []byte) ([]byte, error) { return kv.Sign(ctx, key, in) }}
 	if args[0] == "issuer-key" {
 		jwk := jose.PublicJWK(pub)
@@ -126,14 +134,38 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		log.Error("kubernetes", "err", err)
 		return 1
 	}
-	action, err := seed(ctx, o, iss, kubeSecret{kube: kube, namespace: o.namespace, name: o.secret}, time.Now())
+	wallet, err := walletKey(ctx, o)
+	if err != nil {
+		log.Error("wallet key not read", "err", err, "mount", o.holderTransitMount, "key", o.holderTransitKey)
+		return 1
+	}
+	action, err := seed(ctx, o, iss, wallet, kubeSecret{kube: kube, namespace: o.namespace, name: o.secret}, time.Now())
 	if err != nil {
 		log.Error("seeded credential not written", "err", err)
 		return 1
 	}
+	holder := "generated"
+	if wallet != nil {
+		holder = "transit " + o.holderTransitMount + "/" + o.holderTransitKey
+	}
 	log.Info("seeded credential", "action", action, "issuer", o.issuer, "kid", iss.kid, "jti", o.jti,
-		"status_uri", o.statusURI, "status_index", o.statusIndex, "secret", o.namespace+"/"+o.secret)
+		"status_uri", o.statusURI, "status_index", o.statusIndex, "secret", o.namespace+"/"+o.secret,
+		"holder", holder, "header_jwk", o.headerJWK)
 	return 0
+}
+
+// walletKey is the latest version of the organisational wallet's transit key the credential is bound
+// to, or nil without --holder-transit-key. Read only: the Job never creates, rotates or signs with it.
+func walletKey(ctx context.Context, o options) (*ecdsa.PublicKey, error) {
+	if o.holderTransitKey == "" {
+		return nil, nil
+	}
+	wkv, err := transit.New(transit.Config{Addr: o.openBaoURL, TransitMount: o.holderTransitMount, Token: tokenFile(o.openBaoTokenFile)})
+	if err != nil {
+		return nil, err
+	}
+	_, pub, err := wkv.LatestPublicKey(ctx, o.holderTransitKey)
+	return pub, err
 }
 
 // pinVersion is the key version to issue, export and check with: the latest, or the one --key-version
@@ -150,12 +182,13 @@ func pinVersion(latest transit.KeyVersion, pinned int) (transit.KeyVersion, erro
 	return transit.KeyVersion{Name: latest.Name, Version: pinned}, nil
 }
 
-// issuer is the demonstrator issuer: its name, the pinned key version's kid and public key, and
-// a signer bound to that version.
+// issuer is the demonstrator issuer: its name, the pinned key version's kid and public key, a
+// signer bound to that version, and whether its credentials carry that key beside the kid.
 type issuer struct {
 	name, kid string
 	pub       *ecdsa.PublicKey
 	sign      jose.SignFunc
+	headerJWK bool
 }
 
 // secretStore is the one Secret the credential lives in.
@@ -165,30 +198,47 @@ type secretStore interface {
 }
 
 // seed keeps the credential in the Secret when it still verifies against the issuer, carries the
-// configured jti, status reference and type, and outlives minRemaining; otherwise (or with
-// --rotate) it issues a new one with a new holder key and writes both. It returns "kept" or "issued".
-func seed(ctx context.Context, o options, iss issuer, store secretStore, now time.Time) (string, error) {
+// configured jti, status reference, type and holder key (wallet's, when given), has the jwk header
+// when the issuer writes one, and outlives minRemaining; otherwise (or with --rotate) it issues a new
+// one, bound to wallet or to a new holder key, and writes it, with the generated key or with the
+// holder-key entry removed. It returns "kept" or "issued".
+func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, store secretStore, now time.Time) (string, error) {
 	data, err := store.read(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !o.rotate && keep(ctx, o, iss, data[o.credentialKey], data[o.holderKeyKey], now) {
+	if !o.rotate && keep(ctx, o, iss, wallet, data[o.credentialKey], data[o.holderKeyKey], now) {
 		return "kept", nil
 	}
-	holder, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	if err != nil {
-		return "", err
+	holderPub := wallet
+	var holder *ecdsa.PrivateKey
+	if wallet == nil {
+		if holder, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader); err != nil {
+			return "", err
+		}
+		holderPub = &holder.PublicKey
+	}
+	var headerJWK *ecdsa.PublicKey
+	if iss.headerJWK {
+		headerJWK = iss.pub
 	}
 	issued, err := sdjwtfixture.Issue(ctx, sdjwtfixture.IssueOptions{
-		Signer: iss.sign, Kid: iss.kid, Issuer: iss.name, VCT: o.vct, JTI: o.jti,
+		Signer: iss.sign, Kid: iss.kid, HeaderJWK: headerJWK, Issuer: iss.name, VCT: o.vct, JTI: o.jti,
 		Claims: []sdjwtfixture.Claim{{Name: "role", Value: "participant"}, {Name: "entitlement", Value: "read"},
 			{Name: "organisation", Value: o.organisation}},
 		Disclosable: []string{"role", "entitlement", "organisation"},
-		Holder:      &holder.PublicKey, Status: &sdjwt.StatusRef{URI: o.statusURI, Index: o.statusIndex},
+		Holder:      holderPub, Status: &sdjwt.StatusRef{URI: o.statusURI, Index: o.statusIndex},
 		IssuedAt: now, NotBefore: now, ExpiresAt: now.Add(o.validity),
 	})
 	if err != nil {
 		return "", err
+	}
+	if wallet != nil {
+		// A nil entry is null in the merge patch: a holder key left from a generated binding goes.
+		if err := store.write(ctx, map[string][]byte{o.credentialKey: []byte(issued.SDJWT), o.holderKeyKey: nil}); err != nil {
+			return "", err
+		}
+		return "issued", nil
 	}
 	der, err := x509.MarshalECPrivateKey(holder)
 	if err != nil {
@@ -201,11 +251,31 @@ func seed(ctx context.Context, o options, iss issuer, store secretStore, now tim
 	return "issued", nil
 }
 
-// keep reports whether the stored credential is the configured one and still good: it presents it
-// once with the stored holder key and verifies the presentation as a verifier would (issuer
-// signature and kid, type, holder binding, validity), then compares jti, status and remaining life.
-func keep(ctx context.Context, o options, iss issuer, credential, keyPEM []byte, now time.Time) bool {
-	if len(credential) == 0 || len(keyPEM) == 0 {
+// keep reports whether the stored credential is the configured one and still good. With a generated
+// holder key it presents it once with the stored key and verifies the presentation as a verifier
+// would (issuer signature and kid, type, holder binding, validity); bound to the wallet, whose key it
+// cannot sign with, it checks the same without the key binding: the holder's checks (Inspect), the
+// issuer signature and kid, and a cnf that is the wallet key's latest version. Both then compare
+// jti, status, type, the jwk header and remaining life.
+func keep(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, credential, keyPEM []byte, now time.Time) bool {
+	if len(credential) == 0 {
+		return false
+	}
+	header, err := issuerHeader(string(credential), iss)
+	if err != nil || (header.JWK != nil) != iss.headerJWK {
+		return false
+	}
+	if wallet != nil {
+		v, err := sdjwt.Inspect(string(credential), now)
+		if err != nil || v.Issuer != iss.name || v.Kid != iss.kid || v.VCT != o.vct {
+			return false
+		}
+		if bound, err := v.Holder.PublicKey(); err != nil || !bound.Equal(wallet) {
+			return false
+		}
+		return current(o, v, now)
+	}
+	if len(keyPEM) == 0 {
 		return false
 	}
 	b, _ := pem.Decode(keyPEM)
@@ -229,10 +299,33 @@ func keep(ctx context.Context, o options, iss issuer, credential, keyPEM []byte,
 	}
 	v, err := sdjwt.Verify(p, if03.Issuers{iss.name: {iss.kid: iss.pub}}, map[string]bool{o.vct: true},
 		sdjwt.Expect{Nonce: nonce, Audience: aud, Now: now})
-	if err != nil || v.JTI != o.jti || v.Status == nil || v.Status.URI != o.statusURI || v.Status.Index != o.statusIndex {
+	return err == nil && current(o, v, now)
+}
+
+// current reports whether a verified credential carries the configured jti and status reference and
+// outlives minRemaining.
+func current(o options, v sdjwt.Verified, now time.Time) bool {
+	if v.JTI != o.jti || v.Status == nil || v.Status.URI != o.statusURI || v.Status.Index != o.statusIndex {
 		return false
 	}
 	return !v.ExpiresAt.IsZero() && v.ExpiresAt.After(now.Add(o.minRemaining))
+}
+
+// issuerHeader verifies the credential's issuer JWT with the issuer's pinned key under its kid, and
+// returns its header.
+func issuerHeader(credential string, iss issuer) (jose.Header, error) {
+	issuerJWT, _, found := strings.Cut(credential, "~")
+	if !found {
+		return jose.Header{}, errors.New("not a held credential")
+	}
+	h, _, err := jose.Verify(issuerJWT, jose.HeaderPolicy{Typ: sdjwt.TypIssuer, KidNeeded: true, JWKWithKid: true},
+		func(h jose.Header) (*ecdsa.PublicKey, error) {
+			if h.Kid != iss.kid {
+				return nil, errors.New("another kid")
+			}
+			return iss.pub, nil
+		})
+	return h, err
 }
 
 func parse(cmd string, args []string, env func(string) string, stderr io.Writer) (options, error) {
@@ -245,7 +338,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		return fallback
 	}
 	var o options
-	var index, validity, remaining, rotate, version string
+	var index, validity, remaining, rotate, version, headerJWK string
 	fs.StringVar(&o.openBaoURL, "openbao-url", def("openbao-url", ""), "")
 	fs.StringVar(&o.openBaoTokenFile, "openbao-token-file", def("openbao-token-file", ""), "")
 	fs.StringVar(&o.signingKey, "signing-key", def("signing-key", ""), "")
@@ -262,6 +355,9 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	fs.StringVar(&o.secret, "secret", def("secret", ""), "")
 	fs.StringVar(&o.credentialKey, "credential-key", def("credential-key", "credential.sdjwt"), "")
 	fs.StringVar(&o.holderKeyKey, "holder-key-key", def("holder-key-key", "holder-key.pem"), "")
+	fs.StringVar(&o.holderTransitMount, "holder-transit-mount", def("holder-transit-mount", ""), "")
+	fs.StringVar(&o.holderTransitKey, "holder-transit-key", def("holder-transit-key", ""), "")
+	fs.StringVar(&headerJWK, "header-jwk", def("header-jwk", "false"), "")
 	fs.StringVar(&rotate, "rotate", def("rotate", "false"), "")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -280,6 +376,18 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		return o, errors.New("--min-remaining must be a duration shorter than --validity")
 	}
 	o.rotate = rotate == "true"
+	switch headerJWK {
+	case "true", "false":
+		o.headerJWK = headerJWK == "true"
+	default:
+		return o, errors.New("--header-jwk must be true or false")
+	}
+	if (o.holderTransitMount == "") != (o.holderTransitKey == "") {
+		return o, errors.New("--holder-transit-mount and --holder-transit-key go together")
+	}
+	if o.holderTransitKey != "" && (transit.ValidMount(o.holderTransitMount) != nil || transit.ValidName(o.holderTransitKey) != nil) {
+		return o, errors.New("--holder-transit-mount must be a mount path (e.g. ocm/zone-a) and --holder-transit-key a key name")
+	}
 	required := []struct{ name, v string }{{"--openbao-url", o.openBaoURL}, {"--openbao-token-file", o.openBaoTokenFile},
 		{"--signing-key", o.signingKey}, {"--issuer", o.issuer}}
 	if cmd == "issue" {

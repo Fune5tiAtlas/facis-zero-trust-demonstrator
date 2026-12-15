@@ -70,6 +70,11 @@ spec:
             - {name: VERIFICATION_SERVICE_TRUST_REFRESH, value: {{ .Values.trust.refresh | quote }}}
             - {name: VERIFICATION_SERVICE_ACCEPTED_VCT, value: {{ join "," .Values.acceptedVCT | quote }}}
             - {name: VERIFICATION_SERVICE_STATUS_PREFIXES, value: {{ join "," .Values.statusPrefixes | quote }}}
+            {{- $wstack := .Values.wstack | default dict }}
+            {{- with $wstack.url }}
+            - {name: VERIFICATION_SERVICE_WSTACK_URL, value: {{ . | quote }}}
+            - {name: VERIFICATION_SERVICE_WSTACK_TIMEOUT, value: {{ $wstack.timeout | toString | quote }}}
+            {{- end }}
           volumeMounts:
             - {name: trust, mountPath: /etc/verification-service, readOnly: true}
             {{- if eq .Values.openbao.auth.method "kubernetes" }}

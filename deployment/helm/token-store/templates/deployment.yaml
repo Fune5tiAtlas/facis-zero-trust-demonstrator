@@ -162,6 +162,8 @@ spec:
             defaultMode: 0440
             items:
               - {key: credential.sdjwt, path: credential.sdjwt}
+              {{- if $.Values.runtime.holderKeyInSecret }}
               - {key: holder-key.pem, path: holder-key.pem}
+              {{- end }}
         {{- end }}
       {{- end }}

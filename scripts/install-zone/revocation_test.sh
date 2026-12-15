@@ -4,8 +4,10 @@
 # list, the verification service, the seeded credential and the runner, and the three that name the
 # demonstrator issuer, its key and its list name the same ones, from the one demonstrator block:
 # status list and credential the same issuer and key, the credential's status URI the list's
-# canonical URI, the verifier's status prefix that URI's directory, the runner the same list. With the
-# blocks off the plan lists none of the four; on without demonstrator.issuer the run stops.
+# canonical URI, the verifier's status prefix that URI's directory, the runner the same list; the jwk
+# header (demonstrator.headerJWK) off in the list and the credential alike by default, and on in both
+# when the block sets it. With the blocks off the plan lists none of the four; on without
+# demonstrator.issuer the run stops.
 #
 #   scripts/install-zone/revocation_test.sh
 #
@@ -17,8 +19,8 @@ trap 'rm -rf "$work"' EXIT
 failures=0
 releases="ztd-status-list ztd-verification-service ztd-seed-credential ztd-scenario-hooks"
 
-zone() { # zone <out> <on: 1|0> <issuer>
-  python3 - "$root/deployment/helm/ztd/zones/zone-a.yaml" "$1" "$2" "$3" <<'PY'
+zone() { # zone <out> <on: 1|0> <issuer> [headerJWK: true|false]
+  python3 - "$root/deployment/helm/ztd/zones/zone-a.yaml" "$1" "$2" "$3" "${4:-}" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"):
@@ -26,6 +28,8 @@ for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"
     d[b]["values"]["image"]["digest"] = "sha256:" + "0" * 64
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = ["198.51.100.7/32"]
 d["demonstrator"]["issuer"] = sys.argv[4]
+if sys.argv[5]:
+    d["demonstrator"]["headerJWK"] = sys.argv[5] == "true"
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 }
@@ -47,6 +51,8 @@ checks = [
     (env("ztd-status-list", "STATUS_LIST_ISSUER"), env("ztd-scenario-hooks", "SCENARIO_HOOKS_ISSUER"), "issuer: status list vs runner"),
     (env("ztd-status-list", "STATUS_LIST_KEY_VERSION"), env("ztd-seed-credential", "SEED_CREDENTIAL_KEY_VERSION"), "key version: status list vs credential"),
     (env("ztd-status-list", "STATUS_LIST_KEY_VERSION"), "1", "key version pinned by the zone file"),
+    (env("ztd-status-list", "STATUS_LIST_HEADER_JWK"), "false", "no jwk header in the lists by default"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_HEADER_JWK"), "false", "no jwk header in the credential by default"),
     (env("ztd-seed-credential", "SEED_CREDENTIAL_STATUS_URI"), uri, "credential's status URI"),
     (env("ztd-verification-service", "VERIFICATION_SERVICE_STATUS_PREFIXES"), uri.rsplit("/", 1)[0] + "/", "verifier's status prefix"),
     (env("ztd-scenario-hooks", "SCENARIO_HOOKS_STATUS_LIST_URL") + "/lists/" + env("ztd-scenario-hooks", "SCENARIO_HOOKS_STATUS_LIST_NAME") + ".jwt", uri, "runner's list"),
@@ -58,6 +64,18 @@ if not bad:
     print("ok    the four releases share one issuer and one status list")
 sys.exit(1 if bad else 0)
 PY
+fi
+
+zone "$work/jwk.yaml" 1 https://issuer.zone-a.trust.facis.cloud true
+# shellcheck disable=SC2086 # one word per release
+if ! ZONE_VALUES="$work/jwk.yaml" RENDER_DIR="$work/jwk" KUBE_CONTEXT=none "$root/scripts/install-zone/install.sh" render $releases >"$work/jwk.log" 2>&1; then
+  echo "FAIL  the four releases do not render with demonstrator.headerJWK: $(tail -3 "$work/jwk.log")"; failures=$((failures + 1))
+elif [ "$(grep -c 'name: STATUS_LIST_HEADER_JWK, value: "true"' "$work/jwk/ztd-status-list.yaml")" -lt 1 ] ||
+     ! grep -q 'name: SEED_CREDENTIAL_HEADER_JWK, value: "true"' "$work/jwk/ztd-seed-credential.yaml" ||
+     grep -q 'HEADER_JWK, value: "false"' "$work/jwk/ztd-status-list.yaml" "$work/jwk/ztd-seed-credential.yaml"; then
+  echo "FAIL  demonstrator.headerJWK does not reach the status list and the credential alike"; failures=$((failures + 1))
+else
+  echo "ok    demonstrator.headerJWK puts the jwk in the lists and the credential alike"
 fi
 
 zone "$work/off.yaml" 0 https://issuer.zone-a.trust.facis.cloud

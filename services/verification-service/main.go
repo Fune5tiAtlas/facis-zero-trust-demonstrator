@@ -61,6 +61,10 @@ flags (each defaults to VERIFICATION_SERVICE_<NAME>, e.g. --database-url and VER
   --trust-refresh DURATION      how often the trust set is rebuilt (default 5m)
   --accepted-vct LIST           comma-separated credential types accepted
   --status-prefixes LIST        comma-separated URL prefixes status lists may be fetched from
+  --wstack-url URL              the OCM W-Stack signer's base URL: a presentation the policy verifies is
+                                verified only if the signer's /v1/presentation/verify accepts it too
+  --wstack-timeout DURATION     how long that call may take, 100ms to 8s (default 2s): inside the
+                                caller's own budget for the whole exchange (5s, at most 10s)
 `
 
 type options struct {
@@ -70,6 +74,8 @@ type options struct {
 	callers, acceptedVCT, statusPrefixes, pointers    []string
 	issuerKeysFile, trustListFile, tcrURL             string
 	trustRefresh                                      time.Duration
+	wstackURL                                         string
+	wstackTimeout                                     time.Duration
 }
 
 func main() {
@@ -140,6 +146,11 @@ func serve(ctx context.Context, o options, log *slog.Logger, kv *transit.Client,
 	}
 	s := &server{store: st, callers: callers, issuer: o.issuer, kid: kid, publicURL: o.publicURL, log: log, now: time.Now,
 		sign: func(ctx context.Context, in []byte) ([]byte, error) { return kv.Sign(ctx, key, in) }}
+	if o.wstackURL != "" {
+		s.wstack, _ = newWStack(o.wstackURL, newWStackClient(o.wstackTimeout)) // the URL was checked in parse
+		log.Info("the W-Stack verifies the presentations the policy verifies", "wstack_url", s.wstack.url,
+			"wstack_timeout", o.wstackTimeout.String())
+	}
 	trust := trustConfig{keysFile: o.issuerKeysFile, listed: listed, acceptedVCT: o.acceptedVCT, statusPrefixes: o.statusPrefixes, statusHTTP: noRedirect}
 	trust.refresh(ctx, s)
 	go func() {
@@ -225,11 +236,13 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		"openbao-auth-role": &o.openBaoAuthRole, "openbao-auth-mount": &o.openBaoAuthMount, "openbao-jwt-file": &o.openBaoJWTFile,
 		"issuer": &o.issuer, "callers": &callers, "issuer-keys-file": &o.issuerKeysFile, "trust-list-file": &o.trustListFile,
 		"tcr-url": &o.tcrURL, "trust-scheme-pointers": &pointers, "accepted-vct": &vct, "status-prefixes": &prefixes,
+		"wstack-url": &o.wstackURL,
 	}
 	for name, p := range str {
 		fs.StringVar(p, name, "", "") // the usage text above documents them
 	}
 	refresh := fs.String("trust-refresh", "", "")
+	wstackTimeout := fs.String("wstack-timeout", "", "")
 	if err := fs.Parse(args); err != nil {
 		return o, err
 	}
@@ -247,6 +260,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		fill(name, p)
 	}
 	fill("trust-refresh", refresh)
+	fill("wstack-timeout", wstackTimeout)
 	o.callers, o.acceptedVCT, o.statusPrefixes, o.pointers = list(callers), list(vct), list(prefixes), list(pointers)
 	if o.addr == "" {
 		o.addr = ":8080"
@@ -303,6 +317,19 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	}
 	for _, p := range o.statusPrefixes {
 		if err := statuslist.ValidPrefix(p); err != nil {
+			return o, err
+		}
+	}
+	o.wstackTimeout = defaultWStackTimeout
+	if *wstackTimeout != "" {
+		d, err := time.ParseDuration(*wstackTimeout)
+		if err != nil || d < minWStackTimeout || d > maxWStackTimeout {
+			return o, errors.New("--wstack-timeout must be a duration from 100ms to 8s")
+		}
+		o.wstackTimeout = d
+	}
+	if o.wstackURL != "" {
+		if _, err := newWStack(o.wstackURL, nil); err != nil {
 			return o, err
 		}
 	}
