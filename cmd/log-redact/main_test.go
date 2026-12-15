@@ -18,22 +18,28 @@ const presentation = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJod
 func TestRedact(t *testing.T) {
 	in := strings.Join([]string{
 		`{"level":"info","msg":"signer service started"}`,
+		"base64 that is no JWS: eyJ0eXAi and dotted.words.here",
 		presentation,
 		`{"level":"error","msg":"verify","token":"` + strings.Split(presentation, "~")[0] + `"}`,
-		"a status list eyJ0eXAiOiJzdGF0dXNsaXN0K2p3dCJ9.eyJzdGF0dXNfbGlzdCI6e319.c2ln in a sentence",
-		"base64 that is no JWS: eyJ0eXAi and dotted.words.here",
 		`{"presentation":"` + base64.StdEncoding.EncodeToString([]byte(presentation)) + `"}`,
+		`{"level":"info","msg":"between"}`,
+		"a status list eyJ0eXAiOiJzdGF0dXNsaXN0K2p3dCJ9.eyJzdGF0dXNfbGlzdCI6e319.c2ln in a sentence",
+		`{"level":"info","msg":"again"}`,
 		"last line, no newline " + presentation,
 	}, "\n")
 	var out bytes.Buffer
 	if err := Redact(strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
+	// Each case after a record of the log, so that none is taken for the rest of the one before.
 	want := strings.Join([]string{
 		`{"level":"info","msg":"signer service started"}`,
-		Notice, Notice, Notice,
 		"base64 that is no JWS: eyJ0eXAi and dotted.words.here",
-		Notice, Notice,
+		Notice, Notice, Notice,
+		`{"level":"info","msg":"between"}`,
+		Notice,
+		`{"level":"info","msg":"again"}`,
+		Notice,
 	}, "\n")
 	if out.String() != want {
 		t.Fatalf("got\n%s\nwant\n%s", out.String(), want)
@@ -128,12 +134,106 @@ func TestRedactManyNames(t *testing.T) {
 
 func TestRedactLongLine(t *testing.T) {
 	long := strings.Repeat("a", 200<<10) + " " + presentation + "\n"
+	next := `{"level":"info","msg":"next"}` + "\n"
 	var out bytes.Buffer
-	if err := Redact(strings.NewReader(long+"next\n"), &out); err != nil {
+	if err := Redact(strings.NewReader(long+next), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != Notice+"\nnext\n" {
-		t.Fatalf("long line: %q", out.String()[:80])
+	if got := out.String(); got != Notice+"\n"+next {
+		t.Fatalf("long line: %q", got[:min(len(got), 80)])
+	}
+}
+
+// A credential printed over several lines (newlines in what the signer printed) is dropped whole, up
+// to the next line of the signer's own: a record of its log, or a line of Go's log or runtime. Each
+// line that holds a JWS gets its Notice, so that a printout after a printout is noticed too.
+func TestRedactPrintoutOverLines(t *testing.T) {
+	sdjwt := strings.Split(presentation, "~") // the credential, a disclosure, the key binding
+	jws := strings.Split(sdjwt[0], ".")       // header, payload, signature
+	disclosure := base64.RawURLEncoding.EncodeToString([]byte(`["salt","given_name","Erika"]`))
+	in := strings.Join([]string{
+		`{"level":"info","ts":"2026-12-15T19:00:00Z","msg":"verify presentation"}`,
+		jws[0] + ".",
+		jws[1] + "." + jws[2],
+		"~" + disclosure + "~",
+		sdjwt[2],        // the key binding: its own header, in the same printout
+		`{"level":"x",`, // starts like a record of the log and is none
+		`given_name: Erika`,
+		"",
+		`{"level"`, // a line that starts like a record and is none
+		`{"level":"info","ts":"2026-12-15T19:00:01Z","msg":"verified","token":"` + strings.Split(presentation, "~")[0] + `"}`,
+		`{"level":"info","ts":"2026-12-15T19:00:02Z","msg":"next request"}`,
+		"plain output after a record",
+		jws[0] + ".",
+		"cut off by the end of the stream: " + disclosure,
+	}, "\n")
+	var out bytes.Buffer
+	if err := Redact(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		`{"level":"info","ts":"2026-12-15T19:00:00Z","msg":"verify presentation"}`,
+		Notice, // the header
+		Notice, // the key binding, in the same printout
+		Notice, // the record that holds a JWS
+		`{"level":"info","ts":"2026-12-15T19:00:02Z","msg":"next request"}`,
+		"plain output after a record",
+		Notice,
+		"",
+	}, "\n")
+	if out.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", out.String(), want)
+	}
+	for _, leak := range []string{disclosure, "Erika", jws[1], jws[2]} {
+		if strings.Contains(out.String(), leak) {
+			t.Errorf("%q got through", leak)
+		}
+	}
+}
+
+// What ends a printout: a record of the log (its line ended by CRLF too), a line of Go's standard
+// log (net/http's panic, with microseconds too), of zap's own errors, and of the runtime (a panic,
+// a fatal error, a fault, a signal, the goroutine stacks). A printout right after a
+// printout gets its own Notice.
+func TestRedactPrintoutEnds(t *testing.T) {
+	sdjwt := strings.Split(presentation, "~")
+	jws := strings.Split(sdjwt[0], ".")
+	in := strings.Join([]string{
+		jws[0] + ".", jws[1], `{"level":"info","msg":"crlf"}` + "\r",
+		jws[0] + ".", jws[1], "2026/12/15 19:00:00 http: panic serving 10.0.0.1:5000: interface conversion",
+		"goroutine 7 [running]:",
+		jws[0] + ".", jws[1], "panic: runtime error",
+		jws[0] + ".", jws[1], "fatal error: all goroutines are asleep",
+		jws[0] + ".", jws[1], jws[0] + ".", jws[1], "goroutine 1 [chan receive]:",
+		jws[0] + ".", jws[1], "runtime: goroutine stack exceeds 1000000000-byte limit",
+		jws[0] + ".", jws[1], "SIGQUIT: quit",
+		jws[0] + ".", jws[1], "unexpected fault address 0x0",
+		jws[0] + ".", jws[1], "[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x0]",
+		jws[0] + ".", jws[1], "2026-12-15 19:00:00.123 +0000 UTC write error: broken pipe",
+		jws[0] + ".", jws[1], "2026/12/15 19:00:00.123456 a log line with microseconds",
+		"not of the signer's own: " + jws[1],
+	}, "\n")
+	var out bytes.Buffer
+	if err := Redact(strings.NewReader(in), &out); err != nil {
+		t.Fatal(err)
+	}
+	want := strings.Join([]string{
+		Notice, `{"level":"info","msg":"crlf"}` + "\r",
+		Notice, "2026/12/15 19:00:00 http: panic serving 10.0.0.1:5000: interface conversion",
+		"goroutine 7 [running]:",
+		Notice, "panic: runtime error",
+		Notice, "fatal error: all goroutines are asleep",
+		Notice, Notice, "goroutine 1 [chan receive]:",
+		Notice, "runtime: goroutine stack exceeds 1000000000-byte limit",
+		Notice, "SIGQUIT: quit",
+		Notice, "unexpected fault address 0x0",
+		Notice, "[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x0]",
+		Notice, "2026-12-15 19:00:00.123 +0000 UTC write error: broken pipe",
+		Notice, "2026/12/15 19:00:00.123456 a log line with microseconds",
+		"not of the signer's own: " + jws[1],
+	}, "\n")
+	if out.String() != want {
+		t.Errorf("got\n%s\nwant\n%s", out.String(), want)
 	}
 }
 
@@ -147,14 +247,14 @@ func TestRunAndInstall(t *testing.T) {
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v %s", err, out)
 	}
-	cmd := exec.Command(bin, "run", "--", "sh", "-c", `echo ok; echo "`+presentation+`"; echo "`+presentation+`" >&2; echo fine >&2; exit 3`)
+	cmd := exec.Command(bin, "run", "--", "sh", "-c", `echo ok; echo "`+presentation+`"; echo "`+presentation+`" >&2; echo '{"level":"info","msg":"fine"}' >&2; exit 3`)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
 	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 3 {
 		t.Fatalf("exit: %v", err)
 	}
-	if stdout.String() != "ok\n"+Notice+"\n" || stderr.String() != Notice+"\nfine\n" {
+	if stdout.String() != "ok\n"+Notice+"\n" || stderr.String() != Notice+"\n"+`{"level":"info","msg":"fine"}`+"\n" {
 		t.Fatalf("stdout %q stderr %q", stdout.String(), stderr.String())
 	}
 	if code := run([]string{"run", "--", "/no/such/program"}, &stdout, &stderr); code != 127 {

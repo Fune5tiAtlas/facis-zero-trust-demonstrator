@@ -133,8 +133,17 @@ cut short, or the `protected` member of one in JSON), or one base64-encoded agai
 up to twice, a run cut short included), with `[log-redact: a line carrying a JWS was removed]`. A
 JOSE member is a JOSE name followed by its colon after a `{`, the name written plainly, with JSON
 escapes (`\u0061lg`) or in another case (`ALG`); the object around it is not read, so a header of
-any length or depth, cut short or not valid JSON after the name, counts. Each line is judged in time
-linear in its length. Only such lines are replaced: a line without a JWS passes as it is. Its image is the demonstrator's own, built and signed with the release
+any length or depth, cut short or not valid JSON after the name, counts. What the signer prints
+over several lines goes whole (its presentation verification refuses whitespace, but its credential
+verification prints what it is given as is): after a replaced line that is not the signer's own,
+every line is dropped up to the next one that is, a record of its zap log (one JSON object a line,
+`{"level":…}`) or a line Go writes for it (its standard log, zap's own errors, and the runtime's
+panic, fatal error, fault, signal and goroutine lines); anything else it prints in between goes
+with it, and lines of such a printout before the one that holds the header pass. The `println` and
+the log are separate writes: a record written at the same moment, landing at a line break inside
+a printout, ends the drop there, and that printout's later lines without a header pass. Each line is
+judged in time linear in its length. Other lines pass as they are. Its image is the demonstrator's
+own, built and signed with the release
 (`deployment/docker/log-redact`); `images.logRedact.digest` is the digest the release lists for it.
 The sd-jwt-service logs counts and its error messages, not the presentation, and runs without the
 redactor. The plain signer does not act on SIGTERM; it is killed at the end of the pod's grace

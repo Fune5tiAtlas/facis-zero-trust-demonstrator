@@ -1,8 +1,12 @@
 // Command log-redact runs a third-party program whose logs would carry credentials, and passes its
 // stdout and stderr on line by line with every line that holds a JWS (a credential, a presentation
 // or a key-binding JWT: its protected header), as it is or base64-encoded again (up to twice),
-// replaced by a fixed notice. It is for the OCM W-Stack signer 2.3.9, whose presentation verification prints each presentation it verifies to stderr; the
-// signer's image has no shell, so the wallet chart copies this binary into the pod first.
+// replaced by a fixed notice; after such a line that is not the program's own, the lines after it
+// are dropped up to the next line of the program's own (a record of its zap log, one JSON object a
+// line, or a line of Go's log or runtime): what was printed over several lines goes whole. It is for
+// the OCM W-Stack signer 2.3.9, whose presentation and credential verification print each
+// presentation or credential they verify to stderr; the signer's image has no shell, so the wallet
+// chart copies this binary into the pod first.
 //
 //	log-redact install PATH      copy this binary to PATH (an emptyDir the program's container mounts),
 //	                             replacing what is there, so that an init container may run again
@@ -274,22 +278,54 @@ func runProgram(program string, args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
+// goLine is the start of a line Go itself writes for the program: its standard log (net/http's
+// "http: panic serving", the date and time first, microseconds or not), zap's own errors (a time as
+// time.Time prints it first), and the runtime's: a panic, a fatal error, a fault or a signal, and
+// the goroutine stacks after them.
+var goLine = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? |` +
+	`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? [+-]\d{4} |` +
+	`panic: |fatal error: |runtime: |unexpected fault address |SIG[A-Z0-9]+: |\[signal |goroutine \d+ \[)`)
+
+// record says whether line starts something of the program's own, not the rest of a printout: a
+// record of its log (zap's production encoder writes each as one JSON object on one line, starting
+// with its level, {"level":...}, newlines in values escaped), or a line of Go's (goLine).
+func record(line []byte) bool {
+	line = bytes.TrimRight(line, "\r\n")
+	return (bytes.HasPrefix(line, []byte(`{"level":`)) && json.Valid(line)) || goLine.Match(line)
+}
+
 // Redact copies r to w line by line, replacing each line that holds a compact JWS with Notice. A
-// last line without a newline is judged and written too.
+// line that holds one and is not the program's own (record: the credential or presentation its
+// println prints) may be the first of several, if what was printed holds newlines: the lines after
+// it are dropped too, up to the next line of the program's own, which ends it; lines before it are
+// not. Each line that holds a JWS gets its Notice. A last line without a newline is judged and
+// written too.
 func Redact(r io.Reader, w io.Writer) error {
 	br := bufio.NewReaderSize(r, 64<<10)
+	dropping := false // in a printout that held a JWS, up to the next line of the program's own
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if holdsJWS(line, 2) {
-				nl := ""
-				if line[len(line)-1] == '\n' {
-					nl = "\n"
-				}
-				line = []byte(Notice + nl)
+			nl := ""
+			if line[len(line)-1] == '\n' {
+				nl = "\n"
 			}
-			if _, werr := w.Write(line); werr != nil {
-				return werr
+			rec := record(line)
+			var out []byte
+			switch {
+			case holdsJWS(line, 2):
+				out = []byte(Notice + nl)
+				dropping = !rec
+			case dropping && !rec:
+				// The rest of the printout: dropped.
+			default:
+				dropping = false
+				out = line
+			}
+			if len(out) > 0 {
+				if _, werr := w.Write(out); werr != nil {
+					return werr
+				}
 			}
 		}
 		if err == io.EOF {

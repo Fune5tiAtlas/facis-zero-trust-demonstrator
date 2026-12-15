@@ -119,13 +119,18 @@ depend on the W-Stack: with the signer down every presentation the policy verifi
 The signer prints every presentation it verifies; the wallet chart runs it under the log redactor
 (`cmd/log-redact`), which drops every line holding a JWS protected header (a JSON object with a
 JOSE member such as `alg`, its name written plainly, with JSON escapes such as `\u0061lg` or in
-another case; the object of any length or depth, cut short or not valid JSON after the name), as it is or
-base64-encoded again up to twice, wherever it starts in the line. A line that holds a presentation's claims without its header (the signer printing the
-decoded payload, or base64 wrapped over several lines past the first) would pass. The sd-jwt-service logs counts and its
-error messages, not the presentation. The signer's port also serves signing with the wallet's key:
-it is declared as plain TCP (`appProtocol: tcp`, for the publisher's Host header), so the signer's
-sidecar cannot match a request's method or path, and the verification service, once admitted, can
-reach all of it.
+another case; the object of any length or depth, cut short or not valid JSON after the name), as
+it is or base64-encoded again up to twice, wherever it starts in the line, and, after such a line
+that is not the signer's own, every line up to the next one that is (a record of its zap log, or a
+line of Go's log or runtime): what the signer prints over several lines goes whole. Its presentation
+verification, which this service calls, refuses whitespace, so a presentation is printed on one
+line. A line that holds claims without a header, before the header's line or after a line of the
+signer's own (the signer printing a decoded payload alone, or a record of its log written at the
+same moment and landing at a line break inside a printout), would pass. The sd-jwt-service logs
+counts and its error messages, not the presentation. The signer's port also serves signing with
+the wallet's key: it is declared as plain TCP (`appProtocol: tcp`, for the publisher's Host
+header), so the signer's sidecar cannot match a request's method or path, and the verification
+service, once admitted, can reach all of it.
 
 ## Refusals
 
