@@ -6,8 +6,8 @@
 # and its kind, at both layers (a NetworkPolicy of the umbrella and an AuthorizationPolicy of
 # zone-policy); a dns rule passes; the clean renderings and the committed zone files pass, the
 # demonstrator cluster's ambient render with every owner none; an owner other than the one the render's
-# mesh mode allows for its row fails (sidecar under ambient, none on a sidecar row under sidecar). Every
-# input is written to a temporary directory.
+# mesh mode allows for its row fails (sidecar under ambient, none on a sidecar row under sidecar), and
+# without a mode the owner may be sidecar or none. Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -228,7 +228,10 @@ expect "a pair rule of zone-policy that records sidecar fails under mesh.mode am
   "AuthorizationPolicy ztd-mgmt/allow-pdp-adapter-to-tsa: allow-matrix policy of pdp-adapter-to-tsa names the L7 owner 'sidecar', not 'none'" \
   --manifest planted --mode ambient "$work/mode/ambient-pair-sidecar.yaml"
 expect "an unknown mode is refused" 2 'usage:' --manifest planted --mode waypoint "$work/ztd.yaml"
-expect "a manifest without a mode is refused" 2 'usage:' --manifest planted "$work/ztd.yaml"
+expect "a manifest without a mode admits an owner of sidecar or none" 0 \
+  'allow-pdp-adapter-to-tsa-ingress \(pdp-adapter-to-tsa\): none' \
+  --manifest planted "$work/mode/sidecar-none.yaml"
+expect "a mode without a file is refused" 2 'usage:' --manifest planted --mode sidecar
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"

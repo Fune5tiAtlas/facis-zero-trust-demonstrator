@@ -345,6 +345,11 @@ sys.exit(1 if bad else 0)
 PY
 }
 
+# verdict <scan output>: the end of a passing line - "no address but the declared ones" when a declared
+# opening (DECLARED) was read, "no undeclared address" otherwise.
+verdict() {
+  if grep -q '^DECLARED' <<<"$1"; then echo "no address but the declared ones"; else echo "no undeclared address"; fi
+}
 edge_hops=
 if [ "${1:-}" = --edge-manifest ]; then shift; set -- --manifest "$@"; edge_hops=1; fi
 if [ "${1:-}" = --manifest ]; then
@@ -370,7 +375,7 @@ if [ "${1:-}" = --manifest ]; then
   fi
   out=$(EDGE_HOPS=$edge_hops scan "$label" "$facts" "$@"); rc=$?
   grep -E '^(FAIL|DECLARED|EDGE)' <<<"$out"
-  [ $rc -eq 0 ] && echo "$label: $(tail -1 <<<"$out"), no address$(grep -q '^DECLARED' <<<"$out" && echo ' but the declared ones')"
+  [ $rc -eq 0 ] && echo "$label: $(tail -1 <<<"$out"), $(verdict "$out")"
   exit $rc
 fi
 case ${1:-} in -*) echo "unknown option: $1" >&2; exit 2;; esac
@@ -389,7 +394,7 @@ for zone in "${zones[@]}"; do
   out=$(EDGE_HOPS= scan "$label" "$render_values" "${render_files[@]}"); rc=$?
   grep -E '^(FAIL|DECLARED|EDGE)' <<<"$out"
   if [ $rc -eq 0 ]; then
-    echo "$label (mesh.mode $render_mode${render_overlay:+, with ${render_overlay#"$root"/}}): $(tail -1 <<<"$out") rendered by $render_releases, no address$(grep -q '^DECLARED' <<<"$out" && echo ' but the declared ones')"
+    echo "$label (mesh.mode $render_mode${render_overlay:+, with ${render_overlay#"$root"/}}): $(tail -1 <<<"$out") rendered by $render_releases, $(verdict "$out")"
   else
     failures=$((failures + 1))
   fi

@@ -36,9 +36,10 @@
 #
 #   scripts/ci/check-policy-l7-owner.sh [zone-file...]
 #       the zone files given, or by default the shipped ones and the CI zone file
-#   scripts/ci/check-policy-l7-owner.sh --manifest <label> --mode sidecar|ambient|none <rendered-file>...
+#   scripts/ci/check-policy-l7-owner.sh --manifest <label> [--mode sidecar|ambient|none] <rendered-file>...
 #       check rendered manifests as they stand, rendered in that mesh mode, named <label> in the report
-#       (the test uses it); without zone facts, under sidecar only workloads-to-dns may record none
+#       (the test uses it); without zone facts, under sidecar only workloads-to-dns may record none, and
+#       without --mode every policy may record sidecar or none
 #
 # Exit status: 0 when no Cilium object sends traffic to Cilium's L7 proxy and every allow-matrix policy
 # names its owner,
@@ -168,10 +169,14 @@ report() {
 }
 
 if [ "${1:-}" = --manifest ]; then
-  usage="usage: $0 --manifest <label> --mode sidecar|ambient|none <rendered-file>..."
-  if [ $# -lt 5 ] || [ "$3" != --mode ]; then echo "$usage" >&2; exit 2; fi
-  case $4 in sidecar|ambient|none) ;; *) echo "$usage" >&2; exit 2;; esac
-  label=$2; mode=$4; shift 4
+  usage="usage: $0 --manifest <label> [--mode sidecar|ambient|none] <rendered-file>..."
+  [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
+  label=$2; mode=""; shift 2
+  if [ "$1" = --mode ]; then
+    [ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
+    case $2 in sidecar|ambient|none) mode=$2 ;; *) echo "$usage" >&2; exit 2;; esac
+    shift 2
+  fi
   report "$label" "" "$mode" - "$@"
   exit $?
 fi
