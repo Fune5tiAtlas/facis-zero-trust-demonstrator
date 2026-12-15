@@ -91,7 +91,16 @@ case "$*" in
     [ -z "${FAKE_SWAP_FROM:-}" ] || cp "$FAKE_SWAP_FROM" "$FAKE_SWAP_TO"
     cat "$FAKE/pods.json"; exit ;;
   "get deployments,statefulsets,daemonsets -A -o json") cat "$FAKE/workloads.json"; exit ;;
-  "get replicasets,jobs -A -o json") cat "$FAKE/owners.json"; exit ;;
+  "get deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs -A -o json")
+    # The objects of owners.json, and, unless owners.exact says otherwise, one of each controller the
+    # pods and those objects name that is not there, with the UID uid:<namespace>/<kind>/<name>.
+    [ ! -f "$FAKE/owners.exact" ] || { cat "$FAKE/owners.json"; exit; }
+    jq --slurpfile pods "$FAKE/pods.json" '.items as $have |
+      [($pods[0].items + $have)[] | .metadata.namespace as $ns | (.metadata.ownerReferences // [])[] | select(.controller == true) |
+        {ns: $ns, kind, name}] | unique |
+      map(select(.kind | IN("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob")) | . as $r |
+        select(any($have[]; .kind == $r.kind and .metadata.namespace == $r.ns and .metadata.name == $r.name) | not) |
+        {kind, metadata: {namespace: .ns, name, uid: "uid:\(.ns)/\(.kind)/\(.name)"}}) | {items: ($have + .)}' "$FAKE/owners.json"; exit ;;
   "version --client -o json") echo '{"clientVersion":{"gitVersion":"v0.0.0-stand-in"}}'; exit ;;
 esac
 if [ "$1" = -n ] && [ "$3" = port-forward ]; then
@@ -142,7 +151,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -subj /CN=localhost -days 1 \
 D1=$(digest 1) D2=$(digest 2) D3=$(digest 3) G=$(digest 4) T=$(digest 5) K1=$(digest a) K2=$(digest b) K3=$(digest c) KX=$(digest d)
 Q=$(digest f) X=$(digest 9) R=$(digest 8) S=$(digest 7) U=$(digest 6) V=$(digest e) E=$(digest 0)
 w() { printf 'sha256:%062d%s' 0 "$1"; }
-W01=$(w 01) W02=$(w 02) W03=$(w 03) W04=$(w 04) W05=$(w 05) W06=$(w 06)
+W01=$(w 01) W02=$(w 02) W03=$(w 03) W04=$(w 04) W05=$(w 05) W06=$(w 06) W07=$(w 07) W08=$(w 08) W09=$(w 09) W10=$(w 10)
 manifest() { # dir tag images-json [publicKey]
   mkdir -p "$1"
   jq -n --arg tag "$2" --argjson images "$3" --arg key "${4:-}" \
@@ -179,9 +188,20 @@ echo "pins nothing" >"$work/known/README.md"
 # that is missing, ztd-train and ztd-m3 listed, ztd-m3 with its own proxy).
 tree() { # dir: an uncommitted copy
   mkdir -p "$1/scripts/verify-zone-dependencies" "$1/scripts/tools" "$1/deployment"
-  cp "$here/check.sh" "$here/yaml-images.py" "$here/image-aliases" "$1/scripts/verify-zone-dependencies/"
+  cp "$here/check.sh" "$here/yaml-images.py" "$here/image-aliases" "$here/chart-images" "$1/scripts/verify-zone-dependencies/"
+  mkdir -p "$1/scripts/argocd"
+  cp -R "$here/../install-zone" "$here/../install-token-path" "$1/scripts/"
+  cp "$here/../argocd/install.sh" "$1/scripts/argocd/"
   cp -R "$here/zones" "$1/scripts/verify-zone-dependencies/"
   cp "$here/../tools/pins.env" "$1/scripts/tools/"
+  # pins.env images: one an installer names only in a comment, one only a test of the installer uses
+  # (neither installed), one exported and one on a line with a # inside a string (both installed).
+  printf '\nFIXTURE_COMMENTED_IMAGE=docker.io/library/fixture-a:1@%s\nFIXTURE_TESTED_IMAGE=docker.io/library/fixture-b:1@%s\nexport FIXTURE_USED_IMAGE=docker.io/library/fixture-c:1@%s\n  FIXTURE_HASH_IMAGE=docker.io/library/fixture-d:1@%s\n' \
+    "$W07" "$W08" "$W09" "$W10" >>"$1/scripts/tools/pins.env"
+  printf '  # FIXTURE_COMMENTED_IMAGE, named in a comment\n: "$FIXTURE_USED_IMAGE"\necho "step #2"; : "$FIXTURE_HASH_IMAGE"\n' >>"$1/scripts/install-zone/install.sh"
+  echo ': "$FIXTURE_TESTED_IMAGE"' >>"$1/scripts/install-zone/tcr_test.sh"
+  # A chart-images entry for a container its chart names itself: not taken.
+  printf 'tcr tcr connector\n' >>"$1/scripts/verify-zone-dependencies/chart-images"
   cp -R "$here/../../deployment/helm" "$1/deployment/"
   mkdir -p "$1/docs/contracts"; cp -R "$here/../../docs/contracts/keys" "$1/docs/contracts/"
   printf '%s\n' "docker.io/library/postgres:16@$Q" "docker.io/library/busybox:1@$Q" "docker.io/envoyproxy/envoy:v1@$Q" \
@@ -207,17 +227,22 @@ tree "$work/repo"; git -C "$work/repo" init -q; commit "$work/repo"
 check=$work/repo/scripts/verify-zone-dependencies/check.sh
 
 # ---- the zones ----------------------------------------------------------------------------------
-# [NS=namespace] [OWNER=Kind/name [HASH=pod-template-hash]] pod NAME RELEASE PHASE IMAGE IMAGE_ID PROBE
+# [NS=namespace] [OWNER=Kind/name [HASH=pod-template-hash] [OUID=uid] [OAPI=apiVersion]] pod NAME RELEASE PHASE IMAGE IMAGE_ID PROBE
 # [INIT_CONTAINERS] [PORTS] [READY]: one pod, in namespace ztd unless NS says, with no instance label
 # when RELEASE is empty, controlled by OWNER when set; the container is ready by the kubelet when it runs an image in a
-# running pod, unless READY says. An init container's status takes its image (or its "x-id") as its
+# running pod, unless READY says. The controller's UID is uid:<namespace>/<Kind>/<name> unless OUID
+# says. An init container's status takes its image (or its "x-id") as its
 # imageID and, with restartPolicy Always, is ready in a running pod unless its "x-ready" says.
 pod() {
   jq -n --arg ns "${NS:-ztd}" --arg n "$1" --arg r "$2" --arg phase "$3" --arg image "$4" --arg id "$5" --argjson probe "$6" \
-    --argjson init "${7:-[]}" --argjson ports "${8:-[]}" --arg ready "${9:-}" --arg owner "${OWNER:-}" --arg hash "${HASH:-}" '
+    --argjson init "${7:-[]}" --argjson ports "${8:-[]}" --arg ready "${9:-}" --arg owner "${OWNER:-}" --arg hash "${HASH:-}" --arg ouid "${OUID:-}" --arg oapi "${OAPI:-}" '
     {metadata: ({namespace: $ns, name: $n,
                  labels: ((if $r == "" then {} else {"app.kubernetes.io/instance": $r} end) + (if $hash == "" then {} else {"pod-template-hash": $hash} end))}
-                + (if $owner == "" then {} else {ownerReferences: [{kind: ($owner | split("/")[0]), name: ($owner | split("/")[1]), controller: true}]} end)),
+                + (if $owner == "" then {} else {ownerReferences: [{kind: ($owner | split("/")[0]), name: ($owner | split("/")[1]), controller: true,
+                                                                    uid: (if $ouid == "" then "uid:\($ns)/\($owner)" else $ouid end),
+                                                                    apiVersion: (if $oapi != "" then $oapi elif ($owner | test("^(Cron)?Job/")) then "batch/v1"
+                                                                                 elif ($owner | test("^(Deployment|StatefulSet|DaemonSet|ReplicaSet)/")) then "apps/v1"
+                                                                                 else "example.io/v1" end)}]} end)),
      spec: {initContainers: $init,
             containers: [{name: "app", image: $image, ports: $ports} + (if $probe == null then {} else {readinessProbe: {httpGet: $probe}} end)]},
      status: ({phase: $phase,
@@ -259,23 +284,32 @@ zone() { # dir: an empty zone, UID uid-1, with the namespaces ztd (data plane), 
   echo '{"items":[]}' >"$1/owners.json"
   echo '[]' >"$1/helm.json"
 }
-owns() { # zone namespace Kind/name OwnerKind/name: the API's controller of a ReplicaSet or Job
-  jq --arg ns "$2" --arg o "$3" --arg c "$4" '.items += [{kind: ($o | split("/")[0]), metadata: {namespace: $ns, name: ($o | split("/")[1]),
-    ownerReferences: [{kind: ($c | split("/")[0]), name: ($c | split("/")[1]), controller: true}]}}]' "$1/owners.json" >"$1/owners.json.new"
+owns() { # [UID_OF=uid] [CUID=uid] zone namespace Kind/name OwnerKind/name: the API's controller of a
+  # ReplicaSet or Job; the UIDs uid:<namespace>/<Kind>/<name> unless UID_OF and CUID say
+  jq --arg ns "$2" --arg o "$3" --arg c "$4" --arg uid "${UID_OF:-}" --arg cuid "${CUID:-}" '.items += [{kind: ($o | split("/")[0]),
+    metadata: {namespace: $ns, name: ($o | split("/")[1]), uid: (if $uid == "" then "uid:\($ns)/\($o)" else $uid end),
+    ownerReferences: [{kind: ($c | split("/")[0]), name: ($c | split("/")[1]), controller: true,
+                       uid: (if $cuid == "" then "uid:\($ns)/\($c)" else $cuid end)}]}}]' "$1/owners.json" >"$1/owners.json.new"
   mv "$1/owners.json.new" "$1/owners.json"
 }
 pods() { jq -s '{items: .}' >"$1/pods.json"; }
 named() { jq --arg c "$1" '.spec.containers[0].name = $c | .status.containerStatuses[0].name = $c'; } # pod json: its container's name
-declares() { # [AS=hooks|renders] zone namespace release kind workload container image [container image]...: what helm
-  # get manifest prints (helm get hooks, or the chart's render, with AS)
+declares() { # [AS=hooks|renders] [OBJNS=namespace] zone namespace release kind workload container image [container
+  # image]...: what helm get manifest prints (helm get hooks, or the chart's render, with AS) for a release
+  # of that namespace, the workload in OBJNS when set; a container named init:NAME or sidecar:NAME is an
+  # init container (a sidecar with restartPolicy Always)
   local zone=$1 ns=$2 rel=$3 kind=$4 wl=$5 as=${AS:-manifests}; shift 5
   mkdir -p "$zone/$as"
   { echo "---"; echo "# Source: chart/templates/x.yaml"
-    jq -n --arg k "$kind" --arg w "$wl" --args '[$ARGS.positional | range(0; length; 2) as $i | {name: .[$i], image: .[$i + 1]}] as $c |
-      {apiVersion: "apps/v1", kind: $k, metadata: {name: $w}} +
-      (if $k == "Pod" then {spec: {containers: $c}}
-       elif $k == "CronJob" then {spec: {jobTemplate: {spec: {template: {spec: {containers: $c}}}}}}
-       else {spec: {template: {spec: {containers: $c}}}} end)' "$@"
+    jq -n --arg k "$kind" --arg w "$wl" --arg objns "${OBJNS:-}" --args '
+      [$ARGS.positional | range(0; length; 2) as $i | {name: .[$i], image: .[$i + 1]}] as $all |
+      [$all[] | select(.name | test("^(init|sidecar):")) |
+        {name: (.name | sub("^[a-z]+:"; "")), image} + (if .name | startswith("sidecar:") then {restartPolicy: "Always"} else {} end)] as $init |
+      ({containers: [$all[] | select(.name | test("^(init|sidecar):") | not)]} + (if $init == [] then {} else {initContainers: $init} end)) as $spec |
+      {apiVersion: "apps/v1", kind: $k, metadata: ({name: $w} + (if $objns == "" then {} else {namespace: $objns} end))} +
+      (if $k == "Pod" then {spec: $spec}
+       elif $k == "CronJob" then {spec: {jobTemplate: {spec: {template: {spec: $spec}}}}}
+       else {spec: {template: {spec: $spec}}} end)' "$@"
   } >>"$zone/$as/$ns.$rel.yaml"
 }
 deployment() { # [NS=namespace] name replicas ready image
@@ -351,7 +385,7 @@ AS=renders declares "$good" ztd ztd-guard Deployment ztd-guard envoy "$repo/envo
 declares "$good" ztd ztd-app Deployment ztd-app app "$repo/participant@$D2"
 AS=renders declares "$good" ztd ztd-app Deployment ztd-app app "$repo/participant@$D2"
 declares "$good" ztd ztd-tenant Deployment ztd-tenant data "docker.io/envoyproxy/envoy:v1@$Q"
-declares "$good" ztd ztd-tsa-policy StatefulSet ztd-tsa-policy tsa "$repo/tsa-policy@$TSAP" nats "$repo/nats@$NATS"
+declares "$good" ztd ztd-tsa-policy StatefulSet ztd-tsa-policy tsa "$repo/tsa-policy@$TSAP" sidecar:nats "$repo/nats@$NATS"
 body "$good" p-conn 8080 200 /readyz http '{"ready":true,"checks":{"database":"ok","openbao":true}}'
 body "$good" p-part 8085 200 /health http 'OK'
 body "$good" p-ts 8443 200 /healthz https '{"ready":true,"down":[]}'
@@ -696,8 +730,8 @@ expect "a ReplicaSet's Deployment is the API's, with no pod-template-hash label"
 expect "an Istio container on another proxy than expected fails" has "$o/cases.md" "FAIL  2a ztd/q-istio/istio-proxy: runs library/busybox:1@$Q, not the proxy image the Istio injector is expected to put there in ztd (istio/proxyv2@$P)"
 expect "a running pod without a container its release declares fails" has "$o/cases.md" "FAIL  2a ztd/q-two: release ztd-two declares the container helper in Deployment ztd-two, and this running pod has none"
 expect "  its declared container passes" has "$o/cases.md" "PASS  2a ztd/q-two/app: tcr@555555555555 is the v9.9.9-rc.5 image"
-expect "values that put another image of the release where the chart names its own fail" has "$o/cases.md" "FAIL  2a ztd/q-values/tcr: runs connector, not the image the chart deployment/helm/tcr names for it (tcr)"
-expect "a release image where the chart names the Envoy mirror, not the image image-aliases accepts there, fails" has "$o/cases.md" "FAIL  2a ztd/q-guard/envoy: runs participant, not the image the chart deployment/helm/guard names for it (envoy, or in its place envoy-runtime, scripts/verify-zone-dependencies/image-aliases)"
+expect "values that put another image of the release where the chart names its own fail" has "$o/cases.md" "FAIL  2a ztd/q-values/tcr: runs connector, not the image expected there for deployment/helm/tcr (tcr)"
+expect "a release image where the chart names the Envoy mirror, not the image image-aliases accepts there, fails" has "$o/cases.md" "FAIL  2a ztd/q-guard/envoy: runs participant, not the image expected there for deployment/helm/guard (envoy, or in its place envoy-runtime, scripts/verify-zone-dependencies/image-aliases)"
 expect "  with no INFO" lacks "$o/cases.md" "INFO  2a ztd/q-guard/envoy"
 expect "where the chart names no image, an image that fails" has "$o/cases.md" "FAIL  2a ztd/q-app/app: participant@111111111111 is neither the v9.9.9-rc.5 image"
 expect "  is not also an INFO" lacks "$o/cases.md" "INFO  2a ztd/q-app/app"
@@ -822,8 +856,178 @@ jq -n '[{namespace: "ztd", name: "ztd-tcr", chart: "tcr-0.1.0", status: "deploye
         {namespace: "ztd-train", name: "ztd-tcr", chart: "tcr-0.1.0", status: "deployed", revision: 1}]' >"$realz/helm.json"
 run "$realz" out-realz --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train
 o=$work/out-realz
-expect "the real chart's render: values that swap its image fail" has "$o/cases.md" "FAIL  2a ztd/p-real/tcr: runs connector, not the image the chart deployment/helm/tcr names for it (tcr)"
+expect "the real chart's render: values that swap its image fail" has "$o/cases.md" "FAIL  2a ztd/p-real/tcr: runs connector, not the image expected there for deployment/helm/tcr (tcr)"
 expect "  its own image at the release's digest passes" has "$o/cases.md" "PASS  2a ztd-train/p-real2/tcr: tcr@555555555555 is the v9.9.9-rc.5 image"
+
+# ---- the fourth review --------------------------------------------------------------------------
+# A release in the management plane with its workload in ztd (the wallet's edge); the TSA chart
+# rendered by the real helm with upstream NATS in its values; pins.env images that no installer
+# installs; the Keycloak chart in modes adopt and new; Istio's containers in the wrong place; a
+# native sidecar run once; controllers whose UID does not match; a container the chart renders on a
+# demonstrator image and the release runs on another.
+four=$work/four
+zone "$four"
+mkdir -p "$four/values" "$four/manifests" "$four/renders"
+pin_of() { sed -nE "s/^$1=.*@(sha256:[0-9a-f]{64}).*/\1/p" "$here/../tools/pins.env"; }
+OPA=$(pin_of OPA_IMAGE) GK=$(pin_of GATEKEEPER_IMAGE)
+KC=$(python3 "$here/yaml-images.py" value "$here/../../deployment/helm/facis-ztd-keycloak/values.yaml" keycloak image); KCD=${KC##*@}
+[[ "$OPA" == sha256:* ]] && [[ "$GK" == sha256:* ]] && [[ "$KC" == *@sha256:* ]] \
+  || { echo "check_test: pins.env pins no OPA or Gatekeeper image, or the Keycloak chart no image" >&2; exit 64; }
+proxy_init=$(python3 "$here/yaml-images.py" istio "$here/../../deployment/helm/values/istiod.yaml" | jq -r .proxyInit)
+# The TSA chart, rendered with its CI values and upstream NATS: at another digest in ztd, at the
+# chart's own in ztd-train.
+for ns in ztd ztd-train; do
+  d=$Q; [ "$ns" = ztd ] || d=$NATS
+  python3 -c 'import sys, yaml; v = yaml.safe_load(open(sys.argv[1])); v["images"]["nats"] = {"repository": "docker.io/library/nats", "digest": sys.argv[2]}
+print(yaml.safe_dump(v))' "$here/../../deployment/helm/tsa-policy/ci/values.yaml" "$d" >"$four/values/$ns.ztd-tsa.yaml"
+  "$real_helm" template ztd-tsa "$here/../../deployment/helm/tsa-policy" --namespace "$ns" -f "$four/values/$ns.ztd-tsa.yaml" >"$four/manifests/$ns.ztd-tsa.yaml"
+  touch "$four/renders/$ns.ztd-tsa.real"
+  owns "$four" "$ns" ReplicaSet/tsa-policy-engine-1 Deployment/tsa-policy-engine
+done
+echo "deployment: {mode: adopt}" >"$four/values/ztd.ztd-kc.yaml"; touch "$four/renders/ztd.ztd-kc.fail"
+echo "deployment: {mode: new}" >"$four/values/ztd.ztd-kcn.yaml"; touch "$four/renders/ztd.ztd-kcn.fail"
+echo "deployment: {mode: adopt}" >"$four/values/ztd.ztd-adoptx.yaml"; touch "$four/renders/ztd.ztd-adoptx.fail"
+echo "deployment: {mode: new}" >"$four/values/ztd.ztd-kcp.yaml"
+declares "$four" ztd ztd-kc Deployment keycloak keycloak "$KC"
+declares "$four" ztd ztd-kcp StatefulSet kc-postgres postgres "docker.io/library/postgres:16@$Q"
+declares "$four" ztd ztd-kcp StatefulSet kc-mysql postgres "docker.io/library/mysql:8@$Q"
+OBJNS=ztd declares "$four" ztd-mgmt ztd-edge Deployment ztd-edge envoy "docker.io/library/nginx:1@$Q"
+OBJNS=ztd AS=renders declares "$four" ztd-mgmt ztd-edge Deployment ztd-edge envoy "$repo/envoy@$Q"
+OBJNS=ztd declares "$four" ztd-mgmt ztd-edge Deployment ztd-edge2 envoy "$repo/envoy-runtime@$E"
+OBJNS=ztd AS=renders declares "$four" ztd-mgmt ztd-edge Deployment ztd-edge2 envoy "$repo/envoy@$E"
+# Its chart renders no ztd-edge3; a release of the same name in another namespace renders one, and
+# that render is not this release's.
+OBJNS=ztd declares "$four" ztd-mgmt ztd-edge Deployment ztd-edge3 envoy "docker.io/library/nginx:1@$Q"
+echo "x: 1" >"$four/values/ztd-train.ztd-edge.yaml"
+OBJNS=ztd-train declares "$four" ztd-train ztd-edge Deployment ztd-edge-other envoy "$repo/envoy@$E"
+OBJNS=ztd AS=renders declares "$four" ztd-train ztd-edge Deployment ztd-edge3 envoy "$repo/envoy@$E"
+declares "$four" ztd ztd-sc Deployment ztd-sc app "$repo/connector@$D1" sidecar:side "$repo/participant@$D2"
+AS=renders declares "$four" ztd ztd-sc Deployment ztd-sc app "$repo/tcr@$T" sidecar:side "$repo/participant@$D2"
+declares "$four" ztd ztd-sc Deployment ztd-sc2 app "$repo/connector@$D1" init:side2 "$repo/participant@$D2"
+AS=renders declares "$four" ztd ztd-sc Deployment ztd-sc2 app "$repo/tcr@$T" sidecar:side2 "$repo/participant@$D2"
+declares "$four" ztd ztd-r Deployment ztd-r tcr "docker.io/library/busybox:1@$Q"
+AS=renders declares "$four" ztd ztd-r Deployment ztd-r tcr "$repo/tcr@$T"
+owns "$four" ztd ReplicaSet/ztd-edge-1 Deployment/ztd-edge
+owns "$four" ztd ReplicaSet/ztd-edge2-1 Deployment/ztd-edge2
+owns "$four" ztd ReplicaSet/ztd-edge3-1 Deployment/ztd-edge3
+owns "$four" ztd ReplicaSet/ztd-sc-1 Deployment/ztd-sc
+owns "$four" ztd ReplicaSet/ztd-sc2-1 Deployment/ztd-sc2
+owns "$four" ztd ReplicaSet/ztd-r-1 Deployment/ztd-r
+CUID=uid:forged owns "$four" ztd ReplicaSet/ztd-h2-1 Deployment/ztd-h2
+owns "$four" ztd ReplicaSet/ztd-h4-1 Rollout/ztd-h4
+UID_OF=uid:h5 owns "$four" ztd Job/ztd-h5 CronJob/ztd-h5c
+tsa_pod() { # pod nats-image
+  OWNER=ReplicaSet/tsa-policy-engine-1 pod "$1" "" Running "$repo/tsa-policy@$TSAP" "$repo/tsa-policy@$TSAP" null \
+    "[{\"name\":\"nats\",\"image\":\"$2\",\"restartPolicy\":\"Always\"}]" | named tsa
+}
+{
+  OWNER=ReplicaSet/ztd-edge-1 pod a-edge "" Running "docker.io/library/nginx:1@$Q" "docker.io/library/nginx@$Q" null | named envoy
+  OWNER=ReplicaSet/ztd-edge2-1 pod a-edge2 "" Running "$repo/envoy-runtime@$E" "$repo/envoy-runtime@$E" null | named envoy
+  OWNER=ReplicaSet/ztd-edge3-1 pod a-edge3 "" Running "docker.io/library/nginx:1@$Q" "docker.io/library/nginx@$Q" null | named envoy
+  tsa_pod b-tsa "docker.io/library/nats@$Q"
+  NS=ztd-train tsa_pod b-tsa2 "docker.io/library/nats@$NATS"
+  pod c-opa "" Running "docker.io/openpolicyagent/opa:0.58.0-static@$OPA" "docker.io/openpolicyagent/opa@$OPA" null
+  pod c-gk "" Running "openpolicyagent/gatekeeper:v3.23.1@$GK" "openpolicyagent/gatekeeper@$GK" null
+  pod c-fixa "" Running "docker.io/library/fixture-a:1@$W07" "docker.io/library/fixture-a@$W07" null
+  pod c-fixb "" Running "docker.io/library/fixture-b:1@$W08" "docker.io/library/fixture-b@$W08" null
+  pod c-fixc "" Running "docker.io/library/fixture-c:1@$W09" "docker.io/library/fixture-c@$W09" null
+  pod c-fixd "" Running "docker.io/library/fixture-d:1@$W10" "docker.io/library/fixture-d@$W10" null
+  OWNER=ReplicaSet/ztd-r-1 pod j-empty "" Running "$repo/connector@$D1" "$repo/connector@$D1" null | named tcr \
+    | jq '.metadata.labels["app.kubernetes.io/instance"] = ""'
+  OWNER=Deployment/keycloak pod d-kc "" Running "$KC" "quay.io/keycloak/keycloak@${KC##*@}" null | named keycloak
+  OWNER=Deployment/keycloak pod d-kc2 "" Running "quay.io/keycloak/keycloak:26@$Q" "quay.io/keycloak/keycloak@$Q" null | named keycloak
+  OWNER=StatefulSet/kc-postgres pod e-pg "" Running "docker.io/library/postgres:16@$Q" "docker.io/library/postgres@$Q" null | named postgres
+  OWNER=StatefulSet/kc-mysql pod e-my "" Running "docker.io/library/mysql:8@$Q" "docker.io/library/mysql@$Q" null | named postgres
+  OWNER=ReplicaSet/ztd-sc-1 pod f-val "" Running "$repo/connector@$D1" "$repo/connector@$D1" null \
+    "[{\"name\":\"side\",\"image\":\"$repo/participant@$D2\",\"restartPolicy\":\"Always\"},{\"name\":\"istio-validation\",\"image\":\"$proxy_init\"}]" \
+    | jq --arg image "$proxy_init" '.spec.containers += [{name: "istio-proxy", image: $image}]
+        | .status.containerStatuses += [{name: "istio-proxy", imageID: $image, ready: true}]'
+  OWNER=ReplicaSet/ztd-sc-1 pod f-main "" Running "$repo/connector@$D1" "$repo/connector@$D1" null \
+    "[{\"name\":\"side\",\"image\":\"$repo/participant@$D2\",\"restartPolicy\":\"Always\"}]" \
+    | jq --arg image "$proxy_init" '.spec.containers += [{name: "istio-validation", image: $image}]
+        | .status.containerStatuses += [{name: "istio-validation", imageID: $image, ready: true}]'
+  OWNER=ReplicaSet/ztd-sc-1 pod g-once "" Running "$repo/connector@$D1" "$repo/connector@$D1" null \
+    "[{\"name\":\"side\",\"image\":\"$repo/participant@$D2\"},{\"name\":\"istio-proxy\",\"image\":\"$proxy\"}]"
+  OWNER=ReplicaSet/ztd-sc2-1 pod g-once2 "" Running "$repo/connector@$D1" "$repo/connector@$D1" null \
+    "[{\"name\":\"side2\",\"image\":\"$repo/participant@$D2\"}]"
+  OWNER=ReplicaSet/ztd-h-1 OUID=uid:forged pod h-uid "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=ReplicaSet/ztd-h2-1 pod h-up "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=Rollout/ztd-h3 pod h-cr "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=ReplicaSet/ztd-h4-1 pod h-rs "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=StatefulSet/ztd-h5 OUID=uid:h5 pod h-kind "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=ReplicaSet/ztd-r-1 pod i-r "" Running "docker.io/library/busybox:1@$Q" "docker.io/library/busybox@$Q" '{"path":"/readyz","port":8080}' | named tcr
+} | pods "$four"
+body "$four" i-r 8080 200 /readyz http '{"ready":true}'
+jq -n '[{namespace: "ztd-mgmt", name: "ztd-edge", chart: "guard-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd-train", name: "ztd-edge", chart: "guard-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-tsa", chart: "tsa-policy-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-tsa.digests", chart: "tcr-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd-train", name: "ztd-tsa", chart: "tsa-policy-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-kc", chart: "facis-ztd-keycloak-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-kcn", chart: "facis-ztd-keycloak-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-kcp", chart: "facis-ztd-keycloak-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-adoptx", chart: "tcr-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-sc", chart: "tcr-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-r", chart: "tcr-0.1.0", status: "deployed", revision: 1}]' >"$four/helm.json"
+run "$four" out-four --manifest rc5 --tag v9.9.9-rc.5 --namespaces ztd-train
+o=$work/out-four
+expect "a release in another namespace than its workload: the chart's image is still required" has "$o/cases.md" "FAIL  2a ztd/a-edge/envoy: runs nginx, not the image expected there for deployment/helm/guard (envoy, or in its place envoy-runtime, scripts/verify-zone-dependencies/image-aliases)"
+expect "  the image it accepts passes" has "$o/cases.md" "PASS  2a ztd/a-edge2/envoy: envoy-runtime@000000000000 is the v9.9.9-rc.5 image"
+expect "  and no INFO for it: the chart names its image" lacks "$o/cases.md" "INFO  2a ztd/a-edge"
+expect "  a release of the same name in another namespace does not render it" has "$o/cases.md" "FAIL  2a ztd/a-edge3/envoy: release ztd-edge declares it, and its chart in this tree (deployment/helm/guard) renders no such container"
+expect "upstream NATS at another digest the tree pins, where the TSA chart pins its own, fails" has "$o/cases.md" "FAIL  2a ztd/b-tsa/nats: nats@ffffffffffff is not the digest deployment/helm/tsa-policy pins for it (${NATS:7:12})"
+expect "  the TSA chart renders with the release's values and its own images" lacks "$o/cases.md" "release ztd/ztd-tsa does not render"
+expect "  at the chart's own digest it passes" has "$o/cases.md" "PASS  2a ztd-train/b-tsa2/nats: nats@${NATS:7:12} runs the digest it is referenced by, the one deployment/helm/tsa-policy pins for it"
+expect "pins.env's OPA image, which no installer installs, fails" has "$o/cases.md" "FAIL  2a ztd/c-opa/app: opa@${OPA:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  Gatekeeper's, which the zone's installer installs, passes" has "$o/cases.md" "PASS  2a ztd/c-gk/app: gatekeeper@${GK:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  one an installer names in a comment only fails" has "$o/cases.md" "FAIL  2a ztd/c-fixa/app: fixture-a@${W07:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  an exported one an installer uses passes" has "$o/cases.md" "PASS  2a ztd/c-fixc/app: fixture-c@${W09:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  one on a line with a # in a string passes" has "$o/cases.md" "PASS  2a ztd/c-fixd/app: fixture-d@${W10:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  the variables counted are recorded" bash -c 'grep -qx GATEKEEPER_IMAGE "$1" && grep -qx FIXTURE_USED_IMAGE "$1" && ! grep -q OPA_IMAGE "$1"' _ "$o/pins-env.txt"
+expect "a release named <release>.digests changes nothing of the TSA's chart digests" has "$o/cases.md" "FAIL  2a ztd/b-tsa/nats: nats@ffffffffffff is not the digest"
+expect "an empty instance label still binds the pod to its release" has "$o/cases.md" "FAIL  2a ztd/j-empty/tcr: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-r declares for it"
+expect "  one only an installer's test uses fails" has "$o/cases.md" "FAIL  2a ztd/c-fixb/app: fixture-b@${W08:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "Keycloak in mode adopt is not rendered, and no FAIL for it" lacks "$o/cases.md" "release ztd/ztd-kc does not render"
+expect "  releases.tsv says why" has "$o/releases.tsv" "not rendered: mode adopt takes the zone's own objects"
+expect "  its containers' names are said to be unconfirmed" has "$o/cases.md" "INFO  2a ztd/d-kc/keycloak: release ztd-kc is in mode adopt and not rendered: the name keycloak is not confirmed by the chart"
+expect "  its container is judged by its manifest and digest" has "$o/cases.md" "PASS  2a ztd/d-kc/keycloak: keycloak@${KCD:7:12} runs the digest it is referenced by, pinned in deployment/helm/facis-ztd-keycloak/values.yaml"
+expect "  another image than its manifest's still fails" has "$o/cases.md" "FAIL  2a ztd/d-kc2/keycloak: runs keycloak/keycloak:26@$Q, not the image release ztd-kc declares for it"
+expect "Keycloak in mode new that does not render still fails" has "$o/cases.md" "FAIL  2a release ztd/ztd-kcn does not render"
+expect "  so does another chart whose values say mode adopt" has "$o/cases.md" "FAIL  2a release ztd/ztd-adoptx does not render"
+expect "Keycloak's PostgreSQL in mode new: the expected image passes" has "$o/cases.md" "PASS  2a ztd/e-pg/postgres: postgres@ffffffffffff runs the digest it is referenced by"
+expect "  with no INFO: chart-images names it" lacks "$o/cases.md" "INFO  2a ztd/e-pg/postgres"
+expect "  another image fails" has "$o/cases.md" "FAIL  2a ztd/e-my/postgres: runs mysql, not the image expected there for deployment/helm/facis-ztd-keycloak (postgres, scripts/verify-zone-dependencies/chart-images)"
+expect "istio-validation and istio-proxy where the injector puts them pass" has "$o/cases.md" "PASS  2a ztd/f-val/istio-validation: proxyv2@"
+expect "  istio-proxy as a container too" has "$o/cases.md" "PASS  2a ztd/f-val/istio-proxy: proxyv2@"
+expect "istio-validation among the containers is not exempt" has "$o/cases.md" "FAIL  2a ztd/f-main/istio-validation: runs istio/proxyv2@${proxy_init##*@} in a container release ztd-sc does not declare"
+expect "istio-proxy as an init container that runs once is not exempt" has "$o/cases.md" "FAIL  2a ztd/g-once/istio-proxy: runs istio/proxyv2@${proxy##*@} in a container release ztd-sc does not declare"
+expect "a declared native sidecar that runs once fails" has "$o/cases.md" "FAIL  2a ztd/g-once/side: runs as a container of kind init, and release ztd-sc declares it as sidecar"
+expect "  the declared native sidecar passes" has "$o/cases.md" "PASS  2a ztd/f-val/side: participant@222222222222 is the v9.9.9-rc.5 image"
+expect "an init container the chart renders as a native sidecar fails" has "$o/cases.md" "FAIL  2a ztd/g-once2/side2: runs as a container of kind init, and its chart in this tree (deployment/helm/tcr) renders it as sidecar"
+expect "a controller of another UID fails" has "$o/cases.md" "FAIL  2a ztd/h-uid: its controller ReplicaSet/ztd-h-1 is not the ReplicaSet of the UID its reference gives"
+expect "  a ReplicaSet's Deployment of another UID too" has "$o/cases.md" "FAIL  2a ztd/h-up: the controller of ReplicaSet/ztd-h2-1 Deployment/ztd-h2 is not the Deployment of the UID its reference gives"
+expect "  an object of that UID, name and namespace but another kind too" has "$o/cases.md" "FAIL  2a ztd/h-kind: its controller StatefulSet/ztd-h5 is not the StatefulSet of the UID its reference gives"
+expect "a controller of a kind not read here is said, not confirmed" has "$o/cases.md" "INFO  2a ztd/h-cr: its controller is a Rollout/ztd-h3, a kind not read here: not confirmed"
+expect "  a ReplicaSet's too" has "$o/cases.md" "INFO  2a ztd/h-rs: the controller of ReplicaSet/ztd-h4-1 is a Rollout/ztd-h4, a kind not read here: not confirmed"
+expect "  confirmed controllers say nothing" lacks "$o/cases.md" "2a ztd/a-edge: "
+expect "a container its chart renders on a demonstrator image is read over HTTP, whatever image its release declares" has "$o/cases.md" "PASS  3a ztd/i-r/tcr: /readyz 200"
+
+# Controllers missing from the API's lists (owners.exact: none listed): a finished pod is not judged,
+# a pod being deleted is said, a same-named kind of another API group is not read here.
+gone=$work/gone
+zone "$gone"; touch "$gone/owners.exact"
+{
+  OWNER=Job/ztd-old-1 pod k-done "" Succeeded "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=ReplicaSet/ztd-old-2 pod k-del "" Running "$repo/connector@$D1" "$repo/connector@$D1" null | jq '.metadata.deletionTimestamp = "2026-12-15T10:00:00Z"'
+  OWNER=ReplicaSet/ztd-old-3 pod k-gone "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  OWNER=StatefulSet/ztd-kruise OAPI=apps.kruise.io/v1beta1 pod k-kruise "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+} | pods "$gone"
+run "$gone" out-gone --manifest rc5 --tag v9.9.9-rc.5
+o=$work/out-gone
+expect "a finished pod whose Job is gone is not judged" lacks "$o/cases.md" "2a ztd/k-done: "
+expect "a pod being deleted whose ReplicaSet is gone is said, not failed" has "$o/cases.md" "INFO  2a ztd/k-del: its controller ReplicaSet/ztd-old-2 is not the ReplicaSet of the UID its reference gives, the pod is being deleted"
+expect "a running pod whose ReplicaSet is gone fails" has "$o/cases.md" "FAIL  2a ztd/k-gone: its controller ReplicaSet/ztd-old-3 is not the ReplicaSet of the UID its reference gives"
+expect "a StatefulSet of another API group is not read here" has "$o/cases.md" "INFO  2a ztd/k-kruise: its controller is a StatefulSet/ztd-kruise, a kind not read here: not confirmed"
 
 # ---- runs that must not judge -------------------------------------------------------------------
 stopped() { # what out: exit 2 and nothing written to out
@@ -916,7 +1120,7 @@ expect "  nor a pin staged and not committed" \
 expect "  nor a third-party digest" has "$work/out-evil2/cases.md" "FAIL  2a ztd/p-memc/app: memcached@999999999999 runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  nor a digest a document names" has "$work/out-evil2/cases.md" "FAIL  2a ztd/p-doc/app: ldap@666666666666 runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  nor a namespace of a zone list" lacks "$work/out-evil2/cases.md" "ztd-staged"
-expect "  nor an image alias" has "$work/out-evil2/cases.md" "FAIL  2a ztd/p-gswap/envoy: runs participant, not the image the chart deployment/helm/guard names for it (envoy, or in its place envoy-runtime,"
+expect "  nor an image alias" has "$work/out-evil2/cases.md" "FAIL  2a ztd/p-gswap/envoy: runs participant, not the image expected there for deployment/helm/guard (envoy, or in its place envoy-runtime,"
 echo 'image: [' >"$work/repo2/deployment/helm/tcr/values.yaml"
 commit "$work/repo2" broken
 run "$good" out-nocharts --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
