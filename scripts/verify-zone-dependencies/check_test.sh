@@ -156,7 +156,7 @@ Q=$(digest f) X=$(digest 9) R=$(digest 8) S=$(digest 7) U=$(digest 6) V=$(digest
 w() { printf 'sha256:%062d%s' 0 "$1"; }
 W01=$(w 01) W02=$(w 02) W03=$(w 03) W04=$(w 04) W05=$(w 05) W06=$(w 06) W07=$(w 07) W08=$(w 08) W09=$(w 09) W10=$(w 10)
 W11=$(w 11) W12=$(w 12) W13=$(w 13) W14=$(w 14) W15=$(w 15) W16=$(w 16) W17=$(w 17) W18=$(w 18) W19=$(w 19) W20=$(w 20) W21=$(w 21) W22=$(w 22)
-W23=$(w 23) W24=$(w 24) W25=$(w 25) W26=$(w 26) W27=$(w 27) W28=$(w 28) W29=$(w 29) W30=$(w 30) W31=$(w 31) W32=$(w 32) W33=$(w 33)
+W23=$(w 23) W24=$(w 24) W25=$(w 25) W26=$(w 26) W27=$(w 27) W28=$(w 28) W29=$(w 29) W30=$(w 30) W31=$(w 31) W32=$(w 32) W33=$(w 33) W34=$(w 34) W35=$(w 35) W36=$(w 36) W37=$(w 37)
 manifest() { # dir tag images-json [publicKey]
   mkdir -p "$1"
   jq -n --arg tag "$2" --argjson images "$3" --arg key "${4:-}" \
@@ -281,6 +281,20 @@ tree() { # dir: an uncommitted copy
   printf 'FIXTURE_DQLIT_IMAGE=docker.io/library/fixture-y:1@%s\nFIXTURE_HDNOOP_IMAGE=docker.io/library/fixture-z:1@%s\nFIXTURE_PID_IMAGE=docker.io/library/fixture-aa:1@%s\n' \
     "$W31" "$W32" "$W33" >>"$1/scripts/tools/pins.env"
   printf ': "${fixture_dq:=";"FIXTURE_DQLIT_IMAGE}"\n: <<EOF\n${fixture_hd:=$(: FIXTURE_HDNOOP_IMAGE)}\nEOF\n: ${fixture_pid:=$$FIXTURE_PID_IMAGE}\necho $${ >/dev/null\n' \
+    >>"$1/scripts/install-zone/install.sh"
+  # A no-op run by a command substitution in single quotes in a double-quoted no-op's default (bash
+  # runs it, and it reads nothing; not installed), and a read glued to a backquoted command and a
+  # literal suffix (installed).
+  printf 'FIXTURE_SQCMD_IMAGE=docker.io/library/fixture-ab:1@%s\nFIXTURE_JOIN_IMAGE=docker.io/library/fixture-ac:1@%s\n' \
+    "$W34" "$W35" >>"$1/scripts/tools/pins.env"
+  printf ': "${fixture_sqd:='"'"'$( : FIXTURE_SQCMD_IMAGE )'"'"'}"\nfixture_args+=(--set "k=$FIXTURE_JOIN_IMAGE`printf x`debug")\n' \
+    >>"$1/scripts/install-zone/install.sh"
+  # A read after a no-op whose single quotes in a double-quoted default end in \' (text there, not
+  # an escape; installed), and one read only by true glued to a command substitution (not installed).
+  printf 'FIXTURE_BSQ_IMAGE=docker.io/library/fixture-ad:1@%s\nFIXTURE_GLUED_IMAGE=docker.io/library/fixture-ae:1@%s\n' \
+    "$W36" "$W37" >>"$1/scripts/tools/pins.env"
+  # shellcheck disable=SC1003 # the backslash is the fixture's own text, before its closing quote
+  printf ': "${fixture_bs:='"'"'x\\'"'"'}"; fixture_args+=(--set "l=$FIXTURE_BSQ_IMAGE")\ntrue$(:) "$FIXTURE_GLUED_IMAGE"\n' \
     >>"$1/scripts/install-zone/install.sh"
   echo ': "$FIXTURE_TESTED_IMAGE"' >>"$1/scripts/install-zone/tcr_test.sh"
   # A chart-images entry for a container its chart names itself: not taken.
@@ -1112,7 +1126,7 @@ tsa_pod() { # pod nats-image
   pod c-fixb "" Running "docker.io/library/fixture-b:1@$W08" "docker.io/library/fixture-b@$W08" null
   pod c-fixc "" Running "docker.io/library/fixture-c:1@$W09" "docker.io/library/fixture-c@$W09" null
   pod c-fixd "" Running "docker.io/library/fixture-d:1@$W10" "docker.io/library/fixture-d@$W10" null
-  for f in e:$W11 f:$W12 g:$W13 h:$W14 i:$W15 j:$W16 k:$W17 l:$W18 m:$W19 n:$W20 o:$W21 p:$W22 q:$W23 r:$W24 s:$W25 t:$W26 u:$W27 v:$W28 w:$W29 x:$W30 y:$W31 z:$W32 aa:$W33; do
+  for f in e:$W11 f:$W12 g:$W13 h:$W14 i:$W15 j:$W16 k:$W17 l:$W18 m:$W19 n:$W20 o:$W21 p:$W22 q:$W23 r:$W24 s:$W25 t:$W26 u:$W27 v:$W28 w:$W29 x:$W30 y:$W31 z:$W32 aa:$W33 ab:$W34 ac:$W35 ad:$W36 ae:$W37; do
     pod "c-fix${f%%:*}" "" Running "docker.io/library/fixture-${f%%:*}:1@${f#*:}" "docker.io/library/fixture-${f%%:*}@${f#*:}" null
   done
   # The Keycloak chart in mode new, its PostgreSQL given the Keycloak image by the release's values.
@@ -1211,7 +1225,11 @@ expect "  one a backquoted command in a no-op's arguments reads passes" has "$o/
 expect "  one named only after quotes and a ; in a double-quoted no-op's assignment fails" has "$o/cases.md" "FAIL  2a ztd/c-fixy/app: fixture-y@${W31:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  one named only by a no-op in a no-op's here-document fails" has "$o/cases.md" "FAIL  2a ztd/c-fixz/app: fixture-z@${W32:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  one named only after \$\$ fails" has "$o/cases.md" "FAIL  2a ztd/c-fixaa/app: fixture-aa@${W33:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
-expect "  none of those is recorded as counted" bash -c '! grep -qE "FIXTURE_(TRAILING|NOOP|TRUE|BLOCK|PY|COMMENTED|TESTED|SUBNOOP|DOCCOMMENT|SQ|PREFIX|ESC|ENV|LITERAL|UNQLIT|DQLIT|HDNOOP|PID)_IMAGE" "$1"' _ "$o/pins-env.txt"
+expect "  one named only by a no-op that single quotes in a double-quoted no-op's default run fails" has "$o/cases.md" "FAIL  2a ztd/c-fixab/app: fixture-ab@${W34:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  one read just before a backquoted command and a literal suffix passes" has "$o/cases.md" "PASS  2a ztd/c-fixac/app: fixture-ac@${W35:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  one read after single quotes ending in \\' in a no-op's double-quoted default passes" has "$o/cases.md" "PASS  2a ztd/c-fixad/app: fixture-ad@${W36:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  one named only by true glued to a command substitution fails" has "$o/cases.md" "FAIL  2a ztd/c-fixae/app: fixture-ae@${W37:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  none of those is recorded as counted" bash -c '! grep -qE "FIXTURE_(TRAILING|NOOP|TRUE|BLOCK|PY|COMMENTED|TESTED|SUBNOOP|DOCCOMMENT|SQ|PREFIX|ESC|ENV|LITERAL|UNQLIT|DQLIT|HDNOOP|PID|SQCMD|GLUED)_IMAGE" "$1"' _ "$o/pins-env.txt"
 expect "a release named <release>.digests changes nothing of the TSA's chart digests" has "$o/cases.md" "FAIL  2a ztd/b-tsa/nats: nats@ffffffffffff is not the digest"
 expect "an empty instance label still binds the pod to its release" has "$o/cases.md" "FAIL  2a ztd/j-empty/tcr: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-r declares for it"
 expect "  one only an installer's test uses fails" has "$o/cases.md" "FAIL  2a ztd/c-fixb/app: fixture-b@${W08:7:12} runs the digest it is referenced by, which this tree pins for no deployment"

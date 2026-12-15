@@ -338,8 +338,13 @@ class ShellWords:
             tokens = [w.strip("'\"") for w in text.split()]
         wrapped = False
         while tokens:
-            word = tokens[0]
-            redirect = REDIRECT.match(word)
+            # A command substitution's output is taken for empty: one alone is no word, and one glued
+            # to a word leaves that word (true$(x) runs true).
+            word = tokens[0].replace("$()", "")
+            if not word:
+                tokens.pop(0)
+                continue
+            redirect = REDIRECT.match(tokens[0])  # >$(x): its target is the substitution
             if word in RESERVED or PREFIX_ASSIGN.match(word):
                 tokens.pop(0)
                 wrapped = word == "time"
@@ -362,7 +367,7 @@ class ShellWords:
                 continue
             else:
                 break
-        return tokens[0] if tokens else ""
+        return tokens[0].replace("$()", "") if tokens else ""
 
     def flush(self, frame):
         text, expands = "".join(frame["buf"]), "".join(frame["expands"])
@@ -455,13 +460,14 @@ class ShellWords:
             self.add(two)  # the shell's process ID
             return i + 2
         if t[i] == "`":
-            self.push(self.new_code(False, bq=True))
+            # The command is read as its own; its place in the word keeps the words around it apart.
+            self.add("$()"); self.push(self.new_code(False, bq=True))
             return i + 1
         if t.startswith("$((", i):
             self.push({"kind": "arith", "depth": 0}); self.add("$((")
             return i + 3
         if two == "$(":
-            self.push(self.new_code(True))
+            self.add("$()"); self.push(self.new_code(True))
             return i + 2
         if two in ("${", "$["):
             self.push(self.new_param(two, blank)); self.add(two)
@@ -476,8 +482,15 @@ class ShellWords:
             if c == "`" and self.open_bq:
                 self.close_bq(); i += 1; continue
             if kind == "sq":
-                if c == "\\" and frame["ansi"]:
-                    self.add(t[i:i + 2], frame["blank"]); i += 2; continue
+                # A backslash escapes there only what it escapes in double quotes; \' stays text.
+                if c == "\\" and (frame["ansi"] or (not frame["blank"] and t[i + 1:i + 2] in ("$", "`", '"', "\\", "\n"))):
+                    self.add(t[i:i + 2], True); i += 2; continue
+                if not frame["blank"] and c != "'":
+                    # In a ${...} in double quotes or a here-document, single quotes only pair: what
+                    # they hold is expanded, a command substitution run.
+                    j = self.expansion(i, False)
+                    if j is not None:
+                        i = j; continue
                 if c == "'":
                     self.stack.pop()
                 self.add(c, frame["blank"]); i += 1
