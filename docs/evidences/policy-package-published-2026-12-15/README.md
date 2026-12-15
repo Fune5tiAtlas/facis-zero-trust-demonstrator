@@ -32,13 +32,15 @@ point at it.
 | The signature verifies against the committed interim key | exit status 0 ([verify.txt](verify.txt)) |
 | Control: the same verification with another key, made for this | refused, `no matching signatures`, exit status 12 ([control.txt](control.txt)) |
 
-Reproduce on linux/amd64, from a checkout of the commit, with the pinned cosign
-(`scripts/tools/install.sh .tools/bin cosign`):
+Reproduce on linux/amd64, from a checkout of the commit, with the pinned cosign and ORAS
+(`scripts/tools/install.sh .tools/bin cosign oras`) and the registry's host in `REGISTRY`:
 
 ```
+package="$REGISTRY/zt/policy/admission@sha256:a140097fcb80a1a1169d69f4d7a82972cc7f29aecd4e3e74d2b835db622b1dd3"
 scripts/supplychain/policy-package.sh deployment/admission built.tar.gz
-.tools/bin/cosign verify --key docs/contracts/keys/interim-cosign.pub --insecure-ignore-tlog=true \
-  <registry>/zt/policy/admission@sha256:a140097fcb80a1a1169d69f4d7a82972cc7f29aecd4e3e74d2b835db622b1dd3
+.tools/bin/oras pull --output published "$package"
+cmp built.tar.gz published/admission.tar.gz && echo "built and published: the same bytes"
+.tools/bin/cosign verify --key docs/contracts/keys/interim-cosign.pub --insecure-ignore-tlog=true "$package"
 ```
 
 ## Who could change the source
@@ -55,13 +57,35 @@ at 16:03 UTC, with the same result.
 The workflow was disabled in the fork at 15:26:43 UTC, by decision of the project lead, so that the
 tag `main` does not move before the freeze of 18 December 2026, 14:00 CET.
 
+## The environment that holds the signing key
+
+The signing key is a secret of the fork's `release` environment, so the refs that environment admits, and
+whether it asks for an approval, decide which runs reach the key. Its settings changed twice after the
+publication, on the same day:
+
+| When (UTC) | Refs admitted | Approval |
+|---|---|---|
+| At the publication, 14:28 | `main`, `candidate/*`, `fixtures/*`, `feat/m2-bdd-pack`, `v*` tags | none |
+| From about 16:30, the project lead's time | `main` only | one required reviewer |
+| Approval removed at 16:50:57, refs restored by 16:52:32: the final state | `main`, `candidate/*`, `fixtures/*`, `v*` tags | none |
+
+The final state is the list that
+[Release tags and the release environment](../../ci-cd.md#release-tags-and-the-release-environment)
+requires, with `fixtures/*` only while the admission fixtures are published.
+
+The environment's settings carry no time of their change, so two runs of the candidate, which use the same
+environment, give it ([environment.json](environment.json)). A job of `sbom.yml` waited for the approval
+from 16:49:04 until GitHub cancelled it at 16:50:57, with the note "Required reviewers protection rule
+deleted". The job of `release.yml`, on the same branch, started at 16:52:32 with no approval. The first
+row was read after the publication, at 16:03.
+
 ## Not shown here
 
 - A publication from the upstream repository's `main`. Its last run before this one, on 2026-12-14,
   failed and published nothing.
-- An approval of the publication. The fork's `release` environment has no required reviewer, only a
-  list of refs: `main`, `candidate/*`, `fixtures/*`, `feat/m2-bdd-pack` and `v*` tags. That only
-  `main` publishes is held by the workflow's own first job, not by the environment.
+- An approval of the publication. The environment asked for none at the publication, and asks for none
+  in its final state. That only `main` publishes is held by the workflow's own first job, not by the
+  environment.
 - Gatekeeper using the package on a zone, and a zone refusing an unavailable or invalid package.
 - The client's key. The signature is by the interim key, with no transparency log.
 - Who may bypass the rule: the list is visible to the repository's admin only.
@@ -76,3 +100,4 @@ tag `main` does not move before the freeze of 18 December 2026, 14:00 CET.
 | `package.txt` | the package built again, compared with the published layer |
 | `verify.txt`, `control.txt` | the signature's verification, and the same with another key |
 | `rule.json` | the rule on the fork's `main`, as read at 15:56:49 UTC |
+| `environment.json` | the `release` environment in its final state, and the two runs that give the time of its restoration |
