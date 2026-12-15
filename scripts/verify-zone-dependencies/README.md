@@ -72,13 +72,16 @@ records the commit: run it from the tree the zone was installed from.
     the revision `helm list` shows, read only). The workload is the pod's controller, or the
     Deployment that controls its ReplicaSet, or the CronJob that controls its Job, as the API says
     (`kubectl get deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs`). Each controller
-    must be the object of the UID its owner reference gives, of that kind, name and namespace: one
-    of those kinds (`apps/v1`, `batch/v1`) that does not match fails, but in a pod being deleted
+    must be the object of the UID its owner reference gives, of that kind (in `apps/v1` or
+    `batch/v1`, or an earlier version Kubernetes served it in), name and namespace: a reference to
+    one of those kinds, or to the UID of an object read here, that does not match fails, but in a pod being deleted
     (an `INFO` line) and in a finished pod (not judged); a controller of another kind or API group
     (an operator's, not read here) gets an `INFO` line, not confirmed. A pod whose controller is not
     confirmed is bound to no release, whatever a release declares under that kind and name, and is
     judged by its images alone; only the `apps/v1`, `batch/v1` and `v1` workloads of a release count
-    as declared. Where two releases declare the same workload, the one its object names
+    as declared, and the earlier versions Kubernetes served of the same kinds (`apps/v1beta1`,
+    `apps/v1beta2`, `extensions/v1beta1`, `batch/v1beta1`, `batch/v2alpha1`), which are the same
+    objects. Where two releases declare the same workload, the one its object names
     (`meta.helm.sh/release-name` and `-namespace`, which Helm writes on a release's objects) is the
     one it is judged against; where it names neither, each of its containers fails: the release
     responsible is not known. The workload may be in another namespace than the
@@ -137,7 +140,11 @@ records the commit: run it from the tree the zone was installed from.
     comments, at the start of a line or after a command, without the comment lines of a
     here-document or of a string over several lines (a script given to `python3 -c`), and without
     the commands that do nothing (`:`, `true`, `false`) and their here-documents, but for their
-    `${NAME:=word}` assignments; a Python file through its syntax tree, without comments and without
+    `${NAME:=word}` assignments where the shell expands them (not in single quotes, not behind a
+    backslash; in a here-document only when its delimiter is not quoted). A command's first word
+    comes after its own assignments (`FOO=1 true`), its redirections, and `command`, `builtin` or
+    `env` with their options; any other command that runs another (`nice`, `xargs`, …) counts as a
+    command of its own. A Python file through its syntax tree, without comments and without
     a statement that is only a name, an attribute or a constant. Such as
     Gatekeeper's, Argo CD's and the observability images; those pinned for CI, kind or the tests
     (`OPA_IMAGE`, `KIND_NODE_IMAGE`, `TEST_BASE_IMAGE`) are not. The Dockerfiles' build stages
@@ -161,7 +168,12 @@ records the commit: run it from the tree the zone was installed from.
   - A demonstrator container, or one its release declares a demonstrator image for, or its chart
     renders one for (whatever image the release's manifest gives), with an HTTP readiness probe is
     read with a GET of the probe's own path, port and scheme; a path that does not start with `/`,
-    or holds a space or a control character (a trailing newline included), fails unread. The read must complete (curl exit 0) with `200`. A body that is one JSON object
+    or holds a space or a control character (a trailing newline included), fails unread. The read
+    must complete (curl exit 0) with `200`. The body is not recorded: the records keep its size and
+    SHA-256, and, for one JSON object, the fields judged: a value shown only when it is a status
+    word (`ok`, `up`, `down`, `failed`, `unreachable`, …) or a boolean or number, a check's or a
+    dependency's name only when it is an identifier of up to 32 characters, anything else as
+    "(a text, not recorded)"; the case line shows the same. A body that is one JSON object
     must not say `ready: false` or `draining`, name a dependency `down`, or give a check other than
     `ok` (or `true`); a body that starts with `{` or `[` (after any space or byte order mark) and is
     not one JSON object fails. Behind the Istio sidecar, the application's probe comes from the
@@ -179,7 +191,7 @@ hashed. Each must verify with cosign and carry the tag given for it. The key is 
 names, among the committed release keys as the release workflow allows them, or the interim key
 when it names none; `PUBLIC_KEY` replaces it.
 
-`check.sh` needs bash 5 or later (macOS's `/bin/bash` is 3.2: run it with Homebrew's bash), `kubectl`,
+`check.sh` needs bash 5.2 or later (macOS's `/bin/bash` is 3.2: run it with Homebrew's bash), `kubectl`,
 `helm` (3 or 4), `jq`, `curl`, `cosign`, `git`, `tar` and `python3` with PyYAML (`yaml-images.py`
 reads the YAML).
 
@@ -197,7 +209,8 @@ completes:
 - `images.tsv`, `releases.tsv`, `workloads.tsv`, `known.jsonl`, `chart-pins.jsonl` (the digests
   the charts pin, as `yaml-images.py` read them) and `pins-env.txt` (the `pins.env` variables an
   installer names, whose digests counted);
-- `readyz/<namespace>.<pod>.<container>.{http,body}`;
+- `readyz/<namespace>.<pod>.<container>.http` (the read, and the body's size and SHA-256) and, when
+  the body is one JSON object, `readyz/<namespace>.<pod>.<container>.json` (the fields judged);
 - the marker `.zone-dependencies`.
 
 An `--out` that is not empty is replaced only when it holds that marker; anything else is refused.
@@ -210,7 +223,7 @@ to the records.
 
 `check_test.sh` runs the cases against a stand-in `kubectl` and `helm` and two manifests signed with
 a throwaway key, from a committed copy of the tree with the fixtures' own pins and zone; one case
-renders the tcr chart with the real `helm`. It needs bash 5, `jq`, `curl`, `cosign`, `openssl`,
+renders the tcr chart with the real `helm`. It needs bash 5.2, `jq`, `curl`, `cosign`, `openssl`,
 `git`, `tar`, `helm` and `python3` with PyYAML, and no cluster.
 The `Zone dependency checks` job of `ci.yml` runs it, and `Release charts` waits for that job.
 

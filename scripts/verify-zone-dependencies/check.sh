@@ -91,8 +91,10 @@
 #
 # Records go to --out (default .dev/zone-dependencies-<context>, git-ignored), written only when the
 # run completes: cases.md, verdict.txt, environment.json, images.tsv, releases.tsv, workloads.tsv,
-# known.jsonl (with --known), chart-pins.jsonl, pins-env.txt, readyz/<namespace>.<pod>.<container>.{http,body} and
-# the marker .zone-dependencies. The namespace, pod and Helm lists, the releases' manifests, hooks and
+# known.jsonl (with --known), chart-pins.jsonl, pins-env.txt, readyz/<namespace>.<pod>.<container>.http
+# (the read, and the body's size and SHA-256), readyz/<namespace>.<pod>.<container>.json (the fields
+# judged, when the body is one JSON object, each value a short word or not recorded) and the
+# marker .zone-dependencies. A readiness body itself is not recorded. The namespace, pod and Helm lists, the releases' manifests, hooks and
 # values (which may hold secrets) and the renders the cases are read from stay in a temporary
 # directory, removed at exit: they hold every pod's environment and other projects' names. Images are
 # recorded without their registry host; kubectl's and helm's error text, and the namespaces outside
@@ -124,13 +126,14 @@
 #   PUBLIC_KEY            a key to verify both manifests with, in place of the one they name
 #   IMAGE_REPOSITORY_MATCH  what marks a demonstrator image (default /facis-zero-trust-demonstrator/)
 #   READYZ_TIMEOUT        seconds for each readiness read (default 10)
-# Relative paths are taken from the directory the script is started in. Needs bash 5, kubectl, helm,
+# Relative paths are taken from the directory the script is started in. Needs bash 5.2, kubectl, helm,
 # jq, curl, cosign, git, tar and python3 with PyYAML.
 # Exit 0: every case passed; 1: a case failed; 2: the checks did not run or did not complete, and
 # nothing was written to --out.
 set -Eeuo pipefail
 # Older bash (macOS's /bin/bash 3.2) treats an empty array as unbound and keeps the wrong exit codes.
-[ "${BASH_VERSINFO[0]}" -ge 5 ] || { echo "check: needs bash 5 or later, not $BASH_VERSION" >&2; exit 2; }
+{ [ "${BASH_VERSINFO[0]}" -gt 5 ] || { [ "${BASH_VERSINFO[0]}" -eq 5 ] && [ "${BASH_VERSINFO[1]}" -ge 2 ]; }; } \
+  || { echo "check: needs bash 5.2 or later, not $BASH_VERSION" >&2; exit 2; }
 # The installers are read as this bash parses them (--pretty-print, bash 5.2 or later).
 "$BASH" --pretty-print /dev/null >/dev/null 2>&1 || { echo "check: needs a bash that has --pretty-print (5.2 or later), not $BASH_VERSION" >&2; exit 2; }
 here="$(pwd)"
@@ -194,7 +197,7 @@ out_ok || die "$out is not an empty directory and holds no $marker of an earlier
 
 work="$(mktemp -d)"
 rec="$work/rec"
-mkdir -p "$rec/readyz"
+mkdir -p "$rec/readyz" "$work/readyz"
 pf=""
 stop_pf() { [ -z "$pf" ] || { kill "$pf" 2>/dev/null || true; wait "$pf" 2>/dev/null || true; pf=""; }; }
 # A run that did not get to write its records exits 2, whatever stopped it.
@@ -541,22 +544,32 @@ is_demo='(. as $i | ($i | contains($match)) or any($names[]; . == ($i | split("@
 # empty. Kind: main, init, sidecar (an init container with restartPolicy Always) or ephemeral. The
 # workload: the pod's controller, or the Deployment that controls its ReplicaSet, or the CronJob that
 # controls its Job, or the pod itself. Each controller is the object of the UID its reference gives,
-# of that kind, name and namespace; the last field says "ok", or why it is not confirmed: FAIL for a
-# kind read here (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob) that no object of that
-# UID matches, INFO for another kind (not read here).
+# of that kind (in an API version Kubernetes served it in), name and namespace; the last field says
+# "ok", or why it is not confirmed: FAIL for a kind read here (Deployment, StatefulSet, DaemonSet,
+# ReplicaSet, Job, CronJob) that no object of that UID matches, or a UID of an object read here
+# that the reference does not match, INFO for another kind (not read here).
 jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" --slurpfile owners "$work/owners.json" '
   ($ref[0].images | map(.name)) as $names |
   ["Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob"] as $read |
+  # The API versions Kubernetes has served each of those kinds in: one object, whichever a
+  # reference names (yaml-images.py WORKLOADS, and ReplicaSet).
+  {Deployment: ["apps/v1", "apps/v1beta2", "apps/v1beta1", "extensions/v1beta1"],
+   StatefulSet: ["apps/v1", "apps/v1beta2", "apps/v1beta1"], DaemonSet: ["apps/v1", "apps/v1beta2", "extensions/v1beta1"],
+   ReplicaSet: ["apps/v1", "apps/v1beta2", "extensions/v1beta1"], Job: ["batch/v1"],
+   CronJob: ["batch/v1", "batch/v1beta1", "batch/v2alpha1"]} as $versions |
   # The release an object names as its own (Helm writes these annotations on the objects of a
   # release, not on its hooks): namespace/name, or "-".
   def helm_owner: (.metadata.annotations // {}) as $a | ($a["meta.helm.sh/release-name"] // "") as $r |
     if ($r | type) == "string" and $r != "" then "\($a["meta.helm.sh/release-namespace"] // "")/\($r)" else "-" end;
   ($owners[0].items | map(select(.metadata.uid != null) | {key: .metadata.uid,
-     value: {kind, namespace: .metadata.namespace, name: .metadata.name, rel: helm_owner,
+     value: {kind, apiVersion, namespace: .metadata.namespace, name: .metadata.name, rel: helm_owner,
              ctrl: ((.metadata.ownerReferences // []) | map(select(.controller == true)) | .[0])}}) | from_entries) as $byuid |
   def same($o; $ns): ($o.uid // "") as $u | $byuid[$u] as $x |
-    $u != "" and $x != null and $x.kind == $o.kind and $x.name == $o.name and $x.namespace == $ns;
-  def why($o; $what): if ($o.kind | IN($read[])) and (($o.apiVersion // "apps/v1") | IN("apps/v1", "batch/v1")) then "FAIL:\($what) \($o.kind)/\($o.name) is not the \($o.kind) of the UID its reference gives"
+    $u != "" and $x != null and $x.kind == $o.kind and ($o.apiVersion | IN(($versions[$o.kind] // [])[])) and $x.name == $o.name and $x.namespace == $ns;
+  # A reference to a kind read here, or to the UID of an object read here, that does not match fails:
+  # the controller that does not match is not known. Any other is of a kind not read here.
+  def why($o; $what): if (($o.kind | IN($read[])) and ($o.apiVersion | IN(($versions[$o.kind] // [])[]))) or $byuid[$o.uid // ""] != null
+    then "FAIL:\($what) \($o.kind)/\($o.name) is not the \($o.kind) of the UID its reference gives"
     else "INFO:\($what) is a \($o.kind)/\($o.name), a kind not read here: not confirmed" end;
   .items[] | .metadata as $m | .status as $s | select(any($members[]; . == $m.namespace)) |
   ((($m.ownerReferences // []) | map(select(.controller == true)) | .[0]) as $o |
@@ -878,6 +891,9 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   [[ "$port" =~ ^[0-9]+$ ]] || { result FAIL 3a "$ns/$pod/$container: the readiness probe's port does not resolve"; continue; }
   [ "$scheme" = http ] || [ "$scheme" = https ] || { result FAIL 3a "$ns/$pod/$container: the readiness probe's scheme $scheme is neither HTTP nor HTTPS"; continue; }
   file="$rec/readyz/$ns.$pod.$container"
+  # The body may say more than the case needs (an error, a connection string): read here, not recorded.
+  body="$work/readyz/$ns.$pod.$container.body"
+  rm -f "$body"
   pf_log="$work/pf.log"
   # kubectl itself in the background (not through k), so that $! is the process to stop.
   kubectl --context "$KUBE_CONTEXT" -n "$ns" port-forward "pod/$pod" ":$port" >"$pf_log" 2>&1 &
@@ -902,27 +918,44 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase inst
   # names it (--path-as-is: no // or /../ folded), as the kubelet sends it. A read that did not complete (a timeout, a body cut short) fails whatever the
   # status line said.
   curl_rc=0
-  code="$(curl -q -gsS -k --path-as-is --noproxy '*' --connect-to "::127.0.0.1:$local_port" -m "$timeout" -o "$file.body" -w '%{http_code}' "$scheme://127.0.0.1:$local_port$path" 2>"$file.http")" || curl_rc=$?
+  code="$(curl -q -gsS -k --path-as-is --noproxy '*' --connect-to "::127.0.0.1:$local_port" -m "$timeout" -o "$body" -w '%{http_code}' "$scheme://127.0.0.1:$local_port$path" 2>"$file.http")" || curl_rc=$?
   stop_pf
   code="${code:-000}"
   echo "GET $scheme $path on port $port (the readiness probe$how): HTTP $code, curl exit $curl_rc" >>"$file.http"
+  [ -f "$body" ] || : >"$body"
+  echo "body: $(wc -c <"$body" | tr -d ' ') bytes, sha256 $(sha256 "$body")" >>"$file.http"
   problems="" checks="" parsed=0 values="" first=""
   if [ "$curl_rc" = 0 ]; then
-    first="$(LC_ALL=C tr -d ' \t\r\n' <"$file.body")"
+    first="$(LC_ALL=C tr -d ' \t\r\n' <"$body")"
     first="${first#$'\xef\xbb\xbf'}"
     first="${first:0:1}"
   fi
-  [ "$curl_rc" != 0 ] || values="$(jq -c . "$file.body" 2>/dev/null)" || parsed=$?
-  if [ "$curl_rc" = 0 ] && [ "$parsed" = 0 ] && jq -e -s 'length == 1 and (.[0] | type == "object")' "$file.body" >/dev/null 2>&1; then
-    problems="$(jq -r '[ (if .ready == false then "ready false" else empty end),
+  [ "$curl_rc" != 0 ] || values="$(jq -c . "$body" 2>/dev/null)" || parsed=$?
+  if [ "$curl_rc" = 0 ] && [ "$parsed" = 0 ] && jq -e -s 'length == 1 and (.[0] | type == "object")' "$body" >/dev/null 2>&1; then
+    # What the case and the record show of the body: a value only as one of the status words below
+    # (a boolean, a number, null as they are), a check's or a dependency's name only as a short
+    # identifier; anything else by its type, so that no error text, address or token is recorded.
+    shown='def other: if type == "string" then "(a text, not recorded)" else "(\(type), not recorded)" end;
+      def status: if type == "boolean" or type == "number" or type == "null" then .
+        elif type == "string" and (ascii_downcase | IN("ok", "up", "down", "true", "false", "yes", "no", "pass", "passed",
+          "fail", "failed", "failing", "error", "degraded", "unreachable", "unavailable", "timeout", "pending", "starting",
+          "ready", "not ready", "not ok", "unknown", "healthy", "unhealthy", "warn", "warning", "skipped", "disabled")) then .
+        else other end;
+      def name: if type == "string" and test("\\A[A-Za-z][A-Za-z0-9._-]{0,31}\\z") then . else other end;
+      def kept: if . == null then null else status end;'
+    jq "$shown"' {ready: (.ready | kept), draining: (.draining | kept),
+                  down: (.down | if type == "array" then map(name) elif . == null then null else name end),
+                  checks: (.checks | if type == "object" then with_entries(.key |= name | .value |= status) else kept end)}
+                | with_entries(select(.value != null))' "$body" >"$file.json"
+    problems="$(jq -r "$shown"'[ (if .ready == false then "ready false" else empty end),
                          (if .draining == true then "draining" else empty end),
-                         (.down // [] | if type == "array" then .[] | "down: \(if type == "string" then . else tojson end)"
-                                        elif . == "" then empty else "down: \(tojson)" end),
+                         (.down // [] | if type == "array" then .[] | "down: \(name)"
+                                        elif . == "" then empty else "down: \(name)" end),
                          (.checks // {} | if type == "object" then to_entries[] | select(.value != "ok" and .value != true) |
-                                            "\(.key): \(.value | if type == "string" then . else tojson end)"
-                                          else "checks not understood: \(tojson)" end)
-                       ] | join(", ")' "$file.body")"
-    checks="$(jq -r '.checks // {} | if type == "object" and length > 0 then " (" + (to_entries | map("\(.key) \(.value)") | join(", ")) + ")" else "" end' "$file.body")"
+                                            "\(.key | name): \(.value | status)"
+                                          else "checks not understood: \(status)" end)
+                       ] | join(", ")' "$body")"
+    checks="$(jq -r "$shown"'.checks // {} | if type == "object" and length > 0 then " (" + (to_entries | map("\(.key | name) \(.value | status)") | join(", ")) + ")" else "" end' "$body")"
   elif [[ "$first" == [\{\[] ]] || [[ "$values" == [\{\[]* ]]; then
     # It starts as a JSON object or array and is not one object (it does not parse, or more follows):
     # not a body to pass on its status.
