@@ -628,7 +628,7 @@ expiry date, the reason and the tracking of the upstream fix; the job prints it 
 and fails the build once it has expired. The ORCE image carries one for the upstream ORCE runtime and
 kubectl, expiring 31 December 2026; the Helm it builds from source is back under the gate. The TRAIN zone manager
 image carries one for the Debian packages of its base that Debian has no fix for, expiring
-18 December 2026.
+31 December 2026.
 
 ## Repository protection and least privilege
 
