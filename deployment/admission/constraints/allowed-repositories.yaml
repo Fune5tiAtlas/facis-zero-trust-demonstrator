@@ -1,0 +1,27 @@
+apiVersion: constraints.gatekeeper.sh/v1beta1
+kind: K8sZtdAllowedRepositories
+metadata:
+  name: ztd-allowed-repositories
+  annotations:
+    description: "Denies an image outside the trusted repository prefixes of the zone (ADM-REGISTRY-DENIED)."
+spec:
+  enforcementAction: deny
+  match:
+    kinds:
+      - apiGroups: [""]
+        kinds: [Pod]
+      - apiGroups: [apps]
+        kinds: [Deployment, ReplicaSet, StatefulSet, DaemonSet]
+      - apiGroups: [batch]
+        kinds: [Job]
+    # Only namespaces that opt in to admission control.
+    namespaceSelector:
+      matchLabels:
+        facis.ztd/admission-proof: "true"
+  parameters:
+    repositories:
+      - ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator
+    # Exact "host/repository@sha256:<digest>" references admitted from outside those repositories;
+    # empty here, filled by scripts/admission/install.sh from ALLOWED_DIGESTS (the same list as the
+    # provider's trust.allowedDigests).
+    allowedDigests: []

@@ -1,0 +1,191 @@
+{
+  "$comment": "Reason-code registry, contracts v1. Validated by reason-codes.v1.schema.json. A family gives the layer, the default HTTP status and the UI state; a code may override the status. http null: the layer refuses without an HTTP response of its own (a connection, an admission, a display state).",
+  "version": "1.2.0",
+  "families": {
+    "APP": {
+      "layer": "application mock steps",
+      "http": null,
+      "ui": "APPLICATION-STATE",
+      "codes": {
+        "APP-AUDIENCE-MISMATCH": { "meaning": "Application step: audience mismatch." },
+        "APP-BOOTSTRAP-ERROR": { "meaning": "Application step: bootstrap error." },
+        "APP-CONNECTOR-UNREACHABLE": { "meaning": "Application step: connector unreachable." },
+        "APP-ISSUER-MISMATCH": { "meaning": "Application step: issuer mismatch." },
+        "APP-KEY-BINDING-MISMATCH": { "meaning": "Application step: key binding mismatch." },
+        "APP-KEY-SET-UNAVAILABLE": { "meaning": "Application step: key set unavailable." },
+        "APP-NONCE-RETRY-EXHAUSTED": { "meaning": "Application step: nonce retry exhausted." },
+        "APP-PRESENTATION-REJECTED": { "meaning": "Application step: presentation rejected." },
+        "APP-PROOF-ABSENT": { "meaning": "Application step: proof absent." },
+        "APP-PROOF-INVALID": { "meaning": "Application step: proof invalid." },
+        "APP-PROOF-REPLAYED": { "meaning": "Application step: proof replayed." },
+        "APP-REGISTRATION-REJECTED": { "meaning": "Application step: registration rejected." },
+        "APP-REPLAY-UNAVAILABLE": { "meaning": "Application step: replay unavailable." },
+        "APP-REQUEST-INVALID": { "meaning": "Application step: request invalid." },
+        "APP-RESET": { "meaning": "Application step: reset." },
+        "APP-RESOURCE-IDENTITY-MISSING": { "meaning": "Application step: resource identity missing." },
+        "APP-RESOURCE-REPORT-RETURNED": { "meaning": "Application step: resource report returned." },
+        "APP-RESOURCE-SCENARIO-NOT-ALLOWED": { "meaning": "Application step: resource scenario not allowed." },
+        "APP-RESOURCE-SCOPE-INSUFFICIENT": { "meaning": "Application step: resource scope insufficient." },
+        "APP-RESOURCE-SUMMARY-RETURNED": { "meaning": "Application step: resource summary returned." },
+        "APP-RETRIES-EXHAUSTED": { "meaning": "Application step: retries exhausted." },
+        "APP-RETRY-SCHEDULED": { "meaning": "Application step: retry scheduled." },
+        "APP-SAMPLE-ACCESS-DENIED": { "meaning": "Application step: sample access denied." },
+        "APP-SAMPLE-ACCESS-GRANTED": { "meaning": "Application step: sample access granted." },
+        "APP-SAMPLE-ADAPTER-ERROR": { "meaning": "Application step: sample adapter error." },
+        "APP-SAMPLE-ADAPTER-FAILURE": { "meaning": "Application step: sample adapter failure." },
+        "APP-SAMPLE-ADAPTER-NO-RESPONSE": { "meaning": "Application step: sample adapter no response." },
+        "APP-SAMPLE-ALTERNATIVE-RESOURCE-RETURNED": { "meaning": "Application step: sample alternative resource returned." },
+        "APP-SAMPLE-ALTERNATIVE-SLOW-RESOURCE-RETURNED": { "meaning": "Application step: sample alternative slow resource returned." },
+        "APP-SAMPLE-CONNECTION-FAILURE": { "meaning": "Application step: sample connection failure." },
+        "APP-SAMPLE-DEPENDENCY-UNAVAILABLE": { "meaning": "Application step: sample dependency unavailable." },
+        "APP-SAMPLE-INVALID-REQUEST": { "meaning": "Application step: sample invalid request." },
+        "APP-SAMPLE-METHOD-NOT-ALLOWED": { "meaning": "Application step: sample method not allowed." },
+        "APP-SAMPLE-REQUEST-CANCELLED": { "meaning": "Application step: sample request cancelled." },
+        "APP-SAMPLE-REQUEST-TIMEOUT": { "meaning": "Application step: sample request timeout." },
+        "APP-SAMPLE-REQUEST-TOO-LARGE": { "meaning": "Application step: sample request too large." },
+        "APP-SAMPLE-RESOURCE-ERROR": { "meaning": "Application step: sample resource error." },
+        "APP-SAMPLE-RESOURCE-NOT-FOUND": { "meaning": "Application step: sample resource not found." },
+        "APP-SAMPLE-RESOURCE-RETURNED": { "meaning": "Application step: sample resource returned." },
+        "APP-SAMPLE-RESOURCE-UNAVAILABLE": { "meaning": "Application step: sample resource unavailable." },
+        "APP-SAMPLE-SLOW-RESOURCE-RETURNED": { "meaning": "Application step: sample slow resource returned." },
+        "APP-SAMPLE-UNKNOWN-SCENARIO": { "meaning": "Application step: sample unknown scenario." },
+        "APP-SAMPLE-UNSUPPORTED-SCENARIO": { "meaning": "Application step: sample unsupported scenario." },
+        "APP-SCOPE-INSUFFICIENT": { "meaning": "Application step: scope insufficient." },
+        "APP-SIGNATURE-INVALID": { "meaning": "Application step: signature invalid." },
+        "APP-STEP-COMPLETED": { "meaning": "Application step: step completed." },
+        "APP-STEP-STARTED": { "meaning": "Application step: step started." },
+        "APP-TIMEOUT": { "meaning": "Application step: timeout." },
+        "APP-TOKEN-ABSENT": { "meaning": "Application step: token absent." },
+        "APP-TOKEN-AUTHORIZE-FAILED": { "meaning": "Application step: token authorize failed." },
+        "APP-TOKEN-CREDENTIAL-ECHOED": { "meaning": "Application step: token credential echoed." },
+        "APP-TOKEN-EXPIRED": { "meaning": "Application step: token expired." },
+        "APP-TOKEN-FORBIDDEN": { "meaning": "Application step: token forbidden." },
+        "APP-TOKEN-MALFORMED": { "meaning": "Application step: token malformed." },
+        "APP-TOKEN-REJECTED": { "meaning": "Application step: token rejected." },
+        "APP-TOKEN-RESOURCE-DUPLICATE-MEMBER": { "meaning": "Application step: token resource duplicate member." },
+        "APP-TOKEN-RESOURCE-INVALID": { "meaning": "Application step: token resource invalid." },
+        "APP-TOKEN-RESOURCE-UNAVAILABLE": { "meaning": "Application step: token resource unavailable." },
+        "APP-TOKEN-SESSION-NOT-READY": { "meaning": "Application step: token session not ready." },
+        "APP-UNCLASSIFIED": { "meaning": "Application step: unclassified." },
+        "APP-UNSPECIFIED": { "meaning": "Application step: unspecified." },
+        "APP-UPSTREAM-ERROR": { "meaning": "Application step: upstream error." }
+      }
+    },
+    "ADM": {
+      "layer": "admission",
+      "http": 403,
+      "ui": "BLOCKED-ADMISSION",
+      "codes": {
+        "ADM-UNSIGNED": { "meaning": "No valid signature by a trusted key for the image digest" },
+        "ADM-NO-ATTESTATION": { "meaning": "The release mock attestation is absent (ZT-71)" },
+        "ADM-ATTESTATION-INVALID": { "meaning": "An attestation is present but its signature, subject digest or predicate does not verify, for example one copied from another image" },
+        "ADM-SBOM-MISSING": { "meaning": "The signed SBOM attestation is absent (ZT-11, ZT-54)" },
+        "ADM-SBOM-INVALID": { "meaning": "The SBOM is not CycloneDX 1.5, 1.6 or 1.7 JSON, fails its schema, or does not name the image" },
+        "ADM-NOT-LINUX": { "meaning": "The image configuration does not declare the linux operating system (ZT-13)" },
+        "ADM-ARCH-UNSUPPORTED": { "meaning": "The image configuration declares an architecture other than amd64" },
+        "ADM-INDEX-UNSUPPORTED": { "meaning": "The digest names an image index; only single-platform manifests are admitted" },
+        "ADM-NOT-DIGEST": { "meaning": "The image is referenced by a mutable tag instead of a digest" },
+        "ADM-REGISTRY-DENIED": { "meaning": "The image registry or repository is not on the allow-list" },
+        "ADM-NAME-INVALID": { "meaning": "The workload or image name does not follow the project naming convention" },
+        "ADM-PROVIDER-DOWN": { "meaning": "The verification provider is unreachable, timed out or reported a system error - fail closed" }
+      }
+    },
+    "MESH": {
+      "layer": "identity and mesh policy",
+      "http": null,
+      "ui": "BLOCKED-IDENTITY",
+      "codes": {
+        "MESH-NO-SVID": { "meaning": "The workload has no SPIFFE identity" },
+        "MESH-PAIR-DENIED": { "meaning": "No authorization policy allows this service pair" },
+        "MESH-PLANE-DENIED": { "meaning": "A data-plane to management-plane path is denied (ZT-55)" }
+      }
+    },
+    "TOK": {
+      "layer": "token authentication",
+      "http": 401,
+      "ui": "DENIED-TOKEN",
+      "codes": {
+        "TOK-MISSING": { "meaning": "No access token was presented" },
+        "TOK-INVALID": { "meaning": "The token is unknown, malformed, not key-bound, or presented under the wrong scheme" },
+        "TOK-EXPIRED": { "meaning": "The token has expired" },
+        "TOK-JKT-MISMATCH": { "meaning": "The proof key does not match the token's cnf.jkt" },
+        "TOK-PROOF-INVALID": { "meaning": "The DPoP proof is missing where required or fails its checks (signature, typ, htm, htu, iat)" },
+        "TOK-ATH-MISMATCH": { "meaning": "The proof's ath claim is missing or does not match the presented token" },
+        "TOK-REPLAY": { "meaning": "The proof's jti was already used" },
+        "TOK-NONCE": { "meaning": "A server-issued DPoP nonce is required; the response carries DPoP-Nonce" },
+        "TOK-CLIENT-INVALID": { "meaning": "Client authentication failed" },
+        "TOK-SCOPE": { "meaning": "The token lacks a required scope", "http": 403 },
+        "TOK-REQUEST-INVALID": { "meaning": "The request is malformed", "http": 400 },
+        "TOK-REGISTRATION-REJECTED": { "meaning": "The submitted client metadata was refused", "http": 400 },
+        "TOK-NO-UPSTREAM": { "meaning": "The token store has no valid upstream token for the route", "http": 409 },
+        "TOK-CALLER-DENIED": { "meaning": "The caller's client certificate is not on the token store's allow-list", "http": 403 },
+        "TOK-ROUTE-DENIED": { "meaning": "The peer zone, audience or target URI is not a configured route", "http": 403 },
+        "TOK-ROUTE-UNKNOWN": { "meaning": "The named route is not one of the token store's configured routes (acquire, retire)", "http": 404 },
+        "TOK-STORE-UNAVAILABLE": { "meaning": "The token or replay store cannot be read or written - fail closed", "http": 503 },
+        "TOK-SERVER-ERROR": { "meaning": "An internal error in the authorization surface - fail closed", "http": 500 },
+        "TOK-KEYSET-UNAVAILABLE": { "meaning": "The issuer's key set (JWKS) cannot be fetched or is past its staleness bound, so no token can be verified - a dependency outage, fail closed", "http": 503 }
+      }
+    },
+    "POL": {
+      "layer": "policy decision",
+      "http": 403,
+      "ui": "DENIED-POLICY",
+      "codes": {
+        "POL-RULE-DENY": { "meaning": "A policy rule denied the request; rule_id names it" },
+        "POL-PRESENTATION-REQUIRED": { "meaning": "A credential presentation is required; the response carries the OID4VP link", "http": 401 },
+        "POL-PDP-UNAVAILABLE": { "meaning": "The policy engine is unreachable - fail closed", "http": 503 },
+        "POL-BUNDLE-STALE": { "meaning": "The policy bundle is older than its freshness bound - fail closed", "http": 503 }
+      }
+    },
+    "CRED": {
+      "layer": "credential verification",
+      "http": 403,
+      "ui": "DENIED-CREDENTIAL",
+      "codes": {
+        "CRED-INVALID": { "meaning": "The presentation failed verification" },
+        "CRED-REVOKED": { "meaning": "The credential is revoked (status list)" },
+        "CRED-ISSUER-UNTRUSTED": { "meaning": "The credential issuer is not on the trust list" },
+        "CRED-OUTCOME-SIGNATURE": { "meaning": "The verification outcome's JWS does not verify, or its kid names no trusted issuer key" },
+        "CRED-OUTCOME-MISMATCH": { "meaning": "The outcome's client, challenge or audience does not match the grant request" },
+        "CRED-OUTCOME-EXPIRED": { "meaning": "The verification outcome is outside its validity interval (expired, not yet valid, or valid for too long)" },
+        "CRED-OUTCOME-CONSUMED": { "meaning": "The verification outcome was already used" },
+        "CRED-OUTCOME-NOT-VERIFIED": { "meaning": "The outcome's status is not verified" },
+        "CRED-STATUS-UNAVAILABLE": { "meaning": "The credential's status list could not be fetched, verified or read, so its revocation state is unknown - fail closed" },
+        "CRED-REQUEST-INVALID": { "meaning": "A verification request or a presentation response is malformed, or a request for this challenge is already open", "http": 400 },
+        "CRED-REQUEST-UNKNOWN": { "meaning": "The verification request is unknown, expired or already answered; a presentation posted twice lands here", "http": 404 }
+      }
+    },
+    "CHAN": {
+      "layer": "attested channel",
+      "http": null,
+      "ui": "CHANNEL-DOWN",
+      "codes": {
+        "CHAN-MEASUREMENT-MISMATCH": { "meaning": "The peer's launch measurement differs from the expected value on the trust list (ZT-70)" },
+        "CHAN-MEASUREMENT-UNPUBLISHED": { "meaning": "No expected measurement is published in TRAIN for the peer: no entry under its lookup key, or an entry without a TEEM-sha256 value (ZT-64) - deny" },
+        "CHAN-ZONE-UNKNOWN": { "meaning": "The peer zone is absent from the trust list" },
+        "CHAN-EVIDENCE-STALE": { "meaning": "The attestation report is outside its validity" },
+        "CHAN-DOWNGRADE": { "meaning": "A client without an attested handshake was refused" },
+        "CHAN-TRUST-UNREACHABLE": { "meaning": "Trust resolution failed - deny" }
+      }
+    },
+    "CFG": {
+      "layer": "configuration governance",
+      "http": 422,
+      "ui": "CHANGE-REJECTED",
+      "codes": {
+        "CFG-SCHEMA-INVALID": { "meaning": "The change payload fails its JSON Schema" },
+        "CFG-SHAPE-INVALID": { "meaning": "The change payload fails its SHACL shape" },
+        "CFG-NOT-AUTHORISED": { "meaning": "The requester's role may not make this kind of change", "http": 403 }
+      }
+    },
+    "VIS": {
+      "layer": "display",
+      "http": null,
+      "ui": "UNKNOWN",
+      "codes": {
+        "VIS-STALE": { "meaning": "An event gap or a stale feed - the panel shows UNKNOWN" },
+        "VIS-DISCONNECTED": { "meaning": "The feed is disconnected - a snapshot is pending" }
+      }
+    }
+  }
+}

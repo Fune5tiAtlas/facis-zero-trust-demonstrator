@@ -1,0 +1,85 @@
+[
+  {
+    "id": "facis-native-ui-install",
+    "type": "tab",
+    "label": "FACIS UI assets",
+    "disabled": false,
+    "info": "Manual installation of supplied static UI assets only. Fixed /data/uibuilder/facis-demo/src paths. No credentials or external downloads. Click Install UI assets once after deploying."
+  },
+  {
+    "id": "facis-native-ui-inject",
+    "type": "inject",
+    "z": "facis-native-ui-install",
+    "name": "Install UI assets",
+    "props": [],
+    "repeat": "",
+    "crontab": "",
+    "once": false,
+    "onceDelay": "1",
+    "topic": "",
+    "x": 160,
+    "y": 100,
+    "wires": [
+      [
+        "facis-native-ui-files"
+      ]
+    ]
+  },
+  {
+    "id": "facis-native-ui-files",
+    "type": "function",
+    "z": "facis-native-ui-install",
+    "name": "Write canonical UI files",
+    "func": "// Stage the release's real assets before triggering this installer.\n// Read every required file before emitting writes to avoid partial installs.\nconst sourceRoot = env.get('FACIS_UI_SOURCE_DIR') || '/data/facis-demo-release/ui/demonstrator/src';\nconst destinationRoot = '/data/uibuilder/facis-demo/src';\nconst names = [\n  'index.html',\n  'index.css',\n  'index.js',\n  'vendor/vue.global.js',\n  'vendor/LICENSE.vue',\n  'assets/Facis-logo.svg',\n  'assets/favicon-32x32.png',\n  'assets/favicon-192x192.png',\n  'assets/apple-touch-icon-180x180.png'\n];\n\nlet files;\ntry {\n  if (!sourceRoot.startsWith('/') || sourceRoot.replace(/\\/$/, '') === destinationRoot) {\n    throw new Error('Stage release assets in a separate absolute source directory.');\n  }\n  files = names.map(name => {\n    const payload = nodeFS.readFileSync(sourceRoot.replace(/\\/$/, '') + '/' + name);\n    if (!payload.length || payload.length > 2 * 1024 * 1024) {\n      throw new Error('Required UI asset is empty or exceeds the size limit: ' + name);\n    }\n    return { filename: destinationRoot + '/' + name, payload };\n  });\n} catch (error) {\n  node.status({ fill: 'red', shape: 'ring', text: 'UI source assets unavailable' });\n  node.error(error.message, msg);\n  return null;\n}\n\nconst installId = Date.now().toString(36);\nfor (const file of files) {\n  node.send({ ...file, installId, installFiles: files.length });\n}\nreturn null;\n",
+    "outputs": 1,
+    "timeout": "",
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [
+      {
+        "var": "nodeFS",
+        "module": "fs"
+      }
+    ],
+    "x": 412.5,
+    "y": 100,
+    "wires": [
+      [
+        "facis-native-ui-write"
+      ]
+    ]
+  },
+  {
+    "id": "facis-native-ui-write",
+    "type": "file",
+    "z": "facis-native-ui-install",
+    "name": "Install static UI files",
+    "filename": "filename",
+    "filenameType": "msg",
+    "appendNewline": false,
+    "createDir": true,
+    "overwriteFile": "true",
+    "encoding": "none",
+    "x": 680,
+    "y": 100,
+    "wires": [
+      [
+        "facis-native-ui-complete"
+      ]
+    ]
+  },
+  {
+    "id": "facis-native-ui-complete",
+    "type": "function",
+    "z": "facis-native-ui-install",
+    "name": "Report file installed",
+    "func": "const key=\"install:\"+msg.installId;const count=(context.get(key)||0)+1;if(count>=msg.installFiles){context.set(key,undefined);node.status({fill:\"green\",shape:\"dot\",text:\"All \"+count+\" UI files installed\"});}else{context.set(key,count);node.status({fill:\"blue\",shape:\"ring\",text:count+\"/\"+msg.installFiles+\" UI files installed\"});}return null;",
+    "outputs": 1,
+    "x": 920,
+    "y": 100,
+    "wires": [
+      []
+    ]
+  }
+]
