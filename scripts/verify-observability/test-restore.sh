@@ -38,7 +38,10 @@ case "$1 $2 ${3:-}" in
     fi
     for x in "$@"; do case $x in --patch-file=*) f=${x#*=};; esac; done
     for ((i = 1; i < $#; i++)); do [ "${!i}" = --patch-file ] && { j=$((i + 1)); f=${!j}; }; done
-    python3 -I - "$cm" "$f" <<'PY'
+    # A patch on stdin (the printed recovery commands): kept before the heredoc below takes stdin.
+    if [ "$f" = /dev/stdin ] || [ "$f" = - ]; then cat >"$STUB_DIR/stdin-patch.json"; f=$STUB_DIR/stdin-patch.json; fi
+    rc=0
+    python3 -I - "$cm" "$f" <<'PY' || rc=$?
 import json, sys
 cm = json.load(open(sys.argv[1]))
 for op in json.load(open(sys.argv[2])):
@@ -49,7 +52,11 @@ for op in json.load(open(sys.argv[2])):
         cm["data"]["relay"] = op["value"]
 json.dump(cm, open(sys.argv[1], "w"))
 PY
-    ;;
+    # After the patch, applied or refused: the ConfigMap can no longer be read, or the caller gets a
+    # TERM before it learns the outcome (both once).
+    if [ -e "$STUB_DIR/get-fails-after-patch" ]; then rm -f "$STUB_DIR/get-fails-after-patch"; touch "$STUB_DIR/get-fails"; fi
+    if [ -e "$STUB_DIR/term-after-patch" ]; then rm -f "$STUB_DIR/term-after-patch"; kill -TERM "$PPID"; fi
+    exit "$rc";;
   "rollout status deploy/otel-gateway")
     [ ! -e "$STUB_DIR/restart-fails" ] || exit 1;;
   "get authorizationpolicy.security.istio.io proof-gateway-to-status-list")
@@ -99,10 +106,13 @@ run_case() {
     GW_PODS=app.kubernetes.io/instance=otel-gateway,component=standalone-collector
     PROBE_LIST=status-list-probe ZONE_URL=${3:-$ZONE_URL}
     EVIDENCE=$STUB_DIR/evidence LOG=$STUB_DIR/evidence/run.log work=$STUB_DIR/work FAILED=${CHECKS_FAILED:-0}
-    say() { printf '%s\n' "$*" | tee -a "$LOG"; }
+    exec 3>&1
+    say() { printf '%s\n' "$*" | tee -a "$LOG" >&3; }
     refuse() { echo "verify-observability: refusing: $*" >&2; exit 125; }
     kz() { kubectl --context "$ZCTX" "$@"; }
     kd() { kubectl --context "$DCTX" "$@"; }
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     # shellcheck source-path=SCRIPTDIR source=restore.sh
     . "$here/restore.sh"
     RESTORE_RETRY_DELAY=0
@@ -216,6 +226,45 @@ PRE='cp "$t/probe-other.yaml" "$STUB_DIR/edit-before-patch"' run_case third-valu
 expect_rc 125; expect_relay "$t/probe-other.yaml"
 probe_objects_deleted && fail "the proof's objects were deleted while a third configuration probes them"
 grep -q 'NOT DETERMINED' "$STUB_DIR/out" || fail "NOT DETERMINED not reported"
+
+# A TERM arrives after the switch's patch, before the run learns its outcome: the switch is in doubt,
+# so the cleanup reverts nothing, keeps the proof's objects and exits 125, printing how to put the
+# zone's URL back over what is in force.
+PRE='touch "$STUB_DIR/term-after-patch"' run_case term-before-the-outcome "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/probe.yaml"
+[ "$(patches)" = 1 ] || fail "$(patches) patches, expected 1 (nothing reverted)"
+probe_objects_deleted && fail "the proof's objects were deleted while the switch is in doubt"
+grep -q 'NOT DETERMINED: the run was interrupted' "$STUB_DIR/out" || fail "NOT DETERMINED not reported: $(cat "$STUB_DIR/out")"
+cmp -s "$STUB_DIR/evidence/otel-gateway-relay.found-at-cleanup.fixed.yaml" "$t/zone.yaml" || fail "the recovery file is not the zone's configuration"
+
+# The patch is refused and the configuration in force cannot be parsed: it may point at the probe.
+printf 'receivers: [unclosed\n' >"$t/unparsable.yaml"
+PRE='cp "$t/unparsable.yaml" "$STUB_DIR/edit-before-patch"' run_case unparsable-after-refusal "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/unparsable.yaml"
+probe_objects_deleted && fail "the proof's objects were deleted while the configuration may probe them"
+grep -q 'could not be parsed' "$STUB_DIR/out" || fail "the parse failure is not reported"
+grep -q 'cannot be changed back exactly' "$STUB_DIR/out" || fail "no hand-edit instructions"
+[ ! -e "$STUB_DIR/evidence/otel-gateway-relay.found-at-switch.fixed.yaml" ] || fail "a recovery file was written for an unparsable configuration"
+
+# Another writer switched to the probe and changed something else too: the printed recovery puts the
+# zone's URL back and keeps the other change.
+sed 's/  otlp: {}/  otlp: {timeout: 5s}/' "$t/probe.yaml" >"$t/probe-plus.yaml"
+sed 's/  otlp: {}/  otlp: {timeout: 5s}/' "$t/zone.yaml" >"$t/zone-plus.yaml"
+PRE='cp "$t/probe-plus.yaml" "$STUB_DIR/edit-before-patch"' run_case recovery-keeps-another-change "$t/zone.yaml"
+expect_rc 125; expect_relay "$t/probe-plus.yaml"
+grep '^  jq -n --rawfile from' "$STUB_DIR/out" | head -1 | sed 's/^  //' >"$STUB_DIR/recover.sh"
+[ -s "$STUB_DIR/recover.sh" ] || fail "no recovery command printed"
+bash "$STUB_DIR/recover.sh" >/dev/null 2>&1 || fail "the printed recovery command failed"
+expect_relay "$t/zone-plus.yaml"
+
+# The patch is refused and the ConfigMap can no longer be read: the run says to fetch and save it
+# first, and names no file it did not write.
+PRE='cp "$t/third.yaml" "$STUB_DIR/edit-before-patch"; touch "$STUB_DIR/get-fails-after-patch"' run_case unreadable-after-refusal "$t/zone.yaml"
+expect_rc 125
+grep -q 'First fetch and save the configuration in force' "$STUB_DIR/out" || fail "no instruction to fetch the configuration first"
+grep -q 'found-at-switch' "$STUB_DIR/out" && fail "a file that was not written is named"
+compgen -G "$STUB_DIR/evidence/*found-at-switch*" >/dev/null && fail "a found-at-switch file was written"
+probe_objects_deleted && fail "the proof's objects were deleted while the configuration may probe them"
 
 # Two receivers share the targets through an anchor: replacing the URL changes both, so the plan
 # refuses (resetting the one target in the shared map would have hidden the other change).

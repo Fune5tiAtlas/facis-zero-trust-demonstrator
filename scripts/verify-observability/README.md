@@ -84,12 +84,17 @@ proof that URL is `http://status-list-probe.<management namespace>.svc.cluster.l
   byte, `NOT RESTORED` or `NOT RESTARTED`).
 
 A concurrent edit is never overwritten. If the key holds a third configuration at the end (neither
-the one found nor the proof's), the run leaves it untouched, keeps it as
-`otel-gateway-relay.found-at-restore.yaml`, says `NOT RESTORED` and exits 125: reconcile it with
-`otel-gateway-relay.before.yaml` by hand (the probe's target must be the zone's URL again), then
-delete the gateway's pods (the second command below). If the proof's configuration is still there (the
-patch failed) or the key cannot be read, the run says `NOT RESTORED`, prints the two commands that put
-it back and exits 125. If the ConfigMap is back byte for byte but the gateway's restart is not
+the one found nor the proof's), the run leaves it untouched, says `NOT RESTORED` and exits 125. If the
+proof's configuration is still there (the patch failed) or the key cannot be read, it says `NOT
+RESTORED` and exits 125 too. In each case it prints how to put the zone's URL back by hand over the
+configuration in force, never over the copy taken before the run: it keeps what it read as
+`otel-gateway-relay.found-at-restore.yaml`, writes `otel-gateway-relay.found-at-restore.fixed.yaml`,
+the same text with the probe's target, and nothing else, back on the zone's URL (as the switch is
+made: once, read back, compared path by path), and prints the JSON patch that tests the key still
+holds what was read before it replaces it, so another writer's change elsewhere in it stays. Where
+that cannot be done exactly, it says so and prints the commands to edit a copy by hand; where the key
+could not be read, it first prints the command that fetches and saves the configuration in force,
+and names no file it did not write. If the ConfigMap is back byte for byte but the gateway's restart is not
 confirmed, the run says `NOT RESTARTED`, prints the command that deletes the gateway's pods and also
 exits 125. In each of these cases the gateway may still probe the proof's URL, so the proof keeps its
 status list and the pair that admits the gateway (Deployment and Service `status-list-probe`,
@@ -97,19 +102,26 @@ AuthorizationPolicy `proof-gateway-to-status-list-probe`, ConfigMap `status-list
 them with the command that removes them, to run once the gateway's configuration is back and its pods
 are restarted.
 
-If the switch's own patch is refused while the key already points the probe at the proof's URL (the
-same configuration, or another that names it), or cannot be read, another writer (another run of the
-proof, say) made that switch, or it cannot be told who did. The run then says `NOT DETERMINED`, leaves
-that configuration in force (kept as `otel-gateway-relay.found-at-switch.yaml`), keeps the proof's
-objects, prints how to put the zone's URL back once that writer is done, and exits 125.
+The run counts a switch as its own only once its patch has succeeded. If the switch's own patch is
+refused while the key already points the probe at the proof's URL (the same configuration, or another
+that names it), or holds a configuration that cannot be read or parsed, another writer (another run of
+the proof, say) made that switch, or it cannot be told who did. If the run is interrupted (INT, TERM)
+while its patch is in flight, before it knows the outcome, it cannot tell either. In both cases it says
+`NOT DETERMINED`, reverts nothing, leaves the configuration in force, keeps the proof's objects, prints
+how to put the zone's URL back over the configuration in force once any other writer is done (as
+above: `otel-gateway-relay.found-at-switch.yaml` or `found-at-cleanup.yaml` and its `.fixed.yaml`), and
+exits 125.
 
 A run that finds the gateway on the proof's URL while the zone file names another (an earlier run
 was killed, with SIGKILL, before it could clean up) refuses to start, before it installs or deletes
-anything; put the configuration that run kept back (the patch refuses if the key no longer holds the
-proof's configuration: compare it with the two files first), then run the proof:
+anything. Put the zone's URL back over the configuration in force (compare it with
+`otel-gateway-relay.before.yaml` of that run): save it, change only the probe's target in a copy, and
+patch with a test that the key still holds what was saved, then run the proof:
 
 ```bash
-jq -n --rawfile from <run directory>/otel-gateway-relay.probe.yaml --rawfile to <run directory>/otel-gateway-relay.before.yaml \
+kubectl --context <zone context> -n <management namespace> get configmap otel-gateway -o json | jq -j .data.relay >current.yaml
+cp current.yaml fixed.yaml   # in fixed.yaml, change only the probe's target back to the zone's URL
+jq -n --rawfile from current.yaml --rawfile to fixed.yaml \
     '[{op: "test", path: "/data/relay", value: $from}, {op: "replace", path: "/data/relay", value: $to}]' \
   | kubectl --context <zone context> -n <management namespace> patch configmap otel-gateway --type=json --patch-file /dev/stdin
 kubectl --context <zone context> -n <management namespace> delete pod -l app.kubernetes.io/instance=otel-gateway,component=standalone-collector

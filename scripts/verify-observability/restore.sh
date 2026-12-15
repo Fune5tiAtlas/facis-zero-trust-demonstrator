@@ -3,7 +3,7 @@
 # proof changes, the revocation probe's URL during the proof, the refusals that come before the proof
 # changes anything, and the cleanup with the run's final result. Not run on its own.
 #
-# Expects from the caller: kz and kd (kubectl on the zone's and the demonstrator's context), say and
+# Expects from the caller: fd 3 (the run's stdout), kz and kd (kubectl on the zone's and the demonstrator's context), say and
 # refuse, ZCTX, DCTX, NSM, NSD, NSB, NS_SCRATCH, GW_PODS, PROBE_LIST, PROBE_URL, ZONE_URL, EVIDENCE,
 # LOG, work and FAILED.
 
@@ -96,17 +96,19 @@ snapshot_object() {
   return "$rc"
 }
 gw_restart() { kz -n "$NSM" delete pod -l "$GW_PODS" && kz -n "$NSM" rollout status deploy/otel-gateway --timeout=180s; }
-# probe_url_plan: reads the gateway's configuration and decides, before the proof changes anything.
-# Sets ORIG_URL; writes relay.orig and, when the URL must change, relay.probe. The candidate is
-# accepted only when its probe target, read back from it, is PROBE_URL, and when it differs from the
-# configuration as found in that target alone.
-probe_url_plan() {
-  gw_relay "$work/relay.orig" 2>>"$LOG" && [ -s "$work/relay.orig" ] \
-    || refuse "the zone gateway's configuration (configmap $NSM/$GW_CONFIG) cannot be read"
-  ORIG_URL=$(python3 - "$work/relay.orig" "$PROBE_URL" "$work/relay.probe" <<'PY'
+# relay_retarget <file> <from URL> <to URL> <out>: the configuration with the probe's target, and
+# nothing else, changed from one URL to the other, written to out; fails (writing nothing) when the
+# configuration's target is not the first URL or when that cannot be done exactly. The text is
+# changed where the URL is written, once; the result is accepted only when its target, read back
+# from it, is the second URL, and when it equals the configuration everywhere but at that target,
+# compared path by path (a node shared through an anchor and its aliases is compared again at each
+# of its other paths, where a change shows).
+relay_retarget() {
+  python3 - "$@" <<'PY'
 import sys, yaml
-text = open(sys.argv[1]).read()
-probe = sys.argv[2]
+src, old, new, out = sys.argv[1:5]
+text = open(src).read()
+TARGET = ("receivers", "http_check/revocation", "targets", 0, "endpoint")
 def target(doc):
     targets = doc["receivers"]["http_check/revocation"]["targets"]
     if len(targets) != 1 or not targets[0]["endpoint"]:
@@ -114,42 +116,58 @@ def target(doc):
     return targets[0]["endpoint"]
 try:
     url = target(yaml.safe_load(text))
-except (KeyError, IndexError, TypeError, yaml.YAMLError):
+except (KeyError, IndexError, TypeError, AttributeError, yaml.YAMLError):
     sys.exit("the configuration has no http_check/revocation target")
-if url != probe:
-    if text.count(url) != 1:
-        sys.exit(f"the URL {url} is not written exactly once in the configuration")
-    switched = text.replace(url, probe)
-    try:
-        doc = yaml.safe_load(switched)
-        endpoint = target(doc)
-    except (KeyError, IndexError, TypeError, yaml.YAMLError):
-        sys.exit("the configuration with the URL replaced has no http_check/revocation target")
-    # First the probe's target of the candidate, read back from it: replacing the one occurrence of
-    # the URL in the text must have made it PROBE_URL (the occurrence may be another, a comment, with
-    # the target written in another form).
-    if endpoint != probe:
-        sys.exit(f"replacing {url} in the configuration's text does not make the probe's target {probe}")
-    # Then the rest: the candidate equals the configuration as found everywhere but at that one
-    # path. Compared path by path, nothing changed: a node shared through an anchor and its aliases
-    # is compared again at each of its other paths, where the replacement shows.
-    TARGET = ("receivers", "http_check/revocation", "targets", 0, "endpoint")
-    def same(a, b, path=()):
-        if path == TARGET:
-            return True
-        if isinstance(a, dict) and isinstance(b, dict):
-            return a.keys() == b.keys() and all(same(a[k], b[k], path + (k,)) for k in a)
-        if isinstance(a, list) and isinstance(b, list):
-            return len(a) == len(b) and all(same(x, y, path + (i,)) for i, (x, y) in enumerate(zip(a, b)))
-        return type(a) is type(b) and a == b
-    if not same(yaml.safe_load(text), doc):
-        sys.exit("replacing the URL would change more than the probe's target")
-    open(sys.argv[3], "w").write(switched)
+if url != old:
+    sys.exit(f"the probe's target is {url}, not {old}")
+if text.count(old) != 1:
+    sys.exit(f"the URL {old} is not written exactly once in the configuration")
+changed = text.replace(old, new)
+try:
+    doc = yaml.safe_load(changed)
+    endpoint = target(doc)
+except (KeyError, IndexError, TypeError, AttributeError, yaml.YAMLError):
+    sys.exit("the configuration with the URL replaced has no http_check/revocation target")
+# First the target, read back: replacing the one occurrence of the URL in the text must have made it
+# the new URL (the occurrence may be another, a comment, with the target written in another form).
+if endpoint != new:
+    sys.exit(f"replacing {old} in the configuration's text does not make the probe's target {new}")
+def same(a, b, path=()):
+    if path == TARGET:
+        return True
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k], path + (k,)) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same(x, y, path + (i,)) for i, (x, y) in enumerate(zip(a, b)))
+    return type(a) is type(b) and a == b
+if not same(yaml.safe_load(text), doc):
+    sys.exit("replacing the URL would change more than the probe's target")
+open(out, "w").write(changed)
+PY
+}
+# probe_url_plan: reads the gateway's configuration and decides, before the proof changes anything.
+# Sets ORIG_URL; writes relay.orig and, when the URL must change, relay.probe (relay_retarget).
+probe_url_plan() {
+  gw_relay "$work/relay.orig" 2>>"$LOG" && [ -s "$work/relay.orig" ] \
+    || refuse "the zone gateway's configuration (configmap $NSM/$GW_CONFIG) cannot be read"
+  ORIG_URL=$(python3 - "$work/relay.orig" <<'PY'
+import sys, yaml
+try:
+    targets = yaml.safe_load(open(sys.argv[1]))["receivers"]["http_check/revocation"]["targets"]
+    url = targets[0]["endpoint"]
+except (KeyError, IndexError, TypeError, AttributeError, yaml.YAMLError):
+    sys.exit("the configuration has no http_check/revocation target")
+if len(targets) != 1 or not url:
+    sys.exit("the configuration does not name exactly one revocation probe URL")
 print(url)
 PY
   ) || refuse "the revocation probe's URL cannot be taken from configmap $NSM/$GW_CONFIG"
+  if [ "$ORIG_URL" != "$PROBE_URL" ]; then
+    relay_retarget "$work/relay.orig" "$ORIG_URL" "$PROBE_URL" "$work/relay.probe" \
+      || refuse "the revocation probe's URL cannot be taken from configmap $NSM/$GW_CONFIG"
+  fi
   if [ "$ORIG_URL" = "$PROBE_URL" ] && [ "$ZONE_URL" != "$PROBE_URL" ]; then
-    refuse "the zone gateway already probes the proof's list ($PROBE_URL) and the zone file names $ZONE_URL: an earlier run did not put the URL back. Put back the configuration it kept (otel-gateway-relay.before.yaml in its run directory; the commands are in README.md), then run the proof"
+    refuse "the zone gateway already probes the proof's list ($PROBE_URL) and the zone file names $ZONE_URL: an earlier run did not put the URL back. Put the zone's URL back over the configuration in force, changing only the probe's target (compare it with otel-gateway-relay.before.yaml in that run's directory; the commands are in README.md), then run the proof"
   fi
 }
 # refuse_old_proof_objects: an earlier version of the proof named its status list like the zone's
@@ -169,42 +187,81 @@ refuse_old_proof_objects() {
   done
   [ -z "$old" ] || refuse "objects of an earlier version of the proof are in $NSM: $old. The proof does not delete them (status-list is the name of the zone's own status list): remove them by hand, reinstall the zone's status list if it was replaced (README.md), then run the proof"
 }
+patch_cmd() { # patch_cmd <in force> <new>: the command that puts new in force only over what is in force
+  printf '%s' "jq -n --rawfile from $1 --rawfile to $2 '[{op: \"test\", path: \"/data/relay\", value: \$from}, {op: \"replace\", path: \"/data/relay\", value: \$to}]' | kubectl --context $(q "$ZCTX") -n $(q "$NSM") patch configmap $GW_CONFIG --type=json --patch-file /dev/stdin"
+}
+# recovery <state> <name>: prints how to put the zone's URL back by hand over the configuration in
+# force (in relay.now, unless state is unreadable), changing the probe's target and nothing else:
+# a change someone else made elsewhere in it stays. The patch tests that the configuration is still
+# the one read. Names only files it wrote, or files the printed commands write.
+recovery() {
+  local cur="$EVIDENCE/otel-gateway-relay.$2.yaml" fixed="$EVIDENCE/otel-gateway-relay.$2.fixed.yaml" rc k
+  k="kubectl --context $(q "$ZCTX") -n $(q "$NSM")"
+  if [ "$1" = unreadable ] || ! cp "$work/relay.now" "$cur" 2>>"$LOG"; then
+    say "  configmap $NSM/$GW_CONFIG could not be read (or saved). First fetch and save the configuration in force, and in a copy of it change only the probe's target ($PROBE_URL) back to $ORIG_URL:"
+    say "  $k get configmap $GW_CONFIG -o json | jq -j .data.relay >current.yaml && cp current.yaml fixed.yaml"
+    say "  then, with fixed.yaml edited (the patch refuses if the configuration changed since it was saved):"
+    say "  $(patch_cmd current.yaml fixed.yaml)"
+  else
+    relay_targets_probe "$cur"; rc=$?
+    if [ "$rc" = 1 ]; then
+      say "  the configuration in force, kept as $(q "$cur"), does not point the probe at $PROBE_URL: nothing of the proof's to change in it."
+    elif relay_retarget "$cur" "$PROBE_URL" "$ORIG_URL" "$fixed" 2>>"$LOG"; then
+      say "  the configuration in force is kept as $(q "$cur"); $(q "$fixed") is the same with only the probe's target back to $ORIG_URL. Put it in force (the patch refuses if the configuration changed since it was read):"
+      say "  $(patch_cmd "$(q "$cur")" "$(q "$fixed")")"
+    else
+      say "  the configuration in force is kept as $(q "$cur"), but its probe's target cannot be changed back exactly (see $LOG). In a copy of it change only that target to $ORIG_URL:"
+      say "  cp $(q "$cur") fixed.yaml"
+      say "  then, with fixed.yaml edited (the patch refuses if the configuration changed since it was read):"
+      say "  $(patch_cmd "$(q "$cur")" fixed.yaml)"
+    fi
+  fi
+  say "  then restart the gateway: $k delete pod -l $GW_PODS"
+}
+# not_determined <state> <name> <why>: the proof cannot tell whether the switch in force is its own.
+# It leaves the configuration in force and keeps its status list and pair, which the gateway may be
+# probing; the run exits 125.
+not_determined() {
+  URL_SWITCHED=no
+  PROBE_URL_LEFT=yes
+  PROBE_OUTCOME="NOT DETERMINED: $3; configmap $NSM/$GW_CONFIG left in force$( [ "$1" = unreadable ] && echo " (it could not be read)"), with the proof's status list and pair; how to put \`$ORIG_URL\` back is in run.log"
+  say "NOT DETERMINED: $3. The proof leaves configmap $NSM/$GW_CONFIG in force, and its status list with it. To restore the service once any other writer is done:"
+  recovery "$1" "$2"
+  say "  and remove the proof's objects (below)."
+}
 switch_probe_url() { # the gateway probes the proof's list from here on; no-op when it already does
   [ "$ORIG_URL" != "$PROBE_URL" ] || return 0
   cp "$work/relay.orig" "$EVIDENCE/otel-gateway-relay.before.yaml" \
     && cp "$work/relay.probe" "$EVIDENCE/otel-gateway-relay.probe.yaml" || return 1
-  URL_SWITCHED=yes
-  local patched=yes state
-  gw_swap "$work/relay.orig" "$work/relay.probe" >>"$LOG" 2>&1 || patched=no
+  local patched=yes state rc
+  # From here until the patch's outcome is known the switch is in doubt: an interruption leaves
+  # URL_SWITCHED=unknown, and the cleanup then reverts nothing and keeps the proof's objects.
+  URL_SWITCHED=unknown
+  if gw_swap "$work/relay.orig" "$work/relay.probe" >>"$LOG" 2>&1; then URL_SWITCHED=yes; else patched=no; fi
   state=$(relay_state)
-  # The proof made the switch only if its patch succeeded. A refused patch with the proof's URL in
-  # force (the same bytes, another configuration that names it, or one that cannot be read) was
-  # someone else's switch, or cannot be told apart from it: that configuration stays, and so do the
-  # proof's status list and pair, which it may be probing.
-  if [ "$patched" = no ] && { [ "$state" = probe ] || [ "$state" = unreadable ] || { [ "$state" = other ] && relay_targets_probe "$work/relay.now"; }; }; then
+  if [ "$patched" = no ]; then
+    # A refused patch with the proof's URL in force (the same bytes, another configuration that names
+    # it), or with a configuration that cannot be read or parsed, was someone else's switch or cannot
+    # be told apart from it. Only a configuration as found, or one known not to name the URL, is not.
+    rc=1
+    case $state in
+      original) rc=1;;
+      other) relay_targets_probe "$work/relay.now"; rc=$?;;
+      *) rc=0;;
+    esac
+    if [ "$rc" != 1 ]; then
+      not_determined "$state" found-at-switch "the proof's patch of configmap $NSM/$GW_CONFIG was refused, and the configuration in force $( case $state in probe) echo "already points the probe at $PROBE_URL";; unreadable) echo "could not be read";; *) [ "$rc" = 0 ] && echo "points the probe at $PROBE_URL" || echo "could not be parsed";; esac): another writer (another run of the proof?) made that switch, or it cannot be told who did"
+      return 1
+    fi
     URL_SWITCHED=no
-    PROBE_URL_LEFT=yes
-    local found="$EVIDENCE/otel-gateway-relay.found-at-switch.yaml" what
-    if [ "$state" = unreadable ]; then what="could not be read"; else what="already points the probe at $PROBE_URL"; cp "$work/relay.now" "$found" 2>>"$LOG"; fi
-    PROBE_OUTCOME="NOT DETERMINED: the proof's patch of configmap $NSM/$GW_CONFIG was refused, and the configuration in force $what: another writer (another run of the proof?) made that switch, or it cannot be told who did. Left in force, with the proof's status list and pair; kept as otel-gateway-relay.found-at-switch.yaml"
-    say "NOT DETERMINED: the switch of the revocation probe's URL was refused and configmap $NSM/$GW_CONFIG $what: someone else made that switch, or it cannot be told who did. The proof leaves it in force, and its status list with it."
-    say "  To restore the service once that writer is done: compare $(q "$found") with $(q "$EVIDENCE/otel-gateway-relay.before.yaml"), and put the zone's URL ($ORIG_URL) back by hand, guarded by a test of what is in force:"
-    say "  jq -n --rawfile from $(q "$found") --rawfile to $(q "$EVIDENCE/otel-gateway-relay.before.yaml") '[{op: \"test\", path: \"/data/relay\", value: \$from}, {op: \"replace\", path: \"/data/relay\", value: \$to}]' | kubectl --context $(q "$ZCTX") -n $(q "$NSM") patch configmap $GW_CONFIG --type=json --patch-file /dev/stdin"
-    say "  then restart the gateway (kubectl --context $(q "$ZCTX") -n $(q "$NSM") delete pod -l $GW_PODS) and remove the proof's objects (below)."
+    say "the revocation probe's URL was not changed: $( [ "$state" = other ] && echo "configmap $NSM/$GW_CONFIG was edited after the proof read it, and the proof left it as it is" || echo "the patch was refused (see $LOG)")"
     return 1
   fi
-  case $patched/$state in
-    */probe) ;;
-    */original|no/other)
-      # Nothing of the proof's is in the ConfigMap: the patch was refused (its test failed, or the
-      # API refused it), or it was applied and someone put the configuration as found back. A
-      # configuration other than the one found was edited after the plan read it; it is left as is.
+  case $state in
+    probe) ;;
+    original)
       URL_SWITCHED=no
-      local why
-      if [ "$state" = other ]; then why="configmap $NSM/$GW_CONFIG was edited after the proof read it, and the proof left it as it is"
-      elif [ "$patched" = no ]; then why="the patch was refused (see $LOG)"
-      else why="the patch was applied, but configmap $NSM/$GW_CONFIG read back as the configuration as found (put back by someone else)"; fi
-      say "the revocation probe's URL was not changed: $why"
+      say "the revocation probe's URL was not changed: the patch was applied, but configmap $NSM/$GW_CONFIG read back as the configuration as found (put back by someone else)"
       return 1;;
     *)
       # Patched, then someone else's edit, or a configuration that cannot be read: the restore
@@ -216,8 +273,17 @@ switch_probe_url() { # the gateway probes the proof's list from here on; no-op w
   say "revocation probe: $ORIG_URL -> $PROBE_URL for the run (configmap $NSM/$GW_CONFIG, gateway restarted); the configuration as found: $EVIDENCE/otel-gateway-relay.before.yaml"
 }
 restore_probe_url() { # the configuration as found, only over the proof's own; then new gateway pods
-  [ "$URL_SWITCHED" = yes ] || return 0
-  local state how
+  case $URL_SWITCHED in
+    yes) ;;
+    unknown)
+      # Interrupted while the switch's patch was in flight: whether it was applied, and so whose the
+      # configuration in force is, cannot be told.
+      local s; s=$(relay_state)
+      not_determined "$s" found-at-cleanup "the run was interrupted before the outcome of its patch of configmap $NSM/$GW_CONFIG was known"
+      return 0;;
+    *) return 0;;
+  esac
+  local state how restart
   state=$(relay_state)
   if [ "$state" = probe ]; then
     gw_swap "$work/relay.probe" "$work/relay.orig" >>"$LOG" 2>&1
@@ -226,8 +292,6 @@ restore_probe_url() { # the configuration as found, only over the proof's own; t
   else
     how="already the configuration as found when the cleanup read it (compared with cmp), left as it is"
   fi
-  local back restart
-  back="jq -n --rawfile from $(q "$EVIDENCE/otel-gateway-relay.probe.yaml") --rawfile to $(q "$EVIDENCE/otel-gateway-relay.before.yaml") '[{op: \"test\", path: \"/data/relay\", value: \$from}, {op: \"replace\", path: \"/data/relay\", value: \$to}]' | kubectl --context $(q "$ZCTX") -n $(q "$NSM") patch configmap $GW_CONFIG --type=json --patch-file /dev/stdin"
   restart="kubectl --context $(q "$ZCTX") -n $(q "$NSM") delete pod -l $GW_PODS"
   case $state in
     original)
@@ -243,17 +307,14 @@ restore_probe_url() { # the configuration as found, only over the proof's own; t
       fi;;
     other)
       PROBE_URL_LEFT=yes
-      cp "$work/relay.now" "$EVIDENCE/otel-gateway-relay.found-at-restore.yaml" 2>>"$LOG"
-      PROBE_OUTCOME="NOT RESTORED: configmap $NSM/$GW_CONFIG holds a third configuration, neither the one found (\`$ORIG_URL\`) nor the proof's (\`$PROBE_URL\`): someone edited it during the run. Left untouched for manual reconciliation; kept as otel-gateway-relay.found-at-restore.yaml beside otel-gateway-relay.before.yaml"
-      say "NOT RESTORED: configmap $NSM/$GW_CONFIG holds a third configuration (edited during the run), neither the one found nor the proof's; the proof left it untouched."
-      say "  it is kept as $EVIDENCE/otel-gateway-relay.found-at-restore.yaml; reconcile it with $EVIDENCE/otel-gateway-relay.before.yaml by hand (the probe's target must be $ORIG_URL again), then:"
-      say "  $restart";;
+      PROBE_OUTCOME="NOT RESTORED: configmap $NSM/$GW_CONFIG holds a third configuration, neither the one found (\`$ORIG_URL\`) nor the proof's (\`$PROBE_URL\`): someone edited it during the run. Left untouched; kept as otel-gateway-relay.found-at-restore.yaml, and how to put \`$ORIG_URL\` back over it is in run.log"
+      say "NOT RESTORED: configmap $NSM/$GW_CONFIG holds a third configuration (edited during the run), neither the one found nor the proof's; the proof left it untouched. To put $ORIG_URL back over it by hand:"
+      recovery other found-at-restore;;
     *)
       PROBE_URL_LEFT=yes
-      PROBE_OUTCOME="NOT RESTORED: configmap $NSM/$GW_CONFIG $( [ "$state" = probe ] && echo "still holds the proof's configuration (\`$PROBE_URL\`)" || echo "could not be read") instead of \`$ORIG_URL\`; put back otel-gateway-relay.before.yaml by hand (README.md)"
-      say "NOT RESTORED: configmap $NSM/$GW_CONFIG $( [ "$state" = probe ] && echo "still holds the proof's configuration ($PROBE_URL)" || echo "could not be read") instead of $ORIG_URL. Put the configuration back by hand (the patch refuses if it was edited meanwhile):"
-      say "  $back"
-      say "  $restart";;
+      PROBE_OUTCOME="NOT RESTORED: configmap $NSM/$GW_CONFIG $( [ "$state" = probe ] && echo "still holds the proof's configuration (\`$PROBE_URL\`)" || echo "could not be read") instead of \`$ORIG_URL\`; how to put it back by hand is in run.log"
+      say "NOT RESTORED: configmap $NSM/$GW_CONFIG $( [ "$state" = probe ] && echo "still holds the proof's configuration ($PROBE_URL)" || echo "could not be read") instead of $ORIG_URL. Put it back by hand:"
+      recovery "$state" found-at-restore;;
   esac
 }
 
@@ -310,7 +371,7 @@ cleanup() {
       { echo; echo "## Result"; echo; echo "- Failed: $total ($FAILED checks, ${#RESTORE[@]} restores not done)$( [ "$PROBE_URL_LEFT" = yes ] && echo "; the revocation probe's URL not confirmed back (exit 125)")"; } >>"$EVIDENCE/evidence.md"
     fi
     say "failed: $total ($FAILED checks, ${#RESTORE[@]} restores not done)"
-    echo "$EVIDENCE"
+    echo "$EVIDENCE" >&3
     [ "$PROBE_URL_LEFT" = no ] || exit 125
     [ "$total" -le 124 ] || total=124
     exit "$total"
