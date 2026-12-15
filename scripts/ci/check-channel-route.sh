@@ -15,8 +15,12 @@
 #     would apply without it), and no threshold of the cluster sets max_connections outside that range.
 # Renders the chart with ci/values.yaml and with each ci/<variant>-values.yaml layered on it, as
 # scripts/ci/check-charts.sh does, and each Connector gateway release of the attested-channel
-# composition (deployment/helm/ztd/ci/composition/<zone>.<release>.yaml), and checks every render in
-# the channel mode (a policy annotated ztd.facis.io/connector-mode: channel). Fails when none is.
+# composition (deployment/helm/ztd/ci/composition/: the siblings of each composition zone that
+# composition_releases of scripts/ci/render-zones.sh names as connector-gateway, the two-part
+# <zone>.<release>.yaml or <zone>.connector-gateway.<release>.yaml; a sibling of another chart, such as
+# <zone>.application-service.<release>.yaml, is not a Connector gateway and is left out, and a sibling
+# naming a chart that does not exist fails), and checks every render in the channel mode (a policy
+# annotated ztd.facis.io/connector-mode: channel). Fails when none is.
 #
 #   scripts/ci/check-channel-route.sh [--chart DIR]
 #       the renders of DIR (default deployment/helm/connector-gateway); one line per render
@@ -29,6 +33,8 @@ set -uo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 chart=$root/deployment/helm/connector-gateway
+# shellcheck source=scripts/ci/render-zones.sh
+. "$root/scripts/ci/render-zones.sh"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
@@ -156,9 +162,16 @@ for f in "$chart"/ci/*-values.yaml; do
   [ -f "$f" ] || continue
   check "ci/$(basename "$f")" -f "$chart/ci/values.yaml" -f "$f"
 done
-for f in "$root"/deployment/helm/ztd/ci/composition/*.*.yaml; do
-  [ -f "$f" ] || continue
-  check "composition/$(basename "$f")" -f "$f"
+# The composition's Connector gateway releases, rendered with $chart (so --chart applies to them too).
+mapfile -t zones < <(composition_zones "$root/deployment/helm/ztd")
+for zone in ${zones[@]+"${zones[@]}"}; do
+  mapfile -t releases < <(composition_releases "$zone")
+  for line in ${releases[@]+"${releases[@]}"}; do
+    case $line in FAIL\ *) echo "$line"; status=1; continue;; esac
+    read -r sibling_chart _ f <<<"$line"
+    [ "$sibling_chart" = connector-gateway ] || continue
+    check "composition/$(basename "$f")" -f "$f"
+  done
 done
 if [ "$channels" = 0 ] && [ "$status" = 0 ]; then
   echo "FAIL no render is in the channel mode: nothing was checked"

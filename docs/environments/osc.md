@@ -170,7 +170,17 @@ The first release, the umbrella, lays the zone down before any component is inst
 management and data-plane namespaces and the two control-plane namespaces, default-deny network
 policies in both directions, the declared openings, the allow-matrix lanes from the data plane
 into the management plane, and the hook-weight bands the jobs of the components plug into. It
-creates every namespace the later releases install into; they create none.
+creates the plane namespaces the later releases install into; they create none. A namespace the zone
+owns, such as zone B's `ztd-m3-b` (its entry's, with its own proxy runtime, and the attested gateway's
+`atlsGateway.namespace`), is created by the zone's operator before the install, with the zone's mesh
+label (`istio-injection: enabled` for zone B's `mesh.mode: sidecar`, or `istio.io/rev` with
+`mesh.revision`) and a plane label `ztd.facis.io/plane` (zone-policy's ClusterSPIFFEID registers
+labelled pods only in namespaces carrying it): the entry's upstream admits the entry by identity (its
+`-entry` AuthorizationPolicy), which holds only for pods with a sidecar and an SVID under the zone's
+mesh-wide STRICT mutual TLS. The installer checks the namespace's existence, not its labels. The umbrella renders
+the attested gateway's lanes there even with `atlsGateway.install: false`, and the installer stops
+before it changes anything, naming the namespace and the release, when a namespace of the run neither
+exists nor is created by the umbrella in the same run.
 
 **Verify:** `ztd-mgmt` and `ztd-data` exist with their `ztd.facis.io/plane` label and the mesh
 label for the zone's mode, `spire-system` and `istio-system` with the plane label and without the
