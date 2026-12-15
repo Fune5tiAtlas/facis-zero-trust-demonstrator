@@ -55,6 +55,8 @@ for f in sys.argv[2:]:
 yaml.safe_dump(doc, open(sys.argv[1], "w"), sort_keys=False)
 PY
 }
+#                                 In sidecar mode, a zone that sets guard.install also renders release
+#                                 ztd-guard (deployment/helm/guard, from its guard.values) into <dir>/mesh/.
 
 default_zones() {
   local z
@@ -101,5 +103,16 @@ print(((yaml.safe_load(open(sys.argv[1])) or {}).get("mesh") or {}).get("mode") 
   fi
   local r
   for r in "${releases[@]}"; do render_files+=("$dir/mesh/$r.yaml"); render_releases="$render_releases, $r"; done
+  if [ "$render_mode" = sidecar ]; then
+    if [ "$(python3 -c 'import sys,yaml
+z = yaml.safe_load(open(sys.argv[1])) or {}
+print((z.get("guard") or {}).get("install") is True)' "$zone")" = True ]; then
+      if ! ZONE_VALUES=$zone RENDER_DIR=$dir/mesh "$root/scripts/install-zone/install.sh" render ztd-guard >"$dir/guard.log" 2>&1; then
+        render_error="ztd-guard does not render: $(grep -v '^$' "$dir/guard.log" | tail -3 | tr '\n' ' ')"
+        return 1
+      fi
+      render_files+=("$dir/mesh/ztd-guard.yaml"); render_releases+=", ztd-guard"
+    fi
+  fi
   return 0
 }

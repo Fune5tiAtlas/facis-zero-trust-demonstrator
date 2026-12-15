@@ -42,7 +42,9 @@ func (headerCaller) Authenticate(r *http.Request) (meshcaller.Caller, error) {
 	return meshcaller.Caller{SPIFFEID: id}, nil
 }
 
-func replayServer(t *testing.T, buf *testsupport.Buffer) (*Server, string) {
+// replayServer starts a store that answers the replay check. Each setting is applied to the store
+// before it starts serving, so before anything else reads what it changes.
+func replayServer(t *testing.T, buf *testsupport.Buffer, settings ...func(*Server)) (*Server, string) {
 	t.Helper()
 	dbURL := testDatabaseURL(t)
 	migrate(t, dbURL)
@@ -52,6 +54,9 @@ func replayServer(t *testing.T, buf *testsupport.Buffer) (*Server, string) {
 	s, err := New(context.Background(), cfg, testLogger(buf))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, set := range settings {
+		set(s)
 	}
 	startServer(t, s)
 	return s, "http://" + s.Addr().String() + "/internal/replay-check"
@@ -121,8 +126,11 @@ func TestReplayCheck_CallerMustBeListed(t *testing.T) {
 
 func TestReplayCheck_RefusesWhatTheContractRefuses(t *testing.T) {
 	var buf testsupport.Buffer
-	_, url := replayServer(t, &buf)
+	// The store's clock stands at the test's now. A proof carries whole seconds, so iat 31 s ahead is
+	// only 30 s and a fraction ahead of that instant: against a running clock, a request that came
+	// later than that fraction would find it inside the window.
 	now := time.Now()
+	_, url := replayServer(t, &buf, func(s *Server) { s.now = func() time.Time { return now } })
 	with := func(k string, v any) map[string]any {
 		m := proofUse("j-"+k+fmt.Sprint(v), now)
 		m[k] = v
@@ -348,5 +356,52 @@ func TestReplayCheck_SharesTheRecordWithTheVerifier(t *testing.T) {
 	body := map[string]any{"jkt": v.JKT, "htm": "GET", "htu": "https://EXAMPLE.test:443/%7Eapi", "jti": "j-cross", "iat": now.Unix()}
 	if status, out := postReplay(t, url, connectorID, body); status != http.StatusConflict || out["reason_code"] != "TOK-REPLAY" {
 		t.Fatalf("the verifier's use was not seen: %d %v", status, out)
+	}
+}
+
+// TestReplayCheck_GuardRecordsOnlyItsOwnTargets: a guard (a caller with substitution routes) cannot
+// write or probe another tenant guard's entries in the shared record; the connector, which has no
+// routes, is not restricted.
+func TestReplayCheck_GuardRecordsOnlyItsOwnTargets(t *testing.T) {
+	const guardA, guardB = "spiffe://zone-a.example/ns/tenant-a/sa/ztd-guard", "spiffe://zone-a.example/ns/tenant-b/sa/ztd-guard"
+	var buf testsupport.Buffer
+	dbURL := testDatabaseURL(t)
+	migrate(t, dbURL)
+	cfg := localConfig(dbURL, fakeOpenBao(t).URL)
+	cfg.ReplayCallers = []string{connectorID, guardA, guardB}
+	cfg.Callers = headerCaller{}
+	s, err := New(context.Background(), cfg, testLogger(&buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	route := func(guard, target string) meshcaller.Route {
+		return meshcaller.Route{Callers: []string{guard}, PeerZone: "zone-b", Audience: "https://resource.example", Tenant: "t", Methods: []string{"POST"}, TargetPrefix: target}
+	}
+	if s.routes, err = meshcaller.NewRoutes([]meshcaller.Route{route(guardA, "http://ztd-guard.tenant-a:8080/demo"), route(guardB, "http://ztd-guard.tenant-b:8080/demo")}); err != nil {
+		t.Fatal(err)
+	}
+	startServer(t, s)
+	url := "http://" + s.Addr().String() + "/internal/replay-check"
+	use := func(htu, jti string) map[string]any {
+		return map[string]any{"jkt": testJKT, "htm": "POST", "htu": htu, "jti": jti, "iat": time.Now().Unix()}
+	}
+	b := "http://ztd-guard.tenant-b:8080/demo"
+	for _, htu := range []string{b, "http://ztd-guard.tenant-b:8080/demox", "http://ztd-guard.tenant-a:8081/demo"} {
+		if status, body := postReplay(t, url, guardA, use(htu, "b-proof")); status != http.StatusForbidden || body["reason_code"] != "TOK-ROUTE-DENIED" {
+			t.Fatalf("guard A recorded %s: %d %v", htu, status, body)
+		}
+	}
+	// A's attempt left nothing: B's proof is fresh once, then a replay.
+	if status, _ := postReplay(t, url, guardB, use(b, "b-proof")); status != http.StatusOK {
+		t.Fatalf("guard A affected guard B's record: %d", status)
+	}
+	if status, _ := postReplay(t, url, guardB, use(b, "b-proof")); status != http.StatusConflict {
+		t.Fatal("guard B's replay not detected")
+	}
+	if status, _ := postReplay(t, url, guardA, use("http://ztd-guard.tenant-a:8080/demo", "a-proof")); status != http.StatusOK {
+		t.Fatal("guard A refused its own target")
+	}
+	if status, _ := postReplay(t, url, connectorID, use(b, "connector-proof")); status != http.StatusOK {
+		t.Fatal("the connector, which has no routes, was restricted")
 	}
 }

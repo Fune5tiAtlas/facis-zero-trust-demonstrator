@@ -9,7 +9,7 @@ release goes, from an empty cluster that already runs its CNI, through the deplo
 on failure), each waiting on the previous.
 
 **The sidecar path** (`mesh.mode: sidecar` or absent: the participant zones and the kind zone,
-ADR-0009), ten releases:
+ADR-0009), ten releases (eleven with the admission release):
 
 | # | Release | Namespace | Chart | Values |
 |---|---|---|---|---|
@@ -97,7 +97,7 @@ scripts/install-zone/install.sh install
 
 - **`install`** first renders all the releases of the role and path (or the named ones) with their
   zone facts, so a missing fact or a failed coupling (below) stops the run before anything is
-  installed, and prints the pairs coupling's verdict; then installs them in order. `install gatekeeper`
+  installed, and prints the pairs coupling's verdict when `zone-policy` is among them; then installs them in order. `install gatekeeper`
   installs or upgrades the admission release alone, and checks no mesh setting (it labels no plane
   namespace), so any zone can take it. It stops at the first release
   that does not reach a ready state, exits non-zero and names the release and the lifecycle step's
@@ -111,7 +111,7 @@ scripts/install-zone/install.sh install
   `istio-base`, `istiod`, `istio-cni`, `ztunnel`, `zone-policy`; the demonstrator cluster: below; on
   every path: `gatekeeper` when the zone opts in)
   stops it with a non-zero exit and the list of valid names, before anything is rendered.
-- **`plan`** prints the role and the selected path and lists its steps without touching a cluster; `install` against an unreachable
+- **`plan`** prints the role and the selected path and lists its steps (with the admission release when the zone opts in) without touching a cluster; `install` against an unreachable
   cluster prints the same list and refuses to continue, changing nothing.
 - Every command first checks that the zone file exists, and stops with `zone file not found:
   <path>` and a non-zero exit when it does not. `help` (or `-h`, `--help`) prints the usage and

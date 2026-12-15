@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -89,11 +88,7 @@ func openStore(ctx context.Context, o acquireOptions) (store, error) {
 		st.what = "loading the acquisition config"
 		return st, err
 	}
-	tokenFile := o.openBaoTokenFile
-	tc, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: func(context.Context) (string, error) {
-		b, err := os.ReadFile(tokenFile)
-		return strings.TrimSpace(string(b)), err
-	}})
+	tc, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: transit.FileToken(o.openBaoTokenFile)})
 	if err != nil {
 		st.what = "OpenBao client"
 		return st, err
@@ -150,14 +145,24 @@ func acquireCmd(name string, args []string, stdout, stderr io.Writer) int {
 	}
 	tok, err := a.Acquire(ctx, route)
 	if err != nil {
-		var e *acquire.Error
-		code := ""
-		if errors.As(err, &e) {
-			code = e.Code
-		}
-		_ = json.NewEncoder(stdout).Encode(map[string]string{"route": route.Name, "reason_code": code})
+		_ = json.NewEncoder(stdout).Encode(acquisitionFailure(route.Name, err))
 		return exitFailed
 	}
 	_ = json.NewEncoder(stdout).Encode(map[string]any{"route": route.Name, "token_id": tok.ID, "expires_at": tok.ExpiresAt.UTC()})
 	return exitOK
+}
+
+// acquisitionFailure is what a failed acquisition prints: the route and the reason code, and the
+// cause when the store refused a signed outcome that says why (acquire.Error's Cause). An error
+// that is not an acquisition's has no code.
+func acquisitionFailure(route string, err error) map[string]string {
+	out := map[string]string{"route": route, "reason_code": ""}
+	var e *acquire.Error
+	if errors.As(err, &e) {
+		out["reason_code"] = e.Code
+		if e.Cause != "" {
+			out["cause"] = e.Cause
+		}
+	}
+	return out
 }

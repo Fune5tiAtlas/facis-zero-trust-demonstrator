@@ -79,20 +79,30 @@ naming a path, a method, a host or an address:
   zone without SPIRE (`spire.enabled: false`, the ambient mesh) every rule records `none`, whatever
   the pair says, as the umbrella's policies do under `mesh.mode: ambient`: no proxy is injected
   there and ztunnel enforces the rules on L4 only ([A zone without SPIRE](#a-zone-without-spire)).
+- **Caller identity over XFCC.** `xfcc-sanitize-set`, an `EnvoyFilter` in the root namespace, sets
+  `forward_client_cert_details: SANITIZE_SET` on every inbound sidecar: the destination replaces any
+  `X-Forwarded-Client-Cert` a client sent with the one it builds from the certificate it verified,
+  so the guard and the token store, which take their caller from it, see only the authenticated
+  caller. It is mesh-wide and not per pod because the proxy rule below refuses `proxy.istio.io/config`
+  and any `PROXY_CONFIG` but `{}`; `meshConfig.defaultConfig.proxyHeaders` would be written into
+  every pod's `PROXY_CONFIG` by the injector.
 - **The denial log.** `mesh-default`, a `Telemetry` in the mesh root namespace, enables the
   access-log provider `denialLog.provider` (`denial-log`, defined by the `istiod` release in
   `deployment/helm/values/istiod.yaml`) with the filter
-  `response.code_details.startsWith("rbac_access_denied") || connection.termination_details.startsWith("rbac_access_denied")`:
-  only the requests (HTTP) and connections (TCP) the proxy's authorization refused. The filter is
+  `response.code_details.startsWith("rbac_access_denied") || connection.termination_details.startsWith("rbac_access_denied") || response.code_details == "filter_chain_not_found"`:
+  only the requests (HTTP) and connections (TCP) the proxy's authorization refused, and the
+  connections without mutual TLS a STRICT listener closed. The filter is
   on the authorization decision, not on the status code, so an application's own `403` and every
   served request leave no line. The destination's proxy writes one JSON line to its stdout with the
   caller's SPIFFE ID (`source`), its own (`destination`), the authority, the code and the decision
   detail (`rbac_access_denied_matched_policy[none]`); read it with
-  `kubectl logs <pod> -c istio-proxy`. A workload refused during the mutual TLS handshake (no
-  SPIRE entry) presents no identity, so it leaves no such line. On the ambient path the provider is
-  defined in `deployment/helm/values/istiod-ambient.yaml` under the same name and the `Telemetry`
-  is rendered alike; ztunnel enforces the authorization there, and whether its denials reach this
-  provider has not been shown yet (a render does not show it; the cluster proof will).
+  `kubectl logs <pod> -c istio-proxy`. A workload outside the mesh (no proxy, or no
+  SPIRE entry) presents no identity, so no line names it: the listener logs its closed connection
+  with an empty `source`, the detail `filter_chain_not_found` and the caller's `address`. On the
+  ambient path the provider is defined in `deployment/helm/values/istiod-ambient.yaml` under the same
+  name and the `Telemetry` is rendered alike; ztunnel enforces the authorization there, and whether
+  its denials reach this provider has not been shown yet (a render does not show it; the cluster
+  proof will).
 
 The pairs come from three places, rendered by one template here or by the release that owns them:
 

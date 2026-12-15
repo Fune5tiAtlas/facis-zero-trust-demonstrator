@@ -21,7 +21,13 @@
 #     Under mesh.mode ambient (the demonstrator cluster, zones/ionos.yaml, rendered as the installer
 #     renders it) there is no sidecar and no waypoint, ztunnel decides on L4 only, and every
 #     allow-matrix policy, the umbrella's, zone-policy's allow-<name> and its lane-port policies,
-#     records none; so does every one under mesh.mode none (no proxy at all).
+#     records none; so does every one under mesh.mode none (no proxy at all). A rendering checked
+#     without a mesh mode (the connector-gateway chart's own render) may record sidecar or none;
+#   - a Connector route policy of the connector-gateway chart (annotated ztd.facis.io/connector-route, rendered
+#     with its ci/values.yaml and with each ci/<variant>-values.yaml layered on it) without its hop
+#     (ztd.facis.io/connector-hop) or whose ztd.facis.io/l7-owner is not the hop's owner: caller-to-gateway
+#     and entry-to-upstream sidecar (the destination's sidecar decides), gateway-to-peer and
+#     outside-to-entry none (no proxy of the zone decides; docs/architecture.md, Zero Trust Connector routing).
 # Each finding names the zone file, the release, the policy's kind, namespace and name, and what it found.
 # On success it lists every rendered allow-matrix policy with its owner.
 # The zone's admission rule l7-owner-is-the-mesh (zone-policy) refuses the same fields on the cluster,
@@ -60,14 +66,19 @@ L7 = ("http", "kafka", "l7", "l7proto")
 PROXY = ("listener", "serverNames", "terminatingTLS", "originatingTLS")
 DIRECTIONS = ("ingress", "egress", "ingressDeny", "egressDeny")
 # The owner each row must record in this mode: none without a sidecar (ambient, none); under sidecar,
-# sidecar but for the rows that say none.
+# sidecar but for the rows that say none; without a mode, any of OWNERS.
 facts = (yaml.safe_load(open(facts_file)) or {}) if facts_file != "-" else {}
 NONE_ROWS = {"workloads-to-dns"} | {r.get("name") for r in (facts.get("allowMatrix") or [])
                                     if isinstance(r, dict) and r.get("l7Owner") == "none"}
+OWNERS = {"sidecar", "none"}
 def wanted(row):
+    if not mode:
+        return None
     if mode != "sidecar":
         return "none"
     return "none" if row in NONE_ROWS else "sidecar"
+HOPS = {"caller-to-gateway": "sidecar", "gateway-to-peer": "none", "outside-to-entry": "none",
+        "entry-to-upstream": "sidecar"}
 cilium = matrix = bad = 0
 for f in files:
     release = f.rsplit("/", 1)[-1].removesuffix(".yaml")
@@ -115,12 +126,28 @@ for f in files:
             if owner is None:
                 print(f"FAIL {label}: {release} {name}: allow-matrix policy of {row} without the annotation ztd.facis.io/l7-owner")
                 bad += 1
-            elif owner != wanted(row):
+            elif owner not in OWNERS:
+                print(f"FAIL {label}: {release} {name}: allow-matrix policy of {row} names the L7 owner {owner!r}, "
+                      f"not one of {sorted(OWNERS)}")
+                bad += 1
+            elif wanted(row) is not None and owner != wanted(row):
                 print(f"FAIL {label}: {release} {name}: allow-matrix policy of {row} names the L7 owner {owner!r}, "
                       f"not {wanted(row)!r} as its row does under mesh.mode {mode}")
                 bad += 1
             else:
                 print(f"OWNER {label}: {release} {name} ({row}): {owner}")
+        if "ztd.facis.io/connector-route" in annotations:
+            matrix += 1
+            hop = annotations.get("ztd.facis.io/connector-hop")
+            owner = annotations.get("ztd.facis.io/l7-owner")
+            if hop not in HOPS:
+                print(f"FAIL {label}: {release} {name}: Connector route policy without a known hop ({hop!r})")
+                bad += 1
+            elif owner != HOPS[hop]:
+                print(f"FAIL {label}: {release} {name}: Connector route policy of the hop {hop} names the L7 owner {owner!r}, not {HOPS[hop]}")
+                bad += 1
+            else:
+                print(f"OWNER {label}: {release} {name} ({hop}): {owner}")
 print(f"{cilium} Cilium objects, {matrix} allow-matrix policies")
 sys.exit(1 if bad else 0)
 PY
@@ -163,6 +190,16 @@ for zone in "${zones[@]}"; do
   fi
   report "$label" " (mesh.mode $render_mode${render_overlay:+, with ${render_overlay#"$root"/}}, rendered by $render_releases)" \
     "$render_mode" "$render_values" "${render_files[@]}" || failures=$((failures + 1))
+done
+# The connector-gateway chart, one rendering per role (its CI values and each variant layered on them).
+gw=$root/deployment/helm/connector-gateway
+for values in "$gw"/ci/values.yaml "$gw"/ci/*-values.yaml; do
+  label=${values#"$root"/}; extra=()
+  [ "$values" = "$gw/ci/values.yaml" ] || extra=(-f "$values")
+  if ! helm template connector-gateway "$gw" -n ztd-data -f "$gw/ci/values.yaml" "${extra[@]}" >"$work/gateway.yaml" 2>"$work/gateway.err"; then
+    echo "FAIL $label: $(head -1 "$work/gateway.err")"; failures=$((failures + 1)); continue
+  fi
+  report "$label" " (connector-gateway)" "" - "$work/gateway.yaml" || failures=$((failures + 1))
 done
 if [ "$failures" -gt 0 ]; then
   echo "$failures zone file(s) render a Cilium object that sends traffic to Cilium's L7 proxy, or an allow-matrix policy without its L7 owner" >&2

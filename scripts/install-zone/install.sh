@@ -11,7 +11,7 @@
 #                                                then the demonstrator releases 2-5
 #
 # The sidecar path (mesh.mode sidecar, or absent: the participant zones and the kind zone, ADR-0009),
-# ten releases:
+# ten releases, eleven with the admission release:
 #   1 ztd          ztd-system    the umbrella: plane namespaces (with spire-system and istio-system),
 #                                default deny, declared openings, allow matrix
 #   2 spire-crds   spire-system  the SPIRE controller-manager's CRDs        (upstream, pinned)
@@ -37,6 +37,35 @@
 # management namespace, which the demonstrator role's step telemetry-client-certs creates; `install`
 # stops before otel-node when that Secret is missing (install the umbrella first, so the namespaces
 # exist, then run telemetry-client-certs from the demonstrator side, then install again).
+#  11 ztd-guard    guard.namespace  only when the zone file sets guard.install (participant role): the
+#                                namespace guard, its policy evaluator and their identity and network
+#                                controls (deployment/helm/guard), from the zone file's guard.values,
+#                                with zone.trustDomain; the namespace is the umbrella's or the slice's
+#     ztd-tenant-<name>  <name>  one per tenant when the zone file sets tenants.install (participant
+#                                role, ZT-53): the tenant's identities, credentials, policy ownership
+#                                and data service (deployment/helm/tenant), from tenants.values, each
+#                                tenant's Participant opened to the other tenants' guards; the
+#                                namespace is the zone file's planes.extra entry of that name
+#     ztd-guard-<name>   <name>  after each, when the zone file also sets tenants.guard.install: the
+#                                tenant's guard and policy evaluator (deployment/helm/guard, tenant
+#                                mode) from tenants.guard.values: target tenant <name>, its policy's
+#                                member that tenant's Participant, the other tenants' denied by policy
+#  12 gatekeeper   gatekeeper-system  only when the zone file sets admission.install (either role, after
+#                                its last release): the admission release of the umbrella chart -
+#                                Gatekeeper, the image-verification provider, the admission policy and
+#                                the admission pool
+#
+# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
+# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
+# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
+# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
+# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
+# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
+# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
+# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
+# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
+# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
+# releases are dropped afterwards, their objects kept.
 #
 # The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
 # the same cluster as the kind zone) without a mesh is five releases and one step, all into the
@@ -100,7 +129,7 @@
 #                                                    the merged values; touches no cluster (CI);
 #                                                    an unknown release name is an error
 #   scripts/install-zone/install.sh uninstall        uninstall in reverse order (the last release
-#                                                    first)
+#                                                    first: gatekeeper when installed)
 #   scripts/install-zone/install.sh telemetry-client-certs
 #                                                    demonstrator role: copy each zone's client
 #                                                    certificate into that zone (TELEMETRY_ZONES)
@@ -122,6 +151,7 @@
 #                 values it was rendered with as <release>.values.yaml
 #   INSTALL_ZONE_CACHE  where the pinned charts and the built OpenBao dependency are kept
 #                       (default: ~/.cache/ztd-install-zone)
+#   ADMISSION_ADOPT=1   let the admission release adopt the objects of scripts/admission/install.sh
 #   TELEMETRY_ZONES     demonstrator role: the zones whose client certificate telemetry-client-certs
 #                       copies, as <zone>=<kubectl context>[,...] (kind: kind=kind-ztd); each
 #                       certificate goes into ztd-otel-node and the management namespace
@@ -173,10 +203,6 @@ KUBE_CONTEXT=${KUBE_CONTEXT:-kind-ztd}
 STEP_TIMEOUT=${STEP_TIMEOUT:-10m}
 CACHE=${INSTALL_ZONE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone}
 VALUES_DIR=$REPO/deployment/helm/values
-# shellcheck source=scripts/tools/pins.env disable=SC1091
-. "$REPO/scripts/tools/pins.env"
-# shellcheck source=scripts/admission/checks.sh
-. "$REPO/scripts/admission/checks.sh"
 
 # ---- Pins (docs/dependencies.md). An upgrade changes a version and its digest here, then reruns
 # ---- scripts/verify-mesh-identity/verify.sh; every Istio minor also reruns the ADR-0009 check.
@@ -186,6 +212,8 @@ set -a
 # shellcheck source-path=SCRIPTDIR source=../tools/pins.env
 . "$REPO/scripts/tools/pins.env"
 set +a
+# shellcheck source=scripts/admission/checks.sh
+. "$REPO/scripts/admission/checks.sh"
 SPIRE_REPO=https://spiffe.github.io/helm-charts-hardened/
 SPIRE_CRDS_VERSION=0.6.1
 SPIRE_CRDS_SHA256=ce982e63fc375e392b014fc99e621a55442ab886052413e9bb052f72d66580a8
@@ -223,7 +251,7 @@ PARTICIPANT_STEPS=(
   "istio-base|istio-system|istio-base|$VALUES_DIR/istio-base.yaml||"
   "istiod|istio-system|istiod|$VALUES_DIR/istiod.yaml|meshConfig.trustDomain=zone.trustDomain|"
   "istio-cni|istio-system|istio-cni|$VALUES_DIR/istio-cni.yaml||"
-  "zone-policy|istio-system|zone-policy||trustDomain=zone.trustDomain,planes.management.namespace=planes.management.namespace,planes.data.namespace=planes.data.namespace,pairs=allowMatrix+intraPlanePairs|wait-for-jobs"
+  "zone-policy|istio-system|zone-policy||trustDomain=zone.trustDomain,planes.management.namespace=planes.management.namespace,planes.data.namespace=planes.data.namespace,pairs=allowMatrix+intraPlanePairs,proxySocketPolicy.namespaceProxyImages=mesh.namespaceProxyImages|wait-for-jobs"
   "ztd-openbao|=planes.management.namespace|ztd-openbao||managementNamespace=planes.management.namespace,openbao.global.namespace=planes.management.namespace,openbao.server.dataStorage.storageClass=zone.storageClass,cilium.enabled=cni.cilium.enabled,trustDomain=zone.trustDomain,mesh.mode=mesh.mode,bootstrap.serviceTokens=openbaoServiceTokens|wait-for-jobs"
   "otel-node|ztd-otel-node|otel-collector|$VALUES_DIR/otel-node.yaml||"
   "otel-gateway|=planes.management.namespace|otel-collector|$VALUES_DIR/otel-gateway.yaml||"
@@ -313,6 +341,26 @@ load_steps() {
     *) die "the zone file sets zone.role \"$ROLE\"; it is participant or demonstrator" ;;
   esac
   select_path
+  # The guard, when a participant zone file opts in; "guard" as values file means the zone file's
+  # guard.values (merged_values).
+  if [ "$ROLE" = participant ] && [ "$(zone_fact guard.install)" = true ]; then
+    STEPS+=("ztd-guard|=guard.namespace|guard|guard|trustDomain=zone.trustDomain|")
+  fi
+  # One release per tenant (ZT-53), into the tenant's namespace, which the zone file declares as a
+  # data-plane entry of planes.extra; "tenant:<name>" as values file is the zone file's tenants.values
+  # for that tenant (merged_values).
+  if [ "$ROLE" = participant ] && [ "$(zone_fact tenants.install)" = true ]; then
+    local tenant
+    for tenant in $(zone_py <<'PY'
+print(" ".join(fact(zone_doc(), "tenants.names") or []))
+PY
+    ); do
+      STEPS+=("ztd-tenant-$tenant|$tenant|tenant|tenant:$tenant|trustDomain=zone.trustDomain|")
+      if [ "$(zone_fact tenants.guard.install)" = true ]; then
+        STEPS+=("ztd-guard-$tenant|$tenant|guard|tenant-guard:$tenant|trustDomain=zone.trustDomain|")
+      fi
+    done
+  fi
   # The admission release, in either role, when the zone file opts in; "admission" as values file means
   # the zone file with Gatekeeper's values and the stage settings (merged_values).
   if [ "$(zone_fact admission.install)" = true ]; then
@@ -327,6 +375,8 @@ load_steps() {
 # LoadBalancer, the zones' egress addresses.
 telemetry_facts() {
   local want=" $* " r s include=false
+  # The admission release alone publishes no telemetry path (IONOS can take it before its entry).
+  [ "$(admission_only "$@")" != admission-only ] || return 0
   if [ "$ROLE" = participant ]; then
     if [ $# -eq 0 ]; then
       # Every release of the path: the ambient path has no telemetry release.
@@ -528,6 +578,8 @@ chart_label() {
     umbrella) echo "deployment/helm/ztd" ;;
     zone-policy) echo "deployment/helm/zone-policy" ;;
     ztd-openbao) echo "deployment/helm/ztd-openbao" ;;
+    guard) echo "deployment/helm/guard" ;;
+    tenant) echo "deployment/helm/tenant" ;;
     spire-crds) echo "spire-crds $SPIRE_CRDS_VERSION" ;;
     spire) echo "spire $SPIRE_VERSION" ;;
     istio-base) echo "base $ISTIO_SEL_VERSION" ;;
@@ -630,6 +682,8 @@ chart_path() {
     umbrella) echo "$REPO/deployment/helm/ztd" ;;
     zone-policy) echo "$REPO/deployment/helm/zone-policy" ;;
     ztd-openbao) build_openbao_chart ;;
+    guard) echo "$REPO/deployment/helm/guard" ;;
+    tenant) echo "$REPO/deployment/helm/tenant" ;;
     spire-crds) fetch_spire_chart spire-crds "$SPIRE_CRDS_VERSION" "$SPIRE_CRDS_SHA256" ;;
     spire) fetch_spire_chart spire "$SPIRE_VERSION" "$SPIRE_SHA256" ;;
     istio-base) echo "$(fetch_istio)/base" ;;
@@ -658,8 +712,44 @@ chart_path() {
 # is that literal value, not a zone fact. Paths travel as arguments, never inside the source.
 # "admission": the zone file over Gatekeeper's values and pins, with the switches of stage
 # $ADMISSION_STAGE (default 4, everything).
+# Then the derived values of the observability releases: the pinned images of
+# scripts/tools/pins.env, and what follows from the zone file beyond a single fact (the collectors'
+# exporter, the entry's listeners per zone, the silent-zone rules per zone, the volumes).
 merged_values() {
   if [ "$2" = zone ]; then cp "$ZONE_VALUES" "$4"; return; fi
+  if [ "$2" = guard ]; then
+    zone_py "$work/$1.guard-values.yaml" <<'PY'
+yaml.safe_dump(fact(zone_doc(), "guard.values") or {}, open(ARGS[0], "w"), sort_keys=False)
+PY
+    merged_values "$1" "$work/$1.guard-values.yaml" "$3" "$4"
+    return
+  fi
+  if [[ $2 == tenant-guard:* ]]; then
+    # The tenant's guard: tenants.guard.values in tenant mode, its route, its scope routes and the
+    # resource from the tenant's name, the other tenants as the callers its policy denies.
+    zone_py "$work/$1.tenant-guard-values.yaml" "${2#tenant-guard:}" <<'PY'
+doc, t = zone_doc(), ARGS[1]
+values = dict(fact(doc, "tenants.guard.values") or {})
+values["config"] = dict(values.get("config") or {}, published_base_url=f"http://ztd-guard.{t}:8080",
+                        scope_tenants={"report:read": f"{t}-read", "report:summary": f"{t}-summary"})
+values["resourceName"] = "tenant-data"
+values["tenant"] = {"enabled": True, "callerNamespaces": [o for o in fact(doc, "tenants.names") or [] if o != t]}
+yaml.safe_dump(values, open(ARGS[0], "w"), sort_keys=False)
+PY
+    merged_values "$1" "$work/$1.tenant-guard-values.yaml" "$3" "$4"
+    return
+  fi
+  if [[ $2 == tenant:* ]]; then
+    # The tenant's values: tenants.values, and the other tenants' guards as its guardNamespaces.
+    zone_py "$work/$1.tenant-values.yaml" "${2#tenant:}" <<'PY'
+doc = zone_doc()
+values = dict(fact(doc, "tenants.values") or {})
+values["guardNamespaces"] = [t for t in fact(doc, "tenants.names") or [] if t != ARGS[1]]
+yaml.safe_dump(values, open(ARGS[0], "w"), sort_keys=False)
+PY
+    merged_values "$1" "$work/$1.tenant-values.yaml" "$3" "$4"
+    return
+  fi
   if [ "$2" = admission ]; then
     python3 - "$ZONE_VALUES" "$REPO/deployment/admission/gatekeeper-values.yaml" "${ADMISSION_STAGE:-4}" "$4" \
       "$GATEKEEPER_IMAGE" "$GATEKEEPER_CRDS_IMAGE" <<'PY'
