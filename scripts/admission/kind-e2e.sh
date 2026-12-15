@@ -173,7 +173,6 @@ expect_layout() { # layout releases
 }
 if [ "$layout" != standalone ]; then
   # The umbrella's dependencies, from its Chart.lock and the local admission charts.
-  helm repo add ztd-openbao https://openbao.github.io/openbao-helm >/dev/null 2>&1 || true
   helm repo add ztd-gatekeeper https://open-policy-agent.github.io/gatekeeper/charts >/dev/null 2>&1 || true
   helm dependency build deployment/helm/ztd >/dev/null
 fi

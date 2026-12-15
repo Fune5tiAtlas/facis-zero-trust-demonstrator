@@ -39,6 +39,12 @@ both dependencies answered.
 | `database.existingSecret` | none, required | Secret in the release namespace holding the connection URL under `database.secretKey` |
 | `database.secretKey` | `url` | Key of the connection URL in that Secret |
 | `openbao.address` | `http://ztd-openbao.ztd-mgmt.svc:8200` | The key-value store's base URL, `http(s)://host[:port]` without a path; the chart refuses anything else |
+| `openbao.auth.method` | `token` | `token`: runtime mode reads `runtime.openbaoTokenKey` from the credentials Secret. `kubernetes`: log in with a projected service-account token ([Secrets: Kubernetes auth](../../../docs/secrets.md#kubernetes-auth)) |
+| `runtime.credentialKeys` | `[]` | With `kubernetes`: the only keys of the credentials Secret mounted (the routes' files); the OpenBao token key is refused, so a static token left in the Secret never reaches the pod |
+| `openbao.auth.role` | `""` | The OpenBao role; required with `kubernetes` |
+| `openbao.auth.mount` | `kubernetes` | The auth mount |
+| `openbao.auth.audience` | `openbao` | The projected token's audience, bound by the role |
+| `openbao.auth.expirationSeconds` | `600` | The projected token's lifetime; the kubelet rotates it, 600 at least |
 | `replicas` | `1` | Pods of the service |
 | `server.readinessTimeoutSeconds` | `2` | Budget of one `/readyz` evaluation; the probe's `timeoutSeconds` is this plus one |
 | `server.drainDelaySeconds` | `5` | On SIGTERM, how long `/readyz` answers 503 while the listeners stay open, so routing leaves the pod before it stops answering |
@@ -152,11 +158,19 @@ Public issuer keys can be included in the ConfigMap; use absolute paths below
 `/var/run/token-store/credentials`; do not put credentials in values or ConfigMaps.
 
 Runtime mode requires SPIRE identity and NetworkPolicy. It renders STRICT
-PeerAuthentication and enforces inbound `SANITIZE_SET` for XFCC, preserving other
-JSON `proxy.istio.io/config` fields. This annotation is a prerequisite, not proof
+PeerAuthentication; inbound `SANITIZE_SET` for XFCC is mesh-wide, set by the platform in
+`zone-policy` (`EnvoyFilter` `xfcc-sanitize-set`), and the chart refuses a
+`proxy.istio.io/config` in `podAnnotations` (`zone-policy` refuses it at admission in a
+plane namespace). That setting is a prerequisite, not proof
 of effective mesh configuration: verify the injected proxy and refuse forged XFCC
 before live use. `runtime.replayCallers` lists allowed SPIFFE service accounts;
-acquisition route callers remain in the acquisition configuration.
+acquisition route callers remain in the acquisition configuration. The mesh layer's rule for the
+same callers is `runtime.callers` with `trustDomain` (namespace and service account each): the
+AuthorizationPolicy `ztd-token-store-callers` admits them to `POST /internal/substitute` and
+`/internal/replay-check` on port 8080; none listed, none renders, and the mesh default deny refuses
+every caller. When the database runs in the mesh, `database.mesh.selector` (its pod labels) and
+`database.mesh.port` render `ztd-token-store-database`, admitting the store's two accounts and
+`database.mesh.callers` (the connector) to that port.
 
 Configure explicit ingress peers and egress rules for PostgreSQL, OpenBao,
 Connector and mesh control traffic, and for the verification service of every

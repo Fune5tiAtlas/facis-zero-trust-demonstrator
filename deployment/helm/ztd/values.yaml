@@ -57,8 +57,9 @@ planes:
 
 # --------------------------------------------------------------------------------------------
 # Admission (ZT-02, ZT-36; deployment/admission). true labels the data-plane namespace
-# (planes.data.namespace) - that one namespace only, never the management plane, an extra plane
-# namespace or a control-plane namespace - with facis.ztd/admission-proof=true, which puts its
+# (planes.data.namespace) and every tenant entry of planes.extra (tenant: true, ZT-53) - never the
+# management plane, another extra plane namespace or a control-plane namespace - with
+# facis.ztd/admission-proof=true, which puts its
 # workloads under the Gatekeeper image policy: digest references, allowed repositories or the digest
 # allow-list, signature and attestations, naming. Gatekeeper and the provider must be installed and
 # the injected Istio proxy digest allow-listed first (admissionProvider.trust.allowedDigests, or
@@ -122,6 +123,9 @@ admissionPolicy:
 mesh:
   mode: sidecar
   revision: ""  # sidecar mode may pin an Istio revision (istio.io/rev) instead of the default injector
+  # Namespaces whose injected proxy runs another image than istiod's (namespace: image by digest);
+  # zone-policy's admission check admits that image there and nowhere else. Empty on most zones.
+  namespaceProxyImages: {}
 
 # --------------------------------------------------------------------------------------------
 # CNI-specific pieces. The openings whose source is an entity (the API server, the
@@ -272,11 +276,15 @@ networkPolicy:
 # the participant backend obtains its authorization from the connector (docs/keycloak.md).
 # --------------------------------------------------------------------------------------------
 allowMatrix:
+  # The PDP adapter is the guard chart's policy evaluator (deployment/helm/guard), the IF-05 caller.
   - name: pdp-adapter-to-tsa
-    from: { plane: data, podSelector: { app.kubernetes.io/name: pdp-adapter }, serviceAccount: pdp-adapter }
+    from: { plane: data, podSelector: { app.kubernetes.io/name: ztd-policy-evaluator }, serviceAccount: ztd-policy-evaluator }
     to: { plane: management, podSelector: { app.kubernetes.io/name: tsa-policy-engine }, serviceAccount: tsa-policy-engine }
     enforcedBy: mesh
     l7Owner: sidecar
+  # The aTLS gateway's lanes (IF-07, v0, not frozen): no chart runs the gateway yet, so the label and
+  # account below are the contract its chart takes on; until then no pod holds them and both lanes
+  # stay unused. They hold the ZT-55 design's Attestation and TRAIN (resolution) roles.
   - name: atls-gateway-to-cmcd
     from: { plane: data, podSelector: { app.kubernetes.io/name: atls-gateway }, serviceAccount: atls-gateway }
     to: { plane: management, podSelector: { app.kubernetes.io/name: cmcd }, serviceAccount: cmcd }
@@ -298,9 +306,38 @@ allowMatrix:
         - { port: 4318, protocol: TCP }
     enforcedBy: mesh  # export only, egress-restricted by the mesh (ZT-26)
     l7Owner: sidecar
-  - name: backend-to-verification-service
-    from: { plane: data, podSelector: { app.kubernetes.io/name: backend }, serviceAccount: backend }
-    to: { plane: management, podSelector: { app.kubernetes.io/name: verification-service }, serviceAccount: verification-service }
+  # The verification service's caller is the token store's presentation hook (IF-03), on its API
+  # port.
+  - name: token-store-to-verification-service
+    from: { plane: data, podSelector: { app.kubernetes.io/name: ztd-token-store, app.kubernetes.io/component: server }, serviceAccount: ztd-token-store }
+    to:
+      plane: management
+      podSelector: { app.kubernetes.io/name: verification-service }
+      serviceAccount: verification-service
+      ports:
+        - { port: 8080, protocol: TCP }
+    enforcedBy: mesh
+    l7Owner: sidecar
+  # The connector's and the token store's OpenBao lanes: transit, KV and the Kubernetes auth login
+  # (docs/secrets.md#kubernetes-auth), on the API port only.
+  - name: connector-to-openbao
+    from: { plane: data, podSelector: { app.kubernetes.io/name: ztd-connector }, serviceAccount: ztd-connector }
+    to:
+      plane: management
+      podSelector: { app.kubernetes.io/name: openbao, component: server }
+      serviceAccount: ztd-openbao
+      ports:
+        - { port: 8200, protocol: TCP }
+    enforcedBy: mesh
+    l7Owner: sidecar
+  - name: token-store-to-openbao
+    from: { plane: data, podSelector: { app.kubernetes.io/name: ztd-token-store, app.kubernetes.io/component: server }, serviceAccount: ztd-token-store }
+    to:
+      plane: management
+      podSelector: { app.kubernetes.io/name: openbao, component: server }
+      serviceAccount: ztd-openbao
+      ports:
+        - { port: 8200, protocol: TCP }
     enforcedBy: mesh
     l7Owner: sidecar
 
@@ -435,3 +472,13 @@ observabilityBackends:
     prometheus: 10Gi
     jaeger: 10Gi
     logs: 10Gi
+
+# The namespace guard of a participant zone (deployment/helm/guard: Envoy with its ext_authz hook,
+# the policy evaluator, their STRICT mTLS, caller rules and network policy), installed by
+# scripts/install-zone/install.sh as release ztd-guard into guard.namespace when guard.install is
+# true. guard.values are the guard chart's values (deployment/helm/guard/README.md);
+# trustDomain comes from zone.trustDomain. The umbrella renders nothing from this block.
+guard:
+  install: false
+  namespace: ""
+  values: {}
