@@ -100,7 +100,8 @@ case "$*" in
         {ns: $ns, kind, name}] | unique |
       map(select(.kind | IN("Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "Job", "CronJob")) | . as $r |
         select(any($have[]; .kind == $r.kind and .metadata.namespace == $r.ns and .metadata.name == $r.name) | not) |
-        {kind, metadata: {namespace: .ns, name, uid: "uid:\(.ns)/\(.kind)/\(.name)"}}) | {items: ($have + .)}' "$FAKE/owners.json"; exit ;;
+        {kind, apiVersion: (if .kind | IN("Job", "CronJob") then "batch/v1" else "apps/v1" end),
+         metadata: {namespace: .ns, name, uid: "uid:\(.ns)/\(.kind)/\(.name)"}}) | {items: ($have + .)}' "$FAKE/owners.json"; exit ;;
   "version --client -o json") echo '{"clientVersion":{"gitVersion":"v0.0.0-stand-in"}}'; exit ;;
 esac
 if [ "$1" = -n ] && [ "$3" = port-forward ]; then
@@ -154,7 +155,7 @@ D1=$(digest 1) D2=$(digest 2) D3=$(digest 3) G=$(digest 4) T=$(digest 5) K1=$(di
 Q=$(digest f) X=$(digest 9) R=$(digest 8) S=$(digest 7) U=$(digest 6) V=$(digest e) E=$(digest 0)
 w() { printf 'sha256:%062d%s' 0 "$1"; }
 W01=$(w 01) W02=$(w 02) W03=$(w 03) W04=$(w 04) W05=$(w 05) W06=$(w 06) W07=$(w 07) W08=$(w 08) W09=$(w 09) W10=$(w 10)
-W11=$(w 11) W12=$(w 12) W13=$(w 13) W14=$(w 14) W15=$(w 15) W16=$(w 16) W17=$(w 17) W18=$(w 18)
+W11=$(w 11) W12=$(w 12) W13=$(w 13) W14=$(w 14) W15=$(w 15) W16=$(w 16) W17=$(w 17) W18=$(w 18) W19=$(w 19) W20=$(w 20) W21=$(w 21) W22=$(w 22)
 manifest() { # dir tag images-json [publicKey]
   mkdir -p "$1"
   jq -n --arg tag "$2" --argjson images "$3" --arg key "${4:-}" \
@@ -249,6 +250,14 @@ tree() { # dir: an uncommitted copy
     "$W16" "$W17" "$W18" >>"$1/scripts/tools/pins.env"
   printf 'x=$(date); true "$FIXTURE_SUBNOOP_IMAGE"\ncat <<'"'"'PY'"'"' >/dev/null\n# FIXTURE_DOCCOMMENT_IMAGE\nPY\nif [ -z "$(cat <<'"'"'PY'"'"'\nprint("don'"'"'t $FIXTURE_DOC_IMAGE")\nPY\n)" ]; then fixture_args+=(--set f=1); fi\n' \
     >>"$1/scripts/install-zone/install.sh"
+  # A no-op's ${NAME:=word} in single quotes (not expanded), and a no-op after an assignment of its own.
+  printf 'FIXTURE_SQ_IMAGE=docker.io/library/fixture-m:1@%s\nFIXTURE_PREFIX_IMAGE=docker.io/library/fixture-n:1@%s\n' \
+    "$W19" "$W20" >>"$1/scripts/tools/pins.env"
+  printf 'true '"'"'${FIXTURE_SQ_IMAGE:=x}'"'"'\nFOO=1 true "$FIXTURE_PREFIX_IMAGE"\n' >>"$1/scripts/install-zone/install.sh"
+  # A no-op's ${NAME:=word} behind a backslash (not expanded), and a no-op behind env and its options.
+  printf 'FIXTURE_ESC_IMAGE=docker.io/library/fixture-o:1@%s\nFIXTURE_ENV_IMAGE=docker.io/library/fixture-p:1@%s\n' \
+    "$W21" "$W22" >>"$1/scripts/tools/pins.env"
+  printf ': "\\${FIXTURE_ESC_IMAGE:=x}"\nenv -iu HOME -P /bin true "$FIXTURE_ENV_IMAGE"\n' >>"$1/scripts/install-zone/install.sh"
   echo ': "$FIXTURE_TESTED_IMAGE"' >>"$1/scripts/install-zone/tcr_test.sh"
   # A chart-images entry for a container its chart names itself: not taken.
   printf 'tcr tcr connector\n' >>"$1/scripts/verify-zone-dependencies/chart-images"
@@ -336,9 +345,12 @@ zone() { # dir: an empty zone, UID uid-1, with the namespaces ztd (data plane), 
 }
 owns() { # [UID_OF=uid] [CUID=uid] zone namespace Kind/name OwnerKind/name: the API's controller of a
   # ReplicaSet or Job; the UIDs uid:<namespace>/<Kind>/<name> unless UID_OF and CUID say
-  jq --arg ns "$2" --arg o "$3" --arg c "$4" --arg uid "${UID_OF:-}" --arg cuid "${CUID:-}" '.items += [{kind: ($o | split("/")[0]),
+  jq --arg ns "$2" --arg o "$3" --arg c "$4" --arg uid "${UID_OF:-}" --arg cuid "${CUID:-}" '
+    def api: if test("^(Cron)?Job/") then "batch/v1" elif test("^(Deployment|StatefulSet|DaemonSet|ReplicaSet)/") then "apps/v1"
+      else "example.io/v1" end;
+    .items += [{kind: ($o | split("/")[0]), apiVersion: ($o | api),
     metadata: {namespace: $ns, name: ($o | split("/")[1]), uid: (if $uid == "" then "uid:\($ns)/\($o)" else $uid end),
-    ownerReferences: [{kind: ($c | split("/")[0]), name: ($c | split("/")[1]), controller: true,
+    ownerReferences: [{kind: ($c | split("/")[0]), apiVersion: ($c | api), name: ($c | split("/")[1]), controller: true,
                        uid: (if $cuid == "" then "uid:\($ns)/\($c)" else $cuid end)}]}}]' "$1/owners.json" >"$1/owners.json.new"
   mv "$1/owners.json.new" "$1/owners.json"
 }
@@ -625,6 +637,7 @@ zone "$badz"
   pod q-nosc ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" "$rewritten"
   pod q-gone ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-drain ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
+  pod q-said ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-cut ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-slow ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-res ztd-resource Running "$repo/protected-resource@$KX" "$repo/protected-resource@$KX" null
@@ -707,6 +720,8 @@ owns "$badz" ztd ReplicaSet/ztd-broken-1 Deployment/ztd-broken
 owns "$badz" ztd ReplicaSet/ztd-guard-1 Deployment/ztd-guard
 owns "$badz" ztd ReplicaSet/ztd-app-1 Deployment/ztd-app
 body "$badz" q-drain 8080 200 /readyz http '{"ready":true,"draining":true}'
+# A body that says more than the case needs: a connection string in a check, a text after "ready".
+body "$badz" q-said 8080 200 /readyz http '{"ready":"yes\nSAID-SECRET-1","checks":{"db":"postgres://u:SAID-SECRET-2@db/x","cache":"ok"},"down":["SAID SECRET 3 is a long text past forty chars"],"note":"SAID-SECRET-4"}'
 body "$badz" q-down 8080 503 /readyz http '{"ready":false,"down":["postgres"],"checks":{"postgres":"unreachable"}}'
 body "$badz" q-arr 8080 200 /readyz http '{"checks":["postgres"]}'
 body "$badz" q-404 8080 200 /readyz http '{"ready":true}'
@@ -822,7 +837,12 @@ expect "a release in status unknown is not listed by Helm, so not judged (a limi
 expect "a pending pod runs no image: FAIL in 2a" has "$o/cases.md" "FAIL  2a ztd/q-pend/app (participant): runs no image yet (pod Pending)"
 expect "  and in 3a" has "$o/cases.md" "FAIL  3a ztd/q-pend/app: pod Pending, not running"
 expect "a dependency down fails" has "$o/cases.md" "FAIL  3a ztd/q-down/app: /readyz 503 (ready false, down: postgres, postgres: unreachable)"
-expect "checks it does not understand fail" has "$o/cases.md" 'FAIL  3a ztd/q-arr/app: /readyz 200 (checks not understood: ["postgres"])'
+expect "checks it does not understand fail" has "$o/cases.md" 'FAIL  3a ztd/q-arr/app: /readyz 200 (checks not understood: (array, not recorded))'
+expect "a body's longer texts are not shown in the case" has "$o/cases.md" "FAIL  3a ztd/q-said/app: /readyz 200 (down: (a text, not recorded), db: (a text, not recorded))"
+expect "  no readiness body is recorded" bash -c '! ls "$1"/readyz/*.body >/dev/null 2>&1' _ "$o"
+expect "  nor what it says past the fields judged" bash -c '! grep -rqF SAID-SECRET "$1" && ! grep -rqF "SAID SECRET" "$1"' _ "$o"
+expect "  the fields judged are, each value a short word or not recorded" bash -c 'jq -e ". == {ready: \"(a text, not recorded)\", down: [\"(a text, not recorded)\"], checks: {db: \"(a text, not recorded)\", cache: \"ok\"}}" "$1/readyz/ztd.q-said.app.json"' _ "$o"
+expect "  and the body's size and hash" grep -qE "^body: [0-9]+ bytes, sha256 [0-9a-f]{64}$" "$o/readyz/ztd.q-said.app.http"
 expect "the probe's own path is asked, and a 404 fails" has "$o/cases.md" "FAIL  3a ztd/q-404/app: /health 404"
 expect "a sidecar probe with no application probe behind it fails" has "$o/cases.md" "FAIL  3a ztd/q-nosc/app: the probe is the sidecar's"
 expect "a port-forward that does not start fails" has "$o/cases.md" "FAIL  3a ztd/q-gone/app: port-forward to 8080 did not start"
@@ -976,6 +996,10 @@ KCQ_STS=$(python3 "$here/yaml-images.py" manifest ztd-kcq ztd-train <"$four/mani
 [ -n "$KCQ_STS" ] || { echo "check_test: the Keycloak chart in mode new renders no StatefulSet with a postgres container" >&2; exit 64; }
 API=apps.kruise.io/v1beta1 declares "$four" ztd ztd-h6r StatefulSet ztd-h6 app "$repo/participant@$D2"
 declares "$four" ztd ztd-h6r StatefulSet ztd-h7 app "$repo/participant@$D2" extra "$repo/tcr@$T"
+declares "$four" ztd ztd-h6r StatefulSet ztd-h8 app "$repo/participant@$D2" extra "$repo/tcr@$T"
+API=batch/v1beta1 declares "$four" ztd ztd-h6r CronJob ztd-h9 app "$repo/participant@$D2"
+declares "$four" ztd ztd-h6r StatefulSet ztd-h10 app "$repo/participant@$D2"
+owns "$four" ztd Job/ztd-h9-1 CronJob/ztd-h9
 for w in ztd-dup ztd-dupw ztd-dupx; do
   declares "$four" ztd ztd-dup1 Deployment "$w" app "$repo/connector@$D1"
   declares "$four" ztd ztd-dup2 Deployment "$w" app "$repo/participant@$D2" extra "$repo/tcr@$T"
@@ -983,7 +1007,7 @@ for w in ztd-dup ztd-dupw ztd-dupx; do
 done
 # Their Deployments, with the Helm annotations of the release they name (ztd-dup's none).
 for d in ztd-dup: ztd-dupw:ztd-dup1 ztd-dupx:ztd-dup2; do
-  jq --arg w "${d%%:*}" --arg r "${d#*:}" '.items += [{kind: "Deployment", metadata: ({namespace: "ztd", name: $w, uid: "uid:ztd/Deployment/\($w)"}
+  jq --arg w "${d%%:*}" --arg r "${d#*:}" '.items += [{kind: "Deployment", apiVersion: "apps/v1", metadata: ({namespace: "ztd", name: $w, uid: "uid:ztd/Deployment/\($w)"}
     + (if $r == "" then {} else {annotations: {"meta.helm.sh/release-name": $r, "meta.helm.sh/release-namespace": "ztd"}} end))}]' \
     "$four/owners.json" >"$four/owners.json.new" && mv "$four/owners.json.new" "$four/owners.json"
 done
@@ -1003,7 +1027,7 @@ tsa_pod() { # pod nats-image
   pod c-fixb "" Running "docker.io/library/fixture-b:1@$W08" "docker.io/library/fixture-b@$W08" null
   pod c-fixc "" Running "docker.io/library/fixture-c:1@$W09" "docker.io/library/fixture-c@$W09" null
   pod c-fixd "" Running "docker.io/library/fixture-d:1@$W10" "docker.io/library/fixture-d@$W10" null
-  for f in e:$W11 f:$W12 g:$W13 h:$W14 i:$W15 j:$W16 k:$W17 l:$W18; do
+  for f in e:$W11 f:$W12 g:$W13 h:$W14 i:$W15 j:$W16 k:$W17 l:$W18 m:$W19 n:$W20 o:$W21 p:$W22; do
     pod "c-fix${f%%:*}" "" Running "docker.io/library/fixture-${f%%:*}:1@${f#*:}" "docker.io/library/fixture-${f%%:*}@${f#*:}" null
   done
   # The Keycloak chart in mode new, its PostgreSQL given the Keycloak image by the release's values.
@@ -1013,6 +1037,12 @@ tsa_pod() { # pod nats-image
   # A StatefulSet of another API group controls it (not confirmed); a release declares one of apps/v1
   # with that name.
   OWNER=StatefulSet/ztd-h7 OAPI=apps.kruise.io/v1beta1 OUID=uid:kruise pod h-unconf "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  # Its reference names the UID, kind, name and namespace of an apps/v1 StatefulSet, in another API group.
+  OWNER=StatefulSet/ztd-h8 OAPI=apps.kruise.io/v1beta1 pod h-api "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  # Its reference names its apps/v1 StatefulSet in apps/v1beta2, an earlier version of the same kind.
+  OWNER=StatefulSet/ztd-h10 OAPI=apps/v1beta2 pod h-legacy "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
+  # A CronJob's Job; the release declares the CronJob in batch/v1beta1.
+  OWNER=Job/ztd-h9-1 pod h-beta "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
   # Workloads two releases declare: their objects name neither, the first, the second.
   OWNER=ReplicaSet/ztd-dup-1 pod l-dup "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
   OWNER=ReplicaSet/ztd-dupw-1 pod l-dupw "" Running "$repo/connector@$D1" "$repo/connector@$D1" null
@@ -1081,7 +1111,11 @@ expect "  one named only in a Python installer's comment and a string statement 
 expect "  one named only by a no-op after a command substitution fails" has "$o/cases.md" "FAIL  2a ztd/c-fixj/app: fixture-j@${W16:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  one named only on a comment line of a here-document fails" has "$o/cases.md" "FAIL  2a ztd/c-fixk/app: fixture-k@${W17:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  one in a here-document inside a quoted command substitution passes" has "$o/cases.md" "PASS  2a ztd/c-fixl/app: fixture-l@${W18:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
-expect "  none of those is recorded as counted" bash -c '! grep -qE "FIXTURE_(TRAILING|NOOP|TRUE|BLOCK|PY|COMMENTED|TESTED|SUBNOOP|DOCCOMMENT)_IMAGE" "$1"' _ "$o/pins-env.txt"
+expect "  one named only by a no-op's assignment in single quotes fails" has "$o/cases.md" "FAIL  2a ztd/c-fixm/app: fixture-m@${W19:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  one named only by a no-op after an assignment of its own fails" has "$o/cases.md" "FAIL  2a ztd/c-fixn/app: fixture-n@${W20:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  one named only by a no-op's assignment behind a backslash fails" has "$o/cases.md" "FAIL  2a ztd/c-fixo/app: fixture-o@${W21:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  one named only by a no-op behind env and its options fails" has "$o/cases.md" "FAIL  2a ztd/c-fixp/app: fixture-p@${W22:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  none of those is recorded as counted" bash -c '! grep -qE "FIXTURE_(TRAILING|NOOP|TRUE|BLOCK|PY|COMMENTED|TESTED|SUBNOOP|DOCCOMMENT|SQ|PREFIX|ESC|ENV)_IMAGE" "$1"' _ "$o/pins-env.txt"
 expect "a release named <release>.digests changes nothing of the TSA's chart digests" has "$o/cases.md" "FAIL  2a ztd/b-tsa/nats: nats@ffffffffffff is not the digest"
 expect "an empty instance label still binds the pod to its release" has "$o/cases.md" "FAIL  2a ztd/j-empty/tcr: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-r declares for it"
 expect "  one only an installer's test uses fails" has "$o/cases.md" "FAIL  2a ztd/c-fixb/app: fixture-b@${W08:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
@@ -1115,6 +1149,10 @@ expect "  the pod is judged by its image" has "$o/cases.md" "PASS  2a ztd/h-grou
 expect "a pod whose controller is not confirmed is bound to no release of that kind and name" has "$o/cases.md" "PASS  2a ztd/h-unconf/app: connector@111111111111 is the v9.9.9-rc.5 image"
 expect "  its controller is said" has "$o/cases.md" "INFO  2a ztd/h-unconf: its controller is a StatefulSet/ztd-h7, a kind not read here: not confirmed"
 expect "  and the release's other container is not required of it" lacks "$o/cases.md" "ztd/h-unconf: release"
+expect "a reference naming the UID of an object read here in another API group fails" has "$o/cases.md" "FAIL  2a ztd/h-api: its controller StatefulSet/ztd-h8 is not the StatefulSet of the UID its reference gives"
+expect "  not as a kind not read here" lacks "$o/cases.md" "INFO  2a ztd/h-api:"
+expect "a reference in an earlier version of the same kind is its controller, bound to its release" has "$o/cases.md" "FAIL  2a ztd/h-legacy/app: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-h6r declares for it"
+expect "a CronJob a release declares in batch/v1beta1 is read" has "$o/cases.md" "FAIL  2a ztd/h-beta/app: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-h6r declares for it"
 expect "two releases declaring a workload its object names neither of fail" has "$o/cases.md" "FAIL  2a ztd/l-dup/app: the releases ztd/ztd-dup1, ztd/ztd-dup2 each declare Deployment/ztd-dup in ztd, and its Helm annotations name none of them"
 expect "  the release the object names is the one bound: its image passes" has "$o/cases.md" "PASS  2a ztd/l-dupw/app: connector@111111111111 is the v9.9.9-rc.5 image"
 expect "  and the other's container is not required" lacks "$o/cases.md" "ztd/l-dupw: release"
