@@ -112,32 +112,26 @@ func (w *wstack) verify(ctx context.Context, vpToken, nonce, aud string) (string
 		return wstackUnavailable, "answer not read"
 	}
 	if resp.StatusCode == http.StatusOK {
-		var ok struct {
-			Valid *bool `json:"valid"`
-		}
-		if json.Unmarshal(raw, &ok) != nil || ok.Valid == nil {
-			return wstackUnavailable, "answer of another shape"
-		}
-		if !*ok.Valid {
+		valid, ok := member(raw, "valid")
+		switch {
+		case ok && string(valid) == "true":
+			return wstackAccepted, ""
+		case ok && string(valid) == "false":
 			return wstackRefused, "valid false"
 		}
-		return wstackAccepted, ""
+		return wstackUnavailable, "answer of another shape"
 	}
 	// A refusal comes back as the signer's error (crypto-provider-service 2.3.9, a 500 whatever
 	// sd-jwt-service answered), whose message is either sd-jwt-service's answer,
 	// {"message": "{\"error\":\"<reason>\"}"}, or the signer's own "<member>not valid" when a member
 	// of a 200 answer was false. Anything else is not an answer about the presentation.
-	var goaErr struct {
-		Message string `json:"message"`
-	}
-	var inner struct {
-		Error *string `json:"error"`
-	}
-	if json.Unmarshal(raw, &goaErr) != nil {
+	message, ok := stringMember(raw, "message")
+	if !ok {
 		return wstackUnavailable, fmt.Sprintf("status %d", resp.StatusCode)
 	}
-	if json.Unmarshal([]byte(goaErr.Message), &inner) != nil || inner.Error == nil {
-		if memberNotValid.MatchString(goaErr.Message) {
+	reason, ok := stringMember([]byte(message), "error")
+	if !ok {
+		if memberNotValid.MatchString(message) {
 			return wstackRefused, "valid false"
 		}
 		return wstackUnavailable, fmt.Sprintf("status %d", resp.StatusCode)
@@ -145,11 +139,60 @@ func (w *wstack) verify(ctx context.Context, vpToken, nonce, aud string) (string
 	// sd-jwt-service answers its own failures the same way: a status list it cannot fetch comes back
 	// as axios's or Node's error text. That is the W-Stack unavailable, not the presentation refused.
 	for _, p := range wstackFaults {
-		if strings.HasPrefix(*inner.Error, p) {
+		if strings.HasPrefix(reason, p) {
 			return wstackUnavailable, "the W-Stack could not fetch what it needs"
 		}
 	}
-	return wstackRefused, knownReason(*inner.Error)
+	return wstackRefused, knownReason(reason)
+}
+
+// member is the value of the member name of the JSON object raw is, and nothing after it: none when
+// raw is not one object, or when name is there twice or in another case. Go's decoder would take
+// either (a key matches whatever its case, and a later one replaces an earlier), so an answer could
+// say "valid" twice and be read by its last word.
+func member(raw []byte, name string) (json.RawMessage, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return nil, false
+	}
+	var found json.RawMessage
+	for dec.More() {
+		tok, err := dec.Token()
+		if err != nil {
+			return nil, false
+		}
+		key, _ := tok.(string)
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return nil, false
+		}
+		if strings.EqualFold(key, name) {
+			if key != name || found != nil {
+				return nil, false
+			}
+			found = value
+		}
+	}
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, false
+	}
+	return found, found != nil
+}
+
+// stringMember is member when its value is a string.
+func stringMember(raw []byte, name string) (string, bool) {
+	value, ok := member(raw, name)
+	if !ok || len(value) == 0 || value[0] != '"' {
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(value, &s) != nil {
+		return "", false
+	}
+	return s, true
 }
 
 // The signer's "<member>not valid" (verifySdJwt), for a false member of sd-jwt-service's answer.

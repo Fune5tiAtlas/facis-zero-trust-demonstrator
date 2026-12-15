@@ -18,10 +18,16 @@ spiffe://{{ .Values.mesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/{{ .Value
 
 {{/* Fail early on values the service cannot run with. */}}
 {{- define "verification-service.validate" -}}
+{{- if not (or (kindIs "invalid" .Values.wstack) (kindIs "map" .Values.wstack)) -}}
+{{- fail "wstack must be a map (url, timeout): any other value would leave the W-Stack check off unseen" -}}
+{{- end -}}
 {{- $w := .Values.wstack | default dict -}}
-{{- with $w.url -}}
-{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (. | toString)) -}}
-{{- fail "wstack.url must be the signer's base URL, http(s)://host[:port]" -}}
+{{- /* Off only when empty or null: any other value (false, 0) is a URL to check, not a way to turn
+   the W-Stack check off unseen. */ -}}
+{{- $url := $w.url -}}
+{{- if not (or (kindIs "invalid" $url) (and (kindIs "string" $url) (eq $url ""))) -}}
+{{- if not (and (kindIs "string" $url) (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" $url)) -}}
+{{- fail "wstack.url must be the signer's base URL, http(s)://host[:port], or empty to leave the W-Stack check off" -}}
 {{- end -}}
 {{- /* The range the service takes (--wstack-timeout), in milliseconds or whole seconds. */ -}}
 {{- $t := $w.timeout | toString -}}

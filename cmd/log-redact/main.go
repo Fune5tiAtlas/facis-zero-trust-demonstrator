@@ -1,7 +1,7 @@
 // Command log-redact runs a third-party program whose logs would carry credentials, and passes its
-// stdout and stderr on line by line with every line that holds a compact JWS (a credential, a
-// presentation or a key-binding JWT), as it is or in standard base64, replaced by a fixed notice. It is for the OCM W-Stack signer
-// 2.3.9, whose presentation verification prints each presentation it verifies to stderr; the
+// stdout and stderr on line by line with every line that holds a JWS (a credential, a presentation
+// or a key-binding JWT: its protected header), as it is or base64-encoded again (up to twice),
+// replaced by a fixed notice. It is for the OCM W-Stack signer 2.3.9, whose presentation verification prints each presentation it verifies to stderr; the
 // signer's image has no shell, so the wallet chart copies this binary into the pod first.
 //
 //	log-redact install PATH      copy this binary to PATH (an emptyDir the program's container mounts),
@@ -16,6 +16,9 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -24,6 +27,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"sync"
 	"syscall"
 )
@@ -36,11 +40,129 @@ const usage = `usage:
 // Notice replaces a redacted line.
 const Notice = "[log-redact: a line carrying a JWS was removed]"
 
-// jws is a compact JWS whose protected header is a JSON object ("eyJ" is the base64url of `{"`), the
-// shape of every SD-JWT issuer JWT, key-binding JWT and status list.
-// The same in standard base64 ("ZXlK" is `eyJ` encoded again), as a JSON request body carrying the
-// presentation as bytes would print it.
-var jws = regexp.MustCompile(`eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*|ZXlK[A-Za-z0-9+/]{16,}`)
+// b64run is a run of the base64url alphabet: a JWS's protected header lies within one, between dots,
+// quotes or any other character, and may be glued to what comes before or after it (`vp_eyJ…`, a
+// JSON `\n` or `\u003e` before it).
+var b64run = regexp.MustCompile(`[A-Za-z0-9_-]{8,}`)
+
+// encoded is a run that may be a JWS base64-encoded again (standard or URL alphabet), as a JSON body
+// carrying the presentation as bytes prints it.
+var encoded = regexp.MustCompile(`[A-Za-z0-9+/_-]{16,}={0,2}`)
+
+// holdsJWS says whether b holds a JWS protected header (base64url of a JSON object with a JOSE member):
+// a compact JWS whole or cut short, or the "protected" member of one in JSON. Or such a header
+// base64-encoded again, up to depth times, from any of the four alignments of a run.
+func holdsJWS(b []byte, depth int, sc *scan) bool {
+	for _, r := range b64run.FindAll(b, -1) {
+		if holdsHeader(r, sc) {
+			return true
+		}
+	}
+	if depth == 0 {
+		return false
+	}
+	for _, r := range encoded.FindAll(b, -1) {
+		for shift := 0; shift < 4; shift++ {
+			if holdsJWS(decode(r[shift:]), depth-1, sc) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// The longest protected header read, x5c chains included.
+const maxHeader = 64 << 10
+
+// scan is what one line's search has done. Past maxNames JOSE member names, or maxReads objects
+// read, the line is taken to hold a header: a line built to hold many cannot hold up the program's
+// output while it is judged.
+type scan struct{ names, reads int }
+
+const (
+	maxNames = 64
+	maxReads = 64
+)
+
+// The members a JWS protected header has: "alg" always, and these beside it.
+var joseNames = [][]byte{[]byte(`"alg"`), []byte(`"typ"`), []byte(`"kid"`), []byte(`"cty"`), []byte(`"jwk"`), []byte(`"x5c"`), []byte(`"crit"`)}
+
+// holdsHeader says whether a run holds a protected header, wherever it starts: the run is decoded
+// from each of its four alignments, so that a header glued to what comes before it decodes too.
+func holdsHeader(r []byte, sc *scan) bool {
+	for shift := 0; shift < 4 && shift < len(r); shift++ {
+		s := r[shift:]
+		if len(s)%4 == 1 {
+			s = s[:len(s)-1]
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(string(s))
+		if err == nil && headerIn(decoded, sc) {
+			return true
+		}
+	}
+	return false
+}
+
+// headerIn says whether b holds a JSON object with a JOSE header member: each such member name is
+// looked up, and the object around it read (up to maxHeader) from one of the eight { before it. An
+// object that is cut short at the end of b, valid so far and with "alg" in it, counts: a header on
+// the first line of base64 wrapped over several.
+func headerIn(b []byte, sc *scan) bool {
+	for _, name := range joseNames {
+		for from := 0; ; {
+			i := bytes.Index(b[from:], name)
+			if i < 0 {
+				break
+			}
+			if sc.names++; sc.names > maxNames {
+				return true
+			}
+			at := from + i
+			end := at
+			for tries := 0; tries < 8; tries++ {
+				open := bytes.LastIndexByte(b[:end], '{')
+				if open < 0 {
+					break
+				}
+				if sc.reads++; sc.reads > maxReads {
+					return true
+				}
+				var header map[string]json.RawMessage
+				err := json.NewDecoder(bytes.NewReader(b[open:min(len(b), open+maxHeader)])).Decode(&header)
+				if (err == nil && isJOSE(header)) || (errors.Is(err, io.ErrUnexpectedEOF) && bytes.Contains(b[open:], []byte(`"alg":`))) {
+					return true
+				}
+				end = open
+			}
+			from = at + 1
+		}
+	}
+	return false
+}
+
+// isJOSE says whether a JSON object has one of the JOSE header's members.
+func isJOSE(header map[string]json.RawMessage) bool {
+	for _, name := range joseNames {
+		if _, ok := header[strings.Trim(string(name), `"`)]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// decode reads run in either base64 alphabet, or both mixed, padded or not, up to its last whole
+// character: a run cut short in a log line is read as far as it goes.
+func decode(r []byte) []byte {
+	s := strings.NewReplacer("-", "+", "_", "/").Replace(string(bytes.TrimRight(r, "=")))
+	if len(s)%4 == 1 {
+		s = s[:len(s)-1]
+	}
+	decoded, err := base64.RawStdEncoding.DecodeString(s)
+	if err != nil {
+		return nil
+	}
+	return decoded
+}
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -153,7 +275,7 @@ func Redact(r io.Reader, w io.Writer) error {
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if jws.Match(line) {
+			if holdsJWS(line, 2, &scan{}) {
 				nl := ""
 				if line[len(line)-1] == '\n' {
 					nl = "\n"

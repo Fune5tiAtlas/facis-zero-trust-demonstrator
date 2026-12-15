@@ -127,8 +127,12 @@ The signer 2.3.9 prints every presentation it verifies to its output (a `println
 demonstrator's log redactor (`images.logRedact`, built from `cmd/log-redact`): an init container
 copies it into an `emptyDir` volume, and the signer's container runs
 `/redact/log-redact run -- /opt/signer`, which passes signals and the exit status through and
-replaces every output line carrying a JWS (`eyJ…`, two dots), or one in standard base64 (`ZXlK…`),
-with `[log-redact: a line carrying a JWS was removed]`. Only such lines are replaced: a line without
+replaces every output line carrying a JWS protected header (base64url of a JSON object with a JOSE
+member such as `alg`, wherever it starts, glued to other characters or not: a compact JWS whole or
+cut short, or the `protected` member of one in JSON), or one base64-encoded again (either alphabet,
+up to twice, a run cut short included), with `[log-redact: a line carrying a JWS was removed]`. A
+line whose search would read more than 64 JSON objects is replaced too, so that no line holds the
+signer's output up while it is judged. Only such lines are replaced: a line without
 a JWS passes as it is. Its image is the demonstrator's own, built and signed with the release
 (`deployment/docker/log-redact`); `images.logRedact.digest` is the digest the release lists for it.
 The sd-jwt-service logs counts and its error messages, not the presentation, and runs without the

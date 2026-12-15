@@ -1208,15 +1208,31 @@ if $wstack; then
   signer_pod=$(pod_of "$mgmt" "app.kubernetes.io/name=ocm-wallet,app.kubernetes.io/component=signer")
   k -n "$mgmt" logs "$signer_pod" -c signer > "$work/signer.log" 2>/dev/null || true
   signer_lines=$(wc -l < "$work/signer.log" | tr -d ' ')
-  signer_jws=$(grep -cE 'eyJ[A-Za-z0-9_-]{8,}\.|ZXlK[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
+  # A JWS: a base64url JSON object (`{` then a quote, a blank or a newline), compact or base64-encoded
+  # again; and, whatever the encoding left of it, a piece of one of the credentials this run issued
+  # (its issuer JWT's payload and signature, its first characters in base64).
+  : >"$work/signer.needles"
+  for c in "$secret/holder-credential.sd-jwt" "$secret/other-credential.sd-jwt" "$secret/nojwk-credential.sd-jwt"; do
+    [ -s "$c" ] || continue
+    jwt=$(cut -d'~' -f1 "$c")
+    for part in "$(cut -d. -f2 <<<"$jwt")" "$(cut -d. -f3 <<<"$jwt")"; do
+      [ "${#part}" -lt 16 ] || printf '%s\n' "${part:0:32}" >>"$work/signer.needles"
+    done
+    head -c 48 "$c" | base64 | tr -d '\n' | cut -c1-40 >>"$work/signer.needles"
+    echo >>"$work/signer.needles"
+  done
+  sed -i.bak '/^$/d' "$work/signer.needles" && rm -f "$work/signer.needles.bak"
+  signer_jws=$(grep -cE '(eyJ|eyAi|ewo|ewk|ew0)[A-Za-z0-9_-]{8,}|(ZXlK|ZXlB|ZXdv|ZXdr|ZXcw)[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
+  signer_pieces=0
+  [ ! -s "$work/signer.needles" ] || signer_pieces=$(grep -cF -f "$work/signer.needles" "$work/signer.log" || true)
   signer_notices=$(grep -cF '[log-redact: a line carrying a JWS was removed]' "$work/signer.log" || true)
   signer_cmd=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null | jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' 2>/dev/null || true)
-  if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
-    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64 (none of the presentations it verified), and $signer_notices notice(s) of a line removed for one. The log itself is not kept"
+  if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ -s "$work/signer.needles" ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
+    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of a line removed for one. The log itself is not kept"
   else
-    fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_notices notice(s); its command '$signer_cmd'"
+    fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, $signer_notices notice(s); its command '$signer_cmd'"
   fi
-  rm -f "$work/signer.log"
+  rm -f "$work/signer.log" "$work/signer.needles"
 fi
 memory "refusals done"
 

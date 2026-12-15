@@ -43,6 +43,73 @@ func TestRedact(t *testing.T) {
 	}
 }
 
+// A protected header is any JSON object: one that does not start with `{"` has no "eyJ" prefix.
+func TestRedactAnyHeader(t *testing.T) {
+	b64 := base64.RawURLEncoding.EncodeToString
+	payload := b64([]byte(`{"nonce":"n"}`))
+	jwsWith := func(header string) string { return b64([]byte(header)) + "." + payload + ".c2ln" }
+	cut := func(s string) string { return s[:len(s)-7] }
+	for name, line := range map[string]string{
+		"space before the object":                   jwsWith(` {"alg":"ES256"}`),
+		"newline before the object":                 jwsWith("\n{\"alg\":\"ES256\"}"),
+		"space after the brace":                     jwsWith(`{ "alg": "ES256" }`),
+		"after other dotted words":                  "id.v2." + jwsWith(`{"alg":"ES256"}`),
+		"no signature (alg none)":                   b64([]byte(`{"alg":"none"}`)) + "." + payload + ".",
+		"base64url again":                           `{"vp":"` + b64([]byte(jwsWith(` {"alg":"ES256"}`))) + `"}`,
+		"base64 twice":                              base64.StdEncoding.EncodeToString([]byte(base64.StdEncoding.EncodeToString([]byte(jwsWith(`{"alg":"ES256"}`))))),
+		"base64 cut short":                          "vp=" + cut(base64.StdEncoding.EncodeToString([]byte(jwsWith(`{"alg":"ES256"}`)+"~"+payload))),
+		"after a JSON-escaped newline":              `{"msg":"presentation:\n` + jwsWith(`{"alg":"ES256"}`) + `~"}`,
+		"after a JSON-escaped >":                    `{"msg":"\u003e` + jwsWith(`{"alg":"ES256"}`) + `"}`,
+		"glued to a word":                           "vp_" + jwsWith(`{"alg":"ES256"}`),
+		"cut short in its payload":                  jwsWith(`{"alg":"ES256"}`)[:30],
+		"JSON serialization":                        `{"protected":"` + b64([]byte(`{"alg":"ES256"}`)) + `","payload":"` + payload + `","signature":"c2ln"}`,
+		"a header alone":                            "a header alone: " + b64([]byte(`{"alg":"ES256"}`)) + " and no payload",
+		"wrapped base64, first line":                base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"alg":"ES256","kid":"k1"}`)))[:76],
+		"wrapped base64, first line, a long header": base64.StdEncoding.EncodeToString([]byte(jwsWith(`{"alg":"ES256","typ":"vc+sd-jwt","kid":"did:web:issuer.example.com#key-1"}`)))[:76],
+		"base64 glued to a word":                    "vp_" + base64.StdEncoding.EncodeToString([]byte("x"+jwsWith(`{"alg":"ES256"}`))),
+	} {
+		var out bytes.Buffer
+		if err := Redact(strings.NewReader(line+"\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != Notice+"\n" {
+			t.Errorf("%s: got %q", name, out.String())
+		}
+	}
+	for _, line := range []string{
+		"version 2.3.9.1 of a.b.c",
+		"base64 of no JWS: " + base64.StdEncoding.EncodeToString([]byte("a plain sentence, with.dots.in.it")),
+		"no JOSE member: " + b64([]byte(`{"nonce":"n"}`)) + "." + payload + ".c2ln",
+		"an empty object: connect e30.example.com ok",
+		"not an object: " + b64([]byte(`["alg"]`)) + "." + payload + ".c2ln",
+	} {
+		var out bytes.Buffer
+		if err := Redact(strings.NewReader(line+"\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != line+"\n" {
+			t.Errorf("redacted %q", line)
+		}
+	}
+}
+
+// A line built to make the search read many objects is dropped once past the budget, not judged at
+// length.
+func TestRedactReadBudget(t *testing.T) {
+	r := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(`{"a":`, 8) + `"x"` + strings.Repeat(`,"alg"`, 4)))
+	line := strings.TrimSpace(strings.Repeat(r+" ", 4))
+	var out bytes.Buffer
+	if err := Redact(strings.NewReader(line+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != Notice+"\n" {
+		t.Fatalf("got %q", out.String())
+	}
+	if sc := (&scan{}); holdsJWS([]byte(r), 0, sc) || sc.reads == 0 {
+		t.Fatalf("one such run alone: reads %d", sc.reads)
+	}
+}
+
 func TestRedactLongLine(t *testing.T) {
 	long := strings.Repeat("a", 200<<10) + " " + presentation + "\n"
 	var out bytes.Buffer
