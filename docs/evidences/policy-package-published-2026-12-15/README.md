@@ -67,16 +67,17 @@ publication, on the same day:
 |---|---|---|
 | At the publication, 14:28 | `main`, `candidate/*`, `fixtures/*`, `feat/m2-bdd-pack`, `v*` tags | none |
 | From about 16:30, the project lead's time | `main` only | one required reviewer |
-| Restored between 16:49:04 and 16:52:32, the final state | `main`, `candidate/*`, `fixtures/*`, `v*` tags | none |
+| Approval removed at 16:50:57, refs restored by 16:52:32: the final state | `main`, `candidate/*`, `fixtures/*`, `v*` tags | none |
 
 The final state is the list that
 [Release tags and the release environment](../../ci-cd.md#release-tags-and-the-release-environment)
-requires, with `fixtures/*` only while the admission fixtures are published. The candidate's own runs sign
-in the same environment: one of them, the SBOM's, was cancelled while it waited for the approval.
+requires, with `fixtures/*` only while the admission fixtures are published.
 
-GitHub keeps no time for a change of these settings, so the restoration is placed between two runs of the
-candidate ([environment.json](environment.json)): at 16:49:04 a job still waited for an approval, and at
-16:52:32 the next one started without it. The first row was read after the publication, at 16:03.
+The environment's settings carry no time of their change, so two runs of the candidate, which use the same
+environment, give it ([environment.json](environment.json)). A job of `sbom.yml` waited for the approval
+from 16:49:04 until GitHub cancelled it at 16:50:57, with the note "Required reviewers protection rule
+deleted". The job of `release.yml`, on the same branch, started at 16:52:32 with no approval. The first
+row was read after the publication, at 16:03.
 
 ## Not shown here
 
@@ -99,4 +100,4 @@ candidate ([environment.json](environment.json)): at 16:49:04 a job still waited
 | `package.txt` | the package built again, compared with the published layer |
 | `verify.txt`, `control.txt` | the signature's verification, and the same with another key |
 | `rule.json` | the rule on the fork's `main`, as read at 15:56:49 UTC |
-| `environment.json` | the `release` environment in its final state, and the two runs that place its restoration |
+| `environment.json` | the `release` environment in its final state, and the two runs that give the time of its restoration |

@@ -20,7 +20,7 @@
     }
   ],
   "required_reviewers": 0,
-  "restored_between": [
+  "restoration": [
     {
       "run": 49594146144,
       "workflow": "sbom.yml",
@@ -38,6 +38,12 @@
         {
           "at": "2026-12-15T16:50:57Z",
           "state": "failure"
+        }
+      ],
+      "review": [
+        {
+          "comment": "Required reviewers protection rule deleted.",
+          "state": "canceled"
         }
       ]
     },
