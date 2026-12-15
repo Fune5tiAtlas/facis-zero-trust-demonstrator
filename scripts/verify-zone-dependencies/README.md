@@ -5,7 +5,7 @@
 dependency `ok`, and the images and Helm releases the zone runs compared with the
 `release-manifest.json` of a signed release, the charts of this tree and the digests it pins. It
 writes nothing to the zone. It reads the cluster's identity, its namespaces, pods, ReplicaSets,
-Jobs, workloads and Helm releases (their manifests, hooks and values) and, through
+Jobs, CronJobs, workloads and Helm releases (their manifests, hooks and values) and, through
 `kubectl port-forward` to each pod, the bodies of the readiness endpoints.
 
 ```
@@ -58,7 +58,10 @@ namespaces are printed on the terminal, not recorded.
 
 Read from the commit checked out (HEAD), whatever the working tree holds: `deployment/` (the
 charts, the zone files, istiod's values and the digests pinned there for a deployment),
-`scripts/tools/pins.env`, the zone lists and [`image-aliases`](image-aliases). `environment.json`
+`scripts/tools/pins.env` with the zones' installers (`scripts/install-zone`,
+`scripts/install-token-path`, `scripts/argocd/install.sh`, `scripts/admission/install.sh`), the zone
+lists,
+[`image-aliases`](image-aliases) and [`chart-images`](chart-images). `environment.json`
 records the commit: run it from the tree the zone was installed from.
 
 ## What is judged
@@ -68,22 +71,37 @@ records the commit: run it from the tree the zone was installed from.
     exactly the image that release declares for it (`helm get manifest` and `helm get hooks`, at
     the revision `helm list` shows, read only). The workload is the pod's controller, or the
     Deployment that controls its ReplicaSet, or the CronJob that controls its Job, as the API says
-    (`kubectl get replicasets,jobs`). An image swapped after the install, for a third-party one or
-    another of the release's, fails.
+    (`kubectl get deployments,statefulsets,daemonsets,replicasets,jobs,cronjobs`). Each controller
+    must be the object of the UID its owner reference gives, of that kind, name and namespace: one
+    of those kinds (`apps/v1`, `batch/v1`) that does not match fails, but in a pod being deleted
+    (an `INFO` line) and in a finished pod (not judged); a controller of another kind or API group
+    (an operator's, not read here) gets an `INFO` line, not confirmed, and its pod is judged by its
+    images alone. The workload may be in another namespace than the
+    release that declares it (the wallet's edge in `ztd-wallet`, its release in the management
+    plane). An image swapped after the install, for a third-party one or another of the release's,
+    fails. So does a container that runs as another kind than the release declares it (a native
+    sidecar, `restartPolicy: Always`, that runs once as an init container, or the reverse).
   - When the release's chart is one of this tree's (`deployment/helm`, by its `Chart.yaml` name,
     without dependencies), the chart is rendered (`helm template`) with the release's own values
-    (`helm get values`), then with the chart's own image repositories over them (`yaml-images.py
-    image-defaults`): the render takes the chart's names. Where the chart itself names the
-    container's image, the container must run an image of that name, or one that
+    (`helm get values`), then with the chart's own image repositories, and the digests its
+    `values.yaml` pins beside them, over them (`yaml-images.py image-defaults`): the render takes
+    the chart's names and pinned digests. Where the chart itself names the container's image, or
+    [`chart-images`](chart-images) names the one expected there (the Keycloak chart's PostgreSQL in
+    mode `new`), the container must run an image of that name, or one that
     [`image-aliases`](image-aliases) accepts in its place (`envoy-runtime` where the guard,
     connector-gateway, feed-bridge and tenant charts name Envoy's image, `envoy`): values that put
-    another image there (another of the release's, or a third-party one) fail. Where the chart names
-    no image for the container, the values give the name: an `INFO` line says it is not confirmed by
-    the chart. A release that does not render fails. `releases.tsv` says, for each release, how its images were
-    named.
+    another image there (another of the release's, or a third-party one) fail. Where neither names
+    an image for the container, the values give the name: an `INFO` line says it is not confirmed by
+    the chart. The container must also run as the kind the render gives it (container, init
+    container or native sidecar). A release that does not render fails, but the Keycloak chart in
+    mode `adopt`, which takes the zone's own Deployment and StatefulSet into the release (`lookup`)
+    and is not rendered: its containers are judged by the release's manifest and their digests, and
+    an `INFO` line says their names are not confirmed by the chart.
+    `releases.tsv` says, for each release, how its images were named.
   - A container the release does not declare in that workload fails, but ephemeral ones and those
-    the Istio injector adds (`istio-proxy`, `istio-init`, `istio-validation`) on the proxy image it
-    is expected to put in that namespace: the zone file's `mesh.namespaceProxyImages` for that
+    the Istio injector adds where it adds them (`istio-proxy` as a container or a native sidecar,
+    `istio-init` and `istio-validation` as init containers that run once) on the proxy image it is
+    expected to put in that namespace: the zone file's `mesh.namespaceProxyImages` for that
     namespace (zone B's `ztd-m3-b`), else `global.proxy.image` and `global.proxy_init.image` of
     `deployment/helm/values/istiod.yaml`. A running pod of a declared workload without a container
     its release declares there fails.
@@ -94,13 +112,20 @@ records the commit: run it from the tree the zone was installed from.
     name is no image of the reference release passes only in a container that a release of a chart
     of this tree declares on it, at a digest that chart's `values.yaml` pins for it.
   - Any other image must be referenced by digest and run that digest, as admission requires
-    (`ADM-NOT-DIGEST`, [deployment/admission](../../deployment/admission)), and the tree must pin
-    that digest for a deployment, outside comments: in `deployment/helm` (but the charts' `ci/` test
-    values, `examples/` and `Chart.lock`), `deployment/admission` (but its `tests/`),
-    `deployment/argocd` or `scripts/tools/pins.env`, in whatever form the pin takes (a reference, a
-    repository and digest, SPIRE's and OpenBao's `tag: "<version>@sha256:..."`). The Dockerfiles'
-    build stages (`deployment/docker`), the TRAIN measurements, the test fixtures and Markdown pin
-    no deployment.
+    (`ADM-NOT-DIGEST`, [deployment/admission](../../deployment/admission)). Where the container's
+    chart, rendered, pins a digest for the image of that name (the TSA chart's `nats`, the Keycloak
+    chart's images in mode `new`, Envoy's in the guard charts), it must run that digest, whatever other digest the tree
+    pins for that name (the OCM backbone's NATS). Elsewhere the tree must pin that digest for a
+    deployment, outside comments: in `deployment/helm` (but the charts' `ci/` test values,
+    `examples/` and `Chart.lock`), `deployment/admission` (but its `tests/`), `deployment/argocd` or
+    `scripts/tools/pins.env`, in whatever form the pin takes (a reference, a repository and digest,
+    SPIRE's and OpenBao's `tag: "<version>@sha256:..."`). Of `pins.env`, only the images a zone's
+    installer installs count: the variables named on a line that is not a comment in
+    `scripts/install-zone`, `scripts/install-token-path`, `scripts/argocd/install.sh` and
+    `scripts/admission/install.sh` (their tests left out), such as
+    Gatekeeper's, Argo CD's and the observability images; those pinned for CI, kind or the tests
+    (`OPA_IMAGE`, `KIND_NODE_IMAGE`, `TEST_BASE_IMAGE`) are not. The Dockerfiles' build stages
+    (`deployment/docker`), the TRAIN measurements, the test fixtures and Markdown pin no deployment.
   - A container that runs no image yet (a pending pod, an image not pulled) fails. Finished pods are
     listed, not judged.
 - **Known differences:** a demonstrator image is `KNOWN` when all of these hold:
@@ -117,10 +142,10 @@ records the commit: run it from the tree the zone was installed from.
 - **Readiness:** every container of a pod not finished, native sidecars (init containers with
   `restartPolicy: Always`) included; init containers that ran to completion are not.
   - A pod that is not running fails.
-  - A demonstrator container, or one its release declares a demonstrator image for, with an HTTP
-    readiness probe is read with a GET of the probe's own path, port and scheme; a path that does
-    not start with `/`, or holds a space or a control character (a trailing newline included),
-    fails unread. The read must complete (curl exit 0) with `200`. A body that is one JSON object
+  - A demonstrator container, or one its release declares a demonstrator image for, or its chart
+    renders one for (whatever image the release's manifest gives), with an HTTP readiness probe is
+    read with a GET of the probe's own path, port and scheme; a path that does not start with `/`,
+    or holds a space or a control character (a trailing newline included), fails unread. The read must complete (curl exit 0) with `200`. A body that is one JSON object
     must not say `ready: false` or `draining`, name a dependency `down`, or give a check other than
     `ok` (or `true`); a body that starts with `{` or `[` (after any space or byte order mark) and is
     not one JSON object fails. Behind the Istio sidecar, the application's probe comes from the
@@ -153,8 +178,9 @@ completes:
 - `environment.json`: the cluster, the zone, the project's namespaces, both releases' tags and manifest
   SHA-256s, the known namespace and releases, this tree's commit and whether it was clean, the
   tools' versions;
-- `images.tsv`, `releases.tsv`, `workloads.tsv`, `known.jsonl` and `chart-pins.jsonl` (the digests
-  the charts pin, as `yaml-images.py` read them);
+- `images.tsv`, `releases.tsv`, `workloads.tsv`, `known.jsonl`, `chart-pins.jsonl` (the digests
+  the charts pin, as `yaml-images.py` read them) and `pins-env.txt` (the `pins.env` variables an
+  installer names, whose digests counted);
 - `readyz/<namespace>.<pod>.<container>.{http,body}`;
 - the marker `.zone-dependencies`.
 
@@ -203,13 +229,15 @@ The `Zone dependency checks` job of `ci.yml` runs it, and `Release charts` waits
   manifest, the signed release and the tree's pinned digests, not by name against a chart.
 - The chart's image repositories are put back through mappings only (Helm replaces a list whole); an
   image set inside a list of the values is not named by the chart. The render runs offline: a
-  template that reads the cluster (`lookup`) renders as on an empty one.
-- A third-party digest is taken wherever the tree pins it for a deployment, whatever name it is
-  pinned with: the digest fixes the content, not which component may run it. `scripts/tools/pins.env`
-  counts whole, its test services' images (`KIND_NODE_IMAGE`, `TEST_BASE_IMAGE`, `WHOAMI_IMAGE`,
-  `REGISTRY_IMAGE`) included.
-- The name check leaves out the containers whose chart names no image, the values giving it (the
-  application-service, ztd-postgres and train-writer charts). The `INFO` line marks each; the digest
+  template that reads the cluster (`lookup`) renders as on an empty one; the Keycloak chart in mode
+  `adopt`, which fails there, is not rendered.
+- Where the container's chart pins no digest for its image, a third-party digest is taken wherever
+  the tree pins it for a deployment, whatever name it is pinned with: the digest fixes the content,
+  not which component may run it. A `pins.env` variable counts when an installer names it on a line
+  that is not a comment, used or not.
+- The name check leaves out the containers whose chart names no image and that
+  [`chart-images`](chart-images) does not list, the values giving it (the application-service,
+  ztd-postgres and train-writer charts). The `INFO` line marks each; the digest
   rules still apply to them.
 - Only `#` comments are left out of the pins: a digest in a Helm template comment (`{{/* */}}`)
   counts.

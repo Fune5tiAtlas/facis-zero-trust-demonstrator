@@ -16,9 +16,10 @@ object per line unless said otherwise.
   python3 yaml-images.py image-defaults VALUES_FILE
     One JSON document, a values file: the chart's own image repositories at the paths its
     values.yaml gives them (a "repository" holding a "/" in a mapping with a "digest" or a "tag", a
-    string "image" holding a "/"), through mappings only (Helm replaces a list whole). Given after a
-    release's own values, it puts back the chart's image names; the release's digests stay where
-    the chart takes them apart from the repository (a string "image" is the chart's whole reference).
+    string "image" holding a "/"), and the "sha256:" digest beside such a repository, through
+    mappings only (Helm replaces a list whole). Given after a release's own values, it puts back the
+    chart's image names, and the digests the chart pins; the release's digest stays where the chart
+    pins none beside the repository (a string "image" is the chart's whole reference).
 
   python3 yaml-images.py zone UMBRELLA_VALUES ZONE_FILE
     One JSON object: {"planes": [...], "proxyImages": {namespace: image}}, the plane namespaces the
@@ -30,10 +31,15 @@ object per line unless said otherwise.
     (global.proxy.image, global.proxy_init.image).
 
   python3 yaml-images.py manifest RELEASE NAMESPACE < manifest
-    {"release", "namespace", "kind", "workload", "container", "image"} for every container and init
-    container of the workloads (Deployment, StatefulSet, DaemonSet, Job, CronJob, Pod) in the
-    manifest `helm get manifest`, `helm get hooks` or `helm template` prints; namespace is the
-    object's own, else the release's.
+    {"release", "releaseNamespace", "namespace", "kind", "workload", "container", "role", "image"}
+    for every container and init container of the workloads (Deployment, StatefulSet, DaemonSet,
+    Job, CronJob, Pod) in the manifest `helm get manifest`, `helm get hooks` or `helm template`
+    prints; releaseNamespace is NAMESPACE, namespace the object's own, else the release's; role is
+    main (a container), sidecar (an init container with restartPolicy Always) or init.
+
+  python3 yaml-images.py value VALUES_FILE KEY...
+    One line: the string at that path of keys, else nothing (a values file may hold secrets: only
+    that string is printed).
 """
 import json, os, re, sys
 import yaml
@@ -78,6 +84,9 @@ def image_defaults(node):
         if (k == "repository" and isinstance(v, str) and "/" in v and "://" not in v
                 and ("digest" in node or "tag" in node)):
             out[k] = v
+            digest = node.get("digest")
+            if isinstance(digest, str) and DIGEST.fullmatch(digest):
+                out["digest"] = digest
         elif k == "image" and isinstance(v, str) and "/" in v and "://" not in v:
             out[k] = v
         else:
@@ -119,9 +128,14 @@ def manifest(release, namespace, stream):
             spec = (spec.get("jobTemplate") or {}).get("spec") or {}
         if doc["kind"] != "Pod":
             spec = ((spec.get("template") or {}).get("spec")) or {}
-        for c in (spec.get("initContainers") or []) + (spec.get("containers") or []):
-            yield {"release": release, "namespace": meta.get("namespace") or namespace, "kind": doc["kind"],
-                   "workload": meta.get("name", ""), "container": c.get("name", ""), "image": c.get("image", "")}
+        roles = [("sidecar" if isinstance(c, dict) and c.get("restartPolicy") == "Always" else "init", c)
+                 for c in spec.get("initContainers") or []] + [("main", c) for c in spec.get("containers") or []]
+        for role, c in roles:
+            if not isinstance(c, dict):
+                continue
+            yield {"release": release, "releaseNamespace": namespace, "namespace": meta.get("namespace") or namespace,
+                   "kind": doc["kind"], "workload": meta.get("name", ""), "container": c.get("name", ""),
+                   "role": role, "image": c.get("image") or ""}
 
 
 def load(path):
@@ -147,12 +161,17 @@ def main(argv):
         doc = load(args[0]) or {}
         print(json.dumps({"proxy": get(doc, "global", "proxy", "image") or "",
                           "proxyInit": get(doc, "global", "proxy_init", "image") or ""}, sort_keys=True))
+    elif mode == "value" and len(args) >= 2:
+        v = get(load(args[0]), *args[1:])
+        if isinstance(v, str):
+            print(v)
     elif mode == "manifest" and len(args) == 2:
         for d in manifest(args[0], args[1], sys.stdin):
             print(json.dumps(d, sort_keys=True))
     else:
         sys.exit("usage: yaml-images.py pins VALUES_FILE... | digests ROOT FILE... | image-defaults VALUES_FILE"
-                 " | zone UMBRELLA_VALUES ZONE_FILE | istio ISTIOD_VALUES | manifest RELEASE NAMESPACE < manifest")
+                 " | zone UMBRELLA_VALUES ZONE_FILE | istio ISTIOD_VALUES | value VALUES_FILE KEY..."
+                 " | manifest RELEASE NAMESPACE < manifest")
 
 
 if __name__ == "__main__":

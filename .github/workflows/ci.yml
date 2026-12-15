@@ -292,9 +292,10 @@ jobs:
   # stand-in kubectl and helm and two manifests signed with a key made for the run: one case for each
   # way a zone can pass without earning it (an image pinned for another release, a pod that runs
   # nothing, a probe read on the wrong path, a container running another image than its release
-  # declares or than its chart names) and for each run that must stop without records. No cluster;
-  # the checks themselves are run by hand against the zones. The charts' pins and the releases'
-  # manifests are read with PyYAML; one case renders the tcr chart with the real helm.
+  # declares or than its chart names, a third-party digest pinned for CI only or for another chart)
+  # and for each run that must stop without records. No cluster; the checks themselves are run by
+  # hand against the zones. The charts' pins and the releases' manifests are read with PyYAML; some
+  # cases render the tcr and tsa-policy charts with the real helm.
   zone-dependencies:
     name: Zone dependency checks
     runs-on: ubuntu-latest
