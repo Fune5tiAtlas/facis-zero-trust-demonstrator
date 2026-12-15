@@ -40,7 +40,9 @@ caller's SPIFFE principal on port 8080; the client has a service account of its 
 the zone gateway use the zone's own row `workloads-to-otel-collector`. To inject failures it stops and restores components: the
 SPIRE server (scaled to 0), one SPIRE agent and one node collector (a temporary `nodeSelector` that
 matches no node), the zone gateway's egress (its policy deleted and the gateway restarted), the
-proof's status list, and the entry (60 s, twice, then one pod deletion for `logs-exported`). Every change is undone on exit, interrupted or not.
+proof's status list, and the entry (60 s, twice, then one pod deletion for `logs-exported`). Every change is undone on exit, interrupted or not;
+once the cleanup has started, a further interrupt (INT or TERM, a second Ctrl-C) is ignored until it has finished.
+A run that refuses to start (below) changes nothing and deletes nothing.
 
 ### The status list the proof stops
 
@@ -60,12 +62,13 @@ proof that URL is `http://status-list-probe.<management namespace>.svc.cluster.l
   keeps it as found (`otel-gateway-relay.before.yaml` in the run directory), replaces the one
   occurrence of the URL and deletes the gateway's pods so that the new ones read it. On exit,
   interrupted or not, it patches the configuration it kept back, compares the ConfigMap with it byte
-  for byte and deletes the gateway's pods again. The record states both URLs.
+  for byte and deletes the gateway's pods again; a further INT or TERM during that cleanup is ignored,
+  so the restore is never cut short. The record states both URLs.
 
 If the configuration cannot be put back the run says so, prints the two commands that do it by hand
 and exits 125. A run that finds the gateway on the proof's URL while the zone file names another
-(an earlier run was killed before it could clean up) refuses to start; put the configuration that
-run kept back, then run the proof:
+(an earlier run was killed, with SIGKILL, before it could clean up) refuses to start, before it
+installs or deletes anything; put the configuration that run kept back, then run the proof:
 
 ```bash
 jq -n --rawfile relay <run directory>/otel-gateway-relay.before.yaml '{data: {relay: $relay}}' \

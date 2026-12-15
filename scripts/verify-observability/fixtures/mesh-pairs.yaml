@@ -9,7 +9,9 @@
 # Each rule admits one caller by its SPIFFE principal on the destination's HTTP port and names
 # nothing else, as the zone's rules do. The client runs under a service account of its own, so that
 # its principal names it alone. Placeholders: ${NS_DATA}, ${NS_MGMT}, ${TRUST_DOMAIN}. Every object
-# carries app.kubernetes.io/part-of: verify-observability, by which the proof removes them.
+# carries app.kubernetes.io/part-of: verify-observability. The proof removes the objects of the data
+# namespace by that label, and the one of the management namespace (proof-gateway-to-status-list-probe)
+# by name: a label selector there could also remove an object of the zone that carries the label.
 apiVersion: v1
 kind: ServiceAccount
 metadata:

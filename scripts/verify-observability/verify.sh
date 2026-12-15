@@ -6,7 +6,8 @@
 # README.md next to this file); installs only its own fixtures (fixtures/), and removes them at the end.
 # It stops and restores components of the zone to inject failures (the SPIRE server, one agent, one
 # node collector, the zone gateway's egress, the entry) and its own status list, status-list-probe;
-# every change is undone on exit, interrupted or not.
+# every change is undone on exit, interrupted or not (a further INT or TERM during the cleanup is
+# ignored), and a refused start changes nothing.
 #
 # The status list it stops is never the zone's: the revocation checks stop and restore the proof's own
 # static list (Deployment and Service status-list-probe in the management namespace, with a label of
@@ -170,6 +171,11 @@ EVIDENCE=${ZTD_EVIDENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-ob
 case $EVIDENCE/ in "$REPO"/*) refuse "the run directory $EVIDENCE is inside the repository";; esac
 mkdir -p "$EVIDENCE" || refuse "cannot create $EVIDENCE"
 work=$(umask 077; mktemp -d)
+# Until the proof changes anything (probe_url_plan below may still refuse), exiting only removes the
+# work directory; the full cleanup is armed once the plan has been made.
+trap 'rm -rf "$work"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 LOG=$EVIDENCE/run.log
 : >"$LOG"
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
@@ -266,6 +272,9 @@ restore_probe_url() { # the configuration as found, compared after the patch; th
   fi
 }
 cleanup() {
+  # Once the cleanup has started it runs to the end: a further INT or TERM (a second Ctrl-C) is
+  # ignored, so that the restores, the probe URL's among them, are never cut short.
+  trap '' INT TERM
   restore_all
   restore_probe_url
   kz -n "$NSD" delete pod obs-client --ignore-not-found --wait=false >/dev/null 2>&1
@@ -282,9 +291,11 @@ cleanup() {
   # The trap keeps the run's exit status, except when the gateway was left on the proof's URL.
   [ "$PROBE_URL_LEFT" = no ] || exit 125
 }
+
+# The plan, and any refusal, come before the cleanup is armed: a refused start deletes nothing.
+say "verify-observability $RUN_ID: mode $MODE, zone $ZONE on $ZCTX, demonstrator on $DCTX, transport $TRANSPORT"
+probe_url_plan
 trap cleanup EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 # ---- fixtures
 TRUST_DOMAIN=$(fact "$ZONE_VALUES" zone.trustDomain)
@@ -294,8 +305,6 @@ fixture() { # fixture <file>: the fixture with its placeholders filled
       -e "s|\${ECHO_IMAGE}|$ECHO_IMAGE|g; s|\${CLIENT_IMAGE}|$CLIENT_IMAGE|g; s|\${RUN_ID}|$RUN_ID|g" \
       "$HERE/fixtures/$1"
 }
-say "verify-observability $RUN_ID: mode $MODE, zone $ZONE on $ZCTX, demonstrator on $DCTX, transport $TRANSPORT"
-probe_url_plan
 jq -r '.output.statusListCredential' "$REPO/features/fixtures/xfsc/status/allow.json" >"$work/status-list.json"
 kz -n "$NSM" create configmap status-list-fixture --from-file=status-list.json="$work/status-list.json" \
   --dry-run=client -o yaml | kz apply -f - >>"$LOG"
