@@ -36,9 +36,9 @@ ingress:
     # ztd-m3-b admits signed images of the project's registry only.
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/connector}
     zone: b
-    # The TRAIN public entry: read-only (GET and HEAD of its four public documents: the list, its VC, the
-    # DID document and the DID configuration; the reader requests the first three, and the tunnel lets the
-    # four be read), served
+    # The TRAIN public entry: read-only (GET and HEAD of its five public documents: the list, its VC, the
+    # DID document, the DID configuration and the release signing keys' DID document; the reader requests
+    # the first three, and the tunnel lets the five be read), served
     # with a certificate of a public CA, so caCert stays empty (the image's public roots).
     tspaUrl: https://tspa.facis.cloud/tspa-service/tspa/v1
     framework: trust.facis.cloud

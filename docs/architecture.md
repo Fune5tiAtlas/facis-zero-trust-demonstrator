@@ -471,7 +471,7 @@ not by the plane-separation test, so the table has no test column.
 | From data-plane workload → | Supporting service | Allowed? | Enforcement (NetworkPolicy; mesh AuthorizationPolicy) |
 |---|---|---|---|
 | workloads → DNS | name-resolution infrastructure | ALLOW (declared bypass, ZT-26) | NetworkPolicy: ALLOW, the resolver's port only (53; 8053 on the Gardener clusters); mesh: not applicable — DNS is not mTLS traffic and the resolver has no proxy, so the mesh cannot govern it |
-| the entries' trust-list readers (`ztd-edge`, `admit-peers`) → TRAIN's public read-only entry (`ztd-train/tspa-public`, zone B) | the published trust list, its credential and the issuer's DID document, which the readers request; the public entry's fourth public document, the DID configuration, can be read through the tunnel too (TRAIN, read side) | ALLOW (the ZT-55 reading in [Specifications](specifications.md), approved by the project lead on 8 Dec 2026) | NetworkPolicy: ALLOW, `ztd-edge-trust-list` of each entry: zone B's a selector to the public entry's pods on their port, zone A's a selector to its zone gateway's tunnel port only, then [the tunnel](#through-the-attested-channel), the attested channel and zone B's entry, which ends it at `tspa-public` and nowhere else; mesh: ALLOW on zone A's tunnel port, `ztd-connector-gateway-tunnel` admitting the entry's principal alone. The public entry's own limit: `GET` and `HEAD` of its four public documents, anything else 404 or 405; the reader requests three, and the tunnel lets the four be read (neither gateway can tell them apart) |
+| the entries' trust-list readers (`ztd-edge`, `admit-peers`) → TRAIN's public read-only entry (`ztd-train/tspa-public`, zone B) | the published trust list, its credential and the issuer's DID document, which the readers request; the public entry's other two public documents, the DID configuration and the release signing keys' DID document, can be read through the tunnel too (TRAIN, read side) | ALLOW (the ZT-55 reading in [Specifications](specifications.md), approved by the project lead on 8 Dec 2026) | NetworkPolicy: ALLOW, `ztd-edge-trust-list` of each entry: zone B's a selector to the public entry's pods on their port, zone A's a selector to its zone gateway's tunnel port only, then [the tunnel](#through-the-attested-channel), the attested channel and zone B's entry, which ends it at `tspa-public` and nowhere else; mesh: ALLOW on zone A's tunnel port, `ztd-connector-gateway-tunnel` admitting the entry's principal alone. The public entry's own limit: `GET` and `HEAD` of its five public documents, anything else 404 or 405; the reader requests three, and the tunnel lets the five be read (neither gateway can tell them apart) |
 
 - **workloads → DNS — name-resolution infrastructure.** Data-plane workloads reach every
   destination permitted above by service name, so none of those paths works without name
@@ -480,13 +480,15 @@ not by the plane-separation test, so the table has no test column.
   proxy, so the NetworkPolicy rule limited to the resolver's port (53; 8053 on the Gardener
   clusters) imposes the restriction.
 - **trust-list readers → TRAIN's public entry — the read side of the publication.** The TRAIN allow list
-  (ZT-18) needs the published list. The public entry answers only `GET` and `HEAD` of four public
-  documents, the issuer's DID document (`did.json`), its DID configuration (`did-configuration.json`) and
-  each framework's list and credential, answers 404 or 405 to anything else, the TSPA's API included, and
+  (ZT-18) needs the published list. The public entry answers only `GET` and `HEAD` of five public
+  documents, the issuer's DID document (`did.json`), its DID configuration (`did-configuration.json`),
+  each framework's list and credential, and the DID document of the release signing keys
+  (`ztd/release-keys/did.json`), answers 404 or 405 to anything else, the TSPA's API included, and
   grants no ability to change what is published. The readers request three of them (the list, its
-  credential and the DID document), but the tunnel lets the four be read: it carries the reader's TLS end
-  to end, so neither gateway can tell the documents apart (the fourth, the DID configuration, approved by
-  the project lead on 8 December 2026); the TSPA's API itself stays denied to the data plane (row above). Zone A's reader reaches
+  credential and the issuer's DID document), but the tunnel lets the five be read: it carries the reader's
+  TLS end to end, so neither gateway can tell the documents apart (the fourth, the DID configuration,
+  approved by the project lead on 8 December 2026, and the fifth, the release signing keys' DID document,
+  on 9 December 2026); the TSPA's API itself stays denied to the data plane (row above). Zone A's reader reaches
   it only through the Connector and the attested channel (ZT-28), its own TLS 1.3 end to end inside.
 
 ### Pairs and the interface contracts
@@ -793,8 +795,9 @@ proof's `role-isolation`, which shows the network's drop at zone B's entry in `z
 B → A runs with the TRAIN allow list, as A → B does: zone A's entry requires a client certificate and
 admits only a zone gateway the trust list names (zone B's presents `did:web:connector-b.trust.facis.cloud`).
 TRAIN runs only in zone B, so zone A's entry reads the list from TRAIN's public read-only entry
-(`tspa.facis.cloud`: `GET` and `HEAD` of its four public documents, the list, its VC, the DID document and
-the DID configuration, of which the reader requests the first three) through the A → B hops:
+(`tspa.facis.cloud`: `GET` and `HEAD` of its five public documents, the list, its VC, the DID document,
+the DID configuration and the release signing keys' DID document, of which the reader requests the first
+three) through the A → B hops:
 its reader sends every fetch as a `CONNECT` for `tspa.facis.cloud:443` to zone A's zone gateway's tunnel
 port (`ingress.peerAllowList.proxy`; [The proxy](connector.md#train-allow-list-of-the-zone-entry-zt-18)),
 its own TLS 1.3 inside, end to end to the public entry. The zone gateway routes that one authority, without
