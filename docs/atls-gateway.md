@@ -21,8 +21,9 @@ path. Each stream's lifetime is bounded by the channel verdict's (`ValidUntil`, 
 default): a pooled HTTP/2 stream does not outlive the evidence it was admitted on.
 
 The configuration is one JSON file (`--config`, default `/etc/gateway/gateway.json`, unknown fields
-refused): `role`, `listen`, `target`, `certificate`, `key`, `ca`, `cmcd`, `peerIdentity`, and the
-optional `attestation` block of the startup check below.
+refused): `role`, `listen`, `target`, `certificate`, `key`, `ca`, `cmcd`, `peerIdentity`, the
+optional `train` block of the TRAIN check below, and the optional `attestation` block of the startup
+check below.
 
 **Decisions.** Every decision is one JSON line on stdout, never application metadata or
 credentials:
@@ -31,7 +32,8 @@ credentials:
 |---|---|---|
 | `started` | `evidence_verified` | the startup check passed; the role serves |
 | `refused` | `evidence_rejected`, `attester_unavailable` | the startup check failed; the process exits (2, 3) and serves nothing |
-| `established` | `mutual_attestation` | a channel opened: `peer` (the identity expected and found), `binding` (RFC 9266, the same at both ends), `tlsVersion` (772, TLS 1.3) |
+| `established` | `mutual_attestation` | a channel opened: `peer` (the identity expected and found), `binding` (RFC 9266, the same at both ends), `tlsVersion` (772, TLS 1.3); with the TRAIN check, `train` (`entryUUID`, `trustList`, `expectedCount`, `fromCache`: the entry that vouched for the peer and whether the resolution came from the cache) |
+| `refused` | `atls: peer rejected by verifier` | the TRAIN check refused the attested peer, after the channel's own verdict: `code` (`CHAN-MEASUREMENT-MISMATCH`, `CHAN-MEASUREMENT-UNPUBLISHED`, `CHAN-ZONE-UNKNOWN`, `CHAN-TRUST-UNREACHABLE`), `detail` (the cause in words), `peer` (the identity the certificate matched) |
 | `refused` | the refusal's sentinel (`atls: peer does not speak attested TLS 1.3`, `atls: handshake timed out`, `atls: local attester unavailable`, `atls: peer certificate identity rejected`, …), `upstream_unavailable`, `channel_expired` | a handshake or stream was refused or ended by the gateway |
 
 The record is the proof's input: the two zones' records of one channel must carry the same binding.
@@ -51,10 +53,32 @@ and the new pod checks the new inputs before it is Ready. The rollout keeps the 
 pod serving until then: a change that the attester's evidence does not match leaves the new pod
 exiting 2 and the entry on the configuration it was verified against.
 
+**TRAIN check (fail closed).** With the `train` block, every attested peer is checked against TRAIN
+after the channel's own verdict and never instead of it (ADR-0011, decision 4.4): the gateway sets
+the channel's `PeerVerifier` to the adapter of [TRAIN resolution at the handshake](train-resolve.md)
+(`internal/connectorgateway/train.go`), which hands `internal/trainresolve` the identity the peer's
+certificate matched and the measurements of its verified evidence, and refuses the peer unless one of
+them equals a `TEEM-sha256` value TRAIN publishes under that identity. The block names the zone's
+Trust Content Resolver (`tcr`, an origin by name, reached over the umbrella's lane
+`atls-gateway-to-tcr`; an http origin inside the mesh, else https with `ca`), the trust-scheme
+pointers for identities without a trust domain (`pointers`; empty, the host of the identity URI), the
+cache window (`ttlSeconds`, 300 by default: the trust-list staleness window) and the budget of one
+resolution (`resolveTimeoutSeconds`, 5 by default, below the channel's 10 s handshake, which the
+gateway does not change). A block the gateway cannot honour refuses the role before anything is
+recorded, as the `attestation` block does. A refusal is recorded with the channel's sentinel, the
+check's reason code, its cause and the peer; an established channel records the entry that vouched
+for its peer. The check runs inside the handshake deadline: a resolution still in progress when the
+deadline ends refuses this handshake while it completes and warms the cache for the next one, and a
+failure to consult TRAIN is never cached. Without the block the decision rests on the attestation
+verdict alone, as before.
+
 The unit tests of the binary (`cmd/connector-gateway/main_test.go`) run two processes' worth of roles
-over the test attesters and hold the decisions, the refusals, the configuration refusals and the
-startup gating; `TestGatewayProof` (`internal/connectorgateway`) and the ZT-19 BDD row hold the
-channel itself over two real `cmcd` processes.
+over the test attesters and hold the decisions, the refusals, the configuration refusals, the
+startup gating and the TRAIN refusal with its code; `internal/connectorgateway/train_test.go` holds
+the adapter's every refusal, the record and the fail-closed order inside a handshake (the test
+attesters present no container measurement, so the peer is refused before TRAIN is asked);
+`TestGatewayProof` (`internal/connectorgateway`) and the ZT-19 BDD row hold the channel itself over
+two real `cmcd` processes.
 
 ## Image
 
@@ -88,7 +112,8 @@ Two releases of a participant zone, installed by the zone installer from the zon
 
 The labels and accounts are the umbrella's contract for the lanes `atls-gateway-to-cmcd` and
 `atls-gateway-to-tcr` ([Umbrella chart](umbrella-chart.md)): the network lane and the mesh allow rule
-from the gateway's namespace to cmcd are the umbrella's and zone-policy's, not the charts'. Their
+from the gateway's namespace to cmcd, and to the Trust Content Resolver for the `train` check,
+are the umbrella's and zone-policy's, not the charts'. Their
 source is `atlsGateway.namespace` when the zone sets it (`namespaceOf: atlsGateway` in the rows), the
 data plane otherwise. In `ztd-m3-b` the pods take that namespace's proxy runtime from the injector, as
 every pod there does; the chart refuses a `sidecar.istio.io/proxyImage` override, which zone-policy's
@@ -265,10 +290,9 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
 
 ## Not covered here
 
-- **TRAIN at the handshake.** The peer's measurement is verified against the configuration the
-  attester holds, not yet against TRAIN: the resolver of the TRAIN work plugs into
-  `atls.Config.PeerVerifier` ([Attested channel control, interface](attested-channel.md#interface))
-  when that work lands.
+- **TRAIN at the handshake on two zones.** The check is in the gateway and held by its unit tests;
+  the two-zone proof does not run it yet: it needs a resolver the gateway pods can reach, a stand-in
+  under the lane's label until the TCR has a chart, and the zones' measurements published to it.
 - **The Connector's routing on the zones.** The composition with the Connector's zone gateway is
   rendered by both charts, checked by the policy checks and proven on two kind zones
   (`scripts/verify-connector-channel/`, its README; record
@@ -279,6 +303,7 @@ facts; the CUG interconnect (SRS 2.4.3) is the transport this hop will run over.
   peer's evidence end: that the attested gateway closes a channel at the end of the peer's evidence is
   tested in Go (`TestChannelExpires`, `internal/connectorgateway`); the zone gateway's next request is
   observed on kind after the pod's cut only, not after a cut at the end of the evidence.
-- **The TCR lane** stays reserved until the TCR has a chart.
+- **The TCR** has no chart of its own yet; the `train` check reaches it over the umbrella's lane
+  `atls-gateway-to-tcr`, by Service name.
 - **Real measurement.** The attester signs a measurement log rendered from Git; nothing measures the
   running container.
