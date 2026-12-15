@@ -74,6 +74,7 @@ run by CI.
 | `WALLET_PRESENTATION_REGISTRY_NAME` | `kind-registry-wallet-presentation` | the registry container's name |
 | `WALLET_PRESENTATION_HOST_REGISTRY` | `127.0.0.1:5009` | the registry's address on the host |
 | `WALLET_LANE` | `full` | `full` or `key` (anything else is refused): `key` does not try the whole lane and creates the wallet key by the chart's key Job alone |
+| `WSTACK` | unset | `1`: also the W-Stack's check, [below](#the-w-stacks-check); needs `WALLET_LANE=full` |
 
 Every secret of the run is generated in it and kept in private directories removed at the end,
 also with `KEEP`: this script's (the two credentials, the second holder's key, the verifier's
@@ -111,6 +112,30 @@ and the request after a failed renewal acquires on demand. So each refusal waits
 In both the Participant answers `502` with its own `TOKEN_RESOURCE_INVALID`. Each is restored and
 the request answered 200 again. The store and the status server are restarted
 after their Secret or ConfigMap changes, so the change is read at once.
+
+## The W-Stack's check
+
+With `WSTACK=1` the verifier also asks the W-Stack, after its own policy
+([docs/verification-service.md](../../docs/verification-service.md#w-stack-second-check)):
+
+- the wallet lane is installed with `presentationVerify` on: sd-jwt-service 1.2.14 (`OCM_SDJWT_IMAGE`),
+  the verification service as the signer's one caller, the status-list server as sd-jwt-service's
+  one egress (its mesh rule and network policy admit sd-jwt-service too), and the signer run under
+  `log-redact`, an image built here from `deployment/docker/log-redact`;
+- the verifier gets `wstack.url`, the signer's Service, and the egress to its port;
+- Cassandra's memory request is its heap, 1024Mi, not 1536Mi (its limit stays 2560Mi): with
+  sd-jwt-service the lane's requests otherwise leave one kind node no room for the publisher Job's
+  pod, and the run falls back to the key Job;
+- the credentials and the status lists carry the issuer's public key beside the kid
+  (`sdjwt-fixture --header-jwk`), as sd-jwt-service needs (4f);
+- 6c wants the outcome signed with the W-Stack's acceptance; 7b wants no revoked presentation sent
+  to it (the policy refuses first); 7c presents a credential bound to the wallet key but without
+  the key in its header, which the policy verifies and the W-Stack refuses: the outcome is `failed`
+  / `CRED-INVALID` with the detail `wstack-refused`, the store refuses it and the Participant
+  answers `502`; then it is restored; 7d reads the signer's log over the run: no JWS, compact or
+  base64, and at least one notice of a line removed. The log itself is not kept.
+
+`environment.json` then also names the log-redact and sd-jwt-service images.
 
 ## Records
 

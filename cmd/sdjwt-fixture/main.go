@@ -141,6 +141,7 @@ func regenerate(args []string, stderr io.Writer) int {
 	audience := fs.String("audience", DefaultAud, "audience the key bindings are for")
 	nonce := fs.String("nonce", DefaultNonce, "nonce (the connector challenge) the key bindings carry")
 	nowText := fs.String("now", DefaultNow, "the instant the cases are evaluated at")
+	headerJWK := fs.Bool("header-jwk", false, "write the issuer's public key as the status lists' header jwk, beside the kid")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -166,7 +167,7 @@ func regenerate(args []string, stderr io.Writer) int {
 			return 2
 		}
 	}
-	n, err := Generate(context.Background(), *out, Params{StatusURI: *statusURI, Audience: *audience, Nonce: *nonce, Now: now.UTC()})
+	n, err := Generate(context.Background(), *out, Params{StatusURI: *statusURI, Audience: *audience, Nonce: *nonce, Now: now.UTC(), HeaderJWK: *headerJWK})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "regenerate:", err)
 		return 1
@@ -181,6 +182,10 @@ type Params struct {
 	Audience  string
 	Nonce     string
 	Now       time.Time
+	// HeaderJWK writes the issuer's public key beside the kid in the status lists' header, for a
+	// verifier that takes the key from the header (the W-Stack's sd-jwt-service). The cases are
+	// unchanged.
+	HeaderJWK bool
 }
 
 // statusLists are the lists written under status-lists/, by name.
@@ -215,6 +220,9 @@ func Generate(ctx context.Context, dir string, p Params) (int, error) {
 	for _, name := range statusLists {
 		o := lists[name]
 		o.Key, o.Kid, o.Issuer, o.Subject, o.Bits, o.Size, o.IssuedAt = issuerKey, IssuerKid, Issuer, p.StatusURI, 1, StatusSize, p.Now.Add(-2*time.Hour)
+		if p.HeaderJWK {
+			o.HeaderJWK = &issuerKey.PublicKey
+		}
 		tok, err := statuslistfixture.Sign(ctx, o)
 		if err != nil {
 			return 0, err
@@ -416,6 +424,7 @@ func issue(args []string, stderr io.Writer) int {
 	statusIndex := fs.Int("status-index", StatusIndex, "the credential's index in that list")
 	nowText := fs.String("now", "", "the instant the credential is valid from, RFC 3339; empty means the current time")
 	validFor := fs.Duration("valid-for", 30*24*time.Hour, "how long the credential is valid")
+	headerJWK := fs.Bool("header-jwk", false, "write the issuer's public key as the header jwk, beside the kid")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0
@@ -473,7 +482,7 @@ func issue(args []string, stderr io.Writer) int {
 		return 2
 	}
 	credential, err := Issue(context.Background(), Credential{Holder: holder, VCT: *vct, Role: *role, Entitlement: *entitlement,
-		StatusURI: *statusURI, StatusIndex: *statusIndex, NotBefore: now, ExpiresAt: expires})
+		StatusURI: *statusURI, StatusIndex: *statusIndex, NotBefore: now, ExpiresAt: expires, HeaderJWK: *headerJWK})
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "issue:", err)
 		return 1
@@ -496,6 +505,7 @@ type Credential struct {
 	StatusIndex int
 	NotBefore   time.Time // also the issuance instant
 	ExpiresAt   time.Time
+	HeaderJWK   bool // the issuer's public key as the header jwk, beside the kid
 }
 
 // Issue signs c with the fixture issuer's key (byFixtureIssuer) and a fresh jti, role and
@@ -510,11 +520,15 @@ func Issue(ctx context.Context, c Credential) (string, error) {
 	if c.Entitlement != "" {
 		claims, disclosable = append(claims, sdjwtfixture.Claim{Name: "entitlement", Value: c.Entitlement}), append(disclosable, "entitlement")
 	}
-	issued, err := sdjwtfixture.Issue(ctx, byFixtureIssuer(sdjwtfixture.IssueOptions{
+	o := byFixtureIssuer(sdjwtfixture.IssueOptions{
 		VCT: c.VCT, JTI: "urn:uuid:" + if03fixture.NewUUID(), Claims: claims, Disclosable: disclosable,
 		Holder: c.Holder, Status: &sdjwt.StatusRef{URI: c.StatusURI, Index: c.StatusIndex},
 		IssuedAt: c.NotBefore, NotBefore: c.NotBefore, ExpiresAt: c.ExpiresAt,
-	}))
+	})
+	if c.HeaderJWK {
+		o.HeaderJWK = &o.IssuerKey.PublicKey
+	}
+	issued, err := sdjwtfixture.Issue(ctx, o)
 	if err != nil {
 		return "", err
 	}

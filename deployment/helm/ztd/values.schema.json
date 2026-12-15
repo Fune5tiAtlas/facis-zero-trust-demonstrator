@@ -113,6 +113,7 @@
         "issuer": { "type": "string", "pattern": "^(https://.+)?$" },
         "signingKey": { "type": "string", "pattern": "^[A-Za-z0-9_-]*$" },
         "keyVersion": { "type": "integer", "minimum": 1 },
+        "headerJWK": { "type": "boolean", "description": "The issuer's public key as a jwk beside the kid, in the status lists and the seeded credential alike: for the OCM W-Stack's sd-jwt-service, which reads the key from the header only (docs/verification-service.md). Default false." },
         "profile": { "type": "string" },
         "route": { "type": "string" },
         "statusList": {

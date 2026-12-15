@@ -18,6 +18,23 @@ spiffe://{{ .Values.mesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/{{ .Value
 
 {{/* Fail early on values the service cannot run with. */}}
 {{- define "verification-service.validate" -}}
+{{- $w := .Values.wstack | default dict -}}
+{{- with $w.url -}}
+{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (. | toString)) -}}
+{{- fail "wstack.url must be the signer's base URL, http(s)://host[:port]" -}}
+{{- end -}}
+{{- /* The range the service takes (--wstack-timeout), in milliseconds or whole seconds. */ -}}
+{{- $t := $w.timeout | toString -}}
+{{- $ms := -1 -}}
+{{- if regexMatch "^[0-9]{1,5}ms$" $t -}}
+{{- $ms = atoi (trimSuffix "ms" $t) -}}
+{{- else if regexMatch "^[0-9]{1,2}s$" $t -}}
+{{- $ms = mul 1000 (atoi (trimSuffix "s" $t)) -}}
+{{- end -}}
+{{- if or (lt (int $ms) 100) (gt (int $ms) 8000) -}}
+{{- fail "wstack.timeout must be a duration from 100ms to 8s, in ms or whole seconds, e.g. 2s" -}}
+{{- end -}}
+{{- end -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.image.digest | toString)) -}}
 {{- fail "image.digest must be a sha256 digest; the service is deployed by digest only" -}}
 {{- end -}}

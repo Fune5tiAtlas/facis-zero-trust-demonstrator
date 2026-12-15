@@ -119,6 +119,33 @@ func TestVerify_RoundTrip(t *testing.T) {
 	}
 }
 
+// The issuer may write its key beside the kid (for the W-Stack's sd-jwt-service): the credential
+// still verifies by the kid's trusted key, and one carrying another key is refused.
+func TestVerify_IssuerJWKBesideKid(t *testing.T) {
+	o := options()
+	o.HeaderJWK = &issuerKey.PublicKey
+	issued := issue(t, o)
+	if _, err := verify(t, present(t, issued, holderKey, nonce, audience, now.Add(-5*time.Second), "role")); err != nil {
+		t.Fatalf("the issuer's own key beside the kid: %v", err)
+	}
+	if _, err := sdjwt.Inspect(issued.SDJWT, now); err != nil {
+		t.Fatalf("the holder's inspection: %v", err)
+	}
+
+	forged := options()
+	forged.IssuerKey, forged.Signer, forged.HeaderJWK = nil, signWith(issuerKey), &otherKey.PublicKey
+	_, err := verify(t, present(t, issue(t, forged), holderKey, nonce, audience, now.Add(-5*time.Second), "role"))
+	if !errors.Is(err, sdjwt.ErrMalformed) {
+		t.Fatalf("another key beside the kid: err = %v, want ErrMalformed", err)
+	}
+
+	mismatch := options()
+	mismatch.HeaderJWK = &otherKey.PublicKey
+	if _, err := sdjwtfixture.Issue(context.Background(), mismatch); err == nil {
+		t.Fatal("the fixture issued with a header jwk that is not its key")
+	}
+}
+
 func TestVerify_NoDisclosureAndNoStatus(t *testing.T) {
 	o := options()
 	o.Status = nil

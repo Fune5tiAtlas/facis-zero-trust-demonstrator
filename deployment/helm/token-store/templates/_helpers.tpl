@@ -34,6 +34,9 @@ app.kubernetes.io/component: server
 {{- if not (regexMatch "^https?://(\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?/?$" (.Values.openbao.address | toString)) -}}
 {{- fail "openbao.address must be the key-value store's base URL, http(s)://host[:port] with a DNS name or an IP, nothing more" -}}
 {{- end -}}
+{{- if not (kindIs "bool" .Values.runtime.holderKeyInSecret) -}}
+{{- fail "runtime.holderKeyInSecret must be true or false" -}}
+{{- end -}}
 {{- if and (eq .Values.openbao.auth.method "kubernetes") (not .Values.openbao.auth.role) -}}
 {{- fail "openbao.auth.method kubernetes needs openbao.auth.role" -}}
 {{- end -}}

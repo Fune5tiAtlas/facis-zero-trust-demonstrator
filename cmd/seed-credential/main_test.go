@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/x509"
+	"encoding/json"
 	"encoding/pem"
 	"io"
 	"net/http"
@@ -37,6 +38,10 @@ func (m *memSecret) write(_ context.Context, d map[string][]byte) error {
 		m.data = map[string][]byte{}
 	}
 	for k, v := range d {
+		if v == nil { // null in the merge patch: the entry goes
+			delete(m.data, k)
+			continue
+		}
 		m.data[k] = v
 	}
 	m.writes++
@@ -87,7 +92,7 @@ func TestIssuedCredentialIsJudgedLikeAPresentation(t *testing.T) {
 	o := testOptions(listURL)
 	store := &memSecret{}
 	now := time.Now()
-	if action, err := seed(context.Background(), o, iss, store, now); err != nil || action != "issued" {
+	if action, err := seed(context.Background(), o, iss, nil, store, now); err != nil || action != "issued" {
 		t.Fatalf("seed: %q %v", action, err)
 	}
 
@@ -148,11 +153,11 @@ func TestSeedIsIdempotent(t *testing.T) {
 	store := &memSecret{}
 	now := time.Now()
 	ctx := context.Background()
-	if a, err := seed(ctx, o, iss, store, now); err != nil || a != "issued" {
+	if a, err := seed(ctx, o, iss, nil, store, now); err != nil || a != "issued" {
 		t.Fatalf("first: %q %v", a, err)
 	}
 	first := string(store.data[o.credentialKey])
-	if a, err := seed(ctx, o, iss, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != 1 ||
+	if a, err := seed(ctx, o, iss, nil, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != 1 ||
 		string(store.data[o.credentialKey]) != first {
 		t.Fatalf("second: %q %v, %d writes", a, err, store.writes)
 	}
@@ -167,23 +172,131 @@ func TestSeedIsIdempotent(t *testing.T) {
 		o2, iss2, at := o, iss, now
 		change(&o2, &iss2, &at)
 		before := store.writes
-		if a, err := seed(ctx, o2, iss2, store, at); err != nil || a != "issued" || store.writes != before+1 {
+		if a, err := seed(ctx, o2, iss2, nil, store, at); err != nil || a != "issued" || store.writes != before+1 {
 			t.Fatalf("%s: %q %v", name, a, err)
 		}
 		// Back to the original credential for the next case.
-		if _, err := seed(ctx, testOptionsRotated(o), iss, store, now); err != nil {
+		if _, err := seed(ctx, testOptionsRotated(o), iss, nil, store, now); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if keep(ctx, o, iss, []byte("not a credential~"), store.data[o.holderKeyKey], now) {
+	if keep(ctx, o, iss, nil, []byte("not a credential~"), store.data[o.holderKeyKey], now) {
 		t.Fatal("a malformed credential was kept")
 	}
-	if keep(ctx, o, iss, store.data[o.credentialKey], []byte("not a key"), now) {
+	if keep(ctx, o, iss, nil, store.data[o.credentialKey], []byte("not a key"), now) {
 		t.Fatal("a credential without its holder key was kept")
 	}
 }
 
 func testOptionsRotated(o options) options { o.rotate = true; return o }
+
+func newP256(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return k
+}
+
+// TestSeedBindsToTheWallet binds the credential to the wallet key it is given: the cnf is that key,
+// a presentation signed with it is verified by the verifier's policy, the Secret carries no holder
+// key (one left from a generated binding is removed), the credential is kept while the wallet key
+// stays and reissued once its latest version is another key.
+func TestSeedBindsToTheWallet(t *testing.T) {
+	iss, _ := testIssuer(t)
+	o := testOptions("https://status.zone-a.test/lists/participant.jwt")
+	o.holderTransitMount, o.holderTransitKey = "ocm/zone-a", "wallet-zone-a"
+	wallet := newP256(t)
+	store := &memSecret{data: map[string][]byte{o.holderKeyKey: []byte("left from a generated binding")}}
+	ctx, now := context.Background(), time.Now()
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now); err != nil || a != "issued" {
+		t.Fatalf("seed: %q %v", a, err)
+	}
+	if _, present := store.data[o.holderKeyKey]; present {
+		t.Fatal("the Secret still carries a holder key")
+	}
+	held, err := sdjwt.Inspect(string(store.data[o.credentialKey]), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bound, err := held.Holder.PublicKey(); err != nil || !bound.Equal(&wallet.PublicKey) {
+		t.Fatalf("cnf is not the wallet key: %v", err)
+	}
+	vp, err := sdjwt.Bind(ctx, string(store.data[o.credentialKey]), func(_ context.Context, in []byte) ([]byte, error) {
+		return sdjwtfixture.SignES256(wallet, in)
+	}, "nonce-1", "https://verifier.zone-a.test", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := sdjwt.Parse(vp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sdjwt.Verify(p, if03.Issuers{iss.name: {iss.kid: iss.pub}}, map[string]bool{defaultVCT: true},
+		sdjwt.Expect{Nonce: "nonce-1", Audience: "https://verifier.zone-a.test", Now: now}); err != nil {
+		t.Fatalf("a presentation signed with the wallet key: %v", err)
+	}
+
+	writes := store.writes
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != writes {
+		t.Fatalf("same wallet key: %q %v", a, err)
+	}
+	if a, err := seed(ctx, o, iss, &newP256(t).PublicKey, store, now.Add(time.Hour)); err != nil || a != "issued" {
+		t.Fatalf("the wallet key rotated: %q %v", a, err)
+	}
+	other, _ := testIssuer(t)
+	if keep(ctx, o, other, &wallet.PublicKey, store.data[o.credentialKey], nil, now) {
+		t.Fatal("a credential another issuer key does not verify was kept")
+	}
+	// A generated binding is not kept when the wallet is asked for, nor the reverse.
+	generated := &memSecret{}
+	if _, err := seed(ctx, testOptions(o.statusURI), iss, nil, generated, now); err != nil {
+		t.Fatal(err)
+	}
+	if keep(ctx, o, iss, &wallet.PublicKey, generated.data[o.credentialKey], generated.data[o.holderKeyKey], now) {
+		t.Fatal("a credential bound to a generated key was kept for the wallet")
+	}
+	if keep(ctx, testOptions(o.statusURI), iss, nil, store.data[o.credentialKey], nil, now) {
+		t.Fatal("a wallet-bound credential was kept without a holder key")
+	}
+}
+
+// TestSeedWritesTheIssuerJWK writes the issuer's key beside the kid when asked, keeps a credential
+// only when it has the jwk the issuer is set to write, and the verifier's policy accepts it.
+func TestSeedWritesTheIssuerJWK(t *testing.T) {
+	iss, _ := testIssuer(t)
+	o := testOptions("https://status.zone-a.test/lists/participant.jwt")
+	store := &memSecret{}
+	ctx, now := context.Background(), time.Now()
+	if _, err := seed(ctx, o, iss, nil, store, now); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := issuerHeader(string(store.data[o.credentialKey]), iss); err != nil || h.JWK != nil {
+		t.Fatalf("without --header-jwk: header %+v, %v", h, err)
+	}
+	withJWK := iss
+	withJWK.headerJWK = true
+	if a, err := seed(ctx, o, withJWK, nil, store, now); err != nil || a != "issued" {
+		t.Fatalf("a credential without the jwk was not reissued: %q %v", a, err)
+	}
+	h, err := issuerHeader(string(store.data[o.credentialKey]), withJWK)
+	if err != nil || h.JWK == nil {
+		t.Fatalf("with --header-jwk: header %+v, %v", h, err)
+	}
+	if carried, err := h.JWK.PublicKey(); err != nil || !carried.Equal(iss.pub) {
+		t.Fatal("the header jwk is not the issuer key")
+	}
+	if a, err := seed(ctx, o, withJWK, nil, store, now); err != nil || a != "kept" {
+		t.Fatalf("with the jwk: %q %v", a, err)
+	}
+	if a, err := seed(ctx, o, iss, nil, store, now); err != nil || a != "issued" {
+		t.Fatalf("a credential with the jwk was kept for an issuer that writes none: %q %v", a, err)
+	}
+	if keep(ctx, o, iss, nil, []byte("no tilde"), nil, now) {
+		t.Fatal("a credential without a tilde was kept")
+	}
+}
 
 func TestParseRequiresTheSeedInputs(t *testing.T) {
 	env := func(string) string { return "" }
@@ -195,6 +308,24 @@ func TestParseRequiresTheSeedInputs(t *testing.T) {
 		"--issuer", "https://i", "--jti", "j", "--status-uri", "https://s/l.jwt", "--namespace", "n", "--secret", "s",
 		"--validity", "24h", "--min-remaining", "48h"}, env, &discard{}); err == nil {
 		t.Fatal("min-remaining longer than validity was accepted")
+	}
+	base := []string{"--openbao-url", "http://b", "--openbao-token-file", "/t", "--signing-key", "k",
+		"--issuer", "https://i", "--jti", "j", "--status-uri", "https://s/l.jwt", "--namespace", "n", "--secret", "s"}
+	for name, extra := range map[string][]string{
+		"wallet mount without key": {"--holder-transit-mount", "ocm/zone-a"},
+		"wallet key without mount": {"--holder-transit-key", "wallet-zone-a"},
+		"header-jwk not a boolean": {"--header-jwk", "yes"},
+		"wallet mount not a path":  {"--holder-transit-mount", "ocm//x", "--holder-transit-key", "wallet-zone-a"},
+		"wallet key not a name":    {"--holder-transit-mount", "ocm/zone-a", "--holder-transit-key", "a/b"},
+	} {
+		if _, err := parse("issue", append(append([]string{}, base...), extra...), env, &discard{}); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	o, err := parse("issue", append(append([]string{}, base...), "--holder-transit-mount", "ocm/zone-a",
+		"--holder-transit-key", "wallet-zone-a", "--header-jwk", "true"), env, &discard{})
+	if err != nil || o.holderTransitMount != "ocm/zone-a" || o.holderTransitKey != "wallet-zone-a" || !o.headerJWK {
+		t.Fatalf("wallet binding and header jwk: %+v %v", o, err)
 	}
 }
 
@@ -220,10 +351,10 @@ func TestPinnedVersionSurvivesRotation(t *testing.T) {
 	o := testOptions("https://status.zone-a.test/lists/participant.jwt")
 	store := &memSecret{}
 	ctx, now := context.Background(), time.Now()
-	if a, err := seed(ctx, o, v1, store, now); err != nil || a != "issued" {
+	if a, err := seed(ctx, o, v1, nil, store, now); err != nil || a != "issued" {
 		t.Fatalf("first run: %q %v", a, err)
 	}
-	if a, err := seed(ctx, o, v1, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != 1 {
+	if a, err := seed(ctx, o, v1, nil, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != 1 {
 		t.Fatalf("rerun after rotation, pinned: %q %v, %d writes", a, err, store.writes)
 	}
 	o.keyVersion = 1
@@ -231,5 +362,60 @@ func TestPinnedVersionSurvivesRotation(t *testing.T) {
 		"--issuer=https://issuer.zone-a.test", "--key-version=1", "--jti=j", "--status-uri=http://s/l.jwt", "--namespace=n",
 		"--secret=s"}, func(string) string { return "" }, io.Discard); err != nil {
 		t.Fatalf("--key-version not parsed: %v", err)
+	}
+}
+
+// The wallet binding as the Job takes it, from its environment: the key read is the latest version
+// of the named key in the named engine, read only, and without the setting nothing is read.
+func TestTheWalletKeyIsReadFromTheNamedEngine(t *testing.T) {
+	wallet, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	der, _ := x509.MarshalPKIXPublicKey(&wallet.PublicKey)
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}))
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.Method+" "+r.URL.Path)
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/ocm/zone-b/keys/wallet-zone-b" {
+			http.NotFound(w, r)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"type": "ecdsa-p256", "latest_version": 2,
+			"keys": map[string]any{"1": map[string]string{"public_key": "old"}, "2": map[string]string{"public_key": pemKey}}}})
+	}))
+	defer srv.Close()
+	token := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(token, []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--signing-key", "k", "--issuer", "https://i", "--jti", "j", "--status-uri", "https://s/l.jwt",
+		"--namespace", "n", "--secret", "s"}
+	env := map[string]string{"SEED_CREDENTIAL_OPENBAO_URL": srv.URL, "SEED_CREDENTIAL_OPENBAO_TOKEN_FILE": token}
+	get := func(k string) string { return env[k] }
+
+	o, err := parse("issue", args, get, &discard{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pub, err := walletKey(context.Background(), o); pub != nil || err != nil || len(asked) != 0 {
+		t.Fatalf("without a wallet: %v %v, asked %v", pub, err, asked)
+	}
+
+	env["SEED_CREDENTIAL_HOLDER_TRANSIT_MOUNT"], env["SEED_CREDENTIAL_HOLDER_TRANSIT_KEY"] = "ocm/zone-b", "wallet-zone-b"
+	if o, err = parse("issue", args, get, &discard{}); err != nil {
+		t.Fatal(err)
+	}
+	pub, err := walletKey(context.Background(), o)
+	if err != nil || pub == nil || !pub.Equal(&wallet.PublicKey) {
+		t.Fatalf("wallet key: %v %v", pub, err)
+	}
+	if len(asked) != 1 || asked[0] != "GET /v1/ocm/zone-b/keys/wallet-zone-b" {
+		t.Fatalf("asked %v", asked)
+	}
+
+	env["SEED_CREDENTIAL_HOLDER_TRANSIT_KEY"] = "wallet-zone-c"
+	if o, err = parse("issue", args, get, &discard{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := walletKey(context.Background(), o); err == nil {
+		t.Fatal("a key the engine does not hold was read")
 	}
 }

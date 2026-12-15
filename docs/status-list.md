@@ -32,6 +32,15 @@ names and what the verification service's `statusPrefixes` admits.
   `<name>-v<version>`. Pin the same version in the seed credential's chart. The server resolves the key on
   first use: until it exists it is not ready and answers 503, it does not exit.
   `status-list issuer-key` prints `{"<issuer>": {"keys": [<JWK>]}}` for the verifier's issuer-keys file.
+- With `openbao.headerJWK: true` (`--header-jwk true`) each list's JWT header also carries the public key
+  as a `jwk` beside the `kid`, read once from OpenBao and kept: the W-Stack's sd-jwt-service takes the key
+  from the header only ([W-Stack second check](verification-service.md#w-stack-second-check)). Set it as
+  the seed credential's `openbao.headerJWK`; the zone file's `demonstrator.headerJWK` sets both. The
+  W-Stack's sd-jwt-service is then a reader too: its identity,
+  `<trustDomain>/ns/<namespace>/sa/<wallet release>-sdjwt`, goes in `readers`, its pods in
+  `networkPolicy.ingressFrom` (labels `app.kubernetes.io/name: ocm-wallet`,
+  `app.kubernetes.io/instance: <wallet release>`, `app.kubernetes.io/component: sdjwt`), and the wallet
+  release's `presentationVerify.statusListEgress` opens its egress to the list.
 - Each list's entries are kept in OpenBao KV v2 at `status-list/<name>` and written check-and-set, so
   replicas and restarts agree. A write is acknowledged only after OpenBao accepted it.
 - `status-list init --list NAME --size N` creates a list's state, every entry 0, with a create-only write;
@@ -46,7 +55,7 @@ names and what the verification service's `statusPrefixes` admits.
 ## Configuration
 
 Flags or `STATUS_LIST_*`: `--addr` (`:8080`), `--ops-addr` (`:9090`), `--public-base-url`, `--issuer`,
-`--signing-key`, `--key-version`, `--openbao-url`, `--openbao-token-file`, `--lists` (`name:size,…`, sizes
+`--signing-key`, `--key-version`, `--header-jwk` (`false`), `--openbao-url`, `--openbao-token-file`, `--lists` (`name:size,…`, sizes
 1..65536), `--writers` (SPIFFE IDs). Chart values: `issuer`, `lists`, `writers`, `readers`, `openbao.*`,
 `mesh.trustDomain`, `networkPolicy.*`; the chart refuses an empty issuer, writer or reader list, a wildcard
 identity and a list larger than 65536 entries.

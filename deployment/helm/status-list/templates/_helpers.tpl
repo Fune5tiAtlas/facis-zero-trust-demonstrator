@@ -34,6 +34,7 @@ http://{{ include "status-list.name" . }}.{{ .Release.Namespace }}.svc.cluster.l
 - {name: STATUS_LIST_SIGNING_KEY, value: {{ .Values.openbao.signingKey | quote }}}
 - {name: STATUS_LIST_KEY_VERSION, value: {{ .Values.openbao.keyVersion | quote }}}
 - {name: STATUS_LIST_ISSUER, value: {{ .Values.issuer | quote }}}
+- {name: STATUS_LIST_HEADER_JWK, value: {{ .Values.openbao.headerJWK | toString | quote }}}
 {{- end -}}
 
 {{- define "status-list.ids" -}}
@@ -44,6 +45,9 @@ http://{{ include "status-list.name" . }}.{{ .Release.Namespace }}.svc.cluster.l
 
 {{/* Fail early on values the service cannot run with. */}}
 {{- define "status-list.validate" -}}
+{{- if not (kindIs "bool" .Values.openbao.headerJWK) -}}
+{{- fail "openbao.headerJWK must be true or false" -}}
+{{- end -}}
 {{- if not (regexMatch "^sha256:[a-f0-9]{64}$" (.Values.image.digest | toString)) -}}
 {{- fail "image.digest must be a sha256 digest; the service is deployed by digest only" -}}
 {{- end -}}

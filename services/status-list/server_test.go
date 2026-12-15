@@ -6,6 +6,8 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +18,7 @@ import (
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/if03"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/jose"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/meshcaller"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/statuslist"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/transit"
@@ -34,6 +37,8 @@ type fakeVault struct {
 	values    map[string][]byte
 	versions  map[string]int
 	conflicts int // Update refuses this many times with ErrVersionConflict before writing
+	pubReads  int // PublicKey calls
+	pubFails  int // PublicKey fails this many times before answering
 }
 
 func newFakeVault(t *testing.T) *fakeVault {
@@ -57,6 +62,13 @@ func (f *fakeVault) Sign(_ context.Context, _ transit.KeyVersion, in []byte) ([]
 }
 
 func (f *fakeVault) PublicKey(context.Context, transit.KeyVersion) (*ecdsa.PublicKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pubReads++
+	if f.pubFails > 0 {
+		f.pubFails--
+		return nil, errors.New("openbao unavailable")
+	}
 	return &f.key.PublicKey, nil
 }
 
@@ -138,6 +150,82 @@ func entry(t *testing.T, ts *httptest.Server, kv *fakeVault, idx int) statuslist
 		t.Fatal(err)
 	}
 	return s
+}
+
+// With --header-jwk the list carries the signing key beside the kid, and still parses by the kid's
+// trusted key; without it, no jwk.
+func TestHeaderJWK(t *testing.T) {
+	kv := newFakeVault(t)
+	if err := initList(context.Background(), kv, "participant", 16); err != nil {
+		t.Fatal(err)
+	}
+	writers, err := meshcaller.NewXFCC([]string{writer})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []bool{false, true} {
+		s := &server{kv: kv, key: transit.KeyVersion{Name: "demonstrator-issuer", Version: 1}, kid: "demonstrator-issuer-v1",
+			issuer: issuer, base: base, lists: map[string]int{"participant": 16}, headerJWK: want,
+			writers: writers, log: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now}
+		ts := httptest.NewServer(s.routes())
+		if entry(t, ts, kv, 3) != statuslist.Valid {
+			t.Fatalf("header-jwk %v: entry 3 not valid", want)
+		}
+		resp, err := ts.Client().Get(ts.URL + "/lists/participant.jwt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		ts.Close()
+		headerJSON, err := jose.DecodeB64(strings.SplitN(string(raw), ".", 2)[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		var h jose.Header
+		if err := json.Unmarshal(headerJSON, &h); err != nil {
+			t.Fatal(err)
+		}
+		if (h.JWK != nil) != want || h.Kid != "demonstrator-issuer-v1" {
+			t.Fatalf("header-jwk %v: header %s", want, headerJSON)
+		}
+		if want {
+			if carried, err := h.JWK.PublicKey(); err != nil || !carried.Equal(&kv.key.PublicKey) {
+				t.Fatal("the header jwk is not the signing key")
+			}
+		}
+	}
+	if _, err := parse("serve", []string{"--header-jwk", "yes"}, func(string) string { return "" }, io.Discard); err == nil {
+		t.Fatal("--header-jwk yes was accepted")
+	}
+}
+
+// The public key the header carries is read from OpenBao once, not per request; a read that fails
+// answers 503 and is tried again by the next request.
+func TestHeaderJWKKeyIsReadOnce(t *testing.T) {
+	kv := newFakeVault(t)
+	if err := initList(context.Background(), kv, "participant", 16); err != nil {
+		t.Fatal(err)
+	}
+	kv.pubFails = 1
+	s := &server{kv: kv, key: transit.KeyVersion{Name: "demonstrator-issuer", Version: 1}, kid: "demonstrator-issuer-v1",
+		issuer: issuer, base: base, lists: map[string]int{"participant": 16}, headerJWK: true,
+		log: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now}
+	ts := httptest.NewServer(s.routes())
+	defer ts.Close()
+	for i, want := range []int{http.StatusServiceUnavailable, http.StatusOK, http.StatusOK, http.StatusOK} {
+		resp, err := ts.Client().Get(ts.URL + "/lists/participant.jwt")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("request %d: %d, want %d", i, resp.StatusCode, want)
+		}
+	}
+	if kv.pubReads != 2 {
+		t.Fatalf("the public key was read %d times, want 2 (one failed, one kept)", kv.pubReads)
+	}
 }
 
 func TestUninitialisedListIsRefusedNotRecreated(t *testing.T) {

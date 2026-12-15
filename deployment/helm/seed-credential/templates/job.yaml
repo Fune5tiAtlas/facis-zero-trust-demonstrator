@@ -118,6 +118,12 @@ spec:
             - {name: SEED_CREDENTIAL_SECRET, value: {{ .Values.secret.name | quote }}}
             - {name: SEED_CREDENTIAL_CREDENTIAL_KEY, value: {{ .Values.secret.credentialKey | quote }}}
             - {name: SEED_CREDENTIAL_HOLDER_KEY_KEY, value: {{ .Values.secret.holderKeyKey | quote }}}
+            - {name: SEED_CREDENTIAL_HEADER_JWK, value: {{ .Values.openbao.headerJWK | toString | quote }}}
+            {{- $holder := .Values.holder | default dict }}
+            {{- with $holder.transitKey }}
+            - {name: SEED_CREDENTIAL_HOLDER_TRANSIT_MOUNT, value: {{ $holder.transitMount | quote }}}
+            - {name: SEED_CREDENTIAL_HOLDER_TRANSIT_KEY, value: {{ . | quote }}}
+            {{- end }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

@@ -54,6 +54,14 @@
 #   WALLET_PRESENTATION_REGISTRY_NAME default kind-registry-wallet-presentation
 #   WALLET_PRESENTATION_HOST_REGISTRY default 127.0.0.1:5009
 #   WALLET_LANE=full|key              default full; key: do not try the whole lane, the key Job alone
+#   WSTACK=1                          also the W-Stack's check (docs/verification-service.md): the
+#                                     wallet lane with presentationVerify (sd-jwt-service, the signer
+#                                     under log-redact, an image built here), the issuer's key beside
+#                                     the kid in the credentials and status lists, the verifier with
+#                                     wstack.url; then 6c wants the outcome accepted by the W-Stack,
+#                                     7b no revoked presentation sent to it, 7c a credential without
+#                                     the header key refused by it (wstack-refused) and restored, and
+#                                     7d no JWS in the signer's log. Needs WALLET_LANE=full
 #
 # Needs what the token path proof needs, go (sdjwt-fixture on this machine) and OpenSSL 3 or newer
 # as the first openssl on PATH (x509 -copy_extensions; macOS's /usr/bin/openssl is LibreSSL). Every
@@ -87,6 +95,9 @@ host_reg=${WALLET_PRESENTATION_HOST_REGISTRY:-127.0.0.1:5009}
 keep=false
 case "${KEEP:-}" in '' | 0 | false | no) ;; *) keep=true ;; esac
 case "${WALLET_LANE:-full}" in full | key) ;; *) echo "WALLET_LANE must be full or key, not ${WALLET_LANE}" >&2; exit 2 ;; esac
+wstack=false
+case "${WSTACK:-}" in '' | 0 | false | no) ;; *) wstack=true ;; esac
+if $wstack && [ "${WALLET_LANE:-full}" != full ]; then echo "WSTACK=1 needs the whole wallet lane (WALLET_LANE=full)" >&2; exit 2; fi
 refuse() { echo "verify-wallet-presentation: $*" >&2; exit 1; }
 if kind get clusters 2>/dev/null | grep -Fxq "$cluster" || docker inspect "$reg_name" >/dev/null 2>&1; then
   refuse "refusing to replace an existing local cluster ($cluster) or registry ($reg_name)"
@@ -120,6 +131,9 @@ td=$(sed -n 's/^  trustDomain: *//p' deployment/helm/ztd/ci/values.yaml | head -
 storage_class=$(sed -n 's/^  storageClass: *//p' deployment/helm/ztd/ci/values.yaml | head -1)
 store_id=spiffe://$td/ns/$ns/sa/ztd-token-store
 vs_id=spiffe://$td/ns/$mgmt/sa/verification-service
+signer_url=http://ocm-wallet-signer.$mgmt.svc.cluster.local:8080
+# --header-jwk for the issuer's credentials and lists with WSTACK=1, nothing otherwise.
+hj=(); if $wstack; then hj=(--header-jwk); fi
 work="$(mktemp -d)"
 secret="$work/secret"
 values="$work/values"
@@ -368,6 +382,7 @@ say "# A verified presentation behind the token path, on a zone: $(date -u +%FT%
 # ---------------------------------------------------------------- 0 builds
 step "0 images and the fixture tool from the working tree"
 docker build -q -f deployment/docker/verification-service/Dockerfile -t "$host_reg/verification-service:verify" . >/dev/null
+if $wstack; then docker build -q -f deployment/docker/log-redact/Dockerfile -t "$host_reg/log-redact:verify" . >/dev/null; fi
 # The status-list server: sdjwt-fixture serve-status on an empty base, built the way the slice's
 # images are (the repository's builder image, a static binary, a non-root user).
 build_image=$(sed -n 's/^FROM --platform=\$BUILDPLATFORM \(golang:[^ ]*\) AS build$/\1/p' deployment/docker/verification-service/Dockerfile)
@@ -481,7 +496,8 @@ if [ -z "$missing" ] && [ "$wallet_secret" = "openbao-token,policy-sha256" ] && 
 else
   fail "1d bootstrap log lines missing:${missing:- none}; Secret ztd-openbao-ocm-wallet keys '${wallet_secret:-none}'; the store's role as merged $([ "$merged_role" = "$want_role" ] && echo 'as wanted' || echo "differs: '$(printf '%s' "$merged_role" | tr '\n' ' ')'")"
 fi
-for name in verification-service status-list; do
+pushes=(verification-service status-list); if $wstack; then pushes+=(log-redact); fi
+for name in "${pushes[@]}"; do
   docker push -q "$host_reg/$name:verify" >/dev/null
   pushed=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$host_reg/$name:verify" | grep -F "$host_reg/$name@" | head -1 | sed 's/.*@//' || true)
   [[ $pushed =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "no digest of $host_reg/$name after the push" >&2; exit 1; }
@@ -510,9 +526,18 @@ memory "slice installed"
 
 # ---------------------------------------------------------------- 3 verifier
 step "3 verifier: status lists, its PostgreSQL and the verification service in $mgmt"
-"$work/bin/sdjwt-fixture" regenerate --out "$work/fixture" --status-uri "$status_uri" --now "$(date -u +%FT%TZ)" > "$work/regenerate.log" 2>&1
+"$work/bin/sdjwt-fixture" regenerate --out "$work/fixture" --status-uri "$status_uri" --now "$(date -u +%FT%TZ)" ${hj[@]+"${hj[@]}"} > "$work/regenerate.log" 2>&1
 printf 'ok\n' > "$work/health.jwt"
 k -n "$mgmt" create configmap ztd-status-lists --from-file=participant.jwt="$work/fixture/status-lists/clear.jwt" --from-file=health.jwt="$work/health.jwt" >/dev/null
+# With WSTACK=1 the W-Stack's sd-jwt-service reads the list too, from its own pod.
+sl_callers="  - {namespace: $mgmt, name: verification-service}   # the verifier's status check"
+sl_ingress="    - podSelector: {matchLabels: {app.kubernetes.io/name: verification-service}}"
+want_sl_rule="[\"$td/ns/$mgmt/sa/verification-service\"]"
+if $wstack; then
+  sl_callers+=$'\n'"  - {namespace: $mgmt, name: ocm-wallet-sdjwt}   # the W-Stack's sd-jwt-service, which fetches the list itself"
+  sl_ingress+=$'\n'"    - podSelector: {matchLabels: {app.kubernetes.io/name: ocm-wallet, app.kubernetes.io/component: sdjwt}}"
+  want_sl_rule="[\"$td/ns/$mgmt/sa/verification-service\",\"$td/ns/$mgmt/sa/ocm-wallet-sdjwt\"]"
+fi
 cat > "$values/ztd-status-list.yaml" <<EOF
 # ztd-status-list (deployment/helm/application-service) in $mgmt: sdjwt-fixture serve-status, the
 # status lists of the fixture issuer for $status_uri. Before the install: the ConfigMap
@@ -526,7 +551,7 @@ identity: {spireManagedIdentity: true}
 podAnnotations: $native
 trustDomain: $td
 callers:
-  - {namespace: $mgmt, name: verification-service}   # the one caller: the verifier's status check
+$sl_callers
 configMapMounts:
   - {name: lists, configMapName: ztd-status-lists, mountPath: /lists}
 resources:
@@ -534,7 +559,7 @@ resources:
   limits: {memory: 64Mi}
 networkPolicy:
   ingressFrom:
-    - podSelector: {matchLabels: {app.kubernetes.io/name: verification-service}}
+$sl_ingress
   egress:
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}, podSelector: {matchLabels: {app: istiod}}}]
       ports: [{port: 15012, protocol: TCP}]
@@ -543,8 +568,8 @@ cp "$values/ztd-status-list.yaml" "$out/values/"
 if helm upgrade --install ztd-status-list deployment/helm/application-service -n "$mgmt" -f "$values/ztd-status-list.yaml" --wait --timeout 5m > "$out/install-status-list.log" 2>&1; then sl=yes; else sl=no; fi
 sl_rule=$(k -n "$mgmt" get authorizationpolicy ztd-status-list-callers -o json 2>/dev/null | jq -c '[.spec.rules[].from[].source.principals[]]' 2>/dev/null || true)
 sl_image=$(k -n "$mgmt" get deploy ztd-status-list -o json 2>/dev/null | jq -r '[.spec.template.spec.containers[].image] | join(",")' 2>/dev/null || true)
-if [ "$sl" = yes ] && [ "$sl_rule" = "[\"$td/ns/$mgmt/sa/verification-service\"]" ] && [ "$sl_image" = "$reg/status-list@$(digest status-list)" ]; then
-  pass "3a the status-list server (release ztd-status-list, application-service chart) is ready in $mgmt (helm --wait), its Deployment's one image $sl_image, the one built from this tree and pushed in group 1; it mounts the ConfigMap ztd-status-lists, the fixture issuer's lists regenerated for $status_uri (sdjwt-fixture regenerate --status-uri, never features/fixtures), which the verifier fetches in 7b and 8b; its mesh rule ztd-status-list-callers, as the cluster holds it, admits $td/ns/$mgmt/sa/verification-service alone"
+if [ "$sl" = yes ] && [ "$sl_rule" = "$want_sl_rule" ] && [ "$sl_image" = "$reg/status-list@$(digest status-list)" ]; then
+  pass "3a the status-list server (release ztd-status-list, application-service chart) is ready in $mgmt (helm --wait), its Deployment's one image $sl_image, the one built from this tree and pushed in group 1; it mounts the ConfigMap ztd-status-lists, the fixture issuer's lists regenerated for $status_uri (sdjwt-fixture regenerate --status-uri, never features/fixtures), which the verifier fetches in 7b and 8b; its mesh rule ztd-status-list-callers, as the cluster holds it, admits $(jq -r 'join(" and ")' <<<"$sl_rule") and no other"
 else
   fail "3a status-list server: install $sl, image '${sl_image:-unread}', rule principals '${sl_rule:-unread}':"; tail -4 "$out/install-status-list.log" | sed 's/^/      /' | tee -a "$out/cases.md" || true
 fi
@@ -588,6 +613,13 @@ jq -n --arg iss "$fixture_issuer" '{TrustServiceStatusList: {FrameworkInformatio
   TrustServiceProviderList: {TrustServiceProvider: [{TSPServices: {TSPService: [{ServiceTypeIdentifier: $iss, ServiceCurrentStatus: "active"}]}}]}}}' > "$work/trust-list.fixture.json"
 k -n "$mgmt" create configmap verification-service-trust --from-file=issuer-keys.json="$work/issuer-keys.json" --from-file=trust-list.fixture.json="$work/trust-list.fixture.json" >/dev/null
 cp "$work/issuer-keys.json" "$work/trust-list.fixture.json" "$out/values/"
+# With WSTACK=1: the W-Stack's check after its own policy, and the egress to the signer's port.
+vs_wstack="" vs_wstack_egress=""
+if $wstack; then
+  vs_wstack="wstack: {url: $signer_url, timeout: 2s}"
+  vs_wstack_egress="    - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ocm-wallet, app.kubernetes.io/component: signer}}}]
+      ports: [{port: 8080, protocol: TCP}]"
+fi
 cat > "$values/verification-service.yaml" <<EOF
 # verification-service (deployment/helm/verification-service) in $mgmt, with Kubernetes auth: no
 # OpenBao token is issued to it or held for it. Before the install: the Secret
@@ -608,6 +640,7 @@ trust:
   fixtureTrustListKey: trust-list.fixture.json
 acceptedVCT: ["$vct"]
 statusPrefixes: ["$status_prefix"]
+$vs_wstack
 mesh: {trustDomain: $td}
 podAnnotations: $native
 networkPolicy:
@@ -620,6 +653,7 @@ networkPolicy:
       ports: [{port: 8200, protocol: TCP}]
     - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-status-list}}}]
       ports: [{port: 8080, protocol: TCP}]
+$vs_wstack_egress
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}, podSelector: {matchLabels: {app: istiod}}}]
       ports: [{port: 15012, protocol: TCP}]
 EOF
@@ -694,6 +728,19 @@ wallet_sets=(--set images.signer.repository="$(image_repo "$OCM_SIGNER_IMAGE")" 
   --set retrieval.trustedCAConfigMap=ocm-test-ca --set networkPolicy.cilium=true
   --set tenant.id="$tenant" --set tenant.host="$wallet_host" --set openbao.existingSecret=ztd-openbao-ocm-wallet --set edge.tls.existingSecret=ocm-wallet-tls
   --set mesh.enabled=true --set trustDomain="$td")
+if $wstack; then
+  # The W-Stack's presentation verification: sd-jwt-service, the verifier as the signer's caller, the
+  # status-list server as sd-jwt-service's one egress, the signer under log-redact (built here).
+  wallet_sets+=(--set presentationVerify.enabled=true
+    --set images.sdjwt.repository="$(image_repo "$OCM_SDJWT_IMAGE")" --set images.sdjwt.digest="$(image_digest "$OCM_SDJWT_IMAGE")"
+    --set images.logRedact.repository="$reg/log-redact" --set images.logRedact.digest="$(digest log-redact)"
+    --set-json "presentationVerify.callers=[{\"namespace\":\"$mgmt\",\"serviceAccount\":\"verification-service\",\"podLabels\":{\"app.kubernetes.io/name\":\"verification-service\"}}]"
+    --set-json 'presentationVerify.statusListEgress=[{"to":[{"podSelector":{"matchLabels":{"app.kubernetes.io/name":"ztd-status-list"}}}],"ports":[{"port":8080,"protocol":"TCP"}]}]')
+fi
+# One kind node: with sd-jwt-service the lane's memory requests leave no room for the publisher Job's
+# pod, so the W-Stack run asks Cassandra for its heap (1G) rather than 1536Mi; its limit stays.
+backbone_sets=()
+if $wstack; then backbone_sets=(--set cassandra.resources.requests.memory=1024Mi); fi
 lane=none
 if [ "${WALLET_LANE:-full}" = full ]; then
   t_lane=$(cluster_now)
@@ -701,7 +748,7 @@ if [ "${WALLET_LANE:-full}" = full ]; then
        --set images.cassandra.repository="$(image_repo "$OCM_CASSANDRA_IMAGE")" --set images.cassandra.digest="$(image_digest "$OCM_CASSANDRA_IMAGE")" \
        --set images.nats.repository="$(image_repo "$OCM_NATS_IMAGE")" --set images.nats.digest="$(image_digest "$OCM_NATS_IMAGE")" \
        --set cassandra.storage.className="$storage_class" --set mesh.enabled=true --set trustDomain="$td" \
-       --wait --wait-for-jobs --timeout 10m > "$out/install-ocm-backbone.log" 2>&1 \
+       ${backbone_sets[@]+"${backbone_sets[@]}"} --wait --wait-for-jobs --timeout 10m > "$out/install-ocm-backbone.log" 2>&1 \
      && helm upgrade --install ocm-wallet deployment/helm/ocm-wallet -n "$mgmt" "${wallet_sets[@]}" --wait --wait-for-jobs --timeout 10m > "$out/install-ocm-wallet.log" 2>&1; then
     lane=full
   fi
@@ -721,7 +768,7 @@ if [ "${WALLET_LANE:-full}" = full ]; then
   lane_count=$(jq -r '.items | length' <<<"$lane_pods")
   unmeshed=$(jq -r '[.items[] | select([.spec.initContainers[]? | select(.name == "istio-proxy" and .restartPolicy == "Always")] | length == 0) | .metadata.name] | join(" ")' <<<"$lane_pods")
   if [ "$lane" = full ] && [ "$lane_count" -ge 1 ] && [ -z "$unmeshed" ]; then
-    pass "4a the OCM wallet lane installed beside the token path and the verifier, one install each with mesh.enabled=true (ocm-backbone, then ocm-wallet for tenant $tenant with the Secret ztd-openbao-ocm-wallet; scripts/verify-ocm-wallet/mesh.sh installs the edge's Service alone first, this run does not): helm --wait --wait-for-jobs returned for both, so the key Job completed ($(k -n "$mgmt" logs job/ocm-wallet-key -c key 2>/dev/null | tail -1 || true)); each of the lane's $lane_count pods in $mgmt carries the mesh proxy as a native sidecar. Pods whose last termination was OOMKilled: $oom; Pending now: $pending (wallet-lane-pods.txt, memory.txt)"
+    pass "4a the OCM wallet lane installed beside the token path and the verifier, one install each with mesh.enabled=true (ocm-backbone$($wstack && echo ', with Cassandra requesting 1024Mi'), then ocm-wallet for tenant $tenant with the Secret ztd-openbao-ocm-wallet; scripts/verify-ocm-wallet/mesh.sh installs the edge's Service alone first, this run does not): helm --wait --wait-for-jobs returned for both, so the key Job completed ($(k -n "$mgmt" logs job/ocm-wallet-key -c key 2>/dev/null | tail -1 || true)); each of the lane's $lane_count pods in $mgmt carries the mesh proxy as a native sidecar. Pods whose last termination was OOMKilled: $oom; Pending now: $pending (wallet-lane-pods.txt, memory.txt)"
   elif [ "$lane" = full ]; then
     fail "4a the lane installed, but of its $lane_count pods in $mgmt these carry no native-sidecar proxy: '$unmeshed'"
   else
@@ -864,9 +911,12 @@ fi
 printf '%s' "$wallet_jwk" > "$work/wallet.jwk"
 openssl ecparam -name prime256v1 -genkey -noout -out "$secret/other-holder.pem" 2>/dev/null
 jwk_of "$secret/other-holder.pem" > "$work/other.jwk"
-issue() { "$work/bin/sdjwt-fixture" issue --holder-jwk "$1" --role viewer --vct "$vct" --status-uri "$status_uri" --status-index 42 --valid-for 24h --out "$2" 2>>"$work/issue.log"; }
-issue "$work/wallet.jwk" "$secret/holder-credential.sd-jwt" || true
-issue "$work/other.jwk" "$secret/other-credential.sd-jwt" || true
+issue() { local jwk=$1 file=$2; shift 2
+  "$work/bin/sdjwt-fixture" issue --holder-jwk "$jwk" --role viewer --vct "$vct" --status-uri "$status_uri" --status-index 42 --valid-for 24h --out "$file" "$@" 2>>"$work/issue.log"; }
+issue "$work/wallet.jwk" "$secret/holder-credential.sd-jwt" ${hj[@]+"${hj[@]}"} || true
+issue "$work/other.jwk" "$secret/other-credential.sd-jwt" ${hj[@]+"${hj[@]}"} || true
+# With WSTACK=1, a third: bound to the wallet key, without the issuer's key in its header (7c).
+if $wstack; then issue "$work/wallet.jwk" "$secret/nojwk-credential.sd-jwt" || true; fi
 read -r cred_jkt cred_jti cred_vct cred_uri cred_idx cred_iss cred_role < <(cred_facts "$secret/holder-credential.sd-jwt" 2>/dev/null || echo "none none none none none none none")
 read -r other_jkt other_jti _ _ _ other_iss other_role < <(cred_facts "$secret/other-credential.sd-jwt" 2>/dev/null || echo "none none none none none none none")
 if [ -n "$wallet_jkt" ] && [ "$cred_jkt" = "$wallet_jkt" ] && [ "$other_jkt" != "$wallet_jkt" ] && [ "$cred_vct" = "$vct" ] && [ "$cred_uri" = "$status_uri" ] && [ "$cred_idx" = 42 ] \
@@ -874,6 +924,21 @@ if [ -n "$wallet_jkt" ] && [ "$cred_jkt" = "$wallet_jkt" ] && [ "$other_jkt" != 
   pass "4e sdjwt-fixture issue wrote an SD-JWT VC whose issuer JWT names the issuer $fixture_issuer (the fixture issuer; its signature is the verifier's to check, 6c), vct $vct, jti $cred_jti and status $status_uri index 42, with a disclosure of the role viewer, bound (cnf) to the wallet key's public JWK: the thumbprint of its cnf is the wallet key's, $wallet_jkt. A second one, of the same issuer and role, jti $other_jti, is bound to a key generated here (thumbprint $other_jkt), for the refusal of 7a. Both stay in the run's private directory and in a Secret"
 else
   fail "4e credentials: wallet key $wallet_jkt, credential cnf $cred_jkt (iss $cred_iss, role $cred_role, vct $cred_vct, status $cred_uri #$cred_idx), other cnf $other_jkt (iss $other_iss, role $other_role): $(tail -2 "$work/issue.log" 2>/dev/null | tr '\n' ' ')"
+fi
+if $wstack; then
+  # The header's jwk: the issuer's public key beside the kid, in the credential and the list the W-Stack
+  # reads; none in the third credential.
+  header_x() { python3 -I -c 'import base64, json, sys
+h = open(sys.argv[1]).read().strip().split(".")[0]
+print((json.loads(base64.urlsafe_b64decode(h + "=" * (-len(h) % 4))).get("jwk") or {}).get("x", "none"))' "$1" 2>/dev/null || echo unread; }
+  issuer_x=$(jq -r --arg i "$fixture_issuer" '.[$i].keys[0].x // "none"' "$work/fixture/trusted-issuers.json" 2>/dev/null || echo unread)
+  cred_x=$(header_x "$secret/holder-credential.sd-jwt"); list_x=$(header_x "$work/fixture/status-lists/clear.jwt"); nojwk_x=$(header_x "$secret/nojwk-credential.sd-jwt")
+  read -r nojwk_jkt nojwk_jti _ < <(cred_facts "$secret/nojwk-credential.sd-jwt" 2>/dev/null || echo "none none none")
+  if [ "$issuer_x" != none ] && [ "$cred_x" = "$issuer_x" ] && [ "$list_x" = "$issuer_x" ] && [ "$nojwk_x" = none ] && [ "$nojwk_jkt" = "$wallet_jkt" ]; then
+    pass "4f for the W-Stack, which takes the issuer's key from the header: the credential's and the clear status list's headers carry the fixture issuer's public key beside the kid (its x, ${issuer_x:0:12}…, is the trust set's); a third credential, jti $nojwk_jti, bound to the wallet key too, carries none (7c)"
+  else
+    fail "4f header keys: issuer x '$issuer_x', credential '$cred_x', list '$list_x', third credential '$nojwk_x' (cnf $nojwk_jkt, wallet $wallet_jkt)"
+  fi
 fi
 memory "wallet ($lane)"
 
@@ -981,13 +1046,16 @@ else
   fail "6b the store's acquisition records since $t6: $(head -c 600 "$out/token-store-acquisition.jsonl" | tr '\n' ' ')"
 fi
 vs_log "$t6" | jq -cR 'fromjson? | select(.msg == "request created" or .msg == "outcome signed" or .msg == "request refused" or .msg == "caller refused") | del(.level)' > "$out/verification-service-path.jsonl" || true
-signed=$(jq -c --arg o "$outcome" 'select(.msg == "outcome signed" and .outcome_id == $o) | {status, reason_code, detail, role, caller}' "$out/verification-service-path.jsonl" | head -1)
+signed=$(jq -c --arg o "$outcome" 'select(.msg == "outcome signed" and .outcome_id == $o) | {status, reason_code, detail, role, caller, wstack}' "$out/verification-service-path.jsonl" | head -1)
+# The W-Stack's answer the outcome was signed with: accepted with WSTACK=1, none (not asked) otherwise.
+want_wstack=""; if $wstack; then want_wstack=accepted; fi
 row=$(pg_mgmt "SELECT request_id || '|' || client_id || '|' || audience || '|' || caller || '|' || (consumed_at IS NOT NULL) || '|' || status || '|' || coalesce(reason_code, '') || '|' || coalesce(detail, '') || '|' || challenge FROM verification_request WHERE outcome_id = '$outcome'" || true)
 IFS='|' read -r vs_req vs_client vs_aud vs_caller vs_consumed vs_status vs_reason vs_detail vs_challenge <<<"${row:-}"
 created=$(jq -r --arg r "${vs_req:-none}" 'select(.msg == "request created" and .request_id == $r) | .caller' "$out/verification-service-path.jsonl" | head -1)
 if [ "$(jq -r '[.status, .role, .caller] | map(. // "") | join(" ")' <<<"${signed:-null}")" = "verified viewer $store_id" ] && [ "$created" = "$store_id" ] \
+   && [ "$(jq -r '.wstack // ""' <<<"${signed:-null}")" = "$want_wstack" ] \
    && [ "$vs_client" = "$route_client" ] && [ "$vs_caller" = "$store_id" ] && [ "$vs_consumed" = true ] && [ "$vs_status" = verified ] && [ -z "$vs_reason$vs_detail" ]; then
-  pass "6c the verification service judged that presentation: its log holds the request $vs_req created for the caller $store_id and the outcome $outcome signed, status verified, role viewer, for that caller; its table holds the request consumed, for the route client $route_client and the audience $vs_aud, status verified with no reason or detail, for the challenge ${vs_challenge:0:12}… (verification-service-path.jsonl)"
+  pass "6c the verification service judged that presentation: its log holds the request $vs_req created for the caller $store_id and the outcome $outcome signed, status verified, role viewer, for that caller, $(if $wstack; then echo "after the W-Stack accepted it too (wstack accepted: the signer's /v1/presentation/verify, through sd-jwt-service, answered valid)"; else echo "the W-Stack not asked (no wstack.url)"; fi); its table holds the request consumed, for the route client $route_client and the audience $vs_aud, status verified with no reason or detail, for the challenge ${vs_challenge:0:12}… (verification-service-path.jsonl)"
 else
   fail "6c the verifier's record of the outcome $outcome: log ${signed:-none}, request created for '${created:-none}', table row '${row:-none}'"
 fi
@@ -1072,7 +1140,9 @@ code_b=$(call "$out/refusal-revoked.http")
 answer_b=$(refused_answer "$out/refusal-revoked.http")
 sleep 3
 store_log "$t7b" | jq -cR 'fromjson? | select(.msg == "upstream token acquired" or .msg == "outcome source failed" or .msg == "upstream acquisition refused or failed") | {time, msg, route, attempt, stage, reason_code, cause, outcome_id}' > "$out/refusal-revoked-store.jsonl" || true
-vs_log "$t7b" | jq -cR 'fromjson? | select(.msg == "outcome signed") | {time, request_id, outcome_id, status, reason_code, detail, caller}' > "$out/refusal-revoked-verifier.jsonl" || true
+vs_log "$t7b" | jq -cR 'fromjson? | select(.msg == "outcome signed") | {time, request_id, outcome_id, status, reason_code, detail, caller, wstack}' > "$out/refusal-revoked-verifier.jsonl" || true
+# The policy refuses first: a revoked presentation is never sent to the W-Stack.
+sent_b=$(jq -s '[.[] | select(.status == "revoked" and (.wstack // "") != "")] | length' "$out/refusal-revoked-verifier.jsonl")
 revoked_refusals=$(jq -s '[.[] | select(.msg == "upstream acquisition refused or failed" and .reason_code == "CRED-OUTCOME-NOT-VERIFIED" and .cause == "CRED-REVOKED")] | length' "$out/refusal-revoked-store.jsonl")
 # The list is in effect once the status server answers it and the verifier's copy of the clear one
 # has expired (at most 60 s): an acquisition in between still passes, and is reported. From the
@@ -1087,10 +1157,10 @@ vs_table_b=$(pg_mgmt "SELECT count(*) || ' ' || coalesce(string_agg(DISTINCT sta
 renewal_b=$(pg_data requester "SELECT reason_code || ' ' || coalesce(detail->>'cause', '') FROM audit_event WHERE kind = 'renewal.failed' AND at >= '$t7b' ORDER BY at DESC LIMIT 1" || true)
 status_served=$(k -n "$mgmt" logs "$(pod_of "$mgmt" app.kubernetes.io/name=ztd-status-list)" -c ztd-status-list --since-time="$t7b" 2>/dev/null | grep -c 'GET "/participant.jwt" 200' || true)
 if [ "$row_b" = failed ] && [ "$answer_b" = "502 TOKEN_RESOURCE_INVALID" ] && [ "${revoked_refusals:-0}" -ge 1 ] && [ "$acquired_b" = 0 ] && [ "${vs_revoked:-0}" -ge 1 ] \
-   && [ "$vs_table_b" = "$vs_revoked revoked/CRED-REVOKED/true" ] && [ "$renewal_b" = "CRED-OUTCOME-NOT-VERIFIED CRED-REVOKED" ] && [ "${status_served:-0}" -ge 1 ]; then
-  pass "7b with the status server answering the list in which the credential's entry (index 42) is set, the next acquisitions are refused with the revoked outcome: the status server's log since the swap has $status_served GET /participant.jwt answered 200 (the server restarted in the swap: only its new pod's count); the verifier signed $vs_revoked outcome(s) revoked CRED-REVOKED, and its table holds the request of each of them consumed, revoked CRED-REVOKED; the store refused them, $revoked_refusals record(s) CRED-OUTCOME-NOT-VERIFIED with the cause CRED-REVOKED, the first at $first_rev, and no token acquired after it ($before_b acquired since the swap began and before it: the list takes effect once the status server has restarted and the verifier's copy of the clear list, at most 60 s old, has expired); the renewal ended at that attempt (renewal.failed: $renewal_b); the Participant's request is answered HTTP 502 TOKEN_RESOURCE_INVALID"
+   && [ "$vs_table_b" = "$vs_revoked revoked/CRED-REVOKED/true" ] && [ "$renewal_b" = "CRED-OUTCOME-NOT-VERIFIED CRED-REVOKED" ] && [ "${status_served:-0}" -ge 1 ] && [ "$sent_b" = 0 ]; then
+  pass "7b with the status server answering the list in which the credential's entry (index 42) is set, the next acquisitions are refused with the revoked outcome: the status server's log since the swap has $status_served GET /participant.jwt answered 200 (the server restarted in the swap: only its new pod's count); the verifier signed $vs_revoked outcome(s) revoked CRED-REVOKED, none of them after a call to the W-Stack (its own policy refused first), and its table holds the request of each of them consumed, revoked CRED-REVOKED; the store refused them, $revoked_refusals record(s) CRED-OUTCOME-NOT-VERIFIED with the cause CRED-REVOKED, the first at $first_rev, and no token acquired after it ($before_b acquired since the swap began and before it: the list takes effect once the status server has restarted and the verifier's copy of the clear list, at most 60 s old, has expired); the renewal ended at that attempt (renewal.failed: $renewal_b); the Participant's request is answered HTTP 502 TOKEN_RESOURCE_INVALID"
 else
-  fail "7b revoked: row '$row_b', request answered '${answer_b:-unread}' (HTTP $code_b), store refusals with cause CRED-REVOKED $revoked_refusals (first $first_rev), acquired after it $acquired_b (before $before_b), verifier revoked outcomes $vs_revoked, table '$vs_table_b', renewal.failed '${renewal_b:-unread}', list served $status_served"
+  fail "7b revoked: row '$row_b', request answered '${answer_b:-unread}' (HTTP $code_b), store refusals with cause CRED-REVOKED $revoked_refusals (first $first_rev), acquired after it $acquired_b (before $before_b), verifier revoked outcomes $vs_revoked (sent to the W-Stack: $sent_b), table '$vs_table_b', renewal.failed '${renewal_b:-unread}', list served $status_served"
 fi
 set_status "$work/fixture/status-lists/clear.jwt"
 # The verifier keeps a list for at most 60 s (internal/statuslist): wait it out before asking.
@@ -1099,6 +1169,54 @@ if wait_until 240 served "$out/restored-status.http"; then
   pass "7b' with the clear list back at the status server, the Participant's request is answered 200 again"
 else
   fail "7b' after restoring the status list: HTTP $(sed -n 1p "$out/restored-status.http" | tr -d '\r')"
+fi
+if $wstack; then
+  # 7c: the W-Stack refuses what the policy verifies. The credential bound to the wallet key without
+  # the issuer's key in its header: the policy finds the key by the kid and verifies it, the W-Stack
+  # cannot (sd-jwt-service takes the key from the header), so the outcome is failed CRED-INVALID,
+  # detail wstack-refused, and no token is granted on it.
+  sleep 2
+  t7c=$(cluster_now)
+  set_credential "$secret/nojwk-credential.sd-jwt"
+  if wait_until 600 failed_row; then row_c=failed; else row_c=$(route_state); fi
+  code_c=$(call "$out/refusal-wstack.http")
+  answer_c=$(refused_answer "$out/refusal-wstack.http")
+  sleep 3
+  store_log "$t7c" | jq -cR 'fromjson? | select(.msg == "upstream token acquired" or .msg == "outcome source failed" or .msg == "upstream acquisition refused or failed") | {time, msg, route, attempt, stage, reason_code, cause, outcome_id}' > "$out/refusal-wstack-store.jsonl" || true
+  vs_log "$t7c" | jq -cR 'fromjson? | select(.msg == "outcome signed") | {time, request_id, outcome_id, status, reason_code, detail, caller, wstack}' > "$out/refusal-wstack-verifier.jsonl" || true
+  first_c=$(jq -rs '[.[] | select(.msg == "upstream acquisition refused or failed" and .reason_code == "CRED-OUTCOME-NOT-VERIFIED" and .cause == "CRED-INVALID") | .time] | min // empty' "$out/refusal-wstack-store.jsonl")
+  refused_c=$(jq -s '[.[] | select(.msg == "upstream acquisition refused or failed" and .reason_code == "CRED-OUTCOME-NOT-VERIFIED" and .cause == "CRED-INVALID")] | length' "$out/refusal-wstack-store.jsonl")
+  acquired_c=$(jq -s --arg t "${first_c:-9999}" '[.[] | select(.msg == "upstream token acquired" and .time > $t)] | length' "$out/refusal-wstack-store.jsonl")
+  vs_refused_c=$(jq -s '[.[] | select(.status == "failed" and .reason_code == "CRED-INVALID" and .detail == "wstack-refused" and .wstack == "refused")] | length' "$out/refusal-wstack-verifier.jsonl")
+  vs_other_c=$(jq -s '[.[] | select(.status == "failed" and .detail != "wstack-refused")] | length' "$out/refusal-wstack-verifier.jsonl")
+  if [ "$row_c" = failed ] && [ "$answer_c" = "502 TOKEN_RESOURCE_INVALID" ] && [ "${refused_c:-0}" -ge 1 ] && [ "$acquired_c" = 0 ] && [ "${vs_refused_c:-0}" -ge 1 ] && [ "$vs_other_c" = 0 ]; then
+    pass "7c with the credential bound to the wallet key but without the issuer's key in its header (jti $nojwk_jti), the verifier's own policy verifies it and the W-Stack refuses it: the verifier signed $vs_refused_c outcome(s) failed CRED-INVALID with the detail wstack-refused (wstack refused), and no failed outcome for another reason; the store refused them, $refused_c record(s) CRED-OUTCOME-NOT-VERIFIED with the cause CRED-INVALID, the first at $first_c, and no token acquired after it; the renewal ended (row failed) and the Participant's request is answered HTTP 502 TOKEN_RESOURCE_INVALID (refusal-wstack-*.jsonl)"
+  else
+    fail "7c W-Stack refusal: row '$row_c', request answered '${answer_c:-unread}' (HTTP $code_c), store refusals CRED-INVALID $refused_c (first $first_c), acquired after it $acquired_c, verifier wstack-refused $vs_refused_c, failed for another reason $vs_other_c"
+  fi
+  t7cr=$(cluster_now)
+  set_credential "$secret/holder-credential.sd-jwt"
+  if wait_until 180 served "$out/restored-wstack.http"; then restored_c=yes; else restored_c=no; fi
+  sleep 3
+  accepted_r=$(vs_log "$t7cr" | jq -cR --arg c "$store_id" 'fromjson? | select(.msg == "outcome signed" and .status == "verified" and .caller == $c and .wstack == "accepted")' | wc -l | tr -d ' ')
+  if [ "$restored_c" = yes ] && [ "${accepted_r:-0}" -ge 1 ]; then
+    pass "7c' with the wallet's credential back, the Participant's request is answered 200 again, and the verifier's log since the restore holds $accepted_r outcome(s) signed verified for the store with the W-Stack's acceptance"
+  else
+    fail "7c' after restoring the credential: HTTP $(sed -n 1p "$out/restored-wstack.http" | tr -d '\r'), verified outcomes accepted by the W-Stack since $t7cr: ${accepted_r:-unread}"
+  fi
+  # 7d: the signer printed each presentation it verified; under log-redact its log holds none.
+  signer_pod=$(pod_of "$mgmt" "app.kubernetes.io/name=ocm-wallet,app.kubernetes.io/component=signer")
+  k -n "$mgmt" logs "$signer_pod" -c signer > "$work/signer.log" 2>/dev/null || true
+  signer_lines=$(wc -l < "$work/signer.log" | tr -d ' ')
+  signer_jws=$(grep -cE 'eyJ[A-Za-z0-9_-]{8,}\.|ZXlK[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
+  signer_notices=$(grep -cF '[log-redact: a line carrying a JWS was removed]' "$work/signer.log" || true)
+  signer_cmd=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null | jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' 2>/dev/null || true)
+  if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
+    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64 (none of the presentations it verified), and $signer_notices notice(s) of a line removed for one. The log itself is not kept"
+  else
+    fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_notices notice(s); its command '$signer_cmd'"
+  fi
+  rm -f "$work/signer.log"
 fi
 memory "refusals done"
 
@@ -1127,8 +1245,9 @@ jq -n --arg commit "$(git rev-parse HEAD)" --arg tree "$(if [ -n "$(git status -
   --arg lane "$lane" --arg served "${served_id:-}" --arg outcome "${outcome:-}" \
   --arg route "$route_client" --arg jti "${cred_jti:-}" --arg other "${other_jti:-}" --arg jkt "${wallet_jkt:-}" --arg vs_issuer "$vs_issuer" \
   --arg vs "$(digest verification-service)" --arg sl "$(digest status-list)" \
+  --argjson wstack "$wstack" --arg lr "$(if $wstack; then digest log-redact; fi)" --arg sdjwt "$(if $wstack; then printf '%s' "$OCM_SDJWT_IMAGE"; fi)" \
   '{commit: $commit, tree: $tree, kubernetes: $kubernetes, kind_node_image: $node, trustDomain: $td, docker: $docker, docker_memory_bytes: ($docker_mem | tonumber? // $docker_mem),
-    wallet_lane: $lane, served_id: $served, outcome_id: $outcome, route_client: $route, verifier_issuer: $vs_issuer,
+    wallet_lane: $lane, wstack: $wstack, wstack_images: (if $wstack then {"log-redact": $lr, "sd-jwt-service": $sdjwt} else null end), served_id: $served, outcome_id: $outcome, route_client: $route, verifier_issuer: $vs_issuer,
     credential_jti: $jti, other_credential_jti: $other, wallet_key_thumbprint: $jkt,
     images: {"verification-service": $vs, "status-list": $sl}, slice_images: "install-token-path/environment.json"}' > "$out/environment.json"
 completed=true   # finish writes 9a, the result line and the verdict

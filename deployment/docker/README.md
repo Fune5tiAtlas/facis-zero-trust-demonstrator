@@ -37,6 +37,10 @@ shared dependencies are raised to this repository's versions, CGO off. The one d
 cgo, the SQLite driver of the TPM endorsement-key database, is never opened here (`verifyEkCert` is
 off) and builds as a stub.
 
+`log-redact/` builds `cmd/log-redact`, a static binary on `scratch` under user 65532. The wallet
+chart copies it into the signer's pod and runs the signer under it, so that the presentations the
+signer prints never reach its log ([OCM wallet chart](../helm/ocm-wallet/README.md#presentation-verification)).
+
 `trace-echo/` builds the observability proof's instrumented echo (`tools/trace-echo`), which is never
 part of a zone; it is built, scanned and signed with the others.
 

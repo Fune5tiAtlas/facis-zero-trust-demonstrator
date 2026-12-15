@@ -85,7 +85,9 @@ keys, digests, claims and expectations as the committed one; only the ECDSA sign
 differ. The scalars are in the source, so these keys are public knowledge: the fixture issuer must
 never appear in a deployed trust set, and `cmd/sdjwt-fixture`'s test fails when this tree and the
 generator drift apart. `cmd/sdjwt-fixture` also takes `--status-uri`, `--audience` and `--nonce`,
-which a proof uses to bind the same cases to the list server and challenge it runs with.
+which a proof uses to bind the same cases to the list server and challenge it runs with, and
+`--header-jwk`, which writes the issuer's public key beside the kid in the status lists' header (for
+the W-Stack's sd-jwt-service, which takes the key from there; the cases are unchanged).
 
 ```
 go run ./cmd/sdjwt-fixture issue --holder-jwk FILE --role ROLE --status-uri URI --out FILE
@@ -93,8 +95,9 @@ go run ./cmd/sdjwt-fixture issue --holder-jwk FILE --role ROLE --status-uri URI 
 
 `issue` signs one credential with the same fixture issuer, bound to a public key it is given (a
 wallet's, read from its DID document; a JWK with a private member is refused), for a proof that
-presents with a real holder key. The rule above holds for it too: a credential it writes is
-trusted only where the fixture issuer is, which is never a deployed trust set.
+presents with a real holder key; with `--header-jwk` its header also carries the issuer's public
+key beside the kid. The rule above holds for it too: a credential it writes is trusted only where
+the fixture issuer is, which is never a deployed trust set.
 
 ## What they are not
 
