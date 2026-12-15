@@ -21,7 +21,7 @@ equal to the context, a zone file outside the repository (the local copy goes un
 `cni.derogation: calico-ambient`. It also refuses to start while a pod, Service, ServiceAccount or
 NetworkPolicy named `proof-*` or labelled `ztd.facis.io/proof=ambient-mesh` exists in the plane
 namespaces (an earlier run's, still terminating, or someone else's), while a ServiceAccount
-`pdp-adapter` exists in the data plane (the client stand-in needs that name, below), and when any of
+`ztd-policy-evaluator` exists in the data plane (the client stand-in needs that name, below), and when any of
 these reads fails: a failed read is a refusal, never "nothing there". The stand-ins are then created
 with `kubectl create`, never applied, so an object of the same name that appears after those checks
 fails the run instead of being adopted, and the cleanup by the run's nonce never deletes it.
@@ -39,7 +39,7 @@ throwaway namespace when it created it:
 | `proof-tsa` | management plane | HTTP server with a readiness probe, labelled as `tsa-policy-engine` (the destination of the allow-matrix lane `pdp-adapter-to-tsa`) |
 | `proof-otel-collector` | management plane | two HTTP servers in one pod with readiness probes, on 4317 (a port of the lane `workloads-to-otel-collector`) and on 8080 (a port outside it), labelled as `otel-collector` |
 | `proof-data-target` | data plane | HTTP server with a readiness probe |
-| `proof-pdp-adapter` | data plane | client labelled as `pdp-adapter`, under the ServiceAccount `pdp-adapter` (the source of that lane: its mesh rule `allow-pdp-adapter-to-tsa` admits the principal `<trust domain>/ns/<data>/sa/pdp-adapter` only) |
+| `proof-pdp-adapter` | data plane | client labelled as `ztd-policy-evaluator`, under the ServiceAccount `ztd-policy-evaluator` (the source of that lane: its mesh rule `allow-pdp-adapter-to-tsa` admits the principal `<trust domain>/ns/<data>/sa/ztd-policy-evaluator` only) |
 | `proof-data-plain` | data plane | enrolled client without a matrix label |
 | `proof-outsider` | `ztd-proof-plain` | client in a throwaway namespace outside the mesh and the planes, created and deleted by the run |
 | `proof-plain-lane` | management plane | a NetworkPolicy, not a pod: ingress from `ztd-proof-plain` to `proof-tsa` on 8080 only, so that check 5's plaintext call meets an open network lane |
@@ -66,7 +66,7 @@ The run stops at the first check that fails.
    enrols them and that every refusal of check 10 hangs on; `istioctl ztunnel-config workloads`
    lists every enrolled stand-in with protocol `HBONE`, and the outside stand-in without it.
 4. **Identity**: the call over the allow-matrix lane succeeds, and ztunnel's access log records it
-   between `spiffe://<zone.trustDomain>/ns/<data>/sa/pdp-adapter` and
+   between `spiffe://<zone.trustDomain>/ns/<data>/sa/ztd-policy-evaluator` and
    `spiffe://<zone.trustDomain>/ns/<management>/sa/proof-tsa`: identities that istiod's CA issued in
    the zone's trust domain. `istioctl ztunnel-config certificates` must hold both.
 5. **STRICT**: the mesh-wide `PeerAuthentication` in the mesh root namespace (`zone-policy`'s

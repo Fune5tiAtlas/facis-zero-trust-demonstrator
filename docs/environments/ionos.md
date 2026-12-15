@@ -356,7 +356,7 @@ ZONE_VALUES=.dev/ionos.local.yaml KUBE_CONTEXT=<ionos-context> ZTD_CONFIRM_CLUST
 
 It checks the control plane on every node, the stand-ins' probes under the default deny, their
 enrolment by ztunnel, an allowed call between istiod-issued identities in `ionos.trust.invalid` (the
-client stand-in under the ServiceAccount `pdp-adapter` that the mesh rule of the lane names), a
+client stand-in under the ServiceAccount `ztd-policy-evaluator` that the mesh rule of the lane names), a
 plaintext call to that lane's destination refused by the mesh while the allowed call succeeds, lanes
 outside the allow matrix refused, the mesh's default-deny refusal among them with its line in
 ztunnel's log (where the ambient path's denials are read), a port outside a lane that names ports

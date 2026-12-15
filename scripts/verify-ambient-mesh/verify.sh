@@ -12,8 +12,8 @@
 #                     in-the-mesh refusal of check 10 hangs on); ztunnel lists every enrolled
 #                     stand-in with protocol HBONE, and the outside stand-in without it
 #   4 identity        an allowed call (the allow-matrix lane pdp-adapter-to-tsa, whose mesh rule
-#                     allow-pdp-adapter-to-tsa admits the principal <trust domain>/ns/<data>/sa/pdp-adapter
-#                     only: the client stand-in runs under the ServiceAccount pdp-adapter) succeeds, and
+#                     allow-pdp-adapter-to-tsa admits the principal <trust domain>/ns/<data>/sa/ztd-policy-evaluator
+#                     only: the client stand-in runs under the ServiceAccount ztd-policy-evaluator) succeeds, and
 #                     ztunnel's access log shows it over HBONE between the two stand-ins' istiod-issued
 #                     identities, spiffe://<zone.trustDomain>/ns/<namespace>/sa/<service account>
 #   5 STRICT          the mesh-wide PeerAuthentication in the mesh root namespace sets mTLS mode
@@ -71,7 +71,7 @@
 # those are removed on exit; the run refuses to start while a pod, Service, ServiceAccount or
 # NetworkPolicy named proof-* or labelled ztd.facis.io/proof=ambient-mesh exists in the plane
 # namespaces (left by an earlier run still terminating, or someone else's), while a ServiceAccount
-# pdp-adapter exists in the data plane (the client stand-in of check 4 runs under that name), and when
+# ztd-policy-evaluator exists in the data plane (the client stand-in of check 4 runs under that name), and when
 # any of these reads fails. The stand-ins are created with kubectl create, never applied, so an object
 # of the same name is never adopted, and never removed on exit.
 # A passing run writes its dated record to docs/evidences/ambient-mesh-demonstrator/<UTC date>.md in
@@ -184,14 +184,14 @@ for ns in "$MGMT" "$DATA"; do
   [ -z "$left" ] || refuse "$ns holds objects of the proof's names or label (an earlier run's, still terminating, or someone else's): $(sort -u <<<"$left" | paste -sd' '); remove them, then rerun"
 done
 # The client stand-in of the lane pdp-adapter-to-tsa runs under the ServiceAccount the mesh rule names,
-# pdp-adapter (allow-pdp-adapter-to-tsa admits that principal only), which is not a proof-* name. The
+# ztd-policy-evaluator (allow-pdp-adapter-to-tsa admits that principal only), which is not a proof-* name. The
 # run refuses to start while one exists (the component's own, or someone else's), and a failed read
 # is a refusal too, never "none". It then creates its ServiceAccounts (and every other stand-in) with
 # kubectl create, which fails on an object that already exists instead of adopting it: one that
 # appears after this check stops the run and never gets the run's label, so the cleanup, which deletes
 # by that label, removes only what this run created.
-k8s_sa=$(kget "the ServiceAccount pdp-adapter in $DATA" -n "$DATA" serviceaccount pdp-adapter --ignore-not-found) || exit 125
-[ -z "$k8s_sa" ] || refuse "$DATA holds a ServiceAccount pdp-adapter (the pdp-adapter component's, or an earlier run's still terminating): the proof's client stand-in needs that name for the mesh rule allow-pdp-adapter-to-tsa and never takes over an existing one; run the proof before the component is installed, or remove it, then rerun"
+k8s_sa=$(kget "the ServiceAccount ztd-policy-evaluator in $DATA" -n "$DATA" serviceaccount ztd-policy-evaluator --ignore-not-found) || exit 125
+[ -z "$k8s_sa" ] || refuse "$DATA holds a ServiceAccount ztd-policy-evaluator (the guard chart's policy evaluator's, or an earlier run's still terminating): the proof's client stand-in needs that name for the mesh rule allow-pdp-adapter-to-tsa and never takes over an existing one; run the proof before the component is installed, or remove it, then rerun"
 
 # Stand-in images, pinned by digest; nothing here is consumed by the cluster's workloads.
 AGNHOST=registry.k8s.io/e2e-test-images/agnhost:2.53@sha256:99c6b4bb4a1e1df3f0b3752168c89358794d02258ebebc26bf21c29399011a85
@@ -374,14 +374,14 @@ YAML
   server_pod "$MGMT" proof-tsa tsa-policy-engine
   collector_pod "$MGMT" proof-otel-collector
   server_pod "$DATA" proof-data-target proof-data-target
-  client_pod "$DATA" proof-pdp-adapter ', app.kubernetes.io/name: pdp-adapter' pdp-adapter
+  client_pod "$DATA" proof-pdp-adapter ', app.kubernetes.io/name: ztd-policy-evaluator' ztd-policy-evaluator
   client_pod "$DATA" proof-data-plain ''
   client_pod "$PLAIN" proof-outsider ''
   plain_lane "$MGMT" proof-tsa "$PLAIN"
 } >"$work/standins.yaml"
 # The ServiceAccounts first: a pod is refused while its ServiceAccount does not exist yet. Created, never
 # applied: kubectl create fails on an object that exists already (AlreadyExists), so the run adopts
-# nothing, neither the ServiceAccount pdp-adapter nor a proof-* object, and the cleanup by the run's
+# nothing, neither the ServiceAccount ztd-policy-evaluator nor a proof-* object, and the cleanup by the run's
 # label removes only what this run created.
 python3 - "$work/standins.yaml" "$work/accounts.yaml" "$work/workloads.yaml" <<'PY'
 import sys, yaml
@@ -420,8 +420,8 @@ got=$(protocol "$PLAIN" proof-outsider); [ "$got" != HBONE ]; check $? "$PLAIN/p
 say '' '## 4. An allowed call, over mTLS with istiod-issued identities' ''
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$DATA" proof-pdp-adapter "http://proof-tsa.$MGMT.svc:8080/hostname")
-[ "$r" = 200 ]; check $? "pdp-adapter -> tsa-policy-engine (the allow-matrix lane pdp-adapter-to-tsa): allowed" "-> $r"
-src="spiffe://$TD/ns/$DATA/sa/pdp-adapter"; dst="spiffe://$TD/ns/$MGMT/sa/proof-tsa"
+[ "$r" = 200 ]; check $? "ztd-policy-evaluator -> tsa-policy-engine (the allow-matrix lane pdp-adapter-to-tsa): allowed" "-> $r"
+src="spiffe://$TD/ns/$DATA/sa/ztd-policy-evaluator"; dst="spiffe://$TD/ns/$MGMT/sa/proof-tsa"
 line=
 for _ in 1 2 3 4 5 6; do
   line=$(k -n "$MESH_NS" logs -l app=ztunnel --since-time="$since" --tail=-1 --max-log-requests=20 2>/dev/null \
@@ -431,7 +431,7 @@ done
 [ -n "$line" ]; check $? "ztunnel's access log shows the call between $src and $dst (istiod's CA, the zone's trust domain)" "${line:0:400}"
 istioctl --context "$CONTEXT" ztunnel-config certificates -o json >"$work/certs.json" 2>/dev/null
 grep -qF "$src" "$work/certs.json" && grep -qF "$dst" "$work/certs.json"
-check $? "ztunnel holds a certificate for each of the two identities" "$(grep -oE "spiffe://$TD/ns/[a-z0-9-]+/sa/(proof-[a-z-]+|pdp-adapter)" "$work/certs.json" | sort -u | paste -sd' ')"
+check $? "ztunnel holds a certificate for each of the two identities" "$(grep -oE "spiffe://$TD/ns/[a-z0-9-]+/sa/(proof-[a-z-]+|ztd-policy-evaluator)" "$work/certs.json" | sort -u | paste -sd' ')"
 
 # ztunnel_line <since> <grep -F pattern>...: the last line of ztunnel's log since then holding every
 # pattern, waiting up to 30 s for it; empty when there is none.
@@ -458,7 +458,7 @@ other=$(tr ' ' '\n' <<<"$modes" | grep -vx STRICT)
 [ $rc -eq 0 ] && [ -n "$modes" ] && [ -z "$other" ]
 check $? "the mesh-wide PeerAuthentication in $MESH_NS (zone-policy's default) sets mTLS mode STRICT, and no PeerAuthentication there sets another" "mtls.mode: ${modes:-none found}"
 r=$(call "$DATA" proof-pdp-adapter "http://proof-tsa.$MGMT.svc:8080/hostname")
-[ "$r" = 200 ]; check $? "control: pdp-adapter -> tsa-policy-engine over the allow-matrix lane pdp-adapter-to-tsa, as in check 4: allowed" "-> $r"
+[ "$r" = 200 ]; check $? "control: ztd-policy-evaluator -> tsa-policy-engine over the allow-matrix lane pdp-adapter-to-tsa, as in check 4: allowed" "-> $r"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 r=$(call "$PLAIN" proof-outsider "http://proof-tsa.$MGMT.svc:8080/hostname")
 [[ "$r" == failed* ]] && [ "$r" != "failed(28)" ]
