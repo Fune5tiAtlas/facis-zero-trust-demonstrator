@@ -67,10 +67,10 @@ scripts/install-zone/install.sh install
 | `STEP_TIMEOUT` | `10m` | the timeout of each release |
 | `RENDER_DIR` | unset | with `render`, write each release's manifest there, and the values it was rendered with (`<release>.values.yaml`) |
 | `INSTALL_ZONE_CACHE` | `~/.cache/ztd-install-zone` | where the pinned charts and the built OpenBao dependency are kept |
-| `ADMISSION_POLICY_TIMEOUT` | `300` | with `admission.policy.managedBy: argocd`, how long each wait for Argo CD's policy (constraint CRDs, then enforced constraints) lasts before the installer stops |
-| `ADMISSION_ADOPT` | unset | `1` lets release `gatekeeper` adopt the objects of `scripts/admission/install.sh`; without it the installer refuses, before anything, a zone that still has them |
 | `TELEMETRY_ZONES` | unset | demonstrator role: `<zone>=<context>[,...]`, the zones whose client certificate `telemetry-client-certs` copies |
 | `TELEMETRY_ZONE_MGMT_NAMESPACE` | `ztd-mgmt` | demonstrator role: the zones' management namespace for that copy |
+| `ADMISSION_POLICY_TIMEOUT` | `300` | with `admission.policy.managedBy: argocd`, how long each wait for Argo CD's policy (constraint CRDs, then enforced constraints) lasts before the installer stops |
+| `ADMISSION_ADOPT` | unset | `1` lets release `gatekeeper` adopt the objects of `scripts/admission/install.sh`; without it the installer refuses, before anything, a zone that still has them |
 
 - **`install`** first renders all the role's releases (or the named ones) with their zone facts, so
   a missing fact or a failed coupling (below) stops the run before anything is installed, and prints
@@ -91,10 +91,9 @@ scripts/install-zone/install.sh install
 - Every command first checks that the zone file exists, and stops with `zone file not found:
   <path>` and a non-zero exit when it does not. `help` (or `-h`, `--help`) prints the usage and
   exits 0; any other word prints the usage and `unknown command '<word>'` on stderr and exits 2.
-- **`uninstall`** removes the releases in reverse order (`gatekeeper` when the zone opts in,
-  `otel-gateway`, `otel-node`, `ztd-openbao`, `zone-policy`, `istio-cni`, `istiod`, `istio-base`,
-  `spire`, `spire-crds`, then the umbrella, which takes the namespaces, the OpenBao volume and its
-  bootstrap Secret with it) and
+- **`uninstall`** removes the releases in reverse order (`gatekeeper` when the zone opts in, `otel-gateway`, `otel-node`, `ztd-openbao`, `zone-policy`, `istio-cni`,
+  `istiod`, `istio-base`, `spire`, `spire-crds`, then the umbrella, which takes the namespaces, the
+  OpenBao volume and its bootstrap Secret with it) and
   removes the CRDs each release owned, including the ones Istio's `base` chart marks to be kept by
   Helm. Delete the workloads in the plane namespaces first: a pod that still mounts the SPIFFE CSI
   volume when the driver goes holds its namespace in `Terminating`.

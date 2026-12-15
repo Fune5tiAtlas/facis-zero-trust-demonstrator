@@ -39,7 +39,7 @@ kubeconfig*
 .tools/
 /scripts/verify-tspa-api/bodies/
 
-# The connector binary a local "go build ./services/connector" leaves behind
+# the connector binary built in place by go build
 /services/connector/connector
 
 # Python bytecode from the scripts
