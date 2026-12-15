@@ -131,9 +131,10 @@ replaces every output line carrying a JWS protected header (base64url of a JSON 
 member such as `alg`, wherever it starts, glued to other characters or not: a compact JWS whole or
 cut short, or the `protected` member of one in JSON), or one base64-encoded again (either alphabet,
 up to twice, a run cut short included), with `[log-redact: a line carrying a JWS was removed]`. A
-line whose search would read more than 64 JSON objects is replaced too, so that no line holds the
-signer's output up while it is judged. Only such lines are replaced: a line without
-a JWS passes as it is. Its image is the demonstrator's own, built and signed with the release
+JOSE member is a JOSE name followed by its colon after a `{`, the name written plainly, with JSON
+escapes (`\u0061lg`) or in another case (`ALG`); the object around it is not read, so a header of
+any length or depth, cut short or not valid JSON after the name, counts. Each line is judged in time
+linear in its length. Only such lines are replaced: a line without a JWS passes as it is. Its image is the demonstrator's own, built and signed with the release
 (`deployment/docker/log-redact`); `images.logRedact.digest` is the digest the release lists for it.
 The sd-jwt-service logs counts and its error messages, not the presentation, and runs without the
 redactor. The plain signer does not act on SIGTERM; it is killed at the end of the pod's grace

@@ -118,8 +118,9 @@ depend on the W-Stack: with the signer down every presentation the policy verifi
 
 The signer prints every presentation it verifies; the wallet chart runs it under the log redactor
 (`cmd/log-redact`), which drops every line holding a JWS protected header (a JSON object with a
-JOSE member such as `alg`), as it is or base64-encoded again up to twice, wherever it starts in
-the line. A line that holds a presentation's claims without its header (the signer printing the
+JOSE member such as `alg`, its name written plainly, with JSON escapes such as `\u0061lg` or in
+another case; the object of any length or depth, cut short or not valid JSON after the name), as it is or
+base64-encoded again up to twice, wherever it starts in the line. A line that holds a presentation's claims without its header (the signer printing the
 decoded payload, or base64 wrapped over several lines past the first) would pass. The sd-jwt-service logs counts and its
 error messages, not the presentation. The signer's port also serves signing with the wallet's key:
 it is declared as plain TCP (`appProtocol: tcp`, for the publisher's Host header), so the signer's
@@ -198,8 +199,10 @@ table at start.
 
 **W-Stack.** `--wstack-url` (an `http` or `https` URL with a host and no user, query, fragment or
 dot segment;
-empty or null, the default, asks no W-Stack; the chart refuses any other value that is not such a
-URL, `false` or `0` included, and a `wstack` that is not a map) and `--wstack-timeout` (100ms to 8s, default 2s); the chart's
+empty, the default, asks no W-Stack; the chart refuses any other value that is not such a
+URL, `false` or `0` included, a `wstack` that is not a map, and a null `wstack` or `wstack.url`,
+which Helm drops and which would turn off a URL a lower values file set) and `--wstack-timeout`
+(100ms to 8s, default 2s); the chart's
 `wstack.url` and `wstack.timeout`. Redirects are not followed. The verification service's own
 egress to the signer, and the wallet release's `presentationVerify.callers` entry that admits it,
 are needed as well.

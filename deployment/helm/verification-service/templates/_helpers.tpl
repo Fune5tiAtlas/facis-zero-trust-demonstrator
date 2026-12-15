@@ -18,14 +18,20 @@ spiffe://{{ .Values.mesh.trustDomain }}/ns/{{ .Release.Namespace }}/sa/{{ .Value
 
 {{/* Fail early on values the service cannot run with. */}}
 {{- define "verification-service.validate" -}}
-{{- if not (or (kindIs "invalid" .Values.wstack) (kindIs "map" .Values.wstack)) -}}
-{{- fail "wstack must be a map (url, timeout): any other value would leave the W-Stack check off unseen" -}}
+{{- /* A null wstack or wstack.url reaches the template as a missing key (Helm drops a key set to
+   null), which would turn off a check a lower values file turned on; the chart's defaults give
+   both keys, so a missing one was set to null. */ -}}
+{{- if not (kindIs "map" .Values.wstack) -}}
+{{- fail "wstack must be a map (url, timeout): any other value, null included, would leave the W-Stack check off unseen" -}}
 {{- end -}}
-{{- $w := .Values.wstack | default dict -}}
-{{- /* Off only when empty or null: any other value (false, 0) is a URL to check, not a way to turn
-   the W-Stack check off unseen. */ -}}
+{{- $w := .Values.wstack -}}
+{{- if not (hasKey $w "url") -}}
+{{- fail "wstack.url must be set: the signer's base URL, or \"\" to leave the W-Stack check off; null would turn it off unseen" -}}
+{{- end -}}
+{{- /* Off only when empty: any other value (false, 0) is a URL to check, not a way to turn the
+   W-Stack check off unseen. */ -}}
 {{- $url := $w.url -}}
-{{- if not (or (kindIs "invalid" $url) (and (kindIs "string" $url) (eq $url ""))) -}}
+{{- if not (and (kindIs "string" $url) (eq $url "")) -}}
 {{- if not (and (kindIs "string" $url) (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" $url)) -}}
 {{- fail "wstack.url must be the signer's base URL, http(s)://host[:port], or empty to leave the W-Stack check off" -}}
 {{- end -}}

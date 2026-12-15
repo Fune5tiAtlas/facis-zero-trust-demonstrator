@@ -52,9 +52,9 @@ var encoded = regexp.MustCompile(`[A-Za-z0-9+/_-]{16,}={0,2}`)
 // holdsJWS says whether b holds a JWS protected header (base64url of a JSON object with a JOSE member):
 // a compact JWS whole or cut short, or the "protected" member of one in JSON. Or such a header
 // base64-encoded again, up to depth times, from any of the four alignments of a run.
-func holdsJWS(b []byte, depth int, sc *scan) bool {
+func holdsJWS(b []byte, depth int) bool {
 	for _, r := range b64run.FindAll(b, -1) {
-		if holdsHeader(r, sc) {
+		if holdsHeader(r) {
 			return true
 		}
 	}
@@ -63,7 +63,7 @@ func holdsJWS(b []byte, depth int, sc *scan) bool {
 	}
 	for _, r := range encoded.FindAll(b, -1) {
 		for shift := 0; shift < 4; shift++ {
-			if holdsJWS(decode(r[shift:]), depth-1, sc) {
+			if holdsJWS(decode(r[shift:]), depth-1) {
 				return true
 			}
 		}
@@ -71,83 +71,89 @@ func holdsJWS(b []byte, depth int, sc *scan) bool {
 	return false
 }
 
-// The longest protected header read, x5c chains included.
-const maxHeader = 64 << 10
-
-// scan is what one line's search has done. Past maxNames JOSE member names, or maxReads objects
-// read, the line is taken to hold a header: a line built to hold many cannot hold up the program's
-// output while it is judged.
-type scan struct{ names, reads int }
-
-const (
-	maxNames = 64
-	maxReads = 64
-)
-
 // The members a JWS protected header has: "alg" always, and these beside it.
-var joseNames = [][]byte{[]byte(`"alg"`), []byte(`"typ"`), []byte(`"kid"`), []byte(`"cty"`), []byte(`"jwk"`), []byte(`"x5c"`), []byte(`"crit"`)}
+var joseNames = []string{"alg", "typ", "kid", "cty", "jwk", "x5c", "crit"}
+
+// maxNameToken is the longest JSON string that can read as a JOSE member name: "crit" with each
+// letter written as a \u escape, between its quotes.
+const maxNameToken = 2 + 4*6
+
+// joseName reads the JSON string at the start of b (b[0] is its opening quote) and says whether it is
+// a JOSE member name, written plainly ("alg"), with escapes ("\u0061lg") or in another case ("ALG",
+// "\u212Aid"): a JSON reader takes the escaped name for the name itself, and Go's matches member
+// names to fields without regard to case. It also returns the string's length.
+func joseName(b []byte) (int, bool) {
+	end := -1
+	for j := 1; j < len(b) && j < maxNameToken; j++ {
+		if b[j] == '\\' {
+			j++
+			continue
+		}
+		if b[j] == '"' {
+			end = j
+			break
+		}
+	}
+	if end < 0 {
+		return 0, false
+	}
+	var name string
+	if bytes.IndexByte(b[1:end], '\\') < 0 {
+		name = string(b[1:end])
+	} else if json.Unmarshal(b[:end+1], &name) != nil {
+		return 0, false
+	}
+	for _, jose := range joseNames {
+		if strings.EqualFold(name, jose) {
+			return end + 1, true
+		}
+	}
+	return 0, false
+}
 
 // holdsHeader says whether a run holds a protected header, wherever it starts: the run is decoded
 // from each of its four alignments, so that a header glued to what comes before it decodes too.
-func holdsHeader(r []byte, sc *scan) bool {
+func holdsHeader(r []byte) bool {
 	for shift := 0; shift < 4 && shift < len(r); shift++ {
 		s := r[shift:]
 		if len(s)%4 == 1 {
 			s = s[:len(s)-1]
 		}
 		decoded, err := base64.RawURLEncoding.DecodeString(string(s))
-		if err == nil && headerIn(decoded, sc) {
+		if err == nil && headerIn(decoded) {
 			return true
 		}
 	}
 	return false
 }
 
-// headerIn says whether b holds a JSON object with a JOSE header member: each such member name is
-// looked up, and the object around it read (up to maxHeader) from one of the eight { before it. An
-// object that is cut short at the end of b, valid so far and with "alg" in it, counts: a header on
-// the first line of base64 wrapped over several.
-func headerIn(b []byte, sc *scan) bool {
-	for _, name := range joseNames {
-		for from := 0; ; {
-			i := bytes.Index(b[from:], name)
-			if i < 0 {
-				break
-			}
-			if sc.names++; sc.names > maxNames {
-				return true
-			}
-			at := from + i
-			end := at
-			for tries := 0; tries < 8; tries++ {
-				open := bytes.LastIndexByte(b[:end], '{')
-				if open < 0 {
-					break
-				}
-				if sc.reads++; sc.reads > maxReads {
-					return true
-				}
-				var header map[string]json.RawMessage
-				err := json.NewDecoder(bytes.NewReader(b[open:min(len(b), open+maxHeader)])).Decode(&header)
-				if (err == nil && isJOSE(header)) || (errors.Is(err, io.ErrUnexpectedEOF) && bytes.Contains(b[open:], []byte(`"alg":`))) {
-					return true
-				}
-				end = open
-			}
-			from = at + 1
-		}
+// headerIn says whether b holds a JOSE member of a JSON object: a JSON string that reads as a JOSE
+// member name, plainly or with escapes, followed by its colon, after a {. The object around it is
+// not read: a header cut short (a header on the first line of base64 wrapped over several),
+// however long (x5c chains), however deep, or not valid JSON after the name, still counts. Each "
+// is tried as a string's start, so that no misreading of what comes before a name hides it. One
+// pass over b.
+func headerIn(b []byte) bool {
+	first := bytes.IndexByte(b, '{')
+	if first < 0 {
+		return false
 	}
-	return false
-}
-
-// isJOSE says whether a JSON object has one of the JOSE header's members.
-func isJOSE(header map[string]json.RawMessage) bool {
-	for _, name := range joseNames {
-		if _, ok := header[strings.Trim(string(name), `"`)]; ok {
+	for from := first + 1; ; {
+		i := bytes.IndexByte(b[from:], '"')
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		from = at + 1
+		n, ok := joseName(b[at:])
+		if !ok {
+			continue
+		}
+		rest := bytes.TrimLeft(b[at+n:], " \t\r\n")
+		if len(rest) > 0 && rest[0] == ':' {
 			return true
 		}
 	}
-	return false
 }
 
 // decode reads run in either base64 alphabet, or both mixed, padded or not, up to its last whole
@@ -275,7 +281,7 @@ func Redact(r io.Reader, w io.Writer) error {
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if holdsJWS(line, 2, &scan{}) {
+			if holdsJWS(line, 2) {
 				nl := ""
 				if line[len(line)-1] == '\n' {
 					nl = "\n"

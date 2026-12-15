@@ -67,6 +67,22 @@ func TestRedactAnyHeader(t *testing.T) {
 		"wrapped base64, first line":                base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"alg":"ES256","kid":"k1"}`)))[:76],
 		"wrapped base64, first line, a long header": base64.StdEncoding.EncodeToString([]byte(jwsWith(`{"alg":"ES256","typ":"vc+sd-jwt","kid":"did:web:issuer.example.com#key-1"}`)))[:76],
 		"base64 glued to a word":                    "vp_" + base64.StdEncoding.EncodeToString([]byte("x"+jwsWith(`{"alg":"ES256"}`))),
+		// A JSON reader takes an escaped member name for the name itself.
+		"an escaped member name":                 jwsWith(`{"\u0061lg":"ES256"}`),
+		"an escaped member name, upper-case hex": jwsWith(`{"al\u0067":"ES256"}`),
+		"every name escaped, no alg":             jwsWith(`{"\u0063\u0072\u0069\u0074":["b64"],"\u006b\u0069\u0064":"k1"}`),
+		"an escaped name, base64 twice":          base64.StdEncoding.EncodeToString([]byte(base64.StdEncoding.EncodeToString([]byte(jwsWith(`{"\u0061\u006C\u0067":"ES256"}`))))),
+		"an escaped name, cut short":             base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"\u0061lg":"ES256","kid":"did:web:issuer.example.com#key-1"}`)))[:76],
+		"a space before the colon, cut short":    base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"alg" : "ES256","kid":"did:web:issuer.example.com#key-1"}`)))[:76],
+		// Not read as an object: past any length, depth or strictness.
+		"alg past 64 KiB of x5c":         jwsWith(`{"x5c":["` + strings.Repeat("A", 70<<10) + `"],"alg":"ES256"}`),
+		"alg after eight { in a string":  jwsWith(`{"x":"{{{{{{{{","alg":"ES256"}`),
+		"alg after eight objects":        jwsWith(`{"a":{},"b":{},"c":{},"d":{},"e":{},"f":{},"g":{},"h":{},"alg":"ES256"}`),
+		"a trailing comma":               jwsWith(`{"alg":"ES256",}`),
+		"a value no strict reader takes": jwsWith(`{"alg":"ES256","kid":x}`),
+		"kid cut short, no alg":          base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"kid":"did:web:issuer.example.com#key-1","alg":"ES256"}`)))[:76],
+		"a name in upper case":           jwsWith(`{"ALG":"ES256"}`),
+		"a name with the Kelvin sign":    jwsWith(`{"\u212Aid":"k1","x":"y"}`),
 	} {
 		var out bytes.Buffer
 		if err := Redact(strings.NewReader(line+"\n"), &out); err != nil {
@@ -82,6 +98,10 @@ func TestRedactAnyHeader(t *testing.T) {
 		"no JOSE member: " + b64([]byte(`{"nonce":"n"}`)) + "." + payload + ".c2ln",
 		"an empty object: connect e30.example.com ok",
 		"not an object: " + b64([]byte(`["alg"]`)) + "." + payload + ".c2ln",
+		"an escaped name that is no JOSE member: " + b64([]byte(`{"\u0061bc":"x"}`)) + "." + payload + ".c2ln",
+		"cut short, alg only as a value: " + base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"nonce":"alg","kid2":"did:web:issuer.example.com#key-1","x":"y"}`)))[:76],
+		"a name before any {: " + b64([]byte(`"alg": {"x":1}`)) + "." + payload + ".c2ln",
+		"a JOSE name inside a longer one: " + b64([]byte(`{"algo":"x","xkid":"y","a lg":1}`)) + "." + payload + ".c2ln",
 	} {
 		var out bytes.Buffer
 		if err := Redact(strings.NewReader(line+"\n"), &out); err != nil {
@@ -93,20 +113,16 @@ func TestRedactAnyHeader(t *testing.T) {
 	}
 }
 
-// A line built to make the search read many objects is dropped once past the budget, not judged at
-// length.
-func TestRedactReadBudget(t *testing.T) {
-	r := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(`{"a":`, 8) + `"x"` + strings.Repeat(`,"alg"`, 4)))
+// A line built to hold many JOSE names as values, and objects nested deep, is judged in one pass.
+func TestRedactManyNames(t *testing.T) {
+	r := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(`{"a":`, 4096) + `"x"` + strings.Repeat(`,"alg"`, 4096)))
 	line := strings.TrimSpace(strings.Repeat(r+" ", 4))
 	var out bytes.Buffer
 	if err := Redact(strings.NewReader(line+"\n"), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != Notice+"\n" {
-		t.Fatalf("got %q", out.String())
-	}
-	if sc := (&scan{}); holdsJWS([]byte(r), 0, sc) || sc.reads == 0 {
-		t.Fatalf("one such run alone: reads %d", sc.reads)
+	if out.String() != line+"\n" {
+		t.Fatalf("redacted: no name is a member")
 	}
 }
 
