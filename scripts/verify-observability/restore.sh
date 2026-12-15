@@ -220,14 +220,16 @@ recovery() {
 }
 # not_determined <state> <name> <why>: the proof cannot tell whether the switch in force is its own.
 # It leaves the configuration in force and keeps its status list and pair, which the gateway may be
-# probing; the run exits 125.
+# probing; the run exits 125. Order matters: a TERM may land between any two commands (the cleanup
+# only ignores it once it has started), so the objects are marked kept first, and the switch is
+# marked as not the proof's (which alone would let the cleanup delete them) only at the very end.
 not_determined() {
-  URL_SWITCHED=no
   PROBE_URL_LEFT=yes
   PROBE_OUTCOME="NOT DETERMINED: $3; configmap $NSM/$GW_CONFIG left in force$( [ "$1" = unreadable ] && echo " (it could not be read)"), with the proof's status list and pair; how to put \`$ORIG_URL\` back is in run.log"
   say "NOT DETERMINED: $3. The proof leaves configmap $NSM/$GW_CONFIG in force, and its status list with it. To restore the service once any other writer is done:"
   recovery "$1" "$2"
   say "  and remove the proof's objects (below)."
+  URL_SWITCHED=no
 }
 switch_probe_url() { # the gateway probes the proof's list from here on; no-op when it already does
   [ "$ORIG_URL" != "$PROBE_URL" ] || return 0
@@ -295,7 +297,8 @@ restore_probe_url() { # the configuration as found, only over the proof's own; t
   restart="kubectl --context $(q "$ZCTX") -n $(q "$NSM") delete pod -l $GW_PODS"
   case $state in
     original)
-      URL_SWITCHED=no
+      # URL_SWITCHED=no only once the outcome is known (and PROBE_URL_LEFT set where the restart
+      # failed), as in not_determined.
       if gw_restart >>"$LOG" 2>&1; then
         PROBE_OUTCOME="restored: \`$ORIG_URL\` again, configmap $NSM/$GW_CONFIG byte for byte as found ($how), gateway restarted"
         say "revocation probe: $ORIG_URL again (configmap $NSM/$GW_CONFIG byte for byte as found: $how; gateway restarted)"
@@ -304,7 +307,8 @@ restore_probe_url() { # the configuration as found, only over the proof's own; t
         PROBE_OUTCOME="NOT RESTARTED: configmap $NSM/$GW_CONFIG byte for byte as found (\`$ORIG_URL\`; $how), but the gateway's pods were not seen restarted and may still probe \`$PROBE_URL\`; delete them by hand"
         say "NOT RESTARTED: configmap $NSM/$GW_CONFIG is byte for byte as found ($ORIG_URL), but the gateway's pods were not seen restarted and may still probe $PROBE_URL. Restart them by hand:"
         say "  $restart"
-      fi;;
+      fi
+      URL_SWITCHED=no;;
     other)
       PROBE_URL_LEFT=yes
       PROBE_OUTCOME="NOT RESTORED: configmap $NSM/$GW_CONFIG holds a third configuration, neither the one found (\`$ORIG_URL\`) nor the proof's (\`$PROBE_URL\`): someone edited it during the run. Left untouched; kept as otel-gateway-relay.found-at-restore.yaml, and how to put \`$ORIG_URL\` back over it is in run.log"
