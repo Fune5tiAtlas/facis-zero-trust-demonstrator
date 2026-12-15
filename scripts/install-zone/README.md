@@ -393,11 +393,13 @@ entry, or else the pin. The script exits 1, naming the pod, its namespace, the c
 and the reason, while any proxy differs, when it finds no proxy at all, and whenever the zone file
 has a `namespaceProxyImages` entry: such a namespace never passes, because its image is not the pin
 and has to be rebuilt on the new release and re-pinned. It exits 0 only when every proxy is on its
-expected image and the zone file has no entry, and 2 on a usage error or a refused file; any other
-non-zero status means a tool failed.
+expected image and the zone file has no entry, and 2 on a usage error or a refused file. It exits 3
+when the check did not run to its end, which says nothing about the proxies: `kubectl`, `jq`,
+`python3` or another tool is missing or failed, one of the four lists was refused, partial or
+unreadable, or a PIPE, INT, QUIT, TERM or HUP signal or a closed stderr ended the script.
 
 For a pod whose proxy differs it prints the suggested command
-`kubectl --context '<context>' -n <namespace> rollout restart <kind>/<name>`, with the context
+`kubectl --context '<context>' -n '<namespace>' rollout restart '<kind>/<name>'`, with the context
 given as `KUBE_CONTEXT` written out, once per workload, on stdout and alone: the report, the notes
 and the verdict go to stderr, so `roll-proxies.sh 2>/dev/null` shows only the commands. It prints
 one only when the namespace carries the plane label and the injection label the umbrella sets
@@ -436,9 +438,12 @@ placeholder that gives only its length, such as `(invalid image, 214 chars)`, an
 as one of those four words, so a wrapped part of a row can begin with at most one cluster value, a
 single JSON-quoted token or a placeholder; every cluster value on it stands between the script's own
 fixed words, and none holds a space, so none can supply more than one word of a command. The
-commands on stdout print the names bare. Its embedded Python runs as `python3 -E`, so `PYTHONPATH`
-and the other `PYTHON*` variables are ignored, and the working directory is taken off the import
-path before the script's own imports; jq runs with `HOME` set to an empty temporary directory.
+commands on stdout give the context, the namespace and `<kind>/<name>` in single quotes, so that a
+zsh global alias of the same spelling does not expand when a line is pasted. Its embedded Python
+runs as `python3 -E`, so `PYTHONPATH` and the other `PYTHON*` variables are ignored, and the working
+directory is taken off the import path before the script's own imports; the lists go to jq as files
+in a temporary directory removed on exit and on a PIPE, INT, QUIT, TERM or HUP signal, and jq runs
+with `HOME` set to it.
 
 **A zone whose injector carries a hand patch is not covered.** Do not run this procedure as written
 on a zone whose `istio-sidecar-injector` ConfigMap was changed by hand: zone B, where such a patch
@@ -522,11 +527,11 @@ upgrade at once.
 
 ## Tools
 
-`bash` 3.2 or later (macOS's `/bin/bash` is the floor), `helm` (v4.3.0, the pipeline's),
-`kubectl`, `jq`, `curl`, `python3` with PyYAML, and `sha256sum` or `shasum`. No CI runner ships
-bash 3.2, so the floor is checked by hand: `render` with no release names, the path `install` takes
-first, is run once under a bash 3.2 binary (a Mac, or the `bash:3.2` container with the host's
-`helm` and the chart cache mounted), from the repository root:
+`bash` 3.2 or later (macOS's `/bin/bash` is the floor), `helm` (v4.3.0, the pipeline's), `kubectl`,
+`jq` (1.6 or later for `roll-proxies.sh`), `curl`, `python3` with PyYAML, and `sha256sum` or
+`shasum`. No CI runner ships bash 3.2, so the floor is checked by hand: `render` with no release
+names, the path `install` takes first, is run once under a bash 3.2 binary (a Mac, or the `bash:3.2`
+container with the host's `helm` and the chart cache mounted), from the repository root:
 
 ```bash
 docker run --rm -v "$PWD:/repo" -w /repo -v "$(command -v helm):/usr/local/bin/helm:ro" \
@@ -544,6 +549,11 @@ read-only, the chart cache mounted writable): exit 0, all eight releases rendere
 and one before it (2026-10-09) showed a zone copy with
 `mesh.revision: canary` exiting 1 naming the key with nothing rendered; the script before that fix
 stopped there with `want[@]: unbound variable` and still exited 0 having rendered nothing.
+
+`roll-proxies.sh` keeps to the same floor and to BSD tools. Its test, which needs no cluster and no
+`helm`, last ran under bash 3.2.57 on 2026-12-16, once in the `bash:3.2` container with `python3`,
+`py3-yaml` and `jq` added, and once with the FreeBSD-derived `sed`, `grep`, `sort`, `fold` and
+`mktemp` of Chimera Linux: all checks passed both times. It has not been run on a Mac.
 
 On a kind host, raise `fs.inotify.max_user_instances` to 512 first
 (`sudo sysctl -w fs.inotify.max_user_instances=512`): every kind node shares the host kernel, and

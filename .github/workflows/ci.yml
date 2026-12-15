@@ -1190,6 +1190,11 @@ jobs:
       # - a proxy on another image: exit 1, naming pod, namespace, container and image, with one
       #   suggested rollout restart per Deployment, StatefulSet or DaemonSet; every proxy on the
       #   pin: exit 0; no proxy at all: exit 1; a finished pod is not counted;
+      # - a missing, failing or silent tool, or one of the four lists refused, partial or unreadable:
+      #   exit 3, no command; a PIPE, INT, QUIT, TERM or HUP signal or a closed stderr: exit 3; no
+      #   file is left behind;
+      # - namespace labels, replica sets and zone entries above 128 KiB are still read;
+      # - every suggested command holds its context, namespace and kind/name in single quotes;
       # - no suggested command, with the reason, outside the plane namespaces with injection, in a
       #   system namespace, for a proxy that is not proxyv2, a bare, Job or terminating pod, a
       #   ReplicaSet that belongs to no Deployment, an OnDelete workload, an owner reference that
@@ -1201,7 +1206,9 @@ jobs:
       #   most one cluster value, a single JSON-quoted token or a placeholder, every cluster value
       #   on it stands between the script's own fixed words, and none holds a space, so none can
       #   supply more than one word of a command;
-      # - planted Python modules and jq files are never loaded; every run is bounded by timeout.
+      # - planted Python modules and jq files are never loaded; every run is bounded in time;
+      # - --help under a sed that refuses what macOS's refuses; no Bash 4 or GNU-only form (static)
+      #   in the script or the test.
       # PyYAML falls back to a pinned, hash-checked wheel (scripts/tools/requirements-ci.txt) when
       # the runner's Python lacks it.
       - name: Test the proxy restart script

@@ -2,8 +2,8 @@
 # The refusals, the verdicts and the suggested restarts of scripts/install-zone/roll-proxies.sh, with
 # no cluster: kubectl is a stub on PATH that answers the script's four lists (namespaces, pods,
 # replicasets, deployments,statefulsets,daemonsets) from files this test writes, logs every call,
-# and fails on any other call. Every run checks that the script made no other call, that a run
-# that reached the cluster made all four, and that stdout holds only suggested commands; a static
+# and fails on any other call. Every run checks that the script made no other call, that a run that
+# gave a verdict (exit 0 or 1) made all four, and that stdout holds only suggested commands; a static
 # check requires the script's lines that name kubectl or kc, comments aside, to equal a fixed list
 # byte for byte.
 #
@@ -12,11 +12,23 @@
 #     exit 0, with the whole exit-status sentence; a KUBE_CONTEXT with a space, ; ' $( or a
 #     newline, or starting with -: exit 2, and U+01C5, U+FF41 and U+0100 under en_US.UTF-8 (C.UTF-8
 #     where the host lacks it): exit 2; an accepted one is printed single-quoted in the command;
-#     no jq on PATH: "jq is required";
+#   - a suggested command holds the context, the namespace and <kind>/<name> in single quotes;
+#   - a tool that cannot do its part: exit 3, no command, no verdict: no jq on PATH; each of the
+#     four lists refused (exit 1 and 2), answered in part, or answered with no, a broken, a null or
+#     two documents; each single call of jq, python3, cat, mktemp and dirname made to fail; each
+#     single call of jq made to write nothing and exit 0;
+#   - a run whose stderr reader is gone, at once or before a PIPE, INT, QUIT, TERM or HUP during the
+#     last list: exit 3; one of those signals during the cleanup: the verdict stands; a TERM at the
+#     very start of the exit trap: exit 3; nothing is left in the temporary directory, which the
+#     script creates under TMPDIR;
+#   - sed refuses a } without a ; or a newline before it, as macOS's does, so --help runs under
+#     that rule; static: no Bash 4 form and no GNU-only option of a fixed list in this file or the
+#     script;
 #   - a Deployment whose pods' istio-validation runs another proxyv2 image, next to a Deployment
 #     without a proxy: exit 1, the pod, namespace, container and image named, and one suggested
 #     restart, for the first only; every proxy on the pin: exit 0, nothing suggested;
-#   - a replica set list larger than one command-line argument may be: still resolved;
+#   - a replica set list, namespace labels and zone file entries, each larger than one command-line
+#     argument may be (128 KiB on Linux): still read;
 #   - a StatefulSet's and a DaemonSet's pods on another image: both suggested; two pods of one
 #     StatefulSet: one suggestion; a DaemonSet with updateStrategy OnDelete: no command, the reason
 #     says to delete its pods;
@@ -46,13 +58,13 @@
 #     the fixed reason, no command, the raw kind never printed; OnDelete StatefulSets named
 #     <a…>.kubectl: the name quoted, and no line of stderr folded at 80 columns starts with a bare
 #     kubectl followed by a space or the end of the line;
-#     a pod list of {"items": null}: exit 5, jq's, a tool failure;
 #   - a valid 105-character pod name next to an image that holds a command, an image padded with
 #     blank-looking Unicode, an image with a space, one of 256 characters and one with a newline:
 #     each image a placeholder, an image of 255 characters printed; no stderr line holds kubectl
 #     as a word or "rollout restart", and stdout holds only the real suggestion;
 #   - no injected proxy, or only a proxyv2-mirror image: exit 1;
-#   - zone files refused (exit 2, no kubectl call): not a mapping (file, mesh, namespaceProxyImages),
+#   - zone files refused (exit 2, no kubectl call): not UTF-8, a date that does not exist, not a
+#     mapping (file, mesh, namespaceProxyImages),
 #     a namespace that is not a name or has 64 characters, an entry naming istio/proxyv2,
 #     docker.io/istio/proxyv2, index.docker.io/istio/proxyv2 or registry-1.docker.io/istio/proxyv2
 #     at another digest than the pin, an entry for a system namespace, mesh.mode ambient or none,
@@ -63,7 +75,8 @@
 #   - a json.py, yaml.py, sitecustomize.py or usercustomize.py planted in the working directory or
 #     on PYTHONPATH is never loaded; a .jq in HOME, and a .jq or jq/main.jq in the working directory,
 #     each hiding report lines, leave a failure unchanged;
-#   - every run of the script is bounded by timeout 120, so a hang fails its case.
+#   - every run of the script is killed after 120 seconds, so a hang fails its case, and leaves
+#     nothing in its temporary directory.
 #
 # Usage: scripts/install-zone/roll-proxies-test.sh     (needs jq and python3 with PyYAML)
 set -euo pipefail
@@ -77,9 +90,9 @@ old=docker.io/istio/proxyv2:1.0.0-test@sha256:0000000000000000000000000000000000
 runtime=ghcr.io/example/proxy-runtime@sha256:1111111111111111111111111111111111111111111111111111111111111111
 otherruntime=ghcr.io/example/proxy-runtime@sha256:2222222222222222222222222222222222222222222222222222222222222222
 
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-mkdir -p "$tmp/bin" "$tmp/jqhome"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/roll-proxies-test.XXXXXX")
+trap 'rm -rf "${tmp:?}"' EXIT
+mkdir -p "$tmp/bin" "$tmp/jqhome" "$tmp/work"
 fails=0
 fail() { printf 'FAIL: %s\n' "$*" >&2; fails=$((fails + 1)); }
 pass() { printf 'ok: %s\n' "$*"; }
@@ -94,9 +107,11 @@ refuse() { local ko=$1; shift; if "$@"; then fail "$ko"; fi; }
 # pods.json's StatefulSet and DaemonSet references and replicasets.json's Deployment references
 # name, each with its canonical uid (so a reference with another uid matches nothing), the update
 # strategy in strategy-<name> (RollingUpdate when there is none), and extra-controllers.json's
-# items. Any other call fails with exit 3.
+# items. answer-<resource>, when there is one, replaces the answer for that list, with the exit
+# status in status-<resource> (0 when there is none). Any other call fails with exit 3.
 cat >"$tmp/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
+export IN_STUB=1 # the failing tools of section 26 fail only for the script
 dir=$(cd "$(dirname "$0")/.." && pwd)
 jq() { HOME=$dir/jqhome command jq "$@"; }
 printf '%s\n' "$*" >>"$dir/calls.log"
@@ -105,6 +120,12 @@ canon='def canon($ns): if .uid then . else .uid = "uid-\(.kind)-\($ns)-\(.name)"
                 | if .metadata.ownerReferences then .metadata.ownerReferences |= map(canon($ns)) else . end) end'
 [ "$1" = --context ] || { echo "stub kubectl: no --context first" >&2; exit 3; }
 shift 2
+r=${2%%,*}
+if [ -f "$dir/answer-$r" ]; then
+  cat "$dir/answer-$r"
+  [ ! -f "$dir/status-$r" ] || { echo "stub kubectl: forbidden" >&2; exit "$(cat "$dir/status-$r")"; }
+  exit 0
+fi
 case "$*" in
   "get pods --all-namespaces -o json") jq "$canon" "$dir/pods.json" ;;
   "get replicasets --all-namespaces -o json")
@@ -126,6 +147,23 @@ case "$*" in
 esac
 STUB
 chmod +x "$tmp/bin/kubectl"
+# sed as macOS has it in one respect: a } needs a ; or a newline before it.
+cat >"$tmp/bin/sed" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do
+  b=\${a//\\\\\}/}
+  case \$b in *[!\;\$'\n']\}*) echo "sed: 1: extra characters at the end of p command" >&2; exit 1 ;; esac
+done
+exec "$(type -P sed)" "\$@"
+STUB
+chmod +x "$tmp/bin/sed"
+# bounded <seconds> <command...>: an alarm kills a run that hangs; macOS has no timeout command. The
+# command starts with the default SIGPIPE, which Python ignores, and the default SIGINT.
+bounded() {
+  python3 -I -c 'import os, signal, sys
+signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGINT, signal.SIG_DFL)
+signal.alarm(int(sys.argv[1])); os.execvp(sys.argv[2], sys.argv[2:])' "$@"
+}
 # The zone files: one without entries (every namespace takes the pin), one whose ztd-m3-b takes its
 # own proxy runtime, and one whose entry is not an image by digest.
 printf 'zone:\n  name: test\n' >"$tmp/zone.yaml"
@@ -189,20 +227,20 @@ run() { # run <expected status: a number, or nonzero> <label> <context, or - for
   shift 3
   : >"$tmp/calls.log"
   local zone=${ZONE-$tmp/zone.yaml}
-  local -a envs=(env -u KUBE_CONTEXT -u ZONE_VALUES)
+  local -a envs=(env -u KUBE_CONTEXT -u ZONE_VALUES "TMPDIR=$tmp/work")
   [ "$context" = - ] || envs+=("KUBE_CONTEXT=$context")
   [ "$zone" = - ] || envs+=("ZONE_VALUES=$zone")
   [ -z "${PYP:-}" ] || envs+=("PYTHONPATH=$PYP")
   [ -z "${HOMEDIR:-}" ] || envs+=("HOME=$HOMEDIR")
   [ -z "${LOC:-}" ] || envs+=("LC_ALL=$LOC")
-  # timeout: a script that hangs fails the case instead of the run.
-  (cd "${CWD:-.}" && "${envs[@]}" PATH="${NOPATH:-$tmp/bin:$PATH}" timeout 120 "$script" "$@") >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
+  (cd "${CWD:-.}" && bounded 120 "${envs[@]}" PATH="${NOPATH:-$tmp/bin:$PATH}" "$script" "$@") >"$tmp/stdout" 2>"$tmp/stderr" || status=$?
   cat "$tmp/stdout" "$tmp/stderr" >"$tmp/out"
   if { [ "$want" = nonzero ] && [ "$status" -ne 0 ]; } || [ "$want" = "$status" ]; then
     pass "$label (exit $status)"
   else
     fail "$label: exit $status"; sed 's/^/    /' "$tmp/out" >&2
   fi
+  if [ -n "$(ls -A "$tmp/work")" ]; then fail "$label: left files in its temporary directory"; rm -rf "${tmp:?}/work"; mkdir "$tmp/work"; fi
   # The script reads only: a kubectl call other than its four lists fails the case, and a run that
   # got to the cluster (exit 0 or 1) made all four.
   local c
@@ -212,17 +250,18 @@ run() { # run <expected status: a number, or nonzero> <label> <context, or - for
   if grep -v -x -F -q -f "$tmp/allowed" "$tmp/calls.log"; then
     fail "$label: a kubectl call outside the script's four lists: $(grep -v -x -F -f "$tmp/allowed" "$tmp/calls.log" | head -1)"
   fi
-  if { [ "$status" = 0 ] || [ "$status" = 1 ]; } && [ "${1:-}" != --help ] && [ -z "${NOCALLS:-}" ] \
+  if { [ "$status" = 0 ] || [ "$status" = 1 ]; } && [ "${1:-}" != --help ] \
      && [ "$(sort -u "$tmp/calls.log" | wc -l)" -ne 4 ]; then
     fail "$label: the run did not read all four lists"
   fi
-  # stdout holds suggested commands only, each from valid names.
-  if [ "${1:-}" != --help ] && grep -v -q -E "^kubectl --context '[A-Za-z0-9._:@/-]+' -n [a-z0-9]([-a-z0-9]*[a-z0-9])? rollout restart (deployment|statefulset|daemonset)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?\$" "$tmp/stdout"; then
+  # stdout holds suggested commands only, each from valid names and with its three values in single
+  # quotes: zsh expands a global alias in any unquoted word of a pasted line.
+  if [ "${1:-}" != --help ] && grep -v -q -E "^kubectl --context '[A-Za-z0-9._:@/-]+' -n '[a-z0-9]([-a-z0-9]*[a-z0-9])?' rollout restart '(deployment|statefulset|daemonset)/[a-z0-9]([-a-z0-9.]*[a-z0-9])?'\$" "$tmp/stdout"; then
     fail "$label: a stdout line that is not a suggested command: $(head -1 "$tmp/stdout")"
   fi
 }
 # cmd <namespace> <kind/name>: the suggested restart line, as the script prints it on stdout.
-cmd() { printf "kubectl --context 'stub' -n %s rollout restart %s" "$1" "$2"; }
+cmd() { printf "kubectl --context 'stub' -n '%s' rollout restart '%s'" "$1" "$2"; }
 suggests() { expect "suggests $2 in $1" "no suggested restart of $2 in $1" grep -qxF -- "$(cmd "$1" "$2")" "$tmp/stdout"; }
 nocmd() { refuse "suggested a restart: $1" test -s "$tmp/stdout"; }
 says() { expect "$1" "not said: $1" grep -qF -- "$2" "$tmp/out"; }
@@ -249,7 +288,9 @@ expect "no kubectl call on an unknown argument" "kubectl called on an unknown ar
 run 0 "--help exits 0" - --help
 says "--help describes KUBE_CONTEXT" KUBE_CONTEXT
 says "--help says nothing is restarted" 'it restarts nothing'
-says "--help gives the whole exit status" '1 otherwise, 2 on a usage error or a refused file; any other non-zero status: a tool failed.'
+says "--help gives exit status 1 to a check that did not pass" '  1  the check ran to its end and did not pass'
+says "--help gives exit status 3 to a tool failure" '  3  the check did not run to its end'
+says "--help prints the header to its last line" 'ended the script.'
 says "--help says the commands are on stdout alone" 'roll-proxies.sh 2>/dev/null'
 
 # 2. istio-validation of web's pod on another proxyv2 image: exit 1, named, one suggestion for
@@ -280,6 +321,20 @@ run 1 "resolves the workloads from a replica set list over 128 KiB" stub
 suggests tenant-a deployment/web
 cp "$tmp/replicasets.small.json" "$tmp/replicasets.json"
 
+# The same for the namespaces' labels, and for the entries of the zone file.
+cp "$tmp/namespaces.json" "$tmp/namespaces.keep.json"
+jq '.items += [range(2000) | {metadata: {name: "filler-\(.)", labels: {"example.org/filler-0123456789abcdef": "value-0123456789abcdef-0123456789abcdef-\(.)"}}}]' \
+  "$tmp/namespaces.keep.json" >"$tmp/namespaces.json"
+size=$(jq -c '[.items[].metadata.labels]' "$tmp/namespaces.json" | wc -c)
+expect "the namespace labels are over 128 KiB" "the namespace labels are only $size bytes" test "$size" -gt 131072
+run 1 "reads namespace labels over 128 KiB" stub
+suggests tenant-a deployment/web
+cp "$tmp/namespaces.keep.json" "$tmp/namespaces.json"
+{ printf 'zone:\n  name: test\nmesh:\n  namespaceProxyImages:\n'
+  for k in $(seq 1 1500); do printf '    filler-%s: %s\n' "$k" "$runtime"; done; } >"$tmp/zone-large.yaml"
+ZONE=$tmp/zone-large.yaml run 1 "reads zone file entries over 128 KiB" stub
+suggests tenant-a deployment/web
+
 # 5. A StatefulSet (two pods) and a DaemonSet on another image: both suggested, each once.
 { pod db-0 StatefulSet db Running "$old"; pod db-1 StatefulSet db Running "$old"; pod agent-k2 DaemonSet agent Running "$old"; } | items
 run 1 "fails while a StatefulSet's and a DaemonSet's proxies run another image" stub
@@ -293,11 +348,11 @@ expect "suggests statefulset/db once for its two pods" "statefulset/db is not su
 printf OnDelete >"$tmp/strategy-agent"
 { pod db-0 StatefulSet db Running "$old"; pod agent-k2 DaemonSet agent Running "$old"; } | items
 run 1 "fails while an OnDelete DaemonSet's pod runs another proxyv2 image" stub
-refuse "suggested the OnDelete daemonset/agent" grep -q 'rollout restart daemonset/agent' "$tmp/out"
+refuse "suggested the OnDelete daemonset/agent" grep -q "rollout restart 'daemonset/agent" "$tmp/out"
 suggests tenant-b statefulset/db
 says "says to delete the OnDelete workload's pods" \
   "pod \"agent-k2\" in namespace \"tenant-b\", init \"istio-proxy\": \"$old\" (running); expected the pin; no restart suggested: daemonset/\"agent\" has updateStrategy OnDelete; delete its pods once they may go"
-rm -f "$tmp/strategy-agent"
+rm -f "${tmp:?}/strategy-agent"
 
 # 7. A bare pod, a Job pod and a terminating StatefulSet pod on another image: named, no command.
 { pod debug - - Running "$old"; pod migrate-x7 Job migrate Running "$old"; pod db-0 StatefulSet db Running "$old" terminating; } | items
@@ -412,7 +467,7 @@ jq '.items[0].metadata.ownerReferences[0] |= (.name = "other" | .uid = "uid-Depl
 jq -n '{items: [{kind: "Deployment", metadata: {name: "web", namespace: "tenant-a", uid: "uid-Deployment-tenant-a-web"}, spec: {}}]}' >"$tmp/extra-controllers.json"
 pods "$old" | jq '.items[]' | items
 unmatched "a Deployment reference with the real UID of another name" 'Deployment/"other"'
-rm -f "$tmp/extra-controllers.json"
+rm -f "${tmp:?}/extra-controllers.json"
 cp "$tmp/replicasets.small.json" "$tmp/replicasets.json"
 jq -n '{items: [
   {kind: "StatefulSet", metadata: {name: "other", namespace: "tenant-b", uid: "uid-real-other"}, spec: {}},
@@ -422,7 +477,7 @@ for uid in uid-real-other uid-real-ds-db uid-real-a-db; do
   nspod db-0 tenant-b StatefulSet db "$old" "$old" | jq --arg uid "$uid" '.metadata.ownerReferences[0].uid = $uid' | items
   unmatched "the real UID $uid of another name, kind or namespace" 'StatefulSet/"db"'
 done
-rm -f "$tmp/extra-controllers.json"
+rm -f "${tmp:?}/extra-controllers.json"
 nspod db-0 tenant-b StatefulSet db "$old" "$old" | jq '.metadata.ownerReferences[0].controller = false' | items
 run 1 "fails without a command for a reference that is not the controller" stub
 nocmd "through a reference that is not the controller"
@@ -501,6 +556,8 @@ zr() { # zr <label> <file content> <message part>
   refuse "a traceback for $1" grep -q Traceback "$tmp/out"
 }
 zr "a zone file that is not a mapping" $'- a\n- b\n' 'is not a mapping'
+zr "a zone file that is not UTF-8" $'zone: \xff\n' 'cannot be read as YAML'
+zr "a zone file with a date that does not exist" $'zone: 2026-99-99\n' 'cannot be read as YAML'
 zr "a mesh that is not a mapping" $'mesh: [1]\n' 'mesh of .* is not a mapping'
 zr "a namespaceProxyImages that is not a mapping" $'mesh:\n  namespaceProxyImages: x\n' 'namespaceProxyImages of .* is not a mapping'
 zr "a namespace entry that is not a name" $'mesh:\n  namespaceProxyImages:\n    Bad_NS: '"$runtime"$'\n' 'is not a namespace name'
@@ -532,7 +589,6 @@ script=$tmp/repo/scripts/install-zone/roll-proxies.sh run 2 "refuses a pin that 
 expect "no kubectl call for a pin that is not proxyv2" "kubectl called for a pin that is not proxyv2" test ! -s "$tmp/calls.log"
 says "the refusal names the pin" 'must be docker.io/istio/proxyv2 by digest'
 setvalue registration planeLabel example.org/plane
-cp "$tmp/namespaces.json" "$tmp/namespaces.keep.json"
 jq -n '{items: [{metadata: {name: "tenant-b", labels: {"example.org/plane": "data", "istio-injection": "enabled"}}}]}' >"$tmp/namespaces.json"
 pod db-0 StatefulSet db Running "$old" | items
 script=$tmp/repo/scripts/install-zone/roll-proxies.sh run 1 "reads the plane label from the values" stub
@@ -558,6 +614,7 @@ refuse "loaded a planted module through a symlink" grep -q PLANTED "$tmp/out"
 # stays, for CI's PyYAML.)
 mkdir -p "$tmp/home" "$tmp/jqcwd/jq"
 [ ! -d "$HOME/.local" ] || ln -s "$HOME/.local" "$tmp/home/.local"
+[ ! -d "$HOME/Library/Python" ] || { mkdir "$tmp/home/Library"; ln -s "$HOME/Library/Python" "$tmp/home/Library/Python"; } # macOS
 pod debug - - Running "$old" | items
 printf 'def length: 0;\n' >"$tmp/home/.jq"
 HOMEDIR=$tmp/home run 1 "ignores a .jq in HOME" stub
@@ -565,7 +622,7 @@ says "still names the old proxy with a .jq in HOME" "pod \"debug\" in namespace 
 printf 'def length: 0;\n' >"$tmp/jqcwd/.jq"
 CWD=$tmp/jqcwd run 1 "ignores a .jq in the working directory" stub
 says "still names the old proxy with a .jq in the working directory" "pod \"debug\" in namespace \"tenant-b\""
-rm "$tmp/jqcwd/.jq"
+rm "${tmp:?}/jqcwd/.jq"
 printf 'def length: 0;\n' >"$tmp/jqcwd/jq/main.jq"
 CWD=$tmp/jqcwd run 1 "ignores a jq/main.jq in the working directory" stub
 says "still names the old proxy with a jq/main.jq in the working directory" "pod \"debug\" in namespace \"tenant-b\""
@@ -575,21 +632,22 @@ says "still names the old proxy with a jq/main.jq in the working directory" "pod
 pods "$old" | jq '.items[]' | items
 # shellcheck disable=SC2016  # literal on purpose
 for ctx in 'a b' '-x' 'x;y' "x'y" '$(id)' $'x\ny'; do
-  run 2 "refuses the context ${ctx@Q}" "$ctx"
-  expect "no kubectl call for the context ${ctx@Q}" "kubectl called for the context ${ctx@Q}" test ! -s "$tmp/calls.log"
+  shown=$(printf %q "$ctx")
+  run 2 "refuses the context $shown" "$ctx"
+  expect "no kubectl call for the context $shown" "kubectl called for the context $shown" test ! -s "$tmp/calls.log"
 done
 # Under a UTF-8 locale (en_US.UTF-8 where the host has it, else C.UTF-8) letters outside ASCII
 # are still refused: the check runs under LC_ALL=C.
 loc=C.UTF-8
-if locale -a 2>/dev/null | grep -qix 'en_US.utf8'; then loc=en_US.UTF-8; fi
+if locale -a 2>/dev/null | grep -qixE 'en_US\.utf-?8'; then loc=en_US.UTF-8; fi
 pass "UTF-8 locale for the context check: $loc"
 for ctx in $'\xc7\x85' $'\xef\xbd\x81' $'\xc4\x80' $'a\xc4\x80'; do # U+01C5, U+FF41, U+0100
-  LOC=$loc run 2 "refuses the context ${ctx@Q} under $loc" "$ctx"
+  LOC=$loc run 2 "refuses the context $(printf %q "$ctx") under $loc" "$ctx"
 done
 ctx='arn:aws:eks:eu-1:123:cluster/z@x.y_z-1'
 run 1 "accepts the context $ctx" "$ctx"
 expect "prints the context as given, single-quoted" "the command does not carry the context as given" \
-  grep -qxF -- "kubectl --context '$ctx' -n tenant-a rollout restart deployment/web" "$tmp/stdout"
+  grep -qxF -- "kubectl --context '$ctx' -n 'tenant-a' rollout restart 'deployment/web'" "$tmp/stdout"
 
 # 22. A zone file without a zone.name is refused, as install.sh refuses it.
 ZONE=$here/../../deployment/helm/ztd/ci/admission-values.yaml run 2 "refuses ci/admission-values.yaml, which has no zone.name" stub
@@ -654,36 +712,167 @@ run 1 "reports OnDelete StatefulSets whose names end in .kubectl" stub
 nocmd "for an OnDelete StatefulSet"
 says "quotes the OnDelete name" 'no restart suggested: statefulset/"a.kubectl" has updateStrategy OnDelete'
 refuse "a folded stderr line starting with kubectl" grep -q -E '^kubectl([[:space:]]|$)' <(fold -w 80 "$tmp/stderr")
-rm -f "$tmp/pods.json.in" "$tmp"/strategy-*
-
-# A pod list jq cannot read ({"items": null}): a tool failure, exit 5 (jq's), outside 0, 1 and 2.
-printf '{"items": null}\n' >"$tmp/pods.json"
-run 5 "fails on a pod list jq cannot read" stub
-nocmd "for a pod list jq cannot read"
+rm -f "${tmp:?}/pods.json.in" "${tmp:?}"/strategy-*
 
 # 24. The script's lines that name kubectl or kc (comments aside) are exactly these: no other verb,
 # resource, kubectl path or second command on a line. A text check cannot see a split word such as
 # "kube""ctl"; the stub's call log is the run-time backstop.
 cat >"$tmp/kubectl-lines" <<'LINES'
-for tool in kubectl jq python3; do type -P "$tool" >/dev/null || die "$tool is required"; done
+for tool in kubectl jq python3; do type -P "$tool" >/dev/null || stop "$tool is required"; done
 kc() { kubectl --context "$KUBE_CONTEXT" "$@"; }
-namespaces=$(kc get namespaces -o json) || die "could not list the namespaces"
-pods=$(kc get pods --all-namespaces -o json) || die "could not list the pods"
-replicasets=$(kc get replicasets --all-namespaces -o json) || die "could not list the replica sets"
-controllers=$(kc get deployments,statefulsets,daemonsets --all-namespaces -o json) || die "could not list the workloads"
-    printf "kubectl --context '%s' -n %s rollout restart %s/%s\n" "$KUBE_CONTEXT" "$ns" "$kind" "$name"
+kc get namespaces -o json >"$WORK/namespaces.json" || stop "could not list the namespaces"
+kc get pods --all-namespaces -o json >"$WORK/pods.json" || stop "could not list the pods"
+kc get replicasets --all-namespaces -o json >"$WORK/replicasets.json" || stop "could not list the replica sets"
+kc get deployments,statefulsets,daemonsets --all-namespaces -o json >"$WORK/workloads.json" || stop "could not list the workloads"
+       else {command: ("kubectl --context \($context | @sh) -n \($ns | @sh)"
 LINES
 grep -v -E '^[[:space:]]*#' "$script" | grep -E 'kubectl|(^|[^A-Za-z0-9_])kc([^A-Za-z0-9_]|$)' >"$tmp/kubectl-found" || true
 expect "names kubectl and kc only in its fixed lines" "names kubectl or kc outside its fixed lines: $(diff "$tmp/kubectl-lines" "$tmp/kubectl-found" | grep '^>' | head -1)" \
   cmp -s "$tmp/kubectl-lines" "$tmp/kubectl-found"
 
-# 25. No jq on PATH: "jq is required", exit 1, before any kubectl call.
+# 25. No jq on PATH: "jq is required", exit 3, before any kubectl call.
 mkdir -p "$tmp/nojq"
-for t in bash env dirname mktemp rm timeout python3; do ln -s "$(type -P "$t")" "$tmp/nojq/$t"; done
+for t in bash env dirname mktemp rm cat sed python3; do ln -s "$(type -P "$t")" "$tmp/nojq/$t"; done
 ln -s "$tmp/bin/kubectl" "$tmp/nojq/kubectl"
-NOPATH=$tmp/nojq NOCALLS=1 run 1 "fails without jq on PATH" stub
+NOPATH=$tmp/nojq run 3 "stops without jq on PATH" stub
 says "says jq is required" 'jq is required'
 expect "no kubectl call without jq" "kubectl called without jq" test ! -s "$tmp/calls.log"
+
+# 26. A tool that fails: exit 3, no command and no verdict, whatever the tool's own status, with a
+# proxy on another image in the cluster.
+stopped() { # stopped <label>
+  run 3 "stops: $1" stub
+  nocmd "although the check stopped: $1"
+  says "says the check did not run to its end: $1" 'the check did not run to its end'
+  refuse "gave a verdict although the check stopped: $1" grep -q -e 'no injected proxy' -e 'Every injected proxy' "$tmp/out"
+}
+pods "$old" | jq '.items[]' | items
+for r in namespaces pods replicasets deployments; do
+  : >"$tmp/answer-$r"
+  for status in 1 2; do
+    echo "$status" >"$tmp/status-$r"
+    stopped "kubectl refuses to list the $r with exit $status"
+    says "names the failed list of $r (exit $status)" 'could not list the'
+  done
+  # A partial answer, as for a mixed list of which one resource is forbidden.
+  echo 1 >"$tmp/status-$r"
+  printf '{"items": []}\n' >"$tmp/answer-$r"
+  stopped "kubectl lists the $r in part"
+  rm "${tmp:?}/status-${r:?}"
+  # Exit 0 with something that is not one list.
+  for answer in '' '{"items": null}' '{"items": [' '[]' '{"items": []} {"items": []}'; do
+    printf '%s\n' "$answer" >"$tmp/answer-$r"
+    stopped "the answer for the $r is '$answer'"
+    says "refuses the answer '$answer' for the $r as a list" 'is not one JSON object with items'
+  done
+  rm "${tmp:?}/answer-${r:?}"
+done
+printf '{"items": [1]}\n' >"$tmp/answer-pods"
+stopped "jq cannot read a pod"
+rm "${tmp:?}/answer-pods"
+# broken <tool> <exit status> <n>: the script's n-th call of the tool fails.
+mkdir -p "$tmp/broken"
+broken() {
+  rm -f "${tmp:?}/broken"/*
+  : >"$tmp/tool-calls"
+  cat >"$tmp/broken/$1" <<STUB
+#!/usr/bin/env bash
+if [ -z "\${IN_STUB:-}" ]; then
+  echo x >>"$tmp/tool-calls"
+  [ "\$(grep -c x "$tmp/tool-calls")" -ne "$3" ] || { echo "stub $1: failed" >&2; exit "$2"; }
+fi
+exec "$(type -P "$1")" "\$@"
+STUB
+  chmod +x "$tmp/broken/$1"
+}
+for t in jq python3 cat mktemp dirname; do
+  broken "$t" 1 0
+  NOPATH=$tmp/broken:$tmp/bin:$PATH run 1 "finds the proxy with every call of $t counted" stub
+  calls=$(grep -c x "$tmp/tool-calls" || true)
+  expect "the script calls $t" "the script does not call $t" test "$calls" -gt 0
+  for n in $(seq 1 "$calls"); do
+    for status in 1 2 5; do
+      broken "$t" "$status" "$n"
+      NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when call $n of $t fails with exit $status" stub
+      refuse "gave a verdict although call $n of $t failed with exit $status" grep -q -e 'no injected proxy' -e 'Every injected proxy' "$tmp/out"
+      [ "$t" != python3 ] || says "names python3 when it fails with exit $status" 'python3 could not read the zone file'
+    done
+  done
+done
+
+# The script's n-th call of jq writes nothing and exits 0, with rows, a command and a namespace entry
+# to report.
+export ZONE=$tmp/zone-b.yaml
+broken jq 0 0
+NOPATH=$tmp/broken:$tmp/bin:$PATH run 1 "finds the proxy and the entry with every call of jq counted" stub
+calls=$(grep -c x "$tmp/tool-calls" || true)
+for n in $(seq 1 "$calls"); do
+  broken jq 0 "$n"
+  NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when call $n of jq writes nothing and exits 0" stub
+  refuse "gave a verdict although call $n of jq wrote nothing" grep -q -e 'no injected proxy' -e 'Every injected proxy' "$tmp/out"
+done
+unset ZONE
+
+# 27. Nothing stays in the temporary directory, whoever stops reading or signals the script.
+# unread <label> <lines>: a run whose stderr reader goes after <lines> lines.
+unread() {
+  rm -f "${tmp:?}/reader-gone"
+  { status=0
+    trap '' PIPE # bash reports a command that a signal ended, into the same closed pipe
+    bounded 120 env "TMPDIR=$tmp/work" KUBE_CONTEXT=stub "ZONE_VALUES=$tmp/zone.yaml" PATH="$tmp/signal:$tmp/bin:$PATH" \
+      "$script" 2>&1 >/dev/null || status=$?
+    echo "$status" >"$tmp/status"
+  } | { [ "$2" -eq 0 ] || head -n "$2" >/dev/null; exec <&-; : >"$tmp/reader-gone"; }
+  expect "exits 3: $1" "$1: exit $(cat "$tmp/status")" test "$(cat "$tmp/status")" = 3
+  expect "leaves no file: $1" "$1: left files in its temporary directory" test -z "$(ls -A "$tmp/work")"
+  rm -rf "${tmp:?}/work"; mkdir "$tmp/work"
+}
+mkdir -p "$tmp/signal"
+# The directory is where this test looks for it: kubectl lists TMPDIR while the script runs.
+printf '#!/usr/bin/env bash\nls -A "%s" >"%s"\nexec "%s" "$@"\n' "$tmp/work" "$tmp/seen" "$tmp/bin/kubectl" >"$tmp/signal/kubectl"
+chmod +x "$tmp/signal/kubectl"
+NOPATH=$tmp/signal:$tmp/bin:$PATH run 1 "finds the proxy with TMPDIR listed during the run" stub
+expect "creates its temporary directory under TMPDIR" "no temporary directory under TMPDIR: $(cat "$tmp/seen")" grep -q '^roll-proxies\.' "$tmp/seen"
+rm "${tmp:?}/signal/kubectl"
+for n in 1 2 3 4 5; do unread "stderr's reader is gone at once ($n)" 0; done
+for sig in PIPE INT QUIT TERM HUP; do
+  # The last list: once the reader is gone, the signal, to the script and to kubectl as Ctrl-C sends it.
+  cat >"$tmp/signal/kubectl" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *deployments*)
+  for _ in \$(seq 100); do [ ! -e "$tmp/reader-gone" ] || break; sleep 0.1; done
+  kill -s $sig "\$PPID" "\$\$" ;;
+esac
+exec "$tmp/bin/kubectl" "\$@"
+STUB
+  chmod +x "$tmp/signal/kubectl"
+  for n in 1 2 3; do unread "$sig during the last list, stderr's reader gone ($n)" 3; done
+done
+rm "${tmp:?}/signal/kubectl"
+for sig in PIPE INT QUIT TERM HUP; do
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\nkill -s %s "$PPID" "$$"\nexec "%s" "$@"\n' "$sig" "$(type -P rm)" >"$tmp/signal/rm"
+  chmod +x "$tmp/signal/rm"
+  NOPATH=$tmp/signal:$tmp/bin:$PATH run 1 "keeps its verdict and removes its files when $sig comes during the cleanup" stub
+done
+
+# A copy of the script that gets a TERM as the first thing in its exit trap.
+cp "$values" "$tmp/repo/deployment/helm/zone-policy/values.yaml"
+awk '{ print } $0 == "on_exit() {" { print "  kill -s TERM $$" }' "$script" >"$tmp/repo/scripts/install-zone/roll-proxies.sh"
+refuse "no TERM added to the copy's exit trap" cmp -s "$script" "$tmp/repo/scripts/install-zone/roll-proxies.sh"
+script=$tmp/repo/scripts/install-zone/roll-proxies.sh run 3 "removes its files after a TERM at the start of its exit trap" stub
+
+# 28. Static, for macOS (/bin/bash 3.2, BSD tools): neither file uses an expansion or a builtin of
+# Bash 4 or later, or a GNU-only command or option (comments aside). It looks for the forms listed
+# here only; the brackets keep these two lines from matching themselves.
+bash4='[$][{][^}]*@[A-Za-z][}]|[$][{][A-Za-z0-9_]+(\[[^]]*\])?(,|\^)|(^|[^A-Za-z_-])(mapfile|readarray|coproc)[[:space:]]|(declare|local|typeset) -[a-zA-Z]*[An]|[&]>>|[|][&]|[\\]u[0-9A-Fa-f]{4}'
+gnu='[s]ed -[a-zA-Z]*[ir]|[s]ed .*\\[+|?sSwWb]|[g]rep -[a-zA-Z]*P|[r]eadlink -[fem]|[r]ealpath -|[s]tat -c|[d]ate -[dI]|(^|[^-])[t]imeout [0-9]'
+for file in roll-proxies.sh roll-proxies-test.sh; do
+  found=$(grep -n -E "$bash4" "$here/$file" | grep -v -E '^[0-9]+:[[:space:]]*#' || true)
+  expect "no Bash 4 form in $file (static)" "a Bash 4 form in $file: $(head -1 <<<"$found")" test -z "$found"
+  found=$(grep -n -E "$gnu" "$here/$file" | grep -v -E '^[0-9]+:[[:space:]]*#' || true)
+  expect "no GNU-only form in $file (static)" "a GNU-only form in $file: $(head -1 <<<"$found")" test -z "$found"
+done
 
 [ "$fails" -eq 0 ] || { printf '%d check(s) failed\n' "$fails" >&2; exit 1; }
 echo "roll-proxies: all checks passed"

@@ -25,7 +25,7 @@
 #     a namespaceProxyImages entry: such a namespace never passes, because its image is not the pin
 #     and has to be rebuilt on the new release and re-pinned (scripts/install-zone/README.md);
 #   4 prints, for a pod whose proxy differs, the suggested command
-#     kubectl --context '<KUBE_CONTEXT>' -n <namespace> rollout restart <kind>/<name>
+#     kubectl --context '<KUBE_CONTEXT>' -n '<namespace>' rollout restart '<kind>/<name>'
 #     on stdout, alone (everything else goes to stderr, so `roll-proxies.sh 2>/dev/null` shows
 #     only the commands), with the context written out, only when all of these hold: the
 #     namespace carries the plane label and the injection label, is not kube-system,
@@ -52,73 +52,113 @@
 #                    install.sh's default is the kind zone, whose entries would be checked against
 #                    another cluster)
 #
-# Needs kubectl, jq and python3 with PyYAML, taken from PATH. Every string the script prints from
-# the cluster, and the zone.name, is one token without whitespace, from a strict ASCII set: a name
-# that passes the Kubernetes name check (pod, namespace, container, owner, zone.name), an image of 1
-# to 255 characters from [A-Za-z0-9._:/@-], or an owner kind of ReplicaSet, StatefulSet, DaemonSet
-# or Deployment, the only kinds the script reports. In a stderr row every cluster name and image is
-# printed as a JSON string, or as a fixed placeholder that gives only its length, such as
-# "(invalid image, 214 chars)", and an owner kind only as one of those four words; so a wrapped part
-# of a row can begin with at most one cluster value, a single JSON-quoted token or a placeholder;
-# every cluster value on it stands between the script's own fixed words, and none holds a space, so
-# none can supply more than one word of a command. The stdout commands print the names bare.
-# kubectl's own error output is passed through as it is. The script runs under LC_ALL=C. jq runs
-# with HOME set to an empty temporary directory, so it loads no .jq file or jq/main.jq module from
-# the user's home or from the working directory. python3 keeps the user site under HOME, where CI
-# installs PyYAML, so a module planted in the user's own site-packages would be loaded.
-# Exit status: 0 when every proxy runs its expected image and the zone file has no namespace entry,
-# 1 otherwise, 2 on a usage error or a refused file; any other non-zero status: a tool failed.
+# Needs kubectl, jq 1.6 or later and python3 with PyYAML, taken from PATH. Every string the script
+# prints from the cluster, and the zone.name, is one token without whitespace, from a strict ASCII
+# set: a name that passes the Kubernetes name check (pod, namespace, container, owner, zone.name),
+# an image of 1 to 255 characters from [A-Za-z0-9._:/@-], or an owner kind of ReplicaSet,
+# StatefulSet, DaemonSet or Deployment, the only kinds the script reports. In a stderr row every
+# cluster name and image is printed as a JSON string, or as a fixed placeholder that gives only its
+# length, such as "(invalid image, 214 chars)", and an owner kind only as one of those four words;
+# so a wrapped part of a row can begin with at most one cluster value, a single JSON-quoted token or
+# a placeholder; every cluster value on it stands between the script's own fixed words, and none
+# holds a space, so none can supply more than one word of a command. The stdout commands give the
+# context, the namespace and <kind>/<name> in single quotes, so that a zsh global alias of the same
+# spelling does not expand when a line is pasted. kubectl's own error output is passed through as it
+# is. The script runs under LC_ALL=C. It keeps the lists it reads in a temporary directory only its
+# user can enter, removed on exit and on a PIPE, INT, QUIT, TERM or HUP signal, and hands them to jq
+# as files, since a zone's are larger than the kernel allows for one argument. jq runs with HOME set
+# to that directory, so it loads no .jq file or jq/main.jq module from the user's home or from the
+# working directory. python3 keeps the user site under HOME, where CI installs PyYAML, so a module
+# planted in the user's own site-packages would be loaded.
+# Exit status:
+#   0  every proxy runs its expected image and the zone file has no namespace entry;
+#   1  the check ran to its end and did not pass: a proxy differs, no proxy was found, or the zone
+#      file has a namespace entry;
+#   2  usage error or refused file;
+#   3  the check did not run to its end, so it says nothing about the proxies: kubectl, jq, python3
+#      or another tool is missing or failed (a refused or partial kubectl read included), a list is
+#      not one JSON object with items, or a PIPE, INT, QUIT, TERM or HUP signal or a closed stderr
+#      ended the script.
 set -euo pipefail
 export LC_ALL=C
 
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-POLICY_FILE=$HERE/../../deployment/helm/zone-policy/values.yaml
-
+# Only finish sets the exit status. Any other way out, an error under set -e included, leaves it at
+# 3, so a tool's own status never reads as a verdict.
+STATUS=3
+WORK=
 say() { printf '%s\n' "$*" >&2; }
-die() { printf 'roll-proxies: %s\n' "$*" >&2; exit 1; }
-# jq reads a .jq file and modules from HOME, or from the working directory when HOME is empty: it
-# runs with HOME set to an empty directory of its own, removed on exit.
-JQ_HOME=$(mktemp -d)
-trap 'rm -rf "$JQ_HOME"' EXIT
-jq() { HOME=$JQ_HOME command jq "$@"; }
-usage() { sed -n '2,/^set -euo pipefail$/{/^#/s/^# \{0,1\}//p}' "$0"; }
+finish() { STATUS=$1; exit "$1"; }
+refuse() { say "roll-proxies: $*"; finish 2; }
+stop() { say "roll-proxies: $*"; exit 3; }
+# First the lists: a second signal, or a message that nobody reads (SIGPIPE), must not keep them.
+# The signal trap calls it too: bash does not run on_exit again after a signal at its start.
+# shellcheck disable=SC2317  # called by the traps
+cleanup() {
+  trap '' PIPE INT QUIT TERM HUP
+  [ -z "$WORK" ] || rm -rf "${WORK:?}" || true
+}
+# shellcheck disable=SC2317  # called by the trap
+on_exit() {
+  cleanup
+  [ "$STATUS" != 3 ] || say "roll-proxies: the check did not run to its end: this is no verdict on the proxies" || true
+  exit "$STATUS"
+}
+trap on_exit EXIT
+trap 'cleanup; exit 3' PIPE INT QUIT TERM HUP
+
+HERE=$(dirname "${BASH_SOURCE[0]}")
+HERE=$(cd "$HERE" && pwd)
+POLICY_FILE=$HERE/../../deployment/helm/zone-policy/values.yaml
+# The ; before } is for BSD sed, which refuses the block without it.
+usage() { sed -n '2,/^set -euo pipefail$/{/^#/s/^# \{0,1\}//p;}' "$0"; }
 
 for arg in "$@"; do
   case $arg in
-    -h | --help | help) usage; exit 0 ;;
-    *) printf 'roll-proxies: unknown argument: %s (see --help)\n' "$arg" >&2; exit 2 ;;
+    -h | --help | help) usage; finish 0 ;;
+    *) refuse "unknown argument: $arg (see --help)" ;;
   esac
 done
 
 # The context and the zone file first, before any kubectl call: there is no default cluster.
-[ -n "${KUBE_CONTEXT:-}" ] || { printf 'roll-proxies: KUBE_CONTEXT is not set; name the cluster explicitly (see --help)\n' >&2; exit 2; }
+[ -n "${KUBE_CONTEXT:-}" ] || refuse "KUBE_CONTEXT is not set; name the cluster explicitly (see --help)"
 case $KUBE_CONTEXT in
-  -* | *[!A-Za-z0-9._:@/-]*) printf 'roll-proxies: KUBE_CONTEXT may hold only letters, digits and . _ : @ / -, and may not start with - (see --help)\n' >&2; exit 2 ;;
+  -* | *[!A-Za-z0-9._:@/-]*)
+    refuse "KUBE_CONTEXT may hold only letters, digits and . _ : @ / -, and may not start with - (see --help)" ;;
 esac
-[ -n "${ZONE_VALUES:-}" ] || { printf "roll-proxies: ZONE_VALUES is not set; name the zone file of %s (see --help)\n" "$KUBE_CONTEXT" >&2; exit 2; }
-[ -f "$ZONE_VALUES" ] || { printf 'roll-proxies: zone file not found: %s\n' "$ZONE_VALUES" >&2; exit 2; }
-for tool in kubectl jq python3; do type -P "$tool" >/dev/null || die "$tool is required"; done
+[ -n "${ZONE_VALUES:-}" ] || refuse "ZONE_VALUES is not set; name the zone file of $KUBE_CONTEXT (see --help)"
+[ -f "$ZONE_VALUES" ] || refuse "zone file not found: $ZONE_VALUES"
+for tool in kubectl jq python3; do type -P "$tool" >/dev/null || stop "$tool is required"; done
 
-# Both files in one Python run, as one JSON object. python3 -E ignores PYTHONPATH and the other
-# PYTHON* variables, so nothing planted on them (a sitecustomize.py included) is loaded at startup,
-# and the first statement takes the working directory ('') off the import path before the script's
-# own imports, so a json.py or yaml.py planted there is never loaded. -E keeps the user site, where
-# CI installs PyYAML (-I would drop it; -P needs Python 3.11).
-FACTS=$(python3 -E - "$POLICY_FILE" "$ZONE_VALUES" <<'PY'
+# A template, since macOS's mktemp without one may ignore TMPDIR.
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/roll-proxies.XXXXXX")
+# jq reads a .jq file and modules from HOME, or from the working directory when HOME is empty.
+# Through env, not command: in Bash 3.2, set -e ends the script at a command builtin that fails in
+# a function, before the || after the call.
+jq() { env HOME="$WORK" jq "$@"; }
+
+# Both files in one Python run, as one JSON object in facts.json. python3 -E ignores PYTHONPATH and
+# the other PYTHON* variables, so nothing planted on them (a sitecustomize.py included) is loaded at
+# startup, and the first statement takes the working directory ('') off the import path before the
+# script's own imports, so a json.py or yaml.py planted there is never loaded. -E keeps the user
+# site, where CI installs PyYAML (-I would drop it; -P needs Python 3.11). A refusal leaves the file
+# refused, since python3 also exits 2 for errors of its own; without it, a failure is the tool's.
+rc=0
+python3 -E - "$POLICY_FILE" "$ZONE_VALUES" "$WORK/refused" >"$WORK/facts.json" <<'PY' || rc=$?
 import sys
 sys.path[:] = [p for p in sys.path if p != ""]
 import json, re
 import yaml
 
-policy_file, zone_file = sys.argv[1], sys.argv[2]
+policy_file, zone_file, refused = sys.argv[1:]
 def refuse(msg):
     print(f"roll-proxies: {msg}", file=sys.stderr)
+    open(refused, "w").close()
     sys.exit(2)
 def load(path):
     try:
         with open(path) as f:
             return yaml.safe_load(f)
-    except (OSError, yaml.YAMLError) as e:
+    except (OSError, ValueError, yaml.YAMLError) as e:  # ValueError: not UTF-8, or no such date
         refuse(f"{path} cannot be read as YAML: {e}")
 def mapping(value, what):
     if value is None:
@@ -167,14 +207,39 @@ name = (json.dumps(name) if isinstance(name, str) and len(name) <= 63 and NAME.f
 print(json.dumps({"pin": pin, "label": label, "zone": name, "entries": entries,
                   "system": list(SYSTEM)}))
 PY
-) || exit 2
-PINNED=$(jq -r .pin <<<"$FACTS")
+[ ! -e "$WORK/refused" ] || finish 2
+[ "$rc" = 0 ] || stop "python3 could not read the zone file and the policy values (does it have PyYAML?)"
+PINNED=$(jq -r .pin "$WORK/facts.json")
+ZONE_NAME=$(jq -r .zone "$WORK/facts.json")
+jq -r '.entries | to_entries[] | "\(.key) \(.value)"' "$WORK/facts.json" >"$WORK/entries"
+if [ -z "$PINNED" ] || [ -z "$ZONE_NAME" ]; then stop "jq gave no pin or no zone.name"; fi
+
+say "Context: $KUBE_CONTEXT"
+say "Zone: $ZONE_NAME (zone.name of $ZONE_VALUES)"
+say "Pinned proxy image: $PINNED"
+while read -r ns image; do say "Namespace proxy image of $ns: $image (never passes this check)"; done <"$WORK/entries"
 
 kc() { kubectl --context "$KUBE_CONTEXT" "$@"; }
+kc get namespaces -o json >"$WORK/namespaces.json" || stop "could not list the namespaces"
+kc get pods --all-namespaces -o json >"$WORK/pods.json" || stop "could not list the pods"
+kc get replicasets --all-namespaces -o json >"$WORK/replicasets.json" || stop "could not list the replica sets"
+kc get deployments,statefulsets,daemonsets --all-namespaces -o json >"$WORK/workloads.json" || stop "could not list the workloads"
+for list in namespaces pods replicasets workloads; do
+  [ "$(jq -s 'length == 1 and (.[0].items | type) == "array"' "$WORK/$list.json")" = true ] ||
+    stop "the answer for the $list is not one JSON object with items"
+done
 
-# The jq definitions: $f is FACTS, $nsinfo every namespace's labels.
+# report.json: found, the number of injected proxies; rows, one line per proxy that does not pass,
+# every cluster string in it a token (tok, imagetok); commands, one per workload, from names that
+# passed nsname and objname, each argument in single quotes (@sh). $f is facts.json, $nsinfo every
+# namespace's labels. Every list goes in as a file, never as an argument.
 # shellcheck disable=SC2016
-JQ_DEFS='
+jq --arg context "$KUBE_CONTEXT" --slurpfile facts "$WORK/facts.json" \
+  --slurpfile namespaces "$WORK/namespaces.json" --slurpfile rs "$WORK/replicasets.json" \
+  --slurpfile wl "$WORK/workloads.json" '
+  $facts[0] as $f
+  | ($namespaces[0].items | map({key: .metadata.name, value: (.metadata.labels // {})}) | from_entries) as $nsinfo
+  |
   def repo: sub("[:@].*$"; "");
   def norm: sub(":[A-Za-z0-9._-]+@"; "@");
   def label1123: length >= 1 and length <= 63 and test("^[a-z0-9]") and test("[a-z0-9]\\z")
@@ -191,28 +256,6 @@ JQ_DEFS='
   def live: select(.status.phase != "Succeeded" and .status.phase != "Failed");
   def labels($ns): $nsinfo[$ns] // {};
   def entry($ns): $f.entries[$ns];
-'
-
-say "Context: $KUBE_CONTEXT"
-say "Zone: $(jq -r .zone <<<"$FACTS") (zone.name of $ZONE_VALUES)"
-say "Pinned proxy image: $PINNED"
-jq -r 'to_entries[] | "Namespace proxy image of \(.key): \(.value) (never passes this check)"' <<<"$(jq -c .entries <<<"$FACTS")" >&2
-
-namespaces=$(kc get namespaces -o json) || die "could not list the namespaces"
-NSINFO=$(jq -c '[.items[] | {key: .metadata.name, value: (.metadata.labels // {})}] | from_entries' <<<"$namespaces")
-pods=$(kc get pods --all-namespaces -o json) || die "could not list the pods"
-replicasets=$(kc get replicasets --all-namespaces -o json) || die "could not list the replica sets"
-controllers=$(kc get deployments,statefulsets,daemonsets --all-namespaces -o json) || die "could not list the workloads"
-
-found=$(jq --argjson f "$FACTS" --argjson nsinfo "$NSINFO" "$JQ_DEFS"'[.items[] | live | proxies[]] | length' <<<"$pods")
-[ "$found" -gt 0 ] || die "no injected proxy found in context $KUBE_CONTEXT; is it the zone's cluster?"
-
-# One line per proxy that does not pass, "R" and the row as printed, every cluster string in it a
-# token (tok, imagetok); and one per suggested restart, "C" <namespace> <kind> <name>,
-# tab-separated, from names that passed nsname and objname. The lists go in as files, not as
-# arguments: a zone's are larger than the kernel allows for one argument.
-report=$(jq -r --argjson f "$FACTS" --argjson nsinfo "$NSINFO" \
-  --slurpfile rs <(printf '%s' "$replicasets") --slurpfile wl <(printf '%s' "$controllers") "$JQ_DEFS"'
   def byuid: map(select(.metadata.uid != null) | {key: .metadata.uid, value: .}) | from_entries;
   def ctrl: (.metadata.ownerReferences // []) | map(select(.controller == true)) | first;
   def same($ref; $ns): . != null and .kind == $ref.kind and .metadata.name == $ref.name and .metadata.namespace == $ns;
@@ -248,36 +291,56 @@ report=$(jq -r --argjson f "$FACTS" --argjson nsinfo "$NSINFO" \
           elif (($ns | nsname) and (.name | objname)) | not then {why: "\(.name | tok("name"; objname)) in \($ns | tok("namespace"; nsname)) is not a valid Kubernetes name"}
           elif .strategy == "OnDelete" then {why: "\(.kind)/\(.name | @json) has updateStrategy OnDelete; delete its pods once they may go"}
           else . end end;
+    def verdicts:
     .items[] | live | . as $p | .metadata.namespace as $ns
     | (if entry($ns) != null then {s: proxies, adv: {why: "namespace with its own proxy image; rebuild that image on the new release and re-pin it"}}
        else stale as $s | {s: $s, adv: ($p | advice($ns; $s))} end) as $v
     | select($v.s | length > 0)
-    | ($v.s[] | "R  pod \($p.metadata.name | tok("pod name"; objname)) in namespace \($ns | tok("namespace"; nsname)), \(.kind) \(.name | tok("container name"; nsname)): \(.image | imagetok)"
+    | ($v.s[] | {row: ("  pod \($p.metadata.name | tok("pod name"; objname)) in namespace \($ns | tok("namespace"; nsname)), \(.kind) \(.name | tok("container name"; nsname)): \(.image | imagetok)"
                 + " (\(if $p.metadata.deletionTimestamp == null then "running" else "terminating" end)); "
                 + (if entry($ns) == null then "expected the pin"
                    elif (.image | norm) == (entry($ns) | norm) then "on its namespace image (mesh.namespaceProxyImages)"
                    else "its namespace image is \(entry($ns))" end) + "; "
                 + (if $v.adv.why then "no restart suggested: \($v.adv.why)"
-                   else "restart suggested: \($v.adv.kind)/\($v.adv.name | @json)" end)),
-      (if $v.adv.why then empty else ["C", $ns, $v.adv.kind, $v.adv.name] | @tsv end)' <<<"$pods")
-entries=$(jq -r '.entries | keys[]' <<<"$FACTS")
+                   else "restart suggested: \($v.adv.kind)/\($v.adv.name | @json)" end))}),
+      (if $v.adv.why then empty
+       else {command: ("kubectl --context \($context | @sh) -n \($ns | @sh)"
+                       + " rollout restart \("\($v.adv.kind)/\($v.adv.name)" | @sh)")} end);
+  [verdicts] as $v
+  | {found: ([.items[] | live | proxies[]] | length),
+     rows: [$v[].row // empty], commands: ([$v[].command // empty] | unique)}' \
+  "$WORK/pods.json" >"$WORK/report.json"
+found=$(jq .found "$WORK/report.json")
+jq -r '.rows[]' "$WORK/report.json" >"$WORK/rows"
+jq -r '.commands[]' "$WORK/report.json" >"$WORK/commands"
+# A jq that wrote nothing and still exited 0 must not read as a pass: what is printed and what
+# decides the verdict has to equal the report and the facts.
+# shellcheck disable=SC2016
+[ "$(jq -n --arg found "$found" --slurpfile report "$WORK/report.json" --slurpfile facts "$WORK/facts.json" \
+  --rawfile rows "$WORK/rows" --rawfile commands "$WORK/commands" --rawfile entries "$WORK/entries" '
+  def lines: map(. + "\n") | add // "";
+  ($report[0].found | type) == "number" and ($report[0].found | tostring) == $found
+  and ($report[0].rows | lines) == $rows and ($report[0].commands | lines) == $commands
+  and ($facts[0].entries | to_entries | map("\(.key) \(.value)") | lines) == $entries')" = true ] ||
+  stop "jq did not write the whole report"
 
-if [ -z "$report" ] && [ -z "$entries" ]; then
+if [ "$found" = 0 ]; then
+  say "roll-proxies: no injected proxy found in context $KUBE_CONTEXT; is it the zone's cluster?"
+  finish 1
+fi
+if [ ! -s "$WORK/rows" ] && [ ! -s "$WORK/entries" ]; then
   say "Every injected proxy runs the pin $PINNED."
-  exit 0
+  finish 0
 fi
-if [ -n "$report" ]; then
-  printf 'roll-proxies: these proxies do not pass (the pin is %s):\n' "$PINNED" >&2
-  sed -n 's/^R//p' <<<"$report" >&2
+if [ -s "$WORK/rows" ]; then
+  say "roll-proxies: these proxies do not pass (the pin is $PINNED):"
+  cat "$WORK/rows" >&2
 fi
-if grep -q '^C' <<<"$report"; then
-  printf 'roll-proxies: suggested restarts, on stdout; nothing was restarted. Each names the controller the cluster reports for the pod: read it before running it.\n' >&2
-  sort -u <<<"$report" | while IFS=$'\t' read -r tag ns kind name; do
-    [ "$tag" = C ] || continue
-    printf "kubectl --context '%s' -n %s rollout restart %s/%s\n" "$KUBE_CONTEXT" "$ns" "$kind" "$name"
-  done
+if [ -s "$WORK/commands" ]; then
+  say "roll-proxies: suggested restarts, on stdout; nothing was restarted. Each names the controller the cluster reports for the pod: read it before running it."
+  cat "$WORK/commands"
 fi
-for ns in $entries; do
-  printf 'roll-proxies: namespace %s has its own proxy image (mesh.namespaceProxyImages of %s): it never passes this check; rebuild that image on the new release and re-pin it (scripts/install-zone/README.md).\n' "$ns" "$ZONE_VALUES" >&2
-done
-exit 1
+while read -r ns _; do
+  say "roll-proxies: namespace $ns has its own proxy image (mesh.namespaceProxyImages of $ZONE_VALUES): it never passes this check; rebuild that image on the new release and re-pin it (scripts/install-zone/README.md)."
+done <"$WORK/entries"
+finish 1
