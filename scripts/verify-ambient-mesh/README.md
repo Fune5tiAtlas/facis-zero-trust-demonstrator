@@ -149,6 +149,14 @@ A passing run writes its record, dated, to `docs/evidences/ambient-mesh-demonstr
 the commit, the cluster by its role (the demonstrator cluster on IONOS), the Kubernetes version, the
 node count, the zone by its name and what the zone file sets, the istiod image (the Istio version)
 and every result. It names the zone file's path only when the file is tracked, and never the kubectl
-context or a path on the operator's machine. The script is the only writer of that directory, and the record is
-committed as the evidence. A failing run writes its record to a temporary directory and prints the
-path; nothing is written to the repository.
+context or a path on the operator's machine. It never holds an address of the cluster either: every
+IPv4 address outside the documentation ranges (and other than `0.0.0.0`, the loopback and Istio's fixed
+`169.254.7.127`), in ztunnel's access lines or anywhere else, is replaced by a documentation address
+(`203.0.113.N`, numbered by first appearance, the same address always by the same one), the live
+ztunnel pod's name by `ztunnel-xxxxx`, and the record says so; a record that still holds such an
+address, or an IPv6 address outside `2001:db8::/32`, is not written to the repository and the run
+exits non-zero. The masking lives in `mask.sh`, and `mask_test.sh` checks it without a cluster
+(address and port, a trailing full stop, IPv4-mapped IPv6, leading zeros, the kept ranges); any
+four-part dotted number counts as an address. The script is the only writer of that directory, and
+the record is committed as the evidence. A failing run writes its record to a temporary directory and prints the path; nothing is
+written to the repository.

@@ -95,7 +95,8 @@
 #                        mesh.mode ambient and cni.derogation calico-ambient.
 # The record names the cluster by its role and the zone by its name and what the zone file sets; it
 # names the zone file's path only when the file is tracked, and never the kubectl context, a value
-# of the zone file other than those, or a path on the operator's machine.
+# of the zone file other than those, a path on the operator's machine, or an address of the cluster
+# (mask, unmasked: replaced by documentation addresses, and refused if one is left).
 #   STANDIN_TIMEOUT      seconds to wait for the stand-ins to be Ready (default: 180)
 # Every check is "<test>; check $? <title>": the status of the test is what the check records.
 # shellcheck disable=SC2319,SC2015
@@ -208,6 +209,8 @@ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 commit=$(git rev-parse HEAD)
 dirty=false; [ -n "$(git status --porcelain)" ] && dirty=true
 say() { printf '%s\n' "$@" >>"$record"; }
+# mask and unmasked (mask.sh): the cluster's addresses never reach the record.
+. "$(dirname "${BASH_SOURCE[0]}")/mask.sh"
 
 CREATED_PLAIN=false   # the throwaway namespace is deleted only when this run created it
 cleanup() {
@@ -225,6 +228,18 @@ finish() { # finish <status>
   if [ "$status" -eq 0 ]; then
     say '## Result' '' 'All checks passed.'
     out=$REPO/docs/evidences/ambient-mesh-demonstrator/$(date -u +%Y-%m-%d).md
+    if ! mask <"$record" >"$record.masked"; then
+      echo "verify-ambient-mesh: all checks passed, but the record could not be masked; it is not written to the repository: $record" >&2
+      trap - EXIT INT TERM
+      exit 1
+    fi
+    mv "$record.masked" "$record"
+    say '' "The cluster's addresses in this record are replaced by documentation addresses (RFC 5737, \`203.0.113.0/24\`), the same address always by the same one, and the live ztunnel pod's name by \`ztunnel-xxxxx\`; nothing else is changed."
+    if ! left=$(unmasked "$record"); then
+      echo "verify-ambient-mesh: all checks passed, but the record still holds the addresses $left; it is not written to the repository: $record" >&2
+      trap - EXIT INT TERM
+      exit 1
+    fi
     mkdir -p "$(dirname "$out")"; cp "$record" "$out"
     echo "verify-ambient-mesh: all checks passed; evidence written to ${out#"$REPO"/}"
   else
@@ -425,7 +440,7 @@ src="spiffe://$TD/ns/$DATA/sa/ztd-policy-evaluator"; dst="spiffe://$TD/ns/$MGMT/
 line=
 for _ in 1 2 3 4 5 6; do
   line=$(k -n "$MESH_NS" logs -l app=ztunnel --since-time="$since" --tail=-1 --max-log-requests=20 2>/dev/null \
-    | grep -F "src.identity=\"$src\"" | grep -F "dst.identity=\"$dst\"" | tail -1)
+    | grep -F "src.identity=\"$src\"" | grep -F "dst.identity=\"$dst\"" | tail -1 | mask)
   [ -n "$line" ] && break; sleep 5
 done
 [ -n "$line" ]; check $? "ztunnel's access log shows the call between $src and $dst (istiod's CA, the zone's trust domain)" "${line:0:400}"
@@ -449,7 +464,7 @@ ztunnel_line() {
     line=$(tail -1 <<<"$out")
     [ -n "$line" ] && break; sleep 5
   done
-  printf '%s' "$line"
+  printf '%s' "$line" | mask
 }
 
 say '' '## 5. STRICT: plaintext is refused' ''
@@ -490,7 +505,7 @@ check $? "the same pod -> the same stand-in on 8080, a port it serves outside th
 line=
 for _ in 1 2 3 4 5 6; do
   line=$(k -n "$MESH_NS" logs -l app=ztunnel --since-time="$since" --tail=-1 --max-log-requests=20 2>/dev/null \
-    | grep -F "lane-ports-workloads-to-otel-collector" | tail -1)
+    | grep -F "lane-ports-workloads-to-otel-collector" | tail -1 | mask)
   [ -n "$line" ] && break; sleep 5
 done
 [ -n "$line" ]; check $? "ztunnel's log names the lane-port policy lane-ports-workloads-to-otel-collector (zone-policy) as the refusal" "${line:0:400}"
