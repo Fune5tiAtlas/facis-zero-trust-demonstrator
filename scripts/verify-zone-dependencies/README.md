@@ -139,9 +139,11 @@ records the commit: run it from the tree the zone was installed from.
     parses it (`bash --pretty-print`, which runs no command, with `BASH_ENV` and `ENV` unset), without
     comments, at the start of a line or after a command, without the comment lines of a
     here-document or of a string over several lines (a script given to `python3 -c`), and without
-    the commands that do nothing (`:`, `true`, `false`) and their here-documents, but for their
-    `${NAME:=word}` assignments where the shell expands them (not in single quotes, not behind a
-    backslash; in a here-document only when its delimiter is not quoted). A command's first word
+    the commands that do nothing (`:`, `true`, `false`) and their here-documents, but for the
+    variables their `${NAME:=word}` assignments read where the shell expands them (`$VAR`,
+    `${VAR…}` or a name in `$((…))` or `$[…]` in the word, not its literal text, nor `NAME`, which counts where a command reads it;
+    not in single quotes, not behind a backslash; in a here-document only when its delimiter is not
+    quoted). A command's first word
     comes after its own assignments (`FOO=1 true`), its redirections, and `command`, `builtin` or
     `env` with their options; any other command that runs another (`nice`, `xargs`, …) counts as a
     command of its own. A Python file through its syntax tree, without comments and without
@@ -154,7 +156,11 @@ records the commit: run it from the tree the zone was installed from.
 - **Known differences:** a demonstrator image is `KNOWN` when all of these hold:
   - a values file of one of `--known-releases` (`<release>.yaml` under `--known`) pins its digest for
     that image name;
-  - the pod belongs to that release (`app.kubernetes.io/instance`) and runs in `--known-namespace`;
+  - that release, in `--known-namespace`, owns the pod's workload: it declares the workload, and the
+    workload's Helm annotations, where it has them, name that release (they pick one where more
+    than one release declares the workload). The pod's
+    `app.kubernetes.io/instance` label is not read: whoever writes the pod sets it. The pod runs in
+    `--known-namespace` too;
   - the digest is an image of the same name in the verified known release.
 
   Pins in comments do not count. A release of the same name in another namespace, and a release
@@ -172,8 +178,10 @@ records the commit: run it from the tree the zone was installed from.
     must complete (curl exit 0) with `200`. The body is not recorded: the records keep its size and
     SHA-256, and, for one JSON object, the fields judged: a value shown only when it is a status
     word (`ok`, `up`, `down`, `failed`, `unreachable`, …) or a boolean or number, a check's or a
-    dependency's name only when it is an identifier of up to 32 characters, anything else as
-    "(a text, not recorded)"; the case line shows the same. A body that is one JSON object
+    dependency's name only when it is an identifier of up to 32 characters without a dot (a dotted
+    name may be a host's, such as `postgres.ztd-mgmt.svc`), anything else as
+    "(a text, not recorded)", a check's name numbered ("(a text, not recorded) 1", …) so that no
+    check takes the place of another; the case line shows the same. A body that is one JSON object
     must not say `ready: false` or `draining`, name a dependency `down`, or give a check other than
     `ok` (or `true`); a body that starts with `{` or `[` (after any space or byte order mark) and is
     not one JSON object fails. Behind the Istio sidecar, the application's probe comes from the
@@ -206,7 +214,8 @@ completes:
 - `environment.json`: the cluster, the zone, the project's namespaces, both releases' tags and manifest
   SHA-256s, the known namespace and releases, this tree's commit and whether it was clean, the
   tools' versions;
-- `images.tsv`, `releases.tsv`, `workloads.tsv`, `known.jsonl`, `chart-pins.jsonl` (the digests
+- `images.tsv` (its `release` column the release that owns the pod's workload, as above, or `-`),
+  `releases.tsv`, `workloads.tsv`, `known.jsonl`, `chart-pins.jsonl` (the digests
   the charts pin, as `yaml-images.py` read them) and `pins-env.txt` (the `pins.env` variables an
   installer names, whose digests counted);
 - `readyz/<namespace>.<pod>.<container>.http` (the read, and the body's size and SHA-256) and, when

@@ -156,6 +156,7 @@ Q=$(digest f) X=$(digest 9) R=$(digest 8) S=$(digest 7) U=$(digest 6) V=$(digest
 w() { printf 'sha256:%062d%s' 0 "$1"; }
 W01=$(w 01) W02=$(w 02) W03=$(w 03) W04=$(w 04) W05=$(w 05) W06=$(w 06) W07=$(w 07) W08=$(w 08) W09=$(w 09) W10=$(w 10)
 W11=$(w 11) W12=$(w 12) W13=$(w 13) W14=$(w 14) W15=$(w 15) W16=$(w 16) W17=$(w 17) W18=$(w 18) W19=$(w 19) W20=$(w 20) W21=$(w 21) W22=$(w 22)
+W23=$(w 23) W24=$(w 24) W25=$(w 25) W26=$(w 26)
 manifest() { # dir tag images-json [publicKey]
   mkdir -p "$1"
   jq -n --arg tag "$2" --argjson images "$3" --arg key "${4:-}" \
@@ -258,6 +259,12 @@ tree() { # dir: an uncommitted copy
   printf 'FIXTURE_ESC_IMAGE=docker.io/library/fixture-o:1@%s\nFIXTURE_ENV_IMAGE=docker.io/library/fixture-p:1@%s\n' \
     "$W21" "$W22" >>"$1/scripts/tools/pins.env"
   printf ': "\\${FIXTURE_ESC_IMAGE:=x}"\nenv -iu HOME -P /bin true "$FIXTURE_ENV_IMAGE"\n' >>"$1/scripts/install-zone/install.sh"
+  # A no-op's ${NAME:=word} whose word names an image as literal text (not installed), and words
+  # that read it, after an expansion of their own, in arithmetic and in its older $[...] (installed).
+  printf 'FIXTURE_LITERAL_IMAGE=docker.io/library/fixture-q:1@%s\nFIXTURE_READ_IMAGE=docker.io/library/fixture-r:1@%s\nFIXTURE_ARITH_IMAGE=docker.io/library/fixture-s:1@%s\nFIXTURE_OLDARITH_IMAGE=docker.io/library/fixture-t:1@%s\n' \
+    "$W23" "$W24" "$W25" "$W26" >>"$1/scripts/tools/pins.env"
+  printf ': "${fixture_lit:=FIXTURE_LITERAL_IMAGE}" "${fixture_read:=${fixture_x}-${FIXTURE_READ_IMAGE}}" "${fixture_n:=$((FIXTURE_ARITH_IMAGE + 0))}" "${fixture_o:=$[FIXTURE_OLDARITH_IMAGE + 0]}"\nfixture_args+=(--set "g=$fixture_lit" --set "h=$fixture_read")\n' \
+    >>"$1/scripts/install-zone/install.sh"
   echo ': "$FIXTURE_TESTED_IMAGE"' >>"$1/scripts/install-zone/tcr_test.sh"
   # A chart-images entry for a container its chart names itself: not taken.
   printf 'tcr tcr connector\n' >>"$1/scripts/verify-zone-dependencies/chart-images"
@@ -395,8 +402,10 @@ daemonset() { # name desired ready image
 good=$work/good
 zone "$good"
 {
-  pod p-conn ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" "$rewritten" "$(sidecar /readyz 8080)"
-  pod p-part ztd-participant Running "$repo/participant@$K2" "$repo/participant@$K2" "$rewritten" "$(sidecar /health '"http"')" '[{"name":"http","containerPort":8085}]'
+  # The two rc.2 images, in Deployments their own releases declare; the participant's pod labelled
+  # as another release's, its Deployment declared by two releases, its Helm annotations naming its own.
+  OWNER=ReplicaSet/ztd-connector-5c HASH=5c pod p-conn ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" "$rewritten" "$(sidecar /readyz 8080)"
+  OWNER=ReplicaSet/ztd-participant-6d HASH=6d pod p-part ztd-relabelled Running "$repo/participant@$K2" "$repo/participant@$K2" "$rewritten" "$(sidecar /health '"http"')" '[{"name":"http","containerPort":8085}]'
   pod p-ts ztd-token-store Running "localhost:5000/example/facis-zero-trust-demonstrator/token-store:0.1@$D3" "localhost:5000/example/facis-zero-trust-demonstrator/token-store@$D3" \
     '{"path":"/healthz","port":8443,"scheme":"HTTPS"}'
   pod p-job ztd-connector Succeeded "$repo/connector@$X" "$repo/connector@$X" null
@@ -431,6 +440,14 @@ zone "$good"
   # A running Helm hook's pod (a Job of helm get hooks).
   OWNER=Job/ztd-tcr-migrate pod p-hook "" Running "$repo/tcr@$T" "$repo/tcr@$T" null | named migrate
 } | pods "$good"
+owns "$good" ztd ReplicaSet/ztd-connector-5c Deployment/ztd-connector
+owns "$good" ztd ReplicaSet/ztd-participant-6d Deployment/ztd-participant
+declares "$good" ztd ztd-connector Deployment ztd-connector app "$repo/connector@$K1"
+declares "$good" ztd ztd-participant Deployment ztd-participant app "$repo/participant@$K2"
+declares "$good" ztd ztd-shadow Deployment ztd-participant app "$repo/participant@$K2"
+jq '.items += [{kind: "Deployment", apiVersion: "apps/v1", metadata: {namespace: "ztd", name: "ztd-participant", uid: "uid:ztd/Deployment/ztd-participant",
+  annotations: {"meta.helm.sh/release-name": "ztd-participant", "meta.helm.sh/release-namespace": "ztd"}}}]' "$good/owners.json" >"$good/owners.json.new"
+mv "$good/owners.json.new" "$good/owners.json"
 owns "$good" ztd ReplicaSet/ztd-tcr-7f9c Deployment/ztd-tcr
 owns "$good" ztd-mgmt ReplicaSet/ztd-tcr-7f9c Deployment/ztd-tcr
 owns "$good" ztd ReplicaSet/ztd-guard-1a Deployment/ztd-guard
@@ -463,6 +480,8 @@ body "$good" p-tcr 8080 200 /readyz http '{"ready":true}'
   daemonset feed 3 3 "$repo/connector@$D1"
 } | jq -s '{items: .}' >"$good/workloads.json"
 jq -n '[{namespace: "ztd", name: "ztd-connector", chart: "connector-0.1.0-rc.5", status: "deployed", revision: 3},
+        {namespace: "ztd", name: "ztd-participant", chart: "participant-0.1.0-rc.2", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-shadow", chart: "shadow-0.1.0", status: "deployed", revision: 1},
         {namespace: "ztd", name: "ztd-token-store", chart: "token-store-0.1.0", status: "deployed", revision: "1"},
         {namespace: "ztd-mgmt", name: "ztd-mesh", chart: "istio-base-1.31.4", status: "deployed", revision: 2},
         {namespace: "ztd", name: "ztd-gone", chart: "connector-0.1.0-rc.4", status: "uninstalled", revision: 4},
@@ -493,8 +512,11 @@ expect "a zone that passes: exit 0" [ "$rc" = 0 ]
 expect "a zone that passes: the verdict says PASS with two known differences" has "$o/verdict.txt" "PASS: "
 expect "  two KNOWN" has "$o/verdict.txt" "2 known difference(s)"
 expect "the project's namespaces: labelled and named" has "$o/cases.md" "PASS  1c 3 project namespace(s): ztd, ztd-mgmt, ztd-train (2 labelled ztd.facis.io/plane)"
-expect "an rc.2 image pinned for its own release, in the known namespace, is KNOWN" has "$o/cases.md" "KNOWN 2a ztd/p-conn/app: connector@aaaaaaaaaaaa is a known difference, pinned for release ztd-connector in ztd"
-expect "a pin in a subdirectory counts" has "$o/cases.md" "KNOWN 2a ztd/p-part/app"
+expect "an rc.2 image pinned for its own release, in the known namespace, is KNOWN" has "$o/cases.md" "KNOWN 2a ztd/p-conn/app: connector@aaaaaaaaaaaa is a known difference, pinned for release ztd-connector in ztd, which owns its workload"
+expect "a pin in a subdirectory counts, for a pod labelled as another release's, of a workload two releases declare and its annotations give to one" \
+  has "$o/cases.md" "KNOWN 2a ztd/p-part/app: participant@bbbbbbbbbbbb is a known difference, pinned for release ztd-participant in ztd, which owns its workload"
+expect "  images.tsv gives the release that owns the workload, not the pod's label" \
+  awk -F'\t' '$2 == "p-part" && $3 == "app" { found = 1; ok = ($8 == "ztd/ztd-participant") } END { exit !(found && ok) }' "$o/images.tsv"
 expect "the image name is taken after a registry with a port" has "$o/cases.md" "PASS  2a ztd/p-ts/app: token-store@333333333333 is the v9.9.9-rc.5 image"
 expect "a finished pod is listed, not judged" has "$o/cases.md" "INFO  2a ztd/p-job/app (connector): pod Succeeded, not judged"
 expect "  a failed one too" has "$o/cases.md" "INFO  2a ztd/p-failed/app (connector): pod Failed, not judged"
@@ -625,8 +647,13 @@ expect "  and in no record, nor their names" bash -c '! grep -rqE "secret-projec
 badz=$work/bad
 zone "$badz"
 {
-  pod q-conn ztd-other Running "$repo/connector@$K1" "$repo/connector@$K1" null
-  NS=ztd-mgmt pod q-ns ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" null
+  # Labelled as the connector's pods, in workloads the connector release does not own: another
+  # release's, one in another namespace, and none.
+  OWNER=ReplicaSet/ztd-other-1 pod q-conn ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" null
+  NS=ztd-mgmt OWNER=ReplicaSet/ztd-connector-1 pod q-ns ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" null
+  pod q-label ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" null
+  # A workload only the connector release declares, its Helm annotations naming another release.
+  OWNER=ReplicaSet/ztd-conn2-1 pod q-taken ztd-connector Running "$repo/connector@$K1" "$repo/connector@$K1" null
   NS=ztd-mgmt pod q-vp verification-postgres Running "$repo/token-store@$K3" "$repo/token-store@$K3" null
   pod q-vp2 verification-postgres Running "$repo/token-store@$K3" "$repo/token-store@$K3" null
   pod q-ts ztd-token-store Running "$repo/token-store@$K3" "$repo/token-store@$K3" null
@@ -638,9 +665,11 @@ zone "$badz"
   pod q-gone ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-drain ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-said ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
+  pod q-chkf ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
+  pod q-dns ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-cut ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
   pod q-slow ztd-participant Running "$repo/participant@$D2" "$repo/participant@$D2" '{"path":"/readyz","port":8080}'
-  pod q-res ztd-resource Running "$repo/protected-resource@$KX" "$repo/protected-resource@$KX" null
+  OWNER=ReplicaSet/ztd-resource-1 pod q-res ztd-resource Running "$repo/protected-resource@$KX" "$repo/protected-resource@$KX" null
   pod q-init ztd-token-store Running "$repo/token-store@$D3" "$repo/token-store@$D3" null "[{\"name\":\"migrate\",\"image\":\"$repo/token-store@$X\"}]"
   pod q-unready ztd-token-store Running "$repo/token-store@$D3" "$repo/token-store@$D3" null '[]' '[]' false
   pod q-git ztd-tsa Running "$repo/connector@$D1" "$repo/connector@$D1" null \
@@ -709,6 +738,13 @@ zone "$badz"
   # A running Helm hook's pod on another image than the hook declares.
   OWNER=Job/ztd-tcr-migrate pod q-hook "" Running "$repo/connector@$D1" "$repo/connector@$D1" null | named migrate
 } | pods "$badz"
+owns "$badz" ztd ReplicaSet/ztd-other-1 Deployment/ztd-other
+owns "$badz" ztd ReplicaSet/ztd-resource-1 Deployment/ztd-resource
+owns "$badz" ztd ReplicaSet/ztd-conn2-1 Deployment/ztd-conn2
+jq '.items += [{kind: "Deployment", apiVersion: "apps/v1", metadata: {namespace: "ztd", name: "ztd-conn2", uid: "uid:ztd/Deployment/ztd-conn2",
+  annotations: {"meta.helm.sh/release-name": "ztd-taker", "meta.helm.sh/release-namespace": "ztd"}}}]' "$badz/owners.json" >"$badz/owners.json.new"
+mv "$badz/owners.json.new" "$badz/owners.json"
+owns "$badz" ztd-mgmt ReplicaSet/ztd-connector-1 Deployment/ztd-connector
 owns "$badz" ztd ReplicaSet/ztd-tcr-7f9c Deployment/ztd-tcr
 owns "$badz" ztd ReplicaSet/ztd-tcr-zz Deployment/ztd-tcr
 owns "$badz" ztd Job/ztd-puller-29001234 CronJob/ztd-puller
@@ -721,6 +757,9 @@ owns "$badz" ztd ReplicaSet/ztd-guard-1 Deployment/ztd-guard
 owns "$badz" ztd ReplicaSet/ztd-app-1 Deployment/ztd-app
 body "$badz" q-drain 8080 200 /readyz http '{"ready":true,"draining":true}'
 # A body that says more than the case needs: a connection string in a check, a text after "ready".
+body "$badz" q-chkf 8080 200 /readyz http '{"ready":true,"checks":false}'
+# Names that are a host's (internal DNS names, short ones too) beside names that are not.
+body "$badz" q-dns 8080 200 /readyz http '{"ready":false,"checks":{"pg.ztd-mgmt.svc":"down","cache.ztd":"ok","cache":"ok"},"down":["db.ztd","openbao"]}'
 body "$badz" q-said 8080 200 /readyz http '{"ready":"yes\nSAID-SECRET-1","checks":{"db":"postgres://u:SAID-SECRET-2@db/x","cache":"ok"},"down":["SAID SECRET 3 is a long text past forty chars"],"note":"SAID-SECRET-4"}'
 body "$badz" q-down 8080 503 /readyz http '{"ready":false,"down":["postgres"],"checks":{"postgres":"unreachable"}}'
 body "$badz" q-arr 8080 200 /readyz http '{"checks":["postgres"]}'
@@ -741,6 +780,8 @@ body "$badz" q-trail4 8080 200 /readyz http "$(printf '\xef\xbb\xbf')"'[{ready:f
   daemonset feed 3 2 "$repo/connector@$D1"
 } | jq -s '{items: .}' >"$badz/workloads.json"
 jq -n '[{namespace: "ztd", name: "ztd-connector", chart: "connector-0.1.0-rc.5", status: "failed", revision: 2},
+        {namespace: "ztd", name: "ztd-other", chart: "other-0.1.0", status: "deployed", revision: 1},
+        {namespace: "ztd", name: "ztd-resource", chart: "protected-resource-0.1.0-rc.2", status: "deployed", revision: 1},
         {namespace: "ztd-mgmt", name: "ztd-mesh", chart: "istio-base-1.31.4", status: "pending-upgrade", revision: 3},
         {namespace: "ztd-mgmt", name: "ztd-lost", chart: "token-store-0.1.0-rc.5", status: "unknown", revision: 1},
         {namespace: "ztd", name: "ztd-tcr", chart: "tcr-0.1.0-rc.5", status: "deployed", revision: 1},
@@ -754,6 +795,10 @@ jq -n '[{namespace: "ztd", name: "ztd-connector", chart: "connector-0.1.0-rc.5",
         {namespace: "ztd", name: "ztd-broken", chart: "tcr-0.1.0", status: "deployed", revision: 1},
         {namespace: "ztd", name: "ztd-guard", chart: "guard-0.1.0", status: "deployed", revision: 1},
         {namespace: "ztd", name: "ztd-app", chart: "application-service-0.1.0", status: "deployed", revision: 1}]' >"$badz/helm.json"
+declares "$badz" ztd ztd-other Deployment ztd-other app "$repo/connector@$K1"
+declares "$badz" ztd ztd-resource Deployment ztd-resource app "$repo/protected-resource@$KX"
+OBJNS=ztd-mgmt declares "$badz" ztd ztd-connector Deployment ztd-connector app "$repo/connector@$K1"
+declares "$badz" ztd ztd-connector Deployment ztd-conn2 app "$repo/connector@$K1"
 declares "$badz" ztd ztd-tcr Deployment ztd-tcr tcr "$repo/tcr@$T"
 declares "$badz" ztd ztd-tsa-policy StatefulSet ztd-tsa-policy tsa "$repo/tsa-policy@$TSAP" nats "$repo/nats@$NATS"
 declares "$badz" ztd ztd-store StatefulSet ztd-store app "$repo/token-store@$D3"
@@ -775,8 +820,10 @@ run "$badz" out-bad --manifest rc5 --tag v9.9.9-rc.5 "${known[@]}"
 o=$work/out-bad
 expect "a zone that fails: exit 1" [ "$rc" = 1 ]
 expect "  the verdict says FAIL" has "$o/verdict.txt" "FAIL: "
-expect "an rc.2 image pinned for another release is not KNOWN" has "$o/cases.md" "FAIL  2a ztd/q-conn/app: connector@aaaaaaaaaaaa is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-connector in ztd; this pod: release ztd-other in ztd)"
-expect "a release of --known-releases in another namespace is not KNOWN" has "$o/cases.md" "FAIL  2a ztd-mgmt/q-ns/app: connector@aaaaaaaaaaaa is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-connector in ztd; this pod: release ztd-connector in ztd-mgmt)"
+expect "an rc.2 image pinned for another release than the one owning the workload is not KNOWN, whatever the pod's label" has "$o/cases.md" "FAIL  2a ztd/q-conn/app: connector@aaaaaaaaaaaa is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-connector in ztd; this pod in ztd: its workload is release ztd-other's in ztd)"
+expect "a workload of a known release outside the known namespace is not KNOWN" has "$o/cases.md" "FAIL  2a ztd-mgmt/q-ns/app: connector@aaaaaaaaaaaa is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-connector in ztd; this pod in ztd-mgmt: its workload is release ztd-connector's in ztd)"
+expect "a pod no release owns is not KNOWN, its label naming a known release" has "$o/cases.md" "FAIL  2a ztd/q-label/app: connector@aaaaaaaaaaaa is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-connector in ztd; this pod in ztd: no one release is known to own its workload)"
+expect "a workload of a known release whose Helm annotations name another is not KNOWN" has "$o/cases.md" "FAIL  2a ztd/q-taken/app: connector@aaaaaaaaaaaa is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-connector in ztd; this pod in ztd: no one release is known to own its workload)"
 expect "a release with a values file that is not one of --known-releases is not KNOWN" has "$o/cases.md" "FAIL  2a ztd-mgmt/q-vp/app: token-store@cccccccccccc is neither the v9.9.9-rc.5 image nor a known difference"
 expect "  in the known namespace too" has "$o/cases.md" "FAIL  2a ztd/q-vp2/app: token-store@cccccccccccc is neither the v9.9.9-rc.5 image nor a known difference"
 expect "a release whose values file --known-releases does not name gets no known difference" has "$o/cases.md" "FAIL  2a ztd/q-ts/app: token-store@cccccccccccc is neither the v9.9.9-rc.5 image nor a known difference"
@@ -842,6 +889,9 @@ expect "a body's longer texts are not shown in the case" has "$o/cases.md" "FAIL
 expect "  no readiness body is recorded" bash -c '! ls "$1"/readyz/*.body >/dev/null 2>&1' _ "$o"
 expect "  nor what it says past the fields judged" bash -c '! grep -rqF SAID-SECRET "$1" && ! grep -rqF "SAID SECRET" "$1"' _ "$o"
 expect "  the fields judged are, each value a short word or not recorded" bash -c 'jq -e ". == {ready: \"(a text, not recorded)\", down: [\"(a text, not recorded)\"], checks: {db: \"(a text, not recorded)\", cache: \"ok\"}}" "$1/readyz/ztd.q-said.app.json"' _ "$o"
+expect "checks false is not understood, not taken for no checks" has "$o/cases.md" "FAIL  3a ztd/q-chkf/app: /readyz 200 (checks not understood: false)"
+expect "a body's dotted names, a host's, are not shown in the case" has "$o/cases.md" "FAIL  3a ztd/q-dns/app: /readyz 200 (ready false, down: (a text, not recorded), down: openbao, (a text, not recorded) 1: down)"
+expect "  nor in the record, each such name apart, so that none hides another's status" bash -c '! grep -rqE "pg\.ztd-mgmt|db\.ztd|cache\.ztd" "$1" && jq -e ". == {ready: false, down: [\"(a text, not recorded)\", \"openbao\"], checks: {\"(a text, not recorded) 1\": \"down\", \"(a text, not recorded) 2\": \"ok\", cache: \"ok\"}}" "$1/readyz/ztd.q-dns.app.json"' _ "$o"
 expect "  and the body's size and hash" grep -qE "^body: [0-9]+ bytes, sha256 [0-9a-f]{64}$" "$o/readyz/ztd.q-said.app.http"
 expect "the probe's own path is asked, and a 404 fails" has "$o/cases.md" "FAIL  3a ztd/q-404/app: /health 404"
 expect "a sidecar probe with no application probe behind it fails" has "$o/cases.md" "FAIL  3a ztd/q-nosc/app: the probe is the sidecar's"
@@ -854,7 +904,7 @@ expect "a workload short of replicas fails" has "$o/cases.md" "FAIL  3b Deployme
 expect "  a third-party one too" has "$o/cases.md" "FAIL  3b Deployment ztd/postgres: 0/1 ready"
 expect "  a DaemonSet too" has "$o/cases.md" "FAIL  3b DaemonSet ztd/feed: 2/3 ready"
 expect "draining fails" has "$o/cases.md" "FAIL  3a ztd/q-drain/app: /readyz 200 (draining)"
-expect "a pin for the right release that is no image of the known release is not KNOWN" has "$o/cases.md" "FAIL  2a ztd/q-res/app: protected-resource@dddddddddddd is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-resource in ztd, not an image of the known release; this pod: release ztd-resource in ztd)"
+expect "a pin for the right release that is no image of the known release is not KNOWN" has "$o/cases.md" "FAIL  2a ztd/q-res/app: protected-resource@dddddddddddd is neither the v9.9.9-rc.5 image nor a known difference (pinned for release ztd-resource in ztd, not an image of the known release; this pod in ztd: its workload is release ztd-resource's in ztd)"
 expect "an init container on another digest fails" has "$o/cases.md" "FAIL  2a ztd/q-init/migrate: token-store@999999999999 is neither"
 expect "not ready by the kubelet fails" has "$o/cases.md" "FAIL  3a ztd/q-unready/app: no HTTP readiness probe; not ready by the kubelet"
 expect "a native sidecar not ready fails" has "$o/cases.md" "FAIL  3a ztd/q-git/git: native sidecar, no HTTP readiness probe; not ready by the kubelet"
@@ -1027,7 +1077,7 @@ tsa_pod() { # pod nats-image
   pod c-fixb "" Running "docker.io/library/fixture-b:1@$W08" "docker.io/library/fixture-b@$W08" null
   pod c-fixc "" Running "docker.io/library/fixture-c:1@$W09" "docker.io/library/fixture-c@$W09" null
   pod c-fixd "" Running "docker.io/library/fixture-d:1@$W10" "docker.io/library/fixture-d@$W10" null
-  for f in e:$W11 f:$W12 g:$W13 h:$W14 i:$W15 j:$W16 k:$W17 l:$W18 m:$W19 n:$W20 o:$W21 p:$W22; do
+  for f in e:$W11 f:$W12 g:$W13 h:$W14 i:$W15 j:$W16 k:$W17 l:$W18 m:$W19 n:$W20 o:$W21 p:$W22 q:$W23 r:$W24 s:$W25 t:$W26; do
     pod "c-fix${f%%:*}" "" Running "docker.io/library/fixture-${f%%:*}:1@${f#*:}" "docker.io/library/fixture-${f%%:*}@${f#*:}" null
   done
   # The Keycloak chart in mode new, its PostgreSQL given the Keycloak image by the release's values.
@@ -1115,7 +1165,11 @@ expect "  one named only by a no-op's assignment in single quotes fails" has "$o
 expect "  one named only by a no-op after an assignment of its own fails" has "$o/cases.md" "FAIL  2a ztd/c-fixn/app: fixture-n@${W20:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  one named only by a no-op's assignment behind a backslash fails" has "$o/cases.md" "FAIL  2a ztd/c-fixo/app: fixture-o@${W21:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
 expect "  one named only by a no-op behind env and its options fails" has "$o/cases.md" "FAIL  2a ztd/c-fixp/app: fixture-p@${W22:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
-expect "  none of those is recorded as counted" bash -c '! grep -qE "FIXTURE_(TRAILING|NOOP|TRUE|BLOCK|PY|COMMENTED|TESTED|SUBNOOP|DOCCOMMENT|SQ|PREFIX|ESC|ENV)_IMAGE" "$1"' _ "$o/pins-env.txt"
+expect "  one named only as literal text in a no-op's assignment fails" has "$o/cases.md" "FAIL  2a ztd/c-fixq/app: fixture-q@${W23:7:12} runs the digest it is referenced by, which this tree pins for no deployment"
+expect "  one a no-op's assignment reads, after an expansion of its own, passes" has "$o/cases.md" "PASS  2a ztd/c-fixr/app: fixture-r@${W24:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  one it reads in arithmetic too" has "$o/cases.md" "PASS  2a ztd/c-fixs/app: fixture-s@${W25:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  and in \$[...]" has "$o/cases.md" "PASS  2a ztd/c-fixt/app: fixture-t@${W26:7:12} runs the digest it is referenced by, pinned in scripts/tools/pins.env"
+expect "  none of those is recorded as counted" bash -c '! grep -qE "FIXTURE_(TRAILING|NOOP|TRUE|BLOCK|PY|COMMENTED|TESTED|SUBNOOP|DOCCOMMENT|SQ|PREFIX|ESC|ENV|LITERAL)_IMAGE" "$1"' _ "$o/pins-env.txt"
 expect "a release named <release>.digests changes nothing of the TSA's chart digests" has "$o/cases.md" "FAIL  2a ztd/b-tsa/nats: nats@ffffffffffff is not the digest"
 expect "an empty instance label still binds the pod to its release" has "$o/cases.md" "FAIL  2a ztd/j-empty/tcr: runs example/facis-zero-trust-demonstrator/connector@$D1, not the image release ztd-r declares for it"
 expect "  one only an installer's test uses fails" has "$o/cases.md" "FAIL  2a ztd/c-fixb/app: fixture-b@${W08:7:12} runs the digest it is referenced by, which this tree pins for no deployment"

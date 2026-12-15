@@ -167,9 +167,21 @@ def manifest(release, namespace, stream):
 
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # The commands that do nothing with their arguments, but the assignments of ${NAME:=word} and
-# ${NAME=word} (ASSIGN), which they do make.
+# ${NAME=word} (ASSIGN), which they do make. Of such an assignment only the variables its word
+# reads count (REF: $NAME, ${NAME, ${#NAME, ${!NAME, and a name in $((...)) or $[...], ARITH): the
+# name it sets counts where a later command reads it, and the rest of the word is literal text. The
+# word may hold ${...} expansions of its own (ASSIGN reads past those).
 NOOP = {":", "true", "false"}
-ASSIGN = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?=[^}]*\}")
+ASSIGN = re.compile(r"\$\{[A-Za-z_][A-Za-z0-9_]*:?=((?:\$\{[^{}]*\}|[^}])*)\}")
+REF = re.compile(r"\$\{[#!]?([A-Za-z_][A-Za-z0-9_]*)|\$([A-Za-z_][A-Za-z0-9_]*)")
+ARITH = re.compile(r"\$\(\((.*?)\)\)|\$\[(.*?)\]", re.S)
+
+
+def assigned_refs(expands):
+    """The variables the words of a no-op's ${NAME:=word} assignments read."""
+    return [w for m in ASSIGN.finditer(expands)
+            for w in [a or b for a, b in REF.findall(m.group(1))]
+            + [w for e in ARITH.findall(m.group(1)) for w in WORD.findall(e[0] or e[1])]]
 # Before a command's first word: an assignment that applies to that command only, a redirection (its
 # word in the same token or the next), and the shell's reserved words. command, builtin and env run
 # the command named after them (env after its assignments); any other command that runs another
@@ -187,12 +199,12 @@ class ShellWords:
     """The words of a pretty-printed shell script's commands. Frames: code (the script, or a command
     substitution, each with the command being read), single and double quotes, and arithmetic
     ($((...)), ((...)), where << is a shift). A command ends at ; & | ( ) or a newline in code; one
-    whose first word is a no-op adds only its expanded assignments (expands: the command without
-    what single quotes and backslashes hold). A here-document opened in a command (outside quotes
-    and arithmetic) is read from the next newline in code up to its delimiter, without its comment
-    lines; for a no-op command, only the assignments of a body whose delimiter is not quoted. In a quoted string that goes on
-    over lines, a line whose first character but blanks is # is left out (a script in a string,
-    such as python3 -c '...')."""
+    whose first word is a no-op adds only the variables its expanded assignments read (expands: the
+    command without what single quotes and backslashes hold). A here-document opened in a command
+    (outside quotes and arithmetic) is read from the next newline in code up to its delimiter,
+    without its comment lines; for a no-op command, only the variables read by the assignments of a
+    body whose delimiter is not quoted. In a quoted string that goes on over lines, a line whose
+    first character but blanks is # is left out (a script in a string, such as python3 -c '...')."""
 
     def __init__(self, text, path):
         self.text, self.path, self.words, self.pending = text, path, [], []
@@ -250,7 +262,7 @@ class ShellWords:
         text, expands = "".join(frame["buf"]), "".join(frame["expands"])
         frame["buf"], frame["expands"] = [], []
         if self.first_word({"buf": [text]}) in NOOP:
-            self.words += [w for m in ASSIGN.finditer(expands) for w in WORD.findall(m.group(0))]
+            self.words += assigned_refs(expands)
         else:
             self.words += WORD.findall(text)
 
@@ -310,7 +322,7 @@ class ShellWords:
                     # An unquoted delimiter: the body is expanded, comment-like lines too.
                     if not quoted:
                         expands = re.sub(r"\\.", "  ", line)
-                        self.words += [w for m in ASSIGN.finditer(expands) for w in WORD.findall(m.group(0))]
+                        self.words += assigned_refs(expands)
                 elif not line.lstrip().startswith("#"):
                     self.words += WORD.findall(line)
         self.pending = []
