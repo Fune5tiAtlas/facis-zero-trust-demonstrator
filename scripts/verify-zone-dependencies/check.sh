@@ -560,9 +560,12 @@ jq -r --arg match "$match" --argjson members "$members" --slurpfile ref "$ref" -
    ReplicaSet: ["apps/v1", "apps/v1beta2", "extensions/v1beta1"], Job: ["batch/v1"],
    CronJob: ["batch/v1", "batch/v1beta1", "batch/v2alpha1"]} as $versions |
   # The release an object names as its own (Helm writes these annotations on the objects of a
-  # release, not on its hooks): namespace/name, or "-".
-  def helm_owner: (.metadata.annotations // {}) as $a | ($a["meta.helm.sh/release-name"] // "") as $r |
-    if ($r | type) == "string" and $r != "" then "\($a["meta.helm.sh/release-namespace"] // "")/\($r)" else "-" end;
+  # release, not on its hooks): namespace/name, or "-" when it has neither annotation. With one of
+  # them only, or one that is not a text, it names no release: "?" stands for the part it lacks.
+  def helm_owner: (.metadata.annotations // {}) as $a |
+    ["meta.helm.sh/release-namespace", "meta.helm.sh/release-name"] as $k |
+    if ($k | any(. as $x | $a | has($x)) | not) then "-"
+    else $k | map($a[.] | if type == "string" and . != "" then . else "?" end) | join("/") end;
   ($owners[0].items | map(select(.metadata.uid != null) | {key: .metadata.uid,
      value: {kind, apiVersion, namespace: .metadata.namespace, name: .metadata.name, rel: helm_owner,
              ctrl: ((.metadata.ownerReferences // []) | map(select(.controller == true)) | .[0])}}) | from_entries) as $byuid |
@@ -945,9 +948,10 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase wkin
   [ "$curl_rc" != 0 ] || values="$(jq -c . "$body" 2>/dev/null)" || parsed=$?
   if [ "$curl_rc" = 0 ] && [ "$parsed" = 0 ] && jq -e -s 'length == 1 and (.[0] | type == "object")' "$body" >/dev/null 2>&1; then
     # What the case and the record show of the body: a value only as one of the status words below
-    # (a boolean, a number, null as they are), a check's or a dependency's name only as a short
-    # identifier without a dot (a dotted name may be a host's, such as postgres.ztd-mgmt.svc);
-    # anything else by its type, so that no error text, address, host name or token is recorded.
+    # (a boolean, a number, null as they are), anything else by its type, and no name the body gives:
+    # each check and each dependency down by its place ("check 2", "dependency 1"). A name may be a
+    # host's (openbao, postgres.ztd-mgmt.svc), so that no error text, address, host name or token is
+    # recorded.
     # shellcheck disable=SC2016 # jq, not shell
     shown='def other: if type == "string" then "(a text, not recorded)" else "(\(type), not recorded)" end;
       def status: if type == "boolean" or type == "number" or type == "null" then .
@@ -955,21 +959,21 @@ while IFS=$'\t' read -r ns pod container kind who image digest pinned phase wkin
           "fail", "failed", "failing", "error", "degraded", "unreachable", "unavailable", "timeout", "pending", "starting",
           "ready", "not ready", "not ok", "unknown", "healthy", "unhealthy", "warn", "warning", "skipped", "disabled")) then .
         else other end;
-      def name: if type == "string" and test("\\A[A-Za-z][A-Za-z0-9_-]{0,31}\\z") then . else other end;
       def kept: if . == null then null else status end;
       # "checks": false is no object of checks: not understood (// would take false for missing).
-      # The entries of an object with their names shown: those not shown numbered, so that none takes
-      # the place of another.
-      def shown_entries: [foreach to_entries[] as $e (0; if ($e.key | name) == $e.key then . else . + 1 end;
-        {key: (if ($e.key | name) == $e.key then $e.key else "(a text, not recorded) \(.)" end), value: $e.value})];'
+      # The checks of an object, each named by its place; the dependencies down, of a list or a text
+      # (false or "" for none), null for a "down" not understood.
+      def shown_entries: [to_entries | to_entries[] | {key: "check \(.key + 1)", value: .value.value}];
+      def dependencies: if type == "array" then [range(0; length) | "dependency \(. + 1)"]
+        elif type == "string" then (if . == "" then [] else ["dependency 1"] end) elif . == false then [] else null end;'
     jq "$shown"' {ready: (.ready | kept), draining: (.draining | kept),
-                  down: (.down | if type == "array" then map(name) elif . == null then null else name end),
+                  down: (.down | if . == null then null else (dependencies // status) end),
                   checks: (.checks | if type == "object" then shown_entries | map(.value |= status) | from_entries else kept end)}
                 | with_entries(select(.value != null))' "$body" >"$file.json"
     problems="$(jq -r "$shown"'[ (if .ready == false then "ready false" else empty end),
                          (if .draining == true then "draining" else empty end),
-                         (.down // [] | if type == "array" then .[] | "down: \(name)"
-                                        elif . == "" then empty else "down: \(name)" end),
+                         (.down | if . == null then empty else (dependencies as $d |
+                                    if $d == null then "down not understood: \(status)" else $d[] | "down: \(.)" end) end),
                          (.checks | if . == null then {} else . end | if type == "object" then shown_entries[] | select(.value != "ok" and .value != true) |
                                             "\(.key): \(.value | status)"
                                           else "checks not understood: \(status)" end)
