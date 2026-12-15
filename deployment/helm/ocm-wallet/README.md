@@ -126,25 +126,26 @@ The signer 2.3.9 prints every presentation it verifies to its output (a `println
 `verifySdJwt`). With `presentationVerify.enabled` the signer therefore runs under the
 demonstrator's log redactor (`images.logRedact`, built from `cmd/log-redact`): an init container
 copies it into an `emptyDir` volume, and the signer's container runs
-`/redact/log-redact run -- /opt/signer`, which passes signals and the exit status through and
-replaces every output line carrying a JWS protected header (base64url of a JSON object with a JOSE
-member such as `alg`, wherever it starts, glued to other characters or not: a compact JWS whole or
-cut short, or the `protected` member of one in JSON), or one base64-encoded again (either alphabet,
-up to twice, a run cut short included), with `[log-redact: a line carrying a JWS was removed]`. A
-JOSE member is a JOSE name followed by its colon after a `{`, the name written plainly, with JSON
-escapes (`\u0061lg`) or in another case (`ALG`); the object around it is not read, so a header of
-any length or depth, cut short or not valid JSON after the name, counts. What the signer prints
-over several lines goes whole (its presentation verification refuses whitespace, but its credential
-verification prints what it is given as is): after a replaced line that is not the signer's own,
-every line is dropped up to the next one that is, a record of its zap log (one JSON object a line,
-`{"level":…}`) or a line Go writes for it (its standard log, zap's own errors, and the runtime's
-panic, fatal error, fault, signal and goroutine lines); anything else it prints in between goes
-with it, and lines of such a printout before the one that holds the header pass. The `println` and
-the log are separate writes: a record written at the same moment, landing at a line break inside
-a printout, ends the drop there, and that printout's later lines without a header pass. Each line is
-judged in time linear in its length. Other lines pass as they are. Its image is the demonstrator's
-own, built and signed with the release
-(`deployment/docker/log-redact`); `images.logRedact.digest` is the digest the release lists for it.
+`/redact/log-redact run -- /opt/signer`, which passes signals and the exit status through. Of
+the signer's output it passes on only the records of its zap log (one JSON object a line, its
+`level` first, a text) that are valid JSON and hold no JWS protected header: base64url of a JSON
+object with a JOSE member such as `alg`, wherever it starts, glued to other characters or not (a
+compact JWS whole or cut short, or the `protected` member of one in JSON), or one base64-encoded
+again (either alphabet, up to twice, a run cut short included), looked for in the line as written
+and in every name and value as JSON decodes it. A JOSE member is a JOSE name followed by its colon
+after a `{`, the name written plainly, with JSON escapes (`\u0061lg`) or in another case (`ALG`);
+the object around it is not read, so a header of any length or depth, cut short or not valid JSON
+after the name, counts. Every other line is dropped: what the signer prints of a presentation or a
+credential (its credential verification prints what it is given as is, over several lines if it
+holds newlines), whatever a line of it looks like, and Go's own output (its standard log, a panic
+and its goroutine stacks). Each run of lines dropped is counted by one line,
+`[log-redact: N line(s) removed]`, written as soon as no more output is waiting (the signer logs
+nothing after a verification), so a run written in several writes may be counted in parts. A
+record the signer writes at the same moment as a printout, landing inside one of its lines, is
+dropped with it. A line of a printout that is itself a valid record with no JWS would pass, as what
+it is. Each line is judged in time linear in its length. Its image is the demonstrator's own, built
+and signed with the release (`deployment/docker/log-redact`); `images.logRedact.digest` is the
+digest the release lists for it.
 The sd-jwt-service logs counts and its error messages, not the presentation, and runs without the
 redactor. The plain signer does not act on SIGTERM; it is killed at the end of the pod's grace
 period, under the redactor as without it.

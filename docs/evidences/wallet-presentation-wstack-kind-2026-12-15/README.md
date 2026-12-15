@@ -63,10 +63,11 @@ the refusals. The scheduler held 91 % of the node's allocatable memory in reques
   fixture file, not TRAIN.
 - The W-Stack unavailable or slow, and a caller gone during its check (`wstack-unavailable`,
   `wstack-caller-gone`): shown by the service's tests, not on a cluster.
-- The log redactor as it was changed after this run, to find a JWS header wherever it starts in a
-  line and by any JOSE member, its name in any JSON spelling or case, and to drop what the signer
-  prints over several lines whole: this run used the one that matched headers starting `eyJ` (and
-  `ZXlK` in base64), and its 7d looked for those only.
+- The log redactor as it was changed after this run, to pass only the records of the signer's log
+  that hold no JWS header (found wherever it starts in a line, by any JOSE member, its name in any
+  JSON spelling or case) and to drop and count every other line: this run used the one that
+  replaced the lines matching headers starting `eyJ` (and `ZXlK` in base64) and passed the rest,
+  and its 7d looked for those only.
 - A zone: this is one kind node.
 - The limits of the earlier record, which hold here too.
 

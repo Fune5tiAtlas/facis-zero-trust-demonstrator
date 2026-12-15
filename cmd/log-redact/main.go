@@ -1,12 +1,12 @@
-// Command log-redact runs a third-party program whose logs would carry credentials, and passes its
-// stdout and stderr on line by line with every line that holds a JWS (a credential, a presentation
-// or a key-binding JWT: its protected header), as it is or base64-encoded again (up to twice),
-// replaced by a fixed notice; after such a line that is not the program's own, the lines after it
-// are dropped up to the next line of the program's own (a record of its zap log, one JSON object a
-// line, or a line of Go's log or runtime): what was printed over several lines goes whole. It is for
-// the OCM W-Stack signer 2.3.9, whose presentation and credential verification print each
-// presentation or credential they verify to stderr; the signer's image has no shell, so the wallet
-// chart copies this binary into the pod first.
+// Command log-redact runs a third-party program whose logs would carry credentials. Of the program's
+// stdout and stderr it passes on only the records of its zap log (one JSON object a line, its level
+// first) that are valid JSON and hold no JWS (a credential, a presentation or a key-binding JWT: its
+// protected header), as it is or base64-encoded again (up to twice), neither as written nor in any
+// name or value as JSON decodes it. Every other line is dropped, and each run of lines dropped is
+// counted by a notice, written as soon as no more output is waiting. It is for the OCM W-Stack
+// signer 2.3.9, whose presentation and credential verification print each presentation or
+// credential they verify to stderr, as given, over one line or several; the signer's image has no
+// shell, so the wallet chart copies this binary into the pod first.
 //
 //	log-redact install PATH      copy this binary to PATH (an emptyDir the program's container mounts),
 //	                             replacing what is there, so that an init container may run again
@@ -41,8 +41,8 @@ const usage = `usage:
   log-redact run -- PROGRAM [ARG...]
 `
 
-// Notice replaces a redacted line.
-const Notice = "[log-redact: a line carrying a JWS was removed]"
+// Notice is the line written where n lines in a row were removed.
+func Notice(n int) string { return fmt.Sprintf("[log-redact: %d line(s) removed]", n) }
 
 // b64run is a run of the base64url alphabet: a JWS's protected header lies within one, between dots,
 // quotes or any other character, and may be glued to what comes before or after it (`vp_eyJ…`, a
@@ -278,60 +278,93 @@ func runProgram(program string, args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-// goLine is the start of a line Go itself writes for the program: its standard log (net/http's
-// "http: panic serving", the date and time first, microseconds or not), zap's own errors (a time as
-// time.Time prints it first), and the runtime's: a panic, a fatal error, a fault or a signal, and
-// the goroutine stacks after them.
-var goLine = regexp.MustCompile(`^(\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? |` +
-	`\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(\.\d+)? [+-]\d{4} |` +
-	`panic: |fatal error: |runtime: |unexpected fault address |SIG[A-Z0-9]+: |\[signal |goroutine \d+ \[)`)
-
-// record says whether line starts something of the program's own, not the rest of a printout: a
-// record of its log (zap's production encoder writes each as one JSON object on one line, starting
-// with its level, {"level":...}, newlines in values escaped), or a line of Go's (goLine).
-func record(line []byte) bool {
+// allowed says whether line passes: a record of the program's log as zap's production encoder writes
+// it (one JSON object on one line, its level first, a text; newlines in values escaped), valid, with
+// no JWS in it, neither as written nor in any name or value as JSON decodes it.
+func allowed(line []byte) bool {
 	line = bytes.TrimRight(line, "\r\n")
-	return (bytes.HasPrefix(line, []byte(`{"level":`)) && json.Valid(line)) || goLine.Match(line)
+	if !bytes.HasPrefix(line, []byte(`{"level":`)) || !json.Valid(line) || holdsJWS(line, 2) {
+		return false
+	}
+	dec := json.NewDecoder(bytes.NewReader(line))
+	dec.UseNumber()
+	var rec map[string]any
+	if dec.Decode(&rec) != nil {
+		return false
+	}
+	if _, ok := rec["level"].(string); !ok {
+		return false
+	}
+	return !anyJWS(rec)
 }
 
-// Redact copies r to w line by line, replacing each line that holds a compact JWS with Notice. A
-// line that holds one and is not the program's own (record: the credential or presentation its
-// println prints) may be the first of several, if what was printed holds newlines: the lines after
-// it are dropped too, up to the next line of the program's own, which ends it; lines before it are
-// not. Each line that holds a JWS gets its Notice. A last line without a newline is judged and
-// written too.
+// anyJWS says whether a decoded JSON value holds a JWS in a name or a text.
+func anyJWS(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return holdsJWS([]byte(v), 2)
+	case map[string]any:
+		for k, x := range v {
+			if holdsJWS([]byte(k), 2) || anyJWS(x) {
+				return true
+			}
+		}
+	case []any:
+		for _, x := range v {
+			if anyJWS(x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Redact copies r to w line by line, passing only the lines allowed: the records of the program's
+// log that hold no JWS. Every other line is dropped, whatever it holds: what the signer prints of a
+// credential or presentation, over one line or several, whatever a line of it looks like, and Go's
+// own output (its standard log, a panic and its goroutine stacks). The lines dropped in a row are
+// counted, and Notice gives their number before the next line that passes, when no more output is
+// waiting to be read, and when the output ends; a run written over several writes may so be counted
+// in parts. A last line without a newline is judged too.
 func Redact(r io.Reader, w io.Writer) error {
 	br := bufio.NewReaderSize(r, 64<<10)
-	dropping := false // in a printout that held a JWS, up to the next line of the program's own
+	removed := 0
+	notice := func() error {
+		if removed == 0 {
+			return nil
+		}
+		_, err := io.WriteString(w, Notice(removed)+"\n")
+		removed = 0
+		return err
+	}
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			nl := ""
-			if line[len(line)-1] == '\n' {
-				nl = "\n"
-			}
-			rec := record(line)
-			var out []byte
-			switch {
-			case holdsJWS(line, 2):
-				out = []byte(Notice + nl)
-				dropping = !rec
-			case dropping && !rec:
-				// The rest of the printout: dropped.
-			default:
-				dropping = false
-				out = line
-			}
-			if len(out) > 0 {
-				if _, werr := w.Write(out); werr != nil {
+			if !allowed(line) {
+				removed++
+				// Nothing more waiting: the run is written down now, not when the program next logs,
+				// which it may not do for long (the signer logs nothing after a verification).
+				if br.Buffered() == 0 && err == nil {
+					if nerr := notice(); nerr != nil {
+						return nerr
+					}
+				}
+			} else {
+				if nerr := notice(); nerr != nil {
+					return nerr
+				}
+				if _, werr := w.Write(line); werr != nil {
 					return werr
 				}
 			}
 		}
-		if err == io.EOF {
-			return nil
-		}
 		if err != nil {
+			if nerr := notice(); nerr != nil {
+				return nerr
+			}
+			if err == io.EOF {
+				return nil
+			}
 			return err
 		}
 	}

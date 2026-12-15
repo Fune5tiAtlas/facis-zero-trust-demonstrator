@@ -1225,10 +1225,10 @@ if $wstack; then
   signer_jws=$(grep -cE '(eyJ|eyAi|ewo|ewk|ew0)[A-Za-z0-9_-]{8,}|(ZXlK|ZXlB|ZXdv|ZXdr|ZXcw)[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
   signer_pieces=0
   [ ! -s "$work/signer.needles" ] || signer_pieces=$(grep -cF -f "$work/signer.needles" "$work/signer.log" || true)
-  signer_notices=$(grep -cF '[log-redact: a line carrying a JWS was removed]' "$work/signer.log" || true)
+  signer_notices=$(grep -cE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" || true)
   signer_cmd=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null | jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' 2>/dev/null || true)
   if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ -s "$work/signer.needles" ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
-    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of a line removed for one. The log itself is not kept"
+    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed. The log itself is not kept"
   else
     fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, $signer_notices notice(s); its command '$signer_cmd'"
   fi
