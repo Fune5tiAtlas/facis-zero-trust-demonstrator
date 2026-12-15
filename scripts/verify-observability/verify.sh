@@ -19,9 +19,11 @@
 # directory (otel-gateway-relay.before.yaml). Both changes are JSON patches that first test that the
 # key still holds what the proof expects, so a concurrent edit is never overwritten: a third
 # configuration found at the end is left as it is, kept (otel-gateway-relay.found-at-restore.yaml)
-# and reported; a refused switch with the proof's URL already in force (another writer's) is left in
-# force too (exit 125). While the URL is not confirmed back, the proof's status list and its pair stay
-# installed and are reported. On kind the zone file already names that URL. A start is refused when
+# and reported; a refused switch with the proof's URL already in force (another writer's), or an
+# interruption while the switch's patch is in flight, leaves the configuration in force too (exit
+# 125). The recovery commands printed change only the probe's target of the configuration in
+# force. While the URL is not confirmed back, the proof's status list and its pair stay installed
+# and are reported. On kind the zone file already names that URL. A start is refused when
 # objects of an earlier version of the proof (status-list with the proof's label, the pair
 # proof-gateway-to-status-list) are in the management namespace; the proof never deletes them.
 #
@@ -200,7 +202,10 @@ trap 'exit 143' TERM
 # run.log, and the same run directory can be used again.
 LOG=$work/start.log
 : >"$LOG"
-say() { printf '%s\n' "$*" | tee -a "$LOG"; }
+# say writes to the log and to the run's own stdout (fd 3): a trap that runs while a command's
+# output goes to the log (the cleanup after a TERM during a patch) still reaches the operator.
+exec 3>&1
+say() { printf '%s\n' "$*" | tee -a "$LOG" >&3; }
 
 # ---- results
 declare -a NAMES STATUS DETAIL
@@ -568,7 +573,7 @@ if [ "$MODE" = kind ] || [ "$DCTX" != "$ZCTX" ]; then
   gw_pod=$(kz -n "$NSM" get pod -l $GW_PODS -o jsonpath='{.items[0].metadata.name}')
   # The gateway's own metrics on its loopback, through a port-forward on a free local port.
   # kubectl itself in the background (not the kz function, whose subshell would outlive a kill).
-  kubectl --context "$ZCTX" -n "$NSM" port-forward "pod/$gw_pod" :8888 >"$work/pf.log" 2>&1 & pf=$!
+  kubectl --context "$ZCTX" -n "$NSM" port-forward "pod/$gw_pod" :8888 >"$work/pf.log" 2>&1 3>&- & pf=$!
   RESTORE+=("kill $pf 2>/dev/null; wait $pf 2>/dev/null; true")
   pf_port=""
   for _ in $(seq 1 20); do
