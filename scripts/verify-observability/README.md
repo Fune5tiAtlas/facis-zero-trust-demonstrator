@@ -11,7 +11,7 @@ collects, carries, stores and alerts as specified. Four scripts:
 | `check-rendered-images.sh` | no cluster | every image of the observability releases pinned by digest and under an accepted licence; no Grafana or Loki |
 
 CI runs the last two in the chart job and `verify.sh` on kind in the job `Observability proof (kind)`;
-`test-restore.sh` is run by hand, after a change to `restore.sh`.
+`test-restore.sh` runs in the chart job too.
 
 ## Running `verify.sh` on kind
 
@@ -181,8 +181,8 @@ difference between them), the rendered manifests of both roles (`render/`) and t
 `ZTD_EVIDENCE_DIR`, or a new directory under
 `${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-observability/<context>/`, printed as the last line.
 Each run writes to a directory of its own: `ZTD_EVIDENCE_DIR` may exist (CI keeps its install logs
-there), but a run refuses one that holds an earlier run's records, and the default directory must be
-new. The final result (`failed: <n> (<checks> checks, <restores> restores not done)`, also appended to
+there), but a run refuses one that holds an earlier run's `run.log`, and the default directory must be
+new. A refused start writes no `run.log`, so the same directory can be used again after it. The final result (`failed: <n> (<checks> checks, <restores> restores not done)`, also appended to
 `evidence.md` and written to `record.json` as `failed`, `failedChecks` and `restoresNotDone`) is
 published only after the cleanup. The repository holds no record of a run. Exit status: 0 when every
 check passed (pending ones are listed, not counted), 1-124 the number of failed checks and restores not

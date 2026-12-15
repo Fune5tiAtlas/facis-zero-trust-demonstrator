@@ -30,8 +30,19 @@ restore_all() { # every change still in the list, the last first; the ones that 
   done
   RESTORE=("${left[@]}")
 }
-# as_typed <command>: a restore command as an operator types it (kubectl with its context)
-as_typed() { sed -e "s/\(^\|[;&|{] *\)kz /\1kubectl --context $ZCTX /g" -e "s/\(^\|[;&|{] *\)kd /\1kubectl --context $DCTX /g" <<<"$1"; }
+# q <word>: the word quoted for a shell, for the commands printed to be run by hand
+q() { printf '%q' "$1"; }
+# as_typed <command>: a restore command as an operator types it (kubectl with its context, quoted).
+# Plain string substitution: a context may hold any character (an EKS ARN holds '/').
+as_typed() {
+  local s=" $1" p zr dr
+  zr="kubectl --context $(q "$ZCTX") "; dr="kubectl --context $(q "$DCTX") "
+  for p in ' ' ';' '&' '|' '{' '('; do
+    s=${s//"${p}kz "/"${p}${zr}"}
+    s=${s//"${p}kd "/"${p}${dr}"}
+  done
+  printf '%s\n' "${s# }"
+}
 
 # ---- the revocation probe's URL during the proof
 # The zone gateway reads the URL from its configuration (key relay of the ConfigMap otel-gateway, as
@@ -135,10 +146,15 @@ switch_probe_url() { # the gateway probes the proof's list from here on; no-op w
   case $patched/$state in
     */probe) ;;
     */original|no/other)
-      # The patch was refused (its test failed, or the API refused it): the proof wrote nothing.
-      # A configuration other than the one found was edited after the plan read it; it is left as is.
+      # Nothing of the proof's is in the ConfigMap: the patch was refused (its test failed, or the
+      # API refused it), or it was applied and someone put the configuration as found back. A
+      # configuration other than the one found was edited after the plan read it; it is left as is.
       URL_SWITCHED=no
-      say "the revocation probe's URL was not changed: $( [ "$state" = other ] && echo "configmap $NSM/$GW_CONFIG was edited after the proof read it, and the proof left it as it is" || echo "the patch was refused (see $LOG)")"
+      local why
+      if [ "$state" = other ]; then why="configmap $NSM/$GW_CONFIG was edited after the proof read it, and the proof left it as it is"
+      elif [ "$patched" = no ]; then why="the patch was refused (see $LOG)"
+      else why="the patch was applied, but configmap $NSM/$GW_CONFIG read back as the configuration as found (put back by someone else)"; fi
+      say "the revocation probe's URL was not changed: $why"
       return 1;;
     *)
       # Patched, then someone else's edit, or a configuration that cannot be read: the restore
@@ -160,8 +176,9 @@ restore_probe_url() { # the configuration as found, only over the proof's own; t
   else
     how="already the configuration as found when the cleanup read it (compared with cmp), left as it is"
   fi
-  local back="jq -n --rawfile from $EVIDENCE/otel-gateway-relay.probe.yaml --rawfile to $EVIDENCE/otel-gateway-relay.before.yaml '[{op: \"test\", path: \"/data/relay\", value: \$from}, {op: \"replace\", path: \"/data/relay\", value: \$to}]' | kubectl --context $ZCTX -n $NSM patch configmap $GW_CONFIG --type=json --patch-file /dev/stdin"
-  local restart="kubectl --context $ZCTX -n $NSM delete pod -l $GW_PODS"
+  local back restart
+  back="jq -n --rawfile from $(q "$EVIDENCE/otel-gateway-relay.probe.yaml") --rawfile to $(q "$EVIDENCE/otel-gateway-relay.before.yaml") '[{op: \"test\", path: \"/data/relay\", value: \$from}, {op: \"replace\", path: \"/data/relay\", value: \$to}]' | kubectl --context $(q "$ZCTX") -n $(q "$NSM") patch configmap $GW_CONFIG --type=json --patch-file /dev/stdin"
+  restart="kubectl --context $(q "$ZCTX") -n $(q "$NSM") delete pod -l $GW_PODS"
   case $state in
     original)
       URL_SWITCHED=no
@@ -212,7 +229,7 @@ cleanup() {
     # shellcheck disable=SC2086
     kz -n "$NSM" delete $objects --ignore-not-found --wait=false >/dev/null 2>&1
   else
-    kept_note="kept in $NSM, because the gateway may still probe $PROBE_URL: $objects. Once the gateway's configuration is back and its pods restarted, remove them: kubectl --context $ZCTX -n $NSM delete $objects --ignore-not-found"
+    kept_note="kept in $NSM, because the gateway may still probe $PROBE_URL: $objects. Once the gateway's configuration is back and its pods restarted, remove them: kubectl --context $(q "$ZCTX") -n $(q "$NSM") delete $objects --ignore-not-found"
     say "Objects of the proof $kept_note"
   fi
   kd -n "$NSB" delete pod obs-demonstrator-probe log-export-reader --ignore-not-found --wait=false >/dev/null 2>&1

@@ -88,7 +88,7 @@
 #                         built from deployment/docker/trace-echo and loaded into kind)
 #   VERIFY_INJECT_FAULT   spire-lane-is-narrow | other-egress-refused: open the path that check must
 #                         find closed, so that it fails (proof that the check can fail)
-#   ZTD_EVIDENCE_DIR      the run directory, refused when it holds an earlier run's records (default: a new
+#   ZTD_EVIDENCE_DIR      the run directory, refused when it holds an earlier run's run.log (default: a new
 #                         directory ~/.local/state/ztd/verify-observability/<context>/<UTC>)
 # shellcheck disable=SC2016,SC2317,SC2015,SC2129
 set -uo pipefail
@@ -183,9 +183,8 @@ EVIDENCE=${ZTD_EVIDENCE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/ztd/verify-ob
 case $EVIDENCE/ in "$REPO"/*) refuse "the run directory $EVIDENCE is inside the repository";; esac
 if [ -n "${ZTD_EVIDENCE_DIR:-}" ]; then
   mkdir -p "$EVIDENCE" || refuse "cannot create $EVIDENCE"
-  for f in run.log evidence.md record.json render allow-telemetry-export-egress.json otel-gateway-relay.before.yaml otel-gateway-relay.probe.yaml otel-gateway-relay.found-at-restore.yaml; do
-    [ ! -e "$EVIDENCE/$f" ] || refuse "$EVIDENCE holds the records of an earlier run ($f): give each run a new directory"
-  done
+  # run.log is written only once the start was not refused, so a refused start can be retried.
+  [ ! -e "$EVIDENCE/run.log" ] || refuse "$EVIDENCE holds the records of an earlier run (run.log): give each run a new directory"
 else
   mkdir -p "$(dirname "$EVIDENCE")" && mkdir "$EVIDENCE" || refuse "cannot create a new run directory $EVIDENCE"
 fi
@@ -195,7 +194,9 @@ work=$(umask 077; mktemp -d)
 trap 'rm -rf "$work"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-LOG=$EVIDENCE/run.log
+# Until the start is past its refusals the log is in the work directory: a refused start leaves no
+# run.log, and the same run directory can be used again.
+LOG=$work/start.log
 : >"$LOG"
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
@@ -217,6 +218,8 @@ declare -A DETECT
 say "verify-observability $RUN_ID: mode $MODE, zone $ZONE on $ZCTX, demonstrator on $DCTX, transport $TRANSPORT"
 refuse_old_proof_objects
 probe_url_plan
+cp "$LOG" "$EVIDENCE/run.log" || refuse "cannot write $EVIDENCE/run.log"
+LOG=$EVIDENCE/run.log
 trap cleanup EXIT
 
 # ---- fixtures

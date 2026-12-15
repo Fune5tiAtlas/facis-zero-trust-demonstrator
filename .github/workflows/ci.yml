@@ -1450,11 +1450,13 @@ jobs:
 
       # The observability releases: every rendered image pinned by digest and under an accepted
       # licence, no Grafana or Loki; the alert rules under promtool against fixture series, and the
-      # rendered intervals equal to the detection budget the documentation states (below 30 s).
+      # rendered intervals equal to the detection budget the documentation states (below 30 s); the
+      # proof's probe URL switch and restore, refusals and final result against a kubectl stub.
       - name: Check the observability releases' images, alert rules and detection budget
         run: |
           scripts/verify-observability/check-rendered-images.sh
           scripts/verify-observability/test-alert-rules.sh
+          scripts/verify-observability/test-restore.sh
 
       # The proxy restart after an in-place Istio upgrade (scripts/install-zone/roll-proxies.sh),
       # against a kubectl stub, no cluster (the cases are listed in the test's header):

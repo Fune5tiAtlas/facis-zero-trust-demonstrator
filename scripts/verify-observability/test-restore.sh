@@ -86,7 +86,7 @@ run_case() {
   jq -n --rawfile r "$2" '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: "otel-gateway"}, data: {relay: $r}}' >"$STUB_DIR/configmap.json"
   eval "${PRE:-:}"
   (
-    ZCTX=kind-test DCTX=kind-test NSD=ztd-data NSB=ztd-obs NS_SCRATCH=ztd-obs-scratch
+    ZCTX=${CTX:-kind-test} DCTX=${CTX:-kind-test} NSD=ztd-data NSB=ztd-obs NS_SCRATCH=ztd-obs-scratch
     GW_PODS=app.kubernetes.io/instance=otel-gateway,component=standalone-collector
     PROBE_LIST=status-list-probe ZONE_URL=${3:-$ZONE_URL}
     EVIDENCE=$STUB_DIR/evidence LOG=$STUB_DIR/evidence/run.log work=$STUB_DIR/work FAILED=${CHECKS_FAILED:-0}
@@ -176,6 +176,21 @@ grep -qF 'NOT RESTORED (run it by hand): { kubectl --context kind-test get nothi
 [ "$(jq -c '[.failed, .failedChecks, (.restoresNotDone | length)]' "$STUB_DIR/evidence/record.json")" = '[4,2,2]' ] || fail "record.json: $(jq -c . "$STUB_DIR/evidence/record.json")"
 grep -q '^failed: 4 (2 checks, 2 restores not done)$' "$STUB_DIR/out" || fail "the final count does not include the restores"
 
+# A context with '/' and '&' (an EKS ARN, say): the commands printed to be run by hand keep it whole,
+# quoted, in the output and in evidence.md; restores, kept objects and the probe URL's commands alike.
+ctx='arn:aws:eks:eu-central-1:1:cluster/a&b'; qctx=$(printf %q "$ctx")
+CTX=$ctx EXTRA_RESTORE='"{ kz get nothing >/dev/null && false; } && kd get nothing"' DURING='touch "$STUB_DIR/restart-fails"' \
+  run_case context-with-slash-and-ampersand "$t/zone.yaml"
+expect_rc 125
+want="{ kubectl --context $qctx get nothing >/dev/null && false; } && kubectl --context $qctx get nothing"
+grep -qF "NOT RESTORED (run it by hand): $want" "$STUB_DIR/out" || fail "restore not printed as typed: $(grep 'run it by hand' "$STUB_DIR/out")"
+grep -qF -- "- \`$want\`" "$STUB_DIR/evidence/evidence.md" || fail "evidence.md lists the restore otherwise: $(grep -A2 'Restores not done' "$STUB_DIR/evidence/evidence.md")"
+grep -qF "kubectl --context $qctx -n ztd-mgmt delete pod -l" "$STUB_DIR/out" || fail "the restart command lacks the quoted context"
+grep -qF "kubectl --context $qctx -n ztd-mgmt delete deployment.apps/status-list-probe" "$STUB_DIR/out" || fail "the removal of the kept objects lacks the quoted context"
+# The printed command runs as printed: through a shell, with the stub, it names the whole context.
+printf '%s\n' "$want" | sed 's/ && false//' >"$t/typed.sh"; : >"$STUB_DIR/calls.log"
+bash "$t/typed.sh"; grep -qxF -- "--context $ctx get nothing" "$STUB_DIR/calls.log" || fail "the printed command does not run with the context: $(cat "$STUB_DIR/calls.log")"
+
 run_case comment-holds-the-url "$t/comment.yaml"
 expect_rc 125; expect_relay "$t/comment.yaml"
 [ "$(patches)" = 0 ] || fail "patched"
@@ -215,12 +230,17 @@ prepare() { # prepare <name>: a fresh stub state with the zone's configuration
   rm -rf "$STUB_DIR"; mkdir -p "$STUB_DIR/evidence"; : >"$STUB_DIR/calls.log"
   jq -n --rawfile r "$t/zone.yaml" '{data: {relay: $r}}' >"$STUB_DIR/configmap.json"
 }
-prepare earlier-run; echo '{}' >"$STUB_DIR/evidence/record.json"
-verify_refuses "with an earlier run's records" 'holds the records of an earlier run (record.json)'
+prepare earlier-run; echo 'an earlier run' >"$STUB_DIR/evidence/run.log"
+verify_refuses "with an earlier run's records" 'holds the records of an earlier run (run.log)'
 prepare old-status-list; touch "$STUB_DIR/old-status-list"
 verify_refuses "with the earlier proof's status-list" 'earlier version of the proof'
 prepare old-pair; touch "$STUB_DIR/old-policy"
 verify_refuses "with the earlier proof's pair" 'earlier version of the proof'
+# A refused start writes no run.log, so the same run directory is accepted again: the retry is refused
+# for the same reason, not as a directory holding an earlier run.
+[ ! -e "$STUB_DIR/evidence/run.log" ] || fail "a refused start left run.log"
+: >"$STUB_DIR/calls.log"
+verify_refuses "again in the same run directory" 'earlier version of the proof'
 
 echo "$CASES cases, $FAILS failures"
 [ "$FAILS" = 0 ]
