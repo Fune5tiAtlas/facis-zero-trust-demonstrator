@@ -964,10 +964,14 @@ jobs:
                   sys.exit(f"ambient render: zone-policy renders {len(found)} {kind} {name}")
               return found[0]
           # Exactly these objects: the pairs' allow rules (one per allow-matrix row), the lane-port
-          # DENY, the default deny, STRICT, the denial log and the two admission policies.
+          # DENYs, the default deny, STRICT, the denial log and the two admission policies.
           pairs = sorted(("AuthorizationPolicy", "allow-" + r) for r in ("atls-gateway-to-cmcd", "atls-gateway-to-tcr",
-                         "backend-to-verification-service", "pdp-adapter-to-tsa", "workloads-to-otel-collector"))
-          want = sorted(pairs + [("AuthorizationPolicy", "default-deny"), ("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector"),
+                         "connector-to-openbao", "pdp-adapter-to-tsa", "token-store-to-openbao",
+                         "token-store-to-verification-service", "workloads-to-otel-collector"))
+          lane_ports = {"lane-ports-connector-to-openbao": ("openbao", ["8200"], "connector-to-openbao,token-store-to-openbao"),
+                        "lane-ports-token-store-to-verification-service": ("verification-service", ["8080"], "token-store-to-verification-service"),
+                        "lane-ports-workloads-to-otel-collector": ("otel-collector", ["4317", "4318"], "workloads-to-otel-collector")}
+          want = sorted(pairs + [("AuthorizationPolicy", "default-deny")] + [("AuthorizationPolicy", n) for n in lane_ports] + [
                                  ("PeerAuthentication", "default"), ("Telemetry", "mesh-default"),
                                  ("ValidatingAdmissionPolicy", "l7-owner-is-the-mesh"), ("ValidatingAdmissionPolicy", "no-sidecar-in-planes"),
                                  ("ValidatingAdmissionPolicyBinding", "l7-owner-is-the-mesh"),
@@ -976,6 +980,12 @@ jobs:
           got = sorted((x["kind"], x["metadata"]["name"]) for x in zp)
           if got != want:
               sys.exit(f"ambient render: zone-policy renders {got}")
+          for name, (app, ports, lanes) in lane_ports.items():
+              lp = named("AuthorizationPolicy", name)
+              if (lp["metadata"]["namespace"], lp["spec"].get("action"), lp["spec"]["selector"]["matchLabels"].get("app.kubernetes.io/name"),
+                      lp["spec"]["rules"], (lp["metadata"].get("annotations") or {}).get("ztd.facis.io/allow-matrix")) != (
+                      "ztd-mgmt", "DENY", app, [{"from": [{"source": {"namespaces": ["ztd-data"]}}], "to": [{"operation": {"notPorts": ports}}]}], lanes):
+                  sys.exit(f"ambient render: lane-port policy {name} is {lp['metadata'].get('annotations')} {lp['spec']}")
           if [x for x in zp if x["kind"] == "PeerAuthentication"][0]["spec"]["mtls"]["mode"] != "STRICT":
               sys.exit("ambient render: the PeerAuthentication is not STRICT")
           ap = named("AuthorizationPolicy", "lane-ports-workloads-to-otel-collector")
