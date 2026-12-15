@@ -3,7 +3,7 @@
 Installs one cluster of the demonstrator from its zone file. The zone file's `zone.role` chooses the
 sequence: a **participant zone** (the default; zone A, zone B, kind) or the **demonstrator cluster**
 (IONOS; see [The demonstrator role](#the-demonstrator-role)). A participant zone is installed, from an
-empty cluster that already runs its CNI, as ten Helm releases in a fixed order, each through the
+empty cluster that already runs its CNI, as ten Helm releases (eleven with the admission release) in a fixed order, each through the
 deployment lifecycle step
 (`scripts/lifecycle.sh`: a server-side dry run, then `helm upgrade --install --wait` with rollback
 on failure), each waiting on the previous:
@@ -74,9 +74,9 @@ scripts/install-zone/install.sh install
 
 - **`install`** first renders all the role's releases (or the named ones) with their zone facts, so
   a missing fact or a failed coupling (below) stops the run before anything is installed, and prints
-  the pairs coupling's verdict; then installs them in order. `install gatekeeper` installs or
-  upgrades the admission release alone, and checks no mesh setting (it labels no plane namespace),
-  so a zone without a mesh, such as IONOS, can take it. It stops at the first release
+  the pairs coupling's verdict when `zone-policy` is among them; then installs them in order.
+  `install gatekeeper` installs or upgrades the admission release alone, and checks no mesh
+  setting (it labels no plane namespace), so a zone without a mesh, such as IONOS, can take it. It stops at the first release
   that does not reach a ready state, exits non-zero and names the release and the lifecycle step's
   error; the failed release is rolled back. It exits 0 only when every pod in the plane and
   control-plane namespaces is Ready (finished Job pods aside). With release names it installs only
@@ -84,10 +84,9 @@ scripts/install-zone/install.sh install
 - **Idempotent.** Run again, it upgrades every release in place with identical manifests.
 - **`render`** renders every release, or only the ones named; a name that is not one of the role's
   releases (participant: `ztd`, `spire-crds`, `spire`, `istio-base`, `istiod`, `istio-cni`,
-  `zone-policy`, `ztd-openbao`, `otel-node`, `otel-gateway`; either role: `gatekeeper` when the zone
-  opts in)
-  stops it with a non-zero exit and the list of valid names, before anything is rendered.
-- **`plan`** lists the role's steps without touching a cluster; `install` against an unreachable
+  `zone-policy`, `ztd-openbao`, `otel-node`, `otel-gateway`; either role: `gatekeeper` when the
+  zone opts in) stops it with a non-zero exit and the list of valid names, before anything is rendered.
+- **`plan`** lists the role's steps (with the admission release when the zone opts in) without touching a cluster; `install` against an unreachable
   cluster prints the same list and refuses to continue, changing nothing.
 - Every command first checks that the zone file exists, and stops with `zone file not found:
   <path>` and a non-zero exit when it does not. `help` (or `-h`, `--help`) prints the usage and
