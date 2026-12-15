@@ -91,7 +91,7 @@ type Options struct {
 	VPKey     *ecdsa.PublicKey // its key
 	ScopeMap  []Scope          // claims to scopes
 	Audiences []string         // resource audiences clients may register
-	// AccessTokenLifespan is the connector's --access-token-lifespan; zero leaves its default.
+	// AccessTokenLifespan is the access-token lifetime; zero keeps the connector's default.
 	AccessTokenLifespan time.Duration
 }
 

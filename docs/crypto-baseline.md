@@ -16,7 +16,9 @@ certificates the configuration generates, and Annex row ZT-50 stays open until a
 against a deployed zone.
 
 The scan fails on: an import of `crypto/md5`, `crypto/sha1`, `crypto/des`, `crypto/rc4`,
-`crypto/dsa` or `crypto/rsa` in the Go code (the code uses ECDSA only); a Sprig certificate helper
+`crypto/dsa` or `crypto/rsa` in the Go code outside its tests, except `crypto/rsa` in a file a
+register row names, where the row quotes the size that file enforces (tests are not scanned: they
+hold the short keys a refusal is tested with); a Sprig certificate helper
 that takes no key in a chart (it makes an RSA-2048 key); and, in the YAML, JSON and template files
 of the deployment configuration, `rsa-1024`, `rsa-2048` or `rsa-3072`, a `keySize`, `key_size` or
 `key_bits` followed on the same line by a number from 100 to 4095, `RSA-OAEP` (it hashes with
@@ -49,6 +51,8 @@ decides it and `Setting` is the text in that file that does.
 | Guard, Protected Resource | token and DPoP proof verification | signature | `ECDSA P-256` | `internal/tokenverify/keyset.go` | `alg != jose.AlgES256` |
 | Participant, Connector registrar | DPoP proof key | signature | `ECDSA P-256` | `internal/dpopproof/processkey.go` | `ecdsa.GenerateKey(elliptic.P256(), rand.Reader)` |
 | Admission provider | cosign image signatures it accepts | signature | `ECDSA P-256` | `internal/cosignverify/cosignverify.go` | `key.Curve != elliptic.P256()` |
+| Attested TLS (`internal/atls`) | peer certificate keys it accepts (ECDSA P-256 or P-384, or RSA of 4096 bits or more) | signature | `RSA-4096` | `internal/atls/config.go` | `const minRSABits = 4096` |
+| did:web document (`cmd/didweb`) | release signing keys it publishes as JWKs (RSA below 4096 bits refused) | signature | `RSA-4096` | `cmd/didweb/main.go` | `const minRSABits = 4096` |
 | Admission provider | its CA and server certificate | signature | `ECDSA P-256` | `deployment/helm/admission/templates/tls.yaml` | `genSignedCertWithKey (index $dns 2) nil $dns (int .Values.tls.validityDays) $genCA (genPrivateKey "ecdsa")` |
 | Public ingress (Traefik) | the hosts the controller terminates through a router that names no TLSOption of its own, once the manifest is applied to the cluster as its only `default` TLSOption | transport | `TLS 1.3` | `deployment/ingress/traefik-tls-options.yaml` | `minVersion: VersionTLS13` |
 | Admission provider | its HTTPS listener | transport | `TLS 1.3` | `services/admission-provider/provider.go` | `MinVersion:   tls.VersionTLS13` |

@@ -195,8 +195,8 @@ func (r *Refusals) add(code string) {
 	r.counts[code]++
 }
 
-// knownRefusalCodes are the codes a refusal can carry: the guard's own, the verifier's and the
-// hook's registry.
+// knownRefusalCodes are the codes a refusal can carry: the guard's own, the verifier's, the
+// hook's registry and the catalogue codes the guard maps them to.
 var knownRefusalCodes = func() map[string]bool {
 	known := map[string]bool{}
 	for _, code := range []string{"route_denied", "host_denied", "mesh_caller_denied",
@@ -208,6 +208,10 @@ var knownRefusalCodes = func() map[string]bool {
 	}
 	for _, code := range hook.KnownCodes() {
 		known[code] = true
+	}
+	// The catalogue codes the guard answers with (runtime.go's registry): what Evaluate counts.
+	for _, entry := range registry {
+		known[entry.code] = true
 	}
 	return known
 }()

@@ -101,7 +101,7 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 
 	// The policy evaluator's rule set, reached as the guard reaches it. The mesh would name the
 	// guard as the caller; here the test does.
-	policy, err := policyevaluator.New(policyCfg)
+	policy, err := policyevaluator.New(policyCfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

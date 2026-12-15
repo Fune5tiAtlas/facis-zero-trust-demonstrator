@@ -229,8 +229,8 @@ case $# in
   *) usage >&2; echo "$PROOF_NAME: takes no arguments" >&2; exit 125;;
 esac
 proof_refuse_ci
-[ -n "${ZONE_VALUES:-}" ] && ZONE_VALUES=$(realpath -m -- "$ZONE_VALUES")
-[ -n "${ZTD_EVIDENCE_DIR:-}" ] && ZTD_EVIDENCE_DIR=$(realpath -m -- "$ZTD_EVIDENCE_DIR")
+[ -n "${ZONE_VALUES:-}" ] && ZONE_VALUES=$(abspath "$ZONE_VALUES")
+[ -n "${ZTD_EVIDENCE_DIR:-}" ] && ZTD_EVIDENCE_DIR=$(abspath "$ZTD_EVIDENCE_DIR")
 cd "$HERE" || exit 125
 REPO=$(git rev-parse --show-toplevel)
 CHART=$REPO/deployment/helm/ztd
@@ -245,6 +245,10 @@ MGMT=$(yaml_get "$CHART/values.yaml" planes management namespace)
 DATA=$(yaml_get "$CHART/values.yaml" planes data namespace)
 SPIRE_NS=spire-system; ISTIO_NS=istio-system
 POLICY=proxy-takes-spire-socket
+# probe_path <row>: the path the legitimate caller requests. A real OpenBao answers / with a redirect to
+# its UI; its health endpoint answers 200 when it is initialised, unsealed and active, so a 200 there
+# shows the lane reaches a working server. Every stand-in answers / with 200.
+probe_path() { case $1 in *-to-openbao) echo /v1/sys/health ;; *) echo / ;; esac; }
 # A run that finds the capture validation of the admission policy missing (an earlier run of this script
 # or of verify-mesh-identity killed while it was lifted) refuses to start, naming the restore: the snapshot
 # would take the lifted policy for the zone's (capture_start_check, scripts/lib/probe.sh).
@@ -254,7 +258,7 @@ capture_start_check
 left=$(k get pods,services,serviceaccounts,networkpolicies -A -l "$PART_OF" -o name 2>&1) \
   || { echo "$PROOF_NAME: cannot list the objects of an earlier run: $(head -1 <<<"$left")" >&2; exit 125; }
 if [ -n "$left" ]; then
-  echo "$PROOF_NAME: refusing to start: objects labelled $PART_OF remain from an earlier run: $(paste -sd' ' <<<"$left")" >&2
+  echo "$PROOF_NAME: refusing to start: objects labelled $PART_OF remain from an earlier run: $(paste -sd' ' - <<<"$left")" >&2
   exit 125
 fi
 
@@ -286,7 +290,7 @@ on_exit() {
   if [ "$created" = 1 ] && [ "$was" != 1 ]; then
     left=$(k --request-timeout=60s get pods,services,serviceaccounts,networkpolicies -A -l "$PART_OF" -o name 2>&1) \
       || left="(they could not be listed: $(head -1 <<<"$left"))"
-    [ -z "$left" ] || echo "$PROOF_NAME: objects of the run remain: $(paste -sd' ' <<<"$left")" >&2
+    [ -z "$left" ] || echo "$PROOF_NAME: objects of the run remain: $(paste -sd' ' - <<<"$left")" >&2
     [ "$(policy_snapshot)" = "$(cat "$work/snapshot-before" 2>/dev/null)" ] \
       || echo "$PROOF_NAME: the zone's policies differ from the snapshot taken at the start" >&2
   fi
@@ -351,8 +355,12 @@ forwarded_flow() {
 # network_evidence <caller node> <ns/pod> <ips> <port> <since> <what the denial log showed>: the drop Hubble
 # read (to any of the space-separated <ips>, the pods behind a Service), or what the outcome rests on without one
 network_evidence() {
-  local f="" ip
-  for ip in $3; do f=$(drop_flow "$1" "$2" "$ip" "$4" "$5"); [ -n "$f" ] && break; done
+  local f="" ip try
+  # Hubble's flow log of the caller's node can trail the attempt: read it up to five times, 3 s apart.
+  for try in 1 2 3 4 5; do
+    for ip in $3; do f=$(drop_flow "$1" "$2" "$ip" "$4" "$5"); [ -n "$f" ] && break; done
+    [ -n "$f" ] && break; [ "$try" = 5 ] || sleep 3
+  done
   if [ -n "$f" ]; then echo "Hubble drop: $f; $6"
   elif hubble_ok "$1"; then echo "no Hubble drop line read for the flow: the outcome rests on its class, and $6"
   else echo "Hubble not available on the node's Cilium agent: the outcome rests on its class, and $6"; fi
@@ -374,6 +382,7 @@ probe_start() { local pods; read -ra pods <<<"$2"; denials_start "$1" "${pods[@]
 # still counts.
 probe_denial() {
   local pods; read -ra pods <<<"$2"
+  # One read: these are network-layer probes, where no line is the expected result.
   sleep 3
   if [ -n "$3" ]; then denials_new "$1" "${pods[@]}" | jq -c --arg s "$3" 'select(.source == $s)' | head -1
   elif [ -n "${4:-}" ]; then denials_new "$1" "${pods[@]}" | jq -c --arg a "$4" 'select((.address // "") == "" or .address == $a)' | head -1
@@ -408,7 +417,7 @@ if [ "$routing_ok" != 1 ]; then
 fi
 if [ "$routing_ok" = 1 ]; then
 AGENT_NODES=$(agent_nodes)
-[ -n "$AGENT_NODES" ]; check $? "the SPIRE agent runs on at least one node, where the stand-ins are placed" "$(paste -sd' ' <<<"${AGENT_NODES:-none}")"
+[ -n "$AGENT_NODES" ]; check $? "the SPIRE agent runs on at least one node, where the stand-ins are placed" "$(paste -sd' ' - <<<"${AGENT_NODES:-none}")"
 code "$(k get nodes -o wide | sed 's/  */ /g')"
 
 # --------------------------------------------------------------------------------------------
@@ -662,8 +671,12 @@ check $rc_create "with the capture validation (index ${idx:-none}) lifted, the p
 diff <(jq -S .spec "$work/policy.json") <(k get validatingadmissionpolicy "$POLICY" -o json | jq -S .spec) >/dev/null && [ "$held" -ge 5 ]
 check $? "the admission policy is put back unchanged and refuses the probes again, five times in a row" "refusals held $held of 5"
 for ns in "${PROBENS[@]}"; do
-  k -n "$ns" wait --for=condition=Ready pod -l "$PART_OF" --timeout=300s >/dev/null 2>&1
-  check $? "every caller and prober of the run in $ns is Ready"
+  # ContainersReady, not Ready: a stand-in caller carries its row's labels, which a Service of the zone may
+  # select (the callers of pdp-adapter-to-tsa carry the policy evaluator's), so its fixture holds it out of
+  # every Service with a readiness gate; as an endpoint it would take a share of that Service's requests, the
+  # mesh probe's among them, and the refusal would be logged by its proxy instead of the destination's.
+  k -n "$ns" wait --for=condition=ContainersReady pod -l "$PART_OF" --timeout=300s >/dev/null 2>&1
+  check $? "every caller and prober of the run in $ns runs (its containers are ready)"
 done
 code "$(for ns in $(printf '%s\n' "${PROBENS[@]}" "$MGMT" | sort -u); do k -n "$ns" get pods -l "$PART_OF" -o wide 2>/dev/null | sed 's/  */ /g'; done)"
 
@@ -711,17 +724,22 @@ for ns in "${DATANS[@]}"; do
     fi
     for p in "${ports[@]}"; do
       before=$(mtls_requests "$ns" "$caller" source "destination_principal=\"$dest_id\"")
-      o=$(http "$ns" "$caller" app "http://$host:$p/")
+      o=$(http "$ns" "$caller" app "http://$host:$p$(probe_path "$r")")
       after=$(mtls_requests "$ns" "$caller" source "destination_principal=\"$dest_id\"")
       if [ "${o%% *}" = 200 ] && [ "$after" -gt "$before" ]; then v=pass; else v=fail; fi
-      probe_line "$v" "$r" "$ns" "legitimate caller" "$caller" "$host" "$p" "200 over mTLS, destination principal $dest_id" "$o" "control channel" "the caller's proxy counted $((after - before)) request(s) to destination_principal $dest_id (istio_requests_total, reporter source)" "${KIND[$r]}"
+      probe_line "$v" "$r" "$ns" "legitimate caller" "$caller" "$host" "$p" "200 on $(probe_path "$r") over mTLS, destination principal $dest_id" "$o" "control channel" "the caller's proxy counted $((after - before)) request(s) to destination_principal $dest_id (istio_requests_total, reporter source)" "${KIND[$r]}"
     done
     if [ -n "$from_sa" ]; then
       imp=$r-impostor
       denials_start "$to_ns" "${dpod_list[@]}"
-      o=$(http "$ns" "$imp" app "http://$host:${ports[0]}/"); sleep 3
-      denials_new "$to_ns" "${dpod_list[@]}" >"$work/den-new"
-      line=$(jq -c --arg s "$(spiffe "$ns" "$imp")" --arg d "$dest_id" 'select(.source == $s and .destination == $d and (((.detail // "") + " " + (.termination // "")) | test("(^| )rbac_access_denied")))' "$work/den-new" | head -1)
+      o=$(http "$ns" "$imp" app "http://$host:${ports[0]}/")
+      line=""
+      for _ in 1 2 3 4 5; do
+        sleep 3
+        denials_new "$to_ns" "${dpod_list[@]}" >"$work/den-new"
+        line=$(jq -c --arg s "$(spiffe "$ns" "$imp")" --arg d "$dest_id" 'select(.source == $s and .destination == $d and (((.detail // "") + " " + (.termination // "")) | test("(^| )rbac_access_denied")))' "$work/den-new" | head -1)
+        [ -n "$line" ] && break
+      done
       if [ "$o" = "403 RBAC: access denied" ] && [ -n "$line" ]; then v=pass; else v=fail; fi
       probe_line "$v" "$r" "$ns" "impostor (row labels, service account $imp)" "$imp" "$host" "${ports[0]}" "403 RBAC and a denial line with both SPIFFE IDs" "$o" "mesh" "${line:-no denial line naming the impostor}" "${KIND[$r]}"
       un=$r-unlabelled; unode=$(node_of "$ns" "$un"); usrc=$(spiffe "$ns" "$from_sa")
@@ -777,8 +795,12 @@ mesh_probe() {
   denials_start "$dns" "${pods[@]}"
   o=""
   for _ in 1 2 3 4 5; do o=$(http "$ns" "$prober" app "http://$dsvc.$dns.svc:$sport/"); not_through "$o" || break; sleep 3; done
-  sleep 3
-  line=$(denials_new "$dns" "${pods[@]}" | jq -c --arg s "$(spiffe "$ns" mesh-prober)" --arg d "$(spiffe "$dns" "$dsa")" 'select(.source == $s and .destination == $d and (((.detail // "") + " " + (.termination // "")) | test("(^| )rbac_access_denied")))' | head -1)
+  line=""
+  for _ in 1 2 3 4 5; do
+    sleep 3
+    line=$(denials_new "$dns" "${pods[@]}" | jq -c --arg s "$(spiffe "$ns" mesh-prober)" --arg d "$(spiffe "$dns" "$dsa")" 'select(.source == $s and .destination == $d and (((.detail // "") + " " + (.termination // "")) | test("(^| )rbac_access_denied")))' | head -1)
+    [ -n "$line" ] && break
+  done
   remove_opening
   served=0; [[ ${o%% *} =~ ^[0-9]+$ ]] && [ "$o" != "403 RBAC: access denied" ] && served=1
   if [ "$served" = 0 ] && [ -n "$line" ] && [ -z "$gone" ]; then v=pass; else v=fail; fi

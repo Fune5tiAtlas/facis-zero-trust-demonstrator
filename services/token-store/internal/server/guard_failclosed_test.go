@@ -385,7 +385,7 @@ func TestGuardFailsClosedPerDependency(t *testing.T) {
 		t.Fatal(err)
 	}
 	startServer(t, store)
-	policy, err := policyevaluator.New(policyevaluator.Config{Revision: "failclosed-1", Audience: inbound, Host: "resource.guard.test", GuardCallers: []string{guardPrincipal}, ParticipantCallers: []string{participantID}, ScopeTenants: scopes})
+	policy, err := policyevaluator.New(policyevaluator.Config{Revision: "failclosed-1", Audience: inbound, Host: "resource.guard.test", GuardCallers: []string{guardPrincipal}, ParticipantCallers: []string{participantID}, ScopeTenants: scopes, EventSource: "policy-b"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestGuardFailsClosedPerDependency(t *testing.T) {
 	}
 	guardConfig := map[string]any{"issuer": issuer, "jwks_url": keysFront.url + "/.well-known/jwks.json", "inbound_audience": inbound,
 		"upstream_audience": aud, "published_base_url": published, "peer_zone": "zone-b", "policy_url": policyFront.url,
-		"store_url": storeFront.url, "allowed_callers": []string{participantID}, "scope_tenants": scopes}
+		"store_url": storeFront.url, "allowed_callers": []string{participantID}, "scope_tenants": scopes, "event_source": "guard-b"}
 
 	// Where Prometheus, in a container, reaches the guard: the host's network on Linux, the host's
 	// name elsewhere.
@@ -554,7 +554,7 @@ func TestGuardFailsClosedPerDependency(t *testing.T) {
 		storeFront.cut.Store(true)
 		defer storeFront.cut.Store(false)
 		// The replay check is its first call, before the policy is asked.
-		wantRefused(t, g, "replay_unavailable")
+		wantRefused(t, g, hook.ReasonTokenStoreUnavailable)
 		alerted(t, outage, "token_store")
 		storeFront.cut.Store(false)
 		healthy(t)
@@ -582,7 +582,7 @@ func TestGuardFailsClosedPerDependency(t *testing.T) {
 			status, down := cold.ready(t)
 			return status == http.StatusServiceUnavailable && strings.Join(down, ",") == "key_set"
 		})
-		wantRefused(t, cold, "key_set_unavailable")
+		wantRefused(t, cold, "TOK-KEYSET-UNAVAILABLE")
 
 		restored := time.Now()
 		keysFront.cut.Store(false)
@@ -595,7 +595,7 @@ func TestGuardFailsClosedPerDependency(t *testing.T) {
 		// for the key set.
 		waitFor(t, 45*time.Second, "the cold guard serves once it has the keys", func() bool {
 			a := ask(t, cold)
-			if !a.Allowed && reason(a) != "key_set_unavailable" {
+			if !a.Allowed && reason(a) != "TOK-KEYSET-UNAVAILABLE" {
 				t.Fatalf("while recovering the cold guard refused with %q", reason(a))
 			}
 			return a.Allowed

@@ -161,13 +161,14 @@ func TestMetricsCarryEveryDependencyAndBoundedRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = r.Evaluate(t.Context(), hook.Request{Method: "GET", Path: "/demo", Host: "resource.example", Headers: http.Header{}})
+	r.Refused.add("TOK-KEYSET-UNAVAILABLE") // a catalogue code of the guard's registry, not the hook's
 	r.Refused.add("a code from nowhere")
 	var b strings.Builder
 	WriteMetrics(&b, p, &r.Refused)
 	for _, want := range []string{
 		`ztd_guard_dependency_up{dependency="policy_engine"} 0`, `ztd_guard_dependency_up{dependency="key_set"} 0`,
-		`ztd_guard_dependency_up{dependency="token_store"} 0`, `ztd_guard_refusals_total{reason_code="route_denied"} 1`,
-		`ztd_guard_refusals_total{reason_code="other"} 1`,
+		`ztd_guard_dependency_up{dependency="token_store"} 0`, `ztd_guard_refusals_total{reason_code="POL-RULE-DENY"} 1`,
+		`ztd_guard_refusals_total{reason_code="TOK-KEYSET-UNAVAILABLE"} 1`, `ztd_guard_refusals_total{reason_code="other"} 1`,
 	} {
 		if !strings.Contains(b.String(), want+"\n") {
 			t.Errorf("metrics lack %q:\n%s", want, b.String())

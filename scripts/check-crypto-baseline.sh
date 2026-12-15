@@ -40,9 +40,11 @@ accepted="$(rows_under 'Accepted mechanisms')"
 [ -n "$accepted" ] || fail "no table under 'Accepted mechanisms'"
 
 rows=0
+rsa_registered=""
 while IFS=$'\t' read -r component purpose use mechanism file setting; do
   [ -n "$component" ] || continue
   rows=$((rows + 1))
+  [[ "$mechanism" != RSA-* ]] || rsa_registered+="$file"$'\n'
   what="$component, $purpose"
   allowed="$(printf '%s\n' "$accepted" | awk -F'\t' -v use="$use" '$1 == use { print $2 }')"
   if [ -z "$allowed" ]; then
@@ -72,10 +74,25 @@ $hits"
   fi
 }
 
-# The Go code signs and verifies with ECDSA only, so any of these imports is a new mechanism.
-# Tests are included: a fixture key is a key the code accepts.
-scan "deprecated or unregistered algorithm imported in Go code" \
-  '"crypto/(md5|sha1|des|rc4|dsa|rsa)"' --include='*.go' "$root/cmd" "$root/internal" "$root/services" "$root/scripts"
+# Any of these imports is a new mechanism, except crypto/rsa in a file an RSA register row names (the
+# row states the size that file enforces). Tests are left out: they hold the keys a refusal is
+# tested with, such as RSA-2048.
+grep_code=0
+go_import_hits="$(grep -rnE '"crypto/(md5|sha1|des|rc4|dsa|rsa)"' --include='*.go' --exclude='*_test.go' \
+  "$root/cmd" "$root/internal" "$root/services" "$root/scripts")" || grep_code=$?
+[ "$grep_code" -le 1 ] || fail "deprecated or unregistered algorithm imported in Go code: grep failed"
+unregistered=""
+while IFS= read -r hit; do
+  [ -n "$hit" ] || continue
+  file="${hit%%:*}"
+  file="${file#"$root"/}"
+  if [[ "$hit" == *'"crypto/rsa"'* ]] && printf '%s' "$rsa_registered" | grep -qxF -- "$file"; then
+    continue
+  fi
+  unregistered+="$hit"$'\n'
+done <<<"$go_import_hits"
+[ -z "$unregistered" ] || fail "deprecated or unregistered algorithm imported in Go code:
+${unregistered%$'\n'}"
 
 # Sprig's genCA, genSignedCert and genSelfSignedCert make RSA-2048 keys; the *WithKey forms take one.
 scan "chart helper that generates an RSA-2048 key" \
