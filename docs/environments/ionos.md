@@ -201,7 +201,7 @@ delete `observer.kubeconfig` and `ca.crt` afterwards; the token expires on its o
 ## 6. Admission proof (interim key)
 
 An early admission proof on this cluster: Gatekeeper and the image-verification provider, with the
-constraints in [deployment/admission](../../deployment/admission), enforcing only in the namespaces
+constraints in `deployment/admission/`, enforcing only in the namespaces
 labelled `facis.ztd/admission-proof=true` (`ztd-adm-001`, `ztd-adm-002`; a zone's data-plane
 namespace only when its umbrella sets `admission.enforceDataPlane`,
 [Umbrella chart](../umbrella-chart.md#admission-in-the-data-plane-is-an-opt-in-label)). The images it verifies are

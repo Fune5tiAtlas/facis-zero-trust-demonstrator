@@ -390,7 +390,7 @@ is frozen and how the interface may change. Also fixed:
 The mock attestation document — what a Trusted Execution Environment would emit, produced in
 software because the demonstrator has no TEE hardware — is described by
 [`contracts/mock-attestation.schema.json`](contracts/mock-attestation.schema.json), with one sample
-per vendor profile in [`contracts/samples/`](contracts/samples/).
+per vendor profile in `contracts/samples/`.
 
 The two sides of the evidence path, the artefact attached to a release and verified at admission
 and the report exchanged inside the attested channel, share CMC's `attestationreport` evidence and

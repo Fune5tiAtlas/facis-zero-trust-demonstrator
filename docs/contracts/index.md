@@ -24,7 +24,7 @@ describes that document: one `evidence` object and the `collateral` a verifier n
 following the types of the pinned attestation component exactly, plus two wrapper fields — `mock`
 and `profile` — that mark a sample as synthetic and name the vendor profile it stands for.
 
-[`samples/`](samples/) holds one sample per profile: `sw`, `tpm`, `snp`, `sgx`, `tdx`, `azure-tpm`,
+`samples/` holds one sample per profile: `sw`, `tpm`, `snp`, `sgx`, `tdx`, `azure-tpm`,
 `azure-snp` and `azure-tdx`. The `sw` sample is real output from the software driver and verifies
 against the component's own verifier; the hardware profiles are synthetic, so they show the shape
 of that evidence and are never presented as vendor evidence. The reasoning, and what would reopen

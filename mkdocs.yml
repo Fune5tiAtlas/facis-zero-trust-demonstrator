@@ -35,6 +35,15 @@ nav:
   - Scenario-hook runner: scenario-hooks.md
   - Seeded credential: seed-credential.md
   - Status-list service: status-list.md
+  - Demonstrator delivery:
+      - Integration checklist: ztd-integration-checklist.md
+      - Operator guide: ztd-operator-guide.md
+      - Demo walkthrough: ztd-demo-walkthrough.md
+      - Runtime preparation: ztd-runtime-setup.md
+      - Security feed: application-security-feed.md
+      - Governed changes: governed-config.md
+      - Acceptance evidence: ztd-acceptance-matrix.md
+      - ORCE image review: orce-image-review.md
   - Keycloak integration: keycloak.md
   - Demonstrator UI and identity: demonstrator-handoff.md
   - Identity model: identity-model.md

@@ -142,8 +142,8 @@ updated
 
 ## Admission reconciler
 
-The `admission-gitops` job proves the path from Git to the cluster that
-[deployment/argocd](../deployment/argocd/README.md) builds: a kind cluster with Gatekeeper and the
+The `admission-gitops` job checks the Git deployment path described in
+`deployment/argocd/README.md`. It builds a kind cluster with Gatekeeper and the
 pinned Argo CD, handed the admission policy of the revision under test by `scripts/argocd/install.sh`,
 fetched from the repository the revision came from (the pull request's head repository and commit, or
 the pushed commit). The job checks out that same commit, not the merge commit, so the catalogue the
@@ -155,8 +155,8 @@ a hand-edited child Application put back by its parent, and one `argocd_app_info
 disposable cluster is a change *merged* after the install reaching the cluster: that is the same
 reconciliation the self-heal exercises, and it is observed on the zones after a merge.
 
-The same job then proves the path from the registry ([Policy package](#policy-package), consumed as
-[Policy from the registry](../deployment/argocd/README.md#policy-from-the-registry)): the catalogue
+The same job then proves the path from the registry ([Policy package](#policy-package), consumed as described in
+the "Policy from the registry" section of `deployment/argocd/README.md`): the catalogue
 is published with the release scripts and an ephemeral key to a registry on the kind network, the
 zone is re-installed with `POLICY_REPOSITORY`, and every child reads the package by digest with the
 same content as the checkout; the lane the puller read it through goes to the registry's address and
@@ -247,8 +247,8 @@ repository setting; until it is applied, the monthly or a manual run signs new r
 ZT-12 and ZT-37 want the admission policy distributed through a registry, as tarball packages over
 OCI, published by a GitHub Action from a repository only authorised maintainers write to. Git stays
 where the policy is authored and reviewed; the registry becomes where a zone is meant to read it
-from. `policy-publish.yml` is that action; the zone's side is the puller of
-[Policy from the registry](../deployment/argocd/README.md#policy-from-the-registry), which verifies
+from. `policy-publish.yml` is that action; the zone's side is the puller described in
+the "Policy from the registry" section of `deployment/argocd/README.md`, which verifies
 the signature before Argo CD applies anything, and a zone installed without a package repository
 keeps reading Git ([Admission reconciler](#admission-reconciler)).
 

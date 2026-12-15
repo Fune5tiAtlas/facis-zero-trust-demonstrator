@@ -1,6 +1,6 @@
 {
   "$comment": "Reason-code registry, contracts v1. Validated by reason-codes.v1.schema.json. A family gives the layer, the default HTTP status and the UI state; a code may override the status. http null: the layer refuses without an HTTP response of its own (a connection, an admission, a display state).",
-  "version": "1.2.0",
+  "version": "1.4.0",
   "families": {
     "APP": {
       "layer": "application mock steps",
@@ -175,7 +175,26 @@
       "codes": {
         "CFG-SCHEMA-INVALID": { "meaning": "The change payload fails its JSON Schema" },
         "CFG-SHAPE-INVALID": { "meaning": "The change payload fails its SHACL shape" },
-        "CFG-NOT-AUTHORISED": { "meaning": "The requester's role may not make this kind of change", "http": 403 }
+        "CFG-NOT-AUTHORISED": { "meaning": "The requester's role may not make this kind of change", "http": 403 },
+        "CFG-PROVIDER-UNAVAILABLE": { "meaning": "The publication provider is unavailable or cannot confirm the required checks", "http": 503 },
+        "CFG-REAL-API-UNAVAILABLE": { "meaning": "The requested live adapter is unavailable for this change", "http": 400 },
+        "CFG-REVERT-NOT-AVAILABLE": { "meaning": "The change has not been verified or a revert already exists", "http": 409 },
+        "CFG-REGISTRY-INVALID": { "meaning": "The registry does not confirm the requested policy bundle and revision" },
+        "CFG-BASELINE-INVALID": { "meaning": "The current configuration, revision or entry identity cannot serve as a restoration baseline" },
+        "CFG-BASELINE-CHANGED": { "meaning": "The current configuration, revision or entry identity differs from the verified change" },
+        "CFG-NO-CHANGE": { "meaning": "The requested configuration already matches the current value" },
+        "CFG-REVIEW-REJECTED": { "meaning": "The reviewer declined the change before publication", "http": null },
+        "CFG-CHANGE-NOT-FOUND": { "meaning": "The requested change identifier has no retained record", "http": 404 },
+        "CFG-SUBMISSION-IN-PROGRESS": { "meaning": "The publication provider is still processing the submission", "http": 409 }
+      }
+    },
+    "UI": {
+      "layer": "demonstrator authorisation",
+      "http": 403,
+      "ui": "AUTHORISATION-STATE",
+      "codes": {
+        "UI-NOT-AUTHORISED": { "meaning": "The authenticated user lacks the role required for the requested action" },
+        "UI-AUTHORISED": { "meaning": "The requested action passed the role check and was recorded in the audit log", "http": null }
       }
     },
     "VIS": {
