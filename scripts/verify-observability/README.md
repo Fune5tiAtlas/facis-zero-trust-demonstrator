@@ -63,10 +63,14 @@ proof that URL is `http://status-list-probe.<management namespace>.svc.cluster.l
   occurrence of the URL and deletes the gateway's pods so that the new ones read it. On exit,
   interrupted or not, it patches the configuration it kept back, compares the ConfigMap with it byte
   for byte and deletes the gateway's pods again; a further INT or TERM during that cleanup is ignored,
-  so the restore is never cut short. The record states both URLs.
+  so the restore is never cut short. The record states both URLs; the cleanup then appends to
+  `evidence.md` the restore's actual outcome (restored and compared byte for byte, `NOT RESTORED` or
+  `NOT RESTARTED`).
 
-If the configuration cannot be put back the run says so, prints the two commands that do it by hand
-and exits 125. A run that finds the gateway on the proof's URL while the zone file names another
+If the configuration cannot be put back the run says so (`NOT RESTORED`), prints the two commands that
+do it by hand and exits 125. If the ConfigMap is back byte for byte but the gateway's restart is not
+confirmed, the run says so (`NOT RESTARTED`), prints the one command that deletes the gateway's pods
+(the second command below) and also exits 125. A run that finds the gateway on the proof's URL while the zone file names another
 (an earlier run was killed, with SIGKILL, before it could clean up) refuses to start, before it
 installs or deletes anything; put the configuration that run kept back, then run the proof:
 

@@ -254,21 +254,29 @@ switch_probe_url() { # the gateway probes the proof's list from here on; no-op w
 }
 restore_probe_url() { # the configuration as found, compared after the patch; then new gateway pods
   [ "$URL_SWITCHED" = yes ] || return 0
+  local outcome
   gw_put_relay "$work/relay.orig" >>"$LOG" 2>&1
   if gw_relay 2>>"$LOG" | cmp -s - "$work/relay.orig"; then
     URL_SWITCHED=no
     if gw_restart >>"$LOG" 2>&1; then
+      outcome="restored: \`$ORIG_URL\` again, configmap $NSM/$GW_CONFIG byte for byte as found (compared with cmp), gateway restarted"
       say "revocation probe: $ORIG_URL again (configmap $NSM/$GW_CONFIG is byte for byte as found, gateway restarted)"
     else
       PROBE_URL_LEFT=yes
+      outcome="NOT RESTARTED: configmap $NSM/$GW_CONFIG byte for byte as found (\`$ORIG_URL\`, compared with cmp), but the gateway's pods were not seen restarted and may still probe \`$PROBE_URL\`; delete them by hand"
       say "NOT RESTARTED: configmap $NSM/$GW_CONFIG is byte for byte as found ($ORIG_URL), but the gateway's pods were not seen restarted and may still probe $PROBE_URL. Restart them by hand:"
       say "  kubectl --context $ZCTX -n $NSM delete pod -l $GW_PODS"
     fi
   else
     PROBE_URL_LEFT=yes
+    outcome="NOT RESTORED: the zone gateway still probes \`$PROBE_URL\` instead of \`$ORIG_URL\`; put back otel-gateway-relay.before.yaml by hand (README.md)"
     say "NOT RESTORED: the zone gateway still probes $PROBE_URL instead of $ORIG_URL. Put the configuration back by hand:"
     say "  jq -n --rawfile relay $EVIDENCE/otel-gateway-relay.before.yaml '{data: {relay: \$relay}}' | kubectl --context $ZCTX -n $NSM patch configmap $GW_CONFIG --type=merge --patch-file /dev/stdin"
     say "  kubectl --context $ZCTX -n $NSM delete pod -l $GW_PODS"
+  fi
+  # The record (written before the cleanup) gets the restore's actual outcome, never an assumed one.
+  if [ -f "$EVIDENCE/evidence.md" ]; then
+    { echo; echo "## Revocation probe after the run"; echo; echo "- $outcome"; } >>"$EVIDENCE/evidence.md"
   fi
 }
 cleanup() {
@@ -915,7 +923,7 @@ else record logs-exported failed "${lx_why%; }"; fi
   echo "- Demonstrator: context \`$DCTX\` ($(kd version -o json 2>/dev/null | jq -r .serverVersion.gitVersion)), backends in \`$NSB\`"
   echo "- Transport in use: **$TRANSPORT** (telemetryExport.entry.transport), entry $ENTRY_HOST:$ZPORT"
   if [ "$ORIG_URL" = "$PROBE_URL" ]; then echo "- Revocation probe: \`$PROBE_URL\`, the proof's own status list (the URL the zone file names)"
-  else echo "- Revocation probe: \`$PROBE_URL\`, the proof's own status list, for the run only; before and after it: \`$ORIG_URL\`"; fi
+  else echo "- Revocation probe: \`$PROBE_URL\`, the proof's own status list, for the run only; before it: \`$ORIG_URL\` (whether it was put back is appended at the end by the cleanup)"; fi
   echo "- Started: $STARTED, finished: $(date -u +%Y%m%dT%H%M%SZ)"
   echo
   echo "| Check | Result | Detail |"
