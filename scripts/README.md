@@ -11,7 +11,12 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `dev/kind-cilium-up.sh` | the local kind cluster with Cilium chained (`cni.exclusive=false`) |
 | `dev/kind-cert-manager-up.sh` | cert-manager on kind (pinned), for the demonstrator role that shares the cluster |
 | `verify-umbrella/verify.sh` | evidence for the umbrella chart alone on kind |
+| `verify-train-allow-list/verify.sh` | the TRAIN allow list of the zone entry (ZT-18) on local Docker services: our TSPA image publishes a trust list naming one counter-connector; the listed one is served, an unlisted or withdrawn one refused, and every one refused while the TSPA is stopped ([TRAIN allow list](../docs/connector.md#train-allow-list-of-the-zone-entry-zt-18)) |
+| `verify-tsa-policy/verify.sh` | the TSA policy proof on kind: allow under bundle v1, deny under v2 without restart, refused bundles, rollback, decision log ([TSA policy evaluation](../docs/tsa-policy.md#proof)) |
+| `supplychain/publish-tsa-bundle.sh` | pack, sign, push and sign a Rego bundle for the TSA; prints its digest reference |
 | `verify-mesh-identity/verify.sh` | evidence that the mesh identities are SPIRE's, the whole zone on kind |
+| `verify-plane-separation/verify.sh` | executes the plane-separation allow matrix against an installed zone and attributes every refusal to its layer (network, mesh); `verify-plane-separation/plan.sh` the part that reads no cluster (rows, cross-check, probe plan, per-row decision), sourced; `verify-plane-separation/verify_test.sh` its offline cases |
+| `lib/` | sourced by the cluster proofs, never run: `proof.sh` (CI refusal, context guard, run directory, check accounting, redaction), `probe.sh` (placement, probes and outcome classes, denial log, Cilium reads, capture-rule lift, routing check), `doc-table.sh` (the heading-based reader of the architecture document's tables, shared with `check-plane-separation.sh`) |
 | `verify-cni-chaining-upgrade/verify.sh` | evidence that the CNI chain (Istio after Cilium) survives a Cilium upgrade, from the zones' version to the pin, on a disposable kind cluster |
 | `verify-observability/verify.sh` | evidence that the observability stack collects, carries, stores and alerts within 30 s; kind, or a zone with the demonstrator cluster |
 | `verify-observability/test-alert-rules.sh`, `check-rendered-images.sh` | the alert rules and the detection budget; the observability images pinned and licensed (no cluster, CI) |
@@ -62,59 +67,14 @@ pull request that touches the hook, uploads the records as an artefact and write
 the job summary; those are the numbers of a Linux host. `envoy/` holds the three bootstrap
 templates the probe renders.
 
-## Token-store chart lifecycle and readiness (`verify-token-store/`)
+## Attestation evidence provisioning (`attestation-provision/`)
 
-`verify.sh` proves the token-store chart's lifecycle and the service's readiness on a throwaway
-kind cluster: the image built from the working tree, a registry on the kind network, PostgreSQL
-and OpenBao from the pinned images inside the cluster with the connection URL in a Secret; then an
-install that applies the schema to an empty database and brings the service up ready; the service
-not ready and still alive while PostgreSQL, then OpenBao, is gone, and ready again when each is
-back; a caller's `x-request-id` and trace context on the service's records, every request record
-correlated, no credential among them, no restart; the pod as its own ServiceAccount with the
-identity label; an upgrade that changes nothing, an uninstall with `schema.dropOnUninstall` that
-leaves the schema empty, and a default uninstall that keeps it; then, in runtime mode with a
-least-privilege service token, the store's key custody: the key created in transit by `token-store
-keys ensure` and registered by reference and thumbprint only, the thumbprint recomputed with
-openssl, export refused, `keys rotate` retiring the previous version with transit no longer signing
-with it, and readiness failing closed with OpenBao gone while no key material or token reaches the
-database or the records. Records and the verdict go to `--out` (default the git-ignored
-`.dev/token-store-evidence/`). Needs docker, helm, kind, kubectl, curl, jq and openssl; `BIN=` names
-the directory `scripts/tools/install.sh kind kubectl` installed to. The
-`Token store` workflow runs it on every change to the store, its image, its chart or the pinned
-images. Design: [Token store](../docs/token-store.md).
-
-## Connector chart and registration path (`verify-connector/`)
-
-`verify.sh` proves the connector chart and its registration path on a throwaway kind cluster: both
-images built from the working tree, PostgreSQL and OpenBao from the pinned images with the
-connector's Secrets and transit key prepared; the token-store chart applying the schema and the
-connector chart installed and ready on all four checks; a client registered by a pod running
-`connector register` out of the connector's image, with credentials of the right shape and the
-secret in no record; a registration the policy refuses, exit 1 with its specific error; exactly the
-two `registration.*` rows in `audit_event` and the two IF-01 events on the connector's stdout,
-correlated with the two requests; no secret, token or header in any record; the pod as its own
-ServiceAccount with the identity label and no restart; a clean drain; and an uninstall that leaves
-the schema empty. Records and the verdict go to `--out` (default the git-ignored
-`.dev/connector-evidence/`). Needs docker, helm, kind, kubectl, curl and jq, and the pinned Istio CRDs
-for the chart's PeerAuthentication (`BIN=`'s `istio-crds/`, or fetched); `BIN=` as above. The
-`Connector` workflow runs it on every change to the connector, its image, either chart, the proof
-or the pinned images. Design: [Connector service](../docs/connector.md).
-
-## Token-store failure catalogue (`verify-token-store-failures/`)
-
-`verify.sh` proves the token store's failure matrix on a throwaway kind cluster: the store from the
-chart in runtime mode on PostgreSQL and OpenBao from the pinned images, the real connector from the
-working tree as the peer zone's issuer with one route registered through dynamic client
-registration, and the script as the guard, substituting and replay-checking with the forwarded
-client certificate the sidecar would set. One failure at a time: a caller and a target the routes
-refuse, a replay storm, PostgreSQL unreachable and PostgreSQL crash-recovered, OpenBao unreachable,
-the issuer down through a renewal, every token expired, a renewer that died holding its claim. Each
-row is recorded with the status, the reason code, the readiness words and the audit rows the
-design documents for it; recovery is the dependency coming back, and every statement the script
-ran against the database is listed. Records, `matrix.tsv` and the verdict go to `--out` (default
-the git-ignored `.dev/token-store-failures/`); the matrix is in its
-[README](verify-token-store-failures/README.md). Needs docker, helm, kind, kubectl, curl, jq and
-openssl. The `Token store` workflow runs it as its own job.
+`attestation-provision/prove.sh` provisions every zone's mock attestation evidence from its file in
+`deployment/attestation/`, from zero: the pinned `cmcd`, `estserver` and `metatool`, a throwaway
+PKI, one `estserver` and one `cmcd` per zone as plain processes, and the gateway's startup check
+against each `cmcd`. It then changes one measurement and shows the evidence change, and refuses
+reference values signed outside the metadata CA. Needs go, jq and openssl; `--out DIR` keeps the
+records and logs. See [docs/attestation-provisioning.md](../docs/attestation-provisioning.md).
 
 ## Attested channel proofs (`atls-probe/`)
 
@@ -179,3 +139,57 @@ run and the freeze of the exported API), or writes them to `--out DIR`. It needs
 `golangci-lint` (on `PATH`, or `GOLANGCI_LINT=`) and starts no `cmcd`.
 
 `lib.sh` holds what the three channel proofs share and is not run on its own.
+## Token-store chart lifecycle and readiness (`verify-token-store/`)
+
+`verify.sh` proves the token-store chart's lifecycle and the service's readiness on a throwaway
+kind cluster: the image built from the working tree, a registry on the kind network, PostgreSQL
+and OpenBao from the pinned images inside the cluster with the connection URL in a Secret; then an
+install that applies the schema to an empty database and brings the service up ready; the service
+not ready and still alive while PostgreSQL, then OpenBao, is gone, and ready again when each is
+back; a caller's `x-request-id` and trace context on the service's records, every request record
+correlated, no credential among them, no restart; the pod as its own ServiceAccount with the
+identity label; an upgrade that changes nothing, an uninstall with `schema.dropOnUninstall` that
+leaves the schema empty, and a default uninstall that keeps it; then, in runtime mode with a
+least-privilege service token, the store's key custody: the key created in transit by `token-store
+keys ensure` and registered by reference and thumbprint only, the thumbprint recomputed with
+openssl, export refused, `keys rotate` retiring the previous version with transit no longer signing
+with it, and readiness failing closed with OpenBao gone while no key material or token reaches the
+database or the records. Records and the verdict go to `--out` (default the git-ignored
+`.dev/token-store-evidence/`). Needs docker, helm, kind, kubectl, curl, jq and openssl; `BIN=` names
+the directory `scripts/tools/install.sh kind kubectl` installed to. The
+`Token store` workflow runs it on every change to the store, its image, its chart or the pinned
+images. Design: [Token store](../docs/token-store.md).
+
+## Token-store failure catalogue (`verify-token-store-failures/`)
+
+`verify.sh` proves the token store's failure matrix on a throwaway kind cluster: the store from the
+chart in runtime mode on PostgreSQL and OpenBao from the pinned images, the real connector from the
+working tree as the peer zone's issuer with one route registered through dynamic client
+registration, and the script as the guard, substituting and replay-checking with the forwarded
+client certificate the sidecar would set. One failure at a time: a caller and a target the routes
+refuse, a replay storm, PostgreSQL unreachable and PostgreSQL crash-recovered, OpenBao unreachable,
+the issuer down through a renewal, every token expired, a renewer that died holding its claim. Each
+row is recorded with the status, the reason code, the readiness words and the audit rows the
+design documents for it; recovery is the dependency coming back, and every statement the script
+ran against the database is listed. Records, `matrix.tsv` and the verdict go to `--out` (default
+the git-ignored `.dev/token-store-failures/`); the matrix is in its
+[README](verify-token-store-failures/README.md). Needs docker, helm, kind, kubectl, curl, jq and
+openssl. The `Token store` workflow runs it as its own job.
+
+## Connector chart and registration path (`verify-connector/`)
+
+`verify.sh` proves the connector chart and its registration path on a throwaway kind cluster: both
+images built from the working tree, PostgreSQL and OpenBao from the pinned images with the
+connector's Secrets and transit key prepared; the connector chart installed, its hook applying the
+schema with the token-store image, and ready on all four checks; not ready (`schema_behind`) once
+the newest migration is reverted, and ready again after an upgrade whose hook applies it; a client registered by a pod running
+`connector register` out of the connector's image, with credentials of the right shape and the
+secret in no record; a registration the policy refuses, exit 1 with its specific error; exactly the
+two `registration.*` rows in `audit_event` and the two IF-01 events on the connector's stdout,
+correlated with the two requests; no secret, token or header in any record; the pod as its own
+ServiceAccount with the identity label and no restart; a clean drain; and an uninstall that leaves
+the schema in place. Records and the verdict go to `--out` (default the git-ignored
+`.dev/connector-evidence/`). Needs docker, helm, kind, kubectl, curl and jq, and the pinned Istio CRDs
+for the chart's PeerAuthentication (`BIN=`'s `istio-crds/`, or fetched); `BIN=` as above. The
+`Connector` workflow runs it on every change to the connector, its image, either chart, the proof
+or the pinned images. Design: [Connector service](../docs/connector.md).

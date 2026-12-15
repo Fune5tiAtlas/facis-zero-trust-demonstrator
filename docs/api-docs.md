@@ -12,7 +12,7 @@ is the Go interface of `internal/atls`, outside `docs/contracts/` and the `Contr
 
 | Interface | Purpose | v1 artefacts | Status |
 |---|---|---|---|
-| IF-01 | Security-state event stream to the demonstrator UI | [event](contracts/if01-event.v1.schema.json), [snapshot](contracts/if01-snapshot.v1.schema.json), [feed API](contracts/if01-feed.v1.openapi.yaml) | v1 |
+| IF-01 | Security-state event stream to the demonstrator UI | [event](contracts/if01-event.v1.schema.json), [event v2](contracts/if01-event.v2.schema.json), [snapshot](contracts/if01-snapshot.v1.schema.json), [feed API](contracts/if01-feed.v1.openapi.yaml) | v1 |
 | IF-02 | Connector authorization surface — registration and token issuance | [connector API](contracts/if02-connector.v1.openapi.yaml), [rules](#if-02-connector-authorization-surface) | v1 (1.1.1) |
 | IF-03 | Credential verification outcome | [JWS payload](contracts/if03-verification-outcome.v1.schema.json), [JWS header](contracts/if03-jws-header.v1.schema.json), [signing rules](#if-03-signed-verification-outcome) | v1 |
 | IF-04 | Observability and evidence | The IF-01 event schema, as a JSON log line; [rules](#if-04-observability-and-evidence) | v1 |
@@ -25,6 +25,11 @@ Internal to a zone, and not a numbered interface: the token store's API,
 [token-store.v1.openapi.yaml](contracts/token-store.v1.openapi.yaml) — substitution for the guard
 and DPoP replay detection for the connector and the guard. The database behind it, its schema and
 how the schema is applied are described in [Token store](token-store.md).
+
+Also not a numbered interface: the verification service's presentation API,
+[verification.v1.openapi.yaml](contracts/verification.v1.openapi.yaml) — what a token store's
+presentation hook calls to obtain an IF-03 outcome for a challenge
+([rules](#presentation-hook-how-an-outcome-is-obtained)).
 
 Three agreements are conventions rather than interfaces, and are documented where they live:
 
@@ -49,11 +54,12 @@ status.
 |---|---|---|---|---|
 | `ADM` | admission | 403 | `BLOCKED-ADMISSION` | — |
 | `MESH` | identity and mesh policy | none (connection refused) | `BLOCKED-IDENTITY` | — |
-| `TOK` | token authentication | 401 | `DENIED-TOKEN` | `TOK-SCOPE` 403, `TOK-REQUEST-INVALID` 400, `TOK-REGISTRATION-REJECTED` 400, `TOK-NO-UPSTREAM` 409, `TOK-CALLER-DENIED` 403, `TOK-ROUTE-DENIED` 403, `TOK-STORE-UNAVAILABLE` 503, `TOK-SERVER-ERROR` 500 |
+| `TOK` | token authentication | 401 | `DENIED-TOKEN` | `TOK-SCOPE` 403, `TOK-REQUEST-INVALID` 400, `TOK-REGISTRATION-REJECTED` 400, `TOK-NO-UPSTREAM` 409, `TOK-CALLER-DENIED` 403, `TOK-ROUTE-DENIED` 403, `TOK-STORE-UNAVAILABLE` 503, `TOK-SERVER-ERROR` 500, `TOK-KEYSET-UNAVAILABLE` 503 |
 | `POL` | policy decision | 403 | `DENIED-POLICY` | `POL-PRESENTATION-REQUIRED` 401, `POL-PDP-UNAVAILABLE` 503, `POL-BUNDLE-STALE` 503 |
 | `CRED` | credential verification | 403 | `DENIED-CREDENTIAL` | `CRED-REQUEST-INVALID` 400, `CRED-REQUEST-UNKNOWN` 404 |
 | `CHAN` | attested channel | none (handshake refused) | `CHANNEL-DOWN` | — |
 | `CFG` | configuration governance | 422 | `CHANGE-REJECTED` | `CFG-NOT-AUTHORISED` 403 |
+| `APP` | application mock steps | none (reported step) | `APPLICATION-STATE` | the event state and application HTTP response carry the outcome |
 | `VIS` | display | none (display state) | `UNKNOWN` | — |
 
 The status is what a protected resource — the guard — returns to its caller. Three surfaces keep
@@ -62,6 +68,10 @@ statuses (400 for a DPoP proof or nonce problem at the token endpoint, for examp
 [IF-02](contracts/if02-connector.v1.openapi.yaml)), the token store's internal API states its
 own, and the verification service's request endpoints answer with the two `CRED-REQUEST-*`
 statuses above; the guard maps all of them to the caller's refusal.
+
+The zone entry's TRAIN allow list ([Connector service](connector.md#train-allow-list-of-the-zone-entry-zt-18))
+refuses a counter-connector after the TLS handshake, on its request, so it answers two `CHAN` codes
+with a status: `CHAN-ZONE-UNKNOWN` 403 and `CHAN-TRUST-UNREACHABLE` 503.
 
 Admission refusals, one code per cause: `ADM-UNSIGNED`, `ADM-NO-ATTESTATION`,
 `ADM-ATTESTATION-INVALID`, `ADM-SBOM-MISSING`, `ADM-SBOM-INVALID`, `ADM-NOT-LINUX`,
@@ -109,6 +119,86 @@ way.
   `as_of_seq + 1`.
 - **Content.** A decision or admission event is `allowed` or `denied`, and a denial names its
   reason code. Events carry no secrets or tokens; `detail` is at most 512 characters.
+
+### Version 2: the decision fields
+
+[`if01-event.v2.schema.json`](contracts/if01-event.v2.schema.json) is the v1 event with
+`"version": 2` and, on a `decision`, five members that are always present: `caller_spiffe_id`,
+`token_subject`, `resource` (method and configured target), `bundle_revision` and `rule_id`. A
+member the request never reached — the token subject of a request refused before authentication,
+the bundle and rule of one refused before policy, the caller of one whose mesh identity is not
+allowed — is the literal `not_evaluated`, never omitted. v2 adds the sources `policy-a` and
+`policy-b`, `participant-a/b` and `protected-resource-a/b`. v1 stays valid and unchanged; the guard and the policy evaluator write v2
+(`hook.NewLogSinkV2`), the policy-hook verification probe writes v1, and the feed bridge serves
+both.
+
+The guard refuses some requests before policy. Its verifier's runtime codes are mapped to the
+registry; the runtime code stays in the event's `detail`, so two causes under one code (a missing
+and an invalid proof) remain distinguishable in the audit trail. The test
+`TestRefusalsUseTheRegistry` (`services/guard`) holds the table to the registry.
+
+| Runtime code (event `detail`) | Registry code | Status |
+|---|---|---|
+| `route_denied`, `host_denied` | `POL-RULE-DENY`, rule `guard-route-allowlist` | 403 |
+| `mesh_caller_denied` | `MESH-PAIR-DENIED` | 403 |
+| `token_absent` | `TOK-MISSING` | 401 |
+| `token_malformed`, `signature_invalid`, `issuer_mismatch`, `audience_mismatch` | `TOK-INVALID` | 401 |
+| `token_expired` | `TOK-EXPIRED` | 401 |
+| `proof_absent`, `proof_invalid` | `TOK-PROOF-INVALID` | 401 |
+| `key_binding_mismatch` | `TOK-JKT-MISMATCH` | 401 |
+| `proof_replayed` | `TOK-REPLAY` | 401 |
+| `scope_insufficient` | `TOK-SCOPE` | 403 |
+| `request_invalid` | `TOK-REQUEST-INVALID` | 400 |
+| `replay_unavailable` | `TOK-STORE-UNAVAILABLE` | 503 |
+| `key_set_unavailable` | `TOK-KEYSET-UNAVAILABLE` | 503 |
+| `unclassified` | `TOK-SERVER-ERROR` | 500 |
+
+The M3 policy evaluator answers a denial with one rule per reason, so insufficient scope and a
+policy rule are distinct: `m3-default-deny` (the request's shape, caller, audience or proof),
+`m3-client-blocked` (a rule naming the client), `m3-presentation-required`
+(`POL-PRESENTATION-REQUIRED`, the OID4VP link in the body), `m3-tenant-route` (the configured
+route does not match the scope), `m3-tenant-membership` (the caller is not a member of the target
+tenant) and `m3-scope-required` (no scope the policy grants). Every answer is one v2 event under the
+guard's correlation id, with the rule id and the bundle revision.
+
+A tenant guard (guard configuration `target_tenant`) sends the tenant its route belongs to as the
+IF-05 input's `target_tenant`, from its configuration and never from the request; the evaluator's
+`tenant_members` names the callers that are members of each tenant, and any other caller, a request
+without a target tenant, or a target tenant the evaluator does not serve is denied by
+`m3-tenant-membership`. The guard's and the evaluator's v2 events then carry `tenant`, the target
+tenant of the decision.
+
+### Feed bridge: versions, ownership and sequencing
+
+The bridge is `cmd/feed-bridge` (`internal/feedbridge`), deployed in the mesh by
+`deployment/helm/feed-bridge`. The client selects the feed version by path:
+[v1](contracts/if01-feed.v1.openapi.yaml) (`/snapshot`, `/events`) stays valid against the v1
+schemas — a v2 event is served in its v1 form and a source v1 does not name (policy evaluators and application mocks)
+is left out — and [v2](contracts/if01-feed.v2.openapi.yaml) (`/v2/snapshot`, `/v2/events`,
+[snapshot v2](contracts/if01-snapshot.v2.schema.json)) serves every line as written and every v2
+source. Producers post their lines to `/ingest`. Ownership:
+
+- **Sequence numbers are the producers'.** Each process names its own run (`guard-<start time>`,
+  `policy-<start time>`) and numbers its events from 0, so `(run_id, seq)` is unique and the
+  bridge never renumbers. A repeated seq is an at-least-once duplicate and is dropped; a seq that
+  skips ahead is recorded as a `gap` event (`VIS-STALE`) under the first missing number.
+- **Memory is the bridge's**, and bounded: the last 1000 events per run (a reader asking for older
+  ones receives a `gap` event first), every run together within a byte budget (`--budget-bytes`,
+  32 MiB by default) by dropping the least recently updated runs, which are answered `410`; a line
+  over 64 KiB is drained and counted, never buffered.
+- **Retention is the collectors'**, not the bridge's: the same lines travel the IF-04 path of the
+  observability release (node collector → zone gateway → entry) into one file per zone on the
+  entry's volume, rotated by size with nine backups (`deployment/helm/values/otel-entry.yaml`,
+  `logExport`); `scripts/verify-observability` proves the export (`logs-exported`,
+  `if01-fields-kept`). The bridge keeps nothing on disk.
+- **Access is the mesh's**: the bridge authenticates nobody itself. Its chart sets STRICT mTLS and an
+  AuthorizationPolicy that admits only the UI's identity to the feed and only the listed producers
+  to `/ingest`; outside the mesh it binds to the loopback.
+- **Known limit: no tenant authorisation.** The bridge selects runs by `run_id` alone: a reader it
+  admits sees every run, every tenant's decisions included (the v2 events carry `tenant`, but the
+  bridge filters nothing by it). It is a UI-only feed, reachable only through the mesh rule above or
+  the loopback; a per-tenant view would need the reader's tenant bound to its identity and a filter
+  on `tenant`, which is not built.
 
 ## IF-02 — connector authorization surface
 
@@ -203,6 +293,48 @@ issuance consumes it. The outcome is an object, never a boolean.
   consumer never maps to an entitlement (it reaches no grant, since only a `verified` outcome
   does). The policy lives in `internal/presentation`; the fixtures under
   `features/fixtures/oid4vp/` pin it.
+
+### Presentation hook: how an outcome is obtained
+
+A verification service signs an outcome because a holder presented a credential for one connector
+challenge. A token store route configured with the presentation hook does this by itself, at every
+acquisition and every renewal, through the
+[presentation API](contracts/verification.v1.openapi.yaml) of the verification service
+([Token store](token-store.md#presentation-hook)); a route configured with the fixture signer
+presents nothing and is for tests and the demo. The binding from the challenge to the outcome
+is fixed, and every hop keeps it:
+
+| Grant request | Verification request | Holder's key binding | IF-03 outcome |
+|---|---|---|---|
+| the challenge value | `challenge`, returned as `nonce` | `nonce` | `challenge` |
+| the audience | `audience`, returned as `client_id` | `aud` | `audience` |
+| the client the challenge was issued to | `client_id` | — | `client_id` |
+
+- **One request, one presentation, one outcome.** A request is answered once; a second
+  presentation for it is refused (`CRED-REQUEST-UNKNOWN`). Every outcome has a new `outcome_id`
+  and is valid 60 to 120 s, so it serves one grant and no renewal.
+- **Every presentation that is judged is answered with an outcome.** `verified`, `failed` and
+  `revoked` are all signed; the consumer refuses the last two (`CRED-OUTCOME-NOT-VERIFIED`) and
+  may keep the outcome's own reason as the cause of its refusal, when the outcome answers the
+  request it was checked against, inside its validity interval, with a reason this contract pairs
+  with its status. A
+  `vp_token` that is not a credential is judged: `failed`, `CRED-INVALID`. No outcome exists when
+  nothing was judged: a malformed request or response form (`CRED-REQUEST-INVALID`), a request
+  that is unknown, expired or already answered (`CRED-REQUEST-UNKNOWN`), or a service that could
+  not sign or is not ready.
+- **The holder.** One OID4VP request in, one `dc+sd-jwt` presentation out, with a key-binding JWT
+  signed by the key the credential's `cnf` names. A holder presents only for a query naming its
+  credential's type. Which wallet stands behind it is not part of this contract.
+- **No outcome is no token.** An unreachable, refusing or silent service, an answer that is not
+  bound to the challenge or is about a credential the holder did not present (`credential_refs`
+  names another; a credential needs a `jti` to be told from others of its issuer and type), and a
+  holder that presents nothing leave the caller without an outcome;
+  the token store issues nothing and records it under a code of its own audit, outside this
+  registry ([Token store](token-store.md#presentation-hook)).
+- **Neither side is authenticated by this API.** That the caller reaches the real service, over a
+  protected transport, is the deployment's to ensure. A misdirected caller discloses the
+  credential it presents; it gets no token, because only an outcome signed by a trusted issuer is
+  consumed.
 
 ## IF-04 — observability and evidence
 

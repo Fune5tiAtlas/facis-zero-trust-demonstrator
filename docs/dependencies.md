@@ -40,7 +40,16 @@ by 23 October 2026. Pending, each awaiting the IP review request a committer fil
 | `github.com/envoyproxy/protoc-gen-validate` | v1.3.3 | Apache-2.0 |
 | `github.com/jackc/pgx/v5` | v5.11.0 | MIT |
 
-The 17 below are what Dash did not verify automatically in two scans. Sixteen are recorded from the
+Also pending, added 21 November 2026 for the verification service's own check of
+TRAIN trust-list VCs ([Verification service](verification-service.md)); no review requested yet:
+
+| Dependency | Version | Licence | Why |
+|---|---|---|---|
+| `github.com/piprate/json-gold` | v0.9.1 | Apache-2.0 | JSON-LD URDNA2015 canonicalisation for the JsonWebSignature2020 proof of a trust-list VC |
+| `github.com/cayleygraph/quad` | v1.3.0 | Apache-2.0 | N-Quads serialisation, required by json-gold |
+| `github.com/pquerna/cachecontrol` | v0.2.0 | Apache-2.0 | HTTP cache headers of json-gold's default document loader (not used: contexts are embedded), required by json-gold |
+
+The 16 below are what Dash did not verify automatically in two scans. Fifteen are recorded from the
 latest scan of the attested-channel dependencies, on 4 November 2026, which ran before those
 dependencies were rebased onto the current `main`. Each version below is the one in `go.sum` now, but
 four modules that reached `go.sum` from `main` with the policy hook were not in that scanned tree, so
@@ -52,7 +61,7 @@ The 6 November 2026 scan covered a `go.mod` and `go.sum` identical to `main`'s, 
 modules and not the 15 others below that came with CMC. Of the four it flagged only
 `github.com/envoyproxy/protoc-gen-validate` v1.3.3, the one row recorded from this scan, and it did
 not flag the other three. The only other module it flagged is `google.golang.org/grpc` v1.83.2, which
-the 4 November scan flagged too.
+the 4 November scan flagged too; Eclipse has since approved it, so it is no longer listed.
 
 | Dependency | Version | Why it is pending | Review |
 |---|---|---|---|
@@ -72,7 +81,6 @@ the 4 November scan flagged too.
 | `github.com/pion/dtls/v3` | v3.1.4 | not verified automatically by Dash | no work item recorded |
 | `github.com/plgd-dev/go-coap/v3` | v3.5.1 | not verified automatically by Dash | no work item recorded |
 | `github.com/veraison/go-cose` | v1.3.0 | not verified automatically by Dash | no work item recorded |
-| `google.golang.org/grpc` (also on `main`, for the policy hook; not new with CMC) | v1.83.2 | not verified automatically by Dash | no work item recorded |
 
 ## Licence exceptions
 
@@ -107,6 +115,17 @@ The demonstrator integrates XFSC components rather than reimplementing them: the
 for policy evaluation, the Organisation Credential Manager for wallets, TRAIN for trust anchoring,
 and ORCE for orchestration. Versions are pinned at deployment and recorded with the release.
 
+| Component | Version | Licence | Consumed as |
+|---|---|---|---|
+| TSA policy service ([eclipse-xfsc/custom-policy-agent](https://github.com/eclipse-xfsc/custom-policy-agent)) | v1.1.4, image `tsa/policy:1.1.4@sha256:0275b144…` (`TSA_POLICY_IMAGE` in `scripts/tools/pins.env`) | Apache-2.0 | deployed service, called through its HTTP API ([TSA policy evaluation](tsa-policy.md)) |
+
+The TSA pod also runs two runtime images, not linked into project code: the NATS server the TSA's
+event client needs (`nats:2.15.3`, Apache-2.0, `NATS_IMAGE`) and a git daemon for its start-up clone
+(`deployment/docker/tsa-git`: Alpine 3.22 with `git-daemon` 2.49.1, GPL-2.0, run unmodified as a
+separate process). CI runs the guard bundle's Rego tests in OPA at the TSA's version (`opa:0.58.0-static`,
+Apache-2.0, `OPA_IMAGE`), a test tool only. The TSA integration adds no Go or npm dependency: bundle verification reuses the
+first-party OCI client and cosign verifier, the rest is the standard library.
+
 The OCM W-Stack wallet lane ([OCM wallet](ocm-wallet.md)) runs these published XFSC images, by
 digest, from the XFSC Harbor on the client's registry host; the digests are in
 `scripts/tools/pins.env`. All are Apache-2.0.
@@ -135,10 +154,12 @@ Direct dependencies of the Go module. Transitive dependencies are listed in the 
 | `github.com/santhosh-tekuri/jsonschema/v6` | v6.0.3 | Apache-2.0 | validates SBOMs and mock attestations against their JSON Schemas at admission |
 | `github.com/jackc/pgx/v5` | v5.11.0 | MIT | PostgreSQL driver of the token store: the schema migrations today (`services/token-store`), the service's queries as they land |
 | `github.com/envoyproxy/go-control-plane/envoy` | v1.37.0 | Apache-2.0 | the Envoy `ext_authz` and `ext_proc` API types the guard policy hook is served through (`cmd/policy-hook-probe`); only its `envoyhook` package may import them |
-| `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260526163538-3dc84a4a5aaa | Apache-2.0 | the `google.rpc` `Status` type the guard policy hook sets in its `ext_authz` answers (`cmd/policy-hook-probe/internal/envoyhook`) |
-| `github.com/Fraunhofer-AISEC/cmc` | v0.9.15 (commit `6754d3c`) | Apache-2.0 | Attested TLS (CMC `attestedtls`) for the inter-zone channel, wrapped by `internal/atls`, the only package allowed to import it. Unmodified upstream. See [Attested channel control](attested-channel.md). |
 | `google.golang.org/grpc` | v1.83.2 | Apache-2.0 | gRPC transport of the policy hook's Envoy services. Transport to the zone's `cmcd` (through CMC), and the in-process `cmcd` stand-in of the `internal/atls` tests. |
 | `go.opentelemetry.io/otel`, `/otel/sdk`, `/otel/trace`, `/otel/exporters/otlp/otlptrace/otlptracehttp` | v1.47.0 | Apache-2.0 AND BSD-3-Clause | the OpenTelemetry Go SDK of the observability proof's echo service (`tools/trace-echo`): W3C trace-context propagation and one server span per request, exported by OTLP/HTTP |
+| `github.com/piprate/json-gold` | v0.9.1 | Apache-2.0 | URDNA2015 canonicalisation of TRAIN trust-list VCs in the verification service (pending Eclipse IP review, above) |
+| `github.com/opencontainers/runtime-spec` | v1.3.0 | Apache-2.0 | the OCI runtime configuration type of a zone's measured containers (`internal/atls/provision`); already in the build through CMC |
+| `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260928230214-8a89bd6388cc | Apache-2.0 | the `google.rpc` `Status` type the guard policy hook sets in its `ext_authz` answers (`cmd/policy-hook-probe/internal/envoyhook`) |
+| `github.com/Fraunhofer-AISEC/cmc` | v0.9.15 (commit `6754d3c`) | Apache-2.0 | Attested TLS (CMC `attestedtls`) for the inter-zone channel, wrapped by `internal/atls`, the only package allowed to import it. Unmodified upstream. See [Attested channel control](attested-channel.md). Its types and hashing also render each zone's reference values and measurement log (`internal/atls/provision`), and the provisioning proof builds its `cmcd`, `estserver` and `metatool` at this version ([Attestation evidence provisioning](attestation-provisioning.md)). |
 | `github.com/go-jose/go-jose/v4` | v4.1.4 | Apache-2.0 | JWS signing of the throwaway attestation metadata in the `internal/atls` test fixtures. Also used by CMC. |
 | `github.com/sirupsen/logrus` | v1.9.4 | MIT | CMC's logger. The `internal/atls` tests set its level to keep CMC's per-handshake logging quiet. |
 
