@@ -2,8 +2,8 @@ name: TSA policy
 
 # proof: the TSA policy proof on kind (scripts/verify-tsa-policy/verify.sh) for every pull request
 # that touches the TSA path; the records are the run's artefact and the verdict goes to the summary.
-# publish: by hand, publishes the guard's Rego bundle signed with the interim key and prints the
-# digest reference a pull request then declares for a zone (docs/tsa-policy.md).
+# publish: by hand, publishes the guard's Rego bundle signed with the selected key (SIGNING_KEY_SOURCE,
+# interim by default) and prints the digest reference a pull request then declares for a zone (docs/tsa-policy.md).
 on:
   pull_request:
     paths:
@@ -82,11 +82,30 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: error
 
+  # The runner the job that holds the signing key runs on: the repository variable SIGNING_RUNNER, a
+  # JSON array of labels, checked here; GitHub's hosted runner while it is unset (docs/ci-cd.md).
+  signing-runner:
+    name: Signing runner
+    if: ${{ inputs.publish }}
+    runs-on: ubuntu-latest
+    outputs:
+      labels: ${{ steps.labels.outputs.labels }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the runner labels
+        id: labels
+        env:
+          SIGNING_RUNNER: ${{ vars.SIGNING_RUNNER }}
+        run: echo "labels=$(scripts/supplychain/runner-labels.sh)" >> "$GITHUB_OUTPUT"
+
   publish:
     name: Publish the guard bundle
+    needs: [signing-runner]
     if: ${{ inputs.publish }}
-    runs-on: ubuntu-24.04
-    # The interim signing key lives only in this protected environment's secrets.
+    runs-on: ${{ fromJSON(needs.signing-runner.outputs.labels) }}
+    # The signing key, or the token that reaches it, lives only in this protected environment's secrets.
     environment: release
     permissions:
       contents: read
@@ -105,10 +124,21 @@ jobs:
           scripts/tools/install.sh "$RUNNER_TEMP/bin" cosign
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # The key source (SIGNING_KEY_SOURCE) and its public key: references and paths only, into the job's env.
+      - name: Select the signing key
+        env:
+          SIGNING_KEY_SOURCE: ${{ vars.SIGNING_KEY_SOURCE }}
+          SIGNING_TRANSIT_KEY: ${{ vars.SIGNING_TRANSIT_KEY }}
+          SIGNING_TRANSIT_PATH: ${{ vars.SIGNING_TRANSIT_PATH }}
+          SIGNING_VAULT_ADDR: ${{ vars.SIGNING_VAULT_ADDR }}
+        run: scripts/supplychain/key-source.sh >> "$GITHUB_ENV"
+
       - name: Check the signing key
         env:
-          COSIGN_INTERIM_KEY: ${{ secrets.COSIGN_INTERIM_KEY }}
-          COSIGN_PASSWORD: ${{ secrets.COSIGN_INTERIM_PASSWORD }}
+          COSIGN_INTERIM_KEY: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_KEY || '' }}
+          COSIGN_CLIENT_KEY: ${{ vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_KEY || '' }}
+          COSIGN_PASSWORD: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_PASSWORD || (vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_PASSWORD || '') }}
+          VAULT_TOKEN: ${{ vars.SIGNING_KEY_SOURCE == 'openbao-transit' && secrets.SIGNING_VAULT_TOKEN || '' }}
         run: scripts/supplychain/check-key.sh
 
       - name: Log in to GHCR
@@ -118,18 +148,45 @@ jobs:
 
       - name: Publish
         env:
-          COSIGN_KEY: env://COSIGN_INTERIM_KEY
-          COSIGN_INTERIM_KEY: ${{ secrets.COSIGN_INTERIM_KEY }}
-          COSIGN_PASSWORD: ${{ secrets.COSIGN_INTERIM_PASSWORD }}
+          COSIGN_INTERIM_KEY: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_KEY || '' }}
+          COSIGN_CLIENT_KEY: ${{ vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_KEY || '' }}
+          COSIGN_PASSWORD: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_PASSWORD || (vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_PASSWORD || '') }}
+          VAULT_TOKEN: ${{ vars.SIGNING_KEY_SOURCE == 'openbao-transit' && secrets.SIGNING_VAULT_TOKEN || '' }}
           DATA: ${{ inputs.data }}
         # One revision per commit and zone data; the script refuses a revision already published.
         run: |
           revision="git-${GITHUB_SHA::12}"
           [ -z "$DATA" ] || revision="$revision-$(basename "$DATA" .json)"
           ref=$(scripts/supplychain/publish-tsa-bundle.sh policies/tsa/facis/guard/1.0 "$revision" \
-            "ghcr.io/${GITHUB_REPOSITORY,,}/tsa-policy-bundles" docs/contracts/keys/interim-cosign.pub ${DATA:+"$DATA"})
+            "ghcr.io/${GITHUB_REPOSITORY,,}/tsa-policy-bundles" "$SIGNING_PUBLIC_KEY" ${DATA:+"$DATA"})
           {
-            echo "### TSA bundle (interim key)"
+            echo "### TSA bundle (signing key: $SIGNING_KEY_SOURCE, $SIGNING_PUBLIC_KEY)"
             echo "- reference: \`$ref\`"
             echo "- revision: \`$revision\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  # ZT-10: once the signing job has completed, successful or not, its published log must hold no
+  # private-key material (scripts/secrets/log_audit.py signing-audit); counts and verdicts only.
+  signing-log-audit:
+    name: Signing log audit
+    needs: [publish]
+    if: ${{ always() && inputs.publish }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read # downloads the signing job's published log
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Audit the signing job's log
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/secrets/log_audit.py signing-audit --job "Publish the guard bundle" --out bundles/signing
+
+      - name: Keep the audit record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signing-log-audit
+          path: bundles/signing
