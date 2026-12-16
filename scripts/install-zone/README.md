@@ -394,9 +394,11 @@ and the reason, while any proxy differs, when it finds no proxy at all, and when
 has a `namespaceProxyImages` entry: such a namespace never passes, because its image is not the pin
 and has to be rebuilt on the new release and re-pinned. It exits 0 only when every proxy is on its
 expected image and the zone file has no entry, and 2 on a usage error or a refused file. It exits 3
-when the check did not run to its end, which says nothing about the proxies: `kubectl`, `jq`,
-`python3` or another tool is missing or failed, one of the four lists was refused, partial or
-unreadable, or a PIPE, INT, QUIT, TERM or HUP signal or a closed stderr ended the script.
+when the result must not be used, whatever was printed: the check did not run to its end (a tool is
+missing or failed, `kubectl`, `jq`, `python3`, `mktemp` or `dirname` gave no answer, one of the four
+lists was refused, partial or unreadable, or a PIPE, INT, QUIT, TERM or HUP signal or a closed
+stderr ended the script), or the temporary directory with the cluster's lists may not have been
+removed, and stderr names it.
 
 For a pod whose proxy differs it prints the suggested command
 `kubectl --context '<context>' -n '<namespace>' rollout restart '<kind>/<name>'`, with the context

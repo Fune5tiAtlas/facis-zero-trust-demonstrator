@@ -16,7 +16,15 @@
 #   - a tool that cannot do its part: exit 3, no command, no verdict: no jq on PATH; each of the
 #     four lists refused (exit 1 and 2), answered in part, or answered with no, a broken, a null or
 #     two documents; each single call of jq, python3, cat, mktemp and dirname made to fail; each
-#     single call of jq made to write nothing and exit 0;
+#     single call of jq, env, python3, mktemp and dirname made to write nothing and exit 0; each
+#     single call of jq, python3 and kubectl made to write its whole answer and then exit 5;
+#   - a mktemp that names another directory, with exit 0 and 1, or a path through .., a link or no
+#     directory under the template's name: exit 3, and the target untouched; a silent dirname next
+#     to another tree's policy values: exit 3, those never read;
+#   - a temporary directory that rm does not remove, where rm fails, does nothing and exits 0, or
+#     removes it and fails, and where it cannot be deleted (not as root): exit 3 in place of 0, 1, 2
+#     and after a TERM, the directory named on stderr, also when nobody reads stderr, and quoted
+#     when TMPDIR holds a newline and an ESC;
 #   - a run whose stderr reader is gone, at once or before a PIPE, INT, QUIT, TERM or HUP during the
 #     last list: exit 3; one of those signals during the cleanup: the verdict stands; a TERM at the
 #     very start of the exit trap: exit 3; nothing is left in the temporary directory, which the
@@ -227,7 +235,7 @@ run() { # run <expected status: a number, or nonzero> <label> <context, or - for
   shift 3
   : >"$tmp/calls.log"
   local zone=${ZONE-$tmp/zone.yaml}
-  local -a envs=(env -u KUBE_CONTEXT -u ZONE_VALUES "TMPDIR=$tmp/work")
+  local -a envs=(env -u KUBE_CONTEXT -u ZONE_VALUES "TMPDIR=${TMPD:-$tmp/work}")
   [ "$context" = - ] || envs+=("KUBE_CONTEXT=$context")
   [ "$zone" = - ] || envs+=("ZONE_VALUES=$zone")
   [ -z "${PYP:-}" ] || envs+=("PYTHONPATH=$PYP")
@@ -240,7 +248,11 @@ run() { # run <expected status: a number, or nonzero> <label> <context, or - for
   else
     fail "$label: exit $status"; sed 's/^/    /' "$tmp/out" >&2
   fi
-  if [ -n "$(ls -A "$tmp/work")" ]; then fail "$label: left files in its temporary directory"; rm -rf "${tmp:?}/work"; mkdir "$tmp/work"; fi
+  # A run whose rm is broken (LEAVES set) may leave its directory; this test removes it.
+  if [ -n "$(ls -A "$tmp/work")" ]; then
+    [ -n "${LEAVES:-}" ] || fail "$label: left files in its temporary directory"
+    chmod -R u+rwx "$tmp/work"; rm -rf "${tmp:?}/work"; mkdir "$tmp/work"
+  fi
   # The script reads only: a kubectl call other than its four lists fails the case, and a run that
   # got to the cluster (exit 0 or 1) made all four.
   local c
@@ -289,8 +301,8 @@ run 0 "--help exits 0" - --help
 says "--help describes KUBE_CONTEXT" KUBE_CONTEXT
 says "--help says nothing is restarted" 'it restarts nothing'
 says "--help gives exit status 1 to a check that did not pass" '  1  the check ran to its end and did not pass'
-says "--help gives exit status 3 to a tool failure" '  3  the check did not run to its end'
-says "--help prints the header to its last line" 'ended the script.'
+says "--help gives exit status 3 to a tool failure" '3  do not use the result, whatever was printed: the check did not run to its end, since'
+says "--help prints the header to its last line" 'not have been removed, and stderr names it.'
 says "--help says the commands are on stdout alone" 'roll-proxies.sh 2>/dev/null'
 
 # 2. istio-validation of web's pod on another proxyv2 image: exit 1, named, one suggestion for
@@ -800,16 +812,78 @@ for t in jq python3 cat mktemp dirname; do
   done
 done
 
-# The script's n-th call of jq writes nothing and exits 0, with rows, a command and a namespace entry
-# to report.
+# The script's n-th call of a tool writes nothing and exits 0, with rows, a command and a namespace
+# entry to report.
 export ZONE=$tmp/zone-b.yaml
-broken jq 0 0
-NOPATH=$tmp/broken:$tmp/bin:$PATH run 1 "finds the proxy and the entry with every call of jq counted" stub
-calls=$(grep -c x "$tmp/tool-calls" || true)
-for n in $(seq 1 "$calls"); do
-  broken jq 0 "$n"
-  NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when call $n of jq writes nothing and exits 0" stub
-  refuse "gave a verdict although call $n of jq wrote nothing" grep -q -e 'no injected proxy' -e 'Every injected proxy' "$tmp/out"
+for t in jq env python3 mktemp dirname; do
+  broken "$t" 0 0
+  NOPATH=$tmp/broken:$tmp/bin:$PATH run 1 "finds the proxy and the entry with every call of $t counted" stub
+  calls=$(grep -c x "$tmp/tool-calls" || true)
+  expect "the script calls $t with an entry to report" "the script does not call $t" test "$calls" -gt 0
+  for n in $(seq 1 "$calls"); do
+    broken "$t" 0 "$n"
+    NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when call $n of $t writes nothing and exits 0" stub
+    nocmd "although call $n of $t wrote nothing"
+    refuse "gave a verdict although call $n of $t wrote nothing" grep -q -e 'no injected proxy' -e 'Every injected proxy' "$tmp/out"
+  done
+done
+# What a silent mktemp would lead to: files in /, which a user other than root sees refused.
+broken mktemp 0 1
+NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops on a silent mktemp" stub
+refuse "a path in / after a silent mktemp" grep -q ' /facts.json' "$tmp/stderr"
+says "says that mktemp gave no directory" 'mktemp gave no directory of its own'
+expect "no kubectl call after a silent mktemp" "kubectl called after a silent mktemp" test ! -s "$tmp/calls.log"
+# mktemp names a directory that is not the script's.
+for status in 0 1; do
+  mkdir "$tmp/other"; : >"$tmp/other/kept"
+  printf '#!/usr/bin/env bash\necho "%s"\nexit %s\n' "$tmp/other" "$status" >"$tmp/broken/mktemp"
+  NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when mktemp names another directory and exits $status" stub
+  expect "leaves the other directory as it was (exit status $status)" "changed the other directory (exit status $status)" \
+    test "$(ls -A "$tmp/other" 2>/dev/null)" = kept
+  rm -rf "${tmp:?}/other"
+done
+# mktemp names a directory through .. (also with six characters after the prefix), a link, or a
+# directory that does not exist, each under the template's name.
+while IFS='|' read -r what path; do
+  mkdir -p "$tmp/tree/ot" "$tmp/tree/roll-proxies." "$tmp/tree/roll-proxies.abcdef"
+  : >"$tmp/tree/ot/kept"; ln -s "$tmp/tree/ot" "$tmp/tree/roll-proxies.ghijkl"
+  printf '#!/usr/bin/env bash\necho "%s"\n' "$tmp/tree/$path" >"$tmp/broken/mktemp"
+  TMPD=$tmp/tree NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when mktemp names $what" stub
+  says "refuses $what" 'mktemp gave no directory of its own'
+  expect "leaves the target as it was ($what)" "changed the target ($what)" test "$(ls -A "$tmp/tree/ot" 2>/dev/null)" = kept
+  rm -rf "${tmp:?}/tree"
+done <<'EOF'
+a path through ..|roll-proxies.abcdef/../ot
+a path through .. of six characters|roll-proxies./../ot
+a link|roll-proxies.ghijkl
+a directory that does not exist|roll-proxies.mnopqr
+EOF
+# The script's n-th call of a tool writes its whole answer and then exits 5.
+late() { # late <path of the tool> <n>
+  rm -f "${tmp:?}/broken"/*
+  : >"$tmp/tool-calls"
+  cat >"$tmp/broken/${1##*/}" <<STUB
+#!/usr/bin/env bash
+status=0; "$1" "\$@" || status=\$?
+if [ -z "\${IN_STUB:-}" ]; then
+  echo x >>"$tmp/tool-calls"
+  [ "\$(grep -c x "$tmp/tool-calls")" -ne "$2" ] || exit 5
+fi
+exit "\$status"
+STUB
+  chmod +x "$tmp/broken/${1##*/}"
+}
+for t in "$(type -P jq)" "$(type -P python3)" "$tmp/bin/kubectl"; do
+  late "$t" 0
+  NOPATH=$tmp/broken:$tmp/bin:$PATH run 1 "finds the proxy and the entry with every answer of ${t##*/} counted" stub
+  calls=$(grep -c x "$tmp/tool-calls" || true)
+  expect "the script calls ${t##*/} for its answers" "the script does not call ${t##*/}" test "$calls" -gt 0
+  for n in $(seq 1 "$calls"); do
+    late "$t" "$n"
+    NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops when call $n of ${t##*/} writes its answer and exits 5" stub
+    nocmd "although call $n of ${t##*/} wrote its answer and exited 5"
+    refuse "gave a verdict although call $n of ${t##*/} wrote its answer and exited 5" grep -q -e 'no injected proxy' -e 'Every injected proxy' -e 'do not pass' "$tmp/out"
+  done
 done
 unset ZONE
 
@@ -824,7 +898,7 @@ unread() {
     echo "$status" >"$tmp/status"
   } | { [ "$2" -eq 0 ] || head -n "$2" >/dev/null; exec <&-; : >"$tmp/reader-gone"; }
   expect "exits 3: $1" "$1: exit $(cat "$tmp/status")" test "$(cat "$tmp/status")" = 3
-  expect "leaves no file: $1" "$1: left files in its temporary directory" test -z "$(ls -A "$tmp/work")"
+  [ -n "${LEAVES:-}" ] || expect "leaves no file: $1" "$1: left files in its temporary directory" test -z "$(ls -A "$tmp/work")"
   rm -rf "${tmp:?}/work"; mkdir "$tmp/work"
 }
 mkdir -p "$tmp/signal"
@@ -862,7 +936,65 @@ awk '{ print } $0 == "on_exit() {" { print "  kill -s TERM $$" }' "$script" >"$t
 refuse "no TERM added to the copy's exit trap" cmp -s "$script" "$tmp/repo/scripts/install-zone/roll-proxies.sh"
 script=$tmp/repo/scripts/install-zone/roll-proxies.sh run 3 "removes its files after a TERM at the start of its exit trap" stub
 
-# 28. Static, for macOS (/bin/bash 3.2, BSD tools): neither file uses an expansion or a builtin of
+# A silent dirname, run from another tree whose pin is the image of the only proxy.
+mkdir -p "$tmp/decoy/scripts/install-zone" "$tmp/decoy/deployment/helm/zone-policy"
+python3 -c 'import sys, yaml; v = yaml.safe_load(open(sys.argv[1])); v["proxySocketPolicy"]["proxyImage"] = sys.argv[2]; yaml.safe_dump(v, open(sys.argv[3], "w"))' \
+  "$values" "$old" "$tmp/decoy/deployment/helm/zone-policy/values.yaml"
+nspod db-0 tenant-b StatefulSet db "$old" "$old" | items
+broken dirname 0 1
+CWD=$tmp/decoy/scripts/install-zone NOPATH=$tmp/broken:$tmp/bin:$PATH run 3 "stops on a silent dirname next to another tree's values" stub
+refuse "read the pin of another tree" grep -q -F "$old" "$tmp/out"
+
+# 28. A temporary directory that is not removed: exit 3 whatever the run would have given, and the
+# directory named on stderr.
+rm "${tmp:?}/signal/rm"
+left() { # left <label> <context>: run 3, with the directory named once
+  LEAVES=1 NOPATH=$tmp/signal:$tmp/bin:$PATH run 3 "exits 3: $1" stub
+  expect "names the directory: $1" "does not name the directory once: $1" \
+    test "$(grep -c "^roll-proxies: $tmp/work/roll-proxies\.[A-Za-z0-9]* may still be there, with the cluster's lists in it" "$tmp/stderr")" -eq 1
+}
+ways() { # ways <label>: a run that would end 0, 1 or 2, and one that a TERM ends during the last list
+  pods "$pinned" | jq '.items[]' | items
+  left "$1, for a run that would exit 0"
+  pods "$old" | jq '.items[]' | items
+  left "$1, for a run that would exit 1"
+  ZONE=$tmp/zone-bad.yaml left "$1, for a refused zone file"
+  # shellcheck disable=SC2016
+  printf '#!/usr/bin/env bash\ncase "$*" in *deployments*) kill -s TERM "$PPID" ;; esac\nexec "%s" "$@"\n' "$tmp/bin/kubectl" >"$tmp/signal/kubectl"
+  chmod +x "$tmp/signal/kubectl"
+  left "$1, for a run that a TERM ends"
+  rm "${tmp:?}/signal/kubectl"
+}
+for broken in 'fails:exit 1' 'does nothing and exits 0:exit 0' "removes it and fails:\"$(type -P rm)\" \"\$@\"; exit 1"; do
+  printf '#!/usr/bin/env bash\n%s\n' "${broken#*:}" >"$tmp/signal/rm"
+  chmod +x "$tmp/signal/rm"
+  ways "rm ${broken%%:*}"
+  LEAVES=1 unread "rm ${broken%%:*}, stderr's reader gone" 0
+done
+# The name is quoted: no raw newline or ESC of TMPDIR on stderr.
+printf '#!/usr/bin/env bash\nexit 1\n' >"$tmp/signal/rm"
+odd=$tmp/work/a$'\n'b$'\033'c
+mkdir "$odd"
+LEAVES=1 TMPD=$odd NOPATH=$tmp/signal:$tmp/bin:$PATH run 3 "exits 3: rm fails, with a newline and an ESC in TMPDIR" stub
+expect "quotes the directory" "does not quote the directory" \
+  test "$(grep -c "^roll-proxies: .*a.*b.*c/roll-proxies\..* may still be there" "$tmp/stderr")" -eq 1
+refuse "a raw ESC on stderr" grep -q $'\033' "$tmp/stderr"
+rm "${tmp:?}/signal/rm"
+if [ "$(id -u)" -ne 0 ]; then
+  # A real one: the last list's kubectl puts a file in a read-only subdirectory.
+  cat >"$tmp/signal/kubectl" <<STUB
+#!/usr/bin/env bash
+case "\$*" in *deployments*) for d in "$tmp/work"/roll-proxies.*; do mkdir "\$d/ro"; : >"\$d/ro/f"; chmod 500 "\$d/ro"; done ;; esac
+exec "$tmp/bin/kubectl" "\$@"
+STUB
+  chmod +x "$tmp/signal/kubectl"
+  left "a directory that cannot be deleted"
+  rm "${tmp:?}/signal/kubectl"
+else
+  pass "not run as root: a directory that cannot be deleted"
+fi
+
+# 29. Static, for macOS (/bin/bash 3.2, BSD tools): neither file uses an expansion or a builtin of
 # Bash 4 or later, or a GNU-only command or option (comments aside). It looks for the forms listed
 # here only; the brackets keep these two lines from matching themselves.
 bash4='[$][{][^}]*@[A-Za-z][}]|[$][{][A-Za-z0-9_]+(\[[^]]*\])?(,|\^)|(^|[^A-Za-z_-])(mapfile|readarray|coproc)[[:space:]]|(declare|local|typeset) -[a-zA-Z]*[An]|[&]>>|[|][&]|[\\]u[0-9A-Fa-f]{4}'

@@ -75,17 +75,20 @@
 #   1  the check ran to its end and did not pass: a proxy differs, no proxy was found, or the zone
 #      file has a namespace entry;
 #   2  usage error or refused file;
-#   3  the check did not run to its end, so it says nothing about the proxies: kubectl, jq, python3
-#      or another tool is missing or failed (a refused or partial kubectl read included), a list is
-#      not one JSON object with items, or a PIPE, INT, QUIT, TERM or HUP signal or a closed stderr
-#      ended the script.
+#   3  do not use the result, whatever was printed: the check did not run to its end, since a tool
+#      is missing or failed (a refused or partial kubectl read included), kubectl, jq, python3,
+#      mktemp or dirname gave no answer, a list is not one JSON object with items, or a PIPE, INT,
+#      QUIT, TERM or HUP signal or a closed stderr ended the script; or the temporary directory
+#      with the cluster's lists may not have been removed, and stderr names it.
 set -euo pipefail
 export LC_ALL=C
 
-# Only finish sets the exit status. Any other way out, an error under set -e included, leaves it at
-# 3, so a tool's own status never reads as a verdict.
+# Only finish sets an exit status other than 3, and on_exit takes it back to 3 when LEFT names a
+# WORK that may not be removed. Any other way out, an error under set -e included, leaves it at 3,
+# so a tool's own status never reads as a verdict.
 STATUS=3
 WORK=
+LEFT=
 say() { printf '%s\n' "$*" >&2; }
 finish() { STATUS=$1; exit "$1"; }
 refuse() { say "roll-proxies: $*"; finish 2; }
@@ -95,18 +98,25 @@ stop() { say "roll-proxies: $*"; exit 3; }
 # shellcheck disable=SC2317  # called by the traps
 cleanup() {
   trap '' PIPE INT QUIT TERM HUP
-  [ -z "$WORK" ] || rm -rf "${WORK:?}" || true
+  [ -n "$WORK" ] || return 0
+  if ! rm -rf "${WORK:?}" || [ -e "$WORK" ]; then
+    LEFT=$WORK
+    printf "roll-proxies: %q may still be there, with the cluster's lists in it: delete it, and do not use this result\n" "$LEFT" >&2 || true
+  fi
+  WORK= # one try only: both traps call this
 }
 # shellcheck disable=SC2317  # called by the trap
 on_exit() {
   cleanup
   [ "$STATUS" != 3 ] || say "roll-proxies: the check did not run to its end: this is no verdict on the proxies" || true
+  [ -z "$LEFT" ] || STATUS=3
   exit "$STATUS"
 }
 trap on_exit EXIT
 trap 'cleanup; exit 3' PIPE INT QUIT TERM HUP
 
 HERE=$(dirname "${BASH_SOURCE[0]}")
+[ -n "$HERE" ] || stop "dirname gave no directory" # cd "" would stay in the working directory
 HERE=$(cd "$HERE" && pwd)
 POLICY_FILE=$HERE/../../deployment/helm/zone-policy/values.yaml
 # The ; before } is for BSD sed, which refuses the block without it.
@@ -130,7 +140,13 @@ esac
 for tool in kubectl jq python3; do type -P "$tool" >/dev/null || stop "$tool is required"; done
 
 # A template, since macOS's mktemp without one may ignore TMPDIR.
-WORK=$(mktemp -d "${TMPDIR:-/tmp}/roll-proxies.XXXXXX")
+# WORK is only ever a directory of this template, not a link or a path through ..: the script writes
+# to it and deletes it.
+made=$(mktemp -d "${TMPDIR:-/tmp}/roll-proxies.XXXXXX")
+x='[A-Za-z0-9]'
+# shellcheck disable=SC2053  # a pattern: six of those characters
+[[ $made == "${TMPDIR:-/tmp}/roll-proxies."$x$x$x$x$x$x && -d $made && ! -L $made ]] || stop "mktemp gave no directory of its own"
+WORK=$made
 # jq reads a .jq file and modules from HOME, or from the working directory when HOME is empty.
 # Through env, not command: in Bash 3.2, set -e ends the script at a command builtin that fails in
 # a function, before the || after the call.
@@ -225,8 +241,9 @@ kc get pods --all-namespaces -o json >"$WORK/pods.json" || stop "could not list 
 kc get replicasets --all-namespaces -o json >"$WORK/replicasets.json" || stop "could not list the replica sets"
 kc get deployments,statefulsets,daemonsets --all-namespaces -o json >"$WORK/workloads.json" || stop "could not list the workloads"
 for list in namespaces pods replicasets workloads; do
-  [ "$(jq -s 'length == 1 and (.[0].items | type) == "array"' "$WORK/$list.json")" = true ] ||
+  if ! valid=$(jq -s 'length == 1 and (.[0].items | type) == "array"' "$WORK/$list.json") || [ "$valid" != true ]; then
     stop "the answer for the $list is not one JSON object with items"
+  fi
 done
 
 # report.json: found, the number of injected proxies; rows, one line per proxy that does not pass,
@@ -316,13 +333,14 @@ jq -r '.commands[]' "$WORK/report.json" >"$WORK/commands"
 # A jq that wrote nothing and still exited 0 must not read as a pass: what is printed and what
 # decides the verdict has to equal the report and the facts.
 # shellcheck disable=SC2016
-[ "$(jq -n --arg found "$found" --slurpfile report "$WORK/report.json" --slurpfile facts "$WORK/facts.json" \
+if ! same=$(jq -n --arg found "$found" --slurpfile report "$WORK/report.json" --slurpfile facts "$WORK/facts.json" \
   --rawfile rows "$WORK/rows" --rawfile commands "$WORK/commands" --rawfile entries "$WORK/entries" '
   def lines: map(. + "\n") | add // "";
   ($report[0].found | type) == "number" and ($report[0].found | tostring) == $found
   and ($report[0].rows | lines) == $rows and ($report[0].commands | lines) == $commands
-  and ($facts[0].entries | to_entries | map("\(.key) \(.value)") | lines) == $entries')" = true ] ||
+  and ($facts[0].entries | to_entries | map("\(.key) \(.value)") | lines) == $entries') || [ "$same" != true ]; then
   stop "jq did not write the whole report"
+fi
 
 if [ "$found" = 0 ]; then
   say "roll-proxies: no injected proxy found in context $KUBE_CONTEXT; is it the zone's cluster?"

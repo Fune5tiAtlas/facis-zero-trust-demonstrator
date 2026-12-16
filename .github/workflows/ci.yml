@@ -1190,9 +1190,10 @@ jobs:
       # - a proxy on another image: exit 1, naming pod, namespace, container and image, with one
       #   suggested rollout restart per Deployment, StatefulSet or DaemonSet; every proxy on the
       #   pin: exit 0; no proxy at all: exit 1; a finished pod is not counted;
-      # - a missing, failing or silent tool, or one of the four lists refused, partial or unreadable:
-      #   exit 3, no command; a PIPE, INT, QUIT, TERM or HUP signal or a closed stderr: exit 3; no
-      #   file is left behind;
+      # - a missing or failing tool, a kubectl, jq, python3, mktemp or dirname that writes nothing, or
+      #   one of the four lists refused, partial or unreadable: exit 3, no command; a PIPE, INT, QUIT,
+      #   TERM or HUP signal or a closed stderr: exit 3; no file is left behind, and where rm does not
+      #   remove the directory: exit 3, naming it;
       # - namespace labels, replica sets and zone entries above 128 KiB are still read;
       # - every suggested command holds its context, namespace and kind/name in single quotes;
       # - no suggested command, with the reason, outside the plane namespaces with injection, in a
