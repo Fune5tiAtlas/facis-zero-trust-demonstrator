@@ -6,18 +6,18 @@
   "id": "did:web:tspa.facis.cloud:ztd:release-keys",
   "verificationMethod": [
     {
-      "id": "did:web:tspa.facis.cloud:ztd:release-keys#lF4Is6dm9jUYPDfNAw_JzRnB92bHAppasVEYALAscyg",
+      "id": "did:web:tspa.facis.cloud:ztd:release-keys#W1t-e2boUgd9q3fn3s-6H8OT018Bj79S5f7kbqaXmPg",
       "type": "JsonWebKey2020",
       "controller": "did:web:tspa.facis.cloud:ztd:release-keys",
       "publicKeyJwk": {
         "kty": "EC",
         "crv": "P-256",
-        "x": "gZWGIlV0kQ8044DP-jpnUwfBz7AFWeq6JcD2cL-5y6Y",
-        "y": "MlAYrB6gfwoFBkcDmzoF1caMXf_2FIHZ2XfUc3NlQbU"
+        "x": "4DAQr9RnxNx6exg9UMoYzn1NpPvY3AuFwlybziotW1E",
+        "y": "pwvGfCTAAB_7bRsI5K9c-HQ2SN2EK3N-O8XleJKstxQ"
       }
     }
   ],
   "assertionMethod": [
-    "did:web:tspa.facis.cloud:ztd:release-keys#lF4Is6dm9jUYPDfNAw_JzRnB92bHAppasVEYALAscyg"
+    "did:web:tspa.facis.cloud:ztd:release-keys#W1t-e2boUgd9q3fn3s-6H8OT018Bj79S5f7kbqaXmPg"
   ]
 }

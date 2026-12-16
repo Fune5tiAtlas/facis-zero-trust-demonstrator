@@ -40,13 +40,17 @@ out="$(cd "$out" && pwd)"
 record_files="checks.txt verdict.txt openbao-image.txt openbao-version.txt tools.txt key.json release-signer.hcl
   signer-token.json key-source.txt openbao-transit-cosign.pub check-key.txt check-key-interim.txt check-key-notoken.txt
   images.txt sign-verify.txt refused-images.txt key-after.json audit-signatures.jsonl audit-export-attempts.jsonl did.json"
-# A file of one of those names without this script's verdict.txt beside it is someone else's: stop.
-if [ ! -f "$out/verdict.txt" ]; then
-  for f in $record_files; do
-    [ ! -e "$out/$f" ] || { echo "--out $out holds $f, which this script did not write; name another directory" >&2; exit 2; }
+# The marker this script writes first into every record. A directory without it, or with another content, holds no
+# record of this proof: a file there of one of the record's names (another proof's checks.txt or verdict.txt) is
+# someone else's, so stop before anything is replaced.
+marker=key-custody-proof.txt marker_text="record of scripts/verify-key-custody/verify.sh"
+if [ "$(cat "$out/$marker" 2>/dev/null)" != "$marker_text" ]; then
+  for f in $marker $record_files; do
+    [ ! -e "$out/$f" ] || { echo "--out $out holds $f, but no record of this proof; name another directory" >&2; exit 2; }
   done
 fi
 for f in $record_files; do rm -f "${out:?}/$f"; done
+echo "$marker_text" > "$out/$marker"
 
 # The zones' OpenBao: the server image of deployment/helm/ztd-openbao (repository quay.io/openbao/openbao,
 # the upstream chart's), read from the values so the run follows the pin.

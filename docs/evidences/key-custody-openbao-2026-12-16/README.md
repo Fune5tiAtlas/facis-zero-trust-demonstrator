@@ -1,6 +1,6 @@
 # The image-signing key held in OpenBao
 
-Run of 2026-12-16, 21:32:31 to 21:33:10 UTC, on a workstation with Docker alone: no cluster, nothing
+Run of 2026-12-16, 22:25:23 to 22:25:54 UTC, on a workstation with Docker alone: no cluster, nothing
 outside the machine written. OpenBao v2.5.4, the server image of `deployment/helm/ztd-openbao`
 ([openbao-image.txt](openbao-image.txt), [openbao-version.txt](openbao-version.txt)), and the tools in
 [tools.txt](tools.txt). 45 checks, none failed ([verdict.txt](verdict.txt)).

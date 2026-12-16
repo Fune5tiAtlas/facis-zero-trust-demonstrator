@@ -19,8 +19,10 @@ are removed at the end; a container of either name that exists already stops the
 is started. The root token and the unseal key stay in a scratch directory readable by the user alone,
 removed at the end, and are never written to the record.
 
-In `--out` only the record's own files, by name, are replaced; a file of one of those names without
-the script's `verdict.txt` beside it stops the run, and nothing else there is touched. A refusal counts
+In `--out` only the record's own files, by name, are replaced, and nothing else there is touched. The
+script writes `key-custody-proof.txt` into every record first; a directory without that marker holds no
+record of this proof, so a file of one of the record's names there (another proof's `checks.txt` or
+`verdict.txt`) stops the run before anything is replaced. A refusal counts
 only with its own reason (the expected error or message), and of an OpenBao response only the HTTP
 code and its error strings are written, never the rest of a body.
 
