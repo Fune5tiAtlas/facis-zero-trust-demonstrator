@@ -104,12 +104,12 @@ revision names one bundle for good: the script refuses to publish under a revisi
 exists in the repository (the CI job uses `git-<commit>`, suffixed with the zone's name).
 
 The workflow takes a zone's name, not a path. `zone-a` and `zone-b` select
-`policies/tsa/zones/<zone>.json` as it was reviewed and committed, and `none` keeps the policy
-directory's own data. Every field of that file is published with the bundle, so a path chosen by whoever
-starts the run could have published a file of the runner. `scripts/supplychain/tsa-zone-data.sh` reads
-the file from the commit, before the registry login, and refuses any other name, a file that is not
-committed, and one that holds anything beside `config`. No zone's file is committed yet, so until one
-is, only `none` publishes.
+`policies/tsa/zones/<zone>.json` as the run's commit holds it, which on `main` has been reviewed,
+and `none` keeps the policy directory's own data. Every field of that file is published with the
+bundle, so a path chosen by whoever starts the run could have published a file of the runner.
+`scripts/supplychain/tsa-zone-data.sh` reads the file from the commit, before the registry login,
+and refuses any other name, a file that is not committed, and one that holds anything beside
+`config`. No zone's file is committed yet, so until one is, only `none` publishes.
 
 ### Activating, governed by Git
 

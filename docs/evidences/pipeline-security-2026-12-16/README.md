@@ -69,9 +69,10 @@ Both were read through GitHub's API by the author of this record, with one of th
 write access and are not administrators. That account cannot see deploy keys or pending invitations, and
 upstream it can read none of this.
 
-Since `14f70bb5` the signing workflows refuse to run while such a variable is set on the repository
-([required settings](../../ci-cd.md#release-tags-and-the-release-environment)). No run has used that yet,
-and it does not protect the secrets: they have to move.
+Since `14f70bb5` each signing workflow refuses to sign while a variable that it reads for this is set on the
+repository ([required settings](../../ci-cd.md#release-tags-and-the-release-environment)). Only
+`policy-publish.yml` reads `POLICY_REGISTRY`, so only that one would stop today. No run has used the check
+yet, and it does not protect the secrets: they have to move.
 
 `admission-evidence.yml` names an environment that does not exist. Until an administrator creates it
 with its reviewers, the job has no kubeconfig and stops with a notice. GitHub creates a missing

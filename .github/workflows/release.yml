@@ -589,6 +589,7 @@ jobs:
           CHART_REGISTRY_USER: ${{ secrets.CHART_REGISTRY_USER }}
           CHART_REGISTRY_PASSWORD: ${{ secrets.CHART_REGISTRY_PASSWORD }}
         run: |
+          : "${CHART_REGISTRY_USER:?is not set in the environment release}" "${CHART_REGISTRY_PASSWORD:?is not set in the environment release}"
           printf '%s' "$CHART_REGISTRY_PASSWORD" |
             helm registry login "${CHART_REGISTRY%%/*}" --username "$CHART_REGISTRY_USER" --password-stdin
           trap 'helm registry logout "${CHART_REGISTRY%%/*}"' EXIT

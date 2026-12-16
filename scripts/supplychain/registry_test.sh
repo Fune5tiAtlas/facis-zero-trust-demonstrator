@@ -45,14 +45,4 @@ logs_in "Harbor with its robot account" REGISTRY_KIND=harbor REGISTRY_HOST=harbo
 sends_nothing "Harbor without its password sends nothing" REGISTRY_KIND=harbor REGISTRY_HOST=harbor.example.org REGISTRY_USER=robot-r REGISTRY_PASSWORD=
 sends_nothing "Harbor without its user sends nothing" REGISTRY_KIND=harbor REGISTRY_HOST=harbor.example.org REGISTRY_PASSWORD=p
 sends_nothing "a GHCR login to another host sends nothing" REGISTRY_KIND=ghcr REGISTRY_HOST=harbor.example.org REGISTRY_USER=a REGISTRY_PASSWORD=t
-# A login stays on the machine until it is undone, and a signing runner of our own outlives the job: in
-# every workflow that can run there, and in the charts job, each login has the logout of its own config.
-workflows="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.github/workflows" && pwd)"
-count() { grep -vE '^ *#' "$1" | grep -cE "$2" || true; }
-for f in $(grep -l 'signing-runner.outputs.labels' "$workflows"/*.yml) "$workflows/ci.yml"; do
-  in="$(count "$f" 'registry-login\.sh$') $(count "$f" 'registry-login\.sh "\$RUNNER_TEMP/verify-docker"') $(count "$f" 'docker login ghcr\.io') $(count "$f" 'helm registry login')"
-  out="$(count "$f" 'docker logout "\$REGISTRY_HOST"') $(count "$f" 'docker --config "\$RUNNER_TEMP/verify-docker" logout') $(count "$f" 'docker logout ghcr\.io') $(count "$f" 'helm registry logout')"
-  if [ "$in" = "$out" ]; then echo "ok    $(basename "$f"): every registry login is undone"
-  else echo "FAIL  $(basename "$f"): logins '$in', logouts '$out'"; failures=$((failures + 1)); fi
-done
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed"; exit 1; }

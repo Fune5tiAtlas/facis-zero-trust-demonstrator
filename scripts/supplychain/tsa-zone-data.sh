@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The zone data a published TSA bundle may carry: the reviewed file of that zone at this commit,
+# The zone data a published TSA bundle may carry: the file of that zone at this commit,
 # policies/tsa/zones/<zone>.json, and nothing else. Every field of that file ends up in a bundle that is
 # signed and public, so the publishing workflow takes a zone's name, never a path: a path could name a
 # file of the runner, such as the registry login it has just written.
@@ -16,7 +16,7 @@ refuse() { echo "::error::$1 - nothing is published" >&2; exit 1; }
 case "$zone" in
   none) exit 0 ;;
   zone-a | zone-b) ;;
-  *) refuse "'$zone' is not a zone with reviewed data (none, zone-a, zone-b)" ;;
+  *) refuse "'$zone' is not a zone's name (none, zone-a, zone-b)" ;;
 esac
 file="policies/tsa/zones/$zone.json"
 [ "$(git ls-tree HEAD -- "$file" | cut -d' ' -f1)" = 100644 ] || refuse "$file is not a plain file of this commit"

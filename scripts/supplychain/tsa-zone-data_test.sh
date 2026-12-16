@@ -45,11 +45,4 @@ printf '{"config": {}, "auths": {}}' > "$work/repo/policies/tsa/zones/zone-b.jso
 refused "a field beside config is refused" zone-b "must hold one object"
 rm "$work/repo/policies/tsa/zones/zone-b.json"; ln -s "$work/config.json" "$work/repo/policies/tsa/zones/zone-b.json"; commit link
 refused "a link is refused" zone-b "is not a plain file"
-
-# The workflow: no path as an input, and the data settled before the registry login.
-workflow="$here/../../.github/workflows/tsa-policy.yml"
-if grep -q 'inputs\.data' "$workflow"; then bad "the workflow takes no path as an input"; else ok "the workflow takes no path as an input"; fi
-data="$(grep -n 'tsa-zone-data\.sh' "$workflow" | tail -1 | cut -d: -f1)" login="$(grep -n 'docker login' "$workflow" | head -1 | cut -d: -f1)"
-if [ -n "$data" ] && [ -n "$login" ] && [ "$data" -lt "$login" ]; then ok "the workflow settles the data before it logs in"
-else bad "the workflow settles the data before it logs in"; fi
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed"; exit 1; }

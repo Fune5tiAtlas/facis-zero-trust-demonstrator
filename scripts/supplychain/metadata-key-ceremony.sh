@@ -78,7 +78,8 @@ created in $out:
   $source-metadata-ca.crt      commit as docs/contracts/keys/$source-metadata-ca.crt
   $source-metadata-signer.crt  commit as docs/contracts/keys/$source-metadata-signer.crt
   metadata-signer.key          store as the secret METADATA_${upper}_KEY of the release environment,
-                               set the repository variable METADATA_KEY_SOURCE=$source, then delete the file
+                               set its variable METADATA_KEY_SOURCE=$source there too, never on the repository,
+                               then delete the file
 valid until: $(openssl x509 -in "$out/$source-metadata-signer.crt" -noout -enddate | cut -d= -f2)
 the CA's private key has been removed
 DONE

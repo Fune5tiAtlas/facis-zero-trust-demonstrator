@@ -187,11 +187,11 @@ Then, for each image digest:
    (`docs/contracts/keys/interim-cosign.pub` by default), with the admission provider's own code
    (`cmd/imageverify`) and with `cosign verify` / `verify-attestation`.
 
-The key is the one the variable `SIGNING_KEY_SOURCE` of the environment `release` selects ([Key source](#key-source));
-by default the `COSIGN_INTERIM_KEY` secret (with `COSIGN_INTERIM_PASSWORD`) of the protected
-`release` environment. Without it, or without its committed public key, the job fails before
-anything is signed. The interim key is not the client trust chain; it is replaced by the client key
-and Harbor. The job creates no tag and no release.
+The key is the one the variable `SIGNING_KEY_SOURCE` of the environment `release` selects ([Key
+source](#key-source)); by default the `COSIGN_INTERIM_KEY` secret (with `COSIGN_INTERIM_PASSWORD`)
+of the protected `release` environment. Without it, or without its committed public key, the job
+fails before anything is signed. The interim key is not the client trust chain; it is replaced by
+the client key and Harbor. The job creates no tag and no release.
 
 It checks the key before it builds anything: the secret must be set and must be the private half of
 the committed public key, so a missing environment, secret or key file stops the job before an image
@@ -271,20 +271,21 @@ content, a digest cannot, and the puller verifies what the tag points at, never 
 channel tag moved back to an older release is refused by the puller as a rollback.
 
 The workflow runs in the protected `release` environment, from `main` only — on a push that touches
-the catalogue, or by hand with a version; a manual run on any other ref fails in a first job that has
-no environment, so an unreviewed branch never reaches the key or the registry — and packages nothing
-until `gator verify` has passed on the catalogue and the signing key has been checked against the
-public key. The run is the log of the publication — who started it, who approved the environment,
-the digest in the run summary — and the annotations tie the artefact to its commit. The registry is
-the variable `POLICY_REGISTRY` of the environment `release` (for example `harbor.example.org/facis/policy`) with the
-`POLICY_REGISTRY_USER` and `POLICY_REGISTRY_PASSWORD` secrets of a robot account, as
-`CHART_REGISTRY` is for the charts. The publish script hands that credential to ORAS and cosign
-through a Docker config private to the run, with no `docker login`: a login first asks the registry
-for a token with no scope, which a Harbor robot account granted its repositories by scope can be
-refused while the push itself is not. While no registry is configured the package goes to
-`ghcr.io/<owner>/<repository>/policy/admission` with the job token, where GHCR creates it private,
-so it is made public once in the package settings before a cluster can read it anonymously. The
-interim key is not the client trust chain; it is replaced by the client key and Harbor.
+the catalogue, or by hand with a version; a manual run on any other ref fails in a first job that
+has no environment, so an unreviewed branch never reaches the key or the registry — and packages
+nothing until `gator verify` has passed on the catalogue and the signing key has been checked
+against the public key. The run is the log of the publication — who started it, who approved the
+environment, the digest in the run summary — and the annotations tie the artefact to its commit. The
+registry is the variable `POLICY_REGISTRY` of the environment `release` (for example
+`harbor.example.org/facis/policy`) with the `POLICY_REGISTRY_USER` and `POLICY_REGISTRY_PASSWORD`
+secrets of a robot account, as `CHART_REGISTRY` is for the charts. The publish script hands that
+credential to ORAS and cosign through a Docker config private to the run, with no `docker login`: a
+login first asks the registry for a token with no scope, which a Harbor robot account granted its
+repositories by scope can be refused while the push itself is not. While no registry is configured
+the package goes to `ghcr.io/<owner>/<repository>/policy/admission` with the job token, where GHCR
+creates it private, so it is made public once in the package settings before a cluster can read it
+anonymously. The interim key is not the client trust chain; it is replaced by the client key and
+Harbor.
 
 `scripts/supplychain/policy-package_test.sh` holds the two scripts to this in the `policy-package`
 job, against a `registry:2` on the runner and ephemeral keys: the package holds the cluster objects
@@ -328,13 +329,12 @@ and so does build metadata (`+`): the charts put their version into the `helm.sh
 release as assets.
 
 Publication to a registry stays off until one exists. When the variable `CHART_REGISTRY` of the
-environment `release`, which both jobs name,
-names the OCI path for charts (for example `harbor.example.org/facis/charts`) and the secrets
-`CHART_REGISTRY_USER` and `CHART_REGISTRY_PASSWORD` hold a robot account allowed to push there, both
-release jobs also push every package with `helm push` and print the digest of each into the run
-summary; the release job records it in the manifest as well. That digest is what a zone file pins:
-the lifecycle workflow accepts a chart only as a local path or as an `oci://` reference pinned by
-digest.
+environment `release`, which both jobs name, names the OCI path for charts (for example
+`harbor.example.org/facis/charts`) and the secrets `CHART_REGISTRY_USER` and
+`CHART_REGISTRY_PASSWORD` hold a robot account allowed to push there, both release jobs also push
+every package with `helm push` and print the digest of each into the run summary; the release job
+records it in the manifest as well. That digest is what a zone file pins: the lifecycle workflow
+accepts a chart only as a local path or as an `oci://` reference pinned by digest.
 
 Locally, `scripts/ci/check-charts.sh` runs the same check, and
 `scripts/ci/check-charts.sh --package dist --version 0.0.0-local` the same packaging, for a look at
@@ -447,11 +447,18 @@ Activation: register the runner with the repository, give it the labels, check i
 `scripts/tools/install.sh` (linux/amd64). `scripts/supplychain/runner-labels_test.sh` holds the
 check to its refusals.
 
-Two more checks come before the first credential (`scripts/supplychain/signing-target.sh`). `Signing
-runner` refuses a selector or destination set on the repository
-([Release tags and the release environment](#release-tags-and-the-release-environment)). The signing job then prints the
-runner it is on and the hosts in effect, and stops if its labels name one of our runners and it is on
-GitHub's, or the other way round.
+Two more checks come before the first credential (`scripts/supplychain/signing-target.sh`):
+
+- `Signing runner` refuses to go on when one of the selectors and destinations that its workflow reads is
+  set on the repository ([Release tags and the release environment](#release-tags-and-the-release-environment)).
+- The signing job prints the runner it is on and the hosts in effect. It stops if its labels name one of
+  our runners and it is on GitHub's, or the other way round, and if the key is not the interim one and the
+  runner is GitHub's: without `SIGNING_RUNNER`, the client's key would be used there.
+
+The hosts are shown, not compared with a list: nobody can stop the job between the print and the login, so
+a new host is confirmed before it is given a password ([Key source](#key-source)). And the repository is
+read once, when the run starts. A variable set there afterwards is not seen, nor is one set before only the
+failed jobs are run again.
 
 The repository is public, and GitHub advises against self-hosted runners there
 ([secure use](https://docs.github.com/en/actions/reference/security/secure-use)): anyone can open a
@@ -476,16 +483,18 @@ That a signing workflow refuses an unauthorised trigger cannot be asserted insid
 a job the environment refuses never starts. `signing-environment-audit.yml` proves it from outside,
 started by hand: its `Environment audit` job (no secret; `contents: write` for a disposable branch,
 `actions: write` to dispatch, `checks: read` for annotations) creates a branch it owns,
-`audit/env-probe-<run id>-<attempt>`, at the current commit, or takes the `probe_ref` input, dispatches the same workflow on it in probe mode,
-waits for that run and decides with `scripts/supplychain/env-audit.sh`: **refused** when the
-`Environment probe` job — which names the `release` environment and holds nothing — failed with
-GitHub's "not allowed to deploy" annotation — read from the job's check run, `check_run_url` — before
-any step ran; **admitted** when a step ran;
+`audit/env-probe-<run id>-<attempt>`, at the current commit, or takes the `probe_ref` input,
+dispatches the same workflow on it in probe mode, waits for that run and decides with
+`scripts/supplychain/env-audit.sh`: **refused** when the `Environment probe` job — which names the
+`release` environment and holds nothing — failed with GitHub's "not allowed to deploy" annotation —
+read from the job's check run, `check_run_url` — before any step ran; **admitted** when a step ran;
 **inconclusive** otherwise (for example, the job waiting for a reviewer). Only *refused* passes. The
 record, `env-audit.json`, is the run's artefact and is the evidence for ZT-10. Annotations that
-cannot be read fail the audit. The owned branch's deletion is armed before the branch is created,
-retried, and counts a branch already gone as deleted; a branch it cannot delete fails the audit, so
-none is left behind silently. A `probe_ref` given by hand is never deleted. An allowlisted ref (`main`, `candidate/*`, `v*`) is refused as a probe.
+cannot be read fail the audit. A branch that already has the owned name stops the audit and is left
+alone. The owned branch's deletion is armed before the branch is created, retried, and counts a
+branch already gone as deleted; a branch it cannot delete fails the audit, so none is left behind
+silently. A `probe_ref` given by hand is never deleted. An allowlisted ref (`main`, `candidate/*`,
+`v*`) is refused as a probe.
 
 Activation: apply the environment allowlist ([Release tags and the release environment](#release-tags-and-the-release-environment)),
 then run the workflow from `main` and keep the artefact. Two points are *inferred, not yet observed*:
@@ -545,20 +554,25 @@ ceremony that creates a key and what the release carries are in
 [Attestation evidence provisioning](attestation-provisioning.md#the-signing-step).
 
 Activation, per source: commit the source's public key under `docs/contracts/keys/` by pull request
-(`cosign public-key --key hashivault://<key>` prints it for transit), add its secrets and
-its variables to the `release` environment, then set `SIGNING_KEY_SOURCE` there, and in the
-environment `admission-evidence`, whose pack names the key in its index. None of them may be set on the
-repository as well. To confirm a new registry before it is given a password, set its variable first and
-start the job without the robot account's secrets: `Show and check where this job runs` prints the
-host, and the job stops at the missing credentials, before anything is sent. The
-committed public key is the only verification key of the source: the release manifest and notes,
-`sbom.yml` and the did:web anchor all read it from there. `scripts/supplychain/keys_test.sh` holds the
-selection, the key check and the SBOM key set to their refusals.
+(`cosign public-key --key hashivault://<key>` prints it for transit), add its secrets and its
+variables to the `release` environment, then set `SIGNING_KEY_SOURCE` there, and in the environment
+`admission-evidence`, whose pack names the key in its index. None of them may be set on the
+repository as well.
+
+To confirm a new registry before it is given a password, set its variable first and start the job while
+the robot account's secrets are at no level, neither in the environment nor on the repository:
+`Show and check where this job runs` prints the host, and the job stops at the missing credentials, before
+anything is sent. The charts are pushed by a release only, so for `CHART_REGISTRY` that run is a release
+that stops there.
+
+The committed public key is the only verification key of the source: the release manifest and notes,
+`sbom.yml` and the did:web anchor all read it from there. `scripts/supplychain/keys_test.sh` holds
+the selection, the key check and the SBOM key set to their refusals.
 
 ### Moving to the client's runner and key
 
 The order in which the interim key and GitHub's hosted runner are replaced, so that no zone meets an
-image it does not trust yet. Steps 1 to 4 and 9 need an administrator of the repository. The chain
+image it does not trust yet. Steps 1, 2, 4 and 6 need an administrator of the repository. The chain
 was rehearsed with a key made for the run in the place of the client's
 ([record of 16 December 2026](evidences/client-key-rehearsal-2026-12-16/README.md)); no run has used
 the client's runner or key.
@@ -568,7 +582,7 @@ the client's runner or key.
 | 1 | The rulesets and the environment `release` as in [Release tags and the release environment](#release-tags-and-the-release-environment) | `signing-environment-audit.yml`, started from `main`, ends with `refused`. It needs neither the runner nor the key |
 | 2 | Register linux/amd64 runners as in [Signing runner](#signing-runner), closed to outside pull requests and renewed for each job, then set `SIGNING_RUNNER` | the job `Signing runner` prints the labels, and `Show and check where this job runs` in the next signing job names that runner as `self-hosted` |
 | 3 | Commit the client's public key as `docs/contracts/keys/client-cosign.pub`, by pull request. It must be an ECDSA P-256 key, the type cosign generates: admission refuses to load any other | the pull request is merged |
-| 4 | Delete from the repository every selector and destination that [Release tags and the release environment](#release-tags-and-the-release-environment) lists, then add `COSIGN_CLIENT_KEY` and `COSIGN_CLIENT_PASSWORD` to the environment `release` | `Signing runner` finds nothing set on the repository, and nothing uses the key yet |
+| 4 | Delete from the repository every selector and destination that [Release tags and the release environment](#release-tags-and-the-release-environment) lists, then add `COSIGN_CLIENT_KEY` and `COSIGN_CLIENT_PASSWORD` to the environment `release` | the list of the repository's variables (`gh variable list`) holds none of them, and nothing uses the key yet. `Signing runner` is not enough here: it looks only for those its own workflow reads |
 | 5 | In each zone, trust both public keys, one PEM block after the other, in `admissionProvider.trust.publicKeys` and in the policy puller, whose key is the file that `scripts/argocd/install.sh` is given as `TRUST_KEY`. If the images move to another registry or repository, add its prefix to `admissionProvider.trust.repositories`: a correct signature under a prefix that is not listed is refused | the running images, signed with the interim key, are still admitted |
 | 6 | Set `SIGNING_KEY_SOURCE` to `client` in the environment, and run `release.yml` on a candidate. Once that run holds, delete `COSIGN_INTERIM_KEY` and `COSIGN_INTERIM_PASSWORD`, and any copy kept elsewhere: the zones still trust that key, so whoever holds it could still sign for them | the job shows the hosts and the runner expected, `Check the signing key` names `client-cosign.pub`, every image verifies, and `Signing log audit` is clean |
 | 7 | Publish the admission fixtures and the policy package, then cut a release | the release carries the manifest, the SBOMs and their signatures, and its `did.json` carries the client's key. Do not serve that document yet: it names one key only, and the images still running were signed with the other |
@@ -663,11 +677,10 @@ running pod without a restart.
 ### Image registry
 
 The images and their signatures go to this repository's GHCR namespace until the variables
-`HARBOR_HOST` (a host, optional `:port`, no scheme) and `HARBOR_PROJECT` of the environment `release`
-name a Harbor
-project; `scripts/supplychain/registry.sh` then answers `<HARBOR_HOST>/<HARBOR_PROJECT>` for the
-candidate images, the release job and the admission fixtures. Two Harbor robot accounts, as
-secrets of the `release` environment:
+`HARBOR_HOST` (a host, optional `:port`, no scheme) and `HARBOR_PROJECT` of the environment
+`release` name a Harbor project; `scripts/supplychain/registry.sh` then answers
+`<HARBOR_HOST>/<HARBOR_PROJECT>` for the candidate images, the release job and the admission
+fixtures. Two Harbor robot accounts, as secrets of the `release` environment:
 
 | Secrets | Used for |
 |---|---|
@@ -850,7 +863,7 @@ a repository administrator applies them:
 | Branches `candidate/**` and `fixtures/**` | Restrict creations and updates to the release maintainers, with a ruleset as for the tags, or give the environment `release` a required reviewer. The environment admits these branches, and a run uses the workflow files of its own branch: without either, every account that can push reaches the signing key with a workflow nobody reviewed |
 | Environment `release`, secrets | Only the inputs of the selected key source, the key of the selected metadata key source and the registries' robot accounts: `HARBOR_*`, `POLICY_REGISTRY_*` and `CHART_REGISTRY_*` ([Signing configuration](#signing-configuration)). None of them on the repository, where a workflow on any branch can read them; the environment `ionos` needs its own `HARBOR_READ_*` |
 | Environment `release`, variables | Every variable that selects a key or says where a secret is sent: `SIGNING_KEY_SOURCE`, `SIGNING_VAULT_ADDR`, `SIGNING_TRANSIT_*`, `METADATA_KEY_SOURCE`, `HARBOR_HOST`, `HARBOR_PROJECT`, `POLICY_REGISTRY` and `CHART_REGISTRY`. The environment `ionos` needs its own `HARBOR_HOST`. `SIGNING_RUNNER` stays on the repository: the job that reads it names no environment |
-| The same variables on the repository or the organisation | None. Everyone who can push may set a repository variable, and the environment's value is not certain to win: GitHub gives it precedence, but notes that it does not overwrite the `env` and `vars` contexts, which these workflows read ([configuration variable precedence](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence)). `Signing runner` fails when it finds one |
+| The same variables on the repository or the organisation | None. Everyone who can push may set a repository variable, and the environment's value is not certain to win: GitHub gives it precedence, but notes that it does not overwrite the `env` and `vars` contexts, which these workflows read ([configuration variable precedence](https://docs.github.com/en/actions/reference/workflows-and-actions/variables#configuration-variable-precedence)). `Signing runner` fails when it finds one that its workflow reads; its limits are in [Signing runner](#signing-runner) |
 | Environment `admission-evidence`, reviewers | At least one, and not the person who started the run: the job takes admission down on a cluster for a short time ([Admission evidence](#admission-evidence)) |
 | Environment `admission-evidence`, deployment branches and tags | `main` only |
 | Environment `admission-evidence`, secrets | Only the three administrator kubeconfigs the job names |

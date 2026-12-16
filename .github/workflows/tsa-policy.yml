@@ -30,7 +30,7 @@ on:
         type: boolean
         default: false
       zone:
-        description: Zone whose reviewed data (policies/tsa/zones/<zone>.json at this commit) replaces the policy directory's
+        description: Zone whose data (policies/tsa/zones/<zone>.json at this commit) replaces the policy directory's
         type: choice
         options: [none, zone-a, zone-b]
         default: none
