@@ -134,14 +134,19 @@ written twice is passed on by the value a JSON reader takes, and every other fie
 record is dropped whole when one of those fields is not a text, holds U+FFFD (what a JSON reader
 puts for half a surrogate pair), or holds a part of a credential: base64url of a JSON object with a
 member (a JWS's protected header or payload) or of an SD-JWT disclosure (a JSON array that starts
-with its salt as a text, of any length). Either is found wherever it starts, glued to other
-characters or not, whole or cut short (a compact JWS, the `protected` or `payload` member of one in
-JSON, a disclosure after its `~`), or base64-encoded again (either alphabet, up to twice, from 8
-characters). A member is a name, empty or not, in any script, with no raw control character,
-followed by its colon after a `{`; a name is read up to 64 bytes (JSON escapes included), and one
-that runs on past that counts unread. The object around it is not read, so one of any length or
-depth, cut short or not valid JSON after the name, counts. About 6 in 10,000 random base64url
-strings of 512 characters read as one, and their record is dropped; no hexadecimal digest does.
+with its salt: a text of any length or null, or a number, true, false, an empty object or an array
+holding no array followed by the start of the name as a text; a salt that is an object with a member
+counts as one). Either is found wherever it starts, glued to other characters or not, whole or cut
+short (a compact JWS, the `protected` or `payload` member of one in JSON, a disclosure after its
+`~`), or base64-encoded again (either alphabet, up to twice). A run of either alphabet is read from
+8 characters: one of 7 or fewer, on its own, passes. A member is a name, empty or not, in any
+script, with no raw control character, followed by its colon after a `{`; a name is read up to 64
+bytes (JSON escapes included), and one that runs on past that counts unread. The object around it is
+not read, so one of any length or depth, cut short or not valid JSON after the name, counts. In
+samples of 200,000 random strings of each kind and length, 6 to 7 in 10,000 base64url strings and
+about 2 in 10,000 base58 strings of 512 characters read as one, and their record is dropped; under 1
+in 10,000 of 128 characters, at most 1 in 200,000 of 48, and no hexadecimal string of 48, 128 or 512
+characters.
 Every other line is dropped: what the signer prints of a presentation or a credential (its
 credential verification prints what it is given as is, over several lines if it holds newlines), and
 Go's own output (its standard log, a panic and its goroutine stacks). Each run of lines dropped is

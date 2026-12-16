@@ -209,14 +209,23 @@ func String(members map[string]json.RawMessage, name string) (value string, pres
 	if !present {
 		return "", false, false
 	}
-	raw = bytes.TrimSpace(raw)
+	value, ok = Text(raw)
+	return value, true, ok
+}
+
+// Text returns raw's value when it is a JSON string, with JSON's blanks (space, tab, CR, LF) around
+// it or not. Anything else, null included (which json.Unmarshal reads into a string as "" without an
+// error), yields ok=false.
+func Text(raw json.RawMessage) (string, bool) {
+	raw = bytes.Trim(raw, " \t\r\n")
 	if len(raw) == 0 || raw[0] != '"' {
-		return "", true, false
+		return "", false
 	}
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", true, false
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return "", false
 	}
-	return value, true, true
+	return value, true
 }
 
 const (

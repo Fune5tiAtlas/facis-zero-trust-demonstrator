@@ -129,9 +129,25 @@ func TestRedactCredentialParts(t *testing.T) {
 		"an escape past 64 bytes":         b64([]byte(`{"` + strings.Repeat("a", 63) + `\""}`)),
 		"a disclosure, a newline escaped": b64([]byte("[\"a\\\nb\",\"x\",1]")),
 		// A salt of any length.
-		"a disclosure with a long salt":      b64([]byte(`["` + strings.Repeat("s", 300) + `","given_name","Erika"]`)),
-		"a long salt in base64 again":        base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["` + strings.Repeat("s", 300) + `","given_name","Erika"]`)))),
-		"a short disclosure in base64 again": base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["","x",1]`)))),
+		"a disclosure with a long salt":                                    b64([]byte(`["` + strings.Repeat("s", 300) + `","given_name","Erika"]`)),
+		"a long salt in base64 again":                                      base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["` + strings.Repeat("s", 300) + `","given_name","Erika"]`)))),
+		"a short disclosure in base64 again":                               base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["","x",1]`)))),
+		"a disclosure with a null salt":                                    b64([]byte(`[null,"given_name","Erika"]`)),
+		"a null salt in base64 again":                                      base64.StdEncoding.EncodeToString([]byte(b64([]byte(`[ null ,"given_name","Erika"]`)))),
+		"a salt that is a number":                                          b64([]byte(`[1,"given_name","Erika"]`)),
+		"a salt that is a negative number with a fraction and an exponent": b64([]byte(`[-1.5e3 , "given_name","Erika"]`)),
+		"a salt that is true":                                              b64([]byte(`[true,"given_name","Erika"]`)),
+		"a salt that is false":                                             b64([]byte(`[false,"given_name","Erika"]`)),
+		"a salt that is an empty object":                                   b64([]byte(`[{ },"given_name","Erika"]`)),
+		"a salt that is an empty array":                                    b64([]byte(`[[],"given_name","Erika"]`)),
+		"a salt that is an array of a text":                                b64([]byte(`[["x"],"given_name","Erika"]`)),
+		"a salt that is an array of a number":                              b64([]byte(`[[1, 2],"given_name","Erika"]`)),
+		"a salt that is an array of null":                                  b64([]byte(`[[null],"given_name","Erika"]`)),
+		"an array salt, a bracket in a text":                               b64([]byte(`[["]"],"given_name","Erika"]`)),
+		"an array salt, an opening bracket in a text":                      b64([]byte(`[["a[b"],"given_name","Erika"]`)),
+		"an array salt in base64 again":                                    base64.StdEncoding.EncodeToString([]byte(b64([]byte(`[[1],"given_name","Erika"]`)))),
+		"a salt that is an object":                                         b64([]byte(`[{"a":1},"given_name","Erika"]`)),
+		"a number salt in base64 again":                                    base64.StdEncoding.EncodeToString([]byte(b64([]byte(`[1,"given_name","Erika"]`)))),
 	} {
 		if !holdsCredential([]byte(line), 2) {
 			t.Errorf("%s: nothing found", name)
@@ -154,7 +170,12 @@ func TestRedactCredentialParts(t *testing.T) {
 		"a name of 64 bytes, no colon: " + b64([]byte(`{"`+strings.Repeat("a", 64)+`"}`)),
 		"a member and no object: " + b64([]byte(`"alg":"ES256"`)),
 		"an array of one text: " + b64([]byte(`["salt"]`)),
-		"an array not of texts: " + b64([]byte(`[1,"given_name","Erika"]`)),
+		"an array of numbers: " + b64([]byte(`[1,2,3]`)),
+		"a number and no name after it: " + b64([]byte(`[1,`)),
+		"a true salt, a number after it: " + b64([]byte(`[true,2]`)),
+		"an array salt, a number after it: " + b64([]byte(`[[1],2]`)),
+		"an array of one null: " + b64([]byte(`[null]`)),
+		"a salt that is no null: " + b64([]byte(`[nul,"given_name","Erika"]`)),
 	} {
 		rec := record(t, line) + "\n"
 		var out bytes.Buffer

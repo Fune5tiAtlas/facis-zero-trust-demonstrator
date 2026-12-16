@@ -515,3 +515,32 @@ func TestIsB64URL(t *testing.T) {
 		t.Error("alphabet check")
 	}
 }
+
+// Text reads a JSON string, blanks around it allowed, and nothing else: json.Unmarshal would read
+// null into a string as "" without an error.
+func TestText(t *testing.T) {
+	for raw, want := range map[string]struct {
+		value string
+		ok    bool
+	}{
+		`"abc"`:       {"abc", true},
+		` "a\"b" `:    {`a"b`, true},
+		`""`:          {"", true},
+		`null`:        {"", false},
+		` null`:       {"", false},
+		`1`:           {"", false},
+		`{}`:          {"", false},
+		`["a"]`:       {"", false},
+		`"abc`:        {"", false},
+		``:            {"", false},
+		`"a" "b"`:     {"", false},
+		"\t\"a\"\r\n": {"a", true},
+		"\v\"a\"":     {"", false},
+		"\u00a0\"a\"": {"", false},
+	} {
+		value, ok := Text(json.RawMessage(raw))
+		if value != want.value || ok != want.ok {
+			t.Errorf("Text(%q) = %q, %v; want %q, %v", raw, value, ok, want.value, want.ok)
+		}
+	}
+}

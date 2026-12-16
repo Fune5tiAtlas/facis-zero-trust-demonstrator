@@ -436,6 +436,65 @@ func TestVerify_Disclosures(t *testing.T) {
 			t.Errorf("65 disclosures: %v", err)
 		}
 	})
+	t.Run("salt and name must be texts", func(t *testing.T) {
+		// json.Unmarshal reads null into a string as "" without an error: a null salt, or one of
+		// another type, is refused; a text, with blanks around it or not, is read. A null name was
+		// refused before too, as an empty one.
+		for _, tc := range []struct {
+			disclosure string
+			ok         bool
+		}{
+			{`["s1","role","admin"]`, true},
+			{`[ "s1" , "role" , "admin" ]`, true},
+			{`["","role","admin"]`, true},
+			{`[null,"role","admin"]`, false},
+			{`[ null ,"role","admin"]`, false},
+			{`[1,"role","admin"]`, false},
+			{`[{},"role","admin"]`, false},
+			{`["s1",null,"admin"]`, false},
+			{`["s1",1,"admin"]`, false},
+		} {
+			d := jose.B64([]byte(tc.disclosure))
+			raw, _ := json.Marshal(map[string]any{"iss": issuer, "vct": vct, "cnf": map[string]any{"jwk": jose.PublicJWK(&holderKey.PublicKey)},
+				"_sd": []string{sdjwtfixture.Digest(d)}})
+			_, err := verifyRaw(t, raw, d)
+			if tc.ok && err != nil {
+				t.Errorf("%s: %v", tc.disclosure, err)
+			}
+			if !tc.ok && !errors.Is(err, sdjwt.ErrDisclosure) {
+				t.Errorf("%s: got %v", tc.disclosure, err)
+			}
+		}
+	})
+	t.Run("a disclosure must be UTF-8, its name read as written", func(t *testing.T) {
+		for _, tc := range []struct {
+			disclosure string
+			ok         bool
+		}{
+			{"[\"s1\",\"role\",\"adm\u00e9\"]", true},
+			{"[\"s1\",\"role\",\"adm\xffin\"]", false},
+			{"[\"s1\",\"r\xc3\",\"admin\"]", false},
+			{`["s1","r\udc00ole","admin"]`, false},
+			{`["s1","r\ufffdole","admin"]`, false},
+		} {
+			d := jose.B64([]byte(tc.disclosure))
+			raw, _ := json.Marshal(map[string]any{"iss": issuer, "vct": vct, "cnf": map[string]any{"jwk": jose.PublicJWK(&holderKey.PublicKey)},
+				"_sd": []string{sdjwtfixture.Digest(d)}})
+			_, err := verifyRaw(t, raw, d)
+			if tc.ok && err != nil {
+				t.Errorf("%q: %v", tc.disclosure, err)
+			}
+			if !tc.ok && !errors.Is(err, sdjwt.ErrDisclosure) {
+				t.Errorf("%q: got %v", tc.disclosure, err)
+			}
+		}
+	})
+	t.Run("a null _sd digest is refused, as before", func(t *testing.T) {
+		raw, _ := json.Marshal(map[string]any{"iss": issuer, "vct": vct, "cnf": map[string]any{"jwk": jose.PublicJWK(&holderKey.PublicKey)}, "_sd": []any{nil}})
+		if _, err := verifyRaw(t, raw); !errors.Is(err, sdjwt.ErrDisclosure) {
+			t.Errorf("got %v", err)
+		}
+	})
 	t.Run("_sd not an array", func(t *testing.T) {
 		raw, _ := json.Marshal(map[string]any{"iss": issuer, "vct": vct, "cnf": map[string]any{"jwk": jose.PublicJWK(&holderKey.PublicKey)}, "_sd": "x"})
 		if _, err := verifyRaw(t, raw); !errors.Is(err, sdjwt.ErrDisclosure) {

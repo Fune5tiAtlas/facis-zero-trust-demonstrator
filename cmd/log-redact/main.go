@@ -59,9 +59,9 @@ var encoded = regexp.MustCompile(`[A-Za-z0-9+/_-]{8,}={0,2}`)
 
 // holdsCredential says whether b holds a part of a credential: base64url of a JSON object with a
 // member (a JWS's protected header or payload, whole or cut short, or the "protected" or "payload"
-// member of one in JSON) or of an SD-JWT disclosure (a JSON array whose first element, the salt, is
-// a text). Or either base64-encoded again, up to depth times, from any of the four alignments of a
-// run.
+// member of one in JSON) or of an SD-JWT disclosure (a JSON array that starts with its salt, as
+// disclosureIn reads it). Or either base64-encoded again, up to depth times, from any of the four
+// alignments of a run.
 func holdsCredential(b []byte, depth int) bool {
 	for _, r := range b64run.FindAll(b, -1) {
 		if holdsEncoded(r) {
@@ -170,9 +170,17 @@ func objectIn(b []byte) bool {
 	}
 }
 
-// disclosureIn finds the start of a disclosure, whole or cut short: [, its salt as a JSON text, and
-// the comma after it. A \ escapes any byte after it, a newline too.
-var disclosureIn = regexp.MustCompile(`(?s)\[[ \t\r\n]*"(?:[^"\\]|\\.)*"[ \t\r\n]*,`)
+// disclosureIn finds the start of a disclosure, whole or cut short, as a reader that takes the salt
+// as it comes would accept it: [, its salt and the comma after it, when the salt is a JSON text (a \
+// escaping any byte after it, a newline too) or null; and when it is a number, true, false, an empty
+// object or an array holding no array (its texts read as texts, brackets in them included), the
+// name after the comma as well, starting as a text. A salt
+// that is an object with a member is found by objectIn. Not looked for: a salt of arrays within
+// arrays, and after a salt that is no text or null, a second element that is no text (an array
+// element's disclosure, which this profile does not use). The verifier refuses every salt that is
+// no text before the signer is asked.
+var disclosureIn = regexp.MustCompile(`(?s)\[[ \t\r\n]*(?:(?:"(?:[^"\\]|\\.)*"|null)[ \t\r\n]*,|` +
+	`(?:-?[0-9][0-9.eE+-]*|true|false|\{[ \t\r\n]*\}|\[(?:[^\[\]"]|"(?:[^"\\]|\\.)*")*\])[ \t\r\n]*,[ \t\r\n]*")`)
 
 // decode reads run in either base64 alphabet, or both mixed, padded or not, up to its last whole
 // character: a run cut short in a log line is read as far as it goes.

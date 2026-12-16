@@ -1210,7 +1210,10 @@ if $wstack; then
   signer_lines=$(wc -l < "$work/signer.log" | tr -d ' ')
   # A JWS: a base64url JSON object (`{` then a quote, a blank or a newline), compact or base64-encoded
   # again; and, whatever the encoding left of it, a piece of one of the credentials this run issued
-  # (its issuer JWT's payload and signature, its first characters in base64).
+  # (its issuer JWT's payload and signature, its first characters in base64, and each of its
+  # disclosures, as it is and in base64, either alphabet, at each of the three byte alignments it may
+  # have in a longer text: k bytes before it, the characters from the fifth on, which encode its bytes
+  # only, for a disclosure of 27 characters or more).
   : >"$work/signer.needles"
   for c in "$secret/holder-credential.sd-jwt" "$secret/other-credential.sd-jwt" "$secret/nojwk-credential.sd-jwt"; do
     [ -s "$c" ] || continue
@@ -1220,27 +1223,44 @@ if $wstack; then
     done
     head -c 48 "$c" | base64 | tr -d '\n' | cut -c1-40 >>"$work/signer.needles"
     echo >>"$work/signer.needles"
+    for d in $(cut -d'~' -f2- "$c" | tr '~' ' '); do
+      [ "${#d}" -lt 16 ] && continue
+      printf '%s\n' "${d:0:32}" >>"$work/signer.needles"
+      [ "${#d}" -lt 27 ] && continue
+      for k in 0 1 2; do
+        b=$({ printf '%*s' "$k" ''; printf '%s' "$d"; } | base64 | tr -d '\n' | cut -c5-36)
+        printf '%s\n%s\n' "$b" "$(tr '+/' '-_' <<<"$b")" >>"$work/signer.needles"
+      done
+    done
   done
   sed -i.bak '/^$/d' "$work/signer.needles" && rm -f "$work/signer.needles.bak"
-  signer_jws=$(grep -cE '(eyJ|eyAi|ewo|ewk|ew0)[A-Za-z0-9_-]{8,}|(ZXlK|ZXlB|ZXdv|ZXdr|ZXcw)[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
+  # grep -a throughout: a NUL or invalid UTF-8 in the log would otherwise make GNU grep read it as
+  # binary and print nothing for it.
+  signer_jws=$(grep -acE '(eyJ|eyAi|ewo|ewk|ew0)[A-Za-z0-9_-]{8,}|(ZXlK|ZXlB|ZXdv|ZXdr|ZXcw)[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
   signer_pieces=0
-  [ ! -s "$work/signer.needles" ] || signer_pieces=$(grep -cF -f "$work/signer.needles" "$work/signer.log" || true)
-  signer_notices=$(grep -cE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" || true)
+  [ ! -s "$work/signer.needles" ] || signer_pieces=$(grep -acF -f "$work/signer.needles" "$work/signer.log" || true)
+  signer_notices=$(grep -acE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" || true)
   # Every other line is a record the redactor wrote: a JSON object of its fields only, every value a
-  # text, its level one of zap's.
-  signer_other=$(grep -vE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" \
-    | jq -R 'fromjson? // null
+  # text without U+FFFD (what jq -R puts for invalid UTF-8; the redactor drops both), its level one of
+  # zap's. Unread, and so a failure, when grep or jq fails (grep's 1, no line but notices, is no
+  # failure); jq's messages are not shown, as they may quote the log.
+  signer_other=unread
+  if grep -avE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" >"$work/signer.other" || [ $? = 1 ]; then
+    if jq -R 'fromjson? // null
         | if type == "object" and ((keys - ["level","ts","logger","caller","msg","error","operation"]) | length) == 0
-             and all(.[]; type == "string") and (.level | IN("debug","info","warn","error","dpanic","panic","fatal"))
-          then empty else 1 end' 2>/dev/null \
-    | grep -c . || true)
+             and all(.[]; type == "string" and all(explode[]; . != 65533))
+             and (.level | IN("debug","info","warn","error","dpanic","panic","fatal"))
+          then empty else 1 end' "$work/signer.other" >"$work/signer.bad" 2>/dev/null; then
+      signer_other=$(grep -c . "$work/signer.bad" || true)
+    fi
+  fi
   signer_cmd=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null | jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' 2>/dev/null || true)
   if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ "$signer_other" = 0 ] && [ -s "$work/signer.needles" ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
-    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text and its level one of zap's. The log itself is not kept"
+    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text without U+FFFD and its level one of zap's. The log itself is not kept"
   else
-    fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, $signer_other neither a notice nor a record of the redactor's fields, $signer_notices notice(s); its command '$signer_cmd'"
+    fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, lines neither a notice nor a record of the redactor's fields: $signer_other, $signer_notices notice(s); its command '$signer_cmd'"
   fi
-  rm -f "$work/signer.log" "$work/signer.needles"
+  rm -f "$work/signer.log" "$work/signer.needles" "$work/signer.other" "$work/signer.bad"
 fi
 memory "refusals done"
 
