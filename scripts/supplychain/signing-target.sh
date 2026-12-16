@@ -11,7 +11,8 @@
 #   LABELS=<JSON array> [NAME=value ...] scripts/supplychain/signing-target.sh job
 #     Run by the signing job itself, before its first credential: prints the runner it is on and the
 #     selectors and destinations in effect, and refuses a runner of the other kind than its labels
-#     name, and any key but the interim one on GitHub's runner. The hosts are shown, not compared.
+#     name, and any key but the interim ones on GitHub's runner, be it the key of the images or the
+#     key of the metadata. The hosts are shown, not compared.
 #     RUNNER_NAME and RUNNER_ENVIRONMENT are the runner's own variables.
 set -euo pipefail
 
@@ -38,10 +39,13 @@ case "${1:-}" in
       echo "::error::the labels name a $want runner and this one is ${RUNNER_ENVIRONMENT:-unknown} - nothing is signed" >&2
       exit 1
     fi
-    if [ "$want" = github-hosted ] && [ "${SIGNING_KEY_SOURCE:-interim}" != interim ]; then
-      echo "::error::the key source $SIGNING_KEY_SOURCE signs on a runner of our own, and this one is GitHub's: set SIGNING_RUNNER first - nothing is signed" >&2
-      exit 1
-    fi
+    for name in SIGNING_KEY_SOURCE METADATA_KEY_SOURCE; do
+      source="${!name:-interim}"
+      if [ "$want" = github-hosted ] && [ "$source" != interim ]; then
+        echo "::error::$name is $source, whose key signs on a runner of our own, and this one is GitHub's: set SIGNING_RUNNER first - nothing is signed" >&2
+        exit 1
+      fi
+    done
     ;;
   *) echo "usage: $0 repository|job" >&2; exit 2 ;;
 esac

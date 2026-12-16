@@ -30,6 +30,10 @@ accepted "the interim key on GitHub's runner" SIGNING_KEY_SOURCE=interim LABELS=
 accepted "the client's key on our runner" SIGNING_KEY_SOURCE=client LABELS='["ztd-signing"]' RUNNER_ENVIRONMENT=self-hosted "$script" job
 refused "the client's key on GitHub's runner" "set SIGNING_RUNNER first" SIGNING_KEY_SOURCE=client LABELS='["ubuntu-latest"]' RUNNER_ENVIRONMENT=github-hosted "$script" job
 refused "the transit key on GitHub's runner" "set SIGNING_RUNNER first" SIGNING_KEY_SOURCE=openbao-transit LABELS='["ubuntu-latest"]' RUNNER_ENVIRONMENT=github-hosted "$script" job
+refused "the client's metadata key on GitHub's runner, beside the interim key" "METADATA_KEY_SOURCE is client" SIGNING_KEY_SOURCE=interim METADATA_KEY_SOURCE=client LABELS='["ubuntu-latest"]' RUNNER_ENVIRONMENT=github-hosted "$script" job
+refused "the client's metadata key on GitHub's runner, with no other source set" "METADATA_KEY_SOURCE is client" METADATA_KEY_SOURCE=client LABELS='["ubuntu-latest"]' RUNNER_ENVIRONMENT=github-hosted "$script" job
+accepted "both interim keys on GitHub's runner" SIGNING_KEY_SOURCE=interim METADATA_KEY_SOURCE=interim LABELS='["ubuntu-latest"]' RUNNER_ENVIRONMENT=github-hosted "$script" job
+accepted "both of the client's keys on our runner" SIGNING_KEY_SOURCE=client METADATA_KEY_SOURCE=client LABELS='["ztd-signing"]' RUNNER_ENVIRONMENT=self-hosted "$script" job
 if out="$(env LABELS='["ubuntu-latest"]' RUNNER_ENVIRONMENT=github-hosted RUNNER_NAME=r1 HARBOR_HOST=registry.example "$script" job)" \
   && grep -q '^runner: r1 (github-hosted)' <<<"$out" && grep -q '^HARBOR_HOST: registry.example$' <<<"$out"; then
   ok "the runner and the host in effect are printed"

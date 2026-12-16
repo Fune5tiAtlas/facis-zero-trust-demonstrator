@@ -452,8 +452,9 @@ Two more checks come before the first credential (`scripts/supplychain/signing-t
 - `Signing runner` refuses to go on when one of the selectors and destinations that its workflow reads is
   set on the repository ([Release tags and the release environment](#release-tags-and-the-release-environment)).
 - The signing job prints the runner it is on and the hosts in effect. It stops if its labels name one of
-  our runners and it is on GitHub's, or the other way round, and if the key is not the interim one and the
-  runner is GitHub's: without `SIGNING_RUNNER`, the client's key would be used there.
+  our runners and it is on GitHub's, or the other way round, and if `SIGNING_KEY_SOURCE` or
+  `METADATA_KEY_SOURCE` names another key than the interim one and the runner is GitHub's: without
+  `SIGNING_RUNNER`, the client's key would be used there.
 
 The hosts are shown, not compared with a list: nobody can stop the job between the print and the login, so
 a new host is confirmed before it is given a password ([Key source](#key-source)). And the repository is
@@ -491,9 +492,10 @@ read from the job's check run, `check_run_url` — before any step ran; **admitt
 **inconclusive** otherwise (for example, the job waiting for a reviewer). Only *refused* passes. The
 record, `env-audit.json`, is the run's artefact and is the evidence for ZT-10. Annotations that
 cannot be read fail the audit. A branch that already has the owned name stops the audit and is left
-alone. The owned branch's deletion is armed before the branch is created, retried, and counts a
-branch already gone as deleted; a branch it cannot delete fails the audit, so none is left behind
-silently. A `probe_ref` given by hand is never deleted. An allowlisted ref (`main`, `candidate/*`,
+alone, also when it appears between the lookup and the creation: the branch is the run's to delete only
+once GitHub has confirmed that the run created it. The deletion is retried, and counts a branch already
+gone as deleted; a branch it cannot delete fails the audit, so none is left behind silently. A
+`probe_ref` given by hand is never deleted. An allowlisted ref (`main`, `candidate/*`, `fixtures/*`,
 `v*`) is refused as a probe.
 
 Activation: apply the environment allowlist ([Release tags and the release environment](#release-tags-and-the-release-environment)),

@@ -65,7 +65,9 @@ probe_job=$job
 gh() {
   echo "$*" >> "$calls"
   case "$*" in
-    "api -X POST repos/o/r/git/refs "*|"workflow run "*) ;;
+    "api -X POST repos/o/r/git/refs "*) # another run took the name after it was looked up
+      [ "${STUB_CREATE:-ok}" = ok ] || { echo "gh: Reference already exists (HTTP 422)" >&2; return 1; } ;;
+    "workflow run "*) ;;
     *"/actions/workflows/"*) echo 4242 ;;
     "api repos/o/r/actions/runs/4242/jobs "*) echo "$probe_job" ;; # main has a local of its own named job
     "api repos/o/r/check-runs/555/annotations "*) echo "$refusal" ;;
@@ -91,6 +93,9 @@ for before in there unreadable; do
   if audit fail STUB_BEFORE=$before && ! grep -qE -- '-X (POST|DELETE)' "$calls"; then echo "ok    a branch of that name, $before before the run, is neither written nor deleted"
   else echo "FAIL  a branch of that name, $before before the run, is neither written nor deleted"; failures=$((failures + 1)); fi
 done
+if audit fail STUB_CREATE=conflict && grep -q 'git/ref/heads/audit/env-probe-9-2' "$calls" && grep -q -- '-X POST' "$calls" \
+  && ! grep -qE -- '-X DELETE|workflow run' "$calls"; then echo "ok    a branch another run creates after the lookup is not deleted, and nothing is started on it"
+else echo "FAIL  a branch another run creates after the lookup is not deleted, and nothing is started on it"; failures=$((failures + 1)); fi
 if audit ok PROBE_REF=audit/standing && ! grep -qE -- '-X (POST|DELETE)' "$calls" && grep -q 'workflow run .*--ref audit/standing' "$calls"; then
   echo "ok    a probe ref that is given is used as it is, and no branch is created or deleted"
 else echo "FAIL  a probe ref that is given is used as it is, and no branch is created or deleted"; failures=$((failures + 1)); fi

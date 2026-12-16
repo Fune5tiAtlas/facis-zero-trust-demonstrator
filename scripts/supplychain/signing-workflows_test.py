@@ -78,6 +78,12 @@ def check_job(where, flow, job, found):
             found.append(f"{where}: not shown before use: {sorted(selectors(job) - shown)}")
         if outcome(step, LABELS='["ztd-signing"]', RUNNER_ENVIRONMENT="github-hosted")[0] == 0:
             found.append(f"{where}: another kind of runner than the labels name is accepted")
+        for source in sorted(n for n in selectors(job) if n.endswith("_KEY_SOURCE")):
+            # As the job would run it: only what the step itself is given can stop it.
+            given = {n: "interim" for n in shown if n.endswith("_KEY_SOURCE")}
+            given.update({source: "client"} if source in shown else {})
+            if outcome(step, LABELS='["ubuntu-latest"]', RUNNER_ENVIRONMENT="github-hosted", **given)[0] == 0:
+                found.append(f"{where}: {source}=client is accepted on GitHub's runner")
 
     # A job before it, with no environment, refuses the same variables on the repository.
     refused = set()
@@ -155,6 +161,8 @@ BREAKS = {
     "the target step may fail": lambda f: step(f, "release", "candidate", JOB).update({"continue-on-error": True}),
     "the target step comes after the credentials": lambda f: job(f, "policy-publish", "publish")["steps"].append(
         job(f, "policy-publish", "publish")["steps"].pop(find(job(f, "policy-publish", "publish"), JOB)[0][0])),
+    "the source of the metadata key does not reach the check": lambda f: step(f, "release", "candidate", JOB)["env"].pop(
+        "METADATA_KEY_SOURCE"),
     "a host is no longer shown": lambda f: step(f, "release", "release", JOB)["env"].pop("CHART_REGISTRY"),
     "the repository check does nothing": lambda f: step(f, "sbom", "signing-runner", REPOSITORY).update(run="true # " + REPOSITORY),
     "the repository check may fail": lambda f: step(f, "release", "signing-runner", REPOSITORY).update({"continue-on-error": True}),
