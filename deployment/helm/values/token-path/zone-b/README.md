@@ -117,13 +117,15 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    Then a wrong password is refused on the verifier's own path (step 3 checked the pod's address only,
    and the database trusts its loopback, which a sidecar in its pod shares): a pod with the verifier's
    ServiceAccount and name label, which the database's NetworkPolicy and mesh policy admit (without the
-   `instance` label no Service or policy of the verifier selects it), and the database image
+   `instance` label no Service or policy of the verifier selects it), the SPIRE identity label (without
+   it the pod gets no workload certificate and its proxy cannot reach the database under STRICT), and
+   the database image
    (`repository@digest` of `verification-postgres.yaml`):
 
    ```sh
    IMAGE=<repository>@<digest>   # of verification-postgres.yaml
    kubectl --context "$CTX" -n ztd-mgmt run vs-wrong-password --rm -i --restart=Never \
-     --image="$IMAGE" --labels=app.kubernetes.io/name=verification-service \
+     --image="$IMAGE" --labels=app.kubernetes.io/name=verification-service,spiffe.io/spire-managed-identity=true \
      --annotations=sidecar.istio.io/nativeSidecar=true \
      --overrides='{"spec":{"serviceAccountName":"verification-service"}}' \
      -- psql -w "postgres://verification:not-the-password@ztd-postgres.ztd-mgmt.svc:5432/verification?sslmode=disable" -c 'SELECT 1'
