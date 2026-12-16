@@ -128,7 +128,10 @@ jobs:
         id: labels
         env:
           SIGNING_RUNNER: ${{ vars.SIGNING_RUNNER }}
-        run: echo "labels=$(scripts/supplychain/runner-labels.sh)" >> "$GITHUB_OUTPUT"
+        # Assigned first: inside the echo a refusal would not fail the step.
+        run: |
+          labels="$(scripts/supplychain/runner-labels.sh)"
+          echo "labels=$labels" | tee -a "$GITHUB_OUTPUT"
 
   candidate:
     # The release images on a tag, the candidate images otherwise: one job, one signing profile.

@@ -59,7 +59,7 @@ delete_ref() {
 }
 
 # allowlisted <ref>  -> succeeds for a ref the release environment is meant to admit
-allowlisted() { case "$1" in main|candidate/*|v*) return 0 ;; *) return 1 ;; esac; }
+allowlisted() { case "$1" in main|candidate/*|fixtures/*|v*) return 0 ;; *) return 1 ;; esac; }
 
 main() {
   [ $# -eq 1 ] || { echo "usage: $0 <out dir>" >&2; exit 2; }
@@ -95,7 +95,7 @@ main() {
   [ ${#errors[@]} -eq 0 ] || result=inconclusive
   jq -n --arg ref "$ref" --arg run "$run" --arg result "$result" --argjson job "$job" \
     --argjson errors "$(printf '%s\n' "${errors[@]}" | jq -R . | jq -sc 'map(select(. != ""))')" \
-    --arg allowed "main, candidate/*, v*" \
+    --arg allowed "main, candidate/*, fixtures/*, v*" \
     '{probeRef: $ref, probeRun: (if $run == "" then null else ($run | tonumber) end), allowlist: $allowed,
       probeJob: {conclusion: $job.conclusion, stepsRun: ([$job.steps[]? | select(.conclusion != null and .conclusion != "skipped")] | length)},
       errors: $errors, result: $result}' > "$out/env-audit.json"

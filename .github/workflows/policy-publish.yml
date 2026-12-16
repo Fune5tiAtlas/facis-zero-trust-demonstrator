@@ -71,7 +71,10 @@ jobs:
         id: labels
         env:
           SIGNING_RUNNER: ${{ vars.SIGNING_RUNNER }}
-        run: echo "labels=$(scripts/supplychain/runner-labels.sh)" >> "$GITHUB_OUTPUT"
+        # Assigned first: inside the echo a refusal would not fail the step.
+        run: |
+          labels="$(scripts/supplychain/runner-labels.sh)"
+          echo "labels=$labels" | tee -a "$GITHUB_OUTPUT"
 
   publish:
     name: Package, push and sign
@@ -142,9 +145,10 @@ jobs:
         env:
           REPOSITORY: ${{ steps.registry.outputs.repository }}
           VERSION: ${{ steps.version.outputs.version }}
-          # The robot account of the policy registry, or the job token for GHCR.
-          REGISTRY_USER: ${{ vars.POLICY_REGISTRY != '' && secrets.POLICY_REGISTRY_USER || github.actor }}
-          REGISTRY_PASSWORD: ${{ vars.POLICY_REGISTRY != '' && secrets.POLICY_REGISTRY_PASSWORD || github.token }}
+          # The job token for GHCR, the robot account for the policy registry: a missing robot secret
+          # stays empty and is refused below, instead of the job token going to that registry.
+          REGISTRY_USER: ${{ vars.POLICY_REGISTRY == '' && github.actor || secrets.POLICY_REGISTRY_USER }}
+          REGISTRY_PASSWORD: ${{ vars.POLICY_REGISTRY == '' && github.token || secrets.POLICY_REGISTRY_PASSWORD }}
           COSIGN_INTERIM_KEY: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_KEY || '' }}
           COSIGN_CLIENT_KEY: ${{ vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_KEY || '' }}
           COSIGN_PASSWORD: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_PASSWORD || (vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_PASSWORD || '') }}
@@ -153,6 +157,10 @@ jobs:
           # The channel tag the zones' pullers follow, moved to the signed digest; only main publishes.
           CHANNEL: main
         run: |
+          if [ -z "$REGISTRY_USER" ] || [ -z "$REGISTRY_PASSWORD" ]; then
+            echo "::error::POLICY_REGISTRY is set and the POLICY_REGISTRY_USER or POLICY_REGISTRY_PASSWORD secret is missing - nothing is pushed"
+            exit 1
+          fi
           # The commit's own time as the created annotation: the same commit publishes the same digest,
           # and the puller orders packages by it, so a tag moved back to an older one is refused.
           CREATED="$(git show -s --format=%cI HEAD)" scripts/supplychain/policy-publish.sh \

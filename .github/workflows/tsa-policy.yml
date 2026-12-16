@@ -98,7 +98,10 @@ jobs:
         id: labels
         env:
           SIGNING_RUNNER: ${{ vars.SIGNING_RUNNER }}
-        run: echo "labels=$(scripts/supplychain/runner-labels.sh)" >> "$GITHUB_OUTPUT"
+        # Assigned first: inside the echo a refusal would not fail the step.
+        run: |
+          labels="$(scripts/supplychain/runner-labels.sh)"
+          echo "labels=$labels" | tee -a "$GITHUB_OUTPUT"
 
   publish:
     name: Publish the guard bundle
@@ -164,6 +167,11 @@ jobs:
             echo "- reference: \`$ref\`"
             echo "- revision: \`$revision\`"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # docker login writes the credentials to disk, and a runner of our own outlives the job.
+      - name: Log out of GHCR
+        if: always()
+        run: docker logout ghcr.io
 
   # ZT-10: once the signing job has completed, successful or not, its published log must hold no
   # private-key material (scripts/secrets/log_audit.py signing-audit); counts and verdicts only.

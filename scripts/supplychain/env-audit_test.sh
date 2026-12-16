@@ -19,7 +19,7 @@ want "a step ran: admitted" admitted \
 want "failed without the environment's refusal: inconclusive" inconclusive '{"status":"completed","conclusion":"failure","steps":[]}' "runner lost"
 want "waiting for a reviewer: inconclusive" inconclusive '{"status":"waiting","conclusion":null,"steps":[]}' ""
 want "no probe job found: inconclusive" inconclusive '{}' ""
-for ref in main candidate/x v1.2.3; do
+for ref in main candidate/x fixtures/x v1.2.3; do
   if allowlisted "$ref"; then echo "ok    $ref is allowlisted, so not a probe"; else echo "FAIL  $ref"; failures=$((failures + 1)); fi
 done
 if allowlisted audit/env-probe-1; then echo "FAIL  the disposable branch is allowlisted"; failures=$((failures + 1)); else echo "ok    the disposable branch is outside the allowlist"; fi
