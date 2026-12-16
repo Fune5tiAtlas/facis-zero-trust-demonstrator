@@ -40,7 +40,8 @@
 #   9 records     9a, at the end of every run: no secret of the run in any record under --out
 #
 # Only a run that reaches the end of group 8 can PASS: a run stopped before, by a failed step or a
-# signal (INT, TERM, HUP), writes a FAIL verdict that names the group it stopped in. Once the cleanup
+# signal (INT, TERM, HUP), writes a FAIL verdict that names the group it stopped in; so does a run in
+# which a service's log that a case read could not be read in full. Once the cleanup
 # has begun, further INT, TERM and HUP are ignored, so a second Ctrl-C cannot cut it short; only a
 # SIGKILL leaves the private directory, the cluster and the registry behind.
 #
@@ -149,6 +150,12 @@ fail() { say "FAIL  $*"; failed=1; }
 note() { say "      $*"; }
 step() { say "== $*"; }
 k() { kubectl "$@"; }
+# log_of ARGS: kubectl ARGS (a logs command) to stdout. A read that fails, even after it printed a
+# part of the log, is written to $work/logs-unread, and the run cannot pass (finish). Its reader must
+# read to the end (not head or grep -q): a reader that stops early fails the read.
+log_of() { k "$@" 2>/dev/null || printf '%s\n' "$*" >>"$work/logs-unread"; }
+# count GREP_ARGS: grep -c's count, or "unread" when grep fails (2): no line found (1) is a count of 0.
+count() { local n rc=0; n=$(grep -c "$@") || rc=$?; if [ "$rc" -le 1 ]; then echo "${n:-0}"; else echo unread; fi; }
 
 # zone_created: the token path proof got past its refusals. Every one of them comes before it creates
 # the cluster or the registry and prints the script's name first; a missing tool, an OpenSSL too old
@@ -225,9 +232,15 @@ cluster_secrets() {
 finish() {
   rc=$?
   trap '' HUP INT TERM
+  # First, so that nothing below can skip it: 7d's copy of the signer's log and the pieces of the
+  # credentials it looked for, also when KEEP leaves the work directory or the run stopped in 7d.
+  rm -f "$work"/signer.log "$work"/signer.needles "$work"/signer.needles.bak "$work"/signer.other "$work"/signer.bad
   if [ "$rc" != 0 ] || [ "$completed" != true ]; then
     say "FAIL  the proof stopped before its end (exit $rc) during: $(grep '^== ' "$out/cases.md" | tail -1 | sed 's/^== //')"; failed=1
     [ "$rc" != 0 ] || rc=1
+  fi
+  if [ -s "$work/logs-unread" ]; then
+    say "FAIL  a log the cases read could not be read in full, or its pod was not found: $(sort -u "$work/logs-unread" | tr '\n' ';')"; failed=1
   fi
   if [ "$zone_started" = true ] && zone_created; then cluster_owned=true; registry_owned=true; fi
   # No secret of the run in any record: every value of the private directory and of the cluster's
@@ -359,8 +372,8 @@ call() {
   sed -n '1s/^HTTP\/[0-9.]* \([0-9]*\).*/\1/p' "$1" | tr -d '\r'
 }
 body_of() { sed -e '1,/^\r\{0,1\}$/d' "$1"; }
-store_log() { k -n "$ns" logs "$(pod_of "$ns" app.kubernetes.io/name=ztd-token-store,app.kubernetes.io/component=server)" -c server --since-time="$1" 2>/dev/null || true; }
-vs_log() { k -n "$mgmt" logs "$(pod_of "$mgmt" app.kubernetes.io/name=verification-service)" -c server --since-time="$1" 2>/dev/null || true; }
+store_log() { log_of -n "$ns" logs "$(pod_of "$ns" app.kubernetes.io/name=ztd-token-store,app.kubernetes.io/component=server)" -c server --since-time="$1"; }
+vs_log() { log_of -n "$mgmt" logs "$(pod_of "$mgmt" app.kubernetes.io/name=verification-service)" -c server --since-time="$1"; }
 # route_state: the state of the route's newest upstream_token row in the store's database.
 route_state() { pg_data requester "SELECT state FROM upstream_token WHERE tenant = 'report-summary' ORDER BY created_at DESC LIMIT 1" || true; }
 failed_row() { [ "$(route_state)" = failed ]; }
@@ -660,7 +673,7 @@ EOF
 cp "$values/verification-service.yaml" "$out/values/"
 if helm upgrade --install verification-service deployment/helm/verification-service -n "$mgmt" -f "$values/verification-service.yaml" --wait --timeout 6m > "$out/install-verification-service.log" 2>&1; then vs=yes; else vs=no; fi
 vs_pod=$(pod_of "$mgmt" app.kubernetes.io/name=verification-service)
-k -n "$mgmt" logs "$vs_pod" -c server > "$out/verification-service-start.log" 2>/dev/null || true
+log_of -n "$mgmt" logs "$vs_pod" -c server > "$out/verification-service-start.log"
 serving=$(jq -cR 'fromjson? | select(.msg == "serving") | {issuer, kid, callers}' "$out/verification-service-start.log" 2>/dev/null | tail -1 || true)
 loaded=$(jq -rR 'fromjson? | select(.msg == "trust set loaded") | .issuers' "$out/verification-service-start.log" 2>/dev/null | tail -1 || true)
 vs_ready=$(k -n "$mgmt" get pod "$vs_pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true)
@@ -761,7 +774,7 @@ if [ "${WALLET_LANE:-full}" = full ]; then
       ([.status.conditions[]? | select(.type == "PodScheduled" and .status == "False") | .reason + ": " + (.message // "")] | join(" "))] | join("  ")'
     echo; echo "# events of the lane's namespace (warnings)"; k -n "$mgmt" get events --field-selector type=Warning -o json | jq -r '.items[] | [.lastTimestamp, .involvedObject.name, .reason, (.message | .[0:200])] | join("  ")'
   } > "$out/wallet-lane-pods.txt" 2>&1 || true
-  oom=$(grep -c 'OOMKilled' "$out/wallet-lane-pods.txt" || true); pending=$(grep -c '  Pending  ' "$out/wallet-lane-pods.txt" || true)
+  oom=$(count 'OOMKilled' "$out/wallet-lane-pods.txt"); pending=$(count '  Pending  ' "$out/wallet-lane-pods.txt")
   # Every pod of the lane in the management plane carries the mesh proxy as a native sidecar (an init
   # container that restarts), as scripts/verify-ocm-wallet/mesh.sh reads it (its case 3c).
   lane_pods=$(k -n "$mgmt" get pods -l app.kubernetes.io/part-of=ocm -o json 2>/dev/null || echo '{"items":[]}')
@@ -942,6 +955,20 @@ print((json.loads(base64.urlsafe_b64decode(h + "=" * (-len(h) % 4))).get("jwk") 
 fi
 memory "wallet ($lane)"
 
+# The signer whose log 7d reads, as it is before the first presentation: its pod's name and UID and its
+# container's ID. 7d reads that pod's log and fails unless all three are the same then: a pod replaced or a
+# container restarted since would have lines that no read sees.
+signer_identity() {
+  local name="${1:-$(pod_of "$mgmt" "app.kubernetes.io/name=ocm-wallet,app.kubernetes.io/component=signer")}"
+  [ -n "$name" ] || return 0
+  # Name, UID and container ID, or nothing: a container not started yet has no identity to keep.
+  k -n "$mgmt" get pod "$name" -o json 2>/dev/null | jq -r '[.metadata.name, .metadata.uid,
+    ([.status.containerStatuses[]? | select(.name == "signer") | .containerID // empty | select(. != "")][0] // empty)]
+    | select(length == 3) | join(" ")' 2>/dev/null || true
+}
+signer_pinned=""
+if $wstack; then signer_pinned=$(signer_identity); fi
+
 # ---------------------------------------------------------------- 5 switch
 step "5 switch: the connector trusts the verifier, the store's route presents"
 k -n "$ns" get configmap ztd-connector-verification -o json > "$work/connector-verification.json"
@@ -1062,7 +1089,7 @@ fi
 ledger=$(pg_data issuer "SELECT o.issuer || '|' || o.client_id || '|' || o.audience || '|' || o.status || '|' || o.challenge || '|' || coalesce(o.credential_refs::text, '') || '|' || t.grant_type || '|' || t.kind || '|' || t.client_id FROM verified_outcome o JOIN oauth2_token t ON t.outcome_id = o.outcome_id WHERE o.outcome_id = '$outcome'" || true)
 IFS='|' read -r c_iss c_client c_aud c_status c_challenge c_refs c_grant c_kind c_tclient <<<"${ledger:-}"
 receipt=$(pg_data requester "SELECT r.issuer || '|' || (r.consumed_at IS NOT NULL) || '|' || u.state FROM verified_outcome r JOIN upstream_token u ON u.outcome_id = r.outcome_id WHERE r.outcome_id = '$outcome'" || true)
-k -n "$ns" logs "$(pod_of "$ns" app.kubernetes.io/name=ztd-connector)" -c connector --since-time="$t6" 2>/dev/null | jq -cR 'fromjson? | select(.msg == "request" and .method == "POST" and .path == "/oauth2/token") | {time, method, path, status}' > "$out/connector-token-requests.jsonl" || true
+log_of -n "$ns" logs "$(pod_of "$ns" app.kubernetes.io/name=ztd-connector)" -c connector --since-time="$t6" | jq -cR 'fromjson? | select(.msg == "request" and .method == "POST" and .path == "/oauth2/token") | {time, method, path, status}' > "$out/connector-token-requests.jsonl" || true
 if [ "$c_iss" = "$vs_issuer" ] && [ "$c_client" = "$route_client" ] && [ "$c_status" = verified ] && [ "$c_challenge" = "$vs_challenge" ] \
    && [ "$c_grant" = urn:facis:params:oauth:grant-type:verified-presentation ] && [ "$c_kind" = access ] && [ "$c_tclient" = "$route_client" ] && [[ $receipt == "$vs_issuer|true|"* ]]; then
   pass "6d the connector granted on that outcome: its ledger (database issuer) records the outcome $outcome (the connector records an outcome only as it consumes it, consumed_at set by the same insert), issuer $c_iss (the verification service's), client $c_client, audience $c_aud, for the same challenge the verifier answered, and the access token issued on it by the grant $c_grant to $c_tclient; the store's own receipt of it (database requester) is from $vs_issuer, consumed, and its upstream_token row is ${receipt##*|}. The connector's log since $t6 has $(jq -s 'length' "$out/connector-token-requests.jsonl") POST /oauth2/token: $(jq -s '[.[] | select(.status == 200)] | length' "$out/connector-token-requests.jsonl") answered 200 and $(jq -s '[.[] | select(.status == 400)] | length' "$out/connector-token-requests.jsonl") answered 400 (connector-token-requests.jsonl; a client answered 400 with a DPoP nonce retries once with it, internal/connectorclient). The log does not name the client; the ledger above ties the grant to the route client"
@@ -1155,9 +1182,9 @@ vs_revoked=$(jq -s '[.[] | select(.status == "revoked" and .reason_code == "CRED
 revoked_ids=$(jq -rs '[.[] | select(.status == "revoked") | .outcome_id | select(test("^[0-9a-f-]{36}$")) | "'"'"'" + . + "'"'"'"] | join(",")' "$out/refusal-revoked-verifier.jsonl")
 vs_table_b=$(pg_mgmt "SELECT count(*) || ' ' || coalesce(string_agg(DISTINCT status || '/' || coalesce(reason_code, '') || '/' || (consumed_at IS NOT NULL), ','), '') FROM verification_request WHERE outcome_id IN (${revoked_ids:-NULL})" || true)
 renewal_b=$(pg_data requester "SELECT reason_code || ' ' || coalesce(detail->>'cause', '') FROM audit_event WHERE kind = 'renewal.failed' AND at >= '$t7b' ORDER BY at DESC LIMIT 1" || true)
-status_served=$(k -n "$mgmt" logs "$(pod_of "$mgmt" app.kubernetes.io/name=ztd-status-list)" -c ztd-status-list --since-time="$t7b" 2>/dev/null | grep -c 'GET "/participant.jwt" 200' || true)
+status_served=$(log_of -n "$mgmt" logs "$(pod_of "$mgmt" app.kubernetes.io/name=ztd-status-list)" -c ztd-status-list --since-time="$t7b" | count 'GET "/participant.jwt" 200')
 if [ "$row_b" = failed ] && [ "$answer_b" = "502 TOKEN_RESOURCE_INVALID" ] && [ "${revoked_refusals:-0}" -ge 1 ] && [ "$acquired_b" = 0 ] && [ "${vs_revoked:-0}" -ge 1 ] \
-   && [ "$vs_table_b" = "$vs_revoked revoked/CRED-REVOKED/true" ] && [ "$renewal_b" = "CRED-OUTCOME-NOT-VERIFIED CRED-REVOKED" ] && [ "${status_served:-0}" -ge 1 ] && [ "$sent_b" = 0 ]; then
+   && [ "$vs_table_b" = "$vs_revoked revoked/CRED-REVOKED/true" ] && [ "$renewal_b" = "CRED-OUTCOME-NOT-VERIFIED CRED-REVOKED" ] && [ "$status_served" != unread ] && [ "${status_served:-0}" -ge 1 ] && [ "$sent_b" = 0 ]; then
   pass "7b with the status server answering the list in which the credential's entry (index 42) is set, the next acquisitions are refused with the revoked outcome: the status server's log since the swap has $status_served GET /participant.jwt answered 200 (the server restarted in the swap: only its new pod's count); the verifier signed $vs_revoked outcome(s) revoked CRED-REVOKED, none of them after a call to the W-Stack (its own policy refused first), and its table holds the request of each of them consumed, revoked CRED-REVOKED; the store refused them, $revoked_refusals record(s) CRED-OUTCOME-NOT-VERIFIED with the cause CRED-REVOKED, the first at $first_rev, and no token acquired after it ($before_b acquired since the swap began and before it: the list takes effect once the status server has restarted and the verifier's copy of the clear list, at most 60 s old, has expired); the renewal ended at that attempt (renewal.failed: $renewal_b); the Participant's request is answered HTTP 502 TOKEN_RESOURCE_INVALID"
 else
   fail "7b revoked: row '$row_b', request answered '${answer_b:-unread}' (HTTP $code_b), store refusals with cause CRED-REVOKED $revoked_refusals (first $first_rev), acquired after it $acquired_b (before $before_b), verifier revoked outcomes $vs_revoked (sent to the W-Stack: $sent_b), table '$vs_table_b', renewal.failed '${renewal_b:-unread}', list served $status_served"
@@ -1205,8 +1232,11 @@ if $wstack; then
     fail "7c' after restoring the credential: HTTP $(sed -n 1p "$out/restored-wstack.http" | tr -d '\r'), verified outcomes accepted by the W-Stack since $t7cr: ${accepted_r:-unread}"
   fi
   # 7d: the signer printed each presentation it verified; under log-redact its log holds none.
-  signer_pod=$(pod_of "$mgmt" "app.kubernetes.io/name=ocm-wallet,app.kubernetes.io/component=signer")
-  k -n "$mgmt" logs "$signer_pod" -c signer > "$work/signer.log" 2>/dev/null || true
+  signer_pod=${signer_pinned%% *}
+  # Read in full or not at all: a read that fails after a part of the log (a clean start, a notice of
+  # lines removed) fails 7d, as the rest of the log was not looked at.
+  signer_read=false
+  if k -n "$mgmt" logs "$signer_pod" -c signer > "$work/signer.log" 2>/dev/null; then signer_read=true; fi
   signer_lines=$(wc -l < "$work/signer.log" | tr -d ' ')
   # A JWS: a base64url JSON object (`{` then a quote, a blank or a newline), compact or base64-encoded
   # again; and, whatever the encoding left of it, a piece of one of the credentials this run issued
@@ -1236,10 +1266,11 @@ if $wstack; then
   sed -i.bak '/^$/d' "$work/signer.needles" && rm -f "$work/signer.needles.bak"
   # grep -a throughout: a NUL or invalid UTF-8 in the log would otherwise make GNU grep read it as
   # binary and print nothing for it.
-  signer_jws=$(grep -acE '(eyJ|eyAi|ewo|ewk|ew0)[A-Za-z0-9_-]{8,}|(ZXlK|ZXlB|ZXdv|ZXdr|ZXcw)[A-Za-z0-9+/]{16,}' "$work/signer.log" || true)
+  # Each count is "unread" when grep fails, which fails 7d.
+  signer_jws=$(count -aE '(eyJ|eyAi|ewo|ewk|ew0)[A-Za-z0-9_-]{8,}|(ZXlK|ZXlB|ZXdv|ZXdr|ZXcw)[A-Za-z0-9+/]{16,}' "$work/signer.log")
   signer_pieces=0
-  [ ! -s "$work/signer.needles" ] || signer_pieces=$(grep -acF -f "$work/signer.needles" "$work/signer.log" || true)
-  signer_notices=$(grep -acE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" || true)
+  [ ! -s "$work/signer.needles" ] || signer_pieces=$(count -aF -f "$work/signer.needles" "$work/signer.log")
+  signer_notices=$(count -aE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log")
   # Every other line is a record the redactor wrote: a JSON object of its fields only, every value a
   # text without U+FFFD (what jq -R puts for invalid UTF-8; the redactor drops both), its level one of
   # zap's. Unread, and so a failure, when grep or jq fails (grep's 1, no line but notices, is no
@@ -1251,14 +1282,18 @@ if $wstack; then
              and all(.[]; type == "string" and all(explode[]; . != 65533))
              and (.level | IN("debug","info","warn","error","dpanic","panic","fatal"))
           then empty else 1 end' "$work/signer.other" >"$work/signer.bad" 2>/dev/null; then
-      signer_other=$(grep -c . "$work/signer.bad" || true)
+      signer_other=$(count . "$work/signer.bad")
     fi
   fi
-  signer_cmd=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null | jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' 2>/dev/null || true)
-  if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ "$signer_other" = 0 ] && [ -s "$work/signer.needles" ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
-    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text without U+FFFD and its level one of zap's. The log itself is not kept"
+  signer_now=""; [ -z "$signer_pod" ] || signer_now=$(signer_identity "$signer_pod")
+  signer_json=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null || true)
+  signer_cmd=$(jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' <<<"$signer_json" 2>/dev/null || true)
+  # The log read is the current container's: one that restarted during the run has lines no read sees.
+  signer_restarts=$(jq -r '.status.containerStatuses[] | select(.name == "signer") | .restartCount' <<<"$signer_json" 2>/dev/null || true)
+  if [ "$signer_read" = true ] && [ -n "$signer_pinned" ] && [ "$signer_now" = "$signer_pinned" ] && [ "$signer_restarts" = 0 ] && [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ "$signer_other" = 0 ] && [ -s "$work/signer.needles" ] && [ "$signer_notices" != unread ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
+    pass "7d the signer ($signer_pod) runs as $signer_cmd, the same pod and container as before the first presentation, and has not restarted; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text without U+FFFD and its level one of zap's. The log itself is not kept"
   else
-    fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, lines neither a notice nor a record of the redactor's fields: $signer_other, $signer_notices notice(s); its command '$signer_cmd'"
+    fail "7d the signer's log: $([ "$signer_read" = true ] && echo 'read' || echo 'not read in full'), pod and container $([ -n "$signer_pinned" ] && [ "$signer_now" = "$signer_pinned" ] && echo 'as before the first presentation' || echo "not those before the first presentation ('${signer_pinned:-none}', now '${signer_now:-none}')"), restarts ${signer_restarts:-unread}, $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, lines neither a notice nor a record of the redactor's fields: $signer_other, $signer_notices notice(s); its command '$signer_cmd'"
   fi
   rm -f "$work/signer.log" "$work/signer.needles" "$work/signer.other" "$work/signer.bad"
 fi

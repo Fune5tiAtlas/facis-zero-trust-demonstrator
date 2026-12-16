@@ -89,7 +89,10 @@ tildes, the password of a URL (`scheme://user:PASSWORD@`), a quoted SQL password
 member of a JSON document whose name says secret, password, token or key, and the base64 of each,
 from 16 characters (a client id is not a secret and is in the records). It also looks for the
 shapes of a private key, an OpenBao login answer or token and an SD-JWT with disclosures. In a run
-that reached its end, Secrets that could not be read fail 9a. Once the cleanup has begun, a second
+that reached its end, Secrets that could not be read fail 9a. A log of the token store, the
+verifier, the connector or the status server that a case read and that could not be read in full
+(`kubectl logs` failed, even after a part of it, or found no pod) fails the run, with a line that
+names the read; the case that read it may still have passed on what it got. Once the cleanup has begun, a second
 INT, TERM or HUP is ignored, so only a SIGKILL leaves the private directory, the cluster and the
 registry behind.
 
@@ -135,8 +138,11 @@ With `WSTACK=1` the verifier also asks the W-Stack, after its own policy
   answers `502`; then it is restored; 7d reads the signer's log over the run: no JWS, compact or
   base64, and no piece of the run's credentials (their issuer JWTs and disclosures), at least one
   notice of lines removed, and every other line a record of the redactor's fields only, every value
-  a text without U+FFFD and its level one of zap's; a log it cannot read fails it. The log itself is
-  not kept.
+  a text without U+FFFD and its level one of zap's; a log it cannot read in full, a signer pod or
+  container other than the one before the first presentation, or one that restarted (their earlier
+  lines are not read), or a count grep fails to make, fails it. The log itself is not kept: its
+  copy and the pieces of the credentials it looked for are removed at the end of every run, also
+  with `KEEP` or when the run stopped in 7d.
 
 `environment.json` then also names the log-redact and sd-jwt-service images.
 
