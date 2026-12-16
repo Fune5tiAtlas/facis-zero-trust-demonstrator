@@ -202,19 +202,19 @@ type secretStore interface {
 // configured jti, status reference, type and holder key (wallet's, when given), has the jwk header
 // when the issuer writes one, and outlives minRemaining; otherwise (or with --rotate) it issues a new
 // one, bound to wallet or to a new holder key, and writes it, with the generated key. Bound to the
-// wallet it refuses to write over a Secret that holds a holder key (a generated binding's): replacing
-// that credential would remove the key with it. Every write is conditional on the version read, so
+// wallet it refuses a Secret that holds a holder key (a generated binding's) before it keeps or writes
+// anything: replacing that credential would remove the key with it. Every write is conditional on the version read, so
 // the Secret it checked is the Secret it writes. It returns "kept" or "issued".
 func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, store secretStore, now time.Time) (string, error) {
 	data, version, err := store.read(ctx)
 	if err != nil {
 		return "", err
 	}
-	if !o.rotate && keep(ctx, o, iss, wallet, data[o.credentialKey], data[o.holderKeyKey], now) {
-		return "kept", nil
-	}
 	if wallet != nil && len(data[o.holderKeyKey]) > 0 {
 		return "", fmt.Errorf("the Secret holds %s, the holder key of a generated binding: bound to the wallet, the credential would be replaced and that key removed; remove %s deliberately (keeping a copy if it is still needed), then run again", o.holderKeyKey, o.holderKeyKey)
+	}
+	if !o.rotate && keep(ctx, o, iss, wallet, data[o.credentialKey], data[o.holderKeyKey], now) {
+		return "kept", nil
 	}
 	holderPub := wallet
 	var holder *ecdsa.PrivateKey

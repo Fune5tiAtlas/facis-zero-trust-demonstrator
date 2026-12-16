@@ -46,11 +46,11 @@ organisational wallet's transit key, the ocm-wallet release's `tenant.transitMou
 (e.g. `ocm/zone-b` and `wallet-zone-b`). The Job only reads that key's public part
 (`<transitMount>/keys/<transitKey>`, which its OpenBao token or role must allow); it never creates,
 rotates or signs with it. The Secret then gets the credential only. A Secret that holds a holder key
-(an earlier generated binding's) is not written: replacing its credential would remove that key with
-it, so the run fails and both stay until the key is removed deliberately (a copy kept if it is still
-needed). The token store presents with its `transit` holder (a route's
-holder `{kind: transit, transit_mount, transit_key}`, the same mount and key) and mounts only
-`credential.sdjwt` (the token-store chart's `runtime.holderKeyInSecret: false`).
+(an earlier generated binding's) is refused before anything is kept or written, even beside a
+credential that would be kept: replacing its credential would remove that key with it, so the run
+fails and both stay until the key is removed deliberately (a copy kept if it is still needed). The
+token store presents with its `transit` holder (a route's holder `{kind: transit, transit_mount,
+transit_key}`, the same mount and key) and mounts only `credential.sdjwt` (the token-store chart's `runtime.holderKeyInSecret: false`).
 
 The keep check cannot present without the wallet's private key: it checks what a holder can
 (issuer signature and kid, type, validity) and that the `cnf` is the wallet key's latest version, so

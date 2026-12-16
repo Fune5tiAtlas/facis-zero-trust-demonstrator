@@ -153,8 +153,30 @@ echo "kubectl $*" >> "$STUB_LOG"
 # A read with -o name answers the object's name; the claims named in STUB_PVCS exist; a read of
 # the url of verification-service-database answers STUB_URL; STUB_FAIL_READS makes every read fail.
 [ -z "${STUB_FAIL_READS:-}" ] || [[ " $* " != *" get "* ]] || exit 1
-# exec: its stdin is kept in STUB_STDIN; STUB_FAIL_EXEC makes it fail.
-if [[ " $* " == *" exec "* ]]; then cat > "${STUB_STDIN:-/dev/null}"; [ -z "${STUB_FAIL_EXEC:-}" ] || exit 1; exit 0; fi
+# exec: its stdin is added to STUB_STDIN. A login (sh -c) fails with STUB_FAIL_LOGIN, and with a wrong
+# password (not-...) unless STUB_TRUST; psql fails with STUB_FAIL_EXEC, and once it ran the Secret
+# named in STUB_APPEARS exists. The lock ConfigMap's create fails with STUB_LOCKED (another run's lock,
+# its owner someone else's); a created one answers the owner it was created with.
+[ -e "$STUB_LOG.appeared" ] && STUB_SECRETS="${STUB_SECRETS:-} $STUB_APPEARS"
+if [[ " $* " == *" exec "* ]]; then
+  in=$(cat); printf '%s\n' "$in" >> "${STUB_STDIN:-/dev/null}"
+  if [[ " $* " == *" sh -c "* ]]; then
+    [ -z "${STUB_FAIL_LOGIN:-}" ] || exit 1
+    if [[ $in == not-* ]]; then [ -n "${STUB_TRUST:-}" ]; exit; fi
+    exit 0
+  fi
+  [ -z "${STUB_FAIL_EXEC:-}" ] || exit 1
+  [ -z "${STUB_APPEARS:-}" ] || : > "$STUB_LOG.appeared"
+  exit 0
+fi
+if [[ " $* " == *" create configmap "* ]]; then
+  [ -z "${STUB_LOCKED:-}" ] || exit 1
+  for a in "$@"; do [[ $a == --from-literal=owner=* ]] && printf '%s' "${a#--from-literal=owner=}" > "$STUB_LOG.owner"; done
+  exit 0
+fi
+if [[ " $* " == *" get configmap "*" -o jsonpath={.data.owner} "* ]]; then
+  if [ -n "${STUB_LOCKED:-}" ]; then printf 'another-run'; else cat "$STUB_LOG.owner" 2>/dev/null; fi; exit 0
+fi
 if [[ " $* " == *" get pvc "*" --ignore-not-found "* ]]; then
   for n in ${STUB_PVCS:-}; do [[ " $* " == *" $n "* ]] && echo "persistentvolumeclaim/$n"; done
   exit 0
@@ -269,8 +291,10 @@ check_db "only the URL under the claim, a URL of another shape: stop" stop 'is n
   STUB_PVCS=ztd-postgres STUB_SECRETS=verification-service-database STUB_URL=postgres://other@host PROVISION_ROTATE_VERIFIER_DATABASE=yes
 check_db "the init Secret alone under the claim, rotation asked: stop, put the URL back (nothing is lost)" stop 'put back verification-service-database' \
   STUB_PVCS=ztd-postgres STUB_SECRETS=verification-postgres-init PROVISION_ROTATE_VERIFIER_DATABASE=yes
-# The rotation applied: the new passwords reach psql on stdin, never a command line, before any
-# Secret is written; a psql that fails stops the run with no Secret written.
+# The rotation applied: under the lock, taken before the first read of the database Secrets and
+# released after the last write, the new passwords reach psql on stdin, never a command line, and each
+# logs in (a wrong one does not) before any Secret is written. A psql that fails, a login that fails,
+# a wrong password let in, a lock held by another run and a Secret that appears meanwhile stop the run.
 rot() { # rot <log> [VAR=value...]
   local log=$1; shift
   : > "$log.stdin"; : > "$log.calls"
@@ -282,22 +306,52 @@ if rot "$work/rot-apply"; then
   pws=$(sed -n "s/^ALTER ROLE [a-z]* PASSWORD '\([0-9a-f]*\)';\$/\1/p" "$work/rot-apply.stdin")
   exec_at=$(grep -n ' exec -i deploy/ztd-postgres ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
   create_at=$(grep -n ' create secret generic ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
+  last_create=$(grep -n ' create secret generic ' "$work/rot-apply.calls" | tail -1 | cut -d: -f1 || true)
+  lock_at=$(grep -n ' create configmap verifier-database-rotation ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
+  read_at=$(grep -n ' get secret verification-postgres-init ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
+  unlock_at=$(grep -n ' delete configmap verifier-database-rotation ' "$work/rot-apply.calls" | tail -1 | cut -d: -f1 || true)
+  logins=$(grep -c ' exec -i deploy/ztd-postgres -c postgres -- sh -c ' "$work/rot-apply.calls" || true)
   leaked=no; for p in $pws; do grep -qF "$p" "$work/rot-apply.calls" "$work/rot-apply" && leaked=yes; done
   if [ "$(wc -w <<<"$pws")" -eq 2 ] && grep -q '^SET log_statement = none;$' "$work/rot-apply.stdin" && [ "$leaked" = no ] \
      && [ -n "$exec_at" ] && [ -n "$create_at" ] && [ "$exec_at" -lt "$create_at" ] \
-     && [ "$(grep -c ' create secret generic verification-' "$work/rot-apply.calls" || true)" -eq 2 ]; then
-    echo "ok    the rotation applied: two passwords on psql's stdin, in no argument or output, set before both Secrets are written"
+     && [ "$(grep -c ' create secret generic verification-' "$work/rot-apply.calls" || true)" -eq 2 ] \
+     && [ "$logins" -eq 3 ] && [ -n "$lock_at" ] && [ -n "$read_at" ] && [ "$lock_at" -lt "$read_at" ] \
+     && [ -n "$unlock_at" ] && [ "$unlock_at" -gt "$last_create" ]; then
+    echo "ok    the rotation applied: under the lock, two passwords on psql's stdin, in no argument or output, each logged in, before both Secrets are written"
   else
-    echo "FAIL  the rotation applied: $(wc -w <<<"$pws") passwords, leaked $leaked, exec at ${exec_at:-none}, first create at ${create_at:-none}"; failures=$((failures + 1))
+    echo "FAIL  the rotation applied: $(wc -w <<<"$pws") passwords, leaked $leaked, exec at ${exec_at:-none}, first create at ${create_at:-none}, $logins logins, lock at ${lock_at:-none} (first read ${read_at:-none}), unlock at ${unlock_at:-none} (last create ${last_create:-none})"; failures=$((failures + 1))
   fi
 else
   echo "FAIL  the rotation applied did not run: $(tail -2 "$work/rot-apply" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
-if ! rot "$work/rot-fail" STUB_FAIL_EXEC=1 && grep -q 'no Secret was written' "$work/rot-fail" && ! grep -q ' create secret ' "$work/rot-fail.calls"; then
-  echo "ok    a rotation psql refuses stops the run with no Secret written"
+# Only the init Secret lost: the URL Secret is there and kept, only the superuser rotated, the init
+# Secret written with the URL's password, and the run goes on to the release.
+if rot "$work/rot-url" STUB_SECRETS=verification-service-database STUB_URL="$url" \
+   && grep -q ' create secret generic verification-postgres-init ' "$work/rot-url.calls" \
+   && ! grep -q ' create secret generic verification-service-database ' "$work/rot-url.calls" \
+   && grep -q '^APPLY keep   secret ztd-mgmt/verification-service-database' "$work/rot-url" \
+   && [ "$(grep -c "^ALTER ROLE postgres PASSWORD" "$work/rot-url.stdin" || true)" -eq 1 ] && ! grep -q '^ALTER ROLE verification' "$work/rot-url.stdin" \
+   && grep -q ' delete configmap verifier-database-rotation ' "$work/rot-url.calls"; then
+  echo "ok    the rotation applied with the URL Secret there: kept, the superuser rotated, the init Secret written, the lock released"
 else
-  echo "FAIL  a failed rotation went on: $(tail -2 "$work/rot-fail" | tr '\n' ' ')"; failures=$((failures + 1))
+  echo "FAIL  the rotation with the URL Secret there: $(tail -2 "$work/rot-url" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
+rot_stops() { # rot_stops <name> <pattern> <the lock released: yes|no> <secret not written> VAR=value...
+  local name=$1 pattern=$2 released=$3 unwritten=$4 log="$work/rot-$1"; shift 4
+  if ! rot "$log" "$@" && grep -qE "$pattern" "$log" && ! grep -q " create secret generic $unwritten" "$log.calls" \
+     && { [ "$released" = yes ] && grep -q ' delete configmap verifier-database-rotation ' "$log.calls" \
+          || { [ "$released" = no ] && ! grep -q ' delete configmap ' "$log.calls" && ! grep -q ' exec ' "$log.calls"; }; }; then
+    echo "ok    the rotation stops: $name"
+  else
+    echo "FAIL  the rotation went on or kept the lock: $name: $(tail -2 "$log" | tr '\n' ' ')"; failures=$((failures + 1))
+  fi
+}
+rot_stops "psql refuses the new passwords, no Secret written, the lock released" 'no Secret was written' yes '' STUB_FAIL_EXEC=1
+rot_stops "a new password does not log in, no Secret written, the lock released" 'does not log in.*no Secret was written' yes '' STUB_FAIL_LOGIN=1
+rot_stops "a wrong password is let in, no Secret written, the lock released" 'wrong password.*no Secret was written' yes '' STUB_TRUST=1
+rot_stops "another run holds the lock, nothing done, that lock left alone" 'another rotation holds it' no '' STUB_LOCKED=1
+rot_stops "the URL Secret appears meanwhile, it is not written over, the lock released" 'verification-service-database appeared while this run' yes verification-service-database \
+  STUB_APPEARS=verification-service-database
 check_db "a rotation asked with nothing lost: stop" stop 'nothing to rotate' \
   STUB_PVCS=ztd-postgres STUB_SECRETS="verification-postgres-init verification-service-database" PROVISION_ROTATE_VERIFIER_DATABASE=yes
 check_db "no claim, no Secret: a new database, nothing rotated" go '^PLAN create secret ztd-mgmt/verification-postgres-init'

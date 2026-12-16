@@ -35,8 +35,10 @@
 #   BAO_TOKEN_FILE            trust-*: a token that may read transit/keys/<key> (public keys only)
 #   PROVISION_ROTATE_VERIFIER_DATABASE=yes   databases, only when a password of the verifier's database
 #                             was lost with its Secret while the claim ztd-postgres holds the database:
-#                             new passwords set in the running database, then the Secrets written;
-#                             a running verification-service is restarted after it (it holds the old URL)
+#                             new passwords set in the running database and each checked by a login,
+#                             then the Secrets written, under the lock ConfigMap
+#                             ztd-mgmt/verifier-database-rotation (one rotation at a time); a running
+#                             verification-service is restarted after it (it holds the old URL)
 #   PROVISION_ZONE_FILE, PROVISION_VALUES_DIR   another zone's, or a rehearsal's copies of, the zone file
 #                             and deployment/helm/values/token-path/zone-a (default: those two)
 # An existing Secret is kept as it is; a ConfigMap is replaced.
@@ -60,14 +62,31 @@ print(v)' "$zone" "$1"; }
 hex() { openssl rand -hex "$1"; }
 need_file() { [ -n "${!1:-}" ] && [ -s "${!1}" ] || die "$1 must name a non-empty file"; }
 
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; chmod 700 "$work"
+# lock: the rotation's lock ConfigMap in ztd-mgmt, named before it is created; on every exit, after the
+# work directory is gone, it is deleted only while it still carries this run's owner (never another run's).
+lock="" owner=""
+work=$(mktemp -d); chmod 700 "$work"
+release_lock() {
+  [ -n "$lock" ] && [ -n "$owner" ] || return 0
+  local held
+  held=$(k -n "$mgmt" get configmap "$lock" --ignore-not-found -o jsonpath='{.data.owner}' 2>/dev/null) \
+    || { echo "provision-revocation: could not read the lock $mgmt/$lock: if its owner is $owner (this run), delete that ConfigMap by hand" >&2; return 0; }
+  [ "$held" = "$owner" ] || return 0
+  k -n "$mgmt" delete configmap "$lock" --ignore-not-found >/dev/null \
+    || echo "provision-revocation: could not release the lock $mgmt/$lock: delete that ConfigMap by hand" >&2
+}
+trap 'rm -rf "$work"; release_lock' EXIT
 
-# secret NS NAME --from-file=KEY=PATH...: created once, never replaced, never printed.
+# secret NS NAME --from-file=KEY=PATH...: created once, never replaced, never printed. A Secret a rotation
+# writes (named in rotated) must still be missing: one that appeared meanwhile does not hold the new passwords.
 # exists NS NAME: the Secret exists; a read that fails stops the run (it is never taken for absence).
 exists() { local o; o=$(k -n "$1" get secret "$2" --ignore-not-found -o name) || die "could not read the Secret $1/$2"; [ -n "$o" ]; }
 secret() {
   local ns=$1 name=$2; shift 2
-  if exists "$ns" "$name"; then say "keep   secret $ns/$name (exists)"; return; fi
+  if exists "$ns" "$name"; then
+    [[ " ${rotated:-} " != *" $name "* ]] || die "the Secret $ns/$name appeared while this run set new passwords in the database: it does not hold them; delete it, then rerun with PROVISION_ROTATE_VERIFIER_DATABASE=yes"
+    say "keep   secret $ns/$name (exists)"; return
+  fi
   say "create secret $ns/$name keys: $(printf '%s\n' "$@" | sed 's/^--from-file=//; s/=.*//' | paste -sd, -)"
   if [ $apply = yes ]; then k -n "$ns" create secret generic "$name" "$@" >/dev/null; fi
   return 0
@@ -143,6 +162,16 @@ databases)
   printf 'postgres://verification:%s@ztd-postgres.%s.svc:5432/verification?sslmode=disable' "$pw" "$mgmt" > "$work/vs-url"
   claim=$(k -n "$mgmt" get pvc ztd-postgres --ignore-not-found -o name) || die "could not read the claim $mgmt/ztd-postgres"
   init_there=no url_there=no rotate=${PROVISION_ROTATE_VERIFIER_DATABASE:-no}
+  if [ "$rotate" = yes ]; then
+    # One rotation at a time, from the reads below to the Secrets written: two runs would set different
+    # passwords, and the Secrets could keep the first run's while the database has the second's.
+    say "lock   configmap $mgmt/verifier-database-rotation for the rotation (created now, released at the end; one that exists stops the run)"
+    if [ $apply = yes ]; then
+      owner=$(hex 8) lock=verifier-database-rotation
+      k -n "$mgmt" create configmap "$lock" --from-literal=owner="$owner" --from-literal=started="$(date -u +%FT%TZ)" >/dev/null \
+        || die "could not create the lock ConfigMap $mgmt/$lock: another rotation holds it (or the create was refused); if no run is going, delete that ConfigMap, then rerun"
+    fi
+  fi
   exists "$mgmt" verification-postgres-init && init_there=yes
   exists "$mgmt" verification-service-database && url_there=yes
   # A password lost with its Secret while the claim holds the database: a new one would not reach it
@@ -150,9 +179,16 @@ databases)
   # generated in its place unless PROVISION_ROTATE_VERIFIER_DATABASE=yes asks for a rotation, which
   # sets the new passwords in the running database (rotate_db) before the Secrets are written.
   keep_db="keep the claim ztd-postgres in $mgmt (it may hold the verifier's database) and the Secret that is there"
+  # login ROLE: logs in as ROLE to its own database with the password on stdin, over the pod's own
+  # address (the image trusts 127.0.0.1 without a password), never on a command line.
+  login() {
+    # shellcheck disable=SC2016 # expanded by the pod's shell, not this one
+    k -n "$mgmt" exec -i deploy/ztd-postgres -c postgres -- sh -c 'PGPASSWORD=$(cat); export PGPASSWORD; exec psql -h "$(hostname -i | cut -d" " -f1)" -U "$1" -d "$1" -w -Atqc "SELECT 1"' sh "$1" >/dev/null 2>&1
+  }
   rotate_db() { # rotate_db ROLE=PASSWORD-FILE...: the statements go to psql's stdin from a file of the
-    # private work directory, never to a command line, and the server does not log them
-    say "rotate passwords of the roles ${*%%=*} in $mgmt/ztd-postgres (PROVISION_ROTATE_VERIFIER_DATABASE=yes); then restart deploy/verification-service in $mgmt if it runs (its pods hold the old URL)"
+    # private work directory, never to a command line, and the server does not log them; each new
+    # password must then log in, and a wrong one must not, before any Secret is written
+    say "rotate passwords of the roles ${*%%=*} in $mgmt/ztd-postgres (PROVISION_ROTATE_VERIFIER_DATABASE=yes) and check each by a login; then restart deploy/verification-service in $mgmt if it runs (its pods hold the old URL)"
     [ $apply = yes ] || return 0
     local pair
     { printf 'SET log_min_error_statement = panic;\nSET log_statement = none;\n'
@@ -160,6 +196,13 @@ databases)
     } > "$work/rotate.sql"
     k -n "$mgmt" exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -Atq < "$work/rotate.sql" >/dev/null \
       || die "could not set the new passwords in $mgmt/ztd-postgres: no Secret was written; rerun"
+    for pair in "$@"; do
+      login "${pair%%=*}" < "${pair#*=}" \
+        || die "the new password of ${pair%%=*} does not log in to $mgmt/ztd-postgres: no Secret was written; rerun"
+    done
+    if printf 'not-%s\n' "$(hex 16)" | login postgres; then
+      die "$mgmt/ztd-postgres let postgres in with a wrong password over its pod address, so the logins above prove nothing: no Secret was written"
+    fi
   }
   if [ $init_there = yes ] && [ $url_there = no ]; then
     die "verification-postgres-init exists without verification-service-database: $keep_db; put back verification-service-database, key url, postgres://verification:<the password of CREATE ROLE verification in the init Secret's init.sql>@ztd-postgres.$mgmt.svc:5432/verification?sslmode=disable (its key password is the superuser's, not the verifier's), then rerun"
@@ -172,10 +215,12 @@ databases)
       || die "could not read verification-service-database"
     [ -s "$work/vs-url-password" ] || die "verification-service-database's url is not postgres://verification:<password>@...: put back verification-postgres-init by hand"
     printf "CREATE ROLE verification LOGIN PASSWORD '%s';\nCREATE DATABASE verification OWNER verification;\n" "$(cat "$work/vs-url-password")" > "$work/vs-init.sql"
+    rotated=verification-postgres-init
     rotate_db postgres="$work/vs-pg-password"
   elif [ $init_there = no ] && [ -n "$claim" ]; then
     [ "$rotate" = yes ] || die "verification-postgres-init and verification-service-database are both missing while the claim ztd-postgres in $mgmt holds the verifier's database: their passwords are lost, and new ones would not reach it. Keep the claim; restore both Secrets from a backup, or rerun with PROVISION_ROTATE_VERIFIER_DATABASE=yes, which sets new passwords for the roles verification and postgres in the running database and writes both Secrets"
     printf '%s' "$pw" > "$work/vs-verifier-password"
+    rotated="verification-postgres-init verification-service-database"
     rotate_db verification="$work/vs-verifier-password" postgres="$work/vs-pg-password"
   elif [ "$rotate" = yes ]; then
     die "PROVISION_ROTATE_VERIFIER_DATABASE=yes, but no password of the verifier's database is lost (both Secrets there, or no claim yet): nothing to rotate; rerun without it"

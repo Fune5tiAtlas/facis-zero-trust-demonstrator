@@ -94,11 +94,14 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    with one bound to the wallet's key, removing that key, and which the back-out, keeping the Secret,
    would not bring back. That credential's use is settled before the window goes on (a copy of both
    keys kept, or the seed written into another Secret). Step 7's Job checks it again when it writes:
-   bound to the wallet, it refuses a Secret that holds a holder key, and its write is conditional on
+   bound to the wallet, it refuses a Secret that holds a holder key (even beside a credential it would
+   keep), and its write is conditional on
    the Secret's `resourceVersion` as it read it ([seed-credential](../../../../../docs/seed-credential.md#where-it-goes)).
    A password of the verifier's database lost with its Secret while the claim `ztd-postgres` holds the
    database also stops `databases`: restore the Secret from a backup, or rerun with
-   `PROVISION_ROTATE_VERIFIER_DATABASE=yes`, which sets new passwords in the running database before it
+   `PROVISION_ROTATE_VERIFIER_DATABASE=yes`, which, holding the lock ConfigMap
+   `ztd-mgmt/verifier-database-rotation` (one rotation at a time; a lock left by a run that died is
+   deleted by hand), sets new passwords in the running database, checks each by a login, and only then
    writes the Secrets; a running `verification-service` is then restarted, as its pods hold the old URL.
 4. In the zone file, `statusList.install: true` with the digest;
    `scripts/install-zone/install.sh install ztd-status-list`. Then the phase `trust-issuer`, which

@@ -270,6 +270,12 @@ func TestSeedBindsToTheWallet(t *testing.T) {
 	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != writes {
 		t.Fatalf("same wallet key: %q %v", a, err)
 	}
+	// A holder key beside a credential that would be kept is refused all the same, and nothing is written.
+	store.data[o.holderKeyKey] = []byte("a holder key left behind")
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now.Add(time.Hour)); err == nil || a != "" || store.writes != writes {
+		t.Fatalf("a kept credential beside a holder key: %q %v, %d writes", a, err, store.writes-writes)
+	}
+	delete(store.data, o.holderKeyKey)
 	if a, err := seed(ctx, o, iss, &newP256(t).PublicKey, store, now.Add(time.Hour)); err != nil || a != "issued" {
 		t.Fatalf("the wallet key rotated: %q %v", a, err)
 	}
