@@ -786,6 +786,15 @@ a repository administrator applies them:
 | Tag ruleset, target `refs/tags/v*` | Restrict creations, updates and deletions; bypass list: the release maintainers only. A tag cannot be moved to another commit once its release exists |
 | Environment `release`, deployment branches and tags | Selected refs only: `main`, `candidate/*` and tags `v*` (plus `fixtures/*` while the admission fixtures are published) — no other branch, no pull-request ref |
 | Environment `release`, secrets | Only the inputs of the selected key source, the key of the selected metadata key source and the Harbor robot accounts ([Signing configuration](#signing-configuration)) |
+| Environment `admission-evidence`, reviewers | At least one, and not the person who started the run: the job takes admission down on a cluster for a short time ([Admission evidence](#admission-evidence)) |
+| Environment `admission-evidence`, deployment branches and tags | `main` only |
+| Environment `admission-evidence`, secrets | Only the three administrator kubeconfigs the job names |
+| Both environments, administrators | Not allowed to bypass the rules |
+
+Create `admission-evidence` before its workflow is first started: GitHub creates an environment that a
+job names and that does not exist, without any protection. The settings as they were read on
+16 December 2026, and what is still missing, are in the
+[record of that reading](evidences/pipeline-security-2026-12-16/README.md).
 
 With the ruleset a tag that was not pushed by a maintainer does not exist, and with the allowlist a
 run from any other ref stops before the signing job starts: GitHub refuses the job with

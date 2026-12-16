@@ -107,6 +107,7 @@ nav:
       - "Fail closed, the connector without PostgreSQL or OpenBao: kind, 11 Dec": evidences/connector-kind-2026-12-11/README.md
       - "Published release verified again from its set, with a control: v0.1.0-rc.5, 11 Dec": evidences/release-verified-2026-12-11/README.md
       - "Admission policy package published to the client registry, read back and verified: 15 Dec": evidences/policy-package-published-2026-12-15/README.md
+      - "The delivery pipeline's own controls, read on both repositories: 16 Dec": evidences/pipeline-security-2026-12-16/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
