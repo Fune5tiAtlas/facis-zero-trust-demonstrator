@@ -191,21 +191,27 @@ type issuer struct {
 	headerJWK bool
 }
 
-// secretStore is the one Secret the credential lives in.
+// secretStore is the one Secret the credential lives in. read returns its data and the version it
+// read; write takes that version as a precondition, so a Secret changed since the read is not written.
 type secretStore interface {
-	read(ctx context.Context) (map[string][]byte, error)
-	write(ctx context.Context, data map[string][]byte) error
+	read(ctx context.Context) (map[string][]byte, string, error)
+	write(ctx context.Context, version string, data map[string][]byte) error
 }
 
 // seed keeps the credential in the Secret when it still verifies against the issuer, carries the
 // configured jti, status reference, type and holder key (wallet's, when given), has the jwk header
 // when the issuer writes one, and outlives minRemaining; otherwise (or with --rotate) it issues a new
-// one, bound to wallet or to a new holder key, and writes it, with the generated key or with the
-// holder-key entry removed. It returns "kept" or "issued".
+// one, bound to wallet or to a new holder key, and writes it, with the generated key. Bound to the
+// wallet it refuses a Secret that holds a holder key (a generated binding's) before it keeps or writes
+// anything: replacing that credential would remove the key with it. Every write is conditional on the version read, so
+// the Secret it checked is the Secret it writes. It returns "kept" or "issued".
 func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, store secretStore, now time.Time) (string, error) {
-	data, err := store.read(ctx)
+	data, version, err := store.read(ctx)
 	if err != nil {
 		return "", err
+	}
+	if wallet != nil && len(data[o.holderKeyKey]) > 0 {
+		return "", fmt.Errorf("the Secret holds %s, the holder key of a generated binding: bound to the wallet, the credential would be replaced and that key removed; remove %s deliberately (keeping a copy if it is still needed), then run again", o.holderKeyKey, o.holderKeyKey)
 	}
 	if !o.rotate && keep(ctx, o, iss, wallet, data[o.credentialKey], data[o.holderKeyKey], now) {
 		return "kept", nil
@@ -234,8 +240,8 @@ func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, s
 		return "", err
 	}
 	if wallet != nil {
-		// A nil entry is null in the merge patch: a holder key left from a generated binding goes.
-		if err := store.write(ctx, map[string][]byte{o.credentialKey: []byte(issued.SDJWT), o.holderKeyKey: nil}); err != nil {
+		// A nil entry is null in the merge patch: an empty holder-key entry goes (a non-empty one stopped the run above).
+		if err := store.write(ctx, version, map[string][]byte{o.credentialKey: []byte(issued.SDJWT), o.holderKeyKey: nil}); err != nil {
 			return "", err
 		}
 		return "issued", nil
@@ -245,7 +251,7 @@ func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, s
 		return "", err
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der})
-	if err := store.write(ctx, map[string][]byte{o.credentialKey: []byte(issued.SDJWT), o.holderKeyKey: keyPEM}); err != nil {
+	if err := store.write(ctx, version, map[string][]byte{o.credentialKey: []byte(issued.SDJWT), o.holderKeyKey: keyPEM}); err != nil {
 		return "", err
 	}
 	return "issued", nil

@@ -64,22 +64,33 @@ func (s kubeSecret) path() string {
 	return "/api/v1/namespaces/" + url.PathEscape(s.namespace) + "/secrets/" + url.PathEscape(s.name)
 }
 
-func (s kubeSecret) read(ctx context.Context) (map[string][]byte, error) {
+func (s kubeSecret) read(ctx context.Context) (map[string][]byte, string, error) {
 	raw, err := s.kube.do(ctx, http.MethodGet, s.path(), "", nil)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	var secret struct {
+		Metadata struct {
+			ResourceVersion string `json:"resourceVersion"`
+		} `json:"metadata"`
 		Data map[string][]byte `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &secret); err != nil {
-		return nil, errors.New("the Secret is not readable JSON")
+		return nil, "", errors.New("the Secret is not readable JSON")
 	}
-	return secret.Data, nil
+	if secret.Metadata.ResourceVersion == "" {
+		return nil, "", errors.New("the Secret has no resourceVersion")
+	}
+	return secret.Data, secret.Metadata.ResourceVersion, nil
 }
 
-func (s kubeSecret) write(ctx context.Context, data map[string][]byte) error {
-	patch, err := json.Marshal(map[string]any{"data": data})
+// write merge-patches the data with the resourceVersion read as a precondition: the API server
+// refuses the patch (409 Conflict) when the Secret changed since, and nothing is written.
+func (s kubeSecret) write(ctx context.Context, version string, data map[string][]byte) error {
+	if version == "" {
+		return errors.New("no resourceVersion to write against")
+	}
+	patch, err := json.Marshal(map[string]any{"metadata": map[string]string{"resourceVersion": version}, "data": data})
 	if err != nil {
 		return err
 	}

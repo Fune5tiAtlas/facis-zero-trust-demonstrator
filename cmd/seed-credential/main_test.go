@@ -8,11 +8,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -26,14 +28,32 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient/fixtureholder"
 )
 
-// memSecret stands in for the Secret, counting writes.
+// memSecret stands in for the Secret, counting writes. Its version moves with each write, and a write
+// against another version is refused as the API server refuses it (409); between, when set, changes
+// the Secret after the read, as another writer would.
 type memSecret struct {
-	data   map[string][]byte
-	writes int
+	data    map[string][]byte
+	writes  int
+	version int
+	between func(m *memSecret)
 }
 
-func (m *memSecret) read(context.Context) (map[string][]byte, error) { return m.data, nil }
-func (m *memSecret) write(_ context.Context, d map[string][]byte) error {
+func (m *memSecret) read(context.Context) (map[string][]byte, string, error) {
+	data := map[string][]byte{}
+	for k, v := range m.data {
+		data[k] = v
+	}
+	v := strconv.Itoa(m.version)
+	if m.between != nil {
+		m.between(m)
+	}
+	return data, v, nil
+}
+func (m *memSecret) write(_ context.Context, version string, d map[string][]byte) error {
+	if version != strconv.Itoa(m.version) {
+		return errors.New("409 Conflict")
+	}
+	m.version++
 	if m.data == nil {
 		m.data = map[string][]byte{}
 	}
@@ -201,15 +221,23 @@ func newP256(t *testing.T) *ecdsa.PrivateKey {
 
 // TestSeedBindsToTheWallet binds the credential to the wallet key it is given: the cnf is that key,
 // a presentation signed with it is verified by the verifier's policy, the Secret carries no holder
-// key (one left from a generated binding is removed), the credential is kept while the wallet key
-// stays and reissued once its latest version is another key.
+// key, the credential is kept while the wallet key stays and reissued once its latest version is
+// another key. A Secret that holds a generated binding's holder key is not written: the run fails
+// and the credential and the key stay as they were, until the key is removed deliberately.
 func TestSeedBindsToTheWallet(t *testing.T) {
 	iss, _ := testIssuer(t)
 	o := testOptions("https://status.zone-a.test/lists/participant.jwt")
 	o.holderTransitMount, o.holderTransitKey = "ocm/zone-a", "wallet-zone-a"
 	wallet := newP256(t)
-	store := &memSecret{data: map[string][]byte{o.holderKeyKey: []byte("left from a generated binding")}}
+	store := &memSecret{data: map[string][]byte{o.credentialKey: []byte("a generated binding's credential"),
+		o.holderKeyKey: []byte("a generated binding's holder key")}}
 	ctx, now := context.Background(), time.Now()
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now); err == nil || a != "" || store.writes != 0 ||
+		string(store.data[o.credentialKey]) != "a generated binding's credential" ||
+		string(store.data[o.holderKeyKey]) != "a generated binding's holder key" {
+		t.Fatalf("over a generated binding's holder key: %q %v, %d writes", a, err, store.writes)
+	}
+	delete(store.data, o.holderKeyKey)
 	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now); err != nil || a != "issued" {
 		t.Fatalf("seed: %q %v", a, err)
 	}
@@ -242,6 +270,12 @@ func TestSeedBindsToTheWallet(t *testing.T) {
 	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now.Add(time.Hour)); err != nil || a != "kept" || store.writes != writes {
 		t.Fatalf("same wallet key: %q %v", a, err)
 	}
+	// A holder key beside a credential that would be kept is refused all the same, and nothing is written.
+	store.data[o.holderKeyKey] = []byte("a holder key left behind")
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now.Add(time.Hour)); err == nil || a != "" || store.writes != writes {
+		t.Fatalf("a kept credential beside a holder key: %q %v, %d writes", a, err, store.writes-writes)
+	}
+	delete(store.data, o.holderKeyKey)
 	if a, err := seed(ctx, o, iss, &newP256(t).PublicKey, store, now.Add(time.Hour)); err != nil || a != "issued" {
 		t.Fatalf("the wallet key rotated: %q %v", a, err)
 	}
@@ -417,5 +451,77 @@ func TestTheWalletKeyIsReadFromTheNamedEngine(t *testing.T) {
 	}
 	if _, err := walletKey(context.Background(), o); err == nil {
 		t.Fatal("a key the engine does not hold was read")
+	}
+}
+
+// TestSeedWritesOnlyTheSecretItRead: a holder key written into the Secret between the run's read and
+// its write (another writer, a resumed install) fails the write on the version, and the run with it;
+// the key and the credential beside it stay. The next run reads the key and refuses before writing.
+func TestSeedWritesOnlyTheSecretItRead(t *testing.T) {
+	iss, _ := testIssuer(t)
+	o := testOptions("https://status.zone-a.test/lists/participant.jwt")
+	o.holderTransitMount, o.holderTransitKey = "ocm/zone-a", "wallet-zone-a"
+	wallet := newP256(t)
+	store := &memSecret{between: func(m *memSecret) {
+		m.data = map[string][]byte{o.credentialKey: []byte("written meanwhile"), o.holderKeyKey: []byte("a holder key written meanwhile")}
+		m.version++
+		m.between = nil
+	}}
+	ctx, now := context.Background(), time.Now()
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now); err == nil || a != "" || store.writes != 0 {
+		t.Fatalf("a write over a Secret changed since the read: %q %v, %d writes", a, err, store.writes)
+	}
+	if string(store.data[o.holderKeyKey]) != "a holder key written meanwhile" || string(store.data[o.credentialKey]) != "written meanwhile" {
+		t.Fatal("the Secret written meanwhile was changed")
+	}
+	if a, err := seed(ctx, o, iss, &wallet.PublicKey, store, now); err == nil || a != "" || store.writes != 0 {
+		t.Fatalf("the next run over that holder key: %q %v, %d writes", a, err, store.writes)
+	}
+}
+
+// TestKubeSecretWritesAgainstTheVersionRead: the Secret's resourceVersion is read with its data and
+// sent back in the merge patch, where the API server holds the write to it (409 when it moved); a
+// read without a resourceVersion is refused, and so is a write without one.
+func TestKubeSecretWritesAgainstTheVersionRead(t *testing.T) {
+	current := "41"
+	var patched map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = io.WriteString(w, `{"metadata":{"resourceVersion":"`+current+`"},"data":{"credential.sdjwt":"Y3JlZA=="}}`)
+		case http.MethodPatch:
+			if r.Header.Get("Content-Type") != "application/merge-patch+json" {
+				t.Errorf("content type %q", r.Header.Get("Content-Type"))
+			}
+			patched = nil
+			_ = json.NewDecoder(r.Body).Decode(&patched)
+			md, _ := patched["metadata"].(map[string]any)
+			if md["resourceVersion"] != current {
+				w.WriteHeader(http.StatusConflict)
+				return
+			}
+			_, _ = io.WriteString(w, `{}`)
+		}
+	}))
+	defer srv.Close()
+	s := kubeSecret{kube: &kubeClient{base: srv.URL, http: srv.Client()}, namespace: "ztd-m3-b", name: "seeded-credential"}
+	ctx := context.Background()
+	data, version, err := s.read(ctx)
+	if err != nil || version != "41" || string(data["credential.sdjwt"]) != "cred" {
+		t.Fatalf("read: %q %v", version, err)
+	}
+	if err := s.write(ctx, version, map[string][]byte{"credential.sdjwt": []byte("new")}); err != nil {
+		t.Fatalf("a write against the version read: %v", err)
+	}
+	current = "42"
+	if err := s.write(ctx, version, map[string][]byte{"credential.sdjwt": []byte("new")}); err == nil {
+		t.Fatal("a write against a version that moved was taken")
+	}
+	if err := s.write(ctx, "", map[string][]byte{"credential.sdjwt": []byte("new")}); err == nil {
+		t.Fatal("a write without a version was sent")
+	}
+	current = ""
+	if _, _, err := s.read(ctx); err == nil {
+		t.Fatal("a Secret without a resourceVersion was read as writable")
 	}
 }
