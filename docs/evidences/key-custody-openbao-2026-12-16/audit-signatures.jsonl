@@ -1,0 +1,4 @@
+{"time":"2026-12-16T20:42:02.446573507Z","path":"transit/sign/release-signing/sha2-256","policies":["release-signer"],"token_is_hmac":true}
+{"time":"2026-12-16T20:42:02.557641923Z","path":"transit/sign/release-signing/sha2-256","policies":["release-signer"],"token_is_hmac":true}
+{"time":"2026-12-16T20:42:02.717208507Z","path":"transit/sign/release-signing/sha2-256","policies":["release-signer"],"token_is_hmac":true}
+{"time":"2026-12-16T20:42:16.519763222Z","path":"transit/sign/release-signing","policies":["release-signer"],"token_is_hmac":true}
