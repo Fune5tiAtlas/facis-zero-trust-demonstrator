@@ -66,6 +66,15 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    of `ocm-wallet` (`-n ztd-mgmt`), `ztd-token-store` and `ztd-connector` (`-n ztd-m3-b`);
    `helm --kube-context "$CTX" -n ztd-m3-b get values ztd-token-store -o yaml`;
    `kubectl --context "$CTX" -n ztd-m3-b get configmap ztd-token-store-acquisition ztd-connector-verification -o yaml`.
+   What steps 3 to 7 create may already be there: `helm --kube-context "$CTX" -n ztd-mgmt history` of
+   `verification-postgres`, `ztd-status-list`, `ztd-verification-service` and `ztd-seed-credential`
+   (a release not found is recorded as absent);
+   `kubectl --context "$CTX" -n ztd-mgmt get pvc/ztd-postgres secret/verification-postgres-init secret/verification-service-database --ignore-not-found -o name`,
+   `kubectl --context "$CTX" -n ztd-m3-b get secret/seeded-credential --ignore-not-found -o name` and
+   `kubectl --context "$CTX" -n ztd-mgmt get configmap verification-service-trust --ignore-not-found -o yaml`
+   (step 4 replaces it);
+   in the zone file, the values of `statusList.install`, `verificationService.install` and
+   `seedCredential.install`.
    The store's OpenBao policy is recorded by the recovery tool in step 2 (no token on the zone may
    read it otherwise).
 2. The OpenBao objects above: the recovery tool's `plan`, reviewed, then
@@ -124,13 +133,20 @@ address is the one the DNS record names):
    `helm --kube-context "$CTX" -n ztd-m3-b rollback ztd-token-store <revision of step 1> --wait`. An
    older build runs on the schema the new one migrated (migrations only add).
 2. The connector: `ztd-connector-verification` restored from step 1 in the same way, a restart.
-3. `helm uninstall` of `ztd-seed-credential`, `ztd-verification-service`, `ztd-status-list` and
-   `verification-postgres` (`-n ztd-mgmt`). Left behind and deleted by hand: the Secret
-   `ztd-m3-b/seeded-credential` (kept by the chart); the hook objects, which an uninstall does not
-   remove (the Job `ztd-seed-credential-seed`, the ServiceAccount `status-list-init` and the
-   AuthorizationPolicy `allow-status-list-init-to-openbao`); the database's claim (kept by the
-   chart) and the Secrets `verification-postgres-init` and `verification-service-database`; the
-   ConfigMap `verification-service-trust`.
+3. The four releases of `ztd-mgmt` (`ztd-seed-credential`, `ztd-verification-service`,
+   `ztd-status-list`, `verification-postgres`), each to its state in step 1: one that was there,
+   `helm --kube-context "$CTX" -n ztd-mgmt rollback <release> <revision of step 1> --wait`; one that
+   was absent, `helm uninstall`. Then the objects an uninstall leaves, deleted by hand only when step 1
+   recorded them absent: the Secret `ztd-m3-b/seeded-credential` (kept by the chart); the database's
+   claim `ztd-postgres` (kept by the chart) and the Secrets `verification-postgres-init` and
+   `verification-service-database`; the hook objects of a release that was absent (the Job
+   `ztd-seed-credential-seed`, the ServiceAccount `status-list-init` and the AuthorizationPolicy
+   `allow-status-list-init-to-openbao`). What step 1 found is kept: the database's data and the
+   passwords stay with the release they belong to. The ConfigMap `verification-service-trust`: deleted
+   when step 1 recorded none, else restored from its recorded YAML as in step 1 of the back-out. In
+   the zone file, the three install flags go back to their values of step 1. The Secrets
+   `status-list-openbao` and `seed-credential-openbao`, which step 3 keeps, are step 2's: step 5 takes
+   them away.
 4. The wallet: `helm --kube-context "$CTX" -n ztd-mgmt rollback ocm-wallet <revision of step 1> --wait`.
 5. OpenBao: the recovery tool's `run --approved-zone-b-recovery --wstack-back-out --install-state
    <the residual-state file of step 2>`, with a new reviewed plan. It closes the role

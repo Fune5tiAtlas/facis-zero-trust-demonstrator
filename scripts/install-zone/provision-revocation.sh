@@ -148,16 +148,19 @@ databases)
   release ztd-postgres "$data" "$values/ztd-postgres.yaml"
   ;;
 secrets)
-  # A token file only for a Secret this run creates: an existing Secret is kept, and its file not read.
-  k -n "$mgmt" get secret status-list-openbao >/dev/null 2>&1 || need_file STATUS_LIST_TOKEN_FILE
-  k -n "$mgmt" get secret seed-credential-openbao >/dev/null 2>&1 || need_file SEED_TOKEN_FILE
-  secret "$mgmt" status-list-openbao --from-file=openbao-token="$STATUS_LIST_TOKEN_FILE"
-  secret "$mgmt" seed-credential-openbao --from-file=openbao-token="$SEED_TOKEN_FILE"
+  # A token file only for a Secret this run creates: an existing Secret is kept, and its variable not
+  # read (it may be unset).
+  token_secret() { # token_secret NAME VARIABLE
+    if k -n "$mgmt" get secret "$1" >/dev/null 2>&1; then say "keep   secret $mgmt/$1 (exists)"; return 0; fi
+    need_file "$2"
+    secret "$mgmt" "$1" --from-file=openbao-token="${!2}"
+  }
+  token_secret status-list-openbao STATUS_LIST_TOKEN_FILE
+  token_secret seed-credential-openbao SEED_TOKEN_FILE
   if [ "$(zval verificationService.values.openbao.auth.method 2>/dev/null || echo token)" = kubernetes ]; then
     say "skip   secret $mgmt/verification-service-openbao (the verifier logs in with Kubernetes auth)"
   else
-    need_file VERIFIER_TOKEN_FILE
-    secret "$mgmt" verification-service-openbao --from-file=openbao-token="$VERIFIER_TOKEN_FILE"
+    token_secret verification-service-openbao VERIFIER_TOKEN_FILE
   fi
   if [ "$hooks" = no ]; then say "skip   secrets scenario-hooks-bearer, scenario-hooks-tls in $data (the zone file declares no scenario-hook runner)"; exit 0; fi
   hex 32 > "$work/bearer"

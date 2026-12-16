@@ -182,12 +182,13 @@ if ! provision "$zone_b" "$values_b" trust-outcome "$work/pb-out" && grep -q 'de
 else
   echo "FAIL  zone B's trust-outcome was not refused: $(tail -2 "$work/pb-out")"; failures=$((failures + 1))
 fi
-if STUB_SECRETS="status-list-openbao seed-credential-openbao" STATUS_LIST_TOKEN_FILE='' SEED_TOKEN_FILE='' \
+# The two token variables unset, not empty: the script runs with set -u.
+if env -u STATUS_LIST_TOKEN_FILE -u SEED_TOKEN_FILE STUB_SECRETS="status-list-openbao seed-credential-openbao" \
      STUB_LOG="$work/pb-keep.calls" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$zone_b" PROVISION_VALUES_DIR="$values_b" \
      "$root/scripts/install-zone/provision-revocation.sh" secrets > "$work/pb-keep" 2>&1 \
    && grep -q '^PLAN keep   secret ztd-mgmt/status-list-openbao (exists)' "$work/pb-keep" \
    && grep -q '^PLAN keep   secret ztd-mgmt/seed-credential-openbao (exists)' "$work/pb-keep"; then
-  echo "ok    zone B's secrets phase keeps the two token Secrets the administrator wrote, without their files"
+  echo "ok    zone B's secrets phase keeps the two token Secrets the recovery tool wrote, with their file variables unset"
 else
   echo "FAIL  zone B's secrets phase with both Secrets present: $(tail -2 "$work/pb-keep" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
