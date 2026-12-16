@@ -40,6 +40,7 @@ clear is found ([log-audit-wider.txt](log-audit-wider.txt)).
 | Environment `release`: the refs it admits | `main`, `candidate/*`, `fixtures/*` and tags `v*`, as [required](../../ci-cd.md#release-tags-and-the-release-environment) | the same |
 | Rule on the tags `v*` | **none** | **none** |
 | Rule on the branches `candidate/*` and `fixtures/*`, or a reviewer on `release` | **none** | **none** |
+| The registries' robot accounts, on the environments whose jobs use them | not readable without an administrator | **all six secrets are on the repository** |
 | Variables that say where a secret is sent, on the environment `release` | not readable without an administrator | **`POLICY_REGISTRY` is on the repository** |
 | Environment `admission-evidence` | **does not exist** | **does not exist** |
 
@@ -48,12 +49,17 @@ environment `release` admits such a tag, so the run it starts reaches the job th
 key. The same holds for a branch `candidate/*` or `fixtures/*`: the environment admits both, no rule
 says who may push them, and the environment has no reviewer. A run uses the workflow files of its own
 branch, so whoever pushes one also decides what the job does with the key. Reaching that job should be
-left to the release maintainers, and today it is not.
+left to the release maintainers, and today it is not. Upstream that environment holds no signing key yet:
+the last run there that needed it, on 14 December, stopped with `COSIGN_INTERIM_KEY is not set in the
+release environment`. The rules have to be there before the client's key is.
 
-`POLICY_REGISTRY` names the registry that receives the admission policy package, and with it the robot
-account's password. Anyone who can write to the repository may change a repository variable, so anyone
-can have the next run of `policy-publish.yml` offer that password to a host of their own. On the
-environment `release` only the repository's owner could change it.
+In the release repository the signing key is in the environment `release`, but the users and passwords of
+the registries' robot accounts (`HARBOR_PUSH_*`, `HARBOR_READ_*`, `POLICY_REGISTRY_*`) are secrets of the
+repository. A workflow on any branch can read those, without passing the environment, so every account
+that can write can use them; there are four. The variable `POLICY_REGISTRY`, which says where the robot's
+password is sent, is on the repository too, and the same accounts can change it. Both belong in the
+environment, together: moving the variable alone leaves the password readable. Only the names and dates of
+the secrets were read, at 22:12 UTC; GitHub shows nobody their values.
 
 `admission-evidence.yml` names an environment that does not exist. Until an administrator creates it
 with its reviewers, the job has no kubeconfig and stops with a notice. GitHub creates a missing
@@ -81,7 +87,8 @@ since. The rule upstream is the one that counts for the delivery.
 
 1. **The rules on the tags and on the branches that reach the key, and the environment
    `admission-evidence`**, in the repository the release is published from. Only an administrator can
-   create them, and only an administrator can move `POLICY_REGISTRY` to the environment `release`.
+   create them, and only an administrator can move the robot accounts' secrets and `POLICY_REGISTRY` to
+   the environment `release`.
 2. **A refusal that only the missing review explains.** None of the 19 pull requests had all six
    required checks green (counted at 21:58 UTC, the last column of the table), so the checks alone would
    also have blocked them.
