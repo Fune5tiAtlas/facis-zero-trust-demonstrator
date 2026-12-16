@@ -15,12 +15,18 @@ The row stays `pending`: see [What is missing](#what-is-missing).
 | A run holds only the permissions it needs | All 24 workflows declare their permissions, none of them with a write scope at the top, and none uses `write-all`. Nine jobs, in eight workflows, hold a named write scope | [workflows.tsv](workflows.tsv) |
 | No secret in a log | The run that built `v0.1.0-rc.5` scanned the logs of its two jobs that hold the signing key, 550 020 bytes, for five shapes of key material: no hit. The baseline's canary, a secret printed on purpose, was masked | [log-audit.txt](log-audit.txt) |
 | Artefacts are signed before use | `v0.1.0-rc.5` as published: the manifest, the repository SBOM and 28 images verify against the interim key, and a set with one byte added is refused | [record of 11 December](../release-verified-2026-12-11/README.md) |
-| Every run is logged | GitHub keeps the runs and serves them publicly: 5256 upstream and 324 in the release repository at this reading | the Actions page of each repository |
+| Every run is logged | GitHub records every run and lists them publicly: 5256 upstream and 324 in the release repository at this reading | the Actions page of each repository |
 | `main` takes nothing without a review | The upstream rule has been active since 2026-11-30 14:43 UTC. `main` has received 21 commits since then: each is the merge of a pull request that someone other than its author had approved at the commit that was merged, and no author merged their own | [settings-upstream.json](settings-upstream.json), [merges.tsv](merges.tsv) |
 | A merge without the review is refused | All 19 open pull requests lack the review, and GitHub reports every one as `BLOCKED` | [open-pull-requests.tsv](open-pull-requests.tsv) |
 
 The log audit looks for known shapes. It says that none of them is in those logs, not that no secret
 of any other form could be.
+
+At `f473707a` two workflows that sign, `policy-publish.yml` and `tsa-policy.yml`, did not run that audit.
+They do since `c50aad82`, and neither has been run since
+([what the rehearsal found](../client-key-rehearsal-2026-12-16/README.md#what-it-found)).
+The log of the one run that has published the policy package, on 15 December, was searched by hand with
+the audit's own patterns: 25 706 bytes, no hit.
 
 ## The tags and the two environments
 

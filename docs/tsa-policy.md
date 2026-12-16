@@ -85,7 +85,8 @@ A bundle is the TSA's own import format, so the TSA imports it unchanged: a zip 
 signature over the SHA-256 of `policy_bundle.zip`. It is pushed as an OCI artefact with one layer of
 type `application/vnd.facis.tsa.bundle.v1+zip`, and the artefact is signed with cosign. Both
 signatures use the repository's signing profile and key ([CI/CD](ci-cd.md#image-signing)): cosign,
-key-based, no transparency log, today the interim key `docs/contracts/keys/interim-cosign.pub`.
+key-based, no transparency log, today the interim key `docs/contracts/keys/interim-cosign.pub`. The
+workflow signs with the key `SIGNING_KEY_SOURCE` selects ([Key source](ci-cd.md#key-source)).
 
 ### Publishing
 

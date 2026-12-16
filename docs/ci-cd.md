@@ -20,7 +20,7 @@ and is declared as such in [Specification changes](specifications.md#readings-an
 | `.github/workflows/docs.yml` | push to `main` affecting `docs/`, manual | Builds the MkDocs site and publishes it to the `gh-pages` branch |
 | `.github/workflows/workflow-hygiene.yml` | every pull request, manual | Fails the pull request when an action is not pinned to a commit or a token scope is too wide |
 | `.github/workflows/ci.yml` | every pull request, push to `main`, published release, manual | Go lint and tests, image build with the Linux assertion and a Trivy scan, chart lint and dry-run render, the release set check, the admission catalogue and the admission reconciler each on a kind cluster (see [Admission reconciler](#admission-reconciler)), the policy package against a local registry (see [Policy package](#policy-package)), the pipeline's own refusals made to happen (see [Pipeline gates](#pipeline-gates)); on a release published by hand, the chart gate once more and the chart packaging and publication (see [Chart release](#chart-release)) |
-| `.github/workflows/policy-publish.yml` | push to `main` touching the admission catalogue, manual | Packages the admission policy catalogue as one OCI artefact, pushes it to the policy registry, signs it by digest with the interim key and verifies the signature (see [Policy package](#policy-package)) |
+| `.github/workflows/policy-publish.yml` | push to `main` touching the admission catalogue, manual | Packages the admission policy catalogue as one OCI artefact, pushes it to the policy registry, signs it by digest with the selected key and verifies the signature (see [Policy package](#policy-package)) |
 | `.github/workflows/release.yml` | manual, push to a `candidate/**` branch, push of a tag `v*` | Release candidate: the chart gate (see [Chart gate](#chart-gate)), then builds, pushes, signs and attests every image by digest and verifies each one (see [Image signing](#image-signing)), and, with a metadata key source set, signs each zone's attestation reference metadata before any image is built (see [Key source](#key-source)); beside it the secrets baseline (see [Secrets](secrets.md#the-baseline-proof-tdr-bdd-08)). On a tag, the release: the charts packaged at the tag's version, the repository SBOM signed, the BDD suite run, and the GitHub release created with every artefact and the notes that list each one with its digest (see [Release](#release)) |
 | `.github/workflows/deploy-ionos.yml` | a successful run of `release.yml` for a tag `v*`, manual with a release tag | Verifies the release manifest and the ORCE image signature against the committed key, deploys the ORCE chart from the release to the IONOS cluster with `helm upgrade --install --rollback-on-failure` and the namespaced deployer of the environment `ionos` (deployment branch `main` only, no required reviewers), then checks the rollout, the running digest and HTTPS on the host; off until `IONOS_DEPLOY_ENABLED` is `true` (see [IONOS](environments/ionos.md#deploying-from-the-pipeline)) |
 | `.github/workflows/signing-environment-audit.yml` | manual only | Proves that the `release` environment refuses a run from a ref outside its allowlist and records the verdict (see [Signing environment audit](#signing-environment-audit)) |
@@ -262,8 +262,8 @@ the same commit publishes the same digest and the registry can be compared with 
 `application/vnd.oci.image.layer.v1.tar+gzip` — the one shape Argo CD reads from an `oci://` source,
 so the consumer needs no unpacking of its own — with the version, the commit and the source
 repository as manifest annotations, signs the manifest by digest with the profile of
-[Image signing](#image-signing) (interim key, no transparency log) and verifies the signature against
-the committed public key, and moves the channel tag `main` to the signed digest: the tag a zone's
+[Image signing](#image-signing) (the selected key, no transparency log) and verifies the signature
+against that key's committed public key, and moves the channel tag `main` to the signed digest: the tag a zone's
 puller follows, since version tags have no order a consumer could pick the newest by. The last line
 it prints is the digest reference, the one thing a consumer pins: a tag can be moved to other
 content, a digest cannot, and the puller verifies what the tag points at, never the tag. The
@@ -424,13 +424,13 @@ its SBOM, but no image is built for it and no notes list it.
 ## Signing configuration
 
 Every job that holds signing key material uses the protected `release` environment: the
-candidate and release jobs of `release.yml`, the job of `sbom.yml` and the job of
-`admission-fixtures.yml`. Each part below is off until the input named for it exists; until then
+candidate and release jobs of `release.yml`, and the jobs of `sbom.yml`, `admission-fixtures.yml`,
+`policy-publish.yml` and, for a TSA bundle, `tsa-policy.yml`. Each part below is off until the input named for it exists; until then
 the workflows behave as they did with the interim key on GitHub's hosted runner.
 
 ### Signing runner
 
-The three signing workflows run their signing job on the runner the repository variable
+The signing workflows run their signing job on the runner the repository variable
 `SIGNING_RUNNER` names: a JSON array of runner labels, for example
 `["self-hosted","ztd-signing"]`. A first job, `Signing runner`, checks the value with
 `scripts/supplychain/runner-labels.sh` and hands it to `runs-on` through `fromJSON`; a value that
@@ -524,6 +524,36 @@ Activation, per source: commit the source's public key under `docs/contracts/key
 committed public key is the only verification key of the source: the release manifest and notes,
 `sbom.yml` and the did:web anchor all read it from there. `scripts/supplychain/keys_test.sh` holds the
 selection, the key check and the SBOM key set to their refusals.
+
+### Moving to the client's runner and key
+
+The order in which the interim key and GitHub's hosted runner are replaced, so that no zone meets an
+image it does not trust yet. Steps 1 to 4 and 9 need an administrator of the repository. The chain
+was rehearsed with a key made for the run in the place of the client's
+([record of 16 December 2026](evidences/client-key-rehearsal-2026-12-16/README.md)); no run has used
+the client's runner or key.
+
+| Step | What is done | It holds when |
+|---|---|---|
+| 1 | The tag ruleset and the environment `release` as in [Release tags and the release environment](#release-tags-and-the-release-environment) | `signing-environment-audit.yml`, started from `main`, ends with `refused`. It needs neither the runner nor the key |
+| 2 | Register a linux/amd64 runner with the tools of [Signing runner](#signing-runner), then set `SIGNING_RUNNER` | the job `Signing runner` prints the labels, and the next signing job starts on that runner |
+| 3 | Commit the client's public key as `docs/contracts/keys/client-cosign.pub`, by pull request. It must be an ECDSA P-256 key, the type cosign generates: admission refuses to load any other | the pull request is merged |
+| 4 | Add `COSIGN_CLIENT_KEY` and `COSIGN_CLIENT_PASSWORD` to the environment `release` | nothing uses them yet |
+| 5 | In each zone, trust both public keys, one PEM block after the other, in `admissionProvider.trust.publicKeys` and in the policy puller's `trust.publicKeys` | the running images, signed with the interim key, are still admitted |
+| 6 | Set `SIGNING_KEY_SOURCE` to `client`, and run `release.yml` on a candidate | `Check the signing key` names `client-cosign.pub`, every image verifies, and `Signing log audit` is clean |
+| 7 | Publish the admission fixtures and the policy package, then cut a release | the release carries the manifest, the SBOMs and their signatures, and its `did.json` carries the client's key ([Trust anchor](#trust-anchor-didweb)) |
+| 8 | Publish the TSA bundle again and change `trustRoot` and the bundle's reference in one pull request: the TSA trusts one key only. The chart gate compares the default with the interim key, so it changes in that pull request too | the TSA loads the new bundle |
+| 9 | Once every workload runs an image of that release, take the interim key out of the zones and delete its secrets | an image signed with the interim key is refused |
+
+Keep `docs/contracts/keys/interim-cosign.pub`: the releases it signed are still verified against it.
+
+What each criterion is then shown with:
+
+| Row | Shown by |
+|---|---|
+| ZT-10 | the run of step 6 or 7 on the client's runner, its `signing-log-audit`, and the `env-audit.json` of step 1 |
+| ZT-38 | the signatures of step 7, checked from another machine as in [Release SBOM](#release-sbom) and with `scripts/supplychain/verify-release.sh`; admission of a signed image and refusal of an unsigned one, with the fixtures of step 7 ([Admission evidence](#admission-evidence)) |
+| ZT-54 | `sbom.json`, `sbom.json.sig` and the public key, published with the release; the same check on a copy with one byte added, which must be refused |
 
 ### Trust anchor (did:web)
 
