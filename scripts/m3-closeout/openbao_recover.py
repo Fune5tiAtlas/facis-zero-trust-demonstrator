@@ -52,16 +52,31 @@ LISTENER_OPTION = 'disable_unauthed_generate_root_endpoints'
 # The two signing keys; a key that exists is used only with exactly these properties.
 WSTACK_KEYS = ('demonstrator-issuer', 'verification-service-outcome')
 WSTACK_KEY_SPEC = {'type': 'ecdsa-p256', 'exportable': False, 'allow_plaintext_backup': False}
-# Two periodic orphan tokens without the default policy, one per service, each in its Secret of
-# ztd-mgmt under the key the charts read.
+# Two orphan tokens without the default policy and not renewable, one per service, each in its Secret
+# of ztd-mgmt under the key the charts read.
 WSTACK_TOKENS = {'status-list': ('ztd-status-list', 'status-list-openbao'),
     'seed-credential': ('ztd-seed-credential', 'seed-credential-openbao')}
 WSTACK_SECRET_KEY = 'openbao-token'
+# Each install's Secrets carry its random ID, recorded before its first write: what proves a Secret
+# is that install's when its UID was not recorded, without a token that may be revoked by then.
+WSTACK_INSTALL_ANNOTATION = 'ztd.facis.io/wstack-install'
+# Not renewable: each lapses this long after the install, and a back-out and a new install issue new
+# ones. A system or mount maximum below it is applied without an error, so the grant is checked, to
+# the minute.
+WSTACK_TOKEN_TTL = '768h'
+WSTACK_TOKEN_TTL_SECONDS = 768 * 3600
+
+
+def granted_in_full(seconds):
+    return isinstance(seconds, int) and WSTACK_TOKEN_TTL_SECONDS - 60 <= seconds <= WSTACK_TOKEN_TTL_SECONDS
 # The verification service logs in with its own ServiceAccount, as on zone A.
 WSTACK_ROLE = 'ztd-verification-service'
 WSTACK_ROLE_SPEC = {'bound_service_account_names': ['verification-service'],
     'bound_service_account_namespaces': [WALLET_NAMESPACE], 'audience': KUBE_AUDIENCE,
     'token_policies': [WSTACK_ROLE], 'token_ttl': KUBE_TTL_SECONDS, 'token_max_ttl': KUBE_TTL_SECONDS}
+# A role is as reviewed only with no namespace selector beside its values: a selector admits a
+# ServiceAccount of the same name in every namespace it matches.
+NAMESPACE_SELECTOR = 'bound_service_account_namespace_selector'
 WSTACK_POLICY_FILES = {'ztd-status-list': 'openbao-status-list.hcl',
     'ztd-seed-credential': 'openbao-seed-credential.hcl', WSTACK_ROLE: 'openbao-verification-service.hcl'}
 # The store's policy is replaced while the presentation is installed: the reviewed M3 text plus read
@@ -140,7 +155,22 @@ def back_out_problem(state):
     if (not isinstance(state.get('storePolicyInstalledSHA256'), str) or not isinstance(hashes, dict)
             or set(hashes) != set(WSTACK_POLICY_FILES) or not all(isinstance(v, str) for v in hashes.values())):
         return "the install state lacks the hashes of the texts a W-Stack install wrote"
+    install = state.get('wstackInstallId')
+    if not isinstance(install, str) or len(install) != 32:
+        return "the install state lacks the install's ID"
+    # What an install recorded of its Secrets and tokens; a failed install whose cleanup failed too has
+    # recorded only those it was answered for.
+    uids, accessors = state.get('wstackSecretUIDs'), state.get('tokenAccessors')
+    if (not isinstance(uids, dict) or not set(uids) <= {secret for _, secret in WSTACK_TOKENS.values()}
+            or not all(isinstance(v, str) and v for v in uids.values()) or not isinstance(accessors, dict)
+            or not all(isinstance(accessors[role], str) and accessors[role] for role in WSTACK_TOKENS if role in accessors)):
+        return "the install state's records of the Secrets' UIDs or the tokens' accessors are malformed"
     return None
+
+
+def owned(info, uid, install):
+    """Whether a Secret, as read, is an install's: the UID it recorded for it, or its ID."""
+    return bool(uid) and info['uid'] == uid or info['install'] == install
 
 
 def wstack_capabilities():
@@ -156,6 +186,7 @@ def wstack_capabilities():
         'ztd-status-list': ({'transit/keys/' + issuer: {'read'}, 'transit/sign/' + issuer: {'update'},
             'secret/data/' + WSTACK_LIST_STATE: {'create', 'read', 'update'}},
             denied + ['transit/sign/' + outcome, wallet, wallet_sign, 'secret/metadata/' + WSTACK_LIST_STATE,
+                'secret/data/status-list/other',
                 'secret/data/' + PREFIX + '/probe', 'auth/token/lookup-self', 'auth/token/renew-self']),
         'ztd-seed-credential': ({'transit/keys/' + issuer: {'read'}, 'transit/sign/' + issuer: {'update'},
             wallet: {'read'}},
@@ -280,6 +311,13 @@ def kube_role(role):
         'token_max_ttl': KUBE_TTL_SECONDS}
 
 
+def role_as_reviewed(body, spec):
+    """A Kubernetes auth role read back holds the reviewed values (who may log in, with which policies and
+    ttl) and no namespace selector; its other token settings are not compared."""
+    data = (body or {}).get('data') or {}
+    return all(data.get(k) == v for k, v in spec.items()) and not data.get(NAMESPACE_SELECTOR)
+
+
 class Provision:
     def __init__(self, api, share, private, record, tokens_only=False, kube_auth=False, wallet=False,
                  store=None, unstore=None, check_stored=None, wstack=False, back_out=None, secrets=None,
@@ -293,9 +331,10 @@ class Provision:
         self.wallet, self.store, self.unstore, self.check_stored = wallet, store, unstore, check_stored
         self.wallet_token = None
         # wstack: the W-Stack presentation's objects; back_out: the state an install of them recorded,
-        # to take them away again. secrets puts a token in its Secret (create), takes it away (remove,
-        # only while it holds that token), reads one (held) and checks them all (check); the tokens
-        # are never written to a file or a record.
+        # to take them away again. secrets puts a token in its Secret, annotated with the install's ID,
+        # and returns its UID (create), reads a Secret's UID, install ID and resourceVersion (read),
+        # deletes one under the UID and resourceVersion that were checked (delete), and checks that
+        # each holds its token (check). The tokens are never written to a file or a record.
         self.wstack, self.back_out_state, self.secrets = wstack, back_out, secrets
         # check_logins: the real logins, run before the install counts as a success.
         self.check_logins = check_logins
@@ -303,8 +342,11 @@ class Provision:
         self.tokens_attempted = False
         self.wstack_tokens = {}
         self.wstack_keys = []
-        self.keys_exposed = False
+        # The keys something outside the run may have signed with: kept if the run fails.
+        self.exposed_keys = []
         self.wstack_keys_kept = []
+        self.verifier_role_attempted = False
+        self.wstack_secret_uids = {}
         self.secrets_attempted = []
         self.store_policy_before = None
         self.store_policy_replaced = False
@@ -330,8 +372,8 @@ class Provision:
             'kubernetesAuthEnabled': self.auth_enabled, 'kubernetesRoles': self.roles_written,
             'createdMounts': self.created_mounts, 'walletSecretStored': self.stored,
             'walletSecretStoreAttempted': self.store_attempted,
-            'wstackCreatedKeys': self.wstack_keys, 'wstackKeysExposed': self.keys_exposed,
-            'wstackSecretsAttempted': self.secrets_attempted,
+            'wstackCreatedKeys': self.wstack_keys, 'wstackExposedKeys': self.exposed_keys,
+            'wstackSecretsAttempted': self.secrets_attempted, 'wstackSecretUIDs': self.wstack_secret_uids,
             'storePolicyBefore': self.store_policy_before, 'storePolicyReplaced': self.store_policy_replaced,
             **(self.install_record or {}),
         }, indent=2) + '\n')
@@ -558,7 +600,7 @@ class Provision:
         # The new text reaches whoever can log in with the store's role: it must be the reviewed one,
         # and no other role may name a policy this run writes or widens.
         status, body = self.api.call('GET', 'auth/kubernetes/role/' + STORE_POLICY, token=self.root, accepted=(200, 404))
-        if status != 200 or any((body.get('data') or {}).get(k) != v for k, v in kube_role('token-store').items()):
+        if status != 200 or not role_as_reviewed(body, kube_role('token-store')):
             raise RuntimeError("the store's Kubernetes auth role is missing or differs from the reviewed one: "
                 + STORE_POLICY)
         named = set(WSTACK_POLICY_FILES) | {STORE_POLICY}
@@ -575,13 +617,17 @@ class Provision:
             raise RuntimeError("the wallet's key is missing or not one the store's holder accepts: "
                 + WALLET_MOUNTS[0] + '/keys/' + WALLET_KEY)
         # The new text reaches every live token of the store's policy: only logins through the store's
-        # own role may hold one. A file token of the default or tokens-only mode would gain the
-        # wallet's signature (revoke it with revoke-self, or let it lapse).
+        # own role, by its ServiceAccount in its namespace, may hold one. A file token of the default
+        # or tokens-only mode would gain the wallet's signature (revoke it with revoke-self, or let it
+        # lapse).
+        own = {'role': STORE_POLICY, 'service_account_name': KUBE_ACCOUNTS['token-store'],
+            'service_account_namespace': KUBE_NAMESPACE}
         held = self.live_tokens(lambda data: STORE_POLICY in (data.get('policies') or [])
-            and (data.get('path') != 'auth/kubernetes/login' or (data.get('meta') or {}).get('role') != STORE_POLICY))
+            and (data.get('path') != 'auth/kubernetes/login'
+                 or any((data.get('meta') or {}).get(k) != v for k, v in own.items())))
         if held:
-            raise RuntimeError("a token of the store's policy other than a login of its role is live; "
-                "refusing to give it the wallet's key: " + str(len(held)) + ' token(s)')
+            raise RuntimeError("a token of the store's policy other than a login of its role by its own "
+                "ServiceAccount is live; refusing to give it the wallet's key: " + str(len(held)) + ' token(s)')
         # A token can be issued for a policy that does not exist yet: a token that names one of the
         # three would gain its rights when this run writes it.
         if self.live_tokens(lambda data: set(WSTACK_POLICY_FILES) & set(data.get('policies') or ())):
@@ -597,7 +643,7 @@ class Provision:
                 raise RuntimeError('an existing key differs from the reviewed properties: ' + key)
         # What the back-out needs, recorded before the first write: the text the store's policy has
         # now (put back as it was) and the texts this run writes.
-        self.install_record = {'storePolicyBefore': before,
+        self.install_record = {'wstackInstallId': secrets.token_hex(16), 'storePolicyBefore': before,
             'storePolicyInstalledSHA256': hashlib.sha256(texts['store'].encode()).hexdigest(),
             'policySHA256': {name: hashlib.sha256(texts[name].encode()).hexdigest() for name in WSTACK_POLICY_FILES}}
         self.store_policy_before = before
@@ -606,6 +652,10 @@ class Provision:
             self.written(self.wstack_keys, key, 'POST', 'transit/keys/' + key, WSTACK_KEY_SPEC)
         for name in WSTACK_POLICY_FILES:
             self.written(self.policies, name, 'PUT', 'sys/policies/acl/' + name, {'policy': texts[name]})
+        # Once the verifier's role may exist, its ServiceAccount (if it is there) can log in and sign
+        # with the outcome key: from the write's attempt on, that key stays if the run fails.
+        self.expose(WSTACK_KEYS[1])
+        self.verifier_role_attempted = True
         self.written(self.roles_written, WSTACK_ROLE, 'POST', 'auth/kubernetes/role/' + WSTACK_ROLE, WSTACK_ROLE_SPEC)
         self.store_policy_replaced = True
         self.checkpoint()
@@ -614,26 +664,43 @@ class Provision:
         self.checkpoint()
         for role, (policy, _) in WSTACK_TOKENS.items():
             _, response = self.api.call('POST', 'auth/token/create-orphan', {'policies': [policy],
-                'period': WALLET_PERIOD, 'display_name': policy, 'no_default_policy': True}, self.root)
+                'ttl': WSTACK_TOKEN_TTL, 'renewable': False, 'display_name': policy, 'no_default_policy': True},
+                self.root)
             auth = response['auth']
             self.wstack_tokens[role], self.accessors[role] = auth['client_token'], auth['accessor']
             self.checkpoint()
+            if not granted_in_full(auth.get('lease_duration')) or auth.get('renewable') is not False:
+                raise RuntimeError('the token was not granted the reviewed lifetime, or is renewable: ' + policy)
         # Before the attempt counts as a success: a failure from here on still undoes everything.
         self.verify_wstack_objects()
         self.verify_wstack()
         if self.check_logins:
             self.check_logins()
-        # The Secrets last: once one was written a service may have read its token and signed with a
-        # key, so a failure from here on keeps the keys this run made (the rest is still undone).
-        self.keys_exposed = True
+        # The Secrets last: once one may have been written a service may have read its token and signed
+        # with a key, so a failure from here on keeps the keys this run made (the rest is still undone).
+        for key in WSTACK_KEYS:
+            self.expose(key)
         for role, (_, secret) in WSTACK_TOKENS.items():
             self.secrets_attempted.append(secret)
             self.checkpoint()
-            self.secrets.create(secret, self.wstack_tokens[role])
+            self.wstack_secret_uids[secret] = self.secrets.create(secret, self.wstack_tokens[role],
+                self.install_record['wstackInstallId'])
+            self.checkpoint()
         self.secrets.check({secret: self.wstack_tokens[role] for role, (_, secret) in WSTACK_TOKENS.items()})
         self.record.event('wstack-presentation-objects-created', createdKeys=list(self.wstack_keys), keptKeys=kept,
             policies=list(WSTACK_POLICY_FILES), role=WSTACK_ROLE, replacedPolicy=STORE_POLICY,
-            secrets=[WALLET_NAMESPACE + '/' + secret for _, secret in WSTACK_TOKENS.values()], period=WALLET_PERIOD)
+            secrets=[WALLET_NAMESPACE + '/' + secret for _, secret in WSTACK_TOKENS.values()], ttl=WSTACK_TOKEN_TTL,
+            renewable=False)
+
+    def expose(self, key):
+        if key not in self.exposed_keys:
+            self.exposed_keys.append(key)
+            self.checkpoint()
+
+    def verifier_logins(self):
+        """The live logins the verifier's role let in."""
+        return self.live_tokens(lambda data: data.get('path') == 'auth/kubernetes/login'
+            and (data.get('meta') or {}).get('role') == WSTACK_ROLE)
 
     def probe_capabilities(self, policy, allowed, denied, accessor=None):
         """What a token of the policy may do, read by the administrator: the token's own when given,
@@ -674,15 +741,16 @@ class Provision:
             if body.get('data', body).get('policy') != texts['store' if name == STORE_POLICY else name]:
                 raise RuntimeError('stored policy differs from the reviewed text: ' + name)
         _, body = self.api.call('GET', 'auth/kubernetes/role/' + WSTACK_ROLE, token=self.root)
-        if any(body['data'].get(k) != v for k, v in WSTACK_ROLE_SPEC.items()):
+        if not role_as_reviewed(body, WSTACK_ROLE_SPEC):
             raise RuntimeError('Kubernetes auth role differs: ' + WSTACK_ROLE)
         for role, (policy, _) in WSTACK_TOKENS.items():
             _, lookup = self.api.call('POST', 'auth/token/lookup-accessor', {'accessor': self.accessors[role]}, self.root)
             data = lookup['data']
             if data.get('policies') != [policy] or not data.get('orphan'):
                 raise RuntimeError('unexpected token policy or parent: ' + policy)
-            if data.get('period') != WALLET_PERIOD_SECONDS or not data.get('renewable') or data.get('explicit_max_ttl'):
-                raise RuntimeError('unexpected token period, renewability or maximum lifetime: ' + policy)
+            if (data.get('period') or data.get('renewable') is not False or data.get('explicit_max_ttl')
+                    or not granted_in_full(data.get('creation_ttl'))):
+                raise RuntimeError('unexpected token lifetime, period or renewability: ' + policy)
         by_policy = {policy: self.accessors[role] for role, (policy, _) in WSTACK_TOKENS.items()}
         paths = sum(self.probe_capabilities(policy, allowed, denied, by_policy.get(policy))
             for policy, (allowed, denied) in wstack_capabilities().items())
@@ -718,9 +786,10 @@ class Provision:
         self.record.event('wstack-tokens-sign-and-are-refused-outside-their-policies')
 
     def wstack_back_out(self):
-        # What an install made, taken away again: the store's policy back to the text the install
-        # recorded, every token of the mode's two policies revoked and the Secrets that hold one
-        # removed, the role and the three policies deleted. The two keys and the list's state stay
+        # What one install made, taken away again, tied to it by the Secrets' UIDs and the tokens'
+        # accessors its state recorded: the verifier's role closed first and the logins it let in
+        # revoked, the store's policy back to the recorded text, the install's two tokens revoked and
+        # its Secrets removed, the three policies deleted. The two keys and the list's state stay
         # (WSTACK_LIST_STATE). Everything is checked before the first write; what already went (a
         # back-out run again) is passed over.
         state = self.back_out_state
@@ -742,34 +811,55 @@ class Provision:
                 policies.append(name)
         status, body = self.api.call('GET', 'auth/kubernetes/role/' + WSTACK_ROLE, token=self.root,
             accepted=(200, 404))
-        if status == 200 and any(body['data'].get(k) != v for k, v in WSTACK_ROLE_SPEC.items()):
+        if status == 200 and not role_as_reviewed(body, WSTACK_ROLE_SPEC):
             raise RuntimeError('the role differs from the one the install wrote; refusing: ' + WSTACK_ROLE)
         role_there = status == 200
-        # A Secret is removed only while it holds a token of its policy, or one no longer valid.
-        remove = []
-        for policy, secret in WSTACK_TOKENS.values():
-            token = self.secrets.held(secret)
-            if token is None:
+        # The install's tokens by their accessors; no other token of the two policies may be live.
+        recorded = {role: state['tokenAccessors'][role] for role in WSTACK_TOKENS if role in state['tokenAccessors']}
+        tokens = []
+        for role, (policy, _) in WSTACK_TOKENS.items():
+            if role not in recorded:
                 continue
-            if not token:
-                raise RuntimeError('a Secret holds no token; refusing to remove it: ' + secret)
-            status, lookup = self.api.call('POST', 'auth/token/lookup', {'token': token}, self.root,
-                accepted=(200, 403))
-            if status == 200 and lookup['data'].get('policies') != [policy]:
-                raise RuntimeError("a Secret holds a token of another policy; refusing: " + secret)
-            remove.append((secret, token))
-        tokens = self.wstack_tokens_live()
-        # Writes.
+            status, lookup = self.api.call('POST', 'auth/token/lookup-accessor', {'accessor': recorded[role]},
+                self.root, accepted=(200, 400, 403))
+            if status == 200:
+                if lookup['data'].get('policies') != [policy]:
+                    raise RuntimeError("an accessor the install recorded is not its token's; refusing: " + role)
+                tokens.append(recorded[role])
+        # Any other token naming one of the three policies, beside the logins of the verifier's role
+        # (revoked below), would keep the policy's name and block a new install.
+        others = set(self.live_tokens(lambda data: set(WSTACK_POLICY_FILES) & set(data.get('policies') or ())
+            and not (data.get('path') == 'auth/kubernetes/login'
+                     and (data.get('meta') or {}).get('role') == WSTACK_ROLE))) - set(recorded.values())
+        if others:
+            raise RuntimeError('a token naming a W-Stack policy that this install did not record is live; refusing: '
+                + str(len(others)) + ' token(s)')
+        # The install's Secrets: by the UID it recorded or the install's ID they carry (a creation whose
+        # answer was lost, a Secret re-created from a copy), as the install's own cleanup takes them.
+        # Another object is refused. Each is deleted under the UID and resourceVersion read here.
+        remove = []
+        for _, secret in WSTACK_TOKENS.values():
+            info = self.secrets.read(secret)
+            if info is None:
+                continue
+            if not owned(info, state['wstackSecretUIDs'].get(secret), state['wstackInstallId']):
+                raise RuntimeError('a Secret is not the one the install created; refusing: ' + secret)
+            remove.append((secret, info['uid'], info['version']))
+        # Writes. The verifier's role first, then its logins, listed once no new one can follow.
+        if role_there:
+            self.api.call('DELETE', 'auth/kubernetes/role/' + WSTACK_ROLE, token=self.root)
+        logins = self.verifier_logins()
+        for accessor in logins:
+            self.api.call('POST', 'auth/token/revoke-accessor', {'accessor': accessor}, self.root)
+        self.record.event('wstack-verifier-role-closed', roleRemoved=role_there, revokedLogins=len(logins))
         if live != before:
             self.api.call('PUT', 'sys/policies/acl/' + STORE_POLICY, {'policy': before}, self.root)
         self.record.event('wstack-store-policy-restored', policy=STORE_POLICY, changed=live != before)
         for accessor in tokens:
             self.api.call('POST', 'auth/token/revoke-accessor', {'accessor': accessor}, self.root)
         self.record.event('wstack-tokens-revoked', count=len(tokens))
-        for secret, token in remove:
-            self.secrets.remove(secret, token)
-        if role_there:
-            self.api.call('DELETE', 'auth/kubernetes/role/' + WSTACK_ROLE, token=self.root)
+        for secret, uid, version in remove:
+            self.secrets.delete(secret, uid, version)
         for name in policies:
             self.api.call('DELETE', 'sys/policies/acl/' + name, token=self.root)
         # Read back.
@@ -779,14 +869,15 @@ class Provision:
         for name in WSTACK_POLICY_FILES:
             self.api.call('GET', 'sys/policies/acl/' + name, token=self.root, accepted=(404,))
         self.api.call('GET', 'auth/kubernetes/role/' + WSTACK_ROLE, token=self.root, accepted=(404,))
-        if self.wstack_tokens_live():
-            raise RuntimeError('a token of the W-Stack policies is still valid')
-        if any(self.secrets.held(secret) is not None for _, secret in WSTACK_TOKENS.values()):
+        if self.live_tokens(lambda data: set(WSTACK_POLICY_FILES) & set(data.get('policies') or ())):
+            raise RuntimeError("a token naming a W-Stack policy is still valid")
+        if any(self.secrets.read(secret) is not None for _, secret in WSTACK_TOKENS.values()):
             raise RuntimeError('a Secret of the install is still there')
         self.record.event('wstack-presentation-backed-out', restoredPolicy=STORE_POLICY,
             removed=(['role:' + WSTACK_ROLE] if role_there else []) + ['policy:' + name for name in policies]
-                + ['secret:' + secret for secret, _ in remove],
-            revokedTokens=len(tokens), keptKeys=list(WSTACK_KEYS), keptListState=WSTACK_LIST_STATE)
+                + ['secret:' + secret for secret, _, _ in remove],
+            revokedTokens=len(tokens), revokedVerifierLogins=len(logins), keptKeys=list(WSTACK_KEYS),
+            keptListState=WSTACK_LIST_STATE)
 
     def configure_kubernetes_auth(self):
         # The roles name the reviewed policies; they must exist with the reviewed text.
@@ -826,7 +917,7 @@ class Provision:
             raise RuntimeError('Kubernetes auth holds roles other than the reviewed ones')
         if WSTACK_ROLE in keys:
             _, body = self.api.call('GET', 'auth/kubernetes/role/' + WSTACK_ROLE, token=self.root)
-            if any(body['data'].get(k) != v for k, v in WSTACK_ROLE_SPEC.items()):
+            if not role_as_reviewed(body, WSTACK_ROLE_SPEC):
                 raise RuntimeError('Kubernetes auth role differs: ' + WSTACK_ROLE)
             _, body = self.api.call('GET', 'sys/policies/acl/' + WSTACK_ROLE, token=self.root)
             if body.get('data', body).get('policy') != wstack_policies()[WSTACK_ROLE]:
@@ -842,8 +933,7 @@ class Provision:
             raise RuntimeError('Kubernetes auth holds roles other than the reviewed ones')
         for role in KUBE_ACCOUNTS:
             _, body = self.api.call('GET', 'auth/kubernetes/role/ztd-m3-' + role, token=self.root)
-            data, want = body['data'], kube_role(role)
-            if any(data.get(k) != v for k, v in want.items()):
+            if not role_as_reviewed(body, kube_role(role)):
                 raise RuntimeError('Kubernetes auth role differs: ztd-m3-' + role)
 
     def verify(self):
@@ -910,9 +1000,16 @@ class Provision:
             if not self.success and self.secrets_attempted:
                 for secret in list(self.secrets_attempted):
                     try:
-                        role = next(r for r, (_, name) in WSTACK_TOKENS.items() if name == secret)
-                        self.secrets.remove(secret, self.wstack_tokens.get(role))
+                        # This run's own, by the UID it was made with or the install's ID; a Secret of
+                        # that name made by another (this run's create was refused) stays.
+                        info = self.secrets.read(secret)
+                        if info and owned(info, self.wstack_secret_uids.get(secret),
+                                          self.install_record['wstackInstallId']):
+                            self.secrets.delete(secret, info['uid'], info['version'])
+                        elif info:
+                            self.record.event('secret-of-another-owner-left', secret=WALLET_NAMESPACE + '/' + secret)
                         self.secrets_attempted.remove(secret)
+                        self.wstack_secret_uids.pop(secret, None)
                     except Exception:
                         failures.append('secret-removal:' + secret)
             if not self.success and self.kube_auth:
@@ -961,6 +1058,18 @@ class Provision:
                             undone.append('role:' + name)
                         except Exception:
                             failures.append('role-removal:' + name)
+                    if self.verifier_role_attempted:
+                        # Logins the role let in while it was there: they would hold the verifier's
+                        # policy name and block a new install for up to their ttl.
+                        try:
+                            for accessor in self.verifier_logins():
+                                self.api.call('POST', 'auth/token/revoke-accessor', {'accessor': accessor}, self.root)
+                                undone.append('token:verifier-login')
+                            # Swept again on a later call while the role may still let one in.
+                            if WSTACK_ROLE not in self.roles_written:
+                                self.verifier_role_attempted = False
+                        except Exception:
+                            failures.append('verifier-login-revocation')
                 if self.tokens_attempted:
                     # A token whose creation answered nothing is not in the accessors: found by its policy.
                     try:
@@ -970,14 +1079,15 @@ class Provision:
                         self.tokens_attempted = False
                     except Exception:
                         failures.append('token-sweep')
-                # A key this attempt created has signed nothing a service holds while no Secret was
-                # written: no service has a token for it yet. Once one was, the key stays, as an
-                # install's keys do, and a later install keeps it. A key that existed before is never
-                # in this list.
-                if self.keys_exposed and self.wstack_keys:
-                    self.wstack_keys_kept += self.wstack_keys
-                    self.wstack_keys = []
-                    self.record.event('wstack-keys-kept-after-a-secret-write', keys=list(self.wstack_keys_kept))
+                # A key this attempt created stays once something outside the run may have signed with
+                # it (the outcome key from the verifier role's write on, both from the first Secret's),
+                # as an install's keys do, and a later install keeps it. Otherwise it has signed nothing
+                # a service holds and goes. A key that existed before is never in this list.
+                kept = [key for key in self.wstack_keys if key in self.exposed_keys]
+                if kept:
+                    self.wstack_keys_kept += kept
+                    self.wstack_keys = [key for key in self.wstack_keys if key not in kept]
+                    self.record.event('wstack-keys-kept-after-exposure', keys=kept)
                 for key in list(self.wstack_keys):
                     try:
                         status, _ = self.api.call('GET', 'transit/keys/' + key, token=self.root, accepted=(200, 404))
@@ -1029,23 +1139,31 @@ class Provision:
 
 class MemorySecrets:
     """The self-test's stand-in for the two Secrets; fail_on names one whose write fails after it
-    happened, as a write that times out may."""
+    happened, as a write that times out may; failed_deletes makes that many deletes fail."""
     def __init__(self):
-        self.tokens, self.fail_on = {}, None
+        self.tokens, self.objects, self.fail_on, self.failed_deletes, self.count = {}, {}, None, 0, 0
 
-    def create(self, name, token):
+    def create(self, name, token, install):
         if name in self.tokens:
             raise RuntimeError('refusing pre-existing Secret: ' + name)
+        self.count += 1
         self.tokens[name] = token
+        self.objects[name] = {'uid': 'uid-' + str(self.count), 'install': install, 'version': str(self.count)}
         if name == self.fail_on:
             raise RuntimeError('injected store failure')
+        return self.objects[name]['uid']
 
-    def remove(self, name, token):
-        if token and self.tokens.get(name) == token:
-            del self.tokens[name]
+    def read(self, name):
+        return dict(self.objects[name]) if name in self.objects else None
 
-    def held(self, name):
-        return self.tokens.get(name)
+    def delete(self, name, uid, version):
+        if self.failed_deletes:
+            self.failed_deletes -= 1
+            raise RuntimeError('injected delete failure')
+        found = self.objects.get(name)
+        if not found or (found['uid'], found['version']) != (uid, version):
+            raise RuntimeError('precondition failed: ' + name)
+        del self.tokens[name], self.objects[name]
 
     def check(self, tokens):
         if any(self.tokens.get(name) != token for name, token in tokens.items()):
@@ -1201,13 +1319,14 @@ def self_test(args, record):
             # token, as the wallet does; the two Secrets are stood in for by memory. The store tokens
             # the first two passes wrote to files are still live: the install is refused until they
             # are revoked. Attempt 0a fails before its Secrets and must put the store's policy back
-            # and take away all it made, its keys included; attempt 0b fails at the second Secret and
-            # undoes the same but keeps the keys it made anew; attempt 1 makes the rest on those keys;
-            # the tokens-only reissue then refuses (the store's policy is no longer the M3 text);
-            # attempt 2 is refused (the same check comes before the other names'); the back-out puts
-            # the recorded policy back and keeps the keys; attempt 3 makes it again on them and is
-            # backed out in turn, from attempt 1's state: the tokens are the mode's by their policy.
-            # A last tokens-only reissue shows the store's M3 text back. The store's rights with the
+            # and take away all it made but the outcome key (its role was written); attempt 0b fails
+            # at the second Secret and undoes the same but keeps the issuer key it made anew; attempt
+            # 1 makes the rest on those keys; the tokens-only reissue then refuses (the store's policy
+            # is no longer the M3 text); attempt 2 is refused (the same check comes before the other
+            # names'); the back-out puts the recorded policy back and keeps the keys; attempt 3 makes
+            # it again on them; a back-out from attempt 1's state is refused (its tokens are not
+            # attempt 3's) and one from attempt 3's takes it away. A last tokens-only reissue shows
+            # the store's M3 text back. The store's rights with the
             # new text are read in attempts 1 and 3, by the administrator.
             api.call('POST', WALLET_MOUNTS[0] + '/keys/' + WALLET_KEY, {'type': 'ecdsa-p256'}, first.wallet_token)
             store = MemorySecrets()
@@ -1239,7 +1358,7 @@ def self_test(args, record):
             def back_out(label, installed):
                 state = json.loads((temp / installed / 'revocation.json').read_text())
                 return Provision(api, share, temp / label, record, back_out=state, secrets=store)
-            cycle(wstack('wstack-held'), "a token of the store's policy other than a login of its role is live")
+            cycle(wstack('wstack-held'), "a token of the store's policy other than a login of its role")
             for token in (provision.tokens['token-store'], reissue.tokens['token-store']):
                 api.call('POST', 'auth/token/revoke-self', token=token)
             def failed_login():
@@ -1247,17 +1366,20 @@ def self_test(args, record):
             early = Provision(api, share, temp / 'wstack-0a', record, wstack=True, secrets=store,
                 check_logins=failed_login)
             cycle(early, 'injected login failure')
-            if store.tokens or early.policies or early.wstack_keys or early.wstack_keys_kept or early.store_policy_replaced:
+            # The outcome key stays from the verifier role's write on; the issuer's key goes.
+            if store.tokens or early.policies or early.wstack_keys or early.store_policy_replaced:
                 raise RuntimeError('the W-Stack attempt that failed before its Secrets was not undone')
+            if early.wstack_keys_kept != [WSTACK_KEYS[1]]:
+                raise RuntimeError('the outcome key was not kept or the issuer key was not deleted')
             undone = wstack('wstack-0b')
             store.fail_on = WSTACK_TOKENS['seed-credential'][1]
             cycle(undone, 'injected store failure')
             store.fail_on = None
-            # The keys are made anew (attempt 0a deleted its own) and stay: a Secret was written.
+            # The issuer's key is made anew (attempt 0a deleted it) and stays: a Secret was written.
             if store.tokens or undone.policies or undone.wstack_keys or undone.secrets_attempted or undone.store_policy_replaced:
                 raise RuntimeError('the failed W-Stack attempt was not undone')
-            if undone.wstack_keys_kept != list(WSTACK_KEYS):
-                raise RuntimeError('the keys of an attempt that wrote a Secret were not made anew and kept')
+            if undone.wstack_keys_kept != [WSTACK_KEYS[0]]:
+                raise RuntimeError('the issuer key of an attempt that wrote a Secret was not made anew and kept')
             installed = wstack('wstack-1')
             cycle(installed)
             if installed.wstack_keys or set(store.tokens) != {s for _, s in WSTACK_TOKENS.values()}:
@@ -1280,7 +1402,10 @@ def self_test(args, record):
             cycle(reinstalled)
             if reinstalled.wstack_keys or reinstalled.wstack_keys_kept:
                 raise RuntimeError('the keys that stayed were made anew')
-            cycle(back_out('wstack-back-out-3', 'wstack-1'))
+            cycle(back_out('wstack-back-out-stale', 'wstack-1'), 'that this install did not record is live')
+            if set(store.tokens) != {s for _, s in WSTACK_TOKENS.values()}:
+                raise RuntimeError("a back-out from another install's state changed something")
+            cycle(back_out('wstack-back-out-3', 'wstack-3'))
             if store.tokens:
                 raise RuntimeError('the back-out left a Secret')
             for token in reinstalled.wstack_tokens.values():
@@ -1310,7 +1435,6 @@ class Cluster:
         self.plan = json.loads((args.plan / 'manifest.json').read_text())
         self.provision = None
         self.wallet_secret_uid = None
-        self.secret_uids = {}
 
     def get(self, kind, name, namespace='ztd-mgmt'):
         return json.loads(run(self.base + ['get', kind, name, '-n', namespace, '-o', 'json']))
@@ -1360,7 +1484,7 @@ class Cluster:
             self.record.event('wstack-policies-read', policySha256={name: hashlib.sha256(text.encode()).hexdigest()
                 for name, text in sorted(wstack_policies().items())})
             for _, secret in WSTACK_TOKENS.values():
-                if self.secret_held(secret) is not None:
+                if self.secret_info(secret) is not None:
                     raise RuntimeError('refusing pre-existing Secret: ' + secret)
         if getattr(self.args, 'wstack_back_out', False):
             raw = self.args.install_state.read_bytes()
@@ -1491,44 +1615,39 @@ class Cluster:
         self.record.event('kubernetes-auth-logins-verified', roles=sorted('ztd-m3-' + r for r in KUBE_ACCOUNTS),
             refused=['wrong-audience', 'other-service-account'])
 
-    def secret_create(self, name, token):
+    def secret_create(self, name, token, install):
         # `create` refuses a Secret that exists; the manifest goes over stdin and nothing of it is printed.
         role = next(r for r, (_, secret) in WSTACK_TOKENS.items() if secret == name)
         manifest = {'apiVersion': 'v1', 'kind': 'Secret', 'type': 'Opaque',
-            'metadata': {'name': name, 'namespace': WALLET_NAMESPACE, 'labels': {'ztd.facis.io/service-token': role}},
+            'metadata': {'name': name, 'namespace': WALLET_NAMESPACE, 'labels': {'ztd.facis.io/service-token': role},
+                'annotations': {WSTACK_INSTALL_ANNOTATION: install}},
             'stringData': {WSTACK_SECRET_KEY: token}}
         uid = run(self.base + ['create', '-f', '-', '-o', 'jsonpath={.metadata.uid}'], json.dumps(manifest)).strip()
         if not uid:
             raise RuntimeError('the Secret was not created: ' + name)
-        self.secret_uids[name] = uid
         self.record.event('secret-created', secret=WALLET_NAMESPACE + '/' + name)
+        return uid
 
-    def secret_held(self, name):
-        """The token a Secret of ztd-mgmt holds, or None when there is no such Secret."""
+    def secret_read(self, name):
+        """A Secret of ztd-mgmt, or None when there is no such Secret."""
         found = run(self.base + ['get', 'secret', name, '-n', WALLET_NAMESPACE, '--ignore-not-found', '-o', 'json'])
-        if not found.strip():
-            return None
-        data = json.loads(found).get('data') or {}
-        # As the services read it: surrounding blanks (a file's newline) are not part of the token.
-        return base64.b64decode(data.get(WSTACK_SECRET_KEY, '')).decode(errors='replace').strip()
+        return json.loads(found) if found.strip() else None
 
-    def secret_remove(self, name, token):
-        # By the UID this run created it with; without one, only a Secret that holds the given token.
-        uid = self.secret_uids.get(name)
-        if not uid:
-            found = run(self.base + ['get', 'secret', name, '-n', WALLET_NAMESPACE, '--ignore-not-found', '-o', 'json'])
-            if not found.strip():
-                return
-            secret = json.loads(found)
-            held = base64.b64decode((secret.get('data') or {}).get(WSTACK_SECRET_KEY, '')).decode(errors='replace')
-            if not token or held.strip() != token:
-                self.record.event('secret-of-another-owner-left', secret=WALLET_NAMESPACE + '/' + name)
-                return
-            uid = secret['metadata']['uid']
-        options = {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': uid}}
+    def secret_info(self, name):
+        """A Secret's UID, the install ID it carries and its resourceVersion, or None."""
+        secret = self.secret_read(name)
+        if secret is None:
+            return None
+        meta = secret['metadata']
+        return {'uid': meta['uid'], 'install': (meta.get('annotations') or {}).get(WSTACK_INSTALL_ANNOTATION),
+            'version': meta['resourceVersion']}
+
+    def secret_delete(self, name, uid, version):
+        # Under the UID and resourceVersion that were checked: a Secret replaced or changed since is
+        # not deleted.
+        options = {'apiVersion': 'v1', 'kind': 'DeleteOptions', 'preconditions': {'uid': uid, 'resourceVersion': version}}
         run(self.base + ['delete', '--raw', '/api/v1/namespaces/' + WALLET_NAMESPACE + '/secrets/' + name,
             '-f', '-'], json.dumps(options))
-        self.secret_uids.pop(name, None)
         self.record.event('secret-removed', secret=WALLET_NAMESPACE + '/' + name)
 
     def secrets_check(self, tokens):
@@ -1585,8 +1704,8 @@ class Cluster:
                 tokens_only=self.args.tokens_only, kube_auth=self.args.configure_kubernetes_auth,
                 wallet=wallet, store=self.store_wallet, unstore=self.unstore_wallet,
                 check_stored=self.verify_wallet_secret, wstack=wstack, back_out=self.back_out,
-                secrets=SimpleNamespace(create=self.secret_create, remove=self.secret_remove,
-                    held=self.secret_held, check=self.secrets_check),
+                secrets=SimpleNamespace(create=self.secret_create, read=self.secret_info, delete=self.secret_delete,
+                    check=self.secrets_check),
                 check_logins=lambda: self.verify_wstack_logins(True))
             self.provision.create()
             if self.args.configure_kubernetes_auth:

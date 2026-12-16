@@ -363,55 +363,79 @@ Secret is then deleted by hand, and the engines, policy and token need an admini
 policy texts in `deployment/zone-b/`: the transit keys `demonstrator-issuer` and
 `verification-service-outcome` (`ecdsa-p256`, not exportable, no plaintext backup; a key that exists
 is kept only with exactly these properties, made in OpenBao, not deletable and its version 1 still
-usable); the
-policies `ztd-status-list`, `ztd-seed-credential` and `ztd-verification-service`; the Kubernetes auth
-role `ztd-verification-service` (ServiceAccount `verification-service` of `ztd-mgmt`, audience
-`openbao`, ttl 1 h, as on zone A); one periodic orphan token (768 h, without the default policy) each
-for the status list and the seed credential, in the Secrets `ztd-mgmt/status-list-openbao` and
+usable); the policies `ztd-status-list` (the issuer's key and the state of the zone's one list,
+`participant`), `ztd-seed-credential` and `ztd-verification-service`; the Kubernetes auth role
+`ztd-verification-service` (ServiceAccount `verification-service` of `ztd-mgmt`, audience `openbao`,
+ttl 1 h, no namespace selector, as on zone A); one orphan token each for the status list and the
+seed credential, without the default policy and not renewable, granted 768 h (checked to the minute:
+a lower maximum would cut it without an error), in the Secrets `ztd-mgmt/status-list-openbao` and
 `ztd-mgmt/seed-credential-openbao` (key `openbao-token`) only; and the store's policy
 `ztd-m3-token-store` replaced by `deployment/zone-b/openbao-token-store.hcl`, the M3 text plus read on
-the wallet's key `ocm/zone-b/keys/wallet-zone-b` and sign with it. Every check comes before the first
-write: the run refuses when the store's policy is not the reviewed M3 text or its role is missing or
-not the reviewed one, a policy, the role or a Secret exists, a live token names one of the three
-policies, another Kubernetes auth role names one of them or the store's policy, a token of the store's
-policy other than a login through its role is live (the new text would give it the wallet's
+the wallet's key `ocm/zone-b/keys/wallet-zone-b` and sign with it.
+
+Every check comes before the first write: the run refuses when the store's policy is not the reviewed
+M3 text, the store's role is missing or not the reviewed one (a namespace selector included), a
+policy, the role or a Secret exists, a live token names one of the three policies, another Kubernetes
+auth role names one of them or the store's policy, a token of the store's policy other than a login
+through its role by `ztd-token-store` of `ztd-m3-b` is live (the new text would give it the wallet's
 signature; a file token of the default or `--tokens-only` mode is revoked with `revoke-self` or left
 to lapse), Kubernetes auth is missing, the wallet's key is missing or not one the store's transit
-client accepts, or a key differs. Its residual-state file records, before the first write, the store's text it replaces and
-the hashes of the texts it writes. With the administrator it reads back the keys, texts, role and
-tokens and what each policy gives and refuses; with the tokens alone, which cannot look themselves
-up, it signs with the issuer's key and is refused the outcome key, the wallet's signature and, for
-the status list, the wallet's key (the seed token reads its public half); a real login of the
-store's ServiceAccount shows the wallet's key in its rights, and the verifier's role refuses another
-account (its own ServiceAccount comes with its install, later). Only then are the two Secrets
-written, and read back. A failure puts the store's text back first and removes what the run made, a
-token whose creation answered nothing included (found by its policy: the run does not start while a
-token names one of them); a key that existed stays, and so does a key the run made once a Secret was
-written (a service may have signed with it), which a later install keeps. A failure of the checks after the
-administrator is revoked leaves the objects in place: `--wstack-back-out` takes them away. While the
-new text is applied, `--tokens-only` and `--configure-kubernetes-auth` refuse to run (the store's
-policy is not the M3 text); the latter accepts the verifier's role beside its two, as written and
-with its reviewed policy, once the text is back, and checks that before it writes a role. Nothing renews the two tokens and this tool has no mode for it: they lapse 768 h
-after the install, and a back-out and a new install issue new ones.
+client accepts, or a key differs. Its residual-state file records, before the first write, the
+store's text it replaces, the hashes of the texts it writes and a random ID of the install (its two
+Secrets carry it in the `ztd.facis.io/wstack-install` annotation), and then the accessors of the two
+tokens and the UIDs of the two Secrets as they are made. With the administrator it reads back the
+keys, texts, role, tokens (their lifetime included) and what each policy gives and refuses; with the
+tokens alone, which cannot look themselves up, it signs with the issuer's key and is refused the
+outcome key, the wallet's signature and, for the status list, the wallet's key (the seed token reads
+its public half); a real login of the store's ServiceAccount shows the wallet's key in its rights,
+and the verifier's role refuses another account (its own ServiceAccount comes with its install,
+later). Only then are the two Secrets written, and read back.
 
-`--wstack-back-out --install-state <the install run's residual-state file>` takes it away again, and
-refuses before the cluster is touched unless that file records the reviewed M3 text as the store's
-text it replaced: the store's policy back to that text, every token whose policies are exactly
-`ztd-status-list` or `ztd-seed-credential` revoked, each Secret removed only while it holds such a
-token or one no longer valid, the role and the three policies deleted. The two keys stay, as nothing
-else signs with them, and so does the list's state at `secret/data/status-list/participant`: the
-status list's init Job keeps a list of the same size that exists, so after a later install a
-credential it marked revoked stays revoked. It refuses a store's policy that is neither the installed text nor the
-recorded one, a policy or role that differs from what the install wrote, and a Secret that holds no
-token or one of another policy, all before its first write to OpenBao or a Secret (the listener is
-open by then); what already went (a back-out run again) is passed over.
+A failure puts the store's text back first and removes what the run made: the verifier's role and the
+logins it let in, a token whose creation answered nothing (found by its policy: the run does not
+start while a token names one of them), and each Secret it made (by the UID it was created with or
+the install's ID it carries; one of that name that another made stays) under the UID and
+`resourceVersion` just read. A key that
+existed stays, and so does a key the run made once something outside it may have signed with it: the
+outcome key from the attempt to write the verifier's role on (its ServiceAccount may be there), both
+keys from the attempt to write the first Secret on. A later install keeps them. A failure of the
+checks after the administrator is revoked leaves the objects in place: `--wstack-back-out` takes
+them away. While the new text is applied, `--tokens-only` and `--configure-kubernetes-auth` refuse
+to run (the store's policy is not the M3 text); the latter accepts the verifier's role beside its
+two, as written and with its reviewed policy, once the text is back, and checks that before it
+writes a role. Nothing renews the two tokens: they lapse 768 h after the install, and a back-out and
+a new install issue new ones.
+
+`--wstack-back-out --install-state <the install run's residual-state file>` takes one install away
+again, and refuses before the cluster is touched unless that file records the reviewed M3 text as
+the store's text it replaced, the hashes of the texts the install wrote, the install's ID, and
+well-formed records of the accessors and Secret UIDs of that install. An install that failed and whose own cleanup failed too has recorded only those it was
+answered for, and is backed out from them: a Secret is the install's by its recorded UID or by the
+install's ID it carries (a Secret whose UID was not recorded, or one re-created from a copy). A token whose creation answered nothing is not recorded: if that cleanup
+failed to revoke it, it is revoked by hand (`bao token revoke -accessor`) before the back-out, which
+refuses while it is live (a probe token the checks could not revoke lapses within 120 s). It closes the
+verifier's role first and then revokes, by accessor, the logins it let in (they would block a new
+install for up to an hour); puts the store's policy back to the recorded text; revokes the install's
+two tokens by their recorded accessors; removes its two Secrets under the UID and `resourceVersion`
+it read when it checked them (one changed since is left, and a rerun takes it); and deletes the three policies. The two keys stay, as
+nothing else signs with them, and so does the list's state at `secret/data/status-list/participant`:
+the status list's init Job keeps a list of the same size that exists, so after a later install a
+credential it marked revoked stays revoked. It refuses a store's policy that is neither the installed
+text nor the recorded one, a policy or role that differs from what the install wrote, a recorded
+accessor that is another policy's token, a live token naming one of the three policies that this
+install did not record (beside the logins of the verifier's role, which it revokes), and a Secret that
+is not the one the install created, all before its first write to OpenBao or a Secret (the listener
+is open by then); what already went (a back-out run again) is passed over.
 
 `self-test` runs both modes on the exact image, with the Secrets held in memory and without
 Kubernetes logins: an install refused while the store's file tokens of the default and
-`--tokens-only` modes are live, an install that fails before its Secrets (its keys deleted), one that
-fails at its second Secret (its keys kept), an install on those keys, the refused reruns, a back-out,
-a second install on the kept keys backed out from the first install's file, and a `--tokens-only`
-reissue on the M3 text put back.
+`--tokens-only` modes are live, an install that fails before its Secrets (its issuer key deleted, its
+outcome key kept), one that fails at its second Secret (the issuer key it made anew kept), an install
+on those keys, the
+refused reruns, a back-out, a second install on the kept keys, a back-out of it from the first
+install's file (refused) and from its own, and a `--tokens-only` reissue on the M3 text put back.
+The unit tests (`tests/m3_closeout/`) run in CI on a change to the script, its tests or a policy
+file it reads (`.github/workflows/openbao-recovery.yml`).
 
 **The workload side** (`openbao.auth` in the `connector` and `token-store` charts). `method: token`
 (the default) keeps the token file. `method: kubernetes` with `role` mounts a projected

@@ -82,7 +82,8 @@ class RecoveryTests(unittest.TestCase):
                     'clusters':[{'name':'test','cluster':{'server':'http://127.0.0.1:'+str(server.server_port)}}],
                     'contexts':[{'name':'test','context':{'cluster':'test','user':'test'}}],
                     'users':[{'name':'test','user':{}}], 'current-context':'test'}))
-                options = {'apiVersion':'v1','kind':'DeleteOptions','preconditions':{'uid':'owned-pod-uid'}}
+                options = {'apiVersion':'v1','kind':'DeleteOptions','preconditions':{'uid':'owned-pod-uid',
+                    'resourceVersion':'42'}}
                 result = subprocess.run([os.environ['M3_KUBECTL'], '--kubeconfig', str(config),
                     'delete','--raw','/api/v1/namespaces/test/pods/test','-f','-'],
                     input=json.dumps(options),capture_output=True,text=True)
@@ -303,7 +304,8 @@ class KubernetesAuthTests(unittest.TestCase):
         # On a mount that exists (a rerun), what is refused is refused before the roles are written,
         # so the undo deletes no live role.
         for change, message in (('policy', 'differs from the reviewed text: ' + recover.WSTACK_ROLE),
-                                ('role', 'role differs'), ('another', 'roles other than the reviewed ones')):
+                                ('role', 'role differs'), ('selector', 'role differs'),
+                                ('another', 'roles other than the reviewed ones')):
             with self.subTest(change), tempfile.TemporaryDirectory() as directory:
                 api = KubeAPI(mounted=True)
                 live = {'ztd-m3-' + r: recover.kube_role(r) for r in recover.KUBE_ACCOUNTS}
@@ -313,6 +315,8 @@ class KubernetesAuthTests(unittest.TestCase):
                     api.verifier_policy += 'path "transit/sign/demonstrator-issuer" {\n  capabilities = ["update"]\n}\n'
                 elif change == 'role':
                     api.roles[recover.WSTACK_ROLE]['token_policies'] = ['root']
+                elif change == 'selector':
+                    api.roles[recover.WSTACK_ROLE][recover.NAMESPACE_SELECTOR] = '{"matchLabels":{"any":"thing"}}'
                 else:
                     api.roles['another-role'] = dict(recover.WSTACK_ROLE_SPEC)
                 p = self.provision(api, directory)
@@ -336,7 +340,11 @@ class WStackAPI:
         self.metas = {}  # accessor -> the lookup's meta (a Kubernetes login's role)
         self.gone = {}  # accessor -> 400 (expired since the list) or 403 (its token entry is gone)
         self.other_roles = {}  # Kubernetes auth roles beside the store's, the connector's and the verifier's
+        self.lease = None  # the lifetime a token is granted, when a maximum cuts the asked one
+        self.token_data = {}  # accessor -> what its lookup adds (lifetime, renewability, orphan)
+        self.logins_while_role = False  # the verifier's pod logs in again at every listing while its role is there
         self.writes, self.fail, self.count = [], None, 0
+        self.sticky = set()  # accessors whose revocation answers but does not take effect
         for name, value in changes.items():
             setattr(self, name, value)
 
@@ -349,6 +357,14 @@ class WStackAPI:
         if status not in accepted:
             raise RuntimeError(method + ' ' + path + ': HTTP ' + str(status))
         return status, body
+
+    def pod_logs_in(self):
+        """The verifier's pod, logging in through its role whenever it can."""
+        if self.logins_while_role and self.role is not None:
+            self.count += 1
+            login = 'verifier-login-' + str(self.count)
+            self.tokens[login], self.paths[login] = ['default', recover.WSTACK_ROLE], 'auth/kubernetes/login'
+            self.metas[login] = {'role': recover.WSTACK_ROLE}
 
     def answer(self, method, path, data):
         if path == 'sys/policies/acl/' + recover.STORE_POLICY:
@@ -381,6 +397,7 @@ class WStackAPI:
             if method == 'POST':
                 self.role = dict(data)
             elif method == 'DELETE':
+                self.pod_logs_in()  # the last moment one can
                 self.role = None
                 return 204, {}
             return (200, {'data': self.role}) if self.role is not None else (404, {})
@@ -406,8 +423,13 @@ class WStackAPI:
             self.count += 1
             accessor, token = 'accessor-' + str(self.count), 'token-' + str(self.count)
             self.tokens[accessor], self.values[token] = list(data['policies']), accessor
-            return 200, {'auth': {'client_token': token, 'accessor': accessor, 'renewable': True}}
+            lease = self.lease if self.lease is not None else (768 * 3600 if data.get('ttl') == '768h' else 0)
+            self.token_data[accessor] = {'creation_ttl': lease, 'renewable': data.get('renewable', True),
+                'explicit_max_ttl': 0, 'orphan': True}
+            return 200, {'auth': {'client_token': token, 'accessor': accessor,
+                'renewable': data.get('renewable', True), 'lease_duration': lease}}
         if path == 'auth/token/accessors?list=true':
+            self.pod_logs_in()
             return 200, {'data': {'keys': list(self.tokens) + list(self.gone)}}
         if path == 'auth/token/lookup-accessor':
             if data['accessor'] in self.gone:
@@ -415,23 +437,36 @@ class WStackAPI:
             policies = self.tokens.get(data['accessor'])
             path = self.paths.get(data['accessor'], 'auth/token/create-orphan')
             meta = self.metas.get(data['accessor'])
-            return (200, {'data': {'policies': policies, 'path': path, 'meta': meta}}) if policies else (400, {})
+            extra = self.token_data.get(data['accessor'], {})
+            return (200, {'data': {'policies': policies, 'path': path, 'meta': meta, **extra}}) if policies else (400, {})
         if path == 'auth/token/lookup':
-            policies = self.tokens.get(self.values.get(data['token']))
-            return (200, {'data': {'policies': policies}}) if policies else (403, {})
+            accessor = self.values.get(data['token'])
+            policies = self.tokens.get(accessor)
+            return (200, {'data': {'policies': policies, 'accessor': accessor}}) if policies else (403, {})
         if path == 'auth/token/revoke-accessor':
-            self.tokens.pop(data['accessor'], None)
+            if data['accessor'] not in self.sticky:
+                self.tokens.pop(data['accessor'], None)
             return 204, {}
         if path == 'auth/token/lookup-self':
             return 403, {}
         return 204, {}
 
 
+INSTALL_ID = '0123456789abcdef' * 2
+
+
 def installed_state():
     texts = recover.wstack_policies()
     sha = lambda text: hashlib.sha256(text.encode()).hexdigest()
-    return {'storePolicyBefore': texts['store-before'], 'storePolicyInstalledSHA256': sha(texts['store']),
-        'policySHA256': {name: sha(texts[name]) for name in recover.WSTACK_POLICY_FILES}}
+    return {'wstackInstallId': INSTALL_ID, 'storePolicyBefore': texts['store-before'], 'storePolicyInstalledSHA256': sha(texts['store']),
+        'policySHA256': {name: sha(texts[name]) for name in recover.WSTACK_POLICY_FILES},
+        'wstackSecretUIDs': {'status-list-openbao': 'uid-1', 'seed-credential-openbao': 'uid-2'},
+        'tokenAccessors': {'status-list': 'accessor-1', 'seed-credential': 'accessor-2'}}
+
+
+# What a store login through its own role looks up as.
+STORE_LOGIN = {'role': recover.STORE_POLICY, 'service_account_name': 'ztd-token-store',
+    'service_account_namespace': 'ztd-m3-b'}
 
 
 def installed_api(**changes):
@@ -468,6 +503,10 @@ class WStackTests(unittest.TestCase):
         sign = recover.WALLET_MOUNTS[0] + '/sign/' + recover.WALLET_KEY
         before, after = blocks(texts['store-before']), blocks(texts['store'])
         self.assertEqual(after, {**before, wallet: 'capabilities = ["read"]', sign: 'capabilities = ["update"]'})
+        issuer = recover.WSTACK_KEYS[0]
+        self.assertEqual(blocks(texts['ztd-status-list']), {'transit/keys/' + issuer: 'capabilities = ["read"]',
+            'transit/sign/' + issuer: 'capabilities = ["update"]',
+            'secret/data/' + recover.WSTACK_LIST_STATE: 'capabilities = ["create", "read", "update"]'})
         self.assertEqual(blocks(texts['ztd-seed-credential'])[wallet], 'capabilities = ["read"]')
         self.assertNotIn(sign, blocks(texts['ztd-seed-credential']))
         self.assertFalse(any(path.startswith(recover.WALLET_MOUNTS[0]) for name in ('ztd-status-list', recover.WSTACK_ROLE)
@@ -483,15 +522,24 @@ class WStackTests(unittest.TestCase):
                 ({'tokens': {'stray': ['ztd-status-list']}}, 'refusing pre-existing tokens that name a W-Stack policy'),
                 ({'tokens': {'mixed': ['default', 'ztd-status-list']}}, 'refusing pre-existing tokens that name a W-Stack'),
                 ({'tokens': {'verifier': [recover.WSTACK_ROLE]}}, 'refusing pre-existing tokens that name a W-Stack'),
-                ({'tokens': {'file': ['default', recover.STORE_POLICY]}}, "other than a login of its role is live"),
+                ({'tokens': {'file': ['default', recover.STORE_POLICY]}}, "other than a login of its role"),
                 ({'tokens': {'x': ['default', recover.STORE_POLICY]}, 'paths': {'x': 'auth/approle/login'}},
-                    "other than a login of its role is live"),
+                    "other than a login of its role"),
                 ({'tokens': {'x': ['default', recover.STORE_POLICY]}, 'paths': {'x': 'auth/kubernetes/login'},
-                    'metas': {'x': {'role': 'another-role'}}}, "other than a login of its role is live"),
+                    'metas': {'x': {'role': 'another-role'}}}, "other than a login of its role"),
                 ({'role': {}}, 'refusing pre-existing Kubernetes auth role'),
                 ({'store_role': False}, "the store's Kubernetes auth role is missing"),
                 ({'store_role': dict(recover.kube_role('token-store'), bound_service_account_names=['*'])},
                     "the store's Kubernetes auth role is missing or differs"),
+                ({'store_role': dict(recover.kube_role('token-store'),
+                    bound_service_account_namespace_selector='{"matchLabels":{"any":"thing"}}')},
+                    "the store's Kubernetes auth role is missing or differs"),
+                ({'tokens': {'x': ['default', recover.STORE_POLICY]}, 'paths': {'x': 'auth/kubernetes/login'},
+                    'metas': {'x': dict(STORE_LOGIN, service_account_namespace='elsewhere')}},
+                    "other than a login of its role"),
+                ({'tokens': {'x': ['default', recover.STORE_POLICY]}, 'paths': {'x': 'auth/kubernetes/login'},
+                    'metas': {'x': dict(STORE_LOGIN, service_account_name='another-account')}},
+                    "other than a login of its role"),
                 ({'other_roles': {'extra': {'token_policies': ['ztd-status-list']}}}, 'a Kubernetes auth role names'),
                 ({'other_roles': {'extra': {'token_policies': ['default', recover.STORE_POLICY]}}},
                     'a Kubernetes auth role names'),
@@ -518,7 +566,7 @@ class WStackTests(unittest.TestCase):
             others = {'login': ['default', recover.STORE_POLICY]}
             api = WStackAPI(keys={'demonstrator-issuer': dict(self.good_key)}, fail=('POST', 'auth/token/create-orphan'),
                 tokens=dict(others), paths={'login': 'auth/kubernetes/login'},
-                metas={'login': {'role': recover.STORE_POLICY}}, gone={'expired': 400, 'dangling': 403})
+                metas={'login': dict(STORE_LOGIN)}, gone={'expired': 400, 'dangling': 403})
             p = self.provision(api, directory, wstack=True)
             with self.assertRaisesRegex(OSError, 'injected lost answer'):
                 p.wstack_presentation()
@@ -531,16 +579,20 @@ class WStackTests(unittest.TestCase):
             self.assertEqual(api.tokens, others)
             self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
             self.assertEqual((api.policies, api.role), ({}, None))
-            self.assertEqual(set(api.keys), {'demonstrator-issuer'})  # kept: it was there before
-            self.assertNotIn(('POST', 'transit/keys/demonstrator-issuer/config'), api.writes)
-            self.assertIn(('DELETE', 'transit/keys/verification-service-outcome'), api.writes)
+            # Both stay: the issuer's was there before, the outcome key's role was written.
+            self.assertEqual(set(api.keys), set(recover.WSTACK_KEYS))
+            self.assertEqual(p.wstack_keys_kept, ['verification-service-outcome'])
+            self.assertFalse([write for write in api.writes if write[1].startswith('transit/keys/')])
             self.assertIsNone(p.root)
             state = json.loads((Path(directory) / 'revocation.json').read_text())
             self.assertEqual((state['wstackCreatedKeys'], state['kubernetesRoles'], state['storePolicyReplaced']), ([], [], False))
 
     def test_a_write_that_took_effect_without_an_answer_is_undone(self):
-        for fail in (('PUT', 'sys/policies/acl/ztd-seed-credential'), ('POST', 'auth/kubernetes/role/' + recover.WSTACK_ROLE),
-                     ('POST', 'transit/keys/demonstrator-issuer')):
+        # The verifier's role may exist from its write's attempt on, and its account sign with the
+        # outcome key: that key stays from then on.
+        for fail, kept in ((('PUT', 'sys/policies/acl/ztd-seed-credential'), set()),
+                           (('POST', 'auth/kubernetes/role/' + recover.WSTACK_ROLE), {'verification-service-outcome'}),
+                           (('POST', 'transit/keys/demonstrator-issuer'), set())):
             with self.subTest(fail), tempfile.TemporaryDirectory() as directory:
                 api = WStackAPI(fail=fail)
                 p = self.provision(api, directory, wstack=True)
@@ -548,12 +600,58 @@ class WStackTests(unittest.TestCase):
                     p.wstack_presentation()
                 api.fail = None
                 p.cleanup()
-                self.assertEqual((api.policies, api.role, api.keys), ({}, None, {}))
+                self.assertEqual((api.policies, api.role, set(api.keys)), ({}, None, kept))
+
+    def test_logins_the_verifier_role_let_in_are_revoked_even_when_its_write_answered_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(fail=('POST', 'auth/kubernetes/role/' + recover.WSTACK_ROLE), logins_while_role=True)
+            p = self.provision(api, directory, wstack=True)
+            with self.assertRaises(OSError):
+                p.wstack_presentation()
+            api.fail = None
+            api.call('GET', 'auth/token/accessors?list=true')  # the pod logged in meanwhile
+            self.assertTrue(api.tokens)
+            p.cleanup()
+            self.assertEqual((api.role, api.tokens, set(api.keys)), (None, {}, {'verification-service-outcome'}))
+
+    def test_the_objects_are_read_back_with_the_reviewed_role_and_token_lifetime(self):
+        texts = recover.wstack_policies()
+        def installed(**token):
+            api = WStackAPI(store_policy=texts['store'], role=dict(recover.WSTACK_ROLE_SPEC),
+                policies={name: texts[name] for name in recover.WSTACK_POLICY_FILES},
+                keys={key: dict(self.good_key) for key in recover.WSTACK_KEYS})
+            p = self.provision(api, tempfile.mkdtemp(dir=self.directory), wstack=True)
+            for role, (policy, _) in recover.WSTACK_TOKENS.items():
+                _, response = api.call('POST', 'auth/token/create-orphan', {'policies': [policy], 'ttl': '768h',
+                    'renewable': False})
+                p.accessors[role] = response['auth']['accessor']
+                api.token_data[p.accessors[role]].update(token)
+            return api, p
+        with tempfile.TemporaryDirectory() as self.directory, \
+                patch.object(recover.Provision, 'probe_capabilities', lambda *args: 0):
+            # As OpenBao 2.5.4 reads such a token back: no period, a minute's drift allowed.
+            for token in ({}, {'creation_ttl': 768 * 3600 - 30}):
+                api, p = installed(**token)
+                p.verify_wstack_objects()
+            for token in ({'period': 2764800}, {'renewable': True}, {'creation_ttl': 3600},
+                          {'creation_ttl': 768 * 3600 - 120}, {'explicit_max_ttl': 2764800}, {'orphan': False}):
+                with self.subTest(token):
+                    api, p = installed(**token)
+                    with self.assertRaisesRegex(RuntimeError, 'unexpected token'):
+                        p.verify_wstack_objects()
+            api, p = installed()
+            api.role[recover.NAMESPACE_SELECTOR] = '{"matchLabels":{"any":"thing"}}'
+            with self.assertRaisesRegex(RuntimeError, 'role differs'):
+                p.verify_wstack_objects()
 
     def test_a_failed_login_check_undoes_the_install(self):
         with tempfile.TemporaryDirectory() as directory:
             api = WStackAPI()
             def refuse():
+                # The verifier's account logged in through its new role meanwhile.
+                api.tokens['verifier-login'] = ['default', recover.WSTACK_ROLE]
+                api.paths['verifier-login'] = 'auth/kubernetes/login'
+                api.metas['verifier-login'] = {'role': recover.WSTACK_ROLE}
                 raise RuntimeError('injected login failure')
             p = self.provision(api, directory, wstack=True, check_logins=refuse)
             with patch.object(recover.Provision, 'verify_wstack_objects', lambda self: None), \
@@ -564,7 +662,8 @@ class WStackTests(unittest.TestCase):
             self.assertEqual((p.secrets_attempted, p.secrets.tokens), ([], {}))  # the Secrets come after
             p.cleanup()
             self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
-            self.assertEqual((api.policies, api.role, api.tokens, api.keys, p.secrets.tokens), ({}, None, {}, {}, {}))
+            self.assertEqual((api.policies, api.role, api.tokens, p.secrets.tokens), ({}, None, {}, {}))
+            self.assertEqual((set(api.keys), p.wstack_keys_kept), ({'verification-service-outcome'}, ['verification-service-outcome']))
 
     def verified(self):
         return patch.object(recover.Provision, 'verify_wstack_objects', lambda self: None), \
@@ -584,9 +683,10 @@ class WStackTests(unittest.TestCase):
             self.assertEqual((p.wstack_keys, p.wstack_keys_kept), ([], list(recover.WSTACK_KEYS)))
             self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
             self.assertEqual((api.policies, api.role, api.tokens, p.secrets.tokens), ({}, None, {}, {}))
-            self.assertIn('wstack-keys-kept-after-a-secret-write', p.record.steps)
+            self.assertIn('wstack-keys-kept-after-exposure', p.record.steps)
             state = json.loads((Path(directory) / 'revocation.json').read_text())
-            self.assertEqual((state['wstackCreatedKeys'], state['wstackKeysExposed']), ([], True))
+            self.assertEqual((state['wstackCreatedKeys'], state['wstackExposedKeys'], state['wstackSecretUIDs']),
+                ([], ['verification-service-outcome', 'demonstrator-issuer'], {}))  # in the order they were exposed
             # A later install keeps them.
             again = self.provision(api, Path(directory) / 'again', wstack=True)
             objects, tokens = self.verified()
@@ -610,17 +710,60 @@ class WStackTests(unittest.TestCase):
             for token in issued:
                 self.assertNotIn(token, recorded)
 
+    def test_a_token_granted_less_than_its_lifetime_undoes_the_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(lease=3600)
+            p = self.provision(api, directory, wstack=True)
+            with self.assertRaisesRegex(RuntimeError, 'not granted the reviewed lifetime'):
+                p.wstack_presentation()
+            p.cleanup()
+            self.assertEqual((api.policies, api.role, api.tokens), ({}, None, {}))
+            self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
+
+    def test_an_install_s_own_state_drives_its_back_out(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI()
+            p = self.provision(api, Path(directory) / 'install', wstack=True)
+            objects, tokens = self.verified()
+            with objects, tokens:
+                p.wstack_presentation()
+            p.success = True
+            p.cleanup()
+            state = json.loads((Path(directory) / 'install' / 'revocation.json').read_text())
+            self.assertIsNone(recover.back_out_problem(state))
+            self.assertEqual(state['wstackSecretUIDs'], {name: o['uid'] for name, o in p.secrets.objects.items()})
+            self.assertEqual({o['install'] for o in p.secrets.objects.values()}, {state['wstackInstallId']})
+            self.assertEqual({role: state['tokenAccessors'][role] for role in recover.WSTACK_TOKENS},
+                {role: p.accessors[role] for role in recover.WSTACK_TOKENS})
+            back = self.provision(api, Path(directory) / 'back-out', back_out=state)
+            back.secrets = p.secrets
+            back.wstack_back_out()
+            self.assertEqual((api.policies, api.role, api.tokens, p.secrets.tokens), ({}, None, {}, {}))
+            self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
+            self.assertEqual(set(api.keys), set(recover.WSTACK_KEYS))
+
+    def hold(self, p, api):
+        """The install's two Secrets, as installed_state records them."""
+        by_accessor = {accessor: token for token, accessor in api.values.items()}
+        state = installed_state()
+        for role, (_, secret) in recover.WSTACK_TOKENS.items():
+            p.secrets.tokens[secret] = by_accessor[state['tokenAccessors'][role]]
+            p.secrets.objects[secret] = {'uid': state['wstackSecretUIDs'][secret], 'install': INSTALL_ID, 'version': '7'}
+        return dict(p.secrets.tokens)
+
     def test_the_back_out_takes_away_what_the_install_made_and_keeps_the_keys_and_the_list(self):
         with tempfile.TemporaryDirectory() as directory:
             keys = {key: dict(self.good_key) for key in recover.WSTACK_KEYS}
-            api = installed_api(keys=keys, gone={'expired': 400, 'dangling': 403})
-            others = {'store': ['default', recover.STORE_POLICY], 'mixed': ['default', 'ztd-status-list'],
-                'both': ['ztd-seed-credential', 'ztd-status-list']}
+            # The verifier's pod logs in again at every listing while its role is there: the logins
+            # are listed and revoked once the role is closed, and none is left.
+            api = installed_api(keys=keys, gone={'expired': 400, 'dangling': 403}, logins_while_role=True)
+            others = {'store': ['default', recover.STORE_POLICY]}
             api.tokens.update(others)
             p = self.provision(api, directory, back_out=installed_state())
-            held = {secret: token for token, (_, secret) in zip(api.values, recover.WSTACK_TOKENS.values())}
-            p.secrets.tokens = dict(held)
+            held = self.hold(p, api)
             p.wstack_back_out()
+            self.assertEqual(api.writes[:2], [('DELETE', 'auth/kubernetes/role/' + recover.WSTACK_ROLE),
+                ('POST', 'auth/token/revoke-accessor')])
             self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
             self.assertEqual((api.policies, api.role, p.secrets.tokens), ({}, None, {}))
             self.assertEqual(api.tokens, others)
@@ -635,14 +778,13 @@ class WStackTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             texts = recover.wstack_policies()
             api = installed_api()
-            # The store's text is back, a token, the role and one policy are gone, one Secret is left.
+            # The store's text is back, a token, the role, one policy and one Secret are gone.
             api.store_policy, api.role = texts['store-before'], None
             del api.policies['ztd-status-list']
-            first = next(iter(api.tokens))
-            del api.tokens[first]
+            del api.tokens['accessor-1']
             p = self.provision(api, directory, back_out=installed_state())
-            left = next(token for token, accessor in api.values.items() if accessor in api.tokens)
-            p.secrets.tokens = {'seed-credential-openbao': left}
+            self.hold(p, api)
+            del p.secrets.tokens['status-list-openbao'], p.secrets.objects['status-list-openbao']
             p.wstack_back_out()
             self.assertEqual((api.policies, api.role, api.tokens, p.secrets.tokens), ({}, None, {}, {}))
             self.assertNotIn(('PUT', 'sys/policies/acl/' + recover.STORE_POLICY), api.writes)
@@ -652,41 +794,245 @@ class WStackTests(unittest.TestCase):
             again.wstack_back_out()
             self.assertEqual(api.writes, [])
 
-    def test_the_back_out_removes_a_secret_whose_token_is_no_longer_valid(self):
+    def test_what_a_failed_install_left_is_backed_out_from_what_it_recorded(self):
+        # Its cleanup failed too: one Secret's UID was recorded, the other's creation answered nothing,
+        # and that Secret carries the install's ID.
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            state = installed_state()
+            del state['wstackSecretUIDs']['seed-credential-openbao']
+            self.assertIsNone(recover.back_out_problem(state))
+            p = self.provision(api, directory, back_out=state)
+            self.hold(p, api)
+            p.secrets.objects['seed-credential-openbao']['uid'] = 'uid-never-recorded'
+            p.wstack_back_out()
+            self.assertEqual((api.policies, api.role, api.tokens, p.secrets.tokens), ({}, None, {}, {}))
+        # Nothing of the Secrets and only one token recorded, the other Secret never made.
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            state = dict(installed_state(), wstackSecretUIDs={}, tokenAccessors={'status-list': 'accessor-1'})
+            del api.tokens['accessor-2']
+            p = self.provision(api, directory, back_out=state)
+            p.wstack_back_out()
+            self.assertEqual((api.policies, api.role, api.tokens), ({}, None, {}))
+
+    def test_the_back_out_removes_the_install_s_secrets_by_their_uid_whatever_they_hold(self):
         with tempfile.TemporaryDirectory() as directory:
             api = installed_api()
             p = self.provision(api, directory, back_out=installed_state())
-            p.secrets.tokens = {'status-list-openbao': 'revoked-token'}
+            self.hold(p, api)
+            p.secrets.tokens['status-list-openbao'] = 'changed-since'
             p.wstack_back_out()
             self.assertEqual(p.secrets.tokens, {})
 
+    def test_a_failed_install_whose_cleanup_failed_is_backed_out_once_its_tokens_are_revoked(self):
+        # The second Secret's creation answered nothing and both deletes of the cleanup failed: the
+        # cleanup revoked the tokens, so only the install's ID proves the unrecorded Secret its own.
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI()
+            p = self.provision(api, Path(directory) / 'install', wstack=True)
+            p.secrets.fail_on, p.secrets.failed_deletes = recover.WSTACK_TOKENS['seed-credential'][1], 2
+            objects, tokens = self.verified()
+            with objects, tokens, self.assertRaisesRegex(RuntimeError, 'injected store failure'):
+                p.wstack_presentation()
+            with self.assertRaises(RuntimeError):
+                p.cleanup()
+            self.assertEqual(set(p.secrets.objects), {secret for _, secret in recover.WSTACK_TOKENS.values()})
+            self.assertEqual(api.tokens, {})
+            state = json.loads((Path(directory) / 'install' / 'revocation.json').read_text())
+            self.assertEqual(set(state['wstackSecretUIDs']), {'status-list-openbao'})
+            self.assertIsNone(recover.back_out_problem(state))
+            back = self.provision(api, Path(directory) / 'back-out', back_out=state)
+            back.secrets = p.secrets
+            back.wstack_back_out()
+            self.assertEqual((p.secrets.objects, p.secrets.tokens), ({}, {}))
+
+    def test_a_secret_another_made_is_left_by_a_failed_install(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI()
+            p = self.provision(api, directory, wstack=True)
+            seed = recover.WSTACK_TOKENS['seed-credential'][1]
+            p.secrets.tokens[seed] = 'theirs'
+            p.secrets.objects[seed] = {'uid': 'their-uid', 'install': None, 'version': '3'}
+            objects, tokens = self.verified()
+            with objects, tokens, self.assertRaisesRegex(RuntimeError, 'refusing pre-existing Secret'):
+                p.wstack_presentation()
+            p.cleanup()
+            self.assertEqual(p.secrets.tokens, {seed: 'theirs'})
+            self.assertIn('secret-of-another-owner-left', p.record.steps)
+
+    def test_a_back_out_stopped_at_a_secret_after_the_tokens_went_is_run_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            state = installed_state()
+            del state['wstackSecretUIDs']['seed-credential-openbao']
+            p = self.provision(api, Path(directory) / 'first', back_out=state)
+            self.hold(p, api)
+            p.secrets.failed_deletes = 1
+            with self.assertRaisesRegex(RuntimeError, 'injected delete failure'):
+                p.wstack_back_out()
+            self.assertEqual(api.tokens, {})
+            again = self.provision(api, Path(directory) / 'again', back_out=state)
+            again.secrets = p.secrets
+            again.wstack_back_out()
+            self.assertEqual((api.policies, api.role, p.secrets.objects), ({}, None, {}))
+
+    def test_a_secret_re_created_from_a_copy_is_the_install_s(self):
+        # A new UID, the install's ID: taken by the back-out as by the install's own cleanup.
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            p = self.provision(api, directory, back_out=installed_state())
+            self.hold(p, api)
+            p.secrets.objects['seed-credential-openbao']['uid'] = 'uid-of-the-copy'
+            p.wstack_back_out()
+            self.assertEqual(p.secrets.objects, {})
+
+    def test_a_secret_of_the_recorded_uid_is_the_install_s_without_its_annotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            p = self.provision(api, directory, back_out=installed_state())
+            self.hold(p, api)
+            p.secrets.objects['seed-credential-openbao']['install'] = None
+            p.wstack_back_out()
+            self.assertEqual(p.secrets.objects, {})
+
+    def test_a_secret_changed_after_the_check_is_not_deleted_and_a_rerun_completes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            p = self.provision(api, Path(directory) / 'first', back_out=installed_state())
+            self.hold(p, api)
+            read = p.secrets.read
+            def changing(name):
+                info = read(name)
+                if info:
+                    p.secrets.objects[name]['version'] = 'changed-since'
+                return info
+            p.secrets.read = changing
+            with self.assertRaisesRegex(RuntimeError, 'precondition failed'):
+                p.wstack_back_out()
+            self.assertEqual(set(p.secrets.objects), {secret for _, secret in recover.WSTACK_TOKENS.values()})
+            p.secrets.read = read
+            again = self.provision(api, Path(directory) / 'again', back_out=installed_state())
+            again.secrets = p.secrets
+            again.wstack_back_out()
+            self.assertEqual(p.secrets.objects, {})
+
+    def test_a_secret_still_there_after_the_back_out_fails_its_read_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            p = self.provision(api, directory, back_out=installed_state())
+            self.hold(p, api)
+            p.secrets.delete = lambda name, uid, version: None  # answered, not done
+            with self.assertRaisesRegex(RuntimeError, 'a Secret of the install is still there'):
+                p.wstack_back_out()
+
+    def test_a_token_still_valid_after_the_back_out_fails_its_read_back(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api(sticky={'accessor-1'})
+            p = self.provision(api, directory, back_out=installed_state())
+            self.hold(p, api)
+            with self.assertRaisesRegex(RuntimeError, 'still valid'):
+                p.wstack_back_out()
+
+    def test_a_second_cleanup_sweeps_the_verifier_logins_while_its_role_was_left(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(logins_while_role=True)
+            # The role's DELETE and the administrator's revocation fail once: the administrator is
+            # still there for a second cleanup.
+            refusals = {('DELETE', 'auth/kubernetes/role/' + recover.WSTACK_ROLE), ('POST', 'auth/token/revoke-self')}
+            answer = api.answer
+            def refusing(method, path, data):
+                if (method, path) in refusals:
+                    refusals.discard((method, path))
+                    return 500, {}
+                return answer(method, path, data)
+            api.answer = refusing
+            def refuse():
+                raise RuntimeError('injected login failure')
+            p = self.provision(api, directory, wstack=True, check_logins=refuse)
+            objects, tokens = self.verified()
+            with objects, tokens, self.assertRaisesRegex(RuntimeError, 'injected login failure'):
+                p.wstack_presentation()
+            with self.assertRaises(RuntimeError):
+                p.cleanup()
+            self.assertTrue(p.verifier_role_attempted)
+            self.assertIsNotNone(api.role)
+            self.assertIsNotNone(p.root)
+            p.cleanup()
+            self.assertFalse(p.verifier_role_attempted)
+            self.assertEqual((api.role, api.tokens), (None, {}))
+
     def test_the_back_out_refuses_before_its_first_write(self):
-        for changes, held, message in (
-                ({'store_policy': 'path "x" {}'}, {}, 'neither the installed text nor the recorded one'),
-                ({'policies': {'ztd-status-list': 'path "x" {}'}}, {}, 'differs from the text the install wrote'),
-                ({'role': dict(recover.WSTACK_ROLE_SPEC, bound_service_account_names=['*'])}, {}, 'role differs'),
-                ({}, {'seed-credential-openbao': ''}, 'holds no token'),
-                ({}, {'seed-credential-openbao': 'token-of-store'}, 'token of another policy')):
-            with self.subTest(message), tempfile.TemporaryDirectory() as directory:
+        for change, message in (
+                ('store_policy', 'neither the installed text nor the recorded one'),
+                ('policy', 'differs from the text the install wrote'),
+                ('role', 'role differs'),
+                ('selector', 'role differs'),
+                ('secret', 'not the one the install created'),
+                ('stray', 'that this install did not record'),
+                ('mixed', 'that this install did not record'),
+                ('verifier', 'that this install did not record'),
+                ('other-login', 'that this install did not record'),
+                ('orphan-meta', 'that this install did not record'),
+                ('unrecorded', 'not the one the install created'),
+                ('unannotated', 'not the one the install created'),
+                ('accessor', "not its token's")):
+            with self.subTest(change), tempfile.TemporaryDirectory() as directory:
                 api = installed_api()
-                for name, value in changes.items():
-                    setattr(api, name, value if name != 'policies' else {**api.policies, **value})
-                api.tokens['store-accessor'], api.values['token-of-store'] = ['ztd-m3-token-store'], 'store-accessor'
                 p = self.provision(api, directory, back_out=installed_state())
-                p.secrets.tokens = dict(held)
+                self.hold(p, api)
+                if change == 'store_policy':
+                    api.store_policy = 'path "x" {}'
+                elif change == 'policy':
+                    api.policies['ztd-status-list'] = 'path "x" {}'
+                elif change == 'role':
+                    api.role = dict(recover.WSTACK_ROLE_SPEC, bound_service_account_names=['*'])
+                elif change == 'selector':
+                    api.role = dict(recover.WSTACK_ROLE_SPEC,
+                        bound_service_account_namespace_selector='{"matchLabels":{"any":"thing"}}')
+                elif change == 'secret':
+                    p.secrets.objects['seed-credential-openbao'].update(uid='uid-of-another-object', install='f' * 32)
+                elif change == 'stray':
+                    api.tokens['stray'] = ['ztd-status-list']
+                elif change == 'mixed':
+                    api.tokens['mixed'] = ['default', 'ztd-status-list']
+                elif change == 'verifier':
+                    api.tokens['verifier'] = [recover.WSTACK_ROLE]  # not a login of its role
+                elif change == 'other-login':
+                    # A Kubernetes login, of another role, naming a W-Stack policy.
+                    api.tokens['other-login'], api.paths['other-login'] = ['ztd-status-list'], 'auth/kubernetes/login'
+                    api.metas['other-login'] = {'role': 'another-role'}
+                elif change == 'orphan-meta':
+                    # Not a login, whatever its meta says.
+                    api.tokens['orphan-meta'] = [recover.WSTACK_ROLE]
+                    api.metas['orphan-meta'] = {'role': recover.WSTACK_ROLE}
+                elif change in ('unrecorded', 'unannotated'):
+                    # Its UID was not recorded and it carries another install's ID, or none.
+                    del p.back_out_state['wstackSecretUIDs']['seed-credential-openbao']
+                    p.secrets.objects['seed-credential-openbao']['install'] = 'f' * 32 if change == 'unrecorded' else None
+                else:
+                    api.tokens['accessor-2'] = [recover.STORE_POLICY]
+                held = dict(p.secrets.tokens), json.dumps(p.secrets.objects)
                 with self.assertRaisesRegex(RuntimeError, message):
                     p.wstack_back_out()
                 self.assertEqual(api.writes, [])
-                self.assertEqual(p.secrets.tokens, held)
+                self.assertEqual((dict(p.secrets.tokens), json.dumps(p.secrets.objects)), held)
 
     def test_an_install_state_that_cannot_drive_a_back_out_is_refused(self):
         good = installed_state()
         self.assertIsNone(recover.back_out_problem(good))
         for state in (None, [], {}, {**good, 'storePolicyBefore': 'path "*" { capabilities = ["sudo"] }'},
                       {**good, 'policySHA256': {}}, {**good, 'policySHA256': {**good['policySHA256'], 'ztd-status-list': 1}},
-                      {k: v for k, v in good.items() if k != 'storePolicyInstalledSHA256'}):
+                      {k: v for k, v in good.items() if k != 'storePolicyInstalledSHA256'},
+                      {k: v for k, v in good.items() if k != 'wstackSecretUIDs'},
+                      {**good, 'wstackSecretUIDs': {**good['wstackSecretUIDs'], 'status-list-openbao': ''}},
+                      {**good, 'tokenAccessors': {'status-list': ''}},
+                      {**good, 'wstackSecretUIDs': {'another-secret': 'uid-1'}},
+                      {k: v for k, v in good.items() if k != 'wstackInstallId'}, {**good, 'wstackInstallId': 'short'}):
             with self.subTest(state=state):
                 self.assertIsNotNone(recover.back_out_problem(state))
+        # What a failed install recorded is enough.
+        self.assertIsNone(recover.back_out_problem({**good, 'wstackSecretUIDs': {}, 'tokenAccessors': {}}))
 
 
 class WalletAPI:
@@ -994,6 +1340,19 @@ class PlanTests(unittest.TestCase):
                         obj.preflight()
 
 
+class KubernetesAuthReadBackTests(unittest.TestCase):
+    def test_an_m3_role_with_a_namespace_selector_is_not_as_reviewed(self):
+        api = KubeAPI(mounted=True)
+        api.roles.update({'ztd-m3-' + r: recover.kube_role(r) for r in recover.KUBE_ACCOUNTS})
+        with tempfile.TemporaryDirectory() as directory:
+            p = recover.Provision(api, 'test-share', Path(directory), Record(), kube_auth=True)
+            p.root = 'test-only'
+            p.verify_kubernetes_auth()
+            api.roles['ztd-m3-token-store'][recover.NAMESPACE_SELECTOR] = '{"matchLabels":{"any":"thing"}}'
+            with self.assertRaisesRegex(RuntimeError, 'role differs: ztd-m3-token-store'):
+                p.verify_kubernetes_auth()
+
+
 class CommandLineTests(unittest.TestCase):
     def script(self, *argv):
         return subprocess.run(['python3', str(PATH), *argv], capture_output=True, text=True)
@@ -1146,49 +1505,39 @@ class CapabilityProbeTests(unittest.TestCase):
 class WStackClusterTests(unittest.TestCase):
     def cluster(self):
         obj = recover.Cluster.__new__(recover.Cluster)
-        obj.base, obj.record, obj.secret_uids = ['kubectl'], Record(), {}
+        obj.base, obj.record = ['kubectl'], Record()
         return obj
 
-    def test_a_secret_is_created_with_the_key_the_charts_read_and_removed_by_its_uid(self):
+    def test_a_secret_is_created_with_the_install_s_id_and_deleted_under_what_was_read(self):
         obj, seen = self.cluster(), []
+        found = json.dumps({'metadata': {'uid': 'secret-uid', 'resourceVersion': '7',
+            'annotations': {recover.WSTACK_INSTALL_ANNOTATION: INSTALL_ID}}, 'data': {}})
         def command(argv, data=None):
-            seen.append((argv, json.loads(data)))
-            return 'secret-uid' if 'create' in argv else ''
+            seen.append((argv, json.loads(data) if data else None))
+            return 'secret-uid' if 'create' in argv else found if 'get' in argv else ''
         with patch.object(recover, 'run', command):
-            obj.secret_create('seed-credential-openbao', 'issued-token')
-            obj.secret_remove('seed-credential-openbao', 'issued-token')
-        (create, manifest), (delete, options) = seen
+            self.assertEqual(obj.secret_create('seed-credential-openbao', 'issued-token', INSTALL_ID), 'secret-uid')
+            info = obj.secret_info('seed-credential-openbao')
+            obj.secret_delete('seed-credential-openbao', info['uid'], info['version'])
+        (create, manifest), (get, _), (delete, options) = seen
         self.assertEqual(create[1:4], ['create', '-f', '-'])
         self.assertEqual(manifest['metadata'], {'name': 'seed-credential-openbao', 'namespace': 'ztd-mgmt',
-            'labels': {'ztd.facis.io/service-token': 'seed-credential'}})
+            'labels': {'ztd.facis.io/service-token': 'seed-credential'},
+            'annotations': {'ztd.facis.io/wstack-install': INSTALL_ID}})
         self.assertEqual((manifest['type'], manifest['stringData']), ('Opaque', {'openbao-token': 'issued-token'}))
+        self.assertIn('--ignore-not-found', get)
+        self.assertEqual(info, {'uid': 'secret-uid', 'install': INSTALL_ID, 'version': '7'})
         self.assertIn('/api/v1/namespaces/ztd-mgmt/secrets/seed-credential-openbao', delete)
-        self.assertEqual(options['preconditions'], {'uid': 'secret-uid'})
+        self.assertEqual(options['preconditions'], {'uid': 'secret-uid', 'resourceVersion': '7'})
         self.assertNotIn('issued-token', json.dumps(obj.record.events))
 
-    def test_without_a_recorded_uid_only_a_secret_holding_the_token_is_removed(self):
-        import base64
-        enc = lambda v: base64.b64encode(v.encode()).decode()
-        secret = lambda value: json.dumps({'metadata': {'uid': 'found-uid'}, 'data': {'openbao-token': enc(value)}})
-        for found, token, deleted in (('', 'issued-token', False), (secret('other-token'), 'issued-token', False),
-                                      (secret('issued-token\n'), 'issued-token', True), (secret('issued-token'), None, False)):
-            obj, deletes = self.cluster(), []
-            def command(argv, data=None):
-                if 'delete' in argv:
-                    deletes.append(json.loads(data))
-                    return ''
-                self.assertIn('--ignore-not-found', argv)
-                return found
-            with patch.object(recover, 'run', command):
-                obj.secret_remove('status-list-openbao', token)
-            self.assertEqual([d['preconditions'] for d in deletes], [{'uid': 'found-uid'}] if deleted else [])
-
-    def test_a_held_token_is_read_as_the_services_read_it(self):
-        import base64
-        enc = lambda v: base64.b64encode(v.encode()).decode()
-        for found, held in (('', None), (json.dumps({'data': {}}), ''), (json.dumps({'data': {'openbao-token': enc(' t\n')}}), 't')):
+    def test_a_secret_s_info_is_none_when_absent_and_its_install_none_without_the_annotation(self):
+        for found, info in (('', None), (json.dumps({'metadata': {'uid': 'u', 'resourceVersion': '1'}}),
+                                         {'uid': 'u', 'install': None, 'version': '1'}),
+                            (json.dumps({'metadata': {'uid': 'u', 'resourceVersion': '1', 'annotations': {'x': 'y'}}}),
+                             {'uid': 'u', 'install': None, 'version': '1'})):
             with patch.object(recover, 'run', lambda argv, data=None, found=found: found):
-                self.assertEqual(self.cluster().secret_held('status-list-openbao'), held)
+                self.assertEqual(self.cluster().secret_info('status-list-openbao'), info)
 
     def test_the_secrets_read_back_must_hold_the_issued_token_and_no_other_key(self):
         import base64
