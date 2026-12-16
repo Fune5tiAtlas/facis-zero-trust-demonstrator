@@ -117,14 +117,16 @@ depend on the W-Stack: with the signer down every presentation the policy verifi
 `wstack-unavailable`, and the pod stays Ready.
 
 The signer prints every presentation it verifies; the wallet chart runs it under the log redactor
-(`cmd/log-redact`), which passes only the records of the signer's zap log that are valid JSON and
-hold no JWS protected header (a JSON object with a JOSE member such as `alg`, its name written
-plainly, with JSON escapes such as `\u0061lg` or in another case; the object of any length or
-depth, cut short or not valid JSON after the name), as it is or base64-encoded again up to twice,
-wherever it starts, in the line as written or in any name or value as JSON decodes it. Every other
-line is dropped and counted, whatever it looks like: what the signer prints over one line or
-several goes whole, and Go's own output goes too; a line of a printout that is itself a valid
-record with no JWS would pass, as what it is. The sd-jwt-service logs counts and its error
+(`cmd/log-redact`), which passes only the records of the signer's zap log, and of each only the
+fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and `operation`, written anew; no byte of
+the line read is passed on as it came. A record is dropped when one of those fields is not a text
+or holds a part of a credential: base64url of a JSON object with a member (a JWS's protected
+header or payload; the object of any length or depth, cut short or not valid JSON after the name)
+or of an SD-JWT disclosure, as it is or base64-encoded again up to twice, wherever it starts. Every
+other line is dropped and counted: what the signer prints over one line or several goes whole, and
+Go's own output goes too. A line of a printout made to look like a record passes as a record does,
+with those fields only, so a claim written in one of them as plain text, or cut into pieces, would
+pass. The sd-jwt-service logs counts and its error
 messages, not the presentation. The signer's port also serves signing with the wallet's key: it
 is declared as plain TCP (`appProtocol: tcp`, for the publisher's Host header), so the signer's
 sidecar cannot match a request's method or path, and the verification service, once admitted, can

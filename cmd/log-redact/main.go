@@ -1,12 +1,15 @@
 // Command log-redact runs a third-party program whose logs would carry credentials. Of the program's
 // stdout and stderr it passes on only the records of its zap log (one JSON object a line, its level
-// first) that are valid JSON and hold no JWS (a credential, a presentation or a key-binding JWT: its
-// protected header), as it is or base64-encoded again (up to twice), neither as written nor in any
-// name or value as JSON decodes it. Every other line is dropped, and each run of lines dropped is
-// counted by a notice, written as soon as no more output is waiting. It is for the OCM W-Stack
-// signer 2.3.9, whose presentation and credential verification print each presentation or
-// credential they verify to stderr, as given, over one line or several; the signer's image has no
-// shell, so the wallet chart copies this binary into the pod first.
+// first), and of each only the fields named in Fields, written anew: no byte of the line read is
+// passed on as it came. A record is dropped whole when it is not valid JSON, when one of those
+// fields is not a text, or when one holds a part of a credential (base64url of a JSON object with a
+// member, as a JWS's protected header or payload is, or of an SD-JWT disclosure), as it is or
+// base64-encoded again (up to twice).
+// Every other line is dropped, and each run of lines dropped is counted by a notice, written as soon
+// as no more output is waiting. It is for the OCM W-Stack signer 2.3.9, whose presentation and
+// credential verification print each presentation or credential they verify to stderr, as given,
+// over one line or several; the signer's image has no shell, so the wallet chart copies this binary
+// into the pod first.
 //
 //	log-redact install PATH      copy this binary to PATH (an emptyDir the program's container mounts),
 //	                             replacing what is there, so that an init container may run again
@@ -53,12 +56,14 @@ var b64run = regexp.MustCompile(`[A-Za-z0-9_-]{8,}`)
 // carrying the presentation as bytes prints it.
 var encoded = regexp.MustCompile(`[A-Za-z0-9+/_-]{16,}={0,2}`)
 
-// holdsJWS says whether b holds a JWS protected header (base64url of a JSON object with a JOSE member):
-// a compact JWS whole or cut short, or the "protected" member of one in JSON. Or such a header
-// base64-encoded again, up to depth times, from any of the four alignments of a run.
-func holdsJWS(b []byte, depth int) bool {
+// holdsCredential says whether b holds a part of a credential: base64url of a JSON object with a
+// member (a JWS's protected header or payload, whole or cut short, or the "protected" or "payload"
+// member of one in JSON) or of an SD-JWT disclosure (a JSON array whose first element, the salt, is
+// a text). Or either base64-encoded again, up to depth times, from any of the four alignments of a
+// run.
+func holdsCredential(b []byte, depth int) bool {
 	for _, r := range b64run.FindAll(b, -1) {
-		if holdsHeader(r) {
+		if holdsEncoded(r) {
 			return true
 		}
 	}
@@ -67,7 +72,7 @@ func holdsJWS(b []byte, depth int) bool {
 	}
 	for _, r := range encoded.FindAll(b, -1) {
 		for shift := 0; shift < 4; shift++ {
-			if holdsJWS(decode(r[shift:]), depth-1) {
+			if holdsCredential(decode(r[shift:]), depth-1) {
 				return true
 			}
 		}
@@ -75,69 +80,48 @@ func holdsJWS(b []byte, depth int) bool {
 	return false
 }
 
-// The members a JWS protected header has: "alg" always, and these beside it.
-var joseNames = []string{"alg", "typ", "kid", "cty", "jwk", "x5c", "crit"}
+// maxName is the longest member name looked for, in bytes between its quotes, escapes included.
+const maxName = 64
 
-// maxNameToken is the longest JSON string that can read as a JOSE member name: "crit" with each
-// letter written as a \u escape, between its quotes.
-const maxNameToken = 2 + 4*6
-
-// joseName reads the JSON string at the start of b (b[0] is its opening quote) and says whether it is
-// a JOSE member name, written plainly ("alg"), with escapes ("\u0061lg") or in another case ("ALG",
-// "\u212Aid"): a JSON reader takes the escaped name for the name itself, and Go's matches member
-// names to fields without regard to case. It also returns the string's length.
-func joseName(b []byte) (int, bool) {
-	end := -1
-	for j := 1; j < len(b) && j < maxNameToken; j++ {
-		if b[j] == '\\' {
+// nameEnd reads the JSON string at the start of b (b[0] is its opening quote) and gives the index of
+// its closing quote, if it is a member name as a JSON object's (and a JWS header's or payload's) are:
+// 1 to maxName bytes of printable ASCII, a \ escaping the byte after it.
+func nameEnd(b []byte) (int, bool) {
+	for j := 1; j < len(b) && j <= maxName+1; j++ {
+		switch c := b[j]; {
+		case c == '\\':
 			j++
-			continue
-		}
-		if b[j] == '"' {
-			end = j
-			break
-		}
-	}
-	if end < 0 {
-		return 0, false
-	}
-	var name string
-	if bytes.IndexByte(b[1:end], '\\') < 0 {
-		name = string(b[1:end])
-	} else if json.Unmarshal(b[:end+1], &name) != nil {
-		return 0, false
-	}
-	for _, jose := range joseNames {
-		if strings.EqualFold(name, jose) {
-			return end + 1, true
+		case c == '"':
+			return j, j > 1
+		case c < 0x20 || c > 0x7e:
+			return 0, false
 		}
 	}
 	return 0, false
 }
 
-// holdsHeader says whether a run holds a protected header, wherever it starts: the run is decoded
-// from each of its four alignments, so that a header glued to what comes before it decodes too.
-func holdsHeader(r []byte) bool {
+// holdsEncoded says whether a run holds a JSON object or a disclosure, wherever it starts: the run is
+// decoded from each of its four alignments, so that one glued to what comes before it decodes too.
+func holdsEncoded(r []byte) bool {
 	for shift := 0; shift < 4 && shift < len(r); shift++ {
 		s := r[shift:]
 		if len(s)%4 == 1 {
 			s = s[:len(s)-1]
 		}
 		decoded, err := base64.RawURLEncoding.DecodeString(string(s))
-		if err == nil && headerIn(decoded) {
+		if err == nil && (objectIn(decoded) || disclosureIn.Match(decoded)) {
 			return true
 		}
 	}
 	return false
 }
 
-// headerIn says whether b holds a JOSE member of a JSON object: a JSON string that reads as a JOSE
-// member name, plainly or with escapes, followed by its colon, after a {. The object around it is
-// not read: a header cut short (a header on the first line of base64 wrapped over several),
-// however long (x5c chains), however deep, or not valid JSON after the name, still counts. Each "
-// is tried as a string's start, so that no misreading of what comes before a name hides it. One
-// pass over b.
-func headerIn(b []byte) bool {
+// objectIn says whether b holds a member of a JSON object (a JWS's protected header or payload): a
+// member name followed by its colon, after a {. The object around it is not read: one cut short (on
+// the first line of base64 wrapped over several), however long, however deep, or not valid JSON
+// after the name, still counts. Each " is tried as a name's start, so that no misreading of what
+// comes before a name hides it. Linear in len(b): each name is read up to maxName bytes.
+func objectIn(b []byte) bool {
 	first := bytes.IndexByte(b, '{')
 	if first < 0 {
 		return false
@@ -149,16 +133,20 @@ func headerIn(b []byte) bool {
 		}
 		at := from + i
 		from = at + 1
-		n, ok := joseName(b[at:])
+		end, ok := nameEnd(b[at:])
 		if !ok {
 			continue
 		}
-		rest := bytes.TrimLeft(b[at+n:], " \t\r\n")
+		rest := bytes.TrimLeft(b[at+end+1:], " \t\r\n")
 		if len(rest) > 0 && rest[0] == ':' {
 			return true
 		}
 	}
 }
+
+// disclosureIn finds the start of a disclosure, whole or cut short: [, its salt as a JSON text, and
+// the comma after it.
+var disclosureIn = regexp.MustCompile(`\[[ \t\r\n]*"(?:[^"\\]|\\.){0,128}"[ \t\r\n]*,`)
 
 // decode reads run in either base64 alphabet, or both mixed, padded or not, up to its last whole
 // character: a run cut short in a log line is read as far as it goes.
@@ -278,51 +266,67 @@ func runProgram(program string, args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-// allowed says whether line passes: a record of the program's log as zap's production encoder writes
-// it (one JSON object on one line, its level first, a text; newlines in values escaped), valid, with
-// no JWS in it, neither as written nor in any name or value as JSON decodes it.
-func allowed(line []byte) bool {
+// Fields are the fields of a record passed on, in this order: those zap's production encoder writes
+// for every record, and the signer's operation. Any other field is left out, whatever it holds.
+var Fields = []string{"level", "ts", "logger", "caller", "msg", "error", "operation"}
+
+// zapLevels are the levels zap's production encoder writes.
+var zapLevels = map[string]bool{"debug": true, "info": true, "warn": true, "error": true, "dpanic": true, "panic": true, "fatal": true}
+
+// rewrite gives the record line holds, written anew with only its Fields, or false when the line is
+// to be dropped: not one JSON object on one line with its level first (zap's production encoder
+// escapes newlines in values), not valid, its level not one of zap's, one of its Fields not a text,
+// or one of them holding a part of a credential. A field written twice counts by its last value, as
+// it reads in JSON; the value left out is never passed on.
+func rewrite(line []byte) ([]byte, bool) {
 	line = bytes.TrimRight(line, "\r\n")
-	if !bytes.HasPrefix(line, []byte(`{"level":`)) || !json.Valid(line) || holdsJWS(line, 2) {
-		return false
+	if !bytes.HasPrefix(line, []byte(`{"level":`)) || !json.Valid(line) {
+		return nil, false
 	}
-	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.UseNumber()
-	var rec map[string]any
-	if dec.Decode(&rec) != nil {
-		return false
+	var rec map[string]json.RawMessage
+	if json.Unmarshal(line, &rec) != nil {
+		return nil, false
 	}
-	if _, ok := rec["level"].(string); !ok {
-		return false
+	var out bytes.Buffer
+	out.WriteByte('{')
+	for _, name := range Fields {
+		raw, ok := rec[name]
+		if !ok {
+			continue
+		}
+		var value string
+		if raw = bytes.TrimSpace(raw); len(raw) == 0 || raw[0] != '"' || json.Unmarshal(raw, &value) != nil ||
+			holdsCredential([]byte(value), 2) {
+			return nil, false
+		}
+		if name == "level" && !zapLevels[value] {
+			return nil, false
+		}
+		if out.Len() > 1 {
+			out.WriteByte(',')
+		}
+		out.Write(jsonText(name))
+		out.WriteByte(':')
+		out.Write(jsonText(value))
 	}
-	return !anyJWS(rec)
+	out.WriteString("}\n")
+	return out.Bytes(), true
 }
 
-// anyJWS says whether a decoded JSON value holds a JWS in a name or a text.
-func anyJWS(v any) bool {
-	switch v := v.(type) {
-	case string:
-		return holdsJWS([]byte(v), 2)
-	case map[string]any:
-		for k, x := range v {
-			if holdsJWS([]byte(k), 2) || anyJWS(x) {
-				return true
-			}
-		}
-	case []any:
-		for _, x := range v {
-			if anyJWS(x) {
-				return true
-			}
-		}
-	}
-	return false
+// jsonText writes s as a JSON text, with <, > and & as they are.
+func jsonText(s string) []byte {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(s) // a string always encodes
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
 
-// Redact copies r to w line by line, passing only the lines allowed: the records of the program's
-// log that hold no JWS. Every other line is dropped, whatever it holds: what the signer prints of a
-// credential or presentation, over one line or several, whatever a line of it looks like, and Go's
-// own output (its standard log, a panic and its goroutine stacks). The lines dropped in a row are
+// Redact copies r to w line by line, passing on the records of the program's log as rewrite writes
+// them. Every other line is dropped, whatever it holds: what the signer prints of a credential or
+// presentation, over one line or several, and Go's own output (its standard log, a panic and its
+// goroutine stacks). A line of a printout made to look like a record passes as a record does, with
+// only its Fields, and only if none holds a part of a credential. The lines dropped in a row are
 // counted, and Notice gives their number before the next line that passes, when no more output is
 // waiting to be read, and when the output ends; a run written over several writes may so be counted
 // in parts. A last line without a newline is judged too.
@@ -340,7 +344,8 @@ func Redact(r io.Reader, w io.Writer) error {
 	for {
 		line, err := br.ReadBytes('\n')
 		if len(line) > 0 {
-			if !allowed(line) {
+			rec, ok := rewrite(line)
+			if !ok {
 				removed++
 				// Nothing more waiting: the run is written down now, not when the program next logs,
 				// which it may not do for long (the signer logs nothing after a verification).
@@ -353,7 +358,7 @@ func Redact(r io.Reader, w io.Writer) error {
 				if nerr := notice(); nerr != nil {
 					return nerr
 				}
-				if _, werr := w.Write(line); werr != nil {
+				if _, werr := w.Write(rec); werr != nil {
 					return werr
 				}
 			}

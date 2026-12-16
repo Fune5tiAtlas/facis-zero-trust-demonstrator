@@ -127,23 +127,31 @@ The signer 2.3.9 prints every presentation it verifies to its output (a `println
 demonstrator's log redactor (`images.logRedact`, built from `cmd/log-redact`): an init container
 copies it into an `emptyDir` volume, and the signer's container runs
 `/redact/log-redact run -- /opt/signer`, which passes signals and the exit status through. Of
-the signer's output it passes on only the records of its zap log (one JSON object a line, its
-`level` first, a text) that are valid JSON and hold no JWS protected header: base64url of a JSON
-object with a JOSE member such as `alg`, wherever it starts, glued to other characters or not (a
-compact JWS whole or cut short, or the `protected` member of one in JSON), or one base64-encoded
-again (either alphabet, up to twice, a run cut short included), looked for in the line as written
-and in every name and value as JSON decodes it. A JOSE member is a JOSE name followed by its colon
-after a `{`, the name written plainly, with JSON escapes (`\u0061lg`) or in another case (`ALG`);
-the object around it is not read, so a header of any length or depth, cut short or not valid JSON
-after the name, counts. Every other line is dropped: what the signer prints of a presentation or a
-credential (its credential verification prints what it is given as is, over several lines if it
-holds newlines), whatever a line of it looks like, and Go's own output (its standard log, a panic
-and its goroutine stacks). Each run of lines dropped is counted by one line,
+the signer's output it passes on only the records of its zap log (one valid JSON object a line,
+its `level` first, one of zap's levels), and of each only the fields `level`, `ts`, `logger`,
+`caller`, `msg`, `error` and `operation`, written anew in that order: no byte of the line read is
+passed on as it came, a field written twice is passed on by the value a JSON reader takes, and
+every other field is left out. A record is dropped whole when one of those fields is not a text or
+holds a part of a credential: base64url of a JSON object with a member (a JWS's protected header
+or payload) or of an SD-JWT disclosure (a JSON array that starts with its salt as a text). Either
+is found wherever it starts, glued to other characters or not, whole or cut short (a compact JWS,
+the `protected` or `payload` member of one in JSON, a disclosure after its `~`), or base64-encoded
+again (either alphabet, up to twice). A member is a name of printable ASCII (up to 64 bytes, JSON
+escapes included) followed by its colon after a `{`; the object around it is not read, so one of
+any length or depth, cut short or not valid JSON after the name, counts. About 1 in 10,000 random
+base64url strings of 512 characters reads as one, and its record is dropped. Every other line is
+dropped: what the signer prints of a
+presentation or a credential (its credential verification prints what it is given as is, over
+several lines if it holds newlines), and Go's own output (its standard log, a panic and its
+goroutine stacks). Each run of lines dropped is counted by one line,
 `[log-redact: N line(s) removed]`, written as soon as no more output is waiting (the signer logs
 nothing after a verification), so a run written in several writes may be counted in parts. A
 record the signer writes at the same moment as a printout, landing inside one of its lines, is
-dropped with it. A line of a printout that is itself a valid record with no JWS would pass, as what
-it is. Each line is judged in time linear in its length. Its image is the demonstrator's own, built
+dropped with it. A line of a printout made to look like a record passes as a record does: only
+those fields, and only with no part of a credential in them, so a claim written there as plain
+text (`"msg":"given_name: Erika"`) or cut into pieces would pass. The signer's other fields (`namespace`, `group`, `key`,
+`version` and the like) are left out of its log. Each line is judged in time linear in its
+length. Its image is the demonstrator's own, built
 and signed with the release (`deployment/docker/log-redact`); `images.logRedact.digest` is the
 digest the release lists for it.
 The sd-jwt-service logs counts and its error messages, not the presentation, and runs without the

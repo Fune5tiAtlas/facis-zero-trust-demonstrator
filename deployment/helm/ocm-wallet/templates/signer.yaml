@@ -199,8 +199,9 @@ spec:
           image: {{ include "wallet.image" (dict "Values" .Values "image" "signer") | quote }}
           imagePullPolicy: IfNotPresent
           {{- if .Values.presentationVerify.enabled }}
-          # The image's own command, /opt/signer, under the redactor: only the records of its log that
-          # hold no JWS pass, other lines are dropped and counted; signals and the exit status pass.
+          # The image's own command, /opt/signer, under the redactor: only the records of its log pass,
+          # with a fixed set of fields written anew and no part of a credential in them; other lines are
+          # dropped and counted. Signals and the exit status pass.
           command: ["/redact/log-redact"]
           args: ["run", "--", "/opt/signer"]
           {{- end }}

@@ -34,10 +34,12 @@ func TestRedact(t *testing.T) {
 	if err := Redact(strings.NewReader(in), &out); err != nil {
 		t.Fatal(err)
 	}
-	// Only the records of the log that hold no JWS pass; each run of the rest is counted.
+	// Only the records of the log pass, with only their Fields; each run of the rest is counted.
 	want := strings.Join([]string{
 		`{"level":"info","msg":"signer service started"}`,
-		Notice(4),
+		Notice(2),
+		`{"level":"error","msg":"verify"}`,
+		Notice(1),
 		`{"level":"info","msg":"between"}`,
 		Notice(1),
 		`{"level":"info","msg":"again"}`,
@@ -59,8 +61,10 @@ func record(t *testing.T, msg string) string {
 	return `{"level":"info","ts":"2026-12-15T19:00:00Z","msg":` + string(b) + `}`
 }
 
-// A protected header is any JSON object: one that does not start with `{"` has no "eyJ" prefix.
-func TestRedactAnyHeader(t *testing.T) {
+// A part of a credential is base64url of any JSON object with a member (a protected header, which
+// need not start with `{"` and so have an "eyJ" prefix, or a payload) or of a disclosure, whole or
+// cut short, glued or encoded again.
+func TestRedactCredentialParts(t *testing.T) {
 	b64 := base64.RawURLEncoding.EncodeToString
 	payload := b64([]byte(`{"nonce":"n"}`))
 	jwsWith := func(header string) string { return b64([]byte(header)) + "." + payload + ".c2ln" }
@@ -99,9 +103,23 @@ func TestRedactAnyHeader(t *testing.T) {
 		"kid cut short, no alg":          base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"kid":"did:web:issuer.example.com#key-1","alg":"ES256"}`)))[:76],
 		"a name in upper case":           jwsWith(`{"ALG":"ES256"}`),
 		"a name with the Kelvin sign":    jwsWith(`{"\u212Aid":"k1","x":"y"}`),
+		// Disclosures of an object's claim and of an array's element.
+		"a disclosure":                   b64([]byte(`["salt","given_name","Erika"]`)),
+		"an array element's disclosure":  b64([]byte(`["salt","Erika"]`)),
+		"a disclosure after ~":           "sd~" + b64([]byte(`["salt","given_name","Erika"]`)) + "~",
+		"a disclosure glued to a word":   "d_" + b64([]byte(`[ "c2FsdA" , "given_name", "Erika"]`)),
+		"a disclosure cut short":         b64([]byte(`["salt","given_name","Erika"]`))[:12],
+		"a disclosure, its salt escaped": b64([]byte(`["s\"a\\lt","given_name","Erika"]`)),
+		"a disclosure in base64 again":   base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["salt","given_name","Erika"]`)))),
+		// A payload, or any object with a member, alone.
+		"a payload alone":            b64([]byte(`{"vct":"x","given_name":"Erika"}`)),
+		"a payload cut short":        b64([]byte(`{"vct":"x","given_name":"Erika"}`))[:12],
+		"a name that is no JOSE one": b64([]byte(`{"algo":"x"}`)),
+		"an escaped name":            b64([]byte(`{"\u0061bc":"x"}`)),
+		"a member after a text":      b64([]byte(`"alg": {"x":1}`)),
 	} {
-		if !holdsJWS([]byte(line), 2) {
-			t.Errorf("%s: no JWS found", name)
+		if !holdsCredential([]byte(line), 2) {
+			t.Errorf("%s: nothing found", name)
 		}
 		var out bytes.Buffer
 		if err := Redact(strings.NewReader(record(t, line)+"\n"), &out); err != nil {
@@ -114,13 +132,13 @@ func TestRedactAnyHeader(t *testing.T) {
 	for _, line := range []string{
 		"version 2.3.9.1 of a.b.c",
 		"base64 of no JWS: " + base64.StdEncoding.EncodeToString([]byte("a plain sentence, with.dots.in.it")),
-		"no JOSE member: " + b64([]byte(`{"nonce":"n"}`)) + "." + payload + ".c2ln",
-		"an empty object: connect e30.example.com ok",
-		"not an object: " + b64([]byte(`["alg"]`)) + "." + payload + ".c2ln",
-		"an escaped name that is no JOSE member: " + b64([]byte(`{"\u0061bc":"x"}`)) + "." + payload + ".c2ln",
-		"cut short, alg only as a value: " + base64.StdEncoding.EncodeToString([]byte(jwsWith(` {"nonce":"alg","kid2":"did:web:issuer.example.com#key-1","x":"y"}`)))[:76],
-		"a name before any {: " + b64([]byte(`"alg": {"x":1}`)) + "." + payload + ".c2ln",
-		"a JOSE name inside a longer one: " + b64([]byte(`{"algo":"x","xkid":"y","a lg":1}`)) + "." + payload + ".c2ln",
+		"a name with no colon: " + b64([]byte(`{"a"}`)),
+		"a name not of printable ASCII: " + b64([]byte("{\"\x01\":1}")),
+		"a name too long: " + b64([]byte(`{"`+strings.Repeat("a", 65)+`":1}`)),
+		"an empty name: " + b64([]byte(`{"":1}`)),
+		"a member and no object: " + b64([]byte(`"alg":"ES256"`)),
+		"an array of one text: " + b64([]byte(`["salt"]`)),
+		"an array not of texts: " + b64([]byte(`[1,"given_name","Erika"]`)),
 	} {
 		rec := record(t, line) + "\n"
 		var out bytes.Buffer
@@ -133,9 +151,11 @@ func TestRedactAnyHeader(t *testing.T) {
 	}
 }
 
-// A line built to hold many JOSE names as values, and objects nested deep, is judged in one pass.
+// A line built to hold many names that are no members, of every length looked for, after many {, is
+// judged in one pass.
 func TestRedactManyNames(t *testing.T) {
-	r := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(`{"a":`, 4096) + `"x"` + strings.Repeat(`,"alg"`, 4096)))
+	r := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(`{"a"`, 4096) + strings.Repeat(`,"alg"`, 4096) +
+		strings.Repeat(`{"`+strings.Repeat("a", 64)+`"`, 1024)))
 	line := record(t, strings.TrimSpace(strings.Repeat(r+" ", 4))) + "\n"
 	var out bytes.Buffer
 	if err := Redact(strings.NewReader(line), &out); err != nil {
@@ -159,8 +179,8 @@ func TestRedactLongLine(t *testing.T) {
 }
 
 // A credential printed over several lines goes whole, whatever its lines look like: a line made to
-// look like a record of the log or a line of Go's ends nothing, since only a valid record with no
-// JWS in it passes. The claims after it are dropped too.
+// look like a record of the log or a line of Go's ends nothing, since only a valid record passes,
+// with only its Fields. The claims after it are dropped too.
 func TestRedactPrintoutOverLines(t *testing.T) {
 	sdjwt := strings.Split(presentation, "~") // the credential, a disclosure, the key binding
 	jws := strings.Split(sdjwt[0], ".")       // header, payload, signature
@@ -188,8 +208,10 @@ func TestRedactPrintoutOverLines(t *testing.T) {
 	}
 	want := strings.Join([]string{
 		`{"level":"info","ts":"2026-12-15T19:00:00Z","msg":"verify presentation"}`,
-		Notice(17),
-		`{"level":"info","ts":"2026-12-15T19:00:02Z","msg":"next request"}` + "\r",
+		Notice(15),
+		`{"level":"info","ts":"2026-12-15T19:00:01Z","msg":"verified"}`,
+		Notice(1),
+		`{"level":"info","ts":"2026-12-15T19:00:02Z","msg":"next request"}`,
 		Notice(1),
 		"",
 	}, "\n")
@@ -199,6 +221,49 @@ func TestRedactPrintoutOverLines(t *testing.T) {
 	for _, leak := range []string{disclosure, "Erika", jws[1], jws[2]} {
 		if strings.Contains(out.String(), leak) {
 			t.Errorf("%q got through", leak)
+		}
+	}
+}
+
+// A record is written anew with only its Fields, in their order, so that no other field of a line
+// made to look like a record reaches the log, and a field written twice is passed on by the value a
+// JSON reader takes, never by the other. A record is dropped whole when one of its Fields is no text
+// or holds a part of a credential.
+func TestRedactRewritesRecords(t *testing.T) {
+	b64 := base64.RawURLEncoding.EncodeToString
+	disclosure := b64([]byte(`["salt","given_name","Erika"]`))
+	jws := strings.Split(presentation, "~")[0]
+	escaped := strings.NewReplacer("e", `\u0065`, "a", `\u0061`).Replace(jws)
+	for name, c := range map[string]struct{ in, want string }{
+		"a claim beside the fields": {
+			`{"level":"info","ts":"2026-12-15T19:00:00Z","caller":"signer/service.go:1509","msg":"done","given_name":"Erika","address":{"street":"Heidestr. 17"}}`,
+			`{"level":"info","ts":"2026-12-15T19:00:00Z","caller":"signer/service.go:1509","msg":"done"}`,
+		},
+		"only a disclosure beside the level": {`{"level":"info","_sd":"` + disclosure + `"}`, `{"level":"info"}`},
+		"a disclosure in msg":                {`{"level":"info","msg":"` + disclosure + `"}`, Notice(1)},
+		"a disclosure after ~ in error":      {`{"level":"error","msg":"verify","error":"bad ~` + disclosure + `~"}`, Notice(1)},
+		"an escaped JWS, then msg again":     {`{"level":"info","msg":"` + escaped + `","msg":"ok"}`, `{"level":"info","msg":"ok"}`},
+		"msg, then an escaped JWS in msg":    {`{"level":"info","msg":"ok","msg":"` + escaped + `"}`, Notice(1)},
+		"an escaped JWS in a field left out": {`{"level":"info","token":"` + escaped + `","msg":"ok"}`, `{"level":"info","msg":"ok"}`},
+		"a field named with escapes":         {`{"level":"info","\u006dsg":"` + escaped + `"}`, Notice(1)},
+		"the level twice, the last no level": {`{"level":"info","msg":"ok","level":"Erika"}`, Notice(1)},
+		"a level that is no zap level":       {`{"level":"given_name: Erika"}`, Notice(1)},
+		"msg not a text":                     {`{"level":"info","msg":{"given_name":"Erika"}}`, Notice(1)},
+		"error null":                         {`{"level":"error","msg":"x","error":null}`, Notice(1)},
+		"the fields in another order":        {`{"level":"warn","operation":"verifyCredential","error":"e","msg":"m","caller":"c","logger":"l","ts":"t"}`, `{"level":"warn","ts":"t","logger":"l","caller":"c","msg":"m","error":"e","operation":"verifyCredential"}`},
+		"text written as zap writes it":      {`{"level":"info","msg":"a<b & c\nd \"e\" \u00e9"}`, `{"level":"info","msg":"a<b & c\nd \"e\" é"}`},
+	} {
+		var out bytes.Buffer
+		if err := Redact(strings.NewReader(c.in+"\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != c.want+"\n" {
+			t.Errorf("%s: got %q, want %q", name, out.String(), c.want+"\n")
+		}
+		for _, leak := range []string{"Erika", "Heidestr", disclosure, escaped} {
+			if strings.Contains(out.String(), leak) {
+				t.Errorf("%s: %q got through", name, leak)
+			}
 		}
 	}
 }
