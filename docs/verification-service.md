@@ -98,7 +98,7 @@ The answers, and the `detail` the service records for each (table column and log
 |---|---|---|
 | 200 with `valid: true` | as the policy decided (`verified`) | — |
 | the signer's error carrying sd-jwt-service's `{"error": …}` with a refusal of the presentation, the signer's own `<member>not valid`, or 200 with `valid: false` | `failed` / `CRED-INVALID` | `wstack-refused` |
-| the same error carrying a failed fetch (the status list unreachable, answering an error, redirecting in a loop or with a certificate refused: `connect E…`, `getaddrinfo`, `Request failed with status code …`, …), no answer within `--wstack-timeout`, a redirect (never followed), or an answer of another shape | `failed` / `CRED-INVALID` | `wstack-unavailable` |
+| the same error carrying a failed fetch (the status list unreachable, answering an error, redirecting in a loop or with a certificate refused: `connect E…`, `getaddrinfo`, `Request failed with status code …`, …), no answer within `--wstack-timeout`, a redirect (never followed), or an answer of another shape (the answer must be one JSON object, with `valid` once, or `message` once and in it `error` once, each spelled in lower case; a member given twice, spelled `Valid` or `VALID`, or anything after the object is another shape) | `failed` / `CRED-INVALID` | `wstack-unavailable` |
 | the caller left while the W-Stack answered | none: no outcome is signed, the request is consumed | `wstack-caller-gone` |
 
 The log record (`the W-Stack did not accept a presentation the policy verified`) names the reason
@@ -117,9 +117,21 @@ depend on the W-Stack: with the signer down every presentation the policy verifi
 `wstack-unavailable`, and the pod stays Ready.
 
 The signer prints every presentation it verifies; the wallet chart runs it under the log redactor
-(`cmd/log-redact`) so that no presentation reaches its log. The sd-jwt-service logs counts and its
-error messages, not the presentation. The signer's port also serves signing with the wallet's key:
-it is declared as plain TCP (`appProtocol: tcp`, for the publisher's Host header), so the signer's
+(`cmd/log-redact`), which passes only the records of the signer's zap log, and of each only the
+fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and `operation`, written anew; no byte of
+the line read is passed on as it came. A record is dropped when it is not valid UTF-8, or when one
+of those fields is not a text, holds U+FFFD, or holds a part of a credential: base64url of a JSON
+object with a member (a JWS's protected header or payload; the name in any script, empty or over
+64 bytes included; the object of any length or depth, cut short or not valid JSON after the name)
+or of an SD-JWT disclosure (its salt of any length), as it is or base64-encoded again up to twice,
+wherever it starts. About 6 in 10,000 random base64url strings of 512 characters read as such a
+part, and their record goes too. A line over 1 MiB is skipped unread. Every other line is dropped
+and counted: what the signer prints over one line or several goes whole, and
+Go's own output goes too. A line of a printout made to look like a record passes as a record does,
+with those fields only, so a claim written in one of them as plain text, or cut into pieces, would
+pass. The sd-jwt-service logs counts and its error
+messages, not the presentation. The signer's port also serves signing with the wallet's key: it
+is declared as plain TCP (`appProtocol: tcp`, for the publisher's Host header), so the signer's
 sidecar cannot match a request's method or path, and the verification service, once admitted, can
 reach all of it.
 
@@ -195,7 +207,10 @@ table at start.
 
 **W-Stack.** `--wstack-url` (an `http` or `https` URL with a host and no user, query, fragment or
 dot segment;
-empty, the default, asks no W-Stack) and `--wstack-timeout` (100ms to 8s, default 2s); the chart's
+empty, the default, asks no W-Stack; the chart refuses any other value that is not such a
+URL, `false` or `0` included, a `wstack` that is not a map, and a null `wstack` or `wstack.url`,
+which Helm drops and which would turn off a URL a lower values file set) and `--wstack-timeout`
+(100ms to 8s, default 2s); the chart's
 `wstack.url` and `wstack.timeout`. Redirects are not followed. The verification service's own
 egress to the signer, and the wallet release's `presentationVerify.callers` entry that admits it,
 are needed as well.

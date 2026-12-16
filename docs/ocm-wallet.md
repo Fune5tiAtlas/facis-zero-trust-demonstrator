@@ -45,8 +45,9 @@ reference deployment. Per zone, in `ztd-mgmt`:
   demonstrator's verification service calls that endpoint as a second check after its own policy
   ([W-Stack second check](verification-service.md#w-stack-second-check)). The signer prints every
   presentation it verifies, so with this on it runs under the demonstrator's log redactor
-  (`cmd/log-redact`), which drops each output line carrying a JWS. What sd-jwt-service checks and
-  what it does not is in the chart README's
+  (`cmd/log-redact`), which passes only the records of its log, with a fixed set of fields
+  written anew and no part of a credential in them. What
+  sd-jwt-service checks and what it does not is in the chart README's
   [Presentation verification](../deployment/helm/ocm-wallet/README.md#presentation-verification).
 
 ## Identity: one engine, one DID

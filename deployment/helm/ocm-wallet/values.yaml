@@ -179,8 +179,10 @@ networkPolicy:
 # mesh also needs the zone's egress route, and one inside it an allow rule of its own release that
 # admits <trustDomain>/ns/<namespace>/sa/<release>-sdjwt. The signer 2.3.9 writes every presentation
 # it verifies to its output, so with this on it runs under the demonstrator's log redactor
-# (images.logRedact, copied in by an init container), which replaces each line carrying a JWS with a
-# notice: no credential or presentation reaches the signer's log.
+# (images.logRedact, copied in by an init container), which passes only the records of its log, with
+# only their level, ts, logger, caller, msg, error and operation fields written anew, and none that
+# holds a part of a credential (a JWS header or payload, a disclosure); it drops every other line,
+# counting them.
 presentationVerify:
   enabled: false
   callers: []   # e.g. [{namespace: ztd-mgmt, serviceAccount: verification-service, podLabels: {app.kubernetes.io/name: verification-service}}]

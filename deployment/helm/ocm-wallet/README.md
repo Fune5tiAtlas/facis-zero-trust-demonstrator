@@ -123,14 +123,39 @@ What sd-jwt-service 1.2.14 checks, read from its code, and what it does not:
   itself.
 
 The signer 2.3.9 prints every presentation it verifies to its output (a `println` in
-`verifySdJwt`). With `presentationVerify.enabled` the signer therefore runs under the
-demonstrator's log redactor (`images.logRedact`, built from `cmd/log-redact`): an init container
-copies it into an `emptyDir` volume, and the signer's container runs
-`/redact/log-redact run -- /opt/signer`, which passes signals and the exit status through and
-replaces every output line carrying a JWS (`eyJ…`, two dots), or one in standard base64 (`ZXlK…`),
-with `[log-redact: a line carrying a JWS was removed]`. Only such lines are replaced: a line without
-a JWS passes as it is. Its image is the demonstrator's own, built and signed with the release
-(`deployment/docker/log-redact`); `images.logRedact.digest` is the digest the release lists for it.
+`verifySdJwt`). With `presentationVerify.enabled` the signer therefore runs under the demonstrator's
+log redactor (`images.logRedact`, built from `cmd/log-redact`): an init container copies it into an
+`emptyDir` volume, and the signer's container runs `/redact/log-redact run -- /opt/signer`, which
+passes signals and the exit status through. Of the signer's output it passes on only the records of
+its zap log (one JSON object a line, valid JSON and valid UTF-8, its `level` first, one of zap's
+levels), and of each only the fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and
+`operation`, written anew in that order: no byte of the line read is passed on as it came, a field
+written twice is passed on by the value a JSON reader takes, and every other field is left out. A
+record is dropped whole when one of those fields is not a text, holds U+FFFD (what a JSON reader
+puts for half a surrogate pair), or holds a part of a credential: base64url of a JSON object with a
+member (a JWS's protected header or payload) or of an SD-JWT disclosure (a JSON array that starts
+with its salt as a text, of any length). Either is found wherever it starts, glued to other
+characters or not, whole or cut short (a compact JWS, the `protected` or `payload` member of one in
+JSON, a disclosure after its `~`), or base64-encoded again (either alphabet, up to twice, from 8
+characters). A member is a name, empty or not, in any script, with no raw control character,
+followed by its colon after a `{`; a name is read up to 64 bytes (JSON escapes included), and one
+that runs on past that counts unread. The object around it is not read, so one of any length or
+depth, cut short or not valid JSON after the name, counts. About 6 in 10,000 random base64url
+strings of 512 characters read as one, and their record is dropped; no hexadecimal digest does.
+Every other line is dropped: what the signer prints of a presentation or a credential (its
+credential verification prints what it is given as is, over several lines if it holds newlines), and
+Go's own output (its standard log, a panic and its goroutine stacks). Each run of lines dropped is
+counted by one line, `[log-redact: N line(s) removed]`, written as soon as no more output is waiting
+(the signer logs nothing after a verification), so a run written in several writes may be counted in
+parts. A record the signer writes at the same moment as a printout, landing inside one of its lines,
+is dropped with it. A line of a printout made to look like a record passes as a record does: only
+those fields, and only with no part of a credential in them, so a claim written there as plain text
+(`"msg":"given_name: Erika"`) or cut into pieces would pass. The signer's other fields (`namespace`,
+`group`, `key`, `version` and the like) are left out of its log. A line over 1 MiB is not read: it
+is skipped up to its newline and counted as one line removed. Each line is judged in time linear in
+its length. Its image is the demonstrator's own, built and signed with the release
+(`deployment/docker/log-redact`); `images.logRedact.digest` is the
+digest the release lists for it.
 The sd-jwt-service logs counts and its error messages, not the presentation, and runs without the
 redactor. The plain signer does not act on SIGTERM; it is killed at the end of the pod's grace
 period, under the redactor as without it.

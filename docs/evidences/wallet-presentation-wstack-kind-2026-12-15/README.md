@@ -55,10 +55,19 @@ the refusals. The scheduler held 91 % of the node's allocatable memory in reques
   neither the key-binding JWT's signature nor its `sd_hash`); the verifier's own policy does, and
   this run shows only that the W-Stack's answer is added to it
   ([verification-service.md](../../verification-service.md#w-stack-second-check)).
+- That the verification service reaches only the verify endpoint: it does not. The wallet release
+  admits it (`presentationVerify.callers`) to the signer's whole port 8080, signing with the
+  tenant's key included, since the mesh sees that port as plain TCP and narrows it by caller and
+  port, not by path ([ocm-wallet.md, Open points](../../ocm-wallet.md#open-points)).
 - A credential of record: the issuer is the fixture issuer, and the verifier's trust list is a
   fixture file, not TRAIN.
 - The W-Stack unavailable or slow, and a caller gone during its check (`wstack-unavailable`,
   `wstack-caller-gone`): shown by the service's tests, not on a cluster.
+- The log redactor as it was changed after this run, to pass only the records of the signer's log,
+  with a fixed set of fields written anew and none holding a part of a credential (a JWS header or
+  payload, or a disclosure, found wherever it starts in a line), and to drop and count every other
+  line: this run used the one that replaced the lines matching headers
+  starting `eyJ` (and `ZXlK` in base64) and passed the rest, and its 7d looked for those only.
 - A zone: this is one kind node.
 - The limits of the earlier record, which hold here too.
 
