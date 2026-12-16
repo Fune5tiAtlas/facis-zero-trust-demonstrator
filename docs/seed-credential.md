@@ -45,8 +45,10 @@ With `holder.transitMount` and `holder.transitKey` (`--holder-transit-mount`,
 organisational wallet's transit key, the ocm-wallet release's `tenant.transitMount` and `tenant.key`
 (e.g. `ocm/zone-b` and `wallet-zone-b`). The Job only reads that key's public part
 (`<transitMount>/keys/<transitKey>`, which its OpenBao token or role must allow); it never creates,
-rotates or signs with it. The Secret then gets the credential only, and a holder key left from an
-earlier generated binding is removed. The token store presents with its `transit` holder (a route's
+rotates or signs with it. The Secret then gets the credential only. A Secret that holds a holder key
+(an earlier generated binding's) is not written: replacing its credential would remove that key with
+it, so the run fails and both stay until the key is removed deliberately (a copy kept if it is still
+needed). The token store presents with its `transit` holder (a route's
 holder `{kind: transit, transit_mount, transit_key}`, the same mount and key) and mounts only
 `credential.sdjwt` (the token-store chart's `runtime.holderKeyInSecret: false`).
 
@@ -68,8 +70,11 @@ Two things follow from the Secret having no holder key:
 The Job writes two keys of one Secret in the token store's namespace (`secret.namespace`, `secret.name`):
 the credential (`credential.sdjwt`) and the holder key as a PEM `EC PRIVATE KEY` (`holder-key.pem`), the
 files the store's `verification_outcomes` holder reads (`credential_file`, `key_file`; list them in the
-store's `runtime.credentialKeys` with Kubernetes auth). Bound to the wallet, it writes the credential and
-removes the holder key. The chart creates that Secret empty and keeps it on uninstall (`secret.create`),
+store's `runtime.credentialKeys` with Kubernetes auth). Bound to the wallet, it writes the credential
+only, and refuses a Secret that holds a holder key. Each write carries the Secret's `resourceVersion`
+as read: when the Secret changed between the read and the write (another writer, a resumed install),
+the API server refuses the patch (409) and nothing is written. The chart creates that Secret empty
+and keeps it on uninstall (`secret.create`),
 or names an existing one; the Job merge-patches only its two keys.
 
 The Job runs in the management plane, where OpenBao and the API lane are. Its Role in the store's namespace

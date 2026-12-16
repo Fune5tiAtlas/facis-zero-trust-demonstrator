@@ -70,9 +70,11 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    `verification-postgres`, `ztd-status-list`, `ztd-verification-service` and `ztd-seed-credential`
    (a release not found is recorded as absent);
    `kubectl --context "$CTX" -n ztd-mgmt get pvc/ztd-postgres secret/verification-postgres-init secret/verification-service-database --ignore-not-found -o name`,
-   the names of the keys of `ztd-m3-b/seeded-credential`, never their values,
-   `kubectl --context "$CTX" -n ztd-m3-b get secret seeded-credential --ignore-not-found -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'`
-   (nothing printed: absent), and
+   for `ztd-m3-b/seeded-credential`, two records: whether it exists, by its UID,
+   `kubectl --context "$CTX" -n ztd-m3-b get secret seeded-credential --ignore-not-found -o jsonpath='{.metadata.uid}'`
+   (nothing printed: absent; a Secret with no keys, as the chart creates it before its Job runs, is
+   present), and apart from that the names of its keys, never their values,
+   `kubectl --context "$CTX" -n ztd-m3-b get secret seeded-credential --ignore-not-found -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'`; and
    `kubectl --context "$CTX" -n ztd-mgmt get configmap verification-service-trust --ignore-not-found -o yaml`
    (step 4 replaces it);
    in the zone file, the values of `statusList.install`, `verificationService.install` and
@@ -91,7 +93,13 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    holds `holder-key.pem`: a credential bound to a generated holder key, which step 7 would replace
    with one bound to the wallet's key, removing that key, and which the back-out, keeping the Secret,
    would not bring back. That credential's use is settled before the window goes on (a copy of both
-   keys kept, or the seed written into another Secret).
+   keys kept, or the seed written into another Secret). Step 7's Job checks it again when it writes:
+   bound to the wallet, it refuses a Secret that holds a holder key, and its write is conditional on
+   the Secret's `resourceVersion` as it read it ([seed-credential](../../../../../docs/seed-credential.md#where-it-goes)).
+   A password of the verifier's database lost with its Secret while the claim `ztd-postgres` holds the
+   database also stops `databases`: restore the Secret from a backup, or rerun with
+   `PROVISION_ROTATE_VERIFIER_DATABASE=yes`, which sets new passwords in the running database before it
+   writes the Secrets; a running `verification-service` is then restarted, as its pods hold the old URL.
 4. In the zone file, `statusList.install: true` with the digest;
    `scripts/install-zone/install.sh install ztd-status-list`. Then the phase `trust-issuer`, which
    writes `verification-service-trust`, with `BAO_TOKEN_FILE` a private file (mode 0600, outside the
@@ -143,7 +151,8 @@ address is the one the DNS record names):
    `ztd-status-list`, `verification-postgres`), each to its state in step 1: one that was there,
    `helm --kube-context "$CTX" -n ztd-mgmt rollback <release> <revision of step 1> --wait`; one that
    was absent, `helm uninstall`. Then the objects an uninstall leaves, deleted by hand only when step 1
-   recorded them absent: the Secret `ztd-m3-b/seeded-credential` (kept by the chart); the database's
+   recorded them absent: the Secret `ztd-m3-b/seeded-credential` (kept by the chart; absent means step 1
+   printed no UID, and a Secret with no keys is not absent); the database's
    claim `ztd-postgres` (kept by the chart) and the Secrets `verification-postgres-init` and
    `verification-service-database`; the hook objects of a release that was absent (the Job
    `ztd-seed-credential-seed`, the ServiceAccount `status-list-init` and the AuthorizationPolicy

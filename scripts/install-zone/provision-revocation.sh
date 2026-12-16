@@ -33,6 +33,10 @@
 #   VERIFIER_TOKEN_FILE       secrets, optional: only while verificationService.values.openbao.auth is token
 #   HOOKS_TLS_CERT, HOOKS_TLS_KEY   secrets, only while scenario-hooks-tls is missing: the runner's public certificate
 #   BAO_TOKEN_FILE            trust-*: a token that may read transit/keys/<key> (public keys only)
+#   PROVISION_ROTATE_VERIFIER_DATABASE=yes   databases, only when a password of the verifier's database
+#                             was lost with its Secret while the claim ztd-postgres holds the database:
+#                             new passwords set in the running database, then the Secrets written;
+#                             a running verification-service is restarted after it (it holds the old URL)
 #   PROVISION_ZONE_FILE, PROVISION_VALUES_DIR   another zone's, or a rehearsal's copies of, the zone file
 #                             and deployment/helm/values/token-path/zone-a (default: those two)
 # An existing Secret is kept as it is; a ConfigMap is replaced.
@@ -59,9 +63,11 @@ need_file() { [ -n "${!1:-}" ] && [ -s "${!1}" ] || die "$1 must name a non-empt
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT; chmod 700 "$work"
 
 # secret NS NAME --from-file=KEY=PATH...: created once, never replaced, never printed.
+# exists NS NAME: the Secret exists; a read that fails stops the run (it is never taken for absence).
+exists() { local o; o=$(k -n "$1" get secret "$2" --ignore-not-found -o name) || die "could not read the Secret $1/$2"; [ -n "$o" ]; }
 secret() {
   local ns=$1 name=$2; shift 2
-  if k -n "$ns" get secret "$name" >/dev/null 2>&1; then say "keep   secret $ns/$name (exists)"; return; fi
+  if exists "$ns" "$name"; then say "keep   secret $ns/$name (exists)"; return; fi
   say "create secret $ns/$name keys: $(printf '%s\n' "$@" | sed 's/^--from-file=//; s/=.*//' | paste -sd, -)"
   if [ $apply = yes ]; then k -n "$ns" create secret generic "$name" "$@" >/dev/null; fi
   return 0
@@ -135,15 +141,44 @@ databases)
   pw=$(hex 24); hex 24 > "$work/vs-pg-password"
   printf "CREATE ROLE verification LOGIN PASSWORD '%s';\nCREATE DATABASE verification OWNER verification;\n" "$pw" > "$work/vs-init.sql"
   printf 'postgres://verification:%s@ztd-postgres.%s.svc:5432/verification?sslmode=disable' "$pw" "$mgmt" > "$work/vs-url"
-  has() { k -n "$1" get secret "$2" >/dev/null 2>&1; }
-  # One Secret without the other: the claim may hold the verifier's database, whose password is in the
-  # Secret that is left. Nothing is deleted; the missing Secret is put back from the one that is there.
+  claim=$(k -n "$mgmt" get pvc ztd-postgres --ignore-not-found -o name) || die "could not read the claim $mgmt/ztd-postgres"
+  init_there=no url_there=no rotate=${PROVISION_ROTATE_VERIFIER_DATABASE:-no}
+  exists "$mgmt" verification-postgres-init && init_there=yes
+  exists "$mgmt" verification-service-database && url_there=yes
+  # A password lost with its Secret while the claim holds the database: a new one would not reach it
+  # (init.sql runs only when the database is first created). Nothing is deleted, and nothing is
+  # generated in its place unless PROVISION_ROTATE_VERIFIER_DATABASE=yes asks for a rotation, which
+  # sets the new passwords in the running database (rotate_db) before the Secrets are written.
   keep_db="keep the claim ztd-postgres in $mgmt (it may hold the verifier's database) and the Secret that is there"
-  if has "$mgmt" verification-postgres-init && ! has "$mgmt" verification-service-database; then
+  rotate_db() { # rotate_db ROLE=PASSWORD-FILE...: the statements go to psql's stdin from a file of the
+    # private work directory, never to a command line, and the server does not log them
+    say "rotate passwords of the roles ${*%%=*} in $mgmt/ztd-postgres (PROVISION_ROTATE_VERIFIER_DATABASE=yes); then restart deploy/verification-service in $mgmt if it runs (its pods hold the old URL)"
+    [ $apply = yes ] || return 0
+    local pair
+    { printf 'SET log_min_error_statement = panic;\nSET log_statement = none;\n'
+      for pair in "$@"; do printf "ALTER ROLE %s PASSWORD '%s';\n" "${pair%%=*}" "$(cat "${pair#*=}")"; done
+    } > "$work/rotate.sql"
+    k -n "$mgmt" exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -Atq < "$work/rotate.sql" >/dev/null \
+      || die "could not set the new passwords in $mgmt/ztd-postgres: no Secret was written; rerun"
+  }
+  if [ $init_there = yes ] && [ $url_there = no ]; then
     die "verification-postgres-init exists without verification-service-database: $keep_db; put back verification-service-database, key url, postgres://verification:<the password of CREATE ROLE verification in the init Secret's init.sql>@ztd-postgres.$mgmt.svc:5432/verification?sslmode=disable (its key password is the superuser's, not the verifier's), then rerun"
-  fi
-  if has "$mgmt" verification-service-database && ! has "$mgmt" verification-postgres-init; then
-    die "verification-service-database exists without verification-postgres-init: $keep_db; put back verification-postgres-init, key init.sql as this script writes it with the URL's password (CREATE ROLE verification LOGIN PASSWORD '<it>'; CREATE DATABASE verification OWNER verification;) and key password a new superuser password (read only when the database is first created), then rerun"
+  elif [ $init_there = no ] && [ $url_there = yes ] && [ -z "$claim" ]; then
+    die "verification-service-database exists without verification-postgres-init, and there is no claim ztd-postgres: put back verification-postgres-init, key init.sql as this script writes it with the URL's password (CREATE ROLE verification LOGIN PASSWORD '<it>'; CREATE DATABASE verification OWNER verification;) and key password a new superuser password (read when the database is first created), then rerun"
+  elif [ $init_there = no ] && [ $url_there = yes ]; then
+    [ "$rotate" = yes ] || die "verification-service-database exists without verification-postgres-init, and the claim ztd-postgres in $mgmt holds the database: its superuser password was in the lost Secret, and a new one would not reach the database. Keep the claim and the URL Secret; restore verification-postgres-init from a backup, or rerun with PROVISION_ROTATE_VERIFIER_DATABASE=yes, which sets a new superuser password in the running database and writes verification-postgres-init with it and the URL's password"
+    k -n "$mgmt" get secret verification-service-database -o jsonpath='{.data.url}' | base64 -d \
+      | sed -n 's#^postgres://verification:\([0-9a-f][0-9a-f]*\)@.*#\1#p' > "$work/vs-url-password" \
+      || die "could not read verification-service-database"
+    [ -s "$work/vs-url-password" ] || die "verification-service-database's url is not postgres://verification:<password>@...: put back verification-postgres-init by hand"
+    printf "CREATE ROLE verification LOGIN PASSWORD '%s';\nCREATE DATABASE verification OWNER verification;\n" "$(cat "$work/vs-url-password")" > "$work/vs-init.sql"
+    rotate_db postgres="$work/vs-pg-password"
+  elif [ $init_there = no ] && [ -n "$claim" ]; then
+    [ "$rotate" = yes ] || die "verification-postgres-init and verification-service-database are both missing while the claim ztd-postgres in $mgmt holds the verifier's database: their passwords are lost, and new ones would not reach it. Keep the claim; restore both Secrets from a backup, or rerun with PROVISION_ROTATE_VERIFIER_DATABASE=yes, which sets new passwords for the roles verification and postgres in the running database and writes both Secrets"
+    printf '%s' "$pw" > "$work/vs-verifier-password"
+    rotate_db verification="$work/vs-verifier-password" postgres="$work/vs-pg-password"
+  elif [ "$rotate" = yes ]; then
+    die "PROVISION_ROTATE_VERIFIER_DATABASE=yes, but no password of the verifier's database is lost (both Secrets there, or no claim yet): nothing to rotate; rerun without it"
   fi
   secret "$mgmt" verification-postgres-init --from-file=password="$work/vs-pg-password" --from-file=init.sql="$work/vs-init.sql"
   secret "$mgmt" verification-service-database --from-file=url="$work/vs-url"
@@ -155,7 +190,7 @@ databases)
     say "keep   role and database hooks in $data/ztd-postgres (exist)"
     k -n "$data" get secret scenario-hooks-database >/dev/null 2>&1 || die "role hooks exists without scenario-hooks-database: drop the role and database hooks, then rerun"
   else
-    has "$data" scenario-hooks-database && die "scenario-hooks-database exists without the role hooks: remove it, then rerun"
+    exists "$data" scenario-hooks-database && die "scenario-hooks-database exists without the role hooks: remove it, then rerun"
     pw=$(hex 24)
     printf 'postgres://hooks:%s@ztd-postgres.%s.svc:5432/hooks?sslmode=disable' "$pw" "$data" > "$work/hooks-url"
     say "create role and database hooks in $data/ztd-postgres (the role owns its database)"
@@ -172,7 +207,7 @@ secrets)
   # A token file only for a Secret this run creates: an existing Secret is kept, and its variable not
   # read (it may be unset).
   token_secret() { # token_secret NAME VARIABLE
-    if k -n "$mgmt" get secret "$1" >/dev/null 2>&1; then say "keep   secret $mgmt/$1 (exists)"; return 0; fi
+    if exists "$mgmt" "$1"; then say "keep   secret $mgmt/$1 (exists)"; return 0; fi
     need_file "$2"
     secret "$mgmt" "$1" --from-file=openbao-token="${!2}"
   }

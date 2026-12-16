@@ -150,8 +150,22 @@ echo "kubectl $*" >> "$STUB_LOG"
 # A Secret named in STUB_SECRETS exists; every other read finds nothing. A read with
 # --ignore-not-found answers empty for a missing one, and STUB_SECRET_KEYS for one that exists (the
 # names of its keys, one per line, as the go-template prints them).
+# A read with -o name answers the object's name; the claims named in STUB_PVCS exist; a read of
+# the url of verification-service-database answers STUB_URL; STUB_FAIL_READS makes every read fail.
+[ -z "${STUB_FAIL_READS:-}" ] || [[ " $* " != *" get "* ]] || exit 1
+# exec: its stdin is kept in STUB_STDIN; STUB_FAIL_EXEC makes it fail.
+if [[ " $* " == *" exec "* ]]; then cat > "${STUB_STDIN:-/dev/null}"; [ -z "${STUB_FAIL_EXEC:-}" ] || exit 1; exit 0; fi
+if [[ " $* " == *" get pvc "*" --ignore-not-found "* ]]; then
+  for n in ${STUB_PVCS:-}; do [[ " $* " == *" $n "* ]] && echo "persistentvolumeclaim/$n"; done
+  exit 0
+fi
+if [[ " $* " == *" get secret verification-service-database -o jsonpath="* ]]; then printf '%s' "${STUB_URL:-}" | base64; exit 0; fi
 if [[ " $* " == *" get secret "*" --ignore-not-found "* ]]; then
-  for n in ${STUB_SECRETS:-}; do [[ " $* " == *" $n "* ]] && { printf '%s\n' ${STUB_SECRET_KEYS:-}; exit 0; }; done
+  for n in ${STUB_SECRETS:-}; do
+    [[ " $* " == *" $n "* ]] || continue
+    if [[ " $* " == *" -o name "* ]]; then echo "secret/$n"; else printf '%s\n' ${STUB_SECRET_KEYS:-}; fi
+    exit 0
+  done
   exit 0
 fi
 case " $* " in *" get secret "*) for n in ${STUB_SECRETS:-}; do [[ " $* " == *" $n "* ]] && exit 0; done; exit 1 ;; *" get "*) exit 1 ;; esac
@@ -212,16 +226,84 @@ else
   echo "FAIL  a wallet-bound seeded-credential stopped zone B: $(tail -2 "$work/pb-seed-wallet" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
 # One database Secret without the other: the run stops, and says to keep the claim and put the missing one back.
-for pair in "verification-postgres-init:verification-service-database" "verification-service-database:verification-postgres-init"; do
-  there=${pair%%:*} missing=${pair#*:}
+# (Without the claim, the URL's Secret alone: no database yet, so the init Secret is put back with the URL's password.)
+for pair in "verification-postgres-init:verification-service-database:keep the claim ztd-postgres in ztd-mgmt" \
+            "verification-service-database:verification-postgres-init:there is no claim ztd-postgres"; do
+  IFS=: read -r there missing says <<<"$pair"
   if ! STUB_SECRETS="$there" provision "$zone_b" "$values_b" databases "$work/pb-$there" \
-     && grep -q "keep the claim ztd-postgres in ztd-mgmt" "$work/pb-$there" && grep -q "put back $missing" "$work/pb-$there" \
+     && grep -q "$says" "$work/pb-$there" && grep -q "put back $missing" "$work/pb-$there" \
      && ! grep -qiE 'remove|delete' "$work/pb-$there"; then
-    echo "ok    $there without $missing: keep the claim, put back $missing, nothing to delete"
+    echo "ok    $there without $missing: $says, put back $missing, nothing to delete"
   else
     echo "FAIL  $there without $missing: $(tail -2 "$work/pb-$there" | tr '\n' ' ')"; failures=$((failures + 1))
   fi
 done
+# A password lost with its Secret while the claim holds the database: the run stops before it writes,
+# unless a rotation is asked for, which sets the new passwords first; a rotation with nothing lost,
+# and a read that fails, stop the run too.
+url="postgres://verification:$(printf '%048d' 7 | tr 0 a)@ztd-postgres.ztd-mgmt.svc:5432/verification?sslmode=disable"
+check_db() { # check_db <name> <expect: stop|go> <pattern> [VAR=value...]
+  local name=$1 want=$2 pattern=$3 log="$work/db-$1"; shift 3
+  if env STUB_LOG="$log.calls" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$zone_b" PROVISION_VALUES_DIR="$values_b" "$@" \
+       "$root/scripts/install-zone/provision-revocation.sh" databases > "$log" 2>&1; then got=go; else got=stop; fi
+  if [ "$got" = "$want" ] && grep -qE "$pattern" "$log" && { [ "$want" = go ] || ! grep -qE '^PLAN (create|helm|rotate)' "$log"; } \
+     && ! grep -qiE 'remove|delete' "$log"; then
+    echo "ok    $name"
+  else
+    echo "FAIL  $name: $got: $(tail -2 "$log" | tr '\n' ' ')"; failures=$((failures + 1))
+  fi
+}
+check_db "both database Secrets lost under the claim: stop, restore or rotate" stop 'restore both Secrets from a backup.*PROVISION_ROTATE_VERIFIER_DATABASE=yes' \
+  STUB_PVCS=ztd-postgres
+check_db "both lost under the claim, rotation asked: both roles rotated, then both Secrets" go \
+  'PLAN rotate passwords of the roles verification postgres' STUB_PVCS=ztd-postgres PROVISION_ROTATE_VERIFIER_DATABASE=yes
+if ! grep -q '^PLAN create secret ztd-mgmt/verification-postgres-init' "$work/db-both lost under the claim, rotation asked: both roles rotated, then both Secrets" \
+   || ! grep -q '^PLAN create secret ztd-mgmt/verification-service-database' "$work/db-both lost under the claim, rotation asked: both roles rotated, then both Secrets"; then
+  echo "FAIL  the rotation does not write both Secrets"; failures=$((failures + 1))
+fi
+check_db "only the URL under the claim: stop, the superuser's password is lost" stop 'superuser password was in the lost Secret.*PROVISION_ROTATE_VERIFIER_DATABASE=yes' \
+  STUB_PVCS=ztd-postgres STUB_SECRETS=verification-service-database
+check_db "only the URL under the claim, rotation asked: the superuser rotated, the init Secret from the URL's password" go \
+  'PLAN rotate passwords of the roles postgres in' STUB_PVCS=ztd-postgres STUB_SECRETS=verification-service-database STUB_URL="$url" PROVISION_ROTATE_VERIFIER_DATABASE=yes
+check_db "only the URL under the claim, a URL of another shape: stop" stop 'is not postgres://verification:<password>@' \
+  STUB_PVCS=ztd-postgres STUB_SECRETS=verification-service-database STUB_URL=postgres://other@host PROVISION_ROTATE_VERIFIER_DATABASE=yes
+check_db "the init Secret alone under the claim, rotation asked: stop, put the URL back (nothing is lost)" stop 'put back verification-service-database' \
+  STUB_PVCS=ztd-postgres STUB_SECRETS=verification-postgres-init PROVISION_ROTATE_VERIFIER_DATABASE=yes
+# The rotation applied: the new passwords reach psql on stdin, never a command line, before any
+# Secret is written; a psql that fails stops the run with no Secret written.
+rot() { # rot <log> [VAR=value...]
+  local log=$1; shift
+  : > "$log.stdin"; : > "$log.calls"
+  env STUB_LOG="$log.calls" STUB_STDIN="$log.stdin" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$zone_b" PROVISION_VALUES_DIR="$values_b" \
+    STUB_PVCS=ztd-postgres PROVISION_ROTATE_VERIFIER_DATABASE=yes "$@" \
+    "$root/scripts/install-zone/provision-revocation.sh" --apply databases > "$log" 2>&1
+}
+if rot "$work/rot-apply"; then
+  pws=$(sed -n "s/^ALTER ROLE [a-z]* PASSWORD '\([0-9a-f]*\)';\$/\1/p" "$work/rot-apply.stdin")
+  exec_at=$(grep -n ' exec -i deploy/ztd-postgres ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
+  create_at=$(grep -n ' create secret generic ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
+  leaked=no; for p in $pws; do grep -qF "$p" "$work/rot-apply.calls" "$work/rot-apply" && leaked=yes; done
+  if [ "$(wc -w <<<"$pws")" -eq 2 ] && grep -q '^SET log_statement = none;$' "$work/rot-apply.stdin" && [ "$leaked" = no ] \
+     && [ -n "$exec_at" ] && [ -n "$create_at" ] && [ "$exec_at" -lt "$create_at" ] \
+     && [ "$(grep -c ' create secret generic verification-' "$work/rot-apply.calls" || true)" -eq 2 ]; then
+    echo "ok    the rotation applied: two passwords on psql's stdin, in no argument or output, set before both Secrets are written"
+  else
+    echo "FAIL  the rotation applied: $(wc -w <<<"$pws") passwords, leaked $leaked, exec at ${exec_at:-none}, first create at ${create_at:-none}"; failures=$((failures + 1))
+  fi
+else
+  echo "FAIL  the rotation applied did not run: $(tail -2 "$work/rot-apply" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+if ! rot "$work/rot-fail" STUB_FAIL_EXEC=1 && grep -q 'no Secret was written' "$work/rot-fail" && ! grep -q ' create secret ' "$work/rot-fail.calls"; then
+  echo "ok    a rotation psql refuses stops the run with no Secret written"
+else
+  echo "FAIL  a failed rotation went on: $(tail -2 "$work/rot-fail" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+check_db "a rotation asked with nothing lost: stop" stop 'nothing to rotate' \
+  STUB_PVCS=ztd-postgres STUB_SECRETS="verification-postgres-init verification-service-database" PROVISION_ROTATE_VERIFIER_DATABASE=yes
+check_db "no claim, no Secret: a new database, nothing rotated" go '^PLAN create secret ztd-mgmt/verification-postgres-init'
+# On zone A's file: zone B's would stop earlier, on the seeded credential's Secret.
+check_db "a read that fails is not taken for an absent claim or Secret: stop" stop 'could not read the claim ztd-mgmt/ztd-postgres' \
+  STUB_FAIL_READS=1 PROVISION_ZONE_FILE="$zone_a" PROVISION_VALUES_DIR="$values_a"
 provision "$zone_a" "$values_a" databases "$work/pa-db" || true
 if grep -q '^PLAN create role and database hooks in ztd-data' "$work/pa-db" && grep -q '^PLAN helm   ztd-postgres in ztd-data' "$work/pa-db"; then
   echo "ok    zone A's provisioning plan still provisions the runner's database"
