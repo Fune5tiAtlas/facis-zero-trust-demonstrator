@@ -61,9 +61,10 @@ What the cases exercise is exactly what the verifier accepts; a presentation out
   and `kid` in the configured set, never by `x5c` or a key in the token.
 - `cnf` is exactly `{"jwk": <public P-256 JWK>}`; `_sd_alg` is absent or `sha-256`; `vct` is one
   the verifier accepts; `nbf` and `exp` are honoured with 30 s of skew.
-- Disclosures are `[salt, name, value]` resolved against `_sd` at any depth of the claim set;
-  decoys are fine; array element disclosures (`{"...": digest}`), reserved names and registered
-  claims are refused; the envelope (`iss`, `cnf`, `status`, ...) is never a claim.
+- Disclosures are UTF-8 `[salt, name, value]`, the salt a JSON text and the name a non-empty one
+  without U+FFFD (neither `null`), resolved against `_sd` at any depth of the claim set; decoys are
+  fine; array element disclosures (`{"...": digest}`), reserved names and registered claims are
+  refused; the envelope (`iss`, `cnf`, `status`, ...) is never a claim.
 - The key-binding JWT has header exactly `alg` `ES256` and `typ` `kb+jwt`, is signed by the `cnf`
   key, and its payload is exactly `iat`, `aud` (a string), `nonce` and `sd_hash`; `nonce` is the
   connector's challenge, `aud` the audience, `iat` within [now − 300 s, now + 30 s].
