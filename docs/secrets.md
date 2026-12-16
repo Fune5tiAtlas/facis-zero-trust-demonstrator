@@ -383,7 +383,12 @@ to lapse), Kubernetes auth is missing, the wallet's key is missing or not one th
 client accepts, or a key differs. Its residual-state file records, before the first write, the
 store's text it replaces, the hashes of the texts it writes and a random ID of the install (its two
 Secrets carry it in the `ztd.facis.io/wstack-install` annotation), and then the accessors of the two
-tokens and the UIDs of the two Secrets as they are made. With the administrator it reads back the
+tokens and the UIDs of the two Secrets as they are made. Each record is written whole to a private
+file (mode 0600) beside the old one, which it then replaces at once: a run cut short leaves the
+previous record or the new one, never a part. Before its first write to the shared objects the run
+claims them: it creates `secret/data/ztd/m3/zone-b/recovery/wstack-install` holding the install's ID,
+only if it does not exist (`cas` 0), and refuses when it does: another install holds the objects, not
+backed out, or a failed one not undone. No token of the install can read, write or delete the claim. With the administrator it reads back the
 keys, texts, role, tokens (their lifetime included) and what each policy gives and refuses; with the
 tokens alone, which cannot look themselves up, it signs with the issuer's key and is refused the
 outcome key, the wallet's signature and, for the status list, the wallet's key (the seed token reads
@@ -395,7 +400,8 @@ A failure puts the store's text back first and removes what the run made: the ve
 logins it let in, a token whose creation answered nothing (found by its policy: the run does not
 start while a token names one of them), and each Secret it made (by the UID it was created with or
 the install's ID it carries; one of that name that another made stays) under the UID and
-`resourceVersion` just read. A key that
+`resourceVersion` just read; last, once all of that went, the claim (a cleanup that left something
+keeps it, and the next install is refused until a back-out takes the rest). A key that
 existed stays, and so does a key the run made once something outside it may have signed with it: the
 outcome key from the attempt to write the verifier's role on (its ServiceAccount may be there), both
 keys from the attempt to write the first Secret on. A later install keeps them. A failure of the
@@ -413,7 +419,9 @@ well-formed records of the accessors and Secret UIDs of that install. An install
 answered for, and is backed out from them: a Secret is the install's by its recorded UID or by the
 install's ID it carries (a Secret whose UID was not recorded, or one re-created from a copy). A token whose creation answered nothing is not recorded: if that cleanup
 failed to revoke it, it is revoked by hand (`bao token revoke -accessor`) before the back-out, which
-refuses while it is live (a probe token the checks could not revoke lapses within 120 s). It closes the
+refuses while it is live (a probe token the checks could not revoke lapses within 120 s). It refuses unless the claim names this install: a
+back-out of an install that a later one replaced would otherwise remove the later one's role and
+policies. It closes the
 verifier's role first and then revokes, by accessor, the logins it let in (they would block a new
 install for up to an hour); puts the store's policy back to the recorded text; revokes the install's
 two tokens by their recorded accessors; removes its two Secrets under the UID and `resourceVersion`
@@ -425,7 +433,11 @@ text nor the recorded one, a policy or role that differs from what the install w
 accessor that is another policy's token, a live token naming one of the three policies that this
 install did not record (beside the logins of the verifier's role, which it revokes), and a Secret that
 is not the one the install created, all before its first write to OpenBao or a Secret (the listener
-is open by then); what already went (a back-out run again) is passed over.
+is open by then); what already went (a back-out run again after it stopped half-way) is passed over.
+It releases the claim last, after the Secrets are read back gone, and reads it back gone. Run again
+once the claim went, it finds none and writes nothing: it passes when the store's text is the recorded
+one and the role, the three policies, the install's tokens and its Secrets are gone, and refuses
+otherwise.
 
 `self-test` runs both modes on the exact image, with the Secrets held in memory and without
 Kubernetes logins: an install refused while the store's file tokens of the default and

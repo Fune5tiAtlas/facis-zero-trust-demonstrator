@@ -60,6 +60,10 @@ WSTACK_SECRET_KEY = 'openbao-token'
 # Each install's Secrets carry its random ID, recorded before its first write: what proves a Secret
 # is that install's when its UID was not recorded, without a token that may be revoked by then.
 WSTACK_INSTALL_ANNOTATION = 'ztd.facis.io/wstack-install'
+# The install that holds the W-Stack's shared objects (the role, the policies, the store's text), in
+# OpenBao's KV, which no service policy reaches: claimed before the first write, released when its
+# back-out ends or its failed attempt is undone. A back-out from another install's state is refused.
+WSTACK_ACTIVE = 'ztd/m3/zone-b/recovery/wstack-install'
 # Not renewable: each lapses this long after the install, and a back-out and a new install issue new
 # ones. A system or mount maximum below it is applied without an error, so the grant is checked, to
 # the minute.
@@ -179,7 +183,8 @@ def wstack_capabilities():
     wallet = WALLET_MOUNTS[0] + '/keys/' + WALLET_KEY
     wallet_sign = WALLET_MOUNTS[0] + '/sign/' + WALLET_KEY
     store = ROLES['token-store']
-    denied = ['auth/token/create', 'sys/policies/acl/' + STORE_POLICY, 'transit/keys/' + issuer + '/config',
+    denied = ['auth/token/create', 'sys/policies/acl/' + STORE_POLICY, 'secret/data/' + WSTACK_ACTIVE,
+        'secret/metadata/' + WSTACK_ACTIVE, 'transit/keys/' + issuer + '/config',
         'transit/export/signing-key/' + issuer, 'transit/keys/' + outcome + '/config',
         WALLET_MOUNTS[0] + '/export/signing-key/' + WALLET_KEY, wallet + '/config', wallet + '/rotate']
     return {
@@ -235,13 +240,30 @@ def run(command, data=None):
 
 
 def private_write(path, value):
+    """The whole file written anew beside it, private, then put in its place at once: a crash or a full
+    disk leaves the earlier file whole, never a cut one."""
     path = Path(path)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.chmod(path.parent, 0o700)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    os.fchmod(fd, 0o600)
-    with os.fdopen(fd, 'w') as stream:
-        stream.write(value)
+    fd, temp = tempfile.mkstemp(dir=path.parent, prefix='.' + path.name + '.')
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(value)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    except BaseException:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+        raise
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
 
 
 class API:
@@ -346,6 +368,7 @@ class Provision:
         self.exposed_keys = []
         self.wstack_keys_kept = []
         self.verifier_role_attempted = False
+        self.wstack_claim_attempted = False
         self.wstack_secret_uids = {}
         self.secrets_attempted = []
         self.store_policy_before = None
@@ -648,6 +671,16 @@ class Provision:
             'policySHA256': {name: hashlib.sha256(texts[name].encode()).hexdigest() for name in WSTACK_POLICY_FILES}}
         self.store_policy_before = before
         self.checkpoint()
+        # The claim is the first write, and created only where none is (cas 0): an install that is not
+        # backed out, or a failed one not undone, keeps the next one out.
+        self.wstack_claim_attempted = True
+        status, _ = self.api.call('POST', 'secret/data/' + WSTACK_ACTIVE, {'options': {'cas': 0},
+            'data': {'install': self.install_record['wstackInstallId']}}, self.root, accepted=(200, 204, 400))
+        if status == 400:
+            self.wstack_claim_attempted = False
+            raise RuntimeError('another W-Stack install holds the shared objects (not backed out, or a failed one '
+                'not undone); refusing')
+        self.record.event('wstack-install-claimed')
         for key in missing:
             self.written(self.wstack_keys, key, 'POST', 'transit/keys/' + key, WSTACK_KEY_SPEC)
         for name in WSTACK_POLICY_FILES:
@@ -691,6 +724,11 @@ class Provision:
             policies=list(WSTACK_POLICY_FILES), role=WSTACK_ROLE, replacedPolicy=STORE_POLICY,
             secrets=[WALLET_NAMESPACE + '/' + secret for _, secret in WSTACK_TOKENS.values()], ttl=WSTACK_TOKEN_TTL,
             renewable=False)
+
+    def wstack_active(self):
+        """The ID of the install that holds the W-Stack's shared objects, or None."""
+        status, body = self.api.call('GET', 'secret/data/' + WSTACK_ACTIVE, token=self.root, accepted=(200, 404))
+        return ((body.get('data') or {}).get('data') or {}).get('install') if status == 200 else None
 
     def expose(self, key):
         if key not in self.exposed_keys:
@@ -785,6 +823,22 @@ class Provision:
             accepted=(403,))
         self.record.event('wstack-tokens-sign-and-are-refused-outside-their-policies')
 
+    def wstack_gone(self, state):
+        # Read only: the store's text is the recorded one, and the role, the three policies, the
+        # install's tokens and its Secrets are gone.
+        _, body = self.api.call('GET', 'sys/policies/acl/' + STORE_POLICY, token=self.root)
+        if body.get('data', body).get('policy') != state['storePolicyBefore']:
+            return False
+        for path in ['sys/policies/acl/' + name for name in WSTACK_POLICY_FILES] + ['auth/kubernetes/role/' + WSTACK_ROLE]:
+            if self.api.call('GET', path, token=self.root, accepted=(200, 404))[0] != 404:
+                return False
+        for accessor in state['tokenAccessors'].values():
+            status, _ = self.api.call('POST', 'auth/token/lookup-accessor', {'accessor': accessor}, self.root,
+                accepted=(200, 400, 403))
+            if status == 200:
+                return False
+        return all(self.secrets.read(secret) is None for _, secret in WSTACK_TOKENS.values())
+
     def wstack_back_out(self):
         # What one install made, taken away again, tied to it by the Secrets' UIDs and the tokens'
         # accessors its state recorded: the verifier's role closed first and the logins it let in
@@ -796,6 +850,15 @@ class Provision:
         problem = back_out_problem(state)
         if problem:
             raise RuntimeError(problem)
+        # Only the install that holds the shared objects: another one's state would take its role and
+        # policies away, as they read the same. No claim at all is a back-out that finished but for its
+        # last steps, when nothing of the install is left; otherwise a refusal.
+        active = self.wstack_active()
+        if active is None and self.wstack_gone(state):
+            self.record.event('wstack-presentation-already-backed-out', restoredPolicy=STORE_POLICY)
+            return
+        if active != state['wstackInstallId']:
+            raise RuntimeError('the W-Stack objects are held by another install, or by none; refusing')
         before = state['storePolicyBefore']
         sha = lambda text: hashlib.sha256((text or '').encode()).hexdigest()
         _, body = self.api.call('GET', 'sys/policies/acl/' + STORE_POLICY, token=self.root)
@@ -873,6 +936,12 @@ class Provision:
             raise RuntimeError("a token naming a W-Stack policy is still valid")
         if any(self.secrets.read(secret) is not None for _, secret in WSTACK_TOKENS.values()):
             raise RuntimeError('a Secret of the install is still there')
+        # The claim last, once everything else is read back as gone; checked again, as above.
+        if self.wstack_active() != state['wstackInstallId']:
+            raise RuntimeError('the W-Stack claim changed during the back-out; it is left')
+        self.api.call('DELETE', 'secret/metadata/' + WSTACK_ACTIVE, token=self.root)
+        if self.wstack_active() is not None:
+            raise RuntimeError('the W-Stack claim is still there')
         self.record.event('wstack-presentation-backed-out', restoredPolicy=STORE_POLICY,
             removed=(['role:' + WSTACK_ROLE] if role_there else []) + ['policy:' + name for name in policies]
                 + ['secret:' + secret for secret, _, _ in remove],
@@ -1098,6 +1167,16 @@ class Provision:
                         undone.append('key:' + key)
                     except Exception:
                         failures.append('key-removal:' + key)
+                # The claim goes last, once everything else of the attempt went: what is left keeps it,
+                # for this attempt's back-out.
+                if self.wstack_claim_attempted and not failures:
+                    try:
+                        if self.wstack_active() == self.install_record['wstackInstallId']:
+                            self.api.call('DELETE', 'secret/metadata/' + WSTACK_ACTIVE, token=self.root)
+                            undone.append('claim')
+                        self.wstack_claim_attempted = False
+                    except Exception:
+                        failures.append('claim-release')
                 # Engines this attempt created hold no key yet: the wallet creates its keys later.
                 # One that does hold a key is in use and stays, reported.
                 for mount in list(self.created_mounts):
@@ -1402,7 +1481,7 @@ def self_test(args, record):
             cycle(reinstalled)
             if reinstalled.wstack_keys or reinstalled.wstack_keys_kept:
                 raise RuntimeError('the keys that stayed were made anew')
-            cycle(back_out('wstack-back-out-stale', 'wstack-1'), 'that this install did not record is live')
+            cycle(back_out('wstack-back-out-stale', 'wstack-1'), 'held by another install')
             if set(store.tokens) != {s for _, s in WSTACK_TOKENS.values()}:
                 raise RuntimeError("a back-out from another install's state changed something")
             cycle(back_out('wstack-back-out-3', 'wstack-3'))

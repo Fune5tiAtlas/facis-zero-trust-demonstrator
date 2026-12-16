@@ -345,6 +345,7 @@ class WStackAPI:
         self.logins_while_role = False  # the verifier's pod logs in again at every listing while its role is there
         self.writes, self.fail, self.count = [], None, 0
         self.sticky = set()  # accessors whose revocation answers but does not take effect
+        self.active = None  # the install ID of the claim (KV), or None
         for name, value in changes.items():
             setattr(self, name, value)
 
@@ -414,6 +415,17 @@ class WStackAPI:
                 self.keys.pop(key)
                 return 204, {}
             return (200, {'data': self.keys[key]}) if key in self.keys else (404, {})
+        if path == 'secret/data/' + recover.WSTACK_ACTIVE:
+            if method == 'POST':
+                if self.active is not None and data['options'].get('cas') == 0:
+                    return 400, {'errors': ['check-and-set parameter did not match the current version']}
+                self.active = data['data']['install']
+                return 200, {}
+            return (200, {'data': {'data': {'install': self.active}}}) if self.active else (404, {})
+        if path == 'secret/metadata/' + recover.WSTACK_ACTIVE:
+            if method == 'DELETE':
+                self.active = None
+            return 204, {}
         if path == 'secret/metadata/' + recover.WSTACK_LIST_STATE:
             if method == 'DELETE':
                 self.list_state = False
@@ -476,6 +488,7 @@ def installed_api(**changes):
         policies={name: texts[name] for name in recover.WSTACK_POLICY_FILES}, **changes)
     for policy, _ in recover.WSTACK_TOKENS.values():
         api.call('POST', 'auth/token/create-orphan', {'policies': [policy]})
+    api.active = INSTALL_ID
     api.writes.clear()
     return api
 
@@ -767,6 +780,7 @@ class WStackTests(unittest.TestCase):
             self.assertEqual(api.store_policy, recover.wstack_policies()['store-before'])
             self.assertEqual((api.policies, api.role, p.secrets.tokens), ({}, None, {}))
             self.assertEqual(api.tokens, others)
+            self.assertIsNone(api.active)
             self.assertEqual(set(api.keys), set(recover.WSTACK_KEYS))
             self.assertTrue(api.list_state)
             self.assertNotIn(('DELETE', 'secret/metadata/' + recover.WSTACK_LIST_STATE), api.writes)
@@ -789,10 +803,31 @@ class WStackTests(unittest.TestCase):
             self.assertEqual((api.policies, api.role, api.tokens, p.secrets.tokens), ({}, None, {}, {}))
             self.assertNotIn(('PUT', 'sys/policies/acl/' + recover.STORE_POLICY), api.writes)
             self.assertNotIn(('DELETE', 'auth/kubernetes/role/' + recover.WSTACK_ROLE), api.writes)
+            # Run again once it ended: the claim went with it, nothing is left, and nothing is touched.
             api.writes.clear()
             again = self.provision(api, Path(directory) / 'again', back_out=installed_state())
+            self.hold(again, api)
+            again.secrets = p.secrets
             again.wstack_back_out()
             self.assertEqual(api.writes, [])
+            self.assertIn('wstack-presentation-already-backed-out', again.record.steps)
+
+    def test_a_back_out_cut_short_after_releasing_its_claim_is_run_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            p = self.provision(api, directory, back_out=installed_state())
+            self.hold(p, api)
+            record = p.record.event
+            p.record.event = lambda name, **fields: (_ for _ in ()).throw(OSError('disk full')) \
+                if name == 'wstack-presentation-backed-out' else record(name, **fields)
+            with self.assertRaises(OSError):
+                p.wstack_back_out()
+            self.assertIsNone(api.active)
+            p.record.event = record
+            api.writes.clear()
+            p.wstack_back_out()
+            self.assertEqual(api.writes, [])
+            self.assertIn('wstack-presentation-already-backed-out', p.record.steps)
 
     def test_what_a_failed_install_left_is_backed_out_from_what_it_recorded(self):
         # Its cleanup failed too: one Secret's UID was recorded, the other's creation answered nothing,
@@ -961,6 +996,134 @@ class WStackTests(unittest.TestCase):
             p.cleanup()
             self.assertFalse(p.verifier_role_attempted)
             self.assertEqual((api.role, api.tokens), (None, {}))
+
+    def test_a_back_out_from_an_earlier_install_leaves_a_later_one_that_stopped_alone(self):
+        # Install A, backed out; install B stops after its role and policies, before its tokens, and
+        # its cleanup fails too. A's state reads the same objects, but B holds the claim.
+        with tempfile.TemporaryDirectory() as directory:
+            d = Path(directory)
+            api = WStackAPI()
+            a = self.provision(api, d / 'a', wstack=True)
+            objects, tokens = self.verified()
+            with objects, tokens:
+                a.wstack_presentation()
+            a.success = True
+            a.cleanup()
+            a_state = json.loads((d / 'a' / 'revocation.json').read_text())
+            back = self.provision(api, d / 'a-back', back_out=a_state)
+            back.secrets = a.secrets
+            back.wstack_back_out()
+            self.assertIsNone(api.active)
+            answer = api.answer
+            api.answer = lambda method, path, data: (500, {}) if path == 'auth/token/create-orphan' \
+                else answer(method, path, data)
+            b = self.provision(api, d / 'b', wstack=True)
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 500'):
+                b.wstack_presentation()
+            api.answer = answer
+            self.assertEqual(set(api.policies), set(recover.WSTACK_POLICY_FILES))
+            api.writes.clear()
+            stale = self.provision(api, d / 'a-again', back_out=a_state)
+            stale.secrets = a.secrets
+            with self.assertRaisesRegex(RuntimeError, 'held by another install'):
+                stale.wstack_back_out()
+            self.assertEqual(api.writes, [])
+            self.assertEqual(set(api.policies), set(recover.WSTACK_POLICY_FILES))
+            b_state = json.loads((d / 'b' / 'revocation.json').read_text())
+            mine = self.provision(api, d / 'b-back', back_out=b_state)
+            mine.secrets = b.secrets
+            mine.wstack_back_out()
+            self.assertEqual((api.policies, api.role, api.tokens, api.active), ({}, None, {}, None))
+
+    def test_an_install_is_refused_while_another_holds_the_claim_and_leaves_it(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(active='f' * 32)
+            p = self.provision(api, directory, wstack=True)
+            with self.assertRaisesRegex(RuntimeError, 'another W-Stack install holds'):
+                p.wstack_presentation()
+            self.assertEqual([w for w in api.writes if w[1] != 'secret/data/' + recover.WSTACK_ACTIVE], [])
+            p.cleanup()
+            self.assertEqual(api.active, 'f' * 32)
+
+    def test_a_claim_whose_answer_failed_is_released_only_if_it_is_this_installs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(active='f' * 32)
+            p = self.provision(api, directory, wstack=True)
+            answer = api.answer
+            api.answer = lambda method, path, data: (500, {}) if method == 'POST' \
+                and path == 'secret/data/' + recover.WSTACK_ACTIVE else answer(method, path, data)
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 500'):
+                p.wstack_presentation()
+            api.answer = answer
+            p.cleanup()
+            self.assertEqual(api.active, 'f' * 32)
+
+    def test_a_failed_attempt_releases_its_claim_only_once_everything_else_went(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(lease=3600)
+            p = self.provision(api, directory, wstack=True)
+            with self.assertRaisesRegex(RuntimeError, 'not granted the reviewed lifetime'):
+                p.wstack_presentation()
+            self.assertIsNotNone(api.active)
+            p.cleanup()
+            self.assertIsNone(api.active)
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI(lease=3600, sticky={'accessor-1'})
+            p = self.provision(api, directory, wstack=True)
+            answer = api.answer
+            def refusing(method, path, data):
+                if (method, path) == ('DELETE', 'sys/policies/acl/ztd-status-list'):
+                    return 500, {}
+                return answer(method, path, data)
+            api.answer = refusing
+            with self.assertRaisesRegex(RuntimeError, 'not granted the reviewed lifetime'):
+                p.wstack_presentation()
+            with self.assertRaises(RuntimeError):
+                p.cleanup()
+            self.assertEqual(api.active, json.loads((Path(directory) / 'revocation.json').read_text())['wstackInstallId'])
+
+    def test_a_back_out_with_no_claim_passes_only_when_nothing_of_the_install_is_left(self):
+        texts = recover.wstack_policies()
+        def left(api, p, thing):
+            # Everything gone and the claim with it, but for one thing.
+            api.active = None
+            if thing != 'store':
+                api.store_policy = texts['store-before']
+            if thing != 'policy':
+                api.policies.clear()
+            else:
+                api.policies = {'ztd-status-list': texts['ztd-status-list']}
+            if thing != 'role':
+                api.role = None
+            if thing != 'token':
+                api.tokens.clear()
+            if thing != 'secret':
+                p.secrets.tokens.clear(), p.secrets.objects.clear()
+        for thing in ('store', 'policy', 'role', 'token', 'secret', None):
+            with self.subTest(thing=thing), tempfile.TemporaryDirectory() as directory:
+                api = installed_api()
+                p = self.provision(api, directory, back_out=installed_state())
+                self.hold(p, api)
+                left(api, p, thing)
+                if thing is None:
+                    p.wstack_back_out()
+                    self.assertIn('wstack-presentation-already-backed-out', p.record.steps)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'held by another install, or by none'):
+                        p.wstack_back_out()
+                self.assertEqual(api.writes, [])
+
+    def test_a_back_out_with_no_claim_is_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            api.active = None
+            p = self.provision(api, directory, back_out=installed_state())
+            self.hold(p, api)
+            # Only the store's text back is not enough: the role and policies are still there.
+            api.store_policy = recover.wstack_policies()['store-before']
+            with self.assertRaisesRegex(RuntimeError, 'held by another install, or by none'):
+                p.wstack_back_out()
+            self.assertEqual(api.writes, [])
 
     def test_the_back_out_refuses_before_its_first_write(self):
         for change, message in (
@@ -1612,6 +1775,20 @@ class WStackTokenTests(unittest.TestCase):
                     else:
                         with self.assertRaisesRegex(RuntimeError, 'HTTP 200'):
                             p.verify_wstack()
+
+
+class PrivateWriteTests(unittest.TestCase):
+    def test_a_failed_write_leaves_the_earlier_file_whole_and_no_other_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / 'private' / 'revocation.json'
+            recover.private_write(target, 'first\n')
+            self.assertEqual(oct(target.stat().st_mode & 0o777), '0o600')
+            with patch.object(recover.os, 'replace', side_effect=OSError('disk full')), self.assertRaises(OSError):
+                recover.private_write(target, 'second\n')
+            self.assertEqual(target.read_text(), 'first\n')
+            self.assertEqual([item.name for item in target.parent.iterdir()], ['revocation.json'])
+            recover.private_write(target, 'second\n')
+            self.assertEqual((target.read_text(), oct(target.stat().st_mode & 0o777)), ('second\n', '0o600'))
 
 
 if __name__ == '__main__':
