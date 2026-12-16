@@ -1028,7 +1028,7 @@ jobs:
           # Exactly these objects: the pairs' allow rules (one per allow-matrix row), the lane-port
           # DENYs, the default deny, STRICT, the denial log and the two admission policies.
           pairs = sorted(("AuthorizationPolicy", "allow-" + r) for r in ("atls-gateway-to-cmcd", "atls-gateway-to-tcr",
-                         "connector-to-openbao", "pdp-adapter-to-tsa", "token-store-to-openbao",
+                         "cmcd-to-estserver", "connector-to-openbao", "pdp-adapter-to-tsa", "token-store-to-openbao",
                          "token-store-to-verification-service", "workloads-to-otel-collector"))
           lane_ports = {"lane-ports-connector-to-openbao": ("openbao", ["8200"], "connector-to-openbao,token-store-to-openbao"),
                         "lane-ports-token-store-to-verification-service": ("verification-service", ["8080"], "token-store-to-verification-service"),
