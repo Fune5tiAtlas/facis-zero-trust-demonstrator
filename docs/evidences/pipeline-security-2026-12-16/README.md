@@ -28,6 +28,11 @@ They do since `c50aad82`, and neither has been run since
 The log of the one run that has published the policy package, on 15 December, was searched by hand with
 the audit's own patterns: 25 706 bytes, no hit.
 
+The audit did not look for every password a signing job holds: the ones named `REGISTRY_PASSWORD`,
+`POLICY_REGISTRY_PASSWORD`, `CHART_REGISTRY_PASSWORD` and `IMAGEVERIFY_PASSWORD` were missing. It does since
+`d0897e3e`. The three logs were searched again with the wider patterns: no hit, and a made-up password in
+clear is found ([log-audit-wider.txt](log-audit-wider.txt)).
+
 ## The tags and the two environments
 
 | Control | Upstream | Release repository |
@@ -35,6 +40,7 @@ the audit's own patterns: 25 706 bytes, no hit.
 | Environment `release`: the refs it admits | `main`, `candidate/*`, `fixtures/*` and tags `v*`, as [required](../../ci-cd.md#release-tags-and-the-release-environment) | the same |
 | Rule on the tags `v*` | **none** | **none** |
 | Rule on the branches `candidate/*` and `fixtures/*`, or a reviewer on `release` | **none** | **none** |
+| Variables that say where a secret is sent, on the environment `release` | not readable without an administrator | **`POLICY_REGISTRY` is on the repository** |
 | Environment `admission-evidence` | **does not exist** | **does not exist** |
 
 Without a rule on the tags, every account that can write to the repository can create a tag `v*`. The
@@ -43,6 +49,11 @@ key. The same holds for a branch `candidate/*` or `fixtures/*`: the environment 
 says who may push them, and the environment has no reviewer. A run uses the workflow files of its own
 branch, so whoever pushes one also decides what the job does with the key. Reaching that job should be
 left to the release maintainers, and today it is not.
+
+`POLICY_REGISTRY` names the registry that receives the admission policy package, and with it the robot
+account's password. Anyone who can write to the repository may change a repository variable, so anyone
+can have the next run of `policy-publish.yml` offer that password to a host of their own. On the
+environment `release` only the repository's owner could change it.
 
 `admission-evidence.yml` names an environment that does not exist. Until an administrator creates it
 with its reviewers, the job has no kubeconfig and stops with a notice. GitHub creates a missing
@@ -54,8 +65,9 @@ workflow is first started.
 Active since 2026-12-15 15:32 UTC. It asks for a pull request with one approval, as upstream, but it
 requires no check and keeps an approval when new commits arrive
 ([settings-release-repository.json](settings-release-repository.json)). The admission policy package was
-published from that branch an hour earlier, at 14:28 UTC, when no rule protected it yet. The rule
-upstream is the one that counts for the delivery.
+published from that branch an hour earlier, at 14:28 UTC, when no rule protected it yet. The workflow
+that publishes it has been disabled by hand there since 15:26 UTC that day, so nothing has been published
+since. The rule upstream is the one that counts for the delivery.
 
 ## Exceptions
 
@@ -69,9 +81,10 @@ upstream is the one that counts for the delivery.
 
 1. **The rules on the tags and on the branches that reach the key, and the environment
    `admission-evidence`**, in the repository the release is published from. Only an administrator can
-   create them.
+   create them, and only an administrator can move `POLICY_REGISTRY` to the environment `release`.
 2. **A refusal that only the missing review explains.** None of the 19 pull requests had all six
-   required checks green at this reading, so the checks alone would also have blocked them.
+   required checks green (counted at 21:58 UTC, the last column of the table), so the checks alone would
+   also have blocked them.
 3. **An unauthorised start, refused.** The
    [signing environment audit](../../ci-cd.md#signing-environment-audit) has not been run in either
    repository.

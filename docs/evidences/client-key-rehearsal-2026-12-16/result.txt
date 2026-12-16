@@ -1,5 +1,5 @@
-run of 2026-12-16T21:07:13Z
-commit c50aad820f72, Linux x86_64, go1.27.5, cosign v2.6.2
+run of 2026-12-16T22:00:16Z
+commit a0f18824977b, Linux x86_64, go1.27.5, cosign v2.6.2
 == Selecting the key
       env://COSIGN_CLIENT_KEY, docs/contracts/keys/client-cosign.pub
 ok    without the client's key in the environment nothing is built
@@ -23,7 +23,12 @@ ok    the interim key does not verify it
 ok    the package is signed with the selected key and verified
 ok    it verifies with the client's public key
 ok    the interim key does not verify it
+== The TSA bundle
+ok    the bundle is sealed and signed with the selected key
+ok    it verifies with the client's public key
+ok    the interim key does not verify it
+ok    the same revision is not published twice
 == What the logs of this run show
 ok    the search recognises the key of this run
-ok    no private key in 6003 bytes of output
+ok    no private key in 7545 bytes of output
 every case passed

@@ -1,9 +1,9 @@
 # The signing chain with the client's key, rehearsed with a key made for the run
 
-Run of 2026-12-16, on the tree of `c50aad82`, for ZT-10, ZT-38 and ZT-54. The scripts that the signing
+Run of 2026-12-16, on the tree of `a0f18824`, for ZT-10, ZT-38 and ZT-54. The scripts that the signing
 runner will run were run with `SIGNING_KEY_SOURCE=client`, in the workflows' order, against a registry
 started for the run. The key in the client's place was made by the run and thrown away with it.
-**20 of 20 cases passed** ([result.txt](result.txt)).
+**24 of 24 cases passed** ([result.txt](result.txt)).
 
 It shows that the repository is ready for the key: which switch selects it, what is refused while
 something is missing, and that the zones can trust both keys during the change. It is not evidence of
@@ -19,6 +19,7 @@ the client's key, runner or registry, so the three rows stay `pending`.
 | Can the zones change key without stopping an image? | Yes. With both public keys trusted, the images of both keys are admitted; with the old one taken out, its image is refused |
 | Is an altered SBOM refused? | Yes: one byte added to the repository SBOM, and its signature no longer verifies. The unaltered one verifies from the public key alone |
 | Is the policy package signed with the same key? | Yes, and the interim key does not verify it |
+| And the TSA bundle? | Yes, and the interim key does not verify it. A revision that is published already is refused, so the change needs a commit that has not published one |
 
 ## What it found
 
@@ -29,13 +30,23 @@ with the interim one. `c50aad82` makes both follow `SIGNING_KEY_SOURCE` and `SIG
 both the signing log audit. While the two variables are unset they sign as before.
 
 As a control, the publishing script from before that commit was given the same key: it stopped with
-`no matching signatures`, because it verified against the interim public key.
+`no matching signatures`, because it verified against the interim public key. That output was not kept.
+
+A review of the same change found more, corrected in `d0897e3e` and `9b45f7ee`:
+
+- A value of `SIGNING_RUNNER` that the check refuses did not fail the job `Signing runner`: the refusal
+  was lost inside an `echo`, and the signing job would have been left to stop on an empty label list.
+- With `POLICY_REGISTRY` set and its robot account's secret missing, `policy-publish.yml` would have
+  offered GitHub's job token to that registry. It now stops before it sends anything.
+- With one cluster's kubeconfig missing, `admission-evidence.yml` would have used the one of IONOS, and
+  recorded the result under the other cluster's name. It now stops with a notice.
+- The signing jobs left their registry login on the machine, which matters once a runner outlives its job.
 
 ## What it does not show
 
 - The workflows themselves: GitHub ran none of this. Their steps were run by hand, in a container.
 - The client's runner. The run was on linux/amd64 under emulation, on an arm64 workstation.
-- The TSA bundle. Its publishing script was not run here.
+- The TSA loading that bundle. The run publishes it and verifies its signature, and no TSA reads it.
 - `openbao-transit`, the third key source.
 - Who may start a signing run. That is the
   [signing environment audit](../../ci-cd.md#signing-environment-audit).
@@ -57,6 +68,12 @@ docker run --rm --platform linux/amd64 --network container:rehearsal-registry \
     bash docs/evidences/client-key-rehearsal-2026-12-16/rehearse.sh'
 docker stop rehearsal-registry
 ```
+
+The container downloads the repository's Go modules, which takes long on a slow network. The recorded
+run read them from the workstation's module cache, with two more options:
+`-e GOPROXY=file:///proxy,https://proxy.golang.org` and
+`-v "$(go env GOMODCACHE)/cache/download":/proxy:ro`. Go checks them against `go.sum` either way. Remove
+`rehearsal/` afterwards.
 
 [rehearse.sh](rehearse.sh) writes `client-cosign.pub` into the copy in the container, never into the
 checkout.
