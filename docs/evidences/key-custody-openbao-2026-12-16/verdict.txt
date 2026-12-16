@@ -13,10 +13,10 @@ PASS  check-key.sh: the key in OpenBao is the private half of the public key the
 PASS  check-key.sh refuses the key in OpenBao against another public key (the interim key's)
 PASS  check-key.sh refuses to go on without VAULT_TOKEN, before anything is built
 PASS  sign-verify.sh signs and attests (SBOM, mock attestation) through OpenBao; cmd/imageverify and cosign verify the image
-PASS  the admission provider's code refuses the unsigned image under the OpenBao key
+PASS  the admission provider's code refuses the unsigned image under the OpenBao key (ADM-UNSIGNED)
 PASS  the other key's image carries its signature (cosign verifies it under the other key)
-PASS  the admission provider's code refuses an image signed and attested by another key
-PASS  the image signed in OpenBao does not verify under another key (the interim key)
+PASS  the admission provider's code refuses an image signed and attested by another key (ADM-UNSIGNED)
+PASS  the image signed in OpenBao does not verify under another key (the interim key: no matching signatures)
 PASS  the token signs with its key (HTTP 200)
 PASS  the token may not export the key (HTTP 403)
 PASS  the token may not take a backup of the key (HTTP 403)

@@ -36,11 +36,17 @@ for tool in docker curl jq openssl go "$COSIGN" "$SYFT" "$GRYPE"; do
 done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
-# Only a directory this script wrote (its verdict.txt) or an empty one: nothing else there is deleted.
-if [ -n "$(ls -A "$out")" ] && [ ! -f "$out/verdict.txt" ]; then
-  echo "--out $out holds files this script did not write; name an empty directory" >&2; exit 2
+# The record's files, by name: only these are replaced or scrubbed in --out, nothing else there is touched.
+record_files="checks.txt verdict.txt openbao-image.txt openbao-version.txt tools.txt key.json release-signer.hcl
+  signer-token.json key-source.txt openbao-transit-cosign.pub check-key.txt check-key-interim.txt check-key-notoken.txt
+  images.txt sign-verify.txt refused-images.txt key-after.json audit-signatures.jsonl audit-export-attempts.jsonl did.json"
+# A file of one of those names without this script's verdict.txt beside it is someone else's: stop.
+if [ ! -f "$out/verdict.txt" ]; then
+  for f in $record_files; do
+    [ ! -e "$out/$f" ] || { echo "--out $out holds $f, which this script did not write; name another directory" >&2; exit 2; }
+  done
 fi
-rm -f "$out"/*.txt "$out"/*.json "$out"/*.jsonl "$out"/*.pub "$out"/*.hcl
+for f in $record_files; do rm -f "${out:?}/$f"; done
 
 # The zones' OpenBao: the server image of deployment/helm/ztd-openbao (repository quay.io/openbao/openbao,
 # the upstream chart's), read from the values so the run follows the pin.
@@ -78,19 +84,22 @@ api() { # token-header-file method path [json] -> body; the HTTP status in $work
   cat "$work/body"
 }
 status() { cat "$work/status"; }
+# What a refusal says: OpenBao's error strings only, never the rest of a body, which may hold key
+# material if a call that must be refused was not.
+reasons() { jq -r '(.errors // []) | join("; ")' "$work/body" 2>/dev/null | tr -s '\n\t ' ' ' | sed 's/ *$//'; }
 expect() { # name expected-status token-header method path [json]
   local name="$1" want="$2"; shift 2
   api "$@" >/dev/null
-  if [ "$(status)" = "$want" ]; then pass "$name (HTTP $want)"; else fail "$name: HTTP $(status), wanted $want: $(head -c 300 "$work/body")"; fi
+  if [ "$(status)" = "$want" ]; then pass "$name (HTTP $want)"; else fail "$name: HTTP $(status), wanted $want"; fi
 }
 
 refused() { # name error-pattern token-header method path [json]: any refusal, for the reason named
   local name="$1" why="$2"; shift 2
   api "$@" >/dev/null
   case "$(status)" in
-    2*|000) fail "$name: HTTP $(status): $(head -c 300 "$work/body")" ;;
-    *) if grep -qiE "$why" "$work/body"; then pass "$name (HTTP $(status): $(jq -r '.errors | join("; ")' "$work/body" | tr -s '\n\t ' ' ' | sed 's/ *$//'))"
-       else fail "$name: HTTP $(status) for another reason: $(head -c 300 "$work/body")"; fi ;;
+    2*|000) fail "$name: HTTP $(status), not refused" ;;
+    *) if reasons | grep -qiE "$why"; then pass "$name (HTTP $(status): $(reasons))"
+       else fail "$name: HTTP $(status), refused for another reason: $(reasons)"; fi ;;
   esac
 }
 
@@ -138,7 +147,7 @@ step "Audit, transit, the signing key, its policy and its token"
 api "$work/root.hdr" GET sys/audit > "$work/audit.json"
 if jq -e '.data["file/"].type == "file"' "$work/audit.json" >/dev/null; then
   pass "a file audit device, declared in the server's configuration, records every request"
-else fail "no file audit device: $(head -c 300 "$work/audit.json")"; fi
+else fail "no file audit device: devices $(jq -r '(.data // {}) | keys | join(",")' "$work/audit.json")"; fi
 expect "the transit engine is enabled at transit/" 204 "$work/root.hdr" POST sys/mounts/transit '{"type":"transit"}'
 expect "the signing key is created ecdsa-p256, not exportable, no plaintext backup" 200 "$work/root.hdr" POST "transit/keys/$key" \
   '{"type":"ecdsa-p256","exportable":false,"allow_plaintext_backup":false}'
@@ -198,13 +207,20 @@ else fail "the public key cosign read is not the transit key's"; fi
 if as_signer env SIGNING_PUBLIC_KEY="$out/openbao-transit-cosign.pub" scripts/supplychain/check-key.sh > "$out/check-key.txt" 2>&1; then
   pass "check-key.sh: the key in OpenBao is the private half of the public key the release would commit"
 else fail "check-key.sh refused the matching public key: $(tail -2 "$out/check-key.txt")"; fi
-if as_signer env SIGNING_PUBLIC_KEY=docs/contracts/keys/interim-cosign.pub scripts/supplychain/check-key.sh > "$out/check-key-interim.txt" 2>&1; then
-  fail "check-key.sh accepted the interim public key for the key in OpenBao"
-else pass "check-key.sh refuses the key in OpenBao against another public key (the interim key's)"; fi
-if env -u VAULT_TOKEN VAULT_ADDR="$addr" COSIGN_KEY="hashivault://$key" SIGNING_PUBLIC_KEY="$out/openbao-transit-cosign.pub" \
-     scripts/supplychain/check-key.sh > "$out/check-key-notoken.txt" 2>&1; then
-  fail "check-key.sh ran without a token"
-else pass "check-key.sh refuses to go on without VAULT_TOKEN, before anything is built"; fi
+# A refusal counts only for its own reason: the command fails and its output carries the message of
+# that refusal (a build error or a registry that cannot be reached is not a refusal).
+refusal() { # name pattern log command...
+  local name="$1" why="$2" log="$3" rc=0; shift 3
+  "$@" > "$log" 2>&1 || rc=$?
+  if [ "$rc" -eq 0 ]; then fail "$name: not refused"
+  elif grep -qE "$why" "$log"; then pass "$name"
+  else fail "$name: exit $rc without the expected refusal ($why)"; fi
+}
+refusal "check-key.sh refuses the key in OpenBao against another public key (the interim key's)" 'does not match' \
+  "$out/check-key-interim.txt" as_signer env SIGNING_PUBLIC_KEY=docs/contracts/keys/interim-cosign.pub scripts/supplychain/check-key.sh
+refusal "check-key.sh refuses to go on without VAULT_TOKEN, before anything is built" 'needs VAULT_ADDR and VAULT_TOKEN' \
+  "$out/check-key-notoken.txt" env -u VAULT_TOKEN VAULT_ADDR="$addr" COSIGN_KEY="hashivault://$key" \
+  SIGNING_PUBLIC_KEY="$out/openbao-transit-cosign.pub" scripts/supplychain/check-key.sh
 
 step "Images, signed by the release's script with the key in OpenBao"
 docker run -d --name "$registry" -p 127.0.0.1::5000 "$REGISTRY_IMAGE" >/dev/null
@@ -225,21 +241,18 @@ if as_signer env SIGNING_PUBLIC_KEY="$out/openbao-transit-cosign.pub" COSIGN_ALL
 else fail "sign-verify.sh: $(tail -3 "$work/sign-verify.txt")"; fi
 sed "s#localhost:$port#<registry>#g; s#$work#<scratch>#g" "$work/sign-verify.txt" > "$out/sign-verify.txt"
 imageverify() { go run ./cmd/imageverify -key "$1" -repository "localhost:$port/ztd/key-custody" -insecure-plain-http-registry "localhost:$port" "$2"; }
-if imageverify "$out/openbao-transit-cosign.pub" "$img_unsigned" > "$work/unsigned.txt" 2>&1; then
-  fail "the admission provider's code accepted an unsigned image"
-else pass "the admission provider's code refuses the unsigned image under the OpenBao key"; fi
+refusal "the admission provider's code refuses the unsigned image under the OpenBao key (ADM-UNSIGNED)" 'REFUSED .*ADM-UNSIGNED' \
+  "$work/unsigned.txt" imageverify "$out/openbao-transit-cosign.pub" "$img_unsigned"
 (cd "$work" && COSIGN_PASSWORD='' "$COSIGN" generate-key-pair --output-key-prefix other >/dev/null 2>&1)
 COSIGN_PASSWORD='' COSIGN_KEY="$work/other.key" COSIGN_ALLOW_HTTP_REGISTRY=true \
   scripts/supplychain/sign-attest.sh "$img_wrongkey" "$work/signed/app.cdx.json" "$work/signed/mock.json" >/dev/null 2>&1
 if "$COSIGN" verify --key "$work/other.pub" --insecure-ignore-tlog=true --allow-http-registry "$img_wrongkey" >/dev/null 2>&1; then
   pass "the other key's image carries its signature (cosign verifies it under the other key)"
 else fail "the other key's image is not signed by the other key: the refusal below would prove nothing"; fi
-if imageverify "$out/openbao-transit-cosign.pub" "$img_wrongkey" > "$work/otherkey.txt" 2>&1; then
-  fail "the admission provider's code accepted an image signed by another key"
-else pass "the admission provider's code refuses an image signed and attested by another key"; fi
-if "$COSIGN" verify --key docs/contracts/keys/interim-cosign.pub --insecure-ignore-tlog=true --allow-http-registry "$img_app" > "$work/interim.txt" 2>&1; then
-  fail "the image signed in OpenBao verified under the interim key"
-else pass "the image signed in OpenBao does not verify under another key (the interim key)"; fi
+refusal "the admission provider's code refuses an image signed and attested by another key (ADM-UNSIGNED)" 'REFUSED .*ADM-UNSIGNED' \
+  "$work/otherkey.txt" imageverify "$out/openbao-transit-cosign.pub" "$img_wrongkey"
+refusal "the image signed in OpenBao does not verify under another key (the interim key: no matching signatures)" 'no matching signatures' \
+  "$work/interim.txt" "$COSIGN" verify --key docs/contracts/keys/interim-cosign.pub --insecure-ignore-tlog=true --allow-http-registry "$img_app"
 { cat "$work/unsigned.txt"; echo; cat "$work/otherkey.txt"; echo; echo "cosign verify, interim key:"; cat "$work/interim.txt"; } | sed "s#localhost:$port#<registry>#g; s#$work#<scratch>#g" > "$out/refused-images.txt"
 
 step "Custody: what the signing token may not do"
@@ -284,6 +297,7 @@ jq -c 'select(.type == "response" and (.request.path == "transit/sign/'"$key"'" 
 signs=$(wc -l < "$out/audit-signatures.jsonl" | tr -d ' ')
 if [ "$signs" -ge 4 ] && jq -s -e 'all(.policies == ["'"$policy"'"] and .token_is_hmac)' "$out/audit-signatures.jsonl" >/dev/null; then
   pass "the audit log holds $signs signatures with the key, each by a token of the policy $policy alone, the token itself only as an HMAC"
+# (The two audit files hold only the fields jq selected: times, paths, policies and flags.)
 else fail "the audit log: $signs signatures, $(head -c 300 "$out/audit-signatures.jsonl")"; fi
 jq -c 'select(.type == "response" and (.request.path | startswith("transit/export") or startswith("transit/backup")))
        | {path: .request.path, policies: .auth.policies, refused: (((.error // "") != "") or (.response.data.error != null)),
@@ -320,8 +334,9 @@ else fail "did.json: $(jq -c . "$out/did.json")"; fi
 
 step "Verdict"
 # The record names no path of this machine: the run's directories become their place in the record.
-for f in "$out"/*; do
-  sed "s#$out/##g; s#$work#<scratch>#g; s#$root/##g" "$f" > "$work/scrubbed" && cat "$work/scrubbed" > "$f"
+for f in $record_files; do
+  [ -f "$out/$f" ] || continue
+  sed "s#$out/##g; s#$work#<scratch>#g; s#$root/##g" "$out/$f" > "$work/scrubbed" && cat "$work/scrubbed" > "$out/$f"
 done
 {
   cat "$out/checks.txt"

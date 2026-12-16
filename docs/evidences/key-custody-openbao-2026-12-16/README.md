@@ -1,6 +1,6 @@
 # The image-signing key held in OpenBao
 
-Run of 2026-12-16, 20:41:45 to 20:42:17 UTC, on a workstation with Docker alone: no cluster, nothing
+Run of 2026-12-16, 21:32:31 to 21:33:10 UTC, on a workstation with Docker alone: no cluster, nothing
 outside the machine written. OpenBao v2.5.4, the server image of `deployment/helm/ztd-openbao`
 ([openbao-image.txt](openbao-image.txt), [openbao-version.txt](openbao-version.txt)), and the tools in
 [tools.txt](tools.txt). 45 checks, none failed ([verdict.txt](verdict.txt)).
@@ -24,7 +24,7 @@ scripts/verify-key-custody/verify.sh --out .dev/key-custody-evidence
 | key | the transit key `release-signing`, `ecdsa-p256`, created not exportable and without plaintext backup ([key.json](key.json)); a second key and a KV secret beside it, for the signer not to reach |
 | token | the policy [release-signer.hcl](release-signer.hcl) and an orphan token with that policy alone, no default policy, not renewable, an hour ([signer-token.json](signer-token.json)) |
 | release | `key-source.sh` with `SIGNING_KEY_SOURCE=openbao-transit` ([key-source.txt](key-source.txt)), `check-key.sh` ([check-key.txt](check-key.txt)) and `sign-verify.sh` ([sign-verify.txt](sign-verify.txt)) with only the OpenBao address, that token and `hashivault://release-signing` in their environment; the image is the pinned test base image pushed to a local registry ([images.txt](images.txt)) |
-| refusals | the signing token, a token with a narrower policy and the root token, each asked what they must not do, through OpenBao's API |
+| refusals | the signing token, a token with a narrower policy and the root token, each asked what they must not do, through OpenBao's API; each refusal counts only with its own reason (OpenBao's error, or the message of `check-key.sh`, `cmd/imageverify` and cosign), and nothing of a response but its HTTP code and error strings is ever written |
 | audit | the signatures and the export attempts read from the audit log ([audit-signatures.jsonl](audit-signatures.jsonl), [audit-export-attempts.jsonl](audit-export-attempts.jsonl)) |
 | anchor | `cmd/didweb` on the public key cosign read through OpenBao ([openbao-transit-cosign.pub](openbao-transit-cosign.pub), [did.json](did.json)) |
 
