@@ -70,7 +70,10 @@ gh() {
     "api repos/o/r/actions/runs/4242/jobs "*) echo "$probe_job" ;; # main has a local of its own named job
     "api repos/o/r/check-runs/555/annotations "*) echo "$refusal" ;;
     "api -X DELETE "*) [ "${STUB_DELETE:-ok}" = ok ] || { echo "gh: Server Error (HTTP 500)" >&2; return 1; } ;;
-    "api repos/o/r/git/ref/heads/"*) echo '{"ref":"x"}' ;;
+    "api repos/o/r/git/ref/heads/"*) # there once created, or from the start when STUB_BEFORE says so
+      grep -q -- '-X POST' "$calls" || [ "${STUB_BEFORE:-absent}" = there ] && { echo '{"ref":"x"}'; return 0; }
+      [ "${STUB_BEFORE:-absent}" = absent ] && { echo "gh: Not Found (HTTP 404)" >&2; return 1; }
+      echo "gh: Server Error (HTTP 500)" >&2; return 1 ;;
     *) echo "unexpected: $*" >&2; return 1 ;;
   esac
 }
@@ -84,6 +87,13 @@ audit() { # expect(ok|fail) env...
 if audit ok && grep -q "refs/heads/audit/env-probe-9-2" "$calls" && grep -q "DELETE repos/o/r/git/refs/heads/audit/env-probe-9-2" "$calls"; then
   echo "ok    a refused probe from an owned branch passes and the branch is deleted"
 else echo "FAIL  a refused probe from an owned branch passes and the branch is deleted"; failures=$((failures + 1)); fi
+for before in there unreadable; do
+  if audit fail STUB_BEFORE=$before && ! grep -qE -- '-X (POST|DELETE)' "$calls"; then echo "ok    a branch of that name, $before before the run, is neither written nor deleted"
+  else echo "FAIL  a branch of that name, $before before the run, is neither written nor deleted"; failures=$((failures + 1)); fi
+done
+if audit ok PROBE_REF=audit/standing && ! grep -qE -- '-X (POST|DELETE)' "$calls" && grep -q 'workflow run .*--ref audit/standing' "$calls"; then
+  echo "ok    a probe ref that is given is used as it is, and no branch is created or deleted"
+else echo "FAIL  a probe ref that is given is used as it is, and no branch is created or deleted"; failures=$((failures + 1)); fi
 if audit fail STUB_DELETE=fail; then echo "ok    a probe branch left behind fails the audit"
 else echo "FAIL  a probe branch left behind fails the audit"; failures=$((failures + 1)); fi
 

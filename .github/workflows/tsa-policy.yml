@@ -26,13 +26,14 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the guard bundle at this commit (revision git-<commit>[-<zone data name>])
+        description: Publish the guard bundle at this commit (revision git-<commit>[-<zone>])
         type: boolean
         default: false
-      data:
-        description: Zone data.json replacing the policy directory's (path in the repository; empty for none)
-        type: string
-        default: ""
+      zone:
+        description: Zone whose reviewed data (policies/tsa/zones/<zone>.json at this commit) replaces the policy directory's
+        type: choice
+        options: [none, zone-a, zone-b]
+        default: none
 
 permissions:
   contents: read
@@ -94,6 +95,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # This job names no environment, so it sees only what is set on the repository or its organisation.
+      - name: Refuse a selector or destination set on the repository
+        env:
+          ON_REPOSITORY: >-
+            ${{ vars.SIGNING_KEY_SOURCE != '' && 'SIGNING_KEY_SOURCE' || '' }}
+            ${{ vars.SIGNING_TRANSIT_KEY != '' && 'SIGNING_TRANSIT_KEY' || '' }}
+            ${{ vars.SIGNING_TRANSIT_PATH != '' && 'SIGNING_TRANSIT_PATH' || '' }}
+            ${{ vars.SIGNING_VAULT_ADDR != '' && 'SIGNING_VAULT_ADDR' || '' }}
+        run: scripts/supplychain/signing-target.sh repository
+
       - name: Check the runner labels
         id: labels
         env:
@@ -116,6 +127,25 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Before the first credential: the runner this job is on, and the hosts its credentials go to.
+      - name: Show and check where this job runs
+        env:
+          LABELS: ${{ needs.signing-runner.outputs.labels }}
+          SIGNING_KEY_SOURCE: ${{ vars.SIGNING_KEY_SOURCE }}
+          SIGNING_TRANSIT_KEY: ${{ vars.SIGNING_TRANSIT_KEY }}
+          SIGNING_TRANSIT_PATH: ${{ vars.SIGNING_TRANSIT_PATH }}
+          SIGNING_VAULT_ADDR: ${{ vars.SIGNING_VAULT_ADDR }}
+        run: scripts/supplychain/signing-target.sh job
+
+      # Before any credential is on the runner: what enters the signed, public bundle is a file of this
+      # commit that the zone's name selects, never a path given by whoever starts the run.
+      - name: Select the zone data
+        env:
+          ZONE: ${{ inputs.zone }}
+        run: |
+          data="$(scripts/supplychain/tsa-zone-data.sh "$ZONE" "$RUNNER_TEMP/zone-data")"
+          echo "DATA=$data" >> "$GITHUB_ENV"
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -155,8 +185,7 @@ jobs:
           COSIGN_CLIENT_KEY: ${{ vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_KEY || '' }}
           COSIGN_PASSWORD: ${{ (vars.SIGNING_KEY_SOURCE || 'interim') == 'interim' && secrets.COSIGN_INTERIM_PASSWORD || (vars.SIGNING_KEY_SOURCE == 'client' && secrets.COSIGN_CLIENT_PASSWORD || '') }}
           VAULT_TOKEN: ${{ vars.SIGNING_KEY_SOURCE == 'openbao-transit' && secrets.SIGNING_VAULT_TOKEN || '' }}
-          DATA: ${{ inputs.data }}
-        # One revision per commit and zone data; the script refuses a revision already published.
+        # One revision per commit and zone; the script refuses a revision already published.
         run: |
           revision="git-${GITHUB_SHA::12}"
           [ -z "$DATA" ] || revision="$revision-$(basename "$DATA" .json)"

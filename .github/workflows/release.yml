@@ -124,6 +124,20 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # This job names no environment, so it sees only what is set on the repository or its organisation.
+      - name: Refuse a selector or destination set on the repository
+        env:
+          ON_REPOSITORY: >-
+            ${{ vars.SIGNING_KEY_SOURCE != '' && 'SIGNING_KEY_SOURCE' || '' }}
+            ${{ vars.SIGNING_TRANSIT_KEY != '' && 'SIGNING_TRANSIT_KEY' || '' }}
+            ${{ vars.SIGNING_TRANSIT_PATH != '' && 'SIGNING_TRANSIT_PATH' || '' }}
+            ${{ vars.SIGNING_VAULT_ADDR != '' && 'SIGNING_VAULT_ADDR' || '' }}
+            ${{ vars.METADATA_KEY_SOURCE != '' && 'METADATA_KEY_SOURCE' || '' }}
+            ${{ vars.HARBOR_HOST != '' && 'HARBOR_HOST' || '' }}
+            ${{ vars.HARBOR_PROJECT != '' && 'HARBOR_PROJECT' || '' }}
+            ${{ vars.CHART_REGISTRY != '' && 'CHART_REGISTRY' || '' }}
+        run: scripts/supplychain/signing-target.sh repository
+
       - name: Check the runner labels
         id: labels
         env:
@@ -146,6 +160,19 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Before the first credential: the runner this job is on, and the hosts its credentials go to.
+      - name: Show and check where this job runs
+        env:
+          LABELS: ${{ needs.signing-runner.outputs.labels }}
+          SIGNING_KEY_SOURCE: ${{ vars.SIGNING_KEY_SOURCE }}
+          SIGNING_TRANSIT_KEY: ${{ vars.SIGNING_TRANSIT_KEY }}
+          SIGNING_TRANSIT_PATH: ${{ vars.SIGNING_TRANSIT_PATH }}
+          SIGNING_VAULT_ADDR: ${{ vars.SIGNING_VAULT_ADDR }}
+          METADATA_KEY_SOURCE: ${{ vars.METADATA_KEY_SOURCE }}
+          HARBOR_HOST: ${{ vars.HARBOR_HOST }}
+          HARBOR_PROJECT: ${{ vars.HARBOR_PROJECT }}
+        run: scripts/supplychain/signing-target.sh job
 
       - name: Set up Go
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -301,12 +328,15 @@ jobs:
             candidate/
             attestation/
 
-      # docker login writes the credentials to disk, and a runner of our own outlives the job.
+      # docker login writes the credentials to disk, in both Docker configs, and a runner of our own
+      # outlives the job.
       - name: Log out of the registry
         if: always() && steps.repo.outputs.host != ''
         env:
           REGISTRY_HOST: ${{ steps.repo.outputs.host }}
-        run: docker logout "$REGISTRY_HOST"
+        run: |
+          docker logout "$REGISTRY_HOST"
+          docker --config "$RUNNER_TEMP/verify-docker" logout "$REGISTRY_HOST"
 
   # TDR-BDD-08, producer: the umbrella and the OpenBao release ztd-openbao on a disposable kind cluster
   # (kind's own CNI, no mesh), a restart with manual unseal, and the canary scan of every log and
@@ -424,6 +454,20 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Before the first credential: the runner this job is on, and the hosts its credentials go to.
+      - name: Show and check where this job runs
+        env:
+          LABELS: ${{ needs.signing-runner.outputs.labels }}
+          SIGNING_KEY_SOURCE: ${{ vars.SIGNING_KEY_SOURCE }}
+          SIGNING_TRANSIT_KEY: ${{ vars.SIGNING_TRANSIT_KEY }}
+          SIGNING_TRANSIT_PATH: ${{ vars.SIGNING_TRANSIT_PATH }}
+          SIGNING_VAULT_ADDR: ${{ vars.SIGNING_VAULT_ADDR }}
+          METADATA_KEY_SOURCE: ${{ vars.METADATA_KEY_SOURCE }}
+          HARBOR_HOST: ${{ vars.HARBOR_HOST }}
+          HARBOR_PROJECT: ${{ vars.HARBOR_PROJECT }}
+          CHART_REGISTRY: ${{ vars.CHART_REGISTRY }}
+        run: scripts/supplychain/signing-target.sh job
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0

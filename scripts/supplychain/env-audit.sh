@@ -7,7 +7,7 @@
 #   1. the probe ref: PROBE_REF if given, else a branch this run owns, audit/env-probe-<run id>-<attempt>,
 #      created at this commit and deleted at the end - the cleanup is armed before the branch is
 #      created, retried, and a branch it cannot delete fails the audit; a ref the allowlist admits is
-#      refused as a probe;
+#      refused as a probe, and a branch of that name that is there already is left alone;
 #   2. signing-environment-audit.yml dispatched on it with mode=probe, the run found and waited for;
 #   3. the verdict from the probe job and the annotations of its check run (check_run_url): refused (no
 #      step ran, the job failed and GitHub says the ref is not allowed to deploy), admitted (a step
@@ -63,10 +63,15 @@ allowlisted() { case "$1" in main|candidate/*|fixtures/*|v*) return 0 ;; *) retu
 
 main() {
   [ $# -eq 1 ] || { echo "usage: $0 <out dir>" >&2; exit 2; }
-  local out=$1 repo=$GITHUB_REPOSITORY ref=${PROBE_REF:-} since run="" job="{}" notes="" result errors=()
+  local out=$1 repo=$GITHUB_REPOSITORY ref=${PROBE_REF:-} since run="" job="{}" notes="" found result errors=()
   mkdir -p "$out"
   if [ -z "$ref" ]; then
     ref="audit/env-probe-$GITHUB_RUN_ID-${GITHUB_RUN_ATTEMPT:-1}"
+    # The cleanup is armed before the branch is created, so it must never own one that was there already.
+    if found="$(gh api "repos/$repo/git/ref/heads/$ref" 2>&1)" || ! grep -q 'HTTP 404' <<<"$found"; then
+      echo "::error::the branch $ref exists already, or GitHub did not say that it is absent - it is left alone" >&2
+      exit 1
+    fi
     OWNED_REPO=$repo OWNED_REF=$ref
     # shellcheck disable=SC2154 # rc is set inside the trap
     trap 'rc=$?; if ! delete_ref "$OWNED_REPO" "$OWNED_REF"; then echo "::error::could not delete the probe branch $OWNED_REF - delete it by hand" >&2; rc=1; fi; exit "$rc"' EXIT

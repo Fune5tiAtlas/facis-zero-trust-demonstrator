@@ -13,7 +13,8 @@ name: Policy package
 # the log of who published what; the summary prints the digest, and the manifest's annotations name
 # the commit it came from.
 #
-# The registry is POLICY_REGISTRY (a repository variable, for example harbor.example.org/facis/policy)
+# The registry is POLICY_REGISTRY (a variable of the environment, never of the repository, for example
+# harbor.example.org/facis/policy)
 # with the POLICY_REGISTRY_USER and POLICY_REGISTRY_PASSWORD secrets of a robot account allowed to push
 # there; the publish script hands them to oras and cosign itself, with no `docker login` (see the
 # script). While none is configured, the package goes to this repository's GHCR namespace with the job
@@ -67,6 +68,17 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # This job names no environment, so it sees only what is set on the repository or its organisation.
+      - name: Refuse a selector or destination set on the repository
+        env:
+          ON_REPOSITORY: >-
+            ${{ vars.SIGNING_KEY_SOURCE != '' && 'SIGNING_KEY_SOURCE' || '' }}
+            ${{ vars.SIGNING_TRANSIT_KEY != '' && 'SIGNING_TRANSIT_KEY' || '' }}
+            ${{ vars.SIGNING_TRANSIT_PATH != '' && 'SIGNING_TRANSIT_PATH' || '' }}
+            ${{ vars.SIGNING_VAULT_ADDR != '' && 'SIGNING_VAULT_ADDR' || '' }}
+            ${{ vars.POLICY_REGISTRY != '' && 'POLICY_REGISTRY' || '' }}
+        run: scripts/supplychain/signing-target.sh repository
+
       - name: Check the runner labels
         id: labels
         env:
@@ -88,6 +100,17 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      # Before the first credential: the runner this job is on, and the hosts its credentials go to.
+      - name: Show and check where this job runs
+        env:
+          LABELS: ${{ needs.signing-runner.outputs.labels }}
+          SIGNING_KEY_SOURCE: ${{ vars.SIGNING_KEY_SOURCE }}
+          SIGNING_TRANSIT_KEY: ${{ vars.SIGNING_TRANSIT_KEY }}
+          SIGNING_TRANSIT_PATH: ${{ vars.SIGNING_TRANSIT_PATH }}
+          SIGNING_VAULT_ADDR: ${{ vars.SIGNING_VAULT_ADDR }}
+          POLICY_REGISTRY: ${{ vars.POLICY_REGISTRY }}
+        run: scripts/supplychain/signing-target.sh job
 
       - name: Install the pinned tools
         run: |
