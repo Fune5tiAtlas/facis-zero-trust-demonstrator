@@ -417,8 +417,9 @@ To switch it on:
    secret `IONOS_DEPLOY_KUBECONFIG`, and sets the repository variable `IONOS_DEPLOY_ENABLED` to `true`.
 5. If the release's GHCR package is private, a docker-registry Secret in `ztd-orce` and
    `imagePullSecrets` in the chart's values, or the package made public.
-6. With Harbor selected (repository variables `HARBOR_HOST` and `HARBOR_PROJECT`), the environment
-   `ionos` also holds the Harbor read robot account as the secrets `HARBOR_READ_USER` and
+6. With Harbor selected (`HARBOR_HOST` and `HARBOR_PROJECT` in the environment `release`, not on the
+   repository), the environment `ionos` also holds its own variable `HARBOR_HOST` and the Harbor read
+   robot account as the secrets `HARBOR_READ_USER` and
    `HARBOR_READ_PASSWORD`: the workflow logs in to the registry the release's image is on, with that
    registry's read credentials only (the job token for GHCR), so an image in a private Harbor project
    can be verified; the cluster pulls it with an `imagePullSecrets` Secret as in step 5.

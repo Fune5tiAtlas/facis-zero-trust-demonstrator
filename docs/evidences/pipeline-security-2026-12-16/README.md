@@ -56,10 +56,22 @@ release environment`. The rules have to be there before the client's key is.
 In the release repository the signing key is in the environment `release`, but the users and passwords of
 the registries' robot accounts (`HARBOR_PUSH_*`, `HARBOR_READ_*`, `POLICY_REGISTRY_*`) are secrets of the
 repository. A workflow on any branch can read those, without passing the environment, so every account
-that can write can use them; there are four. The variable `POLICY_REGISTRY`, which says where the robot's
-password is sent, is on the repository too, and the same accounts can change it. Both belong in the
-environment, together: moving the variable alone leaves the password readable. Only the names and dates of
-the secrets were read, at 22:12 UTC; GitHub shows nobody their values.
+that can write can use them. The variable `POLICY_REGISTRY`, which says where the robot's password is sent,
+is on the repository too, and the same accounts can change it. Both belong in the environment, together:
+moving the variable alone leaves the password readable.
+
+| List, read on 2026-12-16 at 23:13 UTC | What it holds |
+|---|---|
+| [secrets-and-variables-release-repository.tsv](secrets-and-variables-release-repository.tsv) | every secret and variable of the repository and of its two environments: level, name and date of the last change. GitHub shows nobody the values of the secrets, and those of the variables were left out |
+| [access-release-repository.tsv](access-release-repository.tsv) | the four accounts that can write, by role: one administrator and three with write access |
+
+Both were read through GitHub's API by the author of this record, with one of the three accounts that have
+write access and are not administrators. That account cannot see deploy keys or pending invitations, and
+upstream it can read none of this.
+
+Since `14f70bb5` the signing workflows refuse to run while such a variable is set on the repository
+([required settings](../../ci-cd.md#release-tags-and-the-release-environment)). No run has used that yet,
+and it does not protect the secrets: they have to move.
 
 `admission-evidence.yml` names an environment that does not exist. Until an administrator creates it
 with its reviewers, the job has no kubeconfig and stops with a notice. GitHub creates a missing

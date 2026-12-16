@@ -42,6 +42,12 @@ A review of the same change found more, corrected in `d0897e3e` and `9b45f7ee`:
   recorded the result under the other cluster's name. It now stops with a notice.
 - The signing jobs left their registry login on the machine, which matters once a runner outlives its job.
 
+A second review, by the project lead, found one more that matters on the client's runner, corrected in
+`14f70bb5`: whoever started `tsa-policy.yml` could name any file of the runner as the zone's data, and its
+fields went into the signed, public bundle. With a made-up registry login as that file, the password could
+be read back from the bundle. The workflow now takes a zone's name, which selects a reviewed file of the
+commit. The scripts that the run above used are the same before and after that commit.
+
 ## What it does not show
 
 - The workflows themselves: GitHub ran none of this. Their steps were run by hand, in a container.
