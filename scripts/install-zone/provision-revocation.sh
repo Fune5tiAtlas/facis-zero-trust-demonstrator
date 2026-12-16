@@ -112,17 +112,38 @@ keyver=$(zval demonstrator.keyVersion)   # the version the seeded credential is 
 hooks=$(python3 -c 'import sys,yaml; v=yaml.safe_load(open(sys.argv[1]))
 print("yes" if isinstance(v.get("scenarioHooks"), dict) else "no")' "$zone") || die "could not read $zone"
 
+# The seeded credential's Secret: with seedCredential's holder the wallet's key, the seed Job replaces a
+# credential bound to a generated holder key and removes that key from the Secret, and a back-out that
+# keeps the Secret does not bring the pair back. A Secret holding that key stops every phase, before
+# anything is written. Only the Secret's key names are read.
+seed=$(python3 -c 'import sys,yaml; v=(yaml.safe_load(open(sys.argv[1])).get("seedCredential") or {}).get("values") or {}
+h=v.get("holder") or {}; s=v.get("secret") or {}
+if h.get("transitKey"): print(s.get("namespace") or "ztd-data", s.get("name") or "seeded-credential", s.get("holderKeyKey") or "holder-key.pem")' "$zone") \
+  || die "could not read $zone"
+if [ -n "$seed" ]; then
+  read -r seed_ns seed_secret seed_key <<<"$seed"
+  # shellcheck disable=SC2016 # a Go template, not a shell expansion
+  seed_keys=$(k -n "$seed_ns" get secret "$seed_secret" --ignore-not-found -o go-template='{{range $k, $v := .data}}{{if $v}}{{$k}}{{"\n"}}{{end}}{{end}}') \
+    || die "could not read the Secret $seed_ns/$seed_secret"
+  if grep -qxF -- "$seed_key" <<<"$seed_keys"; then
+    die "$seed_ns/$seed_secret holds $seed_key, a credential bound to a generated holder key: the seed Job binds the credential to the wallet's key, would replace that one and remove $seed_key, and a back-out that keeps the Secret would not bring them back. Nothing was written; settle what that credential is for (keep a copy of both keys, or seed into another Secret) before this step"
+  fi
+fi
+
 case $phase in
 databases)
   pw=$(hex 24); hex 24 > "$work/vs-pg-password"
   printf "CREATE ROLE verification LOGIN PASSWORD '%s';\nCREATE DATABASE verification OWNER verification;\n" "$pw" > "$work/vs-init.sql"
   printf 'postgres://verification:%s@ztd-postgres.%s.svc:5432/verification?sslmode=disable' "$pw" "$mgmt" > "$work/vs-url"
   has() { k -n "$1" get secret "$2" >/dev/null 2>&1; }
+  # One Secret without the other: the claim may hold the verifier's database, whose password is in the
+  # Secret that is left. Nothing is deleted; the missing Secret is put back from the one that is there.
+  keep_db="keep the claim ztd-postgres in $mgmt (it may hold the verifier's database) and the Secret that is there"
   if has "$mgmt" verification-postgres-init && ! has "$mgmt" verification-service-database; then
-    die "verification-postgres-init exists without verification-service-database: the password is lost; remove both and the release's claim, then rerun"
+    die "verification-postgres-init exists without verification-service-database: $keep_db; put back verification-service-database, key url, postgres://verification:<the password of CREATE ROLE verification in the init Secret's init.sql>@ztd-postgres.$mgmt.svc:5432/verification?sslmode=disable (its key password is the superuser's, not the verifier's), then rerun"
   fi
   if has "$mgmt" verification-service-database && ! has "$mgmt" verification-postgres-init; then
-    die "verification-service-database exists without verification-postgres-init: its password matches no database this run would create; remove it, then rerun"
+    die "verification-service-database exists without verification-postgres-init: $keep_db; put back verification-postgres-init, key init.sql as this script writes it with the URL's password (CREATE ROLE verification LOGIN PASSWORD '<it>'; CREATE DATABASE verification OWNER verification;) and key password a new superuser password (read only when the database is first created), then rerun"
   fi
   secret "$mgmt" verification-postgres-init --from-file=password="$work/vs-pg-password" --from-file=init.sql="$work/vs-init.sql"
   secret "$mgmt" verification-service-database --from-file=url="$work/vs-url"

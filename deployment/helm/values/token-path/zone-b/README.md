@@ -70,7 +70,9 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    `verification-postgres`, `ztd-status-list`, `ztd-verification-service` and `ztd-seed-credential`
    (a release not found is recorded as absent);
    `kubectl --context "$CTX" -n ztd-mgmt get pvc/ztd-postgres secret/verification-postgres-init secret/verification-service-database --ignore-not-found -o name`,
-   `kubectl --context "$CTX" -n ztd-m3-b get secret/seeded-credential --ignore-not-found -o name` and
+   the names of the keys of `ztd-m3-b/seeded-credential`, never their values,
+   `kubectl --context "$CTX" -n ztd-m3-b get secret seeded-credential --ignore-not-found -o go-template='{{range $k, $v := .data}}{{$k}}{{"\n"}}{{end}}'`
+   (nothing printed: absent), and
    `kubectl --context "$CTX" -n ztd-mgmt get configmap verification-service-trust --ignore-not-found -o yaml`
    (step 4 replaces it);
    in the zone file, the values of `statusList.install`, `verificationService.install` and
@@ -85,7 +87,11 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
 3. The verifier's database: `scripts/install-zone/provision-revocation.sh [--apply] databases`, then
    `secrets`, which keeps the two token Secrets of step 2 and asks for no token file. Zone B declares
    no scenario-hook runner: the runner's objects and `ztd-data` are left alone. Without `--apply` each
-   phase prints its plan.
+   phase prints its plan. Every phase stops, before it writes, while `ztd-m3-b/seeded-credential`
+   holds `holder-key.pem`: a credential bound to a generated holder key, which step 7 would replace
+   with one bound to the wallet's key, removing that key, and which the back-out, keeping the Secret,
+   would not bring back. That credential's use is settled before the window goes on (a copy of both
+   keys kept, or the seed written into another Secret).
 4. In the zone file, `statusList.install: true` with the digest;
    `scripts/install-zone/install.sh install ztd-status-list`. Then the phase `trust-issuer`, which
    writes `verification-service-trust`, with `BAO_TOKEN_FILE` a private file (mode 0600, outside the

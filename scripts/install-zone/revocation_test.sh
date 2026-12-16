@@ -147,7 +147,13 @@ mkdir -p "$work/bin"
 cat > "$work/bin/kubectl" <<'SH'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_LOG"
-# A Secret named in STUB_SECRETS exists; every other read finds nothing.
+# A Secret named in STUB_SECRETS exists; every other read finds nothing. A read with
+# --ignore-not-found answers empty for a missing one, and STUB_SECRET_KEYS for one that exists (the
+# names of its keys, one per line, as the go-template prints them).
+if [[ " $* " == *" get secret "*" --ignore-not-found "* ]]; then
+  for n in ${STUB_SECRETS:-}; do [[ " $* " == *" $n "* ]] && { printf '%s\n' ${STUB_SECRET_KEYS:-}; exit 0; }; done
+  exit 0
+fi
 case " $* " in *" get secret "*) for n in ${STUB_SECRETS:-}; do [[ " $* " == *" $n "* ]] && exit 0; done; exit 1 ;; *" get "*) exit 1 ;; esac
 exit 0
 SH
@@ -192,6 +198,30 @@ if env -u STATUS_LIST_TOKEN_FILE -u SEED_TOKEN_FILE STUB_SECRETS="status-list-op
 else
   echo "FAIL  zone B's secrets phase with both Secrets present: $(tail -2 "$work/pb-keep" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
+# The seeded credential's Secret holding a generated holder key: every phase stops before it writes.
+if ! STUB_SECRETS="seeded-credential" STUB_SECRET_KEYS="credential.sdjwt holder-key.pem" provision "$zone_b" "$values_b" databases "$work/pb-seed" \
+   && grep -q 'ztd-m3-b/seeded-credential holds holder-key.pem' "$work/pb-seed" && ! grep -qE '^PLAN (create|helm|apply)' "$work/pb-seed"; then
+  echo "ok    zone B stops before it writes when seeded-credential holds a generated holder key"
+else
+  echo "FAIL  zone B went on over a seeded-credential with a generated holder key: $(tail -2 "$work/pb-seed" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+if STUB_SECRETS="seeded-credential" STUB_SECRET_KEYS="credential.sdjwt" provision "$zone_b" "$values_b" databases "$work/pb-seed-wallet" \
+   && grep -q '^PLAN helm   verification-postgres in ztd-mgmt' "$work/pb-seed-wallet"; then
+  echo "ok    a seeded-credential with the credential alone (bound to the wallet) does not stop zone B"
+else
+  echo "FAIL  a wallet-bound seeded-credential stopped zone B: $(tail -2 "$work/pb-seed-wallet" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+# One database Secret without the other: the run stops, and says to keep the claim and put the missing one back.
+for pair in "verification-postgres-init:verification-service-database" "verification-service-database:verification-postgres-init"; do
+  there=${pair%%:*} missing=${pair#*:}
+  if ! STUB_SECRETS="$there" provision "$zone_b" "$values_b" databases "$work/pb-$there" \
+     && grep -q "keep the claim ztd-postgres in ztd-mgmt" "$work/pb-$there" && grep -q "put back $missing" "$work/pb-$there" \
+     && ! grep -qiE 'remove|delete' "$work/pb-$there"; then
+    echo "ok    $there without $missing: keep the claim, put back $missing, nothing to delete"
+  else
+    echo "FAIL  $there without $missing: $(tail -2 "$work/pb-$there" | tr '\n' ' ')"; failures=$((failures + 1))
+  fi
+done
 provision "$zone_a" "$values_a" databases "$work/pa-db" || true
 if grep -q '^PLAN create role and database hooks in ztd-data' "$work/pa-db" && grep -q '^PLAN helm   ztd-postgres in ztd-data' "$work/pa-db"; then
   echo "ok    zone A's provisioning plan still provisions the runner's database"
