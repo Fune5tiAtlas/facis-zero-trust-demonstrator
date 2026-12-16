@@ -955,6 +955,20 @@ print((json.loads(base64.urlsafe_b64decode(h + "=" * (-len(h) % 4))).get("jwk") 
 fi
 memory "wallet ($lane)"
 
+# The signer whose log 7d reads, as it is before the first presentation: its pod's name and UID and its
+# container's ID. 7d reads that pod's log and fails unless all three are the same then: a pod replaced or a
+# container restarted since would have lines that no read sees.
+signer_identity() {
+  local name="${1:-$(pod_of "$mgmt" "app.kubernetes.io/name=ocm-wallet,app.kubernetes.io/component=signer")}"
+  [ -n "$name" ] || return 0
+  # Name, UID and container ID, or nothing: a container not started yet has no identity to keep.
+  k -n "$mgmt" get pod "$name" -o json 2>/dev/null | jq -r '[.metadata.name, .metadata.uid,
+    ([.status.containerStatuses[]? | select(.name == "signer") | .containerID // empty | select(. != "")][0] // empty)]
+    | select(length == 3) | join(" ")' 2>/dev/null || true
+}
+signer_pinned=""
+if $wstack; then signer_pinned=$(signer_identity); fi
+
 # ---------------------------------------------------------------- 5 switch
 step "5 switch: the connector trusts the verifier, the store's route presents"
 k -n "$ns" get configmap ztd-connector-verification -o json > "$work/connector-verification.json"
@@ -1218,7 +1232,7 @@ if $wstack; then
     fail "7c' after restoring the credential: HTTP $(sed -n 1p "$out/restored-wstack.http" | tr -d '\r'), verified outcomes accepted by the W-Stack since $t7cr: ${accepted_r:-unread}"
   fi
   # 7d: the signer printed each presentation it verified; under log-redact its log holds none.
-  signer_pod=$(pod_of "$mgmt" "app.kubernetes.io/name=ocm-wallet,app.kubernetes.io/component=signer")
+  signer_pod=${signer_pinned%% *}
   # Read in full or not at all: a read that fails after a part of the log (a clean start, a notice of
   # lines removed) fails 7d, as the rest of the log was not looked at.
   signer_read=false
@@ -1271,14 +1285,15 @@ if $wstack; then
       signer_other=$(count . "$work/signer.bad")
     fi
   fi
+  signer_now=""; [ -z "$signer_pod" ] || signer_now=$(signer_identity "$signer_pod")
   signer_json=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null || true)
   signer_cmd=$(jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' <<<"$signer_json" 2>/dev/null || true)
   # The log read is the current container's: one that restarted during the run has lines no read sees.
   signer_restarts=$(jq -r '.status.containerStatuses[] | select(.name == "signer") | .restartCount' <<<"$signer_json" 2>/dev/null || true)
-  if [ "$signer_read" = true ] && [ "$signer_restarts" = 0 ] && [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ "$signer_other" = 0 ] && [ -s "$work/signer.needles" ] && [ "$signer_notices" != unread ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
-    pass "7d the signer ($signer_pod) runs as $signer_cmd and has not restarted; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text without U+FFFD and its level one of zap's. The log itself is not kept"
+  if [ "$signer_read" = true ] && [ -n "$signer_pinned" ] && [ "$signer_now" = "$signer_pinned" ] && [ "$signer_restarts" = 0 ] && [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ "$signer_other" = 0 ] && [ -s "$work/signer.needles" ] && [ "$signer_notices" != unread ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
+    pass "7d the signer ($signer_pod) runs as $signer_cmd, the same pod and container as before the first presentation, and has not restarted; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text without U+FFFD and its level one of zap's. The log itself is not kept"
   else
-    fail "7d the signer's log: $([ "$signer_read" = true ] && echo 'read' || echo 'not read in full'), restarts ${signer_restarts:-unread}, $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, lines neither a notice nor a record of the redactor's fields: $signer_other, $signer_notices notice(s); its command '$signer_cmd'"
+    fail "7d the signer's log: $([ "$signer_read" = true ] && echo 'read' || echo 'not read in full'), pod and container $([ -n "$signer_pinned" ] && [ "$signer_now" = "$signer_pinned" ] && echo 'as before the first presentation' || echo "not those before the first presentation ('${signer_pinned:-none}', now '${signer_now:-none}')"), restarts ${signer_restarts:-unread}, $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, lines neither a notice nor a record of the redactor's fields: $signer_other, $signer_notices notice(s); its command '$signer_cmd'"
   fi
   rm -f "$work/signer.log" "$work/signer.needles" "$work/signer.other" "$work/signer.bad"
 fi

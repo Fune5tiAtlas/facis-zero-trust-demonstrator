@@ -138,10 +138,11 @@ With `WSTACK=1` the verifier also asks the W-Stack, after its own policy
   answers `502`; then it is restored; 7d reads the signer's log over the run: no JWS, compact or
   base64, and no piece of the run's credentials (their issuer JWTs and disclosures), at least one
   notice of lines removed, and every other line a record of the redactor's fields only, every value
-  a text without U+FFFD and its level one of zap's; a log it cannot read in full, a signer that
-  restarted during the run (its earlier container's lines are not read), or a count grep fails to
-  make, fails it. The log itself is not kept: its copy and the pieces of the credentials it
-  looked for are removed at the end of every run, also with `KEEP` or when the run stopped in 7d.
+  a text without U+FFFD and its level one of zap's; a log it cannot read in full, a signer pod or
+  container other than the one before the first presentation, or one that restarted (their earlier
+  lines are not read), or a count grep fails to make, fails it. The log itself is not kept: its
+  copy and the pieces of the credentials it looked for are removed at the end of every run, also
+  with `KEEP` or when the run stopped in 7d.
 
 `environment.json` then also names the log-redact and sd-jwt-service images.
 
