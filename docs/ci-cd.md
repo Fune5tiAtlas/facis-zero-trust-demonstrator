@@ -498,10 +498,14 @@ that public key before anything is built.
 | `openbao-transit` | `hashivault://<SIGNING_TRANSIT_KEY>` | variables `SIGNING_TRANSIT_KEY`, `SIGNING_VAULT_ADDR`, optional `SIGNING_TRANSIT_PATH` (default `transit`); secret `SIGNING_VAULT_TOKEN` | `docs/contracts/keys/openbao-transit-cosign.pub` |
 
 With `openbao-transit` the private key never leaves OpenBao: cosign's HashiCorp Vault KMS asks the
-transit engine to sign. OpenBao serves the same transit API, so this is expected to work unchanged —
-*an inference, not yet run against the deployed OpenBao*. The transit key must be of a type cosign
+transit engine to sign. With the OpenBao image the zones run, the release's own scripts sign and
+verify an image this way, with a key OpenBao will not export, back up or delete and a token that can
+do nothing but read its public key and sign with it (`scripts/verify-key-custody/verify.sh`,
+[record of 16 December 2026](evidences/key-custody-openbao-2026-12-16/README.md)); it has not yet run
+from the release runner against a deployed OpenBao. The transit key must be of a type cosign
 accepts (`ecdsa-p256` is the safe choice), the token's policy needs only `read` on
-`<mount>/keys/<key>` and `update` on `<mount>/sign/<key>`, and the signing runner must reach
+`<mount>/keys/<key>` and `update` on `<mount>/sign/<key>` and `<mount>/sign/<key>/*` (cosign signs at
+`<mount>/sign/<key>/sha2-256`, which the path without the glob does not cover), and the signing runner must reach
 `SIGNING_VAULT_ADDR`. The signing steps receive only the selected source's secrets — the others are
 passed as empty — and a secret left empty stays empty: a client key without a password is used
 without one, never with the interim password.
