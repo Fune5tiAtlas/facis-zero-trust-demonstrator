@@ -117,6 +117,21 @@ func TestRedactCredentialParts(t *testing.T) {
 		"a name that is no JOSE one": b64([]byte(`{"algo":"x"}`)),
 		"an escaped name":            b64([]byte(`{"\u0061bc":"x"}`)),
 		"a member after a text":      b64([]byte(`"alg": {"x":1}`)),
+		// Names of any length or script: one past maxName bytes counts unread.
+		"an empty name":                   b64([]byte(`{"":1}`)),
+		"an empty name in base64 again":   base64.StdEncoding.EncodeToString([]byte(b64([]byte(`{"":1}`)))),
+		"an accented name":                b64([]byte(`{"prénom":"Erika"}`)),
+		"a name in another script":        b64([]byte(`{"имя":"Erika"}`)),
+		"a name of 64 bytes":              b64([]byte(`{"` + strings.Repeat("a", 64) + `":1}`)),
+		"a name over 64 bytes":            b64([]byte(`{"` + strings.Repeat("a", 65) + `":1}`)),
+		"a name over 64 bytes, no colon":  b64([]byte(`{"` + strings.Repeat("a", 65) + `"}`)),
+		"a name cut at 64 bytes":          b64([]byte(`{"` + strings.Repeat("a", 64))),
+		"an escape past 64 bytes":         b64([]byte(`{"` + strings.Repeat("a", 63) + `\""}`)),
+		"a disclosure, a newline escaped": b64([]byte("[\"a\\\nb\",\"x\",1]")),
+		// A salt of any length.
+		"a disclosure with a long salt":      b64([]byte(`["` + strings.Repeat("s", 300) + `","given_name","Erika"]`)),
+		"a long salt in base64 again":        base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["` + strings.Repeat("s", 300) + `","given_name","Erika"]`)))),
+		"a short disclosure in base64 again": base64.StdEncoding.EncodeToString([]byte(b64([]byte(`["","x",1]`)))),
 	} {
 		if !holdsCredential([]byte(line), 2) {
 			t.Errorf("%s: nothing found", name)
@@ -133,9 +148,10 @@ func TestRedactCredentialParts(t *testing.T) {
 		"version 2.3.9.1 of a.b.c",
 		"base64 of no JWS: " + base64.StdEncoding.EncodeToString([]byte("a plain sentence, with.dots.in.it")),
 		"a name with no colon: " + b64([]byte(`{"a"}`)),
-		"a name not of printable ASCII: " + b64([]byte("{\"\x01\":1}")),
-		"a name too long: " + b64([]byte(`{"`+strings.Repeat("a", 65)+`":1}`)),
-		"an empty name: " + b64([]byte(`{"":1}`)),
+		"a name with a control character: " + b64([]byte("{\"\x01\":1}")),
+		"a name of 64 bytes, an escape last, no colon: " + b64([]byte(`{"`+strings.Repeat("a", 62)+`\""}`)),
+		"a name cut short before 64 bytes: " + b64([]byte(`xxxxxxxx{"abc`)),
+		"a name of 64 bytes, no colon: " + b64([]byte(`{"`+strings.Repeat("a", 64)+`"}`)),
 		"a member and no object: " + b64([]byte(`"alg":"ES256"`)),
 		"an array of one text: " + b64([]byte(`["salt"]`)),
 		"an array not of texts: " + b64([]byte(`[1,"given_name","Erika"]`)),
@@ -163,6 +179,43 @@ func TestRedactManyNames(t *testing.T) {
 	}
 	if out.String() != line {
 		t.Fatalf("redacted: no name is a member")
+	}
+}
+
+// A line over MaxLine is skipped unread up to its newline, a record over it included, and counted
+// once; the record after it passes.
+func TestRedactOverMaxLine(t *testing.T) {
+	next := `{"level":"info","msg":"next"}` + "\n"
+	for name, over := range map[string]string{
+		"a printout": strings.Repeat("a", MaxLine+1) + "\n",
+		"a record":   record(t, strings.Repeat("a", MaxLine)) + "\n",
+		"no newline": strings.Repeat("a", 3*MaxLine),
+	} {
+		in := over
+		want := Notice(1) + "\n"
+		if strings.HasSuffix(over, "\n") {
+			in += next
+			want += next
+		}
+		var out bytes.Buffer
+		if err := Redact(strings.NewReader(in), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.String() != want {
+			t.Errorf("%s: got %q", name, out.String()[:min(out.Len(), 80)])
+		}
+	}
+	// A record of MaxLine bytes, its newline included, passes; one byte more is removed.
+	pad := MaxLine - len(record(t, "")) - 1
+	for n, want := range map[int]bool{pad: true, pad + 1: false} {
+		rec := record(t, strings.Repeat("a", n)) + "\n"
+		var out bytes.Buffer
+		if err := Redact(strings.NewReader(rec), &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := out.String() == rec; got != want || (!want && out.String() != Notice(1)+"\n") {
+			t.Errorf("a record of %d bytes: %q", len(rec), out.String()[:min(out.Len(), 80)])
+		}
 	}
 }
 
@@ -252,6 +305,10 @@ func TestRedactRewritesRecords(t *testing.T) {
 		"error null":                         {`{"level":"error","msg":"x","error":null}`, Notice(1)},
 		"the fields in another order":        {`{"level":"warn","operation":"verifyCredential","error":"e","msg":"m","caller":"c","logger":"l","ts":"t"}`, `{"level":"warn","ts":"t","logger":"l","caller":"c","msg":"m","error":"e","operation":"verifyCredential"}`},
 		"text written as zap writes it":      {`{"level":"info","msg":"a<b & c\nd \"e\" \u00e9"}`, `{"level":"info","msg":"a<b & c\nd \"e\" é"}`},
+		"invalid UTF-8 in msg":               {"{\"level\":\"info\",\"msg\":\"a\xffb\"}", Notice(1)},
+		"invalid UTF-8 in a field left out":  {"{\"level\":\"info\",\"x\":\"a\xffb\",\"msg\":\"ok\"}", Notice(1)},
+		"half a surrogate pair in msg":       {`{"level":"info","msg":"a\ud800b"}`, Notice(1)},
+		"U+FFFD in msg":                      {`{"level":"info","msg":"a\ufffdb"}`, Notice(1)},
 	} {
 		var out bytes.Buffer
 		if err := Redact(strings.NewReader(c.in+"\n"), &out); err != nil {

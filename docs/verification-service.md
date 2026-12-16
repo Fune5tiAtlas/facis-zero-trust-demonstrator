@@ -119,11 +119,14 @@ depend on the W-Stack: with the signer down every presentation the policy verifi
 The signer prints every presentation it verifies; the wallet chart runs it under the log redactor
 (`cmd/log-redact`), which passes only the records of the signer's zap log, and of each only the
 fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and `operation`, written anew; no byte of
-the line read is passed on as it came. A record is dropped when one of those fields is not a text
-or holds a part of a credential: base64url of a JSON object with a member (a JWS's protected
-header or payload; the object of any length or depth, cut short or not valid JSON after the name)
-or of an SD-JWT disclosure, as it is or base64-encoded again up to twice, wherever it starts. Every
-other line is dropped and counted: what the signer prints over one line or several goes whole, and
+the line read is passed on as it came. A record is dropped when it is not valid UTF-8, or when one
+of those fields is not a text, holds U+FFFD, or holds a part of a credential: base64url of a JSON
+object with a member (a JWS's protected header or payload; the name in any script, empty or over
+64 bytes included; the object of any length or depth, cut short or not valid JSON after the name)
+or of an SD-JWT disclosure (its salt of any length), as it is or base64-encoded again up to twice,
+wherever it starts. About 6 in 10,000 random base64url strings of 512 characters read as such a
+part, and their record goes too. A line over 1 MiB is skipped unread. Every other line is dropped
+and counted: what the signer prints over one line or several goes whole, and
 Go's own output goes too. A line of a printout made to look like a record passes as a record does,
 with those fields only, so a claim written in one of them as plain text, or cut into pieces, would
 pass. The sd-jwt-service logs counts and its error

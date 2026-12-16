@@ -1226,13 +1226,17 @@ if $wstack; then
   signer_pieces=0
   [ ! -s "$work/signer.needles" ] || signer_pieces=$(grep -cF -f "$work/signer.needles" "$work/signer.log" || true)
   signer_notices=$(grep -cE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" || true)
-  # Every other line is a record the redactor wrote: a JSON object of its fields only.
+  # Every other line is a record the redactor wrote: a JSON object of its fields only, every value a
+  # text, its level one of zap's.
   signer_other=$(grep -vE '^\[log-redact: [0-9]+ line\(s\) removed\]$' "$work/signer.log" \
-    | jq -R 'fromjson? // null | if type == "object" and ((keys - ["level","ts","logger","caller","msg","error","operation"]) | length) == 0 then empty else 1 end' 2>/dev/null \
+    | jq -R 'fromjson? // null
+        | if type == "object" and ((keys - ["level","ts","logger","caller","msg","error","operation"]) | length) == 0
+             and all(.[]; type == "string") and (.level | IN("debug","info","warn","error","dpanic","panic","fatal"))
+          then empty else 1 end' 2>/dev/null \
     | grep -c . || true)
   signer_cmd=$(k -n "$mgmt" get pod "$signer_pod" -o json 2>/dev/null | jq -c '.spec.containers[] | select(.name == "signer") | .command + .args' 2>/dev/null || true)
   if [ "${signer_lines:-0}" -ge 1 ] && [ "$signer_jws" = 0 ] && [ "$signer_pieces" = 0 ] && [ "$signer_other" = 0 ] && [ -s "$work/signer.needles" ] && [ "${signer_notices:-0}" -ge 1 ] && [ "$signer_cmd" = '["/redact/log-redact","run","--","/opt/signer"]' ]; then
-    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only. The log itself is not kept"
+    pass "7d the signer ($signer_pod) runs as $signer_cmd; its log over the run, $signer_lines line(s), holds no JWS, compact or base64, and no piece of the $(wc -l <"$work/signer.needles" | tr -d ' ') looked for of the credentials this run issued (none of the presentations it verified), and $signer_notices notice(s) of lines removed; every other line is a record of the redactor's fields only, every value a text and its level one of zap's. The log itself is not kept"
   else
     fail "7d the signer's log: $signer_lines line(s), $signer_jws with a JWS, $signer_pieces with a piece of a credential, $signer_other neither a notice nor a record of the redactor's fields, $signer_notices notice(s); its command '$signer_cmd'"
   fi

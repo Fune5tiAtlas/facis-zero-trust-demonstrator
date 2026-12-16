@@ -134,7 +134,7 @@ With `WSTACK=1` the verifier also asks the W-Stack, after its own policy
   / `CRED-INVALID` with the detail `wstack-refused`, the store refuses it and the Participant
   answers `502`; then it is restored; 7d reads the signer's log over the run: no JWS, compact or
   base64, at least one notice of lines removed, and every other line a record of the redactor's
-  fields only. The log itself is not kept.
+  fields only, every value a text and its level one of zap's. The log itself is not kept.
 
 `environment.json` then also names the log-redact and sd-jwt-service images.
 
