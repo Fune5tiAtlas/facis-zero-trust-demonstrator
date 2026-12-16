@@ -7,7 +7,12 @@
 # canonical URI, the verifier's status prefix that URI's directory, the runner the same list; the jwk
 # header (demonstrator.headerJWK) off in the list and the credential alike by default, and on in both
 # when the block sets it. With the blocks off the plan lists none of the four; on without
-# demonstrator.issuer the run stops.
+# demonstrator.issuer the run stops. Zone B's file (the W-Stack check, no runner) with its three blocks
+# on renders the jwk header in the list and the credential, the credential bound to the wallet's key
+# and written for the token store of ztd-m3-b, the verifier calling the wallet's signer and naming
+# that store as its one caller, and the list read by the verifier and the wallet's sd-jwt-service. The provisioning
+# script's plan (stand-in kubectl and helm, nothing reaches a cluster) leaves the runner's objects out
+# on zone B, keeps them on zone A, and refuses zone B's trust-outcome.
 #
 #   scripts/install-zone/revocation_test.sh
 #
@@ -92,5 +97,104 @@ if ZONE_VALUES="$work/noissuer.yaml" KUBE_CONTEXT=none "$root/scripts/install-zo
   echo "FAIL  a zone without demonstrator.issuer was not refused: $(tail -2 "$work/noissuer.log")"; failures=$((failures + 1))
 else
   echo "ok    without demonstrator.issuer the installer stops"
+fi
+
+python3 - "$root/deployment/helm/ztd/zones/zone-b.yaml" "$work/b.yaml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+for b in ("statusList", "verificationService", "seedCredential"):
+    d[b]["install"] = True
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+b_releases="ztd-status-list ztd-verification-service ztd-seed-credential"
+# shellcheck disable=SC2086 # one word per release
+if ! ZONE_VALUES="$work/b.yaml" RENDER_DIR="$work/b" KUBE_CONTEXT=none "$root/scripts/install-zone/install.sh" render $b_releases >"$work/b.log" 2>&1; then
+  echo "FAIL  zone B's three releases do not render: $(tail -3 "$work/b.log")"; failures=$((failures + 1))
+else
+  python3 - "$work/b" <<'PY' || failures=$((failures + 1))
+import re, sys
+d = sys.argv[1]
+def text(release):
+    return open(f"{d}/{release}.yaml").read()
+def env(release, name):
+    m = re.search(r'name: %s, value: "([^"]*)"' % name, text(release))
+    return m.group(1) if m else None
+td = "zone-b.trust.facis.cloud"
+checks = [
+    (env("ztd-status-list", "STATUS_LIST_HEADER_JWK"), "true", "jwk header in the lists"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_HEADER_JWK"), "true", "jwk header in the credential"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_HOLDER_TRANSIT_MOUNT"), "ocm/zone-b", "credential bound in the wallet's engine"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_HOLDER_TRANSIT_KEY"), "wallet-zone-b", "credential bound to the wallet's key"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_ISSUER"), env("ztd-status-list", "STATUS_LIST_ISSUER"), "issuer: status list vs credential"),
+    (env("ztd-verification-service", "VERIFICATION_SERVICE_WSTACK_URL"), "http://ocm-wallet-signer.ztd-mgmt.svc:8080", "verifier calls the wallet's signer"),
+    (env("ztd-verification-service", "VERIFICATION_SERVICE_CALLERS"), f"spiffe://{td}/ns/ztd-m3-b/sa/ztd-token-store", "verifier's one caller"),
+    (bool(re.search(r"kind: Role\n(?:.*\n){0,4}  namespace: ztd-m3-b", text("ztd-seed-credential"))), True, "credential's Secret in ztd-m3-b"),
+    (f'"{td}/ns/ztd-mgmt/sa/ocm-wallet-sdjwt"' in text("ztd-status-list"), True, "list read by the wallet's sd-jwt-service"),
+    (f'"{td}/ns/ztd-mgmt/sa/verification-service"' in text("ztd-status-list"), True, "list read by the verifier"),
+]
+bad = [f"{what}: {a!r} != {b!r}" for a, b, what in checks if a != b or a is None]
+for b in bad:
+    print("FAIL  zone B", b)
+if not bad:
+    print("ok    zone B: the jwk header, the wallet-bound credential for ztd-m3-b's store, the verifier calling the signer")
+sys.exit(1 if bad else 0)
+PY
+fi
+
+# The provisioning plan with stand-in tools: kubectl finds no object, no role hooks and no OpenBao;
+# helm has no release and dry-runs to an empty manifest. Each call is logged.
+mkdir -p "$work/bin"
+cat > "$work/bin/kubectl" <<'SH'
+#!/usr/bin/env bash
+echo "kubectl $*" >> "$STUB_LOG"
+# A Secret named in STUB_SECRETS exists; every other read finds nothing.
+case " $* " in *" get secret "*) for n in ${STUB_SECRETS:-}; do [[ " $* " == *" $n "* ]] && exit 0; done; exit 1 ;; *" get "*) exit 1 ;; esac
+exit 0
+SH
+cat > "$work/bin/helm" <<'SH'
+#!/usr/bin/env bash
+echo "helm $*" >> "$STUB_LOG"
+case " $* " in *" get manifest "*) exit 1 ;; *" --dry-run=server"*) printf 'MANIFEST:\n---\nNOTES:\n' ;; esac
+exit 0
+SH
+chmod +x "$work/bin/kubectl" "$work/bin/helm"
+echo stand-in > "$work/status-token"; echo stand-in > "$work/seed-token"
+provision() { # provision <zone file> <values dir> <phase> <log>
+  STUB_LOG="$4.calls" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$1" PROVISION_VALUES_DIR="$2" \
+    STATUS_LIST_TOKEN_FILE="$work/status-token" SEED_TOKEN_FILE="$work/seed-token" \
+    "$root/scripts/install-zone/provision-revocation.sh" "$3" > "$4" 2>&1
+}
+values_b="$root/deployment/helm/values/token-path/zone-b"
+values_a="$root/deployment/helm/values/token-path/zone-a"
+zone_b="$root/deployment/helm/ztd/zones/zone-b.yaml"
+zone_a="$root/deployment/helm/ztd/zones/zone-a.yaml"
+if provision "$zone_b" "$values_b" databases "$work/pb-db" && provision "$zone_b" "$values_b" secrets "$work/pb-sec" \
+   && grep -q '^PLAN helm   verification-postgres in ztd-mgmt' "$work/pb-db" \
+   && grep -q '^PLAN skip   role and database hooks' "$work/pb-db" && grep -q '^PLAN skip   secrets scenario-hooks-bearer' "$work/pb-sec" \
+   && grep -q '^PLAN create secret ztd-mgmt/seed-credential-openbao' "$work/pb-sec" \
+   && ! grep -q 'ztd-data' "$work/pb-db.calls" "$work/pb-sec.calls"; then
+  echo "ok    zone B's provisioning plan leaves the runner's objects and ztd-data alone"
+else
+  echo "FAIL  zone B's provisioning plan: $(cat "$work/pb-db" "$work/pb-sec" | tail -4 | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+if ! provision "$zone_b" "$values_b" trust-outcome "$work/pb-out" && grep -q 'declares no runner' "$work/pb-out"; then
+  echo "ok    zone B's trust-outcome is refused: no runner"
+else
+  echo "FAIL  zone B's trust-outcome was not refused: $(tail -2 "$work/pb-out")"; failures=$((failures + 1))
+fi
+if STUB_SECRETS="status-list-openbao seed-credential-openbao" STATUS_LIST_TOKEN_FILE='' SEED_TOKEN_FILE='' \
+     STUB_LOG="$work/pb-keep.calls" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$zone_b" PROVISION_VALUES_DIR="$values_b" \
+     "$root/scripts/install-zone/provision-revocation.sh" secrets > "$work/pb-keep" 2>&1 \
+   && grep -q '^PLAN keep   secret ztd-mgmt/status-list-openbao (exists)' "$work/pb-keep" \
+   && grep -q '^PLAN keep   secret ztd-mgmt/seed-credential-openbao (exists)' "$work/pb-keep"; then
+  echo "ok    zone B's secrets phase keeps the two token Secrets the administrator wrote, without their files"
+else
+  echo "FAIL  zone B's secrets phase with both Secrets present: $(tail -2 "$work/pb-keep" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+provision "$zone_a" "$values_a" databases "$work/pa-db" || true
+if grep -q '^PLAN create role and database hooks in ztd-data' "$work/pa-db" && grep -q '^PLAN helm   ztd-postgres in ztd-data' "$work/pa-db"; then
+  echo "ok    zone A's provisioning plan still provisions the runner's database"
+else
+  echo "FAIL  zone A's provisioning plan lost the runner's database: $(tail -3 "$work/pa-db" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
 exit "$failures"

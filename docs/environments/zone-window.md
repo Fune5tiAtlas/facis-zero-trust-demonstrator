@@ -2037,7 +2037,7 @@ not withdraw the permission; whether they are run, and by whom, is not stated.
 revocation scenario after it, never before: a reinstall would lose its work (the role and database
 `hooks` go with the claim, the store's tokens in `status-list-openbao` and `seed-credential-openbao`
 die with the store, and the trust ConfigMaps name keys a new store does not hold;
-`scripts/install-zone/provision-revocation.sh`, lines 118 to 172). With the variant not taken, the
+`scripts/install-zone/provision-revocation.sh`, lines 128 to 187). With the variant not taken, the
 decided order of the rerun and the provisioning applies
 ([the rerun's section](#the-token-paths-proof-on-zone-a-after-the-tamper)).
 

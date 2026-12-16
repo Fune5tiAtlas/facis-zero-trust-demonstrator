@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Zone A's out-of-band objects for the revocation and reset scenario (status-list, verification-service,
+# A zone's out-of-band objects for the revocation and reset scenario (status-list, verification-service,
 # seed-credential, scenario-hooks in deployment/helm/ztd/zones/zone-a.yaml): the databases, the Secrets
-# and the trust ConfigMaps the four releases name, none of which is ever committed.
+# and the trust ConfigMaps the four releases name, none of which is ever committed. The runner's own
+# (its role and database in ztd-data's ztd-postgres, its bearer and TLS Secrets, scenario-hooks-trust)
+# only when the zone file declares it (a scenarioHooks block, installed or not yet): zone B's W-Stack
+# check (PROVISION_ZONE_FILE=deployment/helm/ztd/zones/zone-b.yaml) has none, and no ztd-postgres in ztd-data.
 #
 #   provision-revocation.sh [--apply] PHASE
 #
@@ -10,26 +13,28 @@
 # order, each after the install it depends on:
 #
 #   databases      verification-postgres in ztd-mgmt (its init Secret, the release) and the verifier's
-#                  database URL; the role and database hooks in ztd-data's ztd-postgres, the runner's
-#                  database URL, and that release upgraded with the runner as a caller
+#                  database URL; with the runner, the role and database hooks in ztd-data's ztd-postgres,
+#                  the runner's database URL, and that release upgraded with the runner as a caller
 #   secrets        the OpenBao token Secrets of status-list and seed-credential (and the verifier's, while
-#                  it logs in with a token), the runner's bearer and its TLS Secret
+#                  it logs in with a token); with the runner, its bearer and its TLS Secret
 #     -> install statusList
 #   trust-issuer   verification-service-trust: the demonstrator issuer's key from transit and the FIXTURE
 #                  pinned trust list
 #     -> install verificationService
-#   trust-outcome  scenario-hooks-trust: the issuer's key and the verifier's outcome key from transit
+#   trust-outcome  scenario-hooks-trust: the issuer's key and the verifier's outcome key from transit;
+#                  refused without the runner
 #     -> install seedCredential, scenarioHooks
 #
 # Inputs (files, never values on the command line):
 #   KUBE_CONTEXT              the zone's context (default: the current one)
-#   STATUS_LIST_TOKEN_FILE    secrets: token of policy ztd-status-list (deployment/zone-a/openbao-status-list.hcl)
-#   SEED_TOKEN_FILE           secrets: token of policy ztd-seed-credential
+#   STATUS_LIST_TOKEN_FILE    secrets, while status-list-openbao is missing: token of policy ztd-status-list
+#                             (deployment/zone-a/openbao-status-list.hcl)
+#   SEED_TOKEN_FILE           secrets, while seed-credential-openbao is missing: token of policy ztd-seed-credential
 #   VERIFIER_TOKEN_FILE       secrets, optional: only while verificationService.values.openbao.auth is token
 #   HOOKS_TLS_CERT, HOOKS_TLS_KEY   secrets, only while scenario-hooks-tls is missing: the runner's public certificate
 #   BAO_TOKEN_FILE            trust-*: a token that may read transit/keys/<key> (public keys only)
-#   PROVISION_ZONE_FILE, PROVISION_VALUES_DIR   a rehearsal's copies of the zone file and of
-#                             deployment/helm/values/token-path/zone-a (default: those two)
+#   PROVISION_ZONE_FILE, PROVISION_VALUES_DIR   another zone's, or a rehearsal's copies of, the zone file
+#                             and deployment/helm/values/token-path/zone-a (default: those two)
 # An existing Secret is kept as it is; a ConfigMap is replaced.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -101,6 +106,11 @@ jwks() {
 issuer=$(zval demonstrator.issuer)
 key=$(zval demonstrator.signingKey)
 keyver=$(zval demonstrator.keyVersion)   # the version the seeded credential is signed with
+# The zone declares the runner (its block, whether install is on yet or not): its objects are
+# provisioned too, ahead of its install. A zone file without the block has no runner; a read that fails
+# stops the run.
+hooks=$(python3 -c 'import sys,yaml; v=yaml.safe_load(open(sys.argv[1]))
+print("yes" if isinstance(v.get("scenarioHooks"), dict) else "no")' "$zone") || die "could not read $zone"
 
 case $phase in
 databases)
@@ -118,6 +128,7 @@ databases)
   secret "$mgmt" verification-service-database --from-file=url="$work/vs-url"
   release verification-postgres "$mgmt" "$values/verification-postgres.yaml"
 
+  if [ "$hooks" = no ]; then say "skip   role and database hooks, release ztd-postgres in $data (the zone file declares no scenario-hook runner)"; exit 0; fi
   role=$(psql_data <<<"SELECT 1 FROM pg_roles WHERE rolname = 'hooks'") || die "could not read the roles of $data/ztd-postgres"
   if [ "$role" = 1 ]; then
     say "keep   role and database hooks in $data/ztd-postgres (exist)"
@@ -137,7 +148,9 @@ databases)
   release ztd-postgres "$data" "$values/ztd-postgres.yaml"
   ;;
 secrets)
-  need_file STATUS_LIST_TOKEN_FILE; need_file SEED_TOKEN_FILE
+  # A token file only for a Secret this run creates: an existing Secret is kept, and its file not read.
+  k -n "$mgmt" get secret status-list-openbao >/dev/null 2>&1 || need_file STATUS_LIST_TOKEN_FILE
+  k -n "$mgmt" get secret seed-credential-openbao >/dev/null 2>&1 || need_file SEED_TOKEN_FILE
   secret "$mgmt" status-list-openbao --from-file=openbao-token="$STATUS_LIST_TOKEN_FILE"
   secret "$mgmt" seed-credential-openbao --from-file=openbao-token="$SEED_TOKEN_FILE"
   if [ "$(zval verificationService.values.openbao.auth.method 2>/dev/null || echo token)" = kubernetes ]; then
@@ -146,6 +159,7 @@ secrets)
     need_file VERIFIER_TOKEN_FILE
     secret "$mgmt" verification-service-openbao --from-file=openbao-token="$VERIFIER_TOKEN_FILE"
   fi
+  if [ "$hooks" = no ]; then say "skip   secrets scenario-hooks-bearer, scenario-hooks-tls in $data (the zone file declares no scenario-hook runner)"; exit 0; fi
   hex 32 > "$work/bearer"
   secret "$data" scenario-hooks-bearer --from-file=token="$work/bearer"
   if k -n "$data" get secret scenario-hooks-tls >/dev/null 2>&1; then say "keep   secret $data/scenario-hooks-tls (exists)"
@@ -166,6 +180,7 @@ trust-issuer)
   configmap "$mgmt" verification-service-trust --from-file=issuer-keys.json="$work/issuer-keys.json" --from-file=trust-list.json="$work/trust-list.json"
   ;;
 trust-outcome)
+  [ "$hooks" = yes ] || die "trust-outcome writes the scenario-hook runner's trust, and $zone declares no runner"
   need_file BAO_TOKEN_FILE
   outkey=$(zval verificationService.values.openbao.signingKey 2>/dev/null || echo verification-service-outcome)
   jwks "$issuer" "$key" "$keyver" > "$work/issuer-keys.json"

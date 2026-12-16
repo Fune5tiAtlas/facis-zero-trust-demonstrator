@@ -270,3 +270,79 @@ trainWriter:
 openbaoServiceTokens:
   - name: ocm-wallet
     transitMount: ocm/zone-b
+
+# The W-Stack check of a presented credential on this zone (docs/verification-service.md, "W-Stack
+# second check"): the demonstrator issuer and its one seeded credential, the status list,
+# the verification service, which calls the wallet's signer (release ocm-wallet, presentationVerify)
+# after its own policy, and the seeded credential bound to the wallet's transit key. Zone A's
+# revocation blocks, with three differences: the issuer writes its key beside the kid (headerJWK: the
+# W-Stack's sd-jwt-service reads it from there), the credential is bound to the wallet's key
+# (seedCredential.values.holder), and its caller is the token store of the M3 slice in ztd-m3-b, which
+# presents it on its route report-summary (deployment/helm/values/token-path/zone-b/README.md). No
+# scenario-hook runner on this zone: the status list's writer is the runner's identity, whose account
+# does not exist here, so nobody sets an entry.
+# install stays false until the zone's window: the images are the Release build of the candidate that
+# carries the W-Stack check (the digests below are placeholders, all zeros), and the OpenBao objects
+# the four releases log in with are created first (deployment/zone-b/openbao-*.hcl). The window turns
+# each on with the digests, then installs them by name, in this order.
+demonstrator:
+  issuer: https://issuer.zone-b.trust.facis.cloud
+  signingKey: demonstrator-issuer
+  keyVersion: 1   # pinned for the status list and the seeded credential alike
+  headerJWK: true
+  statusList: {name: participant, size: 1024, index: 0}
+statusList:
+  install: false
+  namespace: ztd-mgmt
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/status-list, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    openbao: {existingSecret: status-list-openbao}
+    writers: [spiffe://zone-b.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks]
+    readers:
+      - spiffe://zone-b.trust.facis.cloud/ns/ztd-mgmt/sa/verification-service
+      - spiffe://zone-b.trust.facis.cloud/ns/ztd-mgmt/sa/ocm-wallet-sdjwt   # the W-Stack checks the list too
+verificationService:
+  install: false
+  namespace: ztd-mgmt
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/verification-service, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    issuer: https://verification.zone-b.trust.facis.cloud
+    callers:
+      - spiffe://zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/ztd-token-store
+    database: {existingSecret: verification-service-database, podSelector: {app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance: verification-postgres}}
+    # Kubernetes auth with its own role, created on this zone with the OpenBao objects above (the zone
+    # holds no root token, so no bootstrap writes it): read and sign with its outcome key only.
+    openbao: {auth: {method: kubernetes, role: ztd-verification-service}}
+    # FIXTURE trust: a pinned trust list naming the demonstrator issuer, beside its keys.
+    trust: {existingConfigMap: verification-service-trust, fixtureTrustListKey: trust-list.json}
+    acceptedVCT: [https://facis.example/credentials/participant]
+    wstack: {url: "http://ocm-wallet-signer.ztd-mgmt.svc:8080", timeout: 2s}
+    # Its caller is outside the planes' lanes (ztd-m3-b), so the chart's own policy admits it; the
+    # egress names what it calls, the umbrella renders no row for it on this zone.
+    networkPolicy:
+      enabled: true
+      ingressFrom:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ztd-m3-b}}
+          podSelector: {matchLabels: {app.kubernetes.io/name: ztd-token-store, app.kubernetes.io/component: server}}
+      egress:
+        - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: openbao, component: server}}}]
+          ports: [{port: 8200, protocol: TCP}]
+        - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: status-list}}}]
+          ports: [{port: 8080, protocol: TCP}]
+        - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ocm-wallet, app.kubernetes.io/component: signer}}}]
+          ports: [{port: 8080, protocol: TCP}]
+        - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: istio-system}}, podSelector: {matchLabels: {app: istiod}}}]
+          ports: [{port: 15012, protocol: TCP}]
+seedCredential:
+  install: false
+  namespace: ztd-mgmt
+  values:
+    image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/seed-credential, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
+    openbao: {existingSecret: seed-credential-openbao}
+    credential: {jti: "urn:uuid:e5d674f6-1d3f-480f-a17e-652fa14b07a6", organisation: Zone B GmbH}
+    # Bound to the wallet's key (ocm-wallet's tenant: engine ocm/zone-b, key wallet-zone-b), which the
+    # Job only reads; the Secret then carries the credential alone, mounted by the store as its
+    # holderSecret.
+    holder: {transitMount: ocm/zone-b, transitKey: wallet-zone-b}
+    secret: {namespace: ztd-m3-b, name: seeded-credential}
+    mesh: {enabled: true}
