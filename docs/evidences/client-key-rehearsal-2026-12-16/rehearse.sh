@@ -70,9 +70,19 @@ pkg() { cosign verify --key "$1" --insecure-ignore-tlog=true --allow-http-regist
 passes "it verifies with the client's public key" pkg "$SIGNING_PUBLIC_KEY"
 refused "the interim key does not verify it" "no matching signatures" pkg docs/contracts/keys/interim-cosign.pub
 
+echo "== The TSA bundle"
+export COSIGN_ALLOW_HTTP_REGISTRY=true
+bundle() { scripts/supplychain/publish-tsa-bundle.sh policies/tsa/facis/guard/1.0 "$1" "$reg/tsa-policy-bundles" "$SIGNING_PUBLIC_KEY"; }
+passes "the bundle is sealed and signed with the selected key" bundle git-rehearsal
+package="$(tail -n1 "$work/log")"
+passes "it verifies with the client's public key" pkg "$SIGNING_PUBLIC_KEY"
+refused "the interim key does not verify it" "no matching signatures" pkg docs/contracts/keys/interim-cosign.pub
+refused "the same revision is not published twice" "is already published" bundle git-rehearsal
+
 echo "== What the logs of this run show"
 key='BEGIN ([A-Z]+ )*PRIVATE KEY'
 if grep -qE "$key" "$work/client/cosign.key"; then ok "the search recognises the key of this run"; else echo "FAIL  the search does not recognise a key"; failures=$((failures + 1)); fi
 hits="$(grep -cE "$key" "$work/all")"
 if [ "$hits" = 0 ]; then ok "no private key in $(wc -c <"$work/all") bytes of output"; else echo "FAIL  $hits line(s) with a private key"; failures=$((failures + 1)); fi
-[ "$failures" = 0 ] && echo "every case passed" || { echo "$failures case(s) failed"; exit 1; }
+if [ "$failures" != 0 ]; then echo "$failures case(s) failed"; exit 1; fi
+echo "every case passed"

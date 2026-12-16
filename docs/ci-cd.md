@@ -440,9 +440,22 @@ hold no key and stay on hosted runners.
 
 Activation: register the runner with the repository, give it the labels, check it is online
 (Settings → Actions → Runners), then set `SIGNING_RUNNER`. The runner needs Docker with Buildx, Git,
-`jq`, `gh`, `openssl` and Python 3; Go, Helm and Node are installed by the jobs, cosign, Syft and Grype by
+`curl`, `jq`, `gh`, `openssl` and Python 3, and a runner version that the actions run on: at least
+2.327.1. Go, Helm and Node are installed by the jobs, cosign, Syft and Grype by
 `scripts/tools/install.sh` (linux/amd64). `scripts/supplychain/runner-labels_test.sh` holds the
 check to its refusals.
+
+The repository is public, and GitHub advises against self-hosted runners there
+([secure use](https://docs.github.com/en/actions/reference/security/secure-use)): anyone can open a
+pull request, and a pull request can name this runner's labels in a workflow of its own. Such a job
+gets no secret, but it runs its code on the machine that signs next. ZT-10 asks for the runner, so it
+is closed in two ways:
+
+- **No outside code without a person.** Settings → Actions → General, approval for fork pull request
+  workflows: all external contributors. Whoever approves looks at the workflow files first.
+- **Nothing left for the next job.** Register the runner with `--ephemeral`, on a machine made for one
+  job and thrown away after it. `--ephemeral` alone ends the registration, not the machine. The jobs
+  log out of the registries when they end, but that does not undo what other code left behind.
 
 ### Signing environment audit
 
@@ -535,15 +548,15 @@ the client's runner or key.
 
 | Step | What is done | It holds when |
 |---|---|---|
-| 1 | The tag ruleset and the environment `release` as in [Release tags and the release environment](#release-tags-and-the-release-environment) | `signing-environment-audit.yml`, started from `main`, ends with `refused`. It needs neither the runner nor the key |
-| 2 | Register a linux/amd64 runner with the tools of [Signing runner](#signing-runner), then set `SIGNING_RUNNER` | the job `Signing runner` prints the labels, and the next signing job starts on that runner |
+| 1 | The rulesets and the environment `release` as in [Release tags and the release environment](#release-tags-and-the-release-environment) | `signing-environment-audit.yml`, started from `main`, ends with `refused`. It needs neither the runner nor the key |
+| 2 | Register a linux/amd64 runner as in [Signing runner](#signing-runner), closed to outside pull requests, then set `SIGNING_RUNNER` | the job `Signing runner` prints the labels, and the next signing job starts on that runner |
 | 3 | Commit the client's public key as `docs/contracts/keys/client-cosign.pub`, by pull request. It must be an ECDSA P-256 key, the type cosign generates: admission refuses to load any other | the pull request is merged |
 | 4 | Add `COSIGN_CLIENT_KEY` and `COSIGN_CLIENT_PASSWORD` to the environment `release` | nothing uses them yet |
 | 5 | In each zone, trust both public keys, one PEM block after the other, in `admissionProvider.trust.publicKeys` and in the policy puller's `trust.publicKeys` | the running images, signed with the interim key, are still admitted |
 | 6 | Set `SIGNING_KEY_SOURCE` to `client`, and run `release.yml` on a candidate | `Check the signing key` names `client-cosign.pub`, every image verifies, and `Signing log audit` is clean |
-| 7 | Publish the admission fixtures and the policy package, then cut a release | the release carries the manifest, the SBOMs and their signatures, and its `did.json` carries the client's key ([Trust anchor](#trust-anchor-didweb)) |
-| 8 | Publish the TSA bundle again and change `trustRoot` and the bundle's reference in one pull request: the TSA trusts one key only. The chart gate compares the default with the interim key, so it changes in that pull request too | the TSA loads the new bundle |
-| 9 | Once every workload runs an image of that release, take the interim key out of the zones and delete its secrets | an image signed with the interim key is refused |
+| 7 | Publish the admission fixtures and the policy package, then cut a release | the release carries the manifest, the SBOMs and their signatures, and its `did.json` carries the client's key. Do not serve that document yet: it names one key only, and the images still running were signed with the other |
+| 8 | Publish the TSA bundle again, from a commit that has not published one: a revision is refused a second time. Then change `trustRoot` and the bundle's reference in one pull request, because the TSA trusts one key only. The chart gate compares the default with the interim key, so it changes in that pull request too | the TSA loads the new bundle |
+| 9 | Once every workload runs an image of that release, serve its `did.json` ([Trust anchor](#trust-anchor-didweb)), take the interim key out of the zones and delete its secrets | `check.sh` passes with the client's key, and an image signed with the interim key is refused |
 
 Keep `docs/contracts/keys/interim-cosign.pub`: the releases it signed are still verified against it.
 
@@ -800,7 +813,7 @@ organisation setting and cannot be declared from this repository's tree. The req
 | Direct pushes to `main` | Blocked; changes arrive by pull request |
 | Approving reviews | At least one, from someone other than the author |
 | Stale approvals | Dismissed when new commits are pushed |
-| Required status checks | `Workflow hygiene`, `Licence gate`, `Go lint`, `Image build and scan`, `Chart lint and render` |
+| Required status checks | `Workflow hygiene`, `Licence gate`, `Go lint`, `Image build and scan`, `Chart lint and render`, and the foundation's `eclipsefdn/eca` |
 | Force pushes and branch deletion | Blocked |
 | Enforcement | Applies to administrators |
 
@@ -808,13 +821,14 @@ organisation setting and cannot be declared from this repository's tree. The req
 
 A release exists only as the output of `release.yml` on a tag `v*`, and the run refuses to publish
 anything whose signatures do not verify ([Release](#release), step 6). What the repository tree cannot
-enforce are the two settings that keep anyone else from reaching the key or from creating a tag;
+enforce are the settings that keep anyone else from reaching the key or from creating a tag;
 a repository administrator applies them:
 
 | Setting | Required value |
 |---|---|
 | Tag ruleset, target `refs/tags/v*` | Restrict creations, updates and deletions; bypass list: the release maintainers only. A tag cannot be moved to another commit once its release exists |
 | Environment `release`, deployment branches and tags | Selected refs only: `main`, `candidate/*` and tags `v*` (plus `fixtures/*` while the admission fixtures are published) — no other branch, no pull-request ref |
+| Branches `candidate/**` and `fixtures/**` | Restrict creations and updates to the release maintainers, with a ruleset as for the tags, or give the environment `release` a required reviewer. The environment admits these branches, and a run uses the workflow files of its own branch: without either, every account that can push reaches the signing key with a workflow nobody reviewed |
 | Environment `release`, secrets | Only the inputs of the selected key source, the key of the selected metadata key source and the Harbor robot accounts ([Signing configuration](#signing-configuration)) |
 | Environment `admission-evidence`, reviewers | At least one, and not the person who started the run: the job takes admission down on a cluster for a short time ([Admission evidence](#admission-evidence)) |
 | Environment `admission-evidence`, deployment branches and tags | `main` only |
@@ -826,8 +840,8 @@ job names and that does not exist, without any protection. The settings as they 
 16 December 2026, and what is still missing, are in the
 [record of that reading](evidences/pipeline-security-2026-12-16/README.md).
 
-With the ruleset a tag that was not pushed by a maintainer does not exist, and with the allowlist a
-run from any other ref stops before the signing job starts: GitHub refuses the job with
+With the rulesets a tag or a candidate that was not pushed by a maintainer does not exist, and with
+the allowlist a run from any other ref stops before the signing job starts: GitHub refuses the job with
 "not allowed to deploy to release", and no step — none of the key — runs. The
 [signing environment audit](#signing-environment-audit) records that refusal.
 
