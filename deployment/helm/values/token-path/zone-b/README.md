@@ -101,8 +101,8 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    database also stops `databases`: restore the Secret from a backup, or rerun with
    `PROVISION_ROTATE_VERIFIER_DATABASE=yes`, which, holding the lock ConfigMap
    `ztd-mgmt/verifier-database-rotation` (one rotation at a time; a lock left by a run that died is
-   deleted by hand), sets new passwords in the running database, checks each by a login, and only then
-   writes the Secrets; a running `verification-service` is then restarted, as its pods hold the old URL.
+   deleted by hand), sets new passwords in the running database, checks each by a login and a wrong one
+   refused, and only then writes the Secrets (a kept URL Secret must be unchanged since it was read); a running `verification-service` is then restarted, as its pods hold the old URL.
 4. In the zone file, `statusList.install: true` with the digest;
    `scripts/install-zone/install.sh install ztd-status-list`. Then the phase `trust-issuer`, which
    writes `verification-service-trust`, with `BAO_TOKEN_FILE` a private file (mode 0600, outside the
@@ -114,6 +114,23 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
 6. `verificationService.install: true` with the digest; `install.sh install ztd-verification-service`.
    Its outcome key:
    `kubectl --context "$CTX" -n ztd-mgmt exec deploy/verification-service -c server -- /verification-service trust-set`.
+   Then a wrong password is refused on the verifier's own path (step 3 checked the pod's address only,
+   and the database trusts its loopback, which a sidecar in its pod shares): a pod with the verifier's
+   ServiceAccount and name label, which the database's NetworkPolicy and mesh policy admit (without the
+   `instance` label no Service or policy of the verifier selects it), and the database image
+   (`repository@digest` of `verification-postgres.yaml`):
+
+   ```sh
+   IMAGE=<repository>@<digest>   # of verification-postgres.yaml
+   kubectl --context "$CTX" -n ztd-mgmt run vs-wrong-password --rm -i --restart=Never \
+     --image="$IMAGE" --labels=app.kubernetes.io/name=verification-service \
+     --annotations=sidecar.istio.io/nativeSidecar=true \
+     --overrides='{"spec":{"serviceAccountName":"verification-service"}}' \
+     -- psql -w "postgres://verification:not-the-password@ztd-postgres.ztd-mgmt.svc:5432/verification?sslmode=disable" -c 'SELECT 1'
+   ```
+
+   Only `password authentication failed for user "verification"` counts; a timeout or a connection
+   error is no refusal: stop and find why before step 7.
 7. `seedCredential.install: true` with the digest; `install.sh install ztd-seed-credential`: the
    Secret `ztd-m3-b/seeded-credential`, key `credential.sdjwt`, bound to `wallet-zone-b`.
 8. The connector, in `ztd-connector-verification`: `trusted-issuers.json` gains the verifier's issuer

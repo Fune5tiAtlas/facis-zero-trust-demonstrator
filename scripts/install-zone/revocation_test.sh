@@ -153,16 +153,27 @@ echo "kubectl $*" >> "$STUB_LOG"
 # A read with -o name answers the object's name; the claims named in STUB_PVCS exist; a read of
 # the url of verification-service-database answers STUB_URL; STUB_FAIL_READS makes every read fail.
 [ -z "${STUB_FAIL_READS:-}" ] || [[ " $* " != *" get "* ]] || exit 1
-# exec: its stdin is added to STUB_STDIN. A login (sh -c) fails with STUB_FAIL_LOGIN, and with a wrong
-# password (not-...) unless STUB_TRUST; psql fails with STUB_FAIL_EXEC, and once it ran the Secret
-# named in STUB_APPEARS exists. The lock ConfigMap's create fails with STUB_LOCKED (another run's lock,
-# its owner someone else's); a created one answers the owner it was created with.
+# exec: its stdin is added to STUB_STDIN. A login (sh -c, the role its last argument) fails with
+# STUB_FAIL_LOGIN (1: every role; else the role named); a wrong password (not-...) is refused with
+# PostgreSQL's message, let in with STUB_TRUST (1 or the role), or fails as a transport error with
+# STUB_TRANSPORT. psql fails with STUB_FAIL_EXEC, and once it ran the Secret named in STUB_APPEARS
+# exists. The lock ConfigMap's create fails with STUB_LOCKED (another run's lock, its owner someone
+# else's); a created one answers the owner it was created with, uid uid-1, resourceVersion 7. Its
+# delete keeps the body in STUB_LOG.delete and fails with STUB_DELETE_CONFLICT. The URL Secret is read
+# at resourceVersion 5; at the write it is at STUB_URL_LATER, or gone with STUB_URL_GONE; with
+# STUB_URL_VANISHES it goes away just after that check.
 [ -e "$STUB_LOG.appeared" ] && STUB_SECRETS="${STUB_SECRETS:-} $STUB_APPEARS"
+[ -e "$STUB_LOG.vanished" ] && STUB_SECRETS=${STUB_SECRETS//verification-service-database/}
 if [[ " $* " == *" exec "* ]]; then
   in=$(cat); printf '%s\n' "$in" >> "${STUB_STDIN:-/dev/null}"
   if [[ " $* " == *" sh -c "* ]]; then
-    [ -z "${STUB_FAIL_LOGIN:-}" ] || exit 1
-    if [[ $in == not-* ]]; then [ -n "${STUB_TRUST:-}" ]; exit; fi
+    role=${*: -1}
+    if [ "${STUB_FAIL_LOGIN:-}" = 1 ] || [ "${STUB_FAIL_LOGIN:-}" = "$role" ]; then exit 1; fi
+    if [[ $in == not-* ]]; then
+      if [ "${STUB_TRUST:-}" = 1 ] || [ "${STUB_TRUST:-}" = "$role" ]; then exit 0; fi
+      if [ -n "${STUB_TRANSPORT:-}" ]; then echo "error: unable to upgrade connection: container not found"; exit 1; fi
+      echo "psql: error: connection to server at \"10.0.0.9\", port 5432 failed: FATAL:  password authentication failed for user \"$role\""; exit 2
+    fi
     exit 0
   fi
   [ -z "${STUB_FAIL_EXEC:-}" ] || exit 1
@@ -174,14 +185,19 @@ if [[ " $* " == *" create configmap "* ]]; then
   for a in "$@"; do [[ $a == --from-literal=owner=* ]] && printf '%s' "${a#--from-literal=owner=}" > "$STUB_LOG.owner"; done
   exit 0
 fi
-if [[ " $* " == *" get configmap "*" -o jsonpath={.data.owner} "* ]]; then
-  if [ -n "${STUB_LOCKED:-}" ]; then printf 'another-run'; else cat "$STUB_LOG.owner" 2>/dev/null; fi; exit 0
+if [[ " $* " == *" get configmap "*"{.data.owner}"* ]]; then
+  if [ -n "${STUB_LOCKED:-}" ]; then printf 'another-run uid-9 9'; else printf '%s uid-1 7' "$(cat "$STUB_LOG.owner" 2>/dev/null)"; fi; exit 0
 fi
+if [[ " $* " == *" delete --raw "* ]]; then cat > "$STUB_LOG.delete"; [ -z "${STUB_DELETE_CONFLICT:-}" ] || exit 1; exit 0; fi
 if [[ " $* " == *" get pvc "*" --ignore-not-found "* ]]; then
   for n in ${STUB_PVCS:-}; do [[ " $* " == *" $n "* ]] && echo "persistentvolumeclaim/$n"; done
   exit 0
 fi
-if [[ " $* " == *" get secret verification-service-database -o jsonpath="* ]]; then printf '%s' "${STUB_URL:-}" | base64; exit 0; fi
+if [[ " $* " == *" get secret verification-service-database "*"{.data.url}"* ]]; then printf '5 %s' "$(printf '%s' "${STUB_URL:-}" | base64 | tr -d '\n')"; exit 0; fi
+if [[ " $* " == *" get secret verification-service-database "*"{.metadata.resourceVersion}"* ]]; then
+  [ -n "${STUB_URL_GONE:-}" ] || printf '%s' "${STUB_URL_LATER:-5}"
+  [ -z "${STUB_URL_VANISHES:-}" ] || : > "$STUB_LOG.vanished"; exit 0
+fi
 if [[ " $* " == *" get secret "*" --ignore-not-found "* ]]; then
   for n in ${STUB_SECRETS:-}; do
     [[ " $* " == *" $n "* ]] || continue
@@ -309,15 +325,17 @@ if rot "$work/rot-apply"; then
   last_create=$(grep -n ' create secret generic ' "$work/rot-apply.calls" | tail -1 | cut -d: -f1 || true)
   lock_at=$(grep -n ' create configmap verifier-database-rotation ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
   read_at=$(grep -n ' get secret verification-postgres-init ' "$work/rot-apply.calls" | head -1 | cut -d: -f1 || true)
-  unlock_at=$(grep -n ' delete configmap verifier-database-rotation ' "$work/rot-apply.calls" | tail -1 | cut -d: -f1 || true)
+  unlock_at=$(grep -n ' delete --raw /api/v1/namespaces/ztd-mgmt/configmaps/verifier-database-rotation ' "$work/rot-apply.calls" | tail -1 | cut -d: -f1 || true)
+  refusals=$(grep -c 'password authentication failed' "$work/rot-apply" || true)
   logins=$(grep -c ' exec -i deploy/ztd-postgres -c postgres -- sh -c ' "$work/rot-apply.calls" || true)
   leaked=no; for p in $pws; do grep -qF "$p" "$work/rot-apply.calls" "$work/rot-apply" && leaked=yes; done
   if [ "$(wc -w <<<"$pws")" -eq 2 ] && grep -q '^SET log_statement = none;$' "$work/rot-apply.stdin" && [ "$leaked" = no ] \
      && [ -n "$exec_at" ] && [ -n "$create_at" ] && [ "$exec_at" -lt "$create_at" ] \
      && [ "$(grep -c ' create secret generic verification-' "$work/rot-apply.calls" || true)" -eq 2 ] \
-     && [ "$logins" -eq 3 ] && [ -n "$lock_at" ] && [ -n "$read_at" ] && [ "$lock_at" -lt "$read_at" ] \
-     && [ -n "$unlock_at" ] && [ "$unlock_at" -gt "$last_create" ]; then
-    echo "ok    the rotation applied: under the lock, two passwords on psql's stdin, in no argument or output, each logged in, before both Secrets are written"
+     && [ "$logins" -eq 4 ] && [ "$refusals" -eq 0 ] && [ -n "$lock_at" ] && [ -n "$read_at" ] && [ "$lock_at" -lt "$read_at" ] \
+     && [ -n "$unlock_at" ] && [ "$unlock_at" -gt "$last_create" ] \
+     && grep -qF '"preconditions":{"uid":"uid-1","resourceVersion":"7"}' "$work/rot-apply.calls.delete"; then
+    echo "ok    the rotation applied: under the lock, two passwords on psql's stdin, in no argument or output, each logged in and a wrong one refused by PostgreSQL per role, before both Secrets are written, the lock deleted by uid and resourceVersion"
   else
     echo "FAIL  the rotation applied: $(wc -w <<<"$pws") passwords, leaked $leaked, exec at ${exec_at:-none}, first create at ${create_at:-none}, $logins logins, lock at ${lock_at:-none} (first read ${read_at:-none}), unlock at ${unlock_at:-none} (last create ${last_create:-none})"; failures=$((failures + 1))
   fi
@@ -331,7 +349,7 @@ if rot "$work/rot-url" STUB_SECRETS=verification-service-database STUB_URL="$url
    && ! grep -q ' create secret generic verification-service-database ' "$work/rot-url.calls" \
    && grep -q '^APPLY keep   secret ztd-mgmt/verification-service-database' "$work/rot-url" \
    && [ "$(grep -c "^ALTER ROLE postgres PASSWORD" "$work/rot-url.stdin" || true)" -eq 1 ] && ! grep -q '^ALTER ROLE verification' "$work/rot-url.stdin" \
-   && grep -q ' delete configmap verifier-database-rotation ' "$work/rot-url.calls"; then
+   && grep -q ' delete --raw /api/v1/namespaces/ztd-mgmt/configmaps/verifier-database-rotation ' "$work/rot-url.calls"; then
   echo "ok    the rotation applied with the URL Secret there: kept, the superuser rotated, the init Secret written, the lock released"
 else
   echo "FAIL  the rotation with the URL Secret there: $(tail -2 "$work/rot-url" | tr '\n' ' ')"; failures=$((failures + 1))
@@ -339,8 +357,8 @@ fi
 rot_stops() { # rot_stops <name> <pattern> <the lock released: yes|no> <secret not written> VAR=value...
   local name=$1 pattern=$2 released=$3 unwritten=$4 log="$work/rot-$1"; shift 4
   if ! rot "$log" "$@" && grep -qE "$pattern" "$log" && ! grep -q " create secret generic $unwritten" "$log.calls" \
-     && { [ "$released" = yes ] && grep -q ' delete configmap verifier-database-rotation ' "$log.calls" \
-          || { [ "$released" = no ] && ! grep -q ' delete configmap ' "$log.calls" && ! grep -q ' exec ' "$log.calls"; }; }; then
+     && { [ "$released" = yes ] && grep -q ' delete --raw /api/v1/namespaces/ztd-mgmt/configmaps/verifier-database-rotation ' "$log.calls" \
+          || { [ "$released" = no ] && ! grep -q ' delete ' "$log.calls" && ! grep -q ' exec ' "$log.calls"; }; }; then
     echo "ok    the rotation stops: $name"
   else
     echo "FAIL  the rotation went on or kept the lock: $name: $(tail -2 "$log" | tr '\n' ' ')"; failures=$((failures + 1))
@@ -348,7 +366,34 @@ rot_stops() { # rot_stops <name> <pattern> <the lock released: yes|no> <secret n
 }
 rot_stops "psql refuses the new passwords, no Secret written, the lock released" 'no Secret was written' yes '' STUB_FAIL_EXEC=1
 rot_stops "a new password does not log in, no Secret written, the lock released" 'does not log in.*no Secret was written' yes '' STUB_FAIL_LOGIN=1
-rot_stops "a wrong password is let in, no Secret written, the lock released" 'wrong password.*no Secret was written' yes '' STUB_TRUST=1
+rot_stops "a wrong password is let in, no Secret written, the lock released" 'did not refuse a wrong password.*no Secret was written' yes '' STUB_TRUST=1
+rot_stops "the verifier's role lets in a wrong password, postgres refuses it: no Secret written" 'did not refuse a wrong password of verification' yes '' STUB_TRUST=verification
+rot_stops "a transport error on the wrong password is no refusal: no Secret written" 'did not refuse a wrong password.*no Secret was written' yes '' STUB_TRANSPORT=1
+rot_stops "the URL Secret changed before the write: no Secret written, it is not replaced" 'changed or went away since it was read .resourceVersion 5, now 6' yes '' \
+  STUB_SECRETS=verification-service-database STUB_URL="$url" STUB_URL_LATER=6
+rot_stops "the URL Secret went away before the write: no Secret written, it is not recreated" 'changed or went away since it was read .resourceVersion 5, now none' yes '' \
+  STUB_SECRETS=verification-service-database STUB_URL="$url" STUB_URL_GONE=1
+rot_stops "the URL's password does not log in as verification: nothing rotated" 'does not log in as verification.*nothing was changed' yes '' \
+  STUB_SECRETS=verification-service-database STUB_URL="$url" STUB_FAIL_LOGIN=verification
+rot_stops "the URL kept, the verifier's role lets in a wrong password: nothing rotated" 'so the URL.s login proves nothing: nothing was changed' yes '' \
+  STUB_SECRETS=verification-service-database STUB_URL="$url" STUB_TRUST=verification
+if grep -q -- ' -- psql ' "$work/rot-the URL's password does not log in as verification: nothing rotated.calls"; then
+  echo "FAIL  the URL's password did not log in, and the superuser was rotated all the same"; failures=$((failures + 1))
+fi
+if grep -q -- ' -- psql ' "$work/rot-the URL kept, the verifier's role lets in a wrong password: nothing rotated.calls"; then
+  echo "FAIL  the verifier's role let a wrong password in, and the superuser was rotated all the same"; failures=$((failures + 1))
+fi
+rot "$work/rot-vanish" STUB_SECRETS=verification-service-database STUB_URL="$url" STUB_URL_VANISHES=1 || true
+if [ -e "$work/rot-vanish.calls.vanished" ] && ! grep -q ' create secret generic verification-service-database ' "$work/rot-vanish.calls"; then
+  echo "ok    a URL Secret gone after its last check is not recreated with a password the role never got"
+else
+  echo "FAIL  a URL Secret gone after its last check was recreated: $(tail -2 "$work/rot-vanish" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+if rot "$work/rot-conflict" STUB_DELETE_CONFLICT=1 && grep -q 'could not release the lock ztd-mgmt/verifier-database-rotation (or it changed since it was read)' "$work/rot-conflict"; then
+  echo "ok    a lock that changed between the owner read and the delete is not deleted, and the run says so"
+else
+  echo "FAIL  a refused lock delete: $(tail -2 "$work/rot-conflict" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
 rot_stops "another run holds the lock, nothing done, that lock left alone" 'another rotation holds it' no '' STUB_LOCKED=1
 rot_stops "the URL Secret appears meanwhile, it is not written over, the lock released" 'verification-service-database appeared while this run' yes verification-service-database \
   STUB_APPEARS=verification-service-database

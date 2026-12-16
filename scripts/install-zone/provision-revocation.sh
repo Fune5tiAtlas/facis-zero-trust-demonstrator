@@ -35,8 +35,9 @@
 #   BAO_TOKEN_FILE            trust-*: a token that may read transit/keys/<key> (public keys only)
 #   PROVISION_ROTATE_VERIFIER_DATABASE=yes   databases, only when a password of the verifier's database
 #                             was lost with its Secret while the claim ztd-postgres holds the database:
-#                             new passwords set in the running database and each checked by a login,
-#                             then the Secrets written, under the lock ConfigMap
+#                             new passwords set in the running database, each checked by a login and
+#                             a wrong one refused by PostgreSQL, then the Secrets written (a kept URL
+#                             Secret only if unchanged since it was read), under the lock ConfigMap
 #                             ztd-mgmt/verifier-database-rotation (one rotation at a time); a running
 #                             verification-service is restarted after it (it holds the old URL)
 #   PROVISION_ZONE_FILE, PROVISION_VALUES_DIR   another zone's, or a rehearsal's copies of, the zone file
@@ -63,17 +64,22 @@ hex() { openssl rand -hex "$1"; }
 need_file() { [ -n "${!1:-}" ] && [ -s "${!1}" ] || die "$1 must name a non-empty file"; }
 
 # lock: the rotation's lock ConfigMap in ztd-mgmt, named before it is created; on every exit, after the
-# work directory is gone, it is deleted only while it still carries this run's owner (never another run's).
+# work directory is gone, it is deleted only while it still carries this run's owner (never another run's):
+# the delete carries the uid and resourceVersion read with the owner, so a lock replaced in between stays.
 lock="" owner=""
 work=$(mktemp -d); chmod 700 "$work"
 release_lock() {
   [ -n "$lock" ] && [ -n "$owner" ] || return 0
-  local held
-  held=$(k -n "$mgmt" get configmap "$lock" --ignore-not-found -o jsonpath='{.data.owner}' 2>/dev/null) \
-    || { echo "provision-revocation: could not read the lock $mgmt/$lock: if its owner is $owner (this run), delete that ConfigMap by hand" >&2; return 0; }
-  [ "$held" = "$owner" ] || return 0
-  k -n "$mgmt" delete configmap "$lock" --ignore-not-found >/dev/null \
-    || echo "provision-revocation: could not release the lock $mgmt/$lock: delete that ConfigMap by hand" >&2
+  local held uid version
+  read -r held uid version < <(k -n "$mgmt" get configmap "$lock" --ignore-not-found \
+    -o jsonpath='{.data.owner} {.metadata.uid} {.metadata.resourceVersion}' 2>/dev/null || echo "?") || true
+  if [ "$held" = "?" ]; then
+    echo "provision-revocation: could not read the lock $mgmt/$lock: if its owner is $owner (this run), delete that ConfigMap by hand" >&2; return 0
+  fi
+  [ "$held" = "$owner" ] && [ -n "$uid" ] && [ -n "$version" ] || return 0
+  printf '{"kind":"DeleteOptions","apiVersion":"v1","preconditions":{"uid":"%s","resourceVersion":"%s"}}' "$uid" "$version" \
+    | k delete --raw "/api/v1/namespaces/$mgmt/configmaps/$lock" -f - >/dev/null \
+    || echo "provision-revocation: could not release the lock $mgmt/$lock (or it changed since it was read): if its owner is still $owner (this run), delete that ConfigMap by hand" >&2
 }
 trap 'rm -rf "$work"; release_lock' EXIT
 
@@ -183,7 +189,14 @@ databases)
   # address (the image trusts 127.0.0.1 without a password), never on a command line.
   login() {
     # shellcheck disable=SC2016 # expanded by the pod's shell, not this one
-    k -n "$mgmt" exec -i deploy/ztd-postgres -c postgres -- sh -c 'PGPASSWORD=$(cat); export PGPASSWORD; exec psql -h "$(hostname -i | cut -d" " -f1)" -U "$1" -d "$1" -w -Atqc "SELECT 1"' sh "$1" >/dev/null 2>&1
+    k -n "$mgmt" exec -i deploy/ztd-postgres -c postgres -- sh -c 'PGPASSWORD=$(cat); export PGPASSWORD; exec psql -h "$(hostname -i | cut -d" " -f1)" -U "$1" -d "$1" -w -Atqc "SELECT 1"' sh "$1" 2>&1
+  }
+  # refused ROLE: a random wrong password for ROLE is refused by PostgreSQL itself (its message, not
+  # just a failed exec: a transport error proves nothing).
+  refused() {
+    local said
+    if said=$(printf 'not-%s\n' "$(hex 16)" | login "$1"); then return 1; fi
+    grep -qF "password authentication failed for user \"$1\"" <<<"$said"
   }
   rotate_db() { # rotate_db ROLE=PASSWORD-FILE...: the statements go to psql's stdin from a file of the
     # private work directory, never to a command line, and the server does not log them; each new
@@ -197,12 +210,11 @@ databases)
     k -n "$mgmt" exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -Atq < "$work/rotate.sql" >/dev/null \
       || die "could not set the new passwords in $mgmt/ztd-postgres: no Secret was written; rerun"
     for pair in "$@"; do
-      login "${pair%%=*}" < "${pair#*=}" \
+      login "${pair%%=*}" < "${pair#*=}" >/dev/null \
         || die "the new password of ${pair%%=*} does not log in to $mgmt/ztd-postgres: no Secret was written; rerun"
+      refused "${pair%%=*}" \
+        || die "$mgmt/ztd-postgres did not refuse a wrong password of ${pair%%=*} as a failed password authentication over its pod address, so its login above proves nothing: no Secret was written"
     done
-    if printf 'not-%s\n' "$(hex 16)" | login postgres; then
-      die "$mgmt/ztd-postgres let postgres in with a wrong password over its pod address, so the logins above prove nothing: no Secret was written"
-    fi
   }
   if [ $init_there = yes ] && [ $url_there = no ]; then
     die "verification-postgres-init exists without verification-service-database: $keep_db; put back verification-service-database, key url, postgres://verification:<the password of CREATE ROLE verification in the init Secret's init.sql>@ztd-postgres.$mgmt.svc:5432/verification?sslmode=disable (its key password is the superuser's, not the verifier's), then rerun"
@@ -210,10 +222,20 @@ databases)
     die "verification-service-database exists without verification-postgres-init, and there is no claim ztd-postgres: put back verification-postgres-init, key init.sql as this script writes it with the URL's password (CREATE ROLE verification LOGIN PASSWORD '<it>'; CREATE DATABASE verification OWNER verification;) and key password a new superuser password (read when the database is first created), then rerun"
   elif [ $init_there = no ] && [ $url_there = yes ]; then
     [ "$rotate" = yes ] || die "verification-service-database exists without verification-postgres-init, and the claim ztd-postgres in $mgmt holds the database: its superuser password was in the lost Secret, and a new one would not reach the database. Keep the claim and the URL Secret; restore verification-postgres-init from a backup, or rerun with PROVISION_ROTATE_VERIFIER_DATABASE=yes, which sets a new superuser password in the running database and writes verification-postgres-init with it and the URL's password"
-    k -n "$mgmt" get secret verification-service-database -o jsonpath='{.data.url}' | base64 -d \
-      | sed -n 's#^postgres://verification:\([0-9a-f][0-9a-f]*\)@.*#\1#p' > "$work/vs-url-password" \
+    # The URL Secret is kept as read: its resourceVersion is checked again before the init Secret is
+    # written, and it is never written itself (a new URL would carry a password the role never got).
+    k -n "$mgmt" get secret verification-service-database -o jsonpath='{.metadata.resourceVersion} {.data.url}' > "$work/vs-url-secret" \
       || die "could not read verification-service-database"
+    read -r url_version url_b64 < "$work/vs-url-secret" || true
+    [ -n "$url_version" ] || die "could not read verification-service-database's resourceVersion"
+    base64 -d <<<"${url_b64:-}" 2>/dev/null | sed -n 's#^postgres://verification:\([0-9a-f][0-9a-f]*\)@.*#\1#p' > "$work/vs-url-password" || true
     [ -s "$work/vs-url-password" ] || die "verification-service-database's url is not postgres://verification:<password>@...: put back verification-postgres-init by hand"
+    if [ $apply = yes ]; then
+      login verification < "$work/vs-url-password" >/dev/null \
+        || die "the password of verification-service-database's url does not log in as verification to $mgmt/ztd-postgres: that Secret does not match the database; nothing was changed"
+      refused verification \
+        || die "$mgmt/ztd-postgres did not refuse a wrong password of verification as a failed password authentication over its pod address, so the URL's login proves nothing: nothing was changed"
+    fi
     printf "CREATE ROLE verification LOGIN PASSWORD '%s';\nCREATE DATABASE verification OWNER verification;\n" "$(cat "$work/vs-url-password")" > "$work/vs-init.sql"
     rotated=verification-postgres-init
     rotate_db postgres="$work/vs-pg-password"
@@ -225,8 +247,17 @@ databases)
   elif [ "$rotate" = yes ]; then
     die "PROVISION_ROTATE_VERIFIER_DATABASE=yes, but no password of the verifier's database is lost (both Secrets there, or no claim yet): nothing to rotate; rerun without it"
   fi
+  if [ -n "${url_version:-}" ]; then
+    now=$(k -n "$mgmt" get secret verification-service-database --ignore-not-found -o jsonpath='{.metadata.resourceVersion}') \
+      || die "could not read verification-service-database: no Secret was written"
+    [ "$now" = "$url_version" ] || die "verification-service-database changed or went away since it was read (resourceVersion $url_version, now ${now:-none}): the init Secret would carry the password read from it, so no Secret was written; put back the URL Secret that matches the database, then rerun with PROVISION_ROTATE_VERIFIER_DATABASE=yes"
+  fi
   secret "$mgmt" verification-postgres-init --from-file=password="$work/vs-pg-password" --from-file=init.sql="$work/vs-init.sql"
-  secret "$mgmt" verification-service-database --from-file=url="$work/vs-url"
+  if [ -n "${url_version:-}" ]; then
+    say "keep   secret $mgmt/verification-service-database (as read, resourceVersion $url_version)"
+  else
+    secret "$mgmt" verification-service-database --from-file=url="$work/vs-url"
+  fi
   release verification-postgres "$mgmt" "$values/verification-postgres.yaml"
 
   if [ "$hooks" = no ]; then say "skip   role and database hooks, release ztd-postgres in $data (the zone file declares no scenario-hook runner)"; exit 0; fi
