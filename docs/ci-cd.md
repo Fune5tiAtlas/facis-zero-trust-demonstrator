@@ -425,8 +425,9 @@ its SBOM, but no image is built for it and no notes list it.
 
 Every job that holds signing key material uses the protected `release` environment: the
 candidate and release jobs of `release.yml`, and the jobs of `sbom.yml`, `admission-fixtures.yml`,
-`policy-publish.yml` and, for a TSA bundle, `tsa-policy.yml`. Each part below is off until the input named for it exists; until then
-the workflows behave as they did with the interim key on GitHub's hosted runner.
+`policy-publish.yml` and, for a TSA bundle, `tsa-policy.yml`. Each part below is off until the input
+named for it exists; until then the workflows behave as they did with the interim key on GitHub's
+hosted runner.
 
 ### Signing runner
 
@@ -456,6 +457,11 @@ is closed in two ways:
 - **Nothing left for the next job.** Register the runner with `--ephemeral`, on a machine made for one
   job and thrown away after it. `--ephemeral` alone ends the registration, not the machine. The jobs
   log out of the registries when they end, but that does not undo what other code left behind.
+
+An ephemeral runner takes one job. A release needs two, one after the other (`Release images`, then
+`Release`), and a push to `candidate/**` needs two as well, one for `release.yml` and one for
+`sbom.yml`. Something has to register the next runner: with a single registration the second job
+waits, after the images have been pushed.
 
 ### Signing environment audit
 
@@ -532,8 +538,9 @@ ceremony that creates a key and what the release carries are in
 [Attestation evidence provisioning](attestation-provisioning.md#the-signing-step).
 
 Activation, per source: commit the source's public key under `docs/contracts/keys/` by pull request
-(`cosign public-key --key hashivault://<key>` prints it for transit), add its secrets to the
-`release` environment and its variables to the repository, then set `SIGNING_KEY_SOURCE`. The
+(`cosign public-key --key hashivault://<key>` prints it for transit), add its secrets and
+its variables to the `release` environment, then set `SIGNING_KEY_SOURCE` there, and in the
+environment `admission-evidence`, whose pack names the key in its index. The
 committed public key is the only verification key of the source: the release manifest and notes,
 `sbom.yml` and the did:web anchor all read it from there. `scripts/supplychain/keys_test.sh` holds the
 selection, the key check and the SBOM key set to their refusals.
@@ -549,14 +556,14 @@ the client's runner or key.
 | Step | What is done | It holds when |
 |---|---|---|
 | 1 | The rulesets and the environment `release` as in [Release tags and the release environment](#release-tags-and-the-release-environment) | `signing-environment-audit.yml`, started from `main`, ends with `refused`. It needs neither the runner nor the key |
-| 2 | Register a linux/amd64 runner as in [Signing runner](#signing-runner), closed to outside pull requests, then set `SIGNING_RUNNER` | the job `Signing runner` prints the labels, and the next signing job starts on that runner |
+| 2 | Register linux/amd64 runners as in [Signing runner](#signing-runner), closed to outside pull requests and renewed for each job, then set `SIGNING_RUNNER` | the job `Signing runner` prints the labels, and the next signing job starts on that runner |
 | 3 | Commit the client's public key as `docs/contracts/keys/client-cosign.pub`, by pull request. It must be an ECDSA P-256 key, the type cosign generates: admission refuses to load any other | the pull request is merged |
 | 4 | Add `COSIGN_CLIENT_KEY` and `COSIGN_CLIENT_PASSWORD` to the environment `release` | nothing uses them yet |
-| 5 | In each zone, trust both public keys, one PEM block after the other, in `admissionProvider.trust.publicKeys` and in the policy puller's `trust.publicKeys` | the running images, signed with the interim key, are still admitted |
+| 5 | In each zone, trust both public keys, one PEM block after the other, in `admissionProvider.trust.publicKeys` and in the policy puller, whose key is the file that `scripts/argocd/install.sh` is given as `TRUST_KEY`. If the images move to another registry or repository, add its prefix to `admissionProvider.trust.repositories`: a correct signature under a prefix that is not listed is refused | the running images, signed with the interim key, are still admitted |
 | 6 | Set `SIGNING_KEY_SOURCE` to `client`, and run `release.yml` on a candidate | `Check the signing key` names `client-cosign.pub`, every image verifies, and `Signing log audit` is clean |
 | 7 | Publish the admission fixtures and the policy package, then cut a release | the release carries the manifest, the SBOMs and their signatures, and its `did.json` carries the client's key. Do not serve that document yet: it names one key only, and the images still running were signed with the other |
-| 8 | Publish the TSA bundle again, from a commit that has not published one: a revision is refused a second time. Then change `trustRoot` and the bundle's reference in one pull request, because the TSA trusts one key only. The chart gate compares the default with the interim key, so it changes in that pull request too | the TSA loads the new bundle |
-| 9 | Once every workload runs an image of that release, serve its `did.json` ([Trust anchor](#trust-anchor-didweb)), take the interim key out of the zones and delete its secrets | `check.sh` passes with the client's key, and an image signed with the interim key is refused |
+| 8 | Publish the TSA bundle again, from a commit that has not published one: a revision is refused a second time, also when its first run failed between the upload and the signature. Then change `trustRoot` and the bundle's reference in one pull request, because the TSA trusts one key only. The chart gate compares the default with the interim key, so it changes in that pull request too | the TSA loads the new bundle |
+| 9 | Once every workload runs an image of that release, serve its `did.json` ([Trust anchor](#trust-anchor-didweb)), take the interim key out of the zones and delete its secrets. Change the default `TRUST_KEY` of `scripts/argocd/install.sh` too, or its next run gives the puller the interim key again | `check.sh` passes with the client's key, and an image signed with the interim key is refused |
 
 Keep `docs/contracts/keys/interim-cosign.pub`: the releases it signed are still verified against it.
 
@@ -829,7 +836,8 @@ a repository administrator applies them:
 | Tag ruleset, target `refs/tags/v*` | Restrict creations, updates and deletions; bypass list: the release maintainers only. A tag cannot be moved to another commit once its release exists |
 | Environment `release`, deployment branches and tags | Selected refs only: `main`, `candidate/*` and tags `v*` (plus `fixtures/*` while the admission fixtures are published) — no other branch, no pull-request ref |
 | Branches `candidate/**` and `fixtures/**` | Restrict creations and updates to the release maintainers, with a ruleset as for the tags, or give the environment `release` a required reviewer. The environment admits these branches, and a run uses the workflow files of its own branch: without either, every account that can push reaches the signing key with a workflow nobody reviewed |
-| Environment `release`, secrets | Only the inputs of the selected key source, the key of the selected metadata key source and the Harbor robot accounts ([Signing configuration](#signing-configuration)) |
+| Environment `release`, secrets | Only the inputs of the selected key source, the key of the selected metadata key source and the registries' robot accounts: `HARBOR_*`, `POLICY_REGISTRY_*` and `CHART_REGISTRY_*` ([Signing configuration](#signing-configuration)) |
+| Environment `release`, variables | Every variable that says where one of those secrets is sent: `SIGNING_KEY_SOURCE` and `SIGNING_VAULT_ADDR`, `HARBOR_HOST`, `POLICY_REGISTRY`, `CHART_REGISTRY`. Anyone who can push may change a repository variable, and so send the secret to a host of their own; an environment's variables are for an administrator, and they win over the repository's ([use variables](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/use-variables)). `SIGNING_RUNNER` stays on the repository: the job that reads it names no environment |
 | Environment `admission-evidence`, reviewers | At least one, and not the person who started the run: the job takes admission down on a cluster for a short time ([Admission evidence](#admission-evidence)) |
 | Environment `admission-evidence`, deployment branches and tags | `main` only |
 | Environment `admission-evidence`, secrets | Only the three administrator kubeconfigs the job names |
