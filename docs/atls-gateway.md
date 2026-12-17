@@ -116,6 +116,10 @@ Two releases of a participant zone, installed by the zone installer from the zon
 | `ztd-cmcd` | management | `cmcd.install`, `cmcd.namespace`, `cmcd.values` | `app.kubernetes.io/name=cmcd`, service account `cmcd`, Service `cmcd` |
 | `ztd-atls-gateway` | data (zone B: `ztd-m3-b`, beside its entry) | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `app.kubernetes.io/name=atls-gateway`, service account `atls-gateway`; one Deployment per role, or for the ingress a DaemonSet with one pod on every node (`ingress.perNode`) |
 
+Every install and upgrade of `ztd-atls-gateway` names the gateway's measurement record, in
+`LIFECYCLE_PUBLISH_RECORD` or `LIFECYCLE_VERIFY_RECORD`, and goes ahead only once that measurement is
+proven in TRAIN ([TRAIN publication step](train-publish.md#the-gate-in-the-lifecycle-step)).
+
 The labels and accounts are the umbrella's contract for the lanes `atls-gateway-to-cmcd` and
 `atls-gateway-to-tcr` ([Umbrella chart](umbrella-chart.md)): the network lane and the mesh allow rule
 from the gateway's namespace to cmcd, and to the Trust Content Resolver for the `train` check,

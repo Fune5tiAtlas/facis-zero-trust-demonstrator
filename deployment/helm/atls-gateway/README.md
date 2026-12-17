@@ -135,8 +135,10 @@ there: the chart refuses a `sidecar.istio.io/proxyImage` override, which zone-po
 `atlsGateway.values` as this chart's values, `trustDomain` from `zone.trustDomain` and, unless the
 values give it, `attestation.zone` from `deployment/attestation/<zone.name>.json`; `install.sh render
 ztd-atls-gateway` renders it the same way, and the policy checks (`scripts/ci/render-zones.sh`) render
-it for every shipped zone file that sets it. The attester release `ztd-cmcd` is installed first
-(`cmcd.install`). The two Secrets, `tlsSecret` and the attester's material, are the zone's facts:
+it for every shipped zone file that sets it. Each install and upgrade needs the gateway's measurement
+record, and stops before its first release unless that measurement is proven in TRAIN
+([TRAIN publication step](../../../docs/train-publish.md#the-gate-in-the-lifecycle-step)); a Helm command
+of one's own skips that gate. The attester release `ztd-cmcd` is installed first (`cmcd.install`). The two Secrets, `tlsSecret` and the attester's material, are the zone's facts:
 created before the releases, never committed.
 
 `ci/values.yaml` (both roles), `ci/egress-only-values.yaml`, `ci/ingress-only-values.yaml`,

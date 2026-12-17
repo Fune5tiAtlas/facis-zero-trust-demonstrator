@@ -75,8 +75,8 @@ repository and reconciled by another step, which never touches the publisher's e
 `helm upgrade --install --rollback-on-failure --wait`.
 
 For an attested endpoint the publication is compulsory. Its chart says it is one, with the annotation
-`ztd.facis.io/attested-endpoint` (the attested-channel gateway's, `deployment/helm/atls-gateway`, whose
-release runs both roles), and the step deploys such a chart, on a first install as on every upgrade, only
+`ztd.facis.io/attested-endpoint: <component>` (the attested-channel gateway's, `deployment/helm/atls-gateway`,
+whose release runs both roles), and the step deploys such a chart, on a first install as on every upgrade, only
 with a measurement record, in one of two forms:
 
 | Variable | For | What the step does before the dry-run |
@@ -85,11 +85,30 @@ with a measurement record, in one of two forms:
 | `LIFECYCLE_VERIFY_RECORD` | a framework whose list one writer keeps ([train-writer](../scripts/train-writer/README.md)), as the zones' | `verify`: writes nothing, holds no token, and proves that the list already holds the measurement |
 
 Neither: `publicationRequired`. Both, or a record that is not of what is about to run: `publishRefused`.
-The record is held to the chart's own rendering: its image is one the release runs, and its zone and
-measurement are those of the attestation configuration the release carries (`zone.json`), computed again
-from it, so an earlier image's or configuration's record does not pass for the new one. All of it is
-decided before Helm changes anything. A release made with Helm directly, without this step, is outside
-it: the annotation is read by `lifecycle.sh`, which ORCE and the zone installer run, not by the cluster.
+The record is held to the chart's own rendering: its component is the one the annotation names, its image
+the only one the rendering holds, and its zone and measurement those of the attestation configuration the
+release carries (`zone.json`), computed again from it, so an earlier image's or configuration's record
+does not pass for the new one. All of it is decided before Helm changes anything.
+
+`lifecycle.sh prove` runs this gate and the publication alone, and changes nothing on the cluster. The
+zone installer runs it before the first release of a run that installs the gateway, because the attester
+goes in first and reads its measurement log on every report: with new material it changes what the gateway
+already running presents, so that measurement has to be in the list by then. For the same reason the
+record is held to that material as well. The gateway's own step proves it again. A run that fails in
+between leaves both measurements in the entry, as during a rollout.
+
+What the gate does not cover:
+
+- a release made with Helm directly, or from a chart without the annotation (an older `atls-gateway`, a
+  chart that wraps it): the annotation is read by `lifecycle.sh`, which ORCE and the zone installer run,
+  not by the cluster;
+- new material given to the attester in a run without the gateway (`install ztd-estserver ztd-cmcd`, or
+  `attestation-material`): it is for a zone whose gateway is not there yet; where one runs, name
+  `ztd-atls-gateway` in the same install;
+- which list is asked: the one `TSPA_URL` and `TSPA_FRAMEWORK` name, not checked against the one the peer's
+  resolver reads;
+- the identity the entry is published under (`serviceTypeIdentifier`): it is the record's, and the chart
+  holds only its peer's. Under another identity the peer finds no measurement and refuses the channel.
 
 With a record, for an attested endpoint or for any other chart, these steps join the deployment:
 
@@ -103,7 +122,8 @@ An uninstall leaves the TRAIN entry as it is: removing a component's measurement
 operator's decision, not a side effect of removing a release (`publish.sh remove` is the operator's). The
 zone installer runs every release through the same script. In a run that installs the attested gateway
 the record is the gateway's: the installer refuses the run, before it changes anything, when none is
-named, gives it to that release alone and prints the publisher's evidence (`TRAIN publish: …`).
+named or its measurement is not proven in the list, gives it to that release alone and prints the
+publisher's evidence (`TRAIN publish: …`, once before the first release and once at the gateway's step).
 In a run without the gateway the variables reach every release of the run, so they are set for the one
 deploy they describe.
 
@@ -128,8 +148,8 @@ reported rather than swallowed because ADR-0011 does not want that union to beco
 | Proof | Runs | Holds the step to |
 |---|---|---|
 | `scripts/train-publish/publish_test.sh` | the `TRAIN publication step` job of the CI workflow, every pull request; seconds | every outcome of the publisher against a stand-in that copies the API's write semantics and validates entries against upstream's entry schema; stable UUIDs; the union during a rollout; both race directions; no secret in any output |
-| `scripts/lifecycle_test.sh` | `train-publish.yml`, when the step or its inputs change; seconds | without a record nothing changes for a chart that is no attested endpoint, and an attested endpoint is refused; so is one with another image's, zone's or configuration's record; `publish` proven before the dry-run and `prune` after the release is ready, both evidence lines in the result; a publication not proven or refused stops the deployment before Helm; a prune not proven is `pruneNotProven` with the release deployed |
-| `scripts/verify-atls-gateway/verify.sh --kind --publication` | by hand on kind, one zone | the gateway's release through the zone installer, both roles, a first install and an upgrade, in both forms: each goes ahead only once the measurement is confirmed in the list, and is refused, with the release and the pods of both roles as they were, without a record, with another's, with a write the list refuses or ignores, before the writer has published and when the list read back is not the one written |
+| `scripts/lifecycle_test.sh` | `train-publish.yml`, when the step or its inputs change; seconds | without a record nothing changes for a chart that is no attested endpoint, and an attested endpoint is refused; so is one with another image's, component's, zone's or configuration's record; `prove` runs the same gate and never an upgrade; `publish` proven before the dry-run and `prune` after the release is ready, both evidence lines in the result; a publication not proven or refused stops the deployment before Helm; a prune not proven is `pruneNotProven` with the release deployed |
+| `scripts/verify-atls-gateway/verify.sh --kind --publication` | by hand on kind, one zone; [record](evidences/atls-train-publication-kind-2026-12-17/README.md) | the attester and the gateway in one run of the zone installer, both roles, a first install and an upgrade, in both forms: each goes ahead only once the measurement is confirmed in the list, and is refused, with the release, the pods of both roles and the attester as they were, without a record, with another's, with a write the list refuses or ignores, before the writer has published and when the list read back is not the one written |
 | `scripts/verify-train-publish/verify.sh` | `train-publish.yml` on kind (the TSPA image cached per upstream commit); locally, [`evidence.md`](../scripts/verify-train-publish/evidence.md) is the last run | against upstream's real TSPA: two real measurement records (same rootfs hash, another configuration hash), the publisher gating a stand-in's rollouts through the induced days of `matrix.tsv`; every ready pod's `imageID` equals the published digest and the `config.json` inside it is the file measured |
 
 What the last row can claim, and no more: the value in TRAIN is the one computed for the image

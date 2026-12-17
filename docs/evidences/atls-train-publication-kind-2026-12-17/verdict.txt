@@ -1,0 +1,47 @@
+PASS  zone a: base releases installed (umbrella, SPIRE, Istio sidecar mode, zone-policy)
+PASS  the two versions differ in image digest and in measurement (bd01a285e5fc…, 5353d56659c0…)
+PASS  publish, install, no-record: refused; release at revision 0, no pod of either role, no attester
+PASS  publish, install, record-of-another-image: refused; release at revision 0, no pod of either role, no attester
+PASS  publish, install, record-of-another-configuration: refused; release at revision 0, no pod of either role, no attester
+PASS  publish, install, train-unreachable: refused (transport-failure); release at revision 0, no pod of either role, no attester
+PASS  publish, install, write-refused: refused (write-rejected); release at revision 0, no pod of either role, no attester
+PASS  publish, install, write-ignored: refused (write-unconfirmed); release at revision 0, no pod of either role, no attester
+PASS  publish, install: TRAIN still holds [] after these refusals
+PASS  publish, install, read-diverges: refused (not-published); release at revision 0, no pod of either role, no attester
+PASS  publish, install, read-diverges: the write was stored and readers were still given [], which is what the refusal was for
+PASS  publish, install, confirmed (published bd01a285e5fc…): revision 0 to 1, both roles on new, ready pods (2) of the version's image, started on evidence they verified; the attester on its new material in the same run
+PASS  publish, install: the entry holds the running version's measurement alone
+PASS  publish, upgrade, no-record: refused; release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade, record-of-another-image: refused; release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade, record-of-another-configuration: refused; release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade, train-unreachable: refused (transport-failure); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade, write-refused: refused (write-rejected); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade, write-ignored: refused (write-unconfirmed); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade: TRAIN still holds ["bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6"] after these refusals
+PASS  publish, upgrade, read-diverges: refused (not-published); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  publish, upgrade, read-diverges: the write was stored and readers were still given ["bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6"], which is what the refusal was for
+PASS  publish, upgrade, confirmed (published 5353d56659c0…): revision 1 to 2, both roles on new, ready pods (2) of the version's image, started on evidence they verified; the attester on its new material in the same run
+PASS  publish, upgrade: the entry holds the running version's measurement alone
+PASS  publish: uninstalled, no pod of either role, no entry in TRAIN
+PASS  verify, install, no-record: refused; release at revision 0, no pod of either role, the attester and its material as before
+PASS  verify, install, record-of-another-image: refused; release at revision 0, no pod of either role, the attester and its material as before
+PASS  verify, install, record-of-another-configuration: refused; release at revision 0, no pod of either role, the attester and its material as before
+PASS  verify, install, train-unreachable: refused (transport-failure); release at revision 0, no pod of either role, the attester and its material as before
+PASS  verify, install, not-published-yet: refused (not-published); release at revision 0, no pod of either role, the attester and its material as before
+PASS  verify, install: TRAIN still holds [] after these refusals
+PASS  verify, install, read-diverges: refused (not-published); release at revision 0, no pod of either role, the attester and its material as before
+PASS  verify, install, read-diverges: the write was stored and readers were still given [], which is what the refusal was for
+PASS  verify, install, confirmed (verified bd01a285e5fc…): revision 0 to 1, both roles on new, ready pods (2) of the version's image, started on evidence they verified; the attester on its new material in the same run
+PASS  verify, install: the entry holds the running version's measurement alone
+PASS  verify, upgrade, no-record: refused; release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  verify, upgrade, record-of-another-image: refused; release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  verify, upgrade, record-of-another-configuration: refused; release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  verify, upgrade, train-unreachable: refused (transport-failure); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  verify, upgrade, not-published-yet: refused (not-published); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  verify, upgrade: TRAIN still holds ["bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6"] after these refusals
+PASS  verify, upgrade, read-diverges: refused (not-published); release at revision 1, 1 egress and 1 ingress pod as before, the attester and its material as before
+PASS  verify, upgrade, read-diverges: the write was stored and readers were still given ["bd01a285e5fc9e80ceedf2682105e9afe436d28ec86e902299ccfabb9d435bb6"], which is what the refusal was for
+PASS  verify, upgrade, confirmed (verified 5353d56659c0…): revision 1 to 2, both roles on new, ready pods (2) of the version's image, started on evidence they verified; the attester on its new material in the same run
+PASS  verify, upgrade: the entry holds the running version's measurement alone
+PASS  verify: uninstalled, no pod of either role, no entry in TRAIN
+verdict: all checks passed

@@ -1,0 +1,18 @@
+{
+  "proof": "verify-train-publication",
+  "started": "2026-12-17T13:23:21Z",
+  "ended": "2026-12-17T14:14:03Z",
+  "commit": "4032577a3c30cec1a6b2f1aade6c382f794acdba",
+  "dirty": false,
+  "cmc_version": "v0.9.15",
+  "kubernetes": "v1.35.8",
+  "kind_node_image": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
+  "go": "go1.27.0",
+  "platform": "linux/arm64",
+  "images": {
+    "atls-gateway": "sha256:7a73c6e9c76b96d38b6f869ba96cfcb2099a130b214c419158f0950a93033a6e",
+    "cmcd": "sha256:ac3491997b592de9b877712959c4f4310e73054f59f7e857577046784a1ba7ab",
+    "estserver": "sha256:9dd5eee419cce1468014057982548ff98d09ef21e46d9520d8860a6e59e73d4a"
+  },
+  "failures": 0
+}
