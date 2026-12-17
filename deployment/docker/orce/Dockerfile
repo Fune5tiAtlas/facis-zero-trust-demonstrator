@@ -90,7 +90,8 @@ COPY flows/lifecycle.json /data/lifecycle.json
 COPY ui/nodes/ztd-lifecycle/ /data/nodes/ztd-lifecycle/
 COPY scripts/lifecycle.sh /opt/ztd/scripts/lifecycle.sh
 # The publisher the lifecycle script runs when LIFECYCLE_PUBLISH_RECORD is set (docs/train-publish.md);
-# it needs bash, curl, jq, python3 and sha256sum, all in the upstream image.
+# it needs bash, curl, jq, python3 and sha256sum, and the script's own identity check openssl, all in the
+# upstream image.
 COPY scripts/train-publish/publish.sh scripts/train-publish/entry.tmpl.json /opt/ztd/scripts/train-publish/
 COPY features/fixtures/charts/lifecycle-fixture/ /opt/ztd/charts/lifecycle-fixture/
 # The tamper scenario hook (docs/scenarios.md, "Tamper"): its node behind POST /scenario/tamper, the

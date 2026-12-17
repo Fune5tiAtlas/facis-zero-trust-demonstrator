@@ -41,6 +41,7 @@ func TestRecordMatchesContractAndExpected(t *testing.T) {
 	var got struct {
 		Component, Zone, ServiceTypeIdentifier, Image string
 		Measurement                                   struct{ Type, Value string }
+		Publication                                   string
 		Source                                        struct{ Commit, ProducedAt string }
 	}
 	if err := json.Unmarshal([]byte(out), &got); err != nil {
@@ -61,16 +62,43 @@ func TestRecordMatchesContractAndExpected(t *testing.T) {
 	}
 }
 
+// Each record is for one publication: a new UUID each time, or the one the caller gives.
+func TestRecordPublication(t *testing.T) {
+	of := func(args ...string) string {
+		t.Helper()
+		out, err := stdoutOf(t, func() error {
+			return record(append([]string{"--zone", zoneA, "--component", "atls-gateway", "--image", recordImage,
+				"--identity", "spiffe://zone-a/gateway", "--commit", "3394cbd4"}, args...), time.Now())
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct{ Publication string }
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Publication
+	}
+	if a, b := of(), of(); !publicationRef.MatchString(a) || a[14] != '4' || a == b {
+		t.Errorf("two records for publications %q and %q, not two random UUIDs", a, b)
+	}
+	const given = "0b54a0c5-6bb4-4f0e-9d3f-4e2f9f1c7a10"
+	if got := of("--publication", given); got != given {
+		t.Errorf("the record is for publication %q, not the one given", got)
+	}
+}
+
 // record refuses what the contract or the zone file would refuse, before printing anything.
 func TestRecordRefuses(t *testing.T) {
 	base := map[string]string{"--zone": zoneA, "--component": "atls-gateway", "--image": recordImage,
-		"--identity": "spiffe://zone-a/gateway", "--commit": "3394cbd4"}
+		"--identity": "spiffe://zone-a/gateway", "--commit": "3394cbd4", "--publication": "0b54a0c5-6bb4-4f0e-9d3f-4e2f9f1c7a10"}
 	for name, change := range map[string][2]string{
 		"image by tag":      {"--image", "registry.invalid/atls-gateway:v1"},
 		"short digest":      {"--image", "registry.invalid/atls-gateway@sha256:0123"},
 		"commit not hex":    {"--commit", "main"},
 		"unknown component": {"--component", "cmcd"},
 		"missing identity":  {"--identity", ""},
+		"publication":       {"--publication", "latest"},
 	} {
 		var args []string
 		for k, v := range base {

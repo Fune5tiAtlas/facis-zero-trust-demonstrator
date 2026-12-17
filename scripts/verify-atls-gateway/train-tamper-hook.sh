@@ -128,6 +128,10 @@ commit=$(git rev-parse HEAD)
 "$work/bin/attestation-provision" record --zone deployment/attestation/zone-b.json --component atls-gateway \
   --image "$gateway_ref" --identity spiffe://zone-b/gateway --commit "$commit" >"$out/record-b-baseline.json" \
   || die "attestation-provision record failed"
+# Zone A's own, which the upgrade of its gateway below publishes: an attested endpoint is not deployed without.
+"$work/bin/attestation-provision" record --zone deployment/attestation/zone-a.json --component atls-gateway \
+  --image "$gateway_ref" --identity spiffe://zone-a/gateway --commit "$commit" >"$work/record-a.json" \
+  || die "attestation-provision record failed"
 baseline_b=$(jq -r .measurement.value "$out/record-b-baseline.json")
 tampered=$(printf 'facis-ztd train-tamper-hook %s' "$(openssl rand -hex 8)" | sha256sum | cut -c1-64)
 other=$(printf 'facis-ztd train-tamper-hook other %s' "$(openssl rand -hex 8)" | sha256sum | cut -c1-64)
@@ -176,7 +180,7 @@ spec:
         - name: tcr
           image: $PYTHON_IMAGE
           command: [python3, /app/fake_tcr.py, --bind, 0.0.0.0, --port, "8087", --tspa, "http://127.0.0.1:16003/tspa-service",
-                    --pointer, "zone-b=$fw", --log, /logs/tcr.jsonl]
+                    --pointer, "zone-b=$fw", --pointer, "zone-a=$fw", --log, /logs/tcr.jsonl]
           env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
           ports: [{name: http, containerPort: 8087}]
           readinessProbe: {httpGet: {path: /actuator/health, port: 8087}}
@@ -252,6 +256,9 @@ PY
 # verify.sh's startup tamper patched this ConfigMap with kubectl, which then owns its data: Helm's
 # server-side apply would conflict on it. Removed, the release recreates it.
 k a -n ztd-data delete configmap ztd-atls-gateway-attestation --ignore-not-found >/dev/null
+# A kept run from before the used publications had a namespace of their own (scripts/lifecycle.sh).
+k a get namespace ztd-publications >/dev/null 2>&1 || k a create namespace ztd-publications >/dev/null
+LIFECYCLE_PUBLISH_RECORD="$work/record-a.json" \
 ZONE_VALUES="$out/zone-a.yaml" KUBE_CONTEXT=kind-ztd-atls-a KUBECONFIG="$dir/kubeconfig-a" \
   scripts/install-zone/install.sh install ztd-atls-gateway >"$out/install-a.txt" 2>&1 || { tail -5 "$out/install-a.txt" >&2; die "zone A: the upgrade failed"; }
 for role in ingress egress; do

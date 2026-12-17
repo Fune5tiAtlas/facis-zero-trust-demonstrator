@@ -4,7 +4,7 @@
 //	attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]
 //	attestation-provision verify --zone FILE --dir DIR --ca FILE...
 //	attestation-provision check  --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]
-//	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA
+//	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA [--publication UUID]
 //	attestation-provision rootfs --image-archive FILE --digest sha256:HEX
 //
 // render writes, under DIR: unsigned/manifest.json and unsigned/image-description.json, the
@@ -30,7 +30,8 @@
 // template hash with the two halves it is built from, computed by the same code that renders the
 // reference values the pipeline signs, so TRAIN and cmcd hold one computation (ADR-0011 § 4). The
 // image digest and the identity the peer's gateway resolves (the entry's ServiceTypeIdentifier) are
-// the deployment's, given by the caller.
+// the deployment's, given by the caller. Every record made is for one publication and one deployment, which
+// its publication, a new UUID each time, tells from every other of the same measurement.
 //
 // rootfs prints the root filesystem digest (rootfs_sha256 of a zone file, rootfsSha256 of a
 // record) of the image named by --digest, from FILE: an OCI image layout in a tar whose index.json
@@ -59,6 +60,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -104,7 +106,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]\n"+
 		"       attestation-provision verify --zone FILE --dir DIR --ca FILE...\n"+
 		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]\n"+
-		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA\n"+
+		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA [--publication UUID]\n"+
 		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX   (Linux only)")
 	os.Exit(1)
 }
@@ -338,10 +340,11 @@ func check(args []string) error {
 	return json.NewEncoder(os.Stdout).Encode(out)
 }
 
-// The grammar measurement-record.v1 holds the two caller-given references to.
+// The grammar measurement-record.v1 holds the caller-given references to.
 var (
-	imageRef  = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
-	commitRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	imageRef       = regexp.MustCompile(`^[^@\s]+@sha256:[0-9a-f]{64}$`)
+	commitRef      = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+	publicationRef = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
 	// The record contract's name rule (docs/contracts/measurement-record.v1.schema.json), stricter
 	// than the zone file's DNS labels: a name must start with a letter.
 	recordName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,62}$`)
@@ -354,6 +357,7 @@ func record(args []string, now time.Time) error {
 	image := fs.String("image", "", "the component's image, by digest")
 	identity := fs.String("identity", "", "the identity the peer's gateway resolves in TRAIN (ServiceTypeIdentifier)")
 	commit := fs.String("commit", "", "the repository commit the zone file comes from")
+	publication := fs.String("publication", "", "the UUID of the one publication the record is for (default: a new random one)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -365,6 +369,12 @@ func record(args []string, now time.Time) error {
 	}
 	if !commitRef.MatchString(*commit) {
 		return fmt.Errorf("--commit %q is not a commit hash", *commit)
+	}
+	if *publication == "" {
+		*publication = newUUID()
+	}
+	if !publicationRef.MatchString(*publication) {
+		return fmt.Errorf("--publication %q is not a UUID in lower case", *publication)
 	}
 	z, err := provision.Load(*zoneFile)
 	if err != nil {
@@ -398,12 +408,22 @@ func record(args []string, now time.Time) error {
 			ServiceTypeIdentifier string      `json:"serviceTypeIdentifier"`
 			Image                 string      `json:"image"`
 			Measurement           measurement `json:"measurement"`
+			Publication           string      `json:"publication"`
 			Source                source      `json:"source"`
 		}{m.Name, z.Zone, *identity, *image,
 			measurement{"TEEM-sha256", fmt.Sprintf("%x", m.TemplateHash), fmt.Sprintf("%x", m.ConfigSha256), fmt.Sprintf("%x", m.RootfsSha256)},
+			*publication,
 			source{*commit, tool(), now.UTC().Format(time.RFC3339)}})
 	}
 	return fmt.Errorf("zone %s has no component %s", z.Zone, *component)
+}
+
+// newUUID is a random UUID (version 4).
+func newUUID() string {
+	var b [16]byte
+	_, _ = rand.Read(b[:]) // never fails (crypto/rand)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
 // tool names the measuring code: this command and the CMC version it computes with.

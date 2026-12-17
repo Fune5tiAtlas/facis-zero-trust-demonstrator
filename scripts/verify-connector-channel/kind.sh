@@ -86,9 +86,10 @@ atls=$EVID/atls-gateway
 mkdir -p "$EVID/a-b" "$EVID/b-a"
 art=$EVID/a-b   # the set-up artefacts (zone files, release values, installer logs) of the direction being set up
 work=$(mktemp -d)
-owned=false
+owned=false tspa_pf=""
 # shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 cleanup() {
+  [ -z "$tspa_pf" ] || kill "$tspa_pf" 2>/dev/null || true
   if [ "$owned" = true ] && [ -z "${KEEP:-}" ]; then
     for c in "${clusters[@]}"; do kind delete cluster --name "$c" >/dev/null 2>&1 || true; done
     docker rm -f "$reg_name" >/dev/null 2>&1 || true
@@ -114,6 +115,30 @@ install_zone() { # ZONE ZONE-FILE RELEASE...
   ZONE_VALUES=$file KUBE_CONTEXT="kind-ztd-atls-$z" KUBECONFIG="$atls/kubeconfig-$z" \
     scripts/install-zone/install.sh install "$@" >>"$art/install-$z.txt" 2>&1 \
     || { tail -5 "$art/install-$z.txt" >&2; die "zone $z: install.sh install $*"; }
+}
+# install_gateway ZONE ZONE-FILE RELEASE...: install_zone, the attested gateway among the releases. Its
+# measurement is the one the two-zone proof published in the other zone's list, published again for this
+# deployment, which is held to a publication of its own (LIFECYCLE_VERIFY_RECORD, scripts/lifecycle.sh).
+install_gateway() {
+  local z=$1 peer port="" secret
+  [ "$z" = a ] && peer=b || peer=a
+  kubectl --kubeconfig "$atls/kubeconfig-$peer" -n ztd-mgmt port-forward deploy/ztd-tcr :16003 >"$work/port-forward.log" 2>&1 &
+  tspa_pf=$!
+  for _ in $(seq 1 60); do
+    port=$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9]*\) .*/\1/p' "$work/port-forward.log" | head -1)
+    [ -z "$port" ] || break
+    sleep 1
+  done
+  [ -n "$port" ] || die "no port-forward to zone $peer's trust list"
+  jq --arg p "$(python3 -c 'import uuid; print(uuid.uuid4())')" '.publication = $p' "$atls/record-$z.json" >"$work/record-$z.json"
+  secret=$(kubectl --kubeconfig "$atls/kubeconfig-$peer" -n ztd-mgmt get secret train-stand-in -o jsonpath='{.data.secret}' | base64 -d)
+  TSPA_URL="http://127.0.0.1:$port/tspa-service" TSPA_FRAMEWORK=train.test OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$secret \
+    OIDC_TOKEN_URL="http://127.0.0.1:$port/realms/test/protocol/openid-connect/token" \
+    scripts/train-publish/publish.sh publish --record "$work/record-$z.json" --out "$work/publish-$z" >>"$art/publish-$z.txt" 2>&1 \
+    || die "zone $z: its gateway's measurement was not published in zone $peer's list: $(tail -1 "$art/publish-$z.txt")"
+  LIFECYCLE_VERIFY_RECORD="$work/record-$z.json" TSPA_URL="http://127.0.0.1:$port/tspa-service" TSPA_FRAMEWORK=train.test install_zone "$@"
+  kill "$tspa_pf" 2>/dev/null || true
+  tspa_pf=""
 }
 td=$(python3 -c 'import sys,yaml;print(yaml.safe_load(open(sys.argv[1]))["zone"]["trustDomain"])' "$atls/zone-b.yaml")
 node_ip() { docker inspect -f '{{(index .NetworkSettings.Networks "kind").IPAddress}}' "ztd-atls-$1-worker"; }
@@ -196,7 +221,7 @@ g["values"]["ingress"]["upstream"] = {"name": "ztd-edge", "port": 8443, "protoco
 yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
 PY
 cp "$work/zone-b.yaml" "$art/zone-b.yaml"
-install_zone b "$work/zone-b.yaml" ztd zone-policy ztd-atls-gateway
+install_gateway b "$work/zone-b.yaml" ztd zone-policy ztd-atls-gateway
 
 step "Zone B: a trust list naming the two listed counter-connectors, published by the run's TSPA (ztd-train)"
 curl -fsSL https://raw.githubusercontent.com/eclipse-xfsc/train-trust-framework-manager/ecd5fdc1b01d4aac2e0cbcb1d44dff1ac0202c17/keycloak/realm-export.json \
@@ -534,7 +559,7 @@ cp "$work/zone-a.yaml" "$art/zone-a.yaml"
 # The two-zone proof's tamper step patched this ConfigMap (and restored it) with kubectl, which then owns
 # its data: Helm's server-side apply would conflict on it. Removed, the release recreates it.
 k a -n ztd-data delete configmap ztd-atls-gateway-attestation --ignore-not-found >/dev/null
-install_zone a "$work/zone-a.yaml" ztd-atls-gateway
+install_gateway a "$work/zone-a.yaml" ztd-atls-gateway
 k a -n ztd-data delete service ztd-atls-gateway-ingress --ignore-not-found >/dev/null
 for gw in ztd-connector-gateway:listed ztd-unlisted-gateway:unlisted; do
   name=${gw%%:*} cert=${gw#*:}
@@ -705,8 +730,8 @@ yaml.safe_dump(zone, open(out, "w"), sort_keys=False)
 PY
 cp "$work/zone-a-b-a.yaml" "$art/zone-a.yaml"
 cp "$work/zone-b-b-a.yaml" "$art/zone-b.yaml"
-install_zone a "$work/zone-a-b-a.yaml" ztd-atls-gateway
-install_zone b "$work/zone-b-b-a.yaml" ztd-atls-gateway
+install_gateway a "$work/zone-a-b-a.yaml" ztd-atls-gateway
+install_gateway b "$work/zone-b-b-a.yaml" ztd-atls-gateway
 
 step "B -> A, zone B: the two zone gateways in the channel mode, the listed and the unlisted"
 for gw in ztd-connector-gateway:listed-b ztd-unlisted-gateway:unlisted; do

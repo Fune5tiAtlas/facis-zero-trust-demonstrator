@@ -264,6 +264,10 @@ holds() {  # holds <value> <digest>: the entry is exactly one entry with that va
     '.count == 1 and .values == [$v] and .digests == [$d] and .sti == $s' <<<"$entry" >/dev/null
 }
 pub_rc=0; pub_event=null
+# for_the_list <record>: the record without the publication it names. That id is of one deployment, the last one or
+# an earlier one, and the hook is none: it compares what is published, and its writes leave the entry's id as it
+# is. A file that is no JSON object goes to the publisher as it is, which refuses it.
+for_the_list() { jq 'del(.publication)' "$1" 2>/dev/null || cat "$1"; }
 publish() {  # publish <action> <record>: the measurement publisher; pub_rc and its evidence line
   local out client="" id="" secret="" why="" rc=0
   pub_rc=0
@@ -429,7 +433,7 @@ if [ "$action" = tamper ]; then
 
   # ---- 1. the baseline ---------------------------------------------------------------------------------
   event baseline running
-  cp "$record" "$state/baseline-record.json"
+  for_the_list "$record" > "$state/baseline-record.json"
   publish verify "$state/baseline-record.json"
   uuid=$(jq -r '.uuid // empty' <<<"$pub_event")
   sti=$(jq -r '.serviceTypeIdentifier // empty' "$state/baseline-record.json" 2>/dev/null || true)
@@ -533,6 +537,7 @@ if [ ! -f "$state/state.json" ]; then
     if [ -z "$record" ] || [ ! -f "$record" ]; then
       finish false 503 HOOK-STEP-UNAVAILABLE "TAMPER_GATEWAYS names no measurement record for $gateway"
     fi
+    for_the_list "$record" > "$work/lost-record.json"; record=$work/lost-record.json
     publish verify "$record"
     uuid=$(jq -r '.uuid // empty' <<<"$pub_event" 2>/dev/null) || uuid=""
     if [ "$pub_rc" = 2 ] || [ -z "$uuid" ]; then

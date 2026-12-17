@@ -94,6 +94,11 @@ result() { sed -n 's/^RESULT_JSON=//p' "$work/$1.out" | tail -1; }
 field() { result "$1" | jq -r "$2"; }
 steps() { sed -n 's/^EVENT_JSON=//p' "$work/$1.out" | jq -r '.step + ":" + .status' | tr '\n' ' '; }
 writes() { jq -r 'select((.method == "PUT" or .method == "PATCH" or .method == "DELETE") and (.path | test("/trust-list/tsp"))) | .method' "$work/requests.jsonl" 2>/dev/null | wc -l | tr -d ' '; }
+ids() {   # the publication the gateway's entry names
+  curl -sS "$TSPA_URL/tspa/v1/$fw/trust-list" | jq -c '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[]
+    | select(any(.TSPServices.TSPService[]?; .ServiceTypeIdentifier == "spiffe://zone-b/gateway"))
+    | .TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "publication") | .Value]'
+}
 teems() {
   curl -sS "$TSPA_URL/tspa/v1/$fw/trust-list" | jq -c '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[]
     | select(any(.TSPServices.TSPService[]?; .ServiceTypeIdentifier == "spiffe://zone-b/gateway"))
@@ -488,6 +493,23 @@ if [ -r "/proc/$$/cmdline" ] || ps -o command= -p "$$" >/dev/null 2>&1; then
 else
   echo "SKIP  needs /proc or a ps that names one process: the recorded process number is compared with the process's command line"
 fi
+
+echo "## the entry since republished for a later deployment, and the hook's record naming an earlier publication"
+p_hook=11111111-1111-4111-8111-111111111111 p_later=22222222-2222-4222-8222-222222222222
+cp "$work/baseline.json" "$work/unnamed.json"
+jq --arg p "$p_hook" '.publication = $p' "$work/unnamed.json" > "$work/baseline.json"
+jq --arg p "$p_later" '.publication = $p' "$work/unnamed.json" > "$work/later.json"
+publish publish "$work/later.json"
+later_as=$(jq -r '"\(.publication);image-digest=\(.image | sub("^[^@]*@"; ""));TEEM-sha256=\(.measurement.value)"' "$work/later.json")
+check "the case: the list names the later publication, of the gateway's version" [ "$(ids) $(teems)" = "[\"$later_as\"] [\"$v_base\"]" ]
+run ids0 restore --request-id ids0 --operator demo-operator
+check "a restore with no record finds the gateway's measurement and no tamper" [ "$rc" = 0 -a "$(field ids0 .data.reason)" = "no tamper is recorded" ]
+tamper ids1 "$v_tamper"
+check "the tamper is accepted: the hook is no deployment, and the publication is not its to ask for" [ "$rc" = 0 -a "$(teems)" = "[\"$v_tamper\"]" ]
+check "and leaves the entry's publication as it is" [ "$(ids)" = "[\"$later_as\"]" ]
+run ids1r restore --request-id ids1r --operator demo-operator
+check "the restore puts the measurement back, under the same publication" [ "$rc" = 0 -a "$(teems) $(ids)" = "[\"$v_base\"] [\"$later_as\"]" ]
+mv "$work/unnamed.json" "$work/baseline.json"
 
 echo "## nothing secret in any output"
 if grep -rqF -e "$secret" -e enrolltf-token "$work"/*.out "$work"/*.err "$work/state" 2>/dev/null; then fail "a secret or token reached an output"; else pass "no secret and no token in stdout, stderr or the state directory"; fi

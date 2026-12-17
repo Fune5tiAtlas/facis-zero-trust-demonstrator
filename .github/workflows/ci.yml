@@ -842,6 +842,12 @@ jobs:
       - name: Refuse a namespace nobody creates
         run: scripts/install-zone/gateway-namespace_test.sh
 
+      # The attester in a run that installs the attested gateway: written only once TRAIN has proven the
+      # new measurement at the gateway's own step, and put back when that step fails later. A stub
+      # cluster kept in files and the TSPA stand-in, no cluster.
+      - name: Keep the attester of the gateway in service
+        run: scripts/install-zone/attester-order_test.sh
+
       # The zone's TRAIN resolver (release ztd-tcr) as the installer renders it from zone A's and zone
       # B's files: in the management plane, its resolvers read from the cluster DNS Service, and refused
       # when its namespace or the gateway's train origin would not meet the lane. Stub kubectl, no cluster.

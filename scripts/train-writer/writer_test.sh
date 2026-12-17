@@ -514,12 +514,38 @@ ucommit "Measure the gateway"
 [ "$(certs TEEM-sha256)" = "$(one "$(hex value-1)")" ] && [ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway ] \
   && last_receipt | jq -e '.outcome == "success" and (.measurements | length) == 1 and .measurements[0].outcome == "published"' >/dev/null \
   && pass "current record added: entry $m_uuid published under its SPIFFE ID and read back; another framework's record ignored" || fail "record added: $(last_receipt)"
-git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 2 > "$g/gateway.json"
+pub() { printf '%08d-0000-4000-8000-000000000000' "$1"; }
+pub_of() { printf '%s;image-digest=sha256:%s;TEEM-sha256=%s' "$(pub "$1")" "$(hex "image-$2")" "$(hex "value-$2")"; }   # pub_of N SEED: as the entry holds it
+for n in 1 2; do
+  rec 1 | jq --arg p "$(pub $n)" '.publication = $p' > "$g/gateway.json"
+  ucommit "The same measurement, publication $n"
+  [ "$(certs publication)" = "$(one "$(pub_of $n 1)")" ] && [ "$(certs TEEM-sha256)" = "$(one "$(hex value-1)")" ] \
+    && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["publish"]' >/dev/null \
+    && pass "the same measurement for another publication ($n): published again, the entry holds that one alone" || fail "publication $n: $(certs publication) $(last_receipt | jq -c .measurements)"
+done
+git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 2 | jq --arg p "$(pub 3)" '.publication = $p' > "$g/gateway.json"
 ucommit "Roll the gateway out: the old record kept as previous"
+[ "$(certs publication)" = "$(one "$(pub_of 3 2)")" ] && pass "rollout: the current record's publication in force, not the previous one's" || fail "rollout publication: $(certs publication)"
 [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
   && [ "$(certs image-digest)" = "$(pair "sha256:$(hex image-1)" "sha256:$(hex image-2)")" ] \
   && last_receipt | jq -e '.measurements[0].actions == ["publish"]' >/dev/null \
   && pass "rollout (previous + current): exactly both values and both digests, nothing withdrawn" || fail "rollout: $(certs TEEM-sha256) $(last_receipt | jq -c .measurements)"
+rolling=$(entry "$m_uuid")
+rec 1 | jq --arg p "$(pub 3)" '.publication = $p' > "$g/gateway.json"
+ucommit "Back to the old version, with the new one's publication"
+[ "$(entry "$m_uuid")" = "$rolling" ] && last_receipt | jq -e '.outcome == "failure" and .step == "publication-of-another-version"' >/dev/null \
+  && pass "the old version's record with the new one's publication: refused, the entry as it was" || fail "another version's publication: $(last_receipt)"
+rec 2 | jq --arg p "$(pub 3)" '.publication = $p' > "$g/gateway.json"; ucommit "The new version again"
+last_receipt | jq -e '.outcome == "success"' >/dev/null && [ "$(entry "$m_uuid")" = "$rolling" ] && pass "its own record again: success, the entry as it was" || fail "the new version again: $(last_receipt)"
+# The right pair twice in the entry, as another hand may leave it: no deployment goes ahead on it, so it is not what
+# the record wants either, and the record's next commit writes it once.
+entry "$m_uuid" | jq '{TrustServiceProvider: (.TSPInformation.TSPCertificationList.TSPCertification |= . + map(select(.Type == "publication")))}' > "$work/twice.json"
+curl -s -o /dev/null -X PATCH -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/twice.json" "$api/$fw/trust-list/tsp/$m_uuid"
+twice=$(certs publication)
+rec 2 | jq --arg p "$(pub 3)" '.publication = $p | .source.tool += ", again"' > "$g/gateway.json"; ucommit "The same record, its source told otherwise"
+[ "$(jq length <<<"$twice")" = 2 ] && [ "$(certs publication)" = "$(one "$(pub_of 3 2)")" ] && [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
+  && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["publish"]' >/dev/null \
+  && pass "the publication twice in the entry: not converged, written once again" || fail "a publication twice: $twice, then $(certs publication), $(last_receipt | jq -c .measurements)"
 git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.previous.json"; ucommit "The gateway's rollout converged"
 [ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && [ "$(certs image-digest)" = "$(one "sha256:$(hex image-2)")" ] \
   && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["prune"]' >/dev/null \
