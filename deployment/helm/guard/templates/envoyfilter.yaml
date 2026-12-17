@@ -1,0 +1,33 @@
+{{- /*
+The guard's inbound sidecar ends each HTTP connection 30 s after it opened (ZT-52). The guard refuses
+a request whose caller certificate has expired (svid_freshness), but that refusal is an answer: the
+caller's proxy keeps the connection, and the certificate it was set up with, for as long as it stays
+open, so after SPIRE is back a caller would be refused until something closed it. Bounding the
+connection's age makes the caller's proxy set up a new one, with its current SVID, at most 30 s after
+SPIRE has renewed it. On the guard's pods only (workloadSelector), not mesh-wide.
+*/ -}}
+{{- if .Values.config.svid_freshness }}
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: ztd-guard-connection-age
+  namespace: {{ .Release.Namespace }}
+spec:
+  workloadSelector:
+    labels: {app.kubernetes.io/name: ztd-guard}
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_INBOUND
+        listener:
+          filterChain:
+            filter:
+              name: envoy.filters.network.http_connection_manager
+      patch:
+        operation: MERGE
+        value:
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            common_http_protocol_options:
+              max_connection_duration: 30s
+{{- end }}
