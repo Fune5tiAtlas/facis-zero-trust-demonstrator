@@ -485,6 +485,39 @@ func TestReportFormatSteps(t *testing.T) {
 	}
 }
 
+// ZT-31: the row's first step refuses a kind record marked as test data. The committed run on kind of
+// 17 December 2026 carries no fixture note and is read as a run; the same record with the note added
+// to its environment.json, the one change, is refused as a fixture, naming the record and the note.
+func TestReportFormatRefusesKindFixture(t *testing.T) {
+	t.Setenv("BDD_TARGET", "unit-test-not-evidence")
+	t.Setenv("BDD_RUN_ID", "TestReportFormatRefusesKindFixture")
+	t.Cleanup(func() {
+		_ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/unit-test-not-evidence/TestReportFormatRefusesKindFixture"))
+		_ = os.Remove(repoPath("bundles/bdd/evidence/bdd-zt-031/unit-test-not-evidence")) // only when nothing else is in it
+		_ = os.Remove(repoPath("bundles/bdd/evidence/bdd-zt-031"))
+	})
+	t.Setenv("BDD_ATLS_ZONE_RECORD", "")
+
+	r, err := readGatewayRecord(repoPath(reportRecordDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.fixture != "" {
+		t.Fatalf("%s carries a fixture note: %q", reportRecordDir, r.fixture)
+	}
+
+	const note = "made-up values, not a run on kind"
+	marked := mutated(t, reportRecordDir, "environment.json", "{\n  \"proof\"", "{\n  \"fixture\": \""+note+"\",\n  \"proof\"")
+	if err := reportDecides(marked); err != nil {
+		t.Fatalf("the marked copy is not otherwise the committed record: %v", err)
+	}
+	t.Setenv("BDD_ATLS_GATEWAY_RECORD", marked)
+	err = (&channelRows{}).reportFormatSetUp()
+	if err == nil || !strings.Contains(err.Error(), marked+" is a fixture ("+note+"), not a run on kind") {
+		t.Fatalf("the kind record marked as a fixture: the first step returned %v", err)
+	}
+}
+
 // stepPatterns collects the step patterns a row registers.
 type stepPatterns []string
 

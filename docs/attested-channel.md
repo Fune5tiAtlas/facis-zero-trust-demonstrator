@@ -311,7 +311,9 @@ in the cluster mode; both named, or neither, is refused, and the decision says w
   loopback or private address never is).
 - **two kind zones, a local record**, named by `BDD_ATLS_GATEWAY_RECORD`: the `--out` directory of
   `scripts/verify-atls-gateway/verify.sh --kind`, a clean passed run, target `kind-records` like
-  ZT-63 to ZT-70. The same channel facts in each direction, with the kind zones' gateway identities;
+  ZT-63 to ZT-70. A record marked as a fixture in its `environment.json` (test data; `verify.sh`
+  never writes the mark) is refused. The same channel facts in each direction, with the kind zones'
+  gateway identities;
   the revision the run was built from, a full commit and the attested gateway image's digest; and the
   measurement of each zone's gateway the run published under the gateway's identity and read back,
   with, where the run republished the measurements after its TRAIN refusals, the calls that went

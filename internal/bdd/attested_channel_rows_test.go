@@ -45,8 +45,9 @@ import (
 //	BDD_ATLS_GATEWAY_RECORD  the --out directory of scripts/verify-atls-gateway/verify.sh --kind, a
 //	                         local run on two kind zones
 //
-// Both named, or neither, is refused. The decision says which record decided it. Its steps are bound
-// only while the row is implemented (registerReportFormatRow).
+// Both named, or neither, is refused, and so is either record marked as a fixture (test data) in its
+// environment.json. The decision says which record decided it. Its steps are bound only while the
+// row is implemented (registerReportFormatRow).
 const pkgATLS = "internal/atls"
 
 var (
@@ -127,6 +128,9 @@ type gatewayRecord struct {
 	dir       string
 	calls     []string
 	decisions map[string][]connectorgateway.Event // by zone and role: "a-egress", "b-ingress", ...
+	// fixture is environment.json's fixture note, the mark of test data: verify.sh --kind never
+	// writes it, so a record that carries it is not a run on kind.
+	fixture string
 }
 
 func readGatewayRecord(dir string) (*gatewayRecord, error) {
@@ -136,7 +140,15 @@ func readGatewayRecord(dir string) (*gatewayRecord, error) {
 	if err := passedRun(dir, "verify-atls-gateway"); err != nil {
 		return nil, err
 	}
-	r := &gatewayRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}}
+	raw, err := os.ReadFile(filepath.Join(dir, "environment.json"))
+	if err != nil {
+		return nil, err
+	}
+	var env struct{ Fixture string }
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return nil, fmt.Errorf("%s/environment.json: %w", dir, err)
+	}
+	r := &gatewayRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}, fixture: env.Fixture}
 	calls, err := readLines(filepath.Join(dir, "calls.txt"))
 	if err != nil {
 		return nil, err
@@ -913,6 +925,9 @@ func (c *channelRows) reportFormatSetUp() error {
 	default:
 		if err := c.loadGateway(); err != nil {
 			return err
+		}
+		if c.gateway.fixture != "" {
+			return fmt.Errorf("%s is a fixture (%s), not a run on kind", c.gateway.dir, c.gateway.fixture)
 		}
 		c.report = append(c.report, localRecord)
 	}
