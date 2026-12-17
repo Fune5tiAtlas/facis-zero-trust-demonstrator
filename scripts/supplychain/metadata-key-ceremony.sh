@@ -73,6 +73,7 @@ if ! { mkdir -p "$out" \
   exit 1
 fi
 upper="$(printf '%s' "$source" | tr '[:lower:]' '[:upper:]')"
+[ "$source" = interim ] || echo "before the key is stored: SIGNING_RUNNER has to name a runner of our own (docs/ci-cd.md, Signing runner)"
 cat <<DONE
 created in $out:
   $source-metadata-ca.crt      commit as docs/contracts/keys/$source-metadata-ca.crt

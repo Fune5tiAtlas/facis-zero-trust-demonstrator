@@ -456,6 +456,11 @@ Two more checks come before the first credential (`scripts/supplychain/signing-t
   `METADATA_KEY_SOURCE` names another key than the interim one and the runner is GitHub's: without
   `SIGNING_RUNNER`, the client's key would be used there.
 
+That stops the key from being used on GitHub's runner, not from arriving there: GitHub hands a job its
+secrets when the job starts, before the first step. So `SIGNING_RUNNER` is set before a key of the client's
+is stored in the environment, and it stays set. It is a repository variable, which everyone who can push may
+change.
+
 The hosts are shown, not compared with a list: nobody can stop the job between the print and the login, so
 a new host is confirmed before it is given a password ([Key source](#key-source)). And the repository is
 read once, when the run starts. A variable set there afterwards is not seen, nor is one set before only the
@@ -546,8 +551,8 @@ The attestation reference metadata is signed with a key of its own, selected the
 `METADATA_KEY_SOURCE` (`scripts/supplychain/metadata-key-source.sh`, checked by
 `metadata-check-key.sh` before any image is built): `interim` and `client` name the secrets
 `METADATA_INTERIM_KEY` and `METADATA_CLIENT_KEY` of the `release` environment and the signer and CA
-certificates to be committed under `docs/contracts/keys/` by the source's key ceremony (not run yet,
-so selecting either source stops the run until it is). The key is an unencrypted ECDSA P-256 key; the
+certificates committed under `docs/contracts/keys/` by the source's key ceremony. The ceremony of
+`interim` was run on 2 December 2026; that of `client` was not, so selecting `client` stops the run. The key is an unencrypted ECDSA P-256 key; the
 check refuses any other, and a signer that does not chain to the committed CA alone or expires
 before the metadata it would sign (`scripts/supplychain/metadata-keys_test.sh` holds the selection,
 the check and the ceremony to their cases). The tools that sign are built before any step holds the
@@ -555,7 +560,8 @@ key. It has no default: unset, the run signs no metadata and the release says so
 ceremony that creates a key and what the release carries are in
 [Attestation evidence provisioning](attestation-provisioning.md#the-signing-step).
 
-Activation, per source: commit the source's public key under `docs/contracts/keys/` by pull request
+Activation, per source: for a key of the client's, set `SIGNING_RUNNER` first
+([Signing runner](#signing-runner)). Then commit the source's public key under `docs/contracts/keys/` by pull request
 (`cosign public-key --key hashivault://<key>` prints it for transit), add its secrets and its
 variables to the `release` environment, then set `SIGNING_KEY_SOURCE` there, and in the environment
 `admission-evidence`, whose pack names the key in its index. None of them may be set on the
@@ -590,6 +596,10 @@ the client's runner or key.
 | 7 | Publish the admission fixtures and the policy package, then cut a release | the release carries the manifest, the SBOMs and their signatures, and its `did.json` carries the client's key. Do not serve that document yet: it names one key only, and the images still running were signed with the other |
 | 8 | Publish the TSA bundle again, from a commit that has not published one: a revision is refused a second time, also when its first run failed between the upload and the signature. Then change `trustRoot` and the bundle's reference in one pull request, because the TSA trusts one key only. The chart gate compares the default with the interim key, so it changes in that pull request too | the TSA loads the new bundle |
 | 9 | Once every workload runs an image of that release, serve its `did.json` ([Trust anchor](#trust-anchor-didweb)), take the interim public key out of the zones. Change the default `TRUST_KEY` of `scripts/argocd/install.sh` too, or its next run gives the puller the interim key again | `check.sh` passes with the client's key, and an image signed with the interim key is refused |
+
+The client's metadata key follows the same order: `SIGNING_RUNNER`, then the certificates of its ceremony and
+the secret `METADATA_CLIENT_KEY`, and `METADATA_KEY_SOURCE` last
+([the signing step](attestation-provisioning.md#the-signing-step)).
 
 Keep the public half, `docs/contracts/keys/interim-cosign.pub`: the releases it signed are still verified
 against it.

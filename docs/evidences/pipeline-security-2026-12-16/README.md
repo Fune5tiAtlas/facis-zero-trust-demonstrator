@@ -49,10 +49,11 @@ environment `release` admits such a tag, so the run it starts reaches the job th
 key. The same holds for a branch `candidate/*` or `fixtures/*`: the environment admits both, no rule
 says who may push them, and the environment has no reviewer. A run uses the workflow files of its own
 branch, so whoever pushes one also decides what the job does with the key. Reaching that job should be
-left to the release maintainers, and today it is not. Of the key upstream, one run is all that is known: on
-14 December the job that needed it stopped with `COSIGN_INTERIM_KEY is not set in the release environment`.
-What that environment holds now was not readable, and the list below, of the release repository, does not
-say. The rules have to be there before the client's key is.
+left to the release maintainers, and today it is not. Upstream, the last run
+that needed the key, `policy-publish.yml` on 14 December (run 49257427897), stopped with `COSIGN_INTERIM_KEY
+is not set in the release environment`. That is as far as this reading goes: what the environment holds now
+was not readable, and the list below is of the release repository and says nothing about upstream. The
+rules have to be there before the client's key is.
 
 In the release repository the signing key is in the environment `release`, but the users and passwords of
 the registries' robot accounts (`HARBOR_PUSH_*`, `HARBOR_READ_*`, `POLICY_REGISTRY_*`) are secrets of the

@@ -74,7 +74,7 @@ main() {
     # The name may have been taken since. GitHub creates a ref only if it is absent, so its answer, and
     # nothing before it, makes the branch this run's to delete.
     if ! gh api -X POST "repos/$repo/git/refs" -f ref="refs/heads/$ref" -f sha="$GITHUB_SHA" >/dev/null; then
-      echo "::error::GitHub did not confirm that this run created $ref - if the branch is there, it is left alone" >&2
+      echo "::error::GitHub did not confirm that this run created $ref, so it is not deleted - if the branch is there and no other run made it, delete it by hand" >&2
       exit 1
     fi
     OWNED_REPO=$repo OWNED_REF=$ref

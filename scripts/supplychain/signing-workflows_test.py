@@ -161,8 +161,8 @@ BREAKS = {
     "the target step may fail": lambda f: step(f, "release", "candidate", JOB).update({"continue-on-error": True}),
     "the target step comes after the credentials": lambda f: job(f, "policy-publish", "publish")["steps"].append(
         job(f, "policy-publish", "publish")["steps"].pop(find(job(f, "policy-publish", "publish"), JOB)[0][0])),
-    "the source of the metadata key does not reach the check": lambda f: step(f, "release", "candidate", JOB)["env"].pop(
-        "METADATA_KEY_SOURCE"),
+    "the source of the metadata key is not looked at": lambda f: step(f, "release", "candidate", JOB).update(
+        run="unset METADATA_KEY_SOURCE\nscripts/supplychain/" + JOB),
     "a host is no longer shown": lambda f: step(f, "release", "release", JOB)["env"].pop("CHART_REGISTRY"),
     "the repository check does nothing": lambda f: step(f, "sbom", "signing-runner", REPOSITORY).update(run="true # " + REPOSITORY),
     "the repository check may fail": lambda f: step(f, "release", "signing-runner", REPOSITORY).update({"continue-on-error": True}),
@@ -185,7 +185,8 @@ BREAKS = {
 
 def main():
     flows = {p.name: yaml.safe_load(p.read_text(encoding="utf-8")) for p in (ROOT / ".github/workflows").glob("*.yml")}
-    failures = problems(flows)
+    today = problems(flows)
+    failures = list(today)
     for line in failures:
         print("FAIL ", line)
     if not failures:
@@ -193,7 +194,7 @@ def main():
     for name, change in BREAKS.items():
         broken = copy.deepcopy(flows)
         change(broken)
-        if len(problems(broken)) > len(failures):
+        if set(problems(broken)) - set(today):
             print(f"ok    found when {name}")
         else:
             failures.append(name)
