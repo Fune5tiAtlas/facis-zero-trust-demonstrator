@@ -21,20 +21,36 @@ function githubRequest(token, api = 'https://api.github.com') {
   };
 }
 
+// Every item of a paged GitHub list. Fails closed past 10 pages rather than decide on a part.
+async function listAll(request, path) {
+  const items = [];
+  for (let page = 1; page <= 10; page++) {
+    const batch = await request('GET', `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`);
+    items.push(...batch);
+    if (batch.length < 100) return items;
+  }
+  throw Error('CFG-HISTORY-TOO-LONG');
+}
+
 // The effective decision of each reviewer other than the author is their latest approval or
-// change request. It counts when at least one approves the head commit, nobody's latest decision
-// requests changes, and, for a merged PR, the approval was given before the merge.
-function approved(pr, reviews) {
-  if (reviews.length >= 100) return false;   // ponytail: one page; fail closed rather than miss a later decision
+// change request. It counts when at least one approves the head commit and nobody's latest decision
+// requests changes. For a merged PR only reviews submitted before the merge count, and a review
+// dismissed at or after the merge fails closed: its state at the merge is no longer known.
+function approved(pr, reviews, events = []) {
+  const merged = pr.merged_at;
+  const dismissedAt = new Map(events.filter(e => e.event === 'review_dismissed')
+    .map(e => [e.dismissed_review?.review_id, e.created_at]));
   const latest = new Map();
   for (const r of reviews) {
-    if (pr.merged_at && !(r.submitted_at && r.submitted_at < pr.merged_at)) continue;   // the decision at merge time
-    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) || !r.user?.login || r.user.login === pr.user.login) continue;
+    if (!r.user?.login || r.user.login === pr.user.login) continue;
+    if (merged && !(r.submitted_at && r.submitted_at < merged)) continue;   // the decision at merge time
+    if (merged && r.state === 'DISMISSED' && !(dismissedAt.get(r.id) < merged)) return false;
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue;
     latest.set(r.user.login, r);   // GitHub lists reviews oldest first
   }
   const decisions = [...latest.values()];
-  return !decisions.some(r => r.state === 'CHANGES_REQUESTED') && decisions.some(r => r.state === 'APPROVED' &&
-    r.commit_id === pr.head.sha && (!pr.merged_at || (r.submitted_at && r.submitted_at < pr.merged_at)));
+  return !decisions.some(r => r.state === 'CHANGES_REQUESTED') &&
+    decisions.some(r => r.state === 'APPROVED' && r.commit_id === pr.head.sha);
 }
 
 // kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
@@ -57,8 +73,12 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
   // The file holds the declared configuration; the TRAIN entry identity stays with the selection.
   function declared(change, value) {
     if (change.kind === 'trust-zone') {
+      // The selection is a consumer setting, not a TRAIN entry (docs/governed-config.md): an entry
+      // identity is optional, but never half of one.
+      const baseline = {kind:'trust-zone', target:value.zone, payload:{zone:value.zone}};
+      if (value.framework === undefined && value.uuid === undefined) return {baseline};
       if (typeof value.framework !== 'string' || typeof value.uuid !== 'string') throw Error('CFG-TRAIN-MAPPING-MISSING');
-      return {baseline:{kind:'trust-zone', target:value.zone, payload:{zone:value.zone}}, framework:value.framework, uuid:value.uuid};
+      return {baseline, framework:value.framework, uuid:value.uuid};
     }
     return {baseline:{kind:'policy-ref', target:change.target, payload:{bundle:value.bundle, revision:value.revision}}};
   }
@@ -92,7 +112,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
         const {blob, value} = await file(change, context.baseRevision);
         if (JSON.stringify(declared(change, value).baseline) !== JSON.stringify(context.baseline)) throw Error('CFG-BASELINE-CHANGED');
         const next = change.kind === 'trust-zone' ?
-          {zone:change.payload.zone, framework:context.framework, uuid:context.uuid} : change.payload;
+          {zone:change.payload.zone, ...(context.framework ? {framework:context.framework, uuid:context.uuid} : {})} : change.payload;
         await r('PUT', `/contents/${path(change)}`, {branch, sha:blob,
           message:`Set ${change.kind} ${change.target} for change ${id}`,
           content:Buffer.from(JSON.stringify(next, null, 2) + '\n').toString('base64')});
@@ -120,7 +140,9 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       const out = {change_id:id, pr_url:pr.html_url};
       if (pr.state === 'open') return {...out, status:'review'};
       if (!pr.merged_at) return {...out, status:'rejected'};
-      if (!approved(pr, await r('GET', `/pulls/${pr.number}/reviews?per_page=100`))) throw Error('CFG-MERGED-WITHOUT-APPROVAL');
+      if (!approved(pr, await listAll(r, `/pulls/${pr.number}/reviews`), await listAll(r, `/issues/${pr.number}/events`))) {
+        throw Error('CFG-MERGED-WITHOUT-APPROVAL');
+      }
       const receipt = await receipts(id);
       if (!receipt || receipt.change_id !== id || receipt.revision !== pr.merge_commit_sha) return {...out, status:'merged'};
       return {...out, status:'published', receipt};
@@ -135,4 +157,4 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
   };
 }
 
-module.exports = {createGovernedPublisher, githubRequest, approved, REPO, PREFIX, FILES};
+module.exports = {createGovernedPublisher, githubRequest, approved, listAll, REPO, PREFIX, FILES};

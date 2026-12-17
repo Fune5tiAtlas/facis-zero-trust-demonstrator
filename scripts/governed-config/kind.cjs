@@ -1,14 +1,29 @@
 'use strict';
 // The local demonstrator side of the IF-06 publisher: what the adapter reads from the running kind
 // cluster (registry, receipts, effective state) and what the reconciler writes to it. Local proof
-// only; the cluster is the one scripts/verify-tsa-policy/verify.sh leaves with KEEP=1.
+// only. policy-ref guard-b: the cluster scripts/verify-tsa-policy/verify.sh leaves with KEEP=1.
+// trust-zone: zone A's attested gateway on the clusters scripts/verify-atls-gateway/verify.sh --kind
+// leaves with KEEP=1 (scripts/governed-config/zone.sh, ATLS_DIR); KUBECONFIG is then zone A's.
 const {execFileSync} = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const env = (k, d) => process.env[k] || d;
 const TSA_NS = env('TSA_NAMESPACE', 'ztd-tsa'), GUARD_NS = env('GUARD_NAMESPACE', 'ztd-guard');
 const RECEIPTS = {ns:env('RECEIPT_NAMESPACE', 'ztd-config'), name:'ztd-config-receipts'};
 const HOST_REGISTRY = env('HOST_REGISTRY', 'http://127.0.0.1:5032');           // the registry, as the host reaches it
 const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'claude-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
+const ZONE_SH = path.join(__dirname, 'zone.sh');
+const zone = (...args) => execFileSync('bash', [ZONE_SH, ...args], {encoding:'utf8', timeout:600000, stdio:['pipe', 'pipe', 'pipe']});
+// Every trust-zone observation is kept for the evidence (OBSERVATIONS, a JSON-lines file).
+const keep = o => { if (process.env.OBSERVATIONS) fs.appendFileSync(process.env.OBSERVATIONS, JSON.stringify(o) + '\n'); };
+// The zone the running gateway resolved under: the pointer of the TCR lookup the probe caused, which
+// must be the one pointer the running egress is configured with.
+function observedZone(o) {
+  const [p] = o.lookup_pointers ?? [];
+  const one = JSON.stringify(o.configured_pointers) === JSON.stringify([p]) && JSON.stringify(o.lookup_pointers) === JSON.stringify([p]);
+  return one && ['zone-a', 'zone-b'].includes(p) ? p : null;
+}
 const kubectl = (...args) => execFileSync('kubectl', args, {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
 
 // The request the guard sends for an entitled summary call (verify-tsa-policy's probe).
@@ -62,7 +77,17 @@ module.exports = {
       const d = decide(), a = activated();
       return {payload:{bundle:a?.bundle ?? null, revision:d.bundle_revision ?? null}};
     }
+    if (kind === 'trust-zone') {
+      const o = JSON.parse(zone('probe'));
+      keep({kind, ...o, observed_zone:observedZone(o)});
+      return {payload:{zone:observedZone(o)}};
+    }
     throw Error('CFG-NO-CONSUMER');   // no running consumer of this setting in the local cluster
+  },
+  // CONSUMERS: the kinds this cluster runs a consumer for (policy-ref: guard-b's TSA; trust-zone: zone A's gateway).
+  consumers:env('CONSUMERS', 'policy-ref').split(','),
+  supports(kind, target) {
+    return module.exports.consumers.includes(kind) && (kind === 'trust-zone' || (kind === 'policy-ref' && target === 'guard-b'));
   },
   apply(kind, target, value) {
     if (kind === 'policy-ref' && target === 'guard-b') {
@@ -70,6 +95,8 @@ module.exports = {
         '--set', `bundle.ref=${value.bundle}`, '--set', `bundle.revision=${value.revision}`], {stdio:'pipe', timeout:60000});
       return;
     }
+    if (kind === 'trust-zone' && ['zone-a', 'zone-b'].includes(value.zone)) { zone('apply', value.zone); return; }
     throw Error('CFG-NO-CONSUMER');
-  }
+  },
+  observedZone
 };

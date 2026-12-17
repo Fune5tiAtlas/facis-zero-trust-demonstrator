@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const {sources} = require('./auth-fixture.cjs');
-const {createGovernedPublisher, approved, REPO, PREFIX} = require('../../flows/demonstrator/governed-publisher.cjs');
+const {createGovernedPublisher, approved, listAll, REPO, PREFIX} = require('../../flows/demonstrator/governed-publisher.cjs');
 const validate = new Function('nodeUrl','crypto','https','node','context','global','Buffer',
   sources.standalone + '\nreturn validateConfigChange;')(
   require('node:url'),crypto,{}, {status(){}}, {}, {set(){}}, Buffer);
@@ -17,7 +17,7 @@ const ident = {framework:'facis-ztd.local', uuid:'5b0e3f0c-6c1e-4a52-9a43-1f1f4b
 // Minimal GitHub: refs, commits with whole-tree file maps, pulls, reviews.
 function fakeGitHub() {
   const hash = x => crypto.createHash('sha1').update(JSON.stringify(x)).digest('hex');
-  const commits = new Map(), refs = new Map(), pulls = [], reviews = new Map(), calls = [];
+  const commits = new Map(), refs = new Map(), pulls = [], reviews = new Map(), events = new Map(), calls = [];
   const commit = (parent, files, message) => {
     const s = hash({parent, files, message, n:commits.size});
     commits.set(s, {parents:parent ? [{sha:parent}] : [], files, message});
@@ -27,7 +27,7 @@ function fakeGitHub() {
   refs.set(BASE, commit(null, {[ZONE_FILE]:enc({zone:'zone-a', ...ident}),
     [POLICY_FILE]:enc({bundle:'registry.local/tsa-bundles@sha256:' + '1'.repeat(64), revision:'v1'})}, 'init'));
   const fail = status => { throw Object.assign(Error('gh ' + status), {status}); };
-  const gh = {commits, refs, pulls, reviews, calls, commit, enc,
+  const gh = {commits, refs, pulls, reviews, events, calls, commit, enc,
     merge(pr, by = 'Fune5tiAtlas') {
       const c = commits.get(pr.head.sha);
       const m = commit(refs.get(BASE), c.files, 'Merge ' + pr.head.ref);
@@ -70,6 +70,7 @@ function fakeGitHub() {
         return pr;
       }
       if (method === 'GET' && (m = p.match(/^\/pulls\/(\d+)\/reviews(?:\?.*)?$/))) return reviews.get(Number(m[1])) || [];
+      if (method === 'GET' && (m = p.match(/^\/issues\/(\d+)\/events(?:\?.*)?$/))) return events.get(Number(m[1])) || [];
       throw Error('unexpected ' + method + ' ' + path);
     }
   };
@@ -254,4 +255,40 @@ test('a closed unmerged PR is a rejection; approvals count only on the merged he
   assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'b'.repeat(40), user:{login:'x'}}]), false);
   assert.equal(approved(pr0, [{state:'COMMENTED', commit_id:'a'.repeat(40), user:{login:'x'}}]), false);
   assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}}]), true);
+});
+
+test('a review dismissed after the merge fails closed; one dismissed before it does not count', () => {
+  const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}, merged_at:'2026-12-17T10:00:00Z'};
+  const ok = {id:1, state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}, submitted_at:'2026-12-17T09:00:00Z'};
+  const blocked = {id:2, state:'DISMISSED', commit_id:'a'.repeat(40), user:{login:'y'}, submitted_at:'2026-12-17T09:10:00Z'};
+  const at = t => [{event:'review_dismissed', created_at:t, dismissed_review:{review_id:2}}];
+  assert.equal(approved(pr0, [ok, blocked], at('2026-12-17T11:00:00Z')), false);
+  assert.equal(approved(pr0, [ok, blocked], []), false);
+  assert.equal(approved(pr0, [ok, blocked], at('2026-12-17T09:30:00Z')), true);
+});
+
+test('a trust-zone selection without a TRAIN entry identity verifies; half an identity is refused', async () => {
+  const s = setup();
+  s.gh.refs.set(BASE, s.gh.commit(s.gh.refs.get(BASE), {...s.gh.commits.get(s.gh.refs.get(BASE)).files,
+    [ZONE_FILE]:s.gh.enc({zone:'zone-a'})}, 'selection only'));
+  s.publisher.readBack = async c => ({effective:{kind:'trust-zone', target:s.running.zone, payload:{zone:s.running.zone}}});
+  const f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  assert.equal(sub.data.progress, 'review');
+  const p = pr(s, sub);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[ZONE_FILE]), {zone:'zone-b'});
+  approve(s, p); s.gh.merge(p);
+  s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha});
+  s.running.zone = 'zone-b';
+  assert.equal((await status(f, sub)).data.progress, 'verified');
+  s.gh.refs.set(BASE, s.gh.commit(s.gh.refs.get(BASE), {...s.gh.commits.get(s.gh.refs.get(BASE)).files,
+    [ZONE_FILE]:s.gh.enc({zone:'zone-b', framework:'facis-ztd.local'})}, 'half an identity'));
+  await assert.rejects(s.publisher.validate(zone('zone-a')), /CFG-TRAIN-MAPPING-MISSING/);
+});
+
+test('listAll reads every page and refuses an unbounded history', async () => {
+  const pages = n => async (m, p) => { const page = Number(new URLSearchParams(p.split('?')[1]).get('page'));
+    return Array.from({length:page < n ? 100 : 7}, (_, i) => page * 1000 + i); };
+  assert.equal((await listAll(pages(3), '/pulls/1/reviews')).length, 207);
+  await assert.rejects(listAll(pages(99), '/x?state=all'), /CFG-HISTORY-TOO-LONG/);
 });

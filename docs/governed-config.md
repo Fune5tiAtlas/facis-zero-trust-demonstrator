@@ -117,18 +117,27 @@ branch name makes a retry after a lost acknowledgement find the same PR.
 | Kind | Target | File on the config branch | Running consumer |
 | --- | --- | --- | --- |
 | `policy-ref` | `guard-b` | `demonstrator/config/policy-guard-b.json`, `{bundle,revision}` | the `tsa-policy` release's `bundle.ref` and `bundle.revision` ([Activating, governed by Git](tsa-policy.md#activating-governed-by-git)) |
-| `trust-zone` | `zone-a`, `zone-b` | `demonstrator/config/trust-zone.json`, `{zone,framework,uuid}` | none yet in the local cluster: the adapter refuses read-back (`CFG-NO-CONSUMER`) |
+| `trust-zone` | `zone-a`, `zone-b` | `demonstrator/config/trust-zone.json`, `{zone}` | zone A's attested gateway: `train.pointers` is `[<zone>]`, the trust-scheme pointer its TRAIN check resolves every peer under ([TRAIN resolution](train-resolve.md#the-lookup-key-and-pointer)) |
 
 `bundle` is a digest reference; validation requires the registry tag
-`revision` to resolve to that digest. The adapter never merges.
+`revision` to resolve to that digest. The selection is a consumer setting, not
+a TRAIN entry, so its file carries no entry identity; one given must be
+complete (`framework` and `uuid`). Validation also requires the declared
+value to be what the consumer is running. The adapter never merges.
 `scripts/governed-config/reconcile.mjs`, run with deployment authority,
 merges an open PR only after an approval by someone other than its author on
-its head commit, and only when the head is one commit on the current config
-branch head; otherwise it closes the PR. It applies each approved merge at its
-merge commit and then writes the receipt `{change_id,revision}` to the
-`ztd-config-receipts` ConfigMap. `status` reports `published` only for that
-receipt and merge commit. `readBack` takes the guard's policy decision and the
-TSA sidecar's last activated bundle from the running services.
+its head commit, with no change request outstanding, and only when the head is
+one commit on the current config branch head. The merge fast-forwards the
+config branch to that head without force, so GitHub refuses it if the branch
+moved after the check; the PR is then closed. Each approved merge without a
+receipt is applied, oldest first, and then the receipt `{change_id,revision}`
+is written to the `ztd-config-receipts` ConfigMap. `status` reports
+`published` only for that receipt and the merged head, and only when every
+review decision counted was given before the merge. `readBack` asks the
+running consumer: for the policy, the guard's decision and the TSA sidecar's
+last activated bundle; for the zone, one call through zone A's gateway, the
+pointer the resolver was asked under and the gateway's decision
+(`scripts/governed-config/zone.sh probe`).
 `scripts/governed-config/command.cjs` runs one command through the workflow
 with this adapter and the durable journal.
 
