@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const gatekeeperPolicyRecordDir = "docs/evidences/gatekeeper-tsa-policy-kind-2026-12-17"
@@ -198,7 +199,33 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 				r.unconfirmed.Status.ByPod[i].ObservedGeneration = r.unconfirmed.Metadata.Generation
 			}
 		},
-		"the unconfirmed policy left in force": func(r *gatekeeperPolicyRecord) { r.givenBack.Spec = r.templates["v1"].Spec },
+		"the unconfirmed policy left in force":                 func(r *gatekeeperPolicyRecord) { r.givenBack.Spec = r.templates["v1"].Spec },
+		"the unconfirmed policy left in force without the TSA": func(r *gatekeeperPolicyRecord) { r.withoutTSA = r.unconfirmed },
+		"the confirmed policy back without the TSA, and no report of it": func(r *gatekeeperPolicyRecord) {
+			for i := range r.withoutTSA.Status.ByPod {
+				r.withoutTSA.Status.ByPod[i].ObservedGeneration--
+			}
+		},
+		"the confirmed policy put back by hand": func(r *gatekeeperPolicyRecord) {
+			for i := range r.withoutTSA.Metadata.ManagedFields {
+				r.withoutTSA.Metadata.ManagedFields[i].Manager = "kubectl-edit"
+			}
+		},
+		"the confirmed policy back only with the TSA": func(r *gatekeeperPolicyRecord) { r.withoutTSA = r.givenBack },
+		"a loader started anew that could ask the TSA": func(r *gatekeeperPolicyRecord) {
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not loaded" && e.Reason == unanswered })
+			for ; r.loader[i].Msg == "policy not loaded" && r.loader[i].Reason == unanswered; i++ {
+				r.loader[i].Reason = "revision v5 was not confirmed in force"
+			}
+		},
+		"the confirmed policy back two minutes after the loader found it": func(r *gatekeeperPolicyRecord) {
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
+			r.loader[i].Time = r.loader[i].Time.Add(-2 * time.Minute)
+		},
+		"the confirmed policy back before the loader found it": func(r *gatekeeperPolicyRecord) {
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
+			r.loader[i].Time = r.loader[i].Time.Add(time.Minute)
+		},
 		"the unconfirmed policy never written": func(r *gatekeeperPolicyRecord) {
 			r.givenBack = r.templates["v2"]
 		},

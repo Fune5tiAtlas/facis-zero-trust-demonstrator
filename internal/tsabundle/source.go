@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
+	"strings"
 )
 
 // Source is the active policy as the TSA holds it: what an enforcement point that runs Rego itself
@@ -22,6 +24,20 @@ type Source struct {
 // SourcePath is the sidecar's path of the active policy's source.
 func (c Coordinates) SourcePath() string {
 	return "/policy/" + c.Repository + "/" + c.Group + "/" + c.Name + "/" + c.Version + "/source"
+}
+
+// SourceCoordinates are the coordinates a source URL of the sidecar names (SourcePath).
+func SourceCoordinates(source string) (Coordinates, error) {
+	u, err := url.Parse(source)
+	if err != nil {
+		return Coordinates{}, errors.New("the source URL cannot be read")
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 6 || parts[0] != "policy" || parts[5] != "source" {
+		return Coordinates{}, errors.New("the source URL is not a policy's source path")
+	}
+	c := Coordinates{Repository: parts[1], Group: parts[2], Name: parts[3], Version: parts[4]}
+	return c, c.Validate()
 }
 
 // Source reads the active revision's Rego and data from the TSA. They are handed out only if they are

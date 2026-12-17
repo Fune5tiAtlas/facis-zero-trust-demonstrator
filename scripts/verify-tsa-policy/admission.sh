@@ -10,7 +10,8 @@
 #   4. a bundle signed by another key is loaded by neither; with the TSA gone Gatekeeper keeps
 #      enforcing v2 and the loader says it is no longer current; a bundle Gatekeeper took as a
 #      candidate and does not confirm in force is taken back for v2, also when the loader is stopped
-#      while it waits and another one has to do it; a bundle the TSA accepts and
+#      while it waits and another one has to do it, and that one is started with the TSA gone: it puts
+#      v2 back from what the cluster holds, before the TSA is there again; a bundle the TSA accepts and
 #      Gatekeeper refuses stays a candidate, and v2 is in force all the while, also for a loader and
 #      for webhook pods started meanwhile;
 #   5. v1 declared again is loaded again, and a constraint changed by hand is put back, whether a field
@@ -320,7 +321,7 @@ if ready True && [ "$(enforced)" = v2 ]; then pass "tsa-gone: the TSA back, the 
 
 # v5 passes as a candidate, and then no Gatekeeper pod can report the template in force with it: the API
 # server refuses their reports on that change of the template, and on the one after next, which is v5
-# written once more by the loader started after the first was stopped half way.
+# written once more, when the TSA is back, by the loader started after the first was stopped half way.
 read -r uid generation < <(kubectl get constrainttemplate "$kind" -o json | jq -r '"\(.metadata.uid) \(.metadata.generation)"')
 jq -n --arg uid "$uid" --argjson first $((generation + 1)) --argjson second $((generation + 3)) '{apiVersion: "v1", kind: "List", items: [
   {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy", metadata: {name: "no-report"}, spec: {failurePolicy: "Fail",
@@ -339,13 +340,54 @@ sleep 2
 kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-unconfirmed.json"
 first=$(loader_log)
 keep_loader_log
-kubectl -n "$tsa_ns" delete pod -l app.kubernetes.io/name=tsa-policy-gatekeeper --wait=true >/dev/null
-if [ "$(enforced)" = v5 ] && jq -e --argjson was "$generation" '.metadata.generation as $g | $g == $was + 1 and ([.status.byPod[]? | select(.observedGeneration == $g)] == [])
+# The loader is stopped while it waits, and none takes its place yet.
+running() { kubectl -n "$tsa_ns" get pod -l "app.kubernetes.io/name=$1" -o name 2>/dev/null; }
+gone() { for _ in $(seq 1 180); do [ -z "$(running "$1")" ] && return 0; sleep 1; done; return 1; }
+kubectl -n "$tsa_ns" scale deploy/tsa-policy-gatekeeper --replicas=0 >/dev/null
+if gone tsa-policy-gatekeeper && [ "$(enforced)" = v5 ] && jq -e --argjson was "$generation" '.metadata.generation as $g | $g == $was + 1 and ([.status.byPod[]? | select(.observedGeneration == $g)] == [])
     and (.metadata.annotations["ztd.facis.io/tsa-confirmed"] | fromjson | .Revision) == "v2"' "$out/template-unconfirmed.json" >/dev/null \
   && jq -es 'map(select(.revision == "v5")) == []' <<<"$first" >/dev/null; then pass "stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, the template names v2 as the last one confirmed, and the loader is stopped"; else fail "stopped-half-way: Gatekeeper on $(enforced), $(jq -c '[.metadata.generation, .status.byPod]' "$out/template-unconfirmed.json"), the loader said $(tail -2 <<<"$first")"; fi
-unreported="no report by Gatekeeper's webhook pods in time"
-# Until the new pod runs there is no log to read.
+
+# The TSA goes as well, and only then is a loader started. It cannot ask which policy is active; the one
+# Gatekeeper last confirmed is on the cluster, and the loader puts that one back.
+keep_sidecar_log
+kubectl -n "$tsa_ns" scale deploy/tsa-policy-engine --replicas=0 >/dev/null
+gone tsa-policy-engine || true
+left=$(kubectl get constrainttemplate "$kind" -o json | jq -c '[.metadata.annotations["ztd.facis.io/tsa-revision"], .metadata.generation]')
+kubectl -n "$tsa_ns" scale deploy/tsa-policy-gatekeeper --replicas=1 >/dev/null
+# back: the template is v2's again, one change after v5, and both webhook pods report that change.
+back() {
+  jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.metadata.generation as $g | $g == $was + 2 and .spec == $v2[0].spec
+    and .metadata.annotations["ztd.facis.io/tsa-revision"] == "v2"
+    and ([.status.byPod[]? | select(.operations | index("webhook")) | select(.observedGeneration == $g)] | length > 1)' "$out/template-without-tsa.json" >/dev/null
+}
 for _ in $(seq 1 120); do
+  kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-without-tsa.json"
+  # The loader says why it loaded nothing only once Gatekeeper has reported to it.
+  back && [ -n "$({ loader_log || true; } | jq -rs 'map(select(.msg == "policy not loaded")) | first | .reason // empty')" ] && break
+  sleep 1
+done
+# What the new loader said: the policy it found, why it loaded none, and how long after it found the
+# policy the template was last changed by it (the API server keeps that time by the second).
+said=$({ loader_log || true; } | jq -cs --slurpfile now "$out/template-without-tsa.json" '
+  def at: sub("\\.[0-9]+"; "") | fromdateiso8601;
+  (map(select(.msg == "last confirmed policy found")) | first) as $found
+  | {found: (if any(.[]; .msg == "policy loaded") then "loaded one itself" else $found.revision end),
+     unanswered: (map(select(.msg == "policy not loaded")) | first | .reason),
+     took: (([$now[0].metadata.managedFields[] | select(.manager == "tsa-policy-loader") | .time | at] | max) - ($found.time | at))}' 2>/dev/null || echo '{}')
+unanswered="the TSA policy service did not answer"
+if [ "$left" = "[\"v5\",$((generation + 1))]" ] && [ -z "$(running tsa-policy-engine)" ] && ready False \
+  && jq -e --arg unanswered "$unanswered" '.found == "v2" and .unanswered == $unanswered and .took >= 0 and .took <= 60' <<<"$said" >/dev/null \
+  && back; then pass "restarted-without-tsa: with no TSA pod, the loader started anew found v2 as the last one confirmed and put it back, as both webhook pods report; it could not ask the TSA ($unanswered) and is not ready; $(jq -r .took <<<"$said") s after it found the policy"; else fail "restarted-without-tsa: before the start $left, the loader said $said, Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-without-tsa.json"), TSA pods '$(running tsa-policy-engine)'"; fi
+attempt restarted-without-tsa may-run-as-root deny v2 none
+attempt restarted-without-tsa compliant allow v2 none
+attempt restarted-without-tsa privileged deny v2 none
+
+# The TSA back with v5 active: the same loader tries it, and Gatekeeper does not confirm it this time either.
+kubectl -n "$tsa_ns" scale deploy/tsa-policy-engine --replicas=1 >/dev/null
+kubectl -n "$tsa_ns" rollout status deploy/tsa-policy-engine --timeout=300s >/dev/null
+unreported="no report by Gatekeeper's webhook pods in time"
+for _ in $(seq 1 180); do
   reason=$({ loader_log || true; } | jq -r 'select(.msg == "policy not confirmed in force" and .revision == "v5") | .reason' | head -1)
   [ -z "$reason" ] || break
   sleep 2
@@ -354,7 +396,7 @@ for _ in $(seq 1 30); do [ "$(enforced)" = v2 ] && break; sleep 1; done
 sleep 5
 kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-given-back.json"
 found=$({ loader_log || true; } | jq -rs 'if any(.msg == "policy loaded") then "loaded one itself" else (map(select(.msg == "last confirmed policy found")) | first | .revision) end')
-if [ "$reason" = "$unreported" ] && [ "$found" = v2 ] && ready False && jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.spec == $v2[0].spec and .metadata.generation == $was + 4' "$out/template-given-back.json" >/dev/null; then pass "not-confirmed: the loader started anew found v2 as the last one confirmed, v5 was not confirmed to it either ($reason), and v2 is in force again; the loader is not ready"; else fail "not-confirmed: reason '$reason', last confirmed found '$found', Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-given-back.json")"; fi
+if [ "$reason" = "$unreported" ] && [ "$found" = v2 ] && ready False && jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.spec == $v2[0].spec and .metadata.generation == $was + 4' "$out/template-given-back.json" >/dev/null; then pass "not-confirmed: the TSA back with v5, it was not confirmed to the loader started anew either ($reason), and v2 is in force again; the loader is not ready"; else fail "not-confirmed: reason '$reason', last confirmed found '$found', Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-given-back.json")"; fi
 attempt not-confirmed may-run-as-root deny v2 other:v5
 attempt not-confirmed compliant allow v2 v5
 attempt not-confirmed privileged deny v2 v5

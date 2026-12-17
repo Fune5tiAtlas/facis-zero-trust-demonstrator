@@ -420,9 +420,13 @@ func TestLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 
 // A loader stopped while Gatekeeper had not confirmed the next policy leaves that one in force. The loader
 // after it finds the last confirmed one on the cluster, and gives it back.
-func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
-	ctx, r := context.Background(), newRig(t)
-	anew := func() *Loader {
+// stoppedHalfWay is a cluster on which v2 was confirmed and v3, written over it, was not: the loader that wrote
+// it was stopped while it waited. anew is a loader started after it, and givenBack fails unless v2 is in force again.
+func stoppedHalfWay(t *testing.T) (r *rig, anew func() *Loader, givenBack func(when string)) {
+	t.Helper()
+	ctx := context.Background()
+	r = newRig(t)
+	anew = func() *Loader {
 		l := r.Loader
 		return &Loader{Source: l.Source, HTTP: l.HTTP, API: l.API, Constraint: l.Constraint, Webhooks: l.Webhooks, Log: l.Log}
 	}
@@ -433,7 +437,7 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 		}
 	}
 	confirmed, _ := json.Marshal(r.c.template()["spec"])
-	givenBack := func(when string) {
+	givenBack = func(when string) {
 		t.Helper()
 		if now, _ := json.Marshal(r.c.template()["spec"]); string(now) != string(confirmed) || revision(r.c.template()) != "v2" {
 			t.Fatalf("%s the template in force is of %q, not of the last one confirmed", when, revision(r.c.template()))
@@ -453,6 +457,57 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 	if err := <-done; err == nil || revision(r.c.template()) != "v3" {
 		t.Fatalf("the loader was not stopped half way: %v, template of %q", err, revision(r.c.template()))
 	}
+	return r, anew, givenBack
+}
+
+// A loader started with a policy in force that nobody confirmed, and without the TSA, cannot ask what is active:
+// it still puts the last confirmed policy back, which the cluster holds, and is not ready.
+func TestANewLoaderWithoutTheTSAGivesBackTheLastConfirmedPolicy(t *testing.T) {
+	ctx := context.Background()
+	for name, gone := range map[string]func(*rig){
+		"no answer":                  func(r *rig) { r.source = nil },
+		"an answer without a policy": func(r *rig) { r.source = &tsabundle.Source{Coordinates: coords.At("v9"), Bundle: "x"} },
+		"another policy's": func(r *rig) {
+			other := *policy(t, "v3", "\n# v3\n")
+			other.Name = "other"
+			r.source = &other
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, anew, givenBack := stoppedHalfWay(t)
+			active := r.source
+			gone(r)
+			l := anew()
+			if err := l.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the TSA policy service") || l.Loaded() != "" {
+				t.Fatalf("a new loader without the TSA: %v, loaded %q", err, l.Loaded())
+			}
+			givenBack("after a new loader without the TSA")
+			// A change by hand is taken back all the same.
+			r.c.byHand(constraintPath, object{"enforcementAction": "dryrun"})
+			if err := l.Sync(ctx); err == nil || r.c.object(constraintPath)["spec"].(object)["enforcementAction"] != "deny" {
+				t.Fatalf("a change by hand without the TSA: %v", err)
+			}
+			givenBack("at the next poll without the TSA")
+			// The TSA back, and Gatekeeper reporting: the policy that was never confirmed is loaded.
+			r.source, r.c.silent = active, ""
+			if err := l.Sync(ctx); err != nil || l.Loaded() != "v3" || revision(r.c.template()) != "v3" {
+				t.Fatalf("the TSA back: %v, loaded %q", err, l.Loaded())
+			}
+		})
+	}
+	// With no record of a confirmed policy on the cluster there is nothing to go back to: nothing is written.
+	r, anew, _ := stoppedHalfWay(t)
+	delete(r.c.template()["metadata"].(object)["annotations"].(object), ConfirmedAnnotation)
+	r.source = nil
+	writes := r.c.writes
+	if err := anew().Sync(ctx); err == nil || r.c.writes != writes || revision(r.c.template()) != "v3" {
+		t.Fatalf("without a record: %v, %d writes", err, r.c.writes-writes)
+	}
+}
+
+func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
+	ctx := context.Background()
+	r, anew, givenBack := stoppedHalfWay(t)
 	// Not knowing what was confirmed, a loader writes nothing.
 	l, writes := anew(), r.c.writes
 	r.c.down = true

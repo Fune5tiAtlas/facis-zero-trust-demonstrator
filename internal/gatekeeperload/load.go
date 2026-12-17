@@ -103,8 +103,9 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 // Sync reads the active policy from the TSA and has Gatekeeper enforce it. A policy new to this loader
 // is first given to Gatekeeper as a candidate, a template no constraint uses: one Gatekeeper refuses
 // never reaches the template in force. The last policy Gatekeeper confirmed is kept until it confirms the
-// new one in force, and given back when it does not, also by a loader started in between. Template and constraint are written every time,
-// whatever the TSA answers, so a change made beside the loader is taken back; nothing is ever removed.
+// new one in force, and given back when it does not, also by a loader started in between, with or without the
+// TSA: the cluster holds it. Template and constraint are written every time, whatever the TSA answers, so a
+// change made beside the loader is taken back; nothing is ever removed.
 func (l *Loader) Sync(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil {
@@ -145,17 +146,25 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 
 // next is the policy the TSA has active, when Gatekeeper takes it.
 func (l *Loader) next(ctx context.Context) (*loadable, error) {
+	of, err := tsabundle.SourceCoordinates(l.Source)
+	if err != nil {
+		return nil, err
+	}
+	// What was last confirmed is on the cluster, whatever the TSA answers and whether it answers.
+	if l.held == nil {
+		if l.held, err = l.lastConfirmed(ctx, of); err != nil {
+			return nil, fmt.Errorf("the last confirmed policy: %w", err)
+		}
+	}
 	source, err := l.read(ctx)
 	if err != nil {
 		return nil, err
 	}
+	if source.At(of.Version) != of {
+		return nil, errors.New("the TSA policy service answered with another policy")
+	}
 	if source.Bundle == l.failed.bundle && time.Since(l.failed.at) < RetryFailedAfter {
 		return nil, fmt.Errorf("revision %s was %s at %s; tried again after %s", source.Version, l.failed.why, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
-	}
-	if l.held == nil {
-		if l.held, err = l.lastConfirmed(ctx, source.Coordinates); err != nil {
-			return nil, fmt.Errorf("the last confirmed policy: %w", err)
-		}
 	}
 	p := &loadable{Source: source}
 	if p.template, err = Template(source); err != nil {

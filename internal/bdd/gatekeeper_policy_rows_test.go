@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/cucumber/godog"
 	"go.yaml.in/yaml/v3"
@@ -32,8 +33,9 @@ type gatekeeperPolicyRecord struct {
 	// The constraint under each revision, and "" for the one the run left.
 	constraints map[string]gatekeeperObject
 	// The policy only the TSA took, as Gatekeeper was asked about it, and the template in force after one it
-	// took as a candidate and did not confirm: while that one waited, and after it was taken back.
-	candidate, unconfirmed, givenBack gatekeeperObject
+	// took as a candidate and did not confirm: while that one waited, once a loader started without the TSA
+	// had put the last confirmed one back, and after the TSA was back and the policy was taken back once more.
+	candidate, unconfirmed, withoutTSA, givenBack gatekeeperObject
 	// The signed bundle published as each revision, and what the bundle sidecar and the loader logged.
 	bundles         map[string]string
 	sidecar, loader []tsaEvent
@@ -53,6 +55,7 @@ type gatekeeperObject struct {
 		Annotations   map[string]string
 		ManagedFields []struct {
 			Manager  string
+			Time     time.Time
 			FieldsV1 map[string]any
 		}
 	}
@@ -69,7 +72,10 @@ type gatekeeperReport struct {
 }
 
 // tsaEvent is one line of the bundle sidecar's or the loader's log.
-type tsaEvent struct{ Msg, Bundle, Revision, Reason string }
+type tsaEvent struct {
+	Time                          time.Time
+	Msg, Bundle, Revision, Reason string
+}
 
 // admissionAttempt is one line of attempts.jsonl: a workload submitted to the API server, what the
 // server answered, and the TSA's decision on the same object (null when it was not there to ask).
@@ -112,7 +118,9 @@ var admissionRun = []expectedAttempt{
 	{"other-key", "may-run-as-root", "v2", "v2"},
 	{"tsa-gone", "compliant", "", ""}, {"tsa-gone", "privileged", "", "v2"},
 	{"tsa-gone-by-hand", "privileged", "", "v2"},
-	// v5 admits the first, as the TSA says; Gatekeeper did not confirm it, so v2 is in force.
+	// v5 admits the first; Gatekeeper did not confirm it, so v2 is in force: put back by a loader started
+	// without the TSA, which is not there to ask, and in force still once the TSA is back and says v5.
+	{"restarted-without-tsa", "may-run-as-root", "", "v2"}, {"restarted-without-tsa", "compliant", "", ""}, {"restarted-without-tsa", "privileged", "", "v2"},
 	{"not-confirmed", "may-run-as-root", "v5", "v2"}, {"not-confirmed", "compliant", "v5", ""}, {"not-confirmed", "privileged", "v5", "v2"},
 	{"refused-by-gatekeeper", "compliant", "v4", ""}, {"refused-by-gatekeeper", "privileged", "v4", "v2"},
 	{"new-loader", "privileged", "v4", "v2"},
@@ -129,15 +137,19 @@ var admissionChecks = []string{
 	"other-key: refused before the TSA (ADM-UNSIGNED: ",
 	"tsa-gone: the loader is not ready, and Gatekeeper stays on v2", `tsa-gone: excludedNamespaces ["*"] was taken out again`, "tsa-gone: the TSA back",
 	"stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, the template names v2 as the last one confirmed, and the loader is stopped",
-	"not-confirmed: the loader started anew found v2 as the last one confirmed, v5 was not confirmed to it either (" + unreported + ")", "not-confirmed: v2 declared again",
+	"restarted-without-tsa: with no TSA pod, the loader started anew found v2 as the last one confirmed and put it back, as both webhook pods report; it could not ask the TSA (" + unanswered + ") and is not ready",
+	"not-confirmed: the TSA back with v5, it was not confirmed to the loader started anew either (" + unreported + ")", "not-confirmed: v2 declared again",
 	"refused-by-gatekeeper: revision v4: refused by Gatekeeper: ", "refused-by-gatekeeper: a loader started anew", "refused-by-gatekeeper: both webhook pods replaced",
 	"v1: declared again", "v1: Gatekeeper's policy is the repository's, as the TSA holds it",
 	"by-hand: enforcementAction dryrun was put back to deny", `by-hand: excludedNamespaces ["*"] was taken out again`,
 	"loader: its account changes its own templates and constraint, and nothing else",
 }
 
-// What the loader says when Gatekeeper's pods do not report a policy in time.
-const unreported = "no report by Gatekeeper's webhook pods in time"
+// What the loader says when Gatekeeper's pods do not report a policy in time, and when the TSA is not there to ask.
+const (
+	unreported = "no report by Gatekeeper's webhook pods in time"
+	unanswered = "the TSA policy service did not answer"
+)
 
 // The index of the attempt in the namespace without the label, the one whose outcome is not the TSA's.
 const unlabelledAttempt = 7
@@ -172,7 +184,7 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 		r.sources[revision], r.templates[revision], r.constraints[revision], r.pods[revision] = s, t, c, pods
 	}
 	var left gatekeeperObject
-	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-unconfirmed.json", &r.unconfirmed), read("template-given-back.json", &r.givenBack), read("loader-permissions.json", &r.permissions)); err != nil {
+	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-unconfirmed.json", &r.unconfirmed), read("template-without-tsa.json", &r.withoutTSA), read("template-given-back.json", &r.givenBack), read("loader-permissions.json", &r.permissions)); err != nil {
 		return nil, err
 	}
 	r.constraints[""] = left
@@ -348,6 +360,22 @@ func (r *gatekeeperPolicyRecord) logged() error {
 		said[i-1].Revision != "v2" || said[i-1].Bundle != r.bundles["v2"] {
 		return errors.New("the record does not show a policy that Gatekeeper did not confirm in force to a loader started anew")
 	}
+	// That loader was started without the TSA. The first thing it said after finding v2 on the cluster is that it could
+	// not ask the TSA, and it says so only once v2 is back and reported to it: within a minute of finding it.
+	found := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
+	if next := r.loader[found+1]; next.Msg != "policy not loaded" || next.Reason != unanswered {
+		return errors.New("the record does not show that the loader started anew could not ask the TSA")
+	}
+	var back time.Time
+	for _, m := range r.withoutTSA.Metadata.ManagedFields {
+		if m.Manager == "tsa-policy-loader" && m.Time.After(back) {
+			back = m.Time
+		}
+	}
+	// The API server keeps the time of a change by the second.
+	if after := back.Sub(r.loader[found].Time.Truncate(time.Second)); after < 0 || after > time.Minute {
+		return fmt.Errorf("without the TSA, the last confirmed policy was put back %s after the loader found it", after)
+	}
 	var loaded []string
 	for _, e := range r.loader {
 		if e.Msg != "policy loaded" {
@@ -399,7 +427,12 @@ func (r *gatekeeperPolicyRecord) otherFacts() error {
 		u.Metadata.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v5"] || sameJSON(u.Spec, v2.Spec) || u.taken() == nil || !u.names(v2) {
 		return errors.New("the record does not show a policy in force that Gatekeeper had not confirmed")
 	}
-	// The next one wrote v2, v5 and v2 again: four generations on, the policy is v2's once more.
+	// The next one, started without the TSA, put v2 back, and Gatekeeper's webhook pods report it in force.
+	if w := r.withoutTSA; w.Metadata.UID != v2.Metadata.UID || w.Metadata.Generation != v2.Metadata.Generation+2 ||
+		w.Metadata.Annotations[gatekeeperload.RevisionAnnotation] != "v2" || !sameJSON(w.Spec, v2.Spec) || !w.names(v2) || w.writtenByTheLoader() != nil || w.taken() != nil {
+		return errors.New("without the TSA, a loader started anew did not put the last confirmed policy back")
+	}
+	// With the TSA back it wrote v5 and v2 again: four generations on, the policy is v2's once more.
 	if b := r.givenBack; b.Metadata.UID != v2.Metadata.UID || b.Metadata.Generation != v2.Metadata.Generation+4 ||
 		b.Metadata.Annotations[gatekeeperload.RevisionAnnotation] != "v2" || !sameJSON(b.Spec, v2.Spec) || b.writtenByTheLoader() != nil || b.taken() != nil {
 		return errors.New("after a policy Gatekeeper did not confirm, the last one confirmed is not in force")

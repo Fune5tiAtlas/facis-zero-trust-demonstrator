@@ -238,7 +238,8 @@ What is new is the loader (`tsa-bundle gatekeeper`, the same image). Every `gate
 5. waits until `gatekeeper.webhooks` webhook pods report that they enforce exactly that. Only then is
    the loader ready, the revision logged as `policy loaded`, and the revision before let go.
    Until then the template also carries the last confirmed policy, in the annotation
-   `ztd.facis.io/tsa-confirmed`, so that a loader started in the meantime knows it too.
+   `ztd.facis.io/tsa-confirmed`, so that a loader started in the meantime knows it too, without asking
+   the TSA.
 
 The template is annotated with the bundle and the revision, and every refusal names the revision:
 
@@ -254,15 +255,18 @@ the revision the TSA has active:
 |---|---|
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
 | the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
+| the loader is started while the TSA does not answer | it reads the last confirmed policy from the template and writes it, at its first pass: a policy left there unconfirmed is taken back without the TSA; the loader is not ready |
 | the loader can make no template of the policy, for example because it reads `data` in another way, or because it takes more than 200 KiB with its data, which is what the template can carry of the last confirmed one | nothing is written of it; the loader is not ready, and tries again at the next poll |
 | Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
 | Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the last confirmed policy is written back, the loader is not ready, and that bundle is tried again after five minutes |
-| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: it writes the last confirmed policy back first, and then tries the new one |
+| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: it writes the last confirmed policy back first, whether the TSA answers or not, and tries the new one once the TSA has it active |
 | Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader is not ready, and tries again at the next poll |
 
 In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
-taken back. A loader that was started meanwhile does so from the TSA's first answer on, and until then
-leaves the cluster as it finds it.
+taken back. A loader that was started meanwhile does the same with the last confirmed policy the template
+names, from its first pass on and with or without the TSA: it finds the template by the policy its source
+address names. Only where the template names none, before any policy was ever confirmed, does it leave
+the cluster as it finds it until the TSA answers.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
@@ -271,7 +275,8 @@ Until the loader is ready for the first time, do not count on this policy: insta
 workloads it is for. The loader's account can create and change its own three objects, by name, and
 nothing else. The last confirmed policy is kept in the cluster under the same protection as the policy
 in force: whoever may change the template may change both while no loader runs, and the loader started then
-keeps what it finds until it can load the policy the TSA has active, which it takes as the TSA holds it.
+writes what that record names until it can load the policy the TSA has active, which it takes as the TSA
+holds it.
 
 A new policy is written over the one before, in the same template, so in the minute it waits to be confirmed
 a webhook pod may already enforce it: by then it is signed, active in the TSA and accepted as a candidate.
