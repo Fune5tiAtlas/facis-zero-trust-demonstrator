@@ -11,7 +11,7 @@ import (
 // the peer's measurement from TRAIN.
 const (
 	publicationRecordDir = "docs/evidences/atls-train-publication-kind-2026-12-17"
-	resolvedRecordDir    = "docs/evidences/atls-gateway-kind-2026-12-17"
+	resolvedRecordDir    = "docs/evidences/atls-gateway-publication-kind-2026-12-17"
 )
 
 func readPublication(t *testing.T) []publicationAttempt {

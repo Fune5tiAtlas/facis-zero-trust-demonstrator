@@ -93,7 +93,7 @@ nav:
       - "Attestation error message on the wire: 8 Dec, after the dialer's fix": evidences/atls-error-message-close-2026-12-08/README.md
       - "Attestation error message: the racing response, 8 Dec": evidences/atls-error-message-race-2026-12-08/README.md
       - "Attested channel gateway on kind with the fixed dialer: 8 Dec": evidences/atls-gateway-kind-2026-12-08/README.md
-      - "Attested channel gateway on kind, each deployment publishing its measurement: 17 Dec": evidences/atls-gateway-kind-2026-12-17/README.md
+      - "Attested channel gateway on kind, each deployment publishing its measurement: 17 Dec": evidences/atls-gateway-publication-kind-2026-12-17/README.md
       - "The gateway deployed only with its measurement in TRAIN, on kind: 17 Dec": evidences/atls-train-publication-kind-2026-12-17/README.md
       - "Attested channel from zone A to zone B on the zones: 15 and 16 Dec": evidences/attested-channel-zones-a-to-b-2026-12-16/README.md
       - "Install-time values file on kind: 9 Dec": evidences/install-values-kind-2026-12-09/README.md

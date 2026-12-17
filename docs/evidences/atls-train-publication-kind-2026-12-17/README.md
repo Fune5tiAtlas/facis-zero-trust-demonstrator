@@ -19,7 +19,7 @@ An attested endpoint may serve only when its measurement is in TRAIN, and its pe
   deployment, for that image and that measurement, and used by no other.
 - **At every start of the gateway**, this record too: each role asks TRAIN for its own measurement under that
   identity, and does not serve without it.
-- **At the connection**, the [two-zone run of the same day](../atls-gateway-kind-2026-12-17/README.md): each
+- **At the connection**, the [two-zone run of the same day](../atls-gateway-publication-kind-2026-12-17/README.md): each
   gateway resolves its peer's measurement from TRAIN, and zone B's gateway, in both roles, refuses zone
   A's when it is missing or differs.
 
@@ -28,7 +28,7 @@ The row is decided from the two records together, and fails naming the one that 
 ```bash
 BDD_MODE=cluster BDD_TARGET=kind-records BDD_RUN_ID=<run> \
   BDD_ATLS_PUBLICATION_RECORD="$PWD/docs/evidences/atls-train-publication-kind-2026-12-17" \
-  BDD_ATLS_GATEWAY_RECORD="$PWD/docs/evidences/atls-gateway-kind-2026-12-17" \
+  BDD_ATLS_GATEWAY_RECORD="$PWD/docs/evidences/atls-gateway-publication-kind-2026-12-17" \
   go test -count=1 ./internal/bdd -run TestFeatures -godog.tags='@ZT-35'
 ```
 
