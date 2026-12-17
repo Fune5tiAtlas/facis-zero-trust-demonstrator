@@ -19,9 +19,10 @@ import (
 //	BDD_ATLS_PUBLICATION_RECORD  the --out directory of scripts/verify-atls-gateway/verify.sh --kind
 //	                             --publication: the deployment of the gateway, both roles, waits for its
 //	                             measurement in TRAIN under the identity of its certificate, by a publication
-//	                             made for it and used once, on an install and on an upgrade, and so does the attester, whose new material changes
-//	                             what a running gateway presents; a role that does not find its own
-//	                             measurement there does not serve
+//	                             made for its image and its measurement and used once, on an install, on an
+//	                             upgrade and back, and so does the attester, whose new material changes what a
+//	                             running gateway presents; a role that does not find its own measurement there
+//	                             does not serve
 //	BDD_ATLS_GATEWAY_RECORD      the two-zone proof: at the connection each gateway resolves the peer's
 //	                             measurement from TRAIN, and zone B's, in both roles, refuse one that is
 //	                             missing or differs
@@ -54,9 +55,10 @@ type publicationAttempt struct {
 	Attester beforeAfter                  `json:"attester"`
 	Material struct{ Before, After []materialObject }
 
-	// PublicationGiven is the publication the deployment's record names; TrainPublications the one each of the
-	// run's questions asked for, the record's or, where the deployment publishes, the run's own; Used those that
-	// deployments have used, as the cluster holds them.
+	// PublicationGiven is the id of the publication the deployment's record names; TrainPublications the one each
+	// of the run's questions asked for, the record's or, where the deployment publishes, the run's own; Used those
+	// that deployments have used, as the cluster holds them. Train.Publication has them as the list does, each
+	// with the version it was made for (publicationVersion.published).
 	PublicationGiven  string                           `json:"publication_given"`
 	NamespaceUID      string                           `json:"namespace_uid"` // of the gateway's namespace
 	TrainPublications []string                         `json:"train_publications"`
@@ -154,7 +156,7 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 	image := publicationRefusal{says: "not of the image this release runs"}
 	configuration := publicationRefusal{says: "not of the attestation material this run delivers"}
 	identity := publicationRefusal{says: "the identity its peers look up"}
-	another := "not-published-for-this-deployment"
+	another, ofAnother := "not-published-for-this-deployment", "publication-of-another-version"
 	// TRAIN proves the measurement before the run's first release and is gone at the gateway's own step.
 	lost := func(first string) publicationRefusal {
 		return publicationRefusal{says: "not proven published in TRAIN (outcome: ", outcome: first}
@@ -166,6 +168,7 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 			"train-unreachable":          unproven("transport-failure"), "write-refused": unproven("write-rejected", 403),
 			"write-ignored": unproven("write-unconfirmed", 200), "read-diverges": unproven("not-published", 200, 201),
 			"second-question-lost": lost("published"), neverStored: unproven(another, 200),
+			marksMissing: {says: "create namespace ztd-publications); if it was there before, the marks are gone with it"},
 		},
 		"verify": {
 			"no-record": noRecord, "record-of-another-image": image, "record-of-another-configuration": configuration,
@@ -173,6 +176,7 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 			"train-unreachable":          unproven("transport-failure"), "not-published-yet": unproven("not-published"),
 			"read-diverges": unproven("not-published"), "second-question-lost": lost("verified"),
 			neverMade: unproven(another), usedBefore: {says: "has already served a deployment"},
+			ofTheOlder: unproven(ofAnother), ofTheNewer: unproven(ofAnother),
 		},
 	}
 }()
@@ -187,6 +191,23 @@ const (
 	neverMade   = "publication-omitted"
 	usedBefore  = "publication-used-before"
 )
+
+// During an upgrade, the list holding both versions: the new version with the publication made for the one in
+// service, and the version in service with the one made for the new version, which nobody has deployed yet.
+const (
+	ofTheOlder = "publication-of-the-older-version"
+	ofTheNewer = "publication-of-the-newer-version"
+)
+
+// marksMissing: the cluster has no namespace for the marks of used publications yet.
+const marksMissing = "marks-namespace-missing"
+
+// caseOf: the one stage of its form that has the case; the other cases are in both.
+var caseOf = map[string]string{marksMissing: "install", ofTheOlder: "upgrade", ofTheNewer: "upgrade"}
+
+// rollback is the stage after the upgrade of the form whose list another writer keeps: the first version again,
+// with a publication of its own.
+const rollback = "rollback"
 
 // namespaceDeleted is the stage after the last one: the gateway uninstalled, its namespace deleted with every
 // object in it and made again, and the publication of the last deployment given again (usedBefore).
@@ -213,6 +234,13 @@ type publicationVersion struct {
 }
 
 func (v publicationVersion) digest() string { return v.Image[strings.LastIndex(v.Image, "@")+1:] }
+
+// named is the version as a publication in the list says it, and published that publication of it.
+func (v publicationVersion) named() string {
+	return "image-digest=" + v.digest() + ";TEEM-sha256=" + v.Measurement.Value
+}
+
+func (v publicationVersion) published(id string) string { return id + ";" + v.named() }
 
 // measured: the value is the one its configuration and root file system give (sha256 of the two digests).
 func (v publicationVersion) measured() bool {
@@ -310,7 +338,7 @@ func readPublicationRecord(dir string) (*publicationRecord, error) {
 // publishedBeforeDeployed decides the record: in each form, a first install and then an upgrade of the
 // gateway's release went ahead exactly once, on the publisher's proof of that version's measurement, after
 // every refusal of the form had left the release, the pods of both roles, the attester, its material and what it
-// gives as they were; and each upgrade shows the new pods refusing to serve while TRAIN holds their
+// gives as they were, and then, where another writer keeps the list, the first version again; and each upgrade shows the new pods refusing to serve while TRAIN holds their
 // measurement under another identity, with the version in service still presenting its own.
 func (r *publicationRecord) publishedBeforeDeployed() error {
 	type stage struct{ form, name string }
@@ -319,22 +347,24 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 		for name := range publicationVersions {
 			left[stage{form, name}] = map[string]bool{}
 			for refusal := range refusals {
-				left[stage{form, name}][refusal] = true
+				if only := caseOf[refusal]; only == "" || only == name {
+					left[stage{form, name}][refusal] = true
+				}
 			}
 			if name == "upgrade" {
 				left[stage{form, name}][entryMoved], left[stage{form, name}][startsAgain] = true, true
 			}
 		}
 	}
-	again := stage{"verify", namespaceDeleted}
-	left[again] = map[string]bool{usedBefore: true}
+	back, again := stage{"verify", rollback}, stage{"verify", namespaceDeleted}
+	left[back], left[again] = map[string]bool{}, map[string]bool{usedBefore: true}
 	last := map[string]publicationAttempt{} // the form's attempt before this one
 	deployed := map[stage]bool{}
 	entry, namespace := "", "" // the one entry of the one list every attempt asks about, and the gateway's namespace
 	var used []string          // the publications used so far: no uninstall takes one back
 	for _, a := range r.attempts {
 		at, install := stage{a.Form, a.Stage}, stage{a.Form, "install"}
-		if left[at] == nil || deployed[at] || (a.Stage == "upgrade" && !deployed[install]) || (at == again && len(deployed) != 4) {
+		if left[at] == nil || deployed[at] || (a.Stage == "upgrade" && !deployed[install]) || (at == back && !deployed[stage{a.Form, "upgrade"}]) || (at == again && len(deployed) != 5) {
 			return fmt.Errorf("%s: not an attempt of the run, or out of its order", a.name())
 		}
 		if !a.recorded() {
@@ -363,14 +393,17 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 		if (a.NamespaceUID == namespace) == (at == again) {
 			return fmt.Errorf("%s: in the namespace %s, of the attempts before it %s", a.name(), a.NamespaceUID, namespace)
 		}
-		version := r.versions[a.Stage]
-		if at == again {
-			version = r.versions["upgrade"]
+		version, other := r.versions["install"], r.versions["upgrade"]
+		if a.Stage == "upgrade" && a.Case != ofTheNewer {
+			version, other = other, version
 		}
 		var err error
 		switch a.Case {
 		case "confirmed":
 			err, deployed[at] = a.wentAhead(version), true
+			if l := last[a.Form]; err == nil && a.Form == "verify" && a.Stage == "upgrade" && (l.Case != ofTheNewer || l.PublicationGiven != a.PublicationGiven) {
+				return fmt.Errorf("%s: not right after %s, on the same publication", a.name(), ofTheNewer)
+			}
 		case entryMoved:
 			err = a.notServed(version)
 		case startsAgain:
@@ -379,7 +412,7 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 			}
 			err = a.servesAgain(r.versions["install"], entry)
 		default:
-			err = a.refusedAsItWas(version)
+			err = a.refusedAsItWas(version, other)
 		}
 		if err != nil {
 			return err
@@ -396,7 +429,7 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 }
 
 // startsFrom: the first install starts with no pod of the gateway, the upgrade with both roles on the first
-// version and the attester, and every attempt from what the form's attempt before it left.
+// version and the attester, the way back with them on the second, and every attempt from what the form's attempt before it left.
 func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[string]publicationVersion) error {
 	if a.Stage == namespaceDeleted {
 		// No gateway any more, the attester as the last deployment left it, and that deployment's own publication.
@@ -420,11 +453,15 @@ func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[str
 		}
 		return nil
 	}
-	if err := podsOf(a.Pods.Before, versions["install"].Image, "egress", "ingress"); err != nil {
-		return fmt.Errorf("%s: before the upgrade: %w", a.name(), err)
+	serving := versions["install"]
+	if a.Stage == rollback {
+		serving = versions["upgrade"]
+	}
+	if err := podsOf(a.Pods.Before, serving.Image, "egress", "ingress"); err != nil {
+		return fmt.Errorf("%s: before the %s: %w", a.name(), a.Stage, err)
 	}
 	if err := podsOf(a.Attester.Before, "", "cmcd", "estserver"); err != nil {
-		return fmt.Errorf("%s: before the upgrade, the attester: %w", a.name(), err)
+		return fmt.Errorf("%s: before the %s, the attester: %w", a.name(), a.Stage, err)
 	}
 	return nil
 }
@@ -458,14 +495,14 @@ func (a publicationAttempt) asked(version publicationVersion) error {
 }
 
 // onItsOwn: the questions of a run that used a publication asked for one made for it, which no deployment had
-// used, and the list held that one; it is the only one used since. The form that publishes makes one for
+// used, and the list held that one, of this version; it is the only one used since. The form that publishes makes one for
 // each question; the other asks for its record's both times.
-func (a publicationAttempt) onItsOwn() error {
+func (a publicationAttempt) onItsOwn(version publicationVersion) error {
 	ids := a.TrainPublications
 	if len(ids) != 2 || slices.Contains(ids, "") || (ids[0] == ids[1]) != (a.Form == "verify") || (a.PublicationGiven == ids[0]) != (a.Form == "verify") {
 		return fmt.Errorf("%s: asked for publications %v, given %q", a.name(), ids, a.PublicationGiven)
 	}
-	if p := a.Train.Publication; p.Record != ids[0] || !slices.Equal(p.Listed, ids[:1]) || (a.Form == "publish" && slices.Contains(p.Before, ids[0])) {
+	if p, own := a.Train.Publication, version.published(ids[0]); p.Record != own || !slices.Equal(p.Listed, []string{own}) || (a.Form == "publish" && slices.Contains(p.Before, own)) {
 		return fmt.Errorf("%s: the list did not hold the publication made for this deployment: %v", a.name(), p)
 	}
 	if slices.Contains(a.Used.Before, ids[1]) || !slices.Equal(a.Used.After, slices.Sorted(slices.Values(append(slices.Clone(a.Used.Before), ids[1])))) {
@@ -483,7 +520,9 @@ func (a publicationAttempt) answered(statuses ...int) bool {
 	return len(statuses) == 0
 }
 
-func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
+// refusedAsItWas: the attempt to deploy the version was refused for what its case is about, and changed nothing.
+// The other version is the run's second one, whose publication the last two cases are given.
+func (a publicationAttempt) refusedAsItWas(version, other publicationVersion) error {
 	want, known := publicationRefusals[a.Form][a.Case]
 	got, outcomes := "", []string{}
 	if a.Train != nil {
@@ -535,11 +574,26 @@ func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 	if a.Case != "train-unreachable" && !a.answered(want.status...) {
 		return fmt.Errorf("%s: the list's server did not answer the write as the case needs (%v)", a.name(), want.status)
 	}
+	// The publication this deployment asked for, and the one the list held before and after.
+	p, id, held := a.Train.Publication, a.TrainPublications[0], ""
+	if len(p.Listed) == 1 && slices.Equal(p.Before, p.Listed) {
+		held = p.Listed[0]
+	}
+	if a.Case == ofTheOlder || a.Case == ofTheNewer {
+		// Both versions were in the list, and the one publication there was the other version's, used by nobody.
+		if !slices.Contains(a.Train.Before, version.Measurement.Value) || !slices.Contains(a.Train.Before, other.Measurement.Value) || id == "" || id != a.PublicationGiven ||
+			p.Record != version.published(id) || held != other.published(id) || slices.Contains(a.Used.Before, id) {
+			return fmt.Errorf("%s: not both versions in the list with a publication of the other one: %v", a.name(), p)
+		}
+		if !strings.Contains(a.Message, "the publication "+id+" was made for "+other.named()+", and this deployment is of "+version.named()) {
+			return fmt.Errorf("%s: the refusal does not say which version the publication is of (%q)", a.name(), a.Message)
+		}
+		return nil
+	}
 	if a.Case == neverStored || a.Case == neverMade {
 		// The measurement was there, by another publication than the one this deployment asked for.
-		p := a.Train.Publication
-		if !slices.Contains(a.Train.Before, version.Measurement.Value) || p.Record == "" || len(p.Listed) != 1 || p.Listed[0] == p.Record || !slices.Equal(p.Before, p.Listed) ||
-			slices.Contains(a.Used.Before, p.Record) || (a.PublicationGiven == p.Record) != (a.Form == "verify") {
+		if !slices.Contains(a.Train.Before, version.Measurement.Value) || id == "" || p.Record != version.published(id) || held == p.Record || !strings.HasSuffix(held, ";"+version.named()) ||
+			slices.Contains(a.Used.Before, id) || (a.PublicationGiven == id) != (a.Form == "verify") {
 			return fmt.Errorf("%s: not a measurement in the list by an earlier publication alone: %v", a.name(), p)
 		}
 		return nil
@@ -560,7 +614,7 @@ func (a publicationAttempt) notServed(version publicationVersion) error {
 		!strings.Contains(a.Message, "rolled it back") || !slices.Contains(a.Train.After, version.Measurement.Value) {
 		return fmt.Errorf("%s: not a deployment that failed after TRAIN proved its measurement twice: %v", a.name(), a.TrainOutcomes)
 	}
-	if err := errors.Join(a.asked(version), a.onItsOwn()); err != nil {
+	if err := errors.Join(a.asked(version), a.onItsOwn(version)); err != nil {
 		return err
 	}
 	roles := map[string]bool{}
@@ -645,7 +699,7 @@ func (a publicationAttempt) wentAhead(version publicationVersion) error {
 	if !slices.Equal(a.TrainOutcomes, []string{proof, proof}) {
 		return fmt.Errorf("%s: TRAIN answered the run's two questions with %v", a.name(), a.TrainOutcomes)
 	}
-	if err := a.onItsOwn(); err != nil {
+	if err := a.onItsOwn(version); err != nil {
 		return err
 	}
 	if a.Form == "publish" && (slices.Contains(a.Train.Before, value) || !a.answered(200, 201)) {

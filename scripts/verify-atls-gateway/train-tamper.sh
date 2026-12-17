@@ -223,6 +223,8 @@ PY
 # verify.sh's startup tamper patched this ConfigMap with kubectl, which then owns its data: Helm's
 # server-side apply would conflict on it. Removed, the release recreates it.
 k a -n ztd-data delete configmap ztd-atls-gateway-attestation --ignore-not-found >/dev/null
+# A kept run from before the used publications had a namespace of their own (scripts/lifecycle.sh).
+k a get namespace ztd-publications >/dev/null 2>&1 || k a create namespace ztd-publications >/dev/null
 LIFECYCLE_PUBLISH_RECORD="$work/record-a.json" \
 ZONE_VALUES="$out/zone-a.yaml" KUBE_CONTEXT=kind-ztd-atls-a KUBECONFIG="$dir/kubeconfig-a" \
   scripts/install-zone/install.sh install ztd-atls-gateway >"$out/install-a.txt" 2>&1 || { tail -5 "$out/install-a.txt" >&2; die "zone A: the upgrade failed"; }

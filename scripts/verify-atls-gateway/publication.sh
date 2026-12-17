@@ -19,7 +19,11 @@
 # Every deployment is held to a publication of its own, by its id. One case in each form has the measurement in
 # TRAIN since an earlier publication and this deployment's never made: the write answered 200 and not stored, or
 # the writer's never sent. Another gives a deployment the publication an earlier one was deployed on, and is tried
-# again at the end, with the gateway uninstalled and its namespace deleted: what was used stays used.
+# again at the end, with the gateway uninstalled and its namespace deleted: what was used stays used. Two more are
+# of an upgrade, when TRAIN holds both versions and one publication: the version in service with the publication
+# made for the new one, and the new one with a publication made for the version in service. The new version then
+# goes in on its own, and the gateway goes back to the first version with a publication of its own. Before any of
+# it the cluster has no namespace for the marks of what was used: the deployment stops until its operator makes it.
 
 gateway_release=ztd-atls-gateway
 list_url() { echo "$TSPA_URL/tspa/v1/$train_framework/trust-list"; }
@@ -45,11 +49,17 @@ drop_writes() {
 }
 # for_publication RECORD FILE [ID]: the same record, for the publication ID or a new one.
 for_publication() { jq --arg p "${3:-$(python3 -c 'import uuid; print(uuid.uuid4())')}" '.publication = $p' "$1" >"$2"; }
-# used: the publications deployments have used, as the lifecycle step marked them.
+# published_as RECORD, version_of RECORD: the publication as the list holds it for the record, its id with the
+# version it is made for, and that version alone.
+version_of() { jq -r '"image-digest=\(.image | sub("^[^@]*@"; ""));TEEM-sha256=\(.measurement.value)"' "$1"; }
+published_as() { echo "$(jq -r .publication "$1");$(version_of "$1")"; }
+# used: the publications deployments have used, as the lifecycle step marked them. Read in every namespace, so
+# that a cluster without the marks' one gives an answer.
+marks=ztd-publications
 used() {
   local objects
-  objects=$(read_state k a -n default get configmaps -o name) || return 1
-  sed -n 's#^configmap/ztd-publication-##p' <<<"$objects" | jq -Rcs 'split("\n") | map(select(. != "")) | sort'
+  objects=$(read_state k a get configmaps --all-namespaces -l ztd.facis.io/used-publication=true -o json) || return 1
+  jq -c --arg n "$marks" '[.items[] | select(.metadata.namespace == $n) | .metadata.name | ltrimstr("ztd-publication-")] | sort' <<<"$objects"
 }
 # read_state COMMAND...: the answer of a read, asked again while the API server gives none: a busy machine is
 # not a result. Without an answer the run stops.
@@ -176,7 +186,7 @@ attempt() {
   message=$(sed -nE 's/^(install-zone: |step .* FAILED: release [^:]*: )//p' "$log" | tail -1)
   evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | head -1)
   outcomes=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.outcome)')
-  asked_for=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.publication.record // "")')
+  asked_for=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.publication.record // "" | split(";")[0] // "")')
   [ "$rc" != 0 ] || pod_starts=$(starts "$after_pods")
   if [ -s "$work/new-starts" ]; then
     refused_starts=$(sort -u "$work/new-starts" | jq -cs 'map(select(.reason == "own_measurement_refused") | {role, uid, reason, identity, code})')
@@ -241,7 +251,7 @@ publication_omitted() {
   if [ "$form" = publish ]; then drop_writes true; refused "$name" "$not_proven" not-published-for-this-deployment 200; drop_writes false
   else refused "$name" "$not_proven" not-published-for-this-deployment; fi
   ids=$(jq -c .publication.listed <<<"${evidence:-null}")
-  if [ "$ids" = "[\"$(jq -r .publication "$work/earlier.json")\"]" ] && jq -e --arg v "$value" 'index($v) != null' <<<"$(in_train)" >/dev/null; then
+  if [ "$ids" = "[\"$(published_as "$work/earlier.json")\"]" ] && jq -e --arg v "$value" 'index($v) != null' <<<"$(in_train)" >/dev/null; then
     pass "$form, $stage, $name: the measurement was in TRAIN all the while, under the earlier publication"
   else fail "$form, $stage, $name: not the case: TRAIN holds $(in_train), publications $ids"; fi
 }
@@ -251,6 +261,47 @@ publication_used_before() {
   for_publication "$record" "$work/used.json" "$last_used"
   writer publish "$work/used.json" || fail "$form, $stage, publication-used-before: $(tail -1 "$out/$form-writer.txt")"
   LIFECYCLE_VERIFY_RECORD=$work/used.json refused publication-used-before "the publication $last_used of the measurement record has already served a deployment"
+}
+# other_version NAME RECORD PUBLISHED: the record, under the publication the list holds for PUBLISHED, the record of
+# the other version: refused, with both versions in TRAIN, the message naming the version that publication is for.
+other_version() {
+  local name=$1 published=$3
+  LIFECYCLE_VERIFY_RECORD=$2 refused "$name" "was made for $(version_of "$published"), and this deployment is of $(version_of "$2")" publication-of-another-version
+  if [ "$(jq -c .publication.listed <<<"${evidence:-null}")" = "[\"$(published_as "$published")\"]" ] \
+      && [ "$(in_train)" = "$(jq -cs 'map(.measurement.value) | sort' "$out/record-1.json" "$out/record-2.json")" ]; then
+    pass "$form, $stage, $name: TRAIN held both versions all the while, and that one publication"
+  else fail "$form, $stage, $name: not the case: TRAIN holds $(in_train), publications $(jq -c .publication.listed <<<"${evidence:-null}")"; fi
+}
+# new_version_on_the_old_publication: the writer publishes the version in service again, for a deployment of its
+# own, and the new version is given that publication.
+new_version_on_the_old_publication() {
+  for_publication "$other_record" "$work/older.json"
+  writer publish "$work/older.json" || fail "$form, $stage, publication-of-the-older-version: $(tail -1 "$out/$form-writer.txt")"
+  for_publication "$record" "$work/newer.json" "$(jq -r .publication "$work/older.json")"
+  other_version publication-of-the-older-version "$work/newer.json" "$work/older.json"
+}
+# old_version_on_the_new_publication: the writer has published the new version ($given) and nobody has deployed it
+# yet: the version in service, its own material and zone file, is given that publication.
+old_version_on_the_new_publication() {
+  version 1
+  for_publication "$record" "$work/older.json" "$(jq -r .publication "$given")"
+  other_version publication-of-the-newer-version "$work/older.json" "$given"
+  version 2
+}
+# rolled_back: the first version again, as any deployment: with a publication of its own.
+rolled_back() {
+  stage=rollback
+  step "Back to the first version, with a publication of its own"
+  version 1
+  tspa_open a || { fail "no TRAIN stand-in"; finish verify-train-publication; }
+  unset OIDC_TOKEN_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+  for_publication "$record" "$given"
+  writer publish "$given" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"
+  LIFECYCLE_VERIFY_RECORD=$given deployed "$form"
+  writer prune "$record" || fail "$form, $stage: the writer's prune: $(tail -1 "$out/$form-writer.txt")"
+  if [ "$(in_train)" = "[\"$value\"]" ]; then pass "$form, $stage: the entry holds the running version's measurement alone"
+  else fail "$form, $stage: the entry holds $(in_train)"; fi
+  tspa_close
 }
 # entry_moved: the measurement leaves the gateway's entry for one under another identity once the run has
 # brought the attester to the new material; the new pods then ask. Their refusals are kept as they come, since the
@@ -397,6 +448,12 @@ for form in publish verify; do
     # The record: none; this version's measurement with another version's image; this image with another
     # version's measurement, which is not the one of the material the same run delivers.
     refused no-record "deployed only with its measurement in TRAIN"
+    if [ "$form:$stage" = publish:install ]; then
+      export "$named=$given"
+      refused marks-namespace-missing "create namespace $marks); if it was there before, the marks are gone with it"
+      if k a get namespace "$marks" >/dev/null 2>&1; then fail "$form, $stage, marks-namespace-missing: the run made the namespace $marks"; fi
+      k a create namespace "$marks" >/dev/null   # the operator's step, once in the cluster's life
+    fi
     jq --slurpfile o "$other_record" '.image = $o[0].image' "$given" >"$work/mixed-image.json"
     export "$named=$work/mixed-image.json"
     refused record-of-another-image "not of the image this release runs"
@@ -435,13 +492,19 @@ for form in publish verify; do
     for_publication "$record" "$given"
     publication_omitted
     # The form that publishes makes its own id on every run, so nobody can give it a used one.
-    if [ "$form" = verify ]; then publication_used_before; fi
+    if [ "$form" = verify ]; then
+      publication_used_before
+      if [ "$stage" = upgrade ]; then new_version_on_the_old_publication; fi
+    fi
     # The list back as it was before the stage, so that the next run cannot find the
     # measurement already there.
     if [ "$stage" = install ]; then writer remove "$record" || true; else writer prune "$other_record" || true; fi
     if [ "$(in_train)" != "$train_before" ]; then fail "$form, $stage: the list was not put back to $train_before: $(in_train)"; fi
     # The same command again, with TRAIN's answer the only difference.
-    if [ "$form" = verify ]; then writer publish "$given" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"; fi
+    if [ "$form" = verify ]; then
+      writer publish "$given" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"
+      if [ "$stage" = upgrade ]; then old_version_on_the_new_publication; fi
+    fi
     deployed "$form"
     if [ "$form" = verify ]; then writer prune "$record" || fail "$form, $stage: the writer's prune: $(tail -1 "$out/$form-writer.txt")"; fi
     if [ "$(in_train)" = "[\"$value\"]" ]; then pass "$form, $stage: the entry holds the running version's measurement alone"
@@ -449,6 +512,7 @@ for form in publish verify; do
     unset "$named"
     tspa_close
   done
+  if [ "$form" = verify ]; then rolled_back; fi
   # The next form starts as this one did: no release, no entry.
   tspa_open a
   KUBECONFIG="$work/kubeconfig-a" LIFECYCLE_RELEASE=$gateway_release LIFECYCLE_NAMESPACE=ztd-data scripts/lifecycle.sh uninstall >"$out/$form-uninstall.txt" 2>&1 \

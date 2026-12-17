@@ -28,6 +28,18 @@ func (a *publicationAttempt) ask(outcome string) {
 	a.TrainPublications = append(slices.Clone(a.TrainPublications), "other")
 }
 
+// renumber gives the attempt's publication another id wherever the line says it.
+func (a *publicationAttempt) renumber(id string) {
+	replace := func(s string) string { return strings.ReplaceAll(s, a.PublicationGiven, id) }
+	p := &a.Train.Publication
+	for _, ids := range [][]string{a.TrainPublications, p.Before, p.Listed} {
+		for i := range ids {
+			ids[i] = replace(ids[i])
+		}
+	}
+	p.Record, a.Message, a.PublicationGiven = replace(p.Record), replace(a.Message), id
+}
+
 // The deployment half: the committed record is accepted, and refused with any one fact the row rests
 // on changed, the refusal naming what is wrong.
 func TestPublicationRecordDecider(t *testing.T) {
@@ -116,6 +128,14 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"confirmed", "a question about no publication", "asked for publications", func(a *publicationAttempt) { a.TrainPublications[1] = "" }},
 		{"confirmed", "a list that held another publication", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Listed = []string{"other"} }},
 		{"confirmed", "a list that held no publication", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Listed = nil }},
+		{"confirmed", "a list that does not say the version", "did not hold the publication", func(a *publicationAttempt) {
+			a.Train.Publication.Record, a.Train.Publication.Listed = a.TrainPublications[0], a.TrainPublications[:1]
+		}},
+		{"confirmed", "a publication of another image", "did not hold the publication", func(a *publicationAttempt) {
+			p, digest := &a.Train.Publication, a.Train.Image[strings.LastIndex(a.Train.Image, ":")+1:]
+			p.Record = strings.ReplaceAll(p.Record, digest, zeros)
+			p.Listed = []string{p.Record}
+		}},
 		{"confirmed", "evidence of another publication", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Record = "other" }},
 		{"confirmed", "a deployment that used no publication", "did not use its own", func(a *publicationAttempt) { a.Used.After = a.Used.Before }},
 		{"confirmed", "a deployment that used another publication", "did not use its own", func(a *publicationAttempt) { a.Used.After = append(slices.Clone(a.Used.Before), "other") }},
@@ -174,7 +194,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 			{"read-diverges", "a refusal with the measurement in the list before", "with the measurement in the list", func(a *publicationAttempt) { a.Train.Before = a.Train.After }},
 			{neverStored, "a write the server did not accept", "did not answer", func(a *publicationAttempt) { *a.Train.TSPA.Status = 500 }},
 			{neverStored, "a write that was never sent", "did not answer", func(a *publicationAttempt) { a.Train.TSPA.Status = nil }},
-			{neverStored, "the publication its record names", "by an earlier publication alone", func(a *publicationAttempt) { a.PublicationGiven = a.Train.Publication.Record }},
+			{neverStored, "the publication its record names", "by an earlier publication alone", func(a *publicationAttempt) { a.PublicationGiven = a.TrainPublications[0] }},
 			{"confirmed", "one publication for both questions", "asked for publications", func(a *publicationAttempt) { a.TrainPublications[1] = a.TrainPublications[0] }},
 			{"confirmed", "a publication that was there before", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Before = a.Train.Publication.Listed }},
 			{"confirmed", "a measurement already in the list", "before this deployment published it", func(a *publicationAttempt) { a.Train.Before = a.Train.After }},
@@ -186,8 +206,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 			{neverMade, "a deployment that wrote to the list", "did not answer", func(a *publicationAttempt) { a.Train.TSPA.Status = new(int) }},
 			{neverMade, "another publication than its record's", "by an earlier publication alone", func(a *publicationAttempt) { a.PublicationGiven = "other" }},
 			{neverMade, "a publication an earlier deployment used", "by an earlier publication alone", func(a *publicationAttempt) {
-				a.PublicationGiven = a.Used.Before[0]
-				a.Train.Publication.Record = a.Used.Before[0]
+				a.renumber(a.Used.Before[0])
 			}},
 			{usedBefore, "a publication no deployment used", "had not been used", func(a *publicationAttempt) {
 				a.Message = strings.ReplaceAll(a.Message, a.PublicationGiven, "other")
@@ -245,6 +264,70 @@ func TestPublicationRecordDecider(t *testing.T) {
 		attempts[1].NamespaceUID = "other"
 		return attempts
 	})
+	// An upgrade with both versions in the list: each refused on the publication made for the other.
+	for _, name := range []string{ofTheOlder, ofTheNewer} {
+		say := "with a publication of the other one"
+		only := func(value string) func(*publicationAttempt) {
+			return func(a *publicationAttempt) {
+				a.Train.Publication.Before, a.Train.Publication.Listed = []string{value}, []string{value}
+			}
+		}
+		for what, c := range map[string]struct {
+			say string
+			do  func(*publicationAttempt)
+		}{
+			"one version in the list":               {say, func(a *publicationAttempt) { a.Train.Before = a.Train.Before[:1] }},
+			"its own publication in the list":       {say, func(a *publicationAttempt) { only(a.Train.Publication.Record)(a) }},
+			"a publication that says no version":    {say, func(a *publicationAttempt) { only(a.PublicationGiven)(a) }},
+			"another publication in the list":       {say, only("other")},
+			"no publication in the list":            {say, func(a *publicationAttempt) { a.Train.Publication.Listed = nil }},
+			"evidence that says no version":         {say, func(a *publicationAttempt) { a.Train.Publication.Record = a.PublicationGiven }},
+			"another publication than its record's": {say, func(a *publicationAttempt) { a.PublicationGiven = "other" }},
+			"a publication used before":             {say, func(a *publicationAttempt) { a.renumber(a.Used.Before[0]) }},
+			"a message without the version": {"does not say which version", func(a *publicationAttempt) {
+				a.Message = "not proven published in TRAIN (outcome: publication-of-another-version); nothing was created"
+			}},
+			"the version asked about the other one": {"not about the version", func(a *publicationAttempt) { a.Train.Image = "registry/x@sha256:0" }},
+			"a publication used by then":            {"used a publication", func(a *publicationAttempt) { a.Used.After = append(slices.Clone(a.Used.After), "other") }},
+			"a deployment that wrote to the list":   {"did not answer", func(a *publicationAttempt) { a.Train.TSPA.Status = new(int) }},
+		} {
+			refused(name+": "+what, c.say, func(attempts []publicationAttempt) []publicationAttempt {
+				c.do(&attempts[at(attempts, "verify", "upgrade", name)])
+				return attempts
+			})
+		}
+	}
+	refused("the new version deployed on another publication than the one refused to the old", "on the same publication", func(attempts []publicationAttempt) []publicationAttempt {
+		attempts[at(attempts, "verify", "upgrade", ofTheNewer)].renumber("other")
+		return attempts
+	})
+	refused("a cluster without the namespace of the marks, and TRAIN asked", "questions", func(attempts []publicationAttempt) []publicationAttempt {
+		attempts[at(attempts, "publish", "install", marksMissing)].ask("published")
+		return attempts
+	})
+	// The way back to the first version.
+	refused("no way back", "out of its order", func(attempts []publicationAttempt) []publicationAttempt {
+		i := at(attempts, "verify", rollback, "confirmed")
+		return slices.Delete(attempts, i, i+1)
+	})
+	for what, c := range map[string]struct {
+		say string
+		do  func(*publicationAttempt)
+	}{
+		"to the second version": {"not about the version", func(a *publicationAttempt) { a.Train.Image = committed.versions["upgrade"].Image }},
+		"from no gateway":       {"not an attempt at the rollback", func(a *publicationAttempt) { *a.Release.Before = 0 }},
+		"on a publication of the second version": {"did not hold the publication", func(a *publicationAttempt) {
+			a.Train.Publication.Listed = []string{committed.versions["upgrade"].published(a.PublicationGiven)}
+		}},
+		"on the publication of an earlier rollout":   {"did not use its own", func(a *publicationAttempt) { a.renumber(a.Used.Before[0]) }},
+		"with the pods of the second version left":   {"ready pod of the image", func(a *publicationAttempt) { a.Pods.After[0].Image = committed.versions["upgrade"].digest() }},
+		"with the second version's measurement left": {"present the version", func(a *publicationAttempt) { a.Presented.After = a.Presented.Before }},
+	} {
+		refused("back "+what, c.say, func(attempts []publicationAttempt) []publicationAttempt {
+			c.do(&attempts[at(attempts, "verify", rollback, "confirmed")])
+			return attempts
+		})
+	}
 	forms["publish"] = append(forms["publish"], never(neverStored)...)
 	forms["verify"] = append(forms["verify"], never(neverMade)...)
 	for form, more := range forms {
@@ -257,6 +340,9 @@ func TestPublicationRecordDecider(t *testing.T) {
 			}
 			// Every refusal of the form is needed, as a refusal, and for what that case is refused for.
 			for name := range publicationRefusals[form] {
+				if only := caseOf[name]; only != "" && only != stage {
+					continue
+				}
 				what := form + ", " + stage + ", " + name
 				refused(what+" left out", name, func(attempts []publicationAttempt) []publicationAttempt {
 					i := at(attempts, form, stage, name)

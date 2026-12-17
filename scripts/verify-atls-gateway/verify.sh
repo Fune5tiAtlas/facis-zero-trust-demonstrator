@@ -47,7 +47,8 @@
 #       measurement is proven in TRAIN. Each is first refused without a measurement record, with a write
 #       TRAIN refuses or ignores, with a list that does not read back as written, with the record of
 #       another configuration and, for the form of a framework with one writer (LIFECYCLE_VERIFY_RECORD),
-#       before that writer's publication; after every refusal the release, the pods of both roles and the
+#       before that writer's publication and, during the upgrade, on the publication of the other version;
+#       the gateway then goes back to its first version on a publication of its own; after every refusal the release, the pods of both roles and the
 #       attester, installed by the same run, are what they were. DIR (default .dev/verify-train-publication) also receives
 #       publication.jsonl, one line per attempt. Its cluster and registry have names of their own.
 #
@@ -470,6 +471,7 @@ if [ "$publication" = true ]; then
 fi
 step "Each zone's material verified and delivered, then the attester and the gateway, all through scripts/install-zone"
 for z in "${zones[@]}"; do
+  k "$z" create namespace ztd-publications >/dev/null   # the operator's, as on a zone: scripts/lifecycle.sh marks there
   k "$z" -n ztd-data create secret tls atls-gateway-tls --cert="$pki/gateway-$z.pem" --key="$pki/gateway-$z.key" >/dev/null
   if install_releases "$z" "$out/install-attester-$z.txt" ztd-estserver ztd-cmcd && install_gateway "$z" "$out/install-gateway-$z.txt" &&
       grep -q "^attestation-material: zone-$z -> " "$out/install-attester-$z.txt"; then

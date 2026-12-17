@@ -294,6 +294,8 @@ PY
 # verify.sh's startup tamper patched this ConfigMap with kubectl, which then owns its data: Helm's
 # server-side apply would conflict on it. Removed, the release recreates it.
 k a -n ztd-data delete configmap ztd-atls-gateway-attestation --ignore-not-found >/dev/null
+# A kept run from before the used publications had a namespace of their own (scripts/lifecycle.sh).
+k a get namespace ztd-publications >/dev/null 2>&1 || k a create namespace ztd-publications >/dev/null
 LIFECYCLE_PUBLISH_RECORD="$work/record-a.json" TSPA_URL=$own_tspa TSPA_FRAMEWORK=$fw OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$secret \
 OIDC_TOKEN_URL="http://127.0.0.1:$port/realms/test/protocol/openid-connect/token" \
 ZONE_VALUES="$out/zone-a.yaml" KUBE_CONTEXT=kind-ztd-atls-a KUBECONFIG="$dir/kubeconfig-a" \
