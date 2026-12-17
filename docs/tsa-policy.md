@@ -85,7 +85,8 @@ A bundle is the TSA's own import format, so the TSA imports it unchanged: a zip 
 signature over the SHA-256 of `policy_bundle.zip`. It is pushed as an OCI artefact with one layer of
 type `application/vnd.facis.tsa.bundle.v1+zip`, and the artefact is signed with cosign. Both
 signatures use the repository's signing profile and key ([CI/CD](ci-cd.md#image-signing)): cosign,
-key-based, no transparency log, today the interim key `docs/contracts/keys/interim-cosign.pub`.
+key-based, no transparency log, today the interim key `docs/contracts/keys/interim-cosign.pub`. The
+workflow signs with the key `SIGNING_KEY_SOURCE` selects ([Key source](ci-cd.md#key-source)).
 
 ### Publishing
 
@@ -100,7 +101,15 @@ data, signs it with `cosign sign-blob`, checks that signature against the public
 artefact under the tag `<revision>`, signs the artefact by digest, and prints the digest reference.
 Use a revision that names the source, such as `git-<commit>`; it appears in every decision. A
 revision names one bundle for good: the script refuses to publish under a revision whose tag already
-exists in the repository (the CI job uses `git-<commit>`, suffixed with the zone data file's name).
+exists in the repository (the CI job uses `git-<commit>`, suffixed with the zone's name).
+
+The workflow takes a zone's name, not a path. `zone-a` and `zone-b` select
+`policies/tsa/zones/<zone>.json` as the run's commit holds it, which on `main` has been reviewed,
+and `none` keeps the policy directory's own data. Every field of that file is published with the
+bundle, so a path chosen by whoever starts the run could have published a file of the runner.
+`scripts/supplychain/tsa-zone-data.sh` reads the file from the commit, before the registry login,
+and refuses any other name, a file that is not committed, and one that holds anything beside
+`config`. No zone's file is committed yet, so until one is, only `none` publishes.
 
 ### Activating, governed by Git
 

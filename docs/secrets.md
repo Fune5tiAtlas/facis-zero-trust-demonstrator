@@ -702,7 +702,7 @@ kubeconfig is written with `umask 077` to the runner's temporary directory. See
 
 The key that signs the attestation reference metadata is one of them: an unencrypted PEM private
 key in a secret of the protected `release` environment (`METADATA_INTERIM_KEY`, or
-`METADATA_CLIENT_KEY` for the client source), which reaches only the steps that check it and sign
+`METADATA_CLIENT_KEY` for the client source), which is given only to the steps that check it and sign
 with it. It is never written to a file: the signing step hands it to CMC's `metatool` on standard
 input, refuses beforehand any key `metatool` would reject, because that tool's error prints the key
 it was given, and never shows the tool's output. The tools are built in an earlier step, so nothing

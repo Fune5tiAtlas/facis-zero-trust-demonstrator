@@ -190,12 +190,13 @@ because `metatool`'s own error for another kind of key prints the key; for the s
 `scripts/attestation-provision/sign_test.sh` runs the step as the pipeline does and holds it to its
 refusals.
 
-The key is chosen by the repository variable `METADATA_KEY_SOURCE`
+The key is chosen by the variable `METADATA_KEY_SOURCE` of the environment `release`
 (`scripts/supplychain/metadata-key-source.sh`); its two certificates are to be committed, the way the
 image signing key's public key is ([CI/CD, Key source](ci-cd.md#key-source)). The `interim` ceremony
 was run on 2 December 2026: its two certificates are in `docs/contracts/keys/`, valid until
 31 May 2027, so the pipeline stops signing with them 30 days earlier. No `client` ceremony has been
-run: that source waits for a key the client holds.
+run: that source waits for a key the client holds. It is also refused on GitHub's hosted runner, so
+`SIGNING_RUNNER` is set first ([CI/CD, Signing runner](ci-cd.md#signing-runner)).
 
 | `METADATA_KEY_SOURCE` | Key | Certificates, in Git once its ceremony is run |
 |---|---|---|

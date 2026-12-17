@@ -1505,8 +1505,27 @@ jobs:
       - name: Test the release set check
         run: scripts/supplychain/release-set_test.sh
 
+      # This job names no environment, so on a release it sees a CHART_REGISTRY set on the repository,
+      # which the charts job below must not follow.
+      - name: Refuse a chart registry set on the repository
+        if: github.event_name == 'release'
+        env:
+          ON_REPOSITORY: ${{ vars.CHART_REGISTRY != '' && 'CHART_REGISTRY' || '' }}
+        run: scripts/supplychain/signing-target.sh repository
+
       - name: Test the signing runner check
         run: scripts/supplychain/runner-labels_test.sh
+
+      - name: Test where a signing job runs and sends its credentials
+        run: scripts/supplychain/signing-target_test.sh
+
+      - name: Test the zone data a TSA bundle may carry
+        run: scripts/supplychain/tsa-zone-data_test.sh
+
+      - name: Test that every job with a credential is guarded
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          scripts/supplychain/signing-workflows_test.py
 
       - name: Test the key source, the key check and the SBOM key set
         run: scripts/supplychain/keys_test.sh
@@ -1563,6 +1582,9 @@ jobs:
       && contains(fromJSON('["success", "skipped"]'), needs.bdd-cluster.result)
       && contains(fromJSON('["success", "skipped"]'), needs.bdd-cluster-report.result) }}
     runs-on: ubuntu-latest
+    # CHART_REGISTRY and its robot account are set there only; without it the push below would be
+    # skipped, and nothing would say so.
+    environment: release
     permissions:
       contents: write # attaches the packaged charts to the release
     env:
@@ -1570,6 +1592,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Before the first credential: the runner this job is on, and the host its credentials go to.
+      - name: Show and check where this job runs
+        env:
+          LABELS: '["ubuntu-latest"]'
+          CHART_REGISTRY: ${{ vars.CHART_REGISTRY }}
+        run: scripts/supplychain/signing-target.sh job
 
       - name: Set up Go
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -1627,8 +1656,10 @@ jobs:
           CHART_REGISTRY_USER: ${{ secrets.CHART_REGISTRY_USER }}
           CHART_REGISTRY_PASSWORD: ${{ secrets.CHART_REGISTRY_PASSWORD }}
         run: |
+          : "${CHART_REGISTRY_USER:?is not set in the environment release}" "${CHART_REGISTRY_PASSWORD:?is not set in the environment release}"
           printf '%s' "$CHART_REGISTRY_PASSWORD" |
             helm registry login "${CHART_REGISTRY%%/*}" --username "$CHART_REGISTRY_USER" --password-stdin
+          trap 'helm registry logout "${CHART_REGISTRY%%/*}"' EXIT
           echo "### Charts pushed to oci://$CHART_REGISTRY" >> "$GITHUB_STEP_SUMMARY"
           for chart in dist/charts/*.tgz; do
             # helm push prints the digest; it goes to the summary so a zone file can pin it.
