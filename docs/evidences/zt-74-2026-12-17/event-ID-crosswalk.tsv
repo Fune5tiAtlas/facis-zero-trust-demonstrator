@@ -1,8 +1,8 @@
 seq	producer_ts	phase	state	reason_code	correlation_id	entry_record_end_offset	entry_stamp	entry_zone	entry_namespace	forwarder_checkpoint_past_it	forwarder_logged	in_bridge	browser_operator	browser_observer
-0	2026-12-17T16:20:09.930259261Z	registration	registering	APP-STEP-STARTED	participant-b-e463ccbf67752402cc5a2da1	84136904	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
-1	2026-12-17T16:20:10.208417386Z	registration	registered	APP-STEP-COMPLETED	participant-b-e463ccbf67752402cc5a2da1	84211912	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
-2	2026-12-17T16:20:10.208495636Z	status	presenting	APP-STEP-STARTED	participant-b-e463ccbf67752402cc5a2da1	84211912	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
-3	2026-12-17T16:20:10.213760845Z	status	acquiring_token	APP-STEP-STARTED	participant-b-e463ccbf67752402cc5a2da1	84211912	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
-4	2026-12-17T16:20:10.365629761Z	status	ready	APP-STEP-COMPLETED	participant-b-e463ccbf67752402cc5a2da1	84211912	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
-5	2026-12-17T16:21:03.106452758Z	request	success	APP-RESOURCE-SUMMARY-RETURNED	5c7336caafd3e62e73f0ac33ea498d91	88114389	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
-6	2026-12-17T16:21:03.989757967Z	request	unavailable	APP-TOKEN-RESOURCE-UNAVAILABLE	afa2101fc2f5723adf0cc5c4e0447c85	88316494	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+0	2026-12-17T16:26:45.894456541Z	registration	registering	APP-STEP-STARTED	participant-b-d3e5f4f5ed873f6ecf1bfafd	96010466	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+1	2026-12-17T16:26:46.092342083Z	registration	registered	APP-STEP-COMPLETED	participant-b-d3e5f4f5ed873f6ecf1bfafd	96010466	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+2	2026-12-17T16:26:46.092466833Z	status	presenting	APP-STEP-STARTED	participant-b-d3e5f4f5ed873f6ecf1bfafd	96010466	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+3	2026-12-17T16:26:46.097620208Z	status	acquiring_token	APP-STEP-STARTED	participant-b-d3e5f4f5ed873f6ecf1bfafd	96010466	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+4	2026-12-17T16:26:46.246282916Z	status	ready	APP-STEP-COMPLETED	participant-b-d3e5f4f5ed873f6ecf1bfafd	96010466	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+5	2026-12-17T16:27:38.66841351Z	request	success	APP-RESOURCE-SUMMARY-RETURNED	d82b8f53dda1877aa51be27ebed32905	100036333	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes
+6	2026-12-17T16:27:39.919684303Z	request	unavailable	APP-TOKEN-RESOURCE-UNAVAILABLE	6f709015183df63c38f890df8826ca19	100123145	collector	zone-b	ztd-m3	yes	yes	yes	yes	yes

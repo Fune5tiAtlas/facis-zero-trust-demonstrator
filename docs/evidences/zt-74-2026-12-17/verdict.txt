@@ -1,18 +1,18 @@
 PASS  startup check: ready, flow build 14bad529b7b1..., 9 assets
 PASS  the browser capture completed
-PASS  served request 5c7336caafd3e62e73f0ac33ea498d91: 200 success with data
-PASS  refused request afa2101fc2f5723adf0cc5c4e0447c85: 503 unavailable, no data
+PASS  served request d82b8f53dda1877aa51be27ebed32905: 200 success with data
+PASS  refused request 6f709015183df63c38f890df8826ca19: 503 unavailable, no data
 PASS  during this run the Connector and the guard served the Participant's identity over mutual_tls: connector 200 x2, guard 200 x1, guard 503 x1
-PASS  the Participant wrote 7 IF-01 v2 events under run participant-b-e463ccbf67752402cc5a2da1, sequence 0..6
+PASS  the Participant wrote 7 IF-01 v2 events under run participant-b-d3e5f4f5ed873f6ecf1bfafd, sequence 0..6
 PASS  the entry's zone-b file holds each of them unchanged, stamped ztd.source=collector, zone zone-b, namespace ztd-m3
-PASS  the forwarder's checkpoint names that file (inode 693925) and stands at offset 88976297, past every record line of the run
+PASS  the forwarder's checkpoint names that file (inode 693925) and stands at offset 100889951, past every record line of the run
 PASS  the forwarder logged each of them as taken by the bridge (run, seq, source, correlation id; 7 receipts)
 PASS  no sequence of the run appears twice in the entry's file or at the bridge
 PASS  the bridge, read by the ORCE pod with its CA, holds each event with the producer's fields
-PASS  the operator's browser (demo-operator · ztd-operator) shows run participant-b-e463ccbf67752402cc5a2da1, Connected, and exactly the run's 7 events in order, every cell equal
-PASS  the observer's browser (demo-observer · ztd-observer) shows run participant-b-e463ccbf67752402cc5a2da1, Connected, and exactly the run's 7 events in order, every cell equal
+PASS  the operator's browser (demo-operator · ztd-operator) shows run participant-b-d3e5f4f5ed873f6ecf1bfafd, Connected, and exactly the run's 7 events in order, every cell equal
+PASS  the observer's browser (demo-observer · ztd-observer) shows run participant-b-d3e5f4f5ed873f6ecf1bfafd, Connected, and exactly the run's 7 events in order, every cell equal
 PASS  registration registered: one event (seq [1]), shown in both browsers
 PASS  status ready: one event (seq [4]), shown in both browsers
 PASS  request success: one event (seq [5]), shown in both browsers
 PASS  request unavailable: one event (seq [6]), shown in both browsers
-PASS  no success event under the refused request afa2101fc2f5723adf0cc5c4e0447c85 at the producer, the entry's file, the bridge or the browser
+PASS  no success event under the refused request 6f709015183df63c38f890df8826ca19 at the producer, the entry's file, the bridge or the browser

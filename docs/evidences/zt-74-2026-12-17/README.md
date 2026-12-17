@@ -14,16 +14,16 @@ is mutual TLS between workload identities plus a DPoP-bound token through the Co
 
 | | |
 |---|---|
-| Run | 17 Dec 2026, 16:19:58–16:21:31 UTC (17:19–17:21 CET), [`timeline.txt`](timeline.txt) |
-| Branch / tested SHA | `claude/zt74-2026-12-17` @ `89ff48741477df0add9ffb9fd3d58ce683e7f17b`, clean tree ([`run.txt`](run.txt)) |
+| Run | 17 Dec 2026, 16:26:35–16:28:08 UTC (17:26–17:28 CET), [`timeline.txt`](timeline.txt) |
+| Branch / tested SHA | `claude/zt74-2026-12-17` @ `c7aff1aa5934775f95d74f84384f1e8cd7f12e59`, clean tree ([`run.txt`](run.txt)) |
 | Base | `merge/candidate-9dec` @ `f2b2be42` |
 | Flow build | `14bad529b7b1e43a42a6b7c45ddabb5ed7c1e46cf72c6868b9c85c6ed331d4ed` (new; the candidate's was `b81be3b4…`). The ORCE returns it as `X-FACIS-Flow-Build`, and `check-startup.mjs` confirmed it together with all 9 assets ([`check-startup.json`](check-startup.json), [`anonymous-session.headers`](anonymous-session.headers)) |
 | Where | kind cluster `claude-zt74`: one node, Kubernetes v1.35.8, Istio 1.31.5 with istiod's CA, trust domain `cluster.local`, on Docker Desktop on an arm64 workstation. The cluster was created for this row and deleted afterwards. No zone and no IONOS object was touched. |
-| Participant run | `participant-b-e463ccbf67752402cc5a2da1` ([`runs.json`](runs.json)) |
-| Requests | served `5c7336caafd3e62e73f0ac33ea498d91` (200); refused `afa2101fc2f5723adf0cc5c4e0447c85` (503, sent while the policy evaluator was scaled to zero) |
+| Participant run | `participant-b-d3e5f4f5ed873f6ecf1bfafd` ([`runs.json`](runs.json)) |
+| Requests | served `d82b8f53dda1877aa51be27ebed32905` (200); refused `6f709015183df63c38f890df8826ca19` (503, sent while the policy evaluator was scaled to zero) |
 | Result | 18 of 18 checks PASS ([`verdict.txt`](verdict.txt)); the runner exited with status 0 |
 
-## What changed (commits `124f92f6`, `42136e1c`, `eefa3332`)
+## What changed (commits `124f92f6`, `42136e1c`, `eefa3332`, `c7aff1aa`)
 
 On the candidate, the Security feed admits exactly two run IDs, Guard and Policy. It also shows only
 the latest panel per source, so a Participant run would collapse to a single state.
@@ -49,9 +49,10 @@ the latest panel per source, so a Participant run would collapse to a single sta
 - **Tests:** two new tests in `tests/demonstrator/security-feed-v2.test.cjs`, for the history and for
   the replay after a gap. `node --test tests/demonstrator/*.test.cjs` gives 407 pass, 0 fail.
 
-- **Forwarder (`eefa3332`):** a new flag, `--log-events` (chart value `forwarder.logEvents`, off by
+- **Forwarder (`eefa3332`, `c7aff1aa`):** a new flag, `--log-events` (chart value `forwarder.logEvents`, off by
   default). When it is on, the forwarder logs the run, seq, source and correlation ID of each event in
-  a request the bridge took whole. It logs no payload. `internal/feedforward` has a test for it
+  a request the bridge took whole. Those identifiers are nested under `event`, so a receipt never
+  looks like an IF-01 event to the collector. It logs no payload. `internal/feedforward` has a test for it
   (`TestLogEventsNamesEachEventTheBridgeTook`). This run's bridge image was built from the tested tree
   (digest in [`run.txt`](run.txt)).
 
@@ -122,7 +123,7 @@ holds every pod's log. This record keeps the offset and SHA-256 of each Particip
 
 [`browser-events.png`](browser-events.png) shows the operator's session and
 [`browser-events-observer.png`](browser-events-observer.png) the observer's. Both show "Connected",
-run `participant-b-e463ccbf67752402cc5a2da1`, snapshot 6 and latest sequence 6. The `participant-b`
+run `participant-b-d3e5f4f5ed873f6ecf1bfafd`, snapshot 6 and latest sequence 6. The `participant-b`
 panel reads `unavailable` / `APP-TOKEN-RESOURCE-UNAVAILABLE`. The history table lists these events:
 
 | Seq | Phase | State | Reason | Correlation |
@@ -132,8 +133,8 @@ panel reads `unavailable` / `APP-TOKEN-RESOURCE-UNAVAILABLE`. The history table 
 | 2 | status | presenting | APP-STEP-STARTED | the run ID |
 | 3 | status | acquiring_token | APP-STEP-STARTED | the run ID |
 | 4 | status | ready | APP-STEP-COMPLETED | the run ID |
-| 5 | request | success | APP-RESOURCE-SUMMARY-RETURNED | `5c7336ca…` (served) |
-| 6 | request | unavailable | APP-TOKEN-RESOURCE-UNAVAILABLE | `afa2101f…` (refused) |
+| 5 | request | success | APP-RESOURCE-SUMMARY-RETURNED | `d82b8f53…` (served) |
+| 6 | request | unavailable | APP-TOKEN-RESOURCE-UNAVAILABLE | `6f709015…` (refused) |
 
 The checks read the run ID, the status line and the signed-in identity from the page itself
 ([`browser-operator.json`](browser-operator.json), [`browser-observer.json`](browser-observer.json)).
@@ -161,15 +162,18 @@ entry resource, its record line's offset and SHA-256, and the bridge's copy.
 The forwarder's own durable state is in [`forwarder-checkpoint.json`](forwarder-checkpoint.json),
 read from its pod's emptyDir. It names the entry file by inode 693925, which matches
 [`entry-file.json`](entry-file.json), and by the digest of its first line. It stands at offset
-88976297, past every record line of this run.
+100889951, past every record line of this run.
 
 [`forwarder.log`](forwarder.log) holds the forwarder's `event forwarded` receipts (`--log-events`).
 Each of the run's seven events has exactly one receipt there, naming the same run, seq, source and
 correlation ID as the producer. No receipt names a seq the Participant did not write. The forwarder
 writes such a receipt only after the bridge took the whole request. The log's counters show
-`rejected: 0`. The node collector also reads the receipts, because they are JSON lines in a pod's log
-that name a run, seq and source. The forwarder refuses them as `namespace_mismatch`, since they come
-from `ztd-observability` and not from `ztd-m3`. That accounts for the 1632 refusals in its counters.
+`rejected: 0`. The forwarder's 1703 `namespace_mismatch` refusals have one source: receipts written
+in the first, flat format by two earlier forwarder pods of this branch, which are still in the
+entry's file. That includes five receipts for this run, logged before the bridge upgrade completed at
+16:26:57. Their top-level `run_id` and `seq` made the collector mark them as events, and the
+forwarder refused them because they come from `ztd-observability`. The current pod's 914 receipts,
+in the nested format, are not marked.
 
 ### Only one writer
 
@@ -190,7 +194,7 @@ reason `APP-TOKEN-RESOURCE-UNAVAILABLE`.
 - No success event exists under that ID at the producer, the bridge or the browser.
 - [`refused.http`](refused.http) holds the 503 with an empty `safeData`.
 - [`refused-view-guard.png`](refused-view-guard.png) shows the guard's run in the same browser:
-  `guard-b denied`, `POL-PDP-UNAVAILABLE`, observed at 16:21:03.986Z. That is about 4 ms before the
+  `guard-b denied`, `POL-PDP-UNAVAILABLE`, observed at 16:27:39.916Z. That is about 4 ms before the
   Participant's refusal event ([`browser-guard.json`](browser-guard.json)). The guard's event carries
   its own correlation ID, so it is matched to the refusal by caller and time window.
 

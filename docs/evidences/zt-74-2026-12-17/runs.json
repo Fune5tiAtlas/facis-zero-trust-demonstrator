@@ -1,13 +1,13 @@
 {
-  "participant_run_id": "participant-b-e463ccbf67752402cc5a2da1",
+  "participant_run_id": "participant-b-d3e5f4f5ed873f6ecf1bfafd",
   "guard_run_id": "guard-20261217T152113.493921680Z",
-  "policy_run_id": "policy-20261217T161911.353422387Z",
+  "policy_run_id": "policy-20261217T162106.970828426Z",
   "approved_for_zone_b": [
     "guard-b@ztd-m3",
     "participant-b@ztd-m3",
     "policy-b@ztd-m3",
     "protected-resource-b@ztd-m3"
   ],
-  "served_id": "5c7336caafd3e62e73f0ac33ea498d91",
-  "refused_id": "afa2101fc2f5723adf0cc5c4e0447c85"
+  "served_id": "d82b8f53dda1877aa51be27ebed32905",
+  "refused_id": "6f709015183df63c38f890df8826ca19"
 }
