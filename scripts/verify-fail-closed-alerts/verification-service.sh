@@ -2,7 +2,8 @@
 # The real verification service on a kind cluster for scripts/verify-fail-closed-alerts: its chart and
 # image (VS_IMAGE, <repository>@sha256:<digest>) in namespace NS (default zt52-vs, outside the planes and
 # the mesh), with a throwaway PostgreSQL and a dev-mode OpenBao (transit) beside it, and a FIXTURE trust
-# list naming a fresh issuer key, as scripts/verify-verification-service does it. Ready means PostgreSQL
+# list naming a fresh issuer key, as scripts/verify-verification-service does it. The PostgreSQL password
+# is generated here too. Ready means PostgreSQL
 # answers and an issuer is trusted. The OpenBao dev token is generated here, goes to a Secret from a
 # file and is never printed. Kind only.
 #
@@ -17,8 +18,11 @@ k() { kubectl --context "$CTX" "$@"; }
 b64url() { base64 | tr -d '\n=' | tr '+/' '-_'; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 openssl rand -hex 16 | tr -d "\n" > "$work/root"
+openssl rand -hex 16 | tr -d "\n" > "$work/pg"
+printf 'postgres://postgres:%s@postgres:5432/verification?sslmode=disable' "$(cat "$work/pg")" > "$work/url"
 k create namespace "$NS"
 k -n "$NS" create secret generic openbao-dev --from-file=token="$work/root"
+k -n "$NS" create secret generic postgres-dev --from-file=password="$work/pg"
 k -n "$NS" apply -f - <<YAML
 apiVersion: apps/v1
 kind: Deployment
@@ -31,7 +35,7 @@ spec:
       containers:
         - name: postgres
           image: "$POSTGRES_IMAGE"
-          env: [{name: POSTGRES_PASSWORD, value: verify}, {name: POSTGRES_DB, value: verification}]
+          env: [{name: POSTGRES_PASSWORD, valueFrom: {secretKeyRef: {name: postgres-dev, key: password}}}, {name: POSTGRES_DB, value: verification}]
           readinessProbe: {exec: {command: [pg_isready, -h, 127.0.0.1, -U, postgres]}, periodSeconds: 2}
 ---
 apiVersion: v1
@@ -64,8 +68,7 @@ spec: {selector: {app: openbao}, ports: [{port: 8200}]}
 YAML
 k -n "$NS" rollout status deploy/postgres deploy/openbao --timeout=180s
 k -n "$NS" exec -i deploy/openbao -- sh -c 'IFS= read -r BAO_TOKEN || [ -n "$BAO_TOKEN" ]; export BAO_TOKEN BAO_ADDR=http://127.0.0.1:8200; bao secrets enable transit' < "$work/root"
-k -n "$NS" create secret generic verification-service-database \
-  --from-literal=url='postgres://postgres:verify@postgres:5432/verification?sslmode=disable'
+k -n "$NS" create secret generic verification-service-database --from-file=url="$work/url"
 k -n "$NS" create secret generic verification-service-credentials --from-file=openbao-token="$work/root"
 openssl ecparam -name prime256v1 -genkey -noout -out "$work/issuer.pem" 2>/dev/null
 openssl pkey -in "$work/issuer.pem" -pubout -outform DER -out "$work/issuer.der"

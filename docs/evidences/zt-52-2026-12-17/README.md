@@ -62,7 +62,10 @@ alerts API held it), `alerts-series-*.json` (the matching `ALERTS` series), `att
 request and its answer; a served answer's data not kept), `guard-decisions.jsonl` (the guard's
 decisions in the window, token subject left out), `resource-log.jsonl` (the resource's records of the
 run's requests: the two served ones only). `slice/verdict.txt` (29 PASS), `slice/environment.json`,
-`promtool.txt`.
+`promtool.txt`. `run-2/deployments.jsonl` links the two Deployments' namespace, name and UID (the UID
+the alerts carry as `k8s_deployment_uid`) to their image by digest. `verification-service.sh` was
+changed after run-2 to generate the PostgreSQL password per run (it was a fixed throwaway value);
+the changed script was checked to reach Ready on the same cluster.
 
 ## Each named component
 
@@ -70,8 +73,8 @@ run's requests: the two served ones only). `slice/verdict.txt` (29 PASS), `slice
 |---|---|---|
 | Policy Engine | this run (kind, mesh); `scripts/verify-guard-catalogue` and `TestGuardFailsClosedPerDependency` (11 Dec) | this run, 15 s (19 s in run-1), in the deployed Prometheus |
 | TRAIN | `CHAN-TRUST-UNREACHABLE` on kind ([3 Dec](../train-handshake-kind-2026-12-03/README.md), [8 Dec](../connector-channel-trust-list-read-kind-2026-12-08/README.md)); a new channel only after the gateway's verdict cache (300 s by default) | this run, 20 s, the real resolver |
-| SPIRE | a new pod refused while SPIRE is away ([SPIRE outage, 17 Dec](../spire-outage-kind-2026-12-17/README.md)) | 16 to 21 s, same record |
-| OCM (verification service, status list) | acquisition refused, resource not reached, on kind ([11 Dec](../scenario-hooks-kind-2026-12-11/README.md)); a route already holding a token keeps it until it expires (5 min by default) | verification service: this run, 20 s, the real service; status list: `scripts/verify-observability` |
+| SPIRE | a new pod refused while SPIRE is away ([SPIRE outage, 17 Dec](../spire-outage-kind-2026-12-17/README.md)); requests kept being served after the SVID expiry (run-2 of that record: 16 in its step 4 and 17 more in step 5 before the restore), over connections or resumed sessions the record does not tell apart | 16 to 21 s, same record |
+| OCM (verification service, status list) | acquisition refused, resource not reached, on kind ([11 Dec](../scenario-hooks-kind-2026-12-11/README.md)); a route already holding a token keeps it until it expires (5 min by default) | verification service: this run, 20 s, the real service; status list: the rule `RevocationEndpointDown` and its promtool test (`promtool.txt`); no timed cluster result in these records |
 
 ## Limits
 
