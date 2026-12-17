@@ -132,7 +132,7 @@ readable() { [ "$before_presented" != unverified ] && [ "$after_presented" != un
 # started and refused_starts.
 line() {
   jq -cn --arg form "$form" --arg stage "$stage" --arg case "$1" --argjson exit "$rc" --arg message "$message" \
-    --argjson evidence "${evidence:-null}" --argjson outcomes "$outcomes" --argjson started "$started" --argjson refused "$refused_starts" \
+    --argjson evidence "${evidence:-null}" --argjson outcomes "$outcomes" --argjson started "$pod_starts" --argjson refused "$refused_starts" \
     --argjson rb "$before_revision" --argjson ra "$after_revision" --argjson lb "$before_releases" --argjson la "$after_releases" \
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
     --argjson moved "${moved:-null}" --argjson back "$(grep -q 'the attester is back: ' "$out/$form-$stage-$1.txt" 2>/dev/null && echo true || echo false)" \
@@ -149,7 +149,7 @@ line() {
 # message, the publisher's evidence in evidence, and one line in publication.jsonl.
 attempt() {
   local name=$1 log=$out/$form-$stage-$1.txt
-  rc=0 started="[]" refused_starts="[]" moved=null
+  rc=0 pod_starts="[]" refused_starts="[]" moved=null
   state_before
   install_releases a "$log" ztd-estserver ztd-cmcd "$gateway_release" || rc=$?
   [ -z "${watcher:-}" ] || { kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; watcher=""; }
@@ -157,10 +157,10 @@ attempt() {
   message=$(sed -nE 's/^(install-zone: |step .* FAILED: release [^:]*: )//p' "$log" | tail -1)
   evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | head -1)
   outcomes=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.outcome)')
-  [ "$rc" != 0 ] || started=$(starts "$after_pods")
+  [ "$rc" != 0 ] || pod_starts=$(starts "$after_pods")
   if [ -s "$work/new-starts" ]; then
     refused_starts=$(sort -u "$work/new-starts" | jq -cs 'map(select(.reason == "own_measurement_refused") | {role, uid, reason, identity, code})')
-    started=$(sort -u "$work/new-starts" | jq -cs --argjson before "$before_pods" 'map(select(.decision == "started" and (.uid as $u | all($before[]; .uid != $u))) | del(.decision, .code))')
+    pod_starts=$(sort -u "$work/new-starts" | jq -cs --argjson before "$before_pods" 'map(select(.decision == "started" and (.uid as $u | all($before[]; .uid != $u))) | del(.decision, .code))')
   fi
   [ ! -s "$work/moved" ] || moved=$(cat "$work/moved")
   line "$name"
@@ -236,7 +236,7 @@ entry_moved() {
   if [ "$rc" = 0 ]; then fail "$form, $stage, $name: the gateway was deployed"; return
   elif ! jq -e --arg v "$value" '.identity == "spiffe://elsewhere.example/gateway" and (.values | index($v) != null)' <<<"$moved" >/dev/null; then
     fail "$form, $stage, $name: the list did not hold the measurement under another identity: $moved"; return
-  elif [ "$started" != "[]" ]; then fail "$form, $stage, $name: a new pod served: $started"; return
+  elif [ "$pod_starts" != "[]" ]; then fail "$form, $stage, $name: a new pod served: $pod_starts"; return
   elif ! jq -e --arg id "$(jq -r .serviceTypeIdentifier "$record")" --argjson before "$before_pods" 'length > 0 and ([.[].role] | unique) == ["egress", "ingress"]
       and all(.identity == $id and .code == "CHAN-MEASUREMENT-UNPUBLISHED" and (.uid as $u | all($before[]; .uid != $u)))' <<<"$refused_starts" >/dev/null; then
     fail "$form, $stage, $name: the new pods did not refuse to serve for want of their own entry: $refused_starts: $message"; return
@@ -254,20 +254,20 @@ entry_moved() {
   pass "$form, $stage, $name: the new pods of both roles asked TRAIN under the identity of their certificate, found no entry and did not serve; helm rolled back (revision $before_revision to $after_revision), the pods in service are the ones from before, and the attester, upgraded and put back, gives ${after_presented:0:12}… again, from the material of before"
   # A pod of the version in service that starts again: it serves only if the attester gives its own version.
   local old serving
-  name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" started="[]" refused_starts="[]" moved=null
+  name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" pod_starts="[]" refused_starts="[]" moved=null
   state_before
   old=$(jq -r 'map(select(.role == "ingress"))[0].name' <<<"$before_pods")
   k a -n ztd-data delete pod "$old" --wait=true >/dev/null
   k a -n ztd-data rollout status deploy/ztd-atls-gateway-ingress --timeout=180s >/dev/null || rc=1
   state_after
   serving=$(jq -c --argjson before "$before_pods" 'map(select(.uid as $u | all($before[]; .uid != $u)))' <<<"$after_pods")
-  started=$(starts "$serving")
+  pod_starts=$(starts "$serving")
   line "$name"
-  if [ "$rc" = 0 ] && jq -e --arg id "$(jq -r .serviceTypeIdentifier "$record")" 'length == 1 and all(.role == "ingress" and .reason == "evidence_verified" and .identity == $id and .expected > 0)' <<<"$started" >/dev/null \
+  if [ "$rc" = 0 ] && jq -e --arg id "$(jq -r .serviceTypeIdentifier "$record")" 'length == 1 and all(.role == "ingress" and .reason == "evidence_verified" and .identity == $id and .expected > 0)' <<<"$pod_starts" >/dev/null \
       && jq -e 'length == 1 and all(.ready)' <<<"$serving" >/dev/null && [ "$after_presented" = "$before_presented" ]; then
     pass "$form, $stage, $name: a pod of the version in service, deleted, came back ready on its own measurement"
   else
-    fail "$form, $stage, $name: $started, $after_pods"
+    fail "$form, $stage, $name: $pod_starts, $after_pods"
   fi
 }
 # deployed ACTION: the attempt went ahead on the publisher's proof, and both roles run the new version:
@@ -296,8 +296,8 @@ deployed() {
     for pod in $(jq -r --arg role "$role" '.[] | select(.role == $role) | .name' <<<"$after_pods"); do
       uid=$(jq -r --arg p "$pod" '.[] | select(.name == $p) | .uid' <<<"$after_pods")
       if jq -e --arg uid "$uid" --arg id "$(jq -r .serviceTypeIdentifier "$record")" --arg entry "$(jq -r .uuid <<<"$evidence")" \
-          'any(.[]; .uid == $uid and .reason == "evidence_verified" and .identity == $id and .entry == $entry)' <<<"$started" >/dev/null; then n=$((n + 1))
-      else ok=false; fail "$form, $stage, confirmed, $role: the pod did not start on evidence it verified and its own entry in TRAIN: $started"; fi
+          'any(.[]; .uid == $uid and .reason == "evidence_verified" and .identity == $id and .entry == $entry)' <<<"$pod_starts" >/dev/null; then n=$((n + 1))
+      else ok=false; fail "$form, $stage, confirmed, $role: the pod did not start on evidence it verified and its own entry in TRAIN: $pod_starts"; fi
     done
   done
   [ "$ok" = false ] || pass "$form, $stage, confirmed ($outcome ${value:0:12}…): revision $before_revision to $after_revision, both roles on new, ready pods ($n) of the version's image, started on evidence they verified and on their own entry in TRAIN, under $(jq -r .serviceTypeIdentifier "$record"); the attester on its new material in the same run, giving ${after_presented:0:12}…"

@@ -8,7 +8,8 @@
 #     two releases are what they were, and the run says so;
 #   - the gateway's step failing once the gateway is deployed (what it deployed could not be read): the
 #     attester stays on the material of the version now in service, and the run says so;
-#   - the run interrupted in the gateway's step: the attester goes back all the same;
+#   - the run interrupted in the gateway's step, also when that ends the reader of its output (| tee): the
+#     attester goes back all the same;
 #   - the gateway and the material of a new metadata CA, the configuration the same, and the gateway going back:
 #     the attester goes back with it;
 #   - the same without an attester before: nothing to put back, and said;
@@ -107,6 +108,7 @@ case ${1:-} in
     echo "upgrade $2" >>"$STATE/writes"
     if [ "$2" = "${STUB_INTERRUPT:-}" ]; then
       # A run interrupted: the installer gets the signal while helm waits, and helm rolls back.
+      [ ! -e "$STATE/reader" ] || { kill "$(cat "$STATE/reader")"; /bin/sleep 0.5; }
       kill -TERM "$(cat "$STATE/installer")"; echo $(($(revision "$2") + 2)) >"$STATE/release-$2"; echo "Error: interrupted"; exit 1
     fi
     if [ "$2" = "${STUB_FAIL:-}" ]; then echo $(($(revision "$2") + 2)) >"$STATE/release-$2"; echo "Error: context deadline exceeded"; exit 1; fi
@@ -121,7 +123,9 @@ case ${1:-} in
   *) exit 1 ;;
 esac
 SH
-chmod +x "$work/bin/kubectl" "$work/bin/helm"
+# The installer's waits for a cluster that this is not.
+printf '#!/bin/sh\nexec /bin/sleep 0.1\n' >"$work/bin/sleep"
+chmod +x "$work/bin/kubectl" "$work/bin/helm" "$work/bin/sleep"
 export KUBECTL=$real_kubectl NEW_CA=$work/est.crt NEW_ZONE=$root/deployment/attestation/zone-b.json
 
 # Zone B's file with the gateway, of the image and the configuration its committed record measures.
@@ -188,7 +192,8 @@ run() {
   rc=0
   PATH="$work/bin:$PATH" ZONE_VALUES="${ZONE:-$work/zone.yaml}" KUBE_CONTEXT=stub INSTALL_ZONE_CACHE="$work/cache" STEP_TIMEOUT=1m \
     ATTESTATION_MATERIAL="$work/material" ATTESTATION_CA="$work/est.crt" ATTESTATION_PROVISION="$work/verifier" LIFECYCLE_VERIFY_RECORD="${RECORD:-$record}" \
-    bash -c 'echo $$ >"$STATE/installer"; exec "$0" install "$@"' "$root/scripts/install-zone/install.sh" "${releases[@]}" >"$work/out" 2>&1 || rc=$?
+    bash -c 'echo $$ >"$STATE/installer"; [ -z "${PIPED:-}" ] || exec > >(echo "$BASHPID" >"$STATE/reader"; exec cat) 2>&1
+      exec "$0" install "$@"' "$root/scripts/install-zone/install.sh" "${releases[@]}" >"$work/out" 2>&1 || rc=$?
   data after
 }
 untouched() { [ ! -e "$STATE/writes" ] || { cat "$STATE/writes"; return 1; }; cmp "$STATE/before" "$STATE/after"; }
@@ -230,7 +235,20 @@ STUB_INTERRUPT=ztd-atls-gateway run
 check "interrupted in the gateway's step: the run fails and what the attester reads is what it read before" bash -c "[ $rc != 0 ] && grep -q 'interrupted in the gateway' '$work/out' && cmp '$STATE/before' '$STATE/after'"
 check "and the run says the attester is back" grep -q "the attester is back: $mgmt/$secret" "$work/out"
 
-train; zone unsettled; echo failed >"$STATE/status-ztd-cmcd"
+train; zone unread; serving "$work/older.json"
+PIPED=yes STUB_INTERRUPT=ztd-atls-gateway run
+check "interrupted with the reader of its output gone: the attester goes back all the same" \
+  bash -c "[ $rc != 0 ] && ! grep -q 'the attester is back' '$work/out' && grep -qx 'rollback ztd-cmcd 3' '$STATE/writes' && cmp '$STATE/before' '$STATE/after'"
+
+# A zone file that gives the gateway's configuration itself, with another validity than the material's.
+jq '.validity_days += 2' "$root/deployment/attestation/zone-b.json" >"$work/own.json"
+python3 -c 'import json, sys, yaml; z = yaml.safe_load(open(sys.argv[1])); z["atlsGateway"]["values"]["attestation"]["zone"] = json.load(open(sys.argv[2])); yaml.safe_dump(z, open(sys.argv[3], "w"), sort_keys=False)' "$work/zone.yaml" "$work/own.json" "$work/own.yaml"
+train; zone own; serving "$work/older.json"
+ZONE=$work/own.yaml NEW_ZONE=$work/own.json STUB_UNREAD=ztd-atls-gateway run
+check "a gateway deployed with a configuration of the zone file's own, and the step failing after it: the attester stays" \
+  bash -c "[ $rc != 0 ] && ! cmp -s '$STATE/before' '$STATE/after' && ! grep -q '^rollback' '$STATE/writes' && grep -q 'the attester stays on it' '$work/out'"
+
+train; zone unsettled; serving "$work/older.json"; echo failed >"$STATE/status-ztd-cmcd"
 run
 check "an attester whose last release failed: refused with its state, before TRAIN is asked, nothing written" \
   bash -c "[ $rc != 0 ] && grep -q 'release ztd-cmcd is failed, not deployed' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
@@ -240,19 +258,24 @@ STUB_FAIL=ztd-atls-gateway run
 check "material of the same configuration under a new metadata CA, and the gateway going back: the attester goes back too" \
   bash -c "[ $rc != 0 ] && grep -q 'the attester is back: ' '$work/out' && cmp '$STATE/before' '$STATE/after'"
 
-train; zone partial; rm "$STATE/release-ztd-estserver"
+train; zone partial; serving "$work/older.json"; rm "$STATE/release-ztd-estserver"
 run
 check "one of the attester's two releases alone: refused, nothing written" \
   bash -c "[ $rc != 0 ] && grep -q 'ztd-estserver is missing' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
 
-train; zone renamed; mv "$STATE/configmap-$metadata" "$STATE/configmap-older-name"
+train; zone halfway without-attester; echo 1 >"$STATE/release-ztd-estserver"
+run
+check "one of them alone and no gateway in service, as a first install that failed halfway leaves it: the same command goes on" \
+  test "$rc:$(grep -c '^upgrade' "$STATE/writes")" = 0:3
+
+train; zone renamed; serving "$work/older.json"; mv "$STATE/configmap-$metadata" "$STATE/configmap-older-name"
 run
 check "an attester on an object of another name than the zone file's: refused, nothing written" \
   bash -c "[ $rc != 0 ] && grep -q 'the configmap $metadata this zone file names for it is not there' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
 
 train; zone first without-attester
 STUB_FAIL=ztd-atls-gateway run
-check "without an attester before: the run fails and says there is nothing to put back" bash -c "[ $rc != 0 ] && grep -q 'had no attester in service before this run' '$work/out'"
+check "without an attester before: the run fails and says there is nothing to put back" bash -c "[ $rc != 0 ] && grep -q 'had no attester for a gateway in service before this run' '$work/out'"
 check "and puts nothing back" bash -c "! grep -q '^rollback' '$STATE/writes'"
 
 train; zone identity

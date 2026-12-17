@@ -242,7 +242,7 @@ record_identity() {
   [[ "$secret" =~ ^[a-z0-9.-]+$ ]] \
     || fail publishRefused "the chart names no single Secret of the certificate its pods present (ztd.facis.io/identity-secret), so the record's identity cannot be held to it; nothing was created"
   uris="$(kubectl get secret "$secret" --namespace "$namespace" -o jsonpath='{.data.tls\.crt}' 2>"$work/identity.err" | base64 -d 2>/dev/null \
-    | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *URI://p')" || true
+    | openssl x509 -noout -text 2>/dev/null | sed -n '/Subject Alternative Name/{n;p;}' | tr ',' '\n' | sed -n 's/^ *URI://p')" || true
   [ -n "$uris" ] \
     || fail publishRefused "the endpoint's certificate $namespace/$secret could not be read, or carries no URI identity, so the record's identity cannot be held to it$(sed 's/^/: /' "$work/identity.err" | mask | head -1); nothing was created"
   identity="$(jq -r '.serviceTypeIdentifier // empty' "$record" 2>/dev/null)" || true

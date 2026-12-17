@@ -358,7 +358,8 @@ func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[str
 	if install := a.Stage == "install"; install != (*a.Release.Before == 0) || (last.Form != "" && *a.Release.Before != *last.Release.After) {
 		return fmt.Errorf("%s: not an attempt at the %s, from revision %d", a.name(), a.Stage, *a.Release.Before)
 	}
-	if last.Form != "" && (*last.Presented.After != *a.Presented.Before || !samePods(last.Pods.After, a.Pods.Before) || !samePods(last.Attester.After, a.Attester.Before) || !reflect.DeepEqual(last.Material.After, a.Material.Before)) {
+	if last.Form != "" && (*last.Presented.After != *a.Presented.Before || !samePods(last.Pods.After, a.Pods.Before) || !samePods(last.Attester.After, a.Attester.Before) || !reflect.DeepEqual(last.Material.After, a.Material.Before) ||
+		!maps.Equal(last.AttesterReleases.After, a.AttesterReleases.Before)) {
 		return fmt.Errorf("%s: does not start from what %s left", a.name(), last.name())
 	}
 	if a.Stage == "install" {

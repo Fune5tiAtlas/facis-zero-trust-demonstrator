@@ -90,7 +90,7 @@ the only one the rendering holds, and its zone and measurement those of the atte
 release carries (`zone.json`), computed again from it, so an earlier image's or configuration's record
 does not pass for the new one. The record is held to the identity the peers look up as well: the rendering
 names the Secret of the certificate its pods present (annotation `ztd.facis.io/identity-secret`), the step
-reads that certificate from the cluster, and a record whose `serviceTypeIdentifier` is not its URI is
+reads that certificate from the cluster (its identity needs `get` on that Secret), and a record whose `serviceTypeIdentifier` is not its URI is
 refused, since a measurement published under another identity is one no peer finds. A certificate that cannot be
 read is refused too. All of it is decided before TRAIN is asked and before Helm changes anything, whoever runs
 the step: the zone installer, the ORCE node or a person.
@@ -117,8 +117,8 @@ becoming ready for instance, is undone: Helm puts the gateway back, and the inst
 objects of the material and the two releases of the attester, which start new pods; interrupting the run there
 (Ctrl-C) does the same. A step can also fail with the new gateway already in service, the old measurement not
 proven pruned from TRAIN for instance: the installer asks the zone which version is in service, and then
-leaves the attester on that version's material. What could not be put back is refused before anything is
-written: an attester with a release that is not `deployed`, with one of its two releases only, or running on
+leaves the attester on that version's material. Beside a gateway in service, what could not be put back is refused before
+anything is written: an attester with a release that is not `deployed`, with one of its two releases only, or running on
 objects of other names than the zone file's. Between steps 3 and 4,
 and until it is undone, the gateway in service presents the new measurement, which is in TRAIN by then
 beside its own; a peer whose cached answer is older than the publication refuses it for up to 300 s, as it
