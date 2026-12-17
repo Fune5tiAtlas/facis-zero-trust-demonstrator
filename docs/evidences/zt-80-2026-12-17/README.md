@@ -6,7 +6,7 @@ request, from the UI command endpoint, on disposable local services. Every forwa
 after each change differed from the baseline and the value after each revert equalled it. Observer
 writes and an invalid value of every class were refused with machine-readable codes before any PR.
 `run-a/verdict.txt` and `run-b/verdict.txt`, cross-checked against GitHub and the receipts in
-`run-*/evidence-check.txt` (35 PASS, 0 FAIL).
+`run-*/evidence-check.txt` (45 PASS, 0 FAIL).
 
 | | |
 | --- | --- |
@@ -53,8 +53,9 @@ Actor: a fixture operator `zt80-operator` (and observer `zt80-observer`) using t
 endpoint (`POST /ztd/api/journey` through `UIAuth`), operated by the agent that ran the proof. Every
 PR below was approved on its head commit by `lfortes-dev` before the merge, and merged and deployed
 by the reconciler under `APPROVERS=lfortes-dev,rgomes-ui,blopes-atals` (recorded from the running UI
-host's environment; `evidence-check.txt` asserts no decision from anyone outside that list, and the
-PR author `Fune5tiAtlas` never counts).
+host's environment). That list is now fixed in `local.cjs` (`APPROVERS`): the UI host, the reconciler
+and the proof refuse any other list at start, and `evidence-check.txt` asserts no decision from anyone
+outside it; the PR author `Fune5tiAtlas` never counts.
 
 | Class | Baseline | Change: PR, receipt (= merge commit), observed | Revert: PR, receipt, observed |
 | --- | --- | --- | --- |
@@ -64,7 +65,7 @@ PR author `Fune5tiAtlas` never counts).
 | Attestation procedure | `mutual` | #22, `0cfe574f`, `server-side` (zone B saw `success`, zone A `not_attested`) | #23, `c07ab74b`, `mutual` (both `success`) |
 | DNS record | `https://trust-a.zt80.test/lists/zone-a.json` | #25, `da113d69`, `https://trust-b…` from the resolver, equal to the authoritative `aa` answer | #26, `354b0fae`, `https://trust-a…` |
 
-Refused, no PR opened (both runs): observer `config-submit` of each class and observer `config-revert`
+Refused, no PR opened (run A for all five classes, run B again for its four): observer `config-submit` of each class and observer `config-revert`
 → 403 `CFG-NOT-AUTHORISED`; an invalid value of each class (`{"endpoint":"http://127.0.0.1:9"}`,
 `{"backend":"participant-c"}`, `{"adapter":"remote"}`, `{"mode":"none"}`, an `http:` URI) → 400
 `CFG-SCHEMA-INVALID`; a real participant backend → 400 `CFG-REAL-API-UNAVAILABLE`. In the UI
@@ -95,7 +96,7 @@ no failures.
 | `reconciler.jsonl` | the reconciler's merges, deployments and receipts |
 | `journey-before-after-revert.tsv` | the observed value of each class at baseline, in review, after the change and after the revert |
 | `observations.jsonl` | the raw read-backs: IF-01 events, request logs, attested-channel verdicts, DNS answers |
-| `evidence-check.txt` (per run) | `check-evidence.mjs`: per settled step, the review on the merged head, merge = receipt, progress, and the before/after/revert observations |
+| `evidence-check.txt` (per run) | `check-evidence.mjs <run> receipts.json <classes>`: for each named class a settled change and revert, the review on the merged head by the fixed approvers, merge = receipt, progress, and the observed baseline, deployed change and restored baseline |
 | `receipts.json` | the reconciler's deployment receipts by change ID |
 | `zone-file-final.txt` | the test zone after the DNS revert |
 | `ui/` | browser captures of the operator and observer UI against the boundary host |

@@ -18,6 +18,8 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = --out ] || { echo "usage: local-proof.sh --out DIR [class ...]" >&2; exit 64; }
 out=$2; shift 2; mkdir -p "$out"; chmod 700 "$out"
 : "${GITHUB_TOKEN:?}" "${APPROVERS:?}" "${LOCAL_RUN:?}"
+# The only approver list this proof accepts is the ZT-80 policy in local.cjs.
+LOCAL_RUN=$LOCAL_RUN node -e 'require(process.argv[1]).approversFrom(process.env.APPROVERS)' "$here/local.cjs"
 repo=Fune5tiAtlas/facis-zero-trust-demonstrator
 export CONFIG_BASE=${CONFIG_BASE:-config/zt80-local} CONFIG_PREFIX=${CONFIG_PREFIX:-config/zt80/} CONSUMER=./local.cjs APPROVERS LOCAL_RUN
 curl -sf "http://127.0.0.1:${UI_OPERATOR_PORT:-18200}/ztd/api/session" >/dev/null || { echo "start ui-host.mjs first" >&2; exit 64; }

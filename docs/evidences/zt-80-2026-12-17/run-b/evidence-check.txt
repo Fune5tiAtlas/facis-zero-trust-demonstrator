@@ -1,3 +1,11 @@
+PASS  participant-backend change settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/18
+PASS  participant-backend revert settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/19
+PASS  mock-replacement change settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/20
+PASS  mock-replacement revert settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/21
+PASS  attestation-procedure change settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/22
+PASS  attestation-procedure revert settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/23
+PASS  dns-record change settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/25
+PASS  dns-record revert settled present: https://github.com/Fune5tiAtlas/facis-zero-trust-demonstrator/pull/26
 PASS  participant-backend change settled PR #18: progress verified
 PASS  participant-backend change settled PR #18 review: approved on head ca719da1 before merge by lfortes-dev; decisions before merge from lfortes-dev; author Fune5tiAtlas
 PASS  participant-backend change settled PR #18 receipt: merge 61f22843, receipt 61f22843
@@ -22,8 +30,8 @@ PASS  dns-record change settled PR #25 receipt: merge da113d69, receipt da113d69
 PASS  dns-record revert settled PR #26: progress rolled-back
 PASS  dns-record revert settled PR #26 review: approved on head b639e5c1 before merge by lfortes-dev; decisions before merge from lfortes-dev; author Fune5tiAtlas
 PASS  dns-record revert settled PR #26 receipt: merge 354b0fae, receipt 354b0fae
-PASS  participant-backend/journey observed: baseline {"backend":"participant-a"}, after change {"backend":"participant-b"}, after revert {"backend":"participant-a"}
-PASS  mock-replacement/protected-resource observed: baseline {"adapter":"mock"}, after change {"adapter":"real"}, after revert {"adapter":"mock"}
-PASS  attestation-procedure/zone-a-zone-b observed: baseline {"mode":"mutual"}, after change {"mode":"server-side"}, after revert {"mode":"mutual"}
-PASS  dns-record/zone-a-trust-list observed: baseline {"uri":"https://trust-a.zt80.test/lists/zone-a.json"}, after change {"uri":"https://trust-b.zt80.test/lists/zone-a.json"}, after revert {"uri":"https://trust-a.zt80.test/lists/zone-a.json"}
-approver list: blopes-atals,lfortes-dev,rgomes-ui
+PASS  participant-backend/journey observed: baseline {"backend":"participant-a"}, after change {"backend":"participant-b"} (deployed {"backend":"participant-b"}), after revert {"backend":"participant-a"}
+PASS  mock-replacement/protected-resource observed: baseline {"adapter":"mock"}, after change {"adapter":"real"} (deployed {"adapter":"real"}), after revert {"adapter":"mock"}
+PASS  attestation-procedure/zone-a-zone-b observed: baseline {"mode":"mutual"}, after change {"mode":"server-side"} (deployed {"mode":"server-side"}), after revert {"mode":"mutual"}
+PASS  dns-record/zone-a-trust-list observed: baseline {"uri":"https://trust-a.zt80.test/lists/zone-a.json"}, after change {"uri":"https://trust-b.zt80.test/lists/zone-a.json"} (deployed {"uri":"https://trust-b.zt80.test/lists/zone-a.json"}), after revert {"uri":"https://trust-a.zt80.test/lists/zone-a.json"}
+approver list: lfortes-dev,rgomes-ui,blopes-atals

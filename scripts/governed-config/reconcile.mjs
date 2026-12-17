@@ -19,7 +19,9 @@ const kind = require(process.env.CONSUMER || './kind.cjs');
 
 const BASE = process.env.CONFIG_BASE || 'config/zt45-local';
 const PREFIX = process.env.CONFIG_PREFIX || 'config/zt45/';
-const APPROVERS = process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
+// The local consumer fixes its own approver list and refuses another; the default keeps the env list.
+const APPROVERS = typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
+  process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
 const approved = (pr, reviews) => approvedBy(pr, reviews, APPROVERS);
 if (!/^config\/[a-z0-9-]+$/.test(BASE) || !/^config\/[a-z0-9-]+\/$/.test(PREFIX)) throw Error('CFG-PUBLISHER-CONFIG');
 // Another consumer than the original guard-b proof must name its independent reviewers.

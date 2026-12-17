@@ -10,7 +10,7 @@
 // (tests/demonstrator/auth-fixture.cjs) as zt80-operator / zt80-observer, there is no OIDC login,
 // and the host sets the session cookie and the expected Origin (it is the same-origin proxy).
 //
-//   GITHUB_TOKEN=... LOCAL_RUN=... APPROVERS=... JOURNAL=<abs> node ui-host.mjs
+//   GITHUB_TOKEN=... LOCAL_RUN=... JOURNAL=<abs> node ui-host.mjs     (approvers: local.cjs APPROVERS)
 // Open http://127.0.0.1:18200/facis-demo/ (operator) or :18201 (observer). The scripted proof
 // calls POST /ztd/api/journey on the same ports.
 import http from 'node:http';
@@ -37,7 +37,7 @@ const hooks = {mode:'live',
     scenarioRecoveryRequired:false, scenarioResetRequired:false})};
 const provider = createGovernedPublisher({request:githubRequest(process.env.GITHUB_TOKEN),
   base:process.env.CONFIG_BASE || 'config/zt80-local', prefix:process.env.CONFIG_PREFIX || 'config/zt80/',
-  approvers:process.env.APPROVERS.split(','), registry:local.registry, observe:local.observe, receipts:local.receipts,
+  approvers:local.approversFrom(process.env.APPROVERS), registry:local.registry, observe:local.observe, receipts:local.receipts,
   kinds:['protected-resource', 'participant-backend', 'mock-replacement', 'attestation-procedure', 'dns-record']});
 const f = fixture();   // only for its signing key and JWKS answer
 const auth = new f.a.constructor({hooks, governedProvider:provider, governedJournal:journalFor(process.env.JOURNAL)});

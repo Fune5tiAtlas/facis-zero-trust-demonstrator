@@ -44,6 +44,20 @@ const SETTINGS = {
   'attestation-procedure/zone-a-zone-b':{mode:'mutual'},
   'dns-record/zone-a-trust-list':{uri:'https://trust-a.zt80.test/lists/zone-a.json'}
 };
+// The ZT-80 review policy: only these team members' approvals count, and a deployment configured
+// with any other list is refused. The change each class makes in the proof (the revert restores SETTINGS).
+const APPROVERS = Object.freeze(['lfortes-dev', 'rgomes-ui', 'blopes-atals']);
+const approversFrom = env => {
+  if (env && env !== APPROVERS.join(',')) throw Error(`CFG-PUBLISHER-CONFIG: APPROVERS must be ${APPROVERS.join(',')}`);
+  return [...APPROVERS];
+};
+const CHANGES = {
+  'protected-resource/sample-report':{endpoint:'resource-b'},
+  'participant-backend/journey':{backend:'participant-b'},
+  'mock-replacement/protected-resource':{adapter:'real'},
+  'attestation-procedure/zone-a-zone-b':{mode:'server-side'},
+  'dns-record/zone-a-trust-list':{uri:'https://trust-b.zt80.test/lists/zone-a.json'}
+};
 const RESTARTS = {'protected-resource':['participant-a', 'participant-b'], 'participant-backend':['journey'],
   'mock-replacement':['resource-a'], 'attestation-procedure':['atls-server'], 'dns-record':[]};
 const desired = (kind, target) => {
@@ -271,7 +285,7 @@ const observers = {
 
 const receiptsFile = () => at('receipts.json');
 module.exports = {
-  SETTINGS, PORT, dig, journey, note, desired,
+  SETTINGS, CHANGES, APPROVERS, approversFrom, PORT, dig, journey, note, desired,
   mapped(file) {
     const m = /^demonstrator\/config\/(.+)\.json$/.exec(file);
     const key = m && Object.keys(SETTINGS).find(k => k.replace('/', '-') === m[1]);
