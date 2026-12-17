@@ -43,7 +43,7 @@ RENDER_DIR="$work/demonstrator" ZONE_VALUES="$work/ionos.yaml" \
 RENDER_DIR="$work/zone" ZONE_VALUES="$repo/deployment/helm/ztd/ci/values.yaml" \
   "$repo/scripts/install-zone/install.sh" render otel-node otel-gateway >/dev/null 2>&1 \
   || { echo "the zone's telemetry releases do not render" >&2; exit 1; }
-python3 - "$work" <<'PY'
+python3 - "$work" "$repo" <<'PY'
 import re, sys, yaml
 work = sys.argv[1]
 def docs(path): return [d for d in yaml.safe_load_all(open(path)) if d]
@@ -89,8 +89,13 @@ expect("k8s_cluster interval", gw["receivers"]["k8s_cluster"]["collection_interv
 # window 10 + evaluation 5 + for 10; the probe: interval 5 + timeout 2 + batch 1 + export 2 +
 # evaluation 5 + for 10; a guard dependency: the guard's check 5 + its timeout 2 + scrape 5 + its
 # timeout 1 + batch 1 + export 2 + evaluation 5 + for 5.
-for job in gw["receivers"]["prometheus"]["config"]["scrape_configs"]:
-    if job["job_name"] == "ztd-guard": expect("otel-gateway scrape timeout of ztd-guard", job.get("scrape_timeout"), "1s")
+# The guard's scrape job as the values file holds it (the ionos render installs no guard and drops it).
+gv = yaml.safe_load(open(f"{sys.argv[2]}/deployment/helm/values/otel-gateway.yaml"))
+gj = [j for j in gv["config"]["receivers"]["prometheus"]["config"]["scrape_configs"] if j["job_name"] == "ztd-guard"]
+if len(gj) != 1: bad.append("otel-gateway.yaml must hold exactly one ztd-guard scrape job")
+else:
+    expect("otel-gateway scrape interval of ztd-guard", gj[0].get("scrape_interval"), "5s")
+    expect("otel-gateway scrape timeout of ztd-guard", gj[0].get("scrape_timeout"), "1s")
 budgets = {"missing target": 5 + 1 + 2 + 5 + 10, "silent zone": 15 + 5 + 5,
            "vanished agent": 10 + 5 + 10, "revocation probe": 5 + 2 + 1 + 2 + 5 + 10,
            "guard dependency": 5 + 2 + 5 + 1 + 1 + 2 + 5 + 5}

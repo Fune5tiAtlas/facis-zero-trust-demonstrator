@@ -191,12 +191,19 @@ expiry.
 
 The attested gateways' own TRAIN check refuses the same way, inside the handshake: with zone B's
 resolver at zero, `CHAN-TRUST-UNREACHABLE` at both roles, no channel established and no request at the
-echo ([record of 3 December 2026](evidences/train-handshake-kind-2026-12-03/README.md)).
+echo ([record of 3 December 2026](evidences/train-handshake-kind-2026-12-03/README.md)). A gateway keeps
+a peer's TRAIN verdict for its cache window (`ttlSeconds`, 300 s by default; the record waited out 20 s),
+so a handshake inside that window after the resolver goes away is still admitted from the cache; the
+refusal comes at most one window after the outage ([Attested gateway](atls-gateway.md)).
 
 `TrainResolverDown` (`deployment/helm/values/prometheus.yaml`) fires when the zone's TRAIN resolver,
 the Deployment `ztd-tcr` the gateways' check asks, has no available replica; `VerificationServiceDown`
 the same for the Deployment `verification-service`. Both read the zone gateway's `k8s_cluster`
-receiver (every 5 s), so the budget is that of a scrape target: 5 + 1 + 2 + 5 + 10 = 23 s. On kind both
+receiver (every 5 s), so the budget is that of a scrape target, counted from the moment Kubernetes
+reports no available replica: 5 + 1 + 2 + 5 + 10 = 23 s. A replica that stays Ready while it cannot
+serve, or a caller that cannot reach a Ready one, is not this signal; a resolver whose readiness probe
+fails is reported only after the probe's three failures (10 s apart for `ztd-tcr`, 5 s for the
+verification service), so the 30 s hold from the loss of the last replica, not from every fault. On kind both
 fired within 30 s of the Deployment's scale to zero and resolved once it was back
 ([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)).
 
@@ -209,7 +216,7 @@ agent's socket. With SPIRE away no SVID is issued or renewed. The defined behavi
 |---|---|---|
 | SPIRE away, SVIDs still valid (at most their lifetime: 4 h in the zones, renewed at half of it, so 2 to 4 h left at the outage; 5 min in the kind record) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
 | a workload that needs a new SVID: a new or restarted pod | not served: its proxy gets no SVID and the pod never becomes ready | as above |
-| a new connection after the SVID's expiry | refused: the handshake fails on the expired certificate | as above |
+| a new connection after the SVID's expiry, with a full handshake | refused: the expired certificate does not validate (a resumed TLS session may skip that check; not measured) | as above |
 | a connection opened before the expiry | **still served** while it stays open: a proxy checks the peer's certificate only when a connection is set up | as above |
 
 The [SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md) shows
@@ -281,11 +288,13 @@ proofs' scripts are unchanged except that line. Each record says what is known o
 
 - **No zone.** Every dependency-down case above ran on kind, in local processes or in a Go test; no
   dependency of a participant zone was stopped or cut off.
-- **Alerts.** Of the components above, the alert within 30 seconds is shown for the guard's
-  dependencies only, and only in its Go test, where Prometheus scrapes the guard directly; no deployed
-  Prometheus loads the guard's rules. The status list's alert is measured on a cluster by
-  `scripts/verify-observability/verify.sh` (`revocation-endpoint-alerts`), not in these records. TRAIN's
-  resolver and the verification service: see [SPIRE](#spire) and the limit below.
+- **Alerts.** The guard's dependency alert is carried by the demonstrator's Prometheus as
+  `ZtdGuardDependencyDown` (the zone gateway's scrape); its kind measurement is in the
+  [record of 17 December 2026](evidences/zt-52-2026-12-17/README.md), and the guard's other rules
+  stay in its Go test only. The SPIRE alerts are in the [SPIRE outage record](evidences/spire-outage-kind-2026-12-17/README.md).
+  The status list's alert is measured on a cluster by `scripts/verify-observability/verify.sh`
+  (`revocation-endpoint-alerts`), not in these records. TRAIN's resolver and the verification service:
+  the limit below.
 - **SPIRE.** Access is refused only once a new SVID or a new connection is needed, not when SPIRE
   stops: with the zones' 4-hour lifetime a running workload keeps a valid SVID for 2 to 4 hours after
   the outage, and an open connection serves past the expiry ([SPIRE](#spire)). The kind record

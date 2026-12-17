@@ -139,9 +139,11 @@ case_down() {
       || fail "$name outage: the request is $v"
   fi
   t=$(date +%s)
-  k -n "$ns" scale deploy "$dep" --replicas="$replicas" >>"$log" 2>&1
-  k -n "$ns" rollout status deploy "$dep" --timeout=300s >>"$log" 2>&1 && down="" \
-    || { fail "$name recovery: $ns/$dep not available within 300 s"; return; }
+  k -n "$ns" scale deploy "$dep" --replicas="$replicas" >>"$log" 2>&1 || { fail "$name recovery: the scale back failed"; exit 1; }
+  k -n "$ns" rollout status deploy "$dep" --timeout=300s >>"$log" 2>&1 \
+    && [ "$(k -n "$ns" get deploy "$dep" -o jsonpath='{.status.availableReplicas}' 2>>"$log")" = "$replicas" ] \
+    || { fail "$name recovery: $ns/$dep not back to $replicas available replica(s) within 300 s"; exit 1; }
+  down=""
   for _ in $(seq 1 60); do
     prom_alerts | jq -e "[.[] | select($f)] | length == 0" >/dev/null 2>&1 \
       && { pass "$name recovery: $ns/$dep available again, the alert resolved $(( $(date +%s) - t )) s after the scale back"
