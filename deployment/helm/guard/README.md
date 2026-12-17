@@ -89,6 +89,20 @@ the AuthorizationPolicy do not match. The Protected Resource sample service serv
 service's `Check` in token mode (`PROTECTED_RESOURCE_GRPC_ADDRESS`, chart value `grpcPort`). The
 503 refusal over gRPC is not exercised.
 
+## SPIRE credentials on every request (ZT-52)
+
+With `config.svid_freshness` (the default) the guard refuses a request `503 MESH-SVID-EXPIRED` once
+the caller's certificate, as its sidecar forwards it in `X-Forwarded-Client-Cert` (`Cert`, set by
+zone-policy's `xfcc-sanitize-set`), or this pod's own SVID, read every 5 s from its sidecar's admin
+`/certs` on the loopback, has expired, or when its own SVID has not been read for 15 s. The decision
+event names both expiries. A proxy checks certificates only when a connection is set up; this check
+holds on a connection set up before the expiry, reused or resumed. The chart's `EnvoyFilter`
+`ztd-guard-connection-age` ends each of the guard sidecar's inbound HTTP connections 30 s after it
+opened, so that once SPIRE is back a caller reconnects with its renewed SVID instead of being refused
+on a connection that still carries the expired one. Without zone-policy's `Cert` the guard refuses
+every request `MESH-PAIR-DENIED`: the two go out together. [Fail-closed behaviour](../../../docs/fail-closed.md#spire)
+has the bound and the record.
+
 ## Dependencies
 
 The guard reports its dependencies (policy engine, key set, token store) on its ops port, and the

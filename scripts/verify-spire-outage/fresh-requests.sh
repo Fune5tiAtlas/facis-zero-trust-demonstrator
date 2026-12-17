@@ -269,7 +269,8 @@ dec = []
 for l in open(sys.argv[3]):
     try: d = json.loads(l)
     except ValueError: continue
-    dec.append((datetime.datetime.fromisoformat(d["ts"][:26].rstrip("Z") + "+00:00").timestamp(), d))
+    sec, _, frac = d["ts"].rstrip("Z").partition(".")
+    dec.append((datetime.datetime.fromisoformat(sec + "+00:00").timestamp() + float("0." + (frac or "0")), d))
 first = float(sys.argv[4])
 print("utc\tseconds_from_first_expiry\tphase\trequest_id\thttp\tverdict\treason\tresource_records\tguard_decision")
 for r in rows:
@@ -283,7 +284,7 @@ PY
 python3 - "$out/requests.tsv" <<'PY' && pass "every refused request has no record at the protected resource" || fail "a refused request reached the protected resource"
 import csv, sys
 rows = list(csv.DictReader(open(sys.argv[1]), delimiter="\t"))
-sys.exit(1 if any(r["verdict"] == "refused" and r["resource_records"] != "0" for r in rows) else 0)
+sys.exit(1 if not rows or any(r["verdict"] == "refused" and r["resource_records"] != "0" for r in rows) else 0)
 PY
 python3 - "$out/requests.tsv" <<'PY' | tee -a "$timeline"
 import csv, sys
