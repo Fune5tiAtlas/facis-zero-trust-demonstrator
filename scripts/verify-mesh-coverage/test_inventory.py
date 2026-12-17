@@ -16,11 +16,11 @@ def dep(ns, name, labels, ann=None):
                                   "spec": {"serviceAccountName": name}}}}
 
 
-def pod(ns, name, labels, sidecar):
+def pod(ns, name, labels, sidecar, suffix="x", owner="Deployment"):
     ann = {"sidecar.istio.io/status": "{}"} if sidecar else {}
     containers = [{"name": "app"}] + ([{"name": "istio-proxy"}] if sidecar else [])
-    return {"metadata": {"namespace": ns, "name": name + "-x", "labels": labels, "annotations": ann,
-                         "ownerReferences": [{"kind": "ReplicaSet"}]},
+    return {"metadata": {"namespace": ns, "name": name + "-" + suffix, "labels": labels, "annotations": ann,
+                         "ownerReferences": [{"kind": owner, "name": name}]},
             "spec": {"containers": containers}, "status": {"phase": "Running"}}
 
 
@@ -36,7 +36,9 @@ def pa(ns, name, mode, selector=None, ports=None):
 def run(files):
     with tempfile.TemporaryDirectory() as d:
         base = {k: {"items": []} for k in ("namespaces", "pods", "services", "deployments", "statefulsets",
-                                            "daemonsets", "cronjobs", "peerauthentications", "authorizationpolicies")}
+                                            "daemonsets", "cronjobs", "peerauthentications", "authorizationpolicies",
+                                            "replicasets", "jobs")}
+        base["clusterspiffeids"] = {"items": [], "_absent": True}
         base["istio-configmaps"] = {"items": [{"metadata": {"name": "istio"},
                                                "data": {"mesh": "rootNamespace: istio-system\ntrustDomain: t.example\n"}}]}
         base.update(files)
@@ -64,9 +66,34 @@ code, rows = run({
 })
 assert code == 1, code
 assert rows["a"]["status"] == "covered" and rows["a"]["spiffe_id"] == "spiffe://t.example/ns/d/sa/a", rows["a"]
-assert rows["b"]["status"] == "covered-with-port-exception" and rows["b"]["port_exceptions"] == "8443:DISABLE", rows["b"]
+assert rows["b"]["status"] == "covered-with-port-exception" and rows["b"]["port_level_mtls"] == "8443:DISABLE", rows["b"]
 assert rows["c"]["status"] == "gap" and "opt-out" in rows["c"]["basis"], rows["c"]
 assert rows["istiod"]["status"] == "excluded", rows["istiod"]
+
+# Partial enrolment (one replica without a sidecar) is a gap, not covered.
+code, rows = run({
+    "namespaces": ns,
+    "deployments": {"items": [dep("d", "a", L("a"))]},
+    "pods": {"items": [pod("d", "a", L("a"), True, "1"), pod("d", "a", L("a"), False, "2")]},
+    "peerauthentications": {"items": [pa("istio-system", "default", "STRICT")]},
+})
+assert code == 1 and rows["a"]["status"] == "gap" and rows["a"]["enrolment"] == "partial", rows
+
+# UNSET inherits STRICT from the root; a running pod with an unknown owner gets its own row.
+code, rows = run({
+    "namespaces": ns,
+    "deployments": {"items": [dep("d", "a", L("a"))]},
+    "pods": {"items": [pod("d", "a", L("a"), True), pod("d", "orphan", L("o"), False, owner="Job")]},
+    "peerauthentications": {"items": [pa("istio-system", "default", "STRICT"),
+                                      {"metadata": {"namespace": "d", "name": "u"}, "spec": {"selector": {"matchLabels": L("a")}}}]},
+})
+assert rows["a"]["status"] == "covered", rows["a"]
+assert rows["orphan-x"]["status"] == "gap" and rows["orphan-x"]["kind"] == "Pod", rows
+assert code == 1
+
+# An unreadable input is an incomplete result (exit 2), never a pass.
+code, rows = run({"deployments": {"items": [], "_unreadable": True}})
+assert code == 2, code
 
 # A namespace-wide PERMISSIVE overrides the mesh root STRICT: the workload is a gap.
 code, rows = run({

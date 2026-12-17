@@ -2,7 +2,8 @@
 """ZT-01 mesh-coverage inventory of one cluster, from the JSON that collect.sh read.
 
 Usage: inventory.py <cluster name> <collect.sh out dir>  -> TSV on stdout, summary on stderr.
-Exit status: 0 when every workload is covered or excluded, 1 when at least one is a gap.
+Exit status: 0 when every workload is covered or excluded, 1 on a gap or an undecided scope,
+2 when an input could not be read (incomplete, never a pass).
 Reads files only; never talks to a cluster.
 """
 import json
@@ -20,10 +21,18 @@ EXCLUDED = {
     "spire-system": ("identity-control-plane", "docs/architecture.md:173-176,408 (SPIRE control plane not meshed)"),
     "argocd": ("cluster-administration", "docs/architecture.md:887 (bypass list, cluster administration)"),
     "gatekeeper-system": ("admission-control-plane", "docs/architecture.md:886 (API server -> control-plane webhooks, controlPlaneWebhooks)"),
-    "cert-manager": ("certificate-infrastructure", "no repository text declares it; cluster add-on, makes no call to a demonstrator service"),
     "ztd-network-check": ("diagnostic", "docs/architecture.md:891 (source-ip-check, unmeshed, nothing uses it)"),
     "ztd-wallet": ("public-edge-no-inner-calls", "docs/architecture.md:882 (outside planes, mesh and SPIRE; reaches no address; approved 4 Dec 2026)"),
 }
+
+
+# A demonstrator component outside the mesh whose scope no repository text settles.
+UNDECIDED = {
+    ("gatekeeper-system", "ztd-admission-provider"): "project-built Gatekeeper external data provider; Gatekeeper calls it outside the mesh; docs/architecture.md:886 covers API server -> webhook only",
+    ("cert-manager", "*"): "cluster add-on; no repository text declares it outside the mesh",
+}
+REQUIRED = ("namespaces", "pods", "services", "deployments", "statefulsets", "daemonsets", "jobs", "cronjobs",
+            "replicasets", "peerauthentications", "authorizationpolicies", "clusterspiffeids", "istio-configmaps")
 
 
 def load(d, name):
@@ -53,46 +62,59 @@ def has_sidecar(pod):
 
 def main():
     cluster, d = sys.argv[1], sys.argv[2]
-    ns_labels = {n["metadata"]["name"]: n["metadata"].get("labels", {}) for n in load(d, "namespaces")["items"]}
-    pods = [p for p in load(d, "pods")["items"] if p["status"].get("phase") == "Running"]
-    services = load(d, "services")["items"]
-    pas = load(d, "peerauthentications")["items"]
-    azs = load(d, "authorizationpolicies")["items"]
-    mesh = next(c for c in load(d, "istio-configmaps")["items"] if c["metadata"]["name"] == "istio")["data"]["mesh"]
+    files = {k: load(d, k) for k in REQUIRED}
+    unreadable = [k for k, v in files.items() if v.get("_unreadable")]
+    if unreadable:  # a failed read never counts as "nothing there"
+        print(f"{cluster}: INCOMPLETE, unreadable: {', '.join(unreadable)}", file=sys.stderr)
+        return 2
+    ns_labels = {n["metadata"]["name"]: n["metadata"].get("labels", {}) for n in files["namespaces"]["items"]}
+    pods = [p for p in files["pods"]["items"] if p["status"].get("phase") == "Running"]
+    services = files["services"]["items"]
+    pas = files["peerauthentications"]["items"]
+    azs = files["authorizationpolicies"]["items"]
+    mesh = next(c for c in files["istio-configmaps"]["items"] if c["metadata"]["name"] == "istio")["data"]["mesh"]
     td = next(l.split(":", 1)[1].strip() for l in mesh.splitlines() if l.strip().startswith("trustDomain:"))
     root = next((l.split(":", 1)[1].strip() for l in mesh.splitlines() if l.strip().startswith("rootNamespace:")), "istio-system")
-    try:
-        spiffeids = load(d, "clusterspiffeids")
-    except FileNotFoundError:
-        spiffeids = {"_unreadable": True}
-    spire = not spiffeids.get("_unreadable")
-    ztunnel = any(p["metadata"]["name"].startswith("ztunnel-") and p["metadata"]["namespace"] == "istio-system" for p in pods)
+    spiffeids = files["clusterspiffeids"]
+    spire = not spiffeids.get("_absent")  # the API serves no ClusterSPIFFEID: no SPIRE controller
 
-    workloads = []
-    for kind in ("deployments", "statefulsets", "daemonsets"):
-        for w in load(d, kind)["items"]:
-            workloads.append((kind[:-1], w, w["spec"]["selector"], w["spec"]["template"]))
-    for cj in load(d, "cronjobs")["items"]:
-        t = cj["spec"]["jobTemplate"]["spec"]["template"]
-        workloads.append(("cronjob", cj, None, t))
-    for p in pods:  # bare pods with no controller
-        if not p["metadata"].get("ownerReferences"):
-            workloads.append(("pod", p, {"matchLabels": p["metadata"].get("labels", {})}, p))
+    # Every running pod is assigned to its top owner (ReplicaSet -> Deployment, Job -> CronJob);
+    # a pod whose owner is not one of the rows below gets a row of its own, so none goes uncounted.
+    owners = {}
+    for k in ("replicasets", "jobs"):
+        for o in files[k]["items"]:
+            ref = (o["metadata"].get("ownerReferences") or [{}])[0]
+            owners[(k, o["metadata"]["namespace"], o["metadata"]["name"])] = (ref.get("kind"), ref.get("name"))
+    kinds = {"ReplicaSet": "replicasets", "Job": "jobs"}
+
+    def top(pod):
+        ref = (pod["metadata"].get("ownerReferences") or [{}])[0]
+        kind, name, ns = ref.get("kind"), ref.get("name"), pod["metadata"]["namespace"]
+        while kind in kinds and (kinds[kind], ns, name) in owners and owners[(kinds[kind], ns, name)][0]:
+            kind, name = owners[(kinds[kind], ns, name)]
+        return kind, ns, name
+
+    rows = {}
+    for kind in ("Deployment", "StatefulSet", "DaemonSet", "CronJob"):
+        for w in files[kind.lower() + "s"]["items"]:
+            t = w["spec"]["jobTemplate"]["spec"]["template"] if kind == "CronJob" else w["spec"]["template"]
+            rows[(kind, w["metadata"]["namespace"], w["metadata"]["name"])] = (t, [])
+    for p in pods:
+        key = top(p)
+        if key not in rows:
+            key = ("Pod", p["metadata"]["namespace"], p["metadata"]["name"])
+            rows[key] = (p, [])
+        rows[key][1].append(p)
 
     cols = ["cluster", "namespace", "kind", "name", "running_pods", "service_account", "ns_plane",
             "ns_enrolment", "enrolment", "spiffe_id", "identity_issuer", "peerauthentication", "effective_mtls",
-            "port_exceptions", "authorization_policies", "services", "class", "status", "basis"]
+            "port_level_mtls", "authorization_policies", "services", "class", "status", "basis"]
     print("\t".join(cols))
     counts = {}
-    for kind, w, selector, tmpl in sorted(workloads, key=lambda x: (x[1]["metadata"]["namespace"], x[1]["metadata"]["name"])):
-        ns, name = w["metadata"]["namespace"], w["metadata"]["name"]
+    for (kind, ns, name), (tmpl, wpods) in sorted(rows.items(), key=lambda x: (x[0][1], x[0][2], x[0][0])):
         nl = ns_labels.get(ns, {})
         tlabels = tmpl["metadata"].get("labels", {})
         tann = tmpl["metadata"].get("annotations", {})
-        if kind == "cronjob":
-            wpods = []
-        else:
-            wpods = [p for p in pods if p["metadata"]["namespace"] == ns and matches(selector, p["metadata"].get("labels", {}))]
         sa = tmpl["spec"].get("serviceAccountName") or "default"
         inj = nl.get("istio-injection") == "enabled" or "istio.io/rev" in nl
         amb = nl.get("istio.io/dataplane-mode") == "ambient"
@@ -101,18 +123,14 @@ def main():
             or tlabels.get("istio.io/dataplane-mode") == "none"
         if wpods:
             side = [has_sidecar(p) for p in wpods]
-            if all(side):
-                enrol = "sidecar"
-            elif any(side):
-                enrol = "sidecar-partial"
-            elif amb and ztunnel and not opt_out:
-                enrol = "ambient"
-            else:
-                enrol = "none"
+            # ambient capture is per pod: istio-cni marks each captured pod with this annotation
+            capt = [(p["metadata"].get("annotations") or {}).get("ambient.istio.io/redirection") == "enabled" for p in wpods]
+            enrol = ("sidecar" if all(side) else "ambient" if all(capt) else
+                     "partial" if any(side) or any(capt) else "none")
         else:
-            enrol = ("sidecar (template, no running pod)" if inj and not opt_out else
-                     "ambient (template, no running pod)" if amb and not opt_out else "none (no running pod)")
-        enrolled = enrol.startswith("sidecar") or enrol.startswith("ambient")
+            enrol = ("sidecar (template only)" if inj and not opt_out else
+                     "ambient (template only)" if amb and not opt_out else "none (template only)")
+        enrolled = enrol.split(" ")[0] in ("sidecar", "ambient")
         spiffe = f"spiffe://{td}/ns/{ns}/sa/{sa}" if enrolled else "-"
         # On a SPIRE cluster the identity exists only if a ClusterSPIFFEID selects the namespace and pod.
         if not enrolled:
@@ -124,42 +142,54 @@ def main():
                    if matches(c["spec"].get("namespaceSelector"), nl) and matches(c["spec"].get("podSelector"), tlabels)]
             issuer = "SPIRE via ClusterSPIFFEID " + ",".join(ids) if ids else "NONE: no ClusterSPIFFEID selects it"
 
-        # PeerAuthentication precedence: workload selector in ns > namespace-wide in ns > mesh root.
-        ns_pas = [p for p in pas if p["metadata"]["namespace"] == ns]
-        sel_pa = [p for p in ns_pas if p["spec"].get("selector") and matches(p["spec"]["selector"], tlabels)]
-        nsw_pa = [p for p in ns_pas if not p["spec"].get("selector")]
-        root_pa = [p for p in pas if p["metadata"]["namespace"] == root and not p["spec"].get("selector")]
-        eff = sel_pa or nsw_pa or root_pa
-        pa_name = ",".join(f'{p["metadata"]["namespace"]}/{p["metadata"]["name"]}' for p in eff) or "-"
-        mode = ",".join(sorted({(p["spec"].get("mtls") or {}).get("mode", "UNSET") for p in eff})) or "none"
-        ports = ";".join(f'{port}:{v.get("mode")}' for p in eff for port, v in (p["spec"].get("portLevelMtls") or {}).items()) or "-"
+        # PeerAuthentication: workload selector in ns > namespace-wide in ns > mesh root; UNSET inherits
+        # from the next level; at one level the oldest object wins. Port-level modes need a selector.
+        def oldest(lst):
+            return sorted(lst, key=lambda p: p["metadata"].get("creationTimestamp", ""))[:1]
+        sel_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and p["spec"].get("selector")
+                         and matches(p["spec"]["selector"], tlabels)])
+        nsw_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and not p["spec"].get("selector")])
+        root_pa = oldest([p for p in pas if p["metadata"]["namespace"] == root and not p["spec"].get("selector")])
+        chain = sel_pa + nsw_pa + root_pa
+        pa_name = ",".join(f'{p["metadata"]["namespace"]}/{p["metadata"]["name"]}' for p in chain) or "-"
+        mode = next((m for m in ((p["spec"].get("mtls") or {}).get("mode", "UNSET") for p in chain) if m != "UNSET"),
+                    "PERMISSIVE (Istio default)")
+        ports = ";".join(f'{port}:{v.get("mode")}' for p in sel_pa
+                         for port, v in (p["spec"].get("portLevelMtls") or {}).items() if v.get("mode") != "STRICT") or "-"
         if not enrolled:
             mode = f"n/a (not enrolled; policy {mode} not enforced)"
 
-        az = [a for a in azs if (a["metadata"]["namespace"] == root and not a["spec"].get("selector"))
-              or (a["metadata"]["namespace"] == ns and (not a["spec"].get("selector") or matches(a["spec"]["selector"], tlabels)))]
+        # Recorded, not evaluated: which policies attach (root-namespace ones mesh-wide). Policies bound
+        # by targetRefs attach to a waypoint or gateway, not to the pod, and are left out.
+        az = [a for a in azs if a["metadata"]["namespace"] in (root, ns)
+              and not (a["spec"].get("targetRefs") or a["spec"].get("targetRef"))
+              and (not a["spec"].get("selector") or matches(a["spec"]["selector"], tlabels))]
         az_s = ",".join(f'{a["metadata"]["namespace"]}/{a["metadata"]["name"]}:{a["spec"].get("action", "ALLOW")}' for a in az) or "-"
         svcs = ",".join(s["metadata"]["name"] for s in services if s["metadata"]["namespace"] == ns
                         and s["spec"].get("selector") and all(tlabels.get(k) == v for k, v in s["spec"]["selector"].items())) or "-"
 
-        if ns in EXCLUDED:
+        if (ns, name) in UNDECIDED or (ns, "*") in UNDECIDED:
+            cls, basis = "scope-undecided", UNDECIDED.get((ns, name)) or UNDECIDED[(ns, "*")]
+            status = "undecided"
+        elif ns in EXCLUDED:
             cls, basis = EXCLUDED[ns]
             status = "excluded"
         else:
             cls = "demonstrator"
             if enrolled and mode == "STRICT" and not issuer.startswith("NONE"):
-                status = "covered" if ports == "-" else "covered-with-port-exception"
-                basis = f"enrolled; STRICT effective; identity: {issuer}" + ("" if ports == "-" else f"; mTLS DISABLE on {ports} (entry port for traffic from outside the cluster)")
+                status = ("covered" if ports == "-" else "covered-with-port-exception") + ("" if wpods else "-template-only")
+                basis = f"enrolled; STRICT effective; identity: {issuer}" + ("" if ports == "-" else f"; port-level mTLS {ports}")
             else:
                 status = "gap"
                 basis = (f"enrolled, but {issuer}" if enrolled and issuer.startswith("NONE") else
                          f"enrolled, but effective mTLS mode {mode}" if enrolled else
+                         "only some replicas enrolled" if enrol == "partial" else
                          "not enrolled in the mesh" + (" (explicit opt-out in pod template)" if opt_out else ""))
         counts[status] = counts.get(status, 0) + 1
         print("\t".join(map(str, [cluster, ns, kind, name, len(wpods), sa, nl.get("ztd.facis.io/plane", "-"),
                                   ns_enrol, enrol, spiffe, issuer, pa_name, mode, ports, az_s, svcs, cls, status, basis])))
     print(f"{cluster}: trust domain {td}; " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())), file=sys.stderr)
-    return 1 if counts.get("gap") else 0
+    return 1 if counts.get("gap") or counts.get("undecided") else 0
 
 
 if __name__ == "__main__":

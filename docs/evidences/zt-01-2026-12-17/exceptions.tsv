@@ -1,15 +1,17 @@
 cluster	namespace	workloads	decision	reason	source
-all three	kube-system, kube-public, kube-node-lease	provider components	excluded (not demonstrator services)	run by the provider, node level	docs/architecture.md:889
+all three	kube-system, kube-public, kube-node-lease	provider components	excluded (scope assumption: the citation names the provider's node-level agents, not every workload in these namespaces)	run by the provider	docs/architecture.md:889
 all three	istio-system	istiod, istio-cni-node, ztunnel (IONOS)	excluded (mesh control plane)	the control planes run without a proxy; their openings are L3/L4 NetworkPolicies	docs/architecture.md:173-176,408,886
 zone-a, zone-b	spire-system	spire-server, spire-agent, spire-spiffe-csi-driver	excluded (identity control plane)	as above	docs/architecture.md:173-176,408,886
-zone-a, zone-b	argocd	argocd-*	excluded (cluster administration)	operators, pipeline and Argo CD to the API server and Git	docs/architecture.md:887
-all three	gatekeeper-system	gatekeeper-*, ztd-admission-provider	excluded (admission control plane)	the API server calls the control planes' webhooks	docs/architecture.md:886
-ionos	cert-manager	cert-manager*	excluded (cluster add-on), weak: no repository text declares it outside the mesh	makes no call to a demonstrator service	none found
-zone-a, zone-b	ztd-network-check	source-ip-check	excluded (diagnostic)	unmeshed, nothing in the repository uses it	docs/architecture.md:891
-zone-b	ztd-wallet	ocm-wallet-edge	excluded (public static edge, reaches no address)	outside the planes, the mesh and SPIRE; approved by the project lead on 4 Dec 2026	docs/architecture.md:882
-zone-b	ztd-train	keycloak, tspa-service, tspa-public, train-zone-manager, tspa-republish (CronJob, suspended)	GAP	demonstrator services (TRAIN) not enrolled; only tspa-public's public role and the zone manager's opt-out are written down, and neither is a ZT-01 deviation	docs/architecture.md:815,863,881; deployment/helm/train-zone-manager/values.yaml:73-76
-ionos	ztd-observability	otel-entry, prometheus-server, jaeger	GAP	declared outside the mesh by the umbrella chart, while ADR-0018 states the observability stack runs under mesh-wide STRICT mTLS; no ZT-01 deviation	docs/umbrella-chart.md:126-131; docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md:113-115
-ionos	ztd-orce	orce	GAP	demonstrator component (IF-08) not enrolled	docs/architecture.md:509; docs/environments/ionos.md:14-16
-ionos	xfsc-orce-dev	xfsc-orce	GAP	not enrolled; development instance, not declared	none found
-ionos	keycloak	keycloak, postgres	GAP	not enrolled, no NetworkPolicy; installed outside this repository	docs/environments/ionos.md:16-17
+zone-a, zone-b	argocd	argocd-*	excluded (scope assumption: the citation covers Argo CD's Git and API traffic, not its internal server -> repo-server -> redis calls)	cluster administration	docs/architecture.md:887
+all three	gatekeeper-system	gatekeeper-controller-manager, gatekeeper-audit	excluded (admission control plane)	the API server calls the control planes' webhooks	docs/architecture.md:886
+all three	gatekeeper-system	ztd-admission-provider	UNDECIDED (counts against the row)	project-built external data provider; Gatekeeper calls it outside the mesh; the citation covers API server -> webhook only	docs/architecture.md:886; docs/adr/0002-gatekeeper-external-data-provider-for-cosign-verification.md:11,22
+ionos	cert-manager	cert-manager*	UNDECIDED (counts against the row)	cluster add-on; no repository text declares it outside the mesh	none found
+zone-a, zone-b	ztd-network-check	source-ip-check	excluded (diagnostic)	unmeshed; nothing in the repository uses it	docs/architecture.md:891
+zone-b	ztd-wallet	ocm-wallet-edge	excluded (public static edge that reaches no address)	outside the planes, the mesh and SPIRE; approved by the project lead on 4 Dec 2026	docs/architecture.md:882
+zone-b	ztd-m3-b	ztd-edge port 8443	GAP (path)	mTLS DISABLE on the port the attested ingress forwards to; the entry is still in direct mode	uncovered-paths.tsv, row 1
+zone-b	ztd-train	keycloak, tspa-service, tspa-public, train-zone-manager, tspa-republish (suspended CronJob, template only)	GAP	TRAIN's demonstrator services are not enrolled; only tspa-public's public role and the zone manager's opt-out are written down, and neither is a ZT-01 deviation	docs/architecture.md:815,863,881; deployment/helm/train-zone-manager/values.yaml:73-76
+ionos	ztd-observability	otel-entry, prometheus-server, jaeger	GAP	declared outside the mesh by the umbrella chart, while ADR-0018 says the observability stack runs under mesh-wide STRICT mTLS; no ZT-01 deviation	docs/umbrella-chart.md:126-131; docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md:113-115
+ionos	ztd-orce	orce	GAP	ORCE, the IF-08 component, is deployed here and not enrolled	docs/architecture.md:509; docs/environments/ionos.md:14-16
+ionos	xfsc-orce-dev	xfsc-orce	GAP (scope assumption: counted as a demonstrator service; no text places it in or out of scope)	not enrolled; development instance	none found
+ionos	keycloak	keycloak, postgres	GAP (scope assumption: the citation only says the guide does not install it)	not enrolled; no NetworkPolicy	docs/environments/ionos.md:16-17
 ionos	ztd-edge	ztd-edge-traefik	GAP	cluster ingress, not enrolled; its hop to ORCE is in-cluster	docs/specifications.md:38

@@ -1,40 +1,40 @@
-cluster	namespace	pod_prefix	pod_start	proxy_log_lines	denial_lines
-zone-a	tenant-a	tenant-data	2026-12-15T12:51:33Z	28	0
-zone-a	tenant-b	tenant-data	2026-12-15T12:51:33Z	28	0
-zone-a	ztd-data	ztd-atls-gateway-egress	2026-12-15T14:52:12Z	28	0
-zone-a	ztd-data	ztd-atls-gateway-ingress	2026-12-15T14:52:12Z	29	0
-zone-a	ztd-data	ztd-atls-gateway-ingress	2026-12-15T14:52:12Z	28	0
-zone-a	ztd-data	ztd-atls-gateway-ingress	2026-12-15T14:52:12Z	28	0
-zone-a	ztd-data	ztd-connector	2026-12-15T12:51:33Z	29	0
-zone-a	ztd-data	ztd-connector-gateway	2026-12-15T12:51:33Z	28	0
-zone-a	ztd-data	ztd	2026-12-15T13:12:49Z	29	0
-zone-a	ztd-data	ztd-participant	2026-12-15T13:12:49Z	29	0
-zone-a	ztd-data	ztd-policy-evaluator	2026-12-15T13:12:49Z	28	0
-zone-a	ztd-data	ztd-postgres	2026-12-15T13:12:49Z	28	0
-zone-a	ztd-data	ztd-protected-resource	2026-12-15T12:51:33Z	28	0
-zone-a	ztd-data	ztd-token	2026-12-15T12:51:33Z	28	0
-zone-a	ztd-mgmt	ztd-cmcd	2026-12-15T13:12:49Z	28	0
-zone-a	ztd-mgmt	ztd-estserver	2026-12-15T13:12:49Z	28	0
-zone-a	ztd-mgmt	ztd-openbao-0	2026-12-15T12:53:14Z	27	0
-zone-a	ztd-mgmt	ztd-tcr	2026-12-15T12:51:33Z	29	0
-zone-b	ztd-m3-b	ztd-atls-gateway-ingress	2026-12-16T09:45:18Z	27	0
-zone-b	ztd-m3-b	ztd-atls-gateway-ingress	2026-12-16T10:22:29Z	28	0
-zone-b	ztd-m3-b	ztd-atls-gateway-ingress	2026-12-16T10:14:03Z	27	0
-zone-b	ztd-m3-b	ztd-connector	2026-12-16T11:22:41Z	28	0
-zone-b	ztd-m3-b	ztd-edge	2026-12-16T11:37:34Z	28	0
-zone-b	ztd-m3-b	ztd	2026-12-16T11:36:24Z	29	0
-zone-b	ztd-m3-b	ztd-participant	2026-12-16T11:36:59Z	28	0
-zone-b	ztd-m3-b	ztd-policy-evaluator	2026-12-16T11:35:34Z	29	0
-zone-b	ztd-m3-b	ztd-postgres	2026-12-16T11:09:37Z	28	0
-zone-b	ztd-m3-b	ztd-protected-resource	2026-12-16T11:35:53Z	28	0
-zone-b	ztd-m3-b	ztd-token	2026-12-16T11:34:47Z	28	0
-zone-b	ztd-mgmt	ocm-cassandra-0	2026-12-16T09:55:00Z	28	0
-zone-b	ztd-mgmt	ocm-nats	2026-12-16T09:49:37Z	29	0
-zone-b	ztd-mgmt	ocm-wallet-retrieval	2026-12-16T10:14:07Z	28	0
-zone-b	ztd-mgmt	ocm-wallet-signer	2026-12-16T10:14:07Z	28	0
-zone-b	ztd-mgmt	ocm-wallet-storage	2026-12-16T10:14:08Z	29	0
-zone-b	ztd-mgmt	ztd-cmcd	2026-12-16T10:14:07Z	28	0
-zone-b	ztd-mgmt	ztd-estserver	2026-12-16T10:14:07Z	28	0
-zone-b	ztd-mgmt	ztd-openbao-0	2026-12-16T10:14:07Z	28	0
-zone-b	ztd-mgmt	ztd-tcr	2026-12-16T10:14:07Z	28	0
-zone-b	ztd-train-writer	train-writer	2026-12-16T10:14:08Z	28	0
+cluster	namespace	pod	pod_start	log_read	proxy_log_lines	denial_lines
+zone-a	tenant-a	tenant-data-59899d7f7d-5btv5	2026-12-15T12:51:33Z	ok	29	0
+zone-a	tenant-b	tenant-data-6d866c7c95-x4vsm	2026-12-15T12:51:33Z	ok	29	0
+zone-a	ztd-data	ztd-atls-gateway-egress-56fb8cb58b-qjhqc	2026-12-15T14:52:12Z	ok	29	0
+zone-a	ztd-data	ztd-atls-gateway-ingress-76jmm	2026-12-15T14:52:12Z	ok	29	0
+zone-a	ztd-data	ztd-atls-gateway-ingress-cqjqt	2026-12-15T14:52:12Z	ok	29	0
+zone-a	ztd-data	ztd-atls-gateway-ingress-kdnjx	2026-12-15T14:52:12Z	ok	29	0
+zone-a	ztd-data	ztd-connector-646b46b757-hsmj5	2026-12-15T12:51:33Z	ok	29	0
+zone-a	ztd-data	ztd-connector-gateway-695fdb9c8f-n2v78	2026-12-15T12:51:33Z	ok	29	0
+zone-a	ztd-data	ztd-guard-57fd87dd67-c8m8s	2026-12-15T13:12:49Z	ok	29	0
+zone-a	ztd-data	ztd-participant-6d6fb58d7f-mlwlr	2026-12-15T13:12:49Z	ok	29	0
+zone-a	ztd-data	ztd-policy-evaluator-7b8cfdd8cf-9mfgs	2026-12-15T13:12:49Z	ok	29	0
+zone-a	ztd-data	ztd-postgres-546dc458df-pxr5w	2026-12-15T13:12:49Z	ok	29	0
+zone-a	ztd-data	ztd-protected-resource-5454df7685-vkb65	2026-12-15T12:51:33Z	ok	28	0
+zone-a	ztd-data	ztd-token-store-c9dd769f-26s85	2026-12-15T12:51:33Z	ok	28	0
+zone-a	ztd-mgmt	ztd-cmcd-857bcd6775-fmt54	2026-12-15T13:12:49Z	ok	28	0
+zone-a	ztd-mgmt	ztd-estserver-7cdbbfd454-q7gnf	2026-12-15T13:12:49Z	ok	28	0
+zone-a	ztd-mgmt	ztd-openbao-0	2026-12-15T12:53:14Z	ok	28	0
+zone-a	ztd-mgmt	ztd-tcr-7fc6457678-bdpf7	2026-12-15T12:51:33Z	ok	29	0
+zone-b	ztd-m3-b	ztd-atls-gateway-ingress-jgc7w	2026-12-16T09:45:18Z	ok	28	0
+zone-b	ztd-m3-b	ztd-atls-gateway-ingress-kcpp7	2026-12-16T10:22:29Z	ok	29	0
+zone-b	ztd-m3-b	ztd-atls-gateway-ingress-zlbnl	2026-12-16T10:14:03Z	ok	28	0
+zone-b	ztd-m3-b	ztd-connector-9fb44bb88-vj8j5	2026-12-16T11:22:41Z	ok	29	0
+zone-b	ztd-m3-b	ztd-edge-7cc4c8fcc5-85hpm	2026-12-16T11:37:34Z	ok	28	0
+zone-b	ztd-m3-b	ztd-guard-6768b87d54-z7jfd	2026-12-16T11:36:24Z	ok	29	0
+zone-b	ztd-m3-b	ztd-participant-c44fb4f4c-b2jsn	2026-12-16T11:36:59Z	ok	28	0
+zone-b	ztd-m3-b	ztd-policy-evaluator-7d9865b8df-7p9rv	2026-12-16T11:35:34Z	ok	29	0
+zone-b	ztd-m3-b	ztd-postgres-746556c686-7kf2n	2026-12-16T11:09:37Z	ok	29	0
+zone-b	ztd-m3-b	ztd-protected-resource-789b87dc77-dx4bp	2026-12-16T11:35:53Z	ok	28	0
+zone-b	ztd-m3-b	ztd-token-store-fd7b85486-stmb7	2026-12-16T11:34:47Z	ok	29	0
+zone-b	ztd-mgmt	ocm-cassandra-0	2026-12-16T09:55:00Z	ok	29	0
+zone-b	ztd-mgmt	ocm-nats-7c7f547bc4-sk5cn	2026-12-16T09:49:37Z	ok	29	0
+zone-b	ztd-mgmt	ocm-wallet-retrieval-664c4f9954-hphlq	2026-12-16T10:14:07Z	ok	29	0
+zone-b	ztd-mgmt	ocm-wallet-signer-7599766cf5-hz5k8	2026-12-16T10:14:07Z	ok	29	0
+zone-b	ztd-mgmt	ocm-wallet-storage-6ffc78bdd5-2hpjf	2026-12-16T10:14:08Z	ok	29	0
+zone-b	ztd-mgmt	ztd-cmcd-55f854bc54-q8h5f	2026-12-16T10:14:07Z	ok	29	0
+zone-b	ztd-mgmt	ztd-estserver-bd5d7c59c-t2hd9	2026-12-16T10:14:07Z	ok	29	0
+zone-b	ztd-mgmt	ztd-openbao-0	2026-12-16T10:14:07Z	ok	29	0
+zone-b	ztd-mgmt	ztd-tcr-67b65cd5b5-pxcbz	2026-12-16T10:14:07Z	ok	28	0
+zone-b	ztd-train-writer	train-writer-597b987894-r88jf	2026-12-16T10:14:08Z	ok	29	0
