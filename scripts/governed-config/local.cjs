@@ -48,7 +48,7 @@ const SETTINGS = {
 // with any other list is refused. The change each class makes in the proof (the revert restores SETTINGS).
 const APPROVERS = Object.freeze(['lfortes-dev', 'rgomes-ui', 'blopes-atals']);
 const approversFrom = env => {
-  if (env && env !== APPROVERS.join(',')) throw Error(`CFG-PUBLISHER-CONFIG: APPROVERS must be ${APPROVERS.join(',')}`);
+  if (env !== undefined && env !== APPROVERS.join(',')) throw Error(`CFG-PUBLISHER-CONFIG: APPROVERS must be ${APPROVERS.join(',')}`);
   return [...APPROVERS];
 };
 const CHANGES = {
