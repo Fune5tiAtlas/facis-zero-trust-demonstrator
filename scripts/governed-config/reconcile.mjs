@@ -59,6 +59,9 @@ async function close(pr, code) {
 
 let mergedNow = false;
 for (const pr of await pulls('open')) {
+  // Already fast-forwarded (an earlier pass stopped before GitHub marked it merged): leave it to settle;
+  // the merged-PR checks below decide about deployment.
+  if ((await r('GET', `/git/ref/heads/${BASE}`)).object.sha === pr.head.sha) { log('awaiting-merged-flag', {pr:pr.number}); mergedNow = true; continue; }
   if (!approved(pr, await reviewsOf(pr), await all(`/issues/${pr.number}/events`), excluded)) {
     log('awaiting-approval', {pr:pr.number}); continue;
   }
