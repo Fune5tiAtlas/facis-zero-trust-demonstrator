@@ -757,23 +757,110 @@ func (a publicationAttempt) wentAhead(version publicationVersion) error {
 	return a.startedOnOwn(version, a.Train.UUID, a.Pods.After)
 }
 
-// resolvedFromTRAIN: each channel recorded at either end names the TRAIN entry whose measurement
-// vouched for the peer, and the entry is one per peer.
+// ownEntries: the TRAIN entry each zone's gateway found itself under when it started, the same in both its roles.
+func (r *gatewayRecord) ownEntries() (map[string]string, error) {
+	own := map[string]string{}
+	for _, key := range []string{"a-egress", "a-ingress", "b-egress", "b-ingress"} {
+		zone, started := key[:1], 0
+		for _, e := range r.decisions[key] {
+			if e.Decision != "started" {
+				continue
+			}
+			if e.Train == nil || e.Train.EntryUUID == "" || e.Train.ExpectedCount < 1 || e.Identity != "spiffe://zone-"+zone+"/gateway" {
+				return nil, fmt.Errorf("%s/decisions-%s.jsonl: a start without the gateway's own TRAIN entry", r.dir, key)
+			}
+			if own[zone] == "" {
+				own[zone] = e.Train.EntryUUID
+			}
+			if started++; own[zone] != e.Train.EntryUUID {
+				return nil, fmt.Errorf("%s/decisions-%s.jsonl: zone %s's gateway started on two entries", r.dir, key, zone)
+			}
+		}
+		if started == 0 {
+			return nil, fmt.Errorf("%s/decisions-%s.jsonl: no start", r.dir, key)
+		}
+	}
+	if own["a"] == own["b"] {
+		return nil, fmt.Errorf("%s: both zones' gateways started on one entry", r.dir)
+	}
+	return own, nil
+}
+
+// peerZone is the other zone of the run, whose list holds a zone's gateway.
+var peerZone = map[string]string{"a": "b", "b": "a"}
+
+// publishedByDeployment: the first write in each zone's list is the other zone's gateway, published by its own
+// deployment, read back as that deployment's publication, of the image of the run, before it rolled out.
+func (r *gatewayRecord) publishedByDeployment() error {
+	own, err := r.ownEntries()
+	if err != nil {
+		return err
+	}
+	var env struct{ Images map[string]string }
+	raw, err := os.ReadFile(filepath.Join(r.dir, "environment.json"))
+	if err == nil {
+		err = json.Unmarshal(raw, &env)
+	}
+	if err != nil {
+		return fmt.Errorf("%s/environment.json: %w", r.dir, err)
+	}
+	verdict, err := os.ReadFile(filepath.Join(r.dir, "verdict.txt"))
+	if err != nil {
+		return err
+	}
+	for zone, list := range peerZone {
+		name, identity := "train-publish-"+list+".txt", "spiffe://zone-"+zone+"/gateway"
+		lines, err := readLines(filepath.Join(r.dir, name))
+		if err != nil {
+			return err
+		}
+		var e struct {
+			Action, Outcome, UUID, Image, ServiceTypeIdentifier string
+			Before, After                                       []string
+			Publication                                         struct {
+				Record string
+				Listed []string
+			}
+		}
+		if first, ok := strings.CutPrefix(lines[0], "EVENT_JSON="); !ok || json.Unmarshal([]byte(first), &e) != nil {
+			return fmt.Errorf("%s/%s: the first line is no evidence of a publisher", r.dir, name)
+		}
+		digest := env.Images["atls-gateway"]
+		if e.Action != "publish" || e.Outcome != "published" || e.UUID != own[zone] || e.ServiceTypeIdentifier != identity || digest == "" ||
+			!strings.HasSuffix(e.Image, "@"+digest) || len(e.Before) != 0 || len(e.After) != 1 {
+			return fmt.Errorf("%s/%s: not the first publication of zone %s's gateway", r.dir, name, zone)
+		}
+		id, version, _ := strings.Cut(e.Publication.Record, ";")
+		if id == "" || version != "image-digest="+digest+";TEEM-sha256="+e.After[0] || !slices.Equal(e.Publication.Listed, []string{e.Publication.Record}) {
+			return fmt.Errorf("%s/%s: the list read back does not hold the publication of that deployment", r.dir, name)
+		}
+		if said := fmt.Sprintf("\nPASS  zone %s: the gateway's deployment published its measurement (%.12s…) into zone %s's list, read back, before it rolled out, under %s\n",
+			zone, e.After[0], list, identity); !strings.Contains(string(verdict), said) {
+			return fmt.Errorf("%s/verdict.txt: zone %s's gateway was not published before it rolled out", r.dir, zone)
+		}
+	}
+	return nil
+}
+
+// resolvedFromTRAIN: each channel recorded at either end names the TRAIN entry whose measurement vouched for the
+// peer, which is the one the peer's gateway started on.
 func (r *gatewayRecord) resolvedFromTRAIN() error {
+	own, err := r.ownEntries()
+	if err != nil {
+		return err
+	}
 	for key, events := range r.decisions {
-		n, entries := 0, map[string]bool{}
+		n, peer := 0, peerZone[key[:1]]
 		for _, e := range events {
 			if e.Decision != "established" {
 				continue
 			}
-			if e.Train == nil || e.Train.EntryUUID == "" || e.Train.TrustList == "" || e.Train.ExpectedCount < 1 {
+			if n++; e.Train == nil || e.Train.TrustList == "" || e.Train.ExpectedCount < 1 || e.Train.EntryUUID != own[peer] || e.Peer != "spiffe://zone-"+peer+"/gateway" {
 				return fmt.Errorf("%s/decisions-%s.jsonl: a channel without the TRAIN entry of its peer", r.dir, key)
 			}
-			n++
-			entries[e.Train.EntryUUID] = true
 		}
-		if n == 0 || len(entries) != 1 {
-			return fmt.Errorf("%s/decisions-%s.jsonl: %d channel(s), %d TRAIN entries; want channels vouched for by one", r.dir, key, n, len(entries))
+		if n == 0 {
+			return fmt.Errorf("%s/decisions-%s.jsonl: no channel", r.dir, key)
 		}
 	}
 	return nil
@@ -791,8 +878,16 @@ func (r *gatewayRecord) refusedByTRAIN() error {
 			if !refused {
 				return fmt.Errorf("%s/decisions-%s.jsonl: no refusal %s of zone A's gateway", r.dir, key, code)
 			}
-			if got := r.call(direction + ", " + what + ": "); !strings.HasPrefix(got, "000") {
-				return fmt.Errorf("%s: %s, %s: the caller was answered %q", r.dir, direction, what, got)
+			calls := 0
+			for _, line := range r.calls {
+				if got, ok := strings.CutPrefix(line, direction+", "+what+": "); ok {
+					if calls++; !strings.HasPrefix(got, "000") {
+						return fmt.Errorf("%s: %s, %s: the caller was answered %q", r.dir, direction, what, got)
+					}
+				}
+			}
+			if calls == 0 {
+				return fmt.Errorf("%s: %s, %s: no call", r.dir, direction, what)
 			}
 		}
 	}

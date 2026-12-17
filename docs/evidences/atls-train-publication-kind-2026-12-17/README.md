@@ -82,8 +82,8 @@ once and which belongs to no release. These cases hold the installer to that, wi
   it. In `publication-of-the-older-version` the new version is given the id of a publication made for the version in
   service.
 - the publication is for this measurement and another image. In `publication-of-the-same-measurement`, between those two,
-  the new version has been built again with another label: another image digest, the same configuration and root file
-  system, and so the same measurement (`record-3.json`). It is given the id of the publication made for the new version
+  the new version has been built again with another label: another image digest, with the same declared configuration and
+  root file system digest, and so the same measurement in its record (`record-3.json`). It is given the id of the publication made for the new version
   as it was first built, and is refused, with that measurement in the list.
 - `publication-used-before`: the writer publishes the measurement again under the id an earlier deployment
   of the gateway went ahead on. Only the form where another writer publishes has this case: in the other, each run makes
@@ -165,6 +165,8 @@ holds the running version's measurement alone.
   cluster only (`scripts/install-zone/attester-order_test.sh`).
 - **Two deployments that take the same publication at the same moment.** The API server creates the mark for one of
   them only; shown against a stub cluster (`scripts/lifecycle_test.sh`).
+- **The image built again, deployed.** It is tried on the publication of the first build only, and never on one of its
+  own.
 - **A publication written in another form, or twice.** An entry that holds the id with anything else than one image digest
   and one measurement is refused too, shown against a stub cluster (`scripts/lifecycle_test.sh`) and by the publisher's own
   test (`scripts/train-publish/publish_test.sh`); so is the right value twice, shown by the publisher's own.

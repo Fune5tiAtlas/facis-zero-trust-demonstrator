@@ -47,15 +47,16 @@
 #       measurement is proven in TRAIN. Each is first refused without a measurement record, with a write
 #       TRAIN refuses or ignores, with a list that does not read back as written, with the record of
 #       another configuration and, for the form of a framework with one writer (LIFECYCLE_VERIFY_RECORD),
-#       before that writer's publication and, during the upgrade, on the publication of the other version;
-#       the gateway then goes back to its first version on a publication of its own. After every refusal the
+#       before that writer's publication and, during the upgrade, on the publication of the other version,
+#       and the new version built again on the new version's; the gateway then goes back to its first version on a publication of its own. After every refusal the
 #       release, the pods of both roles and the attester, installed by the same run, are what they were. DIR
 #       (default .dev/verify-train-publication) also receives publication.jsonl, one line per attempt. Its
-#       cluster and registry have names of their own.
+#       cluster and registry have names of their own, whatever ATLS_CLUSTER_PREFIX and ATLS_REGISTRY_NAME say.
 #
 # Needs docker, kind, kubectl, helm, cilium, jq, openssl, curl, sha256sum, go, python3 with PyYAML. The two clusters
 # (ztd-atls-a, ztd-atls-b) and the registry (kind-registry-atls, on 127.0.0.1:5007) are this run's; an existing one
-# refuses the run. ATLS_CLUSTER_PREFIX, ATLS_REGISTRY_NAME and ATLS_HOST_REGISTRY name others, to run beside them.
+# refuses the run. ATLS_CLUSTER_PREFIX, ATLS_REGISTRY_NAME and ATLS_HOST_REGISTRY name others, to run beside them;
+# the train-tamper scripts work on the names above only.
 # Exit status: the number of failed checks; 125 refused.
 set -euo pipefail
 

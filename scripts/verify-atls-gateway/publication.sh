@@ -158,7 +158,7 @@ readable() { [ "$before_presented" != unverified ] && [ "$after_presented" != un
 # line NAME: one line in publication.jsonl, of the state before and after, rc, message, evidence, outcomes, asked_for,
 # started and refused_starts.
 line() {
-  jq -cn --arg form "$form" --arg stage "$stage" --arg case "$1" --argjson exit "$rc" --arg message "$message" \
+  jq -cn --arg form "$form" --arg stage "$stage" --arg case "$1" --argjson exit "$rc" --arg message "${message//"$work"/<work>}" \
     --argjson evidence "${evidence:-null}" --argjson outcomes "$outcomes" --argjson started "$pod_starts" --argjson refused "$refused_starts" \
     --argjson rb "$before_revision" --argjson ra "$after_revision" --argjson lb "$before_releases" --argjson la "$after_releases" \
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \

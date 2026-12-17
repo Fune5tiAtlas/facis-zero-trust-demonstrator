@@ -14,10 +14,19 @@ The three variables only name the clusters and the registry, so that the run can
 
 ## Result
 
-All 49 checks passed (`verdict.txt`). They are those of the
-[run of 8 December](../atls-gateway-kind-2026-12-08/README.md), but for who publishes: there a publisher wrote each
-gateway's measurement into the other zone's list before the gateways were installed; here the deployment of each
-gateway does, with the installer's publication step, and reads it back before it rolls out.
+All 49 checks passed (`verdict.txt`): 47 are those of the
+[run of 8 December](../atls-gateway-kind-2026-12-08/README.md), and two say who publishes. What is different from that run:
+
+- There a publisher wrote each gateway's measurement into the other zone's list before the gateways were installed. Here
+  the deployment of each gateway does, with the installer's publication step, and reads it back before it rolls out.
+- Each gateway now asks TRAIN for its own measurement when it starts, and does not serve without it. One TRAIN answers
+  both zones in the framework; here each zone has a stand-in of its own, so the script also writes each gateway into
+  its own zone's list, which is the one that answers this question.
+- Both zones' gateways run one image and one configuration, so they have one measurement. What tells them apart is the
+  identity, and the TRAIN entry behind it: each end recorded the other zone's entry, which is the one the peer itself
+  started on.
+
+What it shows:
 
 - **The deployment**: each zone's gateway published its measurement into the other zone's list, under the identity in
   its own certificate, before its pods were created, and each role verified its own evidence before serving.
@@ -39,5 +48,7 @@ gateway does, with the installer's publication step, and reads it back before it
 
 ## Files
 
-`verdict.txt` and `environment.json` (commit, image digests, node image) as written by the proof; `calls.txt` and the
-four gateway roles' decision records (`decisions-*.jsonl`). The clusters and the registry were deleted after the run.
+`verdict.txt` and `environment.json` (commit, image digests, node image) as written by the proof; `calls.txt`, the
+four gateway roles' decision records (`decisions-*.jsonl`), and what the publisher answered for every write in each
+zone's list (`train-publish-*.txt`): the first is the other zone's deployment publishing its gateway. The clusters and
+the registry were deleted after the run.

@@ -1,6 +1,7 @@
 package bdd
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -509,10 +510,7 @@ func TestResolvedFromTRAINDecider(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := r.resolvedFromTRAIN(); err != nil {
-			return err
-		}
-		return r.refusedByTRAIN()
+		return errors.Join(r.publishedByDeployment(), r.resolvedFromTRAIN(), r.refusedByTRAIN())
 	}
 	if err := decides(repoPath(resolvedRecordDir)); err != nil {
 		t.Fatal(err)
@@ -520,13 +518,29 @@ func TestResolvedFromTRAINDecider(t *testing.T) {
 	if err := decides(repoPath(gatewayRecordDir)); err == nil {
 		t.Error("accepted the record from before the gateways asked TRAIN")
 	}
+	if err := decides(repoPath("docs/evidences/atls-gateway-kind-2026-12-08")); err == nil {
+		t.Error("accepted the record from before each gateway's deployment published it")
+	}
+	const entryA, entryB = "3724e47e-2289-597c-83c3-d7762614cc2a", "4989e45c-b9d1-56bd-8794-1a77faaba939"
 	for name, m := range map[string][3]string{
-		"a channel without its entry":        {"decisions-a-ingress.jsonl", `,"train":{`, `,"untrained":{`},
-		"an entry without an expected value": {"decisions-a-egress.jsonl", `"expectedCount":1`, `"expectedCount":0`},
-		"no mismatch refusal":                {"decisions-b-ingress.jsonl", "CHAN-MEASUREMENT-MISMATCH", "CHAN-TRUST-UNREACHABLE"},
-		"no refusal of a missing value":      {"decisions-b-egress.jsonl", "CHAN-MEASUREMENT-UNPUBLISHED", "CHAN-TRUST-UNREACHABLE"},
-		"an answered mismatch":               {"calls.txt", "zone a -> zone b, mismatch: 000", "zone a -> zone b, mismatch: 200 x"},
-		"an answered unpublished peer":       {"calls.txt", "zone b -> zone a, unpublished: 000", "zone b -> zone a, unpublished: 200 x"},
+		"a channel without its entry":          {"decisions-a-ingress.jsonl", `,"train":{`, `,"untrained":{`},
+		"an entry without an expected value":   {"decisions-a-egress.jsonl", `"expectedCount":1`, `"expectedCount":0`},
+		"no mismatch refusal":                  {"decisions-b-ingress.jsonl", "CHAN-MEASUREMENT-MISMATCH", "CHAN-TRUST-UNREACHABLE"},
+		"no refusal of a missing value":        {"decisions-b-egress.jsonl", "CHAN-MEASUREMENT-UNPUBLISHED", "CHAN-TRUST-UNREACHABLE"},
+		"an answered mismatch":                 {"calls.txt", "zone a -> zone b, mismatch: 000", "zone a -> zone b, mismatch: 200 x"},
+		"a channel on the zone's own entry":    {"decisions-a-egress.jsonl", entryB, entryA},
+		"a channel with another peer":          {"decisions-b-ingress.jsonl", `"peer":"spiffe://zone-a/gateway"`, `"peer":"spiffe://zone-c/gateway"`},
+		"no start":                             {"decisions-b-egress.jsonl", `"decision":"started"`, `"decision":"begun"`},
+		"a start under another identity":       {"decisions-a-egress.jsonl", `"identity":"spiffe://zone-a/gateway"`, `"identity":"spiffe://zone-b/gateway"`},
+		"a zone's roles on two entries":        {"decisions-a-ingress.jsonl", entryA, entryB},
+		"another image than the one deployed":  {"environment.json", `"atls-gateway": "sha256:`, `"atls-gateway": "sha256:0`},
+		"a publication that failed":            {"train-publish-a.txt", `"outcome":"published"`, `"outcome":"write-rejected"`},
+		"another gateway's publication":        {"train-publish-b.txt", `"serviceTypeIdentifier":"spiffe://zone-a/gateway"`, `"serviceTypeIdentifier":"spiffe://zone-a/connector"`},
+		"a list that does not read back":       {"train-publish-a.txt", `"listed":["`, `"listed":["other`},
+		"a measurement there before":           {"train-publish-b.txt", `"before":[],"after"`, `"before":["x"],"after"`},
+		"a gateway deployed before it":         {"verdict.txt", "read back, before it rolled out, under spiffe://zone-b", "read back, under spiffe://zone-b"},
+		"a mismatch refused and then answered": {"calls.txt", "zone a -> zone b, mismatch: 000", "zone a -> zone b, mismatch: 000\nzone a -> zone b, mismatch: 200 x"},
+		"an answered unpublished peer":         {"calls.txt", "zone b -> zone a, unpublished: 000", "zone b -> zone a, unpublished: 200 x"},
 	} {
 		if err := decides(mutated(t, resolvedRecordDir, m[0], m[1], m[2])); err == nil {
 			t.Errorf("accepted a record with %s", name)

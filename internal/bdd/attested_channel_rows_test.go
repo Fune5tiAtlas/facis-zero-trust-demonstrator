@@ -710,7 +710,7 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	ctx.Step(exact("a peer connection is established"), func() error { return c.check(func() error { return c.gateway.channels() }) })
 	ctx.Step(exact("the remote expected hash is resolved from TRAIN and compared with the received attestation report AND a missing or mismatching trusted hash prevents connection establishment."),
 		func() error {
-			return c.decide(c.publication.publishedBeforeDeployed, c.gateway.resolvedFromTRAIN, c.gateway.refusedByTRAIN)
+			return c.decide(c.publication.publishedBeforeDeployed, c.gateway.publishedByDeployment, c.gateway.resolvedFromTRAIN, c.gateway.refusedByTRAIN)
 		})
 
 	// ZT-63: every gateway role started only on its zone's mock evidence verified against Git; that
