@@ -65,7 +65,8 @@ for line in raw.splitlines(keepends=True):
                     ev = json.loads(body) if body.startswith("{") else None
                 except ValueError:
                     ev = None
-                if ev and ev.get("run_id") == run:
+                # Only IF-01 events: other JSON lines may name the run too (the forwarder's own receipts).
+                if ev and ev.get("run_id") == run and "seq" in ev and "payload" in ev:
                     entry_raw.append(ev)
                     entry[ev["seq"]] = (ev, attrs, offset, hashlib.sha256(line).hexdigest())
 
