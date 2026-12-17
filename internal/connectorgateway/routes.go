@@ -258,9 +258,9 @@ func isOpaque(proto string) bool {
 	return false
 }
 
-// serviceHost is the validated Service's name in the cluster's DNS, fully qualified so that no search
-// domain or host entry can make it another destination; tests replace it.
-var serviceHost = func(name, namespace string) string { return name + "." + namespace + ".svc.cluster.local" }
+// serviceHost is the validated Service's name in the cluster's DNS, absolute (a trailing dot) so that
+// no search domain can make it another destination; tests replace it.
+var serviceHost = func(name, namespace string) string { return name + "." + namespace + ".svc.cluster.local." }
 
 // watch reconciles every interval until ctx ends and records each change of decision. An API error
 // fails closed: the ingress has no target (its streams are cut) until a read succeeds again, so a

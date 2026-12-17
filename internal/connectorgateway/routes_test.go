@@ -2,10 +2,12 @@ package connectorgateway
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -83,13 +85,13 @@ func TestReconcileRoutes(t *testing.T) {
 	}{
 		{"none", "", "route_removed", "no_route", ""},
 		{"other class", ingress("r", 1, "nginx", svcBackend("echo", 8080)), "route_removed", "no_route", ""},
-		{"applied", ingress("r", 3, "atls", svcBackend("echo", 8080)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local:8080"},
-		{"tls appProtocol", ingress("r", 1, "atls", svcBackend("echo", 8082)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local:8082"},
+		{"applied", ingress("r", 3, "atls", svcBackend("echo", 8080)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local.:8080"},
+		{"tls appProtocol", ingress("r", 1, "atls", svcBackend("echo", 8082)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local.:8082"},
 		{"http port", ingress("r", 1, "atls", svcBackend("echo", 8081)), "route_rejected", "invalid_destination", ""},
 		{"http appProtocol wins", ingress("r", 1, "atls", svcBackend("echo", 8083)), "route_rejected", "invalid_destination", ""},
 		{"remapped port", ingress("r", 1, "atls", svcBackend("echo", 8084)), "route_rejected", "invalid_destination", ""},
 		{"udp port", ingress("r", 1, "atls", svcBackend("echo", 8085)), "route_rejected", "invalid_destination", ""},
-		{"same target port", ingress("r", 1, "atls", svcBackend("echo", 8086)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local:8086"},
+		{"same target port", ingress("r", 1, "atls", svcBackend("echo", 8086)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local.:8086"},
 		{"port off the lane", ingress("r", 1, "atls", svcBackend("unlisted", 7070)), "route_rejected", "invalid_destination", ""},
 		{"external name", ingress("r", 1, "atls", svcBackend("external", 8080)), "route_rejected", "invalid_destination", ""},
 		{"absent port", ingress("r", 1, "atls", svcBackend("echo", 9999)), "route_rejected", "invalid_destination", ""},
@@ -252,7 +254,7 @@ func TestRoutedIngress(t *testing.T) {
 	waitRoute("route_applied", net.JoinHostPort("127.0.0.1", strconv.Itoa(B.port())))
 	// The stream opened on A is cut with A's route.
 	_ = open.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := open.Read(make([]byte, 1)); err == nil {
+	if _, err := open.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatal("the stream to A survived the retarget")
 	}
 	_ = open.Close()
@@ -319,7 +321,7 @@ func TestRoutedIngress(t *testing.T) {
 	}
 	waitDecision("route_sync_failed")
 	_ = open.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := open.Read(make([]byte, 1)); err == nil {
+	if _, err := open.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatal("a stream survived the API failure")
 	}
 	_ = open.Close()

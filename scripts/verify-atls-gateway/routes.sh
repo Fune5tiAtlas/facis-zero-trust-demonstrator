@@ -115,27 +115,29 @@ ATLS_FIXTURE_DIR=$fx ATLS_FIXTURE_CMCD_A=$cmcd_a ATLS_FIXTURE_CMCD_B=127.0.0.1:$
 # A foreign attester: zone a of a second, unrelated fixture set, whose evidence no zone CA vouches for.
 ATLS_FIXTURE_DIR=$work/foreign ATLS_FIXTURE_CMCD_A=$cmcd_x ATLS_FIXTURE_CMCD_B=127.0.0.1:$(free_port) \
   go test -count=1 -run '^TestWriteFixtures$' ./internal/atls/atlstest/ >>"$work/fixtures.log" 2>&1
+# It trusts the genuine zones' CAs as well, so it accepts the ingress's evidence: a refusal is the ingress's.
+jq --arg a "$fx/zone-a/ca.pem" --arg b "$fx/zone-b/ca.pem" '.rootCas += [$a, $b]' "$work/foreign/zone-a/cmcd.json" >"$work/foreign-cmcd.json"
+mv "$work/foreign-cmcd.json" "$work/foreign/zone-a/cmcd.json"
 for z in "$fx/zone-a" "$fx/zone-b" "$work/foreign/zone-a"; do
   (cd "$work" && exec "$work/bin/cmcd" --config "$z/cmcd.json") >>"$work/cmcd.log" 2>&1 &
   pids+=($!)
 done
 cat "$fx/zone-a/ca.pem" "$fx/zone-b/ca.pem" >"$work/trust.pem"
 peer() { # NAME ZONE PEER-ID CMCD: an egress role on the host towards the ingress's node port
-  local port; port=$(free_port)
+  local port; port=$(free_port); peer_addr=$port
   jq -n --arg l "127.0.0.1:$port" --arg t "127.0.0.1:$node_port" --arg c "$fx/zone-$2/cert.pem" --arg k "$fx/zone-$2/key.pem" \
     --arg ca "$work/trust.pem" --arg cmcd "$4" --arg id "$3" \
     '{role: "egress", listen: $l, target: $t, certificate: $c, key: $k, ca: $ca, cmcd: $cmcd, peerIdentity: $id}' >"$work/peer-$1.json"
   "$work/bin/connector-gateway" --config "$work/peer-$1.json" >"$work/peer-$1.jsonl" 2>"$work/peer-$1.log" &
   pids+=($!)
-  echo "$port"
 }
 sleep 3
-peer_port=$(peer zone-a a spiffe://b/gateway "$cmcd_a")
+peer zone-a a spiffe://b/gateway "$cmcd_a"; peer_port=$peer_addr
 # The wrong peer: zone b's own credentials and attester, so its evidence verifies, but its identity is
 # not the one the ingress expects (spiffe://a/gateway).
-wrong_port=$(peer zone-b b spiffe://b/gateway "127.0.0.1:$cmcd_b_port")
+peer zone-b b spiffe://b/gateway "127.0.0.1:$cmcd_b_port"; wrong_port=$peer_addr
 # The unattested peer: zone a's certificate (the expected identity), evidence from the foreign attester.
-foreign_port=$(peer foreign a spiffe://b/gateway "$cmcd_x")
+peer foreign a spiffe://b/gateway "$cmcd_x"; foreign_port=$peer_addr
 
 step "install: namespace, member services (echo-a, echo-b on the lane; echo-c off it), the gateway"
 k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -302,21 +304,21 @@ else fail "none: a stream was delivered without a route"; fi
 counters none
 
 step "create: Ingress route -> echo-a"
-ingress_yaml route "$class" echo-a | apply create
-if wait_route route_applied echo-a.$ns.svc.cluster.local:8080 route 1 && [ "$(call "$peer_port")" = echo-a ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 0 ]; then
+apply create < <(ingress_yaml route "$class" echo-a)
+if wait_route route_applied echo-a.$ns.svc.cluster.local.:8080 route 1 && [ "$(call "$peer_port")" = echo-a ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 0 ]; then
   pass "create: Ingress route (generation $(gen route)) applied; the attested request reached echo-a"
 else fail "create: the attested request did not reach echo-a alone"; fi
 observe create route; counters create
 
 step "change: the same Ingress -> echo-b (no Helm change)"
-ingress_yaml route "$class" echo-b | apply change
-if wait_route route_applied echo-b.$ns.svc.cluster.local:8080 route 2 && [ "$(call "$peer_port")" = echo-b ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 1 ]; then
+apply change < <(ingress_yaml route "$class" echo-b)
+if wait_route route_applied echo-b.$ns.svc.cluster.local.:8080 route 2 && [ "$(call "$peer_port")" = echo-b ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 1 ]; then
   pass "change: generation $(gen route) applied; echo-b alone received the next request"
 else fail "change: the retarget did not take effect, or echo-a still received"; fi
 observe change route; counters change
 
 step "delete: the Ingress deleted, an Ingress of another class in place"
-ingress_yaml other nginx echo-a | apply wrong-class
+apply wrong-class < <(ingress_yaml other nginx echo-a)
 echo "# delete: kubectl delete ingress route" >>"$out/route-lifecycle.yaml"; echo "---" >>"$out/route-lifecycle.yaml"
 since
 k -n "$ns" delete ingress route >/dev/null
@@ -326,12 +328,12 @@ else fail "delete: a stream was delivered after the deletion"; fi
 observe delete route; counters delete
 
 step "invalid: a Service off the lane; a route with rules"
-ingress_yaml bad "$class" echo-c | apply invalid-destination
+apply invalid-destination < <(ingress_yaml bad "$class" echo-c)
 ok=true
 wait_route route_rejected "" bad 1 && events | jq -e 'select(.decision == "route_rejected" and .reason == "invalid_destination" and .route.name == "bad")' >/dev/null || ok=false
 [ -z "$(call "$peer_port")" ] || ok=false
 observe invalid-destination bad
-cat <<YAML | apply unsupported-shape
+apply unsupported-shape <<YAML
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata: {name: bad, namespace: $ns}
@@ -349,9 +351,9 @@ counters invalid
 k -n "$ns" delete ingress bad other >/dev/null
 
 step "refusal: with a route to echo-a, peers that cannot be attested"
-ingress_yaml route "$class" echo-a | apply refusal-route
+apply refusal-route < <(ingress_yaml route "$class" echo-a)
 ok=true
-wait_route route_applied echo-a.$ns.svc.cluster.local:8080 route || ok=false
+wait_route route_applied echo-a.$ns.svc.cluster.local.:8080 route || ok=false
 [ "$(call "$peer_port")" = echo-a ] || ok=false   # the route carries an attested call first
 before=$(count echo-a)
 since
@@ -365,6 +367,8 @@ printf '%s\n' "$fresh" >"$out/refusal-decisions.jsonl"
 jq -e -s '[.[] | select(.decision == "refused" and .reason == "atls: peer not attested")] | length >= 1' <<<"$fresh" >/dev/null || ok=false
 jq -e -s '[.[] | select(.decision == "refused" and .reason == "atls: peer certificate identity rejected")] | length >= 2' <<<"$fresh" >/dev/null || ok=false
 jq -e -s '[.[] | select(.decision == "established")] | length == 0' <<<"$fresh" >/dev/null || ok=false
+# The foreign peer's own record: its side accepted the ingress (it trusts the zones) and never established.
+! grep -q '"established"' "$work/peer-foreign.jsonl" || ok=false
 if $ok; then
   pass "refusal: after an attested call through the route, the expected identity with untrusted evidence (peer not attested), a peer of the wrong identity and a plain TLS client were refused at the handshake; echo-a received nothing from them"
 else fail "refusal: an unattested or wrong peer reached the backend, or the refusals were not recorded"; fi
