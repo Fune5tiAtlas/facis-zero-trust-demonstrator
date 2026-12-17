@@ -2,7 +2,7 @@
   "component": "atls-gateway",
   "zone": "zone-a",
   "serviceTypeIdentifier": "spiffe://zone-a/gateway",
-  "image": "kind-registry-publication:5000/atls-gateway@sha256:e442bf6f8f2a40f9429536652032fd6619717fabb8ff1a07c4bd23f87a881528",
+  "image": "kind-registry-publication:5000/atls-gateway@sha256:f4bffe2caca26167b520f6f6219d5274f383de1f6f65f64610462a29b19c6cd5",
   "measurement": {
     "type": "TEEM-sha256",
     "value": "5353d56659c0521ac322b91151039806eb502d5970b168f33702a2b718833384",
@@ -10,7 +10,7 @@
     "rootfsSha256": "d8361e8b5bb2a44ef0fa3dbe76d78341f23c87eb924b4950c2bbf797fc860374"
   },
   "source": {
-    "commit": "b985a3df221bd4374ad471f6da5cccf6220bd906",
+    "commit": "6f147e63232aa8e99c9b9aee8070ad6f94fb10af",
     "tool": "scripts/attestation-provision/sign.sh"
   }
 }

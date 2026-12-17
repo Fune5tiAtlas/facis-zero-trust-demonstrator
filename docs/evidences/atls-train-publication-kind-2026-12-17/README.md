@@ -1,8 +1,8 @@
 # The gateway's measurement in TRAIN before the gateway, on an install and on an upgrade
 
-Run of 2026-12-17, 19:44:13 to 20:08:57 UTC, on a macOS arm64 workstation, on one kind cluster
+Run of 2026-12-17, 21:24:50 to 21:52:58 UTC, on a macOS arm64 workstation, on one kind cluster
 (`kindest/node:v1.35.8`, one control-plane and one worker, Cilium) installed as a participant zone with the enrolment
-server and the attester. The charts, the installer and the images are those of commit `b985a3df221bd4374ad471f6da5cccf6220bd906`, with a
+server and the attester. The charts, the installer and the images are those of commit `6f147e63232aa8e99c9b9aee8070ad6f94fb10af`, with a
 clean tree.
 
 ```bash
@@ -19,7 +19,7 @@ An attested endpoint may serve only when its measurement is in TRAIN, and its pe
   deployment, for that image and that measurement, and used by no other.
 - **At every start of the gateway**, this record too: each role asks TRAIN for its own measurement under that
   identity, and does not serve without it.
-- **At the connection**, the [two-zone run of 8 December](../atls-gateway-kind-2026-12-08/README.md): each
+- **At the connection**, the [two-zone run of the same day](../atls-gateway-kind-2026-12-17/README.md): each
   gateway resolves its peer's measurement from TRAIN, and zone B's gateway, in both roles, refuses zone
   A's when it is missing or differs.
 
@@ -28,7 +28,7 @@ The row is decided from the two records together, and fails naming the one that 
 ```bash
 BDD_MODE=cluster BDD_TARGET=kind-records BDD_RUN_ID=<run> \
   BDD_ATLS_PUBLICATION_RECORD="$PWD/docs/evidences/atls-train-publication-kind-2026-12-17" \
-  BDD_ATLS_GATEWAY_RECORD="$PWD/docs/evidences/atls-gateway-kind-2026-12-08" \
+  BDD_ATLS_GATEWAY_RECORD="$PWD/docs/evidences/atls-gateway-kind-2026-12-17" \
   go test -count=1 ./internal/bdd -run TestFeatures -godog.tags='@ZT-35'
 ```
 
@@ -81,6 +81,10 @@ once and which belongs to no release. These cases hold the installer to that, wi
   the new version's id. It is refused, the id is still unused, and the very next attempt deploys the new version on
   it. In `publication-of-the-older-version` the new version is given the id of a publication made for the version in
   service.
+- the publication is for this measurement and another image. In `publication-of-the-same-measurement`, between those two,
+  the new version has been built again with another label: another image digest, the same configuration and root file
+  system, and so the same measurement (`record-3.json`). It is given the id of the publication made for the new version
+  as it was first built, and is refused, with that measurement in the list.
 - `publication-used-before`: the writer publishes the measurement again under the id an earlier deployment
   of the gateway went ahead on. Only the form where another writer publishes has this case: in the other, each run makes
   an id of its own.
@@ -102,7 +106,7 @@ one writer publishes and the deployment proves it, with no token of its own (`LI
 
 ## Result
 
-All 77 checks passed ([verdict.txt](verdict.txt)). One line per attempt, with the revision, the pods,
+All 79 checks passed ([verdict.txt](verdict.txt)). One line per attempt, with the revision, the pods,
 the material and the publisher's evidence, is in [publication.jsonl](publication.jsonl).
 
 | Case | What is wrong | Both forms, install and upgrade |
@@ -121,6 +125,7 @@ the material and the publisher's evidence, is in [publication.jsonl](publication
 | `publication-omitted` (another writer publishes) | the measurement is in TRAIN since an earlier publication; the writer made none for this deployment | refused, `not-published-for-this-deployment` |
 | `publication-of-the-newer-version` (the upgrade, another writer publishes) | the version in service, on the publication made for the new version, with both measurements in TRAIN | refused, `publication-of-another-version`; the message names the version it was made for, and the new version then deploys on it |
 | `publication-of-the-older-version` (the upgrade, another writer publishes) | the new version, on a publication made for the version in service, with both measurements in TRAIN | refused, `publication-of-another-version` |
+| `publication-of-the-same-measurement` (the upgrade, another writer publishes) | the new version built again, so another image with the same measurement, on the publication made for the new version | refused, `publication-of-another-version`; the message names both images |
 | `marks-namespace-missing` (the first install) | the namespace of the used publications does not exist | refused before TRAIN is asked, and the namespace is not made |
 | `publication-used-before` (another writer publishes) | the measurement is in TRAIN, published under the id an earlier deployment used | refused before TRAIN is asked: that publication has already served a deployment; and again once the gateway is uninstalled and its namespace deleted |
 | `entry-under-another-identity` (the upgrade) | the measurement leaves the gateway's entry after both proofs | the new pods of both roles refuse to serve; Helm rolls back, the pods in service stay, and the attester's two releases and its material are put back, giving their measurement again |
@@ -160,12 +165,9 @@ holds the running version's measurement alone.
   cluster only (`scripts/install-zone/attester-order_test.sh`).
 - **Two deployments that take the same publication at the same moment.** The API server creates the mark for one of
   them only; shown against a stub cluster (`scripts/lifecycle_test.sh`).
-- **Another image with the same measurement.** The two versions here differ in both. That an image rebuilt with another
-  digest does not deploy on the publication of the first is shown against a stub cluster
-  (`scripts/lifecycle_test.sh`) and by the publisher's own test (`scripts/train-publish/publish_test.sh`).
 - **A publication written in another form, or twice.** An entry that holds the id with anything else than one image digest
-  and one measurement is refused too, shown by the same two tests; so is the right value twice, shown by the
-  publisher's own.
+  and one measurement is refused too, shown against a stub cluster (`scripts/lifecycle_test.sh`) and by the publisher's own
+  test (`scripts/train-publish/publish_test.sh`); so is the right value twice, shown by the publisher's own.
 - **The same publication on another cluster.** The mark is on the cluster of the deployment, and another one does
   not see it. Nor is it tried here that someone deletes the mark, or the namespace `ztd-publications` with every mark
   in it, which makes a used publication usable again ([one publication, one deployment](../../train-publish.md#one-publication-one-deployment)).
@@ -181,4 +183,4 @@ holds the running version's measurement alone.
 |---|---|
 | `verdict.txt`, `environment.json` | the checks, and the commit, the times, the node image and the tools |
 | `publication.jsonl` | one line per attempt: the form, the stage, the case, the exit status, the message, the publisher's evidence, the outcome of each question to TRAIN, the UID of the gateway's namespace, the gateway's revision, the attester's two, the pods, the attester, its material, the measurement it gives and the publications used before and after, the id of the publication the record named and the ids the run asked TRAIN for, and how the new pods started; in `entry-under-another-identity`, also the entry as the new pods found it, and whether the installer said it put the attester back. The run's temporary directory is written `<work>`; the rest is as the run wrote it |
-| `record-1.json`, `record-2.json` | the measurement records of the two versions, as first written; each attempt is given a copy with the id of its own publication |
+| `record-1.json`, `record-2.json`, `record-3.json` | the measurement records of the two versions, and of the second built again, as first written; each attempt is given a copy with the id of the publication it is tried on |
