@@ -1,7 +1,7 @@
 # ZT-45 Demonstrator Configuration: local run, 17 December 2026
 
 Result: **partial**. The policy half of the requirement passed end to end on a local kind
-demonstrator: 22 of 22 checks. The TRAIN-zone half was **not** demonstrated. No running component
+demonstrator: 18 checks passed, none failed (`verdict.txt`). The TRAIN-zone half was **not** demonstrated. No running component
 of the local demonstrator consumes the `trust-zone` selection, so the publisher refuses that kind
 before opening a PR. On this evidence the row stays **No**.
 
@@ -18,7 +18,7 @@ before opening a PR. On this evidence the row stays **No**.
 ## What ran
 
 1. `scripts/verify-tsa-policy/verify.sh` with `KEEP=1` set up the TSA policy service, its bundle
-   sidecar and the guard's IF-05 evaluator. Its own 16 checks passed (`tsa-policy-setup-verdict.txt`).
+   sidecar and the guard's IF-05 evaluator. Its own 15 checks passed, none failed (`tsa-policy-setup-verdict.txt`).
    The Docker VM on this machine had no container egress, so a local copy carried two setup-only
    changes (`local-setup.patch`). The upstream images were copied by digest into the run's registry
    and mirrored to the node. The bootstrap `git daemon` sidecar used a Debian git image in place of
@@ -57,6 +57,8 @@ GITHUB_TOKEN=<fork writer> REVIEWER_TOKEN=<second identity> KUBECONFIG=<kind> V1
 Files: `change-to-PR.tsv`, `pull-requests.json`, `approvals.jsonl`, `reconciler.jsonl`,
 `revision-receipts.json`, `independent-readbacks.json`, `journey-before-after-revert.tsv`,
 `denied.json`, `drift.txt`, `tsa-bundle-activations.jsonl`, `commands.jsonl`, `verdict.txt`.
+`approvals.jsonl` omits review submission times. The merge order follows from
+`reconciler.jsonl`: each merge came after the approval and the reconciler pass that saw it.
 
 Read-back comes from the running services: the evaluator's decision for a fixed probe gives
 the revision, and the TSA sidecar's last `bundle activated` record gives the bundle. A receipt

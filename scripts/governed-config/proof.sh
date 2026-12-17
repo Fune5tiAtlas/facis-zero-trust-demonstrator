@@ -91,7 +91,7 @@ c=$(cmd operator config-submit "$(policy "$V2" v2)"); cid=$(field .data.change.c
 approve "$(field .data.change.pr_url "$c")"
 check "second change verified" verified "$(field .data.progress "$(until_settled "$cid")")"
 head=$(gh api "repos/$repo/git/ref/heads/$base" --jq .object.sha)
-gh api -X PUT "repos/$repo/contents/demonstrator/config/NOTE.md" -f branch="$base" \
+gh api -X PUT "repos/$repo/contents/demonstrator/drift/$(date -u +%Y%m%dT%H%M%SZ).md" -f branch="$base" \
   -f message='Change the config branch outside the workflow (stale-baseline check)' \
   -f content="$(printf 'out-of-band edit at %s\n' "$(date -u +%FT%TZ)" | base64)" --jq .commit.sha >> "$out/drift.txt"
 r=$(cmd operator config-revert "{\"change_id\":\"$cid\"}" || true)
