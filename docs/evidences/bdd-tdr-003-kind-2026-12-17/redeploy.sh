@@ -5,11 +5,16 @@
 #   redeploy.sh <kubeconfig of an empty cluster with Cilium> <new output directory>
 #
 # scripts/install-zone/install.sh runs twice, with no input; between and after, every object of the
-# cluster is listed by its identity (kind, namespace, name, UID, generation), never its content. The second
-# run must succeed, give every release one more revision of the same chart and values, and leave the same
-# objects: none gone, none new, none recreated, none changed, every pod the same pod, ready, not
-# restarted. Two controls on the same cluster show that the comparison can fail: an object added, and one
-# deleted and created again.
+# cluster is listed by its identity (kind, namespace, name, UID) and a digest of its content, keyed with a
+# value made for the run and not kept, so that the list says nothing of a Secret's. The second run must
+# succeed, give every release one more revision of the same chart and values, and leave the same objects:
+# none gone, none new, none recreated, none with other content, every pod the same pod, ready, not
+# restarted. Three controls on the same cluster show that the comparison can fail: an object added, one
+# deleted and created again, and one given other content.
+#
+# An object's content is all of it but its status and what the API server and the controllers count: the
+# resource version, the generation, the managed fields and the leader-election annotation. A generation that
+# went up over the same content is reported, and is not a difference.
 #
 # Not compared, because they change on a cluster at rest: events, leases, endpoints, metrics, Cilium's own
 # endpoint and identity records, the API server's own records. A Helm hook's objects are made again by every
@@ -18,7 +23,7 @@ set -euo pipefail
 [ $# -eq 2 ] || { echo "usage: $0 <kubeconfig> <new output directory>" >&2; exit 64; }
 export KUBECONFIG; KUBECONFIG=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 [ ! -e "$2" ] || { echo "$2 exists" >&2; exit 64; }
-mkdir -p "$2"; out=$(cd "$2" && pwd)
+mkdir -p "$2"; out=$(cd "$2" && pwd); work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 cd "$(dirname "${BASH_SOURCE[0]}")" && cd "$(git rev-parse --show-toplevel)"
 commit=$(git rev-parse HEAD); dirty=false; [ -z "$(git status --porcelain)" ] || dirty=true
 KUBE_CONTEXT=$(kubectl config current-context); export KUBE_CONTEXT
@@ -30,19 +35,27 @@ say() { echo "$1" | tee -a "$out/verdict.txt"; }
 pass() { say "PASS  $1"; }
 fail() { say "FAIL  $1"; failures=$((failures + 1)); }
 
-# inventory FILE: one line per object, its identity and for a pod its state.
+key=$(openssl rand -hex 32)
+# inventory FILE: one line per object, its identity, its content's digest and for a pod its state.
 inventory() {
   local types
   types=$(for scope in true false; do kubectl api-resources --namespaced=$scope --verbs=list -o name; done \
     | grep -vE '^(events|leases|endpoints|endpointslices|componentstatuses|ipaddresses|nodes|csinodes|apiservices|priorityclasses|flowschemas|prioritylevelconfigurations)(\.|$)|\.metrics\.k8s\.io$|^cilium(endpoints|identities|nodes|endpointslices)\.' \
     | sort -u | paste -sd, -)
-  kubectl get "$types" -A -o json | jq -cS '.items[] | {
+  kubectl get "$types" -A -o json >"$work/all.json"
+  # One digest per object, in the list's order.
+  jq -cS '.items[] | del(.status, .metadata.resourceVersion, .metadata.generation, .metadata.managedFields,
+      .metadata.annotations["control-plane.alpha.kubernetes.io/leader"])' "$work/all.json" \
+    | KEY=$key python3 -c 'import hashlib, hmac, os, sys
+for line in sys.stdin.buffer: print(hmac.new(os.environ["KEY"].encode(), line, hashlib.sha256).hexdigest())' >"$work/digests"
+  [ "$(jq '.items | length' "$work/all.json")" = "$(wc -l <"$work/digests" | tr -d ' ')" ]
+  jq -cS --rawfile digests "$work/digests" '($digests | split("\n")) as $d | .items | to_entries[] | $d[.key] as $content | .value | {
       kind, ns: (.metadata.namespace // ""), name: .metadata.name, uid: .metadata.uid,
-      generation: (.metadata.generation // 0),
+      generation: (.metadata.generation // 0), content: $content,
       hook: ((.metadata.annotations["helm.sh/hook"] // .metadata.labels["batch.kubernetes.io/job-name"] // "") != ""),
       history: (.type == "helm.sh/release.v1")}
     + if .kind == "Pod" then {phase: .status.phase, restarts: ([.status.containerStatuses[]?.restartCount, .status.initContainerStatuses[]?.restartCount] | add // 0),
-        ready: any(.status.conditions[]?; .type == "Ready" and .status == "True")} else {} end' | sort -u >"$1"
+        ready: any(.status.conditions[]?; .type == "Ready" and .status == "True")} else {} end' "$work/all.json" | sort -u >"$1"
 }
 # released FILE: each release with its revision, status, chart and a hash of the values it was given.
 released() {
@@ -63,9 +76,14 @@ differences() {
     + (($y | keys) - ($x | keys) | map("new: " + .))
     + [$x | keys[] | select($y[.] != null) | . as $k
        | if $x[$k].uid != $y[$k].uid then "recreated: " + $k
-         elif $x[$k].generation != $y[$k].generation then "changed: " + $k
+         elif $x[$k].content != $y[$k].content then "changed: " + $k
          elif ($x[$k].restarts // 0) != ($y[$k].restarts // 0) then "restarted: " + $k else empty end]
     | .[]'
+}
+# written_again BEFORE AFTER: the objects whose generation went up over the same content.
+written_again() {
+  jq -rn --slurpfile a "$1" --slurpfile b "$2" '($a | INDEX(.uid)) as $x | [$b[] | select((.hook or .history) | not)
+    | select($x[.uid] != null and $x[.uid].generation != .generation and $x[.uid].content == .content) | "\(.kind) \(.name)"] | join(", ")'
 }
 not_ready() { jq -r 'select(.kind == "Pod" and .phase != "Succeeded" and (.ready | not)) | "\(.ns)/\(.name)"' "$1"; }
 deploy() { # shellcheck disable=SC2086 # one word per release
@@ -88,8 +106,9 @@ if [ "$(jq -rn --arg want "$releases" --slurpfile a "$out/releases-1.jsonl" --sl
 else fail "releases: not the same set one revision on: $(jq -c '[.release, .revision, .status]' "$out/releases-2.jsonl" | tr '\n' ' ')"; fi
 kept=$(jq -s 'map(select((.hook or .history) | not)) | length' "$out/objects-1.jsonl")
 changes=$(differences "$out/objects-1.jsonl" "$out/objects-2.jsonl")
-if [ "$kept" -gt 100 ] && [ -z "$changes" ]; then pass "objects: the same $kept, by kind, name, UID and generation; none gone, new, recreated or changed, no pod restarted"
+if [ "$kept" -gt 100 ] && [ -z "$changes" ]; then pass "objects: the same $kept, by kind, name, UID and content; none gone, new, recreated or changed, no pod restarted"
 else fail "objects: $kept before; differences: $(head -20 <<<"$changes" | paste -sd';' -)"; fi
+say "      written again with the same content, so only their generation went up: $(written_again "$out/objects-1.jsonl" "$out/objects-2.jsonl")"
 pods=$(jq -s 'map(select(.kind == "Pod" and (.hook | not))) | length' "$out/objects-2.jsonl")
 waiting=$(not_ready "$out/objects-2.jsonl")
 if [ "$pods" -gt 10 ] && [ -z "$waiting" ]; then pass "pods: $pods, every one ready after the second deploy"; else fail "pods: $pods, not ready: $waiting"; fi
@@ -108,6 +127,10 @@ kubectl -n ztd-data create configmap redeploy-control --from-literal=made=twice 
 inventory "$out/objects-control-2.jsonl"
 seen=$(differences "$out/objects-control-1.jsonl" "$out/objects-control-2.jsonl")
 if [ "$seen" = "recreated: ConfigMap ztd-data/redeploy-control" ]; then pass "control: an object deleted and created again under its name is the one difference reported"; else fail "control, an object recreated: $seen"; fi
+kubectl -n ztd-data patch configmap redeploy-control --type merge -p '{"data":{"made":"otherwise"}}' >/dev/null
+inventory "$out/objects-control-1.jsonl"
+seen=$(differences "$out/objects-control-2.jsonl" "$out/objects-control-1.jsonl")
+if [ "$seen" = "changed: ConfigMap ztd-data/redeploy-control" ]; then pass "control: an object given other content is the one difference reported"; else fail "control, an object changed: $seen"; fi
 kubectl -n ztd-data delete configmap redeploy-control >/dev/null
 rm -f "$out"/objects-control-*.jsonl
 
