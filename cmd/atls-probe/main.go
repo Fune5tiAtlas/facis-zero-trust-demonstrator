@@ -1,8 +1,8 @@
 // Command atls-probe exercises the attested channel of internal/atls between separate
 // processes, against real cmcd attesters, and leaves a machine-readable record of every run.
 //
-//	atls-probe server --listen ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--hold DUR] [--interval DUR] [--sessions N]
-//	atls-probe client --connect ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--hold DUR] [--interval DUR]
+//	atls-probe server --listen ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--mode MODE] [--hold DUR] [--interval DUR] [--sessions N]
+//	atls-probe client --connect ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--mode MODE] [--hold DUR] [--interval DUR]
 //	atls-probe relay  --listen ADDR --upstream ADDR --cert FILE --key FILE [--upstream-cert FILE --upstream-key FILE] --ca FILE... --record FILE
 //
 // server and client open the channel only through internal/atls, with one static certificate
@@ -47,8 +47,8 @@ const (
 )
 
 const usage = `usage:
-  atls-probe server --listen ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--hold DUR] [--interval DUR] [--sessions N]
-  atls-probe client --connect ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--hold DUR] [--interval DUR]
+  atls-probe server --listen ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--mode MODE] [--hold DUR] [--interval DUR] [--sessions N]
+  atls-probe client --connect ADDR --cmcd ADDR --cert FILE --key FILE --ca FILE... --peer-id ID --record FILE [--mode MODE] [--hold DUR] [--interval DUR]
   atls-probe relay  --listen ADDR --upstream ADDR --cert FILE --key FILE [--upstream-cert FILE --upstream-key FILE] --ca FILE... --record FILE
 
 Run "atls-probe <mode> -h" for the flags of a mode.

@@ -8,7 +8,7 @@
   "required": ["change_id", "kind", "target", "payload", "phase", "requested_by"],
   "properties": {
     "change_id": { "type": "string", "format": "uuid" },
-    "kind": { "enum": ["trust-zone", "policy-ref", "protected-resource", "participant-backend", "mock-replacement", "measurement", "dns-record", "issuer"] },
+    "kind": { "enum": ["trust-zone", "policy-ref", "protected-resource", "participant-backend", "mock-replacement", "measurement", "attestation-procedure", "dns-record", "issuer"] },
     "target": { "type": "string", "minLength": 1 },
     "payload": { "type": "object" },
     "phase": { "enum": ["preview", "validated", "applied", "rolled_back", "rejected"] },

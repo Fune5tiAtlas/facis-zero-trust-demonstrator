@@ -25,10 +25,11 @@ function createGovernedConfig({provider, validate, beginPublication, randomUUID,
     } finally { clearTimeout(timer); }
   }
 
-  // Use the exact same local validation as preview. Keep read-only and uncontracted
-  // issuer kinds out even if a future adapter claims to understand them.
+  // Use the exact same local validation as preview. Keep uncontracted issuer
+  // changes out even if a future adapter claims to understand them.
   function draft(input) {
-    if (!['trust-zone','policy-ref','measurement','mock-replacement'].includes(input?.kind)) throw Error();
+    if (!['trust-zone','policy-ref','measurement','mock-replacement','protected-resource','participant-backend',
+      'attestation-procedure','dns-record'].includes(input?.kind)) throw Error();
     const {kind, target, payload} = validate(input);
     if (kind === 'measurement' && !/^sha256:[0-9a-f]{64}$/.test(payload.digest)) throw Error();
     return {kind, target, payload:copy(payload)};

@@ -386,7 +386,7 @@
           loading: false,
           errorMessage: "",
           showSampleMetadata: true,
-          draftConfig: { kind: "trust-zone", target: "zone-a", bundle: "", revision: "", digest: "", adapter: "mock" },
+          draftConfig: { kind: "trust-zone", target: "zone-a", bundle: "", revision: "", digest: "", adapter: "mock", endpoint: "resource-a", backend: "participant-a", mode: "mutual", uri: "" },
           trainReadiness: null,
           trainSaved: null,
           trainCredential: null,
@@ -982,7 +982,8 @@
           },
           checkTrainReadiness() { return this.trainCommand('status'); },
           changeConfigKind() {
-            const targets = {"trust-zone":"zone-a", "policy-ref":"guard-a", measurement:"zone-a-gateway", "mock-replacement":"participant-backend"};
+            const targets = {"trust-zone":"zone-a", "policy-ref":"guard-a", measurement:"zone-a-gateway", "mock-replacement":"participant-backend",
+              "protected-resource":"sample-report", "participant-backend":"journey", "attestation-procedure":"zone-a-zone-b", "dns-record":"zone-a-trust-list"};
             this.draftConfig.target = targets[this.draftConfig.kind]; this.clearConfigError();
             this.configErrors = {}; this.configError = "";
           },
@@ -997,7 +998,11 @@
             const d = this.draftConfig;
             const payload = d.kind === "trust-zone" ? {zone:d.target} :
               d.kind === "policy-ref" ? {bundle:d.bundle.trim(), revision:d.revision.trim()} :
-              d.kind === "measurement" ? {digest:d.digest.trim().toLowerCase()} : {adapter:d.adapter};
+              d.kind === "measurement" ? {digest:d.digest.trim().toLowerCase()} :
+              d.kind === "protected-resource" ? {endpoint:d.endpoint} :
+              d.kind === "participant-backend" ? {backend:d.backend} :
+              d.kind === "attestation-procedure" ? {mode:d.mode} :
+              d.kind === "dns-record" ? {uri:d.uri.trim()} : {adapter:d.adapter};
             return {kind:d.kind, target:d.target, payload};
           },
           async previewDraft() {
@@ -1012,6 +1017,10 @@
             if (d.kind === "measurement" && !/^sha256:[0-9a-fA-F]{64}$/.test(payload.digest)) {
               this.configErrors = {digest: "Enter sha256: followed by exactly 64 hexadecimal characters."};
               this.$nextTick(() => this.$refs.measurementDigest?.focus()); return;
+            }
+            if (d.kind === "dns-record" && !/^https:\/\/[^\s?#@]{1,192}$/.test(payload.uri)) {
+              this.configErrors = {uri: "Enter an https:// address without query, fragment or credentials."};
+              this.$nextTick(() => this.$refs.dnsUri?.focus()); return;
             }
             if (d.kind === "policy-ref" && (!payload.bundle || !payload.revision)) {
               this.configErrors = {bundle: payload.bundle ? "" : "Enter a policy bundle.", revision: payload.revision ? "" : "Enter a policy revision."};
@@ -1338,14 +1347,15 @@
             <div class="section-heading"><div><span class="section-kicker">Demonstrator configuration</span><h2 id="configuration-title">{{ governedConfig ? 'Governed changes' : 'Draft \u2013 Preview Only' }}</h2></div></div>
             <div class="configuration-layout">
               <div class="configuration-grid">
-                <div class="config-field"><span>Participant backend</span><p>Participant sample service</p><small>Read-only in this phase</small></div>
-                <div class="config-field"><span>Protected resource</span><p>sample-report</p><small>Read-only in this phase</small></div>
-                <div class="config-field"><span>DNS</span><p>Not supplied</p><small>Read-only in this phase</small></div>
-                <label class="config-field"><span>Change type</span><select v-model="draftConfig.kind" @change="changeConfigKind" :disabled="!canOperate"><option value="trust-zone">Trust zone</option><option value="policy-ref">Policy reference</option><option value="measurement">Measurement</option><option value="mock-replacement">Mock replacement</option></select></label>
-                <label class="config-field"><span>Target</span><select v-model="draftConfig.target" :disabled="!canOperate" @change="clearConfigError()"><template v-if="draftConfig.kind === 'trust-zone'"><option value="zone-a">zone-a</option><option value="zone-b">zone-b</option></template><template v-else-if="draftConfig.kind === 'policy-ref'"><option value="guard-a">guard-a</option><option value="guard-b">guard-b</option></template><template v-else-if="draftConfig.kind === 'measurement'"><option value="zone-a-gateway">zone-a-gateway</option><option value="zone-b-gateway">zone-b-gateway</option></template><template v-else><option value="participant-backend">participant-backend</option><option value="protected-resource">protected-resource</option></template></select></label>
+                <label class="config-field"><span>Change type</span><select v-model="draftConfig.kind" @change="changeConfigKind" :disabled="!canOperate"><option value="trust-zone">Trust zone</option><option value="policy-ref">Policy reference</option><option value="measurement">Measurement</option><option value="mock-replacement">Mock replacement</option><option value="protected-resource">Protected resource</option><option value="participant-backend">Participant backend</option><option value="attestation-procedure">Attestation procedure</option><option value="dns-record">DNS record</option></select></label>
+                <label class="config-field"><span>Target</span><select v-model="draftConfig.target" :disabled="!canOperate" @change="clearConfigError()"><template v-if="draftConfig.kind === 'trust-zone'"><option value="zone-a">zone-a</option><option value="zone-b">zone-b</option></template><template v-else-if="draftConfig.kind === 'policy-ref'"><option value="guard-a">guard-a</option><option value="guard-b">guard-b</option></template><template v-else-if="draftConfig.kind === 'measurement'"><option value="zone-a-gateway">zone-a-gateway</option><option value="zone-b-gateway">zone-b-gateway</option></template><template v-else-if="draftConfig.kind === 'mock-replacement'"><option value="participant-backend">participant-backend</option><option value="protected-resource">protected-resource</option></template><template v-else-if="draftConfig.kind === 'protected-resource'"><option value="sample-report">sample-report</option></template><template v-else-if="draftConfig.kind === 'participant-backend'"><option value="journey">journey</option></template><template v-else-if="draftConfig.kind === 'attestation-procedure'"><option value="zone-a-zone-b">zone-a-zone-b</option></template><template v-else><option value="zone-a-trust-list">zone-a-trust-list</option></template></select></label>
                 <template v-if="draftConfig.kind === 'policy-ref'"><label class="config-field" :class="{ 'field-invalid': configErrors.bundle }"><span>Policy bundle</span><input ref="policyBundle" v-model="draftConfig.bundle" @input="clearConfigError('bundle')" type="text" maxlength="200" :disabled="!canOperate" :aria-invalid="!!configErrors.bundle" :aria-describedby="configErrors.bundle ? 'policy-bundle-error' : null" /><small v-if="configErrors.bundle" id="policy-bundle-error" class="field-error" role="alert">{{ configErrors.bundle }}</small></label><label class="config-field" :class="{ 'field-invalid': configErrors.revision }"><span>Policy revision</span><input ref="policyRevision" v-model="draftConfig.revision" @input="clearConfigError('revision')" type="text" maxlength="200" :disabled="!canOperate" :aria-invalid="!!configErrors.revision" :aria-describedby="configErrors.revision ? 'policy-revision-error' : null" /><small v-if="configErrors.revision" id="policy-revision-error" class="field-error" role="alert">{{ configErrors.revision }}</small></label><p>Registry verification is unavailable. A preview does not confirm that this bundle and revision exist.</p></template>
                 <label v-if="draftConfig.kind === 'measurement'" class="config-field" :class="{ 'field-invalid': configErrors.digest }"><span>Measurement digest</span><input ref="measurementDigest" v-model="draftConfig.digest" @input="clearConfigError('digest')" type="text" placeholder="sha256:&lt;64 hex characters&gt;" maxlength="71" :disabled="!canOperate" :aria-invalid="!!configErrors.digest" :aria-describedby="configErrors.digest ? 'measurement-digest-help measurement-digest-error' : 'measurement-digest-help'" /><small id="measurement-digest-help">sha256 followed by a colon and 64 hexadecimal characters</small><small v-if="configErrors.digest" id="measurement-digest-error" class="field-error" role="alert">{{ configErrors.digest }}</small></label>
-                <label v-if="draftConfig.kind === 'mock-replacement'" class="config-field"><span>Adapter</span><select v-model="draftConfig.adapter" @change="clearConfigError()" :disabled="!canOperate"><option value="mock">mock</option><option value="real" disabled>real · awaiting approved API</option></select></label>
+                <label v-if="draftConfig.kind === 'mock-replacement'" class="config-field"><span>Adapter</span><select v-model="draftConfig.adapter" @change="clearConfigError()" :disabled="!canOperate"><option value="mock">mock</option><option value="real" :disabled="draftConfig.target !== 'protected-resource'">{{ draftConfig.target === 'protected-resource' ? 'real · cloud API' : 'real · awaiting approved API' }}</option></select></label>
+                <label v-if="draftConfig.kind === 'protected-resource'" class="config-field"><span>Served by</span><select v-model="draftConfig.endpoint" @change="clearConfigError()" :disabled="!canOperate"><option value="resource-a">resource-a</option><option value="resource-b">resource-b</option></select></label>
+                <label v-if="draftConfig.kind === 'participant-backend'" class="config-field"><span>Backend</span><select v-model="draftConfig.backend" @change="clearConfigError()" :disabled="!canOperate"><option value="participant-a">participant-a</option><option value="participant-b">participant-b</option></select></label>
+                <label v-if="draftConfig.kind === 'attestation-procedure'" class="config-field"><span>Attestation mode</span><select v-model="draftConfig.mode" @change="clearConfigError()" :disabled="!canOperate"><option value="mutual">mutual</option><option value="server-side">server-side</option><option value="client-side">client-side</option></select></label>
+                <label v-if="draftConfig.kind === 'dns-record'" class="config-field" :class="{ 'field-invalid': configErrors.uri }"><span>Trust list URI record</span><input ref="dnsUri" v-model="draftConfig.uri" @input="clearConfigError('uri')" type="url" placeholder="https://" maxlength="200" :disabled="!canOperate" :aria-invalid="!!configErrors.uri" :aria-describedby="configErrors.uri ? 'dns-uri-error' : null" /><small v-if="configErrors.uri" id="dns-uri-error" class="field-error" role="alert">{{ configErrors.uri }}</small></label>
               </div>
               <aside class="configuration-safety">
                 <span class="card-tag">{{ governedConfig ? 'Review workflow' : 'Local draft control' }}</span>

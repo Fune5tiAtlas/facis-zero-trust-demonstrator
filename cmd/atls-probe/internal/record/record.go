@@ -230,6 +230,7 @@ type Record struct {
 	CertFingerprint      string   `json:"cert_fingerprint,omitempty"`
 	ExpectedPeerIdentity string   `json:"expected_peer_identity,omitempty"`
 	CmcdAddr             string   `json:"cmcd_addr,omitempty"`
+	AttestationMode      string   `json:"attestation_mode,omitempty"`
 	ListenAddr           string   `json:"listen_addr,omitempty"`
 	ConnectAddr          string   `json:"connect_addr,omitempty"`
 	HoldMs               int64    `json:"hold_ms"`

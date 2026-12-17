@@ -83,6 +83,11 @@ func transportKind(err error) string {
 	}
 }
 
+// attestModes maps --mode to the wrapper's modes, named as atls.Mode.String names them.
+var attestModes = map[string]*atls.Mode{"mutual": ptr(atls.ModeMutual), "server-side": ptr(atls.ModeServer), "client-side": ptr(atls.ModeClient)}
+
+func ptr(m atls.Mode) *atls.Mode { return &m }
+
 // channel runs the server or the client mode: one end of the attested channel.
 func (p *probe) channel(ctx context.Context, mode string, args []string) int {
 	fs := flag.NewFlagSet("atls-probe "+mode, flag.ContinueOnError)
@@ -94,6 +99,7 @@ func (p *probe) channel(ctx context.Context, mode string, args []string) int {
 	hold := fs.Duration("hold", 0, "keep the channel open this long, exchanging heartbeats; 0 exchanges one heartbeat and closes")
 	interval := fs.Duration("interval", time.Second, "time between heartbeats while holding")
 	handshakeTimeout := fs.Duration("handshake-timeout", 0, "bound of the attested handshake; 0 uses the wrapper's default")
+	attest := fs.String("mode", "mutual", "attestation `mode`: mutual, server-side or client-side; both ends must agree")
 	var addr *string
 	sessions := new(int)
 	acceptTimeout := new(time.Duration)
@@ -119,6 +125,7 @@ func (p *probe) channel(ctx context.Context, mode string, args []string) int {
 		r.ExpectedPeerIdentity = *peerID
 		r.HoldMs = hold.Milliseconds()
 		r.IntervalMs = interval.Milliseconds()
+		r.AttestationMode = *attest
 		if mode == "server" {
 			r.ListenAddr = *addr
 		} else {
@@ -140,6 +147,8 @@ func (p *probe) channel(ctx context.Context, mode string, args []string) int {
 		return p.configError(rec, errors.New("--connect is required"))
 	case *peerID == "":
 		return p.configError(rec, errors.New("--peer-id is required"))
+	case attestModes[*attest] == nil:
+		return p.configError(rec, fmt.Errorf("unknown --mode %q: mutual, server-side or client-side", *attest))
 	case *hold < 0 || *interval <= 0 || *handshakeTimeout < 0 || *sessions < 0 || *acceptTimeout < 0:
 		return p.configError(rec, errors.New("--hold, --handshake-timeout, --sessions and --accept-timeout must not be negative; --interval must be positive"))
 	}
@@ -160,6 +169,7 @@ func (p *probe) channel(ctx context.Context, mode string, args []string) int {
 		CmcdAddr:             *cmcd,
 		ExpectedPeerIdentity: *peerID,
 		HandshakeTimeout:     *handshakeTimeout,
+		Mode:                 *attestModes[*attest],
 	}
 	h := holder{probe: p, rec: rec, hold: *hold, interval: *interval}
 

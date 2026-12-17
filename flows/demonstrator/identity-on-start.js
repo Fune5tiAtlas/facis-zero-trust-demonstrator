@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'b81be3b4ff0833470fe4a9ec32ebba16c4c3970d6a7faa4f0023512702043393';
+const FLOW_BUILD_ID = 'b48cdbb3b1f4b00d82d3f8124f54fcdfa62d26d3595ade38c9886426ff37fe90';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -30,15 +30,24 @@ function validateConfigChange(d) {
   const exact = (v, keys) => object(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k));
   const fail = () => { throw err('CFG-SCHEMA-INVALID'); };
   if (!exact(d,['kind','target','payload'])) fail();
-  const targets = {'trust-zone':['zone-a','zone-b'],'policy-ref':['guard-a','guard-b'],measurement:['zone-a-gateway','zone-b-gateway'],'mock-replacement':['participant-backend','protected-resource']};
+  const targets = {'trust-zone':['zone-a','zone-b'],'policy-ref':['guard-a','guard-b'],measurement:['zone-a-gateway','zone-b-gateway'],'mock-replacement':['participant-backend','protected-resource'],
+    'protected-resource':['sample-report'],'participant-backend':['journey'],'attestation-procedure':['zone-a-zone-b'],'dns-record':['zone-a-trust-list']};
   if (!Object.hasOwn(targets,d.kind) || !targets[d.kind].includes(d.target)) fail();
   const p=d.payload;
+  // One field from a fixed set: the services, backends and modes the deployment offers.
+  const choice = (key, values) => { if (!exact(p,[key]) || !values.includes(p[key])) fail(); };
   if (d.kind==='trust-zone' && (!exact(p,['zone']) || p.zone!==d.target)) fail();
   if (d.kind==='measurement' && (!exact(p,['digest']) || typeof p.digest!=='string' || !/^sha256:[0-9a-f]{64}$/.test(p.digest))) fail();
   if (d.kind==='mock-replacement') {
-    if (!exact(p,['adapter']) || !['mock','real'].includes(p.adapter)) fail();
-    if (p.adapter==='real') throw err('CFG-REAL-API-UNAVAILABLE');
+    choice('adapter',['mock','real']);
+    // Only the Resource has a docked real API (docs/api-dock.md); no real participant backend is approved.
+    if (p.adapter==='real' && d.target!=='protected-resource') throw err('CFG-REAL-API-UNAVAILABLE');
   }
+  if (d.kind==='protected-resource') choice('endpoint',['resource-a','resource-b']);
+  if (d.kind==='participant-backend') choice('backend',['participant-a','participant-b']);
+  if (d.kind==='attestation-procedure') choice('mode',['mutual','server-side','client-side']);
+  if (d.kind==='dns-record' && (!exact(p,['uri']) || typeof p.uri!=='string' || p.uri.length>200 ||
+    !/^https:\/\/[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(\/[A-Za-z0-9._~-]+)*\/?$/.test(p.uri))) fail();
   if (d.kind==='policy-ref' && (!exact(p,['bundle','revision']) || [p.bundle,p.revision].some(v=>typeof v!=='string' || !v.trim() || v.length>200))) fail();
   return {...d, payload:{...p}, validation:d.kind==='policy-ref'?'awaiting-registry':'local-schema-valid', phase:'preview'};
 }
@@ -341,10 +350,11 @@ function createGovernedConfig({provider, validate, beginPublication, randomUUID,
     } finally { clearTimeout(timer); }
   }
 
-  // Use the exact same local validation as preview. Keep read-only and uncontracted
-  // issuer kinds out even if a future adapter claims to understand them.
+  // Use the exact same local validation as preview. Keep uncontracted issuer
+  // changes out even if a future adapter claims to understand them.
   function draft(input) {
-    if (!['trust-zone','policy-ref','measurement','mock-replacement'].includes(input?.kind)) throw Error();
+    if (!['trust-zone','policy-ref','measurement','mock-replacement','protected-resource','participant-backend',
+      'attestation-procedure','dns-record'].includes(input?.kind)) throw Error();
     const {kind, target, payload} = validate(input);
     if (kind === 'measurement' && !/^sha256:[0-9a-f]{64}$/.test(payload.digest)) throw Error();
     return {kind, target, payload:copy(payload)};

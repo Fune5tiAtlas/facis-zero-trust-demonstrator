@@ -120,12 +120,13 @@ func TestCmcdAddressIsRequired(t *testing.T) {
 func TestUsageErrors(t *testing.T) {
 	rec := filepath.Join(t.TempDir(), "record.json")
 	cases := map[string][]string{
-		"no mode":           {},
-		"unknown mode":      {"proxy"},
-		"unknown flag":      {"client", "--nonsense"},
-		"no record":         {"client", "--connect", "127.0.0.1:1", "--cmcd", "127.0.0.1:1", "--peer-id", "x"},
-		"missing material":  {"client", "--connect", "127.0.0.1:1", "--cmcd", "127.0.0.1:1", "--peer-id", "x", "--record", rec, "--cert", "missing.pem", "--key", "missing.pem", "--ca", "missing.pem"},
-		"relay no upstream": {"relay", "--listen", "127.0.0.1:0", "--record", rec},
+		"no mode":                  {},
+		"unknown mode":             {"proxy"},
+		"unknown flag":             {"client", "--nonsense"},
+		"no record":                {"client", "--connect", "127.0.0.1:1", "--cmcd", "127.0.0.1:1", "--peer-id", "x"},
+		"missing material":         {"client", "--connect", "127.0.0.1:1", "--cmcd", "127.0.0.1:1", "--peer-id", "x", "--record", rec, "--cert", "missing.pem", "--key", "missing.pem", "--ca", "missing.pem"},
+		"relay no upstream":        {"relay", "--listen", "127.0.0.1:0", "--record", rec},
+		"unknown attestation mode": {"client", "--connect", "127.0.0.1:1", "--cmcd", "127.0.0.1:1", "--peer-id", "x", "--record", rec, "--mode", "none"},
 	}
 	for name, args := range cases {
 		t.Run(name, func(t *testing.T) {
