@@ -10,8 +10,9 @@
 #     (only the umbrella rendered in this run counts);
 #   - install of ztd-atls-gateway, alone or with the umbrella, without the gateway's measurement record:
 #     stops before any change, naming the two variables that name one (scripts/lifecycle.sh, ZT-35);
-#   - install of the attester and ztd-atls-gateway with a record of another image: stops before any change
-#     too, the attester's included (prove_record), and not at the gateway's own step.
+#   - install of the attester, its new material and ztd-atls-gateway with a record of another image, or of
+#     another measurement than the material's: stops before any change too, the material's included
+#     (prove_record), and not at the gateway's own step.
 # With ztd-m3-b existing, install ztd passes the check and reaches `kubectl create namespace ztd-system`;
 # so does a fresh cluster with the CI zone file, whose umbrella creates every namespace but its own.
 # The two namespaces the installer creates itself, ztd-system and gatekeeper-system, are both created
@@ -151,13 +152,26 @@ for case in "alone:ztd-atls-gateway" "with-umbrella:ztd ztd-atls-gateway"; do
   else pass "$what"; fi
 done
 
-what="install ztd-estserver ztd-cmcd ztd-atls-gateway with another image's record: stops before the attester"
-RECORD=$record_b run otherrecord "$work/zone-b-gateway.yaml" "ztd-m3-b ztd-mgmt" "" ztd-estserver ztd-cmcd ztd-atls-gateway
-if ! grep -q 'not of the image this release runs.*nothing was created; the run stopped before its first release' "$work/otherrecord.out"; then
-  miss "$what" "no refusal of the record" otherrecord
-elif grep -qE '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/otherrecord.calls"; then
-  miss "$what" "the run went on: $(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/otherrecord.calls" | head -1)" otherrecord
-else pass "$what"; fi
+# The material a pipeline would hand over, of the record's measurement and of another; a verifier that accepts it.
+printf '#!/bin/sh\necho "{\\"zone\\":\\"zone-b\\",\\"signed_at\\":\\"2026-01-01T00:00:00Z\\",\\"not_after\\":\\"2099-01-01T00:00:00Z\\"}"\n' >"$work/verifier"
+chmod +x "$work/verifier"; echo ca >"$work/ca.pem"
+for m in same other; do
+  mkdir -p "$work/material-$m/zone-b"
+  for f in manifest image-description expected; do echo '{}' >"$work/material-$m/zone-b/$f.json"; done
+  jq --arg m "$m" '{events: [{name: "atls-gateway", ctrData: {rootfsSha256: .measurement.rootfsSha256,
+    configSha256: (if $m == "same" then .measurement.configSha256 else .measurement.rootfsSha256 end)}}]}' "$record_b" >"$work/material-$m/zone-b/measurements.json"
+done
+for case in "same:another image's record:not of the image this release runs.*nothing was created; the run stopped before its first release" \
+            "other:a record that is not of the material:not of the attestation material this run delivers.*nothing was changed"; do
+  IFS=: read -r m what reason <<<"$case"
+  what="install ztd-estserver ztd-cmcd ztd-atls-gateway with new material and $what: stops before the material is written"
+  ATTESTATION_MATERIAL=$work/material-$m ATTESTATION_CA=$work/ca.pem ATTESTATION_PROVISION=$work/verifier RECORD=$record_b \
+    run "material-$m" "$work/zone-b-gateway.yaml" "ztd-m3-b ztd-mgmt" "" ztd-estserver ztd-cmcd ztd-atls-gateway
+  after=$(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/material-$m.calls" | head -1 || true)
+  if ! grep -q "$reason" "$work/material-$m.out"; then miss "$what" "no refusal of the record" "material-$m"
+  elif [ -n "$after" ]; then miss "$what" "the run went on: $after" "material-$m"
+  else pass "$what"; fi
+done
 
 run present "$zone_b" "ztd-m3-b" "" ztd
 if grep -q 'does not exist and the umbrella does not create it' "$work/present.out"; then

@@ -1843,6 +1843,9 @@ deploy() {
     train_evidence "$line"
     jq -r '.output // empty' <<<"$line" 2>/dev/null | tail -20 >&2 || true
     cat "$work/$release.stderr" >&2
+    if [ -n "$RECORD_RELEASE" ] && [ -n "${RECORD_PUBLISHED:-}" ]; then
+      say "the run had already published $RECORD_RELEASE's new measurement: the TRAIN entry keeps the previous and the new one until the next proven publication or a prune by hand"
+    fi
     exit 1
   fi
   say "step $i/${#STEPS[@]}: $release deployed, revision $(jq -r '.revision' <<<"$line")"
@@ -1851,8 +1854,18 @@ deploy() {
 # prove_record: the record release's publication step alone, before the first release of the run. New
 # attestation material goes in with the attester, ahead of the gateway, and changes what the gateway
 # already running presents (cmcd reads its log on every report): its measurement must be in TRAIN by then.
+# The material is held to ATTESTATION_CONFIG_DIR and the gateway's rendering to attestation.zone, which a
+# zone file may give itself: where this run delivers material, the record is held to the material too.
 prove_record() {
-  local step release ns chart line
+  local step release ns chart line material record=${LIFECYCLE_PUBLISH_RECORD:-${LIFECYCLE_VERIFY_RECORD:-}}
+  if [ -n "${ATTESTATION_MATERIAL:-}" ] && [ -f "$record" ] && wanted ztd-cmcd "$@"; then
+    material=$ATTESTATION_MATERIAL/$(zone_fact zone.name)/measurements.json
+    [ -f "$material" ] || die "attestation-material: $material does not exist; nothing was changed"
+    jq -en --slurpfile r "$record" --slurpfile m "$material" '$r[0] as $r
+        | [$m[0].events[] | select(.name == $r.component) | .ctrData | [.configSha256, .rootfsSha256]]
+          == [[$r.measurement.configSha256, $r.measurement.rootfsSha256]]' >/dev/null 2>&1 \
+      || die "the measurement record ($record) is not of the attestation material this run delivers ($material): the attester would present another measurement than the one proven; nothing was changed"
+  fi
   for step in "${STEPS[@]}"; do
     IFS='|' read -r release ns chart _ <<<"$step"
     [ "$release" = "$RECORD_RELEASE" ] || continue
@@ -1861,7 +1874,10 @@ prove_record() {
       2>"$work/$release.stderr" | sed -n 's/^RESULT_JSON=//p') || true
     [ -n "$line" ] || line='{}'
     train_evidence "$line"
-    [ "$(jq -r '.ok // false' <<<"$line" 2>/dev/null)" = true ] && continue
+    if [ "$(jq -r '.ok // false' <<<"$line" 2>/dev/null)" = true ]; then
+      RECORD_PUBLISHED=${LIFECYCLE_PUBLISH_RECORD:+yes}
+      continue
+    fi
     cat "$work/$release.stderr" >&2
     die "$(jq -r '.error.message // "the TRAIN publication step gave no result"' <<<"$line" 2>/dev/null); the run stopped before its first release"
   done
@@ -2128,7 +2144,7 @@ install() {
   # Every namespace the run writes into exists, or the umbrella rendered now creates it (zone-owned
   # namespaces, such as the attested gateway's, are the zone operator's).
   run_namespaces ${want[@]+"${want[@]}"}
-  [ -z "$RECORD_RELEASE" ] || prove_record
+  [ -z "$RECORD_RELEASE" ] || prove_record ${want[@]+"${want[@]}"}
   # The two namespaces the installer creates itself, both before the first release: the umbrella's
   # release namespace when the umbrella is wanted, and the admission release's when it is.
   local umbrella umbrella_ns

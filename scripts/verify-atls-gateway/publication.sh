@@ -8,9 +8,9 @@
 # Each form installs a first version and upgrades to a second: another image digest and another attested
 # configuration, so another measurement. Every attempt is the same installer command, the attester's new
 # material, the attester and the gateway in one run; what changes is the record it is given or TRAIN's
-# answer. After a refusal the release's revision, the pods of both roles and the attester's pods must be the
-# ones from before (an attester on new material already changes what the running gateway presents), and the
-# refusal's reason the one the case is about.
+# answer. After a refusal the release's revision, the pods of both roles, the attester's pods and its
+# material must be the ones from before (a running attester reads its log on every report, so new material
+# alone already changes what the running gateway presents), and the refusal's reason the one the case is about.
 
 gateway_release=ztd-atls-gateway
 list_url() { echo "$TSPA_URL/tspa/v1/$train_framework/trust-list"; }
@@ -58,6 +58,12 @@ attester_pods() {
     | {role: .metadata.labels["app.kubernetes.io/name"], uid: .metadata.uid, name: .metadata.name,
        ready: any(.status.conditions[]?; .type == "Ready" and .status == "True")}] | sort_by(.role, .uid)' <<<"$pods"
 }
+# material: the Secret and the ConfigMap the attester and its server read, each with its version on the cluster.
+material() {
+  local objects
+  objects=$(read_state k a -n ztd-mgmt get secrets,configmaps --no-headers -o custom-columns=NAME:.metadata.name,VERSION:.metadata.resourceVersion) || return 1
+  jq -cnR '[inputs | split(" +"; null) | select(.[0] == "cmcd-material" or .[0] == "attestation-metadata") | {name: .[0], version: .[1]}] | sort_by(.name)' <<<"$objects"
+}
 # writer ACTION RECORD: the publisher run by the list's own writer, outside the deployment.
 writer() {
   OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$train_secret OIDC_TOKEN_URL=${TSPA_URL%/tspa-service}/realms/test/protocol/openid-connect/token \
@@ -70,17 +76,18 @@ writer() {
 attempt() {
   local name=$1 log=$out/$form-$stage-$1.txt
   rc=0
-  before_revision=$(revision) before_pods=$(gateway_pods) before_attester=$(attester_pods)
+  before_revision=$(revision) before_pods=$(gateway_pods) before_attester=$(attester_pods) before_material=$(material)
   install_releases a "$log" ztd-estserver ztd-cmcd "$gateway_release" || rc=$?
-  after_revision=$(revision) after_pods=$(gateway_pods) after_attester=$(attester_pods)
+  after_revision=$(revision) after_pods=$(gateway_pods) after_attester=$(attester_pods) after_material=$(material)
   message=$(sed -nE 's/^(install-zone: |step .* FAILED: release [^:]*: )//p' "$log" | tail -1)
   evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | head -1)
   jq -cn --arg form "$form" --arg stage "$stage" --arg case "$name" --argjson exit "$rc" --arg message "$message" \
     --argjson evidence "${evidence:-null}" --argjson rb "$before_revision" --argjson ra "$after_revision" \
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
+    --argjson mb "$before_material" --argjson ma "$after_material" \
     '{form: $form, stage: $stage, case: $case, exit: $exit, message: $message, train: $evidence,
       release_revision: {before: $rb, after: $ra}, pods: {before: $pb, after: $pa},
-      attester: {before: $ab, after: $aa}}' >>"$out/publication.jsonl"
+      attester: {before: $ab, after: $aa}, material: {before: $mb, after: $ma}}' >>"$out/publication.jsonl"
 }
 # refused NAME REASON [OUTCOME] [STATUS]: the attempt failed for REASON (words of its message), with the
 # publisher's OUTCOME and HTTP STATUS when it got that far, and left the release and both roles alone.
@@ -96,10 +103,10 @@ refused() {
     fail "$form, $stage, $name: TRAIN answered $(jq -r '.tspa.status' <<<"$evidence"), not $status"
   elif [ "$before_revision" != "$after_revision" ] || [ "$before_pods" != "$after_pods" ]; then
     fail "$form, $stage, $name: refused, but the release or its pods changed: revision $before_revision to $after_revision"
-  elif [ "$before_attester" != "$after_attester" ]; then
-    fail "$form, $stage, $name: refused, but the attester changed: $before_attester to $after_attester"
+  elif [ "$before_attester" != "$after_attester" ] || [ "$before_material" != "$after_material" ]; then
+    fail "$form, $stage, $name: refused, but the attester or its material changed: $before_attester, $before_material to $after_attester, $after_material"
   else
-    pass "$form, $stage, $name: refused$([ "$got" = none ] || echo " ($got)"); release at revision $after_revision, $(jq -r 'group_by(.role) | map("\(length) \(.[0].role)") | if . == [] then "no pod of either role" else join(" and ") + " pod as before" end' <<<"$after_pods"), $(jq -r 'if . == [] then "no attester" else "the attester as before" end' <<<"$after_attester")"
+    pass "$form, $stage, $name: refused$([ "$got" = none ] || echo " ($got)"); release at revision $after_revision, $(jq -r 'group_by(.role) | map("\(length) \(.[0].role)") | if . == [] then "no pod of either role" else join(" and ") + " pod as before" end' <<<"$after_pods"), $(jq -r 'if . == [] then "no attester" else "the attester and its material as before" end' <<<"$after_attester")"
   fi
 }
 # deployed ACTION: the attempt went ahead on the publisher's proof, and both roles run the new version:
@@ -114,8 +121,9 @@ deployed() {
     fail "$form, $stage, confirmed: deployed without the proof that this run published it: $evidence"; return
   fi
   if ! jq -e --argjson before "$before_attester" '([.[].role] | unique) == ["cmcd", "estserver"] and all(.ready and (.uid as $u | all($before[]; .uid != $u)))' \
-      <<<"$after_attester" >/dev/null; then
-    fail "$form, $stage, confirmed: the same run did not bring the attester to the new material: $before_attester to $after_attester"; return
+      <<<"$after_attester" >/dev/null || ! jq -e --argjson before "$before_material" 'length == 2 and all(.version as $v | all($before[]; .version != $v))' \
+      <<<"$after_material" >/dev/null; then
+    fail "$form, $stage, confirmed: the same run did not bring the attester to the new material: $before_attester, $before_material to $after_attester, $after_material"; return
   fi
   if [ "$after_revision" != $((before_revision + 1)) ]; then fail "$form, $stage, confirmed: revision $before_revision to $after_revision"; return; fi
   for role in ingress egress; do

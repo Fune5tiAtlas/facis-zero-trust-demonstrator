@@ -7,8 +7,8 @@
 #   LIFECYCLE_RELEASE=r LIFECYCLE_NAMESPACE=ns scripts/lifecycle.sh uninstall
 #   (the variables of deploy, with a record) scripts/lifecycle.sh prove
 #
-# prove is a deploy that stops where helm would start: the record is held to the chart and its measurement
-# is published, or proven published, in TRAIN, and nothing is changed on the cluster. The zone installer
+# prove is a deploy that stops where helm would start: what deploy checks of the record is checked, its
+# measurement is published, or proven published, in TRAIN, and nothing is changed on the cluster. The zone installer
 # runs it before the first release of a run that installs the attested gateway; the ORCE node offers
 # deploy and uninstall only.
 #
@@ -254,10 +254,10 @@ if grep -qE "$annotation" "$work/chart.yaml"; then
   helm template "$release" "$chart" --namespace "$namespace" --values "$values_file" \
     ${LIFECYCLE_POST_RENDERER:+--post-renderer "$LIFECYCLE_POST_RENDERER"} >"$work/rendered.yaml" 2>"$work/helm.out" \
     || rejected "rendering the chart"
-  sed -nE 's/^[[:space:]]*(- )?image:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\2/p' "$work/rendered.yaml" | sort -u >"$work/images"
+  sed -nE 's/^[[:space:]]*(- )?"?image"?:[[:space:]]*//p' "$work/rendered.yaml" | sed -E 's/^"(.*)"$/\1/' | sort -u >"$work/images"
   awk '/^  zone\.json: \|/ { on = 1; next } on && /^    / { print substr($0, 5); next } on { exit }' "$work/rendered.yaml" >"$work/zone.json"
-  # Every value of a key `image` in the rendering is the record's image: one is the container's, and an
-  # older one beside it, in an annotation, must not let the older image's record pass.
+  # Every value of a key `image` in the rendering, as it is written, is the record's image: one is the
+  # container's, and an older one beside it, in an annotation, must not let the older image's record pass.
   record_image="$(jq -er '.image | strings' "$record" 2>/dev/null)" || record_image=""
   if [ -z "$record_image" ] || [ "$(cat "$work/images")" != "$record_image" ]; then
     fail publishRefused "the measurement record is not of the image this release runs ($(paste -sd' ' "$work/images")); nothing was created"
@@ -287,7 +287,8 @@ if [ -n "$record" ]; then
     2) event "$train_step" failed
        fail publishRefused "the publication step refused its record (${publish_record:-$verify_record}) or configuration ($(mask <"$work/$train_step.err" | tail -1)); nothing was created" ;;
     *) event "$train_step" failed
-       fail publishNotProven "the reference measurement was not proven published in TRAIN (outcome: $(jq -r --arg s "$train_step" '.[$s].outcome // "none"' <<<"$publication")); nothing was created" ;;
+       fail publishNotProven "the reference measurement was not proven published in TRAIN (outcome: $(jq -r --arg s "$train_step" '.[$s].outcome // "none"' <<<"$publication"))$(jq -r '
+         if (.publish.tspa.status // 0) / 100 | floor == 2 then "; its server accepted the write, so the entry may hold the new measurement" else "" end' <<<"$publication"); nothing was created" ;;
   esac
 fi
 

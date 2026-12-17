@@ -203,6 +203,11 @@ stopped "another image's record" otherimage publishRefused
 { cat "$work/render.yaml"; printf '  annotations:\n    image: registry/b/connector@sha256:%s\n' "$(hex other)"; } > "$work/twoimages.yaml"
 attested oldimagebeside LIFECYCLE_PUBLISH_RECORD="$work/otherimage.json" STUB_RENDER="$work/twoimages.yaml"
 stopped "the older image's record, that image named beside the one that runs" oldimagebeside publishRefused
+# The container's line is one a plain reading skips (a comment after the value), the record's image beside it.
+{ sed "s|image: .*|image: \"registry/b/other@sha256:$(hex other)\" #\"|" "$work/render.yaml"; printf '  annotations:\n    image: %s\n' "$image"; } > "$work/hiddenimage.yaml"
+check "the rendering of the next case holds both images" eq "$(grep -c 'image:' "$work/hiddenimage.yaml")" 2
+attested hiddenimage LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_RENDER="$work/hiddenimage.yaml"
+stopped "another image behind a comment, the record's in an annotation" hiddenimage publishRefused
 grep -v 'image:' "$work/render.yaml" > "$work/noimage.yaml"; jq 'del(.image)' "$work/a1.json" > "$work/imageless.json"
 attested noimage LIFECYCLE_PUBLISH_RECORD="$work/imageless.json" STUB_RENDER="$work/noimage.yaml"
 stopped "a record without an image, for a rendering without one" noimage publishRefused
@@ -228,6 +233,8 @@ stale_reads() { curl -sS -o /dev/null -X POST --data-binary "{\"on\": $1}" "$bas
 stale_reads true
 attested diverges LIFECYCLE_PUBLISH_RECORD="$work/a1.json"
 stopped "the list read back is not the one written" diverges publishNotProven
+check "the list read back is not the one written: the message says the entry may hold the value" grep -q 'accepted the write, so the entry may hold the new measurement; nothing was created' "$work/diverges.out"
+check "another writer's publication, not there yet: no such note" eq "$(grep -c 'may hold' "$work/notyet.out")" 0
 check "the list read back is not the one written: the write was accepted, the read did not prove it" eq "$(field diverges .publication.publish.tspa.status)" 200 "$(field diverges .publication.publish.outcome)" not-published
 stale_reads false
 check "the list read back is not the one written: the value was stored all the while, so it is the reading that refused it" eq "$(jq -c --arg v "$va" 'index($v) != null' <<<"$(teems)")" true
