@@ -141,14 +141,15 @@ func (t *Train) verifier() (*trainresolve.Verifier, error) {
 	return v, nil
 }
 
-// CheckOwn asks TRAIN about this gateway what its peers will ask: whether the measurements its own
-// verified evidence carries (the template hash of each component, by name) are published under the
-// identity they know it by, the URI its certificate carries, in the list its own trust domain points to,
+// CheckOwn asks TRAIN about this gateway what its peers will ask: whether its own measurement, the one its
+// verified evidence carries for component (measured holds each component's template hash, by name), is
+// published under the identity they know it by, the URI its certificate carries, in the list its own trust domain points to,
 // where a peer looks unless it sets pointers of its own (this gateway's are for its peers). A certificate without a URI is looked up by
 // its DNS names at the configured pointers, as a peer does with such an identity. Every identity of the certificate
-// must be published, since any of them may be the one a peer expects. It returns the identities and the
+// must be published, since any of them may be the one a peer expects. Another component's measurement never
+// counts: evidence without component's is refused, whatever else it measures. It returns the identities and the
 // record of the last one's check; a refusal is the verifier's, with its reason code.
-func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, measured map[string][]byte) (string, TrainRecord, error) {
+func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, component string, measured map[string][]byte) (string, TrainRecord, error) {
 	var identities []string
 	for _, u := range leaf.URIs {
 		identities = append(identities, u.String())
@@ -167,11 +168,13 @@ func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, measured m
 	if err != nil {
 		return "", TrainRecord{}, fmt.Errorf("train: %w", err)
 	}
-	var digests []trainresolve.Digest
-	for _, d := range measured {
-		digests = append(digests, trainresolve.Digest{Hex: hex.EncodeToString(d), HashAlg: "SHA-256"})
-	}
 	names := strings.Join(identities, " ")
+	digest, ok := measured[component]
+	if !ok {
+		return names, TrainRecord{}, &trainresolve.Error{Kind: trainresolve.ErrMismatch, Code: trainresolve.CodeMeasurementMismatch,
+			Reason: fmt.Sprintf("the gateway's verified evidence holds no measurement of its own component %q", component)}
+	}
+	digests := []trainresolve.Digest{{Hex: hex.EncodeToString(digest), HashAlg: "SHA-256"}}
 	var record TrainRecord
 	for _, id := range identities {
 		out, err := v.Check(ctx, trainresolve.Peer{Identity: id, Digests: digests})

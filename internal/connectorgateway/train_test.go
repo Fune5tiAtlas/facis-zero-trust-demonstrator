@@ -341,7 +341,8 @@ func TestTrainRefusalInsideAHandshake(t *testing.T) {
 }
 
 // The gateway asks TRAIN about itself as its peers will: under every identity its certificate carries,
-// with the measurements of its own verified evidence, and any answer but a published match refuses it.
+// with its own component's measurement in its verified evidence and no other's, and any answer but a published
+// match refuses it.
 func TestCheckOwn(t *testing.T) {
 	digest := func(s string) []byte {
 		b, err := hex.DecodeString(s)
@@ -364,6 +365,7 @@ func TestCheckOwn(t *testing.T) {
 		pointers []string
 		answers  map[string]trainresolve.Expected
 		down     bool
+		evidence map[string][]byte
 		measured string
 		identity string
 		pointer  string
@@ -379,6 +381,12 @@ func TestCheckOwn(t *testing.T) {
 			answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway"},
 		"a DNS identity at the pointers": {cert: &x509.Certificate{DNSNames: []string{"gateway.zone-a.example"}}, pointers: []string{"zone-a.example"}, pointer: "zone-a.example",
 			answers: map[string]trainresolve.Expected{"gateway.zone-a.example": published}, measured: teemPublished, identity: "gateway.zone-a.example"},
+		"another component's measurement published, its own not": {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published},
+			evidence: map[string][]byte{"atls-gateway": digest(teemOther), "connector": digest(teemPublished)}, identity: "spiffe://zone-a/gateway", code: trainresolve.CodeMeasurementMismatch},
+		"its own published, beside another component's": {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published},
+			evidence: map[string][]byte{"atls-gateway": digest(teemPublished), "connector": digest(teemOther)}, identity: "spiffe://zone-a/gateway"},
+		"evidence without its own component": {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published},
+			evidence: map[string][]byte{"connector": digest(teemPublished)}, identity: "spiffe://zone-a/gateway", code: trainresolve.CodeMeasurementMismatch},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -394,7 +402,10 @@ func TestCheckOwn(t *testing.T) {
 				return exp, nil
 			}))
 			block := Train{TCR: "http://tcr.ztd-mgmt.svc:8080", Pointers: c.pointers}
-			identity, record, err := block.CheckOwn(t.Context(), c.cert, map[string][]byte{"atls-gateway": digest(c.measured)})
+			if c.evidence == nil {
+				c.evidence = map[string][]byte{"atls-gateway": digest(c.measured)}
+			}
+			identity, record, err := block.CheckOwn(t.Context(), c.cert, "atls-gateway", c.evidence)
 			if identity != c.identity || trainresolve.CodeOf(err) != c.code {
 				t.Fatalf("identity %q and code %q expected, got %q, %v", c.identity, c.code, identity, err)
 			}
@@ -407,7 +418,7 @@ func TestCheckOwn(t *testing.T) {
 		})
 	}
 	block := Train{TCR: "http://tcr.ztd-mgmt.svc:8080"}
-	if _, _, err := block.CheckOwn(t.Context(), &x509.Certificate{}, nil); err == nil || !strings.Contains(err.Error(), "no identity") {
+	if _, _, err := block.CheckOwn(t.Context(), &x509.Certificate{}, "atls-gateway", nil); err == nil || !strings.Contains(err.Error(), "no identity") {
 		t.Fatalf("a certificate without an identity must be refused, got %v", err)
 	}
 }

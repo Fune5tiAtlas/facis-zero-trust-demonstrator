@@ -224,8 +224,8 @@ func load(path string) (*fileConfig, error) {
 // process against the metadata CA and the configuration in Git, before the role serves. Its
 // outcome is recorded as a decision: "started" with reason "evidence_verified", or "refused" with
 // the reason "evidence_rejected" (a report was obtained and rejected) or "attester_unavailable".
-// With a "train" block the verified measurement must also be the one TRAIN publishes for the
-// gateway's own identity (leaf is its certificate): "refused" with the reason "own_measurement_refused"
+// With a "train" block the verified measurement of the gateway's own component must also be the one TRAIN
+// publishes for the gateway's own identity (leaf is its certificate): "refused" with the reason "own_measurement_refused"
 // and the code of the TRAIN check otherwise. Only a resolver without an answer is asked again, until
 // the check's time is up; what TRAIN does not hold is refused at once.
 func startupCheck(ctx context.Context, cfg *fileConfig, leaf []byte, record connectorgateway.Record) error {
@@ -273,10 +273,14 @@ func startupCheck(ctx context.Context, cfg *fileConfig, leaf []byte, record conn
 	return nil
 }
 
+// ownComponent is this program in the zone's attestation configuration, and so in its evidence: the component
+// the chart's annotation ztd.facis.io/attested-endpoint names and its measurement record is of.
+const ownComponent = "atls-gateway"
+
 // ownMeasurement is Train.CheckOwn, asked again while the resolver gives no answer and ctx lasts.
 func ownMeasurement(ctx context.Context, t *connectorgateway.Train, cert *x509.Certificate, measured map[string][]byte) (string, connectorgateway.TrainRecord, error) {
 	for {
-		identity, own, err := t.CheckOwn(ctx, cert, measured)
+		identity, own, err := t.CheckOwn(ctx, cert, ownComponent, measured)
 		if err == nil || !errors.Is(err, trainresolve.ErrUnreachable) {
 			return identity, own, err
 		}
