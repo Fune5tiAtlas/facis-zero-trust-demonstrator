@@ -2,10 +2,16 @@
 # Install one cluster of the demonstrator from its zone file, as a sequence of Helm releases, each
 # through the deployment lifecycle step (scripts/lifecycle.sh: server-side dry run, then helm upgrade
 # --install --wait with rollback on failure), each waiting on the previous. The zone file's zone.role
-# chooses the sequence.
+# and mesh.mode choose the sequence:
+#   participant, mesh.mode sidecar (or absent)   the sidecar path below (zone A, zone B, kind)
+#   participant, mesh.mode ambient               the ambient path below
+#   demonstrator, mesh.mode none                 the demonstrator releases below (kind)
+#   demonstrator, mesh.mode ambient              the demonstrator cluster (IONOS, ADR-0018): the
+#                                                ambient path's releases 1-6 (its umbrella is ztd),
+#                                                then the demonstrator releases 2-5
 #
-# A participant zone (zone.role participant, the default: zone A, zone B, kind) is ten releases, eleven with the admission release:
-#
+# The sidecar path (mesh.mode sidecar, or absent: the participant zones and the kind zone, ADR-0009),
+# ten releases, eleven with the admission release:
 #   1 ztd          ztd-system    the umbrella: plane namespaces (with spire-system and istio-system),
 #                                default deny, declared openings, allow matrix
 #   2 spire-crds   spire-system  the SPIRE controller-manager's CRDs        (upstream, pinned)
@@ -61,8 +67,44 @@
 # only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
 # releases are dropped afterwards, their objects kept.
 #
-#  11 gatekeeper   gatekeeper-system  either role, only when the zone file sets admission.install: the
-#                                admission release of the umbrella chart - Gatekeeper, the
+# The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
+# the same cluster as the kind zone) without a mesh is five releases and one step, all into the
+# backends' namespace (observabilityBackends.namespace) except the umbrella. In ambient mode (IONOS)
+# the ambient path's six releases come first, its umbrella `ztd` rendering the plane namespaces and
+# the backends' namespace together, and releases 2-5 below follow them:
+#   1 ztd-demonstrator  ztd-system   the umbrella in its demonstrator role: the backends' namespace,
+#                                    its default deny and the entry's listeners. Named so only
+#                                    without a mesh, where on kind it shares the cluster with the kind
+#                                    zone's `ztd`; in ambient mode the umbrella is `ztd`
+#   2 telemetry-issuers              the telemetry CA as cert-manager resources: root, server
+#                                    certificate, one intermediate and one client certificate per zone
+#                                    (project chart deployment/helm/telemetry-issuers; needs
+#                                    cert-manager on the cluster)
+#   3 otel-entry                     the receiving collector: one mutual-TLS listener per zone
+#   4 prometheus                     metrics by remote write, the alert rules (upstream, pinned);
+#                                    a rule in the firing state is the alert
+#   5 jaeger                         traces, Badger on a persistent volume (upstream, pinned)
+#     telemetry-client-certs         copies each zone's client certificate into that zone, when
+#                                    TELEMETRY_ZONES names the zones (also a command of its own)
+# The logs of every zone end in files on the entry's volume (otel-entry-logs, one file per zone,
+# rotated by size); no log query service is installed.
+#
+# The ambient path (mesh.mode ambient: the demonstrator cluster on Calico, without SPIRE, ADR-0018),
+# six releases, Istio from its own pin (ISTIO_AMBIENT_VERSION), no SPIRE and no OpenBao:
+#   1 ztd          ztd-system    the umbrella, with the declared CNI derogation (cni.derogation); on
+#                                the demonstrator cluster also the backends' namespace
+#   2 istio-base   istio-system  Istio's CRDs
+#   3 istiod       istio-system  the mesh control plane, ambient profile, istiod's own CA
+#   4 istio-cni    istio-system  the Istio CNI agent, ambient on, chained behind the cluster's CNI
+#   5 ztunnel      istio-system  the ambient data plane, one per node
+#   6 zone-policy  istio-system  the STRICT PeerAuthentication, no injected proxy in the planes, the
+#                                allow-matrix lanes' ports enforced by ztunnel (spire.enabled false;
+#                                the zone's allow matrix as lanePorts), the mesh default deny, one
+#                                allow rule per allow-matrix row and intra-plane pair (L7 owner
+#                                none), the denial log; no mesh tracing (tracing.enabled false)
+#
+# Last on every path and in either role, only when the zone file sets admission.install:
+#     gatekeeper   gatekeeper-system  the admission release of the umbrella chart - Gatekeeper, the
 #                                image-verification provider, the admission policy and the admission pool
 #
 # The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
@@ -76,24 +118,6 @@
 # scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
 # only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
 # releases are dropped afterwards, their objects kept.
-#
-# The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
-# the same cluster as the kind zone) is five releases and one step, all into the backends' namespace
-# (observabilityBackends.namespace) except the umbrella:
-#   1 ztd-demonstrator  ztd-system   the umbrella in its demonstrator role: the backends' namespace,
-#                                    its default deny and the entry's listeners, nothing else
-#   2 telemetry-issuers              the telemetry CA as cert-manager resources: root, server
-#                                    certificate, one intermediate and one client certificate per zone
-#                                    (project chart deployment/helm/telemetry-issuers; needs
-#                                    cert-manager on the cluster)
-#   3 otel-entry                     the receiving collector: one mutual-TLS listener per zone
-#   4 prometheus                     metrics by remote write, the alert rules (upstream, pinned);
-#                                    a rule in the firing state is the alert
-#   5 jaeger                         traces, Badger on a persistent volume (upstream, pinned)
-#     telemetry-client-certs         copies each zone's client certificate into that zone, when
-#                                    TELEMETRY_ZONES names the zones (also a command of its own)
-# The logs of every zone end in files on the entry's volume (otel-entry-logs, one file per zone,
-# rotated by size); no log query service is installed.
 #
 # Usage:
 #   scripts/install-zone/install.sh install [release...]
@@ -113,6 +137,14 @@
 #
 # Environment:
 #   ZONE_VALUES   zone file             (default: deployment/helm/ztd/ci/values.yaml, the kind zone)
+#   ZONE_OVERLAY  a second file deep-merged over the zone file (its lists replace the zone file's),
+#                 for facts kept out of the repository: CI renders zones/ionos.yaml with
+#                 deployment/helm/ztd/ci/ionos.overlay.yaml (documentation-range addresses, the
+#                 API endpoints' and the zones' egress range); the
+#                 operator installs the demonstrator cluster from a local, uncommitted copy of
+#                 zones/ionos.yaml that holds the API endpoint addresses and the zones' egress ranges.
+#                 It may set networkPolicy.kubeApi.cidrs and observabilityBackends.entry.sourceRanges
+#                 only; an overlay that sets any other key (mesh.mode among them) is refused
 #   KUBE_CONTEXT  kubectl context       (default: kind-ztd)
 #   STEP_TIMEOUT  timeout per release   (default: 10m)
 #   RENDER_DIR    with `render`, write each release's manifest there as <release>.yaml, and the
@@ -127,17 +159,19 @@
 #                       passes through a temporary directory that is removed, never the repository
 #   ADMISSION_ADOPT=1   let the admission release adopt the objects of scripts/admission/install.sh
 #
-# Mesh settings: the installer installs sidecar mode with the default, unrevisioned istiod (and the
-# Istio CNI plugin with ambient off). It refuses, before it renders or installs anything, a zone
-# file whose mesh.mode is anything but sidecar (absent counts as sidecar) or whose mesh.revision is
-# set: the umbrella would label the plane namespaces for an injector this installer never installs.
-# It also refuses, before it renders istiod or zone-policy, a zone-policy whose
-# proxySocketPolicy.proxyImage or statusPort differs from istiod's global.proxy.image or statusPort:
-# the admission policy would refuse every injected plane pod. And it refuses, once zone-policy is
-# rendered, a zone whose allow rules are not exactly one per row of the umbrella's allowMatrix and
-# intraPlanePairs, each with the row's namespaces, selector, principal (or source namespace for a
-# whole-plane source) and ports (pairs_coupling): the mesh layer must render what the network layer
-# declares, and nothing else.
+# Mesh settings: the installer installs the default, unrevisioned istiod, in sidecar mode (with the
+# Istio CNI plugin with ambient off) or in ambient mode (with ztunnel). It refuses, before it renders
+# or installs anything, a participant zone file whose mesh.mode is anything but sidecar (absent
+# counts as sidecar) or ambient, a demonstrator zone file whose mesh.mode is anything but none or
+# ambient, and a zone file whose mesh.revision is set: the umbrella would label the plane namespaces
+# for an injector this installer never installs. On the sidecar path it also refuses, before it
+# renders istiod or zone-policy, a zone-policy whose proxySocketPolicy.proxyImage or statusPort
+# differs from istiod's global.proxy.image or statusPort: the admission policy would refuse every
+# injected plane pod. The ambient path injects no proxy and renders no such policy, so the check
+# does not apply. And it refuses, once zone-policy is rendered (either path), a zone whose allow
+# rules are not exactly one per row of the umbrella's allowMatrix and intraPlanePairs, each with the
+# row's namespaces, selector, principal (or source namespace for a whole-plane source) and ports
+# (pairs_coupling): the mesh layer must render what the network layer declares, and nothing else.
 #
 # The umbrella reads the whole zone file. The other releases read their upstream values file under
 # deployment/helm/values/ (zone-policy and ztd-openbao: their chart defaults) merged with the zone
@@ -191,13 +225,25 @@ SPIRE_SHA256=aadaeabe1dfecbcd803d541580ab41c229d99c0075ace3b6e050b0ceef36aa8d
 ISTIO_VERSION=1.31.1
 ISTIO_ARCHIVE_URL=https://github.com/istio/istio/releases/download/$ISTIO_VERSION/istio-$ISTIO_VERSION-linux-amd64.tar.gz
 ISTIO_ARCHIVE_SHA256=cb4af2e8a099acfc51368c1d15d4deab8321ae628554d4ee5c74f62ebe775857
+# The ambient path's own Istio (the demonstrator cluster, ADR-0018): 1.31.4 or later, the release of
+# the security advisory of 6 Nov 2026, from the release archive like the zones' pin above, which
+# stays where it is until the zones' own upgrade (that upgrade reruns
+# scripts/verify-mesh-identity/verify.sh on the zones). An upgrade of this pin changes the version,
+# the sha256 and the image digests of deployment/helm/values/*-ambient.yaml and ztunnel.yaml, then
+# reruns scripts/verify-ambient-mesh/verify.sh.
+ISTIO_AMBIENT_VERSION=1.31.4
+ISTIO_AMBIENT_ARCHIVE_URL=https://github.com/istio/istio/releases/download/$ISTIO_AMBIENT_VERSION/istio-$ISTIO_AMBIENT_VERSION-linux-amd64.tar.gz
+ISTIO_AMBIENT_ARCHIVE_SHA256=956421eb4934c10029622b6cd96442c904548d12eadbe874fb1d1a38d5d58ccc
 # The upstream openbao chart of ztd-openbao: its version in the project chart's Chart.lock, its
 # archive's sha256 in deployment/helm/ztd-openbao/dependencies.sha256 (build_openbao_chart).
 
 # ---- The steps: release, namespace, chart, values file, zone facts (<values key>=<zone key>,...),
 # ---- extra lifecycle settings. "zone" as values file means the zone file itself; no values file
 # ---- means the chart's defaults. A zone key written "<key>+<key>" is the concatenation of those
-# ---- lists in the pair shape of zone-policy (merged_values); an empty list is a fact, not a gap.
+# ---- lists in the pair shape of zone-policy (merged_values); an empty list is a fact, not a gap. A
+# ---- fact written <values key>=!<YAML> sets that literal value instead of a zone fact
+# ---- (spire.enabled=!false is the boolean false).
+# The sidecar path of a participant zone.
 PARTICIPANT_STEPS=(
   "ztd|ztd-system|umbrella|zone||"
   "spire-crds|spire-system|spire-crds|$VALUES_DIR/spire-crds.yaml||"
@@ -210,6 +256,8 @@ PARTICIPANT_STEPS=(
   "otel-node|ztd-otel-node|otel-collector|$VALUES_DIR/otel-node.yaml||"
   "otel-gateway|=planes.management.namespace|otel-collector|$VALUES_DIR/otel-gateway.yaml||"
 )
+# The demonstrator role: the backends. With mesh.mode ambient, the ambient path's six releases,
+# umbrella `ztd` first, replace the umbrella ztd-demonstrator (select_path).
 DEMONSTRATOR_STEPS=(
   "ztd-demonstrator|ztd-system|umbrella|zone||"
   "telemetry-issuers|=observabilityBackends.namespace|telemetry-issuers||serverName=observabilityBackends.entry.serverName,zones=observabilityBackends.entry.zones|"
@@ -217,7 +265,20 @@ DEMONSTRATOR_STEPS=(
   "prometheus|=observabilityBackends.namespace|prometheus|$VALUES_DIR/prometheus.yaml|server.retention=observabilityBackends.retention,server.retentionSize=observabilityBackends.retentionSize,server.persistentVolume.size=observabilityBackends.volumes.prometheus,server.persistentVolume.storageClass=zone.storageClass|"
   "jaeger|=observabilityBackends.namespace|jaeger|$VALUES_DIR/jaeger.yaml||"
 )
-# The releases of the zone file's role (load_steps, once the zone file is known).
+# The ambient path: no SPIRE, no OpenBao; Istio from the ambient pin, with ztunnel. zone-policy gets
+# the pairs of the allow matrix as on the sidecar path (its mesh default deny holds in ambient mode
+# too, enforced by ztunnel; every allow rule's L7 owner is none) and the lane ports, and no mesh
+# tracing: the path has no zone gateway, and istiod-ambient.yaml defines the denial-log provider
+# only.
+AMBIENT_STEPS=(
+  "ztd|ztd-system|umbrella|zone||"
+  "istio-base|istio-system|istio-base|$VALUES_DIR/istio-base.yaml||"
+  "istiod|istio-system|istiod|$VALUES_DIR/istiod-ambient.yaml|meshConfig.trustDomain=zone.trustDomain|"
+  "istio-cni|istio-system|istio-cni|$VALUES_DIR/istio-cni-ambient.yaml||"
+  "ztunnel|istio-system|ztunnel|$VALUES_DIR/ztunnel.yaml||"
+  "zone-policy|istio-system|zone-policy||trustDomain=zone.trustDomain,spire.enabled=!false,tracing.enabled=!false,planes.management.namespace=planes.management.namespace,planes.data.namespace=planes.data.namespace,pairs=allowMatrix+intraPlanePairs,lanePorts.allowMatrix=allowMatrix,lanePorts.namespaces.management=planes.management.namespace,lanePorts.namespaces.data=planes.data.namespace|"
+)
+# The releases of the zone file's role and mesh mode (select_path, once the zone file is known).
 STEPS=()
 TELEMETRY_RELEASES=" otel-node otel-gateway "
 # A namespace written "=<zone key>" is that zone fact (the management namespace of ztd-openbao and
@@ -229,24 +290,57 @@ trap 'rm -rf "$work"' EXIT
 say() { printf '%s\n' "$*"; }
 die() { printf 'install-zone: %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '2,/^# refused while observabilityBackends.entry.sourceRanges is empty\.$/p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,/^set -euo pipefail$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
-# zone_file: the zone file must exist before anything reads it.
+# zone_file: the zone file must exist before anything reads it. With ZONE_OVERLAY, the zone file
+# from here on is the zone file with the overlay deep-merged on top (lists replaced), written once
+# into the run's work directory; ZONE_LABEL keeps the names for the output. Then the releases
+# (load_steps).
+ZONE_LABEL=
 zone_file() {
+  [ -n "$ZONE_LABEL" ] && return 0
   [ -f "$ZONE_VALUES" ] || die "zone file not found: $ZONE_VALUES"
+  ZONE_LABEL=${ZONE_VALUES#"$REPO"/}
+  if [ -n "${ZONE_OVERLAY:-}" ]; then
+    [ -f "$ZONE_OVERLAY" ] || die "zone overlay not found: $ZONE_OVERLAY"
+    # The only keys an overlay may set (scripts/install-zone/overlay-keys.py, which the policy checks'
+    # render path runs too): the facts zones/ionos.yaml keeps out of the repository, so the mesh mode
+    # and every other choice stay the zone file's own, and the path chosen here (mesh_mode) and the
+    # zone file agree.
+    local refusal
+    refusal=$(python3 "$REPO/scripts/install-zone/overlay-keys.py" "$ZONE_OVERLAY" 2>&1) \
+      || die "$refusal (the facts kept out of the repository). Nothing was rendered or installed."
+    python3 - "$ZONE_VALUES" "$ZONE_OVERLAY" "$work/zone.yaml" <<'PY' || exit 1
+import sys, yaml
+def merge(base, top):
+    if isinstance(base, dict) and isinstance(top, dict):
+        out = dict(base)
+        for k, v in top.items():
+            out[k] = merge(base[k], v) if k in base else v
+        return out
+    return top
+base = yaml.safe_load(open(sys.argv[1])) or {}
+top = yaml.safe_load(open(sys.argv[2])) or {}
+yaml.safe_dump(merge(base, top), open(sys.argv[3], "w"), sort_keys=False)
+PY
+    ZONE_LABEL="$ZONE_LABEL + ${ZONE_OVERLAY#"$REPO"/}"
+    ZONE_VALUES=$work/zone.yaml
+  fi
   load_steps
 }
 
-# load_steps: the releases of the zone file's role (zone.role; participant when absent).
+# load_steps: the zone file's role (zone.role; participant when absent), then its releases by role
+# and mesh mode (select_path).
 ROLE=""
 load_steps() {
   [ -n "$ROLE" ] && return 0
   ROLE=$(zone_fact zone.role) || exit 1
   case ${ROLE:-participant} in
-    participant) ROLE=participant; STEPS=("${PARTICIPANT_STEPS[@]}") ;;
-    demonstrator) STEPS=("${DEMONSTRATOR_STEPS[@]}") ;;
+    participant) ROLE=participant ;;
+    demonstrator) ;;
     *) die "the zone file sets zone.role \"$ROLE\"; it is participant or demonstrator" ;;
   esac
+  select_path
   # The guard, when a participant zone file opts in; "guard" as values file means the zone file's
   # guard.values (merged_values).
   if [ "$ROLE" = participant ] && [ "$(zone_fact guard.install)" = true ]; then
@@ -275,16 +369,19 @@ PY
 }
 
 # telemetry_facts [release...]: the zone facts the telemetry releases need, refused before anything
-# is rendered. Participant: when the run includes otel-node or otel-gateway (all releases when none
-# is named), the entry (address or inCluster), the revocation status-list URL, the node collectors'
-# namespace without the mesh, and the SPIRE metrics lane. Demonstrator: on a cluster with a
+# is rendered. Participant: when the run includes otel-node or otel-gateway (all releases of the
+# path when none is named), the entry (address or inCluster), the revocation status-list URL, the
+# node collectors' namespace without the mesh, and the SPIRE metrics lane. Demonstrator: on a cluster with a
 # LoadBalancer, the zones' egress addresses.
 telemetry_facts() {
-  local want=" $* " r include=false
+  local want=" $* " r s include=false
   # The admission release alone publishes no telemetry path (IONOS can take it before its entry).
   [ "$(admission_only "$@")" != admission-only ] || return 0
   if [ "$ROLE" = participant ]; then
-    if [ $# -eq 0 ]; then include=true; else
+    if [ $# -eq 0 ]; then
+      # Every release of the path: the ambient path has no telemetry release.
+      for s in "${STEPS[@]}"; do [[ "$TELEMETRY_RELEASES" == *" ${s%%|*} "* ]] && include=true; done
+    else
       for r in $TELEMETRY_RELEASES; do [[ "$want" == *" $r "* ]] && include=true; done
     fi
     [ "$include" = true ] || return 0
@@ -318,30 +415,54 @@ if missing:
 PY
 }
 
-# zone_mesh: the zone file's mesh settings must be the ones this installer installs, sidecar mode
-# with the default, unrevisioned istiod; anything else is refused before anything is rendered or
-# installed. Read with PyYAML, as merged_values reads the zone facts.
-# With "admission-only" (the run installs or renders release gatekeeper alone, which labels no plane
-# namespace) only the admission switches are checked, so a zone without a mesh, such as IONOS, can
-# take the admission release.
-zone_mesh() {
-  # A demonstrator labels no plane namespace for a mesh: only its admission switches are checked.
-  python3 - "$ZONE_VALUES" "$([ "$ROLE" = demonstrator ] && echo admission-only || echo "${1:-}")" <<'PY' || exit 1
+# mesh_mode <role> [admission-only]: the zone file's mesh path (sidecar, ambient or none) on stdout,
+# after its checks. The mesh settings must be ones this installer installs for its role: on a
+# participant zone sidecar mode (absent counts as sidecar) or ambient mode, on the demonstrator
+# cluster none or ambient mode (ADR-0018; never sidecar), with the default, unrevisioned istiod;
+# anything else is refused before anything is rendered or installed. Read with PyYAML, as
+# merged_values reads the zone facts. With "admission-only" (the run installs or renders release
+# gatekeeper alone, which labels no plane namespace) only the admission switches are checked, so any
+# zone can take the admission release; they are checked on every run.
+MESH_PATH=
+mesh_mode() {
+  python3 - "$ZONE_VALUES" "$1" "${2:-}" <<'PY'
 import sys, yaml
-zone_file, scope_only = sys.argv[1], sys.argv[2] == "admission-only"
+zone_file, role, scope_only = sys.argv[1], sys.argv[2], sys.argv[3] == "admission-only"
 zone = yaml.safe_load(open(zone_file)) or {}
 mesh = zone.get("mesh") if isinstance(zone, dict) else None
 mesh = mesh if isinstance(mesh, dict) else {}
 mode = mesh.get("mode")
 revision = mesh.get("revision")
-scope = "this installer installs the default, unrevisioned istiod in sidecar mode only"
-if not scope_only and mode is not None and str(mode) != "sidecar":
-    sys.exit(f'install-zone: the zone file sets mesh.mode "{mode}", but {scope}; '
-             'another mesh mode needs its own installer support (a zone without a mesh installs '
-             'the umbrella alone through scripts/lifecycle.sh)')
-if not scope_only and revision is not None and str(revision).strip() != "":
-    sys.exit(f'install-zone: the zone file sets mesh.revision "{revision}", but {scope}; '
-             'a revisioned mesh needs its own installer support')
+if not scope_only:
+    if role == "demonstrator":
+        scope = ("on the demonstrator cluster this installer installs no mesh (none) or the default, "
+                 "unrevisioned istiod in ambient mode (ADR-0018) only")
+        if str(mode) not in ("none", "ambient"):
+            sys.exit(f'install-zone: the zone file sets mesh.mode "{mode if mode is not None else "sidecar (absent)"}", '
+                     f'but {scope}; state mesh.mode none or ambient')
+    else:
+        scope = ("this installer installs the default, unrevisioned istiod in sidecar mode (the zones) or "
+                 "in ambient mode (ADR-0018) only")
+        if mode is not None and str(mode) not in ("sidecar", "ambient"):
+            sys.exit(f'install-zone: the zone file sets mesh.mode "{mode}", but {scope}; '
+                     'another mesh mode needs its own installer support (a zone without a mesh installs '
+                     'the umbrella alone through scripts/lifecycle.sh)')
+        # The guard and the tenants take their caller from the X-Forwarded-Client-Cert header that the
+        # sidecars sanitise (xfcc-sanitize-set, ADR-0009); in ambient mode no sidecar runs, so a client
+        # could name any caller. They install on the sidecar path only.
+        def on(path):
+            d = zone
+            for k in path.split("."):
+                d = d.get(k) if isinstance(d, dict) else None
+            return d is True or d == "true"   # as zone_fact prints it for the steps below
+        opted = [k for k in ("guard.install", "tenants.install", "tenants.guard.install") if on(k)]
+        if str(mode) == "ambient" and opted:
+            sys.exit(f'install-zone: the zone file sets {", ".join(opted)} with mesh.mode ambient, but these '
+                     'releases take their caller from the X-Forwarded-Client-Cert header that only the '
+                     'sidecar path sanitises (ADR-0009); install them on a zone in sidecar mode')
+    if revision is not None and str(revision).strip() != "":
+        sys.exit(f'install-zone: the zone file sets mesh.revision "{revision}" with mesh.mode '
+                 f'"{mode or "sidecar"}", but {scope}; a revisioned mesh needs its own installer support')
 # The switches of the admission release are the installer's: a zone file that set them would render
 # the admission stack into release ztd, or skip a stage.
 owned = [f"{k}.{f}" for k, f in [("gatekeeper", "enabled"), ("admissionProvider", "enabled"),
@@ -350,7 +471,47 @@ owned = [f"{k}.{f}" for k, f in [("gatekeeper", "enabled"), ("admissionProvider"
 if owned:
     sys.exit(f'install-zone: the zone file sets {", ".join(owned)}, which the installer sets for the '
              'admission release; set admission.install instead')
+print("ambient" if str(mode) == "ambient" else ("none" if str(mode) == "none" else "sidecar"))
 PY
+}
+# zone_mesh [admission-only]: the checks of mesh_mode for this run, before anything is rendered or
+# installed (the path itself is selected once, by select_path).
+zone_mesh() {
+  mesh_mode "$ROLE" "${1:-}" >/dev/null || exit 1
+}
+# select_path: the path of the zone file's role and mesh mode (MESH_PATH), its releases (STEPS) and its
+# Istio pin (ISTIO_SEL_*), once per run. A mode the role does not take selects the role's own releases
+# here and is refused by zone_mesh before anything is rendered or installed.
+select_path() {
+  [ -n "$MESH_PATH" ] && return 0
+  MESH_PATH=$(mesh_mode "$ROLE" admission-only) || exit 1
+  case "$ROLE/$MESH_PATH" in
+    participant/ambient) STEPS=("${AMBIENT_STEPS[@]}") ;;
+    participant/*) STEPS=("${PARTICIPANT_STEPS[@]}") ;;
+    # The ambient path, its umbrella `ztd` holding the planes and the backends' namespace (the
+    # release the demonstrator cluster already holds, upgraded in place), then the backends.
+    demonstrator/ambient) STEPS=("${AMBIENT_STEPS[@]}" "${DEMONSTRATOR_STEPS[@]:1}") ;;
+    # A demonstrator without the ambient mesh runs none (a mode it does not take is refused by zone_mesh).
+    demonstrator/*) STEPS=("${DEMONSTRATOR_STEPS[@]}"); MESH_PATH=none ;;
+  esac
+  if [ "$MESH_PATH" = ambient ]; then
+    ISTIO_SEL_VERSION=$ISTIO_AMBIENT_VERSION
+    ISTIO_SEL_ARCHIVE_URL=$ISTIO_AMBIENT_ARCHIVE_URL
+    ISTIO_SEL_ARCHIVE_SHA256=$ISTIO_AMBIENT_ARCHIVE_SHA256
+  else
+    ISTIO_SEL_VERSION=$ISTIO_VERSION
+    ISTIO_SEL_ARCHIVE_URL=$ISTIO_ARCHIVE_URL
+    ISTIO_SEL_ARCHIVE_SHA256=$ISTIO_ARCHIVE_SHA256
+  fi
+}
+
+# path_label: the selected path, for the output.
+path_label() {
+  case $MESH_PATH in
+    ambient) echo "ambient (Istio $ISTIO_SEL_VERSION, istiod's CA, no SPIRE; ADR-0018)" ;;
+    none) echo "none (no mesh)" ;;
+    *) echo "sidecar (Istio $ISTIO_SEL_VERSION, SPIRE; ADR-0009)" ;;
+  esac
 }
 
 sha256() { if command -v sha256sum >/dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
@@ -402,16 +563,11 @@ step_ns() {
 
 # MESH_SCOPE: "admission-only" while a run renders or installs release gatekeeper alone (zone_mesh).
 MESH_SCOPE=
-# zone_checks: zone_mesh for the zone file's role. A demonstrator cluster has no mesh, so only the
-# admission switches are checked there.
-zone_checks() {
-  if [ "$ROLE" = participant ]; then zone_mesh "$MESH_SCOPE"; else zone_mesh admission-only; fi
-}
-
 plan() {
   zone_file
-  zone_checks
-  say "Zone file: ${ZONE_VALUES#"$REPO"/}   role: $ROLE   context: $KUBE_CONTEXT"
+  zone_mesh "$MESH_SCOPE"
+  say "Zone file: $ZONE_LABEL   role: $ROLE   context: $KUBE_CONTEXT"
+  say "Mesh path: $(path_label)"
   local i=0 step release ns chart values facts extra label
   for step in "${STEPS[@]}"; do
     IFS='|' read -r release ns chart values facts extra <<<"$step"
@@ -439,9 +595,10 @@ chart_label() {
     tenant) echo "deployment/helm/tenant" ;;
     spire-crds) echo "spire-crds $SPIRE_CRDS_VERSION" ;;
     spire) echo "spire $SPIRE_VERSION" ;;
-    istio-base) echo "base $ISTIO_VERSION" ;;
-    istiod) echo "istiod $ISTIO_VERSION" ;;
-    istio-cni) echo "cni $ISTIO_VERSION" ;;
+    istio-base) echo "base $ISTIO_SEL_VERSION" ;;
+    istiod) echo "istiod $ISTIO_SEL_VERSION" ;;
+    istio-cni) echo "cni $ISTIO_SEL_VERSION" ;;
+    ztunnel) echo "ztunnel $ISTIO_SEL_VERSION" ;;
     telemetry-issuers) echo "deployment/helm/telemetry-issuers" ;;
     otel-collector) echo "opentelemetry-collector $OTEL_COLLECTOR_CHART_VERSION" ;;
     prometheus) echo "prometheus $PROMETHEUS_CHART_VERSION" ;;
@@ -476,17 +633,20 @@ fetch_chart() {
   echo "$file"
 }
 
+# fetch_istio: the charts of the selected path's Istio release (select_path), from its archive,
+# verified by its pinned sha256.
 fetch_istio() {
-  local dir="$CACHE/istio-$ISTIO_VERSION" archive="$CACHE/istio-$ISTIO_VERSION-linux-amd64.tar.gz"
+  local v=$ISTIO_SEL_VERSION
+  local dir="$CACHE/istio-$v" archive="$CACHE/istio-$v-linux-amd64.tar.gz"
   if [ ! -f "$dir/.verified" ]; then
     mkdir -p "$CACHE"
-    if [ ! -f "$archive" ] || [ "$(sha256 "$archive")" != "$ISTIO_ARCHIVE_SHA256" ]; then
-      curl -fsSL -o "$archive" "$ISTIO_ARCHIVE_URL" || die "could not fetch $ISTIO_ARCHIVE_URL"
+    if [ ! -f "$archive" ] || [ "$(sha256 "$archive")" != "$ISTIO_SEL_ARCHIVE_SHA256" ]; then
+      curl -fsSL -o "$archive" "$ISTIO_SEL_ARCHIVE_URL" || die "could not fetch $ISTIO_SEL_ARCHIVE_URL"
     fi
-    [ "$(sha256 "$archive")" = "$ISTIO_ARCHIVE_SHA256" ] \
-      || die "Istio archive: digest $(sha256 "$archive") is not the pinned $ISTIO_ARCHIVE_SHA256"
+    [ "$(sha256 "$archive")" = "$ISTIO_SEL_ARCHIVE_SHA256" ] \
+      || die "Istio archive: digest $(sha256 "$archive") is not the pinned $ISTIO_SEL_ARCHIVE_SHA256"
     rm -rf "$dir"; mkdir -p "$dir"
-    tar -xzf "$archive" -C "$dir" --strip-components=3 "istio-$ISTIO_VERSION/manifests/charts"
+    tar -xzf "$archive" -C "$dir" --strip-components=3 "istio-$v/manifests/charts"
     touch "$dir/.verified"
   fi
   echo "$dir"
@@ -546,6 +706,7 @@ chart_path() {
     otel-collector) fetch_chart "$OTEL_COLLECTOR_CHART_REPO" opentelemetry-collector "$OTEL_COLLECTOR_CHART_VERSION" "$OTEL_COLLECTOR_CHART_SHA256" ;;
     prometheus) fetch_chart "$PROMETHEUS_CHART_REPO" prometheus "$PROMETHEUS_CHART_VERSION" "$PROMETHEUS_CHART_SHA256" ;;
     jaeger) fetch_chart "$JAEGER_CHART_REPO" jaeger "$JAEGER_CHART_VERSION" "$JAEGER_CHART_SHA256" ;;
+    ztunnel) echo "$(fetch_istio)/ztunnel" ;;
   esac
 }
 
@@ -560,7 +721,8 @@ chart_path() {
 # intraPlanePairs entry has none and zone-policy defaults it to sidecar). Then the derived values of
 # the observability releases: the pinned images of scripts/tools/pins.env, and what follows from the
 # zone file beyond a single fact (the collectors' exporter, the entry's listeners per zone, the
-# silent-zone rules per zone, the volumes). Paths travel as arguments, never inside the source.
+# silent-zone rules per zone, the volumes). A source written !<YAML>
+# is that literal value, not a zone fact. Paths travel as arguments, never inside the source.
 # "admission": the zone file over Gatekeeper's values and pins, with the switches of stage
 # $ADMISSION_STAGE (default 4, everything).
 # Then the derived values of the observability releases: the pinned images of
@@ -673,7 +835,10 @@ def put(target, v):
     node[keys[-1]] = v
 missing = []
 for pair in filter(None, facts.split(",")):
-    target, source = pair.split("=")
+    target, source = pair.split("=", 1)
+    if source.startswith("!"):
+        put(target, yaml.safe_load(source[1:]))
+        continue
     if "+" in source:
         lists = [(key, fact(doc, key)) for key in source.split("+")]
         absent = [key for key, v in lists if not isinstance(v, list)]
@@ -792,6 +957,7 @@ PY
 # (global.proxy.image, and global.proxy.statusPort, from the pinned Istio chart's defaults when
 # istiod.yaml leaves it unset), or the policy refuses every injected plane pod. Refused here, before
 # anything is rendered or installed, so a mismatch never reaches a cluster; CI runs it with render.
+# Sidecar path only: the ambient path injects no proxy and renders no admission policy.
 mesh_coupling() {
   python3 - "$REPO/deployment/helm/zone-policy/values.yaml" "$VALUES_DIR/istiod.yaml" \
     "$(chart_path istiod)/values.yaml" <<'PY' || exit 1
@@ -903,11 +1069,12 @@ render() {
   local want=("$@") step release ns chart values facts extra path out flags
   zone_file
   MESH_SCOPE=$(admission_only ${want[@]+"${want[@]}"})
-  zone_checks
+  zone_mesh "$MESH_SCOPE"
   known_releases ${want[@]+"${want[@]}"}
   telemetry_facts ${want[@]+"${want[@]}"}
-  # The coupling of zone-policy to istiod is checked whenever either of them is rendered.
-  if [ "$ROLE" = participant ] && { [ ${#want[@]} -eq 0 ] || [[ " ${want[*]} " == *" istiod "* ]] || [[ " ${want[*]} " == *" zone-policy "* ]]; }; then
+  say "Mesh path: $(path_label)"
+  # The coupling of zone-policy to istiod is checked whenever either of them is rendered (sidecar).
+  if [ "$MESH_PATH" = sidecar ] && { [ ${#want[@]} -eq 0 ] || [[ " ${want[*]} " == *" istiod "* ]] || [[ " ${want[*]} " == *" zone-policy "* ]]; }; then
     mesh_coupling
   fi
   [ -n "${RENDER_DIR:-}" ] && mkdir -p "$RENDER_DIR"
@@ -938,17 +1105,19 @@ render() {
 
 kctx() { kubectl --context "$KUBE_CONTEXT" "$@"; }
 
-# plane namespaces of the zone: the two fixed planes and planes.extra, from the zone document
+# namespaces of the zone, from the zone document: the two fixed planes and planes.extra (not on the
+# demonstrator cluster without a mesh), and on the demonstrator cluster the backends' namespace
 zone_namespaces() {
-  zone_py "$ROLE" <<'PY'
+  zone_py "$ROLE" "$MESH_PATH" <<'PY'
 doc = zone_doc()
-if ARGS[0] == "demonstrator":
-    print(fact(doc, "observabilityBackends.namespace"))
-else:
+names = []
+if ARGS[0] != "demonstrator" or ARGS[1] != "none":
     planes = doc.get("planes") or {}
     names = [planes["management"]["namespace"], planes["data"]["namespace"]]
     names += [e["name"] for e in planes.get("extra") or []]
-    print(" ".join(names))
+if ARGS[0] == "demonstrator":
+    names.append(fact(doc, "observabilityBackends.namespace"))
+print(" ".join(names))
 PY
 }
 
@@ -1185,7 +1354,7 @@ install() {
   local want=("$@")
   zone_file
   MESH_SCOPE=$(admission_only ${want[@]+"${want[@]}"})
-  zone_checks
+  zone_mesh "$MESH_SCOPE"
   known_releases ${want[@]+"${want[@]}"}
   telemetry_facts ${want[@]+"${want[@]}"}
   preflight
@@ -1198,8 +1367,9 @@ install() {
     fi
   fi
   # An enforced data plane needs the allow-list in the constraint too: where Argo CD keeps the policy,
-  # the zone file reaches only the provider, so the live constraint is checked before release ztd.
-  if [ "$ROLE" = participant ] && wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
+  # the zone file reaches only the provider, so the live constraint is checked before release ztd
+  # (every path but the demonstrator without a mesh, whose umbrella renders no data plane).
+  if [ "$MESH_PATH" != none ] && wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
   # Every release is checked to render, with its zone facts, before the first one is installed; the
   # verdict of the pairs coupling is kept in the log.
   render ${want[@]+"${want[@]}"} >"$work/render.log"
@@ -1257,6 +1427,7 @@ install() {
 # stops the step: only the umbrella creates namespaces.
 telemetry_client_certs() {
   zone_file
+  zone_mesh
   [ "$ROLE" = demonstrator ] || die "telemetry-client-certs runs with the demonstrator cluster's zone file (zone.role demonstrator)"
   [ -n "${TELEMETRY_ZONES:-}" ] || die "telemetry-client-certs: TELEMETRY_ZONES is empty (<zone>=<context>[,...])"
   local backends known pair zone ctx dir ns mgmt=${TELEMETRY_ZONE_MGMT_NAMESPACE:-ztd-mgmt}
@@ -1299,7 +1470,11 @@ PY
 
 uninstall() {
   zone_file
+  # The same refusals as plan, render and install: a zone file whose mesh settings this installer
+  # does not take selects no release list to remove.
+  zone_mesh
   preflight
+  say "Mesh path: $(path_label)"
   local i step release ns rest line
   for (( i=${#STEPS[@]}-1; i>=0; i-- )); do
     IFS='|' read -r release ns rest <<<"${STEPS[$i]}"

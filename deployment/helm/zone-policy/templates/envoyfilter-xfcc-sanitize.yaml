@@ -8,7 +8,10 @@ the proxy rule (validatingadmissionpolicy-proxy-spire-socket.yaml) refuses proxy
 any PROXY_CONFIG but {}, and meshConfig.defaultConfig.proxyHeaders would be written into every pod's
 PROXY_CONFIG by the injector. scripts/verify-mesh-identity/verify.sh sends a forged header and checks
 that the receiver sees only the caller's own identity.
+Sidecar mode only (spire.enabled): in ambient mode (ADR-0018) no sidecar runs, ztunnel adds no XFCC,
+and the patch would match no listener.
 */ -}}
+{{- if .Values.spire.enabled }}
 apiVersion: networking.istio.io/v1alpha3
 kind: EnvoyFilter
 metadata:
@@ -33,3 +36,4 @@ spec:
             forward_client_cert_details: SANITIZE_SET
             set_current_client_cert_details:
               uri: true
+{{- end }}
