@@ -28,6 +28,7 @@ of each panel, with its source, state, time, reason and available event metadata
 | `FACIS_IF01_GUARD_RUN_ID` | Exact `guard-` prefixed run ID from the running producer |
 | `FACIS_IF01_POLICY_RUN_ID` | Exact `policy-` prefixed run ID from the running producer |
 | `FACIS_IF01_CA_FILE` | Path to the bridge CA bundle. Leave unset only if standard Node.js trust already verifies the bridge. |
+| `FACIS_IF01_PARTICIPANT_RUN_ID` | Optional. Exact `participant-a-` or `participant-b-` prefixed run ID from the running Participant. Its view also lists the run's last 50 events, replayed from sequence zero, with the phase (registration, status, request). A malformed value disables the feed. |
 
 Every enabled feed requires both IDs in all scenario modes. A missing, swapped
 or malformed pair disables the feed and produces one startup warning identifying

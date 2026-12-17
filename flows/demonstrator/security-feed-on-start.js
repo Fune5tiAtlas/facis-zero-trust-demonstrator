@@ -12,6 +12,10 @@ const MAX_FRAME = 72 * 1024;
 const CLOCK_SKEW_MS = 2_000;
 const IDLE_MS = 30_000;
 const REQUEST_MS = 8_000;
+// A configured Participant run keeps its last events, replayed from sequence zero, so its
+// registration, request and status steps stay visible. Only its own phase labels are shown.
+const HISTORY = 50;
+const PHASES = ['registration','status','request'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const shape = (value, required, optional = []) => object(value) &&
   required.every(key => Object.hasOwn(value, key)) &&
@@ -73,7 +77,7 @@ function event(value, run) {
 
 // The producer log IDs are independent of the UI journey. The same two
 // configured IDs bound the number of open streams in every scenario mode.
-function readConfig(base, freshness, guardRun, policyRun, caPath) {
+function readConfig(base, freshness, guardRun, policyRun, caPath, participantRun) {
   function invalid(problem) {
     if (typeof node !== 'undefined') node.warn('IF-01 disabled: ' + problem);
     return null;
@@ -82,6 +86,9 @@ function readConfig(base, freshness, guardRun, policyRun, caPath) {
   if (!matches(guardRun,/^guard-[A-Za-z0-9._-]+$/) || !matches(policyRun,/^policy-[A-Za-z0-9._-]+$/) ||
       !matches(guardRun,RUN_ID) || !matches(policyRun,RUN_ID)) {
     return invalid('check FACIS_IF01_GUARD_RUN_ID and FACIS_IF01_POLICY_RUN_ID against the producer logs');
+  }
+  if (participantRun && !matches(participantRun,/^participant-[ab]-[0-9a-f]{24}$/)) {
+    return invalid('check FACIS_IF01_PARTICIPANT_RUN_ID against the producer log');
   }
   if (freshness === undefined || freshness === null || freshness === '') freshness = '300000';
   const stale = Number(freshness);
@@ -95,7 +102,8 @@ function readConfig(base, freshness, guardRun, policyRun, caPath) {
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     return invalid('check FACIS_IF01_BASE_URL');
   }
-  const config = {base:url.origin + url.pathname.replace(/\/+$/, ''),stale,runs:Object.freeze([guardRun,policyRun])};
+  const config = {base:url.origin + url.pathname.replace(/\/+$/, ''),stale,runs:Object.freeze(participantRun ? [guardRun,policyRun,participantRun] : [guardRun,policyRun]),
+    historyRun:participantRun || null};
   if (caPath) {
     // Load once at startup. Never alter the trust roots of the shared process.
     try {
@@ -134,6 +142,13 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
     if (!suspect) entry.latest.set(key,observed);
     entry.panels.set(key,{...panel,suspect});
   }
+  function remember(entry, value) {
+    const {state,reason_code,detail} = value.payload;
+    entry.history.push({seq:value.seq,ts:value.ts,source:value.source,kind:value.kind,state,reason_code,
+      correlation_id:value.correlation_id,detail:PHASES.includes(detail) ? detail : undefined});
+    if (entry.history.length > HISTORY) entry.history.shift();
+    entry.replayed = value.seq;
+  }
   function reap() {
     for (const [run,entry] of runs) {
       if (now() - entry.used >= IDLE_MS) { cancel(entry); runs.delete(run); }
@@ -146,7 +161,8 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
     const active = () => !stopped && entry.serial === serial;
     const failed = code => { if (active()) suspend(entry, code || 'VIS-DISCONNECTED'); };
     const snapshotMode = mode === 'snapshot';
-    const query = '?run_id=' + encodeURIComponent(entry.run) + (snapshotMode ? '' : '&from_seq=' + (entry.cursor + 1));
+    const from = entry.history ? Math.min(entry.replayed, entry.cursor) + 1 : entry.cursor + 1;
+    const query = '?run_id=' + encodeURIComponent(entry.run) + (snapshotMode ? '' : '&from_seq=' + from);
     const mime = snapshotMode ? 'application/json' : 'text/event-stream';
     entry.deadline = setTimeout(failed,REQUEST_MS);
     try {
@@ -200,6 +216,8 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
                 let value;
                 try { value = event(JSON.parse(data),entry.run); } catch {}
                 if (!value || id !== String(value.seq)) return failed('FEED_INVALID_DATA');
+                const replay = entry.history && value.seq === entry.replayed + 1 && value.seq <= entry.cursor;
+                if (replay) remember(entry,value);
                 if (value.seq > entry.cursor) {
                   if (value.kind === 'gap' || value.seq !== entry.cursor + 1) {
                     entry.floor = value.seq;
@@ -211,6 +229,7 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
                   const {state,reason_code} = value.payload;
                   observe(entry,value.source,{state,reason_code,ts:value.ts,kind:value.kind,
                     seq:value.seq,correlation_id:value.correlation_id},entry.lastProgress);
+                  if (entry.history) remember(entry,value);
                 }
               }
               id = data = undefined;
@@ -265,7 +284,7 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
       let entry = runs.get(run);
       if (!entry) {
         entry = {run,used:time,serial:0,cursor:-1,floor:0,panels:new Map(),latest:new Map(),
-          connected:false,code:'FEED_CONNECTING'};
+          connected:false,code:'FEED_CONNECTING',...(run === config.historyRun ? {history:[],replayed:-1} : {})};
         runs.set(run,entry);
         open(entry,'snapshot');
       } else {
@@ -286,7 +305,7 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
       }));
       return {available:true,source:'IF-01',version:2,run_id:run,connected:entry.connected,
         snapshot_seq:entry.snapshotSeq,last_seq:entry.cursor < 0 ? undefined : entry.cursor,
-        reasonCode:entry.code,panels};
+        reasonCode:entry.code,panels,...(entry.history ? {history:entry.history.map(e => ({...e}))} : {})};
     },
     stop() {
       stopped = true;
@@ -300,5 +319,5 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
 context._facisSecurityFeed = createSecurityFeed(readConfig(
   env.get('FACIS_IF01_BASE_URL'), env.get('FACIS_IF01_STALE_MS'),
   env.get('FACIS_IF01_GUARD_RUN_ID'), env.get('FACIS_IF01_POLICY_RUN_ID'),
-  env.get('FACIS_IF01_CA_FILE')
+  env.get('FACIS_IF01_CA_FILE'), env.get('FACIS_IF01_PARTICIPANT_RUN_ID')
 ));

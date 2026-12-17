@@ -76,7 +76,7 @@ async function setup(t, respond, configOverride = {}) {
   // a loopback HTTP server to exercise streaming bytes without credentials.
   context._facisSecurityFeed.stop();
   context._facisSecurityFeed = api.createSecurityFeed(api.readConfig(cfg.FACIS_IF01_BASE_URL,cfg.FACIS_IF01_STALE_MS,
-    cfg.FACIS_IF01_GUARD_RUN_ID,cfg.FACIS_IF01_POLICY_RUN_ID),{
+    cfg.FACIS_IF01_GUARD_RUN_ID,cfg.FACIS_IF01_POLICY_RUN_ID,undefined,cfg.FACIS_IF01_PARTICIPANT_RUN_ID),{
     now:()=>clock,request:(url,opts,cb)=>{
       const target = new URL(url);
       assert.equal(target.origin,'https://feed.example.test');
@@ -448,4 +448,44 @@ test('unlisted IDs cannot occupy feed slots in fixture mode',async t=>{
   assert.deepEqual(f.calls,[]);
   await until(()=>f.status(guardRun).connected && f.status(policyRun).connected);
   assert.equal(f.calls.length,4);
+});
+
+test('a configured Participant run replays its retained events into a bounded history', async t => {
+  const prun = 'participant-b-0123456789abcdef01234567';
+  const step = (seq,state,detail,correlation = prun) => ({version:2,run_id:prun,seq,ts:at,source:'participant-b',
+    kind:'step',correlation_id:correlation,payload:{state,reason_code:'APP-'+state.toUpperCase().replace(/_/g,'-'),detail}});
+  let live;
+  const f = await setup(t,(url,res)=>{
+    const chosen = url.searchParams.get('run_id');
+    if (url.pathname.endsWith('/snapshot')) return reply(res,chosen === prun ?
+      {version:2,run_id:prun,as_of_seq:1,panels:{'participant-b':{state:'registered',ts:at}}} : demo);
+    live = stream(res);
+    if (chosen === prun) res.write(sse(step(0,'registering','registration'))+sse(step(1,'registered','registration')));
+  },{FACIS_IF01_PARTICIPANT_RUN_ID:prun});
+  assert.deepEqual(f.get(null).choices,[guardRun,run,prun]);
+  await until(()=>f.get(prun).history?.length===2);
+  assert.deepEqual(f.calls.slice(0,2),[{path:'/bridge/v2/snapshot',run:prun,from:null},{path:'/bridge/v2/events',run:prun,from:'0'}]);
+  // Replayed events fill the history only; the snapshot panel stays as it was.
+  assert.equal(f.get(prun).panels['participant-b'].state,'registered');
+  assert.equal(f.get(prun).panels['participant-b'].seq,undefined);
+  live.write(sse(step(2,'ready','status'))+sse(step(3,'success','request','req-1'))+sse(step(4,'unavailable','free text')));
+  await until(()=>f.get(prun).history.length===5);
+  const view = f.get(prun);
+  assert.deepEqual(view.history.map(e=>[e.seq,e.detail,e.state,e.correlation_id]),[
+    [0,'registration','registering',prun],[1,'registration','registered',prun],[2,'status','ready',prun],
+    [3,'request','success','req-1'],[4,undefined,'unavailable',prun]]);
+  assert.equal(view.history[3].reason_code,'APP-SUCCESS');
+  assert.equal(view.history[3].source,'participant-b');
+  assert.equal(view.panels['participant-b'].seq,4);
+  for (let seq=5;seq<70;seq++) live.write(sse(step(seq,'ready','status')));
+  await until(()=>f.get(prun).history.at(-1)?.seq===69);
+  assert.equal(f.get(prun).history.length,50);
+  assert.equal(f.get(prun).history[0].seq,20);
+  // The Guard and Policy runs keep their snapshot cursor and carry no history.
+  await until(()=>f.get(run).connected);
+  assert.equal(f.calls.find(c=>c.run===run && c.path.endsWith('/events')).from,'7');
+  assert.equal(Object.hasOwn(f.get(run),'history'),false);
+  for (const bad of ['participant-c-0123456789abcdef01234567','participant-b-xyz','guard-b-0123456789abcdef01234567'])
+    assert.equal(schema.readConfig('https://feed.invalid','',guardRun,policyRun,undefined,bad),null);
+  assert.deepEqual(schema.readConfig('https://feed.invalid','',guardRun,policyRun).runs,[guardRun,policyRun]);
 });
