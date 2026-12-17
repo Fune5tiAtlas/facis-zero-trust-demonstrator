@@ -1,13 +1,19 @@
 # ZT-80 Zero Trust Configuration: local run, 17–18 December 2026
 
-STATUS
+Result: **passed**. Each of the five classes was changed and then reverted through a reviewed pull
+request, from the UI command endpoint, on disposable local services. Every forward change reached
+`verified` and every revert `rolled-back` on a read-back from the running services; the observed value
+after each change differed from the baseline and the value after each revert equalled it. Observer
+writes and an invalid value of every class were refused with machine-readable codes before any PR.
+`run-a/verdict.txt` and `run-b/verdict.txt`, cross-checked against GitHub and the receipts in
+`run-*/evidence-check.txt` (35 PASS, 0 FAIL).
 
 | | |
 | --- | --- |
 | Requirement | The Zero Trust setup can be configured, including protected resources, participant backends, mock replacement, attestation procedures and DNS records |
-| Branch | `claude/zt80-2026-12-17` on the team fork, code at `CODE_SHA` (base `merge/candidate-9dec` `10ce241d`, with the ZT-45 publisher branch merged in) |
+| Branch | `claude/zt80-2026-12-17` on the team fork, code at `afcd6ed5` (base `merge/candidate-9dec` `10ce241d`, with the ZT-45 publisher branch merged in) |
 | Config branch | `config/zt80-local` on `Fune5tiAtlas/facis-zero-trust-demonstrator`, created at `10ce241d` plus `91e8ce83` (declares the five baselines); one PR head per change, `config/zt80/<change_id>` |
-| Run | RUN_TIMES |
+| Run | 17 December 2026 21:09Z to 21:51Z (22:09 to 22:51 CET): run A 21:09 to 21:31Z (refusals, protected resource), run B 21:32 to 21:51Z (refusals again, the other four classes) |
 | Services | host processes on 127.0.0.1 built from this tree, plus one CoreDNS 1.12.1 container (Docker context `desktop-linux`) |
 | Approvers | only `lfortes-dev`, `rgomes-ui`, `blopes-atals` count (`APPROVERS`); the PR author is the publisher account `Fune5tiAtlas` |
 
@@ -43,7 +49,40 @@ GITHUB_TOKEN=<fork writer> APPROVERS=lfortes-dev,rgomes-ui,blopes-atals LOCAL_RU
 
 ## Observed
 
-RESULTS
+Actor: a fixture operator `zt80-operator` (and observer `zt80-observer`) using the UI command
+endpoint (`POST /ztd/api/journey` through `UIAuth`), operated by the agent that ran the proof. Every
+PR below was approved on its head commit by `lfortes-dev` before the merge, and merged and deployed
+by the reconciler under `APPROVERS=lfortes-dev,rgomes-ui,blopes-atals` (recorded from the running UI
+host's environment; `evidence-check.txt` asserts no decision from anyone outside that list, and the
+PR author `Fune5tiAtlas` never counts).
+
+| Class | Baseline | Change: PR, receipt (= merge commit), observed | Revert: PR, receipt, observed |
+| --- | --- | --- | --- |
+| Protected resource | `resource-a` | #12, `cd12af0c`, `resource-b` (IF-01 source `protected-resource-b`, report `FACIS-SAMPLE-REPORT-ALT-001`) | #14, `4c61773c`, `resource-a` |
+| Participant backend | `participant-a` | #18, `61f22843`, `participant-b` (IF-01 source `participant-b`, on the selected Resource) | #19, `20158207`, `participant-a` |
+| Mock replacement | `mock` | #20, `affb5c71`, `real` (Resource A logged `cloud-api`, report `CLOUD-PULL-REQUESTS`, answered by the local stand-in) | #21, `843444e8`, `mock` (`sample`, `FACIS-SAMPLE-REPORT-001`) |
+| Attestation procedure | `mutual` | #22, `0cfe574f`, `server-side` (zone B saw `success`, zone A `not_attested`) | #23, `c07ab74b`, `mutual` (both `success`) |
+| DNS record | `https://trust-a.zt80.test/lists/zone-a.json` | #25, `da113d69`, `https://trust-b…` from the resolver, equal to the authoritative `aa` answer | #26, `354b0fae`, `https://trust-a…` |
+
+Refused, no PR opened (both runs): observer `config-submit` of each class and observer `config-revert`
+→ 403 `CFG-NOT-AUTHORISED`; an invalid value of each class (`{"endpoint":"http://127.0.0.1:9"}`,
+`{"backend":"participant-c"}`, `{"adapter":"remote"}`, `{"mode":"none"}`, an `http:` URI) → 400
+`CFG-SCHEMA-INVALID`; a real participant backend → 400 `CFG-REAL-API-UNAVAILABLE`. In the UI
+(`ui/`): an invalid DNS URI → `CFG-SCHEMA-INVALID`; the observer's controls are disabled and status is
+read-only; a second submission while a change is pending → 409 `SCENARIO_CONFLICT`. While each PR was
+unapproved it stayed open and the running value was unchanged.
+
+### Interruption in run A
+
+PR #14 (the protected-resource revert) was approved and merged, but the reconciler refused to deploy
+it (`refused-ineligible-merge` in `run-a/reconciler.jsonl`). It counted the PR's own `closed` event,
+which GitHub stamped in the same second as the merge, as a close before the merge, a defect inherited
+from the ZT-45 reconciler. Run A then recorded four FAIL lines: the revert stayed `merged` without a
+receipt, and the next class got 409 `SCENARIO_CONFLICT` because the pending revert held the lock. Fix
+`6cd256c8`: only a close strictly before the merge counts as a rejection. The same reconciler then
+deployed PR #14 at its merge commit, the change reached `rolled-back` and the Resource observed
+`resource-a` again (the last rows of `run-a/`). Run B continued with the four remaining classes, with
+no failures.
 
 ## Files
 
@@ -56,6 +95,9 @@ RESULTS
 | `reconciler.jsonl` | the reconciler's merges, deployments and receipts |
 | `journey-before-after-revert.tsv` | the observed value of each class at baseline, in review, after the change and after the revert |
 | `observations.jsonl` | the raw read-backs: IF-01 events, request logs, attested-channel verdicts, DNS answers |
+| `evidence-check.txt` (per run) | `check-evidence.mjs`: per settled step, the review on the merged head, merge = receipt, progress, and the before/after/revert observations |
+| `receipts.json` | the reconciler's deployment receipts by change ID |
+| `zone-file-final.txt` | the test zone after the DNS revert |
 | `ui/` | browser captures of the operator and observer UI against the boundary host |
 
 ## Limits
@@ -76,5 +118,10 @@ RESULTS
   journal, deploys only the newest merge (the workflow allows one change at a time), and a deployment a
   service refuses leaves a merged change without a receipt.
 - The scenario hooks are reduced to the publication lock (no scenario runtime locally).
+- Code: the UI host process was started at `9365f322`; the reconciler and the proof's observations ran
+  from the working tree, which reached `20d160f0` (participant observation checks the selected
+  Resource) before run B and `6cd256c8` (reconciler fix) before the PR #14 recovery. The host's own
+  read-back for the participant backend therefore lacked the selected-Resource check; the proof's
+  independent observation and `evidence-check.txt` include it.
 - PRs #10 and #11 were opened by two earlier starts of this proof and closed unreviewed after review
   findings; they were never merged or deployed.
