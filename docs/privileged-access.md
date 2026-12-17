@@ -80,7 +80,9 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
   `cluster-admin`, and returns a token for it. Calling it again under the same grant returns a new
   token for the same ServiceAccount. The response carries the token; the audit line does not.
 - **End.** Every 5 s the runner deletes the binding and the ServiceAccount of each grant that has
-  ended or is on the revocation list. It also deletes them when it cannot read the grant's state. Deleting
+  ended or is on the revocation list. Each labelled object is checked on its own, so a binding whose
+  ServiceAccount is already gone is still found. An existing object of the grant's name that the
+  runner did not make for this grant refuses the issue. It also deletes them when it cannot read the grant's state. Deleting
   the ServiceAccount makes the API server reject every token issued for it. Kubernetes issues no token
   shorter than 10 minutes, so each token's own expiry is the grant's end or 10 minutes from issue,
   whichever is later. While the runner is stopped, a grant shorter than that keeps working until the
@@ -99,9 +101,12 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
   It is the infrastructure root of trust, not a standing entitlement of a person, and anyone who can
   reach it already controls the node. User administration in Keycloak continues through `user-admin`
   grants. No other Keycloak administration is possible.
-- **Re-import or other Keycloak administration.** Use a `cluster-admin` grant to run
-  `kc.sh bootstrap-admin user` in the Keycloak pod (temporary admin), run the import, and close again
-  with the script. The grant bounds the session; the temporary admin is disabled by the closing.
+- **Re-import or other Keycloak administration.** Under a `cluster-admin` grant, scale Keycloak to
+  zero, run `kc.sh bootstrap-admin user` against its database (Keycloak's documented recovery; it
+  needs every node stopped), start Keycloak again, run the import, and run the closing again. The
+  grant bounds the cluster session. The temporary administrator lasts until that closing runs. The
+  closing disables the username it is given, so when the chart's `admin.usernameKey` takes the import's
+  username from a Secret, that username must be the bootstrap administrator's.
 - **Break-glass.** Recovery without the runner uses `super-admin.conf` from the node: recreate the binding
   (`kubectl create clusterrolebinding kubeadm:cluster-admins --clusterrole cluster-admin --group
   kubeadm:cluster-admins`) and close again when done.
@@ -110,6 +115,15 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
   closed by this change.
 
 ## What it does not cover
+
+- what a cluster administrator does with the credential during the grant. For example, a binding they
+  create for another identity stays after the grant ends. The grant bounds the credential, not its
+  effects. Those actions are recorded in the API server's audit, not reverted;
+- the runner itself: its ServiceAccount holds `bind` on `cluster-admin` without a grant, and a reader of
+  either copy of its Keycloak client secret holds its user-management rights. After the closing,
+  reading either takes a `cluster-admin` grant;
+- a stopped runner: no sweep runs, so a grant shorter than 10 minutes keeps its token until the token
+  expires;
 
 These keep privileges outside the runner, and are not time-bound by it:
 
