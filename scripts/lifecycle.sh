@@ -232,6 +232,24 @@ sys.exit(not (record["component"] == sys.argv[3] and zone["zone"] == record["zon
 PY
 }
 
+# record_identity: the identity the record publishes under is the one the peers look up, the URI of the
+# certificate the endpoint presents to them, read from the Secret its rendering names (annotation
+# ztd.facis.io/identity-secret). Published under another, the measurement is in TRAIN and no peer finds it.
+record_identity() {
+  local secret uris identity
+  command -v openssl >/dev/null || fail systemError "openssl is needed to read the endpoint's certificate; nothing was created"
+  secret="$(sed -nE 's#^[[:space:]]+"?ztd\.facis\.io/identity-secret"?:[[:space:]]*"?([a-z0-9.-]+)"?[[:space:]]*$#\1#p' "$work/rendered.yaml" | sort -u)"
+  [[ "$secret" =~ ^[a-z0-9.-]+$ ]] \
+    || fail publishRefused "the chart names no single Secret of the certificate its pods present (ztd.facis.io/identity-secret), so the record's identity cannot be held to it; nothing was created"
+  uris="$(kubectl get secret "$secret" --namespace "$namespace" -o jsonpath='{.data.tls\.crt}' 2>"$work/identity.err" | base64 -d 2>/dev/null \
+    | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *URI://p')" || true
+  [ -n "$uris" ] \
+    || fail publishRefused "the endpoint's certificate $namespace/$secret could not be read, or carries no URI identity, so the record's identity cannot be held to it$(sed 's/^/: /' "$work/identity.err" | mask | head -1); nothing was created"
+  identity="$(jq -r '.serviceTypeIdentifier // empty' "$record" 2>/dev/null)" || true
+  [ "$uris" = "$identity" ] \
+    || fail publishRefused "the measurement record publishes under \"$identity\", and the endpoint's certificate $namespace/$secret carries \"${uris//$'\n'/ }\", the identity its peers look up: they would not find the measurement; nothing was created"
+}
+
 [ -z "$publish_record" ] || [ -z "$verify_record" ] \
   || fail publishRefused "LIFECYCLE_PUBLISH_RECORD and LIFECYCLE_VERIFY_RECORD are both set: this run either publishes the measurement or proves another writer's publication; nothing was created"
 train_step=publish
@@ -268,6 +286,7 @@ if grep -qE "$annotation" "$work/chart.yaml"; then
   fi
   record_matches "$component" \
     || fail publishRefused "the measurement record is not of the component, the zone and the configuration this release renders: its measurement is another one than theirs; nothing was created"
+  record_identity
 elif [ "$action" = prove ] && [ -z "$record" ]; then
   fail publicationRequired "there is nothing to prove: the chart is no attested endpoint and no measurement record is named"
 fi

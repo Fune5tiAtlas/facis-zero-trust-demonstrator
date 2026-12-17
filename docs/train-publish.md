@@ -88,13 +88,15 @@ Neither: `publicationRequired`. Both, or a record that is not of what is about t
 The record is held to the chart's own rendering: its component is the one the annotation names, its image
 the only one the rendering holds, and its zone and measurement those of the attestation configuration the
 release carries (`zone.json`), computed again from it, so an earlier image's or configuration's record
-does not pass for the new one. All of it is decided before Helm changes anything.
+does not pass for the new one. The record is held to the identity the peers look up as well: the rendering
+names the Secret of the certificate its pods present (annotation `ztd.facis.io/identity-secret`), the step
+reads that certificate from the cluster, and a record whose `serviceTypeIdentifier` is not its URI is
+refused, since a measurement published under another identity is one no peer finds. A certificate that cannot be
+read is refused too. All of it is decided before TRAIN is asked and before Helm changes anything, whoever runs
+the step: the zone installer, the ORCE node or a person.
 
 `lifecycle.sh prove` runs this gate and the publication alone, and changes nothing on the cluster. The
-zone installer runs it before the first release of a run that installs the gateway. In that run the record is
-also held to the identity the peers look up: the installer reads the certificate the gateway presents
-(`tlsSecret`) from the zone, and a record whose `serviceTypeIdentifier` is not its URI is refused, since a
-measurement published under another identity is one no peer finds.
+zone installer runs it before the first release of a run that installs the gateway.
 
 ### The attester goes in with the gateway, not before it
 
@@ -115,14 +117,15 @@ becoming ready for instance, is undone: Helm puts the gateway back, and the inst
 objects of the material and the two releases of the attester, which start new pods; interrupting the run there
 (Ctrl-C) does the same. A step can also fail with the new gateway already in service, the old measurement not
 proven pruned from TRAIN for instance: the installer asks the zone which version is in service, and then
-leaves the attester on that version's material. Where the attester has a release that is not `deployed`, so that
-there would be nothing to go back to, the run is refused before anything is written. Between steps 3 and 4,
+leaves the attester on that version's material. What could not be put back is refused before anything is
+written: an attester with a release that is not `deployed`, with one of its two releases only, or running on
+objects of other names than the zone file's. Between steps 3 and 4,
 and until it is undone, the gateway in service presents the new measurement, which is in TRAIN by then
 beside its own; a peer whose cached answer is older than the publication refuses it for up to 300 s, as it
 does any new version ([TRAIN resolution](train-resolve.md)). The installer says which of the two happened,
 and says so too when the attester could not be put back. Material alone (`install ztd-estserver ztd-cmcd`,
 or `attestation-material`) is refused where a gateway is in service with another configuration than the
-material's.
+material's, or with a metadata CA that is not the one the material is signed under.
 
 ### The gateway asks for itself
 
@@ -130,7 +133,7 @@ The gate is in the deployment, and a pod can be started without it. So the gatew
 check on (`train.enabled`), each role, at every start, looks up its own measurement, the one its startup check
 has just verified, under the identity of its own certificate, through the zone's resolver and with the same
 rules it applies to a peer (`internal/connectorgateway`, `CheckOwn`; a certificate with a URI is looked up in the
-list of that URI's own trust domain, since `train.pointers` is for peers without one). The check needs the startup check's
+list of that URI's own trust domain, where a peer looks unless it sets `train.pointers`). The check needs the startup check's
 evidence, so a configuration with `train` and no `attestation` is refused. While TRAIN does not hold it there, or gives
 no answer within `attestation.timeoutSeconds`, the role records `refused` with `own_measurement_refused` and the
 reason code, exits and serves nothing. That holds for a release made with Helm directly, for a chart without
@@ -142,8 +145,11 @@ peers would refuse it.
 What is not covered:
 
 - an image of the gateway built before this check: it ignores it. The images the two zone files pin today are such
-  images, so in the zones the check starts with the next image they pin; until then the gate and the
-  installer's comparison with the certificate are what holds there;
+  images, so in the zones the check starts with the next image they pin; until then the gate, with its
+  comparison with the certificate, is what holds there;
+- a peer that sets `train.pointers` looks every identity up in the lists it names, which the gateway does not
+  know; the zones set none;
+- a script that deploys the chart with Helm directly, past the gate, with such an older image;
 - a gateway with the TRAIN check off asks neither for its peers nor for itself;
 - a run of the installer stopped by force (the machine off, `kill -9`) between steps 3 and 4: the attester
   stays on the new material. Run the same install again.

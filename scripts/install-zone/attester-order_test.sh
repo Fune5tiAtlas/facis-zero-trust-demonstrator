@@ -9,8 +9,11 @@
 #   - the gateway's step failing once the gateway is deployed (what it deployed could not be read): the
 #     attester stays on the material of the version now in service, and the run says so;
 #   - the run interrupted in the gateway's step: the attester goes back all the same;
+#   - the gateway and the material of a new metadata CA, the configuration the same, and the gateway going back:
+#     the attester goes back with it;
 #   - the same without an attester before: nothing to put back, and said;
-#   - an attester whose last release failed: the run stops before anything is written;
+#   - an attester whose last release failed, one of its two releases alone, or objects under other names than the
+#     zone file's: what could not be put back stops the run before anything is written;
 #   - every step going well: the order (TRAIN, dry-run, material, server, attester, gateway), each once;
 #   - a record that publishes under another identity than the gateway's certificate, and a certificate that
 #     cannot be read: refused before TRAIN is asked, nothing written;
@@ -63,7 +66,6 @@ case "${words[0]:-} ${words[1]:-}" in
     [ -f "$STATE/${words[1]}-${words[2]}" ] || { echo "Error from server (NotFound): ${words[1]}s \"${words[2]}\" not found" >&2; exit 1; }
     case ${format:-} in
       json) cat "$STATE/${words[1]}-${words[2]}" ;;
-      jsonpath=*zone*) jq -j '.data["zone.json"]' "$STATE/${words[1]}-${words[2]}" ;;
       jsonpath=*tls*) jq -j '.data["tls.crt"]' "$STATE/${words[1]}-${words[2]}" ;;
     esac ;;
   "apply "*)
@@ -88,7 +90,8 @@ args=("$@")
 [ "${1:-}" != --kube-context ] || shift 2
 revision() { cat "$STATE/release-$1" 2>/dev/null || echo 0; }
 case ${1:-} in
-  list) for f in "$STATE"/release-*; do [ -e "$f" ] && n=${f##*/release-} && jq -cn --arg n "$n" --arg r "$(cat "$f")" --arg s "$(cat "$STATE/status-$n" 2>/dev/null || echo deployed)" '{name: $n, revision: $r, status: $s}'; done | jq -s . ;;
+  list) for f in "$STATE"/release-*; do [ -e "$f" ] && n=${f##*/release-} && jq -cn --arg n "$n" --arg r "$(cat "$f")" --arg s "$(cat "$STATE/status-$n" 2>/dev/null || echo deployed)" '{name: $n, revision: $r, status: $s}'; done \
+    | jq -s --arg flags "${args[*]}" 'if ($flags | contains("--deployed")) then . else map(select(.status | startswith("pending"))) end' ;;
   show) # the second question to TRAIN is the second run of scripts/lifecycle.sh over the gateway's chart
     if [[ "$3" == *atls-gateway ]]; then
       echo "ask" >>"$STATE/asks"
@@ -109,7 +112,7 @@ case ${1:-} in
     if [ "$2" = "${STUB_FAIL:-}" ]; then echo $(($(revision "$2") + 2)) >"$STATE/release-$2"; echo "Error: context deadline exceeded"; exit 1; fi
     echo $(($(revision "$2") + 1)) >"$STATE/release-$2"
     if [ "$2" = ztd-atls-gateway ]; then
-      "$KUBECTL" create configmap ztd-atls-gateway-attestation --from-file=zone.json="$NEW_ZONE" --dry-run=client -o json >"$STATE/configmap-ztd-atls-gateway-attestation"
+      "$KUBECTL" create configmap ztd-atls-gateway-attestation --from-file=zone.json="$NEW_ZONE" --from-file=metadata-ca.pem="$NEW_CA" --dry-run=client -o json >"$STATE/configmap-ztd-atls-gateway-attestation"
     fi ;;
   rollback) echo "rollback $2 $3" >>"$STATE/writes"; echo $(($(revision "$2") + 1)) >"$STATE/release-$2" ;;
   status) jq -n --argjson r "$(revision "$2")" '{version: $r}' ;;
@@ -119,7 +122,7 @@ case ${1:-} in
 esac
 SH
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
-export KUBECTL=$real_kubectl NEW_ZONE=$root/deployment/attestation/zone-b.json
+export KUBECTL=$real_kubectl NEW_CA=$work/est.crt NEW_ZONE=$root/deployment/attestation/zone-b.json
 
 # Zone B's file with the gateway, of the image and the configuration its committed record measures.
 record=$root/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json
@@ -215,7 +218,7 @@ check "both releases went back to their revision, and both start new pods, the s
 check "and the run says so" grep -q "the attester is back: $mgmt/$secret" "$work/out"
 
 jq '.validity_days += 1' "$root/deployment/attestation/zone-b.json" >"$work/older.json"
-serving() { object configmap ztd-atls-gateway-attestation --from-file=zone.json="$1" >"$STATE/configmap-ztd-atls-gateway-attestation"; }
+serving() { object configmap ztd-atls-gateway-attestation --from-file=zone.json="$1" --from-file=metadata-ca.pem="${2:-$work/est.crt}" >"$STATE/configmap-ztd-atls-gateway-attestation"; }
 train; zone late; serving "$work/older.json"
 STUB_UNREAD=ztd-atls-gateway run
 check "the gateway deployed, and the step failing after it: the run fails" bash -c "[ $rc != 0 ] && grep -q 'FAILED: release ztd-atls-gateway' '$work/out'"
@@ -232,6 +235,21 @@ run
 check "an attester whose last release failed: refused with its state, before TRAIN is asked, nothing written" \
   bash -c "[ $rc != 0 ] && grep -q 'release ztd-cmcd is failed, not deployed' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
 
+train; zone rotated; serving "$root/deployment/attestation/zone-b.json" "$work/gw.crt"
+STUB_FAIL=ztd-atls-gateway run
+check "material of the same configuration under a new metadata CA, and the gateway going back: the attester goes back too" \
+  bash -c "[ $rc != 0 ] && grep -q 'the attester is back: ' '$work/out' && cmp '$STATE/before' '$STATE/after'"
+
+train; zone partial; rm "$STATE/release-ztd-estserver"
+run
+check "one of the attester's two releases alone: refused, nothing written" \
+  bash -c "[ $rc != 0 ] && grep -q 'ztd-estserver is missing' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
+
+train; zone renamed; mv "$STATE/configmap-$metadata" "$STATE/configmap-older-name"
+run
+check "an attester on an object of another name than the zone file's: refused, nothing written" \
+  bash -c "[ $rc != 0 ] && grep -q 'the configmap $metadata this zone file names for it is not there' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
+
 train; zone first without-attester
 STUB_FAIL=ztd-atls-gateway run
 check "without an attester before: the run fails and says there is nothing to put back" bash -c "[ $rc != 0 ] && grep -q 'had no attester in service before this run' '$work/out'"
@@ -240,11 +258,11 @@ check "and puts nothing back" bash -c "! grep -q '^rollback' '$STATE/writes'"
 train; zone identity
 jq '.serviceTypeIdentifier = "spiffe://elsewhere.example/gateway"' "$record" >"$work/elsewhere.json"
 RECORD=$work/elsewhere.json run
-check "a record under another identity than the certificate's: refused, naming both" bash -c "[ $rc != 0 ] && grep -q 'publishes under \"spiffe://elsewhere.example/gateway\".*carries \"$identity\".*nothing was changed' '$work/out'"
-check "before TRAIN is asked, and nothing was written" bash -c "[ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
+check "a record under another identity than the certificate's: refused, naming both" bash -c "[ $rc != 0 ] && grep -q 'publishes under \"spiffe://elsewhere.example/gateway\".*carries \"$identity\".*stopped before its first release' '$work/out'"
+check "before TRAIN is asked, and nothing was written" bash -c "! grep -q '^TRAIN ' '$work/out' && [ ! -e '$STATE/writes' ]"
 rm "$STATE/secret-gateway-tls"
 run
-check "a certificate that cannot be read: refused, nothing written" bash -c "[ $rc != 0 ] && grep -q \"the gateway's certificate .* could not be read.*nothing was changed\" '$work/out' && [ ! -e '$STATE/writes' ]"
+check "a certificate that cannot be read: refused, nothing written" bash -c "[ $rc != 0 ] && grep -q \"the endpoint's certificate .* could not be read.*stopped before its first release\" '$work/out' && [ ! -e '$STATE/writes' ]"
 
 train; zone broken
 STUB_BROKEN=$metadata run
@@ -258,6 +276,10 @@ python3 -c 'import sys, yaml; z = yaml.safe_load(open(sys.argv[1])); z["atlsGate
 ZONE=$work/no-gateway.yaml run ztd-estserver ztd-cmcd
 check "the same with a zone file that installs no gateway: refused too, nothing written" \
   bash -c "[ $rc != 0 ] && grep -q 'of another configuration than the attested gateway in service' '$work/out' && [ ! -e '$STATE/writes' ]"
+serving "$root/deployment/attestation/zone-b.json" "$work/gw.crt"
+run ztd-estserver ztd-cmcd
+check "of the same configuration, under a CA that gateway does not verify with: refused, nothing written" \
+  bash -c "[ $rc != 0 ] && grep -q 'a CA that gateway does not verify with' '$work/out' && [ ! -e '$STATE/writes' ]"
 run
 check "the same material with the gateway goes in" test "$rc:$(grep -c '^upgrade' "$STATE/writes")" = 0:3
 zone renewed; serving "$root/deployment/attestation/zone-b.json"

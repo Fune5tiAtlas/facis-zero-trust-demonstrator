@@ -51,6 +51,12 @@ revision() {
   releases=$(read_state helm --kubeconfig "$work/kubeconfig-a" list -n ztd-data -o json) || return 1
   jq --arg r "$gateway_release" '([.[] | select(.name == $r) | .revision | tonumber] | first) // 0' <<<"$releases"
 }
+# attester_releases: the revision of each of the attester's two releases; one that is not there is left out.
+attester_releases() {
+  local releases
+  releases=$(read_state helm --kubeconfig "$work/kubeconfig-a" list -n ztd-mgmt -o json) || return 1
+  jq -cS '[.[] | select(.name == "ztd-estserver" or .name == "ztd-cmcd") | {(.name): (.revision | tonumber)}] | add // {}' <<<"$releases"
+}
 # gateway_pods: the pods of both roles that are not going away: role, uid, image digest, ready.
 gateway_pods() {
   local pods
@@ -118,8 +124,8 @@ writer() {
 }
 # state_before, state_after: the release, the pods of both roles, the attester's pods, its material and what it
 # gives, into before_* and after_*.
-state_before() { before_revision=$(revision) before_pods=$(gateway_pods) before_attester=$(attester_pods) before_material=$(material) before_presented=$(presented); }
-state_after() { after_revision=$(revision) after_pods=$(gateway_pods) after_attester=$(attester_pods) after_material=$(material) after_presented=$(presented); }
+state_before() { before_revision=$(revision) before_releases=$(attester_releases) before_pods=$(gateway_pods) before_attester=$(attester_pods) before_material=$(material) before_presented=$(presented); }
+state_after() { after_revision=$(revision) after_releases=$(attester_releases) after_pods=$(gateway_pods) after_attester=$(attester_pods) after_material=$(material) after_presented=$(presented); }
 # readable NAME: what the attester gives was read, before and after: a value of neither version says nothing.
 readable() { [ "$before_presented" != unverified ] && [ "$after_presented" != unverified ] || { fail "$form, $stage, $1: the attester's report could not be read, or is of neither version (${before_presented:0:12}, ${after_presented:0:12})"; return 1; }; }
 # line NAME: one line in publication.jsonl, of the state before and after, rc, message, evidence, outcomes,
@@ -127,12 +133,12 @@ readable() { [ "$before_presented" != unverified ] && [ "$after_presented" != un
 line() {
   jq -cn --arg form "$form" --arg stage "$stage" --arg case "$1" --argjson exit "$rc" --arg message "$message" \
     --argjson evidence "${evidence:-null}" --argjson outcomes "$outcomes" --argjson started "$started" --argjson refused "$refused_starts" \
-    --argjson rb "$before_revision" --argjson ra "$after_revision" \
+    --argjson rb "$before_revision" --argjson ra "$after_revision" --argjson lb "$before_releases" --argjson la "$after_releases" \
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
     --argjson moved "${moved:-null}" --argjson back "$(grep -q 'the attester is back: ' "$out/$form-$stage-$1.txt" 2>/dev/null && echo true || echo false)" \
     --argjson mb "$before_material" --argjson ma "$after_material" --arg vb "$before_presented" --arg va "$after_presented" \
     '{form: $form, stage: $stage, case: $case, exit: $exit, message: $message, train: $evidence, train_outcomes: $outcomes,
-      release_revision: {before: $rb, after: $ra}, pods: {before: $pb, after: $pa}, attester: {before: $ab, after: $aa},
+      release_revision: {before: $rb, after: $ra}, attester_releases: {before: $lb, after: $la}, pods: {before: $pb, after: $pa}, attester: {before: $ab, after: $aa},
       material: {before: $mb, after: $ma}, presented: {before: $vb, after: $va}, started: $started, refused_starts: $refused,
       entry_moved_to: $moved, attester_put_back: $back}' >>"$out/publication.jsonl"
 }
@@ -164,8 +170,8 @@ unchanged() {
   readable "$1" || return 1
   if [ "$before_revision" != "$after_revision" ] || [ "$before_pods" != "$after_pods" ]; then
     fail "$form, $stage, $1: refused, but the release or its pods changed: revision $before_revision to $after_revision"; return 1
-  elif [ "$before_attester" != "$after_attester" ] || [ "$before_material" != "$after_material" ] || [ "$before_presented" != "$after_presented" ]; then
-    fail "$form, $stage, $1: refused, but the attester or its material changed: $before_attester, $before_material, ${before_presented:0:12} to $after_attester, $after_material, ${after_presented:0:12}"; return 1
+  elif [ "$before_releases" != "$after_releases" ] || [ "$before_attester" != "$after_attester" ] || [ "$before_material" != "$after_material" ] || [ "$before_presented" != "$after_presented" ]; then
+    fail "$form, $stage, $1: refused, but the attester or its material changed: $before_releases, $before_attester, $before_material, ${before_presented:0:12} to $after_releases, $after_attester, $after_material, ${after_presented:0:12}"; return 1
   fi
 }
 # left: what a refusal left, in words.
@@ -200,7 +206,7 @@ second_question_lost() {
   [ "$form" = publish ] || unset OIDC_TOKEN_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET
   if [ "$rc" = 0 ]; then fail "$form, $stage, $name: the gateway was deployed"
   elif [ "$outcomes" != "[\"$first\",\"$lost\"]" ] || [[ "$message" != *"$not_proven"* ]]; then fail "$form, $stage, $name: not the case: TRAIN answered $outcomes: $message"
-  elif unchanged "$name"; then pass "$form, $stage, $name: TRAIN answered the run's first question ($first) and not its second; nothing was written: $(left)"
+  elif unchanged "$name"; then pass "$form, $stage, $name: TRAIN answered the run's first question ($first) and not its second; neither the gateway nor the attester was written: $(left)"
   fi
 }
 # entry_moved: the measurement leaves the gateway's entry for one under another identity once the run has
@@ -234,7 +240,10 @@ entry_moved() {
   elif ! jq -e --arg id "$(jq -r .serviceTypeIdentifier "$record")" --argjson before "$before_pods" 'length > 0 and ([.[].role] | unique) == ["egress", "ingress"]
       and all(.identity == $id and .code == "CHAN-MEASUREMENT-UNPUBLISHED" and (.uid as $u | all($before[]; .uid != $u)))' <<<"$refused_starts" >/dev/null; then
     fail "$form, $stage, $name: the new pods did not refuse to serve for want of their own entry: $refused_starts: $message"; return
+  elif [ "$after_revision" != $((before_revision + 2)) ]; then fail "$form, $stage, $name: not an upgrade that helm rolled back: revision $before_revision to $after_revision"; return
   elif [ "$before_pods" != "$after_pods" ]; then fail "$form, $stage, $name: the pods in service changed: $before_pods to $after_pods"; return
+  elif ! jq -en --argjson b "$before_releases" --argjson a "$after_releases" '($b | keys) == ["ztd-cmcd", "ztd-estserver"] and $a == ($b | map_values(. + 2))' >/dev/null; then
+    fail "$form, $stage, $name: not an upgrade of the attester's two releases that was rolled back: $before_releases to $after_releases"; return
   elif ! grep -q 'the attester is back: ' "$out/$form-$stage-$name.txt" || ! jq -e --argjson before "$before_material" 'all(.version as $v | all($before[]; .version != $v))' <<<"$after_material" >/dev/null \
       || ! jq -e --argjson before "$before_attester" 'all(.uid as $u | all($before[]; .uid != $u))' <<<"$after_attester" >/dev/null; then
     fail "$form, $stage, $name: the attester was not changed and put back: $before_material to $after_material, $before_attester to $after_attester"; return
@@ -242,7 +251,7 @@ entry_moved() {
       || ! jq -e '([.[].role] | unique) == ["cmcd", "estserver"] and all(.ready)' <<<"$after_attester" >/dev/null; then
     fail "$form, $stage, $name: the gateway in service was left with another attester: $before_material, ${before_presented:0:12} to $after_material, ${after_presented:0:12}, $after_attester"; return
   fi
-  pass "$form, $stage, $name: the new pods of both roles asked TRAIN under the identity of their certificate, found no entry and did not serve; helm rolled back, the pods in service are the ones from before, and the attester gives ${after_presented:0:12}… again, from the material of before"
+  pass "$form, $stage, $name: the new pods of both roles asked TRAIN under the identity of their certificate, found no entry and did not serve; helm rolled back (revision $before_revision to $after_revision), the pods in service are the ones from before, and the attester, upgraded and put back, gives ${after_presented:0:12}… again, from the material of before"
   # A pod of the version in service that starts again: it serves only if the attester gives its own version.
   local old serving
   name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" started="[]" refused_starts="[]" moved=null

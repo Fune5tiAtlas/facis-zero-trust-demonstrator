@@ -34,6 +34,7 @@ echo "kubectl $*" >> "$STUB_CALLS"
 case "$*" in
   "get namespace kube-system -o jsonpath="*) echo stub-cluster-uid ;;
   "get namespace "*" -o name") echo "namespace/$3" ;;
+  "get secret endpoint-tls --namespace "*) [ -s "${STUB_CERT:-}" ] || { echo "Error from server (NotFound): secrets \"endpoint-tls\" not found" >&2; exit 1; }; base64 < "$STUB_CERT" ;;
   *"--output json"*) echo '{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"stub","uid":"uid-1"}}]}' ;;
 esac
 STUB
@@ -165,7 +166,7 @@ config='{"process":{"args":["/connector"],"env":["A=1"]},"ociVersion":"1.2.0"}' 
 rendered() {  # rendered <file> [zone] [config] [image]: what the chart renders, as helm template prints it
   { printf -- '---\napiVersion: v1\nkind: ConfigMap\ndata:\n  zone.json: |\n'
     jq -n --arg z "${2:-b}" --argjson c "${3:-$config}" --arg r "$rootfs" '{zone: $z, components: [{name: "connector", rootfs_sha256: $r, oci_config: $c}]}' | sed 's/^/    /'
-    printf '  ca.pem: |\n    x\n---\nkind: Deployment\nspec:\n  containers:\n    - name: c\n      image: "%s"\n' "${4:-$image}"; } > "$1"
+    printf '  ca.pem: |\n    x\n---\nkind: Deployment\nmetadata:\n  annotations:\n    ztd.facis.io/identity-secret: "endpoint-tls"\nspec:\n  containers:\n    - name: c\n      image: "%s"\n' "${4:-$image}"; } > "$1"
 }
 measured() {  # measured <file> <config>: the record of that configuration, as attestation-provision writes it
   python3 - "$work/r1.json" "$2" "$rootfs" > "$1" <<'PY'
@@ -179,7 +180,10 @@ PY
 rendered "$work/render.yaml"
 measured "$work/a1.json" "$config"; measured "$work/a0.json" '{"process":{"args":["/connector"]},"ociVersion":"1.2.0"}'
 va=$(jq -r .measurement.value "$work/a1.json")
-attested() { local name=$1; shift; run "$name" LIFECYCLE_CHART="$work/attested" STUB_RENDER="$work/render.yaml" "$@"; }
+certificate() { openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 2 -keyout "$work/endpoint.key" -out "$1" -subj /CN=endpoint -addext "subjectAltName=$2" 2>/dev/null; }
+certificate "$work/endpoint.crt" "URI:$(jq -r .serviceTypeIdentifier "$work/a1.json")"
+certificate "$work/elsewhere.crt" URI:did:example:another; certificate "$work/nouri.crt" DNS:endpoint.example
+attested() { local name=$1; shift; run "$name" LIFECYCLE_CHART="$work/attested" STUB_RENDER="$work/render.yaml" STUB_CERT="$work/endpoint.crt" "$@"; }
 stopped() {  # stopped <what> <run> <code>: refused with that code, helm never upgraded, the entry as it was
   check "$1: exit 1, $3" eq "$rc" 1 "$(field "$2" .ok)" false "$(field "$2" .error.code)" "$3"
   check "$1: helm never ran an upgrade, not even the dry-run" [ "$(upgrades "$2")" = 0 ]
@@ -199,6 +203,23 @@ stopped "another zone's record" otherzone publishRefused
 jq --arg i "registry/b/connector@sha256:$(hex other)" '.image = $i' "$work/a1.json" > "$work/otherimage.json"
 attested otherimage LIFECYCLE_PUBLISH_RECORD="$work/otherimage.json"
 stopped "another image's record" otherimage publishRefused
+# The identity the record publishes under is the one of the certificate the pods present, or no peer finds it.
+for form in PUBLISH VERIFY; do
+  attested "elsewhere-$form" "LIFECYCLE_${form}_RECORD=$work/a1.json" STUB_CERT="$work/elsewhere.crt"
+  stopped "a record under another identity than the certificate's ($form)" "elsewhere-$form" publishRefused
+  check "another identity ($form): both named, and TRAIN was not asked" eq \
+    "$(field "elsewhere-$form" .error.message | grep -c 'publishes under "did:example:b-connector".*carries "did:example:another"')" 1 "$(field "elsewhere-$form" '.publication // {} | length')" 0
+done
+attested nocert LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_CERT="$work/does-not-exist.crt"
+stopped "a certificate that cannot be read" nocert publishRefused
+attested nouri LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_CERT="$work/nouri.crt"
+stopped "a certificate without a URI identity" nouri publishRefused
+grep -v identity-secret "$work/render.yaml" > "$work/nosecret.yaml"
+attested nosecret LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_RENDER="$work/nosecret.yaml"
+stopped "a rendering that names no certificate" nosecret publishRefused
+{ cat "$work/render.yaml"; printf '    ztd.facis.io/identity-secret: other-tls\n'; } > "$work/twosecrets.yaml"
+attested twosecrets LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_RENDER="$work/twosecrets.yaml"
+stopped "a rendering that names two certificates" twosecrets publishRefused
 # The chart runs the new image and carries the old one in an annotation: neither record is of one image.
 { cat "$work/render.yaml"; printf '  annotations:\n    image: registry/b/connector@sha256:%s\n' "$(hex other)"; } > "$work/twoimages.yaml"
 attested oldimagebeside LIFECYCLE_PUBLISH_RECORD="$work/otherimage.json" STUB_RENDER="$work/twoimages.yaml"

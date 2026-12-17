@@ -62,6 +62,19 @@ type publicationAttempt struct {
 		Values         []string
 	} `json:"entry_moved_to"`
 	AttesterPutBack bool `json:"attester_put_back"`
+
+	// AttesterReleases are the revisions of the attester's two releases, by name.
+	AttesterReleases struct{ Before, After map[string]int } `json:"attester_releases"`
+}
+
+// upgradedAndBack: both releases of the attester went on one revision and back on another.
+func (a publicationAttempt) upgradedAndBack() bool {
+	for _, name := range []string{"ztd-cmcd", "ztd-estserver"} {
+		if before := a.AttesterReleases.Before[name]; before == 0 || a.AttesterReleases.After[name] != before+2 {
+			return false
+		}
+	}
+	return true
 }
 
 // read: what the attester gives is one of the versions' measurements, and nothing only where there is no
@@ -85,7 +98,8 @@ type gatewayStart struct {
 func (a publicationAttempt) recorded() bool {
 	return a.Release.Before != nil && a.Release.After != nil && a.Pods.Before != nil && a.Pods.After != nil &&
 		a.Attester.Before != nil && a.Attester.After != nil && a.Material.Before != nil && a.Material.After != nil &&
-		a.Presented.Before != nil && a.Presented.After != nil && a.TrainOutcomes != nil
+		a.Presented.Before != nil && a.Presented.After != nil && a.TrainOutcomes != nil &&
+		a.AttesterReleases.Before != nil && a.AttesterReleases.After != nil && a.Started != nil && a.RefusedStarts != nil
 }
 
 type beforeAfter struct{ Before, After []gatewayPod }
@@ -425,7 +439,7 @@ func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 		return fmt.Errorf("%s: TRAIN answered the run's questions with %v, not %v", a.name(), a.TrainOutcomes, outcomes)
 	case *a.Release.Before != *a.Release.After || !reflect.DeepEqual(a.Pods.Before, a.Pods.After):
 		return fmt.Errorf("%s: the refusal did not leave the release and its pods as they were", a.name())
-	case !reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After):
+	case !reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After) || !maps.Equal(a.AttesterReleases.Before, a.AttesterReleases.After):
 		return fmt.Errorf("%s: the refusal did not leave the attester and its material as they were", a.name())
 	case *a.Presented.Before != *a.Presented.After:
 		return fmt.Errorf("%s: the refusal changed the measurement the gateway in service presents", a.name())
@@ -458,7 +472,8 @@ func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 // role served, the pods in service stayed, and the attester gives the measurement of the version they run again.
 func (a publicationAttempt) notServed(version publicationVersion) error {
 	proof := publicationProof[a.Form]
-	if a.Exit == nil || *a.Exit == 0 || a.Train == nil || a.Train.Outcome != proof || !slices.Equal(a.TrainOutcomes, []string{proof, proof}) {
+	if a.Exit == nil || *a.Exit == 0 || a.Train == nil || a.Train.Outcome != proof || !slices.Equal(a.TrainOutcomes, []string{proof, proof}) ||
+		!strings.Contains(a.Message, "rolled it back") || !slices.Contains(a.Train.After, version.Measurement.Value) {
 		return fmt.Errorf("%s: not a deployment that failed after TRAIN proved its measurement twice: %v", a.name(), a.TrainOutcomes)
 	}
 	if err := a.asked(version); err != nil {
@@ -475,7 +490,7 @@ func (a publicationAttempt) notServed(version publicationVersion) error {
 	switch {
 	case !roles["egress"] || !roles["ingress"] || len(roles) != 2:
 		return fmt.Errorf("%s: the starts refused are not of both roles: %v", a.name(), a.RefusedStarts)
-	case len(a.Started) > 0 || *a.Release.After <= *a.Release.Before:
+	case len(a.Started) > 0 || *a.Release.After != *a.Release.Before+2:
 		return fmt.Errorf("%s: a new pod served, or the release was not rolled back (revision %d to %d)", a.name(), *a.Release.Before, *a.Release.After)
 	case !reflect.DeepEqual(a.Pods.Before, a.Pods.After):
 		return fmt.Errorf("%s: the pods in service are not the ones from before", a.name())
@@ -484,7 +499,7 @@ func (a publicationAttempt) notServed(version publicationVersion) error {
 	case *a.Presented.Before != *a.Presented.After:
 		return fmt.Errorf("%s: the gateway in service was left presenting another measurement", a.name())
 	}
-	if m := a.EntryMovedTo; m == nil || m.Identity == "" || m.Identity == version.ServiceTypeIdentifier || !slices.Contains(m.Values, version.Measurement.Value) {
+	if m := a.EntryMovedTo; m == nil || m.UUID != a.Train.UUID || m.Identity == "" || m.Identity == version.ServiceTypeIdentifier || !slices.Contains(m.Values, version.Measurement.Value) {
 		return fmt.Errorf("%s: the list did not hold the measurement under another identity: %v", a.name(), m)
 	}
 	// The attester had been on the new material, and was put back: other writes, other pods, and said.
@@ -492,7 +507,7 @@ func (a publicationAttempt) notServed(version publicationVersion) error {
 	replaced := !slices.ContainsFunc(a.Attester.After, func(p gatewayPod) bool {
 		return slices.ContainsFunc(a.Attester.Before, func(b gatewayPod) bool { return b.UID == p.UID })
 	})
-	if !written || !replaced || !a.AttesterPutBack {
+	if !written || !replaced || !a.upgradedAndBack() || !a.AttesterPutBack {
 		return fmt.Errorf("%s: the attester was not changed and put back", a.name())
 	}
 	if err := podsOf(a.Attester.After, "", "cmcd", "estserver"); err != nil {
@@ -505,7 +520,7 @@ func (a publicationAttempt) notServed(version publicationVersion) error {
 // version's own measurement, found in TRAIN under its own identity. Nothing else changed.
 func (a publicationAttempt) servesAgain(serving publicationVersion, entry string) error {
 	if a.Exit == nil || *a.Exit != 0 || a.Train != nil || *a.Release.Before != *a.Release.After || *a.Presented.Before != *a.Presented.After ||
-		!reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After) {
+		!reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After) || !maps.Equal(a.AttesterReleases.Before, a.AttesterReleases.After) {
 		return fmt.Errorf("%s: more than a pod changed", a.name())
 	}
 	isNew := func(p gatewayPod) bool {

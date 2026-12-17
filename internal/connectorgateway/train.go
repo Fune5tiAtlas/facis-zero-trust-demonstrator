@@ -143,8 +143,8 @@ func (t *Train) verifier() (*trainresolve.Verifier, error) {
 
 // CheckOwn asks TRAIN about this gateway what its peers will ask: whether the measurements its own
 // verified evidence carries (the template hash of each component, by name) are published under the
-// identity they know it by, the URI its certificate carries, in the list its own trust domain points to
-// (the configured pointers are for peers and do not apply to it). A certificate without a URI is looked up by
+// identity they know it by, the URI its certificate carries, in the list its own trust domain points to,
+// where a peer looks unless it sets pointers of its own (this gateway's are for its peers). A certificate without a URI is looked up by
 // its DNS names at the configured pointers, as a peer does with such an identity. Every identity of the certificate
 // must be published, since any of them may be the one a peer expects. It returns the identities and the
 // record of the last one's check; a refusal is the verifier's, with its reason code.
