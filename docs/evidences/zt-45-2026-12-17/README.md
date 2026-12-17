@@ -6,7 +6,7 @@ Result: **both halves demonstrated on local kind demonstrators.**
   observed in the running consumer and reverted the same way.
 - Invalid input was refused with machine-readable codes.
 
-Branch: `claude/zt45-2026-12-17` on the team fork. Base: `merge/candidate-9dec` `f2b2be42`.
+Branch: `dec/zt45-governed-config` on the team fork. Base: `merge/candidate-9dec` `f2b2be42`.
 
 | Part | Tested at | Run (UTC) | Checks | PRs, all approved by `lfortes-dev` before a fast-forward merge |
 | --- | --- | --- | --- | --- |
