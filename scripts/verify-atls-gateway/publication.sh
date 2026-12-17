@@ -16,6 +16,9 @@
 # and their entry is under another identity than the one their certificate carries, which is the one a peer looks
 # up: they must not serve, and the gateway in service must be left with the attester it was deployed with. What
 # the attester gives, and so what the gateway in service presents, is read from it before and after every attempt.
+# Every deployment is held to a publication of its own, by its id. One case in each form has the measurement in
+# TRAIN since an earlier publication and this deployment's never made: the write answered 200 and not stored, or
+# the writer's never sent. Another gives a deployment the publication an earlier one was deployed on.
 
 gateway_release=ztd-atls-gateway
 list_url() { echo "$TSPA_URL/tspa/v1/$train_framework/trust-list"; }
@@ -34,6 +37,18 @@ entry() {
 # whatever is written after; false ends it.
 stale_reads() {
   curl -sS --max-time 10 -o /dev/null -X POST --data-binary "{\"on\": $1}" "${TSPA_URL%/tspa-service}/__fake/stale-reads"
+}
+# drop_writes true|false: from now on the list's server answers every write of an entry as stored and stores nothing.
+drop_writes() {
+  curl -sS --max-time 10 -o /dev/null -X POST --data-binary "{\"on\": $1}" "${TSPA_URL%/tspa-service}/__fake/drop-writes"
+}
+# for_publication RECORD FILE [ID]: the same record, for the publication ID or a new one.
+for_publication() { jq --arg p "${3:-$(python3 -c 'import uuid; print(uuid.uuid4())')}" '.publication = $p' "$1" >"$2"; }
+# used: the publications deployments of the gateway's namespace have used, as the lifecycle step marked them.
+used() {
+  local objects
+  objects=$(read_state k a -n ztd-data get configmaps -o name) || return 1
+  sed -n 's#^configmap/ztd-publication-##p' <<<"$objects" | jq -Rcs 'split("\n") | map(select(. != "")) | sort'
 }
 # read_state COMMAND...: the answer of a read, asked again while the API server gives none: a busy machine is
 # not a result. Without an answer the run stops.
@@ -124,11 +139,11 @@ writer() {
 }
 # state_before, state_after: the release, the pods of both roles, the attester's pods, its material and what it
 # gives, into before_* and after_*.
-state_before() { before_revision=$(revision) before_releases=$(attester_releases) before_pods=$(gateway_pods) before_attester=$(attester_pods) before_material=$(material) before_presented=$(presented); }
-state_after() { after_revision=$(revision) after_releases=$(attester_releases) after_pods=$(gateway_pods) after_attester=$(attester_pods) after_material=$(material) after_presented=$(presented); }
+state_before() { before_revision=$(revision) before_releases=$(attester_releases) before_pods=$(gateway_pods) before_attester=$(attester_pods) before_material=$(material) before_presented=$(presented); before_used=$(used); }
+state_after() { after_revision=$(revision) after_releases=$(attester_releases) after_pods=$(gateway_pods) after_attester=$(attester_pods) after_material=$(material) after_presented=$(presented); after_used=$(used); }
 # readable NAME: what the attester gives was read, before and after: a value of neither version says nothing.
 readable() { [ "$before_presented" != unverified ] && [ "$after_presented" != unverified ] || { fail "$form, $stage, $1: the attester's report could not be read, or is of neither version (${before_presented:0:12}, ${after_presented:0:12})"; return 1; }; }
-# line NAME: one line in publication.jsonl, of the state before and after, rc, message, evidence, outcomes,
+# line NAME: one line in publication.jsonl, of the state before and after, rc, message, evidence, outcomes, asked_for,
 # started and refused_starts.
 line() {
   jq -cn --arg form "$form" --arg stage "$stage" --arg case "$1" --argjson exit "$rc" --arg message "$message" \
@@ -136,15 +151,18 @@ line() {
     --argjson rb "$before_revision" --argjson ra "$after_revision" --argjson lb "$before_releases" --argjson la "$after_releases" \
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
     --argjson moved "${moved:-null}" --argjson back "$(grep -q 'the attester is back: ' "$out/$form-$stage-$1.txt" 2>/dev/null && echo true || echo false)" \
+    --arg given "$(jq -r '.publication // empty' "${LIFECYCLE_PUBLISH_RECORD:-${LIFECYCLE_VERIFY_RECORD:-/dev/null}}" 2>/dev/null)" \
+    --argjson ids "$asked_for" --argjson ub "$before_used" --argjson ua "$after_used" \
     --argjson mb "$before_material" --argjson ma "$after_material" --arg vb "$before_presented" --arg va "$after_presented" \
     '{form: $form, stage: $stage, case: $case, exit: $exit, message: $message, train: $evidence, train_outcomes: $outcomes,
+      publication_given: $given, train_publications: $ids, publications_used: {before: $ub, after: $ua},
       release_revision: {before: $rb, after: $ra}, attester_releases: {before: $lb, after: $la}, pods: {before: $pb, after: $pa}, attester: {before: $ab, after: $aa},
       material: {before: $mb, after: $ma}, presented: {before: $vb, after: $va}, started: $started, refused_starts: $refused,
       entry_moved_to: $moved, attester_put_back: $back}' >>"$out/publication.jsonl"
 }
 # attempt NAME: the installer's command for the attester and the gateway, with the environment it is called
 # in. The evidence kept is of the publication before the run's first release (the gateway's own step repeats it);
-# the outcome of every question of the run to TRAIN is in outcomes.
+# the outcome of every question of the run to TRAIN is in outcomes, the publication each asked for in asked_for.
 # It leaves the state before and after in before_* and after_*, the exit status in rc, the refusal in
 # message, the publisher's evidence in evidence, and one line in publication.jsonl.
 attempt() {
@@ -157,6 +175,7 @@ attempt() {
   message=$(sed -nE 's/^(install-zone: |step .* FAILED: release [^:]*: )//p' "$log" | tail -1)
   evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | head -1)
   outcomes=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.outcome)')
+  asked_for=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.publication.record // "")')
   [ "$rc" != 0 ] || pod_starts=$(starts "$after_pods")
   if [ -s "$work/new-starts" ]; then
     refused_starts=$(sort -u "$work/new-starts" | jq -cs 'map(select(.reason == "own_measurement_refused") | {role, uid, reason, identity, code})')
@@ -172,6 +191,8 @@ unchanged() {
     fail "$form, $stage, $1: refused, but the release or its pods changed: revision $before_revision to $after_revision"; return 1
   elif [ "$before_releases" != "$after_releases" ] || [ "$before_attester" != "$after_attester" ] || [ "$before_material" != "$after_material" ] || [ "$before_presented" != "$after_presented" ]; then
     fail "$form, $stage, $1: refused, but the attester or its material changed: $before_releases, $before_attester, $before_material, ${before_presented:0:12} to $after_releases, $after_attester, $after_material, ${after_presented:0:12}"; return 1
+  elif [ "$before_used" != "$after_used" ]; then
+    fail "$form, $stage, $1: refused, but a publication was used: $before_used to $after_used"; return 1
   fi
 }
 # left: what a refusal left, in words.
@@ -208,6 +229,27 @@ second_question_lost() {
   elif [ "$outcomes" != "[\"$first\",\"$lost\"]" ] || [[ "$message" != *"$not_proven"* ]]; then fail "$form, $stage, $name: not the case: TRAIN answered $outcomes: $message"
   elif unchanged "$name"; then pass "$form, $stage, $name: TRAIN answered the run's first question ($first) and not its second; neither the gateway nor the attester was written: $(left)"
   fi
+}
+# publication_omitted: the measurement is in TRAIN, from an earlier publication, and this deployment's never was: the
+# writer's was not made, or the deployment's own write is answered 200 and never stored.
+publication_omitted() {
+  local name=publication-omitted ids
+  [ "$form" = verify ] || name=write-never-stored
+  for_publication "$record" "$work/earlier.json"
+  writer publish "$work/earlier.json" || fail "$form, $stage, $name: the earlier publication: $(tail -1 "$out/$form-writer.txt")"
+  if [ "$form" = publish ]; then drop_writes true; refused "$name" "$not_proven" not-published-for-this-deployment 200; drop_writes false
+  else refused "$name" "$not_proven" not-published-for-this-deployment; fi
+  ids=$(jq -c .publication.listed <<<"${evidence:-null}")
+  if [ "$ids" = "[\"$(jq -r .publication "$work/earlier.json")\"]" ] && jq -e --arg v "$value" 'index($v) != null' <<<"$(in_train)" >/dev/null; then
+    pass "$form, $stage, $name: the measurement was in TRAIN all the while, under the earlier publication"
+  else fail "$form, $stage, $name: not the case: TRAIN holds $(in_train), publications $ids"; fi
+}
+# publication_used_before: the writer publishes the measurement again under the id of a publication an earlier
+# deployment of the gateway went ahead on.
+publication_used_before() {
+  for_publication "$record" "$work/used.json" "$last_used"
+  writer publish "$work/used.json" || fail "$form, $stage, publication-used-before: $(tail -1 "$out/$form-writer.txt")"
+  LIFECYCLE_VERIFY_RECORD=$work/used.json refused publication-used-before "the publication $last_used of the measurement record has already served a deployment"
 }
 # entry_moved: the measurement leaves the gateway's entry for one under another identity once the run has
 # brought the attester to the new material; the new pods then ask. Their refusals are kept as they come, since the
@@ -251,10 +293,13 @@ entry_moved() {
       || ! jq -e '([.[].role] | unique) == ["cmcd", "estserver"] and all(.ready)' <<<"$after_attester" >/dev/null; then
     fail "$form, $stage, $name: the gateway in service was left with another attester: $before_material, ${before_presented:0:12} to $after_material, ${after_presented:0:12}, $after_attester"; return
   fi
+  if [ "$after_used" != "$(jq -c --argjson ids "$asked_for" '. + $ids[-1:] | sort' <<<"$before_used")" ]; then
+    fail "$form, $stage, $name: the publication was not marked as used: $before_used to $after_used"; return
+  fi
   pass "$form, $stage, $name: the new pods of both roles asked TRAIN under the identity of their certificate, found no entry and did not serve; helm rolled back (revision $before_revision to $after_revision), the pods in service are the ones from before, and the attester, upgraded and put back, gives ${after_presented:0:12}… again, from the material of before"
   # A pod of the version in service that starts again: it serves only if the attester gives its own version.
   local old serving
-  name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" pod_starts="[]" refused_starts="[]" moved=null
+  name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" asked_for="[]" pod_starts="[]" refused_starts="[]" moved=null
   state_before
   old=$(jq -r 'map(select(.role == "ingress"))[0].name' <<<"$before_pods")
   k a -n ztd-data delete pod "$old" --wait=true >/dev/null
@@ -288,6 +333,10 @@ deployed() {
     fail "$form, $stage, confirmed: the same run did not bring the attester to the new material: $before_attester, $before_material to $after_attester, $after_material"; return
   fi
   if [ "$after_presented" != "$value" ]; then fail "$form, $stage, confirmed: the attester gives ${after_presented:0:12}, not the version's measurement"; return; fi
+  last_used=$(jq -r '.[-1] // ""' <<<"$asked_for")
+  if [ -z "$last_used" ] || [ "$after_used" != "$(jq -c --arg p "$last_used" '. + [$p] | sort' <<<"$before_used")" ]; then
+    fail "$form, $stage, confirmed: not deployed on a publication of its own: asked for $asked_for, used $before_used to $after_used"; return
+  fi
   if [ "$after_revision" != $((before_revision + 1)) ]; then fail "$form, $stage, confirmed: revision $before_revision to $after_revision"; return; fi
   for role in ingress egress; do
     jq -e --arg role "$role" --arg image "$digest_gateway" --argjson before "$before_pods" '
@@ -300,7 +349,7 @@ deployed() {
       else ok=false; fail "$form, $stage, confirmed, $role: the pod did not start on evidence it verified and its own entry in TRAIN: $pod_starts"; fi
     done
   done
-  [ "$ok" = false ] || pass "$form, $stage, confirmed ($outcome ${value:0:12}…): revision $before_revision to $after_revision, both roles on new, ready pods ($n) of the version's image, started on evidence they verified and on their own entry in TRAIN, under $(jq -r .serviceTypeIdentifier "$record"); the attester on its new material in the same run, giving ${after_presented:0:12}…"
+  [ "$ok" = false ] || pass "$form, $stage, confirmed ($outcome ${value:0:12}…): revision $before_revision to $after_revision, both roles on new, ready pods ($n) of the version's image, on a publication used by no deployment before, started on evidence they verified and on their own entry in TRAIN, under $(jq -r .serviceTypeIdentifier "$record"); the attester on its new material in the same run, giving ${after_presented:0:12}…"
 }
 # version N: what the run deploys from now on: the zone file, the configuration, the signed material, and
 # the measurement record.
@@ -332,28 +381,32 @@ else
 fi
 k a -n ztd-data create secret tls atls-gateway-tls --cert="$pki/gateway-a.pem" --key="$pki/gateway-a.key" >/dev/null
 
+last_used=""   # the publication of the last deployment that went ahead
 for form in publish verify; do
   for stage in install upgrade; do
     step "$stage, $([ "$form" = publish ] && echo "the deployment publishes" || echo "another writer publishes and the deployment proves it")"
     version "$([ "$stage" = install ] && echo 1 || echo 2)"
     tspa_open a || { fail "no TRAIN stand-in"; finish verify-train-publication; }
     train_before=$(in_train)
+    # The deployment's record, for a publication of its own.
+    given=$work/given.json
+    for_publication "$record" "$given"
     named=LIFECYCLE_PUBLISH_RECORD
     if [ "$form" = verify ]; then named=LIFECYCLE_VERIFY_RECORD; fi
     # The record: none; this version's measurement with another version's image; this image with another
     # version's measurement, which is not the one of the material the same run delivers.
     refused no-record "deployed only with its measurement in TRAIN"
-    jq --slurpfile o "$other_record" '.image = $o[0].image' "$record" >"$work/mixed-image.json"
+    jq --slurpfile o "$other_record" '.image = $o[0].image' "$given" >"$work/mixed-image.json"
     export "$named=$work/mixed-image.json"
     refused record-of-another-image "not of the image this release runs"
-    jq --slurpfile o "$other_record" '.measurement = $o[0].measurement' "$record" >"$work/mixed-configuration.json"
+    jq --slurpfile o "$other_record" '.measurement = $o[0].measurement' "$given" >"$work/mixed-configuration.json"
     export "$named=$work/mixed-configuration.json"
     refused record-of-another-configuration "not of the attestation material this run delivers"
     # The version's own measurement, published where no peer looks for it.
-    jq '.serviceTypeIdentifier = "spiffe://elsewhere.example/gateway"' "$record" >"$work/elsewhere.json"
+    jq '.serviceTypeIdentifier = "spiffe://elsewhere.example/gateway"' "$given" >"$work/elsewhere.json"
     export "$named=$work/elsewhere.json"
     refused record-of-another-identity "the identity its peers look up"
-    export "$named=$record"
+    export "$named=$given"
     not_proven="not proven published in TRAIN"
     TSPA_URL=http://127.0.0.1:1/tspa-service refused train-unreachable "$not_proven" transport-failure
     if [ "$form" = publish ]; then
@@ -367,7 +420,7 @@ for form in publish verify; do
     else fail "$form, $stage: TRAIN changed from $train_before to $(in_train)"; fi
     # The read that diverges: the write is stored, and readers are still answered with the list from before.
     stale_reads true
-    if [ "$form" = verify ] && writer publish "$record"; then fail "$form, $stage: the writer called a write it could not read back published"; fi
+    if [ "$form" = verify ] && writer publish "$given"; then fail "$form, $stage: the writer called a write it could not read back published"; fi
     refused read-diverges "$not_proven" not-published
     seen=$(in_train)
     stale_reads false
@@ -378,12 +431,16 @@ for form in publish verify; do
     fi
     second_question_lost
     if [ "$stage" = upgrade ]; then entry_moved; fi
+    for_publication "$record" "$given"
+    publication_omitted
+    # The form that publishes makes its own id on every run, so nobody can give it a used one.
+    if [ "$form" = verify ]; then publication_used_before; fi
     # The list back as it was before the stage, so that the next run cannot find the
     # measurement already there.
     if [ "$stage" = install ]; then writer remove "$record" || true; else writer prune "$other_record" || true; fi
     if [ "$(in_train)" != "$train_before" ]; then fail "$form, $stage: the list was not put back to $train_before: $(in_train)"; fi
     # The same command again, with TRAIN's answer the only difference.
-    if [ "$form" = verify ]; then writer publish "$record" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"; fi
+    if [ "$form" = verify ]; then writer publish "$given" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"; fi
     deployed "$form"
     if [ "$form" = verify ]; then writer prune "$record" || fail "$form, $stage: the writer's prune: $(tail -1 "$out/$form-writer.txt")"; fi
     if [ "$(in_train)" = "[\"$value\"]" ]; then pass "$form, $stage: the entry holds the running version's measurement alone"

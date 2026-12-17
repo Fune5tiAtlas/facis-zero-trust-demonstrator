@@ -22,13 +22,22 @@
 # LIFECYCLE_PUBLISH_RECORD=<measurement record> adds the TRAIN publication step around a deploy
 # (scripts/train-publish/publish.sh, docs/train-publish.md): the record's reference measurement is
 # published, and proven published, before the server dry-run, and the entry is pruned to it once
-# the release is ready. The publisher reads its own variables from the environment (TSPA_URL,
+# the release is ready. Each run publishes under a new publication id of its own, and the list read back must
+# hold that one: a write the list's server answers and never stores is seen although an earlier publication
+# left the measurement there. The publisher reads its own variables from the environment (TSPA_URL,
 # TSPA_FRAMEWORK, OIDC_TOKEN_URL with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET, or TSPA_TOKEN_FILE).
 # A publication that is not proven fails the deployment before helm runs anything. An uninstall
 # leaves the TRAIN entry as it is: removing a component's measurement is an operator's decision.
 # LIFECYCLE_VERIFY_RECORD=<measurement record> is the other form, for a framework whose list one
 # writer keeps (scripts/train-writer): the deploy writes nothing and proves that the record's
-# measurement is already published (TSPA_URL and TSPA_FRAMEWORK only, no token).
+# measurement is already published (TSPA_URL and TSPA_FRAMEWORK only, no token), by the publication made for
+# this deployment: the record names it (publication, a UUID) and the entry must hold it. The measurement
+# left there by an earlier publication does not count.
+# A publication serves one deployment, in either form: before anything is written, deploy marks its id as used, a
+# ConfigMap ztd-publication-<id> in the release's namespace, created once or not at all, which helm does not
+# own and which outlives the release. A record whose publication is marked is refused, by prove too.
+# A deployment that fails after that mark has used its publication: in the second form the next attempt needs
+# a record with a new id, published by the writer.
 # LIFECYCLE_BEFORE_DEPLOY=<executable> is run once, after the publication is proven and the server
 # dry-run is accepted and before helm changes anything: what has to be in place with the release and must
 # not be there without it (the zone installer's new attestation material). It failing stops the deployment.
@@ -63,6 +72,7 @@ verify_record="${LIFECYCLE_VERIFY_RECORD:-}"
 before_deploy="${LIFECYCLE_BEFORE_DEPLOY:-}"
 record="${publish_record:-$verify_record}"
 publisher="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/train-publish/publish.sh"
+marked=""   # the id of this deployment's publication, once it is marked as used
 publication='{}'   # the publisher's evidence line per step, carried in the result
 
 work="$(mktemp -d)"
@@ -144,8 +154,11 @@ train_publish() {
   publication="$(jq -c --arg s "$step" --argjson e "$line" '. + {($s): $e}' <<<"$publication")"
   return "$rc"
 }
-# train_note: what a Helm failure after a proven publication leaves in TRAIN, for its message.
+# train_note: what a failure after a proven publication leaves in TRAIN, or asks of the next attempt, for its message.
 train_note() {
+  if [ -n "$marked" ] && [ -n "$verify_record" ]; then
+    printf '; the publication %s is used: another attempt needs a record with a new one, published' "$marked"
+  fi
   if [ "$(jq -r '.publish.outcome // empty' <<<"$publication")" = published ]; then
     printf '; the TRAIN entry keeps the previous and the new measurement until the next proven publication or a prune by hand'
   fi
@@ -259,7 +272,17 @@ if [ -n "$record" ]; then
     || fail publishRefused "LIFECYCLE_$([ "$train_step" = publish ] && echo PUBLISH || echo VERIFY)_RECORD names no existing measurement record ($record); nothing was created"
   cp "$record" "$work/record.json"
   record="$work/record.json"
+  # This run's own publication, never another's: a file that is no JSON object goes to the publisher as it is.
+  if [ "$train_step" = publish ] \
+      && jq --arg p "$(python3 -c 'import uuid; print(uuid.uuid4())')" '.publication = $p' "$record" >"$work/record.new" 2>/dev/null; then
+    mv "$work/record.new" "$record"
+  fi
+  publication_id="$(jq -r '.publication | strings' "$record" 2>/dev/null)" || true
 fi
+# publication_used: the refusal of a publication that another deployment has already used.
+publication_used() {
+  fail publishRefused "the publication $publication_id of the measurement record has already served a deployment in namespace $namespace: each deployment needs one of its own, a record with a new publication published in TRAIN; nothing was created"
+}
 
 # An attested endpoint says so in its chart (annotations: ztd.facis.io/attested-endpoint: <component>). Its
 # peers accept it only by the measurement TRAIN holds, so it is not deployed, or upgraded, without one.
@@ -300,6 +323,13 @@ fi
 # The record is this script's environment, not a field of the command, so no failure here names a
 # field: the node would ask the caller to correct one it never sent.
 if [ -n "$record" ]; then
+  if [ "$train_step" = verify ]; then
+    [[ "$publication_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
+      || fail publishRefused "the measurement record names no publication made for this deployment (publication, a UUID; attestation-provision record writes a new one): that its measurement is in TRAIN would not say that anyone published it for this deployment; nothing was created"
+    marks="$(kubectl get configmap "ztd-publication-$publication_id" --namespace "$namespace" --ignore-not-found -o name 2>"$work/marks.err")" \
+      || fail publishRefused "whether the publication $publication_id has already served a deployment could not be read: $(mask <"$work/marks.err" | tail -1); nothing was created"
+    [ -z "$marks" ] || publication_used
+  fi
   # The publisher lives beside this script (the ORCE image copies both); a missing one is this
   # installation's fault, not the record's, and must not read as a publication that was not proven.
   [ -x "$publisher" ] \
@@ -323,6 +353,17 @@ event dry-run running
 if ! helm upgrade "$release" "$chart" --install --namespace "$namespace" \
     --values "$values_file" ${render_flags[@]+"${render_flags[@]}"} --dry-run=server >"$work/helm.out" 2>&1; then
   rejected "the server-side dry-run"
+fi
+
+# From here on the cluster is written: the publication is this deployment's, and no other's after it. The API
+# server creates the object for one caller only, whatever else runs at the same time.
+if [ -n "$record" ]; then
+  if ! kubectl create configmap "ztd-publication-$publication_id" --namespace "$namespace" \
+      --from-literal=release="$release" --from-literal=measurement="$(jq -r .measurement.value "$record")" >/dev/null 2>"$work/marks.err"; then
+    ! grep -qi 'already exists\|AlreadyExists' "$work/marks.err" || publication_used
+    fail publishRefused "the publication $publication_id could not be marked as used by this deployment: $(mask <"$work/marks.err" | tail -1); nothing was created$(train_note)"
+  fi
+  marked="$publication_id"
 fi
 
 if [ -n "$before_deploy" ]; then

@@ -1866,9 +1866,9 @@ preflight() {
 # lifecycle step (LIFECYCLE_* settings in the environment pass through); stops the run on failure.
 deploy() {
   local i=$1 release=$2 ns=$3 line ok
-  # A measurement record describes one release. In a run that installs the attested gateway it is the
-  # gateway's, so the other releases of the run do not carry it.
-  if [ -n "$RECORD_RELEASE" ] && [ "$release" != "$RECORD_RELEASE" ]; then
+  # The measurement record is the attested gateway's, and its publication serves one deployment: no other
+  # release carries it, in a run that installs the gateway or in one that does not.
+  if [ "$release" != "$RECORD_RELEASE" ]; then
     local -x LIFECYCLE_PUBLISH_RECORD="" LIFECYCLE_VERIFY_RECORD=""
   fi
   if [ -n "${ATTESTER_INSIDE:-}" ] && [ "$release" = "$RECORD_RELEASE" ]; then
@@ -2328,6 +2328,8 @@ install() {
     if [ -n "${ATTESTATION_MATERIAL:-}" ] && [[ " ${STEPS[*]} " == *" ztd-cmcd|"* ]] && wanted ztd-cmcd ${want[@]+"${want[@]}"}; then
       ATTESTER_INSIDE=yes
     fi
+  elif [ -n "${LIFECYCLE_PUBLISH_RECORD:-}${LIFECYCLE_VERIFY_RECORD:-}" ]; then
+    say "the measurement record is not used: it is the attested gateway's, which this run does not install"
   fi
   # Adopting the standalone admission objects is the operator's decision, refused before anything.
   if wanted gatekeeper ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" gatekeeper|"* ]]; then

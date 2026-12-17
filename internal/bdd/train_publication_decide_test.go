@@ -22,6 +22,12 @@ func readPublication(t *testing.T) []publicationAttempt {
 	return r.attempts
 }
 
+// ask adds a question to TRAIN to the run, with its outcome.
+func (a *publicationAttempt) ask(outcome string) {
+	a.TrainOutcomes = append(slices.Clone(a.TrainOutcomes), outcome)
+	a.TrainPublications = append(slices.Clone(a.TrainPublications), "other")
+}
+
 // The deployment half: the committed record is accepted, and refused with any one fact the row rests
 // on changed, the refusal naming what is wrong.
 func TestPublicationRecordDecider(t *testing.T) {
@@ -86,19 +92,36 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"no-record", "a refusal that does not say the material", "not recorded", func(a *publicationAttempt) { a.Material.Before, a.Material.After = nil, nil }},
 		{"read-diverges", "a refusal after which the gateway presents another measurement", "presents", func(a *publicationAttempt) { a.Presented.After = other(a) }},
 		{"read-diverges", "a report nobody could read", "was not read", func(a *publicationAttempt) { a.Presented.After = &unread }},
-		{"read-diverges", "a run that asked TRAIN again", "questions", func(a *publicationAttempt) { a.TrainOutcomes = append(slices.Clone(a.TrainOutcomes), "verified") }},
+		{"read-diverges", "a run that asked TRAIN again", "questions", func(a *publicationAttempt) { a.ask("verified") }},
 		{"no-record", "a refusal that does not say what the attester gives", "not recorded", func(a *publicationAttempt) { a.Presented.Before = nil }},
 		{"no-record", "a refusal that does not say TRAIN's answers", "not recorded", func(a *publicationAttempt) { a.TrainOutcomes = nil }},
-		{"record-of-another-identity", "a run that asked TRAIN about it", "questions", func(a *publicationAttempt) { a.TrainOutcomes = []string{"verified"} }},
+		{"record-of-another-identity", "a run that asked TRAIN about it", "questions", func(a *publicationAttempt) { a.ask("verified") }},
 		{"second-question-lost", "a second question that was answered", "questions", func(a *publicationAttempt) { a.TrainOutcomes[1] = a.TrainOutcomes[0] }},
-		{"second-question-lost", "a second question never asked", "questions", func(a *publicationAttempt) { a.TrainOutcomes = a.TrainOutcomes[:1] }},
+		{"second-question-lost", "a second question never asked", "questions", func(a *publicationAttempt) {
+			a.TrainOutcomes, a.TrainPublications = a.TrainOutcomes[:1], a.TrainPublications[:1]
+		}},
 		{"second-question-lost", "a first question answered without the measurement", "first question", func(a *publicationAttempt) { a.Train.After = []string{zeros} }},
 		{"second-question-lost", "new material after it", "material as they were", func(a *publicationAttempt) {
 			a.Material.After = append(slices.Clone(a.Material.After), materialObject{"cmcd-material", "new", "new"})
 		}},
 		{"second-question-lost", "an attester started again after it", "attester", func(a *publicationAttempt) { a.Attester.After = append(slices.Clone(a.Attester.After), newPod) }},
 		{"second-question-lost", "another measurement presented after it", "presents", func(a *publicationAttempt) { a.Presented.After = other(a) }},
-		{"confirmed", "a proof asked for once", "two questions", func(a *publicationAttempt) { a.TrainOutcomes = a.TrainOutcomes[:1] }},
+		{"read-diverges", "a refusal that used a publication", "used a publication", func(a *publicationAttempt) { a.Used.After = append(slices.Clone(a.Used.After), "other") }},
+		{"no-record", "other publications used than the deployments before it", "publications used before it", func(a *publicationAttempt) {
+			a.Used.Before = append(slices.Clone(a.Used.Before), "other")
+			a.Used.After = a.Used.Before
+		}},
+		{"no-record", "a refusal that does not say the publications used", "not recorded", func(a *publicationAttempt) { a.Used.Before, a.Used.After = nil, nil }},
+		{"confirmed", "a run that does not say the publications it asked for", "not recorded", func(a *publicationAttempt) { a.TrainPublications = nil }},
+		{"confirmed", "a question about no publication", "asked for publications", func(a *publicationAttempt) { a.TrainPublications[1] = "" }},
+		{"confirmed", "a list that held another publication", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Listed = []string{"other"} }},
+		{"confirmed", "a list that held no publication", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Listed = nil }},
+		{"confirmed", "evidence of another publication", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Record = "other" }},
+		{"confirmed", "a deployment that used no publication", "did not use its own", func(a *publicationAttempt) { a.Used.After = a.Used.Before }},
+		{"confirmed", "a deployment that used another publication", "did not use its own", func(a *publicationAttempt) { a.Used.After = append(slices.Clone(a.Used.Before), "other") }},
+		{"confirmed", "a proof asked for once", "two questions", func(a *publicationAttempt) {
+			a.TrainOutcomes, a.TrainPublications = a.TrainOutcomes[:1], a.TrainPublications[:1]
+		}},
 		{"confirmed", "pods that say nothing of their own entry", "own entry", func(a *publicationAttempt) { a.Started = []gatewayStart{} }},
 		{"confirmed", "a pod that says nothing of its own entry", "own entry", func(a *publicationAttempt) { a.Started = a.Started[1:] }},
 		{"confirmed", "a pod that started under another identity", "own entry", func(a *publicationAttempt) { a.Started[0].Identity = "spiffe://elsewhere.example/gateway" }},
@@ -131,21 +154,56 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"confirmed", "the material left on the old", "material is not new", func(a *publicationAttempt) { a.Material.After = a.Material.Before }},
 		{"confirmed", "a revision nobody left as a base", "not an attempt", func(a *publicationAttempt) { *a.Release.Before += 2; *a.Release.After += 2 }},
 	}
+	// never: a case whose publication was never made, with the measurement there by an earlier one.
+	never := func(name string) []change {
+		say := "by an earlier publication alone"
+		return []change{
+			{name, "the measurement not in the list before", say, func(a *publicationAttempt) { a.Train.Before = nil }},
+			{name, "its own publication in the list", say, func(a *publicationAttempt) { a.Train.Publication.Listed = []string{a.Train.Publication.Record} }},
+			{name, "no publication in the list", say, func(a *publicationAttempt) { a.Train.Publication.Listed = nil }},
+			{name, "another publication in the list by then", say, func(a *publicationAttempt) { a.Train.Publication.Before = []string{"other"} }},
+			{name, "no publication asked for", say, func(a *publicationAttempt) { a.Train.Publication.Record = "" }},
+			{name, "a measurement that is simply not there", "outcome", func(a *publicationAttempt) { a.Train.Outcome = "not-published" }},
+		}
+	}
 	forms := map[string][]change{
 		"publish": {
 			{"write-refused", "a write that failed otherwise", "did not answer", func(a *publicationAttempt) { *a.Train.TSPA.Status = 500 }},
 			{"read-diverges", "a write the server did not accept", "did not answer", func(a *publicationAttempt) { *a.Train.TSPA.Status = 500 }},
 			{"read-diverges", "a write that was never sent", "did not answer", func(a *publicationAttempt) { a.Train.TSPA.Status = nil }},
 			{"read-diverges", "a refusal with the measurement in the list before", "with the measurement in the list", func(a *publicationAttempt) { a.Train.Before = a.Train.After }},
+			{neverStored, "a write the server did not accept", "did not answer", func(a *publicationAttempt) { *a.Train.TSPA.Status = 500 }},
+			{neverStored, "a write that was never sent", "did not answer", func(a *publicationAttempt) { a.Train.TSPA.Status = nil }},
+			{neverStored, "the publication its record names", "by an earlier publication alone", func(a *publicationAttempt) { a.PublicationGiven = a.Train.Publication.Record }},
+			{"confirmed", "one publication for both questions", "asked for publications", func(a *publicationAttempt) { a.TrainPublications[1] = a.TrainPublications[0] }},
+			{"confirmed", "a publication that was there before", "did not hold the publication", func(a *publicationAttempt) { a.Train.Publication.Before = a.Train.Publication.Listed }},
 			{"confirmed", "a measurement already in the list", "before this deployment published it", func(a *publicationAttempt) { a.Train.Before = a.Train.After }},
 		},
 		"verify": {
 			{"not-published-yet", "a refusal with the measurement in the list", "with the measurement in the list", func(a *publicationAttempt) {
 				a.Train.After = []string{committed.versions[a.Stage].Measurement.Value}
 			}},
+			{neverMade, "a deployment that wrote to the list", "did not answer", func(a *publicationAttempt) { a.Train.TSPA.Status = new(int) }},
+			{neverMade, "another publication than its record's", "by an earlier publication alone", func(a *publicationAttempt) { a.PublicationGiven = "other" }},
+			{neverMade, "a publication an earlier deployment used", "by an earlier publication alone", func(a *publicationAttempt) {
+				a.PublicationGiven = a.Used.Before[0]
+				a.Train.Publication.Record = a.Used.Before[0]
+			}},
+			{usedBefore, "a publication no deployment used", "had not been used", func(a *publicationAttempt) {
+				a.Message = strings.ReplaceAll(a.Message, a.PublicationGiven, "other")
+				a.PublicationGiven = "other"
+			}},
+			{usedBefore, "a refusal that names another", "had not been used", func(a *publicationAttempt) {
+				a.Message = strings.ReplaceAll(a.Message, a.PublicationGiven, "other")
+			}},
+			{usedBefore, "a run that asked TRAIN about it", "questions", func(a *publicationAttempt) { a.ask("verified") }},
+			{"confirmed", "another publication for the second question", "asked for publications", func(a *publicationAttempt) { a.TrainPublications[1] = "other" }},
+			{"confirmed", "another publication than its record's", "asked for publications", func(a *publicationAttempt) { a.PublicationGiven = "other" }},
 			{"confirmed", "a deployment that wrote to the list", "wrote to the list", func(a *publicationAttempt) { a.Train.TSPA.Status = new(int) }},
 		},
 	}
+	forms["publish"] = append(forms["publish"], never(neverStored)...)
+	forms["verify"] = append(forms["verify"], never(neverMade)...)
 	for form, more := range forms {
 		for stage := range publicationVersions {
 			for _, c := range append(slices.Clone(changes), more...) {
@@ -185,9 +243,11 @@ func TestPublicationRecordDecider(t *testing.T) {
 		for what, c := range map[string]change{
 			"left out": {entryMoved, "not an attempt at the upgrade", "", nil},
 			"a failure the installer called a deployment": {entryMoved, "", "not a deployment that failed", func(a *publicationAttempt) { *a.Exit = 0 }},
-			"a failure before the second proof":           {entryMoved, "", "not a deployment that failed", func(a *publicationAttempt) { a.TrainOutcomes = a.TrainOutcomes[:1] }},
-			"a proof of another image":                    {entryMoved, "", "not about the version", func(a *publicationAttempt) { a.Train.Image = "registry/x@sha256:0" }},
-			"no pod that asked":                           {entryMoved, "", "not of both roles", func(a *publicationAttempt) { a.RefusedStarts = []gatewayStart{} }},
+			"a failure before the second proof": {entryMoved, "", "not a deployment that failed", func(a *publicationAttempt) {
+				a.TrainOutcomes, a.TrainPublications = a.TrainOutcomes[:1], a.TrainPublications[:1]
+			}},
+			"a proof of another image": {entryMoved, "", "not about the version", func(a *publicationAttempt) { a.Train.Image = "registry/x@sha256:0" }},
+			"no pod that asked":        {entryMoved, "", "not of both roles", func(a *publicationAttempt) { a.RefusedStarts = []gatewayStart{} }},
 			"one role that asked": {entryMoved, "", "not of both roles", func(a *publicationAttempt) {
 				a.RefusedStarts = slices.DeleteFunc(a.RefusedStarts, func(s gatewayStart) bool { return s.Role == "egress" })
 			}},
@@ -215,10 +275,12 @@ func TestPublicationRecordDecider(t *testing.T) {
 			"an entry without the measurement":       {entryMoved, "", "under another identity", func(a *publicationAttempt) { a.EntryMovedTo.Values = nil }},
 			"an attester that never changed":         {entryMoved, "", "changed and put back", func(a *publicationAttempt) { a.Attester.After = a.Attester.Before }},
 			"material that was never written":        {entryMoved, "", "changed and put back", func(a *publicationAttempt) { a.Material.After = a.Material.Before }},
+			"a publication left unused":              {entryMoved, "", "did not use its own", func(a *publicationAttempt) { a.Used.After = a.Used.Before }},
 			"an attester nobody put back":            {entryMoved, "", "changed and put back", func(a *publicationAttempt) { a.AttesterPutBack = false }},
 			"no attester left":                       {entryMoved, "", "put back", func(a *publicationAttempt) { a.Attester.After = []gatewayPod{} }},
 			"a serving version that never restarted": {startsAgain, "does not start from", "", nil},
 			"a pod that did not come back":           {startsAgain, "", "more than a pod", func(a *publicationAttempt) { *a.Exit = 1 }},
+			"a publication used by then":             {startsAgain, "", "more than a pod", func(a *publicationAttempt) { a.Used.After = append(slices.Clone(a.Used.After), "other") }},
 			"another release by then":                {startsAgain, "", "more than a pod", func(a *publicationAttempt) { *a.Release.After++ }},
 			"another measurement by then":            {startsAgain, "", "was not read", func(a *publicationAttempt) { a.Presented.After = &none }},
 			"no pod that started again":              {startsAgain, "", "new pod(s)", func(a *publicationAttempt) { a.Pods.After = a.Pods.Before }},

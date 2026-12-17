@@ -58,15 +58,24 @@ case "${words[0]:-} ${words[1]:-}" in
   "version "*) exit 0 ;;
   "config view") echo "apiVersion: v1"; exit 0 ;;
   "get namespace") [ "${format:-}" != name ] || echo "namespace/${words[2]}"; exit 0 ;;
+  "create configmap") # the publication the deployment uses: made once
+    if [[ " ${args[*]} " != *" --dry-run=client "* ]]; then
+      [ ! -e "$STATE/configmap-${words[2]}" ] || { echo "error: failed to create configmap: configmaps \"${words[2]}\" already exists" >&2; exit 1; }
+      echo used >"$STATE/configmap-${words[2]}"; echo "kubectl ${words[*]}" >>"$STATE/writes"; exit 0
+    fi
+    [ "${args[0]}" != --context ] || args=("${args[@]:2}")
+    exec "$real" "${args[@]}" ;;
   "create "*|"label "*|"annotate "*)
     [[ " ${args[*]} " == *" --dry-run=client "* || " ${args[*]} " == *" --local "* ]] || { echo "kubectl ${words[*]}" >>"$STATE/writes"; exit 0; }
     [ "${args[0]}" != --context ] || args=("${args[@]:2}")
     exec "$real" "${args[@]}" ;;
   "get secret"|"get configmap")
     [ -z "${STUB_BROKEN:-}" ] || [[ "${words[2]}" != "$STUB_BROKEN" ]] || { echo "Unable to connect to the server: i/o timeout" >&2; exit 1; }
+    [ -f "$STATE/${words[1]}-${words[2]}" ] || [[ " ${args[*]} " != *" --ignore-not-found "* ]] || exit 0
     [ -f "$STATE/${words[1]}-${words[2]}" ] || { echo "Error from server (NotFound): ${words[1]}s \"${words[2]}\" not found" >&2; exit 1; }
     case ${format:-} in
       json) cat "$STATE/${words[1]}-${words[2]}" ;;
+      name) echo "${words[1]}/${words[2]}" ;;
       jsonpath=*tls*) jq -j '.data["tls.crt"]' "$STATE/${words[1]}-${words[2]}" ;;
     esac ;;
   "apply "*)
@@ -129,7 +138,10 @@ chmod +x "$work/bin/kubectl" "$work/bin/helm" "$work/bin/sleep"
 export KUBECTL=$real_kubectl NEW_CA=$work/est.crt NEW_ZONE=$root/deployment/attestation/zone-b.json
 
 # Zone B's file with the gateway, of the image and the configuration its committed record measures.
-record=$root/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json
+# It is for a publication of its own, which train has the writer make.
+publication=0b54a0c5-6bb4-4f0e-9d3f-4e2f9f1c7a10
+record=$work/record.json
+jq --arg p "$publication" '.publication = $p' "$root/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json" >"$record"
 python3 - "$root" "$record" "$work/zone.yaml" <<'PY'
 import json, sys, yaml
 root, record, out = sys.argv[1:]
@@ -207,8 +219,8 @@ check "nothing on the cluster was written: no object, no release, no restart" un
 train; zone well
 run
 check "every step going well: the run ends well" test "$rc" = 0
-check "the order: the material and the attester after the gateway's dry-run, before the gateway, each once" \
-  test "$(tr '\n' ' ' <"$STATE/writes")" = "apply configmap-$metadata apply secret-$secret upgrade ztd-estserver upgrade ztd-cmcd upgrade ztd-atls-gateway "
+check "the order: the publication marked as used, the material and the attester after the gateway's dry-run, before the gateway, each once" \
+  test "$(tr '\n' ' ' <"$STATE/writes")" = "kubectl create configmap ztd-publication-$publication apply configmap-$metadata apply secret-$secret upgrade ztd-estserver upgrade ztd-cmcd upgrade ztd-atls-gateway "
 check "TRAIN was asked twice" test "$(wc -l <"$STATE/asks" | tr -d ' ')" = 2
 check "the attester is on the new material, and the run's output says it" bash -c "! cmp -s '$STATE/before' '$STATE/after' && grep -q '^attestation-material: zone-b -> ' '$work/out'"
 check "and nothing was put back" bash -c "! grep -q 'putting the attester back' '$work/out'"
@@ -221,6 +233,11 @@ check "what the attester reads is what it read before" cmp "$STATE/before" "$STA
 check "both releases went back to their revision, and both start new pods, the server first" \
   test "$(sed -n '/^upgrade ztd-atls-gateway/,$p' "$STATE/writes" | grep -v '^apply\|^upgrade' | tr '\n' ' ')" = "rollback ztd-estserver 2 restart rollback ztd-cmcd 3 restart "
 check "and the run says so" grep -q "the attester is back: $mgmt/$secret" "$work/out"
+check "the failure says that another attempt needs another publication" grep -q "the publication $publication is used: another attempt needs a record with a new one" "$work/out"
+cp "$STATE/writes" "$work/writes-before"
+run
+check "the same command again, TRAIN still holding the measurement: refused before its first release, nothing more written" \
+  bash -c "[ $rc != 0 ] && grep -q 'already served a deployment.*stopped before its first release' '$work/out' && cmp '$work/writes-before' '$STATE/writes'"
 
 jq '.validity_days += 1' "$root/deployment/attestation/zone-b.json" >"$work/older.json"
 serving() { object configmap ztd-atls-gateway-attestation --from-file=zone.json="$1" --from-file=metadata-ca.pem="${2:-$work/est.crt}" >"$STATE/configmap-ztd-atls-gateway-attestation"; }
@@ -308,6 +325,8 @@ check "the same material with the gateway goes in" test "$rc:$(grep -c '^upgrade
 zone renewed; serving "$root/deployment/attestation/zone-b.json"
 run ztd-estserver ztd-cmcd
 check "the attester alone, with material of the configuration in service: it goes in" test "$rc:$(grep -c '^upgrade' "$STATE/writes")" = 0:2
+check "and uses no publication of the gateway's: the record is not its own, and the run says so" \
+  bash -c "! grep -q 'ztd-publication-\|^TRAIN ' '$STATE/writes' '$work/out' && grep -q 'the measurement record is not used' '$work/out'"
 
 [ "$failures" -eq 0 ] || { echo "$failures case(s) failed"; exit 1; }
 echo "every case passed"

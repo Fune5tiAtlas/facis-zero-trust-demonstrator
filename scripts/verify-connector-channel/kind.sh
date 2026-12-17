@@ -117,10 +117,10 @@ install_zone() { # ZONE ZONE-FILE RELEASE...
     || { tail -5 "$art/install-$z.txt" >&2; die "zone $z: install.sh install $*"; }
 }
 # install_gateway ZONE ZONE-FILE RELEASE...: install_zone, the attested gateway among the releases. Its
-# measurement is the one the two-zone proof published in the other zone's list, which the deployment
-# proves before it rolls anything out (LIFECYCLE_VERIFY_RECORD, scripts/lifecycle.sh).
+# measurement is the one the two-zone proof published in the other zone's list, published again for this
+# deployment, which is held to a publication of its own (LIFECYCLE_VERIFY_RECORD, scripts/lifecycle.sh).
 install_gateway() {
-  local z=$1 peer port=""
+  local z=$1 peer port="" secret
   [ "$z" = a ] && peer=b || peer=a
   kubectl --kubeconfig "$atls/kubeconfig-$peer" -n ztd-mgmt port-forward deploy/ztd-tcr :16003 >"$work/port-forward.log" 2>&1 &
   tspa_pf=$!
@@ -130,7 +130,13 @@ install_gateway() {
     sleep 1
   done
   [ -n "$port" ] || die "no port-forward to zone $peer's trust list"
-  LIFECYCLE_VERIFY_RECORD="$atls/record-$z.json" TSPA_URL="http://127.0.0.1:$port/tspa-service" TSPA_FRAMEWORK=train.test install_zone "$@"
+  jq --arg p "$(python3 -c 'import uuid; print(uuid.uuid4())')" '.publication = $p' "$atls/record-$z.json" >"$work/record-$z.json"
+  secret=$(kubectl --kubeconfig "$atls/kubeconfig-$peer" -n ztd-mgmt get secret train-stand-in -o jsonpath='{.data.secret}' | base64 -d)
+  TSPA_URL="http://127.0.0.1:$port/tspa-service" TSPA_FRAMEWORK=train.test OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$secret \
+    OIDC_TOKEN_URL="http://127.0.0.1:$port/realms/test/protocol/openid-connect/token" \
+    scripts/train-publish/publish.sh publish --record "$work/record-$z.json" --out "$work/publish-$z" >>"$art/publish-$z.txt" 2>&1 \
+    || die "zone $z: its gateway's measurement was not published in zone $peer's list: $(tail -1 "$art/publish-$z.txt")"
+  LIFECYCLE_VERIFY_RECORD="$work/record-$z.json" TSPA_URL="http://127.0.0.1:$port/tspa-service" TSPA_FRAMEWORK=train.test install_zone "$@"
   kill "$tspa_pf" 2>/dev/null || true
   tspa_pf=""
 }

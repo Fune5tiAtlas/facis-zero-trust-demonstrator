@@ -11,7 +11,8 @@
 # in the result; a chart that is an attested endpoint is never deployed without its record (ZT-35): not
 # without one, not with another image's, zone's or configuration's, not when the write is refused or
 # ignored, not when the list read back is not the one written, and, with another writer's publication
-# named instead (LIFECYCLE_VERIFY_RECORD), not before that publication is there; prove runs the same gate
+# named instead (LIFECYCLE_VERIFY_RECORD), not before that publication is there, whatever an earlier one of the
+# same measurement left, and not on one that has already served a deployment; prove runs the same gate
 # and the same publication and never helm's upgrade; no secret reaches stdout or stderr. Needs bash 5, curl, jq, python3 and
 # sha256sum; no cluster, no network beyond localhost.
 #
@@ -35,6 +36,10 @@ case "$*" in
   "get namespace kube-system -o jsonpath="*) echo stub-cluster-uid ;;
   "get namespace "*" -o name") echo "namespace/$3" ;;
   "get secret endpoint-tls --namespace "*) [ -s "${STUB_CERT:-}" ] || { echo "Error from server (NotFound): secrets \"endpoint-tls\" not found" >&2; exit 1; }; base64 < "$STUB_CERT" ;;
+  # The publications already used: a directory each, made once or not at all as the API server does.
+  "get configmap ztd-publication-"*) [ -z "${STUB_MARKS_DOWN:-}" ] || { echo "Error from server (Forbidden): configmaps is forbidden" >&2; exit 1; }
+    [ -n "${STUB_MARKS_LATE:-}" ] || [ ! -d "$STUB_MARKS/$3" ] || echo "configmap/$3" ;;
+  "create configmap ztd-publication-"*) mkdir "$STUB_MARKS/$3" 2>/dev/null || { echo "error: failed to create configmap: configmaps \"$3\" already exists" >&2; exit 1; } ;;
   *"--output json"*) echo '{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"stub","uid":"uid-1"}}]}' ;;
 esac
 STUB
@@ -60,6 +65,7 @@ case "$*" in
 esac
 STUB
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
+export STUB_MARKS=$work/marks; mkdir "$STUB_MARKS"
 mkdir -p "$work/chart"; echo 'name: stub' > "$work/chart/Chart.yaml"; echo 'a: 1' > "$work/values.yaml"
 
 # ---- the TSPA stand-in, with a list ------------------------------------------------------------
@@ -180,6 +186,11 @@ PY
 rendered "$work/render.yaml"
 measured "$work/a1.json" "$config"; measured "$work/a0.json" '{"process":{"args":["/connector"]},"ociVersion":"1.2.0"}'
 va=$(jq -r .measurement.value "$work/a1.json")
+# for_id RECORD N: the same record, made for publication N; id_of N: that id.
+id_of() { printf '%08d-0000-4000-8000-%012d\n' "$1" "$1"; }
+for_id() { jq --arg p "$(id_of "$2")" '.publication = $p' "$1"; }
+for_id "$work/a1.json" 1 > "$work/a1-1.json"
+marked() { find "$STUB_MARKS" -mindepth 1 | wc -l | tr -d ' '; }   # the publications used so far
 certificate() { openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 2 -keyout "$work/endpoint.key" -out "$1" -subj /CN=endpoint -addext "subjectAltName=$2" 2>/dev/null; }
 certificate "$work/endpoint.crt" "URI:$(jq -r .serviceTypeIdentifier "$work/a1.json")"
 certificate "$work/elsewhere.crt" URI:did:example:another; certificate "$work/nouri.crt" DNS:endpoint.example
@@ -248,7 +259,7 @@ stopped "the write refused (403)" noright publishNotProven
 attested ignored LIFECYCLE_PUBLISH_RECORD="$work/a1.json" OIDC_CLIENT_ID=ghost
 stopped "the write ignored (200, empty)" ignored publishNotProven
 check "the write ignored: the outcome says so" [ "$(field ignored .publication.publish.outcome)" = write-unconfirmed ]
-attested notyet LIFECYCLE_VERIFY_RECORD="$work/a1.json"
+attested notyet LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
 stopped "another writer's publication, not there yet" notyet publishNotProven
 stale_reads() { curl -sS -o /dev/null -X POST --data-binary "{\"on\": $1}" "$base/__fake/stale-reads"; }
 stale_reads true
@@ -265,7 +276,7 @@ ACTION=prove attested provenone
 stopped "prove without a record" provenone publicationRequired
 ACTION=prove attested provenother LIFECYCLE_PUBLISH_RECORD="$work/a0.json"
 stopped "prove with an earlier configuration's record" provenother publishRefused
-ACTION=prove attested provennot LIFECYCLE_VERIFY_RECORD="$work/a1.json"
+ACTION=prove attested provennot LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
 stopped "prove before the other writer's publication" provennot publishNotProven
 ACTION=prove run provenothing
 stopped "prove with a chart that is no attested endpoint and no record" provenothing publicationRequired
@@ -294,11 +305,54 @@ check "its own record: published, then the dry-run, the deployment and the prune
 attested upgrade
 check "an upgrade without a record: refused as the first install is" eq "$rc" 1 "$(field upgrade .error.code)" publicationRequired "$(upgrades upgrade)" 0
 writes() { grep -cE '"method": "(PUT|PATCH|DELETE)"' "$work/requests.jsonl"; }
+# The measurement is in the entry, from the deployment before: each deployment needs a publication of its own.
+entry_now() { curl -sS "$TSPA_URL/tspa/v1/$TSPA_FRAMEWORK/trust-list" | jq -cS .; }
+kept() {  # kept <what> <run> <code>: refused with that code, helm never upgraded, the list and the marks as they were
+  check "$1: exit 1, $3" eq "$rc" 1 "$(field "$2" .error.code)" "$3"
+  check "$1: nothing written, on the cluster or in TRAIN" eq "${4:-0}" "$(upgrades "$2")" "$(entry_now)" "$list_before" "$(marked)" "$marks_before"
+}
+list_before=$(entry_now) marks_before=$(marked)
+attested unnamed LIFECYCLE_VERIFY_RECORD="$work/a1.json"
+kept "a record that names no publication" unnamed publishRefused
+attested unmade LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
+kept "a publication the writer never made, its measurement in TRAIN since an earlier one" unmade publishNotProven
+check "a publication never made: the outcome says so" eq "$(field unmade .publication.verify.outcome)" not-published-for-this-deployment "$(field unmade '.publication.verify.after | join(" ")')" "$va"
+ACTION=prove attested unmadeproof LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
+kept "the same, by prove" unmadeproof publishNotProven
+drop_writes() { curl -sS -o /dev/null -X POST --data-binary "{\"on\": $1}" "$base/__fake/drop-writes"; }
+drop_writes true
+attested dropped LIFECYCLE_PUBLISH_RECORD="$work/a1.json"
+drop_writes false
+kept "the deployment's own write answered 200 and never stored, its measurement in TRAIN since an earlier one" dropped publishNotProven
+check "the write never stored: the outcome and the status say so" eq "$(field dropped .publication.publish.outcome)" not-published-for-this-deployment "$(field dropped .publication.publish.tspa.status)" 200
+"$here/train-publish/publish.sh" publish --record "$work/a1-1.json" --out "$work/writer" >/dev/null
+list_before=$(entry_now)
+attested unread LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_DOWN=1
+kept "whether the publication was used cannot be read" unread publishRefused
 before=$(writes)
-attested proven LIFECYCLE_VERIFY_RECORD="$work/a1.json" OIDC_TOKEN_URL='' OIDC_CLIENT_ID='' OIDC_CLIENT_SECRET=''
+attested proven LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" LIFECYCLE_BEFORE_DEPLOY="$work/before" OIDC_TOKEN_URL='' OIDC_CLIENT_ID='' OIDC_CLIENT_SECRET=''
 check "another writer's publication, there: deployed, with no token" eq "$rc" 0 "$(upgrades proven)" 2 "$(field proven .publication.verify.outcome)" verified
 check "another writer's publication, there: nothing written" [ "$(writes)" = "$before" ]
-check "another writer's publication, there: the events" [ "$(events proven)" = "validate:running verify:running verify:succeeded dry-run:running deploy:running deploy:succeeded" ]
+check "another writer's publication, there: the events" [ "$(events proven)" = "validate:running verify:running verify:succeeded dry-run:running before-deploy:running before-deploy:succeeded deploy:running deploy:succeeded" ]
+check "its publication is marked as used after the dry-run and before anything else is written" \
+  eq "$(grep -oE 'dry-run=server|create configmap ztd-publication-[0-9a-f-]+|before-deploy|--wait=watcher' "$work/proven.calls" | tr '\n' ' ')" "dry-run=server create configmap ztd-publication-$(id_of 1) before-deploy --wait=watcher "
+marks_before=$(marked)
+attested reused LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
+kept "the same publication for another deployment" reused publishRefused
+check "the same publication again: said, and TRAIN was not asked" eq "$(field reused .error.message | grep -c "$(id_of 1).*already served a deployment.*new publication")" 1 "$(field reused '.publication // {} | length')" 0
+ACTION=prove attested reusedproof LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
+kept "the same, by prove" reusedproof publishRefused
+attested together LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_LATE=1
+kept "another deployment takes the publication while this one is being checked: the dry-run alone ran" together publishRefused 1
+for_id "$work/a1.json" 2 > "$work/a1-2.json"; "$here/train-publish/publish.sh" publish --record "$work/a1-2.json" --out "$work/writer" >/dev/null
+attested spent LIFECYCLE_VERIFY_RECORD="$work/a1-2.json" STUB_FAIL_UPGRADE=1
+check "a deployment that fails after its publication is used: the message asks for a new one" eq "$rc" 1 "$(field spent .error.code)" deployFailed "$(field spent .error.message | grep -c "$(id_of 2) is used: another attempt needs a record with a new one")" 1
+list_before=$(entry_now) marks_before=$(marked)
+attested retried LIFECYCLE_VERIFY_RECORD="$work/a1-2.json"
+kept "its retry with the same record" retried publishRefused
+attested ownid LIFECYCLE_PUBLISH_RECORD="$work/a1-2.json"
+check "a deployment that publishes does it under an id of its own, not the record's, and uses it" eq "$rc" 0 "$(field ownid .publication.publish.publication.record | grep -vc "$(id_of 2)")" 1 \
+  "$(field ownid '.publication.publish.publication | .listed == [.record]')" true "$(marked)" "$((marks_before + 1))" "$(find "$STUB_MARKS" -name "ztd-publication-$(field ownid .publication.publish.publication.record)" | wc -l | tr -d ' ')" 1
 run restore LIFECYCLE_PUBLISH_RECORD="$work/r2.json"; check "the entry back to the second record's value" eq "$rc" 0 "$(teems)" "[\"$v2\"]"
 
 echo "## the publisher missing beside the script (an installation without scripts/train-publish/)"

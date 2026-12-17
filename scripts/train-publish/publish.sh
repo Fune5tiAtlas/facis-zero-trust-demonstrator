@@ -7,6 +7,9 @@
 # later one a PATCH of the same entry; the measurement rides in the entry's TSPCertification list as
 # {Type: TEEM-sha256, Value: <64 hex>} (docs/adr/0011, 4.2), next to {Type: image-digest} pairs that
 # this script adds for traceability and the verifier ignores; both lists follow the same set rule.
+# A record may carry `publication`, the UUID of the one publication it is for: the entry then holds it too, as the
+# one {Type: publication} pair, replaced by each later publication. A measurement can be in the entry since an
+# earlier publication, so it says nothing of whether this one happened; the pair does.
 # `publish` writes the union of the values already there and the new one, so a rolling update is
 # accepted on both versions; `prune` writes the new one alone once the rollout has converged;
 # `verify` reads back without writing; `remove` deletes the entry (the component no longer runs in the
@@ -101,7 +104,8 @@ valid() { jq -e '
   (.source.commit | type == "string" and test("^[0-9a-f]{7,40}$")) and
   (.source.tool | type == "string" and length > 0) and
   ((.source.producedAt // "1970-01-01T00:00:00Z") | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$")) and
-  ((keys - ["component", "zone", "serviceTypeIdentifier", "image", "measurement", "source"]) == []) and
+  (if has("publication") then .publication | type == "string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") else true end) and
+  ((keys - ["component", "zone", "serviceTypeIdentifier", "image", "measurement", "source", "publication"]) == []) and
   ((.measurement | keys) - ["type", "value", "configSha256", "rootfsSha256"] == []) and
   ((.source | keys) - ["commit", "tool", "producedAt"] == [])
 ' "$1" >/dev/null 2>&1; }
@@ -119,6 +123,7 @@ sti=$(jq -r .serviceTypeIdentifier "$record")
 image=$(jq -r .image "$record")
 digest=${image#*@}
 value=$(jq -r .measurement.value "$record")
+publication=$(jq -r '.publication // empty' "$record")
 # One UUID per endpoint, the same on every run: a PUT creates it once, every later write is a PATCH.
 uuid=$(python3 - "$zone" "$component" <<'PY'
 import sys, uuid
@@ -133,13 +138,16 @@ now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 # ---- the evidence line ------------------------------------------------------------------------
 before='[]'; after='null'; method=null; status=null; bodysha=null; listsha=null; vchash=null
 digests_before='[]'; digests_after='[]'; count=0; m=""
+ids_before='[]'; ids_after='[]'; ids_listed='null'
 emit() {  # emit <outcome>: one JSON line to publications.jsonl and to stdout
   local line
   line=$(jq -cn --arg ts "$(now)" --arg action "$action" --arg fw "$fw" --arg uuid "$uuid" \
     --arg sti "$sti" --arg image "$image" --argjson before "$before" --argjson after "$after" \
     --argjson method "$method" --argjson status "$status" --argjson bodysha "$bodysha" \
     --argjson listsha "$listsha" --argjson vchash "$vchash" --arg outcome "$1" \
+    --arg publication "$publication" --argjson ids "$ids_before" --argjson listed "$ids_listed" \
     '{ts:$ts, action:$action, framework:$fw, uuid:$uuid, serviceTypeIdentifier:$sti, image:$image,
+      publication:{record:(if $publication == "" then null else $publication end), before:$ids, listed:$listed},
       before:$before, after:$after, tspa:{method:$method, status:$status, bodySha256:$bodysha},
       readBack:{listSha256:$listsha, vcHash:$vchash}, outcome:$outcome}')
   echo "$line" >> "$out/publications.jsonl"
@@ -197,6 +205,7 @@ entry_of() {  # entry_of <list> <file>: the entries with our UUID, as a JSON arr
     || { echo '[]' > "$2"; }
 }
 teems_of() { jq -c '[.[0].TSPInformation.TSPCertificationList.TSPCertification // [] | .[] | select(.Type == "TEEM-sha256") | .Value] | unique' "$1"; }
+ids_of() { jq -c '[.[0].TSPInformation.TSPCertificationList.TSPCertification // [] | .[] | select(.Type == "publication") | .Value]' "$1"; }
 digests_of() { jq -c '[.[0].TSPInformation.TSPCertificationList.TSPCertification // [] | .[] | select(.Type == "image-digest") | .Value] | unique' "$1"; }
 
 prepare() {  # read the list, find the entry, decide the values and the method, build the request
@@ -211,6 +220,9 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
   [ "$count" -le 1 ] || fail duplicate-entry "$count entries carry the UUID $uuid; the list needs repair before any publication"
   before=$(teems_of "$work/entry-before.json")
   digests_before=$(digests_of "$work/entry-before.json")
+  # A record without a publication of its own leaves the entry's as it is.
+  ids_before=$(ids_of "$work/entry-before.json"); ids_after=$ids_before
+  [ -z "$publication" ] || ids_after=$(jq -cn --arg p "$publication" '[$p]')
   # The image digests beside the measurements follow the same set rule: during a rolling update both
   # images run, so both digests are listed; prune leaves the record's alone.
   case "$action" in
@@ -228,11 +240,12 @@ prepare() {  # read the list, find the entry, decide the values and the method, 
   start=$(jq -r '.[0].TSPServices.TSPService[0].StatusStartingTime // empty' "$work/entry-before.json")
   [ -n "$start" ] || start=$(now)
   jq --arg uuid "$uuid" --arg name "$component ($zone)" --arg trade "$zone-$component" --arg sti "$sti" \
-     --arg zone "$zone" --arg comp "$component" --argjson digests "$digests_after" --arg start "$start" --argjson teems "$after" '
+     --arg zone "$zone" --arg comp "$component" --argjson digests "$digests_after" --arg start "$start" --argjson teems "$after" --argjson ids "$ids_after" '
     .TrustServiceProvider
     | .UUID = $uuid | .TSPName = $name | .TSPTradeName = $trade
     | .TSPInformation.TSPCertificationList.TSPCertification =
-        ([$teems[] | {Type: "TEEM-sha256", Value: .}] + [$digests[] | {Type: "image-digest", Value: .}])
+        ([$teems[] | {Type: "TEEM-sha256", Value: .}] + [$digests[] | {Type: "image-digest", Value: .}]
+         + [$ids[] | {Type: "publication", Value: .}])
     | .TSPInformation.TSPEntityIdentifierList.TSPEntityIdendifier =
         [{Type: "zone", Value: $zone}, {Type: "component", Value: $comp}]
     | .TSPServices.TSPService[0].ServiceTypeIdentifier = $sti
@@ -313,6 +326,7 @@ fi
 got_sti=$(jq -r '.[0].TSPServices.TSPService[0].ServiceTypeIdentifier // empty' "$work/entry-after.json")
 [ "$got_sti" = "$sti" ] || fail not-published "read-back: ServiceTypeIdentifier is '$got_sti', not '$sti'; the TCR would never find this entry"
 got=$(teems_of "$work/entry-after.json")
+ids_listed=$(ids_of "$work/entry-after.json")
 case "$action" in
   verify) jq -e --arg v "$value" 'index($v) != null' <<<"$got" >/dev/null \
             || fail not-published "read-back: the measurement $value is not published for $uuid" ;;
@@ -324,6 +338,10 @@ case "$action" in
             || fail not-published "read-back: the image digest $digest is not listed for $uuid (found $got_digests)" ;;
   *) [ "$got_digests" = "$digests_after" ] || fail not-published "read-back: image digests are $got_digests, expected $digests_after" ;;
 esac
+# The measurement may be there since an earlier publication: only its own id shows that this one happened.
+if [ -n "$publication" ] && [ "$ids_listed" != "[\"$publication\"]" ]; then
+  fail not-published-for-this-deployment "read-back: the measurement $value is in the list, and this publication ($publication) is not: the entry holds $ids_listed, from another one"
+fi
 # The signed VC the TCR consumes; recorded, not judged (its hash is the list's).
 if vc=$(curl -sS --max-time "$timeout_s" -o "$out/last/vc.json" -w '%{http_code}' "$api/$fw/vc/trust-list" 2>/dev/null) && [ "$vc" = 200 ]; then
   h=$(jq -r '.credentialSubject.hash // empty' "$out/last/vc.json" 2>/dev/null || true)

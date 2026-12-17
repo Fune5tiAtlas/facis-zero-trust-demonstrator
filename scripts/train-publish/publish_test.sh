@@ -4,8 +4,9 @@
 # when the token is unusable, 401 malformed, 403 without enrolltf). Each case is one thing the
 # publisher must get right before a rollout is gated on it: no list, first publication as PUT,
 # second as PATCH with the union, verify, prune, remove (and its refusals), a wrong secret, a token without the role, a token
-# the TSPA ignores, stable UUIDs, an unreachable TSPA, bad records, missing configuration, and no
-# secret in any output. Needs bash 5, curl, jq, python3 and sha256sum; no network beyond localhost.
+# the TSPA ignores, stable UUIDs, an unreachable TSPA, bad records, missing configuration, a publication told
+# from an earlier one of the same measurement by its id (a write answered 200 and never stored, a value the
+# list holds since before), and no secret in any output. Needs bash 5, curl, jq, python3 and sha256sum; no network beyond localhost.
 #
 #   scripts/train-publish/publish_test.sh
 set -euo pipefail
@@ -60,6 +61,7 @@ entries() { list | jq '[.TrustServiceStatusList.TrustServiceProviderList.TrustSe
 teems() {  # teems <uuid>: the TEEM values of that entry, sorted
   list | jq -c --arg u "$1" '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == $u) | .TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "TEEM-sha256") | .Value] | unique'
 }
+ids() { list | jq -c --arg u "$1" '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == $u) | .TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "publication") | .Value]'; }
 digests() { list | jq -c --arg u "$1" '[.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [] | .[] | select(.UUID == $u) | .TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "image-digest") | .Value] | unique'; }
 digest_of_record() { jq -r '.image | sub("^[^@]*@"; "")' "$1"; }
 
@@ -208,6 +210,44 @@ check "entry created after the read: exit 0 through the PUT -> PATCH fallback" [
 check "entry created after the read: the final write was a PATCH" [ "$(field race2 .tspa.method)" = PATCH ]
 check "entry created after the read: the union is published" [ "$(TSPA_FRAMEWORK=$rc_fw teems "$uuid")" = "$(jq -cn --arg a "$v1" --arg b "$v2" '[$a,$b] | unique')" ]
 
+echo "## each publication told from the others of the same measurement"
+drop_writes() { curl -sS -o /dev/null -X POST --data-binary "{\"on\": $1}" "$base/__fake/drop-writes"; }
+for_id() { jq --arg p "$2" '.publication = $p' "$1"; }
+p1=11111111-1111-4111-8111-111111111111 p2=22222222-2222-4222-8222-222222222222 p3=33333333-3333-4333-8333-333333333333
+for_id "$work/r2.json" $p1 > "$work/r2p1.json"; for_id "$work/r2.json" $p2 > "$work/r2p2.json"; for_id "$work/r3.json" $p3 > "$work/r3p3.json"
+check "the list holds the measurement, and no publication's id" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] []" ]
+run unmade verify "$work/r2p1.json"
+check "a publication never made, its measurement there since before: exit 1" [ "$rc" = 1 ]
+check "a publication never made, its measurement there since before: its own outcome" [ "$(field unmade .outcome)" = not-published-for-this-deployment ]
+run made publish "$work/r2p1.json"
+check "a record with a publication of its own: exit 0, published" [ "$rc $(field made .outcome)" = "0 published" ]
+check "a record with a publication of its own: the list holds it beside the measurement" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] [\"$p1\"]" ]
+check "a record with a publication of its own: the evidence names it, what was there and what was read back" [ "$(fieldc made .publication)" = "{\"record\":\"$p1\",\"before\":[],\"listed\":[\"$p1\"]}" ]
+run mine verify "$work/r2p1.json"
+check "verify of that publication: exit 0, verified" [ "$rc $(field mine .outcome)" = "0 verified" ]
+run another verify "$work/r2p2.json"
+check "verify of another publication of the same measurement: exit 1, its own outcome" [ "$rc $(field another .outcome)" = "1 not-published-for-this-deployment" ]
+drop_writes true
+run dropped publish "$work/r2p2.json"
+check "a write answered 200 and never stored, the measurement there since before: exit 1" [ "$rc $(field dropped .tspa.status)" = "1 200" ]
+check "a write answered 200 and never stored, the measurement there since before: its own outcome" [ "$(field dropped .outcome)" = not-published-for-this-deployment ]
+check "a write answered 200 and never stored: the list as it was" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] [\"$p1\"]" ]
+run droppednew publish "$work/r3p3.json"
+check "a write answered 200 and never stored, the measurement not there: not-published" [ "$rc $(field droppednew .outcome)" = "1 not-published" ]
+run blind publish "$work/r2.json"
+check "the same write with a record that names no publication passes: the id is what tells the two apart" [ "$rc $(field blind .outcome)" = "0 published" ]
+drop_writes false
+run next publish "$work/r3p3.json"
+check "the next publication takes the place of the one before, the measurements in union" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ] 
+run left verify "$work/r2p1.json"
+check "the publication before it is no longer in force: verify refuses it, its measurement still there" [ "$rc $(field left .outcome)" = "1 not-published-for-this-deployment" ]
+run pruned prune "$work/r3p3.json"
+check "prune keeps the publication" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ]
+run plainrec publish "$work/r2.json"
+check "a record that names none leaves the one in force" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ]
+run back prune "$work/r2.json"
+check "back to r2 alone" [ "$rc $(teems "$uuid")" = "0 [\"$v2\"]" ]
+
 echo "## a list that needs repair, and a broken TSPA"
 curl -sS -o /dev/null -X POST --data-binary "$(jq -cn --arg f "$rc_fw" --arg u "$uuid" '{framework:$f, uuid:$u}')" "$base/__fake/duplicate"
 TSPA_FRAMEWORK=$rc_fw run dup publish "$work/r2.json"
@@ -229,6 +269,9 @@ check "image by tag instead of digest: exit 2" [ "$rc" = 2 ]
 jq '. + {extra: 1}' "$work/r1.json" > "$work/bad-extra.json"
 run badextra publish "$work/bad-extra.json"
 check "a record with an unknown key: exit 2" [ "$rc" = 2 ]
+for_id "$work/r1.json" latest > "$work/bad-id.json"
+run badid publish "$work/bad-id.json"
+check "a publication that is no UUID: exit 2" [ "$rc" = 2 ]
 run badact frobnicate "$work/r1.json"
 check "unknown action: exit 2" [ "$rc" = 2 ]
 set +e; "$here/publish.sh" publish --out "$work/out-x" --record >/dev/null 2>&1; rc=$?; set -e

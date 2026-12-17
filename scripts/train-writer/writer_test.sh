@@ -514,8 +514,17 @@ ucommit "Measure the gateway"
 [ "$(certs TEEM-sha256)" = "$(one "$(hex value-1)")" ] && [ "$(entry "$m_uuid" | jq -r '.TSPServices.TSPService[0].ServiceTypeIdentifier')" = spiffe://zone-b.trust.facis.cloud/gateway ] \
   && last_receipt | jq -e '.outcome == "success" and (.measurements | length) == 1 and .measurements[0].outcome == "published"' >/dev/null \
   && pass "current record added: entry $m_uuid published under its SPIFFE ID and read back; another framework's record ignored" || fail "record added: $(last_receipt)"
-git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 2 > "$g/gateway.json"
+pub() { printf '%08d-0000-4000-8000-000000000000' "$1"; }
+for n in 1 2; do
+  rec 1 | jq --arg p "$(pub $n)" '.publication = $p' > "$g/gateway.json"
+  ucommit "The same measurement, publication $n"
+  [ "$(certs publication)" = "$(one "$(pub $n)")" ] && [ "$(certs TEEM-sha256)" = "$(one "$(hex value-1)")" ] \
+    && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["publish"]' >/dev/null \
+    && pass "the same measurement for another publication ($n): published again, the entry holds that one alone" || fail "publication $n: $(certs publication) $(last_receipt | jq -c .measurements)"
+done
+git -C "$work/upstream" mv "$mdir/zone-b/gateway.json" "$mdir/zone-b/gateway.previous.json"; rec 2 | jq --arg p "$(pub 3)" '.publication = $p' > "$g/gateway.json"
 ucommit "Roll the gateway out: the old record kept as previous"
+[ "$(certs publication)" = "$(one "$(pub 3)")" ] && pass "rollout: the current record's publication in force, not the previous one's" || fail "rollout publication: $(certs publication)"
 [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
   && [ "$(certs image-digest)" = "$(pair "sha256:$(hex image-1)" "sha256:$(hex image-2)")" ] \
   && last_receipt | jq -e '.measurements[0].actions == ["publish"]' >/dev/null \
