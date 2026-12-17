@@ -237,15 +237,16 @@ one `networking.k8s.io/v1` Ingress of class `ingress.routes.ingressClass` in the
 `ingress.routes.intervalSeconds` and follows a creation, change or deletion without a rollout; the
 streams of a replaced upstream are cut. It rejects, and then forwards nothing: two Ingresses of the
 class, rules, tls, a resource backend or a named port (`unsupported_route`); a Service that is absent,
-does not select `ztd.facis.io/attested-route=<class>`, or whose port is not TCP, is mapped to another
-target port, or is not opaque to the sidecar (`invalid_destination`). Each decision is a record
+is ExternalName, does not select `ztd.facis.io/attested-route=<class>`, or whose port is not one of
+`ingress.routes.ports`, not TCP, mapped to another target port, or not opaque to the sidecar
+(`invalid_destination`). The ingress dials the Service by its fully qualified name. Each decision is a record
 (`route_applied`, `route_rejected`, `route_removed`, with the Ingress's name and generation); an
 attested peer's stream without a route is refused with `no_route`. Mesh and network: the
 `<name>-upstream` lane goes to pods labelled `ztd.facis.io/attested-route: <class>` on
 `ingress.routes.ports` only, the members admit the gateway's mesh identity as any upstream does, and the
 routed ingress pod alone mounts a service-account token, bound to a Role that lists Ingresses and gets
-Services of its namespace, with a lane to the API server (`<name>-routes-api`). An API error keeps the
-current upstream and is recorded once (`route_sync_failed`). Kind proof:
+Services of its namespace, with a lane to the API server on `ingress.routes.apiPorts` (`<name>-routes-api`). An API error fails
+closed: no upstream, open streams cut, recorded once (`route_sync_failed`), until a read succeeds. Kind proof:
 `scripts/verify-atls-gateway/routes.sh`.
 
 **Health.** Each role's readiness is `GET /healthz` on `healthPort`, opened only once the startup check

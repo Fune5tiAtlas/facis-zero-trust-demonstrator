@@ -11,8 +11,10 @@
 #   change     the same Ingress -> echo-b: echo-b alone receives the next request
 #   delete     the Ingress deleted (an Ingress of another class left in place): nothing delivered
 #   invalid    a Service off the lane, and a route with rules: rejected, nothing delivered
-#   refusal    with a route in place, a plain TLS client and an attested peer of the wrong identity
-#              are refused at the handshake; the backend receives nothing from them
+#   refusal    with a route in place (an attested call through it first), three peers are refused at
+#              the handshake and the backend receives nothing from them: the expected identity with
+#              evidence from an attester the zone does not trust (peer not attested), an attested peer
+#              of the wrong identity, and a plain TLS client
 #   mesh       echo-a and echo-b admit only the gateway's mesh identity (STRICT mTLS and an ALLOW
 #              policy): another workload of the namespace is refused; the identities are recorded
 #
@@ -106,12 +108,15 @@ cmc_version=$(go list -m -f '{{.Version}}' github.com/Fraunhofer-AISEC/cmc)
 GOBIN=$work/bin go install "github.com/Fraunhofer-AISEC/cmc/cmcd@$cmc_version"
 go build -o "$work/bin/connector-gateway" ./cmd/connector-gateway
 free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
-cmcd_a=127.0.0.1:$(free_port) cmcd_b_port=$(free_port)
+cmcd_a=127.0.0.1:$(free_port) cmcd_b_port=$(free_port) cmcd_x=127.0.0.1:$(free_port)
 fx=$work/fixtures
 ATLS_FIXTURE_DIR=$fx ATLS_FIXTURE_CMCD_A=$cmcd_a ATLS_FIXTURE_CMCD_B=127.0.0.1:$cmcd_b_port \
   go test -count=1 -run '^TestWriteFixtures$' ./internal/atls/atlstest/ >"$work/fixtures.log" 2>&1
-for z in a b; do
-  (cd "$work" && exec "$work/bin/cmcd" --config "$fx/zone-$z/cmcd.json") >"$work/cmcd-$z.log" 2>&1 &
+# A foreign attester: zone a of a second, unrelated fixture set, whose evidence no zone CA vouches for.
+ATLS_FIXTURE_DIR=$work/foreign ATLS_FIXTURE_CMCD_A=$cmcd_x ATLS_FIXTURE_CMCD_B=127.0.0.1:$(free_port) \
+  go test -count=1 -run '^TestWriteFixtures$' ./internal/atls/atlstest/ >>"$work/fixtures.log" 2>&1
+for z in "$fx/zone-a" "$fx/zone-b" "$work/foreign/zone-a"; do
+  (cd "$work" && exec "$work/bin/cmcd" --config "$z/cmcd.json") >>"$work/cmcd.log" 2>&1 &
   pids+=($!)
 done
 cat "$fx/zone-a/ca.pem" "$fx/zone-b/ca.pem" >"$work/trust.pem"
@@ -129,6 +134,8 @@ peer_port=$(peer zone-a a spiffe://b/gateway "$cmcd_a")
 # The wrong peer: zone b's own credentials and attester, so its evidence verifies, but its identity is
 # not the one the ingress expects (spiffe://a/gateway).
 wrong_port=$(peer zone-b b spiffe://b/gateway "127.0.0.1:$cmcd_b_port")
+# The unattested peer: zone a's certificate (the expected identity), evidence from the foreign attester.
+foreign_port=$(peer foreign a spiffe://b/gateway "$cmcd_x")
 
 step "install: namespace, member services (echo-a, echo-b on the lane; echo-c off it), the gateway"
 k create namespace "$ns" --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -296,14 +303,14 @@ counters none
 
 step "create: Ingress route -> echo-a"
 ingress_yaml route "$class" echo-a | apply create
-if wait_route route_applied echo-a:8080 route 1 && [ "$(call "$peer_port")" = echo-a ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 0 ]; then
+if wait_route route_applied echo-a.$ns.svc.cluster.local:8080 route 1 && [ "$(call "$peer_port")" = echo-a ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 0 ]; then
   pass "create: Ingress route (generation $(gen route)) applied; the attested request reached echo-a"
 else fail "create: the attested request did not reach echo-a alone"; fi
 observe create route; counters create
 
 step "change: the same Ingress -> echo-b (no Helm change)"
 ingress_yaml route "$class" echo-b | apply change
-if wait_route route_applied echo-b:8080 route 2 && [ "$(call "$peer_port")" = echo-b ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 1 ]; then
+if wait_route route_applied echo-b.$ns.svc.cluster.local:8080 route 2 && [ "$(call "$peer_port")" = echo-b ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 1 ]; then
   pass "change: generation $(gen route) applied; echo-b alone received the next request"
 else fail "change: the retarget did not take effect, or echo-a still received"; fi
 observe change route; counters change
@@ -343,19 +350,30 @@ k -n "$ns" delete ingress bad other >/dev/null
 
 step "refusal: with a route to echo-a, peers that cannot be attested"
 ingress_yaml route "$class" echo-a | apply refusal-route
-wait_route route_applied echo-a:8080 route || true
+ok=true
+wait_route route_applied echo-a.$ns.svc.cluster.local:8080 route || ok=false
+[ "$(call "$peer_port")" = echo-a ] || ok=false   # the route carries an attested call first
 before=$(count echo-a)
-timeout 15 openssl s_client -connect "127.0.0.1:$node_port" -tls1_3 -servername x </dev/null >"$work/plain-tls.log" 2>&1 || true
+since
+foreign=$(call "$foreign_port")
 wrong=$(call "$wrong_port")
-sleep 2
-if [ -z "$wrong" ] && [ "$(count echo-a)" = "$before" ] \
-    && [ "$(events | jq -s '[.[] | select(.decision == "refused" and .role == "ingress" and (.reason | startswith("atls:")))] | length')" -ge 2 ]; then
-  pass "refusal: a plain TLS client and an attested peer of the wrong identity were refused at the handshake; echo-a received nothing"
-else fail "refusal: an unattested or wrong peer reached the backend, or no refusal was recorded"; fi
+timeout 15 openssl s_client -connect "127.0.0.1:$node_port" -tls1_3 -servername x </dev/null >"$work/plain-tls.log" 2>&1 || true
+sleep 3
+fresh=$(events | tail -n +$((mark + 1)))
+printf '%s\n' "$fresh" >"$out/refusal-decisions.jsonl"
+[ -z "$foreign$wrong" ] && [ "$(count echo-a)" = "$before" ] || ok=false
+jq -e -s '[.[] | select(.decision == "refused" and .reason == "atls: peer not attested")] | length >= 1' <<<"$fresh" >/dev/null || ok=false
+jq -e -s '[.[] | select(.decision == "refused" and .reason == "atls: peer certificate identity rejected")] | length >= 2' <<<"$fresh" >/dev/null || ok=false
+jq -e -s '[.[] | select(.decision == "established")] | length == 0' <<<"$fresh" >/dev/null || ok=false
+if $ok; then
+  pass "refusal: after an attested call through the route, the expected identity with untrusted evidence (peer not attested), a peer of the wrong identity and a plain TLS client were refused at the handshake; echo-a received nothing from them"
+else fail "refusal: an unattested or wrong peer reached the backend, or the refusals were not recorded"; fi
 if [ "$(call "$peer_port")" = echo-a ]; then pass "control: the attested peer still reaches echo-a"; else fail "control: the attested peer did not reach echo-a"; fi
 observe refusal route; counters refusal
 
 step "mesh: the members admit only the gateway's identity"
+denied() { k -n "$ns" exec deploy/echo-a -c istio-proxy -- pilot-agent request GET stats 2>/dev/null | awk -F': ' '/^tcp\.rbac\.denied/ {print $2}'; }
+denied_before=$(denied)
 k -n "$ns" run other --image=python:3.12-slim --image-pull-policy=IfNotPresent --restart=Never \
   --annotations=sidecar.istio.io/nativeSidecar=true --command -- python3 -c \
   "import socket,time
@@ -363,8 +381,10 @@ time.sleep(5)
 try:
   s=socket.create_connection(('echo-a',8080),timeout=10);s.settimeout(10);s.sendall(b'hello\\n');print('got',repr(s.recv(64)))
 except Exception as e: print('refused',e)" >/dev/null
-k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded pod/other --timeout=180s >/dev/null || true
+other_ok=true
+k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded pod/other --timeout=180s >/dev/null || other_ok=false
 other=$(k -n "$ns" logs pod/other -c other 2>/dev/null || true)
+denied_after=$(denied)
 echo "$other" >"$work/other-caller.log"
 gw_pod=$(k -n "$ns" get pod -l app.kubernetes.io/component=ingress -o jsonpath='{.items[0].metadata.name}')
 spiffe() { k -n "$ns" exec "$1" -c istio-proxy -- pilot-agent request GET certs 2>/dev/null \
@@ -374,8 +394,10 @@ jq -n --arg gw "$(spiffe "$gw_pod")" --arg a "$(spiffe "$(k -n "$ns" get pod -l 
   --arg b "$(spiffe "$(k -n "$ns" get pod -l app.kubernetes.io/name=echo-b -o jsonpath='{.items[0].metadata.name}')")" \
   --arg ra "$(rbac echo-a)" --arg rb "$(rbac echo-b)" --arg other "$other" \
   '{gateway: $gw, "echo-a": $a, "echo-b": $b, peerAuthentication: "STRICT", allowedPrincipal: "cluster.local/ns/ztd-data/sa/atls-gateway",
-    rbacStats: {"echo-a": $ra, "echo-b": $rb}, otherCaller: $other}' >"$out/mesh-identities.json"
-if jq -e '(.gateway | endswith("/ns/ztd-data/sa/atls-gateway")) and (."echo-a" | endswith("/sa/echo-a")) and (."echo-b" | endswith("/sa/echo-b")) and (.otherCaller | test("echo-a") | not)' "$out/mesh-identities.json" >/dev/null; then
+    rbacStats: {"echo-a": $ra, "echo-b": $rb}, otherCaller: $other, otherDenied: {before: $db, after: $da}}' --arg db "${denied_before:-}" --arg da "${denied_after:-}" >"$out/mesh-identities.json"
+if $other_ok && jq -e '(.gateway | endswith("/ns/ztd-data/sa/atls-gateway")) and (."echo-a" | endswith("/sa/echo-a")) and (."echo-b" | endswith("/sa/echo-b"))
+    and (.otherCaller | test("^(got b..|refused)")) and (.otherCaller | test("echo-a") | not)
+    and ((.otherDenied.after | tonumber) > (.otherDenied.before | tonumber))' "$out/mesh-identities.json" >/dev/null; then
   pass "mesh: the gateway's mesh identity $(jq -r .gateway "$out/mesh-identities.json") is the one echo-a and echo-b admit; another workload was refused"
 else fail "mesh: identities not as expected, or another workload reached echo-a"; fi
 counters final

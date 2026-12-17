@@ -72,6 +72,11 @@ spec:
     matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway, app.kubernetes.io/component: ingress}
   egress:
     - toEntities: [kube-apiserver]
+      toPorts:
+        - ports:
+            {{- range $i.routes.apiPorts }}
+            - {port: {{ . | quote }}, protocol: TCP}
+            {{- end }}
 ---
 {{- end }}
 # The entry takes the attested channel from outside the mesh on its port: mesh mutual TLS is off

@@ -73,21 +73,25 @@ const laned = `{"spec":{"selector":{"app.kubernetes.io/name":"echo","ztd.facis.i
 
 func TestReconcileRoutes(t *testing.T) {
 	f, api := newFakeAPI(t)
-	r := &Routes{IngressClass: "atls", Namespace: "ztd"}
+	r := &Routes{IngressClass: "atls", Namespace: "ztd", Ports: []int{8080, 8081, 8082, 8083, 8084, 8085, 8086, 9999}}
 	f.set(f.services, "echo", laned)
+	f.set(f.services, "unlisted", `{"spec":{"selector":{"ztd.facis.io/attested-route":"atls"},"ports":[{"name":"tcp","port":7070}]}}`)
+	f.set(f.services, "external", `{"spec":{"type":"ExternalName","externalName":"example.org","selector":{"ztd.facis.io/attested-route":"atls"},"ports":[{"name":"tcp","port":8080}]}}`)
 	f.set(f.services, "nolane", `{"spec":{"selector":{"app.kubernetes.io/name":"x"},"ports":[{"name":"tcp","port":8080}]}}`)
 	cases := []struct {
 		name, ingress, decision, reason, target string
 	}{
 		{"none", "", "route_removed", "no_route", ""},
 		{"other class", ingress("r", 1, "nginx", svcBackend("echo", 8080)), "route_removed", "no_route", ""},
-		{"applied", ingress("r", 3, "atls", svcBackend("echo", 8080)), "route_applied", "ingress_resource", "echo:8080"},
-		{"tls appProtocol", ingress("r", 1, "atls", svcBackend("echo", 8082)), "route_applied", "ingress_resource", "echo:8082"},
+		{"applied", ingress("r", 3, "atls", svcBackend("echo", 8080)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local:8080"},
+		{"tls appProtocol", ingress("r", 1, "atls", svcBackend("echo", 8082)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local:8082"},
 		{"http port", ingress("r", 1, "atls", svcBackend("echo", 8081)), "route_rejected", "invalid_destination", ""},
 		{"http appProtocol wins", ingress("r", 1, "atls", svcBackend("echo", 8083)), "route_rejected", "invalid_destination", ""},
 		{"remapped port", ingress("r", 1, "atls", svcBackend("echo", 8084)), "route_rejected", "invalid_destination", ""},
 		{"udp port", ingress("r", 1, "atls", svcBackend("echo", 8085)), "route_rejected", "invalid_destination", ""},
-		{"same target port", ingress("r", 1, "atls", svcBackend("echo", 8086)), "route_applied", "ingress_resource", "echo:8086"},
+		{"same target port", ingress("r", 1, "atls", svcBackend("echo", 8086)), "route_applied", "ingress_resource", "echo.ztd.svc.cluster.local:8086"},
+		{"port off the lane", ingress("r", 1, "atls", svcBackend("unlisted", 7070)), "route_rejected", "invalid_destination", ""},
+		{"external name", ingress("r", 1, "atls", svcBackend("external", 8080)), "route_rejected", "invalid_destination", ""},
 		{"absent port", ingress("r", 1, "atls", svcBackend("echo", 9999)), "route_rejected", "invalid_destination", ""},
 		{"absent service", ingress("r", 1, "atls", svcBackend("gone", 8080)), "route_rejected", "invalid_destination", ""},
 		{"service off the lane", ingress("r", 1, "atls", svcBackend("nolane", 8080)), "route_rejected", "invalid_destination", ""},
@@ -133,7 +137,9 @@ func TestRoutesConfiguration(t *testing.T) {
 	for _, c := range []Config{
 		{Role: "egress", Target: "", Routes: &Routes{IngressClass: "atls", Namespace: "ztd"}},
 		{Role: "ingress", Target: "127.0.0.1:1", Routes: &Routes{IngressClass: "atls", Namespace: "ztd"}},
-		{Role: "ingress", Routes: &Routes{IngressClass: "Bad_Class", Namespace: "ztd"}},
+		{Role: "ingress", Routes: &Routes{IngressClass: "Bad_Class", Namespace: "ztd", Ports: []int{8080}}},
+		{Role: "ingress", Routes: &Routes{IngressClass: "atls", Namespace: "ztd"}},
+		{Role: "ingress", Routes: &Routes{IngressClass: "atls", Namespace: "ztd", Ports: []int{0}}},
 	} {
 		if g, err := Start(t.Context(), c, a, func(Event) {}); err == nil {
 			_ = g.Close()
@@ -182,12 +188,14 @@ func TestRoutedIngress(t *testing.T) {
 	f, api := newFakeAPI(t)
 	orig := routesAPI
 	routesAPI = func() (*kubeAPI, error) { return api, nil }
-	t.Cleanup(func() { routesAPI = orig })
+	origHost := serviceHost
+	serviceHost = func(string, string) string { return "127.0.0.1" }
+	t.Cleanup(func() { routesAPI, serviceHost = orig, origHost })
 	A, B := newBackend(t, "A"), newBackend(t, "B")
-	f.set(f.services, "localhost", `{"spec":{"selector":{"ztd.facis.io/attested-route":"atls"},"ports":[{"name":"tcp-a","port":`+strconv.Itoa(A.port())+`},{"name":"tcp-b","port":`+strconv.Itoa(B.port())+`}]}}`)
+	f.set(f.services, "members", `{"spec":{"selector":{"ztd.facis.io/attested-route":"atls"},"ports":[{"name":"tcp-a","port":`+strconv.Itoa(A.port())+`},{"name":"tcp-b","port":`+strconv.Itoa(B.port())+`}]}}`)
 
 	ev := &events{}
-	ingressGW, err := Start(t.Context(), Config{Role: "ingress", Listen: "127.0.0.1:0", Routes: &Routes{IngressClass: "atls", Namespace: "ztd", IntervalSeconds: 1}}, b, ev.record)
+	ingressGW, err := Start(t.Context(), Config{Role: "ingress", Listen: "127.0.0.1:0", Routes: &Routes{IngressClass: "atls", Namespace: "ztd", IntervalSeconds: 1, Ports: []int{A.port(), B.port()}}}, b, ev.record)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -232,16 +240,16 @@ func TestRoutedIngress(t *testing.T) {
 	}
 	ev.wait(t, "ingress", "refused")
 
-	f.set(f.ingresses, "r", ingress("r", 1, "atls", svcBackend("localhost", A.port())))
-	targetA := net.JoinHostPort("localhost", strconv.Itoa(A.port()))
+	f.set(f.ingresses, "r", ingress("r", 1, "atls", svcBackend("members", A.port())))
+	targetA := net.JoinHostPort("127.0.0.1", strconv.Itoa(A.port()))
 	waitRoute("route_applied", targetA)
 	got, open := call()
 	if got != "A\n" {
 		t.Fatalf("route to A: got %q", got)
 	}
 
-	f.set(f.ingresses, "r", ingress("r", 2, "atls", svcBackend("localhost", B.port())))
-	waitRoute("route_applied", net.JoinHostPort("localhost", strconv.Itoa(B.port())))
+	f.set(f.ingresses, "r", ingress("r", 2, "atls", svcBackend("members", B.port())))
+	waitRoute("route_applied", net.JoinHostPort("127.0.0.1", strconv.Itoa(B.port())))
 	// The stream opened on A is cut with A's route.
 	_ = open.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if _, err := open.Read(make([]byte, 1)); err == nil {
@@ -273,8 +281,8 @@ func TestRoutedIngress(t *testing.T) {
 
 	// A peer that cannot be attested (plain TCP, no attested TLS) never reaches the backend even
 	// with a route in place.
-	f.set(f.ingresses, "r", ingress("r", 3, "atls", svcBackend("localhost", B.port())))
-	waitRoute("route_applied", net.JoinHostPort("localhost", strconv.Itoa(B.port())))
+	f.set(f.ingresses, "r", ingress("r", 3, "atls", svcBackend("members", B.port())))
+	waitRoute("route_applied", net.JoinHostPort("127.0.0.1", strconv.Itoa(B.port())))
 	bN = B.count.Load()
 	raw, err := net.Dial("tcp", ingressGW.Addr().String())
 	if err != nil {
@@ -287,4 +295,45 @@ func TestRoutedIngress(t *testing.T) {
 	if B.count.Load() != bN {
 		t.Fatal("an unattested peer reached the backend")
 	}
+
+	// The API away: the gateway fails closed, cutting the open stream, and recovers with the API.
+	got, open = call()
+	if got != "B\n" {
+		t.Fatalf("route to B: got %q", got)
+	}
+	f.mu.Lock()
+	f.down = true
+	f.mu.Unlock()
+	waitDecision := func(decision string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			for _, e := range ev.snapshot() {
+				if e.Decision == decision && ingressGW.route.Load().target == "" {
+					return
+				}
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("no %s: %+v", decision, ev.snapshot())
+	}
+	waitDecision("route_sync_failed")
+	_ = open.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := open.Read(make([]byte, 1)); err == nil {
+		t.Fatal("a stream survived the API failure")
+	}
+	_ = open.Close()
+	bN = B.count.Load()
+	if got, c := call(); got != "" {
+		t.Fatalf("delivered while the API was away: %q", got)
+	} else {
+		_ = c.Close()
+	}
+	if B.count.Load() != bN {
+		t.Fatal("B received a stream while the API was away")
+	}
+	f.mu.Lock()
+	f.down = false
+	f.mu.Unlock()
+	waitRoute("route_applied", net.JoinHostPort("127.0.0.1", strconv.Itoa(B.port())))
 }

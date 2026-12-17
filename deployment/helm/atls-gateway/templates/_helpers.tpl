@@ -32,6 +32,8 @@
 {{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $v.ingress.routes.ingressClass)) -}}{{ fail "ingress.routes.ingressClass must be a DNS label" }}{{- end -}}
 {{- if empty $v.ingress.routes.ports -}}{{ fail "ingress.routes.ports: the lane's ports, at least one" }}{{- end -}}
 {{- range $v.ingress.routes.ports -}}{{- include "atls-gateway.port" (list "ingress.routes.ports" .) -}}{{- end -}}
+{{- if empty $v.ingress.routes.apiPorts -}}{{ fail "ingress.routes.apiPorts: the API server's ports, at least one" }}{{- end -}}
+{{- range $v.ingress.routes.apiPorts -}}{{- include "atls-gateway.port" (list "ingress.routes.apiPorts" .) -}}{{- end -}}
 {{- if lt (int $v.ingress.routes.intervalSeconds) 1 -}}{{ fail "ingress.routes.intervalSeconds must be at least 1" }}{{- end -}}
 {{- else if not $v.ingress.upstream.name -}}{{ fail "ingress.upstream.name is required" }}
 {{- end -}}
@@ -148,6 +150,8 @@ them rolls the pod. */}}
 {{- $_ := set $cfg "listen" (printf "0.0.0.0:%v" $v.ingress.port) -}}
 {{- if $v.ingress.routes.enabled -}}
 {{- $_ := set $cfg "routes" (dict "ingressClass" $v.ingress.routes.ingressClass "namespace" (index . 1).Release.Namespace "intervalSeconds" (int $v.ingress.routes.intervalSeconds)) -}}
+{{- $ports := list -}}{{- range $v.ingress.routes.ports -}}{{- $ports = append $ports (int .) -}}{{- end -}}
+{{- $_ := set $cfg.routes "ports" $ports -}}
 {{- else -}}
 {{- $_ := set $cfg "target" (printf "%s:%v" $v.ingress.upstream.name $v.ingress.upstream.port) -}}
 {{- end -}}

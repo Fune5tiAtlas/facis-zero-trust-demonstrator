@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ import (
 //	spec: {ingressClassName: <IngressClass>, defaultBackend: {service: {name: <Service>, port: {number: <port>}}}}
 //
 // Anything else (rules, tls, a resource backend, a named port) is rejected, as is a Service of
-// another namespace, one whose selector does not carry LaneLabel=<IngressClass> (the label the
+// another namespace, an ExternalName Service, a port not in Ports, one whose selector does not carry LaneLabel=<IngressClass> (the label the
 // chart's network lane from the ingress admits), and a port that is not TCP, is mapped to another
 // target port, or is not opaque to the mesh sidecar (tcp…, tls…, https…, by appProtocol when set and
 // by name otherwise). Two Ingresses of the class are
@@ -36,6 +37,8 @@ type Routes struct {
 	Namespace    string `json:"namespace"`
 	// IntervalSeconds is the resync period; 0 means 2 seconds.
 	IntervalSeconds int `json:"intervalSeconds,omitempty"`
+	// Ports are the Service ports a route may name: the ports of the chart's lane to the members.
+	Ports []int `json:"ports"`
 }
 
 // LaneLabel marks the member Services an ingress may route to: their pods carry it, so the chart's
@@ -58,6 +61,14 @@ func (r *Routes) Validate() error {
 	}
 	if r.IntervalSeconds < 0 {
 		return errors.New("routes: intervalSeconds must not be negative")
+	}
+	if len(r.Ports) == 0 {
+		return errors.New("routes: ports must list at least one port")
+	}
+	for _, p := range r.Ports {
+		if p < 1 || p > 65535 {
+			return errors.New("routes: ports must be TCP ports, 1-65535")
+		}
 	}
 	return nil
 }
@@ -148,6 +159,7 @@ type serviceBackend struct {
 
 type serviceObject struct {
 	Spec struct {
+		Type     string            `json:"type"`
 		Selector map[string]string `json:"selector"`
 		Ports    []struct {
 			Name        string  `json:"name"`
@@ -211,7 +223,8 @@ func (r *Routes) reconcile(ctx context.Context, api *kubeAPI) (decision, error) 
 	if err != nil {
 		return decision{}, err
 	}
-	if !found || svc.Spec.Selector[LaneLabel] != r.IngressClass {
+	// An ExternalName Service ignores its selector: its name leads out of the namespace's pods.
+	if !found || svc.Spec.Type == "ExternalName" || svc.Spec.Selector[LaneLabel] != r.IngressClass || !slices.Contains(r.Ports, b.Service.Port.Number) {
 		return reject(it, "invalid_destination"), nil
 	}
 	opaque := false
@@ -230,7 +243,7 @@ func (r *Routes) reconcile(ctx context.Context, api *kubeAPI) (decision, error) 
 	if !opaque {
 		return reject(it, "invalid_destination"), nil
 	}
-	target := net.JoinHostPort(b.Service.Name, strconv.Itoa(b.Service.Port.Number))
+	target := net.JoinHostPort(serviceHost(b.Service.Name, r.Namespace), strconv.Itoa(b.Service.Port.Number))
 	return decision{target: target, event: Event{Role: "ingress", Decision: "route_applied", Reason: "ingress_resource",
 		Route: &RouteRecord{Name: it.Metadata.Name, Namespace: r.Namespace, Generation: it.Metadata.Generation, Target: target}}}, nil
 }
@@ -245,8 +258,13 @@ func isOpaque(proto string) bool {
 	return false
 }
 
+// serviceHost is the validated Service's name in the cluster's DNS, fully qualified so that no search
+// domain or host entry can make it another destination; tests replace it.
+var serviceHost = func(name, namespace string) string { return name + "." + namespace + ".svc.cluster.local" }
+
 // watch reconciles every interval until ctx ends and records each change of decision. An API error
-// keeps the current target (as any controller does while its API is away) and is recorded once.
+// fails closed: the ingress has no target (its streams are cut) until a read succeeds again, so a
+// route the gateway cannot read never keeps authorising traffic; the error is recorded once.
 // ponytail: polls a list; a watch stream is the upgrade if the interval's latency matters.
 func (r *Routes) watch(ctx context.Context, api *kubeAPI, g *Gateway, record Record) {
 	interval := time.Duration(r.IntervalSeconds) * time.Second
@@ -261,6 +279,9 @@ func (r *Routes) watch(ctx context.Context, api *kubeAPI, g *Gateway, record Rec
 				return
 			}
 			if last != "error" {
+				if g.route.Load().target != "" {
+					g.setTarget("")
+				}
 				record(Event{Role: "ingress", Decision: "route_sync_failed", Reason: "api_unavailable", Detail: err.Error()})
 				last = "error"
 			}
