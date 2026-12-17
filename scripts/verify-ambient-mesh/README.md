@@ -149,6 +149,18 @@ A passing run writes its record, dated, to `docs/evidences/ambient-mesh-demonstr
 the commit, the cluster by its role (the demonstrator cluster on IONOS), the Kubernetes version, the
 node count, the zone by its name and what the zone file sets, the istiod image (the Istio version)
 and every result. It names the zone file's path only when the file is tracked, and never the kubectl
-context or a path on the operator's machine. The script is the only writer of that directory, and the record is
-committed as the evidence. A failing run writes its record to a temporary directory and prints the
-path; nothing is written to the repository.
+context or a path on the operator's machine. It never holds an address of the cluster either: every
+IPv4 address, in ztunnel's access lines or anywhere else, is replaced by a documentation address
+(`203.0.113.N`, numbered by first appearance, the same address always by the same one), the live
+ztunnel pod's name by `ztunnel-xxxxx`, and the record says so. Kept as they are: the documentation
+ranges, `0.0.0.0`, `::`, the loopback, Istio's fixed `169.254.7.127`, and a special-purpose block named
+whole with its prefix length (`240.0.0.0/4`). A record that still holds another address, among them any
+IPv6 address outside `2001:db8::/32`, is not written to the repository and the run exits non-zero. The
+script is the only writer of that directory, and the record is committed as the evidence. A failing run
+writes its record to a temporary directory and prints the path; nothing is written to the repository.
+
+The masking lives in `mask.sh`; `verify.sh` refuses to start when it does not load. `mask_test.sh`
+checks it without a cluster, and checks every record under `docs/evidences/`, this proof's or not, by
+the same rules: a record that holds an address fails it, named by file and line. Any dotted number of
+four parts counts as an address, a version too. An address written as one hexadecimal or decimal number, or
+percent-encoded, is not recognised, nor one joined by hyphens to a longer name (`pool-1-<address>`).
