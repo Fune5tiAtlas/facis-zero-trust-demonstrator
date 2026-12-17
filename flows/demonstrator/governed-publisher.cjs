@@ -43,6 +43,7 @@ function approved(pr, reviews, events = []) {
   const latest = new Map();
   for (const r of reviews) {
     if (!r.user?.login || r.user.login === pr.user.login) continue;
+    if (merged && r.submitted_at === merged) return false;   // same second as the merge: order unknown
     if (merged && !(r.submitted_at && r.submitted_at < merged)) continue;   // the decision at merge time
     if (merged && r.state === 'DISMISSED' && !(dismissedAt.get(r.id) < merged)) return false;
     if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue;

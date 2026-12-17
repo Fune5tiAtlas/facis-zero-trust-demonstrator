@@ -292,3 +292,10 @@ test('listAll reads every page and refuses an unbounded history', async () => {
   assert.equal((await listAll(pages(3), '/pulls/1/reviews')).length, 207);
   await assert.rejects(listAll(pages(99), '/x?state=all'), /CFG-HISTORY-TOO-LONG/);
 });
+
+test('a review recorded in the merge second fails closed', () => {
+  const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}, merged_at:'2026-12-17T10:00:00Z'};
+  const ok = {id:1, state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}, submitted_at:'2026-12-17T09:00:00Z'};
+  assert.equal(approved(pr0, [ok]), true);
+  assert.equal(approved(pr0, [ok, {id:2, state:'CHANGES_REQUESTED', commit_id:'a'.repeat(40), user:{login:'y'}, submitted_at:'2026-12-17T10:00:00Z'}]), false);
+});

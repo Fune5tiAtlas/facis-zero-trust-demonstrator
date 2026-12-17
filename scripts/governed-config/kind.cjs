@@ -21,7 +21,8 @@ const keep = o => { if (process.env.OBSERVATIONS) fs.appendFileSync(process.env.
 // must be the one pointer the running egress is configured with.
 function observedZone(o) {
   const [p] = o.lookup_pointers ?? [];
-  const one = JSON.stringify(o.configured_pointers) === JSON.stringify([p]) && JSON.stringify(o.lookup_pointers) === JSON.stringify([p]);
+  const one = JSON.stringify(o.configured_pointers) === JSON.stringify([p]) && JSON.stringify(o.lookup_pointers) === JSON.stringify([p]) &&
+    o.decision !== null && (o.decision.decision === 'established') === (o.http === '200');
   return one && ['zone-a', 'zone-b'].includes(p) ? p : null;
 }
 const kubectl = (...args) => execFileSync('kubectl', args, {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});

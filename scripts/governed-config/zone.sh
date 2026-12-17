@@ -23,7 +23,24 @@ cd "$root"
 dir=${ATLS_DIR:?set ATLS_DIR to the kept verify-atls-gateway run}
 k() { local z=$1; shift; kubectl --kubeconfig "$dir/kubeconfig-$z" "$@"; }
 tcr=http://tcr.ztd-mgmt.svc.cluster.local:8087
-ttl=${TTL:-10}
+ttl=${TTL:-1}   # the gateway's cache window: short, so each probe causes its own lookup
+# Refuse unless both kubeconfigs reach the kept kind zones, and the resolver is not a zone's own
+# (Helm-managed): as scripts/verify-atls-gateway/train-tamper.sh checks before any change.
+guard() {
+  local z context nodes node id owner
+  for z in a b; do
+    context=$(k "$z" config current-context 2>/dev/null) || context=""
+    [ "$context" = "kind-ztd-atls-$z" ] || { echo "zone.sh: refused: kubeconfig-$z has the context '${context:-none}'" >&2; exit 125; }
+    nodes=$(k "$z" get nodes -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.spec.providerID}{"\n"}{end}') \
+      && [ -n "$nodes" ] || { echo "zone.sh: refused: zone $z's nodes unreadable" >&2; exit 125; }
+    while read -r node id; do
+      [[ "$id" =~ ^kind://[a-z]+/ztd-atls-$z/ ]] || { echo "zone.sh: refused: $node is not of kind cluster ztd-atls-$z" >&2; exit 125; }
+    done <<<"$nodes"
+  done
+  owner=$(k a -n ztd-mgmt get deployment ztd-tcr tcr --ignore-not-found \
+    -o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/managed-by}{end}')
+  [ -z "$owner" ] || { echo "zone.sh: refused: zone A's resolver is managed by $owner" >&2; exit 125; }
+}
 framework() { echo "$1.train.kind.local"; }   # pointer zone-x -> framework zone-x.train.kind.local
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
@@ -128,27 +145,33 @@ PY
   for role in ingress egress; do k a -n ztd-data rollout status "deploy/ztd-atls-gateway-$role" --timeout=300s >/dev/null; done
 }
 
+# One A -> B call, and what it caused: the call is the only traffic of the kept zones, its window is
+# [start, end], and the observation counts only when that window holds exactly one resolver lookup
+# for the peer and exactly one egress decision (a cache hit or a second caller makes it ambiguous:
+# null, never a guess). The gateway's cache window (TTL, 1 s) is waited out first.
 probe() {
-  local t n status cfg decision lookup
-  t=$(now); sleep 1; n=probe-$(openssl rand -hex 6)
+  local start end n status cfg decisions lookups
+  sleep $((ttl + 1))
+  start=$(date -u +%s); sleep 1; n=probe-$(openssl rand -hex 6)
   status=$(k a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 20 -o /dev/null -w '%{http_code}' \
     "http://ztd-atls-gateway-egress:8080/echo?msg=$n" || true)
-  sleep 3
+  sleep 3; end=$(date -u +%s)
   cfg=$(k a -n ztd-data get configmap ztd-atls-gateway-egress -o jsonpath='{.data.gateway\.json}' | jq -c '.train.pointers // []')
-  decision=$(k a -n ztd-data logs -l app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress -c atls-gateway \
-    --since-time="$t" --tail=-1 2>/dev/null | grep '^{' | jq -c 'select(.decision == "established" or .decision == "refused")
-      | {decision, code, reason, peer, train}' | tail -1)
+  decisions=$(k a -n ztd-data logs -l app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress -c atls-gateway \
+    --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ)" --tail=-1 2>/dev/null | grep '^{' \
+    | jq -sc '[.[] | select(.decision == "established" or .decision == "refused") | {decision, code, reason, peer, train}]')
   # The resolver's own record of the lookup: the pointers the gateway asked under, for the peer.
-  lookup=$(k a -n ztd-mgmt exec deploy/tcr -c tcr -- cat /logs/tcr.jsonl | jq -c --arg t "$t" \
-    'select(.path == "/tcr/v1/resolve" and .body.issuer == "spiffe://zone-b/gateway" and (.ts | floor | todate) >= $t) | .body.trustSchemePointers' | tail -1)
-  jq -nc --arg at "$t" --arg msg "$n" --arg status "$status" --argjson cfg "$cfg" \
-    --argjson decision "${decision:-null}" --argjson lookup "${lookup:-null}" \
-    '{at:$at, msg:$msg, http:$status, configured_pointers:$cfg, lookup_pointers:$lookup, decision:$decision}'
+  lookups=$(k a -n ztd-mgmt exec deploy/tcr -c tcr -- cat /logs/tcr.jsonl | jq -sc --argjson s "$start" --argjson e "$end" \
+    '[.[] | select(.path == "/tcr/v1/resolve" and .body.issuer == "spiffe://zone-b/gateway" and .ts >= $s and .ts <= $e) | .body.trustSchemePointers]')
+  jq -nc --arg msg "$n" --arg status "$status" --argjson s "$start" --argjson e "$end" --argjson cfg "$cfg" \
+    --argjson d "$decisions" --argjson l "$lookups" \
+    '{at:($s|todate), until:($e|todate), msg:$msg, http:$status, configured_pointers:$cfg, lookups:($l|length), decisions:($d|length),
+      lookup_pointers:(if ($l|length) == 1 then $l[0] else null end), decision:(if ($d|length) == 1 then $d[0] else null end)}'
 }
 
 case ${1:-} in
-  setup) setup ;;
-  apply) apply "${2:-}" ;;
-  probe) probe ;;
+  setup) guard; setup ;;
+  apply) guard; apply "${2:-}" ;;
+  probe) guard; probe ;;
   *) echo "usage: zone.sh setup|apply ZONE|probe" >&2; exit 64 ;;
 esac
