@@ -395,6 +395,9 @@ k -n $app rollout status deploy/orce --timeout=900s >/dev/null || die "orce"
 k -n $app get deploy orce -o json | jq '[.spec.template.spec.containers[0].env[] | {(.name): (.value // "<from Secret>")}] | add' > "$EVID/orce-environment.json"
 
 step "Port-forward the front and the startup check (anonymous 401, flow build, nine assets)"
+# An earlier run's port-forward can hold the port for a moment after it ends.
+port_free() { ! lsof -nP -iTCP:8443 -sTCP:LISTEN >/dev/null 2>&1; }
+until_true 30 port_free || die "port 8443 is in use"
 k -n $app port-forward svc/front 8443:8443 > "$PRIVATE/port-forward.log" 2>&1 &
 pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
 sleep 3
