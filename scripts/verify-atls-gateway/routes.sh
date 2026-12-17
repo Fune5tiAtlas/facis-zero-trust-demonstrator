@@ -49,7 +49,8 @@ host_addr=${ROUTES_HOST_ADDR:-198.19.248.254}
 cmcd_bind=${ROUTES_CMCD_BIND:-127.0.0.1}
 node_port=30443
 # One run at a time on the named cluster: a second invocation is refused, never let to reset the first.
-lock="${TMPDIR:-/tmp}/verify-atls-gateway-routes-$cluster.lock"
+# The lock is in /tmp, whatever TMPDIR is, so every invocation on this machine sees the same one.
+lock="/tmp/verify-atls-gateway-routes-$cluster.lock"
 mkdir "$lock" 2>/dev/null || { echo "refused: another run holds $lock" >&2; exit 125; }
 work="$(mktemp -d)"
 # The run's own kubeconfig: the caller's current context is never changed.
@@ -77,6 +78,9 @@ cleanup() {
 trap cleanup EXIT
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+# The tested tree, taken before anything is built.
+commit=$(git rev-parse HEAD)
+dirty=$([ -z "$(git status --porcelain -- . ':!docs/evidences')" ] && echo false || echo true)
 
 step "cluster: kind $cluster, Cilium, Istio (sidecar)"
 if kind get clusters | grep -qx "$cluster"; then
@@ -436,8 +440,8 @@ if $other_ok && jq -e '(.gateway | endswith("/ns/ztd-data/sa/atls-gateway")) and
 else fail "mesh: identities not as expected, or another workload reached echo-a"; fi
 counters final
 
-jq -n --arg started "$started" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg commit "$(git rev-parse HEAD)" \
-  --arg dirty "$([ -z "$(git status --porcelain -- . ':!docs/evidences')" ] && echo false || echo true)" \
+jq -n --arg started "$started" --arg finished "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg commit "$commit" \
+  --arg dirty "$dirty" \
   --arg digest "$digest" --arg values "$values_sha" --arg k8s "$(k version -o json | jq -r .serverVersion.gitVersion)" \
   --arg node "$KIND_NODE_IMAGE" --arg cmc "$cmc_version" --arg go "$(go env GOVERSION)" --argjson failures "$failures" \
   '{started: $started, finished: $finished, commit: $commit, dirty: ($dirty == "true"), gatewayImageDigest: $digest, valuesSha256: $values,
