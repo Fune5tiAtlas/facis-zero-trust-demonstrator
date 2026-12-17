@@ -108,7 +108,8 @@ entry_port=$(docker port "$cluster-control-plane" "$node_port/tcp" | head -1 | s
 cilium_envoy=v1.37.6-1789133542-cbec91f666af0bf742da986d43832932dbb26b82
 for image in quay.io/cilium/cilium:v1.20.2 quay.io/cilium/operator-generic:v1.20.2 "quay.io/cilium/cilium-envoy:$cilium_envoy" \
     docker.io/istio/pilot:1.31.5 docker.io/istio/proxyv2:1.31.5 python:3.12-slim; do
-  docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
+  # Pulled every time: a shared Docker store can lose layers of an image it still lists.
+  docker pull -q "$image" >/dev/null
   kind load docker-image --name "$cluster" "$image" >/dev/null
 done
 helm repo add cilium https://helm.cilium.io/ >/dev/null 2>&1 || true
