@@ -14,7 +14,13 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | `trust-zone` | `zone-a` or `zone-b` | `zone` must equal the target. Restore the prior selection on revert. |
 | `policy-ref` | `guard-a` or `guard-b` | `bundle` and `revision` must exist together in the registry. |
 | `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 lowercase hex characters. The publisher preserves the entry identity. |
-| `mock-replacement` | `participant-backend` or `protected-resource` | Only `adapter: "mock"` passes local validation. A change to the same value is rejected. A live switch awaits the approved API. |
+| `mock-replacement` | `participant-backend` or `protected-resource` | `adapter` is `mock` or `real`. `real` is accepted only for `protected-resource` (the [cloud-api adapter](api-dock.md)); for the participant backend it returns `CFG-REAL-API-UNAVAILABLE`. A change to the same value is rejected. |
+| `protected-resource` | `sample-report` | `endpoint` is `resource-a` or `resource-b`. |
+| `participant-backend` | `journey` | `backend` is `participant-a` or `participant-b`. |
+| `attestation-procedure` | `zone-a-zone-b` | `mode` is `mutual`, `server-side` or `client-side` ([attestation modes](attested-channel.md#attestation-modes)). |
+| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, query or fragment, at most 200 characters. |
+
+An invalid value of any kind is refused before any provider call with HTTP 400 `CFG-SCHEMA-INVALID`.
 
 Issuer operations depend on the IF-06 schema present in the checkout. Run
 `node scripts/application/check-train-contract.mjs` after installing the
@@ -131,6 +137,28 @@ receipt and merge commit. `readBack` takes the guard's policy decision and the
 TSA sidecar's last activated bundle from the running services.
 `scripts/governed-config/command.cjs` runs one command through the workflow
 with this adapter and the durable journal.
+
+### Five configuration classes on local services
+
+`scripts/governed-config/local.cjs` is a second consumer for the same publisher and reconciler
+(`CONSUMER=./local.cjs`), on disposable host processes and one container that
+`scripts/governed-config/local-up.sh` starts. The config branch is `config/zt80-local`, heads
+`config/zt80/<change_id>`. Each file is `demonstrator/config/<kind>-<target>.json` holding the payload.
+
+| Kind / target | Applied by the reconciler | Read back from the running system |
+| --- | --- | --- |
+| `protected-resource` / `sample-report` | restarts both participant backends with the chosen Resource URL | the IF-01 event source (`protected-resource-a` or `-b`) for a journey run's correlation ID |
+| `participant-backend` / `journey` | restarts the journey entry (`journey.mjs`) with the chosen backend | the IF-01 event source (`participant-a` or `-b`) for a journey run |
+| `mock-replacement` / `protected-resource` | restarts Resource A with the `sample` or `cloud-api` adapter | the adapter Resource A logs for a direct request (`sample` is mock, `cloud-api` is real) |
+| `attestation-procedure` / `zone-a-zone-b` | restarts the zone A peer (`atls-probe server`, own `cmcd`) with the mode; the zone B peer dials with it | each end's verdict on the other for a fresh channel: both attested is `mutual`, only A `server-side`, only B `client-side` |
+| `dns-record` / `zone-a-trust-list` | rewrites the zone file of the authoritative CoreDNS for `zt80.test` with a new serial | the URI record from a caching resolver in front of it, accepted only when it equals the authoritative answer (`aa`), so after the 10 s TTL |
+
+The cloud-api adapter calls the GitHub REST API when `CLOUD_TOKEN_FILE` names a read-only token
+file; otherwise it calls the documented local stand-in (`cloud-stand-in.mjs`, HTTPS with a local CA).
+A value a service refuses at start is rolled back and no receipt is written.
+`APPROVERS` restricts whose approval the publisher and the reconciler count.
+`scripts/governed-config/local-proof.sh` runs every class: refusals, change, approval, merge, deploy,
+observe, reviewed revert, observe.
 
 ## Durable publication state
 
