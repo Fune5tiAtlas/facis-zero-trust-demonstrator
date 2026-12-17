@@ -25,7 +25,8 @@ cmd() { node "$here/command.cjs" "$@" | tee -a "$out/commands.jsonl" | tail -1; 
 probe() { # the running gateway's answer for one A -> B call, labelled
   bash "$here/zone.sh" probe | jq -c --arg l "$1" '. + {label:$l}' | tee -a "$out/probes.jsonl" | tail -1
 }
-outcome() { jq -r '"\(.lookup_pointers|tostring) \(if .http == "200" then "200" else "no-200" end) \(.decision.decision) \(.decision.code // "-")"' <<<"$1"; }
+outcome() { jq -r 'if .probe_ran != true then "probe-did-not-run" else
+  "\(.lookup_pointers|tostring) \(if .http == "200" then "200" else "no-200" end) \(.decision.decision) \(.decision.code // "-")" end' <<<"$1"; }
 reconcile() { node "$here/reconcile.mjs" | tee -a "$out/reconciler.jsonl"; }
 field() { jq -r "$1" <<<"$2"; }
 export EXCLUDED_REVIEWERS=${EXCLUDED_REVIEWERS:-Fune5ti}   # the reconciler refuses their approvals too
@@ -41,13 +42,12 @@ const m=require(process.argv[1]);const r=m.githubRequest(process.env.GITHUB_TOKE
 const ex=(process.env.EXCLUDED_REVIEWERS||"").split(",");
 (async()=>{const pr=await r("GET",R+"/pulls/"+n);
 const reviews=await m.listAll(r,R+"/pulls/"+n+"/reviews");const events=await m.listAll(r,R+"/issues/"+n+"/events");
-if(m.approved(pr,reviews,events,ex))console.log(JSON.stringify({pr:Number(n),head:pr.head.sha,reviews:reviews.map(x=>({id:x.id,
-  reviewer:x.user?.login,type:x.user?.type,state:x.state,commit_id:x.commit_id,submitted_at:x.submitted_at}))}));})();' \
+const eff=m.approvers(pr,reviews,events,ex);const row=x=>({id:x.id,reviewer:x.user?.login,type:x.user?.type,state:x.state,commit_id:x.commit_id,submitted_at:x.submitted_at});
+if(eff.length)console.log(JSON.stringify({pr:Number(n),head:pr.head.sha,approved_by:eff.map(row),reviews:reviews.map(row)}));})();' \
       "$here/../../flows/demonstrator/governed-publisher.cjs" "$n" || true)
     if [ -n "$who" ]; then
       echo "$who" >> "$out/approvals.jsonl"   # the paged review list the decision was taken on
-      echo "approved: $1 by $(jq -r --arg ex "$EXCLUDED_REVIEWERS" '[.reviews[] | select(.state == "APPROVED" and .commit_id == $ARGS.named.h and .type == "User")
-        | .reviewer] | unique | join(",")' --arg h "$(jq -r .head <<<"$who")" <<<"$who")" | tee -a "$out/approvals-awaited.txt"
+      echo "approved: $1 by $(jq -r '[.approved_by[].reviewer] | join(",")' <<<"$who")" | tee -a "$out/approvals-awaited.txt"
       return 0
     fi
     sleep 30

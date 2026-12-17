@@ -307,4 +307,5 @@ test('an excluded or non-human approval never counts, but their change request s
   assert.equal(approved(pr0, [rv('bot', 'APPROVED', 'Bot')]), false);
   assert.equal(approved(pr0, [rv('Fune5ti', 'CHANGES_REQUESTED'), rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), false);
   assert.equal(approved(pr0, [rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), true);
+  assert.equal(approved(pr0, [rv('fune5ti', 'APPROVED')], [], [' Fune5ti ']), false);
 });

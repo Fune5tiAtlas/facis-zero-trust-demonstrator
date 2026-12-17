@@ -41,8 +41,10 @@ guard() {
     -o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/managed-by}{.metadata.annotations.meta\.helm\.sh/release-name}{end}') \
     || { echo "zone.sh: refused: zone A's resolver could not be read" >&2; exit 125; }
   [ -z "$owner" ] || { echo "zone.sh: refused: zone A's resolver is managed by $owner" >&2; exit 125; }
-  [ -z "$(k a get secrets --all-namespaces -l owner=helm,name=ztd-tcr -o name)" ] \
-    || { echo "zone.sh: refused: zone A has a Helm release named ztd-tcr" >&2; exit 125; }
+  local releases
+  releases=$(k a get secrets --all-namespaces -l owner=helm,name=ztd-tcr -o name) \
+    || { echo "zone.sh: refused: zone A's Helm releases could not be read" >&2; exit 125; }
+  [ -z "$releases" ] || { echo "zone.sh: refused: zone A has a Helm release named ztd-tcr" >&2; exit 125; }
 }
 framework() { echo "$1.train.kind.local"; }   # pointer zone-x -> framework zone-x.train.kind.local
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -156,10 +158,13 @@ probe() {
   local start end n status cfg decisions lookups exec_ok=true
   sleep $((ttl + 1))
   start=$(date -u +%s); sleep 1; n=probe-$(openssl rand -hex 6)
-  # curl reports 000 when the egress closes the call; an exec that did not run is not a refusal.
-  status=$(k a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 20 -o /dev/null -w '%{http_code}' \
-    "http://ztd-atls-gateway-egress:8080/echo?msg=$n") || { [ -n "$status" ] || exec_ok=false; }
-  [[ "$status" =~ ^[0-9]{3}$ ]] || exec_ok=false
+  # The probe ran only if curl reached the egress (one connection made); a refused channel then
+  # shows as no HTTP answer (000). An exec that did not run, or no connection, is not a refusal.
+  local w
+  w=$(k a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 20 -o /dev/null -w '%{http_code} %{num_connects}' \
+    "http://ztd-atls-gateway-egress:8080/echo?msg=$n") || true
+  status=${w%% *}
+  [[ "$w" =~ ^[0-9]{3}\ [1-9][0-9]*$ ]] || exec_ok=false
   sleep 3; end=$(date -u +%s)
   cfg=$(k a -n ztd-data get configmap ztd-atls-gateway-egress -o jsonpath='{.data.gateway\.json}' | jq -c '.train.pointers // []')
   # Decisions in the same window, by the log's own timestamp (the records carry none).
@@ -170,7 +175,7 @@ probe() {
       | select(.t >= $s and .t <= $e) | .r | select(.decision == "established" or .decision == "refused") | {decision, code, reason, peer, train}]')
   # The resolver's own record of the lookup: the pointers the gateway asked under, for the peer.
   lookups=$(k a -n ztd-mgmt exec deploy/tcr -c tcr -- cat /logs/tcr.jsonl | jq -sc --argjson s "$start" --argjson e "$end" \
-    '[.[] | select(.path == "/tcr/v1/resolve" and .body.issuer == "spiffe://zone-b/gateway" and .ts >= $s and .ts <= $e) | .body.trustSchemePointers]')
+    '[.[] | select(.path == "/tcr/v1/resolve" and .body.issuer == "spiffe://zone-b/gateway" and (.ts | floor) >= $s and (.ts | floor) <= $e) | .body.trustSchemePointers]')
   jq -nc --arg msg "$n" --arg status "$status" --argjson ok "$exec_ok" --argjson s "$start" --argjson e "$end" --argjson cfg "$cfg" \
     --argjson d "$decisions" --argjson l "$lookups" \
     '{at:($s|todate), until:($e|todate), msg:$msg, probe_ran:$ok, http:$status, configured_pointers:$cfg, lookups:($l|length), decisions:($d|length),

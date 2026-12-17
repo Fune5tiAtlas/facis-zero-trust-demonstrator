@@ -57,6 +57,7 @@ async function close(pr, code) {
   log('closed', {pr:pr.number, code});
 }
 
+let mergedNow = false;
 for (const pr of await pulls('open')) {
   if (!approved(pr, await reviewsOf(pr), await all(`/issues/${pr.number}/events`), excluded)) {
     log('awaiting-approval', {pr:pr.number}); continue;
@@ -77,6 +78,7 @@ for (const pr of await pulls('open')) {
     throw e;
   }
   log('merged', {pr:pr.number, head:pr.head.sha});
+  mergedNow = true;
 }
 
 // The deployed revision is the config branch head. Every merge is a fast-forward of one reviewed
@@ -88,9 +90,9 @@ for (const pr of await pulls('open')) {
 // shortly after the ref moves.
 const head = (await r('GET', `/git/ref/heads/${BASE}`)).object.sha;
 let pr;
-for (let i = 0; i < 15 && !pr; i++) {
+for (let i = 0; i < (mergedNow ? 15 : 1) && !pr; i++) {
   pr = (await pulls('closed')).find(p => p.merged_at && p.head.sha === head);
-  if (!pr) await new Promise(done => setTimeout(done, 2000));
+  if (!pr && mergedNow) await new Promise(done => setTimeout(done, 2000));
 }
 if (!pr) log('head-not-a-config-pr', {head});
 else if (!await kind.receipts(idOf(pr))) {

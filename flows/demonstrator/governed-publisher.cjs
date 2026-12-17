@@ -39,21 +39,28 @@ async function listAll(request, path) {
 // excluded: logins whose approval this deployment does not accept; an approval also counts only
 // from a human account (type User). Their change requests still block.
 function approved(pr, reviews, events = [], excluded = []) {
+  return approvers(pr, reviews, events, excluded).length > 0;
+}
+// The approving reviews the decision rests on: the effective approvals of eligible humans on the
+// head commit, or none when the decision is not an approval.
+function approvers(pr, reviews, events = [], excluded = []) {
   const merged = pr.merged_at;
+  const barred = excluded.map(x => x.trim().toLowerCase());
   const dismissedAt = new Map(events.filter(e => e.event === 'review_dismissed')
     .map(e => [e.dismissed_review?.review_id, e.created_at]));
   const latest = new Map();
   for (const r of reviews) {
     if (!r.user?.login || r.user.login === pr.user.login) continue;
-    if (merged && r.submitted_at === merged) return false;   // same second as the merge: order unknown
+    if (merged && r.submitted_at === merged) return [];   // same second as the merge: order unknown
     if (merged && !(r.submitted_at && r.submitted_at < merged)) continue;   // the decision at merge time
-    if (merged && r.state === 'DISMISSED' && !(dismissedAt.get(r.id) < merged)) return false;
+    if (merged && r.state === 'DISMISSED' && !(dismissedAt.get(r.id) < merged)) return [];
     if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) continue;
     latest.set(r.user.login, r);   // GitHub lists reviews oldest first
   }
   const decisions = [...latest.values()];
-  return !decisions.some(r => r.state === 'CHANGES_REQUESTED') && decisions.some(r => r.state === 'APPROVED' &&
-    r.commit_id === pr.head.sha && r.user.type === 'User' && !excluded.includes(r.user.login));
+  if (decisions.some(r => r.state === 'CHANGES_REQUESTED')) return [];
+  return decisions.filter(r => r.state === 'APPROVED' && r.commit_id === pr.head.sha && r.user.type === 'User' &&
+    !barred.includes(r.user.login.toLowerCase()));
 }
 
 // kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
@@ -160,4 +167,4 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
   };
 }
 
-module.exports = {createGovernedPublisher, githubRequest, approved, listAll, REPO, PREFIX, FILES};
+module.exports = {createGovernedPublisher, githubRequest, approved, approvers, listAll, REPO, PREFIX, FILES};
