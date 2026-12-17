@@ -115,8 +115,8 @@ var zt33Departures = []departure{
 		id: "N11",
 		what: "an end that cannot produce its own report states the error only in its response and says success true; a peer that claims success anyway gets a channel. " +
 			"Shown by tests in the one-sided modes only. " +
-			"A correction is proposed on branch dec/zt70-own-report (cc43a6ce): the wrapper refuses at the failing end, so a peer that claims success gets no channel. " +
-			"It awaits review, is not approved and is not part of this branch, where that peer still gets a channel",
+			"A correction in the wrapper is accepted by the project lead on branch dec/zt70-own-report (83d4837a): the wrapper refuses at the failing end, so a peer that claims success gets no channel. " +
+			"It is not yet integrated in this branch, where that peer still gets a channel; the departure N11 remains without approval",
 		tests: []string{"TestErrorMessageOwnAttesterDown", "TestOneSidedModeLimitations/own_attester_down"},
 	},
 }
