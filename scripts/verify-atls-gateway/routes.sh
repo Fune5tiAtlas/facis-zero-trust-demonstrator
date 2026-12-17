@@ -42,10 +42,10 @@ out="$(cd "$out" && pwd)"
 
 cluster=claude-zt34 ctx=kind-claude-zt34 ns=ztd-data class=ztd-atls
 reg=claude-zt34-registry
-# The host as the kind node reaches it, and the address zone b's cmcd listens on there. The defaults
-# suit a Docker VM that forwards the host's loopback (Docker Desktop and the like); on a Linux bridge
-# set ROUTES_HOST_ADDR to the kind network's gateway and ROUTES_CMCD_BIND to that address.
-host_addr=${ROUTES_HOST_ADDR:-198.19.248.254}
+# The host as the kind node reaches it (default: the node's host.docker.internal), and the address zone
+# b's cmcd listens on there. The defaults suit a Docker VM that forwards the host's loopback (Docker
+# Desktop and the like); on a Linux bridge set ROUTES_HOST_ADDR to the kind network's gateway and
+# ROUTES_CMCD_BIND to that address.
 cmcd_bind=${ROUTES_CMCD_BIND:-127.0.0.1}
 node_port=30443
 free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
@@ -102,6 +102,8 @@ nodes:
 KIND
   owned_cluster=true   # only once created: a failed creation never deletes another run's cluster
 fi
+host_addr=${ROUTES_HOST_ADDR:-$(docker exec "$cluster-control-plane" getent hosts host.docker.internal | awk '{print $1; exit}')}
+[ -n "$host_addr" ] || { echo "refused: no host address for the node; set ROUTES_HOST_ADDR" >&2; exit 125; }
 # The host port the node port is published on (a free one at creation, read back for a kept cluster).
 entry_port=$(docker port "$cluster-control-plane" "$node_port/tcp" | head -1 | sed 's/.*://')
 platform=linux/$(docker exec "$cluster-control-plane" uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
