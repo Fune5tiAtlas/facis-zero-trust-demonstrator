@@ -1,0 +1,75 @@
+'use strict';
+// The local demonstrator side of the IF-06 publisher: what the adapter reads from the running kind
+// cluster (registry, receipts, effective state) and what the reconciler writes to it. Local proof
+// only; the cluster is the one scripts/verify-tsa-policy/verify.sh leaves with KEEP=1.
+const {execFileSync} = require('node:child_process');
+
+const env = (k, d) => process.env[k] || d;
+const TSA_NS = env('TSA_NAMESPACE', 'ztd-tsa'), GUARD_NS = env('GUARD_NAMESPACE', 'ztd-guard');
+const RECEIPTS = {ns:env('RECEIPT_NAMESPACE', 'ztd-config'), name:'ztd-config-receipts'};
+const HOST_REGISTRY = env('HOST_REGISTRY', 'http://127.0.0.1:5032');           // the registry, as the host reaches it
+const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'claude-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
+const kubectl = (...args) => execFileSync('kubectl', args, {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
+
+// The request the guard sends for an entitled summary call (verify-tsa-policy's probe).
+const PROBE = {correlation_id:'zt45-readback', source:{spiffe_id:'spiffe://zone-b.trust.invalid/ns/ztd-guard/sa/ztd-participant'},
+  request:{method:'POST', path:'/demo', host:'ztd-guard:8080'},
+  token:{present:true, sub:'subject', client_id:'client', jkt:'thumbprint', scope:'report:summary', aud:'https://guard.facis.invalid', proof_valid:true},
+  tenant:'report-summary'};
+
+function decide(correlation = PROBE.correlation_id) {
+  const out = kubectl('-n', GUARD_NS, 'exec', 'client', '--', 'curl', '-sS', '-m', '5', '-X', 'POST',
+    'http://ztd-policy-evaluator:8080/decision', '-H', 'Content-Type: application/json',
+    '-H', `X-Forwarded-Client-Cert: URI=spiffe://zone-b.trust.invalid/ns/${GUARD_NS}/sa/ztd-guard`,
+    '-d', JSON.stringify({...PROBE, correlation_id:correlation}));
+  return JSON.parse(out);
+}
+
+// The bundle the TSA sidecar last activated, from its own log.
+function activated() {
+  const lines = kubectl('-n', TSA_NS, 'logs', 'deploy/tsa-policy-engine', '-c', 'bundle').split('\n');
+  const last = lines.map(l => { try { return JSON.parse(l); } catch { return null; } })
+    .filter(l => l?.msg === 'bundle activated').pop();
+  return last && {bundle:last.bundle, revision:last.revision};
+}
+
+module.exports = {
+  decide, activated,
+  // bundle is a digest reference <registry>/<repo>@sha256:<hex>; revision must be its tag.
+  async registry(bundle, revision) {
+    const m = /^(.+)@(sha256:[0-9a-f]{64})$/.exec(bundle);
+    if (!m || m[1] !== BUNDLE_REPOSITORY || !/^[A-Za-z0-9._-]{1,128}$/.test(revision)) return false;
+    const res = await fetch(`${HOST_REGISTRY}/v2/${BUNDLE_REPOSITORY.slice(BUNDLE_REPOSITORY.indexOf('/') + 1)}/manifests/${revision}`, {method:'HEAD', signal:AbortSignal.timeout(5000),
+      headers:{accept:'application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json'}});
+    return res.ok && res.headers.get('docker-content-digest') === m[2];
+  },
+  async receipts(id) {
+    let cm;   // no receipt store yet: nothing was published. Any other read failure is an error.
+    try { cm = JSON.parse(kubectl('-n', RECEIPTS.ns, 'get', 'configmap', RECEIPTS.name, '-o', 'json')); }
+    catch (e) { if (/NotFound/.test(String(e.stderr))) return undefined; throw e; }
+    return cm.data?.[id] ? JSON.parse(cm.data[id]) : undefined;
+  },
+  writeReceipt(receipt) {
+    try { kubectl('create', 'namespace', RECEIPTS.ns); } catch {}
+    try { kubectl('-n', RECEIPTS.ns, 'create', 'configmap', RECEIPTS.name); } catch {}
+    kubectl('-n', RECEIPTS.ns, 'patch', 'configmap', RECEIPTS.name, '--type', 'merge',
+      '-p', JSON.stringify({data:{[receipt.change_id]:JSON.stringify(receipt)}}));
+  },
+  // Read-back: the guard's policy decision answers with the revision it was taken under; the bundle
+  // is the one the sidecar activated. Both come from the running services.
+  async observe(kind, target) {
+    if (kind === 'policy-ref' && target === 'guard-b') {
+      const d = decide(), a = activated();
+      return {payload:{bundle:a?.bundle ?? null, revision:d.bundle_revision ?? null}};
+    }
+    throw Error('CFG-NO-CONSUMER');   // no running consumer of this setting in the local cluster
+  },
+  apply(kind, target, value) {
+    if (kind === 'policy-ref' && target === 'guard-b') {
+      execFileSync('helm', ['upgrade', 'tsa', env('TSA_CHART', 'deployment/helm/tsa-policy'), '-n', TSA_NS, '--reuse-values',
+        '--set', `bundle.ref=${value.bundle}`, '--set', `bundle.revision=${value.revision}`], {stdio:'pipe', timeout:60000});
+      return;
+    }
+    throw Error('CFG-NO-CONSUMER');
+  }
+};

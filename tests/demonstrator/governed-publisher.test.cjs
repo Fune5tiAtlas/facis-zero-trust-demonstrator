@@ -1,0 +1,257 @@
+'use strict';
+// The IF-06 publisher adapter against an in-memory GitHub, driven through the governed workflow.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const {sources} = require('./auth-fixture.cjs');
+const {createGovernedPublisher, approved, REPO, PREFIX} = require('../../flows/demonstrator/governed-publisher.cjs');
+const validate = new Function('nodeUrl','crypto','https','node','context','global','Buffer',
+  sources.standalone + '\nreturn validateConfigChange;')(
+  require('node:url'),crypto,{}, {status(){}}, {}, {set(){}}, Buffer);
+const operator = {role:'ztd-operator',claims:{preferred_username:'operator-fixture'}};
+const observer = {role:'ztd-observer',claims:{preferred_username:'observer-fixture'}};
+const BASE = 'config/zt45-local';
+const ZONE_FILE = 'demonstrator/config/trust-zone.json', POLICY_FILE = 'demonstrator/config/policy-guard-b.json';
+const ident = {framework:'facis-ztd.local', uuid:'5b0e3f0c-6c1e-4a52-9a43-1f1f4b8f2a10'};
+
+// Minimal GitHub: refs, commits with whole-tree file maps, pulls, reviews.
+function fakeGitHub() {
+  const hash = x => crypto.createHash('sha1').update(JSON.stringify(x)).digest('hex');
+  const commits = new Map(), refs = new Map(), pulls = [], reviews = new Map(), calls = [];
+  const commit = (parent, files, message) => {
+    const s = hash({parent, files, message, n:commits.size});
+    commits.set(s, {parents:parent ? [{sha:parent}] : [], files, message});
+    return s;
+  };
+  const enc = v => JSON.stringify(v, null, 2) + '\n';
+  refs.set(BASE, commit(null, {[ZONE_FILE]:enc({zone:'zone-a', ...ident}),
+    [POLICY_FILE]:enc({bundle:'registry.local/tsa-bundles@sha256:' + '1'.repeat(64), revision:'v1'})}, 'init'));
+  const fail = status => { throw Object.assign(Error('gh ' + status), {status}); };
+  const gh = {commits, refs, pulls, reviews, calls, commit, enc,
+    merge(pr, by = 'Fune5tiAtlas') {
+      const c = commits.get(pr.head.sha);
+      const m = commit(refs.get(BASE), c.files, 'Merge ' + pr.head.ref);
+      refs.set(BASE, m);
+      Object.assign(pr, {state:'closed', merged_at:new Date(Date.now() + 1000).toISOString(), merge_commit_sha:m, merged_by:{login:by}});
+      return m;
+    },
+    async request(method, path, body) {
+      calls.push(method + ' ' + path);
+      const p = path.replace(`/repos/${REPO}`, '');
+      let m;
+      if (method === 'GET' && (m = p.match(/^\/git\/ref\/heads\/(.+)$/))) return refs.has(m[1]) ? {object:{sha:refs.get(m[1])}} : fail(404);
+      if (method === 'GET' && (m = p.match(/^\/git\/commits\/(\w+)$/))) return commits.get(m[1]);
+      if (method === 'GET' && (m = p.match(/^\/contents\/(.+)\?ref=(\w+)$/))) {
+        const content = commits.get(m[2])?.files[m[1]] ?? fail(404);
+        return {sha:hash(content), content:Buffer.from(content).toString('base64')};
+      }
+      if (method === 'POST' && p === '/git/refs') {
+        const name = body.ref.replace('refs/heads/', '');
+        if (refs.has(name)) fail(422);
+        refs.set(name, body.sha);
+        return {};
+      }
+      if (method === 'PUT' && (m = p.match(/^\/contents\/(.+)$/))) {
+        const at = refs.get(body.branch), files = commits.get(at).files;
+        if (hash(files[m[1]]) !== body.sha) fail(409);
+        refs.set(body.branch, commit(at, {...files, [m[1]]:Buffer.from(body.content, 'base64').toString()}, body.message));
+        return {};
+      }
+      if (method === 'GET' && p.startsWith('/pulls?')) {
+        const q = new URLSearchParams(p.slice(7));
+        return pulls.filter(pr => `Fune5tiAtlas:${pr.head.ref}` === q.get('head') && pr.base.ref === q.get('base'));
+      }
+      if (method === 'POST' && p === '/pulls') {
+        if (pulls.some(pr => pr.head.ref === body.head && pr.state === 'open')) fail(422);
+        const pr = {number:pulls.length + 1, state:'open', merged_at:null, user:{login:'Fune5tiAtlas'},
+          head:{ref:body.head, sha:refs.get(body.head)}, base:{ref:body.base}, body:body.body,
+          html_url:`https://github.com/${REPO}/pull/${pulls.length + 1}`};
+        pulls.push(pr);
+        return pr;
+      }
+      if (method === 'GET' && (m = p.match(/^\/pulls\/(\d+)\/reviews(?:\?.*)?$/))) return reviews.get(Number(m[1])) || [];
+      throw Error('unexpected ' + method + ' ' + path);
+    }
+  };
+  return gh;
+}
+
+function setup() {
+  const gh = fakeGitHub();
+  const running = {zone:'zone-a', policy:{bundle:'registry.local/tsa-bundles@sha256:' + '1'.repeat(64), revision:'v1'}};
+  const receipts = new Map();
+  const bundles = new Set([`registry.local/tsa-bundles@sha256:${'1'.repeat(64)} v1`, `registry.local/tsa-bundles@sha256:${'2'.repeat(64)} v2`]);
+  const publisher = createGovernedPublisher({request:gh.request, base:BASE,
+    registry:async (bundle, revision) => bundles.has(bundle + ' ' + revision),
+    receipts:async id => receipts.get(id),
+    observe:async kind => kind === 'trust-zone' ? {payload:{zone:running.zone}, ...ident} : {payload:{...running.policy}}});
+  let locked = false;
+  const make = () => require('../../flows/demonstrator/governed-config.js');
+  return {gh, running, receipts, publisher, make, lock:{
+    begin() { if (locked) return null; locked = true; return () => { locked = false; }; },
+    get held() { return locked; }}};
+}
+async function flowOf(s) {
+  const {createGovernedConfig} = await import('../../flows/demonstrator/governed-config.js');
+  return createGovernedConfig({provider:s.publisher, validate, fixtureOnly:true,
+    randomUUID:() => crypto.randomUUID(), beginPublication:() => s.lock.begin()});
+}
+const zone = z => ({kind:'trust-zone', target:z, payload:{zone:z}});
+const pr = (s, r) => s.gh.pulls.find(p => p.head.ref === PREFIX + r.data.change.change_id);
+const approve = (s, p, login = 'lfortes-dev', state = 'APPROVED') =>
+  s.gh.reviews.set(p.number, [...(s.gh.reviews.get(p.number) || []), {state, commit_id:p.head.sha, user:{login}, submitted_at:new Date().toISOString()}]);
+// What the reconciler does after an approved merge: apply, then write the receipt.
+function deploy(s, r, effect) {
+  const p = pr(s, r);
+  effect();
+  s.receipts.set(r.data.change.change_id, {change_id:r.data.change.change_id, revision:p.merge_commit_sha,
+    ...(r.data.change.kind === 'trust-zone' ? ident : {})});
+}
+const status = (f, r, who = observer) => f.command('config-status', {change_id:r.data.change.change_id}, who);
+
+test('the adapter is bound to the allow-listed fork and a config branch', () => {
+  const ok = {request:async () => {}, registry:async () => true, observe:async () => ({}), receipts:async () => null};
+  assert.throws(() => createGovernedPublisher({...ok, base:'main'}));
+  assert.throws(() => createGovernedPublisher({...ok, base:BASE, repo:'eclipse-xfsc/facis-zero-trust-demonstrator'}));
+  assert.ok(createGovernedPublisher({...ok, base:BASE}));
+});
+
+test('zone change: PR open and merged cannot verify; approved, deployed and observed can; revert restores', async () => {
+  const s = setup(), f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  assert.equal(sub.status, 200);
+  assert.equal(sub.data.progress, 'review');
+  const p = pr(s, sub);
+  assert.match(sub.data.change.pr_url, /\/pull\/1$/);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[ZONE_FILE]), {zone:'zone-b', ...ident});
+  assert.equal((await status(f, sub)).data.progress, 'review');
+  // Desired value written to the PR and echoed nowhere else: still not verified.
+  approve(s, p, 'Fune5tiAtlas');   // the author's own approval does not count
+  approve(s, p);
+  approve(s, p, 'rgomes-ui', 'CHANGES_REQUESTED');   // an outstanding change request blocks
+  assert.equal(approved(p, s.gh.reviews.get(p.number)), false);
+  approve(s, p, 'rgomes-ui');
+  assert.equal(approved(p, s.gh.reviews.get(p.number)), true);
+  s.gh.merge(p);
+  assert.equal((await status(f, sub)).data.progress, 'merged');
+  s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha, ...ident});
+  // Receipt present but the running consumer still answers zone-a.
+  assert.equal((await status(f, sub)).data.progress, 'read-back-mismatch');
+  assert.equal(s.lock.held, true);
+  s.running.zone = 'zone-b';
+  const done = await status(f, sub);
+  assert.equal(done.data.progress, 'verified');
+  assert.equal(done.data.readBack.matched, true);
+  assert.equal(s.lock.held, false);
+
+  const rev = await f.command('config-revert', {change_id:sub.data.change.change_id}, operator);
+  assert.equal(rev.data.progress, 'review');
+  const rp = pr(s, rev);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[ZONE_FILE]), {zone:'zone-a', ...ident});
+  assert.equal(s.gh.commits.get(rp.head.sha).parents[0].sha, p.merge_commit_sha);
+  approve(s, rp, 'rgomes-ui'); s.gh.merge(rp);
+  deploy(s, rev, () => { s.running.zone = 'zone-a'; });
+  assert.equal((await status(f, rev)).data.progress, 'rolled-back');
+});
+
+test('policy change: an unknown revision is refused before any PR; a known one takes effect', async () => {
+  const s = setup(), f = await flowOf(s);
+  const absent = await f.command('config-submit', {kind:'policy-ref', target:'guard-b',
+    payload:{bundle:'registry.local/tsa-bundles@sha256:' + '2'.repeat(64), revision:'v9'}}, operator);
+  assert.equal(absent.status, 422);
+  assert.equal(absent.code, 'CFG-REGISTRY-INVALID');
+  assert.equal(s.gh.pulls.length, 0);
+  const v2 = {bundle:'registry.local/tsa-bundles@sha256:' + '2'.repeat(64), revision:'v2'};
+  const sub = await f.command('config-submit', {kind:'policy-ref', target:'guard-b', payload:v2}, operator);
+  assert.equal(sub.data.progress, 'review');
+  const p = pr(s, sub);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[POLICY_FILE]), v2);
+  approve(s, p); s.gh.merge(p);
+  deploy(s, sub, () => { s.running.policy = {...v2}; });
+  assert.equal((await status(f, sub)).data.progress, 'verified');
+});
+
+test('a lost submit acknowledgement leaves exactly one PR for the change_id', async () => {
+  const s = setup();
+  const real = s.publisher.submit;
+  s.publisher.submit = async (...a) => { await real(...a); throw Error('ack lost'); };
+  const f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  assert.equal(sub.status, 202);
+  assert.equal(sub.data.progress, 'submission-unknown');
+  assert.equal((await f.command('config-submit', zone('zone-b'), operator)).status, 409);
+  assert.equal((await status(f, sub)).data.progress, 'review');
+  // A provider-side retry of the same change_id finds the same PR.
+  const again = await real(sub.data.change, {baseRevision:'0'.repeat(40)});
+  assert.equal(again.pr_url, sub.data.change.pr_url ?? pr(s, sub).html_url);
+  assert.equal(s.gh.pulls.length, 1);
+});
+
+test('observer cannot submit or revert; observer status is read-only', async () => {
+  const s = setup(), f = await flowOf(s);
+  for (const type of ['config-submit', 'config-revert']) {
+    const r = await f.command(type, type === 'config-submit' ? zone('zone-b') : {change_id:crypto.randomUUID()}, observer);
+    assert.deepEqual(r, {status:403, code:'CFG-NOT-AUTHORISED'});
+  }
+  assert.equal(s.gh.calls.length, 0);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  const before = s.gh.calls.length;
+  await status(f, sub);
+  assert.ok(s.gh.calls.slice(before).every(c => c.startsWith('GET ')));
+});
+
+test('a revert after the config branch drifted is refused with CFG-BASELINE-CHANGED', async () => {
+  const s = setup(), f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  const p = pr(s, sub);
+  approve(s, p); s.gh.merge(p);
+  deploy(s, sub, () => { s.running.zone = 'zone-b'; });
+  assert.equal((await status(f, sub)).data.progress, 'verified');
+  // Someone changes the config branch outside the workflow.
+  const head = s.gh.refs.get(BASE);
+  s.gh.refs.set(BASE, s.gh.commit(head, {...s.gh.commits.get(head).files}, 'out of band'));
+  const rev = await f.command('config-revert', {change_id:sub.data.change.change_id}, operator);
+  assert.equal(rev.status, 422);
+  assert.equal(rev.code, 'CFG-BASELINE-CHANGED');
+  assert.equal(s.gh.pulls.length, 1);
+});
+
+test('a read-back naming another TRAIN entry never verifies', async () => {
+  const s = setup(), f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  const p = pr(s, sub);
+  approve(s, p); s.gh.merge(p);
+  deploy(s, sub, () => { s.running.zone = 'zone-b'; });
+  s.publisher.readBack = async c => ({effective:c, framework:ident.framework, uuid:crypto.randomUUID()});
+  assert.equal((await status(f, sub)).data.progress, 'read-back-mismatch');
+});
+
+test('a merge without a prior approval never publishes, even if approved afterwards', async () => {
+  const s = setup(), f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  const p = pr(s, sub);
+  s.gh.merge(p);
+  s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha, ...ident});
+  s.running.zone = 'zone-b';
+  assert.equal((await status(f, sub)).data.progress, 'unavailable');
+  s.gh.reviews.set(p.number, [{state:'APPROVED', commit_id:p.head.sha, user:{login:'lfortes-dev'}, submitted_at:'2999-01-01T00:00:00Z'}]);
+  assert.equal((await status(f, sub)).data.progress, 'unavailable');
+});
+
+test('no PR when the running state differs from the declared baseline or the kind has no consumer', async () => {
+  const s = setup(), f = await flowOf(s);
+  s.running.zone = 'zone-b';
+  assert.equal((await f.command('config-submit', zone('zone-b'), operator)).status, 503);
+  s.running.zone = 'zone-a';
+  const only = createGovernedPublisher({...s.publisher, request:s.gh.request, base:BASE, kinds:['policy-ref'],
+    registry:async () => true, observe:async () => ({payload:{zone:'zone-a'}, ...ident}), receipts:async () => undefined});
+  await assert.rejects(only.validate({kind:'trust-zone', target:'zone-b', payload:{zone:'zone-b'}}), /CFG-UNSUPPORTED-KIND/);
+  assert.equal(s.gh.pulls.length, 0);
+});
+
+test('a closed unmerged PR is a rejection; approvals count only on the merged head', () => {
+  const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}};
+  assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'b'.repeat(40), user:{login:'x'}}]), false);
+  assert.equal(approved(pr0, [{state:'COMMENTED', commit_id:'a'.repeat(40), user:{login:'x'}}]), false);
+  assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}}]), true);
+});
