@@ -518,8 +518,11 @@ of them lie in CMC's messages, which the wrapper uses unmodified and never write
 in [specification changes](specifications.md). The close is not among them: both ends close the
 connection within the bounds above. The row ZT-33 stays `pending` and gives no result. Its steps are
 prepared (`internal/bdd/attested_channel_error_rows_test.go`) and are bound once the row is marked
-implemented; they refuse it while a departure has no recorded approval, today N5 and N11. A
-strict run of earlier steps while it was implemented is
+implemented; they refuse it while a departure has no recorded approval, today N5 and N11. For N11 a
+correction is proposed on branch `dec/zt70-own-report` (commit `cc43a6ce`): the wrapper refuses at
+the failing end, so a peer that claims success gets no channel. It awaits review, is not approved
+and is not part of this branch, where that peer still gets a channel and no approval is recorded
+for N11. A strict run of earlier steps while it was implemented is
 [recorded](evidences/bdd-zt-033-2026-12-08/README.md).
 
 ## Refusals
