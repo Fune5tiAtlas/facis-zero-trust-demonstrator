@@ -305,9 +305,10 @@ in the cluster mode; both named, or neither, is refused, and the decision says w
   same 32-byte channel binding, naming the other zone's gateway (from the zone files) and the TRAIN
   entry that vouched for it; each zone's attested gateway image digest is recorded. A test record is
   refused: one marked as a fixture, and one whose channels read a trust list other than the zones'
-  TRAIN (https on a host both zones' resolvers reach, `tcr.values.egress.httpsHosts`, under the trust
-  framework of the zone files' `zone.trustDomain`; a reserved test name or a loopback or private
-  address never is).
+  TRAIN (https on the host of the zones' TRAIN instance, `deployment/helm/tspa-public/zones/zone-b.yaml`,
+  which both zones' resolvers must reach, `tcr.values.egress.httpsHosts`, with no port, query or
+  fragment, under the trust framework of the zone files' `zone.trustDomain`; a reserved test name or a
+  loopback or private address never is).
 - **two kind zones, a local record**, named by `BDD_ATLS_GATEWAY_RECORD`: the `--out` directory of
   `scripts/verify-atls-gateway/verify.sh --kind`, a clean passed run, target `kind-records` like
   ZT-63 to ZT-70. The same channel facts in each direction, with the kind zones' gateway identities;
@@ -330,6 +331,12 @@ by the wire tests and are not induced on the zones. The report commits to the TL
 than carrying it, and the trust root comes from the receiver's configuration (above), as the
 [specification changes](specifications.md) declare; the second departure awaits the client's
 decision.
+
+A record of the channel on the zones is committed,
+[the A → B channel on 15 and 16 December 2026](evidences/attested-channel-zones-a-to-b-2026-12-16/README.md):
+it is of that direction only and states its own limits, among them that the version of
+`zone-record.sh` that was used is not recorded; its `zone-record-2026-12-15` directory is the record
+`BDD_ATLS_ZONE_RECORD` names, and decides the row's A → B pair.
 
 ### The verification result on the wire
 
@@ -367,8 +374,9 @@ failed verification of the peer:
 In each case the peer sees the connection close without application data.
 
 These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
-ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 with the record of the participant zones or of a two-zone
-kind run, as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
+ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 with the record of the participant zones (the A → B
+channel on 15 and 16 December 2026, [its own record](evidences/attested-channel-zones-a-to-b-2026-12-16/README.md))
+or of a two-zone kind run, as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md),
 [ZT-31's record](evidences/atls-gateway-kind-2026-12-17/README.md)).
