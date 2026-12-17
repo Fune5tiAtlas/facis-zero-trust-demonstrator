@@ -71,7 +71,9 @@ refused or cannot be verified, and then writes the server's metadata ConfigMap
 (`estserver.values.metadataConfigMap`), the server's TLS Secret (`estserver.values.tlsSecret`,
 self-signed) when the zone has none or its certificate has 30 days left or does not name the Service, and the attester's Secret (`cmcd.values.materialSecret`)
 (`docs/attestation-provisioning.md`). With `ATTESTATION_MATERIAL` set, `install` runs the step before
-`ztd-estserver` and gives both releases' pods the material's digest, so new material starts new pods
+`ztd-estserver`, or, when the run installs the attested gateway too, runs it and the two releases from inside the
+gateway's own step, once TRAIN has proven the gateway's measurement again, and puts the attester back when that
+step fails later (`attester-order_test.sh`, [TRAIN publication](../../docs/train-publish.md)), and gives both releases' pods the material's digest, so new material starts new pods
 and the same material does not; with `ATTESTATION_MATERIAL`, installing one of `ztd-estserver` and
 `ztd-cmcd` without the other is refused. Run on its own, the step also restarts a server and an attester that
 are already running. Without `ATTESTATION_MATERIAL`, `install` takes the material already in the zone

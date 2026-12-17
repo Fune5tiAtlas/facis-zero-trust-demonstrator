@@ -3,12 +3,14 @@ package connectorgateway
 import (
 	"context"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,6 +132,43 @@ func (t *Train) verifier() (*trainresolve.Verifier, error) {
 		v.ResolveTimeout = time.Duration(t.ResolveTimeoutSeconds) * time.Second
 	}
 	return v, nil
+}
+
+// CheckOwn asks TRAIN about this gateway what its peers will ask: whether the measurements its own
+// verified evidence carries (the template hash of each component, by name) are published under the
+// identity they know it by, the URI its certificate carries (the DNS names when it carries none, looked
+// up at the configured pointers, as a peer does with such an identity). Every identity of the certificate
+// must be published, since any of them may be the one a peer expects. It returns the identities and the
+// record of the last one's check; a refusal is the verifier's, with its reason code.
+func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, measured map[string][]byte) (string, TrainRecord, error) {
+	var identities []string
+	for _, u := range leaf.URIs {
+		identities = append(identities, u.String())
+	}
+	if len(identities) == 0 {
+		identities = leaf.DNSNames
+	}
+	if len(identities) == 0 {
+		return "", TrainRecord{}, errors.New("train: the gateway's certificate carries no identity a peer could look up")
+	}
+	v, err := t.verifier()
+	if err != nil {
+		return "", TrainRecord{}, fmt.Errorf("train: %w", err)
+	}
+	var digests []trainresolve.Digest
+	for _, d := range measured {
+		digests = append(digests, trainresolve.Digest{Hex: hex.EncodeToString(d), HashAlg: "SHA-256"})
+	}
+	own := strings.Join(identities, " ")
+	var record TrainRecord
+	for _, id := range identities {
+		out, err := v.Check(ctx, trainresolve.Peer{Identity: id, Digests: digests})
+		if err != nil {
+			return own, TrainRecord{}, err
+		}
+		record = TrainRecord{EntryUUID: out.Expected.EntryUUID, TrustList: out.Expected.TrustList, ExpectedCount: len(out.Expected.Values), FromCache: out.FromCache}
+	}
+	return own, record, nil
 }
 
 // trainAdapter is the channel's PeerVerifier over the TRAIN verifier. It hands the verifier the

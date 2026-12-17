@@ -29,6 +29,9 @@
 # LIFECYCLE_VERIFY_RECORD=<measurement record> is the other form, for a framework whose list one
 # writer keeps (scripts/train-writer): the deploy writes nothing and proves that the record's
 # measurement is already published (TSPA_URL and TSPA_FRAMEWORK only, no token).
+# LIFECYCLE_BEFORE_DEPLOY=<executable> is run once, after the publication is proven and the server
+# dry-run is accepted and before helm changes anything: what has to be in place with the release and must
+# not be there without it (the zone installer's new attestation material). It failing stops the deployment.
 # An attested endpoint, a chart with the annotation ztd.facis.io/attested-endpoint, is deployed only
 # with one of the two, on every deployment, upgrades included (ZT-35), and only with the record of
 # what is about to run: the component the annotation names, the one image the chart renders, and the
@@ -57,6 +60,7 @@ rollback=(--rollback-on-failure)
 if [ "${LIFECYCLE_TAKE_OWNERSHIP:-false}" = true ]; then render_flags+=(--take-ownership); rollback=(); fi
 publish_record="${LIFECYCLE_PUBLISH_RECORD:-}"
 verify_record="${LIFECYCLE_VERIFY_RECORD:-}"
+before_deploy="${LIFECYCLE_BEFORE_DEPLOY:-}"
 record="${publish_record:-$verify_record}"
 publisher="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/train-publish/publish.sh"
 publication='{}'   # the publisher's evidence line per step, carried in the result
@@ -300,6 +304,13 @@ event dry-run running
 if ! helm upgrade "$release" "$chart" --install --namespace "$namespace" \
     --values "$values_file" ${render_flags[@]+"${render_flags[@]}"} --dry-run=server >"$work/helm.out" 2>&1; then
   rejected "the server-side dry-run"
+fi
+
+if [ -n "$before_deploy" ]; then
+  event before-deploy running
+  "$before_deploy" >&2 </dev/null \
+    || fail deployFailed "what goes in before this release ($(basename "$before_deploy")) failed; the release itself was not touched$(train_note)"
+  event before-deploy succeeded
 fi
 
 event deploy running

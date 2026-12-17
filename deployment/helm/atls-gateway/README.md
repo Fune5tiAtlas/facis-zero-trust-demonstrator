@@ -102,7 +102,7 @@ trust-scheme pointers for peer identities that carry no trust domain; empty, the
 the peer identity URI. Off (`train.enabled: false`) for a zone or a render without a resolver: the
 decision then rests on the attestation verdict alone.
 
-Every decision is one JSON line on stdout: `started` with `evidence_verified`; `established` with
+Every decision is one JSON line on stdout: `started` with `evidence_verified` (with `train.enabled`, also the TRAIN entry of its own measurement, without which it does not serve); `established` with
 `mutual_attestation`, the peer identity, the channel binding, the TLS version and, with the TRAIN check,
 `train` (the entry that vouched for the peer, how many values it held, whether the resolution came
 from the cache); `refused` with the reason (`atls: peer does not speak attested TLS 1.3`,

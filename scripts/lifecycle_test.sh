@@ -253,6 +253,16 @@ check "prove: published, the two values in force, helm never upgraded, no namesp
   eq "$rc" 0 "$(field proven1 .action)" prove "$(field proven1 .publication.publish.outcome)" published "$(upgrades proven1)" 0 \
   "$(teems)" "$(jq -cn --arg a "$va" --arg b "$v2" '[$a, $b] | sort')" "$(grep -c 'get namespace stub-ns' "$work/proven1.calls")" 0
 check "prove: the events" [ "$(events proven1)" = "validate:running publish:running publish:succeeded" ]
+# What goes in before the release: only once the publication is proven and the dry-run accepted.
+printf '#!/bin/sh\necho before-deploy >> "$STUB_CALLS"; echo its-output; exit "${STUB_BEFORE:-0}"\n' > "$work/before"; chmod +x "$work/before"
+attested beforenot LIFECYCLE_VERIFY_RECORD="$work/a0.json" LIFECYCLE_BEFORE_DEPLOY="$work/before"
+check "what goes in before the release is not run without the proof, nor is helm" eq "$rc" 1 "$(field beforenot .error.code)" publishRefused \
+  "$(upgrades beforenot)" 0 "$(grep -c before-deploy "$work/beforenot.calls")" 0
+attested beforefails LIFECYCLE_PUBLISH_RECORD="$work/a1.json" LIFECYCLE_BEFORE_DEPLOY="$work/before" STUB_BEFORE=1
+check "what goes in before the release fails: deployFailed, after the dry-run and without helm's upgrade" \
+  eq "$rc" 1 "$(field beforefails .error.code)" deployFailed "$(upgrades beforefails)" 1 "$(grep -E 'dry-run=server|before-deploy' "$work/beforefails.calls" | sed 's/.*dry-run=server.*/dry-run/' | tr '\n' ' ')" "dry-run before-deploy "
+check "its output is not on stdout, where the protocol is" eq "$(grep -c its-output "$work/beforefails.out")" 0
+check "the entry back to the second record's value, by the writer, again" "$here/train-publish/publish.sh" prune --record "$work/r2.json" --out "$work/writer"
 cp "$work/a1.json" "$work/rewritten.json"; cp "$work/values.yaml" "$work/rewritten.yaml"
 attested accepted LIFECYCLE_PUBLISH_RECORD="$work/rewritten.json" LIFECYCLE_VALUES_FILE="$work/rewritten.yaml" STUB_REWRITE="$work/rewritten.json $work/rewritten.yaml"
 check "the files written again after the check: what was checked is what was published and deployed" \

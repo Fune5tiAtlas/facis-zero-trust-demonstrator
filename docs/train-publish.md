@@ -91,33 +91,58 @@ release carries (`zone.json`), computed again from it, so an earlier image's or 
 does not pass for the new one. All of it is decided before Helm changes anything.
 
 `lifecycle.sh prove` runs this gate and the publication alone, and changes nothing on the cluster. The
-zone installer runs it before the first release of a run that installs the gateway, because the attester
-goes in first and reads its measurement log on every report: with new material it changes what the gateway
-already running presents, so that measurement has to be in the list by then. For the same reason the
-record is held to that material as well. The gateway's own step proves it again. A run that fails in
-between leaves both measurements in the entry, as during a rollout.
+zone installer runs it before the first release of a run that installs the gateway. In that run the record is
+also held to the identity the peers look up: the installer reads the certificate the gateway presents
+(`tlsSecret`) from the zone, and a record whose `serviceTypeIdentifier` is not its URI is refused, since a
+measurement published under another identity is one no peer finds.
 
-What the gate does not cover:
+### The attester goes in with the gateway, not before it
 
-- a release made with Helm directly, or from a chart without the annotation (an older `atls-gateway`, a
-  chart that wraps it): the annotation is read by `lifecycle.sh`, which ORCE and the zone installer run,
-  not by the cluster;
-- new material given to the attester in a run without the gateway (`install ztd-estserver ztd-cmcd`, or
-  `attestation-material`): it is for a zone whose gateway is not there yet; where one runs, name
-  `ztd-atls-gateway` in the same install;
-- which list is asked: the one `TSPA_URL` and `TSPA_FRAMEWORK` name, not checked against the one the peer's
-  resolver reads;
-- TRAIN lost between the two proofs of one installer run: the gateway is refused and its release stays as it
-  was, while the attester, deployed after the first proof, already has the new material, whose measurement
-  that proof found in the list; the installer's message speaks of the gateway's release alone. Run the
-  same install again when TRAIN answers;
-- the identity the entry is published under (`serviceTypeIdentifier`): it is the record's, and the chart
-  holds only its peer's. Under another identity the peer finds no measurement and refuses the channel.
+The attester reads its measurement log on every report, so new material changes at once what the gateway
+already running presents. In a run that brings material and installs the gateway, the installer therefore
+deploys the enrolment server and the attester from inside the gateway's own step (`LIFECYCLE_BEFORE_DEPLOY`):
+
+1. before the first release, the record is checked and its measurement proven in TRAIN;
+2. at the gateway's step it is proven again, and the API server accepts the gateway's dry-run;
+3. only then the material is written and the server and the attester are deployed;
+4. Helm rolls the gateway out.
+
+TRAIN failing the first or the second question leaves the zone as it was: nothing has been written, and the
+gateway in service goes on presenting its own version's measurement. A failure later, the new gateway not
+becoming ready for instance, is undone: Helm puts the gateway back, and the installer puts back the three objects
+of the material and the two releases of the attester, which start new pods. Between steps 3 and 4, and until it
+is undone, the gateway in service presents the new measurement, which is in TRAIN by then beside its own. The
+installer says which of the two happened, and says so too when the attester could not be put back. Material alone
+(`install ztd-estserver ztd-cmcd`, or `attestation-material`) is refused where a gateway is in service with
+another configuration than the material's.
+
+### The gateway asks for itself
+
+The gate is in the deployment, and a pod can be started without it. So the gateway asks too: with the TRAIN
+check on (`train.enabled`), each role, at every start, looks up its own measurement, the one its startup check
+has just verified, under the identity of its own certificate, through the zone's resolver and with the same
+rules it applies to a peer (`internal/connectorgateway`, `CheckOwn`). While TRAIN does not hold it there, or gives
+no answer within `attestation.timeoutSeconds`, the role records `refused` with `own_measurement_refused` and the
+reason code, exits and serves nothing. That holds for a release made with Helm directly, for a chart without
+the annotation, for a measurement published under another identity or in another list than the one the zone's
+resolver reads, and for any pod that starts again. A rollout keeps the pods in service until the new ones are
+ready. The price: with TRAIN away, a gateway pod that starts again does not serve until TRAIN answers, as its
+peers would refuse it.
+
+What is not covered:
+
+- an image of the gateway built before this check: it ignores it. The images the two zone files pin today are such
+  images, so in the zones the check starts with the next image they pin; until then the gate and the
+  installer's comparison with the certificate are what holds there;
+- a gateway with the TRAIN check off asks neither for its peers nor for itself;
+- a run of the installer stopped by force (the machine off, `kill -9`) between steps 3 and 4: the attester
+  stays on the new material. Run the same install again.
 
 With a record, for an attested endpoint or for any other chart, these steps join the deployment:
 
 | When | Step | On failure |
 |---|---|---|
+| after the dry-run, before the upgrade, with `LIFECYCLE_BEFORE_DEPLOY` | the command it names | `deployFailed`: the release itself was not touched |
 | after the parameters are validated, before the dry-run | `publish`, or `verify` with `LIFECYCLE_VERIFY_RECORD` | the deployment fails before Helm runs anything: `publishNotProven` (the read-back did not prove it, or the TSPA could not be reached), `publishRefused` (the publisher refused the record or its configuration, or the record file does not exist), `systemError` (the publisher is not installed beside the script). No failure names a field: the record is the script's environment, not a field of the command |
 | the dry-run or the upgrade fails after a proven `publish` | — | `dryRunRejected`, `valuesSchemaRejected` or `deployFailed` as before, the message adding that the TRAIN entry keeps the previous and the new measurement; the entry accepts both, as during a rollout, until the next proven publication prunes it or an operator does |
 | after the release is ready, when it published | `prune` | `pruneNotProven`: the release stays deployed and ready and the result still carries its revision and inventory; the entry was not proven pruned (it may hold both values, or the read-back alone may have failed), and the step reports a failure so the leftover is seen and `prune` is run again |

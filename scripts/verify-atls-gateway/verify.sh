@@ -326,6 +326,8 @@ done
 # One pod in the management plane under the label and account the umbrella's lane atls-gateway-to-tcr
 # names: the TCR stand-in (port 8087, what the gateway asks) and, on the pod's loopback, the TSPA
 # stand-in whose list it reads. The list is the pod's memory, so a replaced pod starts empty.
+# It resolves both zones: the peer's, for each channel, and its own, which the zone's gateway asks for its
+# own measurement before it serves.
 train_secret=$(openssl rand -hex 16)
 tcr_up() {
   local z=$1
@@ -362,7 +364,7 @@ spec:
         - name: tcr
           image: $tcr_image
           env: [{name: POINTER, value: zone-$(peer_of "$z")}]
-          command: [python3, /srv/fake_tcr.py, --bind, 0.0.0.0, --port, "$tcr_port", --tspa, "http://127.0.0.1:16003/tspa-service", --pointer, "\$(POINTER)=$train_framework", --log, /tmp/tcr.jsonl]
+          command: [python3, /srv/fake_tcr.py, --bind, 0.0.0.0, --port, "$tcr_port", --tspa, "http://127.0.0.1:16003/tspa-service", --pointer, "\$(POINTER)=$train_framework", --pointer, "zone-$z=$train_framework", --log, /tmp/tcr.jsonl]
           ports: [{name: http, containerPort: $tcr_port}]
           readinessProbe: {httpGet: {path: /actuator/health, port: $tcr_port}}
           volumeMounts: [{name: srv, mountPath: /srv, readOnly: true}, {name: tmp, mountPath: /tmp}]
@@ -446,6 +448,14 @@ install_gateway() {
   local z=$1 log=$2 rc=0 list
   list=$(list_of "$z")
   record "$z" "$out/record-$z.json" "" "$material"
+  # One TRAIN answers both zones; here each zone has a stand-in of its own, and the gateway asks its zone's
+  # for its own measurement before it serves, so that one holds the entry too.
+  if [ "$list" != "$z" ]; then
+    tspa_open "$z" || return 1
+    scripts/train-publish/publish.sh publish --record "$out/record-$z.json" --out "$work/train-own-$z" >>"$out/train-own-$z.txt" 2>&1 || rc=$?
+    tspa_close
+    [ "$rc" = 0 ] || return "$rc"
+  fi
   tspa_open "$list" || return 1
   LIFECYCLE_PUBLISH_RECORD="$out/record-$z.json" install_releases "$z" "$log" ztd-atls-gateway || rc=$?
   tspa_close

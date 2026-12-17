@@ -2,8 +2,11 @@ package connectorgateway
 
 import (
 	"context"
+	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -334,4 +337,77 @@ func TestTrainRefusalInsideAHandshake(t *testing.T) {
 			t.Fatalf("no end may establish a channel the ingress refused: %+v", e)
 		}
 	}
+}
+
+// The gateway asks TRAIN about itself as its peers will: under every identity its certificate carries,
+// with the measurements of its own verified evidence, and any answer but a published match refuses it.
+func TestCheckOwn(t *testing.T) {
+	digest := func(s string) []byte {
+		b, err := hex.DecodeString(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	uri := func(s string) *url.URL {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	zoneA := &x509.Certificate{URIs: []*url.URL{uri("spiffe://zone-a/gateway")}, DNSNames: []string{"gateway.zone-a.example"}}
+	published := trainresolve.Expected{Values: []string{teemPublished}, EntryUUID: "e1", TrustList: "list"}
+	cases := map[string]struct {
+		cert     *x509.Certificate
+		pointers []string
+		answers  map[string]trainresolve.Expected
+		down     bool
+		measured string
+		identity string
+		code     string
+	}{
+		"published":                       {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway"},
+		"another measurement":             {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemOther, identity: "spiffe://zone-a/gateway", code: trainresolve.CodeMeasurementMismatch},
+		"published under another id only": {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-z/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway", code: trainresolve.CodeMeasurementUnpublished},
+		"no answer":                       {cert: zoneA, down: true, measured: teemPublished, identity: "spiffe://zone-a/gateway", code: trainresolve.CodeTrustUnreachable},
+		"one of two identities published": {cert: &x509.Certificate{URIs: []*url.URL{uri("spiffe://zone-a/gateway"), uri("spiffe://zone-a/other")}},
+			answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway spiffe://zone-a/other", code: trainresolve.CodeMeasurementUnpublished},
+		"a DNS identity at the pointers": {cert: &x509.Certificate{DNSNames: []string{"gateway.zone-a.example"}}, pointers: []string{"zone-a.example"},
+			answers: map[string]trainresolve.Expected{"gateway.zone-a.example": published}, measured: teemPublished, identity: "gateway.zone-a.example"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			useSource(t, sourceFunc(func(l trainresolve.Lookup) (trainresolve.Expected, error) {
+				if c.down {
+					return trainresolve.Expected{}, errors.New("connection refused")
+				}
+				exp := c.answers[l.Key]
+				exp.Key, exp.Pointers = l.Key, l.Pointers
+				return exp, nil
+			}))
+			block := Train{TCR: "http://tcr.ztd-mgmt.svc:8080", Pointers: c.pointers}
+			identity, record, err := block.CheckOwn(t.Context(), c.cert, map[string][]byte{"atls-gateway": digest(c.measured)})
+			if identity != c.identity || trainresolve.CodeOf(err) != c.code {
+				t.Fatalf("identity %q and code %q expected, got %q, %v", c.identity, c.code, identity, err)
+			}
+			if c.code == "" && (err != nil || record.EntryUUID != "e1" || record.ExpectedCount != 1) {
+				t.Fatalf("the check that passed must name its entry: %+v, %v", record, err)
+			}
+			if c.code != "" && record != (TrainRecord{}) {
+				t.Fatalf("a refusal names no entry: %+v", record)
+			}
+		})
+	}
+	block := Train{TCR: "http://tcr.ztd-mgmt.svc:8080"}
+	if _, _, err := block.CheckOwn(t.Context(), &x509.Certificate{}, nil); err == nil || !strings.Contains(err.Error(), "no identity") {
+		t.Fatalf("a certificate without an identity must be refused, got %v", err)
+	}
+}
+
+// sourceFunc answers each lookup with a function.
+type sourceFunc func(trainresolve.Lookup) (trainresolve.Expected, error)
+
+func (f sourceFunc) Resolve(_ context.Context, l trainresolve.Lookup) (trainresolve.Expected, error) {
+	return f(l)
 }

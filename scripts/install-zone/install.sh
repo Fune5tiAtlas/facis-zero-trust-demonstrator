@@ -1671,6 +1671,25 @@ material_in_zone() {
   say "attestation material in the zone: $ns/$secret, zone $zone, signed $signed, valid until $not_after (not verified again)"
 }
 
+# material_of_the_gateway <configuration>: where an attested gateway is in service, the attester is given only
+# material of the configuration that gateway was deployed with: other material would change what it presents to
+# its peers, with a measurement no deployment of it proved in TRAIN. Material of another configuration goes in
+# with the gateway, in one install, which delivers it from inside the gateway's step (ATTESTER_FOR_GATEWAY).
+material_of_the_gateway() {
+  local ns serving err
+  [ -z "${ATTESTER_FOR_GATEWAY:-}" ] && [ "$(zone_fact atlsGateway.install)" = true ] || return 0
+  ns=$(step_ns "=atlsGateway.namespace") || exit 1
+  if ! serving=$(kctx -n "$ns" get configmap ztd-atls-gateway-attestation -o jsonpath='{.data.zone\.json}' 2>"$work/serving.err"); then
+    err=$(cat "$work/serving.err")
+    case $err in
+      *NotFound*|*"not found"*) return 0 ;;
+      *) die "attestation-material: the configuration of the gateway in service could not be read from $ns: $err; nothing was written" ;;
+    esac
+  fi
+  [ "$(jq -cS . <<<"$serving" 2>/dev/null)" = "$(jq -cS . "$1")" ] \
+    || die "attestation-material: the material is of another configuration than the attested gateway in service ($ns): it would change what that gateway presents to its peers. Install them together: install ztd-estserver ztd-cmcd ztd-atls-gateway, with the gateway's measurement record; nothing was written"
+}
+
 # deliver_attestation_material: verify the zone's signed material (ATTESTATION_MATERIAL/<zone.name>)
 # and write it as the Secret the zone's attester reads. The material is verified first, with the
 # command the pipeline's signing step itself uses: both documents signed under the metadata CA
@@ -1730,6 +1749,7 @@ deliver_attestation_material() {
   MATERIAL_DIGEST=$(material_digest "$dir") || exit 1
   kctx get namespace "$ns" >/dev/null 2>&1 \
     || die "attestation-material: namespace $ns does not exist on $KUBE_CONTEXT; install the zone's umbrella first (install.sh install ztd)"
+  material_of_the_gateway "$config"
   estserver_certificate "$ns" "$tls" "$work/estserver-ca.pem"
   ESTSERVER_CERT_DIGEST=$(sha256 "$work/estserver-ca.pem")
   kctx -n "$ns" create configmap "$metadata" \
@@ -1832,6 +1852,9 @@ deploy() {
   if [ -n "$RECORD_RELEASE" ] && [ "$release" != "$RECORD_RELEASE" ]; then
     local -x LIFECYCLE_PUBLISH_RECORD="" LIFECYCLE_VERIFY_RECORD=""
   fi
+  if [ -n "${ATTESTER_INSIDE:-}" ] && [ "$release" = "$RECORD_RELEASE" ]; then
+    local -x LIFECYCLE_BEFORE_DEPLOY=$work/ztd-attester
+  fi
   line=$(LIFECYCLE_RELEASE=$release LIFECYCLE_NAMESPACE=$ns LIFECYCLE_CHART=$4 \
     LIFECYCLE_VALUES_FILE=$5 LIFECYCLE_TIMEOUT=$STEP_TIMEOUT \
     LIFECYCLE_WAIT_FOR_JOBS=$([ "$6" = wait-for-jobs ] && echo true || echo false) \
@@ -1843,11 +1866,13 @@ deploy() {
     train_evidence "$line"
     jq -r '.output // empty' <<<"$line" 2>/dev/null | tail -20 >&2 || true
     cat "$work/$release.stderr" >&2
+    [ "$release" != "${RECORD_RELEASE:-none}" ] || restore_attester
     if [ -n "$RECORD_RELEASE" ] && [ -n "${RECORD_PUBLISHED:-}" ]; then
       say "the run had already published $RECORD_RELEASE's new measurement: the TRAIN entry keeps the previous and the new one until the next proven publication or a prune by hand"
     fi
     exit 1
   fi
+  if [ "$release" = "${RECORD_RELEASE:-none}" ] && [ -e "$work/attester.log" ]; then cat "$work/attester.log"; fi
   say "step $i/${#STEPS[@]}: $release deployed, revision $(jq -r '.revision' <<<"$line")"
   train_evidence "$line"
 }
@@ -1869,6 +1894,7 @@ prove_record() {
   for step in "${STEPS[@]}"; do
     IFS='|' read -r release ns chart _ <<<"$step"
     [ "$release" = "$RECORD_RELEASE" ] || continue
+    record_identity "$record" "$(step_ns "$ns")"
     line=$(LIFECYCLE_RELEASE=$release LIFECYCLE_NAMESPACE=$(step_ns "$ns") LIFECYCLE_CHART=$(chart_path "$chart") \
       LIFECYCLE_VALUES_FILE=$work/$release.values.yaml "$REPO/scripts/lifecycle.sh" prove \
       2>"$work/$release.stderr" | sed -n 's/^RESULT_JSON=//p') || true
@@ -1882,6 +1908,97 @@ prove_record() {
     die "$(jq -r '.error.message // "the TRAIN publication step gave no result"' <<<"$line" 2>/dev/null); the run stopped before its first release"
   done
 }
+# record_identity <record> <namespace>: the identity the record publishes under is the one the peers look
+# up, the URI of the certificate the gateway presents to them. Published under another, the measurement is
+# in TRAIN and no peer finds it.
+record_identity() {
+  local secret uris identity
+  [ -f "$1" ] || return 0
+  secret=$(zone_fact atlsGateway.values.tlsSecret)
+  uris=$(kctx -n "$2" get secret "$secret" -o jsonpath='{.data.tls\.crt}' 2>"$work/identity.err" | base64 -d 2>/dev/null \
+    | openssl x509 -noout -ext subjectAltName 2>/dev/null | tr ',' '\n' | sed -n 's/^ *URI://p') || true
+  [ -n "$uris" ] \
+    || die "the gateway's certificate $2/$secret could not be read, or carries no URI identity, so the record's identity cannot be held to it$(sed 's/^/: /' "$work/identity.err" | head -1); nothing was changed"
+  identity=$(jq -r '.serviceTypeIdentifier // empty' "$1" 2>/dev/null) || true
+  [ "$uris" = "$identity" ] \
+    || die "the measurement record ($1) publishes under \"$identity\", and the gateway's certificate $2/$secret carries \"${uris//$'\n'/ }\", the identity its peers look up: they would not find the measurement; nothing was changed"
+}
+# new_attester: new attestation material goes in with the attester, and changes at once what the gateway
+# in service presents (cmcd reads its log on every report). So in a run that brings material and installs the
+# gateway, the enrolment server and the attester go in from inside the gateway's own step, after TRAIN has
+# answered it and the API server has accepted it, and before helm replaces a pod (LIFECYCLE_BEFORE_DEPLOY of
+# scripts/lifecycle.sh): while TRAIN does not prove the new measurement, nothing the gateway in service
+# relies on has changed. new_attester writes that command: this installer again, for the two releases.
+new_attester() {
+  (umask 077; cat >"$work/ztd-attester" <<SH
+#!/usr/bin/env bash
+exec env -u LIFECYCLE_BEFORE_DEPLOY -u LIFECYCLE_PUBLISH_RECORD -u LIFECYCLE_VERIFY_RECORD -u RENDER_DIR ATTESTER_FOR_GATEWAY=yes \\
+  ZONE_VALUES=$(printf %q "$ZONE_VALUES") KUBE_CONTEXT=$(printf %q "$KUBE_CONTEXT") STEP_TIMEOUT=$(printf %q "$STEP_TIMEOUT") \\
+  ATTESTATION_MATERIAL=$(printf %q "$ATTESTATION_MATERIAL") ATTESTATION_CA=$(printf %q "$ATTESTATION_CA") ATTESTATION_CONFIG_DIR=$(printf %q "$ATTESTATION_CONFIG_DIR") \\
+  $(printf %q "$REPO/scripts/install-zone/install.sh") install ztd-estserver ztd-cmcd >$(printf %q "$work/attester.log") 2>&1
+SH
+  )
+  chmod 700 "$work/ztd-attester"
+}
+# attester_state <dir>: what the zone's attester runs on, into <dir>: the three objects of its material
+# (material.json) and the revision of each of its two releases (releases). Returns 1 when the zone has no
+# attester in service; a cluster that does not answer stops the run, since it is not a zone without one.
+attester_state() {
+  local ns release object list err
+  ns=$(material_secret namespace) || exit 1
+  (umask 077; mkdir -p "$1")
+  list=$(helm --kube-context "$KUBE_CONTEXT" list -n "$ns" -o json 2>"$work/attester.err") \
+    || die "the releases of $ns could not be read: $(tail -1 "$work/attester.err")"
+  : >"$1/releases"
+  for release in ztd-estserver ztd-cmcd; do
+    jq -er --arg r "$release" '.[] | select(.name == $r and .status == "deployed") | "\(.name) \(.revision)"' <<<"$list" >>"$1/releases" || return 1
+  done
+  (umask 077; : >"$1/objects")
+  for object in "configmap $(material_secret metadata)" "secret $(material_secret tls)" "secret $(material_secret name)"; do
+    if ! kctx -n "$ns" get "${object% *}" "${object#* }" -o json >>"$1/objects" 2>"$work/attester.err"; then
+      err=$(cat "$work/attester.err")
+      case $err in
+        *NotFound*|*"not found"*) return 1 ;;
+        *) die "the attester's $object could not be read from $ns: $err" ;;
+      esac
+    fi
+  done
+  (umask 077; jq -s '{apiVersion: "v1", kind: "List", items: map(del(.metadata.resourceVersion, .metadata.uid, .metadata.creationTimestamp, .metadata.managedFields))}' \
+    "$1/objects" >"$1/material.json")
+}
+# restore_attester: after a gateway's step that failed. Helm has put the gateway back on its previous
+# version, whose measurement the new attester does not give: a pod of it that starts again would refuse to
+# serve. So the attester goes back too: the kept objects, the two releases' kept revisions, and new pods of
+# both, the server first. A step that failed before the attester's turn leaves nothing to put back.
+restore_attester() {
+  [ -e "$work/attester.log" ] || return 0
+  cat "$work/attester.log"
+  if [ -z "$ATTESTER_KEPT" ]; then
+    say "the zone had no attester in service before this run: the new one stays, with nothing to put back"
+    return 0
+  fi
+  local ns release revision ok=yes
+  ns=$(material_secret namespace) || return 1
+  if (attester_state "$work/now") && cmp -s "$work/kept/releases" "$work/now/releases" && cmp -s "$work/kept/material.json" "$work/now/material.json"; then
+    say "the attester is the one from before the run: it was not changed"
+    return 0
+  fi
+  say "putting the attester back to what the gateway in service was deployed with ..."
+  kctx apply --server-side --force-conflicts --field-manager=install-zone -f "$work/kept/material.json" >/dev/null || ok=""
+  while read -r release revision; do
+    if ! grep -qx "$release $revision" "$work/now/releases"; then
+      helm --kube-context "$KUBE_CONTEXT" rollback "$release" "$revision" -n "$ns" --wait=watcher --timeout "$STEP_TIMEOUT" >/dev/null </dev/null || ok=""
+    fi
+    kctx -n "$ns" rollout restart deployment -l "app.kubernetes.io/name=${release#ztd-}" >/dev/null </dev/null || ok=""
+    kctx -n "$ns" rollout status deployment -l "app.kubernetes.io/name=${release#ztd-}" --timeout="$STEP_TIMEOUT" >/dev/null </dev/null || ok=""
+  done <"$work/kept/releases"
+  if [ -n "$ok" ]; then
+    say "the attester is back: $ns/$(material_secret name), $ns/$(material_secret metadata), ztd-estserver and ztd-cmcd as they were before the run"
+  else
+    say "THE ATTESTER IS NOT BACK to what it was before the run: the gateway in service keeps running, and a pod of it that starts again refuses to serve until the previous material is delivered again (install ztd-estserver ztd-cmcd with it)"
+  fi
+}
+
 # train_evidence <result>: the evidence of the TRAIN publication step (scripts/train-publish), one line
 # per action, when the release went through it; the record of a deployment of the attested gateway.
 train_evidence() {
@@ -2118,11 +2235,14 @@ install() {
   # The attested gateway is deployed only with its measurement in TRAIN, published by this run or proven
   # published (scripts/lifecycle.sh, ZT-35): a run without a record is refused here, and the record is
   # proven (prove_record) before the first release, the attester's included.
-  RECORD_RELEASE=""
+  RECORD_RELEASE="" ATTESTER_INSIDE="" ATTESTER_KEPT=""
   if wanted ztd-atls-gateway ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" ztd-atls-gateway|"* ]]; then
     RECORD_RELEASE=ztd-atls-gateway
     [ -n "${LIFECYCLE_PUBLISH_RECORD:-}${LIFECYCLE_VERIFY_RECORD:-}" ] \
       || die "ztd-atls-gateway is an attested endpoint, deployed only with its measurement in TRAIN: name its measurement record in LIFECYCLE_PUBLISH_RECORD (this run publishes it) or in LIFECYCLE_VERIFY_RECORD (the framework's writer has published it) (docs/train-publish.md); nothing was changed"
+    if [ -n "${ATTESTATION_MATERIAL:-}" ] && [[ " ${STEPS[*]} " == *" ztd-cmcd|"* ]] && wanted ztd-cmcd ${want[@]+"${want[@]}"}; then
+      ATTESTER_INSIDE=yes
+    fi
   fi
   # Adopting the standalone admission objects is the operator's decision, refused before anything.
   if wanted gatekeeper ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" gatekeeper|"* ]]; then
@@ -2163,6 +2283,16 @@ install() {
     ns=$(step_ns "$ns")
     if [ "$ROLE" = participant ] && [ "$release" = otel-node ] && ! client_secret_present; then
       die "stopped before $release: the zone's telemetry client certificate is not in the zone yet"
+    fi
+    if [ -n "$ATTESTER_INSIDE" ]; then
+      case $release in
+        ztd-estserver|ztd-cmcd)
+          say "step $i/${#STEPS[@]}: $release goes in inside ztd-atls-gateway's step, once TRAIN has proven the measurement its material gives"
+          continue ;;
+        ztd-atls-gateway)
+          ! attester_state "$work/kept" || ATTESTER_KEPT=yes
+          new_attester ;;
+      esac
     fi
     # The material, delivered or found, before the first release that runs over it.
     if { [ "$release" = ztd-estserver ] || [ "$release" = ztd-cmcd ]; } && [ -z "$material_ready" ]; then

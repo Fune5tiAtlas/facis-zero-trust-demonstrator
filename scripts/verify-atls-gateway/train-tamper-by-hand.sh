@@ -216,7 +216,7 @@ spec:
         - name: tcr
           image: $PYTHON_IMAGE
           command: [python3, /app/fake_tcr.py, --bind, 0.0.0.0, --port, "8087", --tspa, "http://127.0.0.1:16003/tspa-service",
-                    --pointer, "zone-b=$fw", --log, /logs/tcr.jsonl]
+                    --pointer, "zone-b=$fw", --pointer, "zone-a=$fw", --log, /logs/tcr.jsonl]
           env: [{name: PYTHONDONTWRITEBYTECODE, value: "1"}]
           ports: [{name: http, containerPort: 8087}]
           readinessProbe: {httpGet: {path: /actuator/health, port: 8087}}

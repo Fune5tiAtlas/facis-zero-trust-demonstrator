@@ -28,6 +28,7 @@
 #
 # No cluster: stub kubectl and helm on PATH. The stub kubectl answers version, config view, get
 # namespace (the names in STUB_NAMESPACES exist; one in STUB_BROKEN fails with a connection error),
+# get secret for the gateway's certificate alone (one that carries the record's identity),
 # get crd (cert-manager is there) and create namespace (logged, succeeds); it logs every other call and
 # exits non-zero, so the run stops at its first change to a release. The stub helm logs every call,
 # answers `list` with no release, and passes `template`, `show chart` and `plugin` to the real helm (the plugin goes
@@ -36,7 +37,7 @@
 #
 #   scripts/install-zone/gateway-namespace_test.sh
 #
-# Needs helm, jq, curl and python3 with PyYAML. Exit status: the number of failed cases.
+# Needs helm, jq, curl, openssl and python3 with PyYAML. Exit status: the number of failed cases.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 install=$root/scripts/install-zone/install.sh
@@ -70,6 +71,7 @@ case "${args[0]:-} ${args[1]:-}" in
     echo "Error from server (NotFound): namespaces \"${args[2]:-}\" not found" >&2; exit 1 ;;
   "get crd") exit 0 ;;
   "create namespace") echo "namespace/${args[2]:-} created"; exit 0 ;;
+  "get secret") [ "${args[2]:-}" != "$STUB_GATEWAY_SECRET" ] || { base64 <"$STUB_GATEWAY_CERT"; exit 0; } ;;
 esac
 echo "kubectl stub: refused" >>"$STUB_LOG"
 exit 1
@@ -108,6 +110,12 @@ zone = yaml.safe_load(open(sys.argv[1]))
 zone.setdefault("admission", {})["install"] = True
 yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
 PY
+
+# The gateway's certificate in the zone: it carries the identity zone B's record publishes under.
+export STUB_GATEWAY_CERT=$work/gateway.crt STUB_GATEWAY_SECRET
+STUB_GATEWAY_SECRET=$(python3 -c 'import sys,yaml; print(yaml.safe_load(open(sys.argv[1]))["atlsGateway"]["values"]["tlsSecret"])' "$work/zone-b-gateway.yaml")
+openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 2 -keyout "$work/gateway.key" -out "$STUB_GATEWAY_CERT" -subj /CN=gateway \
+  -addext "subjectAltName=URI:$(jq -r .serviceTypeIdentifier "$root/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json")" 2>/dev/null
 
 # run <case> <zone file> <existing namespaces> <RENDER_DIR or ''> <install arguments...>: the install,
 # its output in $work/<case>.out and the stub calls in $work/<case>.calls
@@ -167,7 +175,7 @@ for case in "same:another image's record:not of the image this release runs.*not
   what="install ztd-estserver ztd-cmcd ztd-atls-gateway with new material and $what: stops before the material is written"
   ATTESTATION_MATERIAL=$work/material-$m ATTESTATION_CA=$work/ca.pem ATTESTATION_PROVISION=$work/verifier RECORD=$record_b \
     run "material-$m" "$work/zone-b-gateway.yaml" "ztd-m3-b ztd-mgmt" "" ztd-estserver ztd-cmcd ztd-atls-gateway
-  after=$(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/material-$m.calls" | head -1 || true)
+  after=$(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/material-$m.calls" | grep -v " get secret $STUB_GATEWAY_SECRET " | head -1 || true)
   if ! grep -q "$reason" "$work/material-$m.out"; then miss "$what" "no refusal of the record" "material-$m"
   elif [ -n "$after" ]; then miss "$what" "the run went on: $after" "material-$m"
   else pass "$what"; fi
