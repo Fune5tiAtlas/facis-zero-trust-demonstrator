@@ -54,8 +54,9 @@
 #       cluster and registry have names of their own.
 #
 # Needs docker, kind, kubectl, helm, cilium, jq, openssl, curl, sha256sum, go, python3 with PyYAML. The two clusters
-# (ztd-atls-a, ztd-atls-b) and the registry (kind-registry-atls) are this run's; an existing one
-# refuses the run. Exit status: the number of failed checks; 125 refused.
+# (ztd-atls-a, ztd-atls-b) and the registry (kind-registry-atls, on 127.0.0.1:5007) are this run's; an existing one
+# refuses the run. ATLS_CLUSTER_PREFIX, ATLS_REGISTRY_NAME and ATLS_HOST_REGISTRY name others, to run beside them.
+# Exit status: the number of failed checks; 125 refused.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -84,7 +85,7 @@ done
 python3 -c 'import yaml' 2>/dev/null || { echo "refused: python3 with PyYAML is required" >&2; exit 125; }
 case "$(helm version --short 2>/dev/null)" in v4.*) ;; *) echo "refused: scripts/install-zone needs Helm 4 (found $(helm version --short 2>/dev/null))" >&2; exit 125 ;; esac
 
-zones=(a b) cluster_prefix=ztd-atls reg_name=kind-registry-atls host_reg=${ATLS_HOST_REGISTRY:-127.0.0.1:5007}
+zones=(a b) cluster_prefix=${ATLS_CLUSTER_PREFIX:-ztd-atls} reg_name=${ATLS_REGISTRY_NAME:-kind-registry-atls} host_reg=${ATLS_HOST_REGISTRY:-127.0.0.1:5007}
 if [ "$publication" = true ]; then
   zones=(a) cluster_prefix=ztd-publication reg_name=kind-registry-publication host_reg=${ATLS_HOST_REGISTRY:-127.0.0.1:5008}
 fi
