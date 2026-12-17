@@ -510,8 +510,11 @@ second path, after a response that cannot be read or is of another version, was 
 17 December 2026. N5 is not approved, on either path: it is pending. All
 of them lie in CMC's messages, which the wrapper uses unmodified and never writes; they are declared
 in [specification changes](specifications.md). The close is not among them: both ends close the
-connection within the bounds above. The row ZT-33 stays `pending` until that confirmation; a strict
-run of its steps while it was implemented is [recorded](evidences/bdd-zt-033-2026-12-08/README.md).
+connection within the bounds above. The row ZT-33 stays `pending` and gives no result. Its steps are
+prepared (`internal/bdd/attested_channel_error_rows_test.go`) and are bound once the row is marked
+implemented; they refuse it while a departure has no recorded approval, today N5 and N11. A
+strict run of earlier steps while it was implemented is
+[recorded](evidences/bdd-zt-033-2026-12-08/README.md).
 
 ## Refusals
 
