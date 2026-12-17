@@ -159,7 +159,7 @@ spec:
           image: python:3.12-slim
           imagePullPolicy: IfNotPresent
           env: [{name: NAME, value: $1}]
-          command: [python3, -u, -c, "import socket,os\ns=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',8080));s.listen(16)\nwhile True:\n  c,a=s.accept();print('conn',a,flush=True);c.sendall((os.environ['NAME']+'\\\\n').encode());c.close()"]
+          command: [python3, -u, -c, "import socket,os\ns=socket.socket();s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1);s.bind(('0.0.0.0',8080));s.listen(16)\nwhile True:\n  c,a=s.accept();c.settimeout(10)\n  try:\n    l=c.makefile().readline()\n  except Exception:\n    l=''\n  if l:\n    print('req',a,flush=True);c.sendall((os.environ['NAME']+'\\\\n').encode())\n  c.close()"]
           ports: [{name: tcp-echo, containerPort: 8080}]
 ---
 apiVersion: v1
@@ -229,10 +229,11 @@ helm upgrade --install ztd-atls-gateway deployment/helm/atls-gateway -n "$ns" --
 values_sha=$(shasum -a 256 "$out/values-routes.yaml" | cut -d' ' -f1)
 
 events() { k -n "$ns" logs deploy/ztd-atls-gateway-ingress -c atls-gateway --tail=-1 2>/dev/null | grep '^{' || true; }
+mark=0
+since() { mark=$(events | wc -l | tr -d ' '); } # later waits match only decisions recorded after this
 wait_route() { # DECISION TARGET-OR-EMPTY [NAME GENERATION]: until the gateway records the route decision
-
   for _ in $(seq 1 60); do
-    if events | jq -e --arg d "$1" --arg t "$2" --arg n "${3:-}" --arg g "${4:-}" \
+    if events | tail -n +$((mark + 1)) | jq -e --arg d "$1" --arg t "$2" --arg n "${3:-}" --arg g "${4:-}" \
         'select(.decision == $d and ((.route.target // "") == $t) and ($n == "" or .route.name == $n) and ($g == "" or (.route.generation|tostring) == $g))' >/dev/null 2>&1; then
       return 0
     fi
@@ -240,7 +241,7 @@ wait_route() { # DECISION TARGET-OR-EMPTY [NAME GENERATION]: until the gateway r
   done
   return 1
 }
-count() { k -n "$ns" logs "deploy/$1" -c echo --tail=-1 2>/dev/null | grep -c '^conn' || true; }
+count() { k -n "$ns" logs "deploy/$1" -c echo --tail=-1 2>/dev/null | grep -c '^req' || true; }
 counters() { printf '%s\t%s\t%s\t%s\n' "$1" "$(count echo-a)" "$(count echo-b)" "$(count echo-c)" >>"$out/backend-counters.tsv"; }
 call() { # PORT: one stream through the peer's egress; prints the first line the backend sent
   python3 - "$1" <<'PY'
@@ -248,6 +249,7 @@ import socket, sys
 s = socket.create_connection(("127.0.0.1", int(sys.argv[1])), timeout=15)
 s.settimeout(15)
 try:
+    s.sendall(b"hello\n")
     print(s.makefile().readline().strip())
 except Exception:
     print("")
@@ -266,6 +268,7 @@ YAML
 }
 apply() { # STEP-LABEL: the manifest on stdin, applied and kept
   local m; m=$(cat)
+  since
   printf '%s\n' "$m" | lifecycle "$1" >>"$out/route-lifecycle.yaml"
   printf '%s\n' "$m" | k apply -f - >/dev/null
 }
@@ -276,7 +279,9 @@ echo '[]' >"$out/observed-generations.json"
 observe() { # STEP NAME: the Ingress's generation and the gateway's recorded decision for it
   local g="" d
   g=$(gen "$2" 2>/dev/null || true)
-  d=$(events | jq -c --arg n "$2" 'select(.route != null and (.route.name // "") == $n)' | tail -1)
+  # A deleted Ingress's last decision is the removal, which names no Ingress.
+  if [ -n "$g" ]; then d=$(events | jq -c --arg n "$2" 'select(.route != null and (.route.name // "") == $n)' | tail -1)
+  else d=$(events | jq -c 'select(.decision == "route_removed")' | tail -1); fi
   jq --arg s "$1" --arg n "$2" --arg g "$g" --argjson d "${d:-null}" '. + [{step: $s, ingress: $n, generation: ($g|tonumber? // null), gatewayDecision: $d}]' \
     "$out/observed-generations.json" >"$work/og.json" && mv "$work/og.json" "$out/observed-generations.json"
 }
@@ -306,6 +311,7 @@ observe change route; counters change
 step "delete: the Ingress deleted, an Ingress of another class in place"
 ingress_yaml other nginx echo-a | apply wrong-class
 echo "# delete: kubectl delete ingress route" >>"$out/route-lifecycle.yaml"; echo "---" >>"$out/route-lifecycle.yaml"
+since
 k -n "$ns" delete ingress route >/dev/null
 if wait_route route_removed "" && [ -z "$(call "$peer_port")" ] && [ "$(count echo-a)" = 1 ] && [ "$(count echo-b)" = 1 ]; then
   pass "delete: nothing delivered after the deletion; the Ingress of class nginx enabled nothing"
@@ -355,7 +361,7 @@ k -n "$ns" run other --image=python:3.12-slim --image-pull-policy=IfNotPresent -
   "import socket,time
 time.sleep(5)
 try:
-  s=socket.create_connection(('echo-a',8080),timeout=10);s.settimeout(10);print('got',repr(s.recv(64)))
+  s=socket.create_connection(('echo-a',8080),timeout=10);s.settimeout(10);s.sendall(b'hello\\n');print('got',repr(s.recv(64)))
 except Exception as e: print('refused',e)" >/dev/null
 k -n "$ns" wait --for=jsonpath='{.status.phase}'=Succeeded pod/other --timeout=180s >/dev/null || true
 other=$(k -n "$ns" logs pod/other -c other 2>/dev/null || true)
@@ -369,7 +375,7 @@ jq -n --arg gw "$(spiffe "$gw_pod")" --arg a "$(spiffe "$(k -n "$ns" get pod -l 
   --arg ra "$(rbac echo-a)" --arg rb "$(rbac echo-b)" --arg other "$other" \
   '{gateway: $gw, "echo-a": $a, "echo-b": $b, peerAuthentication: "STRICT", allowedPrincipal: "cluster.local/ns/ztd-data/sa/atls-gateway",
     rbacStats: {"echo-a": $ra, "echo-b": $rb}, otherCaller: $other}' >"$out/mesh-identities.json"
-if jq -e '(.gateway | endswith("/ns/ztd-data/sa/atls-gateway")) and (."echo-a" | endswith("/sa/echo-a")) and (."echo-b" | endswith("/sa/echo-b")) and (.otherCaller | startswith("got") | not)' "$out/mesh-identities.json" >/dev/null; then
+if jq -e '(.gateway | endswith("/ns/ztd-data/sa/atls-gateway")) and (."echo-a" | endswith("/sa/echo-a")) and (."echo-b" | endswith("/sa/echo-b")) and (.otherCaller | test("echo-a") | not)' "$out/mesh-identities.json" >/dev/null; then
   pass "mesh: the gateway's mesh identity $(jq -r .gateway "$out/mesh-identities.json") is the one echo-a and echo-b admit; another workload was refused"
 else fail "mesh: identities not as expected, or another workload reached echo-a"; fi
 counters final
