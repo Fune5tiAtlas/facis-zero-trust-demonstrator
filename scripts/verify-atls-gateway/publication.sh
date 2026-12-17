@@ -450,7 +450,7 @@ for form in publish verify; do
     refused no-record "deployed only with its measurement in TRAIN"
     if [ "$form:$stage" = publish:install ]; then
       export "$named=$given"
-      refused marks-namespace-missing "create namespace $marks); if it was there before, the marks are gone with it"
+      refused marks-namespace-missing "(kubectl --context kind-$(cluster_of a) create namespace $marks); if it was there before, the marks are gone with it"
       if k a get namespace "$marks" >/dev/null 2>&1; then fail "$form, $stage, marks-namespace-missing: the run made the namespace $marks"; fi
       k a create namespace "$marks" >/dev/null   # the operator's step, once in the cluster's life
     fi
