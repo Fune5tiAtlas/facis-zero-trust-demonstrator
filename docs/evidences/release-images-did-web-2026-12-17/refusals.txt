@@ -1,3 +1,5 @@
+# run at 2026-12-17T11:51:11Z, after verdict.txt
+
 # another DID of the same host: TSPA's own
 PASS  resolve: did:web:tspa.facis.cloud resolves at https://tspa.facis.cloud/.well-known/did.json (616 bytes, sha256 4918d31f0350aa4af834bff7fba1f3a47a9d044309e5530f097b733a416ed9fc)
 FAIL  key: the document's key is not the EC P-256 an image signature is verified with

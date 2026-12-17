@@ -1,6 +1,6 @@
 # A release's images verified with the key its did:web document gives
 
-Run of 2026-12-17, from 10:44:07 to 10:49:29 UTC, from a workstation, with read-only public requests.
+Run of 2026-12-17, from 11:45:35 to 11:51:11 UTC, from a workstation, with read-only public requests.
 The 28 images of release `v0.1.0-rc.5` verify with the public key read from the document that
 `did:web:tspa.facis.cloud:ztd:release-keys` resolves to. No key of this repository was given to the
 run.
@@ -33,9 +33,11 @@ address it was sent. The manifest and its signature are the copies
 committed with the record of 11 December. Right after the run the published release gave the same
 SHA-256 for both files ([published.txt](published.txt)).
 
-The run was made on macOS, and repeated at the same time and on the same commit on `Linux x86_64`, in a
-`golang:1.27.5` container emulated on the same workstation: the same six lines, and the same
-`served.json`, `resolved-key.pub`, `images.txt` and `control-other-key.txt`, byte for byte. Each
+The run was made on macOS and repeated from 11:54:30 to 12:00:44 UTC, on the same commit, on
+`Linux x86_64`, in a `golang:1.27.5` container emulated on the same workstation: the same six lines, and
+the same `served.json`, `resolved-key.pub`, `images.txt` and `control-other-key.txt`, byte for byte. Their
+checksums as Linux wrote them are in [linux/SHA256SUMS](linux/SHA256SUMS): `shasum -a 256 -c
+linux/SHA256SUMS`, from this folder, compares them with the files of the macOS run kept here. Each
 `environment.json` names its machine ([linux/environment.json](linux/environment.json),
 [linux/verdict.txt](linux/verdict.txt)).
 
@@ -110,7 +112,7 @@ Right after the run, the script was given three inputs it must not accept
 |---|---|
 | `verify.sh` | the script that ran |
 | `verdict.txt`, `environment.json` | its result lines; the DID, the URL, the release, the commit, the times, the machine and the tools |
-| `linux/` | the same two files of the repeat on Linux |
+| `linux/` | the same two files of the repeat on Linux, and `SHA256SUMS`, the checksums of the four files that must be the same on both |
 | `served.json`, `resolved-key.pub` | the document as received, and the key read from it |
 | `images.txt` | one line per image with the resolved key |
 | `signatures.jsonl`, `other-key.pub` | one line per image: the signature, the payload it signs and what each key answers; the public half of the key made for the run |
