@@ -48,6 +48,7 @@ reg=claude-zt34-registry host_reg=127.0.0.1:5034
 host_addr=${ROUTES_HOST_ADDR:-198.19.248.254}
 cmcd_bind=${ROUTES_CMCD_BIND:-127.0.0.1}
 node_port=30443
+free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 # One run at a time on the named cluster: a second invocation is refused, never let to reset the first.
 # The lock is in /tmp, whatever TMPDIR is, so every invocation on this machine sees the same one.
 lock="/tmp/verify-atls-gateway-routes-$cluster.lock"
@@ -97,10 +98,12 @@ apiVersion: kind.x-k8s.io/v1alpha4
 networking: {disableDefaultCNI: true}
 nodes:
   - role: control-plane
-    extraPortMappings: [{containerPort: $node_port, hostPort: $node_port, listenAddress: "127.0.0.1"}]
+    extraPortMappings: [{containerPort: $node_port, hostPort: $(free_port), listenAddress: "127.0.0.1"}]
 KIND
   owned_cluster=true   # only once created: a failed creation never deletes another run's cluster
 fi
+# The host port the node port is published on (a free one at creation, read back for a kept cluster).
+entry_port=$(docker port "$cluster-control-plane" "$node_port/tcp" | head -1 | sed 's/.*://')
 # The node pulls nothing itself: every image is pulled on the host and loaded, so charts run by tag.
 cilium_envoy=v1.37.6-1789133542-cbec91f666af0bf742da986d43832932dbb26b82
 for image in quay.io/cilium/cilium:v1.20.2 quay.io/cilium/operator-generic:v1.20.2 "quay.io/cilium/cilium-envoy:$cilium_envoy" \
@@ -134,7 +137,6 @@ step "attesters and peer on the host: two cmcd (sw driver), the peer's egress ro
 cmc_version=$(go list -m -f '{{.Version}}' github.com/Fraunhofer-AISEC/cmc)
 GOBIN=$work/bin go install "github.com/Fraunhofer-AISEC/cmc/cmcd@$cmc_version"
 go build -o "$work/bin/connector-gateway" ./cmd/connector-gateway
-free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 cmcd_a=127.0.0.1:$(free_port) cmcd_b_port=$(free_port) cmcd_x=127.0.0.1:$(free_port)
 fx=$work/fixtures
 ATLS_FIXTURE_DIR=$fx ATLS_FIXTURE_CMCD_A=$cmcd_a ATLS_FIXTURE_CMCD_B=$cmcd_bind:$cmcd_b_port \
@@ -154,7 +156,7 @@ pids+=($!)
 cat "$fx/zone-a/ca.pem" "$fx/zone-b/ca.pem" >"$work/trust.pem"
 peer() { # NAME ZONE PEER-ID CMCD: an egress role on the host towards the ingress's node port
   local port; port=$(free_port); peer_addr=$port
-  jq -n --arg l "127.0.0.1:$port" --arg t "127.0.0.1:$node_port" --arg c "$fx/zone-$2/cert.pem" --arg k "$fx/zone-$2/key.pem" \
+  jq -n --arg l "127.0.0.1:$port" --arg t "127.0.0.1:$entry_port" --arg c "$fx/zone-$2/cert.pem" --arg k "$fx/zone-$2/key.pem" \
     --arg ca "$work/trust.pem" --arg cmcd "$4" --arg id "$3" \
     '{role: "egress", listen: $l, target: $t, certificate: $c, key: $k, ca: $ca, cmcd: $cmcd, peerIdentity: $id}' >"$work/peer-$1.json"
   "$work/bin/connector-gateway" --config "$work/peer-$1.json" >"$work/peer-$1.jsonl" 2>"$work/peer-$1.log" &
@@ -393,7 +395,7 @@ sleep 1
 # ingress's, not the caller's.
 [ "$(grep -c 'SUCCESS: Verification' "$work/cmcd-foreign.log" || true)" -gt "$verified_before" ] || ok=false
 wrong=$(call "$wrong_port")
-timeout 15 openssl s_client -connect "127.0.0.1:$node_port" -tls1_3 -servername x </dev/null >"$work/plain-tls.log" 2>&1 || true
+timeout 15 openssl s_client -connect "127.0.0.1:$entry_port" -tls1_3 -servername x </dev/null >"$work/plain-tls.log" 2>&1 || true
 sleep 3
 fresh=$(events | tail -n +$((mark + 1)))
 printf '%s\n' "$fresh" >"$out/refusal-decisions.jsonl"
