@@ -789,7 +789,7 @@ func (r *gatewayRecord) ownEntries() (map[string]string, error) {
 // peerZone is the other zone of the run, whose list holds a zone's gateway.
 var peerZone = map[string]string{"a": "b", "b": "a"}
 
-// publishedByDeployment: the first write in each zone's list is the other zone's gateway, published by its own
+// publishedByDeployment: the first the publisher wrote of each zone's gateway in the other zone's list is by its own
 // deployment, read back as that deployment's publication, of the image of the run, before it rolled out.
 func (r *gatewayRecord) publishedByDeployment() error {
 	own, err := r.ownEntries()
@@ -813,6 +813,9 @@ func (r *gatewayRecord) publishedByDeployment() error {
 		lines, err := readLines(filepath.Join(r.dir, name))
 		if err != nil {
 			return err
+		}
+		if len(lines) == 0 {
+			return fmt.Errorf("%s/%s: no publication", r.dir, name)
 		}
 		var e struct {
 			Action, Outcome, UUID, Image, ServiceTypeIdentifier string
@@ -869,6 +872,10 @@ func (r *gatewayRecord) resolvedFromTRAIN() error {
 // refusedByTRAIN: with the peer's published measurement another one, and with none published, both of
 // zone B's roles refused the peer and neither caller got an answer.
 func (r *gatewayRecord) refusedByTRAIN() error {
+	verdict, err := os.ReadFile(filepath.Join(r.dir, "verdict.txt"))
+	if err != nil {
+		return err
+	}
 	for what, code := range map[string]string{"mismatch": "CHAN-MEASUREMENT-MISMATCH", "unpublished": "CHAN-MEASUREMENT-UNPUBLISHED"} {
 		for key, direction := range map[string]string{"b-ingress": "zone a -> zone b", "b-egress": "zone b -> zone a"} {
 			refused := false
@@ -888,6 +895,10 @@ func (r *gatewayRecord) refusedByTRAIN() error {
 			}
 			if calls == 0 {
 				return fmt.Errorf("%s: %s, %s: no call", r.dir, direction, what)
+			}
+			// That nothing was established and nothing reached the echo is only in the verdict.
+			if said := "\nPASS  " + direction + ", " + what + ": zone B's " + key[2:] + " refused (" + code + "), established nothing, the caller got no answer and the echo no request\n"; !strings.Contains(string(verdict), said) {
+				return fmt.Errorf("%s/verdict.txt: %s, %s: no line of a refusal that let nothing through", r.dir, direction, what)
 			}
 		}
 	}

@@ -534,6 +534,7 @@ func TestResolvedFromTRAINDecider(t *testing.T) {
 		"a start under another identity":       {"decisions-a-egress.jsonl", `"identity":"spiffe://zone-a/gateway"`, `"identity":"spiffe://zone-b/gateway"`},
 		"a zone's roles on two entries":        {"decisions-a-ingress.jsonl", entryA, entryB},
 		"another image than the one deployed":  {"environment.json", `"atls-gateway": "sha256:`, `"atls-gateway": "sha256:0`},
+		"a refusal that let a request through": {"verdict.txt", "zone a -> zone b, mismatch: zone B's ingress refused (CHAN-MEASUREMENT-MISMATCH), established nothing, the caller got no answer and the echo no request", "zone a -> zone b, mismatch: zone B's ingress refused"},
 		"a publication that failed":            {"train-publish-a.txt", `"outcome":"published"`, `"outcome":"write-rejected"`},
 		"another gateway's publication":        {"train-publish-b.txt", `"serviceTypeIdentifier":"spiffe://zone-a/gateway"`, `"serviceTypeIdentifier":"spiffe://zone-a/connector"`},
 		"a list that does not read back":       {"train-publish-a.txt", `"listed":["`, `"listed":["other`},

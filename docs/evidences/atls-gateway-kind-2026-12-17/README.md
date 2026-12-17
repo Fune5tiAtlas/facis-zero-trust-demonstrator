@@ -19,7 +19,8 @@ All 49 checks passed (`verdict.txt`): 47 are those of the
 
 - There a publisher wrote each gateway's measurement into the other zone's list before the gateways were installed. Here
   the deployment of each gateway does, with the installer's publication step, and reads it back before it rolls out.
-- Each gateway now asks TRAIN for its own measurement when it starts, and does not serve without it. One TRAIN answers
+- Each gateway now asks TRAIN for its own measurement when it starts, and these found it; that one does not serve without
+  it is in the [other record](../atls-train-publication-kind-2026-12-17/README.md) of the row. One TRAIN answers
   both zones in the framework; here each zone has a stand-in of its own, so the script also writes each gateway into
   its own zone's list, which is the one that answers this question.
 - Both zones' gateways run one image and one configuration, so they have one measurement. What tells them apart is the
@@ -48,7 +49,7 @@ What it shows:
 
 ## Files
 
-`verdict.txt` and `environment.json` (commit, image digests, node image) as written by the proof; `calls.txt`, the
-four gateway roles' decision records (`decisions-*.jsonl`), and what the publisher answered for every write in each
-zone's list (`train-publish-*.txt`): the first is the other zone's deployment publishing its gateway. The clusters and
+`verdict.txt` and `environment.json` (commit, image digests, node image) as written by the proof; `calls.txt` and the
+four gateway roles' decision records (`decisions-*.jsonl`); and `train-publish-*.txt`, what the publisher answered for
+its writes of the other zone's gateway in each zone's list, the first by that gateway's own deployment. The clusters and
 the registry were deleted after the run.
