@@ -36,7 +36,9 @@ type ownSVID struct {
 }
 
 func newOwnSVID(url string) *ownSVID {
-	return &ownSVID{url: url, client: &http.Client{Timeout: 2 * time.Second}}
+	// No redirect is followed: the read stays on the loopback address it was configured with.
+	return &ownSVID{url: url, client: &http.Client{Timeout: 2 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 // state is the expiry last read and whether a read no older than ownMaxAge found a SPIFFE

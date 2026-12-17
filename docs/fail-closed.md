@@ -238,7 +238,7 @@ The guard's sidecar ends each inbound HTTP connection 30 s after it opened (`Env
 | SPIRE back | served again once the proxies hold renewed SVIDs and the caller's connection is renewed (at most 30 s at the guard) | the alerts resolve |
 
 On kind with a 5-minute lifetime the same caller, asking every 2 s over the connections its proxy
-already held, was served until the first expiry and refused from it, within one request (0 to 1.9 s),
+already held, was served until the first expiry and refused from it, within one request (the guard's first refusal 0.1 to 2.0 s after it),
 in three runs: twice the caller's certificate lapsed first, once the guard's own. A session reset
 inside that window was resumed with the expired certificate and refused by the guard, or failed its
 handshake; no refused request reached the protected resource; 152 to 254 requests across SVID

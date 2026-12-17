@@ -99,7 +99,7 @@ func TestSVIDFreshnessRefusesExpiredCredentials(t *testing.T) {
 
 func TestSVIDFreshnessConfiguration(t *testing.T) {
 	cfg := testConfig("http://127.0.0.1:1")
-	for _, u := range []string{"http://10.0.0.1:15000/certs", "https://127.0.0.1:15000/certs", "", "http://localhost:15000/certs"} {
+	for _, u := range []string{"http://10.0.0.1:15000/certs", "https://127.0.0.1:15000/certs", "", "http://localhost:15000/certs", "http://127.0.0.1:15000/config_dump", "http://127.0.0.1:15000/certs?x=1"} {
 		cfg.SVIDFreshness = &SVIDFreshness{OwnCertsURL: u}
 		if _, err := New(cfg, nil); err == nil {
 			t.Errorf("%q accepted", u)

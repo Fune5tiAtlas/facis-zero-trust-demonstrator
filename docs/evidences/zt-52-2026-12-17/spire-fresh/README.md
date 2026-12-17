@@ -45,7 +45,7 @@ decision per request).
 | first credential to expire (from the guard's refusal) | caller's certificate on the connection, 23:24:54 (the guard's own 23:25:05) | caller's, 23:34:10 (own 23:35:45) | the guard's own, 23:45:07 (caller's 23:46:39) |
 | requests before it / served | 119 / 119 (last 0.3 s before) | 99 / 99 (0.6 s before) | 101 / 101 (2.2 s before) |
 | requests from it on / served | 29 / 0 | 68 / 0 | 66 / 0 |
-| first refusal after the expiry | 1.9 s, `MESH-SVID-EXPIRED` `caller_svid_expired` | 1.6 s, `caller_svid_expired` | 0.0 s, `own_svid_expired` |
+| first refused request after the expiry: sent / guard's decision | +1.9 s / +2.0 s, `MESH-SVID-EXPIRED` `caller_svid_expired` | +1.6 s / +1.6 s, `caller_svid_expired` | +0.0 s / +0.1 s, `own_svid_expired` |
 | refusals by the guard / before the guard | 22 / 13 | 52 / 22 | 4 / 68 |
 | session reset 8 s after the expiry | a new connection (port 48136) carried the expired certificate (a resumed TLS session) and its 5 requests were refused by the guard, `caller_svid_expired` | the same (port 56594) | no new connection: the guard's expired certificate fails the handshake; 5 refused before the guard |
 | refused requests with a record at the protected resource | 0 | 0 | 0 |
@@ -53,8 +53,7 @@ decision per request).
 
 "Before the guard" is a request refused without a guard decision: once the connection's 30 s bound
 ended it, a full handshake with an expired certificate fails. Every refused answer carried no resource
-data. In run-A the connection in use at the expiry carried the Participant's previous certificate while
-its proxy already held a newer one: the case the earlier record left open.
+data. Every served request is in the protected resource's record (374, 253, 257), and no refused one.
 
 Found and kept (`found-without-connection-age/`): with the guard check and without the connection
 bound, after SPIRE's restore the caller was still refused for more than 4 minutes, because its proxy
@@ -67,7 +66,16 @@ close). That is why the chart bounds the guard's inbound connections to 30 s.
   hours after SPIRE stops, not at the outage.
 - The per-request check is the guard's, on the protected path. Other mesh paths (token store,
   connector, PostgreSQL) still check certificates only when a connection is set up.
-- Resumption is inferred: a new TCP connection established after the expiry delivered the expired
-  certificate to the guard, which a full handshake would have refused.
+- The connection behind each request is inferred, not recorded: requests are matched to the guard's
+  decisions by time (within 1.5 s), and resumption is inferred from a new TCP connection, established
+  after the expiry, delivering the expired certificate to the guard, which a full handshake would have
+  refused. A refusal "before the guard" has no guard decision; its handshake failure is not recorded.
+- The guard's own expiry is the earliest SPIFFE certificate its sidecar holds, not the leaf of each
+  session. With SPIRE away nothing rotates; a session set up with an earlier leaf before a rotation
+  lives at most about 30 s after it (the connection bound starts a drain, it does not cut a request in
+  flight), and rotations happen at half the lifetime, hours before the expiry in the zones.
+- The script was tightened after these runs (an unanswered request after the expiry, an incomplete
+  resource record and unresolved alerts now fail); the recorded runs meet those checks: no unanswered
+  request, every served request in the resource's record, the alerts resolved.
 - The proof needs the guard image and chart and the zone-policy change together: without the forwarded
   `Cert`, the guard refuses every request `MESH-PAIR-DENIED`.

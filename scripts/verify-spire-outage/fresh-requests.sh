@@ -240,6 +240,7 @@ else
   say "during the outage before the first expiry ($(clock "$expiry") UTC): $nb requests, $rb not served (the last served $lastserved s from it); from it: $na requests, $sa served, $noans without an answer"
   [ "$rb" = 0 ] || fail "4 $rb request(s) not served before any SVID expired"
   [ "$leaked" = 0 ] || fail "4 $leaked refused answer(s) carried the resource's data"
+  [ "$noans" = 0 ] || fail "4 $noans request(s) after the expiry got no answer at all"
   if [ "$sa" = 0 ] && [ "$na" -gt 0 ]; then pass "4 every one of the $na requests from the first SVID expiry on refused, none with the resource's data"
   else fail "4 $sa of $na requests from the first SVID expiry on served"; fi
   if [ "$lat" != none ] && python3 -c "import sys; sys.exit(0 if 0 <= float(sys.argv[1]) <= 30 else 1)" "$lat"; then pass "4 first refusal $lat s after the first SVID expiry ($firstid, $which)"
@@ -252,10 +253,12 @@ say "SPIRE restore started $(clock "$t6") UTC, ready $(utc)"
 t_ok=""
 while [ $(( $(date +%s) - t6 )) -lt 600 ]; do ask recovery; [ "$ASK" = served ] && { t_ok=$(date +%s); break; }; sleep 5; done
 [ -n "$t_ok" ] && pass "6 served again $(( t_ok - t6 )) s after the restore started" || fail "6 not served within 600 s"
+resolved=false
 for _ in $(seq 1 60); do
-  prom /api/v1/alerts | jq -e --arg z "$ZONE" '[.data.alerts[] | select(.labels.zone == $z and (.labels.alertname == "SpireServerDown" or .labels.alertname == "SpireAgentDown"))] | length == 0' >/dev/null 2>&1 && break
+  prom /api/v1/alerts | jq -e --arg z "$ZONE" '.data.alerts | type == "array" and ([.[] | select(.labels.zone == $z and (.labels.alertname == "SpireServerDown" or .labels.alertname == "SpireAgentDown"))] | length == 0)' >/dev/null 2>&1 && { resolved=true; break; }
   sleep 3
-done && pass "6 SpireServerDown and SpireAgentDown resolved by $(utc)"
+done
+if [ "$resolved" = true ]; then pass "6 SpireServerDown and SpireAgentDown resolved by $(utc)"; else fail "6 the SPIRE alerts still active, or unreadable, 180 s after the restore"; fi
 
 # Records: the guard's decisions and the resource's record of every request of the run.
 k -n "$NS" logs deploy/ztd-guard -c guard --since=2h 2>>"$log" \
@@ -287,10 +290,13 @@ for r in rows:
     print("\t".join([datetime.datetime.fromtimestamp(r["epoch"], datetime.timezone.utc).strftime("%H:%M:%S.%f")[:-3],
         f'{r["epoch"] - first:.1f}', r["phase"], r["requestId"], r["http"], r["verdict"], r["reasonCode"], str(res.get(r["requestId"], 0)), gtxt]))
 PY
-python3 - "$out/requests.tsv" <<'PY' && pass "every refused request has no record at the protected resource" || fail "a refused request reached the protected resource"
+python3 - "$out/requests.tsv" <<'PY' && pass "every served request is in the protected resource's record and no refused one is" || fail "a refused request reached the protected resource, or the resource's record is incomplete"
 import csv, sys
 rows = list(csv.DictReader(open(sys.argv[1]), delimiter="\t"))
-sys.exit(1 if not rows or any(r["verdict"] == "refused" and r["resource_records"] != "0" for r in rows) else 0)
+# The record is complete only if every served request is in it: then a refused one missing from it was not delivered.
+served = [r for r in rows if r["verdict"] == "served"]
+sys.exit(1 if not served or any(r["resource_records"] == "0" for r in served)
+         or any(r["verdict"] == "refused" and r["resource_records"] != "0" for r in rows) else 0)
 PY
 python3 - "$out/requests.tsv" <<'PY' | tee -a "$timeline"
 import csv, sys

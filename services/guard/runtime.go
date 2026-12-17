@@ -130,8 +130,8 @@ func New(cfg Config, events hook.EventSink) (*Runtime, error) {
 	rt := &Runtime{cfg: cfg, verifier: verifier, callers: callers, clients: clients, events: events, now: time.Now}
 	if f := cfg.SVIDFreshness; f != nil {
 		u, err := url.Parse(f.OwnCertsURL)
-		if err != nil || u.Scheme != "http" || !isLoopback(u.Hostname()) {
-			return nil, errors.New("guard svid_freshness.own_certs_url must be an http URL on the loopback")
+		if err != nil || u.Scheme != "http" || !isLoopback(u.Hostname()) || u.Path != "/certs" || u.RawQuery != "" || u.User != nil {
+			return nil, errors.New("guard svid_freshness.own_certs_url must be the sidecar's admin http://<loopback>:<port>/certs")
 		}
 		rt.own = newOwnSVID(f.OwnCertsURL)
 	}
