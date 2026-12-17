@@ -25,8 +25,7 @@ const idOf = pr => pr.head.ref.slice(PREFIX.length);
 const pulls = async state => (await all(`/pulls?state=${state}&base=${BASE}`)).filter(ours);
 // Logins whose approval this deployment does not accept (EXCLUDED_REVIEWERS, comma-separated).
 const excluded = (process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean);
-const reviewsOf = async pr => (await all(`/pulls/${pr.number}/reviews`))
-  .filter(r => r.user?.type === 'User' && !excluded.includes(r.user.login));
+const reviewsOf = pr => all(`/pulls/${pr.number}/reviews`);
 const decoded = f => JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'));
 
 // The single mapped file a PR modifies, as [kind, target, path], for a consumer this cluster runs.
@@ -41,6 +40,7 @@ async function mapped(pr) {
 async function valid([kindName], value) {
   const keys = Object.keys(value).sort().join();
   if (kindName === 'trust-zone') return ['zone-a', 'zone-b'].includes(value.zone) && (keys === 'zone' || (keys === 'framework,uuid,zone' &&
+    typeof value.framework === 'string' && typeof value.uuid === 'string' &&
     /^[a-z0-9.-]{1,253}$/.test(value.framework) && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value.uuid)));
   return keys === 'bundle,revision' && await kind.registry(value.bundle, value.revision) === true;
 }
@@ -49,7 +49,7 @@ async function eligible(pr) {
   const events = await all(`/issues/${pr.number}/events`);
   if (events.some(e => e.event === 'reopened' || (e.event === 'closed' && (!pr.merged_at || e.created_at < pr.merged_at)))) return false;
   const built = await r('GET', `/git/commits/${pr.head.sha}`);
-  return built.parents.length === 1 && approved(pr, await reviewsOf(pr), events);
+  return built.parents.length === 1 && approved(pr, await reviewsOf(pr), events, excluded);
 }
 async function close(pr, code) {
   await r('POST', `/issues/${pr.number}/comments`, {body:`Closed by the reconciler: ${code}.`});
@@ -58,7 +58,7 @@ async function close(pr, code) {
 }
 
 for (const pr of await pulls('open')) {
-  if (!approved(pr, await reviewsOf(pr), await all(`/issues/${pr.number}/events`))) {
+  if (!approved(pr, await reviewsOf(pr), await all(`/issues/${pr.number}/events`), excluded)) {
     log('awaiting-approval', {pr:pr.number}); continue;
   }
   if (!await eligible(pr)) { await close(pr, 'CFG-REVIEW-REJECTED'); continue; }
@@ -81,7 +81,10 @@ for (const pr of await pulls('open')) {
 
 // The deployed revision is the config branch head. Every merge is a fast-forward of one reviewed
 // commit, so the head holds the newest state; only the PR whose head it is gets applied. An older
-// merge without a receipt is superseded, never re-applied. GitHub marks a fast-forwarded PR merged
+// merge without a receipt is superseded, never re-applied. ponytail: a cluster runs one consumer
+// (CONSUMERS), so the head PR's file is that cluster's whole state; a superseded change can only
+// arise out of band (the workflow lock admits one change at a time) and stays `merged` until the
+// approved recovery procedure (docs/governed-config.md, durable publication state). GitHub marks a fast-forwarded PR merged
 // shortly after the ref moves.
 const head = (await r('GET', `/git/ref/heads/${BASE}`)).object.sha;
 let pr;

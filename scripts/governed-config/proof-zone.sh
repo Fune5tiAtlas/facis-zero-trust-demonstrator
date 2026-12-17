@@ -38,13 +38,14 @@ await_approval() { # PR URL: wait until the effective decision on the exact head
 const m=require(process.argv[1]);const r=m.githubRequest(process.env.GITHUB_TOKEN);const R="/repos/"+m.REPO;const n=process.argv[2];
 const ex=(process.env.EXCLUDED_REVIEWERS||"").split(",");
 (async()=>{const pr=await r("GET",R+"/pulls/"+n);
-const reviews=(await m.listAll(r,R+"/pulls/"+n+"/reviews")).filter(x=>x.user?.type==="User"&&!ex.includes(x.user.login));
-const events=await m.listAll(r,R+"/issues/"+n+"/events");
-if(m.approved(pr,reviews,events))console.log(reviews.filter(x=>x.state==="APPROVED"&&x.commit_id===pr.head.sha).map(x=>x.user.login).join(","));})();' \
+const reviews=await m.listAll(r,R+"/pulls/"+n+"/reviews");const events=await m.listAll(r,R+"/issues/"+n+"/events");
+if(m.approved(pr,reviews,events,ex))console.log(JSON.stringify({pr:Number(n),head:pr.head.sha,reviews:reviews.map(x=>({id:x.id,
+  reviewer:x.user?.login,type:x.user?.type,state:x.state,commit_id:x.commit_id,submitted_at:x.submitted_at}))}));})();' \
       "$here/../../flows/demonstrator/governed-publisher.cjs" "$n" || true)
     if [ -n "$who" ]; then
-      gh api "repos/$repo/pulls/$n/reviews?per_page=100" --jq ".[] | {pr:$n, reviewer:.user.login, type:.user.type, state, commit_id, submitted_at}" >> "$out/approvals.jsonl"
-      echo "approved by $who: $1" | tee -a "$out/approvals-awaited.txt"
+      echo "$who" >> "$out/approvals.jsonl"   # the paged review list the decision was taken on
+      echo "approved: $1 by $(jq -r --arg ex "$EXCLUDED_REVIEWERS" '[.reviews[] | select(.state == "APPROVED" and .commit_id == $ARGS.named.h and .type == "User")
+        | .reviewer] | unique | join(",")' --arg h "$(jq -r .head <<<"$who")" <<<"$who")" | tee -a "$out/approvals-awaited.txt"
       return 0
     fi
     sleep 30

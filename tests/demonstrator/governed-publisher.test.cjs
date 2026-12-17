@@ -100,7 +100,7 @@ async function flowOf(s) {
 const zone = z => ({kind:'trust-zone', target:z, payload:{zone:z}});
 const pr = (s, r) => s.gh.pulls.find(p => p.head.ref === PREFIX + r.data.change.change_id);
 const approve = (s, p, login = 'lfortes-dev', state = 'APPROVED') =>
-  s.gh.reviews.set(p.number, [...(s.gh.reviews.get(p.number) || []), {state, commit_id:p.head.sha, user:{login}, submitted_at:new Date().toISOString()}]);
+  s.gh.reviews.set(p.number, [...(s.gh.reviews.get(p.number) || []), {state, commit_id:p.head.sha, user:{login, type:'User'}, submitted_at:new Date().toISOString()}]);
 // What the reconciler does after an approved merge: apply, then write the receipt.
 function deploy(s, r, effect) {
   const p = pr(s, r);
@@ -235,7 +235,7 @@ test('a merge without a prior approval never publishes, even if approved afterwa
   s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha, ...ident});
   s.running.zone = 'zone-b';
   assert.equal((await status(f, sub)).data.progress, 'unavailable');
-  s.gh.reviews.set(p.number, [{state:'APPROVED', commit_id:p.head.sha, user:{login:'lfortes-dev'}, submitted_at:'2999-01-01T00:00:00Z'}]);
+  s.gh.reviews.set(p.number, [{state:'APPROVED', commit_id:p.head.sha, user:{login:'lfortes-dev', type:'User'}, submitted_at:'2999-01-01T00:00:00Z'}]);
   assert.equal((await status(f, sub)).data.progress, 'unavailable');
 });
 
@@ -252,15 +252,15 @@ test('no PR when the running state differs from the declared baseline or the kin
 
 test('a closed unmerged PR is a rejection; approvals count only on the merged head', () => {
   const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}};
-  assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'b'.repeat(40), user:{login:'x'}}]), false);
-  assert.equal(approved(pr0, [{state:'COMMENTED', commit_id:'a'.repeat(40), user:{login:'x'}}]), false);
-  assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}}]), true);
+  assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'b'.repeat(40), user:{login:'x', type:'User'}}]), false);
+  assert.equal(approved(pr0, [{state:'COMMENTED', commit_id:'a'.repeat(40), user:{login:'x', type:'User'}}]), false);
+  assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x', type:'User'}}]), true);
 });
 
 test('a review dismissed after the merge fails closed; one dismissed before it does not count', () => {
   const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}, merged_at:'2026-12-17T10:00:00Z'};
-  const ok = {id:1, state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}, submitted_at:'2026-12-17T09:00:00Z'};
-  const blocked = {id:2, state:'DISMISSED', commit_id:'a'.repeat(40), user:{login:'y'}, submitted_at:'2026-12-17T09:10:00Z'};
+  const ok = {id:1, state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x', type:'User'}, submitted_at:'2026-12-17T09:00:00Z'};
+  const blocked = {id:2, state:'DISMISSED', commit_id:'a'.repeat(40), user:{login:'y', type:'User'}, submitted_at:'2026-12-17T09:10:00Z'};
   const at = t => [{event:'review_dismissed', created_at:t, dismissed_review:{review_id:2}}];
   assert.equal(approved(pr0, [ok, blocked], at('2026-12-17T11:00:00Z')), false);
   assert.equal(approved(pr0, [ok, blocked], []), false);
@@ -295,7 +295,16 @@ test('listAll reads every page and refuses an unbounded history', async () => {
 
 test('a review recorded in the merge second fails closed', () => {
   const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}, merged_at:'2026-12-17T10:00:00Z'};
-  const ok = {id:1, state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}, submitted_at:'2026-12-17T09:00:00Z'};
+  const ok = {id:1, state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x', type:'User'}, submitted_at:'2026-12-17T09:00:00Z'};
   assert.equal(approved(pr0, [ok]), true);
-  assert.equal(approved(pr0, [ok, {id:2, state:'CHANGES_REQUESTED', commit_id:'a'.repeat(40), user:{login:'y'}, submitted_at:'2026-12-17T10:00:00Z'}]), false);
+  assert.equal(approved(pr0, [ok, {id:2, state:'CHANGES_REQUESTED', commit_id:'a'.repeat(40), user:{login:'y', type:'User'}, submitted_at:'2026-12-17T10:00:00Z'}]), false);
+});
+
+test('an excluded or non-human approval never counts, but their change request still blocks', () => {
+  const pr0 = {user:{login:'Fune5tiAtlas'}, head:{sha:'a'.repeat(40)}};
+  const rv = (login, state, type = 'User') => ({state, commit_id:'a'.repeat(40), user:{login, type}});
+  assert.equal(approved(pr0, [rv('Fune5ti', 'APPROVED')], [], ['Fune5ti']), false);
+  assert.equal(approved(pr0, [rv('bot', 'APPROVED', 'Bot')]), false);
+  assert.equal(approved(pr0, [rv('Fune5ti', 'CHANGES_REQUESTED'), rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), false);
+  assert.equal(approved(pr0, [rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), true);
 });

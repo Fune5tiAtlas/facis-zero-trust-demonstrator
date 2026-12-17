@@ -22,10 +22,12 @@ const keep = o => { if (process.env.OBSERVATIONS) fs.appendFileSync(process.env.
 function observedZone(o) {
   const [p] = o.lookup_pointers ?? [];
   const one = JSON.stringify(o.configured_pointers) === JSON.stringify([p]) && JSON.stringify(o.lookup_pointers) === JSON.stringify([p]) &&
-    o.decision !== null && (o.decision.decision === 'established') === (o.http === '200');
+    o.probe_ran === true && o.decision !== null && (o.decision.decision === 'established') === (o.http === '200');
   return one && ['zone-a', 'zone-b'].includes(p) ? p : null;
 }
-const kubectl = (...args) => execFileSync('kubectl', args, {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
+// With the zone consumer, every kubectl call (receipts too) is bound to zone A's kept kind cluster.
+const ZONE_A = process.env.ATLS_DIR ? ['--kubeconfig', path.join(process.env.ATLS_DIR, 'kubeconfig-a'), '--context', 'kind-ztd-atls-a'] : [];
+const kubectl = (...args) => execFileSync('kubectl', [...ZONE_A, ...args], {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
 
 // The request the guard sends for an entitled summary call (verify-tsa-policy's probe).
 const PROBE = {correlation_id:'zt45-readback', source:{spiffe_id:'spiffe://zone-b.trust.invalid/ns/ztd-guard/sa/ztd-participant'},

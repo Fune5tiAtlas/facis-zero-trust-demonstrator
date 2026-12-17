@@ -38,8 +38,11 @@ guard() {
     done <<<"$nodes"
   done
   owner=$(k a -n ztd-mgmt get deployment ztd-tcr tcr --ignore-not-found \
-    -o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/managed-by}{end}')
+    -o jsonpath='{range .items[*]}{.metadata.labels.app\.kubernetes\.io/managed-by}{.metadata.annotations.meta\.helm\.sh/release-name}{end}') \
+    || { echo "zone.sh: refused: zone A's resolver could not be read" >&2; exit 125; }
   [ -z "$owner" ] || { echo "zone.sh: refused: zone A's resolver is managed by $owner" >&2; exit 125; }
+  [ -z "$(k a get secrets --all-namespaces -l owner=helm,name=ztd-tcr -o name)" ] \
+    || { echo "zone.sh: refused: zone A has a Helm release named ztd-tcr" >&2; exit 125; }
 }
 framework() { echo "$1.train.kind.local"; }   # pointer zone-x -> framework zone-x.train.kind.local
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
@@ -150,22 +153,27 @@ PY
 # for the peer and exactly one egress decision (a cache hit or a second caller makes it ambiguous:
 # null, never a guess). The gateway's cache window (TTL, 1 s) is waited out first.
 probe() {
-  local start end n status cfg decisions lookups
+  local start end n status cfg decisions lookups exec_ok=true
   sleep $((ttl + 1))
   start=$(date -u +%s); sleep 1; n=probe-$(openssl rand -hex 6)
+  # curl reports 000 when the egress closes the call; an exec that did not run is not a refusal.
   status=$(k a -n ztd-data exec deploy/ztd-caller -c caller -- curl -s -m 20 -o /dev/null -w '%{http_code}' \
-    "http://ztd-atls-gateway-egress:8080/echo?msg=$n" || true)
+    "http://ztd-atls-gateway-egress:8080/echo?msg=$n") || { [ -n "$status" ] || exec_ok=false; }
+  [[ "$status" =~ ^[0-9]{3}$ ]] || exec_ok=false
   sleep 3; end=$(date -u +%s)
   cfg=$(k a -n ztd-data get configmap ztd-atls-gateway-egress -o jsonpath='{.data.gateway\.json}' | jq -c '.train.pointers // []')
+  # Decisions in the same window, by the log's own timestamp (the records carry none).
   decisions=$(k a -n ztd-data logs -l app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress -c atls-gateway \
-    --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ)" --tail=-1 2>/dev/null | grep '^{' \
-    | jq -sc '[.[] | select(.decision == "established" or .decision == "refused") | {decision, code, reason, peer, train}]')
+    --timestamps --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ)" --tail=-1 2>/dev/null \
+    | jq -Rsc --argjson s "$start" --argjson e "$end" '[split("\n")[] | select(test("^\\S+ \\{"))
+      | (index(" ")) as $i | {t: (.[:$i] | sub("\\.[0-9]+Z$"; "Z") | fromdate), r: (.[$i+1:] | fromjson? // {})}
+      | select(.t >= $s and .t <= $e) | .r | select(.decision == "established" or .decision == "refused") | {decision, code, reason, peer, train}]')
   # The resolver's own record of the lookup: the pointers the gateway asked under, for the peer.
   lookups=$(k a -n ztd-mgmt exec deploy/tcr -c tcr -- cat /logs/tcr.jsonl | jq -sc --argjson s "$start" --argjson e "$end" \
     '[.[] | select(.path == "/tcr/v1/resolve" and .body.issuer == "spiffe://zone-b/gateway" and .ts >= $s and .ts <= $e) | .body.trustSchemePointers]')
-  jq -nc --arg msg "$n" --arg status "$status" --argjson s "$start" --argjson e "$end" --argjson cfg "$cfg" \
+  jq -nc --arg msg "$n" --arg status "$status" --argjson ok "$exec_ok" --argjson s "$start" --argjson e "$end" --argjson cfg "$cfg" \
     --argjson d "$decisions" --argjson l "$lookups" \
-    '{at:($s|todate), until:($e|todate), msg:$msg, http:$status, configured_pointers:$cfg, lookups:($l|length), decisions:($d|length),
+    '{at:($s|todate), until:($e|todate), msg:$msg, probe_ran:$ok, http:$status, configured_pointers:$cfg, lookups:($l|length), decisions:($d|length),
       lookup_pointers:(if ($l|length) == 1 then $l[0] else null end), decision:(if ($d|length) == 1 then $d[0] else null end)}'
 }
 

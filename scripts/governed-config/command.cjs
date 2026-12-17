@@ -22,7 +22,8 @@ const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:'zt4
   const {createGovernedConfig} = await import('../../flows/demonstrator/governed-config.js');
   const provider = createGovernedPublisher({request:githubRequest(process.env.GITHUB_TOKEN),
     base:process.env.CONFIG_BASE || 'config/zt45-local', registry:kind.registry, observe:kind.observe, receipts:kind.receipts,
-    journal:journalFor(process.env.JOURNAL), kinds:kind.consumers});   // only kinds with a running consumer here
+    journal:journalFor(process.env.JOURNAL), kinds:kind.consumers,
+    excludedReviewers:(process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean)});   // only kinds with a running consumer here
   // ponytail: the scenario lock is the journal's active record; one process at a time.
   const flow = createGovernedConfig({provider, validate, randomUUID:() => crypto.randomUUID(),
     beginPublication:() => () => {}});

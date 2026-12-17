@@ -36,7 +36,9 @@ async function listAll(request, path) {
 // change request. It counts when at least one approves the head commit and nobody's latest decision
 // requests changes. For a merged PR only reviews submitted before the merge count, and a review
 // dismissed at or after the merge fails closed: its state at the merge is no longer known.
-function approved(pr, reviews, events = []) {
+// excluded: logins whose approval this deployment does not accept; an approval also counts only
+// from a human account (type User). Their change requests still block.
+function approved(pr, reviews, events = [], excluded = []) {
   const merged = pr.merged_at;
   const dismissedAt = new Map(events.filter(e => e.event === 'review_dismissed')
     .map(e => [e.dismissed_review?.review_id, e.created_at]));
@@ -50,12 +52,12 @@ function approved(pr, reviews, events = []) {
     latest.set(r.user.login, r);   // GitHub lists reviews oldest first
   }
   const decisions = [...latest.values()];
-  return !decisions.some(r => r.state === 'CHANGES_REQUESTED') &&
-    decisions.some(r => r.state === 'APPROVED' && r.commit_id === pr.head.sha);
+  return !decisions.some(r => r.state === 'CHANGES_REQUESTED') && decisions.some(r => r.state === 'APPROVED' &&
+    r.commit_id === pr.head.sha && r.user.type === 'User' && !excluded.includes(r.user.login));
 }
 
 // kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
-function createGovernedPublisher({request, repo = REPO, base, registry, observe, receipts, journal, kinds = Object.keys(FILES)}) {
+function createGovernedPublisher({request, repo = REPO, base, registry, observe, receipts, journal, kinds = Object.keys(FILES), excludedReviewers = []}) {
   if (repo !== REPO || typeof base !== 'string' || !/^config\/[a-z0-9-]+$/.test(base) ||
       [request, registry, observe, receipts].some(f => typeof f !== 'function')) throw Error('CFG-PUBLISHER-CONFIG');
   const owner = repo.split('/')[0];
@@ -141,7 +143,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       const out = {change_id:id, pr_url:pr.html_url};
       if (pr.state === 'open') return {...out, status:'review'};
       if (!pr.merged_at) return {...out, status:'rejected'};
-      if (!approved(pr, await listAll(r, `/pulls/${pr.number}/reviews`), await listAll(r, `/issues/${pr.number}/events`))) {
+      if (!approved(pr, await listAll(r, `/pulls/${pr.number}/reviews`), await listAll(r, `/issues/${pr.number}/events`), excludedReviewers)) {
         throw Error('CFG-MERGED-WITHOUT-APPROVAL');
       }
       const receipt = await receipts(id);

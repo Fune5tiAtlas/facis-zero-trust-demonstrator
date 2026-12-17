@@ -129,9 +129,12 @@ merges an open PR only after an approval by someone other than its author on
 its head commit, with no change request outstanding, and only when the head is
 one commit on the current config branch head. The merge fast-forwards the
 config branch to that head without force, so GitHub refuses it if the branch
-moved after the check; the PR is then closed. Each approved merge without a
-receipt is applied, oldest first, and then the receipt `{change_id,revision}`
-is written to the `ztd-config-receipts` ConfigMap. `status` reports
+moved after the check; the PR is then closed. The reconciler deploys the config
+branch head when it is such a merged PR's head without a receipt, and then
+writes the receipt `{change_id,revision}` to the `ztd-config-receipts`
+ConfigMap. An older merge without a receipt is superseded and never applied.
+Approvals count only from a human account other than the author and outside
+`EXCLUDED_REVIEWERS`; change requests from anyone still block. `status` reports
 `published` only for that receipt and the merged head, and only when every
 review decision counted was given before the merge. `readBack` asks the
 running consumer: for the policy, the guard's decision and the TSA sidecar's
