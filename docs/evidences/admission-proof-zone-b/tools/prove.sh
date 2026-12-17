@@ -49,7 +49,14 @@ pass() { note "PASS  $*"; }
 fail() { note "FAIL  $*"; failures=$((failures + 1)); }
 doubt() { note "DOUBT $*"; doubts=$((doubts + 1)); }
 expect() { if [ -n "$2" ] && [ "$2" = "$3" ]; then pass "$1: $2"; else fail "$1: expected '$3', read '$2'"; fi; }
-k() { kubectl --request-timeout=30s "$@"; }
+# Bash drops a NUL byte without a word when it stores a command's output: a damaged text would look whole. Every
+# text is therefore stored with that byte, and the two that Bash uses as marks of its own, replaced by another
+# control character, which no check accepts.
+visible() { tr '\0\1\177' '\32\32\32'; }
+jq() { command jq "$@" | visible; }
+k() { kubectl --request-timeout=30s "$@" | visible; }
+# ask <kubectl arguments>: sets raw to all that kubectl wrote, in its order, and status to its exit status.
+ask() { raw=$(kubectl --request-timeout=30s "$@" 2>&1 | visible; exit "${PIPESTATUS[0]}"); status=$?; }
 # record <file> <jq filter> <kubectl arguments>: writes the selected fields of a read. An unread, empty
 # or invalid answer is a failure and is recorded as null: no later check takes it for a good one.
 record() {
@@ -76,8 +83,9 @@ workloads() { # file: every other pod of the namespace, its identity and restart
 # look <pod name>: sets found to own (this run's annotation), foreign, absent (the API server answered
 # NotFound) or unread, and uid to the pod's UID.
 look() {
-  local raw; uid=""
-  if raw=$(k -n "$NS" get pod "$1" -o json 2>&1); then
+  local raw status; uid=""
+  ask -n "$NS" get pod "$1" -o json
+  if [ "$status" -eq 0 ]; then
     uid=$(jq -r '.metadata.uid // empty' <<<"$raw" 2>/dev/null)
     if [ -z "$uid" ]; then found=unread
     elif [ "$(jq -r --arg a "$OWNER" '.metadata.annotations[$a] // empty' <<<"$raw" 2>/dev/null)" = "$run" ]; then found=own
@@ -201,8 +209,11 @@ fi
 # records of one request each, then the answer. A piece of that log (LOG_PIECE) in the answer, or a byte that is not
 # printable ASCII, means that the count is not known.
 LOG='--vmodule=round_trippers=6,with_retry=6'
-# One address, so that two joined ones do not pass for it: of a request, and of a connection.
-URL='https://([^]"/: []+|\[[0-9a-f:]+\])(:[0-9]+)?/[^": ]*' ADDRESS='([0-9.]+|\[[0-9a-f:]+\]):[0-9]+'
+# One address, so that two joined ones do not pass for it: of a server, of a request and of a connection. What
+# follows the "?" of a request is not its path, and a server's name holds no "?": the path of the create is written out.
+SERVER='https://([A-Za-z0-9._-]+|\[[0-9a-f:]+\])(:[0-9]+)?'
+URL="$SERVER/[^\": ]*" PODS_URL="$SERVER/api/v1/namespaces/$NS/pods(\\?[^\": ]*)?"
+ADDRESS='([0-9.]+|\[[0-9a-f:]+\]):[0-9]+'
 RECORD='^I[0-9]{4} [0-9:.]+ +[0-9]+ round_trippers\.go:[0-9]+\] "Response" verb="(GET|POST)" url="'$URL'" status="[^"]*" milliseconds=[0-9]+$'
 LOG_PIECE='[IWEF][0-9]{4} +[0-9]{2}:[0-9]{2}|round_trippers|with_retry|Retry-After|"Response"|verb="|milliseconds='
 readable() { case "$1" in *[!\ -~$'\n\t']*) return 1 ;; esac; }
@@ -215,8 +226,8 @@ split_output() {
   done <<<"$1"
   answer=${answer%$'\n'}
 }
-log=$(k "$LOG" get ns "$NS" -o name 2>&1); split_output "$log"
-if readable "$log" && [ "$answer" = "namespace/$NS" ] && grep -q ' verb="GET" .* status="200 OK"' <<<"$records"; then
+ask "$LOG" get ns "$NS" -o name; split_output "$raw"
+if readable "$raw" && [ "$answer" = "namespace/$NS" ] && grep -q ' verb="GET" .* status="200 OK"' <<<"$records"; then
   pass "this kubectl shows the requests it sends"
 else
   fail "this kubectl does not show the requests it sends, or not in the known form"
@@ -257,8 +268,9 @@ stored_or_not() {
 KNOWN='(Error from server |The Pod "|Unable to connect to the server: |The connection to the server |error: |(Get|Post) "https://)'
 # A lost answer of a create, whole, in the words of kubectl. One in other words is not taken for a lost one.
 LOST='^error: error when creating "STDIN": Post "'$URL'": (EOF|read tcp '$ADDRESS-\>$ADDRESS': read: connection reset by peer|(net/http: request canceled|context deadline exceeded) \(Client\.Timeout exceeded while awaiting headers\)|http2: client connection lost)$'
-# count_requests <exit status> <pod name>: from the output raw, sets answer and sent: "1" only when the log is whole,
-# holds one POST, that POST's HTTP status is the one of the answer, and the answer to a success is the pod's name.
+# count_requests <exit status> <pod name>: from the output raw, sets answer and sent: "1" only when the log is whole
+# and holds one POST, to the path of the namespace's pods, with the HTTP status of the answer; a success must be
+# answered with the pod's name alone.
 count_requests() {
   local records want=""
   split_output "$raw"
@@ -268,7 +280,7 @@ count_requests() {
   if grep -q 'Retry-After' <<<"$answer"; then sent="$sent, sent again by kubectl"; return; fi
   if grep -qE "$LOG_PIECE" <<<"$answer"; then sent="$sent, incomplete log"; return; fi
   [ "$sent" = 1 ] || return
-  if ! grep -qE "/api/v1/namespaces/$NS/pods(\?[^\"]*)?\" status=" <<<"$posts"; then sent="1, for another address"; return; fi
+  if ! grep -qE " url=\"$PODS_URL\" status=" <<<"$posts"; then sent="1, for another address"; return; fi
   if [ "$1" -eq 0 ] && [ "$answer" != "pod/$2" ]; then sent="1, with more than the pod's name"; return; fi
   code=$(sed -nE 's/.* status="([0-9]{3})( [^"]*)?" milliseconds=[0-9]+$/\1/p' <<<"$posts")    # never the server's text
   if [ "$1" -eq 0 ]; then want=201
@@ -297,14 +309,18 @@ only_known() {
 # TRIES times. That is the only answer sent again, for either pod, and it must be whole: the single request
 # got one line that is NO_VERDICT from its first to its last character. Any other unclear answer is final, because a
 # later one would hide it, and so is a create that succeeded, whatever the read says.
-NO_VERDICT='^Error from server (\(Forbidden\): error when creating "STDIN": admission webhook "validation\.gatekeeper\.sh" denied the request: \[ztd-verified-images\] ADM-PROVIDER-DOWN: (verification did not finish within [0-9.]+m?s|verification still in progress; retry|verification capacity exhausted|too many verifications in progress)'
-NO_VERDICT+='|\(InternalError\): error when creating "STDIN": Internal error occurred: failed calling webhook "validation\.gatekeeper\.sh": (failed to call webhook: Post "'$URL'": )?(context deadline exceeded|dial tcp '$ADDRESS': connect: connection refused))$'
+# A duration as Go writes it, below one minute: the verifier's limit. The webhook's is 1 to 30 whole seconds.
+DURATION='(([1-9]|[1-5][0-9])(\.[0-9]{0,8}[1-9])?s|[1-9][0-9]{0,2}(\.[0-9]{0,5}[1-9])?ms)'
+HOOK_URL="$SERVER/[^\"?: ]*\\?timeout=([1-9]|[12][0-9]|30)s"
+NO_VERDICT='^Error from server (\(Forbidden\): error when creating "STDIN": admission webhook "validation\.gatekeeper\.sh" denied the request: \[ztd-verified-images\] ADM-PROVIDER-DOWN: (verification did not finish within '$DURATION'|verification still in progress; retry|verification capacity exhausted|too many verifications in progress)'
+NO_VERDICT+='|\(InternalError\): error when creating "STDIN": Internal error occurred: failed calling webhook "validation\.gatekeeper\.sh": (failed to call webhook: Post "'$HOOK_URL'": )?(context deadline exceeded|dial tcp '$ADDRESS': connect: connection refused))$'
 attempt() {
-  local n=1 raw answer status sent posts code
+  local n=1 raw answer status sent posts code pod
+  pod=$(sed "s/RUN/$run/" "$manifests/pod-$1.yaml")
   asked="$asked $2"
   while :; do
     sending=$1
-    raw=$(sed "s/RUN/$run/" "$manifests/pod-$1.yaml" | k "$LOG" create -o name -f - 2>&1); status=$?
+    ask "$LOG" create -o name -f - <<<"$pod"
     count_requests "$status" "$2"
     printf '%s attempt %s requests %s exit %s\n%s\n' "$(now)" "$n" "$sent" "$status" "$(only_known "$answer" | mask)" >> "$out/$1-create.txt"
     stored_or_not "$status" "$answer" || eval "due_$1=$((SECONDS + SETTLE))"

@@ -111,7 +111,7 @@ after, and a restart caused elsewhere fails the proof.
 
 A create refused only because the verifier or the webhook did not answer (`ADM-PROVIDER-DOWN`, a failed
 webhook call) is sent again, up to six times. The whole answer must be one of these: the verification
-did not finish in time or is still in progress, the provider has no capacity left, or the call of the webhook ended in a time-out or a refused
+did not finish in time, with a limit that is a valid duration, or is still in progress, the provider has no capacity left, or the call of the webhook ended in a time-out or a refused
 connection. Gatekeeper's own time limit for the provider (`failed to send external data request`) is not among them: it makes the
 run `INCONCLUSIVE`. An answer that only
 begins like a time-out and goes on with something else, even on the same line, is not sent again. The refusal counts only when the answer is, whole, the expected
@@ -125,9 +125,10 @@ during the clean-up.
 
 `kubectl` itself sends a create again when the API server answers 5xx with `Retry-After`, and shows only the
 last answer. The script therefore counts the requests in `kubectl`'s own log: a refusal counts only when
-exactly one create was sent. The output must be whole records, then the answer, all in printable ASCII. If a record is cut
-short, damaged or joined to another, or if the address or the HTTP
-status of the one create is not that of the answer, the count is not known, the run is `INCONCLUSIVE` and
+exactly one create was sent. The output must be whole records, then the answer, all in printable ASCII. A NUL byte, which
+the shell drops when it stores a text, is replaced before that by a byte that no check accepts. If a record is cut
+short, damaged or joined to another, if the one create did not go to the path of the
+namespace's pods (what follows the `?` of its URL does not count), or if its HTTP status is not that of the answer, the count is not known, the run is `INCONCLUSIVE` and
 nothing is sent again. For the signed pod the answer must be the pod's name alone, or a lost one: no HTTP status, and one of the known
 messages of `kubectl` for a lost connection or a time-out, whole. A record that is missing without any trace cannot be noticed. `check` confirms that the
 installed `kubectl` writes that log in the known form.
@@ -182,12 +183,13 @@ Where the live zone differs from this repository:
 
 ## What is tested, and what is not yet
 
-`tools/prove_test.sh` runs the script against a simulated `kubectl`, with no cluster: 100 cases. Seven may pass:
+`tools/prove_test.sh` runs the script against a simulated `kubectl`, with no cluster: 124 cases. Seven may pass:
 normal; a time-out followed by the refusal; a create whose answer was lost, in three forms; a deletion that worked at the
 second try; one failed read of the signed pod. Among the others: an admitted unsigned pod; time-outs only; the
 refusal followed by a time-out or any other line; a create that succeeded but is not found, or an unclear
 answer, each followed by the expected refusal; a create that `kubectl` itself sent twice; a request log that is cut short, joined or
-does not fit the answer; a refusal mixed on one line; another's pod that takes the name after a lost answer, at an
+does not fit the answer; a refusal mixed on one line; a NUL byte in the answer, the log or a read of the pods;
+a request with the pods' path only in its query; a time-out with an invalid duration; another's pod that takes the name after a lost answer, at an
 interruption or just before the deletion (it stays); this run's own pod stored after an interruption (it is
 deleted); one replica, one ready replica or one ready endpoint; a key that does not decode.
 

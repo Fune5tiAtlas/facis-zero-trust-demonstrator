@@ -30,6 +30,8 @@ answered() { [ "$CASE" != wrongstatus ] || [[ "$name" != *-unsigned-* ]] || { re
 created() { answered '201 Created'; echo "pod/$name"; exit 0; }
 internal() { answered '500 Internal Server Error'; echo "Error from server (InternalError): error when creating \"STDIN\": Internal error occurred: failed calling webhook \"validation.gatekeeper.sh\": $1" >&2; exit 1; }
 denied='Error from server (Forbidden): error when creating "STDIN": admission webhook "validation.gatekeeper.sh" denied the request: '
+raw_deny() { answered '403 Forbidden'; printf '%s%b' "$denied" "$1" >&2; exit 1; }    # with the escapes of printf: \0 is a NUL byte
+posted() { echo "I1217 01:02:03.000003 5 round_trippers.go:632] \"Response\" verb=\"POST\" url=\"https://api.zone.example.test$1\" status=\"$2\" milliseconds=4" >&2; args=""; }    # one request to another address
 deny() { answered '403 Forbidden'; printf '%s%s\n' "$denied" "$1" >&2; exit 1; }
 exists() { answered '409 Conflict'; echo 'Error from server (AlreadyExists): error when creating "STDIN": pods already exists' >&2; exit 1; }
 lost() { answered ''; echo "error: error when creating \"STDIN\": Post \"https://api.zone.example.test:443/x\": ${1:-EOF}" >&2; exit 1; }
@@ -37,6 +39,8 @@ unsigned="[ztd-verified-images] ADM-UNSIGNED: no valid signature by a trusted ke
 other="[ztd-verified-images] ADM-UNSIGNED: no valid signature by a trusted key for $R/proxy-runtime@sha256:$D"
 down='[ztd-verified-images] ADM-PROVIDER-DOWN: verification did not finish within 1s'
 reset='read tcp 192.0.2.7:50000->192.0.2.8:443: read: connection reset by peer'
+badtime=(1.2.3s ..s 0s 01s 1.50s 60s 1000ms)
+badhook=('/v1/admit?timeout=..s' '/v1/admit?timeout=0s' '/v1/admit?timeout=31s' '/v1/admit?timeout=3')
 once() { [ -e "$STATE/once-$1" ] && return 1; : > "$STATE/once-$1"; }
 interrupt() { # TERM to prove.sh itself, above the subshell that runs this command
   local p=$PPID up
@@ -63,7 +67,13 @@ case "$args" in
       bytes-*-unsigned-*) request POST $'504 Gateway Timeout\377' ;;
       byteslate-*-unsigned-*) request POST $'504 Gateway Timeout\377'; (sleep 3; echo "uid-u $id" > "$STATE/unsigned") > /dev/null 2>&1 & ;;
       spliced-*-unsigned-*) echo 'I1217 01:02:03.000003 5 round_trippers.go:632] "Response" verb="POST" url="https://api.zone.exam'"https://api.zone.example.test:443/api/v1/namespaces/ztd-m3-b/pods\" status=\"403 Forbidden\" milliseconds=4" >&2; args="" ;;
-      address-*-unsigned-*) echo 'I1217 01:02:03.000003 5 round_trippers.go:632] "Response" verb="POST" url="https://api.zone.example.test:443/api" status="403 Forbidden" milliseconds=4' >&2; args="" ;;
+      address-*-unsigned-*) posted ':443/api' '403 Forbidden' ;;
+      query-*-unsigned-*) posted ':443/api/v1/namespaces/other/pods?x=/api/v1/namespaces/ztd-m3-b/pods' '403 Forbidden' ;;    # the pods' path, but not as the path
+      querypath-*-unsigned-*) posted ':443/?/api/v1/namespaces/ztd-m3-b/pods?x=y' '403 Forbidden' ;;
+      queryhost-*-unsigned-*) posted '?/api/v1/namespaces/ztd-m3-b/pods' '403 Forbidden' ;;
+      prefix-*-unsigned-*) posted ':443/other/api/v1/namespaces/ztd-m3-b/pods' '403 Forbidden' ;;
+      querysigned-*-signed-*) posted ':443/api/v1/namespaces/other/pods?x=/api/v1/namespaces/ztd-m3-b/pods' '201 Created' ;;
+      nullog-*-unsigned-*) printf 'I1217 01:02:03.000003 5 round_trippers.go:632] "Response" verb="POST" url="https://api.zone.example.test:443/api/v1/namespaces/ztd-m3-b/pods" status="403 For\0bidden" milliseconds=4\n' >&2; args="" ;;
       verb-*-unsigned-*) echo 'I1217 01:02:03.000003 5 round_trippers.go:632] "Response" verb="PO" url="https://api.zone.example.test:443/api/v1/namespaces/ztd-m3-b/pods" status="504 Gateway Timeout" milliseconds=4' >&2 ;;
       head-*-signed-*) echo 'I1217 01:02:03.000003 5 round_trip' >&2 ;;
       statustext-*-unsigned-*) request POST '504 gw node-7.internal.example.test 192.0.2.9'; args="" ;;
@@ -80,6 +90,11 @@ case "$args" in
           webhook) internal 'failed to call webhook: Post "https://hook.example.test:443/v1/admit?timeout=3s": context deadline exceeded' ;;
           bytesmixed) deny "$unsigned"$'\n[ztd-naming] bad name \377' ;;
           bytesdown) ! once line || deny "$down"$'\n[ztd-naming] bad name \377' ;;
+          nul) raw_deny "$unsigned"'\0\n' ;;    # the expected refusal, with a byte that Bash drops
+          nulmid) raw_deny "${unsigned% for *}"'\0'" for ${unsigned##* for }\n" ;;
+          nuldown) ! once line || raw_deny "$down"'\0\n' ;;
+          badtime*) ! once line || deny "${down% *} ${badtime[${CASE#badtime}]}" ;;    # no duration: not a known time-out
+          badhook*) ! once line || internal "failed to call webhook: Post \"https://hook.example.test:443${badhook[${CASE#badhook}]}\": context deadline exceeded" ;;
           forged) deny "$unsigned"$'\n''I1217 01:02:03.000004 5 round_trippers.go:632] "Response" verb="GET" url="hidden" status="[ztd-naming] bad name" milliseconds=4' ;;
           lineother) ! once line || deny "$down; [ztd-naming] bad name" ;;    # a mixed refusal on one line; then the whole refusal
           lineunsigned) ! once line || deny "$down $unsigned" ;;
@@ -114,6 +129,7 @@ case "$args" in
           signedghost) ! once ghost || created ;;    # created, yet not found; then created
           signedline) ! once line || deny "$down; [ztd-naming] bad name" ;;
           signedmixed) ! once mixed || deny "$down"$'\n'"[ztd-verified-images] ADM-UNSIGNED: no valid signature by a trusted key for $R/fixtures/app@$F" ;;
+          nulname) echo "uid-s $id" > "$STATE/signed"; answered '201 Created'; printf 'pod/%s\0\n' "$name"; exit 0 ;;
           refused) deny "[ztd-verified-images] ADM-UNSIGNED: no valid signature by a trusted key for $R/fixtures/app@$F" ;;
           tail) echo "uid-s $id" > "$STATE/signed"; answered '201 Created'; echo 'zone.example.test:443/api/v1/namespaces/x/pods" status="504 Gateway Timeout"' >&2; echo "pod/$name"; exit 0 ;;
           signedexists) echo "uid-s $id" > "$STATE/signed"; exists ;;    # the first answer says that the pod was already there
@@ -150,11 +166,13 @@ case "$args" in
     : > "$STATE/exec"; sa=default; [ "$CASE" != identity ] || sa=other
     printf '{"certificates":[{"cert_chain":[{"subject_alt_names":[{"uri":"spiffe://zone-b.trust.facis.cloud/ns/ztd-m3-b/sa/%s"}],"valid_from":"a","expiration_time":"b"}]}]}\n' "$sa"; exit 0 ;;
   *"get pod ztd-admission-proof-"*" -o json"*)
+    [ "$CASE" != nulabsent ] || [ "$kind" != unsigned ] || { printf 'Error from server (NotFound): pods "%s" not\0 found\n' "ztd-admission-proof-unsigned-${args#*-unsigned-}" | sed 's/ -o json//' >&2; exit 1; }
     [ "$CASE" != unread ] || [ "$kind" != unsigned ] || { echo 'Unable to connect to the server: EOF' >&2; exit 1; }
     [ "$CASE" != blink ] || [ ! -e "$STATE/exec" ] || ! once blink || { echo 'Unable to connect to the server: EOF' >&2; exit 1; }
     [ "$CASE" != blind ] || [ ! -e "$STATE/exec" ] || [ "$kind" != signed ] || [ "$(wc -l < "$STATE/exec")" -ge 3 ] || { echo x >> "$STATE/exec"; echo 'Unable to connect to the server: EOF' >&2; exit 1; }
     [ -e "$STATE/$kind" ] || nf
     read -r uid id < "$STATE/$kind"
+    [ "$CASE" != nulrun ] || id="$id\\u0000"    # jq writes this as a NUL byte: not this run's id
     run=$F; [ "$CASE" != digest ] || run=sha256:$D
     side=$D; [ "$CASE" != sidecar ] || side=$(printf 'b%.0s' $(seq 64))
     printf '{"metadata":{"name":"s","uid":"%s","annotations":{"facis.ztd/admission-proof-run":"%s"}},"spec":{"initContainers":[{"name":"istio-proxy","image":"%s/proxy-runtime@sha256:%s"}],"containers":[{"name":"app","image":"%s/fixtures/app@%s"}]},"status":{"phase":"Running","initContainerStatuses":[{"name":"istio-proxy","imageID":"p@sha256:%s","ready":true,"started":true,"state":{"running":{}}}],"containerStatuses":[{"name":"app","imageID":"a@%s","ready":true,"started":true,"state":{"running":{}}}]}}\n' "$uid" "$id" "$R" "$side" "$R" "$F" "$side" "$run"; exit 0 ;;
@@ -180,6 +198,7 @@ case "$args" in
     jq -n --rawfile key "$KEY" --argjson list "$list" --arg r "$R" --arg c "$CASE" '(if $c == "badkey" then "-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n" else $key end) as $k
       | {data: {"policy.json": ({repositories: [$r], publicKeys: $k, allowedDigests: $list} | tojson)}}'; exit 0 ;;
   *"get pods"*) [ "$CASE" != nolist ] || exit 1
+    [ "$CASE" != nulpods ] || ! grep -q unsigned "$STATE/sent" 2>/dev/null || { pods 0; printf '\0\n'; exit 0; }    # the list after the proof
     more=""; [ "$CASE" != otherrun ] || more=',{"metadata":{"name":"ztd-admission-proof-signed-0","uid":"o"},"spec":{"containers":[]},"status":{}}'
     if [ "$CASE" = restart ] && grep -q unsigned "$STATE/sent" 2>/dev/null; then pods 1; else pods 0 "$more"; fi; exit 0 ;;
 esac
@@ -243,11 +262,22 @@ for c in signedexists signeddenied; do try "$c" 3 0 'not shown to come from a si
 # Two records joined inside the address, a request to another address, a damaged verb.
 try spliced 3 0 '(attempt 1, requests: 0, incomplete log), not sent again'
 try address 3 0 '(attempt 1, requests: 1, for another address), not sent again'
+for c in query querypath prefix; do try "$c" 3 0 '(attempt 1, requests: 1, for another address), not sent again'; done
+try queryhost 3 0 '(attempt 1, requests: 0, incomplete log), not sent again'
+try querysigned 3 0 'not shown to come from a single create (requests: 1, for another address)'
+# A byte that Bash drops, in the answer, in the log or in a read of the pod.
+for c in nul nulmid nullog nuldown; do try "$c" 3 0 'unreadable log), not sent again'; done
+try nulname 3 0 'not shown to come from a single create (requests: 1, unreadable log)'
+try nulabsent 3 0 'LEFT BEHIND, or could not be read'
+try nulrun 3 1 "is not this run's pod: left alone"
+try nulpods 1 0 "other pods could not be listed after the proof"
 try verb 3 0 '(attempt 1, requests: 1, incomplete log), not sent again'
 try forged 3 0 'incomplete log), not sent again'    # a line like a record, after the refusal
 try statustext 3 0 'with another answer (HTTP 504)), not sent again'    # try checks that its host and address are not recorded
 # A mixed refusal on one line, which begins as a time-out does.
 for c in lineother lineunsigned linehook twohooks signedline; do try "$c" 3 0 '(attempt 1, requests: 1), not sent again'; done
+# A time-out with a limit that is no duration is not a known time-out.
+for c in badtime{0..6} badhook{0..3}; do try "$c" 3 0 '(attempt 1, requests: 1), not sent again'; done
 try nolog 3 0 '(attempt 1, requests: 0), not sent again'
 try otherhook 3 0 'not sent again'
 for c in down webhook network refusedconn two both mixed mixeddown warned warnedhost; do try "$c" 3 0 'no verdict on the unsigned pod, or a mixed answer'; done
@@ -282,10 +312,11 @@ for c in cluster:'not zone B' quiet:'this kubectl does not show the requests it 
   try "${c%%:*}" 1 0 "${c#*:}"
   [ ! -e "$work/state-${c%%:*}/sent" ] || wrong "${c%%:*}: a create was sent"
 done
-for c in ghost ghostlate mixedthen lostthen existsthen downlost resent resentdown nolog otherhook cut cutretry joined wrongstatus lineother lineunsigned linehook twohooks bytes byteslate bytesmixed bytesdown forged statustext spliced address verb; do
+for c in ghost ghostlate mixedthen lostthen existsthen downlost resent resentdown nolog otherhook cut cutretry joined wrongstatus lineother lineunsigned linehook twohooks bytes byteslate bytesmixed bytesdown forged statustext spliced address verb query querypath queryhost prefix nul nulmid nullog nuldown nulabsent \
+  badtime{0..6} badhook{0..3}; do
   [ "$(grep -c -- '-unsigned-' "$work/state-$c/sent")" -eq 1 ] || wrong "$c: the unsigned create was sent again"
 done
-for c in signedghost signedmixed signedline cutsigned head tail taillost joinedlost joinedhead joinedtail splitlost spliturl twourls twoaddresses signedexists signeddenied; do
+for c in signedghost signedmixed signedline cutsigned head tail taillost joinedlost joinedhead joinedtail splitlost spliturl twourls twoaddresses signedexists signeddenied querysigned nulname nulrun; do
   [ "$(grep -c -- '-signed-' "$work/state-$c/sent")" -eq 1 ] || wrong "$c: the signed create was sent again"
 done
 for c in openssl badkey; do [ ! -e "$work/record-$c/trust.json" ] || wrong "$c: a fingerprint was recorded"; done
