@@ -59,7 +59,7 @@ cmp -s "$0" "$src/docs/evidences/release-images-did-web-2026-12-17/verify.sh" ||
 manifest=$work/manifest.json signature=$work/manifest.sig # read once: what is verified is what is used
 cp "$2" "$manifest" && cp "$3" "$signature" && [ -s "$manifest" ] && [ -s "$signature" ] || refuse "no manifest or no signature"
 mkdir "$out" || refuse "name an out dir that does not exist, in a directory that does"
-jq() { HOME=$work command jq "$@"; }
+jq() { HOME=$work command jq "$@" 2>/dev/null; } # its errors quote what it reads
 publish() { cp "$1" "$out/.verdict.new" && mv "$out/.verdict.new" "$out/verdict.txt"; }
 echo "FAIL  the run did not reach its end" >"$work/first"
 publish "$work/first"
@@ -93,8 +93,8 @@ jq -r --arg did "$did" '.assertionMethod as $use | .verificationMethod[]
 : >"$out/resolved-key.pub"
 args=() n=0
 while IFS=$'\t' read -r type controller kty crv x y; do
-  [ "$type" = JsonWebKey2020 ] && [ "$controller" = "$did" ] || stop "key: a $type of $controller is not a key of $did"
-  [ "$kty/$crv" = EC/P-256 ] || stop "key: the document's key is $kty $crv, not the EC P-256 an image signature is verified with"
+  [ "$type" = JsonWebKey2020 ] && [ "$controller" = "$did" ] || stop "key: an assertion key of the document is not a JsonWebKey2020 of $did"
+  [ "$kty/$crv" = EC/P-256 ] || stop "key: the document's key is not the EC P-256 an image signature is verified with"
   point="$(hex "$x")$(hex "$y")"
   [ ${#point} -eq 128 ] || stop "key: the key's point is not 64 bytes"
   n=$((n + 1))
@@ -140,7 +140,8 @@ sed 's/^/verified  /' "$work/images" >"$work/expected"
 cmp -s "$work/expected" "$out/images.txt" || stop "images: cmd/imageverify's answer is not 'verified' for each of the $total images and nothing else"
 pass "images: $total of $total verify with the resolved key (signature, SBOM, mock attestation, linux/amd64)"
 
-# control: one read of the registry per image, two keys on the bytes it gave
+# control: one read of the registry per image, two keys on the bytes it gave. A refusal names the registry
+# and the reason, never an address the registry sent: that text is its sender's, and may hold a signed query.
 registry=${prefix%%/*}
 # A registry may send a blob's reader to its storage host, and no further than the one named here; the
 # token is asked of the registry itself, and no redirect of that request is followed.
@@ -149,13 +150,13 @@ get() { curl -q -sS -g --max-time 30 --proto '=https' "$@"; }
 fetch() { # <repository> <path> <accept> <file>: sets status; anonymous, HTTPS only
   local url="https://$registry/v2/$1/$2" challenge realm service scope to
   status=$(get ${token:+-H "Authorization: Bearer $token"} -H "Accept: $3" -D "$work/headers" -o "$4" -w '%{http_code}' "$url") \
-    || stop "control: $url did not answer"
+    || stop "control: $registry did not answer"
   if [ "$status" = 401 ] && [ -z "$token" ]; then
     challenge=$(tr -d '\r' <"$work/headers" | grep -i '^www-authenticate: bearer ' | tail -1) || stop "control: $registry asks for something else than a bearer token"
     realm=$(sed -n 's/.*realm="\([^"]*\)".*/\1/p' <<<"$challenge")
     service=$(sed -n 's/.*service="\([^"]*\)".*/\1/p' <<<"$challenge")
     scope=$(sed -n 's/.*scope="\([^"]*\)".*/\1/p' <<<"$challenge")
-    on_host "$realm" "$registry" || stop "control: $registry names a token issuer that is not itself: $realm"
+    on_host "$realm" "$registry" || stop "control: $registry names a token issuer that is not itself"
     token=$(get -G --data-urlencode "service=$service" --data-urlencode "scope=$scope" "$realm" | jq -er '.token // .access_token') \
       || stop "control: $registry gives no anonymous token for $1"
     [[ $token =~ ^[A-Za-z0-9._~+/=-]+$ ]] || stop "control: what $registry gives for $1 is not a token"
@@ -164,7 +165,7 @@ fetch() { # <repository> <path> <accept> <file>: sets status; anonymous, HTTPS o
   fi
   case $status in 301 | 302 | 303 | 307 | 308) ;; *) return 0 ;; esac
   to=$(tr -d '\r' <"$work/headers" | sed -n 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *//p' | tail -1)
-  if [ -z "$storage" ] || ! on_host "$to" "$storage"; then stop "control: $registry redirects to another host than its storage: $to"; fi
+  if [ -z "$storage" ] || ! on_host "$to" "$storage"; then stop "control: $registry redirects to another address than one of its storage"; fi
   status=$(get -H "Accept: $3" -o "$4" -w '%{http_code}' "$to") || stop "control: the storage of $registry did not answer"
 }
 on_host() { # <url> <host>: an HTTPS URL of exactly that host, without user or port
@@ -217,9 +218,10 @@ done
 [ "$(wc -l <"$out/signatures.jsonl" | tr -d ' ')" = "$total" ] || stop "control: signatures.jsonl does not hold every image"
 pass "control: $total of $total signatures, each read once, verify with the resolved key and are refused with a key made for the run"
 sed 's/.*/REFUSED   &: ADM-UNSIGNED: no valid signature by a trusted key for &/' "$work/images" >"$work/expected"
-"$work/imageverify" -key "$out/other-key.pub" -repository "$prefix" "${images[@]}" >"$out/control-other-key.txt" || true
+"$work/imageverify" -key "$out/other-key.pub" -repository "$prefix" "${images[@]}" >"$out/control-other-key.txt" && code=0 || code=$?
+[ "$code" = 1 ] || stop "control: cmd/imageverify, given the other key, ends with exit status $code, not the 1 of a refusal"
 cmp -s "$work/expected" "$out/control-other-key.txt" || stop "control: cmd/imageverify's answer with the other key is not ADM-UNSIGNED for each of the $total images and nothing else"
-pass "control: cmd/imageverify, given that other key, answers ADM-UNSIGNED for $total of $total"
+pass "control: cmd/imageverify, given that other key, answers ADM-UNSIGNED for $total of $total and exits 1"
 
 jq -n --arg did "$did" --arg url "$url" --arg tag "$tag" --arg manifest "$(sha "$manifest")" \
   --arg commit "$commit" --arg started "$started" --arg finished "$(date -u +%FT%TZ)" \
