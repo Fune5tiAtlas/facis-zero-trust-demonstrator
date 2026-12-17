@@ -48,9 +48,10 @@
 #       TRAIN refuses or ignores, with a list that does not read back as written, with the record of
 #       another configuration and, for the form of a framework with one writer (LIFECYCLE_VERIFY_RECORD),
 #       before that writer's publication and, during the upgrade, on the publication of the other version;
-#       the gateway then goes back to its first version on a publication of its own; after every refusal the release, the pods of both roles and the
-#       attester, installed by the same run, are what they were. DIR (default .dev/verify-train-publication) also receives
-#       publication.jsonl, one line per attempt. Its cluster and registry have names of their own.
+#       the gateway then goes back to its first version on a publication of its own. After every refusal the
+#       release, the pods of both roles and the attester, installed by the same run, are what they were. DIR
+#       (default .dev/verify-train-publication) also receives publication.jsonl, one line per attempt. Its
+#       cluster and registry have names of their own.
 #
 # Needs docker, kind, kubectl, helm, cilium, jq, openssl, curl, sha256sum, go, python3 with PyYAML. The two clusters
 # (ztd-atls-a, ztd-atls-b) and the registry (kind-registry-atls) are this run's; an existing one
