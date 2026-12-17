@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Branch | `claude/zt48-2026-12-17` (fork), base `merge/candidate-9dec` at `f2b2be42` |
-| Tested SHA | `100f0c9311a9dfe0ec214e0d7efa6d72104021b2`, clean tree except this folder (untracked) |
-| Proof run | 2026-12-17 15:12:46 to 15:20:44 UTC (16:12 to 16:20 CET), exit 0 |
-| Row run | 2026-12-17 15:21:12 UTC, run id `zt48-20261217T152112Z`, exit 0 |
+| Tested SHA | `1772b7a39120ec5a3996914709df691c7882d811`, clean tree |
+| Proof run | 2026-12-17 15:51:17 to 15:58:45 UTC (16:51 to 16:58 CET), exit 0 |
+| Row run | 2026-12-17 15:59:18 UTC, run id `zt48-20261217T155918Z`, `-run TestFeatures`, exit 0 |
 | Environment | macOS arm64 workstation; one kind cluster `claude-zt48` (kindest/node v1.35.8, kind v0.33.0), deleted by the script; Keycloak 26.7.4 and keycloak-config-cli 6.5.1-26 containers (digests in `deployment/helm/facis-ztd-keycloak/values.yaml`); PostgreSQL 16.10 and OpenBao 2.7.0 containers for the row run |
 | Images built | none: the runner binary is built from the tested SHA and run out of the cluster as the chart's ServiceAccount, as in the previous ZT-48 proofs |
 
@@ -48,7 +48,7 @@ The script itself was not changed for this.
 | Import credential after bootstrap? | refused | the realm import exits non-zero, `HTTP 400 Bad Request` at login |
 | Cluster-admin without approval | refused, nothing created | no grant `grant_signature_invalid`; self-approved `grant_self_approved`; another caller's `grant_subject_mismatch`; cluster-operator or user-admin grant `grant_operation_not_granted`; no admin ServiceAccount or binding created |
 | During the grant | full admin | `can-i * *` yes; a namespace created |
-| After the end / after revocation | old credential rejected, grant refused | sweep 1.9 s after the end and within 5 s of revocation; old token `Forbidden`, then `Unauthorized`, while the API server answered a control request; grant `grant_expired` / `grant_revoked`; objects gone |
+| After the end / after revocation | old credential rejected, grant refused | sweep 0.9 s after the end and within 5 s of revocation; old token `Forbidden`, then `Unauthorized`, while the API server answered a control request; grant `grant_expired` / `grant_revoked`; objects gone |
 | User administration after closing | with grant only | grant 200; no grant `grant_signature_invalid` |
 | Runner operations, participants and viewer | as before | the 7 earlier parts passed; the row's participant half passed ([decision.txt](decision.txt), [report](cucumber-report.json)) |
 
@@ -67,9 +67,13 @@ caller token, a grant or an issued credential.
   break-glass. The closing does not cover it. On kind, the node's `super-admin.conf` (`system:masters`)
   stays as the infrastructure root of trust.
 - The runner is itself a root of trust: its ServiceAccount can bind `cluster-admin` without a grant.
-- A grant bounds the credential, not its effects. Objects an administrator creates during the grant
-  stay, and are recorded only in the API server's audit.
-- Kubernetes tokens last at least 10 minutes. The sweep ends them on time, so a stopped runner leaves a
-  token shorter than that valid until it expires.
+- A grant bounds the credential, not its effects. `cluster-admin` is node-equivalent, so within the
+  grant its holder can create other entitlements (bindings, tokens, node files). Those stay after the
+  end and are recorded only in the API server's audit.
+- The end relies on the runner's sweep. Rights go within 5 s, and the token is rejected seconds later
+  (about 10 s here, the API server's token cache). Kubernetes tokens last at least 10 minutes, so with
+  the runner stopped a token outlives a shorter or revoked grant until it expires.
+- The Keycloak recovery administrator used for a re-import lasts until the closing is run again; the
+  procedure requires it but nothing enforces it.
 - Keycloak recovery (`kc.sh bootstrap-admin`) and Kubernetes break-glass recovery are documented but
   were not exercised.

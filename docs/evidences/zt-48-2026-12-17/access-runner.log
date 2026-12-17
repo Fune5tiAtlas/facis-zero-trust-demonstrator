@@ -7,45 +7,46 @@
 === RUN   TestRunnerAgainstKindAndKeycloak/a_grant_ends_at_its_time,_with_the_same_caller_token
 === RUN   TestRunnerAgainstKindAndKeycloak/the_runner's_ServiceAccount_can_do_its_operations_and_nothing_else
 === RUN   TestRunnerAgainstKindAndKeycloak/bootstrap_closed:_the_bootstrap_kubeconfig_and_Keycloak_administrator_are_refused
-    integration_test.go:535: realm-management holders in facis-ztd before closing: map[service-account-ztd-access-runner:true]
-    integration_test.go:542: close-bootstrap:
+    integration_test.go:539: realm-management holders in facis-ztd before closing: map[service-account-ztd-access-runner:true]
+    integration_test.go:546: close-bootstrap:
         Warning: resource 'clusterroles' is not namespace scoped in group 'rbac.authorization.k8s.io'
         
         keycloak: bootstrap administrator admin disabled, credentials removed
         kubernetes: clusterrolebinding kubeadm:cluster-admins deleted
-    integration_test.go:548: bootstrap kubeconfig after closing: Error from server (Forbidden): namespaces is forbidden: User "kubernetes-admin" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:558: keycloak bootstrap administrator token request after closing: 400
-    integration_test.go:564: cluster-admin bindings after closing: cluster-admin=Group:system:masters
+    integration_test.go:552: bootstrap kubeconfig after closing: Error from server (Forbidden): namespaces is forbidden: User "kubernetes-admin" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:562: keycloak bootstrap administrator token request after closing: 400
+    integration_test.go:568: cluster-admin bindings after closing: cluster-admin=Group:system:masters
 === RUN   TestRunnerAgainstKindAndKeycloak/cluster-admin_is_refused_without_an_approved_grant
 === RUN   TestRunnerAgainstKindAndKeycloak/cluster-admin_works_during_its_grant_and_not_after_its_end
-    integration_test.go:661: during the grant: can-i * * = yes; namespace it-admin-made created; administrators: serviceaccount/ztd-admin-b9de2e57886604050684 clusterrolebinding.rbac.authorization.k8s.io/ztd-admin-b9de2e57886604050684
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-b9de2e57886604050684" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:663: after the grant's end: the issued credential now gets: error: You must be logged in to the server (Unauthorized) (the API server answers the break-glass control)
+    integration_test.go:665: during the grant: can-i * * = yes; namespace it-admin-made created; administrators: serviceaccount/ztd-admin-1631e13993bfa843e0a6 clusterrolebinding.rbac.authorization.k8s.io/ztd-admin-1631e13993bfa843e0a6
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-1631e13993bfa843e0a6" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:667: after the grant's end: the issued credential now gets: error: You must be logged in to the server (Unauthorized) (the API server answers the break-glass control)
 === RUN   TestRunnerAgainstKindAndKeycloak/cluster-admin_ends_when_its_grant_is_revoked
-    integration_test.go:680: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:680: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:680: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:680: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:680: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
-    integration_test.go:680: after revocation: the issued credential now gets: error: You must be logged in to the server (Unauthorized) (the API server answers the break-glass control)
---- PASS: TestRunnerAgainstKindAndKeycloak (69.51s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-restart_changes_the_annotation_and_nothing_else (0.17s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-logs_returns_the_pod's_log (1.12s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/user-admin_lists,_disables_and_enables_a_plain_user (0.26s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/refusals_change_nothing (0.52s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/revocation_is_read_on_every_call (1.45s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/a_grant_ends_at_its_time,_with_the_same_caller_token (7.70s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/the_runner's_ServiceAccount_can_do_its_operations_and_nothing_else (0.91s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/bootstrap_closed:_the_bootstrap_kubeconfig_and_Keycloak_administrator_are_refused (1.37s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-admin_is_refused_without_an_approved_grant (0.15s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-admin_works_during_its_grant_and_not_after_its_end (40.96s)
-    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-admin_ends_when_its_grant_is_revoked (11.31s)
+    integration_test.go:684: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:684: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:684: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:684: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:684: after revocation: meanwhile: Error from server (Forbidden): namespaces is forbidden: User "system:serviceaccount:ztd-access:ztd-admin-4269926a4a61691a7445" cannot list resource "namespaces" in API group "" at the cluster scope
+    integration_test.go:684: after revocation: the issued credential now gets: error: You must be logged in to the server (Unauthorized) (the API server answers the break-glass control)
+--- PASS: TestRunnerAgainstKindAndKeycloak (68.48s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-restart_changes_the_annotation_and_nothing_else (0.14s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-logs_returns_the_pod's_log (1.48s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/user-admin_lists,_disables_and_enables_a_plain_user (0.22s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/refusals_change_nothing (0.46s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/revocation_is_read_on_every_call (1.39s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/a_grant_ends_at_its_time,_with_the_same_caller_token (8.49s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/the_runner's_ServiceAccount_can_do_its_operations_and_nothing_else (0.84s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/bootstrap_closed:_the_bootstrap_kubeconfig_and_Keycloak_administrator_are_refused (1.33s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-admin_is_refused_without_an_approved_grant (0.16s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-admin_works_during_its_grant_and_not_after_its_end (40.01s)
+    --- PASS: TestRunnerAgainstKindAndKeycloak/cluster-admin_ends_when_its_grant_is_revoked (10.86s)
 PASS
-ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/services/accessrunner	70.032s
+ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/services/accessrunner	68.970s
