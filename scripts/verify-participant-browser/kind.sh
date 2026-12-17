@@ -110,6 +110,20 @@ kind: Service
 metadata: {name: otel-entry, namespace: $obs}
 spec: {selector: {app: otel-entry}, ports: [{name: grpc, port: 4319}]}
 ---
+# Reads the entry's files for the record (the collector image has no shell), as the entry's user.
+apiVersion: v1
+kind: Pod
+metadata: {name: entry-reader, namespace: $obs}
+spec:
+  automountServiceAccountToken: false
+  securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001}
+  containers:
+    - name: c
+      image: $CURL_IMAGE
+      command: [sleep, "86400"]
+      volumeMounts: [{name: logs, mountPath: /var/lib/ztd-logs, readOnly: true}]
+  volumes: [{name: logs, persistentVolumeClaim: {claimName: otel-entry-logs}}]
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: otel-node, namespace: $obs}
@@ -133,11 +147,18 @@ k -n $obs rollout status deploy/otel-entry --timeout=300s >/dev/null || die "ote
 k -n $obs rollout status deploy/otel-node --timeout=300s >/dev/null || die "otel-node"
 
 step "A fresh Participant process and the producers' run IDs"
+old=$(k -n $m3 get pods -l app.kubernetes.io/instance=ztd-participant -o name)
 k -n $m3 rollout restart deploy/ztd-participant >/dev/null
 k -n $m3 rollout status deploy/ztd-participant --timeout=300s >/dev/null || die "participant restart"
+# Until the old pod is gone, `logs deploy/...` may still read the old process.
+for p in $old; do k -n $m3 wait --for=delete "$p" --timeout=180s >/dev/null 2>&1 || true; done
 ready() { k -n $m3 exec operator -c curl -- curl -sS -m 10 http://ztd-participant:8085/state 2>/dev/null > "$EVID/state.json" && [ "$(jq -r .state "$EVID/state.json")" = ready ]; }
 until_true 90 ready || die "the Participant did not bootstrap: $(jq -c '{state, lastErrorCode}' "$EVID/state.json" 2>/dev/null)"
-lines() { k -n $m3 logs "deploy/ztd-$1" -c "$1" 2>/dev/null | jq -cR 'fromjson? | select(.version? == 2 and .run_id? != null)'; }
+# lines NAME: the IF-01 v2 lines of deploy/ztd-NAME (the application charts name their container ztd-NAME).
+lines() {
+  local c=$1; case $1 in participant|protected-resource) c=ztd-$1;; esac
+  k -n $m3 logs "deploy/ztd-$1" -c "$c" 2>/dev/null | jq -cR 'fromjson? | select(.version? == 2 and .run_id? != null)'
+}
 run_of() { lines "$1" | jq -r .run_id | tail -1; }
 participant_run=$(run_of participant) guard_run=$(run_of guard) policy_run=$(run_of policy-evaluator)
 [[ $participant_run =~ ^participant-[ab]-[0-9a-f]{24}$ ]] || die "participant run id: $participant_run"
@@ -147,8 +168,8 @@ jq -n --arg p "$participant_run" --arg g "$guard_run" --arg pol "$policy_run" --
   '{participant_run_id: $p, guard_run_id: $g, policy_run_id: $pol, approved_for_zone_b: ($s | split(","))}' > "$EVID/runs.json"
 
 step "The feed bridge (tls-proxy) and its forwarder"
-bridge_digest=$(curl -sf -I -H 'Accept: application/vnd.oci.image.manifest.v1+json' -H 'Accept: application/vnd.docker.distribution.manifest.v2+json' \
-  "http://$HOST_REG/v2/feed-bridge/manifests/verify" | tr -d '\r' | sed -n 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: //p')
+# The digest verify.sh pushed (as verify.sh reads it).
+bridge_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$HOST_REG/feed-bridge:verify" | sed 's/.*@//')
 [ -n "$bridge_digest" ] || die "feed-bridge digest"
 cat > "$EVID/bridge-values.yaml" <<EOF
 exposure: tls-proxy
@@ -174,14 +195,16 @@ openssl x509 -req -in "$PRIVATE/front.csr" -CA "$EVID/local-ca.crt" -CAkey "$PRI
 
 step "Keycloak with PostgreSQL and the facis-ztd realm"
 umask 077
-[ -f "$PRIVATE/personas.env" ] || printf 'DEMO_OPERATOR_PASSWORD=%s\nDEMO_OBSERVER_PASSWORD=%s\nPG_PASSWORD=%s\nKC_ADMIN_PASSWORD=%s\n' \
-  "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" > "$PRIVATE/personas.env"
+[ -f "$PRIVATE/personas.env" ] || printf 'DEMO_OPERATOR_PASSWORD=%s\nDEMO_OBSERVER_PASSWORD=%s\nBDD_OPERATOR_PASSWORD=%s\nBDD_OBSERVER_PASSWORD=%s\nPG_PASSWORD=%s\nKC_ADMIN_PASSWORD=%s\n' \
+  "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" "$(openssl rand -hex 18)" > "$PRIVATE/personas.env"
 set -a; . "$PRIVATE/personas.env"; set +a
 helm template identity deployment/helm/facis-ztd-keycloak --show-only templates/configmap.yaml \
   --set "keycloak.publicUrl=${issuer%/realms/facis-ztd}" --set "ui.origin=$origin" > "$PRIVATE/rendered.yaml"
 node scripts/verify-keycloak/realm.cjs "$PRIVATE/rendered.yaml" "$PRIVATE/realm.json"
 umask 022
 k create ns $idns --dry-run=client -o yaml | k apply -f - >/dev/null
+# A fresh database each run: Keycloak imports the realm, with this run's passwords, only into an empty one.
+k -n $idns delete deploy postgres keycloak --ignore-not-found --wait >/dev/null
 k -n $idns create secret generic kc --from-literal=pg="$PG_PASSWORD" --from-literal=admin="$KC_ADMIN_PASSWORD" \
   --from-file=facis-ztd.json="$PRIVATE/realm.json" --dry-run=client -o yaml | k apply -f - >/dev/null
 k apply -f - >/dev/null <<EOF
@@ -236,15 +259,25 @@ step "The application ORCE's user directory: the image's /data, then install.mjs
 work=$PRIVATE/orce; rm -rf "$work"; mkdir -p "$work"
 docker pull -q --platform linux/amd64 "$ORCE_APP_IMAGE" >/dev/null
 echo "application ORCE digest: $(docker image inspect --format '{{index .RepoDigests 0}}' "$ORCE_APP_IMAGE")" >> "$EVID/run.txt"
+# The image is linux/amd64 only: the arm64 kind node runs it from the run's registry, by digest, emulated.
+docker tag "$ORCE_APP_IMAGE" "$HOST_REG/xfsc-orce:2.0.13" && docker push -q "$HOST_REG/xfsc-orce:2.0.13" >/dev/null
+orce_ref="$REG/xfsc-orce@$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$HOST_REG/xfsc-orce:2.0.13" | grep "^$HOST_REG/" | sed 's/.*@//')"
+echo "application ORCE as run: $orce_ref" >> "$EVID/run.txt"
 cid=$(docker create --platform linux/amd64 "$ORCE_APP_IMAGE")
 docker cp -q "$cid:/data" "$work/data"; docker rm "$cid" >/dev/null
 # As deployment/docker/orce/Dockerfile: no upstream flows, credentials, sessions, users or runtime key.
 ( cd "$work/data" && rm -rf flows.json .flows.json.backup flows_cred.json .flows_cred.json.backup .config.runtime.json \
     .config.runtime.json.backup .sessions.json .config.users.json .config.users.json.backup filebrowser settings.js )
 jq -n --arg o "$origin" --arg i "$issuer" '{userDir: "/data", flowsFile: "flows.json", origin: $o, issuer: $i}' > "$work/app.json"
-docker run --rm -v "$work/data:/data" -v "$root:/repo:ro" -v "$work/app.json:/cfg/app.json:ro" -w /repo "$NODE_IMAGE" \
+# install.mjs initializes an empty user directory only: install there, then add the runtime's own
+# modules from the image beside it (the runtime owner's part; nothing the installer wrote is replaced).
+mkdir -p "$work/installed"
+docker run --rm -v "$work/installed:/data" -v "$root:/repo:ro" -v "$work/app.json:/cfg/app.json:ro" -w /repo "$NODE_IMAGE" \
   node scripts/application/install.mjs apply /cfg/app.json --initialize --runtime-stopped > "$EVID/install-apply.json" 2> "$EVID/install-apply.stderr" \
   || die "install.mjs apply: $(tail -3 "$EVID/install-apply.stderr")"
+( cd "$work/data" && find . -type f | while read -r f; do [ ! -e "$work/installed/$f" ] || echo "$f"; done ) > "$EVID/install-overlap.txt"
+[ ! -s "$EVID/install-overlap.txt" ] || die "the image's /data has files the installer wrote: $(head -3 "$EVID/install-overlap.txt")"
+cp -a "$work/installed/." "$work/data/"
 build_id=$(node -e 'const s=require("fs").readFileSync(process.argv[1],"utf8");const m=/FLOW_BUILD_ID = .([0-9a-f]{64})/.exec(s);console.log(m?m[1]:"")' flows/demonstrator/identity-on-start.js)
 echo "expected flow build: $build_id" >> "$EVID/run.txt"
 docker exec "$node" rm -rf /var/lib/zt74-orce
@@ -270,6 +303,8 @@ sed 's/"\$2[aby]\$[^"]*"/"<generated hash>"/' "$work/settings.js" > "$EVID/orce-
 
 step "The TLS front and the application ORCE"
 k create ns $app --dry-run=client -o yaml | k apply -f - >/dev/null
+# Fresh pods each run: nginx and the ORCE read this run's certificates and user directory at start.
+k -n $app delete deploy front orce --ignore-not-found --wait >/dev/null
 k -n $app create secret tls front --cert="$PRIVATE/front.crt" --key="$PRIVATE/front.key" --dry-run=client -o yaml | k apply -f - >/dev/null
 k -n $app create configmap local-ca --from-file=ca.crt="$EVID/local-ca.crt" --dry-run=client -o yaml | k apply -f - >/dev/null
 k -n $app create secret generic if01-feed-ca --from-file=ca.crt="$EVID/bridge-ca.crt" --dry-run=client -o yaml | k apply -f - >/dev/null
@@ -329,7 +364,7 @@ spec:
       hostAliases: [{ip: "$front_ip", hostnames: [ui.zt74.test, id.zt74.test]}]
       containers:
         - name: orce
-          image: $ORCE_APP_IMAGE
+          image: $orce_ref
           env:
             - {name: NODE_RED_CREDENTIAL_SECRET, valueFrom: {secretKeyRef: {name: orce-runtime, key: NODE_RED_CREDENTIAL_SECRET}}}
             - {name: NODE_EXTRA_CA_CERTS, value: /etc/zt74/local-ca/ca.crt}
@@ -385,7 +420,7 @@ k -n $m3 wait --for=delete pod -l app.kubernetes.io/name=ztd-policy-evaluator --
 echo "refused $(ask refused "$refused_id") $refused_id" >> "$EVID/requests.txt"
 k -n $m3 scale deploy/ztd-policy-evaluator --replicas=1 >/dev/null
 jq --arg s "$served_id" --arg r "$refused_id" '. + {served_id: $s, refused_id: $r}' "$EVID/runs.json" > "$EVID/runs.tmp" && mv "$EVID/runs.tmp" "$EVID/runs.json"
-forwarded() { k -n $obs logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null > "$EVID/forwarder.log"; k -n $obs exec deploy/otel-entry -- cat /var/lib/ztd-logs/zone-b.jsonl 2>/dev/null | grep -q "$refused_id"; }
+forwarded() { k -n $obs logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null > "$EVID/forwarder.log"; k -n $obs exec entry-reader -- cat /var/lib/ztd-logs/zone-b.jsonl 2>/dev/null | grep -q "$refused_id"; }
 until_true 60 forwarded || echo "the refused request is not in the entry's file yet" >> "$EVID/timeline.txt"
 sleep 10
 
@@ -396,7 +431,7 @@ PARTICIPANT_RUN=$participant_run GUARD_RUN=$guard_run SERVED_ID=$served_id REFUS
 
 step "Records: producer lines, the entry's file, the forwarder, the bridge as the ORCE reads it"
 for p in participant guard policy-evaluator protected-resource; do lines $p; done > "$EVID/producer.jsonl"
-k -n $obs exec deploy/otel-entry -- cat /var/lib/ztd-logs/zone-b.jsonl > "$PRIVATE/zone-b.jsonl"
+k -n $obs exec entry-reader -- cat /var/lib/ztd-logs/zone-b.jsonl > "$PRIVATE/zone-b.jsonl"
 k -n $obs logs deploy/ztd-feed-bridge -c forwarder > "$EVID/forwarder.log" 2>&1 || true
 # The ORCE pod reads the bridge with the same base URL and CA as its flow.
 k -n $app exec deploy/orce -- node -e '
