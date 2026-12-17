@@ -373,6 +373,10 @@ func TestMalformedResponseRejected(t *testing.T) {
 			conn := fakeTLSClient(t, ln.Addr().String(), f.a)
 			sendMsg(t, conn, attestedtls.AtlsHandshakeRequest{Version: atlsVersion, Attest: attestedtls.Attest_Mutual})
 			recvMsg(t, conn) // the server's request
+			// The server's response is read before the malformed message goes out: CMC v0.9.15
+			// writes its refusal while its own response may still be on the way, and the two can
+			// arrive interleaved (N5).
+			recvMsg(t, conn)
 			if err := attestedtls.Write(c.raw(t, conn), conn); err != nil {
 				t.Fatal(err)
 			}
