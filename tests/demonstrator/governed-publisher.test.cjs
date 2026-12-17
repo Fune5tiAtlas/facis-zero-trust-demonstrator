@@ -32,7 +32,7 @@ function fakeGitHub() {
       const c = commits.get(pr.head.sha);
       const m = commit(refs.get(BASE), c.files, 'Merge ' + pr.head.ref);
       refs.set(BASE, m);
-      Object.assign(pr, {state:'closed', merged_at:new Date().toISOString(), merge_commit_sha:m, merged_by:{login:by}});
+      Object.assign(pr, {state:'closed', merged_at:new Date(Date.now() + 1000).toISOString(), merge_commit_sha:m, merged_by:{login:by}});
       return m;
     },
     async request(method, path, body) {
@@ -69,7 +69,7 @@ function fakeGitHub() {
         pulls.push(pr);
         return pr;
       }
-      if (method === 'GET' && (m = p.match(/^\/pulls\/(\d+)\/reviews$/))) return reviews.get(Number(m[1])) || [];
+      if (method === 'GET' && (m = p.match(/^\/pulls\/(\d+)\/reviews(?:\?.*)?$/))) return reviews.get(Number(m[1])) || [];
       throw Error('unexpected ' + method + ' ' + path);
     }
   };

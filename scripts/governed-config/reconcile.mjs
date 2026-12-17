@@ -20,7 +20,7 @@ const r = (m, p, b) => gh(m, `/repos/${REPO}${p}`, b);
 const log = (event, detail) => console.log(JSON.stringify({at:new Date().toISOString(), event, ...detail}));
 const ours = pr => pr.base.ref === BASE && pr.head.ref.startsWith(PREFIX) && pr.head.repo?.full_name === REPO;
 const idOf = pr => pr.head.ref.slice(PREFIX.length);
-const pulls = async state => (await r('GET', `/pulls?state=${state}&base=${BASE}&per_page=100`)).filter(ours);
+const pulls = async state => (await r('GET', `/pulls?state=${state}&base=${BASE}&sort=updated&direction=desc&per_page=100`)).filter(ours);
 const reviewsOf = pr => r('GET', `/pulls/${pr.number}/reviews?per_page=100`);
 // The single mapped file a PR changes, as [kind, target, path], or undefined.
 // Only what this cluster has a consumer for: the guard-b policy (kind.cjs apply()).
@@ -32,10 +32,11 @@ async function mapped(pr) {
 // Never closed and one commit on its baseline; for a merged PR the same, plus the decision at merge.
 async function eligible(pr) {
   const events = await r('GET', `/issues/${pr.number}/events?per_page=100`);
-  if (events.length >= 100 || events.some(e => e.event === 'closed' && (!pr.merged_at || e.created_at < pr.merged_at))) return false;
+  if (events.length >= 100 || events.some(e => e.event === 'reopened' || (e.event === 'closed' && (!pr.merged_at || e.created_at <= pr.merged_at)))) return false;
   const built = await r('GET', `/git/commits/${pr.head.sha}`);
   return built.parents.length === 1 && approved(pr, await reviewsOf(pr));
 }
+const valid = async value => Object.keys(value).sort().join() === 'bundle,revision' && await kind.registry(value.bundle, value.revision) === true;
 async function close(pr, code) {
   await r('POST', `/issues/${pr.number}/comments`, {body:`Closed by the reconciler: ${code}.`});
   await r('PATCH', `/pulls/${pr.number}`, {state:'closed'});
@@ -47,6 +48,8 @@ for (const pr of await pulls('open')) {
   // A closed PR was reported as rejected; reopening it cannot revive the change.
   if (!await eligible(pr)) { await close(pr, 'CFG-REVIEW-REJECTED'); continue; }
   if (!await mapped(pr)) { await close(pr, 'CFG-UNMAPPED-FILES'); continue; }
+  const proposed = await r('GET', `/contents/${FILES['policy-ref']('guard-b')}?ref=${pr.head.sha}`);
+  if (!await valid(JSON.parse(Buffer.from(proposed.content, 'base64').toString('utf8')))) { await close(pr, 'CFG-REGISTRY-INVALID'); continue; }
   const head = (await r('GET', `/git/ref/heads/${BASE}`)).object.sha;
   const commit = await r('GET', `/git/commits/${pr.head.sha}`);
   if (commit.parents.length !== 1 || commit.parents[0].sha !== head) { await close(pr, 'CFG-BASELINE-CHANGED'); continue; }
@@ -68,7 +71,7 @@ if (newest && !await kind.receipts(idOf(newest))) {
   else {
     const f = await r('GET', `/contents/${target[2]}?ref=${pr.merge_commit_sha}`);
     const value = JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'));
-    if (Object.keys(value).sort().join() !== 'bundle,revision' || await kind.registry(value.bundle, value.revision) !== true) {
+    if (!await valid(value)) {
       log('refused-invalid-value', {pr:pr.number});
       process.exit(1);
     }

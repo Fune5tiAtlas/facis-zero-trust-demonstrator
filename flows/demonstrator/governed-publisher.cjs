@@ -28,13 +28,13 @@ function approved(pr, reviews) {
   if (reviews.length >= 100) return false;   // ponytail: one page; fail closed rather than miss a later decision
   const latest = new Map();
   for (const r of reviews) {
-    if (pr.merged_at && !(r.submitted_at && r.submitted_at <= pr.merged_at)) continue;   // the decision at merge time
+    if (pr.merged_at && !(r.submitted_at && r.submitted_at < pr.merged_at)) continue;   // the decision at merge time
     if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) || !r.user?.login || r.user.login === pr.user.login) continue;
     latest.set(r.user.login, r);   // GitHub lists reviews oldest first
   }
   const decisions = [...latest.values()];
   return !decisions.some(r => r.state === 'CHANGES_REQUESTED') && decisions.some(r => r.state === 'APPROVED' &&
-    r.commit_id === pr.head.sha && (!pr.merged_at || (r.submitted_at && r.submitted_at <= pr.merged_at)));
+    r.commit_id === pr.head.sha && (!pr.merged_at || (r.submitted_at && r.submitted_at < pr.merged_at)));
 }
 
 // kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
@@ -120,7 +120,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       const out = {change_id:id, pr_url:pr.html_url};
       if (pr.state === 'open') return {...out, status:'review'};
       if (!pr.merged_at) return {...out, status:'rejected'};
-      if (!approved(pr, await r('GET', `/pulls/${pr.number}/reviews`))) throw Error('CFG-MERGED-WITHOUT-APPROVAL');
+      if (!approved(pr, await r('GET', `/pulls/${pr.number}/reviews?per_page=100`))) throw Error('CFG-MERGED-WITHOUT-APPROVAL');
       const receipt = await receipts(id);
       if (!receipt || receipt.change_id !== id || receipt.revision !== pr.merge_commit_sha) return {...out, status:'merged'};
       return {...out, status:'published', receipt};

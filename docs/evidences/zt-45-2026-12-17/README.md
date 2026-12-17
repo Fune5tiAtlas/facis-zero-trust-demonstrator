@@ -63,7 +63,7 @@ and merger, as GitHub records them.
 The run stopped at the stale-baseline step. The script's out-of-band commit reused a file the
 earlier run had created, and GitHub refused it. The script now writes a new file for each drift
 (`204da172`). The remaining steps resumed from the same journal and config branch, appending to
-the same records. `verdict.txt` holds both parts: 18 checks passed, none failed.
+the same records. `verdict.txt` holds both parts: 18 checks passed, none failed. The first invocation itself exited non-zero at that step.
 
 Read-back comes from the running services: the evaluator's decision for a fixed probe gives
 the revision, and the TSA sidecar's last `bundle activated` record gives the bundle. A receipt
@@ -82,10 +82,11 @@ alone did not reach `verified` in any of the four changes. Each passed through
   the developer machine, so they are not separately controlled credentials.
 - **Interface.** The run called the documented `command(type,data,session)` boundary with fixed
   operator and observer sessions. The ORCE HTTP route, OIDC session and browser were not part
-  of this run. `tests/demonstrator/governed-identity.test.cjs` covers them with a fixture
-  provider.
+  of this run. `tests/demonstrator/governed-identity.test.cjs` exercises the ORCE handler's
+  role, username and CSRF checks with fixture requests and sessions; no browser or live OIDC run.
 - The decision was taken at the guard's IF-05 evaluator, as the guard sends it. The guard's
   token path was not exercised.
+- After this run, small reconciler and approval tightenings followed (review page size, strict merge-time ordering, any reopen refused, value checked before merge); unit tests only, not re-run live.
 - Receipts are ConfigMap entries written by the reconciler under cluster RBAC. They are not
   signed.
 - IONOS publication unverified. FACIS merge and target rollout pending.
