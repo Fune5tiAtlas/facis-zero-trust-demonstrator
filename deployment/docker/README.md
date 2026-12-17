@@ -29,6 +29,12 @@ Until 31 December 2026 that does not hold for `/usr/local/bin/pilot-agent`: the 
 fail it either, and the nine alerts above, all in the same file, are not displayed. Every other file
 of the image stays under the gate.
 
+`atls-gateway/` builds the attested-channel gateway (`cmd/connector-gateway`), the binary at
+`/atls-gateway` under user 65532 as the zone attestation files measure it, with CMC's `nodefaults,grpc`
+tags since CGO is off; `cmcd/` builds CMC's `cmcd` at the version `go.mod` pins, in a scratch module
+whose shared dependencies are raised to the repository's pinned versions, with the
+`nodefaults,grpc,socket,sw` tags ([docs/atls-gateway.md](../../docs/atls-gateway.md)).
+
 `trace-echo/` builds the observability proof's instrumented echo (`tools/trace-echo`), which is never
 part of a zone; it is built, scanned and signed with the others.
 
