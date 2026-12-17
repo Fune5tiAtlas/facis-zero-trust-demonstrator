@@ -254,6 +254,7 @@ the revision the TSA has active:
 |---|---|
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
 | the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
+| the loader can make no template of the policy: it reads `data` in another way, or takes more than 200 KiB, which is what the template can carry of the last confirmed one | nothing is written of it; the loader is not ready, and tries again at the next poll |
 | Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
 | Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the last confirmed policy is written back, the loader is not ready, and that bundle is tried again after five minutes |
 | the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: it writes the last confirmed policy back first, and then tries the new one |
@@ -266,11 +267,11 @@ leaves the cluster as it finds it.
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
 
-Until the loader is ready for the first time, this policy refuses nothing: install it before the
+Until the loader is ready for the first time, do not count on this policy: install it before the
 workloads it is for. The loader's account can create and change its own three objects, by name, and
 nothing else. The last confirmed policy is kept in the cluster under the same protection as the policy
-in force: whoever may change the template may change both while no loader runs. It is only what the loader
-goes back to; what the TSA has active is loaded as the TSA holds it.
+in force: whoever may change the template may change both while no loader runs, and the loader started then
+keeps what it finds until it can load the policy the TSA has active, which it takes as the TSA holds it.
 
 A new policy is written over the one before, in the same template, so in the minute it waits to be confirmed
 a webhook pod may already enforce it: by then it is signed, active in the TSA and accepted as a candidate.

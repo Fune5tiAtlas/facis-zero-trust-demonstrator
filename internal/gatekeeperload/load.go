@@ -56,11 +56,20 @@ func (p *loadable) same(o *loadable) bool {
 // confirmed is what ConfirmedAnnotation holds of a policy.
 type confirmed struct{ Bundle, Revision, Rego string }
 
+// maxConfirmed is what a policy may take in ConfirmedAnnotation: of the 256 KiB the API server allows for all
+// the annotations of an object, with room for the others.
+const maxConfirmed = 200 << 10
+
+// asConfirmed is p as ConfirmedAnnotation holds it.
+func (p *loadable) asConfirmed() string {
+	rego, _ := p.template["spec"].(object)["targets"].([]any)[0].(object)["rego"].(string)
+	raw, _ := json.Marshal(confirmed{p.Bundle, p.Version, rego})
+	return string(raw)
+}
+
 // names writes into p's template which policy was the last one confirmed.
 func (p *loadable) names(last *loadable) {
-	rego, _ := last.template["spec"].(object)["targets"].([]any)[0].(object)["rego"].(string)
-	raw, _ := json.Marshal(confirmed{last.Bundle, last.Version, rego})
-	p.template["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation] = string(raw)
+	p.template["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation] = last.asConfirmed()
 }
 
 type storedSpec struct{ wanted, stored any }
@@ -143,17 +152,20 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	if source.Bundle == l.failed.bundle && time.Since(l.failed.at) < RetryFailedAfter {
 		return nil, fmt.Errorf("revision %s was %s at %s; tried again after %s", source.Version, l.failed.why, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
 	}
+	if l.held == nil {
+		if l.held, err = l.lastConfirmed(ctx, source.Coordinates); err != nil {
+			return nil, fmt.Errorf("the last confirmed policy: %w", err)
+		}
+	}
 	p := &loadable{Source: source}
 	if p.template, err = Template(source); err != nil {
 		return nil, err
 	}
+	if n := len(p.asConfirmed()); n > maxConfirmed {
+		return nil, fmt.Errorf("revision %s is too large to load: %d bytes, of at most %d", source.Version, n, maxConfirmed)
+	}
 	if p.constraint, err = Constraint(source.Coordinates, l.Constraint); err != nil {
 		return nil, err
-	}
-	if l.held == nil {
-		if l.held, err = l.lastConfirmed(ctx, p); err != nil {
-			return nil, fmt.Errorf("the last confirmed policy: %w", err)
-		}
 	}
 	if p.same(l.held) {
 		return p, nil
@@ -177,10 +189,14 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	return p, nil
 }
 
-// lastConfirmed is the policy the template in force names as the last one confirmed, nil when there is
+// lastConfirmed is the policy the policy's template in force names as the last one confirmed, nil when there is
 // none. It is only what to go back to: what the TSA has active is loaded as the TSA holds it.
-func (l *Loader) lastConfirmed(ctx context.Context, p *loadable) (*loadable, error) {
-	now, err := l.API.get(ctx, p.template)
+func (l *Loader) lastConfirmed(ctx context.Context, of tsabundle.Coordinates) (*loadable, error) {
+	kind, err := Kind(of)
+	if err != nil {
+		return nil, err
+	}
+	now, err := l.API.get(ctx, template(tsabundle.Source{Coordinates: of}, kind, ""))
 	if errors.Is(err, errNotFound) {
 		return nil, nil
 	}
@@ -194,11 +210,10 @@ func (l *Loader) lastConfirmed(ctx context.Context, p *loadable) (*loadable, err
 	if json.Unmarshal([]byte(raw), &c) != nil || c.Bundle == "" || c.Rego == "" {
 		return nil, nil
 	}
-	kind, err := Kind(p.Coordinates)
-	if err != nil {
+	last := &loadable{Source: tsabundle.Source{Coordinates: of.At(c.Revision), Bundle: c.Bundle}}
+	if last.constraint, err = Constraint(of, l.Constraint); err != nil {
 		return nil, err
 	}
-	last := &loadable{Source: tsabundle.Source{Coordinates: p.At(c.Revision), Bundle: c.Bundle}, constraint: p.constraint}
 	last.template = template(last.Source, kind, c.Rego)
 	last.names(last)
 	l.Log.Info("last confirmed policy found", "bundle", c.Bundle, "revision", c.Revision)

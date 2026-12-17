@@ -128,7 +128,7 @@ var admissionChecks = []string{
 	"v2: no pod of the TSA, the loader or Gatekeeper was replaced",
 	"other-key: refused before the TSA (ADM-UNSIGNED: ",
 	"tsa-gone: the loader is not ready, and Gatekeeper stays on v2", `tsa-gone: excludedNamespaces ["*"] was taken out again`, "tsa-gone: the TSA back",
-	"stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, and the loader is stopped",
+	"stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, the template names v2 as the last one confirmed, and the loader is stopped",
 	"not-confirmed: the loader started anew found v2 as the last one confirmed, v5 was not confirmed to it either (" + unreported + ")", "not-confirmed: v2 declared again",
 	"refused-by-gatekeeper: revision v4: refused by Gatekeeper: ", "refused-by-gatekeeper: a loader started anew", "refused-by-gatekeeper: both webhook pods replaced",
 	"v1: declared again", "v1: Gatekeeper's policy is the repository's, as the TSA holds it",
@@ -290,6 +290,15 @@ func (o gatekeeperObject) writtenByTheLoader() error {
 	return nil
 }
 
+// names: the template says that the other one's policy was the last Gatekeeper confirmed.
+func (o gatekeeperObject) names(other gatekeeperObject) bool {
+	var last struct{ Bundle, Revision, Rego string }
+	var spec struct{ Targets []struct{ Rego string } }
+	return json.Unmarshal([]byte(o.Metadata.Annotations[gatekeeperload.ConfirmedAnnotation]), &last) == nil && json.Unmarshal(other.Spec, &spec) == nil &&
+		len(spec.Targets) == 1 && last.Rego != "" && last.Rego == spec.Targets[0].Rego &&
+		last.Bundle == other.Metadata.Annotations[gatekeeperload.BundleAnnotation] && last.Revision == other.Metadata.Annotations[gatekeeperload.RevisionAnnotation]
+}
+
 // taken: two webhook pods or more reported the object as it is, each without an error, and of a
 // constraint that they enforce it.
 func (o gatekeeperObject) taken() error {
@@ -331,8 +340,13 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	if count(r.loader, "policy refused", "v4", "refused by Gatekeeper: ") < 2 {
 		return errors.New("Gatekeeper did not refuse v4 to the loader and to the one started after it")
 	}
-	if count(r.loader, "policy not confirmed in force", "v5", unreported) != 1 || count(r.loader, "last confirmed policy found", "v2", "") == 0 {
-		return errors.New("the record does not show a policy that Gatekeeper did not confirm in force")
+	// The loader that gave v5 up had found v2 on the cluster and loaded nothing itself: that line comes right before,
+	// but for what it could not load at a poll.
+	said := slices.DeleteFunc(slices.Clone(r.loader), func(e tsaEvent) bool { return e.Msg == "policy not loaded" })
+	i := slices.IndexFunc(said, func(e tsaEvent) bool { return e.Msg == "policy not confirmed in force" })
+	if count(r.loader, "policy not confirmed in force", "v5", unreported) != 1 || i < 1 || said[i-1].Msg != "last confirmed policy found" ||
+		said[i-1].Revision != "v2" || said[i-1].Bundle != r.bundles["v2"] {
+		return errors.New("the record does not show a policy that Gatekeeper did not confirm in force to a loader started anew")
 	}
 	var loaded []string
 	for _, e := range r.loader {
@@ -382,7 +396,7 @@ func (r *gatekeeperPolicyRecord) otherFacts() error {
 	// v5 was written over v2 and nobody had reported it when the first loader was stopped.
 	v2 := r.templates["v2"]
 	if u := r.unconfirmed; u.Metadata.UID != v2.Metadata.UID || u.Metadata.Generation != v2.Metadata.Generation+1 ||
-		u.Metadata.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v5"] || sameJSON(u.Spec, v2.Spec) || u.taken() == nil {
+		u.Metadata.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v5"] || sameJSON(u.Spec, v2.Spec) || u.taken() == nil || !u.names(v2) {
 		return errors.New("the record does not show a policy in force that Gatekeeper had not confirmed")
 	}
 	// The next one wrote v2, v5 and v2 again: four generations on, the policy is v2's once more.

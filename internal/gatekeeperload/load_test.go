@@ -132,7 +132,17 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if now == nil {
 			now = object{"metadata": object{"uid": "uid", "generation": 0.0}}
 		}
-		c.store(r.URL.Path, merge(now, o), constraint)
+		merged := merge(now, o)
+		annotations, _ := merged["metadata"].(object)["annotations"].(object)
+		size := 0
+		for k, v := range annotations {
+			size += len(k) + len(v.(string))
+		}
+		if size > 256<<10 {
+			refuse(http.StatusUnprocessableEntity, "metadata.annotations: Too long: may not be more than 262144 bytes")
+			return
+		}
+		c.store(r.URL.Path, merged, constraint)
 	case kind == "application/json-patch+json":
 		var ops []struct {
 			Op, Path string
@@ -454,6 +464,13 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 		t.Fatalf("a new loader on a policy never confirmed: %v, loaded %q", err, l.Loaded())
 	}
 	givenBack("after a new loader")
+	// So it does when the TSA has a policy the loader itself can make no template of.
+	r.c.byHand(templatePath, object{"targets": []any{}})
+	r.source = policy(t, "v4", "\nother := data.inventory\n")
+	if err := anew().Sync(ctx); err == nil || !strings.Contains(err.Error(), "data.bundle and data.config") {
+		t.Fatalf("a policy that reads other data: %v", err)
+	}
+	givenBack("with a policy no template can be made of")
 	l = anew()
 	r.source = policy(t, "v2", "")
 	if err := l.Sync(ctx); err != nil || l.Loaded() != "v2" {
@@ -470,6 +487,31 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 	givenBack("with an altered record")
 	if s, _ := r.c.template()["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation].(string); strings.Contains(s, "ADM-OTHER") || !strings.Contains(s, "ADM-PRIVILEGED") {
 		t.Fatal("the altered record was kept")
+	}
+}
+
+// The template carries the last confirmed policy in an annotation, and the API server takes only so much in
+// them: a policy that does not fit is refused before anything is written, and the one in force stays.
+func TestAPolicyTooLargeToKeepIsNotLoaded(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	large := func(revision string) *tsabundle.Source {
+		return policy(t, revision, "\n# "+strings.Repeat("x", 250<<10)+"\n")
+	}
+	r.source = large("v1")
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "too large") || r.Loaded() != "" || r.c.writes != 0 {
+		t.Fatalf("a large first policy: %v, loaded %q, %d writes", err, r.Loaded(), r.c.writes)
+	}
+	r.source = policy(t, "v2", "")
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v2" {
+		t.Fatalf("the next policy: %v, loaded %q", err, r.Loaded())
+	}
+	r.source = large("v3")
+	r.c.byHand(constraintPath, object{"enforcementAction": "dryrun"})
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "too large") || r.Loaded() != "" || revision(r.c.template()) != "v2" {
+		t.Fatalf("a large policy after it: %v, loaded %q, template of %q", err, r.Loaded(), revision(r.c.template()))
+	}
+	if got := r.c.object(constraintPath)["spec"].(object)["enforcementAction"]; got != "deny" {
+		t.Fatalf("the constraint was left at %v", got)
 	}
 }
 

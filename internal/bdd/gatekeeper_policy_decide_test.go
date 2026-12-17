@@ -182,6 +182,16 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 		"no last confirmed policy found": func(r *gatekeeperPolicyRecord) {
 			r.loader = slices.DeleteFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
 		},
+		"the last confirmed policy found by the third loader only": func(r *gatekeeperPolicyRecord) {
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
+			r.loader = slices.Delete(r.loader, i, i+1)
+		},
+		"a template that names no confirmed policy": func(r *gatekeeperPolicyRecord) {
+			delete(r.unconfirmed.Metadata.Annotations, "ztd.facis.io/tsa-confirmed")
+		},
+		"a template that names another confirmed policy": func(r *gatekeeperPolicyRecord) {
+			r.unconfirmed.Metadata.Annotations["ztd.facis.io/tsa-confirmed"] = r.templates["v1"].Metadata.Annotations["ztd.facis.io/tsa-confirmed"]
+		},
 		"the loader stopped before v5 was written": func(r *gatekeeperPolicyRecord) { r.unconfirmed = r.templates["v2"] },
 		"the loader stopped once v5 was reported": func(r *gatekeeperPolicyRecord) {
 			for i := range r.unconfirmed.Status.ByPod {
