@@ -1,6 +1,6 @@
 # A release's images verified with the key its did:web document gives
 
-Run of 2026-12-17, from 01:11:18 to 01:15:30 UTC, from a workstation, with read-only public requests.
+Run of 2026-12-17, from 01:39:24 to 01:44:39 UTC, from a workstation, with read-only public requests.
 The 28 images of release `v0.1.0-rc.5` verify with the public key read from the document that
 `did:web:tspa.facis.cloud:ztd:release-keys` resolves to. No key of this repository was given to the
 run.
@@ -23,9 +23,10 @@ docs/evidences/release-images-did-web-2026-12-17/verify.sh did:web:tspa.facis.cl
   docs/evidences/release-verified-2026-12-11/release-manifest.json.sig <out dir>
 ```
 
-The out dir must be new: the script refuses one that holds an earlier run. The manifest and its
-signature are the copies committed with the record of 11 December. On the day of the run, the
-published release still gave the same SHA-256 for both files.
+The script wants a clean tree and an empty out dir, so that the commit it records is the code that ran
+and no file of another run stands beside its verdict. The manifest and its signature are the copies
+committed with the record of 11 December. Right after the run the published release gave the same
+SHA-256 for both files ([published.txt](published.txt)).
 
 ## What it found
 
@@ -37,11 +38,28 @@ The verdict, whole, is in [`verdict.txt`](verdict.txt):
 | `key` | the document holds one assertion key, EC P-256 ([resolved-key.pub](resolved-key.pub)). `cmd/didweb`, given that key back, writes the same document byte for byte |
 | `manifest` | the manifest's signature verifies under that key. The signed manifest names this DID as its trust anchor and this document's SHA-256 as its `did.json` |
 | `images` | 28 of 28, by digest, pass `cmd/imageverify` with that key ([images.txt](images.txt)) |
-| `control` | 28 of 28 are refused as `ADM-UNSIGNED` with a key made for the run ([control-other-key.txt](control-other-key.txt)) |
+| `control` | each image's signature and the payload it signs, read once: on those same bytes the resolved key is accepted and a key made for the run is refused, 28 of 28 ([signatures.jsonl](signatures.jsonl), [other-key.pub](other-key.pub)) |
+| `control` | `cmd/imageverify`, given that other key, answers `ADM-UNSIGNED` for 28 of 28 ([control-other-key.txt](control-other-key.txt)) |
 
 `cmd/imageverify` runs the admission provider's own code (`internal/cosignverify`). For each image it
 wants a signature by the key, an SBOM and a mock attestation signed by the same key and bound to the
 digest, and a single-platform `linux/amd64` image. The images were read without registry credentials.
+
+The first half of the control is the one that decides. `ADM-UNSIGNED` is also the answer for an image
+whose signature, or the payload it signs, is not in the registry, so on its own the second half would
+not say that the key was the reason. The first half reads each signature once, stops if it or its
+payload is missing, and changes nothing but the key between the two checks, which `openssl` makes. The
+bytes are kept, so both checks can be repeated without the registry:
+
+```bash
+while read -r line; do
+  jq -r .payload <<<"$line" | openssl base64 -d -A >payload
+  jq -r .signature <<<"$line" | openssl base64 -d -A >signature
+  for key in resolved-key.pub other-key.pub; do
+    openssl dgst -sha256 -verify "$key" -signature signature payload
+  done
+done <signatures.jsonl
+```
 
 The key read is the same file, byte for byte, as `docs/contracts/keys/interim-cosign.pub`. The
 comparison was made after the run and is no part of it.
@@ -64,8 +82,11 @@ Right after the run, the script was given three inputs it must not accept
   signature answers for it.
 - **The DID over TRAIN.** The framework's trust list does not name this DID yet, so the DID was given
   to the run by hand; nothing here says that TRAIN vouches for it.
-- **The refusal at pod creation.** The control refuses the images in the same code the admission
-  provider runs, but on a workstation. No cluster was asked.
+- **The other signatures under another key.** The control stops at the image's signature, the first
+  thing `cmd/imageverify` checks. The SBOM's and the mock attestation's were verified with the resolved
+  key and not tried with another.
+- **The refusal at pod creation.** `cmd/imageverify` is the code the admission provider runs, but here
+  it ran on a workstation. No cluster was asked.
 - **How a zone gets its key.** The admission provider reads its key from its own configuration, not
   from this document.
 - **Images that run.** This verifies what was published; which digests run on a zone is read on the
@@ -80,5 +101,7 @@ Right after the run, the script was given three inputs it must not accept
 | `verdict.txt`, `environment.json` | its result lines; the DID, the URL, the release, the commit, the times and the tools |
 | `served.json`, `resolved-key.pub` | the document as received, and the key read from it |
 | `images.txt` | one line per image with the resolved key |
-| `control-other-key.txt` | one line per image with another key |
+| `signatures.jsonl`, `other-key.pub` | one line per image: the signature, the payload it signs and what each key answers; the public half of the key made for the run |
+| `control-other-key.txt` | one line per image with another key, from `cmd/imageverify` |
 | `refusals.txt` | the three inputs refused |
+| `published.txt` | the SHA-256 the published release gives for the manifest, its signature and `did.json` |
