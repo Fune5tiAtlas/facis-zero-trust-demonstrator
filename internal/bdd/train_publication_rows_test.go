@@ -176,7 +176,7 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 			"train-unreachable":          unproven("transport-failure"), "not-published-yet": unproven("not-published"),
 			"read-diverges": unproven("not-published"), "second-question-lost": lost("verified"),
 			neverMade: unproven(another), usedBefore: {says: "has already served a deployment"},
-			ofTheOlder: unproven(ofAnother), ofTheNewer: unproven(ofAnother),
+			ofTheOlder: unproven(ofAnother), ofTheNewer: unproven(ofAnother), ofTheSame: unproven(ofAnother),
 		},
 	}
 }()
@@ -193,17 +193,19 @@ const (
 )
 
 // During an upgrade, the list holding both versions: the new version with the publication made for the one in
-// service, and the version in service with the one made for the new version, which nobody has deployed yet.
+// service, and the version in service with the one made for the new version, which nobody has deployed yet. And
+// the new version built again, the same measurement in another image, with the publication made for the new one.
 const (
 	ofTheOlder = "publication-of-the-older-version"
 	ofTheNewer = "publication-of-the-newer-version"
+	ofTheSame  = "publication-of-the-same-measurement"
 )
 
 // marksMissing: the cluster has no namespace for the marks of used publications yet.
 const marksMissing = "marks-namespace-missing"
 
 // caseOf: the one stage of its form that has the case; the other cases are in both.
-var caseOf = map[string]string{marksMissing: "install", ofTheOlder: "upgrade", ofTheNewer: "upgrade"}
+var caseOf = map[string]string{marksMissing: "install", ofTheOlder: "upgrade", ofTheNewer: "upgrade", ofTheSame: "upgrade"}
 
 // rollback is the stage after the upgrade of the form whose list another writer keeps: the first version again,
 // with a publication of its own.
@@ -225,6 +227,9 @@ var publicationProof = map[string]string{"publish": "published", "verify": "veri
 
 // publicationVersions are the two versions the run deploys: the first installed, the second the upgrade.
 var publicationVersions = map[string]string{"install": "record-1.json", "upgrade": "record-2.json"}
+
+// rebuilt is the second version built again, which the run tries and never deploys.
+const rebuilt = "rebuilt"
 
 // publicationVersion is a version's measurement record: what runs, and its measurement under test.
 type publicationVersion struct {
@@ -250,7 +255,9 @@ func (v publicationVersion) measured() bool {
 
 func readPublicationVersions(dir string) (map[string]publicationVersion, error) {
 	versions := map[string]publicationVersion{}
-	for stage, name := range publicationVersions {
+	records := maps.Clone(publicationVersions)
+	records[rebuilt] = "record-3.json"
+	for stage, name := range records {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err
@@ -271,8 +278,12 @@ func readPublicationVersions(dir string) (map[string]publicationVersion, error) 
 	if a.digest() == b.digest() || a.Measurement.Value == b.Measurement.Value {
 		return nil, fmt.Errorf("%s: the upgrade is to the same image or the same measurement", dir)
 	}
-	if a.Zone != b.Zone || a.Source != b.Source {
-		return nil, fmt.Errorf("%s: the two versions are not of one zone and one commit", dir)
+	c := versions[rebuilt]
+	if c.digest() == a.digest() || c.digest() == b.digest() || c.Measurement != b.Measurement {
+		return nil, fmt.Errorf("%s: the second version built again is not another image of the same measurement", dir)
+	}
+	if a.Zone != b.Zone || a.Source != b.Source || c.Zone != b.Zone || c.Source != b.Source {
+		return nil, fmt.Errorf("%s: the versions are not of one zone and one commit", dir)
 	}
 	return versions, nil
 }
@@ -397,6 +408,9 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 		if a.Stage == "upgrade" && a.Case != ofTheNewer {
 			version, other = other, version
 		}
+		if a.Case == ofTheSame {
+			version, other = r.versions[rebuilt], r.versions["upgrade"]
+		}
 		var err error
 		switch a.Case {
 		case "confirmed":
@@ -416,6 +430,14 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 		}
 		if err != nil {
 			return err
+		}
+		// While one version replaces the other the list holds both, before the attempt and after it.
+		if ofOther := a.Case == ofTheOlder || a.Case == ofTheNewer || a.Case == ofTheSame; ofOther || (a.Case == "confirmed" && a.Stage != "install") {
+			for _, v := range r.versions {
+				if !slices.Contains(a.Train.After, v.Measurement.Value) || (ofOther && !slices.Contains(a.Train.Before, v.Measurement.Value)) {
+					return fmt.Errorf("%s: not both versions in the list with a publication of the other one, or of its own: %v to %v", a.name(), a.Train.Before, a.Train.After)
+				}
+			}
 		}
 		delete(left[at], a.Case)
 		last[a.Form] = a
@@ -521,7 +543,7 @@ func (a publicationAttempt) answered(statuses ...int) bool {
 }
 
 // refusedAsItWas: the attempt to deploy the version was refused for what its case is about, and changed nothing.
-// The other version is the run's second one, whose publication the last two cases are given.
+// The other version is the one whose publication the cases of another version are given.
 func (a publicationAttempt) refusedAsItWas(version, other publicationVersion) error {
 	want, known := publicationRefusals[a.Form][a.Case]
 	got, outcomes := "", []string{}
@@ -579,7 +601,7 @@ func (a publicationAttempt) refusedAsItWas(version, other publicationVersion) er
 	if len(p.Listed) == 1 && slices.Equal(p.Before, p.Listed) {
 		held = p.Listed[0]
 	}
-	if a.Case == ofTheOlder || a.Case == ofTheNewer {
+	if a.Case == ofTheOlder || a.Case == ofTheNewer || a.Case == ofTheSame {
 		// Both versions were in the list, and the one publication there was the other version's, used by nobody.
 		if !slices.Contains(a.Train.Before, version.Measurement.Value) || !slices.Contains(a.Train.Before, other.Measurement.Value) || id == "" || id != a.PublicationGiven ||
 			p.Record != version.published(id) || held != other.published(id) || slices.Contains(a.Used.Before, id) {

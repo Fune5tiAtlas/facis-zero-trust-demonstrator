@@ -21,8 +21,9 @@
 # the writer's never sent. Another gives a deployment the publication an earlier one was deployed on, and is tried
 # again at the end, with the gateway uninstalled and its namespace deleted: what was used stays used. Two more are
 # of an upgrade, when TRAIN holds both versions and one publication: the version in service with the publication
-# made for the new one, and the new one with a publication made for the version in service. The new version then
-# goes in on its own, and the gateway goes back to the first version with a publication of its own. Before any of
+# made for the new one, and the new one with a publication made for the version in service. And the new version
+# built again, another image digest with the same measurement, does not go in on the new version's publication
+# either. The new version then goes in on its own, and the gateway goes back to the first version with a publication of its own. Before any of
 # it the cluster has no namespace for the marks of what was used: the deployment stops until its operator makes it.
 
 gateway_release=ztd-atls-gateway
@@ -288,6 +289,15 @@ old_version_on_the_new_publication() {
   other_version publication-of-the-newer-version "$work/older.json" "$given"
   version 2
 }
+# rebuilt_image_on_the_publication: the new version built again, so the same measurement under another image digest,
+# is given the publication the writer made for the new version ($given).
+rebuilt_image_on_the_publication() {
+  digest_gateway=${digests[3]}
+  zone_file a
+  for_publication "$out/record-3.json" "$work/rebuilt.json" "$(jq -r .publication "$given")"
+  other_version publication-of-the-same-measurement "$work/rebuilt.json" "$given"
+  version 2
+}
 # rolled_back: the first version again, as any deployment: with a publication of its own.
 rolled_back() {
   stage=rollback
@@ -413,10 +423,13 @@ version() {
 }
 
 step "Two versions of the gateway: two image digests, two attested configurations, two measurements"
-docker build -q --platform "$platform" --label ztd.facis.io/proof-version=2 -f deployment/docker/atls-gateway/Dockerfile \
-  -t "$host_reg/atls-gateway:atls-2" . >/dev/null
-docker push -q "$host_reg/atls-gateway:atls-2" >/dev/null
-digests=("" "$digest_gateway" "$(docker image inspect --format '{{json .RepoDigests}}' "$host_reg/atls-gateway:atls-2" | jq -r --arg r "$host_reg/atls-gateway@" '[.[] | select(startswith($r))][0] | sub(".*@"; "")')")
+digests=("" "$digest_gateway")
+for n in 2 3; do   # 3: the second version built again, with another label and so another digest
+  docker build -q --platform "$platform" --label ztd.facis.io/proof-version=$n -f deployment/docker/atls-gateway/Dockerfile \
+    -t "$host_reg/atls-gateway:atls-$n" . >/dev/null
+  docker push -q "$host_reg/atls-gateway:atls-$n" >/dev/null
+  digests+=("$(docker image inspect --format '{{json .RepoDigests}}' "$host_reg/atls-gateway:atls-$n" | jq -r --arg r "$host_reg/atls-gateway@" '[.[] | select(startswith($r))][0] | sub(".*@"; "")')")
+done
 mkdir "$work/config-1" "$work/config-2"
 cp deployment/attestation/zone-a.json "$work/config-1/"
 jq '(.components[] | select(.name == "atls-gateway") | .oci_config.process.env) += ["PROOF_VERSION=2"]' deployment/attestation/zone-a.json >"$work/config-2/zone-a.json"
@@ -426,8 +439,12 @@ for n in 1 2; do
   digest_gateway=${digests[$n]}
   record a "$out/record-$n.json" "" "$work/material-$n"
 done
-if jq -es '.[0].image != .[1].image and .[0].measurement.value != .[1].measurement.value' "$out/record-1.json" "$out/record-2.json" >/dev/null; then
-  pass "the two versions differ in image digest and in measurement ($(jq -r '.measurement.value[:12]' "$out/record-1.json")…, $(jq -r '.measurement.value[:12]' "$out/record-2.json")…)"
+digest_gateway=${digests[3]}
+record a "$out/record-3.json" "" "$work/material-2"
+if jq -es '.[0].image != .[1].image and .[0].measurement.value != .[1].measurement.value
+    and (.[2].image | IN($two[0].image, $two[1].image) | not) and .[2].measurement == .[1].measurement' \
+    --slurpfile two <(cat "$out/record-1.json" "$out/record-2.json") "$out/record-1.json" "$out/record-2.json" "$out/record-3.json" >/dev/null; then
+  pass "the two versions differ in image digest and in measurement ($(jq -r '.measurement.value[:12]' "$out/record-1.json")…, $(jq -r '.measurement.value[:12]' "$out/record-2.json")…), and the second built again in the digest alone"
 else
   fail "the two versions are not two versions"; finish verify-train-publication
 fi
@@ -503,7 +520,7 @@ for form in publish verify; do
     # The same command again, with TRAIN's answer the only difference.
     if [ "$form" = verify ]; then
       writer publish "$given" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"
-      if [ "$stage" = upgrade ]; then old_version_on_the_new_publication; fi
+      if [ "$stage" = upgrade ]; then rebuilt_image_on_the_publication; old_version_on_the_new_publication; fi
     fi
     deployed "$form"
     if [ "$form" = verify ]; then writer prune "$record" || fail "$form, $stage: the writer's prune: $(tail -1 "$out/$form-writer.txt")"; fi

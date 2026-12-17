@@ -264,8 +264,9 @@ func TestPublicationRecordDecider(t *testing.T) {
 		attempts[1].NamespaceUID = "other"
 		return attempts
 	})
-	// An upgrade with both versions in the list: each refused on the publication made for the other.
-	for _, name := range []string{ofTheOlder, ofTheNewer} {
+	// An upgrade with both versions in the list: each refused on the publication made for the other, and the new
+	// one built again on the new one's.
+	for _, name := range []string{ofTheOlder, ofTheNewer, ofTheSame} {
 		say := "with a publication of the other one"
 		only := func(value string) func(*publicationAttempt) {
 			return func(a *publicationAttempt) {
@@ -277,6 +278,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 			do  func(*publicationAttempt)
 		}{
 			"one version in the list":               {say, func(a *publicationAttempt) { a.Train.Before = a.Train.Before[:1] }},
+			"one version in the list after it":      {say, func(a *publicationAttempt) { a.Train.After = a.Train.After[:1] }},
 			"its own publication in the list":       {say, func(a *publicationAttempt) { only(a.Train.Publication.Record)(a) }},
 			"a publication that says no version":    {say, func(a *publicationAttempt) { only(a.PublicationGiven)(a) }},
 			"another publication in the list":       {say, only("other")},
@@ -296,6 +298,13 @@ func TestPublicationRecordDecider(t *testing.T) {
 				return attempts
 			})
 		}
+	}
+	for _, stage := range []string{"upgrade", rollback} {
+		refused(stage+": the version before it gone from the list", "not both versions in the list", func(attempts []publicationAttempt) []publicationAttempt {
+			a := &attempts[at(attempts, "verify", stage, "confirmed")]
+			a.Train.After = []string{*a.Presented.After}
+			return attempts
+		})
 	}
 	refused("the new version deployed on another publication than the one refused to the old", "on the same publication", func(attempts []publicationAttempt) []publicationAttempt {
 		attempts[at(attempts, "verify", "upgrade", ofTheNewer)].renumber("other")
@@ -464,19 +473,22 @@ func TestPublicationRecordDecider(t *testing.T) {
 	}
 	first := committed.versions["install"]
 	for name, m := range map[string][3]string{
-		"a failed check":               {"verdict.txt", "PASS  publish, install, confirmed", "FAIL  publish, install, confirmed"},
-		"an attempt without a verdict": {"verdict.txt", "PASS  publish, install, confirmed", "PASS  publish, install, something"},
-		"a dirty tree":                 {"environment.json", `"dirty": false`, `"dirty": true`},
-		"another proof":                {"environment.json", `"verify-train-publication"`, `"verify-atls-gateway"`},
-		"another commit":               {"environment.json", first.Source.Commit, zeros[:40]},
-		"another gateway image":        {"environment.json", first.digest(), "sha256:" + zeros},
-		"a broken line":                {"publication.jsonl", `{"form":"verify"`, `{"form":"verify`},
-		"no image":                     {"record-2.json", `"image"`, `"picture"`},
-		"another component":            {"record-1.json", `"component": "atls-gateway"`, `"component": "connector"`},
-		"another zone's identity":      {"record-1.json", "spiffe://zone-a/gateway", "spiffe://zone-b/gateway"},
-		"another configuration":        {"record-1.json", first.Measurement.ConfigSha256, zeros},
-		"a value that is not measured": {"record-2.json", committed.versions["upgrade"].Measurement.Value, zeros},
-		"one image for both versions":  {"record-2.json", committed.versions["upgrade"].Image, first.Image},
+		"a failed check":                {"verdict.txt", "PASS  publish, install, confirmed", "FAIL  publish, install, confirmed"},
+		"an attempt without a verdict":  {"verdict.txt", "PASS  publish, install, confirmed", "PASS  publish, install, something"},
+		"a dirty tree":                  {"environment.json", `"dirty": false`, `"dirty": true`},
+		"another proof":                 {"environment.json", `"verify-train-publication"`, `"verify-atls-gateway"`},
+		"another commit":                {"environment.json", first.Source.Commit, zeros[:40]},
+		"another gateway image":         {"environment.json", first.digest(), "sha256:" + zeros},
+		"a broken line":                 {"publication.jsonl", `{"form":"verify"`, `{"form":"verify`},
+		"no image":                      {"record-2.json", `"image"`, `"picture"`},
+		"another component":             {"record-1.json", `"component": "atls-gateway"`, `"component": "connector"`},
+		"another zone's identity":       {"record-1.json", "spiffe://zone-a/gateway", "spiffe://zone-b/gateway"},
+		"another configuration":         {"record-1.json", first.Measurement.ConfigSha256, zeros},
+		"a value that is not measured":  {"record-2.json", committed.versions["upgrade"].Measurement.Value, zeros},
+		"one image for both versions":   {"record-2.json", committed.versions["upgrade"].Image, first.Image},
+		"one image built once":          {"record-3.json", committed.versions[rebuilt].Image, committed.versions["upgrade"].Image},
+		"an image of another zone":      {"record-3.json", `"zone": "zone-a"`, `"zone": "zone-b"`},
+		"a rebuilt image's measurement": {"record-3.json", committed.versions[rebuilt].Measurement.RootfsSha256, zeros},
 		"one image under two names": {"record-2.json", committed.versions["upgrade"].Image,
 			"registry.test/other@" + first.digest()},
 		"a list nobody read behind the stale answer": {"verdict.txt", "verify, upgrade, read-diverges: the write was stored", "verify, upgrade, read-diverges: the write"},
