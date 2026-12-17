@@ -336,9 +336,6 @@ func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[str
 	if err := podsOf(a.Attester.Before, "", "cmcd", "estserver"); err != nil {
 		return fmt.Errorf("%s: before the upgrade, the attester: %w", a.name(), err)
 	}
-	if *a.Presented.Before != versions["install"].Measurement.Value {
-		return fmt.Errorf("%s: the gateway in service does not present its own version's measurement before the upgrade", a.name())
-	}
 	return nil
 }
 
