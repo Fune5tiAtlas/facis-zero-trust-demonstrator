@@ -163,7 +163,8 @@ holds the running version's measurement alone.
   digest does not deploy on the publication of the first is shown against a stub cluster
   (`scripts/lifecycle_test.sh`) and by the publisher's own test (`scripts/train-publish/publish_test.sh`).
 - **A publication written in another form, or twice.** An entry that holds the id with anything else than one image digest
-  and one measurement, or the right value twice, is refused too; shown by the same two tests.
+  and one measurement is refused too, shown by the same two tests; so is the right value twice, shown by the
+  publisher's own.
 - **The same publication on another cluster.** The mark is on the cluster of the deployment, and another one does
   not see it. Nor is it tried here that someone deletes the mark, or the namespace `ztd-publications` with every mark
   in it, which makes a used publication usable again ([one publication, one deployment](../../train-publish.md#one-publication-one-deployment)).
