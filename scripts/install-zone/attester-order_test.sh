@@ -57,11 +57,12 @@ done
 case "${words[0]:-} ${words[1]:-}" in
   "version "*) exit 0 ;;
   "config view") echo "apiVersion: v1"; exit 0 ;;
-  "get namespace") [ "${format:-}" != name ] || echo "namespace/${words[2]}"; exit 0 ;;
+  "get namespace") [ "${STUB_NO_NAMESPACE:-}" != "${words[2]}" ] || { echo "Error from server (NotFound): namespaces \"${words[2]}\" not found" >&2; exit 1; }
+    [ "${format:-}" != name ] || echo "namespace/${words[2]}"; exit 0 ;;
   "create ") # the publication the deployment uses: made once
     object=$(cat); name=$(jq -r .metadata.name <<<"$object")
     [ ! -e "$STATE/configmap-$name" ] || { echo "Error from server (AlreadyExists): error when creating \"STDIN\": configmaps \"$name\" already exists" >&2; exit 1; }
-    echo "$object" >"$STATE/configmap-$name"; echo "kubectl create configmap $name" >>"$STATE/writes" ;;
+    echo "$object" >"$STATE/configmap-$name"; echo "kubectl create configmap $(jq -r .metadata.namespace <<<"$object")/$name" >>"$STATE/writes" ;;
   "create "*|"label "*|"annotate "*)
     [[ " ${args[*]} " == *" --dry-run=client "* || " ${args[*]} " == *" --local "* ]] || { echo "kubectl ${words[*]}" >>"$STATE/writes"; exit 0; }
     [ "${args[0]}" != --context ] || args=("${args[@]:2}")
@@ -217,10 +218,15 @@ train; zone well
 run
 check "every step going well: the run ends well" test "$rc" = 0
 check "the order: the publication marked as used, the material and the attester after the gateway's dry-run, before the gateway, each once" \
-  test "$(tr '\n' ' ' <"$STATE/writes")" = "kubectl create configmap ztd-publication-$publication apply configmap-$metadata apply secret-$secret upgrade ztd-estserver upgrade ztd-cmcd upgrade ztd-atls-gateway "
+  test "$(tr '\n' ' ' <"$STATE/writes")" = "kubectl create configmap ztd-publications/ztd-publication-$publication apply configmap-$metadata apply secret-$secret upgrade ztd-estserver upgrade ztd-cmcd upgrade ztd-atls-gateway "
 check "TRAIN was asked twice" test "$(wc -l <"$STATE/asks" | tr -d ' ')" = 2
 check "the attester is on the new material, and the run's output says it" bash -c "! cmp -s '$STATE/before' '$STATE/after' && grep -q '^attestation-material: zone-b -> ' '$work/out'"
 check "and nothing was put back" bash -c "! grep -q 'putting the attester back' '$work/out'"
+
+train; zone unmarked
+STUB_NO_NAMESPACE=ztd-publications run
+check "no namespace for the marks of used publications: refused before the first release, with the command that makes it, and not made here" \
+  bash -c "[ $rc != 0 ] && grep -q 'kubectl create namespace ztd-publications).*the run stopped before its first release' '$work/out' && ! grep -q '^TRAIN ' '$work/out' && [ ! -e '$STATE/writes' ]"
 
 train; zone later
 STUB_FAIL=ztd-atls-gateway run

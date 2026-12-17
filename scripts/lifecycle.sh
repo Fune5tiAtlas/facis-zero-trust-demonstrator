@@ -31,13 +31,15 @@
 # LIFECYCLE_VERIFY_RECORD=<measurement record> is the other form, for a framework whose list one
 # writer keeps (scripts/train-writer): the deploy writes nothing and proves that the record's
 # measurement is already published (TSPA_URL and TSPA_FRAMEWORK only, no token), by the publication made for
-# this deployment: the record names it (publication, a UUID) and the entry must hold it. The measurement
-# left there by an earlier publication does not count.
+# this deployment: the record names it (publication, a UUID) and the entry must hold it, with the image and the
+# measurement it was made for. The measurement left there by an earlier publication does not count, nor does
+# the publication of the other version during an upgrade, while the entry holds both.
 # A publication serves one deployment in the whole cluster, in either form: before anything is written, deploy
-# marks its id as used, a ConfigMap ztd-publication-<id> in the namespace `default`, created once or not at all.
-# The API server never deletes that namespace, so removing the release, or its namespace, does not take the mark
-# away. The caller's identity needs get and create on ConfigMaps there. A record whose publication is marked
-# is refused, by prove too.
+# marks its id as used, a ConfigMap ztd-publication-<id> in the namespace ztd-publications, created once or not
+# at all. That namespace is the cluster operator's, made once before the first deployment, and belongs to no
+# release, so removing one, or its namespace, does not take the mark away; without it a deployment with a record
+# is refused, since the marks may have gone with it. The caller's identity needs get on it, and get and create
+# on the ConfigMaps in it. A record whose publication is marked is refused, by prove too.
 # A deployment that fails after that mark has used its publication: in the second form the next attempt needs
 # a record with a new id, published by the writer.
 # LIFECYCLE_BEFORE_DEPLOY=<executable> is run once, after the publication is proven and the server
@@ -74,7 +76,7 @@ verify_record="${LIFECYCLE_VERIFY_RECORD:-}"
 before_deploy="${LIFECYCLE_BEFORE_DEPLOY:-}"
 record="${publish_record:-$verify_record}"
 publisher="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/train-publish/publish.sh"
-marks_namespace=default   # where a publication is marked as used
+marks_namespace=ztd-publications   # where a publication is marked as used
 marked=""   # the id of this deployment's publication, once it is marked as used
 publication='{}'   # the publisher's evidence line per step, carried in the result
 
@@ -326,6 +328,12 @@ fi
 # The record is this script's environment, not a field of the command, so no failure here names a
 # field: the node would ask the caller to correct one it never sent.
 if [ -n "$record" ]; then
+  # Never made here: one that is missing may have been deleted, and every mark with it, so a person decides.
+  if ! kubectl get namespace "$marks_namespace" -o name >/dev/null 2>"$work/marks.err"; then
+    ! grep -qi notfound "$work/marks.err" \
+      || fail publishRefused "the namespace $marks_namespace, where each publication a deployment uses is marked, does not exist: the cluster's operator creates it once, before the first deployment (kubectl create namespace $marks_namespace); if it was there before, the marks are gone with it and publications already used would pass again (docs/train-publish.md); nothing was created"
+    fail publishRefused "the namespace $marks_namespace, where each publication a deployment uses is marked, could not be read: $(mask <"$work/marks.err" | tail -1); nothing was created"
+  fi
   if [ "$train_step" = verify ]; then
     [[ "$publication_id" =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ ]] \
       || fail publishRefused "the measurement record names no publication made for this deployment (publication, a UUID; attestation-provision record writes a new one): that its measurement is in TRAIN would not say that anyone published it for this deployment; nothing was created"
@@ -344,6 +352,9 @@ if [ -n "$record" ]; then
        fail publishRefused "the publication step refused its record (${publish_record:-$verify_record}) or configuration ($(mask <"$work/$train_step.err" | tail -1)); nothing was created" ;;
     *) event "$train_step" failed
        fail publishNotProven "the reference measurement was not proven published in TRAIN (outcome: $(jq -r --arg s "$train_step" '.[$s].outcome // "none"' <<<"$publication"))$(jq -r '
+         (.verify | select(.outcome == "publication-of-another-version") | .publication
+          | (.record | split(";")) as [$id] | first(.listed[] | select(startswith($id + ";"))) as $its
+          | "; the publication \($id) was made for \($its[$id | length + 1:]), and this deployment is of \(.record[$id | length + 1:])") //
          if (.publish.tspa.status // 0) / 100 | floor == 2 then "; its server accepted the write, so the entry may hold the new measurement" else "" end' <<<"$publication"); nothing was created" ;;
   esac
 fi
@@ -363,7 +374,7 @@ fi
 if [ -n "$record" ]; then
   if ! jq --arg id "$publication_id" --arg in "$marks_namespace" --arg release "$release" --arg namespace "$namespace" '
       {apiVersion: "v1", kind: "ConfigMap", metadata: {name: "ztd-publication-\($id)", namespace: $in, labels: {"ztd.facis.io/used-publication": "true"}},
-       data: {release: $release, namespace: $namespace, measurement: .measurement.value}}' "$record" \
+       data: {release: $release, namespace: $namespace, image: .image, measurement: .measurement.value}}' "$record" \
       | kubectl create --namespace "$marks_namespace" -f - >/dev/null 2>"$work/marks.err"; then
     ! grep -qi 'already exists\|AlreadyExists' "$work/marks.err" || publication_used
     fail publishRefused "the publication $publication_id could not be marked as used by this deployment: $(mask <"$work/marks.err" | tail -1); nothing was created$(train_note)"

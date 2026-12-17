@@ -12,9 +12,10 @@
 # without one, not with another image's, zone's or configuration's, not when the write is refused or
 # ignored, not when the list read back is not the one written, and, with another writer's publication
 # named instead (LIFECYCLE_VERIFY_RECORD), not before that publication is there, whatever an earlier one of the
-# same measurement left, and not on one that has already served a deployment; prove runs the same gate
-# and the same publication and never helm's upgrade; no secret reaches stdout or stderr. Needs bash 5, curl, jq, python3 and
-# sha256sum; no cluster, no network beyond localhost.
+# same measurement left, not on one made for another version of it, not on one that has already served a
+# deployment, and not where the namespace of the used publications is missing; prove runs the same gate and the
+# same publication and never helm's upgrade; no secret reaches stdout or stderr. Needs bash 5, curl, jq, python3
+# and sha256sum; no cluster, no network beyond localhost.
 #
 #   scripts/lifecycle_test.sh
 set -euo pipefail
@@ -34,6 +35,7 @@ cat > "$work/bin/kubectl" <<'STUB'
 echo "kubectl $*" >> "$STUB_CALLS"
 case "$*" in
   "get namespace kube-system -o jsonpath="*) echo stub-cluster-uid ;;
+  "get namespace ztd-publications -o name") [ -z "${STUB_MARKS_NAMESPACE:-}" ] || { echo "Error from server ($STUB_MARKS_NAMESPACE): namespaces \"ztd-publications\"" >&2; exit 1; }; echo "namespace/$3" ;;
   "get namespace "*" -o name") echo "namespace/$3" ;;
   "get secret endpoint-tls --namespace "*) [ -s "${STUB_CERT:-}" ] || { echo "Error from server (NotFound): secrets \"endpoint-tls\" not found" >&2; exit 1; }; base64 < "$STUB_CERT" ;;
   # The publications already used: a directory each under their namespace's, made once or not at all as the API server does.
@@ -332,6 +334,18 @@ check "the write never stored: the outcome and the status say so" eq "$(field dr
 list_before=$(entry_now)
 attested unread LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_DOWN=1
 kept "whether the publication was used cannot be read" unread publishRefused
+# The namespace of the marks is the operator's: missing, it is asked for, never made here, in either form.
+for form in VERIFY PUBLISH; do
+  attested "nomarks-$form" "LIFECYCLE_${form}_RECORD=$work/a1-1.json" STUB_MARKS_NAMESPACE=NotFound
+  kept "no namespace for the marks ($form)" "nomarks-$form" publishRefused
+  check "no namespace for the marks ($form): said with the command that makes it and what its loss means, TRAIN not asked, nothing created" eq \
+    "$(field "nomarks-$form" .error.message | grep -c 'create namespace ztd-publications); if it was there before, the marks are gone with it')" 1 \
+    "$(field "nomarks-$form" '.publication // {} | length')" 0 "$(grep -c '^kubectl create' "$work/nomarks-$form.calls")" 0
+done
+attested marksunread LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_NAMESPACE=Forbidden
+kept "a namespace of the marks that cannot be read" marksunread publishRefused
+run plainchart STUB_MARKS_NAMESPACE=NotFound
+check "a chart without a record needs no such namespace" eq "$rc" 0 "$(upgrades plainchart)" 2
 before=$(writes)
 attested proven LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" LIFECYCLE_BEFORE_DEPLOY="$work/before" OIDC_TOKEN_URL='' OIDC_CLIENT_ID='' OIDC_CLIENT_SECRET=''
 check "another writer's publication, there: deployed, with no token" eq "$rc" 0 "$(upgrades proven)" 2 "$(field proven .publication.verify.outcome)" verified
@@ -345,8 +359,8 @@ kept "the same publication for another deployment" reused publishRefused
 check "the same publication again: said, with the deployment that used it, and TRAIN was not asked" eq "$(field reused .error.message | grep -c "$(id_of 1).*already served a deployment (release $LIFECYCLE_RELEASE, namespace $LIFECYCLE_NAMESPACE).*new publication")" 1 "$(field reused '.publication // {} | length')" 0
 ACTION=prove attested reusedproof LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
 kept "the same, by prove" reusedproof publishRefused
-check "the mark names the release, its namespace and the measurement, in a namespace the API server never deletes" \
-  eq "$(jq -r '[.data.release, .data.namespace, .data.measurement] | join(" ")' "$STUB_MARKS/default/ztd-publication-$(id_of 1)/object")" "$LIFECYCLE_RELEASE $LIFECYCLE_NAMESPACE $va"
+check "the mark names the release, its namespace, the image and the measurement, in the namespace of the marks" \
+  eq "$(jq -r '[.data.release, .data.namespace, .data.image, .data.measurement] | join(" ")' "$STUB_MARKS/ztd-publications/ztd-publication-$(id_of 1)/object")" "$LIFECYCLE_RELEASE $LIFECYCLE_NAMESPACE $image $va"
 attested elsewhere LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" LIFECYCLE_NAMESPACE=another
 kept "the same publication for a release in another namespace" elsewhere publishRefused
 ACTION=uninstall run gone
@@ -364,7 +378,40 @@ attested retried LIFECYCLE_VERIFY_RECORD="$work/a1-2.json"
 kept "its retry with the same record" retried publishRefused
 attested ownid LIFECYCLE_PUBLISH_RECORD="$work/a1-2.json"
 check "a deployment that publishes does it under an id of its own, not the record's, and uses it" eq "$rc" 0 "$(field ownid .publication.publish.publication.record | grep -vc "$(id_of 2)")" 1 \
-  "$(field ownid '.publication.publish.publication | .listed == [.record]')" true "$(marked)" "$((marks_before + 1))" "$(find "$STUB_MARKS/default" -name "ztd-publication-$(field ownid .publication.publish.publication.record)" | wc -l | tr -d ' ')" 1
+  "$(field ownid '.publication.publish.publication | .listed == [.record]')" true "$(marked)" "$((marks_before + 1))" "$(find "$STUB_MARKS/ztd-publications" -name "ztd-publication-$(field ownid '.publication.publish.publication.record | split(";")[0]')" | wc -l | tr -d ' ')" 1
+# An upgrade, the new version published by the writer and not deployed yet: TRAIN holds both versions, and the
+# publication is the new one's. The version in service does not deploy again on it, nor the new one on an older.
+image2="registry/b/connector@sha256:$(hex image2)" config2='{"process":{"args":["/connector"],"env":["A=2"]},"ociVersion":"1.2.0"}'
+rendered "$work/render2.yaml" b "$config2" "$image2"; rendered "$work/render3.yaml" b "$config" "$image2"
+measured "$work/b.json" "$config2"; jq --arg i "$image2" '.image = $i' "$work/b.json" > "$work/b1.json"
+jq --arg i "$image2" '.image = $i' "$work/a1.json" > "$work/c1.json"   # the first version's configuration in the new image
+for_id "$work/b1.json" 4 > "$work/b1-4.json"; for_id "$work/a1.json" 4 > "$work/a1-4.json"; for_id "$work/a1.json" 5 > "$work/a1-5.json"
+for_id "$work/b1.json" 5 > "$work/b1-5.json"; for_id "$work/c1.json" 5 > "$work/c1-5.json"
+version_of() { jq -r '"image-digest=\(.image | sub("^[^@]*@"; ""));TEEM-sha256=\(.measurement.value)"' "$1"; }
+writer() { "$here/train-publish/publish.sh" "$@" --out "$work/writer" >/dev/null 2>&1; }
+other_version() {  # other_version <what> <run> <the record the id was published for> <the record given>
+  kept "$1" "$2" publishNotProven
+  check "$1: the outcome and the message say which version that publication is for" \
+    eq "$(field "$2" .publication.verify.outcome)" publication-of-another-version \
+    "$(field "$2" .error.message | grep -cF "was made for $(version_of "$3"), and this deployment is of $(version_of "$4")")" 1
+}
+writer prune --record "$work/a1.json"; writer publish --record "$work/b1-4.json"
+check "the upgrade's entry: two measurements, the new version's publication" eq "$(teems | jq length)" 2 "$(entry_now | grep -c "$(id_of 4)")" 1
+list_before=$(entry_now) marks_before=$(marked)
+attested older LIFECYCLE_VERIFY_RECORD="$work/a1-4.json"
+other_version "the version in service with the publication made for the new one" older "$work/b1.json" "$work/a1.json"
+ACTION=prove attested olderproof LIFECYCLE_VERIFY_RECORD="$work/a1-4.json"
+other_version "the same, by prove" olderproof "$work/b1.json" "$work/a1.json"
+attested newer LIFECYCLE_VERIFY_RECORD="$work/b1-4.json" STUB_RENDER="$work/render2.yaml"
+check "the new version then deploys on that publication, which nothing had used" eq "$rc" 0 "$(upgrades newer)" 2 "$(marked)" "$((marks_before + 1))"
+writer publish --record "$work/a1-5.json"
+list_before=$(entry_now) marks_before=$(marked)
+attested newerback LIFECYCLE_VERIFY_RECORD="$work/b1-5.json" STUB_RENDER="$work/render2.yaml"
+other_version "the new version with the publication made for the older one" newerback "$work/a1.json" "$work/b1.json"
+attested sameteem LIFECYCLE_VERIFY_RECORD="$work/c1-5.json" STUB_RENDER="$work/render3.yaml"
+other_version "another image of the same measurement" sameteem "$work/a1.json" "$work/c1.json"
+attested rollback LIFECYCLE_VERIFY_RECORD="$work/a1-5.json"
+check "back to the older version, with a publication of its own: deployed" eq "$rc" 0 "$(upgrades rollback)" 2 "$(marked)" "$((marks_before + 1))"
 run restore LIFECYCLE_PUBLISH_RECORD="$work/r2.json"; check "the entry back to the second record's value" eq "$rc" 0 "$(teems)" "[\"$v2\"]"
 
 echo "## the publisher missing beside the script (an installation without scripts/train-publish/)"
