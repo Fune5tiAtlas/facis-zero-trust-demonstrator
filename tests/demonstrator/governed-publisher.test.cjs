@@ -98,8 +98,8 @@ async function flowOf(s) {
 }
 const zone = z => ({kind:'trust-zone', target:z, payload:{zone:z}});
 const pr = (s, r) => s.gh.pulls.find(p => p.head.ref === PREFIX + r.data.change.change_id);
-const approve = (s, p, login = 'lfortes-dev') =>
-  s.gh.reviews.set(p.number, [...(s.gh.reviews.get(p.number) || []), {state:'APPROVED', commit_id:p.head.sha, user:{login}}]);
+const approve = (s, p, login = 'lfortes-dev', state = 'APPROVED') =>
+  s.gh.reviews.set(p.number, [...(s.gh.reviews.get(p.number) || []), {state, commit_id:p.head.sha, user:{login}, submitted_at:new Date().toISOString()}]);
 // What the reconciler does after an approved merge: apply, then write the receipt.
 function deploy(s, r, effect) {
   const p = pr(s, r);
@@ -126,11 +126,13 @@ test('zone change: PR open and merged cannot verify; approved, deployed and obse
   assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[ZONE_FILE]), {zone:'zone-b', ...ident});
   assert.equal((await status(f, sub)).data.progress, 'review');
   // Desired value written to the PR and echoed nowhere else: still not verified.
-  s.gh.merge(p);   // merged without an approval by another identity
-  assert.equal((await status(f, sub)).data.progress, 'unavailable');
   approve(s, p, 'Fune5tiAtlas');   // the author's own approval does not count
-  assert.equal((await status(f, sub)).data.progress, 'unavailable');
   approve(s, p);
+  approve(s, p, 'rgomes-ui', 'CHANGES_REQUESTED');   // an outstanding change request blocks
+  assert.equal(approved(p, s.gh.reviews.get(p.number)), false);
+  approve(s, p, 'rgomes-ui');
+  assert.equal(approved(p, s.gh.reviews.get(p.number)), true);
+  s.gh.merge(p);
   assert.equal((await status(f, sub)).data.progress, 'merged');
   s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha, ...ident});
   // Receipt present but the running consumer still answers zone-a.
@@ -147,7 +149,7 @@ test('zone change: PR open and merged cannot verify; approved, deployed and obse
   const rp = pr(s, rev);
   assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[ZONE_FILE]), {zone:'zone-a', ...ident});
   assert.equal(s.gh.commits.get(rp.head.sha).parents[0].sha, p.merge_commit_sha);
-  s.gh.merge(rp); approve(s, rp, 'rgomes-ui');
+  approve(s, rp, 'rgomes-ui'); s.gh.merge(rp);
   deploy(s, rev, () => { s.running.zone = 'zone-a'; });
   assert.equal((await status(f, rev)).data.progress, 'rolled-back');
 });
@@ -164,7 +166,7 @@ test('policy change: an unknown revision is refused before any PR; a known one t
   assert.equal(sub.data.progress, 'review');
   const p = pr(s, sub);
   assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[POLICY_FILE]), v2);
-  s.gh.merge(p); approve(s, p);
+  approve(s, p); s.gh.merge(p);
   deploy(s, sub, () => { s.running.policy = {...v2}; });
   assert.equal((await status(f, sub)).data.progress, 'verified');
 });
@@ -202,7 +204,7 @@ test('a revert after the config branch drifted is refused with CFG-BASELINE-CHAN
   const s = setup(), f = await flowOf(s);
   const sub = await f.command('config-submit', zone('zone-b'), operator);
   const p = pr(s, sub);
-  s.gh.merge(p); approve(s, p);
+  approve(s, p); s.gh.merge(p);
   deploy(s, sub, () => { s.running.zone = 'zone-b'; });
   assert.equal((await status(f, sub)).data.progress, 'verified');
   // Someone changes the config branch outside the workflow.
@@ -218,10 +220,33 @@ test('a read-back naming another TRAIN entry never verifies', async () => {
   const s = setup(), f = await flowOf(s);
   const sub = await f.command('config-submit', zone('zone-b'), operator);
   const p = pr(s, sub);
-  s.gh.merge(p); approve(s, p);
+  approve(s, p); s.gh.merge(p);
   deploy(s, sub, () => { s.running.zone = 'zone-b'; });
   s.publisher.readBack = async c => ({effective:c, framework:ident.framework, uuid:crypto.randomUUID()});
   assert.equal((await status(f, sub)).data.progress, 'read-back-mismatch');
+});
+
+test('a merge without a prior approval never publishes, even if approved afterwards', async () => {
+  const s = setup(), f = await flowOf(s);
+  const sub = await f.command('config-submit', zone('zone-b'), operator);
+  const p = pr(s, sub);
+  s.gh.merge(p);
+  s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha, ...ident});
+  s.running.zone = 'zone-b';
+  assert.equal((await status(f, sub)).data.progress, 'unavailable');
+  s.gh.reviews.set(p.number, [{state:'APPROVED', commit_id:p.head.sha, user:{login:'lfortes-dev'}, submitted_at:'2999-01-01T00:00:00Z'}]);
+  assert.equal((await status(f, sub)).data.progress, 'unavailable');
+});
+
+test('no PR when the running state differs from the declared baseline or the kind has no consumer', async () => {
+  const s = setup(), f = await flowOf(s);
+  s.running.zone = 'zone-b';
+  assert.equal((await f.command('config-submit', zone('zone-b'), operator)).status, 503);
+  s.running.zone = 'zone-a';
+  const only = createGovernedPublisher({...s.publisher, request:s.gh.request, base:BASE, kinds:['policy-ref'],
+    registry:async () => true, observe:async () => ({payload:{zone:'zone-a'}, ...ident}), receipts:async () => undefined});
+  await assert.rejects(only.validate({kind:'trust-zone', target:'zone-b', payload:{zone:'zone-b'}}), /CFG-UNSUPPORTED-KIND/);
+  assert.equal(s.gh.pulls.length, 0);
 });
 
 test('a closed unmerged PR is a rejection; approvals count only on the merged head', () => {

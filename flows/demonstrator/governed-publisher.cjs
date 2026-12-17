@@ -21,18 +21,27 @@ function githubRequest(token, api = 'https://api.github.com') {
   };
 }
 
-// An approval counts only from someone other than the PR author, on the merged head commit.
+// The effective decision of each reviewer other than the author is their latest approval or
+// change request. It counts when at least one approves the head commit, nobody's latest decision
+// requests changes, and, for a merged PR, the approval was given before the merge.
 function approved(pr, reviews) {
-  return reviews.some(r => r.state === 'APPROVED' && r.commit_id === pr.head.sha &&
-    r.user?.login && r.user.login !== pr.user.login);
+  const latest = new Map();
+  for (const r of reviews) {
+    if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) || !r.user?.login || r.user.login === pr.user.login) continue;
+    latest.set(r.user.login, r);   // GitHub lists reviews oldest first
+  }
+  const decisions = [...latest.values()];
+  return !decisions.some(r => r.state === 'CHANGES_REQUESTED') && decisions.some(r => r.state === 'APPROVED' &&
+    r.commit_id === pr.head.sha && (!pr.merged_at || (r.submitted_at && r.submitted_at <= pr.merged_at)));
 }
 
-function createGovernedPublisher({request, repo = REPO, base, registry, observe, receipts, journal}) {
-  if (repo !== REPO || typeof base !== 'string' || !base.startsWith('config/') ||
+// kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
+function createGovernedPublisher({request, repo = REPO, base, registry, observe, receipts, journal, kinds = Object.keys(FILES)}) {
+  if (repo !== REPO || typeof base !== 'string' || !/^config\/[a-z0-9-]+$/.test(base) ||
       [request, registry, observe, receipts].some(f => typeof f !== 'function')) throw Error('CFG-PUBLISHER-CONFIG');
   const owner = repo.split('/')[0];
   const r = (method, path, body) => request(method, `/repos/${repo}${path}`, body);
-  const path = change => FILES[change.kind]?.(change.target) ?? (() => { throw Error('CFG-UNSUPPORTED-KIND'); })();
+  const path = change => (kinds.includes(change.kind) && FILES[change.kind]?.(change.target)) || (() => { throw Error('CFG-UNSUPPORTED-KIND'); })();
   const head = async branch => (await r('GET', `/git/ref/heads/${branch}`)).object.sha;
   async function file(change, ref) {
     const f = await r('GET', `/contents/${path(change)}?ref=${ref}`);
@@ -45,8 +54,10 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
   }
   // The file holds the declared configuration; the TRAIN entry identity stays with the selection.
   function declared(change, value) {
-    if (change.kind === 'trust-zone') return {baseline:{kind:'trust-zone', target:value.zone, payload:{zone:value.zone}},
-      framework:value.framework, uuid:value.uuid};
+    if (change.kind === 'trust-zone') {
+      if (typeof value.framework !== 'string' || typeof value.uuid !== 'string') throw Error('CFG-TRAIN-MAPPING-MISSING');
+      return {baseline:{kind:'trust-zone', target:value.zone, payload:{zone:value.zone}}, framework:value.framework, uuid:value.uuid};
+    }
     return {baseline:{kind:'policy-ref', target:change.target, payload:{bundle:value.bundle, revision:value.revision}}};
   }
   return {
@@ -54,6 +65,10 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
     async validate(change) {
       const baseRevision = await head(base);
       const {baseline, ...identity} = declared(change, (await file(change, baseRevision)).value);
+      // The declared baseline must be what is running, or a revert could restore a value nobody started from.
+      const seen = await this.readBack(baseline);
+      if (JSON.stringify(seen.effective) !== JSON.stringify(baseline) ||
+          seen.framework !== identity.framework || seen.uuid !== identity.uuid) throw Error('CFG-BASELINE-NOT-RUNNING');
       const out = {json_schema:true, shacl:true, baseline, baseRevision, ...identity};   // no shapes for these kinds
       if (change.kind === 'policy-ref') out.registry = await registry(change.payload.bundle, change.payload.revision) === true;
       return out;

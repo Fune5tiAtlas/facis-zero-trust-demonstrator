@@ -7,7 +7,8 @@ const {execFileSync} = require('node:child_process');
 const env = (k, d) => process.env[k] || d;
 const TSA_NS = env('TSA_NAMESPACE', 'ztd-tsa'), GUARD_NS = env('GUARD_NAMESPACE', 'ztd-guard');
 const RECEIPTS = {ns:env('RECEIPT_NAMESPACE', 'ztd-config'), name:'ztd-config-receipts'};
-const HOST_REGISTRY = env('HOST_REGISTRY', 'http://127.0.0.1:5032');
+const HOST_REGISTRY = env('HOST_REGISTRY', 'http://127.0.0.1:5032');           // the registry, as the host reaches it
+const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'claude-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
 const kubectl = (...args) => execFileSync('kubectl', args, {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
 
 // The request the guard sends for an entitled summary call (verify-tsa-policy's probe).
@@ -36,15 +37,16 @@ module.exports = {
   decide, activated,
   // bundle is a digest reference <registry>/<repo>@sha256:<hex>; revision must be its tag.
   async registry(bundle, revision) {
-    const m = /^[^/]+\/([a-z0-9._/-]+)@(sha256:[0-9a-f]{64})$/.exec(bundle);
-    if (!m || !/^[A-Za-z0-9._-]{1,128}$/.test(revision)) return false;
-    const res = await fetch(`${HOST_REGISTRY}/v2/${m[1]}/manifests/${revision}`, {method:'HEAD', signal:AbortSignal.timeout(5000),
+    const m = /^(.+)@(sha256:[0-9a-f]{64})$/.exec(bundle);
+    if (!m || m[1] !== BUNDLE_REPOSITORY || !/^[A-Za-z0-9._-]{1,128}$/.test(revision)) return false;
+    const res = await fetch(`${HOST_REGISTRY}/v2/${BUNDLE_REPOSITORY.slice(BUNDLE_REPOSITORY.indexOf('/') + 1)}/manifests/${revision}`, {method:'HEAD', signal:AbortSignal.timeout(5000),
       headers:{accept:'application/vnd.oci.image.manifest.v1+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.v2+json'}});
     return res.ok && res.headers.get('docker-content-digest') === m[2];
   },
   async receipts(id) {
-    let cm;   // no receipt store yet: nothing was published (status stays merged, never published)
-    try { cm = JSON.parse(kubectl('-n', RECEIPTS.ns, 'get', 'configmap', RECEIPTS.name, '-o', 'json')); } catch { return undefined; }
+    let cm;   // no receipt store yet: nothing was published. Any other read failure is an error.
+    try { cm = JSON.parse(kubectl('-n', RECEIPTS.ns, 'get', 'configmap', RECEIPTS.name, '-o', 'json')); }
+    catch (e) { if (/NotFound/.test(String(e.stderr))) return undefined; throw e; }
     return cm.data?.[id] ? JSON.parse(cm.data[id]) : undefined;
   },
   writeReceipt(receipt) {

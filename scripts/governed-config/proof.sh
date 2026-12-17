@@ -7,7 +7,7 @@
 #   GITHUB_TOKEN=<fork writer> REVIEWER_TOKEN=<another GitHub identity> KUBECONFIG=<kind> \
 #   V1=<ref> V2=<ref> scripts/governed-config/proof.sh --out DIR
 #
-# Without REVIEWER_TOKEN the run stops at the first approval (exit 3). Exit status: failed checks.
+# HOST_REGISTRY and BUNDLE_REPOSITORY (scripts/governed-config/kind.cjs) must name that cluster's registry. Without REVIEWER_TOKEN the run stops at the first approval (exit 3). Exit status: failed checks.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
