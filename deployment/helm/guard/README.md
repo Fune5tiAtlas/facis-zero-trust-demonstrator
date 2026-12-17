@@ -100,15 +100,13 @@ that is not ready. The scraper must be in the mesh, scrape every 5 s with a 1 s 
 the rules every 5 s; [Fail-closed behaviour](../../../docs/fail-closed.md) has the timing, what each
 outage does to a request, and what is proven.
 
-The demonstrator's Prometheus (`deployment/helm/values/prometheus.yaml`) does not load this file, and
-no zone sets `metrics.scraper`. That Prometheus scrapes nothing in a zone: its rules read only what
-the zone collectors send by remote write, with `ztd_source="collector"`, and none of them scrapes the
-guard. Loaded as it is, the file would fail the trust check of
-`scripts/verify-observability/test-alert-rules.sh` (no `ztd_source="collector"` in its selectors or
-labels) and `ZtdGuardTargetAbsent` would fire for good. Through the collectors, the worst case
-also grows: the guard's check (5 s, 2 s timeout) plus the missing-target budget of
-[ADR-0017](../../../docs/adr/0017-central-observability-backends.md) (23 s with `for: 10s`) is 30 s,
-not below.
+The demonstrator's Prometheus (`deployment/helm/values/prometheus.yaml`) does not load this file as
+it is: it scrapes nothing in a zone and reads only what the zone collectors send with
+`ztd_source="collector"`. It carries the dependency rule as `ZtdGuardDependencyDown`, over the zone
+gateway's scrape of `ztd-guard-metrics` (every 5 s, 1 s timeout; the installer sets the target when the
+zone installs the guard), with `for: 5s`: the guard's check (5 s, 2 s timeout) plus scrape, batch,
+export and evaluation is 26 s. The zone must set `metrics.scraper` to the gateway's identity
+(zone A's file does). The scrape-failing, series-missing and target-absent rules are not carried there.
 
 ## Audience boundary
 

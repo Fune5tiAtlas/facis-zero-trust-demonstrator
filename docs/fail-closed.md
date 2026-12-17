@@ -12,8 +12,7 @@ The requirements are ZT-52, fail-secure behaviour (access denied when the policy
 unreachable, the failure detected and alerted within 30 seconds, degradation documented, each named
 control-plane component unavailable in turn: policy engine, TRAIN, SPIRE and OCM), and ZT-51 for the
 revocation infrastructure (verification fails closed and the protected resource is not reached).
-SPIRE's case is [its own section](#spire): the mesh's certificates, and the bound on how long an
-open connection outlives them. [Limits](#limits) lists what the records below do not show.
+SPIRE's case is [its own section](#spire): the mesh's certificates. [Limits](#limits) lists what the records below do not show.
 
 ## The guard
 
@@ -93,10 +92,14 @@ scraper's authorization, the mesh's routing around a guard that is not ready, an
 resource behind the guard are not part of it. `ZtdGuardTargetAbsent` fires only when no guard at all
 is discovered, and is not exercised.
 
-The 30 seconds hold in that test only. The demonstrator's Prometheus
-(`deployment/helm/values/prometheus.yaml`) does not load the guard's rules and no zone sets
-`metrics.scraper` (the chart's README, "Dependencies"), so no deployed zone alerts on a guard's
-dependency today.
+The demonstrator's Prometheus (`deployment/helm/values/prometheus.yaml`) loads the dependency rule as
+`ZtdGuardDependencyDown`, reading `ztd_guard_dependency_up` as the zone gateway scrapes it from the
+guard's metrics Service every 5 s (1 s timeout) when the zone installs the guard; the guard admits the
+gateway's identity (`metrics.scraper`, set in zone A's file). Its budget through the collectors: the
+guard's check 5 + 2, scrape 5 + 1, batch 1, export 2, evaluation 5 and `for: 5s`, 26 s. On kind it fired
+within 30 s of the policy evaluator's scale to zero, with the request refused, and resolved once the
+evaluator was back ([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)). The other
+three rules of the file (scrape failing, series missing, no target) are not loaded there.
 
 ### On kind
 
@@ -200,27 +203,24 @@ fired within 30 s of the Deployment's scale to zero and resolved once it was bac
 ## SPIRE
 
 The mesh's mutual TLS uses the SPIRE SVIDs: each proxy takes its certificate over SDS from the SPIRE
-agent's socket. With SPIRE away no SVID is renewed. A proxy checks the peer's certificate only when a
-connection is set up, so a connection opened before an SVID expired used to keep carrying requests
-after it, with no bound ([SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md)).
-`zone-policy`'s `EnvoyFilter` `connection-max-duration` ends every inbound HTTP connection of every
-sidecar 15 s after it opened; the caller's proxy must then open a new one, and the new handshake refuses
-an expired certificate on either side. The defined behaviour with SPIRE away:
+agent's socket. With SPIRE away no SVID is issued or renewed. The defined behaviour:
 
 | Phase | A request is | Reported |
 |---|---|---|
-| SVIDs still valid (up to their lifetime: 4 h in the zones, renewed at half of it) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
-| from the first SVID expiry on the request's path | refused within 15 s plus one request in flight: no connection can be set up | as above |
-| a new pod | not ready: its proxy gets no SVID | as above |
+| SPIRE away, SVIDs still valid (at most their lifetime: 4 h in the zones, renewed at half of it, so 2 to 4 h left at the outage; 5 min in the kind record) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
+| a workload that needs a new SVID: a new or restarted pod | not served: its proxy gets no SVID and the pod never becomes ready | as above |
+| a new connection after the SVID's expiry | refused: the handshake fails on the expired certificate | as above |
+| a connection opened before the expiry | **still served** while it stays open: a proxy checks the peer's certificate only when a connection is set up | as above |
 
-On kind with a 5-minute SVID lifetime the same caller, over its warm connections, was refused within
-30 s of the SVID expiry and on every request after, the alerts fired within 30 s, and access recovered
-once SPIRE was back ([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)).
+The [SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md) shows
+the alerts within 16 to 21 s in three runs, the new pod refused for 2 min 13 s until SPIRE was back,
+and recovery; it also shows requests served after the expiry over connections opened before it
+(4, 16 and 16 requests), the last row above. That row is listed under [Not fail closed](#not-fail-closed).
 
 ## Not fail closed
 
-Four behaviours keep something open while a dependency is away. The first two are accepted and
-documented degradation. The third is recorded as found and the fourth read from the code; in both the
+Five behaviours keep something open while a dependency is away. The first two and the last are
+accepted and documented degradation. The third is recorded as found and the fourth read from the code; in both the
 downstream refusal is the fail-closed result.
 
 - **The warm guard's key set.** A guard that holds the connector's keys keeps verifying with them for
@@ -240,6 +240,13 @@ downstream refusal is the fail-closed result.
   guard reports `policy_engine` down and refuses `POL-PDP-UNAVAILABLE`
   ([record](evidences/guard-catalogue-tsa-kind-2026-12-11/README.md)). The evaluator's Ready condition was not
   recorded: that it stays Ready is read from the code, not observed.
+
+- **Open connections after an SVID's expiry, SPIRE away.** A connection the proxies opened before the
+  expiry keeps carrying requests after it ([SPIRE](#spire)); refusal comes once a new connection or a
+  new SVID is needed, which this record does not bound in time. An `EnvoyFilter` capping the
+  connection's lifetime was considered and not adopted: a draining HTTP/2 connection still admits new
+  streams, a TLS session resumption may skip the certificate, and every meshed caller would pay the
+  reconnects. Accepted, pending a decision on a shorter SVID lifetime.
 
 Also found and recorded, not changed:
 
@@ -261,7 +268,8 @@ Also found and recorded, not changed:
 | Connector | PostgreSQL, OpenBao | kind, no mesh, 11 Dec 2026 | [connector](evidences/connector-kind-2026-12-11/README.md) |
 | Zone entry (TRAIN) | the TSPA; the channel carrying the list's reads | local Docker, 23 Nov 2026; kind, 8 Dec 2026 | [BDD trust lists](evidences/bdd-trust-lists-2026-11-23/README.md); [trust-list read](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md) |
 | Attested gateways (TRAIN in the handshake) | zone B's resolver | kind, 3 Dec 2026 | [TRAIN handshake](evidences/train-handshake-kind-2026-12-03/README.md) |
-| Mesh (SPIRE); TRAIN resolver and verification service alerts | SPIRE server and agents; the two Deployments | kind, 17 Dec 2026 | [ZT-52](evidences/zt-52-2026-12-17/README.md) |
+| Mesh (SPIRE) | SPIRE server and agents; a new pod during the outage | kind, 17 Dec 2026 | [SPIRE outage](evidences/spire-outage-kind-2026-12-17/README.md) |
+| Guard (policy engine), TRAIN resolver, verification service: the deployed alerts | the policy evaluator; the two Deployments (stand-ins) | kind, 17 Dec 2026 | [ZT-52](evidences/zt-52-2026-12-17/README.md) |
 
 The kind runs and the Go test of 11 December are from commit `31ec265d` of the integration candidate.
 The token store's catalogue is from `2da4ae41`, the branch commit merged onto the candidate as
@@ -278,9 +286,10 @@ proofs' scripts are unchanged except that line. Each record says what is known o
   Prometheus loads the guard's rules. The status list's alert is measured on a cluster by
   `scripts/verify-observability/verify.sh` (`revocation-endpoint-alerts`), not in these records. TRAIN's
   resolver and the verification service: see [SPIRE](#spire) and the limit below.
-- **SPIRE.** Access is refused only once an SVID on the path expires, not when SPIRE stops: with the
-  zones' 4-hour lifetime that is between 2 and 4 hours after the outage. The kind record shortened it
-  to 5 minutes. Only HTTP connections are bounded; a TCP connection (PostgreSQL) is not cut.
+- **SPIRE.** Access is refused only once a new SVID or a new connection is needed, not when SPIRE
+  stops: with the zones' 4-hour lifetime a running workload keeps a valid SVID for 2 to 4 hours after
+  the outage, and an open connection serves past the expiry ([SPIRE](#spire)). The kind record
+  shortened the lifetime to 5 minutes.
 - **TRAIN and the verification service.** Their alerts read the Deployment's available replicas: a pod
   that stays Ready while it cannot serve is not seen until its readiness probe fails. On kind the
   Deployments were stand-ins of those names, not the services; the zone entry's own trust-list read
