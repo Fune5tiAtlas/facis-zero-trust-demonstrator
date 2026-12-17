@@ -1,5 +1,9 @@
 # ZT-29 — first attestation request
 
+**Current verdict — No.** A mutual listener generated and sent a report after a first message lacking the required mode. The stricter regression now makes that behavior fail the ZT-29 scenario. All 18 outbound size measurements still pass. [Inbound follow-up and test output](inbound.md)
+
+## Outbound request sizes
+
 On 17 December 2026, all 18 first requests sent by local executables were 30-byte JSON messages with a version, the configured mode and zero optional bytes. The comparison passed in both report-free directions at equality (0 ≤ 0). Every handshake completed and carried application data. The tested implementation is `claude/zt29-2026-12-17@153c5dea`, based on `10ce241d`.
 
 ## Byte counts
@@ -52,6 +56,6 @@ cp internal/atls/atlstest/request_size_test.go internal/atls/atlstest/request_pr
 (cd "$work/base" && go test -race -count=1 -v -run '^TestFirstRequestSize$/mutual/.*/64-stale$' ./internal/atls/atlstest)
 ```
 
-## Recorded results
+## Earlier outbound run
 
 The 18-case measurement on the committed implementation ran at 20:57:47–20:58:12 UTC. The full race suite passed at 20:57:06–20:58:52 UTC. The in-process compatibility test passed with race instrumentation disabled. The strict ZT-29 scenario passed all three steps. [Filtered test output](results.txt)
