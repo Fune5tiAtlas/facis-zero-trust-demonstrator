@@ -343,15 +343,16 @@ kubectl -n "$tsa_ns" delete pod -l app.kubernetes.io/name=tsa-policy-gatekeeper 
 if [ "$(enforced)" = v5 ] && jq -e --argjson was "$generation" '.metadata.generation as $g | $g == $was + 1 and ([.status.byPod[]? | select(.observedGeneration == $g)] == [])' "$out/template-unconfirmed.json" >/dev/null \
   && jq -es 'map(select(.revision == "v5")) == []' <<<"$first" >/dev/null; then pass "stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, and the loader is stopped"; else fail "stopped-half-way: Gatekeeper on $(enforced), $(jq -c '[.metadata.generation, .status.byPod]' "$out/template-unconfirmed.json"), the loader said $(tail -2 <<<"$first")"; fi
 unreported="no report by Gatekeeper's webhook pods in time"
+# Until the new pod runs there is no log to read.
 for _ in $(seq 1 120); do
-  reason=$(loader_log | jq -r 'select(.msg == "policy not confirmed in force" and .revision == "v5") | .reason' | head -1)
+  reason=$({ loader_log || true; } | jq -r 'select(.msg == "policy not confirmed in force" and .revision == "v5") | .reason' | head -1)
   [ -z "$reason" ] || break
   sleep 2
 done
 for _ in $(seq 1 30); do [ "$(enforced)" = v2 ] && break; sleep 1; done
 sleep 5
 kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-given-back.json"
-found=$(loader_log | jq -rs 'if any(.msg == "policy loaded") then "loaded one itself" else (map(select(.msg == "last confirmed policy found")) | first | .revision) end')
+found=$({ loader_log || true; } | jq -rs 'if any(.msg == "policy loaded") then "loaded one itself" else (map(select(.msg == "last confirmed policy found")) | first | .revision) end')
 if [ "$reason" = "$unreported" ] && [ "$found" = v2 ] && ready False && jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.spec == $v2[0].spec and .metadata.generation == $was + 4' "$out/template-given-back.json" >/dev/null; then pass "not-confirmed: the loader started anew found v2 as the last one confirmed, v5 was not confirmed to it either ($reason), and v2 is in force again; the loader is not ready"; else fail "not-confirmed: reason '$reason', last confirmed found '$found', Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-given-back.json")"; fi
 attempt not-confirmed may-run-as-root deny v2 other:v5
 attempt not-confirmed compliant allow v2 v5
