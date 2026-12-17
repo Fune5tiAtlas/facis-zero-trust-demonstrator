@@ -65,7 +65,7 @@ for g in rules["groups"]:
     expect(f"rule group {g['name']} interval", g.get("interval"), "5s")
     for r in g["rules"]:
         if "alert" in r:
-            expect(f"for of {r['alert']}", r.get("for"), "5s" if r["alert"] == "ZoneSilent" else "10s")
+            expect(f"for of {r['alert']}", r.get("for"), "5s" if r["alert"] in ("ZoneSilent", "ZtdGuardDependencyDown") else "10s")
 silent = [r for g in rules["groups"] for r in g["rules"] if r.get("alert") == "ZoneSilent"]
 if sorted(r["labels"]["zone"] for r in silent) != ["zone-a", "zone-b"]:
     bad.append("one silent-zone rule per zone of ionos.yaml is expected")
@@ -87,9 +87,13 @@ expect("k8s_cluster interval", gw["receivers"]["k8s_cluster"]["collection_interv
 # Worst cases (seconds), with no routing stage: a missing target: scrape 5 + batch 1 + export 2 +
 # evaluation 5 + for 10; a silent zone: window 15 + evaluation 5 + for 5; a vanished agent: reporting
 # window 10 + evaluation 5 + for 10; the probe: interval 5 + timeout 2 + batch 1 + export 2 +
-# evaluation 5 + for 10.
+# evaluation 5 + for 10; a guard dependency: the guard's check 5 + its timeout 2 + scrape 5 + its
+# timeout 1 + batch 1 + export 2 + evaluation 5 + for 5.
+for job in gw["receivers"]["prometheus"]["config"]["scrape_configs"]:
+    if job["job_name"] == "ztd-guard": expect("otel-gateway scrape timeout of ztd-guard", job.get("scrape_timeout"), "1s")
 budgets = {"missing target": 5 + 1 + 2 + 5 + 10, "silent zone": 15 + 5 + 5,
-           "vanished agent": 10 + 5 + 10, "revocation probe": 5 + 2 + 1 + 2 + 5 + 10}
+           "vanished agent": 10 + 5 + 10, "revocation probe": 5 + 2 + 1 + 2 + 5 + 10,
+           "guard dependency": 5 + 2 + 5 + 1 + 1 + 2 + 5 + 5}
 for k, v in budgets.items():
     if v >= 30: bad.append(f"the worst case of {k} is {v} s, not below 30 s")
 if bad: sys.exit("detection budget: " + "; ".join(bad))

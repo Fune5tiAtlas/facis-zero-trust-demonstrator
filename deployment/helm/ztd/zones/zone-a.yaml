@@ -152,6 +152,9 @@ guard:
       published_base_url: http://ztd-guard:8080
       peer_zone: zone-a
     policyRevision: zone-a-m3-v1
+    # The zone gateway scrapes the guard's dependency report for the policy engine's alert (ZT-52).
+    metrics:
+      scraper: {principal: spiffe://zone-a.trust.facis.cloud/ns/ztd-mgmt/sa/otel-gateway, namespace: ztd-mgmt, podLabels: {app.kubernetes.io/name: otel-collector}}
     networkPolicy: {istiod: {enabled: true}}
     podAnnotations: {sidecar.istio.io/nativeSidecar: "true"}
 

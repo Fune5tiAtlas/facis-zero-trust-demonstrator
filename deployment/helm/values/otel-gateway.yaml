@@ -12,6 +12,7 @@
 #   - read node readiness and the SPIRE agent DaemonSet's desired node count (k8s_cluster receiver,
 #     read-only RBAC), for the agents-versus-nodes alert;
 #   - probe the revocation status-list URL every 5 s (httpcheck receiver; availability only);
+#   - scrape the guard's dependency report every 5 s when the zone installs the guard (ZT-52);
 #   - scrape its own metrics (its uptime is the silent-zone signal);
 #   - export to the demonstrator cluster's entry with the zone's client certificate, through a
 #     bounded in-memory sending queue.
@@ -100,6 +101,14 @@ config:
             scrape_timeout: 4s
             static_configs:
               - targets: ["spire-server-metrics.spire-system.svc:8082"]
+          # The guard's dependency report, ztd_guard_dependency_up (ZT-52): every 5 s with a 1 s
+          # timeout, as deployment/helm/guard/alerts/guard-rules.yaml assumes. The guard admits this
+          # collector's mesh identity to GET /metrics (the guard block's metrics.scraper).
+          - job_name: ztd-guard
+            scrape_interval: 5s
+            scrape_timeout: 1s
+            static_configs:
+              - targets: [""]              # installer: ztd-guard-metrics.<guard.namespace>.svc:9090
           - job_name: otel-gateway
             scrape_interval: 5s
             scrape_timeout: 4s
