@@ -32,7 +32,9 @@ export EXCLUDED_REVIEWERS=${EXCLUDED_REVIEWERS:-Fune5ti}   # the reconciler refu
 await_approval() { # PR URL: wait until the effective decision on the exact head is an approval by a
   # human other than the author and outside EXCLUDED_REVIEWERS (the reconciler's own merge gate).
   local n=${1##*/} deadline=$(($(date +%s) + ${APPROVAL_WAIT:-3600})) who
-  echo "APPROVAL NEEDED: $1 (waiting up to $(( ${APPROVAL_WAIT:-3600} / 60 )) min)" | tee -a "$out/approvals-awaited.txt"
+  echo "APPROVAL NEEDED: $1 (waiting up to $(( ${APPROVAL_WAIT:-3600} / 60 )) min, from $(date -u +%FT%TZ))" | tee -a "$out/approvals-awaited.txt"
+  # REQUEST_REVIEWER: a collaborator asked for the review through GitHub's review request.
+  [ -z "${REQUEST_REVIEWER:-}" ] || gh api -X POST "repos/$repo/pulls/$n/requested_reviewers" -f "reviewers[]=$REQUEST_REVIEWER" --jq '.requested_reviewers[].login' >/dev/null || true
   while [ "$(date +%s)" -lt "$deadline" ]; do
     who=$(node -e '
 const m=require(process.argv[1]);const r=m.githubRequest(process.env.GITHUB_TOKEN);const R="/repos/"+m.REPO;const n=process.argv[2];
