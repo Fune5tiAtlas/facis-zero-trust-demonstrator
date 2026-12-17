@@ -284,7 +284,7 @@ func (c *Client) get(ctx context.Context, registry, repository, path, accept str
 			}
 			continue
 		}
-		body, err := readBounded(resp, limit)
+		body, err := readBounded(ctx, registry, resp, limit)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -405,7 +405,7 @@ func (c *Client) login(ctx context.Context, registry, scope, challenge string) (
 	if err != nil {
 		return "", transportError(ctx, registry, err)
 	}
-	body, err := readBounded(resp, 1<<20)
+	body, err := readBounded(ctx, registry, resp, 1<<20)
 	if err != nil {
 		return "", fmt.Errorf("ociclient: %s: token: %w", registry, err)
 	}
@@ -465,19 +465,21 @@ func parseChallenge(h string) (string, map[string]string) {
 	return scheme, params
 }
 
-func readBounded(resp *http.Response, limit int64) ([]byte, error) {
+// readBounded reads the answer to a request made of registry. The host and the context are the caller's:
+// Response.Request is the transport's to fill, and after a redirect it is the last hop's.
+func readBounded(ctx context.Context, registry string, resp *http.Response, limit int64) ([]byte, error) {
 	defer func() { _ = resp.Body.Close() }()
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrNotFound
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("ociclient: %s: status %d", resp.Request.URL.Host, resp.StatusCode)
+		return nil, fmt.Errorf("ociclient: %s: status %d", registry, resp.StatusCode)
 	case resp.ContentLength > limit:
 		return nil, ErrTooLarge
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, transportError(resp.Request.Context(), resp.Request.URL.Host, err)
+		return nil, transportError(ctx, registry, err)
 	}
 	if int64(len(body)) > limit {
 		return nil, ErrTooLarge

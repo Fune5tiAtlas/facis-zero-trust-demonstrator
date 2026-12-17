@@ -430,7 +430,7 @@ func TestErrorsKeepTheURLOut(t *testing.T) {
 		"other scheme":           {"s3cr3t://cdn.test/blob", "", "registry.test: redirect away from https refused"},
 		"address not readable":   {"https://cdn.test/%zz" + signed, "", "registry.test: the answer could not be read"},
 		"token address likewise": {"", "https://registry.test/%zz" + signed, "registry.test: the answer could not be read"},
-		"storage answers 403":    {"https://cdn.test/blob" + signed, "", "cdn.test: status 403"},
+		"storage answers 403":    {"https://cdn.test/blob" + signed, "", "registry.test: status 403"},
 		"token request refused":  {"", "https://other.test/token" + signed, "registry.test: redirect to another host refused"},
 		"token request answered": {"", "https://registry.test/denied" + signed, "registry.test: status 403"},
 	} {
@@ -583,6 +583,67 @@ func TestRefusalsQuoteNothing(t *testing.T) {
 	}
 	if _, err := c.ManifestByDigest(context.Background(), "registry.test", "app", digest); err == nil || err.Error() != want {
 		t.Errorf("a manifest of something that is no digest: err = %v", err)
+	}
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// brokenBody gives part of an answer and then fails as a lost connection does, or as ended makes it.
+type brokenBody struct {
+	sent  bool
+	ended func()
+}
+
+func (b *brokenBody) Read(p []byte) (int, error) {
+	if !b.sent {
+		b.sent = true
+		return copy(p, "{"), nil
+	}
+	if b.ended != nil {
+		b.ended()
+	}
+	return 0, &net.OpError{Op: "read", Net: "tcp", Err: syscall.ECONNRESET}
+}
+
+func (b *brokenBody) Close() error { return nil }
+
+// A transport that does not fill Response.Request, which only net/http's own promises, gets an error like
+// any other, for an answer other than 200 and for a body that cannot be read, of the registry or of its
+// token endpoint; the caller's context is the one whose end is reported.
+func TestAnAnswerWithoutItsRequest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status     int
+		ended      bool
+		want       string
+		wantCancel bool
+	}{
+		"status other than 200":                     {status: http.StatusBadGateway, want: "registry.test: status 502"},
+		"body that fails":                           {status: http.StatusOK, want: "registry.test: connection reset by peer"},
+		"body that fails as the caller's ctx ended": {status: http.StatusOK, ended: true, want: "registry.test: context canceled", wantCancel: true},
+	} {
+		for _, at := range []string{"/v2/", "/token"} {
+			t.Run(name+" at "+at, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				c := New(Options{HTTPClient: &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+					if !strings.HasPrefix(r.URL.Path, at) {
+						return &http.Response{StatusCode: http.StatusUnauthorized, Body: http.NoBody,
+							Header: http.Header{"Www-Authenticate": {`Bearer realm="https://registry.test/token"`}}}, nil
+					}
+					body := &brokenBody{}
+					if tc.ended {
+						body.ended = cancel
+					}
+					return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: body, ContentLength: -1}, nil
+				})}})
+				_, err := c.Blob(ctx, "registry.test", "app", digestOf(nil))
+				if err == nil || !strings.HasSuffix(err.Error(), tc.want) || errors.Is(err, context.Canceled) != tc.wantCancel {
+					t.Errorf("err = %v, want %q", err, tc.want)
+				}
+			})
+		}
 	}
 }
 
