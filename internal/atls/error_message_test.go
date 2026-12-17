@@ -40,6 +40,7 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"net"
@@ -714,10 +715,8 @@ func TestErrorMessageRelaysPeerText(t *testing.T) {
 	}
 }
 
-// Finding N6: attestation messages carry no type. A dialer whose own attester is unreachable fails
-// before it sends its request, and the first message its peer receives is its handshake-complete
-// message. A real listener reads it as a request of mutual mode and carries on: it is not received
-// as the error it is.
+// ZT-29 / N6: when a dialer fails before sending its request, the listener must
+// reject its first message as malformed before asking cmcd to attest.
 func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 	t.Run("hand-made server", func(t *testing.T) {
 		f := newFixture(t)
@@ -754,9 +753,8 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 		closedWithin(t, w, closeSlack)
 		logClose(t, "dialer", "peer answers", w.closeIn)
 	})
-	// What a listener does with such a message, read from a hand-made client in the failed
-	// dialer's place: it answers with its response, waits for the client's, and closes the
-	// connection at its HandshakeTimeout without a handshake-complete message.
+	// Inspect every byte following the first inbound message. The listener may
+	// send a refusal before closing.
 	t.Run("hand-made client in the failed dialer's place", func(t *testing.T) {
 		f := newFixture(t)
 		sc := f.b.Config(t, f.a)
@@ -767,21 +765,28 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 		recvMsg(t, c) // the listener's request
 		sendMsg(t, c, attestedtls.AtlsHandshakeComplete{Version: atlsVersion, Error: "failed to fetch peer cache"})
 		last := time.Now()
-		var frames [][]byte
-		for {
-			raw, err := readFrame(c)
-			if err != nil {
-				var ne net.Error
-				if errors.As(err, &ne) && ne.Timeout() {
-					t.Fatal("the listener did not close the connection")
-				}
-				break
-			}
-			frames = append(frames, raw)
-		}
+		after, closed := afterLast(c, wireWait)
 		closeIn := time.Since(last)
-		if len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"report"`)) {
-			t.Fatalf("finding N6 no longer holds: the listener sent %d frames, want its response with a report", len(frames))
+		if !closed {
+			t.Error("listener left the malformed handshake open")
+		}
+		if n, v := f.b.CmcdCalls(); n != 0 || v != 0 {
+			t.Errorf("malformed first message advanced attestation: reports=%d verifications=%d", n, v)
+		}
+		if len(after) > 0 {
+			// A single, complete failure frame is the only permitted reply.
+			if len(after) < 4 || uint64(binary.BigEndian.Uint32(after[:4])) != uint64(len(after)-4) {
+				t.Errorf("unexpected framing in %d bytes after the malformed request", len(after))
+			} else {
+				var msg struct {
+					Report  json.RawMessage
+					Success *bool
+					Error   string
+				}
+				if err := json.Unmarshal(after[4:], &msg); err != nil || msg.Report != nil || msg.Success == nil || *msg.Success || msg.Error == "" {
+					t.Errorf("expected only a refusal before close: frame bytes=%d report present=%t", len(after)-4, msg.Report != nil)
+				}
+			}
 		}
 		if closeIn > silentTimeout+closeSlack {
 			t.Fatalf("closed %v after the message, HandshakeTimeout %v", closeIn, silentTimeout)
@@ -790,13 +795,13 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 		if a.conn != nil {
 			t.Fatal("a channel was returned")
 		}
-		assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
+		assertRefusal(t, a.err, atls.ErrPlainTLS)
 		logClose(t, "listener", "peer silent", closeIn)
 	})
 	t.Run("real listener", func(t *testing.T) {
 		f := newFixture(t)
 		sc := f.b.Config(t, f.a)
-		// The listener waits for a response the failed dialer never sends; keep it short.
+		// Bound the exchange even on an implementation that waits for another message.
 		sc.HandshakeTimeout = 2 * time.Second
 		ln := listen(t, sc)
 		acc := acceptOne(ln, 20*time.Second)
@@ -808,16 +813,10 @@ func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
 		if a.conn != nil {
 			t.Fatal("a channel was returned")
 		}
-		assertAnyRefusal(t, a.err)
-		ae := refusalError(t, a.err)
-		if ae.Reason == "the peer reported a failed attestation" || strings.Contains(a.err.Error(), "reports failed attestation") {
-			t.Fatalf("finding N6 no longer holds: the listener received the dialer's error as an error: %v", a.err)
+		if n, v := f.b.CmcdCalls(); n != 0 || v != 0 {
+			t.Errorf("malformed first message advanced attestation: reports=%d verifications=%d", n, v)
 		}
-		// The listener took the dialer's handshake-complete message for a request of mutual mode
-		// and produced its own report for it.
-		if attest, verify := f.b.CmcdCalls(); attest != 1 || verify != 0 {
-			t.Fatalf("finding N6 no longer holds: the listener's cmcd made %d reports and %d verifications", attest, verify)
-		}
+		assertRefusal(t, a.err, atls.ErrPlainTLS)
 	})
 }
 
