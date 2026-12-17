@@ -2,7 +2,7 @@
 
 **Verdict — No.** The local mutual listener generated one report and sent a response containing it before closing. The malformed request should have resulted in zero report calls, zero report bytes, a closed connection and the wrapper’s malformed-first-message sentinel, `ErrPlainTLS`. The wrapper documents this sentinel in `internal/atls/errors.go:31`.
 
-The tests ran on `a7d47633` with the production code from `39d30356`. The follow-up changes the existing regression’s expectations and includes it in the strict scenario. The first 18 outbound request measurements and their successful handshakes remain valid.
+The tests ran on `e8eec95` with the production code from `39d30356`. The follow-up changes the existing regression’s expectations and includes it in the strict scenario. The first 18 outbound request measurements and their successful handshakes remain valid.
 
 ## Why the configured serializer cannot reject the inbound request
 
@@ -21,24 +21,24 @@ go test -race -count=1 ./internal/atls/...
 BDD_TARGET=local BDD_RUN_ID=zt29-inbound go test -count=1 -v -run '^TestFeatures$' ./internal/bdd -godog.tags=@ZT-29
 ```
 
-Race suite, 17 December 2026, 21:12:15–21:13:52 UTC, exit 1. Selected output follows. The frame size below includes the JSON response envelope.
+Race suite, 17 December 2026, 21:18:51–21:20:26 UTC, exit 1. Selected output follows. The frame size below includes the JSON response envelope.
 
 ```text
---- FAIL: TestCMCFindingN6ErrorBeforeRequest (1.11s)
-        error_message_test.go:774: malformed first message advanced attestation: reports=1 verifications=0
-        error_message_test.go:787: expected only a refusal before close: frame bytes=6303 report present=true
-        error_message_test.go:798: got atls: handshake timed out: handshake did not finish before the deadline, want atls: peer does not speak attested TLS 1.3
-        error_message_test.go:817: malformed first message advanced attestation: reports=1 verifications=0
-FAIL	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls	93.803s
-ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/atlstest	23.270s
+--- FAIL: TestCMCFindingN6ErrorBeforeRequest (1.10s)
+        error_message_test.go:776: malformed first message advanced attestation: reports=1 verifications=0
+        error_message_test.go:789: expected only a refusal before close: frame bytes=6303 report present=true
+        error_message_test.go:800: got atls: handshake timed out: handshake did not finish before the deadline, want atls: peer does not speak attested TLS 1.3
+        error_message_test.go:819: malformed first message advanced attestation: reports=1 verifications=0
+FAIL	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls	93.550s
+ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/atlstest	23.821s
 ?   	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/internal/testhook	[no test files]
-ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/provision	1.812s
+ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/provision	1.845s
 ```
 
-Strict ZT-29 scenario, 21:12:15–21:12:44 UTC, exit 1. The two verifying ends were also exercised separately across all cache states and modes. The package event log recorded 18 passing size cases and 18 measurements with zero additional bytes.
+Strict ZT-29 scenario, 21:18:51–21:19:18 UTC, exit 1. The two verifying ends were also exercised separately across all cache states and modes. The package event log recorded 18 passing size cases and 18 measurements with zero additional bytes.
 
 ```text
 1 scenarios (1 failed)
 3 steps (2 passed, 1 failed)
-FAIL	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/bdd	25.508s
+FAIL	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/bdd	24.781s
 ```
