@@ -7,8 +7,8 @@ before opening a PR. On this evidence the row stays **No**.
 
 | | |
 | --- | --- |
-| Run | 2026-12-17 14:35:25Z to 14:40:21Z (15:35 to 15:40 CET) |
-| Branch | `claude/zt45-2026-12-17` on the team fork, code tested at `7f74fe68` |
+| Run | 2026-12-17 14:47:40Z to 14:52:12Z (15:47 to 15:52 CET). An earlier full run at `7f74fe68` (14:35 to 14:40Z, PRs #1 to #4, also no failures) is kept in `run-1-at-7f74fe68/` |
+| Branch | `claude/zt45-2026-12-17` on the team fork, code tested at `138e0ffb` |
 | Base | `merge/candidate-9dec` `f2b2be42` |
 | Config branch | `config/zt45-local` on `Fune5tiAtlas/facis-zero-trust-demonstrator`, created at `f2b2be42` plus `2f3f1dad` (declares bundle v1) |
 | Cluster | kind `claude-zt45`, Kubernetes v1.35.8, arm64, one node |
@@ -44,21 +44,26 @@ GITHUB_TOKEN=<fork writer> REVIEWER_TOKEN=<second identity> KUBECONFIG=<kind> V1
 | Baseline: entitled summary request | allowed, `m3-report-summary`, v1 |
 | Observer `config-submit` | 403 `CFG-NOT-AUTHORISED`, no GitHub call |
 | Unknown revision `v9` | 422 `CFG-REGISTRY-INVALID`, no PR |
-| Operator submits bundle v2 | PR #1, progress `review` |
-| Provider retry with the same change_id | same PR #1; one PR for that head |
+| Operator submits bundle v2 | PR #5, progress `review` |
+| Provider retry with the same change_id | same PR #5; one PR for that head |
 | Unapproved PR at the reconciler | stays open, running policy unchanged (v1) |
 | After approval, merge, deploy | `read-back-mismatch` while the sidecar had not switched, then `verified` with matching read-back |
 | Same request after the change | denied, `m3-scope-withdrawn`, v2 |
-| Revert (PR #2) | `rolled-back`; same request allowed, `m3-report-summary`, v1 |
-| Second change to v2 (PR #3) | `verified` |
-| Revert of PR #3 after an out-of-band commit to the config branch | 422 `CFG-BASELINE-CHANGED`, no PR |
-| Restore by a new reviewed change (PR #4) | `verified`; request allowed under v1 |
+| Revert (PR #6) | `rolled-back`; same request allowed, `m3-report-summary`, v1 |
+| Second change to v2 (PR #7) | `verified` |
+| Revert of PR #7 after an out-of-band commit to the config branch | 422 `CFG-BASELINE-CHANGED`, no PR |
+| Restore by a new reviewed change (PR #8) | `verified`; request allowed under v1 |
 
 Files: `change-to-PR.tsv`, `pull-requests.json`, `approvals.jsonl`, `reconciler.jsonl`,
 `revision-receipts.json`, `independent-readbacks.json`, `journey-before-after-revert.tsv`,
 `denied.json`, `drift.txt`, `tsa-bundle-activations.jsonl`, `commands.jsonl`, `verdict.txt`.
-`approvals.jsonl` omits review submission times. The merge order follows from
-`reconciler.jsonl`: each merge came after the approval and the reconciler pass that saw it.
+`reviews.json` and `mergers.json` give each approval's time and reviewer, and each merge's time
+and merger, as GitHub records them.
+
+The run stopped at the stale-baseline step. The script's out-of-band commit reused a file the
+earlier run had created, and GitHub refused it. The script now writes a new file for each drift
+(`204da172`). The remaining steps resumed from the same journal and config branch, appending to
+the same records. `verdict.txt` holds both parts: 18 checks passed, none failed.
 
 Read-back comes from the running services: the evaluator's decision for a fixed probe gives
 the revision, and the TSA sidecar's last `bundle activated` record gives the bundle. A receipt
