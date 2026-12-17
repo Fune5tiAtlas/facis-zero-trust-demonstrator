@@ -465,12 +465,14 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 	}
 	givenBack("after a new loader")
 	// So it does when the TSA has a policy the loader itself can make no template of.
-	r.c.byHand(templatePath, object{"targets": []any{}})
-	r.source = policy(t, "v4", "\nother := data.inventory\n")
-	if err := anew().Sync(ctx); err == nil || !strings.Contains(err.Error(), "data.bundle and data.config") {
-		t.Fatalf("a policy that reads other data: %v", err)
+	for extra, reason := range map[string]string{"other := data.inventory": "data.bundle and data.config", "# " + strings.Repeat("x", 250<<10): "too large"} {
+		r.c.byHand(templatePath, object{"targets": []any{}})
+		r.source = policy(t, "v4", "\n"+extra+"\n")
+		if err := anew().Sync(ctx); err == nil || !strings.Contains(err.Error(), reason) {
+			t.Fatalf("a policy that is refused for %q: %v", reason, err)
+		}
+		givenBack("with a policy no template can be made of")
 	}
-	givenBack("with a policy no template can be made of")
 	l = anew()
 	r.source = policy(t, "v2", "")
 	if err := l.Sync(ctx); err != nil || l.Loaded() != "v2" {

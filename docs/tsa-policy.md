@@ -254,7 +254,7 @@ the revision the TSA has active:
 |---|---|
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
 | the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
-| the loader can make no template of the policy: it reads `data` in another way, or takes more than 200 KiB, which is what the template can carry of the last confirmed one | nothing is written of it; the loader is not ready, and tries again at the next poll |
+| the loader can make no template of the policy, for example because it reads `data` in another way, or because it takes more than 200 KiB with its data, which is what the template can carry of the last confirmed one | nothing is written of it; the loader is not ready, and tries again at the next poll |
 | Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
 | Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the last confirmed policy is written back, the loader is not ready, and that bundle is tried again after five minutes |
 | the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: it writes the last confirmed policy back first, and then tries the new one |
