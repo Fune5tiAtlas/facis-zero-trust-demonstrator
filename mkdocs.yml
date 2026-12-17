@@ -109,6 +109,7 @@ nav:
       - "Admission policy package published to the client registry, read back and verified: 15 Dec": evidences/policy-package-published-2026-12-15/README.md
       - "The delivery pipeline's own controls, read on both repositories: 16 Dec": evidences/pipeline-security-2026-12-16/README.md
       - "The signing chain with the client's key, rehearsed with a throwaway key: 16 Dec": evidences/client-key-rehearsal-2026-12-16/README.md
+      - "Proof record, ZT-33 Error Message: 17 Dec": evidences/proofs-2026-12-17/ZT-33.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
