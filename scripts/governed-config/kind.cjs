@@ -35,6 +35,12 @@ function activated() {
 
 module.exports = {
   decide, activated,
+  // The reconciler's mapping: the only file this cluster consumes, and its value check.
+  mapped: file => file === 'demonstrator/config/policy-guard-b.json' ? ['policy-ref', 'guard-b'] : undefined,
+  async valid(kind, target, value) {
+    return kind === 'policy-ref' && target === 'guard-b' && Object.keys(value).sort().join() === 'bundle,revision' &&
+      await module.exports.registry(value.bundle, value.revision) === true;
+  },
   // bundle is a digest reference <registry>/<repo>@sha256:<hex>; revision must be its tag.
   async registry(bundle, revision) {
     const m = /^(.+)@(sha256:[0-9a-f]{64})$/.exec(bundle);

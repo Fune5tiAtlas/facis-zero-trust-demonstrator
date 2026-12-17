@@ -255,3 +255,34 @@ test('a closed unmerged PR is a rejection; approvals count only on the merged he
   assert.equal(approved(pr0, [{state:'COMMENTED', commit_id:'a'.repeat(40), user:{login:'x'}}]), false);
   assert.equal(approved(pr0, [{state:'APPROVED', commit_id:'a'.repeat(40), user:{login:'x'}}]), true);
 });
+
+test('a whole-payload kind on its own file and prefix: attestation mode change, approver list, revert', async () => {
+  const s = setup();
+  const FILE = 'demonstrator/config/attestation-procedure-zone-a-zone-b.json', prefix = 'config/zt80/';
+  const head = s.gh.refs.get(BASE);
+  s.gh.refs.set(BASE, s.gh.commit(head, {...s.gh.commits.get(head).files, [FILE]:s.gh.enc({mode:'mutual'})}, 'declare the mode'));
+  let running = 'mutual';
+  s.publisher = createGovernedPublisher({request:s.gh.request, base:BASE, prefix, approvers:['lfortes-dev'],
+    kinds:['attestation-procedure'], registry:async () => false, receipts:async id => s.receipts.get(id),
+    observe:async () => ({payload:{mode:running}})});
+  const f = await flowOf(s);
+  const change = {kind:'attestation-procedure', target:'zone-a-zone-b', payload:{mode:'server-side'}};
+  assert.equal((await f.command('config-submit', {...change, payload:{mode:'none'}}, operator)).code, 'CFG-SCHEMA-INVALID');
+  const sub = await f.command('config-submit', change, operator);
+  assert.equal(sub.data.progress, 'review');
+  const p = s.gh.pulls.find(x => x.head.ref === prefix + sub.data.change.change_id);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[FILE]), {mode:'server-side'});
+  approve(s, p, 'Fune5ti');   // not on the approver list: does not count
+  assert.equal(approved(p, s.gh.reviews.get(p.number), ['lfortes-dev']), false);
+  s.gh.merge(p);
+  s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha});
+  running = 'server-side';
+  assert.equal((await status(f, sub)).data.progress, 'unavailable');   // merged without a listed approval
+  s.gh.reviews.set(p.number, []);
+  approve(s, p);   // lfortes-dev, before the merge
+  p.merged_at = new Date(Date.now() + 60000).toISOString();
+  assert.equal((await status(f, sub)).data.progress, 'verified');
+  const rev = await f.command('config-revert', {change_id:sub.data.change.change_id}, operator);
+  const rp = s.gh.pulls.find(x => x.head.ref === prefix + rev.data.change.change_id);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[FILE]), {mode:'mutual'});
+});

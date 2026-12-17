@@ -7,6 +7,9 @@ const REPO = 'Fune5tiAtlas/facis-zero-trust-demonstrator';   // ponytail: one al
 const PREFIX = 'config/zt45/';                                 // one head branch per change_id
 const FILES = {'trust-zone':() => 'demonstrator/config/trust-zone.json',
   'policy-ref':target => `demonstrator/config/policy-${target}.json`};
+// The other kinds keep their whole payload in one file per kind and target.
+for (const k of ['protected-resource', 'participant-backend', 'mock-replacement', 'attestation-procedure', 'dns-record'])
+  FILES[k] = target => `demonstrator/config/${k}-${target}.json`;
 const sha = v => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 
 // request(method, path, body) -> parsed JSON; throws an Error with .status on HTTP failure.
@@ -24,12 +27,14 @@ function githubRequest(token, api = 'https://api.github.com') {
 // The effective decision of each reviewer other than the author is their latest approval or
 // change request. It counts when at least one approves the head commit, nobody's latest decision
 // requests changes, and, for a merged PR, the approval was given before the merge.
-function approved(pr, reviews) {
+// approvers, when given, lists the only logins whose decisions count (an independent reviewer).
+function approved(pr, reviews, approvers) {
   if (reviews.length >= 100) return false;   // ponytail: one page; fail closed rather than miss a later decision
   const latest = new Map();
   for (const r of reviews) {
     if (pr.merged_at && !(r.submitted_at && r.submitted_at < pr.merged_at)) continue;   // the decision at merge time
     if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) || !r.user?.login || r.user.login === pr.user.login) continue;
+    if (approvers && !approvers.includes(r.user.login)) continue;
     latest.set(r.user.login, r);   // GitHub lists reviews oldest first
   }
   const decisions = [...latest.values()];
@@ -38,8 +43,8 @@ function approved(pr, reviews) {
 }
 
 // kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
-function createGovernedPublisher({request, repo = REPO, base, registry, observe, receipts, journal, kinds = Object.keys(FILES)}) {
-  if (repo !== REPO || typeof base !== 'string' || !/^config\/[a-z0-9-]+$/.test(base) ||
+function createGovernedPublisher({request, repo = REPO, base, prefix = PREFIX, approvers, registry, observe, receipts, journal, kinds = Object.keys(FILES)}) {
+  if (repo !== REPO || typeof base !== 'string' || !/^config\/[a-z0-9-]+$/.test(base) || !/^config\/[a-z0-9-]+\/$/.test(prefix) ||
       [request, registry, observe, receipts].some(f => typeof f !== 'function')) throw Error('CFG-PUBLISHER-CONFIG');
   const owner = repo.split('/')[0];
   const r = (method, path, body) => request(method, `/repos/${repo}${path}`, body);
@@ -50,7 +55,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
     return {blob:f.sha, value:JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'))};
   }
   async function pull(id) {
-    const list = await r('GET', `/pulls?state=all&head=${owner}:${PREFIX}${id}&base=${base}`);
+    const list = await r('GET', `/pulls?state=all&head=${owner}:${prefix}${id}&base=${base}`);
     if (list.length > 1) throw Error('CFG-DUPLICATE-PR');   // must never happen; refuse to guess
     return list[0];
   }
@@ -60,7 +65,8 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       if (typeof value.framework !== 'string' || typeof value.uuid !== 'string') throw Error('CFG-TRAIN-MAPPING-MISSING');
       return {baseline:{kind:'trust-zone', target:value.zone, payload:{zone:value.zone}}, framework:value.framework, uuid:value.uuid};
     }
-    return {baseline:{kind:'policy-ref', target:change.target, payload:{bundle:value.bundle, revision:value.revision}}};
+    if (change.kind === 'policy-ref') return {baseline:{kind:'policy-ref', target:change.target, payload:{bundle:value.bundle, revision:value.revision}}};
+    return {baseline:{kind:change.kind, target:change.target, payload:value}};
   }
   return {
     journal,
@@ -78,7 +84,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
     // Exactly one PR per change_id: the head branch is named by it, so a retry after a lost
     // acknowledgement finds the same branch and PR instead of opening another.
     async submit(change, context) {
-      const id = change.change_id, branch = PREFIX + id;
+      const id = change.change_id, branch = prefix + id;
       const existing = await pull(id);
       if (existing) return {change_id:id, pr_url:existing.html_url};
       if (!sha(context.baseRevision)) throw Error('CFG-BASELINE-INVALID');
@@ -120,7 +126,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       const out = {change_id:id, pr_url:pr.html_url};
       if (pr.state === 'open') return {...out, status:'review'};
       if (!pr.merged_at) return {...out, status:'rejected'};
-      if (!approved(pr, await r('GET', `/pulls/${pr.number}/reviews?per_page=100`))) throw Error('CFG-MERGED-WITHOUT-APPROVAL');
+      if (!approved(pr, await r('GET', `/pulls/${pr.number}/reviews?per_page=100`), approvers)) throw Error('CFG-MERGED-WITHOUT-APPROVAL');
       const receipt = await receipts(id);
       if (!receipt || receipt.change_id !== id || receipt.revision !== pr.merge_commit_sha) return {...out, status:'merged'};
       return {...out, status:'published', receipt};

@@ -4,25 +4,26 @@
 // Each run is a fresh process: pending state comes back from the journal, as after a restart.
 //   GITHUB_TOKEN=... KUBECONFIG=... JOURNAL=/abs/governed.json \
 //     node scripts/governed-config/command.cjs <operator|observer> <config-submit|config-status|config-revert> '<json>'
-const fs = require('node:fs');
-const path = require('node:path');
+// CONSUMER (default ./kind.cjs), KINDS (comma list, default policy-ref), CONFIG_PREFIX, APPROVERS and
+// ACTOR (the session's username prefix, default zt45) select another local deployment.
 const crypto = require('node:crypto');
 const {createGovernedPublisher, githubRequest} = require('../../flows/demonstrator/governed-publisher.cjs');
 const journalFor = require('../../flows/demonstrator/governed-journal.cjs');
-const kind = require('./kind.cjs');
+const kind = require(process.env.CONSUMER || './kind.cjs');
+const validate = require('./validator.cjs');
 
-const source = fs.readFileSync(path.join(__dirname, '../../flows/demonstrator/identity-on-start.js'), 'utf8');
-const validate = new Function('nodeUrl', 'crypto', 'https', 'node', 'context', 'global', 'Buffer',
-  source + '\nreturn validateConfigChange;')(require('node:url'), crypto, {}, {status() {}}, {}, {set() {}}, Buffer);
-const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:'zt45-operator'}},
-  observer:{role:'ztd-observer', claims:{preferred_username:'zt45-observer'}}};
+const actor = process.env.ACTOR || 'zt45';
+const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:`${actor}-operator`}},
+  observer:{role:'ztd-observer', claims:{preferred_username:`${actor}-observer`}}};
 
 (async () => {
   const [who, type, data] = process.argv.slice(2);
   const {createGovernedConfig} = await import('../../flows/demonstrator/governed-config.js');
   const provider = createGovernedPublisher({request:githubRequest(process.env.GITHUB_TOKEN),
-    base:process.env.CONFIG_BASE || 'config/zt45-local', registry:kind.registry, observe:kind.observe, receipts:kind.receipts,
-    journal:journalFor(process.env.JOURNAL), kinds:['policy-ref']});   // no running trust-zone consumer locally
+    base:process.env.CONFIG_BASE || 'config/zt45-local', prefix:process.env.CONFIG_PREFIX || undefined,
+    approvers:process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined,
+    registry:kind.registry, observe:kind.observe, receipts:kind.receipts, journal:journalFor(process.env.JOURNAL),
+    kinds:(process.env.KINDS || 'policy-ref').split(',')});   // no running trust-zone consumer locally
   // ponytail: the scenario lock is the journal's active record; one process at a time.
   const flow = createGovernedConfig({provider, validate, randomUUID:() => crypto.randomUUID(),
     beginPublication:() => () => {}});
