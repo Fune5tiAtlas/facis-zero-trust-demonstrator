@@ -715,44 +715,46 @@ func TestErrorMessageRelaysPeerText(t *testing.T) {
 	}
 }
 
+// A mutual dialer whose attester is unavailable sends its failure before its request.
+func TestDialerFailureBeforeRequest(t *testing.T) {
+	f := newFixture(t)
+	cc := f.a.Config(t, f.b)
+	cc.CmcdAddr = atlstest.UnreachableCmcd(t)
+	noCollection(t)
+	first := make(chan []byte, 1)
+	conns := make(chan *tls.Conn, 1)
+	addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
+		raw, _ := readFrame(c)
+		_ = writeMsg(c, peerAccepts)
+		_, _ = c.Write(appData)
+		first <- raw
+		conns <- c
+	})
+	_, err := dial(t, addr, cc)
+	assertRefusal(t, err, atls.ErrAttesterUnavailable)
+	var raw []byte
+	select {
+	case raw = <-first:
+	case <-time.After(2 * wireWait):
+		t.Fatal("the hand-made server did not finish")
+	}
+	done := failureMessage(t, raw)
+	if !strings.Contains(done.Error, "failed to fetch peer cache") {
+		t.Fatalf("finding N6 no longer holds: first message %s", raw)
+	}
+	c := <-conns
+	t.Cleanup(func() { _ = c.Close() })
+	start := time.Now()
+	after, closed := afterLast(c, wireWait)
+	w := wire{after: after, closed: closed, closeIn: time.Since(start)}
+	nothingFollows(t, w, true)
+	closedWithin(t, w, closeSlack)
+	logClose(t, "dialer", "peer answers", w.closeIn)
+}
+
 // ZT-29 / N6: when a dialer fails before sending its request, the listener must
 // reject its first message as malformed before asking cmcd to attest.
 func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
-	t.Run("hand-made server", func(t *testing.T) {
-		f := newFixture(t)
-		cc := f.a.Config(t, f.b)
-		cc.CmcdAddr = atlstest.UnreachableCmcd(t)
-		noCollection(t)
-		first := make(chan []byte, 1)
-		conns := make(chan *tls.Conn, 1)
-		addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
-			raw, _ := readFrame(c)
-			_ = writeMsg(c, peerAccepts)
-			_, _ = c.Write(appData)
-			first <- raw
-			conns <- c
-		})
-		_, err := dial(t, addr, cc)
-		assertRefusal(t, err, atls.ErrAttesterUnavailable)
-		var raw []byte
-		select {
-		case raw = <-first:
-		case <-time.After(2 * wireWait):
-			t.Fatal("the hand-made server did not finish")
-		}
-		done := failureMessage(t, raw)
-		if !strings.Contains(done.Error, "failed to fetch peer cache") {
-			t.Fatalf("finding N6 no longer holds: first message %s", raw)
-		}
-		c := <-conns
-		t.Cleanup(func() { _ = c.Close() })
-		start := time.Now()
-		after, closed := afterLast(c, wireWait)
-		w := wire{after: after, closed: closed, closeIn: time.Since(start)}
-		nothingFollows(t, w, true)
-		closedWithin(t, w, closeSlack)
-		logClose(t, "dialer", "peer answers", w.closeIn)
-	})
 	// Inspect every byte following the first inbound message. The listener may
 	// send a refusal before closing.
 	t.Run("hand-made client in the failed dialer's place", func(t *testing.T) {
