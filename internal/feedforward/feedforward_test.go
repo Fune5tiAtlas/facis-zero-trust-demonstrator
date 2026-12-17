@@ -436,10 +436,16 @@ func TestLogEventsNamesEachEventTheBridgeTook(t *testing.T) {
 		var e struct {
 			Msg   string `json:"msg"`
 			RunID string `json:"run_id"`
-			Seq   int    `json:"seq"`
+			Event struct {
+				RunID string `json:"run_id"`
+				Seq   int    `json:"seq"`
+			} `json:"event"`
 		}
 		if json.Unmarshal([]byte(l), &e) == nil && e.Msg == "event forwarded" {
-			got = append(got, fmt.Sprintf("%s/%d", e.RunID, e.Seq))
+			if e.RunID != "" {
+				t.Fatalf("a receipt carries a top-level run_id: %s", l)
+			}
+			got = append(got, fmt.Sprintf("%s/%d", e.Event.RunID, e.Event.Seq))
 		}
 	}
 	if strings.Join(got, " ") != "run-a/0 run-a/1" {

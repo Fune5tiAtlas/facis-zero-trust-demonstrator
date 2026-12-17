@@ -596,7 +596,10 @@ func (f *Forwarder) logEvents(events [][]byte) {
 			CorrelationID string `json:"correlation_id"`
 		}
 		if json.Unmarshal(e, &id) == nil {
-			f.Log.Info("event forwarded", "run_id", id.RunID, "seq", id.Seq, "source", id.Source, "correlation_id", id.CorrelationID)
+			// Nested under "event": a receipt has no top-level run_id and seq, so the node collector,
+			// which reads this log too, never marks it as an IF-01 event.
+			f.Log.Info("event forwarded", slog.Group("event", "run_id", id.RunID, "seq", id.Seq, "source", id.Source,
+				"correlation_id", id.CorrelationID))
 		}
 	}
 }

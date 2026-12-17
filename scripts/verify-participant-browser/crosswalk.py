@@ -42,9 +42,10 @@ producer = [e for e in jsonl(path("producer.jsonl")) if e.get("run_id") == run]
 bridge_raw = [e for e in jsonl(path("bridge-events.jsonl")) if e.get("run_id") == run]
 bridge = {e["seq"]: e for e in bridge_raw}
 # The forwarder's per-event receipts (--log-events): run, seq, source, correlation id.
-receipts = [l for l in jsonl(path("forwarder.log")) if l.get("msg") == "event forwarded" and l.get("run_id") == run]
+receipts = [l["event"] for l in jsonl(path("forwarder.log")) if l.get("msg") == "event forwarded" and (l.get("event") or {}).get("run_id") == run]
+def ident(e): return (e.get("seq"), e.get("source"), e.get("correlation_id"))
 def receipted(e):
-    return any(r.get("seq") == e["seq"] and r.get("source") == e["source"] and r.get("correlation_id") == e.get("correlation_id") for r in receipts)
+    return ident(e) in {ident(r) for r in receipts}
 
 # The entry's file: each record line's end offset, for the events of this run in it.
 entry_raw, entry, raw = [], {}, open(entry_file, "rb").read() if os.path.exists(entry_file) else b""
@@ -60,7 +61,7 @@ for line in raw.splitlines(keepends=True):
         attrs = {a["key"]: a["value"].get("stringValue") for a in rl["resource"].get("attributes", [])}
         for sl in rl.get("scopeLogs", []):
             for lr in sl.get("logRecords", []):
-                body = lr.get("body", {}).get("stringValue", "")
+                body = lr.get("body", {}).get("stringValue", "").strip()
                 try:
                     ev = json.loads(body) if body.startswith("{") else None
                 except ValueError:
@@ -136,7 +137,7 @@ check(len(entry) == len(producer) and all(entry.get(e["seq"], (None,))[0] == e f
 check(bool(cp) and inode is not None and cp.get("inode") == inode and cp.get("first") == hashlib.sha256(first_line).hexdigest()
       and all(cp.get("offset", -1) >= end for _, _, end, _ in entry.values()),
       f"the forwarder's checkpoint names that file (inode {inode}) and stands at offset {cp.get('offset')}, past every record line of the run")
-check(bool(producer) and all(receipted(e) for e in producer) and {r.get("seq") for r in receipts} <= {e["seq"] for e in producer},
+check(bool(producer) and all(receipted(e) for e in producer) and {ident(r) for r in receipts} <= {ident(e) for e in producer},
       f"the forwarder logged each of them as taken by the bridge (run, seq, source, correlation id; {len(receipts)} receipts)")
 check(len(entry_raw) == len({e["seq"] for e in entry_raw}) and len(bridge_raw) == len({e["seq"] for e in bridge_raw}),
       "no sequence of the run appears twice in the entry's file or at the bridge")

@@ -149,10 +149,16 @@ k -n $obs rollout status deploy/otel-node --timeout=300s >/dev/null || die "otel
 step "A fresh Participant process and the producers' run IDs"
 # hops FILE: the receivers' sidecar counters (reporter destination) of the Participant's two hops.
 hops() {
+  local receiver stats rows=""
   for receiver in ztd-connector ztd-guard; do
-    k -n $m3 exec "deploy/$receiver" -c istio-proxy -- pilot-agent request GET stats/prometheus 2>/dev/null \
-      | grep '^istio_requests_total{.*reporter="destination"' || true
-  done | jq -cR '. as $line | ([scan("([a-z_]+)=\"([^\"]*)\"") | {(.[0]): .[1]}] | add) as $l
+    # A failed or truncated scrape stops the run rather than reading as fewer requests. Envoy writes
+    # its counters (istio_requests_total among them) before its gauges, so envoy_server_live ends them.
+    stats=$(k -n $m3 exec "deploy/$receiver" -c istio-proxy -- pilot-agent request GET stats/prometheus 2>/dev/null) \
+      || die "scrape of $receiver"
+    grep -q '^envoy_server_live' <<<"$stats" || die "scrape of $receiver is incomplete"
+    rows+=$(grep '^istio_requests_total{.*reporter="destination"' <<<"$stats" || true)$'\n'
+  done
+  grep . <<<"$rows" | jq -cR '. as $line | ([scan("([a-z_]+)=\"([^\"]*)\"") | {(.[0]): .[1]}] | add) as $l
     | {source: $l.source_principal, destination: $l.destination_principal, security: $l.connection_security_policy,
        response_code: $l.response_code, requests: ($line | split(" ") | last | tonumber)}' > "$1"
 }
