@@ -258,6 +258,7 @@ func TestTokenIssuerIsTheRegistry(t *testing.T) {
 		"realm on another port":            {"https://registry.test:8443/token", "token realm on another host"},
 		"realm on a subdomain":             {"https://auth.registry.test/token", "token realm on another host"},
 		"realm with the registry as user":  {"https://registry.test@auth.test/token", "token realm on another host"},
+		"realm with user information":      {"https://user:pw@registry.test/token", "token realm with user information"},
 		"token redirected to another host": {"https://registry.test/moved", "redirect to another host"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -285,6 +286,9 @@ func TestTokenIssuerIsTheRegistry(t *testing.T) {
 			_, err := c.ManifestByTag(context.Background(), "registry.test", "app", "v1")
 			if err == nil || !strings.Contains(err.Error(), tc.refusal) {
 				t.Errorf("err = %v, want %q", err, tc.refusal)
+			}
+			if err != nil && strings.Contains(strings.ReplaceAll(err.Error(), "ociclient: registry.test: ", ""), "test") || strings.Contains(fmt.Sprint(err), "10.0.0.1") {
+				t.Errorf("the realm received is in the error: %v", err)
 			}
 			if asked {
 				t.Error("the other host was asked")
@@ -348,7 +352,7 @@ func TestRedirects(t *testing.T) {
 	if subAuth != "" {
 		t.Errorf("credentials forwarded to a subdomain: %q", subAuth)
 	}
-	if _, err := c.Blob(ctx, "registry.test", "app", digestOf([]byte("plain"))); err == nil || !strings.Contains(err.Error(), "redirect to http refused") {
+	if _, err := c.Blob(ctx, "registry.test", "app", digestOf([]byte("plain"))); err == nil || !strings.Contains(err.Error(), "redirect away from https refused") {
 		t.Errorf("redirect to http: err = %v", err)
 	}
 
@@ -379,7 +383,9 @@ func TestRedirectChain(t *testing.T) {
 		"to a listed host's other port":    {[]string{"https://cdn.test:8443/1"}, "redirect to another host"},
 		"to a listed host's subdomain":     {[]string{"https://a.cdn.test/1"}, "redirect to another host"},
 		"to another registry's storage":    {[]string{"https://pkg-containers.githubusercontent.com/1"}, "redirect to another host"},
-		"from a listed host to http":       {[]string{"https://cdn.test/1", "http://registry.test/2"}, "redirect to http refused"},
+		"from a listed host to http":       {[]string{"https://cdn.test/1", "http://registry.test/2"}, "redirect away from https refused"},
+		"to the registry, with a user":     {[]string{"https://user@registry.test/1"}, "redirect with user information"},
+		"to a listed host, with a user":    {[]string{"https://user:pw@cdn.test/1"}, "redirect with user information"},
 		"three in a row":                   {[]string{"https://registry.test/1", "https://registry.test/2", "https://registry.test/3"}, "too many redirects"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -412,9 +418,13 @@ func TestRedirectChain(t *testing.T) {
 func TestErrorsKeepTheURLOut(t *testing.T) {
 	const signed = "?X-Amz-Signature=s3cr3t"
 	for name, tc := range map[string]struct{ location, token, want string }{
-		"redirect refused":       {"https://other.test/blob" + signed, "", `registry.test: redirect to another host, "other.test", refused`},
+		"redirect refused":       {"https://other.test/blob" + signed, "", "registry.test: redirect to another host refused"},
+		"user information":       {"https://s3cr3t:s3cr3t@cdn.test/blob", "", "registry.test: redirect with user information refused"},
+		"other scheme":           {"s3cr3t://cdn.test/blob", "", "registry.test: redirect away from https refused"},
+		"address not readable":   {"https://cdn.test/%zz" + signed, "", "registry.test: redirect to an address that cannot be read refused"},
+		"token address likewise": {"", "https://registry.test/%zz" + signed, "registry.test: redirect to an address that cannot be read refused"},
 		"storage answers 403":    {"https://cdn.test/blob" + signed, "", "cdn.test: status 403"},
-		"token request refused":  {"", "https://other.test/token" + signed, `registry.test: redirect to another host, "other.test", refused`},
+		"token request refused":  {"", "https://other.test/token" + signed, "registry.test: redirect to another host refused"},
 		"token request answered": {"", "https://registry.test/denied" + signed, "registry.test: status 403"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -436,8 +446,8 @@ func TestErrorsKeepTheURLOut(t *testing.T) {
 			})
 			c := New(Options{HTTPClient: n.client(), RedirectHosts: map[string][]string{"registry.test": {"cdn.test"}}})
 			_, err := c.Blob(context.Background(), "registry.test", "app", digestOf(nil))
-			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "s3cr3t") {
-				t.Errorf("err = %v, want %q without the query", err, tc.want)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "other.test") {
+				t.Errorf("err = %v, want %q and nothing of the address", err, tc.want)
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -449,6 +459,42 @@ func TestErrorsKeepTheURLOut(t *testing.T) {
 }
 
 // ghcr.io keeps its blobs on another host; without an option the client follows it there and nowhere else.
+// What net/http quotes of an answer it cannot read stays out too: each answer here carries the address
+// where the library reports it.
+func TestErrorsKeepAMalformedAnswerOut(t *testing.T) {
+	const address = "https://cdn.test/blob?X-Amz-Signature=s3cr3t"
+	for name, answer := range map[string]string{
+		"control character in the Location": "HTTP/1.1 307 x\r\nLocation: https://cdn.test/\x01blob?X-Amz-Signature=s3cr3t\r\nContent-Length: 0\r\n\r\n",
+		"first header indented":             "HTTP/1.1 307 x\r\n Location: " + address + "\r\nContent-Length: 0\r\n\r\n",
+		"status line":                       address + "\r\n\r\n",
+		"status code":                       "HTTP/1.1 " + address + "\r\n\r\n",
+		"content length":                    "HTTP/1.1 200 OK\r\nContent-Length: " + address + "\r\n\r\n",
+		"transfer encoding":                 "HTTP/1.1 200 OK\r\nTransfer-Encoding: " + address + "\r\n\r\n",
+		"trailer after the body":            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n Location: " + address + "\r\n\r\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNet()
+			n.serve(t, "registry.test", func(w http.ResponseWriter, _ *http.Request) {
+				conn, _, err := http.NewResponseController(w).Hijack()
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				_, _ = conn.Write([]byte(answer))
+				_ = conn.Close()
+			})
+			c := New(Options{HTTPClient: n.client()})
+			_, err := c.Blob(context.Background(), "registry.test", "app", digestOf(nil))
+			if err == nil || strings.Contains(err.Error(), "s3cr3t") || strings.Contains(err.Error(), "cdn.test") {
+				t.Errorf("err = %v, want an error with nothing of the answer", err)
+			}
+		})
+	}
+	if err := unquoted(errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug="s3cr3t"`)); strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("the text an HTTP/2 connection is closed with is in the error: %v", err)
+	}
+}
+
 func TestKnownStorageHost(t *testing.T) {
 	blob := []byte("layer")
 	to := "https://pkg-containers.githubusercontent.com/blob"
@@ -486,7 +532,60 @@ func TestPlainHTTPRegistry(t *testing.T) {
 	defer from.Close()
 	origin := strings.TrimPrefix(from.URL, "http://")
 	c := New(Options{PlainHTTP: []string{origin, host}, RedirectHosts: map[string][]string{origin: {host}}})
-	if _, err := c.ManifestByTag(context.Background(), origin, "app", "v1"); err == nil || !strings.Contains(err.Error(), "redirect to http refused") {
+	if _, err := c.ManifestByTag(context.Background(), origin, "app", "v1"); err == nil || !strings.Contains(err.Error(), "redirect away from https refused") {
 		t.Errorf("plain-http registry redirecting to another host over http: err = %v", err)
+	}
+}
+
+// A registry spoken to over http may redirect within itself over http, until a hop is on https: from
+// there no hop goes back to http, for a file or for a token.
+func TestNoHopBackToHTTP(t *testing.T) {
+	blob := []byte("layer")
+	for name, tc := range map[string]struct {
+		hops    []string // the file's, from http://plain.test
+		realm   string   // when set, the token's realm, which redirects to http
+		refusal string
+	}{
+		"http to http":                        {hops: []string{"http://plain.test/1"}},
+		"http to https":                       {hops: []string{"https://plain.test/1"}},
+		"http to https and back to http":      {hops: []string{"https://plain.test/1", "http://plain.test/2"}, refusal: "redirect away from https refused"},
+		"http to the storage, back to http":   {hops: []string{"https://cdn.test/1", "http://plain.test/2"}, refusal: "redirect away from https refused"},
+		"a token over http, moved to http":    {realm: "http://plain.test/token"},
+		"a token over https, moved to http":   {realm: "https://plain.test/token", refusal: "redirect away from https refused"},
+		"http to http, with user information": {hops: []string{"http://user@plain.test/1"}, refusal: "redirect with user information refused"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/token":
+					http.Redirect(w, r, "http://plain.test/moved", http.StatusTemporaryRedirect)
+					return
+				case r.URL.Path == "/moved":
+					_, _ = w.Write([]byte(`{"token":"t0k"}`))
+					return
+				case tc.realm != "" && r.Header.Get("Authorization") != "Bearer t0k":
+					w.Header().Set("WWW-Authenticate", `Bearer realm="`+tc.realm+`"`)
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				hop, _ := strconv.Atoi(strings.TrimPrefix(r.URL.Path, "/"))
+				if hop < len(tc.hops) {
+					http.Redirect(w, r, tc.hops[hop], http.StatusTemporaryRedirect)
+					return
+				}
+				_, _ = w.Write(blob)
+			}
+			n := newNet()
+			n.serve(t, "plain.test", answer)
+			n.serve(t, "cdn.test", answer)
+			plain := httptest.NewServer(http.HandlerFunc(answer))
+			defer plain.Close()
+			n.addrs["plain.test:80"] = plain.Listener.Addr().String()
+			c := New(Options{HTTPClient: n.client(), PlainHTTP: []string{"plain.test"}, RedirectHosts: map[string][]string{"plain.test": {"cdn.test"}}})
+			_, err := c.Blob(context.Background(), "plain.test", "app", digestOf(blob))
+			if (err == nil) != (tc.refusal == "") || err != nil && !strings.Contains(err.Error(), tc.refusal) {
+				t.Errorf("err = %v, want %q", err, tc.refusal)
+			}
+		})
 	}
 }

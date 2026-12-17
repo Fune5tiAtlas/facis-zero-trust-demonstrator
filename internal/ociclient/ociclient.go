@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
@@ -127,22 +128,28 @@ func New(o Options) *Client {
 
 // redirectPolicy follows a redirect within the host first asked or, for manifests and blobs, to a host
 // listed for that registry: an answer of the registry, or of anyone who can speak for it, must not
-// steer this client to a host nobody named. Redirects stay on https unless the origin registry is
-// configured for plain http, and are limited in number. Credentials never leave the original host:
-// net/http would keep the Authorization header on a redirect to a subdomain, so it is removed here.
+// steer this client to a host nobody named. Redirects stay on https; only a registry configured for
+// plain http may redirect within itself over http, and only a request that was not yet on https: no hop
+// goes back from https to http. A redirect that carries user information is refused on any host, and the
+// number of hops is limited. Credentials never leave the original host: net/http would keep the
+// Authorization header on a redirect to a subdomain, so it is removed here. The refusals quote nothing of
+// the address received.
 func (c *Client) redirectPolicy(listed map[string][]string) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
 			return errors.New("too many redirects")
 		}
-		origin := via[0].URL.Host
-		samePlainHost := req.URL.Scheme == "http" && c.plainHTTP[origin] && req.URL.Host == origin
+		origin, previous := via[0].URL.Host, via[len(via)-1].URL.Scheme
+		samePlainHost := req.URL.Scheme == "http" && previous == "http" && c.plainHTTP[origin] && req.URL.Host == origin
 		if req.URL.Scheme != "https" && !samePlainHost {
-			return fmt.Errorf("redirect to %s refused", req.URL.Scheme)
+			return errors.New("redirect away from https refused")
+		}
+		if req.URL.User != nil {
+			return errors.New("redirect with user information refused")
 		}
 		if req.URL.Host != origin {
 			if !slices.Contains(listed[origin], req.URL.Host) {
-				return fmt.Errorf("redirect to another host, %q, refused", req.URL.Host)
+				return errors.New("redirect to another host refused")
 			}
 			req.Header.Del("Authorization")
 		}
@@ -286,7 +293,22 @@ func transportError(registry string, err error) error {
 	if errors.As(err, &ue) {
 		err = ue.Err
 	}
-	return fmt.Errorf("ociclient: %s: %w", registry, err)
+	return fmt.Errorf("ociclient: %s: %w", registry, unquoted(err))
+}
+
+// unquoted replaces the errors in which net/http quotes what it received: a Location it cannot parse, a
+// malformed status line, header or trailer, and the text a server closes an HTTP/2 connection with.
+func unquoted(err error) error {
+	var malformed textproto.ProtocolError
+	switch text := err.Error(); {
+	case strings.HasPrefix(text, "failed to parse Location header"):
+		return errors.New("redirect to an address that cannot be read refused")
+	case errors.As(err, &malformed), strings.HasPrefix(text, "net/http: HTTP/1.x transport connection broken"):
+		return errors.New("malformed or interrupted HTTP answer")
+	case strings.HasPrefix(text, "http2: server sent GOAWAY"):
+		return errors.New("HTTP/2 connection closed by the server")
+	}
+	return err
 }
 
 func (c *Client) authorize(req *http.Request, registry, scope, token string) {
@@ -305,8 +327,9 @@ func (c *Client) authorize(req *http.Request, registry, scope, token string) {
 }
 
 // login answers a Bearer challenge: fetches a token from the realm for the scope, with the
-// registry's credentials. The realm must be on the registry's own host and use https, unless it is the
-// plain-http registry itself: the registry chooses the realm, and a token is sent back to it.
+// registry's credentials. The realm must be on the registry's own host, without user information, and use
+// https, unless it is the plain-http registry itself: the registry chooses the realm, and a token is sent
+// back to it. The refusals quote nothing of the realm received.
 //
 // ponytail: a registry whose tokens another host issues (Docker Hub's auth.docker.io) is refused; a
 // per-registry list of issuers is the upgrade path if one is ever read.
@@ -320,7 +343,10 @@ func (c *Client) login(ctx context.Context, registry, scope, challenge string) (
 		return "", fmt.Errorf("ociclient: %s: invalid token realm", registry)
 	}
 	if realm.Host != registry {
-		return "", fmt.Errorf("ociclient: %s: token realm on another host, %q, refused", registry, realm.Host)
+		return "", fmt.Errorf("ociclient: %s: token realm on another host refused", registry)
+	}
+	if realm.User != nil {
+		return "", fmt.Errorf("ociclient: %s: token realm with user information refused", registry)
 	}
 	if realm.Scheme != "https" && (realm.Scheme != "http" || !c.plainHTTP[registry]) {
 		return "", fmt.Errorf("ociclient: %s: token realm must use https", registry)
@@ -415,7 +441,7 @@ func readBounded(resp *http.Response, limit int64) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, err
+		return nil, unquoted(err)
 	}
 	if int64(len(body)) > limit {
 		return nil, ErrTooLarge

@@ -706,8 +706,10 @@ fixtures. Two Harbor robot accounts, as secrets of the `release` environment:
 
 `internal/ociclient`, the registry client of `cmd/imageverify`, the admission provider, the policy puller
 and the TSA bundle, asks the registry itself for a token and follows a redirect only within the registry
-or, for GHCR, to its storage host. A Harbor that redirects blobs to object storage must serve them itself
-(`disableredirect: true` in its chart), and a registry whose tokens another host issues is refused.
+or, for GHCR, to its storage host: never from https back to http, and never to an address that carries
+user information. Its refusals name the registry and the reason, not the address received. A Harbor that
+redirects blobs to object storage must serve them itself (`disableredirect: true` in its chart), and a
+registry whose tokens another host issues is refused.
 
 On GHCR both roles are the job token, as before. The credentials are chosen by the registry's kind,
 never by fallback: with `HARBOR_HOST` set, an empty Harbor secret stays empty and
