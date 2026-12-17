@@ -77,8 +77,12 @@ started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 step "cluster: kind $cluster, Cilium, Istio (sidecar)"
 if kind get clusters | grep -qx "$cluster"; then
   kind export kubeconfig --name "$cluster" >/dev/null 2>&1
+  # A kept cluster: remove what an earlier run left (release, namespace, class), so every count
+  # starts from zero.
+  helm uninstall ztd-atls-gateway -n "$ns" >/dev/null 2>&1 || true
+  k delete namespace "$ns" --ignore-not-found --wait=true --timeout=300s >/dev/null
+  k delete ingressclass "$class" --ignore-not-found >/dev/null
 else
-  owned_cluster=true
   kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --config - <<KIND
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -87,6 +91,7 @@ nodes:
   - role: control-plane
     extraPortMappings: [{containerPort: $node_port, hostPort: $node_port, listenAddress: "127.0.0.1"}]
 KIND
+  owned_cluster=true   # only once created: a failed creation never deletes another run's cluster
 fi
 # The node pulls nothing itself: every image is pulled on the host and loaded, so charts run by tag.
 cilium_envoy=v1.37.6-1789133542-cbec91f666af0bf742da986d43832932dbb26b82
@@ -108,8 +113,10 @@ helm status istiod -n istio-system --kube-context "$ctx" >/dev/null 2>&1 || {
 }
 
 step "images: the gateway from the working tree, by digest through a local registry"
-docker inspect "$reg" >/dev/null 2>&1 || owned_registry=true
-$owned_registry && docker run -d --restart=always --name "$reg" --network kind -p "$host_reg:5000" registry:2 >/dev/null
+if ! docker inspect "$reg" >/dev/null 2>&1; then
+  docker run -d --restart=always --name "$reg" --network kind -p "$host_reg:5000" registry:2 >/dev/null
+  owned_registry=true
+fi
 docker exec "$cluster-control-plane" sh -c "mkdir -p /etc/containerd/certs.d/$reg:5000 && printf '[host.\"http://$reg:5000\"]\n  capabilities = [\"pull\", \"resolve\"]\n' >/etc/containerd/certs.d/$reg:5000/hosts.toml"
 docker build -q -f deployment/docker/atls-gateway/Dockerfile -t "$host_reg/atls-gateway:routes" . >/dev/null
 docker push -q "$host_reg/atls-gateway:routes" >/dev/null
