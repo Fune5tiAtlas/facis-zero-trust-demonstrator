@@ -1,0 +1,46 @@
+// Checks a local-proof.sh output folder against GitHub and the deployment receipts, per change and
+// per revert: the qualifying review on the merged head by an expected approver (never the author,
+// never anyone outside the list), the merge commit equal to the deployment receipt, the settled
+// progress, and the observed value after the change and after the revert.
+//   GITHUB_TOKEN=... node check-evidence.mjs <out dir> <receipts.json> <expected approvers, comma list>
+// Prints one PASS/FAIL line per check; exit status is the number of failures.
+import fs from 'node:fs';
+import path from 'node:path';
+import {createRequire} from 'node:module';
+
+const require = createRequire(import.meta.url);
+const {approved} = require('../../flows/demonstrator/governed-publisher.cjs');
+const [out, receiptsFile, list] = process.argv.slice(2);
+const expected = list.split(',').sort();
+const REPO = 'Fune5tiAtlas/facis-zero-trust-demonstrator';
+const gh = p => fetch(`https://api.github.com/repos/${REPO}${p}`, {headers:{authorization:`Bearer ${process.env.GITHUB_TOKEN}`,
+  accept:'application/vnd.github+json'}}).then(r => r.json());
+const tsv = f => { const [h, ...rows] = fs.readFileSync(path.join(out, f), 'utf8').trim().split('\n').map(l => l.split('\t'));
+  return rows.map(r => Object.fromEntries(h.map((k, i) => [k, r[i]]))); };
+const receipts = JSON.parse(fs.readFileSync(receiptsFile, 'utf8'));
+let failures = 0;
+const check = (name, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${detail}`); if (!ok) failures++; };
+
+for (const row of tsv('change-to-PR.tsv').filter(r => r.step.endsWith('settled'))) {
+  const n = row.pr_url.split('/').pop();
+  const pr = await gh(`/pulls/${n}`), reviews = await gh(`/pulls/${n}/reviews?per_page=100`);
+  const effective = new Map();
+  for (const r of reviews) if (r.submitted_at < pr.merged_at && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) &&
+    r.user.login !== pr.user.login) effective.set(r.user.login, r);
+  const approvers = [...effective.values()].filter(r => r.state === 'APPROVED' && r.commit_id === pr.head.sha).map(r => r.user.login);
+  const receipt = receipts[row.change_id];
+  check(`${row.step} PR #${n}`, row.progress === (row.step.includes('revert') ? 'rolled-back' : 'verified'), `progress ${row.progress}`);
+  check(`${row.step} PR #${n} review`, approved(pr, reviews, expected) && approvers.length > 0 && approvers.every(a => expected.includes(a)) &&
+    [...effective.keys()].every(a => expected.includes(a)),
+    `approved on head ${pr.head.sha.slice(0, 8)} before merge by ${approvers.join(',') || 'nobody'}; decisions before merge from ${[...effective.keys()].join(',')}; author ${pr.user.login}`);
+  check(`${row.step} PR #${n} receipt`, Boolean(pr.merged_at) && receipt?.revision === pr.merge_commit_sha && row.receipt_revision === pr.merge_commit_sha,
+    `merge ${pr.merge_commit_sha?.slice(0, 8)}, receipt ${receipt?.revision?.slice(0, 8)}`);
+}
+const obs = tsv('journey-before-after-revert.tsv');
+for (const setting of [...new Set(obs.map(o => o.setting))]) {
+  const of = label => obs.filter(o => o.setting === setting && o.label === label).map(o => o.observed);
+  const [base] = of('baseline'), [after] = of('after-change'), [back] = of('after-revert');
+  check(`${setting} observed`, base && after && back && after !== base && back === base, `baseline ${base}, after change ${after}, after revert ${back}`);
+}
+console.log(`approver list: ${expected.join(',')}`);
+process.exit(failures);

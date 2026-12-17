@@ -216,7 +216,10 @@ const observers = {
   async 'participant-backend/journey'() {
     const j = await journey('backend');
     const source = only(j, 'participant-'), resource = only(j, 'protected-resource-');
-    const own = resource === 'protected-resource-a' ? [REPORT['resource-a'], REPORT.real] : resource ? [REPORT['resource-b']] : [];
+    // The participant must have called the Resource the deployment selected, and returned its report.
+    const selected = desired('protected-resource', 'sample-report').endpoint;
+    const own = resource !== `protected-resource-${selected.slice(-1)}` ? [] :
+      resource === 'protected-resource-a' ? [REPORT['resource-a'], REPORT.real] : [REPORT['resource-b']];
     note({setting:'participant-backend/journey', ...j});
     return {payload:{backend:source && own.includes(j.answer.report) ? source : null}};
   },
