@@ -1,0 +1,13 @@
+{
+  "did": "did:web:tspa.facis.cloud:ztd:release-keys",
+  "url": "https://tspa.facis.cloud/ztd/release-keys/did.json",
+  "release": "v0.1.0-rc.5",
+  "manifestSha256": "461c6dc545290106c7f630b08249cc8b037ae4efb9f07dc29108501a1da0f196",
+  "images": 28,
+  "commit": "52fe13785c238b90ec19af0c481fa290211fbf41",
+  "startedAt": "2026-12-17T01:11:18Z",
+  "finishedAt": "2026-12-17T01:15:30Z",
+  "go": "go1.27.0",
+  "openssl": "OpenSSL 4.1.0",
+  "registryCredentials": false
+}

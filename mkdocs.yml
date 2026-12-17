@@ -109,6 +109,7 @@ nav:
       - "Admission policy package published to the client registry, read back and verified: 15 Dec": evidences/policy-package-published-2026-12-15/README.md
       - "The delivery pipeline's own controls, read on both repositories: 16 Dec": evidences/pipeline-security-2026-12-16/README.md
       - "The signing chain with the client's key, rehearsed with a throwaway key: 16 Dec": evidences/client-key-rehearsal-2026-12-16/README.md
+      - "A release's images verified with the key its did:web document gives: v0.1.0-rc.5, 17 Dec": evidences/release-images-did-web-2026-12-17/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
