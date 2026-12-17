@@ -214,7 +214,11 @@ func (r *Runtime) refuse(runtimeCode string, seen hook.EventPayload) hook.Outcom
 		refusal.RuleID = guardRule
 	}
 	if r.events != nil {
-		seen.State, seen.ReasonCode, seen.RuleID, seen.Detail = "denied", entry.code, refusal.RuleID, runtimeCode
+		detail := runtimeCode
+		if seen.Detail != "" {
+			detail += " " + seen.Detail
+		}
+		seen.State, seen.ReasonCode, seen.RuleID, seen.Detail = "denied", entry.code, refusal.RuleID, detail
 		r.events.Emit(id, seen)
 	}
 	body, _ := json.Marshal(refusal)
@@ -264,10 +268,15 @@ func (r *Runtime) evaluate(ctx context.Context, in hook.Request) hook.Outcome {
 			return r.refuse("mesh_caller_denied", seen)
 		}
 		now := r.now()
+		ownUntil, ownFresh := r.own.state(now)
+		// The decision event names both expiries, so a refusal shows which credential lapsed.
+		svids := "caller_not_after=" + cert.NotAfter.UTC().Format(time.RFC3339) + " own_not_after=" + ownUntil.UTC().Format(time.RFC3339)
 		if now.Before(cert.NotBefore) || !now.Before(cert.NotAfter) {
+			seen.Detail = svids
 			return r.refuse("caller_svid_expired", seen)
 		}
-		if !r.own.fresh(now) {
+		if !ownFresh {
+			seen.Detail = svids
 			return r.refuse("own_svid_expired", seen)
 		}
 	}

@@ -39,11 +39,12 @@ func newOwnSVID(url string) *ownSVID {
 	return &ownSVID{url: url, client: &http.Client{Timeout: 2 * time.Second}}
 }
 
-// fresh reports whether a read no older than ownMaxAge found a SPIFFE certificate valid at now.
-func (o *ownSVID) fresh(now time.Time) bool {
+// state is the expiry last read and whether a read no older than ownMaxAge found a SPIFFE
+// certificate valid at now.
+func (o *ownSVID) state(now time.Time) (time.Time, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	return !o.readAt.IsZero() && now.Sub(o.readAt) <= ownMaxAge && now.Before(o.until)
+	return o.until, !o.readAt.IsZero() && now.Sub(o.readAt) <= ownMaxAge && now.Before(o.until)
 }
 
 // Run reads the sidecar's certificates at once and every ownPollEvery until ctx ends.

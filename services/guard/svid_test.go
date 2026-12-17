@@ -47,7 +47,8 @@ func TestSVIDFreshnessRefusesExpiredCredentials(t *testing.T) {
 	defer admin.Close()
 	cfg := testConfig("http://127.0.0.1:1")
 	cfg.SVIDFreshness = &SVIDFreshness{OwnCertsURL: admin.URL + "/certs"}
-	r, err := New(cfg, nil)
+	events := &tenantEvents{}
+	r, err := New(cfg, events)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,6 +79,10 @@ func TestSVIDFreshnessRefusesExpiredCredentials(t *testing.T) {
 		if got := ask(tc.xfcc); got.Allowed || got.ReasonCode != tc.reason || got.Status != tc.status {
 			t.Errorf("%s: %s/%d", name, got.ReasonCode, got.Status)
 		}
+	}
+	ask(xfccWithCert(t, participant, now))
+	if d := events.ps[len(events.ps)-1].Detail; d != "caller_svid_expired caller_not_after=2026-12-17T22:00:00Z own_not_after=2026-12-17T22:01:00Z" {
+		t.Errorf("event detail %q", d)
 	}
 	// This pod's own SVID expired, or not read for longer than ownMaxAge: refused, a valid caller too.
 	r.now = func() time.Time { return ownUntil }
