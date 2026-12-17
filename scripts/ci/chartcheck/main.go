@@ -203,6 +203,13 @@ func check(root, chart string) error {
 	if err := need(sanitized, "the mesh must sanitize caller identity on every inbound sidecar (zone-policy EnvoyFilter xfcc-sanitize-set)"); err != nil {
 		return err
 	}
+	// ZT-52: an open connection must not outlive an expired SVID by more than the bound.
+	bounded := list(at(find(mesh, "EnvoyFilter", "connection-max-duration"), "spec", "configPatches"))
+	if err := need(len(bounded) == 1 && at(bounded[0], "match", "context") == "SIDECAR_INBOUND" &&
+		at(bounded[0], "patch", "value", "typed_config", "common_http_protocol_options", "max_connection_duration") == "15s",
+		"every inbound sidecar must end an HTTP connection 15 s after it opened (zone-policy EnvoyFilter connection-max-duration)"); err != nil {
+		return err
+	}
 	return checkDenialLog(mesh)
 }
 

@@ -12,10 +12,8 @@ The requirements are ZT-52, fail-secure behaviour (access denied when the policy
 unreachable, the failure detected and alerted within 30 seconds, degradation documented, each named
 control-plane component unavailable in turn: policy engine, TRAIN, SPIRE and OCM), and ZT-51 for the
 revocation infrastructure (verification fails closed and the protected resource is not reached).
-ZT-52's acceptance row stays pending: a row is decided as a whole, and SPIRE's denial, TRAIN's alert
-and the verification service's alert are not proven
-([BDD: fail-secure behaviour](bdd.md#fail-secure-behaviour-zt-52)). [Limits](#limits) lists what the
-records below do not show.
+SPIRE's case is [its own section](#spire): the mesh's certificates, and the bound on how long an
+open connection outlives them. [Limits](#limits) lists what the records below do not show.
 
 ## The guard
 
@@ -190,8 +188,34 @@ expiry.
 
 The attested gateways' own TRAIN check refuses the same way, inside the handshake: with zone B's
 resolver at zero, `CHAN-TRUST-UNREACHABLE` at both roles, no channel established and no request at the
-echo ([record of 3 December 2026](evidences/train-handshake-kind-2026-12-03/README.md)). No alert is
-wired for TRAIN ([BDD: fail-secure behaviour](bdd.md#fail-secure-behaviour-zt-52)).
+echo ([record of 3 December 2026](evidences/train-handshake-kind-2026-12-03/README.md)).
+
+`TrainResolverDown` (`deployment/helm/values/prometheus.yaml`) fires when the zone's TRAIN resolver,
+the Deployment `ztd-tcr` the gateways' check asks, has no available replica; `VerificationServiceDown`
+the same for the Deployment `verification-service`. Both read the zone gateway's `k8s_cluster`
+receiver (every 5 s), so the budget is that of a scrape target: 5 + 1 + 2 + 5 + 10 = 23 s. On kind both
+fired within 30 s of the Deployment's scale to zero and resolved once it was back
+([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)).
+
+## SPIRE
+
+The mesh's mutual TLS uses the SPIRE SVIDs: each proxy takes its certificate over SDS from the SPIRE
+agent's socket. With SPIRE away no SVID is renewed. A proxy checks the peer's certificate only when a
+connection is set up, so a connection opened before an SVID expired used to keep carrying requests
+after it, with no bound ([SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md)).
+`zone-policy`'s `EnvoyFilter` `connection-max-duration` ends every inbound HTTP connection of every
+sidecar 15 s after it opened; the caller's proxy must then open a new one, and the new handshake refuses
+an expired certificate on either side. The defined behaviour with SPIRE away:
+
+| Phase | A request is | Reported |
+|---|---|---|
+| SVIDs still valid (up to their lifetime: 4 h in the zones, renewed at half of it) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
+| from the first SVID expiry on the request's path | refused within 15 s plus one request in flight: no connection can be set up | as above |
+| a new pod | not ready: its proxy gets no SVID | as above |
+
+On kind with a 5-minute SVID lifetime the same caller, over its warm connections, was refused within
+30 s of the SVID expiry and on every request after, the alerts fired within 30 s, and access recovered
+once SPIRE was back ([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)).
 
 ## Not fail closed
 
@@ -237,6 +261,7 @@ Also found and recorded, not changed:
 | Connector | PostgreSQL, OpenBao | kind, no mesh, 11 Dec 2026 | [connector](evidences/connector-kind-2026-12-11/README.md) |
 | Zone entry (TRAIN) | the TSPA; the channel carrying the list's reads | local Docker, 23 Nov 2026; kind, 8 Dec 2026 | [BDD trust lists](evidences/bdd-trust-lists-2026-11-23/README.md); [trust-list read](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md) |
 | Attested gateways (TRAIN in the handshake) | zone B's resolver | kind, 3 Dec 2026 | [TRAIN handshake](evidences/train-handshake-kind-2026-12-03/README.md) |
+| Mesh (SPIRE); TRAIN resolver and verification service alerts | SPIRE server and agents; the two Deployments | kind, 17 Dec 2026 | [ZT-52](evidences/zt-52-2026-12-17/README.md) |
 
 The kind runs and the Go test of 11 December are from commit `31ec265d` of the integration candidate.
 The token store's catalogue is from `2da4ae41`, the branch commit merged onto the candidate as
@@ -251,10 +276,15 @@ proofs' scripts are unchanged except that line. Each record says what is known o
 - **Alerts.** Of the components above, the alert within 30 seconds is shown for the guard's
   dependencies only, and only in its Go test, where Prometheus scrapes the guard directly; no deployed
   Prometheus loads the guard's rules. The status list's alert is measured on a cluster by
-  `scripts/verify-observability/verify.sh` (`revocation-endpoint-alerts`), not in these records. None is
-  wired for the verification service or for TRAIN.
-- **SPIRE.** Its unavailability is not exercised; only its alerts are measured on a cluster
-  ([BDD: fail-secure behaviour](bdd.md#fail-secure-behaviour-zt-52)).
+  `scripts/verify-observability/verify.sh` (`revocation-endpoint-alerts`), not in these records. TRAIN's
+  resolver and the verification service: see [SPIRE](#spire) and the limit below.
+- **SPIRE.** Access is refused only once an SVID on the path expires, not when SPIRE stops: with the
+  zones' 4-hour lifetime that is between 2 and 4 hours after the outage. The kind record shortened it
+  to 5 minutes. Only HTTP connections are bounded; a TCP connection (PostgreSQL) is not cut.
+- **TRAIN and the verification service.** Their alerts read the Deployment's available replicas: a pod
+  that stays Ready while it cannot serve is not seen until its readiness probe fails. On kind the
+  Deployments were stand-ins of those names, not the services; the zone entry's own trust-list read
+  (`connector admit-peers`) has no alert.
 - **The connector's other endpoints.** During its outages only the token endpoint and `connector
   register` were called, and `connector register` stops at its registrar token: the registration
   endpoint with a registrar token obtained before the outage, and the challenge, were not called.

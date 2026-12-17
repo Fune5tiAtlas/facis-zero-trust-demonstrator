@@ -1,0 +1,37 @@
+{{- /*
+A bound on how long an SVID outlives itself on an open connection (ZT-52, docs/fail-closed.md#spire).
+A proxy checks the peer's certificate, and presents its own, only when a mutual-TLS connection is set
+up; a connection set up before an SVID expires would otherwise keep carrying requests after it, for
+as long as it stays open. Every inbound sidecar ends each HTTP connection 15 s after it was opened
+(max_connection_duration: no new request on it, then closed once the request in flight is answered),
+so the caller's proxy must open a new one, and a new handshake refuses an expired certificate on
+either side. With SPIRE away, a request is therefore refused at most 15 s plus one request after the
+first SVID on its path expires. Set mesh-wide, beside xfcc-sanitize-set, for the same reason: the
+proxy rule refuses a per-pod proxy configuration. HTTP listeners only: a TCP connection (PostgreSQL)
+is not cut. Sidecar mode only (spire.enabled), as xfcc-sanitize-set.
+*/ -}}
+{{- if .Values.spire.enabled }}
+apiVersion: networking.istio.io/v1alpha3
+kind: EnvoyFilter
+metadata:
+  name: connection-max-duration
+  namespace: {{ .Values.mesh.namespace }}
+  labels:
+    {{- include "zone-policy.labels" . | nindent 4 }}
+spec:
+  configPatches:
+    - applyTo: NETWORK_FILTER
+      match:
+        context: SIDECAR_INBOUND
+        listener:
+          filterChain:
+            filter:
+              name: envoy.filters.network.http_connection_manager
+      patch:
+        operation: MERGE
+        value:
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            common_http_protocol_options:
+              max_connection_duration: 15s
+{{- end }}
