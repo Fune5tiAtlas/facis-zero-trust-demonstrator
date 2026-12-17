@@ -58,6 +58,7 @@ type publicationAttempt struct {
 	// run's questions asked for, the record's or, where the deployment publishes, the run's own; Used those that
 	// deployments have used, as the cluster holds them.
 	PublicationGiven  string                           `json:"publication_given"`
+	NamespaceUID      string                           `json:"namespace_uid"` // of the gateway's namespace
 	TrainPublications []string                         `json:"train_publications"`
 	Used              struct{ Before, After []string } `json:"publications_used"`
 
@@ -110,7 +111,7 @@ func (a publicationAttempt) recorded() bool {
 	return a.Release.Before != nil && a.Release.After != nil && a.Pods.Before != nil && a.Pods.After != nil &&
 		a.Attester.Before != nil && a.Attester.After != nil && a.Material.Before != nil && a.Material.After != nil &&
 		a.Presented.Before != nil && a.Presented.After != nil && a.TrainOutcomes != nil &&
-		a.Used.Before != nil && a.Used.After != nil && len(a.TrainPublications) == len(a.TrainOutcomes) &&
+		a.Used.Before != nil && a.Used.After != nil && a.NamespaceUID != "" && len(a.TrainPublications) == len(a.TrainOutcomes) &&
 		a.AttesterReleases.Before != nil && a.AttesterReleases.After != nil && a.Started != nil && a.RefusedStarts != nil
 }
 
@@ -186,6 +187,10 @@ const (
 	neverMade   = "publication-omitted"
 	usedBefore  = "publication-used-before"
 )
+
+// namespaceDeleted is the stage after the last one: the gateway uninstalled, its namespace deleted with every
+// object in it and made again, and the publication of the last deployment given again (usedBefore).
+const namespaceDeleted = "namespace-deleted"
 
 // The two lines of each upgrade where TRAIN proved the measurement and then held it under another identity:
 // the new pods do not serve, and the version in service still does.
@@ -321,13 +326,15 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 			}
 		}
 	}
+	again := stage{"verify", namespaceDeleted}
+	left[again] = map[string]bool{usedBefore: true}
 	last := map[string]publicationAttempt{} // the form's attempt before this one
 	deployed := map[stage]bool{}
-	entry := ""       // the one entry of the one list every attempt asks about
-	var used []string // the publications used so far: no uninstall takes one back
+	entry, namespace := "", "" // the one entry of the one list every attempt asks about, and the gateway's namespace
+	var used []string          // the publications used so far: no uninstall takes one back
 	for _, a := range r.attempts {
 		at, install := stage{a.Form, a.Stage}, stage{a.Form, "install"}
-		if left[at] == nil || deployed[at] || (a.Stage == "upgrade" && !deployed[install]) {
+		if left[at] == nil || deployed[at] || (a.Stage == "upgrade" && !deployed[install]) || (at == again && len(deployed) != 4) {
 			return fmt.Errorf("%s: not an attempt of the run, or out of its order", a.name())
 		}
 		if !a.recorded() {
@@ -350,7 +357,16 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 			return fmt.Errorf("%s: the publications used before it are %v, not the ones the deployments before it used %v", a.name(), a.Used.Before, used)
 		}
 		used = a.Used.After
+		if namespace == "" {
+			namespace = a.NamespaceUID
+		}
+		if (a.NamespaceUID == namespace) == (at == again) {
+			return fmt.Errorf("%s: in the namespace %s, of the attempts before it %s", a.name(), a.NamespaceUID, namespace)
+		}
 		version := r.versions[a.Stage]
+		if at == again {
+			version = r.versions["upgrade"]
+		}
 		var err error
 		switch a.Case {
 		case "confirmed":
@@ -372,7 +388,7 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 		last[a.Form] = a
 	}
 	for at, refusals := range left {
-		if !deployed[at] || len(refusals) > 0 {
+		if (!deployed[at] && at != again) || len(refusals) > 0 {
 			return fmt.Errorf("%s, %s: the record holds no confirmed deployment (%t) or lacks refusals %v", at.form, at.name, deployed[at], refusals)
 		}
 	}
@@ -382,6 +398,15 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 // startsFrom: the first install starts with no pod of the gateway, the upgrade with both roles on the first
 // version and the attester, and every attempt from what the form's attempt before it left.
 func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[string]publicationVersion) error {
+	if a.Stage == namespaceDeleted {
+		// No gateway any more, the attester as the last deployment left it, and that deployment's own publication.
+		if *a.Release.Before != 0 || len(a.Pods.Before) != 0 || *last.Presented.After != *a.Presented.Before || !samePods(last.Attester.After, a.Attester.Before) ||
+			!reflect.DeepEqual(last.Material.After, a.Material.Before) || !maps.Equal(last.AttesterReleases.After, a.AttesterReleases.Before) ||
+			last.Case != "confirmed" || a.PublicationGiven != last.PublicationGiven {
+			return fmt.Errorf("%s: not the last deployment's publication %s again, with the gateway gone: %s", a.name(), last.PublicationGiven, a.PublicationGiven)
+		}
+		return nil
+	}
 	if install := a.Stage == "install"; install != (*a.Release.Before == 0) || (last.Form != "" && *a.Release.Before != *last.Release.After) {
 		return fmt.Errorf("%s: not an attempt at the %s, from revision %d", a.name(), a.Stage, *a.Release.Before)
 	}

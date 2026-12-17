@@ -115,8 +115,8 @@ measurement alone cannot tell the two apart, so every deployment is held to a pu
    refused (`publishNotProven`). That is a writer that never sent this record, and a write the list's server
    answered `200` and did not store.
 3. Once the publication is proven and the API server has accepted the dry-run, and before anything else is
-   written, the step creates the ConfigMap `ztd-publication-<id>` in the release's namespace. The API server
-   creates it for one caller only. A publication that already has one is refused (`publishRefused`): before
+   written, the step creates the ConfigMap `ztd-publication-<id>` in the namespace `default`, whatever the
+   release's namespace is. The API server creates it for one caller only. A publication that already has one is refused (`publishRefused`): before
    TRAIN is asked, by `prove` too, and at the creation when two runs meet there.
 
 With `LIFECYCLE_PUBLISH_RECORD` each run makes its own id, whatever the record carries, so the same command can be
@@ -124,16 +124,31 @@ run again as it is. With `LIFECYCLE_VERIFY_RECORD` the id is the record's, and a
 deployment that fails after step 3 has used its publication: the next attempt needs a record with a new id,
 published by the writer, and the message says so. A refusal before step 3 uses nothing.
 
-Helm does not own the ConfigMap, and it outlives the release: an uninstall does not make a publication usable
-again. Whoever may delete ConfigMaps in that namespace can do that, and it is a record per namespace: the same
-publication would pass for a release in another one. It holds the release's name and the measurement.
+One id therefore serves one deployment in the whole cluster. The mark is in `default` because the API server never
+deletes that namespace: an uninstall removes the release, and a zone's uninstall the gateway's namespace with every
+object in it, and neither makes a publication usable again. The ConfigMap holds the release, its namespace and the
+measurement; `kubectl -n default get configmap -l ztd.facis.io/used-publication=true` lists them. The identity that
+runs the step needs `get` and `create` on ConfigMaps there: a zone installer's has them, and the `bdd-pool` chart gives
+them to the one ORCE deploys with. A pool installed
+before this gets them when its chart is upgraded; until then a deployment by that identity with a record is refused,
+and one without a record goes on as before.
+
+What the mark does not cover: another cluster does not see it, so the same publication would pass there once. And
+whoever may delete ConfigMaps in `default` can make a used publication usable again.
 
 Where one writer keeps the list, as on the zones, making a publication is a commit: the record written again by
 `attestation-provision record`, with its new id, even when the image and the configuration are the same. The writer
-publishes it, since the entry does not hold that id, and only then can the install go ahead, once. **The records
-committed for the two zones today carry no `publication`**, so the next install of the gateway there needs its
-record committed again first. The writer's image has to carry this version of the publisher and of the contract
-before that: an earlier one refuses a record with the new field.
+publishes it, since the entry does not hold that id, and only then can the install go ahead, once. Every install,
+every upgrade and every retry needs that commit first.
+
+**The records committed for the two zones today carry no `publication`**, so the next install of the gateway there
+is refused with them. The order there:
+
+1. the images that carry this version of the publisher and of the record's contract: the writer's, and ORCE's where
+   it runs the publisher (the lifecycle step, the tamper hook). An earlier image refuses a record with the new
+   field, so a record committed first is published by nobody;
+2. the record, written again with its id, committed and published by the writer;
+3. the install or the upgrade.
 
 ### The attester goes in with the gateway, not before it
 
@@ -191,7 +206,8 @@ What is not covered:
 - a script that deploys the chart with Helm directly, past the gate, with such an older image;
 - a gateway with the TRAIN check off asks neither for its peers nor for itself;
 - a run of the installer stopped by force (the machine off, `kill -9`) between steps 3 and 4: the attester
-  stays on the new material. Run the same install again.
+  stays on the new material. Run the install again; with `LIFECYCLE_VERIFY_RECORD` it needs a record with a new
+  id first, published by the writer, since the one it was stopped on is used.
 
 With a record, for an attested endpoint or for any other chart, these steps join the deployment:
 
@@ -232,9 +248,9 @@ reported rather than swallowed because ADR-0011 does not want that union to beco
 | Proof | Runs | Holds the step to |
 |---|---|---|
 | `scripts/train-publish/publish_test.sh` | the `TRAIN publication step` job of the CI workflow, every pull request; seconds | every outcome of the publisher against a stand-in that copies the API's write semantics and validates entries against upstream's entry schema; each publication told from the others of the same measurement; stable UUIDs; the union during a rollout; both race directions; no secret in any output |
-| `scripts/lifecycle_test.sh` | `train-publish.yml`, when the step or its inputs change; seconds | without a record nothing changes for a chart that is no attested endpoint, and an attested endpoint is refused; so is one with another image's, component's, zone's, configuration's or identity's record, the identity held to the certificate the zone has; `prove` runs the same gate and never an upgrade; `publish` proven before the dry-run and `prune` after the release is ready, both evidence lines in the result; a publication not proven or refused stops the deployment before Helm; a prune not proven is `pruneNotProven` with the release deployed; a publication not made, without an id or already used, also by two runs at once, stops the deployment with nothing written, and one that serves a deployment is marked before anything else; what goes in before the release (`LIFECYCLE_BEFORE_DEPLOY`) runs only after the proof and the dry-run, and its failure stops the release |
+| `scripts/lifecycle_test.sh` | `train-publish.yml`, when the step or its inputs change; seconds | without a record nothing changes for a chart that is no attested endpoint, and an attested endpoint is refused; so is one with another image's, component's, zone's, configuration's or identity's record, the identity held to the certificate the zone has; `prove` runs the same gate and never an upgrade; `publish` proven before the dry-run and `prune` after the release is ready, both evidence lines in the result; a publication not proven or refused stops the deployment before Helm; a prune not proven is `pruneNotProven` with the release deployed; a publication not made, without an id or already used, also by two runs at once, for another namespace or after the release's namespace was deleted, stops the deployment with nothing written, and one that serves a deployment is marked before anything else; what goes in before the release (`LIFECYCLE_BEFORE_DEPLOY`) runs only after the proof and the dry-run, and its failure stops the release |
 | `scripts/install-zone/attester-order_test.sh` | the CI workflow, every pull request; about two minutes | against a stub cluster kept in files: TRAIN lost between the run's two questions leaves nothing written; the order; a gateway release that fails, or a run interrupted there, also when that ends the reader of its output, puts the attester's three objects and two releases back, and leaves them where the new gateway is in service; a record under another identity than the certificate's, or a certificate that cannot be read, stops the run first; material alone is refused beside a gateway of another configuration |
-| `scripts/verify-atls-gateway/verify.sh --kind --publication` | by hand on kind, one zone; [record](evidences/atls-train-publication-kind-2026-12-17/README.md) | the attester and the gateway in one run of the zone installer, both roles, a first install and an upgrade, in both forms: each goes ahead only once the measurement is confirmed in the list, and is refused, with the release, the pods of both roles and the attester as they were, without a record, with another's or under another identity, with a write the list refuses or ignores, before the writer has published, with the measurement in the list since an earlier publication and this deployment's never made, on a publication an earlier deployment used, when the list read back is not the one written and when TRAIN is gone by the second question; new pods whose entry is under another identity do not serve, and the gateway in service goes back to presenting its own measurement |
+| `scripts/verify-atls-gateway/verify.sh --kind --publication` | by hand on kind, one zone; [record](evidences/atls-train-publication-kind-2026-12-17/README.md) | the attester and the gateway in one run of the zone installer, both roles, a first install and an upgrade, in both forms: each goes ahead only once the measurement is confirmed in the list, and is refused, with the release, the pods of both roles and the attester as they were, without a record, with another's or under another identity, with a write the list refuses or ignores, before the writer has published, with the measurement in the list since an earlier publication and this deployment's never made, on a publication an earlier deployment used, also once the gateway is uninstalled and its namespace deleted, when the list read back is not the one written and when TRAIN is gone by the second question; new pods whose entry is under another identity do not serve, and the gateway in service goes back to presenting its own measurement |
 | `scripts/verify-train-publish/verify.sh` | `train-publish.yml` on kind (the TSPA image cached per upstream commit); locally, [`evidence.md`](../scripts/verify-train-publish/evidence.md) is the last run | against upstream's real TSPA: two real measurement records (same rootfs hash, another configuration hash), the publisher gating a stand-in's rollouts through the induced days of `matrix.tsv`; every ready pod's `imageID` equals the published digest and the `config.json` inside it is the file measured |
 
 What the last row can claim, and no more: the value in TRAIN is the one computed for the image

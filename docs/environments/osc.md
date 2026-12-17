@@ -597,9 +597,11 @@ record is committed, the writer publishes it, and only then does the install go 
 
 Each install and each upgrade needs a record of its own, with a new `publication`, also when the image and the
 configuration are the same ([one publication, one deployment](../train-publish.md#one-publication-one-deployment)):
-`attestation-provision record` writes one, and it is committed and published as above. The records committed here
-today carry none, so the install above is refused with them until each is written again; before that, the writer's
-image has to be one whose publisher knows the field, since an earlier one refuses such a record.
+`attestation-provision record` writes one, and it is committed and published as above. A retry needs one too: an
+install that failed once it had begun to write has used its publication. The records committed here today carry none, so the
+install above is refused with them. The order is the writer's image first, one whose publisher knows the field (an
+earlier one refuses such a record, and nothing is published; the ORCE image carries the publisher too), then the
+record, then the install.
 
 The fallback, only if the run with the install-time values file fails, is a copy of the zone's
 committed file made for the window and kept outside the repository (never under

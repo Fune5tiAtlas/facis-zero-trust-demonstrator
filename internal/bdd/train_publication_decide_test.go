@@ -202,6 +202,49 @@ func TestPublicationRecordDecider(t *testing.T) {
 			{"confirmed", "a deployment that wrote to the list", "wrote to the list", func(a *publicationAttempt) { a.Train.TSPA.Status = new(int) }},
 		},
 	}
+	// The last publication used, given again once the gateway's namespace is deleted.
+	for what, c := range map[string]struct {
+		say string
+		do  func(*publicationAttempt)
+	}{
+		"left out":                         {"lacks refusals", nil},
+		"deployed":                         {"not a refusal", func(a *publicationAttempt) { *a.Exit = 0 }},
+		"refused for another reason":       {"not a refusal", func(a *publicationAttempt) { a.Message = "the cluster could not be reached" }},
+		"in the namespace from before":     {"of the attempts before it", func(a *publicationAttempt) { a.NamespaceUID = readPublication(t)[0].NamespaceUID }},
+		"in a namespace nobody read":       {"not recorded", func(a *publicationAttempt) { a.NamespaceUID = "" }},
+		"with the gateway still installed": {"with the gateway gone", func(a *publicationAttempt) { *a.Release.Before = 1; *a.Release.After = 1 }},
+		"with pods of the gateway left":    {"with the gateway gone", func(a *publicationAttempt) { a.Pods.Before = []gatewayPod{newPod}; a.Pods.After = a.Pods.Before }},
+		"with another attester":            {"with the gateway gone", func(a *publicationAttempt) { a.Attester.Before = []gatewayPod{}; a.Attester.After = a.Attester.Before }},
+		"another publication than the last": {"with the gateway gone", func(a *publicationAttempt) {
+			earlier := a.Used.Before[0]
+			if earlier == a.PublicationGiven {
+				earlier = a.Used.Before[1]
+			}
+			a.Message = strings.ReplaceAll(a.Message, a.PublicationGiven, earlier)
+			a.PublicationGiven = earlier
+		}},
+		"the used publications forgotten": {"used before it", func(a *publicationAttempt) { a.Used.Before = []string{}; a.Used.After = []string{} }},
+		"a publication used by then":      {"used a publication", func(a *publicationAttempt) { a.Used.After = append(slices.Clone(a.Used.After), "other") }},
+		"TRAIN asked about it":            {"questions", func(a *publicationAttempt) { a.ask("verified") }},
+	} {
+		refused("the publication of the last deployment, its namespace deleted: "+what, c.say, func(attempts []publicationAttempt) []publicationAttempt {
+			i := at(attempts, "verify", namespaceDeleted, usedBefore)
+			if c.do == nil {
+				return slices.Delete(attempts, i, i+1)
+			}
+			c.do(&attempts[i])
+			return attempts
+		})
+	}
+	refused("the namespace deleted before the last deployment", "out of its order", func(attempts []publicationAttempt) []publicationAttempt {
+		i, j := at(attempts, "verify", namespaceDeleted, usedBefore), at(attempts, "verify", "upgrade", "confirmed")
+		attempts[i], attempts[j] = attempts[j], attempts[i]
+		return attempts
+	})
+	refused("another namespace between two attempts", "of the attempts before it", func(attempts []publicationAttempt) []publicationAttempt {
+		attempts[1].NamespaceUID = "other"
+		return attempts
+	})
 	forms["publish"] = append(forms["publish"], never(neverStored)...)
 	forms["verify"] = append(forms["verify"], never(neverMade)...)
 	for form, more := range forms {

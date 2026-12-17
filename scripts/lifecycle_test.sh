@@ -36,10 +36,13 @@ case "$*" in
   "get namespace kube-system -o jsonpath="*) echo stub-cluster-uid ;;
   "get namespace "*" -o name") echo "namespace/$3" ;;
   "get secret endpoint-tls --namespace "*) [ -s "${STUB_CERT:-}" ] || { echo "Error from server (NotFound): secrets \"endpoint-tls\" not found" >&2; exit 1; }; base64 < "$STUB_CERT" ;;
-  # The publications already used: a directory each, made once or not at all as the API server does.
+  # The publications already used: a directory each under their namespace's, made once or not at all as the API server does.
   "get configmap ztd-publication-"*) [ -z "${STUB_MARKS_DOWN:-}" ] || { echo "Error from server (Forbidden): configmaps is forbidden" >&2; exit 1; }
-    [ -n "${STUB_MARKS_LATE:-}" ] || [ ! -d "$STUB_MARKS/$3" ] || echo "configmap/$3" ;;
-  "create configmap ztd-publication-"*) mkdir "$STUB_MARKS/$3" 2>/dev/null || { echo "error: failed to create configmap: configmaps \"$3\" already exists" >&2; exit 1; } ;;
+    [ -n "${STUB_MARKS_LATE:-}" ] || [ ! -d "$STUB_MARKS/$5/$3" ] || cat "$STUB_MARKS/$5/$3/object" ;;
+  "create --namespace "*" -f -") object=$(cat); at=$(jq -er 'select(.kind == "ConfigMap" and .metadata.labels["ztd.facis.io/used-publication"] == "true") | .metadata | "\(.namespace)/\(.name)"' <<<"$object") && [ "${at%%/*}" = "$3" ] || exit 1
+    echo "kubectl create configmap ${at#*/} in $3" >> "$STUB_CALLS"; mkdir -p "$STUB_MARKS/$3"
+    mkdir "$STUB_MARKS/$at" 2>/dev/null || { echo "Error from server (AlreadyExists): error when creating \"STDIN\": configmaps \"${at#*/}\" already exists" >&2; exit 1; }
+    echo "$object" >"$STUB_MARKS/$at/object" ;;
   *"--output json"*) echo '{"apiVersion":"v1","kind":"List","items":[{"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"stub","uid":"uid-1"}}]}' ;;
 esac
 STUB
@@ -190,7 +193,7 @@ va=$(jq -r .measurement.value "$work/a1.json")
 id_of() { printf '%08d-0000-4000-8000-%012d\n' "$1" "$1"; }
 for_id() { jq --arg p "$(id_of "$2")" '.publication = $p' "$1"; }
 for_id "$work/a1.json" 1 > "$work/a1-1.json"
-marked() { find "$STUB_MARKS" -mindepth 1 | wc -l | tr -d ' '; }   # the publications used so far
+marked() { find "$STUB_MARKS" -mindepth 2 -type d | wc -l | tr -d ' '; }   # the publications used so far
 certificate() { openssl req -x509 -nodes -newkey ec -pkeyopt ec_paramgen_curve:P-256 -days 2 -keyout "$work/endpoint.key" -out "$1" -subj /CN=endpoint -addext "subjectAltName=$2" 2>/dev/null; }
 certificate "$work/endpoint.crt" "URI:$(jq -r .serviceTypeIdentifier "$work/a1.json")"
 certificate "$work/elsewhere.crt" URI:did:example:another; certificate "$work/nouri.crt" DNS:endpoint.example
@@ -339,9 +342,18 @@ check "its publication is marked as used after the dry-run and before anything e
 marks_before=$(marked)
 attested reused LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
 kept "the same publication for another deployment" reused publishRefused
-check "the same publication again: said, and TRAIN was not asked" eq "$(field reused .error.message | grep -c "$(id_of 1).*already served a deployment.*new publication")" 1 "$(field reused '.publication // {} | length')" 0
+check "the same publication again: said, with the deployment that used it, and TRAIN was not asked" eq "$(field reused .error.message | grep -c "$(id_of 1).*already served a deployment (release $LIFECYCLE_RELEASE, namespace $LIFECYCLE_NAMESPACE).*new publication")" 1 "$(field reused '.publication // {} | length')" 0
 ACTION=prove attested reusedproof LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
 kept "the same, by prove" reusedproof publishRefused
+check "the mark names the release, its namespace and the measurement, in a namespace the API server never deletes" \
+  eq "$(jq -r '[.data.release, .data.namespace, .data.measurement] | join(" ")' "$STUB_MARKS/default/ztd-publication-$(id_of 1)/object")" "$LIFECYCLE_RELEASE $LIFECYCLE_NAMESPACE $va"
+attested elsewhere LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" LIFECYCLE_NAMESPACE=another
+kept "the same publication for a release in another namespace" elsewhere publishRefused
+ACTION=uninstall run gone
+check "the release uninstalled" eq "$rc" 0 "$(grep -c '^helm uninstall' "$work/gone.calls")" 1
+rm -rf "${STUB_MARKS:?}/$LIFECYCLE_NAMESPACE"   # and the release's namespace deleted, with every object in it
+attested afterwards LIFECYCLE_VERIFY_RECORD="$work/a1-1.json"
+kept "the same publication once the release is uninstalled and its namespace deleted" afterwards publishRefused
 attested together LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_LATE=1
 kept "another deployment takes the publication while this one is being checked: the dry-run alone ran" together publishRefused 1
 for_id "$work/a1.json" 2 > "$work/a1-2.json"; "$here/train-publish/publish.sh" publish --record "$work/a1-2.json" --out "$work/writer" >/dev/null
@@ -352,7 +364,7 @@ attested retried LIFECYCLE_VERIFY_RECORD="$work/a1-2.json"
 kept "its retry with the same record" retried publishRefused
 attested ownid LIFECYCLE_PUBLISH_RECORD="$work/a1-2.json"
 check "a deployment that publishes does it under an id of its own, not the record's, and uses it" eq "$rc" 0 "$(field ownid .publication.publish.publication.record | grep -vc "$(id_of 2)")" 1 \
-  "$(field ownid '.publication.publish.publication | .listed == [.record]')" true "$(marked)" "$((marks_before + 1))" "$(find "$STUB_MARKS" -name "ztd-publication-$(field ownid .publication.publish.publication.record)" | wc -l | tr -d ' ')" 1
+  "$(field ownid '.publication.publish.publication | .listed == [.record]')" true "$(marked)" "$((marks_before + 1))" "$(find "$STUB_MARKS/default" -name "ztd-publication-$(field ownid .publication.publish.publication.record)" | wc -l | tr -d ' ')" 1
 run restore LIFECYCLE_PUBLISH_RECORD="$work/r2.json"; check "the entry back to the second record's value" eq "$rc" 0 "$(teems)" "[\"$v2\"]"
 
 echo "## the publisher missing beside the script (an installation without scripts/train-publish/)"

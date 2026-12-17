@@ -58,13 +58,10 @@ case "${words[0]:-} ${words[1]:-}" in
   "version "*) exit 0 ;;
   "config view") echo "apiVersion: v1"; exit 0 ;;
   "get namespace") [ "${format:-}" != name ] || echo "namespace/${words[2]}"; exit 0 ;;
-  "create configmap") # the publication the deployment uses: made once
-    if [[ " ${args[*]} " != *" --dry-run=client "* ]]; then
-      [ ! -e "$STATE/configmap-${words[2]}" ] || { echo "error: failed to create configmap: configmaps \"${words[2]}\" already exists" >&2; exit 1; }
-      echo used >"$STATE/configmap-${words[2]}"; echo "kubectl ${words[*]}" >>"$STATE/writes"; exit 0
-    fi
-    [ "${args[0]}" != --context ] || args=("${args[@]:2}")
-    exec "$real" "${args[@]}" ;;
+  "create ") # the publication the deployment uses: made once
+    object=$(cat); name=$(jq -r .metadata.name <<<"$object")
+    [ ! -e "$STATE/configmap-$name" ] || { echo "Error from server (AlreadyExists): error when creating \"STDIN\": configmaps \"$name\" already exists" >&2; exit 1; }
+    echo "$object" >"$STATE/configmap-$name"; echo "kubectl create configmap $name" >>"$STATE/writes" ;;
   "create "*|"label "*|"annotate "*)
     [[ " ${args[*]} " == *" --dry-run=client "* || " ${args[*]} " == *" --local "* ]] || { echo "kubectl ${words[*]}" >>"$STATE/writes"; exit 0; }
     [ "${args[0]}" != --context ] || args=("${args[@]:2}")

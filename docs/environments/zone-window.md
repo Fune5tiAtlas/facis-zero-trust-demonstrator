@@ -1077,7 +1077,10 @@ The record and the two TRAIN variables are required at every install of the gate
 once the list is proven to hold the measurement of what it is about to run, by a publication no earlier install
 used (osc.md, the same section). Each of the installs above therefore needs its zone's record committed with a
 new `publication` and published by the writer before it: two for zone B (S2, S10) and two for zone A (S3 and
-the upgrade after it), and one more for any install repeated after it failed.
+the upgrade after it), and one more for any install repeated after it failed. The records committed on 9
+December carry no `publication`, and these commands are refused with them. Before the first such record is
+committed, the writer runs an image whose publisher knows the field: an earlier one refuses the record and
+publishes nothing.
 
 **The fallback, a window-only copy of the zone file**, only if the run with the install-time values
 file fails ([osc.md](osc.md#the-attested-channel-between-the-zones), "How the values given at install

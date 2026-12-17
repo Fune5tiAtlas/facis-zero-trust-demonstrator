@@ -18,7 +18,8 @@
 # the attester gives, and so what the gateway in service presents, is read from it before and after every attempt.
 # Every deployment is held to a publication of its own, by its id. One case in each form has the measurement in
 # TRAIN since an earlier publication and this deployment's never made: the write answered 200 and not stored, or
-# the writer's never sent. Another gives a deployment the publication an earlier one was deployed on.
+# the writer's never sent. Another gives a deployment the publication an earlier one was deployed on, and is tried
+# again at the end, with the gateway uninstalled and its namespace deleted: what was used stays used.
 
 gateway_release=ztd-atls-gateway
 list_url() { echo "$TSPA_URL/tspa/v1/$train_framework/trust-list"; }
@@ -44,10 +45,10 @@ drop_writes() {
 }
 # for_publication RECORD FILE [ID]: the same record, for the publication ID or a new one.
 for_publication() { jq --arg p "${3:-$(python3 -c 'import uuid; print(uuid.uuid4())')}" '.publication = $p' "$1" >"$2"; }
-# used: the publications deployments of the gateway's namespace have used, as the lifecycle step marked them.
+# used: the publications deployments have used, as the lifecycle step marked them.
 used() {
   local objects
-  objects=$(read_state k a -n ztd-data get configmaps -o name) || return 1
+  objects=$(read_state k a -n default get configmaps -o name) || return 1
   sed -n 's#^configmap/ztd-publication-##p' <<<"$objects" | jq -Rcs 'split("\n") | map(select(. != "")) | sort'
 }
 # read_state COMMAND...: the answer of a read, asked again while the API server gives none: a busy machine is
@@ -152,10 +153,10 @@ line() {
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
     --argjson moved "${moved:-null}" --argjson back "$(grep -q 'the attester is back: ' "$out/$form-$stage-$1.txt" 2>/dev/null && echo true || echo false)" \
     --arg given "$(jq -r '.publication // empty' "${LIFECYCLE_PUBLISH_RECORD:-${LIFECYCLE_VERIFY_RECORD:-/dev/null}}" 2>/dev/null)" \
-    --argjson ids "$asked_for" --argjson ub "$before_used" --argjson ua "$after_used" \
+    --arg namespace "$(read_state k a get namespace ztd-data -o 'jsonpath={.metadata.uid}')" --argjson ids "$asked_for" --argjson ub "$before_used" --argjson ua "$after_used" \
     --argjson mb "$before_material" --argjson ma "$after_material" --arg vb "$before_presented" --arg va "$after_presented" \
     '{form: $form, stage: $stage, case: $case, exit: $exit, message: $message, train: $evidence, train_outcomes: $outcomes,
-      publication_given: $given, train_publications: $ids, publications_used: {before: $ub, after: $ua},
+      namespace_uid: $namespace, publication_given: $given, train_publications: $ids, publications_used: {before: $ub, after: $ua},
       release_revision: {before: $rb, after: $ra}, attester_releases: {before: $lb, after: $la}, pods: {before: $pb, after: $pa}, attester: {before: $ab, after: $aa},
       material: {before: $mb, after: $ma}, presented: {before: $vb, after: $va}, started: $started, refused_starts: $refused,
       entry_moved_to: $moved, attester_put_back: $back}' >>"$out/publication.jsonl"
@@ -458,4 +459,19 @@ for form in publish verify; do
   else fail "$form: left behind: revision $(revision), pods $(gateway_pods), TRAIN $(in_train)"; fi
   tspa_close
 done
+# The zone's uninstall goes further: it takes the gateway's namespace, with every object in it. The record of the
+# last deployment again, its measurement published again under the same id.
+step "The gateway's namespace deleted too, and the publication of the last deployment given again"
+stage=namespace-deleted
+tspa_open a || { fail "no TRAIN stand-in"; finish verify-train-publication; }
+unset OIDC_TOKEN_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET
+namespace_before=$(read_state k a get namespace ztd-data -o 'jsonpath={.metadata.uid}')
+k a delete namespace ztd-data --timeout=240s >"$out/$form-$stage.txt" 2>&1 || fail "$form, $stage: the namespace was not deleted: $(tail -1 "$out/$form-$stage.txt")"
+k a create namespace ztd-data >/dev/null
+k a -n ztd-data create secret tls atls-gateway-tls --cert="$pki/gateway-a.pem" --key="$pki/gateway-a.key" >/dev/null
+namespace_after=$(read_state k a get namespace ztd-data -o 'jsonpath={.metadata.uid}')
+if [ -n "$namespace_before" ] && [ -n "$namespace_after" ] && [ "$namespace_before" != "$namespace_after" ]; then pass "$form, $stage: the gateway's namespace is another object than before, made empty but for its certificate"
+else fail "$form, $stage: the namespace is the one from before: $namespace_before, $namespace_after"; fi
+publication_used_before
+tspa_close
 digest_gateway=${digests[1]}

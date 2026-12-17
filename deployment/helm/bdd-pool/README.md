@@ -13,10 +13,12 @@ Neither identity below can.
 | `Role`/`RoleBinding` `ztd-lifecycle-deployer` | each pool namespace | the identity ORCE deploys with: Deployments, Services, ConfigMaps and Secrets read-write; ReplicaSets, Pods, Events, Endpoints and EndpointSlices read-only |
 | `Role`/`RoleBinding` `ztd-bdd-observer` | each pool namespace | the identity the acceptance runner observes with: `get`, `list`, `watch` on every resource, and nothing else |
 | `ClusterRole`/`ClusterRoleBinding` `<identity>-<release>` | cluster | for both identities, read-only: the CRD list (the uninstall row asserts it is unchanged) and `get` on the named namespaces — the pool and `kube-system`, whose UID identifies the cluster |
+| `Role`/`RoleBinding` `ztd-lifecycle-publications-<release>` | `default` | for the deployer, `get` and `create` on ConfigMaps: the lifecycle script marks there each TRAIN publication a deployment has used ([docs/train-publish.md](../../../docs/train-publish.md#one-publication-one-deployment)), since the API server never deletes that namespace |
 | `ServiceAccount` per identity | release namespace | only when `create` is `true` |
 
-The deployer cannot create namespaces, RBAC objects, CRDs or any cluster-scoped object, cannot
-touch a namespace outside the pool, and cannot create Pods or StatefulSets directly. Every pool
+The deployer cannot create namespaces, RBAC objects, CRDs or any cluster-scoped object, and cannot
+create Pods or StatefulSets directly. Outside the pool it can read and create ConfigMaps in `default`,
+and nothing else: it cannot change or delete one, so it cannot make a used publication usable again. Every pool
 namespace enforces the **restricted** Pod Security Standard, so a Deployment it creates cannot run a
 privileged pod, mount a host path or join a host namespace. The observer
 cannot write anything. The observer does read the Secrets of the pool namespaces, because the Helm
@@ -55,5 +57,7 @@ kubectl -n ztd-bdd-tdr-001 get serviceaccount,configmap,role,rolebinding
 kubectl auth can-i create namespaces --as=system:serviceaccount:ztd-orce:orce           # no
 kubectl auth can-i create deployments -n ztd-bdd-tdr-001 --as=system:serviceaccount:ztd-orce:orce  # yes
 kubectl auth can-i create deployments -n default --as=system:serviceaccount:ztd-orce:orce          # no
+kubectl auth can-i create configmaps -n default --as=system:serviceaccount:ztd-orce:orce           # yes
+kubectl auth can-i delete configmaps -n default --as=system:serviceaccount:ztd-orce:orce           # no
 kubectl auth can-i delete pods -n ztd-bdd-tdr-001 --as=system:serviceaccount:ztd-orce:ztd-bdd-observer  # no
 ```
