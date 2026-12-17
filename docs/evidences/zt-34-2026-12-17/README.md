@@ -53,7 +53,7 @@ records and the refusal records. The script does the following:
 | control | attested peer | reply `echo-a` again |
 | mesh | members admit only the gateway | gateway SVID `spiffe://cluster.local/ns/ztd-data/sa/atls-gateway`, echo-a/echo-b SVIDs recorded; another workload was refused (`tcp.rbac.denied` 0 -> 1) (`mesh-identities.json`) |
 
-The gateway's records are in `gateway-decisions.jsonl`. They show three channels `established` with
+The gateway's records are in `gateway-decisions.jsonl`. They show four channels `established` with
 `mutual_attestation`, peer `spiffe://a/gateway` and TLS 1.3 (772), and each route decision with its
 Ingress generation (`observed-generations.json`). Delivery counts per step are in
 `backend-counters.tsv`.
