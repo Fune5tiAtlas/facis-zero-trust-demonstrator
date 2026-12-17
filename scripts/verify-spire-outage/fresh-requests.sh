@@ -75,7 +75,12 @@ finish() {
 trap finish EXIT; trap 'exit 129' HUP; trap 'exit 130' INT; trap 'exit 143' TERM
 
 prom() { k -n "$OBS" exec deploy/prometheus-server -c prometheus-server -- wget -qO- "http://127.0.0.1:9090$1" 2>>"$log"; }
-pod_of() { k -n "$NS" get pod -l "app.kubernetes.io/instance=$1" --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2>>"$log"; }
+# pod_of NAME: the running pod of the Participant's release (instance label; the slice's probe pod shares
+# its name label) or of the guard (name label; the chart sets no instance label).
+pod_of() {
+  local sel="app.kubernetes.io/instance=$1"; [ "$1" = ztd-guard ] && sel="app.kubernetes.io/name=ztd-guard"
+  k -n "$NS" get pod -l "$sel" --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.name}' 2>>"$log"
+}
 cert_expiry() {
   k -n "$NS" exec "$1" -c istio-proxy -- pilot-agent request GET certs 2>>"$log" \
     | jq -r '[.certificates[].cert_chain[]? | select(.subject_alt_names[]?.uri? // "" | startswith("spiffe://")) | .expiration_time] | first // empty' \
