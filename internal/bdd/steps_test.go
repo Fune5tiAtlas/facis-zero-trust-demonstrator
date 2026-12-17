@@ -262,6 +262,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	registerApplicationMockProofs(ctx, dryRun)
 	registerParticipantMockProof(ctx, dryRun)
 	registerAttestedGateway(ctx, dryRun)
+	registerProxyRoutes(ctx, dryRun)
 	registerAttestedChannelRows(ctx, dryRun)
 	registerTenantRows(ctx, dryRun)
 	registerMicroSegmentationRows(ctx, dryRun)

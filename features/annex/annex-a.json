@@ -611,8 +611,8 @@
       "then": "the reverse proxy accepts the attested upstream connection and routes it to the configured in-mesh backend AND a route whose peer cannot be attested receives no application traffic.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true
     },
     {
       "id": "ZT-35",

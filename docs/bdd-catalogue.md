@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 49 implemented, 45 pending.
+94 rows: 50 implemented, 44 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -50,7 +50,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-31](#zt-31) | Attestation Report Format | G4 | pending | godog |
 | [ZT-32](#zt-32) | Verification Result Message | G4 | implemented | godog |
 | [ZT-33](#zt-33) | Error Message | G4 | pending | godog |
-| [ZT-34](#zt-34) | Proxy Integration | G4 | pending | godog |
+| [ZT-34](#zt-34) | Proxy Integration | G4 | implemented | godog |
 | [ZT-35](#zt-35) | Hash Management/TRAIN Integration | G4 | pending | godog |
 | [ZT-36](#zt-36) | OPA Gatekeeper | G2 | pending | godog |
 | [ZT-37](#zt-37) | OPA Gatekeeper Policies | G2 | pending | godog |
@@ -849,8 +849,8 @@ Then it emits a machine-readable error containing a useful human-readable diagno
 | Test type | BDD / integration |
 | Gate | G4 - Bidirectional inter-cluster trust |
 | Evidence | `evidence/bdd-zt-034/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
 

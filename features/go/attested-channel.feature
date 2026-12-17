@@ -50,7 +50,7 @@ Feature: Attested channel
     When the peer handles the error
     Then it emits a machine-readable error containing a useful human-readable diagnostic and closes the TLS connection AND no application-layer communication continues after the error.
 
-  @ZT-34 @BDD-ZT-034 @pending
+  @ZT-34 @BDD-ZT-034 @cluster
   Scenario: Proxy Integration
     Given an Ingress or Gateway API resource declaring an attested-TLS-protected route
     When the resource is applied and a peer connector initiates an attested connection

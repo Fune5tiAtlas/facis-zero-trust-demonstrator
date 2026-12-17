@@ -118,10 +118,12 @@ ATLS_FIXTURE_DIR=$work/foreign ATLS_FIXTURE_CMCD_A=$cmcd_x ATLS_FIXTURE_CMCD_B=1
 # It trusts the genuine zones' CAs as well, so it accepts the ingress's evidence: a refusal is the ingress's.
 jq --arg a "$fx/zone-a/ca.pem" --arg b "$fx/zone-b/ca.pem" '.rootCas += [$a, $b]' "$work/foreign/zone-a/cmcd.json" >"$work/foreign-cmcd.json"
 mv "$work/foreign-cmcd.json" "$work/foreign/zone-a/cmcd.json"
-for z in "$fx/zone-a" "$fx/zone-b" "$work/foreign/zone-a"; do
-  (cd "$work" && exec "$work/bin/cmcd" --config "$z/cmcd.json") >>"$work/cmcd.log" 2>&1 &
+for z in a b; do
+  (cd "$work" && exec "$work/bin/cmcd" --config "$fx/zone-$z/cmcd.json") >"$work/cmcd-$z.log" 2>&1 &
   pids+=($!)
 done
+(cd "$work" && exec "$work/bin/cmcd" --config "$work/foreign/zone-a/cmcd.json") >"$work/cmcd-foreign.log" 2>&1 &
+pids+=($!)
 cat "$fx/zone-a/ca.pem" "$fx/zone-b/ca.pem" >"$work/trust.pem"
 peer() { # NAME ZONE PEER-ID CMCD: an egress role on the host towards the ingress's node port
   local port; port=$(free_port); peer_addr=$port
@@ -357,7 +359,12 @@ wait_route route_applied echo-a.$ns.svc.cluster.local.:8080 route || ok=false
 [ "$(call "$peer_port")" = echo-a ] || ok=false   # the route carries an attested call first
 before=$(count echo-a)
 since
+verified_before=$(grep -c 'SUCCESS: Verification' "$work/cmcd-foreign.log" || true)
 foreign=$(call "$foreign_port")
+sleep 1
+# The foreign peer's attester verified the ingress's evidence during this attempt: the refusal is the
+# ingress's, not the caller's.
+[ "$(grep -c 'SUCCESS: Verification' "$work/cmcd-foreign.log" || true)" -gt "$verified_before" ] || ok=false
 wrong=$(call "$wrong_port")
 timeout 15 openssl s_client -connect "127.0.0.1:$node_port" -tls1_3 -servername x </dev/null >"$work/plain-tls.log" 2>&1 || true
 sleep 3
@@ -370,7 +377,7 @@ jq -e -s '[.[] | select(.decision == "established")] | length == 0' <<<"$fresh" 
 # The foreign peer's own record: its side accepted the ingress (it trusts the zones) and never established.
 ! grep -q '"established"' "$work/peer-foreign.jsonl" || ok=false
 if $ok; then
-  pass "refusal: after an attested call through the route, the expected identity with untrusted evidence (peer not attested), a peer of the wrong identity and a plain TLS client were refused at the handshake; echo-a received nothing from them"
+  pass "refusal: after an attested call through the route, the expected identity with untrusted evidence (peer not attested at the ingress, while its own attester verified the ingress), a peer of the wrong identity and a plain TLS client were refused at the handshake; echo-a received nothing from them"
 else fail "refusal: an unattested or wrong peer reached the backend, or the refusals were not recorded"; fi
 if [ "$(call "$peer_port")" = echo-a ]; then pass "control: the attested peer still reaches echo-a"; else fail "control: the attested peer did not reach echo-a"; fi
 observe refusal route; counters refusal
