@@ -208,6 +208,15 @@ the attested gateway's lanes there even with `atlsGateway.install: false`, and t
 before it changes anything, naming the namespace and the release, when a namespace of the run neither
 exists nor is created by the umbrella in the same run.
 
+The zone's operator creates one namespace more, once, before the first install of the attested gateway: the one where
+the lifecycle step marks each TRAIN publication a deployment has used
+([one publication, one deployment](../train-publish.md#one-publication-one-deployment)). It takes no label, holds no
+pod and belongs to no release; without it the gateway is not installed, and deleting it forgets the marks:
+
+```bash
+kubectl --context <context> create namespace ztd-publications
+```
+
 **Verify:** `ztd-mgmt` and `ztd-data` exist with their `ztd.facis.io/plane` label and the mesh
 label for the zone's mode, `spire-system` and `istio-system` with the plane label and without the
 mesh label, each holds a `default-deny` NetworkPolicy, and the release's post-install verification
@@ -601,7 +610,8 @@ configuration are the same ([one publication, one deployment](../train-publish.m
 install that failed once it had begun to write has used its publication. The records committed here today carry none, so the
 install above is refused with them. The order is the writer's image first, one whose publisher knows the field (an
 earlier one refuses such a record, and nothing is published; the ORCE image carries the publisher too), then the
-record, then the install.
+namespace `ztd-publications` where the zone does not have it yet
+([the zone layout](#2-the-zone-layout)), then the record, then the install.
 
 The fallback, only if the run with the install-time values file fails, is a copy of the zone's
 committed file made for the window and kept outside the repository (never under
@@ -1005,10 +1015,13 @@ ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml KUBE_CONTEXT=<context> \
 
 The umbrella's release namespace `ztd-system` remains: the installer creates it before the first
 release and no release owns it. It holds nothing once the umbrella is uninstalled; delete it last
-(this is also how a zone kept by the proof is removed by hand; the proof's own teardown does both):
+(this is also how a zone kept by the proof is removed by hand; the proof's own teardown does both). The namespace of the
+used publications remains too, on purpose, since an uninstall must not make one usable again. Delete it only where
+the zone is not installed again:
 
 ```bash
 kubectl --context <context> delete namespace ztd-system
+kubectl --context <context> delete namespace ztd-publications   # forgets which publications were used
 ```
 
 **Verify:** no namespace, CRD or secret belonging to the demonstrator survives. This is asserted by

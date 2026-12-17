@@ -296,7 +296,8 @@ record` writes for the zone, and `LIFECYCLE_PUBLISH_RECORD` in its place has the
 publication id of its own and serves one deployment
 ([one publication, one deployment](train-publish.md#one-publication-one-deployment)): to run the command again after
 a deployment that went ahead or failed on it, write the record again, have it published, and give the new one
-(`LIFECYCLE_PUBLISH_RECORD` makes a new one on every run).
+(`LIFECYCLE_PUBLISH_RECORD` makes a new one on every run). The publications used are marked in the namespace
+`ztd-publications`, which the zone's operator has created once; without it the gateway is refused.
 
 Zones A and B's committed zone files do not install the gateway (`atlsGateway.install: false`): there
 the command names `ztd-estserver ztd-cmcd` only ([OSC, B → A on the zones](environments/osc.md#b-a-on-the-zones),

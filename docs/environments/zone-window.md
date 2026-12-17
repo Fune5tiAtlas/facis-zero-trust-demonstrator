@@ -1080,7 +1080,8 @@ new `publication` and published by the writer before it: two for zone B (S2, S10
 the upgrade after it), and one more for any install repeated after it failed. The records committed on 9
 December carry no `publication`, and these commands are refused with them. Before the first such record is
 committed, the writer runs an image whose publisher knows the field: an earlier one refuses the record and
-publishes nothing.
+publishes nothing. And each zone needs, once and before its first such install, the namespace where the used publications
+are marked (`kubectl --context <context> create namespace ztd-publications`); without it the install is refused.
 
 **The fallback, a window-only copy of the zone file**, only if the run with the install-time values
 file fails ([osc.md](osc.md#the-attested-channel-between-the-zones), "How the values given at install

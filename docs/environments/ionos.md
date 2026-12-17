@@ -143,9 +143,13 @@ the names and the selector; the first install adopts them with `--take-ownership
 
 The namespaces and least-privilege identities of the cluster acceptance scenarios, bound to ORCE's
 ServiceAccount as deployer (the chart's README, `deployment/helm/bdd-pool/README.md`, lists what it
-installs):
+installs). First the namespace where the lifecycle step marks the TRAIN publications a deployment has used, made once and
+owned by no release, so that no uninstall forgets them
+([one publication, one deployment](../train-publish.md#one-publication-one-deployment)); the chart puts ORCE's role on it
+there, and does not install without it:
 
 ```bash
+kubectl create namespace ztd-publications
 helm upgrade --install bdd-pool deployment/helm/bdd-pool --namespace ztd-orce \
   --set deployer.serviceAccount.create=false --set deployer.serviceAccount.name=orce \
   --set observer.serviceAccount.create=false --wait
@@ -158,6 +162,8 @@ kubectl get namespaces -l app.kubernetes.io/name=bdd-pool
 kubectl auth can-i create namespaces --as=system:serviceaccount:ztd-orce:orce                          # no
 kubectl auth can-i create deployments -n ztd-bdd-tdr-001 --as=system:serviceaccount:ztd-orce:orce      # yes
 kubectl auth can-i create deployments -n default --as=system:serviceaccount:ztd-orce:orce              # no
+kubectl auth can-i create configmaps -n ztd-publications --as=system:serviceaccount:ztd-orce:orce      # yes
+kubectl auth can-i delete configmaps -n ztd-publications --as=system:serviceaccount:ztd-orce:orce      # no
 kubectl auth can-i get secrets -n ztd-orce --as=system:serviceaccount:ztd-orce:ztd-bdd-observer        # no
 kubectl auth can-i delete pods -n ztd-bdd-tdr-001 --as=system:serviceaccount:ztd-orce:ztd-bdd-observer # no
 ```
@@ -605,6 +611,7 @@ chart carries the feed's address and CA (step 5), and no flow of the image reads
 HELM_DRIVER=configmap helm uninstall orce --namespace ztd-orce
 kubectl delete -f deployment/ci/ionos-deployer.yaml --ignore-not-found
 helm uninstall bdd-pool --namespace ztd-orce
+kubectl delete namespace ztd-publications   # forgets which publications were used: only where nothing is installed again
 kubectl delete -f deployment/orce-minimal/base.yaml --ignore-not-found
 ```
 
