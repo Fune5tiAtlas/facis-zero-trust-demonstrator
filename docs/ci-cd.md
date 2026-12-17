@@ -704,6 +704,11 @@ fixtures. Two Harbor robot accounts, as secrets of the `release` environment:
 | `HARBOR_PUSH_USER`, `HARBOR_PUSH_PASSWORD` | the push of the images, their signatures and attestations |
 | `HARBOR_READ_USER`, `HARBOR_READ_PASSWORD` | every check after the push: `cmd/imageverify`, `cosign verify` and `verify-attestation` (a Docker config of their own, `VERIFY_DOCKER_CONFIG`), and the release job, which only reads |
 
+`internal/ociclient`, the registry client of `cmd/imageverify`, the admission provider, the policy puller
+and the TSA bundle, asks the registry itself for a token and follows a redirect only within the registry
+or, for GHCR, to its storage host. A Harbor that redirects blobs to object storage must serve them itself
+(`disableredirect: true` in its chart), and a registry whose tokens another host issues is refused.
+
 On GHCR both roles are the job token, as before. The credentials are chosen by the registry's kind,
 never by fallback: with `HARBOR_HOST` set, an empty Harbor secret stays empty and
 `scripts/supplychain/registry-login.sh` fails before anything is sent, so the job token never goes to

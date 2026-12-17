@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -56,9 +57,11 @@ type Credential struct{ Username, Password string }
 
 // Client reads from OCI registries. The zero value is not usable; use New.
 type Client struct {
-	http        *http.Client
-	plainHTTP   map[string]bool
-	credentials map[string]Credential
+	http          *http.Client // manifests and blobs
+	tokenHTTP     *http.Client // token requests, which never leave the registry's host
+	plainHTTP     map[string]bool
+	redirectHosts map[string][]string
+	credentials   map[string]Credential
 
 	MaxManifestBytes int64
 	MaxBlobBytes     int64
@@ -75,9 +78,15 @@ type Options struct {
 	PlainHTTP []string
 	// Credentials by registry host. Registries without an entry are accessed anonymously.
 	Credentials map[string]Credential
+	// RedirectHosts lists, by registry host, the other hosts its manifests and blobs may be redirected
+	// to. A registry without an entry may only redirect to itself; ghcr.io's storage host is known.
+	RedirectHosts map[string][]string
 	// Bounds; defaults 4 MiB for manifests and 32 MiB for blobs.
 	MaxManifestBytes, MaxBlobBytes int64
 }
+
+// storageHosts are the registries known to keep their blobs on a host other than their own.
+var storageHosts = map[string][]string{"ghcr.io": {"pkg-containers.githubusercontent.com"}}
 
 // New returns a Client.
 func New(o Options) *Client {
@@ -94,6 +103,7 @@ func New(o Options) *Client {
 		credentials:      o.Credentials,
 		MaxManifestBytes: 4 << 20,
 		MaxBlobBytes:     32 << 20,
+		redirectHosts:    map[string][]string{},
 		tokens:           map[string]string{},
 	}
 	if o.MaxManifestBytes > 0 {
@@ -102,32 +112,42 @@ func New(o Options) *Client {
 	if o.MaxBlobBytes > 0 {
 		c.MaxBlobBytes = o.MaxBlobBytes
 	}
-	// A copy, so the caller's client keeps its own redirect policy.
-	hc := *base
-	hc.CheckRedirect = c.checkRedirect
-	c.http = &hc
+	for _, known := range []map[string][]string{storageHosts, o.RedirectHosts} {
+		for registry, hosts := range known {
+			c.redirectHosts[registry] = append(c.redirectHosts[registry], hosts...)
+		}
+	}
+	// Copies, so the caller's client keeps its own redirect policy.
+	content, token := *base, *base
+	content.CheckRedirect = c.redirectPolicy(c.redirectHosts)
+	token.CheckRedirect = c.redirectPolicy(nil)
+	c.http, c.tokenHTTP = &content, &token
 	return c
 }
 
-// Redirects (registries send blobs to a CDN) stay on https unless the origin registry is configured
-// for plain http, and are limited in number. Credentials never leave the original host: net/http
-// would keep the Authorization header on a redirect to a subdomain, so it is removed here.
-//
-// ponytail: any https destination is followed, since CDN hosts vary by registry; what reaches them is
-// a GET without credentials whose body is digest-checked and never returned. A per-registry CDN
-// allow-list is the upgrade path if the destinations must be pinned.
-func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 3 {
-		return errors.New("ociclient: too many redirects")
+// redirectPolicy follows a redirect within the host first asked or, for manifests and blobs, to a host
+// listed for that registry: an answer of the registry, or of anyone who can speak for it, must not
+// steer this client to a host nobody named. Redirects stay on https unless the origin registry is
+// configured for plain http, and are limited in number. Credentials never leave the original host:
+// net/http would keep the Authorization header on a redirect to a subdomain, so it is removed here.
+func (c *Client) redirectPolicy(listed map[string][]string) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= 3 {
+			return errors.New("too many redirects")
+		}
+		origin := via[0].URL.Host
+		samePlainHost := req.URL.Scheme == "http" && c.plainHTTP[origin] && req.URL.Host == origin
+		if req.URL.Scheme != "https" && !samePlainHost {
+			return fmt.Errorf("redirect to %s refused", req.URL.Scheme)
+		}
+		if req.URL.Host != origin {
+			if !slices.Contains(listed[origin], req.URL.Host) {
+				return fmt.Errorf("redirect to another host, %q, refused", req.URL.Host)
+			}
+			req.Header.Del("Authorization")
+		}
+		return nil
 	}
-	samePlainHost := req.URL.Scheme == "http" && c.plainHTTP[via[0].URL.Host] && req.URL.Host == via[0].URL.Host
-	if req.URL.Scheme != "https" && !samePlainHost {
-		return fmt.Errorf("ociclient: redirect to %s refused", req.URL.Scheme)
-	}
-	if req.URL.Host != via[0].URL.Host {
-		req.Header.Del("Authorization")
-	}
-	return nil
 }
 
 // Manifest is a fetched manifest or index.
@@ -241,7 +261,7 @@ func (c *Client) get(ctx context.Context, registry, repository, path, accept str
 
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, transportError(registry, err)
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			challenge := resp.Header.Get("WWW-Authenticate")
@@ -257,6 +277,16 @@ func (c *Client) get(ctx context.Context, registry, repository, path, accept str
 		}
 		return body, resp.Header, nil
 	}
+}
+
+// transportError names the registry and leaves out the URL net/http puts in its errors: after a redirect
+// that is the Location received, which may carry a signed query and any text its sender chose.
+func transportError(registry string, err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err
+	}
+	return fmt.Errorf("ociclient: %s: %w", registry, err)
 }
 
 func (c *Client) authorize(req *http.Request, registry, scope, token string) {
@@ -275,11 +305,11 @@ func (c *Client) authorize(req *http.Request, registry, scope, token string) {
 }
 
 // login answers a Bearer challenge: fetches a token from the realm for the scope, with the
-// registry's credentials only when the realm is on the registry's own host. The realm must use https
-// unless it is the plain-http registry itself.
+// registry's credentials. The realm must be on the registry's own host and use https, unless it is the
+// plain-http registry itself: the registry chooses the realm, and a token is sent back to it.
 //
-// ponytail: a realm on another host (Docker Hub's auth.docker.io) gets an anonymous token request;
-// a per-registry trusted-realm list is the upgrade path if such a registry needs credentials.
+// ponytail: a registry whose tokens another host issues (Docker Hub's auth.docker.io) is refused; a
+// per-registry list of issuers is the upgrade path if one is ever read.
 func (c *Client) login(ctx context.Context, registry, scope, challenge string) (string, error) {
 	scheme, params := parseChallenge(challenge)
 	if !strings.EqualFold(scheme, "bearer") {
@@ -289,8 +319,10 @@ func (c *Client) login(ctx context.Context, registry, scope, challenge string) (
 	if err != nil || realm.Host == "" {
 		return "", fmt.Errorf("ociclient: %s: invalid token realm", registry)
 	}
-	samePlainHost := realm.Scheme == "http" && c.plainHTTP[registry] && realm.Host == registry
-	if realm.Scheme != "https" && !samePlainHost {
+	if realm.Host != registry {
+		return "", fmt.Errorf("ociclient: %s: token realm on another host, %q, refused", registry, realm.Host)
+	}
+	if realm.Scheme != "https" && (realm.Scheme != "http" || !c.plainHTTP[registry]) {
 		return "", fmt.Errorf("ociclient: %s: token realm must use https", registry)
 	}
 	q := realm.Query()
@@ -304,12 +336,12 @@ func (c *Client) login(ctx context.Context, registry, scope, challenge string) (
 	if err != nil {
 		return "", err
 	}
-	if cred := c.credentials[registry]; cred != (Credential{}) && realm.Host == registry {
+	if cred := c.credentials[registry]; cred != (Credential{}) {
 		req.SetBasicAuth(cred.Username, cred.Password)
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.tokenHTTP.Do(req)
 	if err != nil {
-		return "", err
+		return "", transportError(registry, err)
 	}
 	body, err := readBounded(resp, 1<<20)
 	if err != nil {
@@ -377,7 +409,7 @@ func readBounded(resp *http.Response, limit int64) ([]byte, error) {
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, ErrNotFound
 	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("ociclient: %s: status %d", resp.Request.URL.Redacted(), resp.StatusCode)
+		return nil, fmt.Errorf("ociclient: %s: status %d", resp.Request.URL.Host, resp.StatusCode)
 	case resp.ContentLength > limit:
 		return nil, ErrTooLarge
 	}
