@@ -211,7 +211,7 @@ say("== The admission release, from zone A's file")
 env = dict(os.environ, KUBE_CONTEXT=context, ZONE_VALUES=ZONE_A, ZONE_VALUES_EXTRA=f"{here}/kind-values.yaml")
 r = subprocess.run(["scripts/install-zone/install.sh", "install", "gatekeeper"], env=env, capture_output=True, text=True)
 with open(f"{out}/install.log", "w") as f:
-    f.write("\n".join(l for l in (r.stdout + r.stderr).splitlines() if l.startswith("install-zone:") or r.returncode) + "\n")
+    f.write("\n".join(l for l in (r.stdout + r.stderr).replace(repo + "/", "").splitlines() if l.startswith("install-zone:") or r.returncode) + "\n")
 if not judge(r.returncode == 0, "scripts/install-zone/install.sh install gatekeeper", (r.stdout + r.stderr)[-600:]):
     sys.exit(1)
 
@@ -233,6 +233,9 @@ for kind, file in (("k8sztdallowedrepositories", "allowed-repositories"), ("k8sz
     want = yaml.safe_load(open(f"deployment/admission/constraints/{file}.yaml"))["spec"]
     if file == "allowed-repositories":
         want["parameters"]["repositories"] = a["admissionProvider"]["trust"]["repositories"]
+        for s in (spec, want):      # an empty allow-list and none are the same
+            if not s["parameters"].get("allowedDigests"):
+                s["parameters"].pop("allowedDigests", None)
     judge(spec == want, f"constraint ztd-{file}: the committed one" + (", with the zone file's repository" if "repositories" in file else ""), json.dumps(spec))
     constraints[f"ztd-{file}"] = spec
 hooks = [{k: w.get(k) for k in ("name", "failurePolicy", "namespaceSelector", "rules", "timeoutSeconds")}
