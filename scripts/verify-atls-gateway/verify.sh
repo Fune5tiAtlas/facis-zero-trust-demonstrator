@@ -48,7 +48,7 @@
 #       TRAIN refuses or ignores, with a list that does not read back as written, with the record of
 #       another configuration and, for the form of a framework with one writer (LIFECYCLE_VERIFY_RECORD),
 #       before that writer's publication; after every refusal the release, the pods of both roles and the
-#       published list are what they were. DIR (default .dev/verify-train-publication) also receives
+#       attester, installed by the same run, are what they were. DIR (default .dev/verify-train-publication) also receives
 #       publication.jsonl, one line per attempt. Its cluster and registry have names of their own.
 #
 # Needs docker, kind, kubectl, helm, cilium, jq, openssl, curl, sha256sum, go, python3 with PyYAML. The two clusters
@@ -465,7 +465,7 @@ for z in "${zones[@]}"; do
       grep -q "^attestation-material: zone-$z -> " "$out/install-attester-$z.txt"; then
     pass "zone $z: the signed material verified and delivered by the installer, then ztd-estserver and ztd-cmcd (management plane) and ztd-atls-gateway (data plane, both roles) installed from the zone file"
     if sed -n 's/^TRAIN publish: //p' "$out/install-gateway-$z.txt" | jq -es --arg v "$(jq -r .measurement.value "$out/record-$z.json")" \
-        'length == 1 and .[0].outcome == "published" and (.[0].after | index($v) != null)' >/dev/null; then
+        'length == 2 and all(.outcome == "published" and (.after | index($v) != null))' >/dev/null; then
       pass "zone $z: the gateway's deployment published its measurement ($(jq -r '.measurement.value[:12]' "$out/record-$z.json")…) into zone $(list_of "$z")'s list, read back, before it rolled out, under $(jq -r .serviceTypeIdentifier "$out/record-$z.json")"
     else
       fail "zone $z: the gateway was deployed without its publication: $(grep '^TRAIN' "$out/install-gateway-$z.txt")"

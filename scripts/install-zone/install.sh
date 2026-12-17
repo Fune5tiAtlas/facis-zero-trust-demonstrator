@@ -1848,6 +1848,24 @@ deploy() {
   say "step $i/${#STEPS[@]}: $release deployed, revision $(jq -r '.revision' <<<"$line")"
   train_evidence "$line"
 }
+# prove_record: the record release's publication step alone, before the first release of the run. New
+# attestation material goes in with the attester, ahead of the gateway, and changes what the gateway
+# already running presents (cmcd reads its log on every report): its measurement must be in TRAIN by then.
+prove_record() {
+  local step release ns chart line
+  for step in "${STEPS[@]}"; do
+    IFS='|' read -r release ns chart _ <<<"$step"
+    [ "$release" = "$RECORD_RELEASE" ] || continue
+    line=$(LIFECYCLE_RELEASE=$release LIFECYCLE_NAMESPACE=$(step_ns "$ns") LIFECYCLE_CHART=$(chart_path "$chart") \
+      LIFECYCLE_VALUES_FILE=$work/$release.values.yaml "$REPO/scripts/lifecycle.sh" prove \
+      2>"$work/$release.stderr" | sed -n 's/^RESULT_JSON=//p') || true
+    [ -n "$line" ] || line='{}'
+    train_evidence "$line"
+    [ "$(jq -r '.ok // false' <<<"$line" 2>/dev/null)" = true ] && continue
+    cat "$work/$release.stderr" >&2
+    die "$(jq -r '.error.message // "the TRAIN publication step gave no result"' <<<"$line" 2>/dev/null); the run stopped before its first release"
+  done
+}
 # train_evidence <result>: the evidence of the TRAIN publication step (scripts/train-publish), one line
 # per action, when the release went through it; the record of a deployment of the attested gateway.
 train_evidence() {
@@ -2082,7 +2100,8 @@ install() {
       || die "with ATTESTATION_MATERIAL, install ztd-estserver and ztd-cmcd together: one without the other would serve or sign against old metadata; nothing was changed"
   fi
   # The attested gateway is deployed only with its measurement in TRAIN, published by this run or proven
-  # published (scripts/lifecycle.sh, ZT-35): refused here, before the releases that come before it.
+  # published (scripts/lifecycle.sh, ZT-35): a run without a record is refused here, and the record is
+  # proven (prove_record) before the first release, the attester's included.
   RECORD_RELEASE=""
   if wanted ztd-atls-gateway ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" ztd-atls-gateway|"* ]]; then
     RECORD_RELEASE=ztd-atls-gateway
@@ -2109,6 +2128,7 @@ install() {
   # Every namespace the run writes into exists, or the umbrella rendered now creates it (zone-owned
   # namespaces, such as the attested gateway's, are the zone operator's).
   run_namespaces ${want[@]+"${want[@]}"}
+  [ -z "$RECORD_RELEASE" ] || prove_record
   # The two namespaces the installer creates itself, both before the first release: the umbrella's
   # release namespace when the umbrella is wanted, and the admission release's when it is.
   local umbrella umbrella_ns

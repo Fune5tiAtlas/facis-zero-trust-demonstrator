@@ -6,9 +6,11 @@
 #   verify    the framework's one writer publishes and the deployment proves it (LIFECYCLE_VERIFY_RECORD),
 #             with no token of its own.
 # Each form installs a first version and upgrades to a second: another image digest and another attested
-# configuration, so another measurement. Every attempt is the same installer command; what changes is the
-# record it is given or TRAIN's answer. After a refusal the release's revision and the pods of both roles
-# must be the ones from before, and the refusal's reason the one the case is about.
+# configuration, so another measurement. Every attempt is the same installer command, the attester's new
+# material, the attester and the gateway in one run; what changes is the record it is given or TRAIN's
+# answer. After a refusal the release's revision, the pods of both roles and the attester's pods must be the
+# ones from before (an attester on new material already changes what the running gateway presents), and the
+# refusal's reason the one the case is about.
 
 gateway_release=ztd-atls-gateway
 list_url() { echo "$TSPA_URL/tspa/v1/$train_framework/trust-list"; }
@@ -48,22 +50,37 @@ gateway_pods() {
        image: (.spec.containers[] | select(.name == "atls-gateway") | .image | sub(".*@"; "")),
        ready: any(.status.conditions[]?; .type == "Ready" and .status == "True")}] | sort_by(.role, .uid)' <<<"$pods"
 }
-# attempt NAME: the installer's command for the gateway's release, with the environment it is called in.
+# attester_pods: the pods that hold the zone's attestation material and are not going away.
+attester_pods() {
+  local pods
+  pods=$(read_state k a -n ztd-mgmt get pods -l 'app.kubernetes.io/name in (cmcd, estserver)' -o json) || return 1
+  jq -cS '[.items[] | select(.metadata.deletionTimestamp == null)
+    | {role: .metadata.labels["app.kubernetes.io/name"], uid: .metadata.uid, name: .metadata.name,
+       ready: any(.status.conditions[]?; .type == "Ready" and .status == "True")}] | sort_by(.role, .uid)' <<<"$pods"
+}
+# writer ACTION RECORD: the publisher run by the list's own writer, outside the deployment.
+writer() {
+  OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$train_secret OIDC_TOKEN_URL=${TSPA_URL%/tspa-service}/realms/test/protocol/openid-connect/token \
+    scripts/train-publish/publish.sh "$1" --record "$2" --out "$work/writer" >>"$out/$form-writer.txt" 2>&1
+}
+# attempt NAME: the installer's command for the attester and the gateway, with the environment it is called
+# in. The evidence kept is of the publication before the run's first release (the gateway's own step repeats it).
 # It leaves the state before and after in before_* and after_*, the exit status in rc, the refusal in
 # message, the publisher's evidence in evidence, and one line in publication.jsonl.
 attempt() {
   local name=$1 log=$out/$form-$stage-$1.txt
   rc=0
-  before_revision=$(revision) before_pods=$(gateway_pods)
-  install_releases a "$log" "$gateway_release" || rc=$?
-  after_revision=$(revision) after_pods=$(gateway_pods)
+  before_revision=$(revision) before_pods=$(gateway_pods) before_attester=$(attester_pods)
+  install_releases a "$log" ztd-estserver ztd-cmcd "$gateway_release" || rc=$?
+  after_revision=$(revision) after_pods=$(gateway_pods) after_attester=$(attester_pods)
   message=$(sed -nE 's/^(install-zone: |step .* FAILED: release [^:]*: )//p' "$log" | tail -1)
-  evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | tail -1)
+  evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | head -1)
   jq -cn --arg form "$form" --arg stage "$stage" --arg case "$name" --argjson exit "$rc" --arg message "$message" \
     --argjson evidence "${evidence:-null}" --argjson rb "$before_revision" --argjson ra "$after_revision" \
-    --argjson pb "$before_pods" --argjson pa "$after_pods" \
+    --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
     '{form: $form, stage: $stage, case: $case, exit: $exit, message: $message, train: $evidence,
-      release_revision: {before: $rb, after: $ra}, pods: {before: $pb, after: $pa}}' >>"$out/publication.jsonl"
+      release_revision: {before: $rb, after: $ra}, pods: {before: $pb, after: $pa},
+      attester: {before: $ab, after: $aa}}' >>"$out/publication.jsonl"
 }
 # refused NAME REASON [OUTCOME] [STATUS]: the attempt failed for REASON (words of its message), with the
 # publisher's OUTCOME and HTTP STATUS when it got that far, and left the release and both roles alone.
@@ -79,8 +96,10 @@ refused() {
     fail "$form, $stage, $name: TRAIN answered $(jq -r '.tspa.status' <<<"$evidence"), not $status"
   elif [ "$before_revision" != "$after_revision" ] || [ "$before_pods" != "$after_pods" ]; then
     fail "$form, $stage, $name: refused, but the release or its pods changed: revision $before_revision to $after_revision"
+  elif [ "$before_attester" != "$after_attester" ]; then
+    fail "$form, $stage, $name: refused, but the attester changed: $before_attester to $after_attester"
   else
-    pass "$form, $stage, $name: refused$([ "$got" = none ] || echo " ($got)"); release at revision $after_revision, $(jq -r 'group_by(.role) | map("\(length) \(.[0].role)") | if . == [] then "no pod of either role" else join(" and ") + " pod as before" end' <<<"$after_pods")"
+    pass "$form, $stage, $name: refused$([ "$got" = none ] || echo " ($got)"); release at revision $after_revision, $(jq -r 'group_by(.role) | map("\(length) \(.[0].role)") | if . == [] then "no pod of either role" else join(" and ") + " pod as before" end' <<<"$after_pods"), $(jq -r 'if . == [] then "no attester" else "the attester as before" end' <<<"$after_attester")"
   fi
 }
 # deployed ACTION: the attempt went ahead on the publisher's proof, and both roles run the new version:
@@ -90,8 +109,13 @@ deployed() {
   [ "$1" = publish ] && outcome=published || outcome=verified
   attempt confirmed
   if [ "$rc" != 0 ]; then fail "$form, $stage, confirmed: refused: $message"; return; fi
-  if ! jq -e --arg v "$value" --arg o "$outcome" '.outcome == $o and (.after | index($v) != null)' <<<"${evidence:-null}" >/dev/null; then
-    fail "$form, $stage, confirmed: deployed without the proof: $evidence"; return
+  if ! jq -e --arg v "$value" --arg o "$outcome" '.outcome == $o and (.after | index($v) != null)
+      and ($o != "published" or (.before | index($v) == null))' <<<"${evidence:-null}" >/dev/null; then
+    fail "$form, $stage, confirmed: deployed without the proof that this run published it: $evidence"; return
+  fi
+  if ! jq -e --argjson before "$before_attester" '([.[].role] | unique) == ["cmcd", "estserver"] and all(.ready and (.uid as $u | all($before[]; .uid != $u)))' \
+      <<<"$after_attester" >/dev/null; then
+    fail "$form, $stage, confirmed: the same run did not bring the attester to the new material: $before_attester to $after_attester"; return
   fi
   if [ "$after_revision" != $((before_revision + 1)) ]; then fail "$form, $stage, confirmed: revision $before_revision to $after_revision"; return; fi
   for role in ingress egress; do
@@ -104,18 +128,15 @@ deployed() {
       else ok=false; fail "$form, $stage, confirmed, $role: the pod did not start on evidence it verified"; fi
     done
   done
-  [ "$ok" = false ] || pass "$form, $stage, confirmed ($outcome ${value:0:12}…): revision $before_revision to $after_revision, both roles on new, ready pods ($n) of the version's image, started on evidence they verified"
+  [ "$ok" = false ] || pass "$form, $stage, confirmed ($outcome ${value:0:12}…): revision $before_revision to $after_revision, both roles on new, ready pods ($n) of the version's image, started on evidence they verified; the attester on its new material in the same run"
 }
-# version N: what the run deploys from now on: the zone file, the configuration, the signed material, the
-# attester holding it, and the measurement record.
+# version N: what the run deploys from now on: the zone file, the configuration, the signed material, and
+# the measurement record.
 version() {
   config_dir=$work/config-$1 material=$work/material-$1 record=$out/record-$1.json
   digest_gateway=${digests[$1]} other_record=$out/record-$((3 - $1)).json
   value=$(jq -r .measurement.value "$record")
   zone_file a
-  if ! install_releases a "$out/$form-attester-$1.txt" ztd-estserver ztd-cmcd; then
-    fail "$form: the attester with version $1's material: $(tail -3 "$out/$form-attester-$1.txt")"; finish verify-train-publication
-  fi
 }
 
 step "Two versions of the gateway: two image digests, two attested configurations, two measurements"
@@ -153,7 +174,7 @@ for form in publish verify; do
     refused record-of-another-image "not of the image this release runs"
     jq --slurpfile o "$other_record" '.measurement = $o[0].measurement' "$record" >"$work/mixed.json"
     export "$named=$work/mixed.json"
-    refused record-of-another-configuration "not of the zone and the configuration this release renders"
+    refused record-of-another-configuration "not of the component, the zone and the configuration this release renders"
     export "$named=$record"
     not_proven="not proven published in TRAIN"
     TSPA_URL=http://127.0.0.1:1/tspa-service refused train-unreachable "$not_proven" transport-failure
@@ -168,14 +189,8 @@ for form in publish verify; do
     else fail "$form, $stage: TRAIN changed from $train_before to $(in_train)"; fi
     # The read that diverges: the write is stored, and readers are still answered with the list from before.
     stale_reads true
-    if [ "$form" = publish ]; then
-      refused read-diverges "$not_proven" not-published
-    else
-      tspa_publish() { OIDC_CLIENT_ID=publisher OIDC_CLIENT_SECRET=$train_secret OIDC_TOKEN_URL=${TSPA_URL%/tspa-service}/realms/test/protocol/openid-connect/token \
-        scripts/train-publish/publish.sh "$1" --record "$record" --out "$work/writer" >>"$out/verify-writer.txt" 2>&1; }
-      if tspa_publish publish; then fail "$form, $stage: the writer called a write it could not read back published"; fi
-      refused read-diverges "$not_proven" not-published
-    fi
+    if [ "$form" = verify ] && writer publish "$record"; then fail "$form, $stage: the writer called a write it could not read back published"; fi
+    refused read-diverges "$not_proven" not-published
     seen=$(in_train)
     stale_reads false
     if [ "$seen" = "$train_before" ] && jq -e --arg v "$value" 'index($v) != null' <<<"$(in_train)" >/dev/null; then
@@ -183,10 +198,14 @@ for form in publish verify; do
     else
       fail "$form, $stage, read-diverges: readers were given $seen, and the list holds $(in_train)"
     fi
+    # The list back as it was before the stage, so that the next run cannot find the
+    # measurement already there.
+    if [ "$stage" = install ]; then writer remove "$record" || true; else writer prune "$other_record" || true; fi
+    if [ "$(in_train)" != "$train_before" ]; then fail "$form, $stage: the list was not put back to $train_before: $(in_train)"; fi
     # The same command again, with TRAIN's answer the only difference.
-    if [ "$form" = verify ]; then tspa_publish publish || fail "$form, $stage: the writer's publication: $(tail -1 "$out/verify-writer.txt")"; fi
+    if [ "$form" = verify ]; then writer publish "$record" || fail "$form, $stage: the writer's publication: $(tail -1 "$out/$form-writer.txt")"; fi
     deployed "$form"
-    if [ "$form" = verify ]; then tspa_publish prune || fail "$form, $stage: the writer's prune: $(tail -1 "$out/verify-writer.txt")"; fi
+    if [ "$form" = verify ]; then writer prune "$record" || fail "$form, $stage: the writer's prune: $(tail -1 "$out/$form-writer.txt")"; fi
     if [ "$(in_train)" = "[\"$value\"]" ]; then pass "$form, $stage: the entry holds the running version's measurement alone"
     else fail "$form, $stage: the entry holds $(in_train)"; fi
     unset "$named"
@@ -196,8 +215,7 @@ for form in publish verify; do
   tspa_open a
   KUBECONFIG="$work/kubeconfig-a" LIFECYCLE_RELEASE=$gateway_release LIFECYCLE_NAMESPACE=ztd-data scripts/lifecycle.sh uninstall >"$out/$form-uninstall.txt" 2>&1 \
     || fail "$form: the uninstall: $(tail -1 "$out/$form-uninstall.txt")"
-  scripts/train-publish/publish.sh remove --record "$record" --out "$work/writer" >>"$out/$form-uninstall.txt" 2>&1 \
-    || fail "$form: the removal of the entry: $(tail -1 "$out/$form-uninstall.txt")"
+  writer remove "$record" || fail "$form: the removal of the entry: $(tail -1 "$out/$form-writer.txt")"
   k a -n ztd-data wait --for=delete pod -l app.kubernetes.io/name=atls-gateway --timeout=120s >/dev/null 2>&1 || true
   if [ "$(revision):$(gateway_pods):$(in_train)" = "0:[]:[]" ]; then pass "$form: uninstalled, no pod of either role, no entry in TRAIN"
   else fail "$form: left behind: revision $(revision), pods $(gateway_pods), TRAIN $(in_train)"; fi

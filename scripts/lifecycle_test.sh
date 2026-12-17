@@ -11,8 +11,8 @@
 # in the result; a chart that is an attested endpoint is never deployed without its record (ZT-35): not
 # without one, not with another image's, zone's or configuration's, not when the write is refused or
 # ignored, not when the list read back is not the one written, and, with another writer's publication
-# named instead (LIFECYCLE_VERIFY_RECORD), not before that publication is there; no secret reaches
-# stdout or stderr. Needs bash 5, curl, jq, python3 and
+# named instead (LIFECYCLE_VERIFY_RECORD), not before that publication is there; prove runs the same gate
+# and the same publication and never helm's upgrade; no secret reaches stdout or stderr. Needs bash 5, curl, jq, python3 and
 # sha256sum; no cluster, no network beyond localhost.
 #
 #   scripts/lifecycle_test.sh
@@ -53,7 +53,9 @@ case "$*" in
   "get manifest "*) printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: stub\n' ;;
   "status "*"--output json") echo '{"version": 3}' ;;
   "show chart "*) [ -z "${STUB_NO_CHART:-}" ] || { echo "Error: no such chart"; exit 1; }; cat "$3/Chart.yaml" ;;
-  "template "*) cat "$STUB_RENDER" ;;
+  "template "*) cat "$STUB_RENDER"
+    # the caller's files written again while the step runs
+    for f in ${STUB_REWRITE:-}; do echo '{}' >"$f"; done ;;
 esac
 STUB
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
@@ -90,11 +92,11 @@ record() {  # record <file> <seed> [image]
 record "$work/r1.json" one; record "$work/r2.json" two; record "$work/bad.json" three registry/b/connector:latest
 v1=$(jq -r .measurement.value "$work/r1.json"); v2=$(jq -r .measurement.value "$work/r2.json")
 rc=0
-run() {  # run <name> [VAR=value...]: lifecycle.sh deploy with the stubs on PATH; rc, stdout, stderr and calls kept
+run() {  # run <name> [VAR=value...]: lifecycle.sh deploy (or $ACTION) with the stubs on PATH; rc, stdout, stderr and calls kept
   local name=$1; shift
   : > "$work/$name.calls"
   set +e
-  env STUB_CALLS="$work/$name.calls" PATH="$work/bin:$PATH" "$@" bash "$here/lifecycle.sh" deploy >"$work/$name.out" 2>"$work/$name.err"
+  env STUB_CALLS="$work/$name.calls" PATH="$work/bin:$PATH" "$@" bash "$here/lifecycle.sh" "${ACTION:-deploy}" >"$work/$name.out" 2>"$work/$name.err"
   rc=$?
   set -e
 }
@@ -157,7 +159,8 @@ check "the next proven deploy prunes the leftover" eq "$rc" 0 "$(teems)" "[\"$v2
 
 echo "## an attested endpoint: no deployment without its measurement proven in TRAIN"
 mkdir -p "$work/attested"
-printf 'annotations:\n  ztd.facis.io/attested-endpoint: "true"\napiVersion: v2\nname: stub\n' > "$work/attested/Chart.yaml"
+chart_of() { mkdir -p "$1"; printf 'annotations:\n  ztd.facis.io/attested-endpoint: %s\napiVersion: v2\nname: stub\n' "$2" > "$1/Chart.yaml"; }
+chart_of "$work/attested" connector
 config='{"process":{"args":["/connector"],"env":["A=1"]},"ociVersion":"1.2.0"}' rootfs=$(hex rootfs) image="registry/b/connector@sha256:$(hex image)"
 rendered() {  # rendered <file> [zone] [config] [image]: what the chart renders, as helm template prints it
   { printf -- '---\napiVersion: v1\nkind: ConfigMap\ndata:\n  zone.json: |\n'
@@ -196,6 +199,19 @@ stopped "another zone's record" otherzone publishRefused
 jq --arg i "registry/b/connector@sha256:$(hex other)" '.image = $i' "$work/a1.json" > "$work/otherimage.json"
 attested otherimage LIFECYCLE_PUBLISH_RECORD="$work/otherimage.json"
 stopped "another image's record" otherimage publishRefused
+# The chart runs the new image and carries the old one in an annotation: neither record is of one image.
+{ cat "$work/render.yaml"; printf '  annotations:\n    image: registry/b/connector@sha256:%s\n' "$(hex other)"; } > "$work/twoimages.yaml"
+attested oldimagebeside LIFECYCLE_PUBLISH_RECORD="$work/otherimage.json" STUB_RENDER="$work/twoimages.yaml"
+stopped "the older image's record, that image named beside the one that runs" oldimagebeside publishRefused
+grep -v 'image:' "$work/render.yaml" > "$work/noimage.yaml"; jq 'del(.image)' "$work/a1.json" > "$work/imageless.json"
+attested noimage LIFECYCLE_PUBLISH_RECORD="$work/imageless.json" STUB_RENDER="$work/noimage.yaml"
+stopped "a record without an image, for a rendering without one" noimage publishRefused
+check "a record without an image: refused for the image" grep -q 'not of the image this release runs' "$work/noimage.out"
+chart_of "$work/another" gateway; chart_of "$work/unreadable" '[connector]'
+for c in another unreadable; do
+  attested "$c" LIFECYCLE_PUBLISH_RECORD="$work/a1.json" LIFECYCLE_CHART="$work/$c"
+  stopped "a chart whose annotation names no such component ($c)" "$c" publishRefused
+done
 printf 'kind: Deployment\nspec:\n  containers:\n    - image: "%s"\n' "$image" > "$work/noconfig.yaml"
 attested noconfig LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_RENDER="$work/noconfig.yaml"
 stopped "a rendering without its attestation configuration" noconfig publishRefused
@@ -215,7 +231,25 @@ stopped "the list read back is not the one written" diverges publishNotProven
 check "the list read back is not the one written: the write was accepted, the read did not prove it" eq "$(field diverges .publication.publish.tspa.status)" 200 "$(field diverges .publication.publish.outcome)" not-published
 stale_reads false
 check "the list read back is not the one written: the value was stored all the while, so it is the reading that refused it" eq "$(jq -c --arg v "$va" 'index($v) != null' <<<"$(teems)")" true
-attested accepted LIFECYCLE_PUBLISH_RECORD="$work/a1.json"
+check "the entry back to the second record's value, by the writer" "$here/train-publish/publish.sh" prune --record "$work/r2.json" --out "$work/writer"
+# prove: the same gate and the same publication, and nothing of helm's after it.
+ACTION=prove attested provenone
+stopped "prove without a record" provenone publicationRequired
+ACTION=prove attested provenother LIFECYCLE_PUBLISH_RECORD="$work/a0.json"
+stopped "prove with an earlier configuration's record" provenother publishRefused
+ACTION=prove attested provennot LIFECYCLE_VERIFY_RECORD="$work/a1.json"
+stopped "prove before the other writer's publication" provennot publishNotProven
+ACTION=prove run provenothing
+stopped "prove with a chart that is no attested endpoint and no record" provenothing publicationRequired
+ACTION=prove attested proven1 LIFECYCLE_PUBLISH_RECORD="$work/a1.json"
+check "prove: published, the two values in force, helm never upgraded, no namespace needed" \
+  eq "$rc" 0 "$(field proven1 .action)" prove "$(field proven1 .publication.publish.outcome)" published "$(upgrades proven1)" 0 \
+  "$(teems)" "$(jq -cn --arg a "$va" --arg b "$v2" '[$a, $b] | sort')" "$(grep -c 'get namespace stub-ns' "$work/proven1.calls")" 0
+check "prove: the events" [ "$(events proven1)" = "validate:running publish:running publish:succeeded" ]
+cp "$work/a1.json" "$work/rewritten.json"; cp "$work/values.yaml" "$work/rewritten.yaml"
+attested accepted LIFECYCLE_PUBLISH_RECORD="$work/rewritten.json" LIFECYCLE_VALUES_FILE="$work/rewritten.yaml" STUB_REWRITE="$work/rewritten.json $work/rewritten.yaml"
+check "the files written again after the check: what was checked is what was published and deployed" \
+  eq "$(cat "$work/rewritten.json")" '{}' "$(field accepted .valuesHash)" "sha256:$(sha256sum < "$work/values.yaml" | cut -c1-64)"
 check "its own record: deployed, published before and pruned after, the entry with the one value" eq "$rc" 0 "$(upgrades accepted)" 2 "$(teems)" "[\"$va\"]"
 check "its own record: published, then the dry-run, the deployment and the prune" \
   [ "$(events accepted)" = "validate:running publish:running publish:succeeded dry-run:running deploy:running prune:running prune:succeeded deploy:succeeded" ]

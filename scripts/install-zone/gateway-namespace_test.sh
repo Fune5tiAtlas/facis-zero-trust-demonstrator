@@ -9,7 +9,9 @@
 #   - install ztd-atls-gateway with a stale $RENDER_DIR/ztd.yaml that holds the Namespace: still stops
 #     (only the umbrella rendered in this run counts);
 #   - install of ztd-atls-gateway, alone or with the umbrella, without the gateway's measurement record:
-#     stops before any change, naming the two variables that name one (scripts/lifecycle.sh, ZT-35).
+#     stops before any change, naming the two variables that name one (scripts/lifecycle.sh, ZT-35);
+#   - install of the attester and ztd-atls-gateway with a record of another image: stops before any change
+#     too, the attester's included (prove_record), and not at the gateway's own step.
 # With ztd-m3-b existing, install ztd passes the check and reaches `kubectl create namespace ztd-system`;
 # so does a fresh cluster with the CI zone file, whose umbrella creates every namespace but its own.
 # The two namespaces the installer creates itself, ztd-system and gatekeeper-system, are both created
@@ -27,7 +29,7 @@
 # namespace (the names in STUB_NAMESPACES exist; one in STUB_BROKEN fails with a connection error),
 # get crd (cert-manager is there) and create namespace (logged, succeeds); it logs every other call and
 # exits non-zero, so the run stops at its first change to a release. The stub helm logs every call,
-# answers `list` with no release, and passes `template` and `plugin` to the real helm (the plugin goes
+# answers `list` with no release, and passes `template`, `show chart` and `plugin` to the real helm (the plugin goes
 # into the run's own HELM_PLUGINS); with STUB_EXTRA_NS it adds an object in that namespace to the
 # umbrella's rendering. Every input is written to a temporary directory.
 #
@@ -83,6 +85,7 @@ fi
 # the admission release's post-renderer, installed into the run's own HELM_PLUGINS (admission_helm_home)
 [ "\${1:-}" = plugin ] && exec "$real_helm" "\$@"
 [ "\${1:-}" = template ] && exec "$real_helm" "\$@"
+[ "\${1:-} \${2:-}" = "show chart" ] && exec "$real_helm" "\$@"
 exit 1
 SH
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
@@ -147,6 +150,14 @@ for case in "alone:ztd-atls-gateway" "with-umbrella:ztd ztd-atls-gateway"; do
   elif grep -qE '^helm (upgrade|install)| (create|apply|delete|patch) ' "$work/norecord-${case%%:*}.calls"; then miss "$what" "the cluster was changed" "norecord-${case%%:*}"
   else pass "$what"; fi
 done
+
+what="install ztd-estserver ztd-cmcd ztd-atls-gateway with another image's record: stops before the attester"
+RECORD=$record_b run otherrecord "$work/zone-b-gateway.yaml" "ztd-m3-b ztd-mgmt" "" ztd-estserver ztd-cmcd ztd-atls-gateway
+if ! grep -q 'not of the image this release runs.*nothing was created; the run stopped before its first release' "$work/otherrecord.out"; then
+  miss "$what" "no refusal of the record" otherrecord
+elif grep -qE '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/otherrecord.calls"; then
+  miss "$what" "the run went on: $(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/otherrecord.calls" | head -1)" otherrecord
+else pass "$what"; fi
 
 run present "$zone_b" "ztd-m3-b" "" ztd
 if grep -q 'does not exist and the umbrella does not create it' "$work/present.out"; then

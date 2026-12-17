@@ -5,6 +5,12 @@
 #   LIFECYCLE_RELEASE=r LIFECYCLE_NAMESPACE=ns LIFECYCLE_CHART=path|oci://… \
 #   LIFECYCLE_VALUES_FILE=values.json scripts/lifecycle.sh deploy
 #   LIFECYCLE_RELEASE=r LIFECYCLE_NAMESPACE=ns scripts/lifecycle.sh uninstall
+#   (the variables of deploy, with a record) scripts/lifecycle.sh prove
+#
+# prove is a deploy that stops where helm would start: the record is held to the chart and its measurement
+# is published, or proven published, in TRAIN, and nothing is changed on the cluster. The zone installer
+# runs it before the first release of a run that installs the attested gateway; the ORCE node offers
+# deploy and uninstall only.
 #
 # Optional: LIFECYCLE_TIMEOUT (default 5m); LIFECYCLE_WAIT_FOR_JOBS=true also waits for the
 # release's Jobs to complete (the zone installer sets it for the zone-policy release);
@@ -25,8 +31,9 @@
 # measurement is already published (TSPA_URL and TSPA_FRAMEWORK only, no token).
 # An attested endpoint, a chart with the annotation ztd.facis.io/attested-endpoint, is deployed only
 # with one of the two, on every deployment, upgrades included (ZT-35), and only with the record of
-# what is about to run: the image the chart renders, and the measurement computed again from the
-# attestation configuration it renders. Without a record: publicationRequired, and nothing is created.
+# what is about to run: the component the annotation names, the one image the chart renders, and the
+# measurement computed again from the attestation configuration it renders. Without a record:
+# publicationRequired, and nothing is created.
 #
 # Protocol on stdout: zero or more `EVENT_JSON=<json>` progress lines, then exactly one
 # `RESULT_JSON=<json>` line, also on failure. Exit status 0 means ok:true, 1 a reported failure.
@@ -142,15 +149,16 @@ train_note() {
 
 # The parameters are checked here as well as in the Builder Node, so a hand-run of the script
 # refuses the same inputs.
-[[ "$action" == deploy || "$action" == uninstall ]] \
-  || fail invalidAction "action must be deploy or uninstall" action
+[[ "$action" == deploy || "$action" == uninstall || "$action" == prove ]] \
+  || fail invalidAction "action must be deploy, uninstall or prove" action
 [[ "$release" =~ ^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$ ]] \
   || fail invalidParameter "release must be a DNS-1123 label of at most 53 characters" release
 [[ "$namespace" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] \
   || fail invalidParameter "namespace must be a DNS-1123 label" namespace
 
 event validate running
-if ! kubectl get namespace "$namespace" -o name >"$work/ns.out" 2>&1; then
+# prove writes nothing into the namespace, which a release of the same run may still have to create.
+if [ "$action" != prove ] && ! kubectl get namespace "$namespace" -o name >"$work/ns.out" 2>&1; then
   if grep -qi forbidden "$work/ns.out"; then
     fail namespaceNotPermitted "this identity may not deploy into namespace $namespace" namespace
   fi
@@ -173,9 +181,12 @@ if [ "$action" = uninstall ]; then
   result true '{}'
 fi
 
-# deploy
+# deploy, and prove up to the publication
 [ -n "$chart" ] || fail invalidParameter "chart is required" chart
 [ -f "$values_file" ] || fail invalidParameter "values file is required" values
+# What is checked is what is deployed and published: the values and the record are read once.
+cp "$values_file" "$work/values"
+values_file="$work/values"
 
 # The release hash evidence: what was deployed (chart) with what (values).
 if [ -d "$chart" ]; then
@@ -198,34 +209,45 @@ rejected() {
   fail dryRunRejected "$1 refused the release; nothing was created$(train_note)"
 }
 
-# record_matches: the record names the zone and a component of $work/zone.json, with the measurement that
-# configuration gives: sha256(config || rootfs), config being the sha256 of the OCI configuration as
-# canonical JSON, the computation of internal/atls/provision (CMC's CalculateSpecHash). A configuration
-# the two write differently refuses a good record, never accepts another one.
+# record_matches <component>: the record is of that component of $work/zone.json and of its zone, with the
+# measurement that configuration gives: sha256(config || rootfs), config being the sha256 of the OCI
+# configuration as canonical JSON, the computation of internal/atls/provision (CMC's CalculateSpecHash).
+# A configuration the two write differently refuses a good record, never accepts another one.
 record_matches() {
-  python3 - "$work/zone.json" "$record" 2>/dev/null <<'PY'
+  python3 - "$work/zone.json" "$record" "$1" 2>/dev/null <<'PY'
 import hashlib, json, sys
-zone, record = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:])
+zone, record = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])
 sha = lambda b: hashlib.sha256(b).hexdigest()
-component, = [c for c in zone["components"] if c["name"] == record["component"]]
+component, = [c for c in zone["components"] if c["name"] == sys.argv[3]]
 config = sha(json.dumps(component["oci_config"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode())
 rootfs = component["rootfs_sha256"]
 value = sha(bytes.fromhex(config) + bytes.fromhex(rootfs))
 m = record["measurement"]
-sys.exit(not (zone["zone"] == record["zone"] and (m["value"], m["configSha256"], m["rootfsSha256"]) == (value, config, rootfs)))
+sys.exit(not (record["component"] == sys.argv[3] and zone["zone"] == record["zone"]
+              and (m["value"], m["configSha256"], m["rootfsSha256"]) == (value, config, rootfs)))
 PY
 }
 
-# An attested endpoint says so in its chart (annotations: ztd.facis.io/attested-endpoint). Its peers
-# accept it only by the measurement TRAIN holds, so it is not deployed, or upgraded, without one.
-helm show chart "$chart" >"$work/chart.yaml" 2>"$work/helm.out" \
-  || fail invalidParameter "the chart's metadata could not be read; nothing was created" chart
 [ -z "$publish_record" ] || [ -z "$verify_record" ] \
   || fail publishRefused "LIFECYCLE_PUBLISH_RECORD and LIFECYCLE_VERIFY_RECORD are both set: this run either publishes the measurement or proves another writer's publication; nothing was created"
-if grep -qE '^[[:space:]]+ztd\.facis\.io/attested-endpoint:' "$work/chart.yaml"; then
+train_step=publish
+[ -n "$publish_record" ] || train_step=verify
+if [ -n "$record" ]; then
+  [ -f "$record" ] \
+    || fail publishRefused "LIFECYCLE_$([ "$train_step" = publish ] && echo PUBLISH || echo VERIFY)_RECORD names no existing measurement record ($record); nothing was created"
+  cp "$record" "$work/record.json"
+  record="$work/record.json"
+fi
+
+# An attested endpoint says so in its chart (annotations: ztd.facis.io/attested-endpoint: <component>). Its
+# peers accept it only by the measurement TRAIN holds, so it is not deployed, or upgraded, without one.
+helm show chart "$chart" >"$work/chart.yaml" 2>"$work/helm.out" \
+  || fail invalidParameter "the chart's metadata could not be read; nothing was created" chart
+annotation='^[[:space:]]+ztd\.facis\.io/attested-endpoint:'
+if grep -qE "$annotation" "$work/chart.yaml"; then
   [ -n "$record" ] \
     || fail publicationRequired "the chart is an attested endpoint, deployed only with its measurement in TRAIN: name its measurement record in LIFECYCLE_PUBLISH_RECORD (this run publishes it) or in LIFECYCLE_VERIFY_RECORD (the framework's writer has published it); nothing was created"
-  [ -f "$record" ] || fail publishRefused "the measurement record does not exist ($record); nothing was created"
+  component="$(sed -nE "s#${annotation}[[:space:]]*\"?([a-z0-9-]+)\"?[[:space:]]*\$#\\1#p" "$work/chart.yaml")"
   # The record must be of what is about to run, not merely a valid one: not another zone's, nor the one
   # of an earlier image or configuration. The chart renders the zone's attestation configuration as the
   # file zone.json; a rendering without it cannot be matched, and is refused.
@@ -234,9 +256,16 @@ if grep -qE '^[[:space:]]+ztd\.facis\.io/attested-endpoint:' "$work/chart.yaml";
     || rejected "rendering the chart"
   sed -nE 's/^[[:space:]]*(- )?image:[[:space:]]*"?([^"[:space:]]+)"?[[:space:]]*$/\2/p' "$work/rendered.yaml" | sort -u >"$work/images"
   awk '/^  zone\.json: \|/ { on = 1; next } on && /^    / { print substr($0, 5); next } on { exit }' "$work/rendered.yaml" >"$work/zone.json"
-  jq -e --rawfile images "$work/images" '.image as $i | any($images | split("\n")[]; . == $i)' "$record" >/dev/null 2>&1 \
-    || fail publishRefused "the measurement record is not of the image this release runs ($(paste -sd' ' "$work/images")); nothing was created"
-  record_matches || fail publishRefused "the measurement record is not of the zone and the configuration this release renders: its measurement is another one than theirs; nothing was created"
+  # Every value of a key `image` in the rendering is the record's image: one is the container's, and an
+  # older one beside it, in an annotation, must not let the older image's record pass.
+  record_image="$(jq -er '.image | strings' "$record" 2>/dev/null)" || record_image=""
+  if [ -z "$record_image" ] || [ "$(cat "$work/images")" != "$record_image" ]; then
+    fail publishRefused "the measurement record is not of the image this release runs ($(paste -sd' ' "$work/images")); nothing was created"
+  fi
+  record_matches "$component" \
+    || fail publishRefused "the measurement record is not of the component, the zone and the configuration this release renders: its measurement is another one than theirs; nothing was created"
+elif [ "$action" = prove ] && [ -z "$record" ]; then
+  fail publicationRequired "there is nothing to prove: the chart is no attested endpoint and no measurement record is named"
 fi
 
 # The TRAIN publication step, when a record is named: the reference measurement of the version
@@ -248,10 +277,6 @@ fi
 # The record is this script's environment, not a field of the command, so no failure here names a
 # field: the node would ask the caller to correct one it never sent.
 if [ -n "$record" ]; then
-  train_step=publish
-  [ -n "$publish_record" ] || train_step=verify
-  [ -f "$record" ] \
-    || fail publishRefused "LIFECYCLE_$([ "$train_step" = publish ] && echo PUBLISH || echo VERIFY)_RECORD names no existing measurement record ($record); nothing was created"
   # The publisher lives beside this script (the ORCE image copies both); a missing one is this
   # installation's fault, not the record's, and must not read as a publication that was not proven.
   [ -x "$publisher" ] \
@@ -260,11 +285,13 @@ if [ -n "$record" ]; then
   case "$rc" in
     0) event "$train_step" succeeded ;;
     2) event "$train_step" failed
-       fail publishRefused "the publication step refused its record or configuration ($(mask <"$work/$train_step.err" | tail -1)); nothing was created" ;;
+       fail publishRefused "the publication step refused its record (${publish_record:-$verify_record}) or configuration ($(mask <"$work/$train_step.err" | tail -1)); nothing was created" ;;
     *) event "$train_step" failed
        fail publishNotProven "the reference measurement was not proven published in TRAIN (outcome: $(jq -r --arg s "$train_step" '.[$s].outcome // "none"' <<<"$publication")); nothing was created" ;;
   esac
 fi
+
+[ "$action" != prove ] || result true '{}'
 
 # Server-side dry-run first: the chart's schema, rendering and the API server's admission are all
 # checked before anything is persisted (the TDR's QA dry-run, on every deployment).
