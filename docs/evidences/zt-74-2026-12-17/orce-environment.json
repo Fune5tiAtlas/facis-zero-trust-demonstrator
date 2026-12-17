@@ -4,6 +4,6 @@
   "FACIS_IF01_BASE_URL": "https://ztd-feed-bridge.ztd-observability.svc:8443",
   "FACIS_IF01_CA_FILE": "/etc/ztd/if01-feed/ca.crt",
   "FACIS_IF01_GUARD_RUN_ID": "guard-20261217T152113.493921680Z",
-  "FACIS_IF01_POLICY_RUN_ID": "policy-20261217T154348.401904709Z",
-  "FACIS_IF01_PARTICIPANT_RUN_ID": "participant-b-6e0ce21c4cbe8bcd93feefd1"
+  "FACIS_IF01_POLICY_RUN_ID": "policy-20261217T155438.605913094Z",
+  "FACIS_IF01_PARTICIPANT_RUN_ID": "participant-b-c2976e53b40ad77f571c897b"
 }

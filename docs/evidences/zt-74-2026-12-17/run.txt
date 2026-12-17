@@ -1,4 +1,4 @@
-commit: fb79ef7e9f00af3405bf9c119f0ab82d03c47c25
+commit: cbc38ec638d3a60c6fc66dd0f2cec9db2df2606d
 cluster: claude-zt74 (v1.35.8), kube-system uid c6ec59ec-b2bf-4197-930e-4b476cb94fb8
 otel collector: docker.io/otel/opentelemetry-collector-contrib:0.162.0@sha256:39923a8e431bd1f57be82411999d389fcfe40857492e4365456d97a4c1f74be6
 envoy: docker.io/envoyproxy/envoy:v1.36.10@sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394
@@ -9,4 +9,4 @@ tls front: docker.io/library/nginx:1.29-alpine
 installer helper: docker.io/library/node:22-alpine
 application ORCE digest: 127.0.0.1:5079/xfsc-orce@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80
 application ORCE as run: kind-registry-claude-zt74:5000/xfsc-orce@sha256:52e4f98ff21a45225525057612f065ee8b32234f1f444d61cc83efded2949b80
-expected flow build: a4bd2d0e927a6cf112f7a04e2c19396c6bddb003ecbce36e0727a9178050164c
+expected flow build: 14bad529b7b1e43a42a6b7c45ddabb5ed7c1e46cf72c6868b9c85c6ed331d4ed

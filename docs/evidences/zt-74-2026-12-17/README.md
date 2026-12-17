@@ -1,80 +1,101 @@
 # ZT-74 Participant backend mock: its events in the operator's browser (17 Dec 2026, kind)
 
 Requirement: *the participant backend mock simulates a participant backend using the trusted channel
-and pushes status data to the visualization.* This record shows one real Participant process (token
-mode, in the mesh) whose registration, status and request events go from its container log through
-the IF-01 route (node collector, central entry, forwarder, feed bridge over HTTPS) to the application
-ORCE. There they are shown in a logged-in browser. Each event matches the producer's run ID, sequence,
-timestamp and correlation ID. The reading of "trusted channel" is the one decided on 23 Nov for ZT-73
-and ZT-74: the in-zone mesh (mutual TLS between workload identities, a DPoP-bound token through the
-Connector's guard).
+and pushes status data to the visualization.*
+
+This record follows one real Participant process, running in token mode in the mesh. It writes
+registration, status and request events to its container log. Those events travel the IF-01 route:
+node collector, central entry file, forwarder, then the feed bridge over HTTPS to the application
+ORCE. Two logged-in browsers show them, one as the operator and one as the observer. Each event shown
+matches the producer's run ID, sequence, timestamp, state, reason and correlation ID.
+
+"Trusted channel" means here what was decided on 23 Nov for ZT-73 and ZT-74: the in-zone mesh, that
+is mutual TLS between workload identities plus a DPoP-bound token through the Connector's guard.
 
 | | |
 |---|---|
-| Run | 17 Dec 2026, 15:53:37–15:55:02 UTC (16:53–16:55 CET), [`timeline.txt`](timeline.txt) |
-| Branch / tested SHA | `claude/zt74-2026-12-17` @ `fb79ef7e9f00af3405bf9c119f0ab82d03c47c25`, clean tree ([`run.txt`](run.txt)) |
+| Run | 17 Dec 2026, 16:05:51–16:10:13 UTC (17:05–17:10 CET), [`timeline.txt`](timeline.txt) |
+| Branch / tested SHA | `claude/zt74-2026-12-17` @ `cbc38ec638d3a60c6fc66dd0f2cec9db2df2606d`, clean tree ([`run.txt`](run.txt)) |
 | Base | `merge/candidate-9dec` @ `f2b2be42` |
-| Flow build | `a4bd2d0e927a6cf112f7a04e2c19396c6bddb003ecbce36e0727a9178050164c` (new; the candidate's was `b81be3b4…`), served as `X-FACIS-Flow-Build` and checked by `check-startup.mjs` with all 9 assets ([`check-startup.json`](check-startup.json), [`anonymous-session.headers`](anonymous-session.headers)) |
-| Where | kind cluster `claude-zt74` (one node, Kubernetes v1.35.8, Istio 1.31.5 with istiod's CA, trust domain `cluster.local`), Docker Desktop on an arm64 workstation. Created for this row and deleted afterwards. No zone and no IONOS object was touched. |
-| Participant run | `participant-b-6e0ce21c4cbe8bcd93feefd1` ([`runs.json`](runs.json)) |
-| Requests | served `39e7a8b045d8754bc420ebae1e8e34f8` (200), refused `8303c077fbc9421435b044d913a29e41` (503, policy evaluator away) ([`requests.txt`](requests.txt)) |
-| Result | 9 of 9 checks PASS ([`verdict.txt`](verdict.txt)); runner exit status 0 |
+| Flow build | `14bad529b7b1e43a42a6b7c45ddabb5ed7c1e46cf72c6868b9c85c6ed331d4ed` (new; the candidate's was `b81be3b4…`). The ORCE returns it as `X-FACIS-Flow-Build`, and `check-startup.mjs` confirmed it together with all 9 assets ([`check-startup.json`](check-startup.json), [`anonymous-session.headers`](anonymous-session.headers)) |
+| Where | kind cluster `claude-zt74`: one node, Kubernetes v1.35.8, Istio 1.31.5 with istiod's CA, trust domain `cluster.local`, on Docker Desktop on an arm64 workstation. The cluster was created for this row and deleted afterwards. No zone and no IONOS object was touched. |
+| Participant run | `participant-b-c2976e53b40ad77f571c897b` ([`runs.json`](runs.json)) |
+| Requests | served `0e12018603ce9fe063d9aa5cf057fe18` (200); refused `4264162e555e515de56d70eceb2124db` (503, sent while the policy evaluator was scaled to zero) |
+| Result | 16 of 16 checks PASS ([`verdict.txt`](verdict.txt)); the runner exited with status 0 |
 
-## What changed in the application (commit `124f92f6`)
+## What changed in the application (commits `124f92f6`, `42136e1c`)
 
-The candidate's Security feed admits exactly the Guard and Policy run IDs. It also shows only the
-latest panel per source, so a Participant run would show a single state. The change:
+On the candidate, the Security feed admits exactly two run IDs, Guard and Policy. It also shows only
+the latest panel per source, so a Participant run would collapse to a single state.
 
-- `flows/demonstrator/security-feed-on-start.js` adds the optional `FACIS_IF01_PARTICIPANT_RUN_ID`
-  (`participant-a|b-<24 hex>`; a malformed value disables the feed, like the pair). For that run only,
-  the stream opens at `from_seq=0` after the snapshot. Replayed events fill a bounded history of 50 and
-  leave the panels as the snapshot set them. Each history entry carries seq, ts, source, kind, state,
-  reason and correlation ID, plus the phase (`registration`, `status`, `request`) when the producer
-  wrote one of those labels. Other detail text is not shown. Guard and Policy runs are unchanged.
-- `ui/demonstrator/src/index.js`/`index.css`: a "Recent events of this run" table under the panels.
-- Flow exports regenerated with `node scripts/application/sync-flows.mjs --write` (`--check` clean);
-  docs: `docs/application-security-feed.md`, `ui/demonstrator/INSTALL.md`, `runtime.env.example`.
-- Test: `tests/demonstrator/security-feed-v2.test.cjs`, "a configured Participant run replays its
-  retained events into a bounded history". `node --test tests/demonstrator/*.test.cjs`: 406 pass, 0 fail.
+- **`flows/demonstrator/security-feed-on-start.js`**
+  - Adds the optional setting `FACIS_IF01_PARTICIPANT_RUN_ID`. The value must have the form
+    `participant-a|b-<24 hex>`. A malformed value disables the feed, the same rule the Guard/Policy
+    pair already follows.
+  - For that run only, after the snapshot the stream opens at `from_seq=0`. The replayed events fill
+    a history of at most 50 entries. The panels keep what the snapshot set.
+  - If the bridge no longer holds the early events, it sends a gap event. The replay keeps that gap
+    event as a history row and continues at the first event the bridge still holds.
+  - Each history entry shows seq, ts, source, kind, state, reason and correlation ID. It also shows
+    the phase (`registration`, `status` or `request`) when the producer wrote one of those labels. No
+    other detail text is passed to the browser.
+  - Guard and Policy runs behave as before.
+- **`ui/demonstrator/src/index.js` and `index.css`:** adds a "Recent events of this run" table under
+  the panels.
+- **Flow exports:** regenerated with `node scripts/application/sync-flows.mjs --write`; `--check` is
+  clean.
+- **Docs:** `docs/application-security-feed.md`, `ui/demonstrator/INSTALL.md` and
+  `scripts/application/runtime.env.example`.
+- **Tests:** two new tests in `tests/demonstrator/security-feed-v2.test.cjs`, for the history and for
+  the replay after a gap. `node --test tests/demonstrator/*.test.cjs` gives 407 pass, 0 fail.
 
 FACIS merge and target rollout pending.
 
 ## How it ran
 
-1. `scripts/verify-guard-catalogue/verify.sh --participant` with `KEEP=1` (15:18–15:22 UTC). This set
-   up the mesh chain: PostgreSQL, OpenBao, the Connector, the token store, the guard with its policy
-   evaluator, and the Protected Resource in token mode. It installed the Participant from
-   `deployment/helm/application-service` in token mode. Its 24 checks all passed
-   ([`base-proof-verdict.txt`](base-proof-verdict.txt)). That run's own events went to its in-mesh
-   bridge by harness post. **That bridge is not the one the browser read.**
-2. `scripts/verify-participant-browser/kind.sh` on the kept cluster (this record):
-   - The zone's node collector (`file_log` over `/var/log/pods`) and the central entry's zone listener
-     ran as two processes of the pinned collector, with the configurations that
-     `scripts/verify-if01-central-feed/stamp.sh` renders ([`collector-node.yaml`](collector-node.yaml),
-     [`collector-entry.yaml`](collector-entry.yaml); `stamp.sh`'s own checks are in
-     [`stamp-checks.txt`](stamp-checks.txt)). The entry's `zone-a` pipeline was renamed `zone-b`,
-     because the Participant is Zone B's.
-   - The feed bridge from `deployment/helm/feed-bridge` in `tls-proxy` mode
-     ([`bridge-values.yaml`](bridge-values.yaml)). Its forwarder approves only the `ztd-m3` producers
-     for `zone-b`. Its `/ingest` has no route: **the forwarder is the only writer**, and nothing posted
-     events to this bridge.
-   - Keycloak 26.7.4 on PostgreSQL with the realm rendered from `deployment/helm/facis-ztd-keycloak`
-     (client `ztd-ui`, PKCE S256). The application ORCE is the image IONOS runs
-     (`ecofacis/xfsc-orce:2.0.13`, digest in [`run.txt`](run.txt)) with the IONOS settings
-     (`/dev` roots; [`orce-settings.js`](orce-settings.js), admin hash generated). Its user directory
-     was initialized by `scripts/application/install.mjs apply --initialize --runtime-stopped`
-     ([`install-apply.json`](install-apply.json)), then the image's runtime modules were added beside
-     it. One nginx TLS front serves `ui.zt74.test` and `id.zt74.test` with a run-local CA.
-   - The Participant was restarted (a new process and a new run ID). The ORCE was started with that
-     run ID and the current Guard and Policy run IDs ([`orce-environment.json`](orce-environment.json)),
-     with no scenario mode and no fixtures. Then the operator pod asked the Participant for one report,
-     and for one more while the policy evaluator was scaled to zero.
-   - `scripts/verify-participant-browser/capture.mjs` (Playwright 1.65.2, Chromium 159) logged in
-     through Keycloak (authorization code, `code_challenge_method=S256`) as `demo-operator` and as
-     `demo-observer`, opened **Security feed** and selected the Participant run
-     ([`capture.txt`](capture.txt)).
-   - `crosswalk.py` matched every event from producer to entry file, bridge, operator browser and
-     observer browser.
+1. **Base proof.** `scripts/verify-guard-catalogue/verify.sh --participant` ran with `KEEP=1`, from
+   15:18 to 15:22 UTC, and passed all 24 of its checks
+   ([`base-proof-verdict.txt`](base-proof-verdict.txt)). It set up the mesh chain:
+   - PostgreSQL and OpenBao;
+   - the Connector and the token store;
+   - the guard with its policy evaluator;
+   - the Protected Resource in token mode;
+   - the Participant, installed from `deployment/helm/application-service` in token mode.
+
+   That proof posts its own events to an in-mesh bridge. That bridge is not the one the browser read
+   in this record.
+
+2. **Browser proof.** `scripts/verify-participant-browser/kind.sh` ran on the kept cluster and
+   produced this record. It set up the following:
+   - **Collectors.** The zone's node collector (`file_log` over `/var/log/pods`) and the central
+     entry's zone listener run as two pods of the pinned collector image.
+     `scripts/verify-if01-central-feed/stamp.sh` rendered their configurations
+     ([`collector-node.yaml`](collector-node.yaml), [`collector-entry.yaml`](collector-entry.yaml));
+     its own checks are in [`stamp-checks.txt`](stamp-checks.txt). The entry's `zone-a` pipeline was
+     renamed `zone-b`, because the Participant belongs to Zone B.
+   - **Feed bridge.** It comes from `deployment/helm/feed-bridge` in `tls-proxy` mode
+     ([`bridge-values.yaml`](bridge-values.yaml)). Its forwarder approves only the `ztd-m3`
+     producers, for `zone-b`.
+   - **Identity provider.** Keycloak 26.7.4 on PostgreSQL. Its realm is rendered from
+     `deployment/helm/facis-ztd-keycloak`, with the client `ztd-ui` and PKCE S256.
+   - **Application ORCE.**
+     - Image: the one IONOS runs, `ecofacis/xfsc-orce:2.0.13` (digest in [`run.txt`](run.txt)).
+     - Settings: the IONOS ones, with `/dev` as both roots ([`orce-settings.js`](orce-settings.js);
+       the admin hash was generated for this run).
+     - User directory: initialized by `scripts/application/install.mjs apply --initialize
+       --runtime-stopped` ([`install-apply.json`](install-apply.json)). The image's own runtime
+       modules were then added beside the installed files.
+   - **TLS front.** One nginx serves `ui.zt74.test` and `id.zt74.test`, with a CA created for this run.
+   - **Fresh producer.** The Participant was restarted, which gave a new process and a new run ID.
+     The ORCE was then started with that run ID and the current Guard and Policy run IDs
+     ([`orce-environment.json`](orce-environment.json)), with no scenario mode and no fixtures.
+   - **Requests.** The operator pod asked the Participant for one report. It asked for a second one
+     while the policy evaluator was scaled to zero.
+   - **Browser.** `scripts/verify-participant-browser/capture.mjs` (Playwright 1.65.2, Chromium 159)
+     logged in through Keycloak as `demo-operator` and as `demo-observer`. Each login used the
+     authorization code flow with `code_challenge_method=S256`. In each session it opened **Security
+     feed** and selected the Participant run ([`capture.txt`](capture.txt)).
+   - **Cross-check.** `crosswalk.py` decided the 16 checks.
 
 ```sh
 KEEP=1 GUARD_CATALOGUE_KIND_CLUSTER=claude-zt74 GUARD_CATALOGUE_REGISTRY_NAME=kind-registry-claude-zt74 \
@@ -85,15 +106,18 @@ CHAIN=<private dir>/stamp/chain.yaml ZTD_EVIDENCE_DIR=<new dir> PRIVATE=<new 070
 PLAYWRIGHT_MODULE=<playwright package> scripts/verify-participant-browser/kind.sh   # exit status = failed checks
 ```
 
-The test users' passwords and the local CA key were generated into the private directory, never
-printed, and are not in this record.
+The test users' passwords and the local CA key were generated into the private directory. They were
+never printed and are not in this record. The entry's `zone-b.jsonl` also stays private, because it
+holds every pod's log. This record keeps the offset and SHA-256 of each Participant record line in it.
 
 ## Observed
 
-[`browser-events.png`](browser-events.png) (operator) and
-[`browser-events-observer.png`](browser-events-observer.png) (observer) show the same page: "Connected",
-run `participant-b-6e0ce21c4cbe8bcd93feefd1`, snapshot 6, latest sequence 6. The `participant-b` panel
-reads `unavailable` / `APP-TOKEN-RESOURCE-UNAVAILABLE`, and the history table lists:
+### The browser
+
+[`browser-events.png`](browser-events.png) shows the operator's session and
+[`browser-events-observer.png`](browser-events-observer.png) the observer's. Both show "Connected",
+run `participant-b-c2976e53b40ad77f571c897b`, snapshot 6 and latest sequence 6. The `participant-b`
+panel reads `unavailable` / `APP-TOKEN-RESOURCE-UNAVAILABLE`. The history table lists these events:
 
 | Seq | Phase | State | Reason | Correlation |
 |---|---|---|---|---|
@@ -102,45 +126,97 @@ reads `unavailable` / `APP-TOKEN-RESOURCE-UNAVAILABLE`, and the history table li
 | 2 | status | presenting | APP-STEP-STARTED | the run ID |
 | 3 | status | acquiring_token | APP-STEP-STARTED | the run ID |
 | 4 | status | ready | APP-STEP-COMPLETED | the run ID |
-| 5 | request | success | APP-RESOURCE-SUMMARY-RETURNED | `39e7a8b0…` (served) |
-| 6 | request | unavailable | APP-TOKEN-RESOURCE-UNAVAILABLE | `8303c077…` (refused) |
+| 5 | request | success | APP-RESOURCE-SUMMARY-RETURNED | `0e120186…` (served) |
+| 6 | request | unavailable | APP-TOKEN-RESOURCE-UNAVAILABLE | `4264162e…` (refused) |
 
-[`event-ID-crosswalk.tsv`](event-ID-crosswalk.tsv) gives, for every event, the producer timestamp and
-these facts: it is in the entry's `zone-b` file stamped `ztd.source=collector`, zone `zone-b`,
-namespace `ztd-m3`; the bridge holds it byte-identical, as read by the ORCE pod with the bridge CA;
-and both browsers show it with the same seq, timestamp, state and correlation ID.
-[`producer-forwarder.jsonl`](producer-forwarder.jsonl) holds each producer line with its entry
-resource and bridge copy. [`forwarder.log`](forwarder.log) is the forwarder's record for the run
-window. The page rows are in [`browser-operator.json`](browser-operator.json) and
-[`browser-observer.json`](browser-observer.json).
+The checks read the run ID, the status line and the signed-in identity from the page itself
+([`browser-operator.json`](browser-operator.json), [`browser-observer.json`](browser-observer.json)).
+They require every row, in order, to equal the producer's event in all seven cells: sequence, time,
+source, phase, state, reason and correlation.
 
-**Refusal.** [`refused-view.png`](refused-view.png) highlights the refused request's own row (state
-`unavailable`, reason `APP-TOKEN-RESOURCE-UNAVAILABLE`). No success event exists under that ID at the
-producer, the bridge or the browser (check 7). The resource has no record of it in the base proof's
-design. [`refused-view-guard.png`](refused-view-guard.png) shows the guard's run in the same browser:
-`guard-b denied`, `POL-PDP-UNAVAILABLE`, observed 15:54:35.597Z, about 4 ms before the Participant's refusal
-event ([`browser-guard.json`](browser-guard.json)). [`refused.http`](refused.http) holds the 503 with
-empty `safeData`.
+### The route, event by event
 
-**Trusted channel.** The Participant runs with its own SPIFFE identity in namespace `ztd-m3`, which is
-STRICT ([`mesh-policies.json`](mesh-policies.json)). Its network policy opens only the Connector, the
-guard and istiod ([`participant-networkpolicy.json`](participant-networkpolicy.json)). Its
-configuration names the Connector and the guard ([`participant-config.json`](participant-config.json)).
-Its sidecar records the peer identities of this process's calls
-([`participant-hops.jsonl`](participant-hops.jsonl)): Connector 2×200 + 1×400 (the DPoP nonce round),
-guard 1×200 + 1×503. The base proof records the receivers' side of the same hops as `mutual_tls`.
+[`event-ID-crosswalk.tsv`](event-ID-crosswalk.tsv) gives the following for every event:
+
+- the producer's timestamp;
+- the end offset of its record line in the entry's `zone-b` file, and its stamps there:
+  `ztd.source=collector`, zone `zone-b`, namespace `ztd-m3`;
+- whether the forwarder's checkpoint has passed that line;
+- whether the bridge holds it with all of the producer's fields, as the ORCE pod reads the bridge
+  with its CA;
+- whether each browser shows it.
+
+[`producer-forwarder.jsonl`](producer-forwarder.jsonl) holds each producer line together with its
+entry resource, its record line's offset and SHA-256, and the bridge's copy.
+
+### Forwarder receipt
+
+The forwarder's own durable state is in [`forwarder-checkpoint.json`](forwarder-checkpoint.json),
+read from its pod's emptyDir. It names the entry file by inode 693925, which matches
+[`entry-file.json`](entry-file.json), and by the digest of its first line. It stands at offset
+69132444, past every record line of this run.
+
+Its counts for the run window are in [`forwarder.log`](forwarder.log). The forwarder logs counts per
+batch, not per event ID. The ID-level link is therefore made through its checkpoint and the entry
+file's offsets.
+
+### Only one writer
+
+On this configured route, the forwarder is the bridge's only writer:
+
+- the bridge listens for `/ingest` on its pod's loopback only;
+- the chart's Envoy routes only the feed's GET paths;
+- nothing in the runner posts to this bridge.
+
+Loopback does not authenticate the process inside the pod, and the entry's OTLP listener has no
+client authentication in this setup (see Limits).
+
+### The refusal
+
+[`refused-view.png`](refused-view.png) highlights the refused request's own row: state `unavailable`,
+reason `APP-TOKEN-RESOURCE-UNAVAILABLE`.
+
+- No success event exists under that ID at the producer, the bridge or the browser.
+- [`refused.http`](refused.http) holds the 503 with an empty `safeData`.
+- [`refused-view-guard.png`](refused-view-guard.png) shows the guard's run in the same browser:
+  `guard-b denied`, `POL-PDP-UNAVAILABLE`, observed at 16:06:51.936Z. That is about 4 ms before the
+  Participant's refusal event ([`browser-guard.json`](browser-guard.json)). The guard's event carries
+  its own correlation ID, so it is matched to the refusal by caller and time window.
+
+### The trusted channel
+
+- [`hops-before.jsonl`](hops-before.jsonl) and [`hops-after.jsonl`](hops-after.jsonl) are the
+  receivers' sidecar counters. They were taken before the Participant's restart and after the two
+  requests.
+- Over that interval the Participant's identity
+  (`spiffe://cluster.local/ns/ztd-m3/sa/ztd-participant`) was served over `mutual_tls` at both
+  receivers:
+  - by the Connector: 2 × 200, the challenge and the token grant (plus the DPoP nonce round, answered 400);
+  - by the guard: 1 × 200 and 1 × 503.
+- The namespace is STRICT ([`mesh-policies.json`](mesh-policies.json)).
+- The Participant's network policy opens only the Connector, the guard and istiod
+  ([`participant-networkpolicy.json`](participant-networkpolicy.json)).
+- Its configuration names those two endpoints and nothing else
+  ([`participant-config.json`](participant-config.json)).
 
 ## Limits
 
-- Local kind only, the in-zone mesh path (Istio's own CA, `cluster.local`), not the zones' SPIRE chain
-  and not the attested inter-zone channel. OSC cutover and IONOS display remain pending.
-- The node collector and the entry are the rendered pipelines in two plain pods: no zone gateway, no
-  mTLS between collector and entry, and no demonstrator namespace policies in `ztd-observability`.
-- The browser ran headless with certificate checks off for the run-local CA. The ORCE trusts that CA
-  through `NODE_EXTRA_CA_CERTS`. Keycloak ran `start-dev` behind the nginx front.
-- The application ORCE image is linux/amd64 and ran emulated on an arm64 node.
-- The refusal is a dependency refusal (policy evaluator away), as in the earlier proofs. No
-  unauthorised-caller case is shown here.
-- The Policy run configured in the ORCE ended when the evaluator was scaled down for the refusal. Its
-  view was not used.
-- The application change is on this branch only: FACIS merge and target rollout pending.
+- **Local kind only.** The path is the in-zone mesh with Istio's own CA (`cluster.local`). It is not
+  the zones' SPIRE chain and not the attested inter-zone channel. OSC cutover and IONOS display
+  remain pending.
+- **Credentials as in the base proof.** The run's registrar provisioned the Participant's client at
+  the Connector; the Participant's registration step confirms that client with an authenticated
+  challenge. The role-carrying verifier outcome is a fixture signed with a key generated for the run.
+- **Collector and entry.** These are the rendered pipelines in two plain pods. There is no zone
+  gateway, no mTLS or client authentication between collector and entry, and no demonstrator
+  namespace policies in `ztd-observability`.
+- **Browser and identity provider.** The browser ran headless, with certificate checks off for the
+  run-local CA. The ORCE trusts that CA through `NODE_EXTRA_CA_CERTS`. Keycloak ran `start-dev`
+  behind the nginx front.
+- **Emulation.** The application ORCE image is linux/amd64 and ran emulated on an arm64 node.
+- **Refusal type.** The refusal shown is a dependency refusal (policy evaluator away), as in the
+  earlier proofs. No unauthorised-caller case is shown here.
+- **Policy run.** The Policy run configured in the ORCE ended when the evaluator was scaled down for
+  the refusal. Its view was not used.
+- **Branch only.** The application change exists on this branch only. FACIS merge and target rollout
+  pending.

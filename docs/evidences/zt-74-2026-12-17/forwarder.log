@@ -1,36 +1,108 @@
-{"time":"2026-12-17T15:53:40.783423137Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:53:40.783603803Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":448,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:53:45.796207708Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:53:45.796440583Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":449,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:53:49.807560752Z","level":"INFO","msg":"events forwarded","posted":5,"accepted":5}
-{"time":"2026-12-17T15:53:49.807776085Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":454,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:53:50.813213877Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:53:50.813389794Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":455,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:53:55.824858796Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:53:55.825119796Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":456,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:00.844440424Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:00.844660257Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":457,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:05.862387009Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:05.862571218Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":458,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:10.89018047Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:10.890649262Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":459,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:15.898132958Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:15.898354125Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":460,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:20.910632211Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:20.910832294Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":461,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:25.92087638Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:25.921057338Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":462,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:30.931885049Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:30.93208334Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":463,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:35.941868551Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:35.942094968Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":464,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:36.94613626Z","level":"INFO","msg":"events forwarded","posted":4,"accepted":4}
-{"time":"2026-12-17T15:54:36.946336468Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":468,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:37.949225469Z","level":"INFO","msg":"events forwarded","posted":2,"accepted":2}
-{"time":"2026-12-17T15:54:37.949425344Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":470,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:45.973052958Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:45.973268375Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":471,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:50.987112377Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:50.987288336Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":472,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
-{"time":"2026-12-17T15:54:56.007073255Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
-{"time":"2026-12-17T15:54:56.00724038Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":473,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:05:51.054674377Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:05:51.054875961Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":609,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:05:56.063087838Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:05:56.063310546Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":610,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:01.070191799Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:01.070425215Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":611,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:05.077184717Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:05.077450384Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":612,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:06.079921634Z","level":"INFO","msg":"events forwarded","posted":5,"accepted":5}
+{"time":"2026-12-17T16:06:06.080096301Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":617,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:11.124672554Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:11.125662845Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":618,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:16.134502167Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:16.134689708Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":619,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:21.147278877Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:21.148044044Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":620,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:26.17201188Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:26.172210046Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":621,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:31.182014215Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:31.182263382Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":622,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:36.19477601Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:36.19496976Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":623,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:41.202694762Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:41.202865179Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":624,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:46.210892833Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:46.211055Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":625,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:51.220536211Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:06:51.220709336Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":626,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:53.235263212Z","level":"INFO","msg":"events forwarded","posted":4,"accepted":4}
+{"time":"2026-12-17T16:06:53.235510045Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":630,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:06:54.239072712Z","level":"INFO","msg":"events forwarded","posted":2,"accepted":2}
+{"time":"2026-12-17T16:06:54.239273629Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":632,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:01.254939466Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:01.255163132Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":633,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:06.264970635Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:06.265183676Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":634,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:11.275577637Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:11.275768012Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":635,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:16.289909125Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:16.29009825Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":636,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:21.304754502Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:21.304930169Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":637,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:26.322981005Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:26.323158296Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":638,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:31.330598507Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:31.330756257Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":639,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:36.340832843Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:36.341005218Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":640,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:41.349933595Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:41.350143095Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":641,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:46.363536667Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:46.363762208Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":642,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:51.373586711Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:51.373808336Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":643,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:07:56.39129238Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:07:56.391512213Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":644,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:00.415060465Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:00.41532459Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":645,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:05.427624051Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:05.427821342Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":646,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:10.438911803Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:10.439177178Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":647,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:15.457451166Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:15.457628458Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":648,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:20.470886669Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:20.471074002Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":649,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:25.479415588Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:25.479604296Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":650,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:30.490630465Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:30.490820673Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":651,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:35.506075801Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:35.506372968Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":652,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:40.519071303Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:40.519479387Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":653,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:45.533466083Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:45.533846291Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":654,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:50.546018377Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:50.546395877Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":655,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:08:55.562047296Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:08:55.562224296Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":656,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:00.581604632Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:00.581813715Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":657,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:05.593244009Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:05.593493468Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":658,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:09.606903594Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:09.607495803Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":659,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:14.620745764Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:14.62100368Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":660,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:19.676753168Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:19.677171168Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":661,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:24.688137546Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:24.688582962Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":662,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:29.708226548Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:29.70843184Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":663,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:34.719887967Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:34.72047305Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":664,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:39.735200053Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:39.735413803Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":665,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:44.765815597Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:44.766003138Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":666,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:49.799335043Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:49.799546835Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":667,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:54.807723337Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:54.808063254Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":668,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:09:59.821605215Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:09:59.82183084Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":669,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}
+{"time":"2026-12-17T16:10:04.831330842Z","level":"INFO","msg":"events forwarded","posted":1,"accepted":1}
+{"time":"2026-12-17T16:10:04.831527925Z","level":"INFO","msg":"feed forwarder counters","counters":{"accepted":670,"refused":{"unapproved_source":5},"rejected":0,"retried":0,"skipped":0,"replays":0}}

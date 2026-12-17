@@ -1,9 +1,9 @@
 HTTP/1.1 200 OK
 cache-control: no-store
 content-type: application/json
-date: Thu, 17 Dec 2026 15:54:34 GMT
+date: Thu, 17 Dec 2026 16:06:50 GMT
 content-length: 516
-x-envoy-upstream-service-time: 40
+x-envoy-upstream-service-time: 41
 server: envoy
 
-{"requestId":"39e7a8b045d8754bc420ebae1e8e34f8","correlationId":"39e7a8b045d8754bc420ebae1e8e34f8","source":"sample","mode":"token","outcome":"success","reasonCode":"RESOURCE_SUMMARY_RETURNED","explanation":"The Resource returned the report summary for the token's scopes.","timestamp":"2026-12-17T15:54:34.371397092Z","safeData":{"action":"read","resource":"sample-report","summary":{"id":"FACIS-SAMPLE-REPORT-001","summary":"Summary view of the local sample report.","title":"FACIS deterministic sample report"}}}
+{"requestId":"0e12018603ce9fe063d9aa5cf057fe18","correlationId":"0e12018603ce9fe063d9aa5cf057fe18","source":"sample","mode":"token","outcome":"success","reasonCode":"RESOURCE_SUMMARY_RETURNED","explanation":"The Resource returned the report summary for the token's scopes.","timestamp":"2026-12-17T16:06:50.710504377Z","safeData":{"action":"read","resource":"sample-report","summary":{"id":"FACIS-SAMPLE-REPORT-001","summary":"Summary view of the local sample report.","title":"FACIS deterministic sample report"}}}

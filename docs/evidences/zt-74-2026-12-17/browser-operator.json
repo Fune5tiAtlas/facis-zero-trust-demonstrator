@@ -1,74 +1,75 @@
 {
  "role": "operator",
- "at": "2026-12-17T15:54:53.114Z",
- "run": "participant-b-6e0ce21c4cbe8bcd93feefd1",
+ "identity": "demo-operator · ztd-operator",
+ "at": "2026-12-17T16:10:03.813Z",
+ "shown_run": "participant-b-c2976e53b40ad77f571c897b",
  "status": "Connected",
  "panels": [
-  "participant-b unavailable\n\nReason: APP-TOKEN-RESOURCE-UNAVAILABLE\n\nObserved: 2026-12-17T15:54:35.600538218Z"
+  "participant-b unavailable\n\nReason: APP-TOKEN-RESOURCE-UNAVAILABLE\n\nObserved: 2026-12-17T16:06:51.939416336Z"
  ],
  "history": [
   [
    "0",
-   "2026-12-17T15:53:47.661631376Z",
+   "2026-12-17T16:06:02.956642966Z",
    "participant-b",
    "registration",
    "registering",
    "APP-STEP-STARTED",
-   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+   "participant-b-c2976e53b40ad77f571c897b"
   ],
   [
    "1",
-   "2026-12-17T15:53:47.959938126Z",
+   "2026-12-17T16:06:03.158237133Z",
    "participant-b",
    "registration",
    "registered",
    "APP-STEP-COMPLETED",
-   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+   "participant-b-c2976e53b40ad77f571c897b"
   ],
   [
    "2",
-   "2026-12-17T15:53:47.960025709Z",
+   "2026-12-17T16:06:03.158328216Z",
    "participant-b",
    "status",
    "presenting",
    "APP-STEP-STARTED",
-   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+   "participant-b-c2976e53b40ad77f571c897b"
   ],
   [
    "3",
-   "2026-12-17T15:53:47.965003793Z",
+   "2026-12-17T16:06:03.163652216Z",
    "participant-b",
    "status",
    "acquiring_token",
    "APP-STEP-STARTED",
-   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+   "participant-b-c2976e53b40ad77f571c897b"
   ],
   [
    "4",
-   "2026-12-17T15:53:48.114257126Z",
+   "2026-12-17T16:06:03.317449216Z",
    "participant-b",
    "status",
    "ready",
    "APP-STEP-COMPLETED",
-   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+   "participant-b-c2976e53b40ad77f571c897b"
   ],
   [
    "5",
-   "2026-12-17T15:54:34.371368967Z",
+   "2026-12-17T16:06:50.710477919Z",
    "participant-b",
    "request",
    "success",
    "APP-RESOURCE-SUMMARY-RETURNED",
-   "39e7a8b045d8754bc420ebae1e8e34f8"
+   "0e12018603ce9fe063d9aa5cf057fe18"
   ],
   [
    "6",
-   "2026-12-17T15:54:35.600538218Z",
+   "2026-12-17T16:06:51.939416336Z",
    "participant-b",
    "request",
    "unavailable",
    "APP-TOKEN-RESOURCE-UNAVAILABLE",
-   "8303c077fbc9421435b044d913a29e41"
+   "4264162e555e515de56d70eceb2124db"
   ]
  ]
 }
