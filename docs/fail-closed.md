@@ -238,12 +238,12 @@ The guard's sidecar ends each inbound HTTP connection 30 s after it opened (`Env
 | SPIRE back | served again once the proxies hold renewed SVIDs and the caller's connection is renewed (at most 30 s at the guard) | the alerts resolve |
 
 On kind with a 5-minute lifetime the same caller, asking every 2 s over the connections its proxy
-already held, was served until the first expiry and refused from it, within one request (0.6 to 1.9 s),
-whichever credential lapsed first, the caller's or the guard's; after its connection was reset inside
-that window its proxy resumed a TLS session with the expired certificate and was refused by the guard;
-no refused request reached the protected resource; 250 and more requests across SVID rotations, with
-the connection bound, were all served; access recovered about 34 s after SPIRE's restore began
-([record of 18 December 2026](evidences/zt-52-2026-12-17/spire-fresh/README.md)). The bound holds on
+already held, was served until the first expiry and refused from it, within one request (0 to 1.9 s),
+in three runs: twice the caller's certificate lapsed first, once the guard's own. A session reset
+inside that window was resumed with the expired certificate and refused by the guard, or failed its
+handshake; no refused request reached the protected resource; 152 to 254 requests across SVID
+rotations, with the connection bound, were all served; access was back 33 s after SPIRE's restore
+began ([record of 18 December 2026](evidences/zt-52-2026-12-17/spire-fresh/README.md)). The bound holds on
 the guarded path only: other mesh paths still check certificates when a connection is set up.
 
 ## Not fail closed

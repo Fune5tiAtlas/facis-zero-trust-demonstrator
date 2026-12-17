@@ -112,6 +112,7 @@ nav:
       - "BDD row ZT-48, privileged access and the participants' roles: 17 Dec": evidences/bdd-zt-048-2026-12-17/README.md
       - "SPIRE unavailable under a protected request: kind, 17 Dec": evidences/spire-outage-kind-2026-12-17/README.md
       - "ZT-52 deployed alerts and the policy engine's refusal: kind, 17 Dec": evidences/zt-52-2026-12-17/README.md
+      - "ZT-52 SPIRE: fresh requests on an established session, kind, 18 Dec": evidences/zt-52-2026-12-17/spire-fresh/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md
