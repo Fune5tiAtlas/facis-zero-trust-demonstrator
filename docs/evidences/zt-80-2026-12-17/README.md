@@ -11,7 +11,7 @@ writes and an invalid value of every class were refused with machine-readable co
 | | |
 | --- | --- |
 | Requirement | The Zero Trust setup can be configured, including protected resources, participant backends, mock replacement, attestation procedures and DNS records |
-| Branch | `claude/zt80-2026-12-17` on the team fork, code at `afcd6ed5` (base `merge/candidate-9dec` `10ce241d`, with the ZT-45 publisher branch merged in) |
+| Branch | `dec/zt80-config-classes` on the team fork, code at `afcd6ed5` (base `merge/candidate-9dec` `10ce241d`, with the ZT-45 publisher branch merged in) |
 | Config branch | `config/zt80-local` on `Fune5tiAtlas/facis-zero-trust-demonstrator`, created at `10ce241d` plus `91e8ce83` (declares the five baselines); one PR head per change, `config/zt80/<change_id>` |
 | Run | 17 December 2026 21:09Z to 21:51Z (22:09 to 22:51 CET): run A 21:09 to 21:31Z (refusals, protected resource), run B 21:32 to 21:51Z (refusals again, the other four classes) |
 | Services | host processes on 127.0.0.1 built from this tree, plus one CoreDNS 1.12.1 container (Docker context `desktop-linux`) |
