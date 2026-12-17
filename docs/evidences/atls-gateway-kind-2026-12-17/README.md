@@ -47,7 +47,8 @@ echo; after each refusal the next call went through.
 
 ## How ZT-31 is decided from it
 
-The row runs in the cluster mode, target `kind-records`:
+The row runs in the cluster mode, target `kind-records`, with this record alone (it refuses a run
+that also names `BDD_ATLS_ZONE_RECORD`, the record of the participant zones):
 
 ```bash
 BDD_ATLS_GATEWAY_RECORD=docs/evidences/atls-gateway-kind-2026-12-17 \
@@ -62,8 +63,12 @@ Its steps (`internal/bdd/attested_channel_rows_test.go`) run the wire tests of t
 `verify-atls-gateway` in which, in each direction, the dialling zone's egress and the accepting
 zone's ingress each recorded a channel established after mutual attestation, over TLS 1.3, with the
 other kind zone's gateway as peer, a 32-byte binding and the TRAIN entry that vouched for the peer,
-with one binding at both ends. The decision states that the record is local.
-`TestReportFormatDecider` accepts this record and refuses a copy with one fact changed. The trust
+with one binding at both ends. `environment.json` must name the full commit and the `atls-gateway`
+image's `sha256` digest. Every accepted channel's TRAIN entry must be a UUID with one expected value,
+one entry must have vouched for each zone's gateway in both directions (`4989e45c…` for zone B's,
+`3724e47e…` for zone A's), and the two must differ. The decision states that the record is local and
+names the revision and each pair's entries. `TestReportFormatDecider` accepts this record and
+refuses a copy with one fact changed. The trust
 root that anchors the report's metadata comes from the receiver's configuration, not TRAIN or the
 response: the declared departure in the [specification changes](../../specifications.md).
 
