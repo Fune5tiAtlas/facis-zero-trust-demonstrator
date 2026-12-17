@@ -219,16 +219,18 @@ SPIRE_CRDS_VERSION=0.6.1
 SPIRE_CRDS_SHA256=ce982e63fc375e392b014fc99e621a55442ab886052413e9bb052f72d66580a8
 SPIRE_VERSION=0.30.2   # SPIRE v1.15.3
 SPIRE_SHA256=aadaeabe1dfecbcd803d541580ab41c229d99c0075ace3b6e050b0ceef36aa8d
-# Istio 1.31 charts are not in Istio's Helm repository (its index stops at 1.31.0-rc.0, last
-# modified 2026-09-21) nor in its OCI registry; they ship in the release archive, under
-# manifests/charts, which is pinned by its published sha256.
-ISTIO_VERSION=1.31.1
+# Istio's charts come from the release archive, under manifests/charts, which is pinned by its
+# published sha256: one digest covers the three charts. Istio's OCI registry
+# (oci://ghcr.io/istio/release/charts) serves the same charts at 1.31.5; its Helm repository's index
+# stopped at 1.31.0-rc.0 (last modified 2026-09-21).
+ISTIO_VERSION=1.31.5
 ISTIO_ARCHIVE_URL=https://github.com/istio/istio/releases/download/$ISTIO_VERSION/istio-$ISTIO_VERSION-linux-amd64.tar.gz
-ISTIO_ARCHIVE_SHA256=cb4af2e8a099acfc51368c1d15d4deab8321ae628554d4ee5c74f62ebe775857
+ISTIO_ARCHIVE_SHA256=043cd2de1613a7e17a9bc8337b9b382c7901ed8d4d83dc88325b816bedd8f17f
 # The ambient path's own Istio (the demonstrator cluster, ADR-0018): 1.31.4 or later, the release of
-# the security advisory of 6 Nov 2026, from the release archive like the zones' pin above, which
-# stays where it is until the zones' own upgrade (that upgrade reruns
-# scripts/verify-mesh-identity/verify.sh on the zones). An upgrade of this pin changes the version,
+# the security advisory of 6 Nov 2026, from the release archive like the zones' pin above, kept
+# apart from it: the ambient mesh on the demonstrator cluster was proved on this release, and the
+# zones' release moves on its own (rerunning scripts/verify-mesh-identity/verify.sh on the zones).
+# It is below the zones' security floor (docs/dependencies.md). An upgrade of this pin changes the version,
 # the sha256 and the image digests of deployment/helm/values/*-ambient.yaml and ztunnel.yaml, then
 # reruns scripts/verify-ambient-mesh/verify.sh.
 ISTIO_AMBIENT_VERSION=1.31.4

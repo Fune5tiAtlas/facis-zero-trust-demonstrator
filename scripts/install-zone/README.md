@@ -16,9 +16,9 @@ ADR-0009), ten releases (eleven with the admission release):
 | 1 | `ztd` | `ztd-system` | `deployment/helm/ztd` (the umbrella) | the zone file |
 | 2 | `spire-crds` | `spire-system` | `spire-crds` 0.6.1, SPIFFE hardened charts | `deployment/helm/values/spire-crds.yaml` |
 | 3 | `spire` | `spire-system` | `spire` 0.30.2 (SPIRE v1.15.3) | `deployment/helm/values/spire.yaml` + zone facts |
-| 4 | `istio-base` | `istio-system` | `base` 1.31.1, Istio release archive | `deployment/helm/values/istio-base.yaml` |
-| 5 | `istiod` | `istio-system` | `istiod` 1.31.1 | `deployment/helm/values/istiod.yaml` + zone facts |
-| 6 | `istio-cni` | `istio-system` | `cni` 1.31.1 | `deployment/helm/values/istio-cni.yaml` |
+| 4 | `istio-base` | `istio-system` | `base` 1.31.5, Istio release archive | `deployment/helm/values/istio-base.yaml` |
+| 5 | `istiod` | `istio-system` | `istiod` 1.31.5 | `deployment/helm/values/istiod.yaml` + zone facts |
+| 6 | `istio-cni` | `istio-system` | `cni` 1.31.5 | `deployment/helm/values/istio-cni.yaml` |
 | 7 | `zone-policy` | `istio-system` | `deployment/helm/zone-policy` | chart defaults + zone facts (the trust domain, the plane namespaces and the pairs of the umbrella's `allowMatrix` and `intraPlanePairs`); also waits for its Jobs |
 | 8 | `ztd-openbao` | the management namespace (`ztd-mgmt`) | `deployment/helm/ztd-openbao`, its `openbao` 0.28.3 dependency built from `Chart.lock` | chart defaults + zone facts; also waits for its Jobs, which reach the server through the release's own allow rules |
 | 9 | `otel-node` | `ztd-otel-node` | `opentelemetry-collector` 0.176.1 (pinned in `scripts/tools/pins.env`) | `deployment/helm/values/otel-node.yaml` + derived values |
@@ -343,23 +343,197 @@ tree that plant a mismatch:
 The chart versions and digests of SPIRE and Istio are at the top of `install.sh`, those of the
 observability stack in `scripts/tools/pins.env` with their images (the installer sets the images on
 the charts), all listed in `docs/dependencies.md` (the upstream OpenBao chart: in
-`deployment/helm/ztd-openbao/Chart.lock`); the identity and mesh images are pinned by tag and digest in
-the values files under `deployment/helm/values/`. The SPIRE
-charts come from `https://spiffe.github.io/helm-charts-hardened/` and are checked against their
-sha256. The Istio 1.31 charts are not in Istio's Helm repository or OCI registry; they come from
-the release archive `istio-1.31.1-linux-amd64.tar.gz`, checked against its published sha256. An
-upgrade changes a version and its digest here and reruns `scripts/verify-mesh-identity/verify.sh`.
-The ambient path has its own pin, `ISTIO_AMBIENT_VERSION` 1.31.4 (the release of the security
-advisory of 6 Nov 2026) with `ISTIO_AMBIENT_ARCHIVE_SHA256`; the zones keep 1.31.1 until their own
-upgrade. An upgrade of the ambient pin reruns `scripts/verify-ambient-mesh/verify.sh`.
+`deployment/helm/ztd-openbao/Chart.lock`); the identity and mesh images are pinned by tag and digest
+in the values files under `deployment/helm/values/`. The SPIRE charts come from
+`https://spiffe.github.io/helm-charts-hardened/` and are checked against their sha256. The Istio
+charts come from the release archive `istio-1.31.5-linux-amd64.tar.gz`, checked against its
+published sha256, which covers the three charts; Istio's OCI registry serves the same charts at
+1.31.5. An upgrade changes a version and its digest here and reruns
+`scripts/verify-mesh-identity/verify.sh`. The ambient path has its own pin, `ISTIO_AMBIENT_VERSION`
+1.31.4 (the release of the security advisory of 6 Nov 2026) with `ISTIO_AMBIENT_ARCHIVE_SHA256`; the
+zones' pin is 1.31.5, and the live zones run 1.31.4 under the exception recorded in
+`docs/dependencies.md`. An upgrade of the ambient pin reruns
+`scripts/verify-ambient-mesh/verify.sh`.
+
+## Upgrading a zone in place
+
+A zone moves to a new Istio pin without an uninstall: rerun the installer from the commit that
+carries the pin, restart the meshed workloads, and check the proxies. In a fresh checkout the
+umbrella's dependencies are built first; without them release `ztd` does not render and the
+installer stops before it changes anything. This procedure covers a zone on the sidecar path.
+
+```bash
+helm repo add gatekeeper https://open-policy-agent.github.io/gatekeeper/charts
+helm dependency build deployment/helm/ztd
+ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml KUBE_CONTEXT=<context> scripts/install-zone/install.sh plan
+ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml KUBE_CONTEXT=<context> scripts/install-zone/install.sh install
+ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml KUBE_CONTEXT=<context> scripts/install-zone/roll-proxies.sh
+```
+
+Both scripts take the zone's file and its context. `install.sh` falls back to the kind zone file
+when `ZONE_VALUES` is unset and would apply it, trust domain included, to the context it is given;
+`plan` prints the zone file, the role, the context and every release with its chart and values
+before anything changes, so read it first. `roll-proxies.sh` has no default for either.
+
+The installer upgrades `istio-base`, `istiod`, `istio-cni` and `zone-policy` in order, but it never
+restarts a workload, so that a routine rerun does not restart a zone: a running pod keeps the proxy
+it was injected with, and a fix in the proxy or its interception reaches the pod only when the pod
+is recreated. `roll-proxies.sh` restarts nothing either: it only reads the cluster (`kubectl get`),
+reports every proxy that is not on its expected image, and prints the restarts that would move them,
+for the operator to read and run. It takes the pin from `zone-policy`'s
+`proxySocketPolicy.proxyImage` (it must be `docker.io/istio/proxyv2` by digest) and the plane label
+from its `registration.planeLabel`, and compares images literally by repository and digest, a tag
+between them ignored, as the admission policy does. It counts as a proxy every container named
+`istio-proxy` or `istio-validation`, init or regular (the proxies are native sidecars, so both are
+init containers), and any other container whose image is `proxyv2`; it compares the image in the
+pod's spec, not the `imageID` of its `containerStatuses`, and does not check ephemeral containers; a
+pod that has finished (`Succeeded` or `Failed`, such as a completed Job's pod) is not counted. Each
+proxy is compared with its namespace's expected image: the zone file's `mesh.namespaceProxyImages`
+entry, or else the pin. The script exits 1, naming the pod, its namespace, the container, the image
+and the reason, while any proxy differs, when it finds no proxy at all, and whenever the zone file
+has a `namespaceProxyImages` entry: such a namespace never passes, because its image is not the pin
+and has to be rebuilt on the new release and re-pinned. It exits 0 only when every proxy is on its
+expected image and the zone file has no entry, and 2 on a usage error or a refused file. It exits 3
+when the result must not be used, whatever was printed: the check did not run to its end (a tool is
+missing or failed, `kubectl`, `jq`, `python3`, `mktemp` or `dirname` gave no answer, one of the four
+lists was refused, partial or unreadable, or a PIPE, INT, QUIT, TERM or HUP signal or a closed
+stderr ended the script), or the temporary directory with the cluster's lists may not have been
+removed, and stderr names it.
+
+For a pod whose proxy differs it prints the suggested command
+`kubectl --context '<context>' -n '<namespace>' rollout restart '<kind>/<name>'`, with the context
+given as `KUBE_CONTEXT` written out, once per workload, on stdout and alone: the report, the notes
+and the verdict go to stderr, so `roll-proxies.sh 2>/dev/null` shows only the commands. It prints
+one only when the namespace carries the plane label and the injection label the umbrella sets
+(`istio-injection=enabled`), is not `kube-system`, `kube-public`, `kube-node-lease` or
+`istio-system`, and has no `namespaceProxyImages` entry; when every proxy of the pod that differs
+runs the pin's repository; when the pod is not terminating; when its controller is a Deployment,
+StatefulSet or DaemonSet without `updateStrategy: OnDelete`; and when the namespace and the name
+are valid Kubernetes names. The workload is the pod's controller as the cluster reports it: the
+pod's controller reference, matched by UID, kind, name and namespace to a listed ReplicaSet,
+StatefulSet or DaemonSet, and for a ReplicaSet its own reference, matched the same way to a listed
+Deployment. Whoever can create or change a pod in that namespace decides what it names, so read
+each command before running it. For every other pod the report says why no command is suggested:
+a bare pod or a Job pod, deleted by the operator once it may go; a pod whose ReplicaSet belongs to
+no Deployment, deleted the same way; a workload with
+`updateStrategy: OnDelete`, whose pods are replaced only when they are deleted, in the order the
+workload needs; a terminating pod, checked again once it is gone; a proxy that is not
+`docker.io/istio/proxyv2`, whose source has to be found first; a namespace outside that scope; an
+owner reference that does not match a listed object by UID, kind, name and namespace; or a
+namespace or workload name that is not a valid Kubernetes name.
+
+The script refuses a `KUBE_CONTEXT` with any character other than letters, digits and
+`. _ : @ / -`, or starting with `-` (checked under `LC_ALL=C`, so no letter outside ASCII passes);
+a zone file without a `zone.name`, or with an empty one or one of spaces (as `install.sh` does); one
+whose `mesh.mode` is not `sidecar` (or absent), one that sets `mesh.revision` (as `install.sh`
+refuses it, so the injection label is `istio-injection=enabled`), and one whose
+`namespaceProxyImages` entry is not an image by digest, names `istio/proxyv2`,
+`docker.io/istio/proxyv2`, `index.docker.io/istio/proxyv2` or `registry-1.docker.io/istio/proxyv2`
+at another digest than the pin, or names a system namespace.
+
+Every string the script prints from the cluster, and the `zone.name`, is one token without
+whitespace, from a strict ASCII set: a pod, namespace, container or owner name, or the `zone.name`,
+that passes the Kubernetes name check; an image of 1 to 255 characters from `[A-Za-z0-9._:/@-]`; or
+an owner kind of ReplicaSet, StatefulSet, DaemonSet or Deployment, the only kinds the script
+reports. In a stderr row every cluster name and image is printed as a JSON string, or as a fixed
+placeholder that gives only its length, such as `(invalid image, 214 chars)`, and an owner kind only
+as one of those four words, so a wrapped part of a row can begin with at most one cluster value, a
+single JSON-quoted token or a placeholder; every cluster value on it stands between the script's own
+fixed words, and none holds a space, so none can supply more than one word of a command. The
+commands on stdout give the context, the namespace and `<kind>/<name>` in single quotes, so that a
+zsh global alias of the same spelling does not expand when a line is pasted. Its embedded Python
+runs as `python3 -E`, so `PYTHONPATH` and the other `PYTHON*` variables are ignored, and the working
+directory is taken off the import path before the script's own imports; the lists go to jq as files
+in a temporary directory removed on exit and on a PIPE, INT, QUIT, TERM or HUP signal, and jq runs
+with `HOME` set to it.
+
+**A zone whose injector carries a hand patch is not covered.** Do not run this procedure as written
+on a zone whose `istio-sidecar-injector` ConfigMap was changed by hand: zone B, where such a patch
+gives `ztd-m3-b` the project's proxy runtime instead of the pin. The two dry runs differ: the
+installer's `helm upgrade --dry-run=server` (`scripts/lifecycle.sh`) passes over a hand edit of a
+field the release owns, while a `kubectl apply --server-side --dry-run=server` of the rendered
+injector ConfigMap does report the field-manager conflict. The real upgrade then stops on that
+conflict, its rollback fails on the same conflict, and the release is left failed, as
+`docs/secrets.md` (step 3 of the service-token procedure) and the check in
+`scripts/verify-ocm-wallet/mesh.sh` show for `ztd-openbao-config`. For `istiod` the patch has to be
+rebuilt on the new release's template, and that upgrade is done by hand. In git, zone B's file pins
+the runtime `proxy-runtime@sha256:3b8fe2fb…` for `ztd-m3-b` (since 2026-11-23), and
+`deployment/docker/proxy-runtime` moved to the 1.31.5 base in a commit of 2026-12-08 that reached
+`main` on 2026-12-09 (#80). To see what the pods run (with `KUBE_CONTEXT` set to zone B's context;
+the output is raw cluster data, not checked or escaped):
+
+```bash
+kubectl --context "${KUBE_CONTEXT:?set KUBE_CONTEXT}" -n ztd-m3-b get pods -o jsonpath='{range .items[*]}{.metadata.name}{range .spec.initContainers[*]}{" "}{.name}{"="}{.image}{end}{"\n"}{end}'
+```
+
+A restarted workload that needs a manual step before it is Ready waits for that step. An OpenBao
+server that carries the mesh proxy is one: it seals itself on every restart, so after restarting it
+run `scripts/secrets/unseal.sh`. `unseal.sh` acts on kubectl's current context, not on
+`KUBE_CONTEXT`, so run it only behind a check that the current context is the zone being upgraded
+(set `zone` to the context given to `roll-proxies.sh` as `KUBE_CONTEXT`):
+
+```bash
+zone=<context>
+if [ "$(kubectl config current-context)" = "$zone" ]; then
+  scripts/secrets/unseal.sh
+else
+  echo "the current context is not $zone: not unsealing" >&2
+fi
+```
+
+Once the restarts are done, run `roll-proxies.sh` again until it exits 0.
+
+**Short admission refusals.** Between the `istiod` step and the `zone-policy` step, the injector
+already writes the new proxy image while the `proxy-takes-spire-socket` policy still admits only
+the old one, so a plane pod created in that interval (a rescheduled or scaled pod) is refused with
+a `FailedCreate` event. Nothing is lost: the pod's controller (its ReplicaSet, StatefulSet,
+DaemonSet or Job) retries the creation with a growing backoff, and the first retry after the
+`zone-policy` step is admitted. Because of the backoff, such a pod can stay missing for a minute or
+two after that step; on kind the interval was about a minute between the first refusal and the
+`zone-policy` step, and about three minutes until the pod was back. A bare pod is not retried;
+`roll-proxies.sh` names any pod left on the old image. The policy is not widened to admit both
+images during the move, because that would mean a template and schema change to a security policy
+and a second step to narrow it again.
+
+**A data plane under the image policy.** Where the zone sets `admission.enforceDataPlane: true`,
+Gatekeeper also admits the injected proxy only by its exact reference on the digest allow-list
+([docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-data-plane-is-an-opt-in-label)),
+so the refusals above do not end at the `zone-policy` step while the list lacks the new digest.
+Before the rerun, add the new `proxySocketPolicy.proxyImage` reference next to the old one, in the
+provider's list and in the `ztd-allowed-repositories` constraint. With the umbrella's admission
+release that is `admissionProvider.trust.allowedDigests` of the zone file, applied on its own first
+with `install.sh install gatekeeper`, with the same `ZONE_VALUES` and `KUBE_CONTEXT` (it is the last
+step of a full run, after `istiod`), and, where Argo CD keeps the policy, also the constraint in its
+policy source. With a standalone stack it is `ALLOWED_DIGESTS` of `scripts/admission/install.sh`.
+Remove the old reference once `roll-proxies.sh` passes; a rollback needs it on the list again.
+
+**Rollback.** Rerun the installer from the previous commit (the previous pin), with the zone's
+`ZONE_VALUES` and `KUBE_CONTEXT` as above (`plan` first), then restart the meshed workloads by hand
+(`kubectl rollout restart`): `roll-proxies.sh` checks against this commit's pin only. This read-only
+command lists every pod with a proxy and its containers' images (raw cluster data, not checked or
+escaped); no line may still show the 1.31.5 digest,
+`sha256:3a859d99ee5716a74a858769ea458c8324fa4f4b284ed34dacb4ea57393edeef`:
+
+```bash
+kubectl --context "${KUBE_CONTEXT:?set KUBE_CONTEXT}" get pods -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{":"}{range .spec.initContainers[*]}{" "}{.name}{"="}{.image}{end}{range .spec.containers[*]}{" "}{.name}{"="}{.image}{end}{"\n"}{end}' \
+  | grep -E 'istio-(proxy|validation)=|proxyv2'
+```
+
+A release
+that does not become Ready during an upgrade is already rolled back by the installer's lifecycle
+step. A rollback below the security floor of `docs/dependencies.md` reopens the advisories that set
+it, and those of every earlier bulletin the previous pin is below: back to 1.31.1, the pin before
+1.31.5, both GHSA-r567-vfff-9c27 (ISTIO-SECURITY-2026-010) and GHSA-635j-qv98-9275
+(ISTIO-SECURITY-2026-009) apply again. Keep it for a broken mesh, and set a new date for the
+upgrade at once.
 
 ## Tools
 
-`bash` 3.2 or later (macOS's `/bin/bash` is the floor), `helm` (v4.3.0, the pipeline's),
-`kubectl`, `jq`, `curl`, `python3` with PyYAML, and `sha256sum` or `shasum`. No CI runner ships
-bash 3.2, so the floor is checked by hand: `render` with no release names, the path `install` takes
-first, is run once under a bash 3.2 binary (a Mac, or the `bash:3.2` container with the host's
-`helm` and the chart cache mounted), from the repository root:
+`bash` 3.2 or later (macOS's `/bin/bash` is the floor), `helm` (v4.3.0, the pipeline's), `kubectl`,
+`jq` (1.6 or later for `roll-proxies.sh`), `curl`, `python3` with PyYAML, and `sha256sum` or
+`shasum`. No CI runner ships bash 3.2, so the floor is checked by hand: `render` with no release
+names, the path `install` takes first, is run once under a bash 3.2 binary (a Mac, or the `bash:3.2`
+container with the host's `helm` and the chart cache mounted), from the repository root:
 
 ```bash
 docker run --rm -v "$PWD:/repo" -w /repo -v "$(command -v helm):/usr/local/bin/helm:ro" \
@@ -377,6 +551,11 @@ read-only, the chart cache mounted writable): exit 0, all eight releases rendere
 and one before it (2026-10-09) showed a zone copy with
 `mesh.revision: canary` exiting 1 naming the key with nothing rendered; the script before that fix
 stopped there with `want[@]: unbound variable` and still exited 0 having rendered nothing.
+
+`roll-proxies.sh` keeps to the same floor and to BSD tools. Its test, which needs no cluster and no
+`helm`, last ran under bash 3.2.57 on 2026-12-16, once in the `bash:3.2` container with `python3`,
+`py3-yaml` and `jq` added, and once with the FreeBSD-derived `sed`, `grep`, `sort`, `fold` and
+`mktemp` of Chimera Linux: all checks passed both times. It has not been run on a Mac.
 
 On a kind host, raise `fs.inotify.max_user_instances` to 512 first
 (`sudo sysctl -w fs.inotify.max_user_instances=512`): every kind node shares the host kernel, and

@@ -807,7 +807,9 @@ jobs:
       # drops a pair's rule must be refused; the istiod render must define the denial-log provider.
       - name: Render the upstream releases of a zone
         run: |
-          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          python3 -c 'import yaml' 2>/dev/null ||
+            python3 -m pip install --user --require-hashes --only-binary :all: --no-deps \
+              -r scripts/tools/requirements-ci.txt
           RENDER_DIR="$RUNNER_TEMP/render" \
             scripts/install-zone/install.sh render spire-crds spire istio-base istiod istio-cni zone-policy ztd-openbao
           RENDER_DIR="$RUNNER_TEMP/render-zone-a" ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml \
@@ -1175,6 +1177,47 @@ jobs:
         run: |
           scripts/verify-observability/check-rendered-images.sh
           scripts/verify-observability/test-alert-rules.sh
+
+      # The proxy check after an in-place Istio upgrade (scripts/install-zone/roll-proxies.sh), which
+      # only reads the cluster and prints the restarts for the operator on stdout alone, against a
+      # kubectl stub that answers only the script's four lists, no cluster (the cases are listed in
+      # the test's header):
+      # - no, or an empty, KUBE_CONTEXT, no or a missing ZONE_VALUES, a refused zone file (an entry
+      #   not by digest or at another proxyv2 digest, a system namespace, mesh.mode not sidecar,
+      #   mesh.revision as install.sh tests it, no zone.name), a pin that is not proxyv2, a
+      #   KUBE_CONTEXT outside [A-Za-z0-9._:@/-] or starting with -, an unknown argument:
+      #   exit 2 before any kubectl call; --help exits 0;
+      # - a proxy on another image: exit 1, naming pod, namespace, container and image, with one
+      #   suggested rollout restart per Deployment, StatefulSet or DaemonSet; every proxy on the
+      #   pin: exit 0; no proxy at all: exit 1; a finished pod is not counted;
+      # - a missing or failing tool, a kubectl, jq, python3, mktemp or dirname that writes nothing, or
+      #   one of the four lists refused, partial or unreadable: exit 3, no command; a PIPE, INT, QUIT,
+      #   TERM or HUP signal or a closed stderr: exit 3; no file is left behind, and where rm does not
+      #   remove the directory: exit 3, naming it;
+      # - namespace labels, replica sets and zone entries above 128 KiB are still read;
+      # - every suggested command holds its context, namespace and kind/name in single quotes;
+      # - no suggested command, with the reason, outside the plane namespaces with injection, in a
+      #   system namespace, for a proxy that is not proxyv2, a bare, Job or terminating pod, a
+      #   ReplicaSet that belongs to no Deployment, an OnDelete workload, an owner reference that
+      #   does not match a listed object by UID, kind, name and namespace, and a name that is not
+      #   a valid Kubernetes name;
+      # - a zone file with a namespaceProxyImages entry (ztd-m3-b): exit 1 whatever its pods run;
+      # - in a stderr row every cluster name and image is a JSON string or a placeholder giving its
+      #   length, and an owner kind one of four words, so a wrapped part of a row can begin with at
+      #   most one cluster value, a single JSON-quoted token or a placeholder, every cluster value
+      #   on it stands between the script's own fixed words, and none holds a space, so none can
+      #   supply more than one word of a command;
+      # - planted Python modules and jq files are never loaded; every run is bounded in time;
+      # - --help under a sed that refuses what macOS's refuses; no Bash 4 or GNU-only form (static)
+      #   in the script or the test.
+      # PyYAML falls back to a pinned, hash-checked wheel (scripts/tools/requirements-ci.txt) when
+      # the runner's Python lacks it.
+      - name: Test the proxy restart script
+        run: |
+          python3 -c 'import yaml' 2>/dev/null ||
+            python3 -m pip install --user --require-hashes --only-binary :all: --no-deps \
+              -r scripts/tools/requirements-ci.txt
+          scripts/install-zone/roll-proxies-test.sh
 
       # The upstream-state checker against local stand-ins that answer 404, 500 and the wrong
       # document: an error page must count as unreachable, never as the document. Its record goes
