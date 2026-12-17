@@ -176,6 +176,10 @@ assert code == 1 and rows["a"]["status"] == "gap", rows
 code, _ = run({"istio-configmaps": {"items": []}})
 assert code == 2, code
 
+# An empty trust domain is unusable input (exit 2).
+code, _ = run({"istio-configmaps": {"items": [{"metadata": {"name": "istio"}, "data": {"mesh": "trustDomain:\n"}}]}})
+assert code == 2, code
+
 # A missing input file is incomplete (exit 2).
 code, _ = run({"networkpolicies": None})
 assert code == 2, code

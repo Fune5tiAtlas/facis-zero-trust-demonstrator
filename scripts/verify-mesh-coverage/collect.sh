@@ -11,7 +11,8 @@ repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 if [ -e "$out" ] || [ -L "$out" ]; then  # resolve the destination itself (a symlink included)
   real=$(cd "$out" 2>/dev/null && pwd -P) || { echo "refused: $out is not a usable directory" >&2; exit 125; }
 else
-  real=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P)/$(basename "$out") || { echo "refused: parent of $out does not exist" >&2; exit 125; }
+  parent=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P) || { echo "refused: parent of $out does not exist" >&2; exit 125; }
+  real=$parent/$(basename "$out")
 fi
 case "$real/" in "$(cd "$repo" && pwd -P)/"*) echo "refused: $out is inside the repository" >&2; exit 125;; esac
 mkdir -p "$out" && chmod 700 "$out"
