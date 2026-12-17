@@ -24,7 +24,12 @@ if (!RUN || !path.isAbsolute(RUN)) throw Error('LOCAL_RUN must name the absolute
 const at = (...p) => path.join(RUN, ...p);
 const HERE = __dirname;
 const DNS_CONTAINER = 'claude-zt80-dns';
-const DOCKER_ENV = {...process.env, DOCKER_CONTEXT:process.env.DOCKER_CONTEXT || 'desktop-linux'};
+// Child processes get a minimal environment: never the proof's GitHub credential.
+const BASE_ENV = {PATH:process.env.PATH, HOME:process.env.HOME};
+const DOCKER_ENV = {...BASE_ENV, DOCKER_CONTEXT:process.env.DOCKER_CONTEXT || 'desktop-linux'};
+// The report each responder returns for sample-report: a routing or adapter observation counts only
+// for a successful answer carrying the responder's own report.
+const REPORT = {'resource-a':'FACIS-SAMPLE-REPORT-001', 'resource-b':'FACIS-SAMPLE-REPORT-ALT-001', mock:'FACIS-SAMPLE-REPORT-001', real:'CLOUD-PULL-REQUESTS'};
 const PORT = {'resource-a':18081, 'resource-b':18082, 'participant-a':18091, 'participant-b':18092, journey:18100,
   'atls-server':18110, 'cmcd-a':18121, 'cmcd-b':18122, 'stand-in':18443, dns:18153, resolver:18154};
 const addr = name => `127.0.0.1:${PORT[name]}`;
@@ -123,6 +128,16 @@ async function start(name) {
 }
 const restart = async name => { await stop(name); await start(name); };
 
+// The attested-channel fixtures are disposable and short-lived (one hour): renew them, and restart
+// the cmcd and the zone A peer on them, once they are older than 40 minutes.
+async function freshAtls() {
+  if (Date.now() - fs.statSync(at('atls', 'fixtures.json')).mtimeMs < 40 * 60000) return;
+  execFileSync('go', ['test', '-count=1', '-run', '^TestWriteFixtures$', './internal/atls/atlstest/'], {cwd:path.join(HERE, '../..'),
+    timeout:120000, stdio:'ignore', env:{...BASE_ENV,
+      ATLS_FIXTURE_DIR:at('atls'), ATLS_FIXTURE_CMCD_A:addr('cmcd-a'), ATLS_FIXTURE_CMCD_B:addr('cmcd-b')}});
+  for (const name of ['cmcd-a', 'cmcd-b', 'atls-server']) await restart(name);
+}
+
 // --- DNS: CoreDNS serving the zone authoritatively (:53) and a caching resolver in front (:54) ----
 function zone(serial, uri) {
   return `$ORIGIN zt80.test.\n@ 3600 IN SOA ns.zt80.test. hostmaster.zt80.test. ${serial} 7200 3600 1209600 ${TTL}\n` +
@@ -147,7 +162,7 @@ function dnsUp() {
 // One URI query; returns {uri, ttl, aa, status} from dig's answer.
 function dig(port, recurse) {
   const out = execFileSync('dig', ['@127.0.0.1', '-p', String(port), recurse ? '+rec' : '+norec', '+tries=1', '+time=2', RECORD, 'URI'],
-    {encoding:'utf8', timeout:10000});
+    {encoding:'utf8', timeout:10000, env:BASE_ENV});
   const flags = /;; flags: ([a-z ]+);/.exec(out)?.[1].split(' ') || [];
   const answer = out.split('\n').find(l => l.startsWith(RECORD + '.') && /\sURI\s/.test(l));
   const m = answer && /\s(\d+)\s+IN\s+URI\s+\d+\s+\d+\s+"([^"]*)"/.exec(answer);
@@ -181,18 +196,24 @@ async function journey(label) {
   const events = await eventsFor(correlation, ['participant-a', 'participant-b', 'resource-a', 'resource-b']);
   return {correlation, answer:{status:body.status, outcome:body.answer?.outcome, reasonCode:body.answer?.reasonCode, report:body.answer?.safeData?.report?.id}, events};
 }
-const only = (values, prefix) => { const s = [...new Set(values.filter(v => v?.startsWith(prefix)))]; return s.length === 1 ? s[0] : null; };
+// The one service with this source prefix that handled the run successfully, or null.
+function only(j, prefix) {
+  const s = [...new Set(j.events.filter(e => e.source?.startsWith(prefix)).map(e => e.state === 'success' ? e.source : 'failed'))];
+  return j.answer.status === 200 && j.answer.outcome === 'success' && s.length === 1 && s[0] !== 'failed' ? s[0] : null;
+}
 
 const observers = {
   async 'protected-resource/sample-report'() {
     const j = await journey('resource');
-    const source = only(j.events.map(e => e.source), 'protected-resource-');
+    const source = only(j, 'protected-resource-'), endpoint = source && 'resource-' + source.slice(-1);
     note({setting:'protected-resource/sample-report', ...j});
-    return {payload:{endpoint:source ? 'resource-' + source.slice(-1) : null}};
+    // Resource A answers with its mock or, when docked to the cloud API, the cloud report.
+    const own = endpoint === 'resource-a' ? [REPORT['resource-a'], REPORT.real] : [REPORT[endpoint]];
+    return {payload:{endpoint:endpoint && own.includes(j.answer.report) ? endpoint : null}};
   },
   async 'participant-backend/journey'() {
     const j = await journey('backend');
-    const source = only(j.events.map(e => e.source), 'participant-');
+    const source = only(j, 'participant-');
     note({setting:'participant-backend/journey', ...j});
     return {payload:{backend:source}};
   },
@@ -205,7 +226,8 @@ const observers = {
     let done;
     for (let i = 0; i < 30 && !done; i++, await sleep(100))
       done = lines('resource-a').map(json).find(l => l?.msg === 'protected resource request completed' && l.requestId === requestId);
-    const adapter = done?.adapter === 'cloud-api' ? 'real' : ['sample', 'sample-alternative'].includes(done?.adapter) ? 'mock' : null;
+    const logged = done?.adapter === 'cloud-api' ? 'real' : done?.adapter === 'sample' ? 'mock' : null;
+    const adapter = logged && res.status === 200 && body.outcome === 'success' && body.safeData?.report?.id === REPORT[logged] ? logged : null;
     note({setting:'mock-replacement/protected-resource', requestId, answer:{status:res.status, outcome:body.outcome, reasonCode:body.reasonCode,
       report:body.safeData?.report}, logged_adapter:done?.adapter ?? null, provider:cloudReal() ? 'api.github.com' : 'local stand-in'});
     return {payload:{adapter}};
@@ -213,11 +235,12 @@ const observers = {
   // A fresh zone-B peer dials the running zone-A peer; each end's verdict on the other gives the
   // mode that was negotiated: mutual (both attested), server-side (only A), client-side (only B).
   async 'attestation-procedure/zone-a-zone-b'() {
+    await freshAtls();
     const file = `atls-client-${Date.now()}.json`;
     const mode = desired('attestation-procedure', 'zone-a-zone-b').mode;   // the zone-B peer's own configuration
     let exit = 0;
     try { execFileSync(at('bin', 'atls-probe'), ['client', '--connect', addr('atls-server'), ...peer('b'), '--mode', mode,
-      '--record', at('records', file)], {cwd:RUN, timeout:30000, stdio:'ignore'}); } catch (e) { exit = e.status ?? -1; }
+      '--record', at('records', file)], {cwd:RUN, timeout:30000, stdio:'ignore', env:BASE_ENV}); } catch (e) { exit = e.status ?? -1; }
     const client = record(file);
     let server;
     for (let i = 0; i < 30; i++, await sleep(100)) {
@@ -272,6 +295,7 @@ module.exports = {
   // The reconciler's deployment step: record the value and restart what consumes it.
   async apply(kind, target, value) {
     if (!await module.exports.valid(kind, target, value)) throw Error('CFG-SCHEMA-INVALID');
+    if (kind === 'attestation-procedure') await freshAtls();
     fs.mkdirSync(at('desired'), {recursive:true});
     const file = at('desired', `${kind}-${target}.json`), previous = fs.existsSync(file) ? fs.readFileSync(file) : null;
     fs.writeFileSync(file, JSON.stringify(value));

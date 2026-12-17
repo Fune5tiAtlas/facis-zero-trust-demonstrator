@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'b48cdbb3b1f4b00d82d3f8124f54fcdfa62d26d3595ade38c9886426ff37fe90';
+const FLOW_BUILD_ID = 'ba5bab35faae4960280e84cef5391bb8e28bfd182efc98b1659e7fec40fc8bc4';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -32,7 +32,7 @@ function validateConfigChange(d) {
   if (!exact(d,['kind','target','payload'])) fail();
   const targets = {'trust-zone':['zone-a','zone-b'],'policy-ref':['guard-a','guard-b'],measurement:['zone-a-gateway','zone-b-gateway'],'mock-replacement':['participant-backend','protected-resource'],
     'protected-resource':['sample-report'],'participant-backend':['journey'],'attestation-procedure':['zone-a-zone-b'],'dns-record':['zone-a-trust-list']};
-  if (!Object.hasOwn(targets,d.kind) || !targets[d.kind].includes(d.target)) fail();
+  if (typeof d.kind!=='string' || !Object.hasOwn(targets,d.kind) || !targets[d.kind].includes(d.target)) fail();
   const p=d.payload;
   // One field from a fixed set: the services, backends and modes the deployment offers.
   const choice = (key, values) => { if (!exact(p,[key]) || !values.includes(p[key])) fail(); };

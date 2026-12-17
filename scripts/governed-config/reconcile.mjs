@@ -22,6 +22,8 @@ const PREFIX = process.env.CONFIG_PREFIX || 'config/zt45/';
 const APPROVERS = process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
 const approved = (pr, reviews) => approvedBy(pr, reviews, APPROVERS);
 if (!/^config\/[a-z0-9-]+$/.test(BASE) || !/^config\/[a-z0-9-]+\/$/.test(PREFIX)) throw Error('CFG-PUBLISHER-CONFIG');
+// Another consumer than the original guard-b proof must name its independent reviewers.
+if (process.env.CONSUMER && !APPROVERS) throw Error('CFG-PUBLISHER-CONFIG');
 const gh = githubRequest(process.env.GITHUB_TOKEN);
 const r = (m, p, b) => gh(m, `/repos/${REPO}${p}`, b);
 const log = (event, detail) => console.log(JSON.stringify({at:new Date().toISOString(), event, ...detail}));

@@ -70,7 +70,7 @@ test('configuration preview enforces kinds, targets and payloads without live ap
    {...cases[5],payload:{endpoint:'http://elsewhere'}}, {...cases[5],target:'other-report'}, {...cases[6],payload:{backend:'participant-c'}},
    {...cases[7],payload:{mode:'none'}}, {...cases[7],payload:{mode:'mutual',extra:1}}, {...cases[8],payload:{uri:'http://trust-b.zt80.test/'}},
    {...cases[8],payload:{uri:'https://user@trust-b.zt80.test/'}}, {...cases[8],payload:{uri:'https://trust-b.zt80.test/a?b=1'}}, {...cases[8],target:'zone-b-trust-list'},
-   {kind:'issuer',target:'trust.facis.cloud',payload:{}}]){const r=response();await a.command(req('config-preview',change),r,()=>assert.fail());assert.equal(r.statusCode,400);assert.equal(r.body.error.code,'CFG-SCHEMA-INVALID');}
+   {kind:'issuer',target:'trust.facis.cloud',payload:{}}, {...cases[8],kind:['dns-record'],payload:{uri:'http://x'}}]){const r=response();await a.command(req('config-preview',change),r,()=>assert.fail());assert.equal(r.statusCode,400);assert.equal(r.body.error.code,'CFG-SCHEMA-INVALID');}
  const r=response();await a.command(req('config-preview',{...cases[2],target:'participant-backend',payload:{adapter:'real'}}),r,()=>assert.fail());assert.equal(r.body.error.code,'CFG-REAL-API-UNAVAILABLE');
 });
 
