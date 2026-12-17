@@ -19,25 +19,25 @@ import (
 func TestSweepEndsAdminGrants(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
 	sa := func(id, notAfter string) string {
-		return fmt.Sprintf(`{"metadata":{"name":%q,"annotations":{%q:%q,%q:%q}}}`, adminName(id), adminGrantID, id, adminNotAfter, notAfter)
+		return fmt.Sprintf(`{"metadata":{"name":%q,"labels":{%q:"true"},"annotations":{%q:%q,%q:%q}}}`, adminName(id), adminLabel, adminGrantID, id, adminNotAfter, notAfter)
 	}
-	items := strings.Join([]string{
-		sa("live", fmt.Sprint(now.Unix()+60)),
-		sa("ended", fmt.Sprint(now.Unix())),
-		sa("revoked", fmt.Sprint(now.Unix()+60)),
-		sa("garbled", "soon"),
-	}, ",")
+	live := fmt.Sprint(now.Unix() + 60)
+	accounts := strings.Join([]string{sa("live", live), sa("ended", fmt.Sprint(now.Unix())), sa("revoked", live), sa("garbled", "soon")}, ",")
+	// A binding whose ServiceAccount is gone, and a labelled binding the runner did not name.
+	bindings := strings.Join([]string{sa("live", live), sa("orphan", fmt.Sprint(now.Unix()-1)),
+		fmt.Sprintf(`{"metadata":{"name":"someone-else","labels":{%q:"true"}}}`, adminLabel)}, ",")
 	var mu sync.Mutex
 	var deleted []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/configmaps/ztd-access-revocations"):
 			_, _ = io.WriteString(w, `{"data":{"revoked":"revoked"}}`)
+		case r.Method == http.MethodGet && r.URL.Query().Get("labelSelector") != adminLabel+"=true":
+			t.Errorf("selector %q", r.URL.Query().Get("labelSelector"))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/serviceaccounts"):
-			if r.URL.Query().Get("labelSelector") != adminLabel+"=true" {
-				t.Errorf("selector %q", r.URL.Query().Get("labelSelector"))
-			}
-			_, _ = io.WriteString(w, `{"items":[`+items+`]}`)
+			_, _ = io.WriteString(w, `{"items":[`+accounts+`]}`)
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/clusterrolebindings"):
+			_, _ = io.WriteString(w, `{"items":[`+bindings+`]}`)
 		case r.Method == http.MethodDelete:
 			mu.Lock()
 			deleted = append(deleted, r.URL.Path)
@@ -53,14 +53,14 @@ func TestSweepEndsAdminGrants(t *testing.T) {
 	k := &Kube{API: server.URL, TokenFile: file, HTTP: server.Client(), Namespace: "ztd-access"}
 
 	ended, err := k.Sweep(t.Context(), now)
-	if err != nil {
-		t.Fatal(err)
+	if err == nil || !strings.Contains(err.Error(), "someone-else") {
+		t.Errorf("the binding the runner did not name was not reported: %v", err)
 	}
 	slices.Sort(ended)
-	if !slices.Equal(ended, []string{"ended", "garbled", "revoked"}) {
+	if !slices.Equal(ended, []string{"ended", "garbled", "orphan", "revoked"}) {
 		t.Errorf("ended %v", ended)
 	}
-	if len(deleted) != 6 {
+	if len(deleted) != 4 || !slices.Contains(deleted, "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/"+adminName("orphan")) {
 		t.Errorf("deleted %v", deleted)
 	}
 	for _, path := range deleted {
@@ -80,5 +80,33 @@ func TestClusterAdminIsItsOwnRole(t *testing.T) {
 		if slices.Contains(ops, OpClusterAdmin) != (role == "cluster-admin") {
 			t.Errorf("role %s and cluster-admin-credential", role)
 		}
+	}
+}
+
+// An existing ServiceAccount of the grant's name that the runner did not make for this grant refuses
+// the issue: no binding is made and no token requested.
+func TestIssueAdminRefusesForeignObjects(t *testing.T) {
+	var mu sync.Mutex
+	var posts []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			mu.Lock()
+			posts = append(posts, r.URL.Path)
+			mu.Unlock()
+			w.WriteHeader(http.StatusConflict)
+		case http.MethodGet:
+			_, _ = fmt.Fprintf(w, `{"metadata":{"name":%q,"labels":{%q:"true"},"annotations":{%q:"another",%q:"1"}}}`, adminName("g-1"), adminLabel, adminGrantID, adminNotAfter)
+		}
+	}))
+	defer server.Close()
+	file := filepath.Join(t.TempDir(), "token")
+	_ = os.WriteFile(file, []byte("sa-token"), 0o600)
+	k := &Kube{API: server.URL, TokenFile: file, HTTP: server.Client(), Namespace: "ztd-access"}
+	if _, err := k.IssueAdmin(t.Context(), "g-1", time.Unix(2000, 0), time.Unix(1000, 0)); err == nil {
+		t.Fatal("issued over a foreign ServiceAccount")
+	}
+	if len(posts) != 1 {
+		t.Errorf("posts %v", posts)
 	}
 }

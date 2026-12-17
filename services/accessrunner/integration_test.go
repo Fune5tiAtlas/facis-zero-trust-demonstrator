@@ -509,6 +509,27 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 		if out, err := exec.Command("kubectl", "--kubeconfig", e.kubeconfig, "get", "namespaces").CombinedOutput(); err != nil {
 			t.Fatalf("the bootstrap kubeconfig did not work before closing: %v %s", err, out)
 		}
+		// The fixture's privileged user goes; then only the runner's own service account holds a
+		// realm-management role in facis-ztd.
+		if status, raw, _ := e.admin(http.MethodDelete, "/users/"+direct+"/role-mappings/clients/"+rm[0].ID, []any{roleRep}); status != http.StatusNoContent {
+			t.Fatalf("removing the fixture's manage-users: %d %s", status, raw)
+		}
+		_, roles, _ := e.admin(http.MethodGet, "/clients/"+rm[0].ID+"/roles", nil)
+		var rmRoles []struct{ Name string }
+		_ = json.Unmarshal(roles, &rmRoles)
+		holders := map[string]bool{}
+		for _, r := range rmRoles {
+			_, raw, _ := e.admin(http.MethodGet, "/clients/"+rm[0].ID+"/roles/"+r.Name+"/users", nil)
+			var users []struct{ Username string }
+			_ = json.Unmarshal(raw, &users)
+			for _, u := range users {
+				holders[u.Username] = true
+			}
+		}
+		if len(holders) != 1 || !holders["service-account-ztd-access-runner"] {
+			t.Errorf("realm-management holders in facis-ztd: %v", holders)
+		}
+		t.Logf("realm-management holders in facis-ztd before closing: %v", holders)
 		cmd := exec.Command("bash", filepath.Join(e.repo, "scripts/access/close-bootstrap.sh"))
 		cmd.Env = append(os.Environ(), "KUBECONFIG="+e.kubeconfig, "KEYCLOAK_URL="+e.keycloak, "KEYCLOAK_CA="+os.Getenv("ACCESS_IT_KEYCLOAK_CA"),
 			"KEYCLOAK_USER=admin", "KEYCLOAK_PASSWORD="+e.adminPass)
@@ -562,8 +583,12 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 		return credential
 	}
 	admins := func() string {
-		out, _ := breakglass("-n", "ztd-access", "get", "serviceaccounts", "-l", "ztd.facis.io/admin-grant=true", "-o", "name")
-		return out
+		accounts, err1 := breakglass("-n", "ztd-access", "get", "serviceaccounts", "-l", "ztd.facis.io/admin-grant=true", "-o", "name")
+		bindings, err2 := breakglass("get", "clusterrolebindings", "-l", "ztd.facis.io/admin-grant=true", "-o", "name")
+		if err1 != nil || err2 != nil {
+			return fmt.Sprintf("observation failed: %v %v", err1, err2) // never empty: the caller's check fails
+		}
+		return strings.TrimSpace(accounts + " " + bindings)
 	}
 	gone := func(t *testing.T, name, credential string) {
 		t.Helper()
@@ -571,7 +596,13 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 		for {
 			out, err := asToken(credential, "get", "namespaces")
 			if err != nil {
-				t.Logf("%s: the issued credential now gets: %s", name, out)
+				if !strings.Contains(out, "Unauthorized") {
+					t.Fatalf("%s: the credential failed otherwise than unauthorised: %s", name, out)
+				}
+				if control, err := breakglass("get", "namespaces", "-o", "name"); err != nil || control == "" {
+					t.Fatalf("%s: the API server is not answering: %v", name, err)
+				}
+				t.Logf("%s: the issued credential now gets: %s (the API server answers the break-glass control)", name, out)
 				return
 			}
 			if time.Now().After(deadline) {

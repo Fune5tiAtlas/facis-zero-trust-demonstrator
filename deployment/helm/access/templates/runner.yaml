@@ -53,7 +53,7 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [serviceaccounts]
-    verbs: [create, list, delete]
+    verbs: [create, get, list, delete]
   - apiGroups: [""]
     resources: [serviceaccounts/token]
     verbs: [create]
@@ -73,7 +73,7 @@ metadata:
 rules:
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterrolebindings]
-    verbs: [create, delete]
+    verbs: [create, get, list, delete]
   - apiGroups: [rbac.authorization.k8s.io]
     resources: [clusterroles]
     resourceNames: [cluster-admin]

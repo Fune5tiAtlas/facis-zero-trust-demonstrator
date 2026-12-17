@@ -93,7 +93,7 @@ realm_import >"$work/import.log" 2>&1 || { cat "$work/import.log"; exit 1; }
 # break-glass root of trust, kept by the closing; the test observes with it after closing.
 docker exec "$cluster-control-plane" cat /etc/kubernetes/super-admin.conf >"$work/breakglass.kubeconfig"
 chmod 600 "$work/breakglass.kubeconfig"
-kubectl --kubeconfig "$work/breakglass.kubeconfig" config set-cluster kubernetes --server "$(kubectl config view -o jsonpath='{.clusters[0].cluster.server}')" >/dev/null
+kubectl --kubeconfig "$work/breakglass.kubeconfig" config set-cluster "$(kubectl --kubeconfig "$work/breakglass.kubeconfig" config view -o jsonpath='{.clusters[0].name}')" --server "$(kubectl config view -o jsonpath='{.clusters[0].cluster.server}')" >/dev/null
 out="${OUT:-$work/out}"
 mkdir -p "$out"
 
@@ -110,13 +110,17 @@ ACCESS_IT_KUBECONFIG="$KUBECONFIG" ACCESS_IT_KEYCLOAK="https://127.0.0.1:$port" 
 # administrator, refused; a restart of Keycloak with the same environment does not bring it back.
 {
   if realm_import >"$work/import-after.log" 2>&1; then echo "import after closing: SUCCEEDED (unexpected)"; exit 1; fi
-  echo "import after closing: refused, exit non-zero; $(grep -o -m1 -E '(401|invalid_grant|Account disabled|Invalid user credentials|Unauthorized)[^"]{0,60}' "$work/import-after.log" || echo 'see import-after.log')"
+  # Refused for its credential, not for another reason.
+  reason=$(grep -o -m1 -E '401 Unauthorized|invalid_grant|Account disabled|Invalid user credentials' "$work/import-after.log") \
+    || { echo "import after closing failed for another reason"; exit 1; }
+  echo "import after closing: refused, exit non-zero: $reason"
   docker restart "$kc" >/dev/null
   for _ in $(seq 120); do curl -sf --cacert "$work/tls/ca.crt" "https://127.0.0.1:$port/realms/master" >/dev/null && break; sleep 2; done
-  code=$(curl -s -o /dev/null -w '%{http_code}' --cacert "$work/tls/ca.crt" --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
+  answer=$(curl -s -w ' HTTP %{http_code}' --cacert "$work/tls/ca.crt" --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
     --data-urlencode username=admin --data-urlencode "password=$admin_pass" "https://127.0.0.1:$port/realms/master/protocol/openid-connect/token")
-  echo "bootstrap administrator token request after a Keycloak restart: HTTP $code"
-  [ "$code" != 200 ] || exit 1
+  answer=$(printf '%s' "$answer" | sed -E 's/.*"error":"([^"]*)".*( HTTP [0-9]+)$/\1\2/; s/.*( HTTP 200)$/token issued\1/')  # never a token
+  echo "bootstrap administrator token request after a Keycloak restart: $answer"
+  case "$answer" in "invalid_grant HTTP 400"|*" HTTP 401") ;; *) exit 1 ;; esac
   echo "temporary administrators created by Keycloak since start: $(docker logs "$kc" 2>&1 | grep -c 'Created temporary admin user')"
   out_ns=$(kubectl get namespaces 2>&1 || true)
   echo "bootstrap kubeconfig after the test: ${out_ns}"

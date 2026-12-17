@@ -58,6 +58,10 @@ var runnerSteps = []struct{ name, shows string }{
 	{"revocation is read on every call", "a revoked approval is refused, and so is every call while the list cannot be read"},
 	{"a grant ends at its time, with the same caller token", "an approval stops working at its end while the caller's token is still valid"},
 	{"the runner's ServiceAccount can do its operations and nothing else", "the runner's own identity holds its operations' rights and no other"},
+	{"bootstrap closed: the bootstrap kubeconfig and Keycloak administrator are refused", "after bootstrap the cluster's administrator kubeconfig and Keycloak's bootstrap administrator are refused, no other standing cluster-admin binding than system:masters remains, and user administration needs an approval"},
+	{"cluster-admin is refused without an approved grant", "cluster administration is refused without an approval, with one the caller signed, with another caller's, or with one of another role"},
+	{"cluster-admin works during its grant and not after its end", "an approved cluster administrator's credential works during the approval and is rejected by the API server after its end"},
+	{"cluster-admin ends when its grant is revoked", "a revoked approval's cluster administrator credential is rejected by the API server"},
 }
 
 var (
