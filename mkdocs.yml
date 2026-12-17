@@ -101,6 +101,7 @@ nav:
       - "Fail closed, the guard's catalogue with each dependency away: kind, 11 Dec": evidences/guard-catalogue-kind-2026-12-11/README.md
       - "Fail closed, guarding through the TSA and the TSA away: kind, 11 Dec": evidences/guard-catalogue-tsa-kind-2026-12-11/README.md
       - "Fail closed, the guard's Go test with the alerts: 11 Dec": evidences/guard-fail-closed-go-2026-12-11/README.md
+      - "Proof record, ZT-33 Error Message: 17 Dec": evidences/proofs-2026-12-17/ZT-33.md
       - "Fail closed, the token store's failure catalogue: kind, 11 Dec": evidences/token-store-failures-kind-2026-12-11/README.md
       - "Fail closed, revocation and the verification service behind the token store: kind, 11 Dec": evidences/scenario-hooks-kind-2026-12-11/README.md
       - "Fail closed, the verification service without OpenBao or PostgreSQL: kind, 11 Dec": evidences/verification-service-kind-2026-12-11/README.md
