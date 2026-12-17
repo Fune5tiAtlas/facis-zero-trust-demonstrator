@@ -191,13 +191,13 @@ report. A `PeerVerifier` is refused (`ErrConfig`) on an end that does not attest
 there is nothing attested for it to judge. `ValidUntil` of a peer that is not attested is the
 moment its handshake finished plus the channel lifetime.
 
-The size rule of ZT-29 and ZT-30 (what a message carries besides the report is smaller than the
-report) is checked for each end: its request against the peer's report that answers it, and its
-response, without its report, against that report. Where the mode asks for no such report, fixed
-bounds apply instead: 128 bytes for a request no report answers, 64 bytes for a response that
-presents none. Such a response carries the version and nothing else; this is the empty report
-ZT-30 allows where none was requested. Handshakes with a populated report cache, whose requests carry cache keys and
-whose reports are shorter, are not covered by these tests.
+The outbound JSON request contains the version and the requested mode. The wrapper omits
+the optional list of cached metadata keys, so a prover asked to attest sends its full report.
+ZT-29 counts every request byte beyond the mandatory version and mode against the answering
+report. A direction that requests no report has a zero-byte allowance. `TestFirstRequestSize`
+measures the first request with an empty cache, two current keys, and two current plus 64 stale
+keys in each direction and mode. For ZT-30 the existing response checks compare the envelope
+with its report and apply a 64-byte bound to the version-only response where no report was requested.
 
 Two CMC v0.9.15 behaviours of the one-sided modes cannot be enforced by the wrapper, because CMC
 reads and writes the attestation messages itself on the TLS connection: a report the mode does not

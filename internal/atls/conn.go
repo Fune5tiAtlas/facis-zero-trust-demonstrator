@@ -130,6 +130,11 @@ func (p *prepared) cmcOptions(rec *recorder) ([]attestedtls.ConnectionOption[att
 	if err != nil {
 		return nil, err
 	}
+	// The test-only libapi backend also uses this serializer to generate reports.
+	// CMC identifies their encoding by concrete type, so it needs the original.
+	if p.inProcess == nil {
+		ser = requestSerializer{ser}
+	}
 	opts := []attestedtls.ConnectionOption[attestedtls.CmcConfig]{
 		attestedtls.WithAttest(p.cmcMode()),
 		attestedtls.WithMtls(true),
