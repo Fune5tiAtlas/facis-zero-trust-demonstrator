@@ -1,8 +1,8 @@
 # The gateway's measurement in TRAIN before the gateway, on an install and on an upgrade
 
-Run of 2026-12-17, 17:28:12 to 17:52:14 UTC, on a macOS arm64 workstation, on one kind cluster
+Run of 2026-12-17, 19:44:13 to 20:08:57 UTC, on a macOS arm64 workstation, on one kind cluster
 (`kindest/node:v1.35.8`, one control-plane and one worker, Cilium) installed as a participant zone with the enrolment
-server and the attester. The charts, the installer and the images are those of commit `b314c3a65690e5ae8c9cec6af6e589d2c2220856`, with a
+server and the attester. The charts, the installer and the images are those of commit `b985a3df221bd4374ad471f6da5cccf6220bd906`, with a
 clean tree.
 
 ```bash
@@ -16,7 +16,7 @@ An attested endpoint may serve only when its measurement is in TRAIN, and its pe
 - **Before the deployment**, this record: the run that installs or upgrades the gateway, which runs both
   roles (ingress and egress), changes nothing until the version's measurement is proven in TRAIN, under the
   identity in the gateway's certificate, which is the one its peers look up, by a publication made for that
-  deployment and used by no other.
+  deployment, for that image and that measurement, and used by no other.
 - **At every start of the gateway**, this record too: each role asks TRAIN for its own measurement under that
   identity, and does not serve without it.
 - **At the connection**, the [two-zone run of 8 December](../atls-gateway-kind-2026-12-08/README.md): each
@@ -65,19 +65,33 @@ attester's material goes in. Two cases lose TRAIN later than the first question:
   of the version in service is deleted: it serves again only if the attester gives its own version's measurement.
 
 A measurement stays in TRAIN after the deployment it was published for, so finding it there does not say that
-anyone published it for this one. Each record therefore names one publication by an id, which the entry holds
-beside the measurement, and a deployment that goes ahead marks it as used: a ConfigMap in the namespace `default`,
-which the API server never deletes. Three cases hold the installer to that, with the measurement in TRAIN in each:
+anyone published it for this one. Nor does an id alone: during an upgrade the entry holds the measurements of both
+versions. Each record therefore names one publication by an id, the entry holds that id together with the image digest
+and the measurement it was made for, and the installer compares the three with its own record. A deployment that goes
+ahead marks the publication as used: a ConfigMap in the namespace `ztd-publications`, which the cluster's operator makes
+once and which belongs to no release. These cases hold the installer to that, with the measurement in TRAIN in each:
 
 - the publication of this deployment never happened. Where another writer publishes (`publication-omitted`), it sent
   nothing for it. Where the deployment publishes (`write-never-stored`), TRAIN answered its write 200, as stored, and
   stored nothing. In both, the entry read back holds the measurement under the id of an earlier publication.
+- the publication is the other version's. Both cases are of the upgrade where another writer publishes, with both
+  measurements in the list the whole time. In `publication-of-the-newer-version` the writer has published the new version
+  and nobody has deployed it yet: the version in service, with its own image, configuration and measurement, is given
+  the new version's id. It is refused, the id is still unused, and the very next attempt deploys the new version on
+  it. In `publication-of-the-older-version` the new version is given the id of a publication made for the version in
+  service.
 - `publication-used-before`: the writer publishes the measurement again under the id an earlier deployment
   of the gateway went ahead on. Only the form where another writer publishes has this case: in the other, each run makes
   an id of its own.
 - The same at the very end (stage `namespace-deleted`), with more taken away: the gateway is uninstalled and its
   namespace deleted with every object in it, as the uninstall of a zone does, and made again with the gateway's
   certificate alone. The publication the last deployment used is given again.
+
+`marks-namespace-missing` runs once, at the first install, before that namespace exists: the installer says who makes
+it and with which command, for the cluster it works on, and does not make it. The script then does, as the operator would.
+
+Going back is a deployment like any other (stage `rollback`, where another writer publishes): after the upgrade the
+writer publishes the first version again, with an id of its own, and the gateway goes back to it.
 
 Two versions are deployed, with different image digests and different attested configurations, the first
 installed and the second as its upgrade. The measurement is of the configuration and the root file system,
@@ -87,7 +101,7 @@ one writer publishes and the deployment proves it, with no token of its own (`LI
 
 ## Result
 
-All 70 checks passed ([verdict.txt](verdict.txt)). One line per attempt, with the revision, the pods,
+All 77 checks passed ([verdict.txt](verdict.txt)). One line per attempt, with the revision, the pods,
 the material and the publisher's evidence, is in [publication.jsonl](publication.jsonl).
 
 | Case | What is wrong | Both forms, install and upgrade |
@@ -104,10 +118,13 @@ the material and the publisher's evidence, is in [publication.jsonl](publication
 | `second-question-lost` | TRAIN proves the measurement once, and is gone at the gateway's step | refused, `token-failed` where the deployment publishes (it asks for its token first) and `transport-failure` where it only reads; neither the gateway nor the attester was written |
 | `write-never-stored` (the deployment publishes) | the measurement is in TRAIN since an earlier publication; TRAIN answers this deployment's write 200, as stored, and stores nothing | refused, `not-published-for-this-deployment` |
 | `publication-omitted` (another writer publishes) | the measurement is in TRAIN since an earlier publication; the writer made none for this deployment | refused, `not-published-for-this-deployment` |
+| `publication-of-the-newer-version` (the upgrade, another writer publishes) | the version in service, on the publication made for the new version, with both measurements in TRAIN | refused, `publication-of-another-version`; the message names the version it was made for, and the new version then deploys on it |
+| `publication-of-the-older-version` (the upgrade, another writer publishes) | the new version, on a publication made for the version in service, with both measurements in TRAIN | refused, `publication-of-another-version` |
+| `marks-namespace-missing` (the first install) | the namespace of the used publications does not exist | refused before TRAIN is asked, and the namespace is not made |
 | `publication-used-before` (another writer publishes) | the measurement is in TRAIN, published under the id an earlier deployment used | refused before TRAIN is asked: that publication has already served a deployment; and again once the gateway is uninstalled and its namespace deleted |
 | `entry-under-another-identity` (the upgrade) | the measurement leaves the gateway's entry after both proofs | the new pods of both roles refuse to serve; Helm rolls back, the pods in service stay, and the attester's two releases and its material are put back, giving their measurement again |
 | `serving-version-starts-again` (the upgrade) | a pod of the version in service is deleted after that | the new pod serves, on its own measurement and entry |
-| `confirmed` | nothing | deployed: both roles on new, ready pods |
+| `confirmed` | nothing | deployed: both roles on new, ready pods; and, where another writer publishes, back to the first version too |
 
 In `write-refused` and `write-ignored` the publisher's `after` is what it meant the list to hold, not what
 the list holds: that is read after the refusals, and is what it was before them.
@@ -116,7 +133,8 @@ After `read-diverges` the run reads the list both ways: what readers were given,
 measurement, and what the list holds, with it. The refusal is therefore for the reading and not for a
 write that never happened. `confirmed` is the last attempt of each install and upgrade, the same
 command with TRAIN's answer the only difference; where another writer publishes, it is given the same record as
-`publication-omitted`, and what changed in between is that the writer published it. After each deployment the entry
+`publication-omitted`, and what changed in between is that the writer published it. On the upgrade there, the
+attempt right before it is the version in service refused on that same publication. After each deployment the entry
 holds the running version's measurement alone.
 
 ## Not shown here
@@ -141,9 +159,14 @@ holds the running version's measurement alone.
   cluster only (`scripts/install-zone/attester-order_test.sh`).
 - **Two deployments that take the same publication at the same moment.** The API server creates the mark for one of
   them only; shown against a stub cluster (`scripts/lifecycle_test.sh`).
+- **Another image with the same measurement.** The two versions here differ in both. That an image rebuilt with another
+  digest does not deploy on the publication of the first is shown against a stub cluster
+  (`scripts/lifecycle_test.sh`) and by the publisher's own test (`scripts/train-publish/publish_test.sh`).
+- **A publication written in another form, or twice.** An entry that holds the id with anything else than one image digest
+  and one measurement, or the right value twice, is refused too; shown by the same two tests.
 - **The same publication on another cluster.** The mark is on the cluster of the deployment, and another one does
-  not see it. Nor is it tried here that someone who may delete ConfigMaps in `default` deletes the mark, which makes the
-  publication usable again ([one publication, one deployment](../../train-publish.md#one-publication-one-deployment)).
+  not see it. Nor is it tried here that someone deletes the mark, or the namespace `ztd-publications` with every mark
+  in it, which makes a used publication usable again ([one publication, one deployment](../../train-publish.md#one-publication-one-deployment)).
 - **The writer the zones have.** Here the publisher is called in its place (`scripts/train-publish/publish.sh`). That
   the writer itself publishes a record again when its id is new is shown by its own test, on another cluster and against
   the patched TSPA (`scripts/train-writer/writer_test.sh`), not by this record.
@@ -155,5 +178,5 @@ holds the running version's measurement alone.
 | File | What |
 |---|---|
 | `verdict.txt`, `environment.json` | the checks, and the commit, the times, the node image and the tools |
-| `publication.jsonl` | one line per attempt: the form, the stage, the case, the exit status, the message, the publisher's evidence, the outcome of each question to TRAIN, the UID of the gateway's namespace, the gateway's revision, the attester's two, the pods, the attester, its material, the measurement it gives and the publications used before and after, the publication the record named and the ones the run asked TRAIN for, and how the new pods started; in `entry-under-another-identity`, also the entry as the new pods found it, and whether the installer said it put the attester back. The run's temporary directory is written `<work>`; the rest is as the run wrote it |
+| `publication.jsonl` | one line per attempt: the form, the stage, the case, the exit status, the message, the publisher's evidence, the outcome of each question to TRAIN, the UID of the gateway's namespace, the gateway's revision, the attester's two, the pods, the attester, its material, the measurement it gives and the publications used before and after, the id of the publication the record named and the ids the run asked TRAIN for, and how the new pods started; in `entry-under-another-identity`, also the entry as the new pods found it, and whether the installer said it put the attester back. The run's temporary directory is written `<work>`; the rest is as the run wrote it |
 | `record-1.json`, `record-2.json` | the measurement records of the two versions, as first written; each attempt is given a copy with the id of its own publication |
