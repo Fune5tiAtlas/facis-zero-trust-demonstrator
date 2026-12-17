@@ -21,7 +21,9 @@ const receipts = JSON.parse(fs.readFileSync(receiptsFile, 'utf8'));
 let failures = 0;
 const check = (name, ok, detail) => { console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}: ${detail}`); if (!ok) failures++; };
 
-for (const row of tsv('change-to-PR.tsv').filter(r => r.step.endsWith('settled'))) {
+// The last settled row per step (a step resumed after an interruption is settled again).
+const settled = new Map(tsv('change-to-PR.tsv').filter(r => r.step.endsWith('settled') && r.change_id !== 'null').map(r => [r.step, r]));
+for (const row of settled.values()) {
   const n = row.pr_url.split('/').pop();
   const pr = await gh(`/pulls/${n}`), reviews = await gh(`/pulls/${n}/reviews?per_page=100`);
   const effective = new Map();

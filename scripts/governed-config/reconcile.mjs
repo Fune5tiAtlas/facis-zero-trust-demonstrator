@@ -42,7 +42,7 @@ async function mapped(pr) {
 // Never closed and one commit on its baseline; for a merged PR the same, plus the decision at merge.
 async function eligible(pr) {
   const events = await r('GET', `/issues/${pr.number}/events?per_page=100`);
-  if (events.length >= 100 || events.some(e => e.event === 'reopened' || (e.event === 'closed' && (!pr.merged_at || e.created_at <= pr.merged_at)))) return false;
+  if (events.length >= 100 || events.some(e => e.event === 'reopened' || (e.event === 'closed' && (!pr.merged_at || e.created_at < pr.merged_at)))) return false;
   const built = await r('GET', `/git/commits/${pr.head.sha}`);
   return built.parents.length === 1 && approved(pr, await reviewsOf(pr));
 }
