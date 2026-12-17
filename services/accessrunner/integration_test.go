@@ -436,6 +436,9 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 				t.Fatalf("helm %s: %v\n%s", args[0], err, out)
 			}
 		}
+		// The reinstall made the ServiceAccount again, which ends the runner's old token: a new one,
+		// as the kubelet would mount in a pod.
+		_ = os.WriteFile(tokenFile, []byte(e.kubectl("-n", "ztd-access", "create", "token", "ztd-access-runner", "--duration", "1h")), 0o600)
 		status, out = call(token, accessrunner.OpListUsers, userAdmin, map[string]any{})
 		refused(t, "revoked after a reinstall", status, out, 403, "grant_revoked")
 		e.kubectl("-n", "ztd-access", "patch", "configmap", "ztd-access-revocations", "--type", "merge", "-p", `{"data":{"revoked":""}}`)
@@ -561,7 +564,9 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 		t.Logf("cluster-admin bindings after closing: %s", bindings)
 		// User administration goes on, through a grant only.
 		if status, out := call(token, accessrunner.OpListUsers, userAdmin, map[string]any{}); status != http.StatusOK {
-			t.Errorf("user-admin with its grant after closing: %d %v", status, out)
+			cm, _ := breakglass("-n", "ztd-access", "get", "configmap", "ztd-access-revocations", "-o", "jsonpath={.data}")
+			can, _ := breakglass("-n", "ztd-access", "auth", "can-i", "get", "configmaps/ztd-access-revocations", "--as", "system:serviceaccount:ztd-access:ztd-access-runner")
+			t.Errorf("user-admin with its grant after closing: %d %v (list %q, runner can read it: %s)\n%s", status, out, cm, can, logs.String())
 		}
 		status, body := call(token, accessrunner.OpListUsers, "", map[string]any{})
 		refused(t, "user-admin without a grant after closing", status, body, 403, "grant_signature_invalid")
@@ -592,9 +597,16 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 	}
 	gone := func(t *testing.T, name, credential string) {
 		t.Helper()
-		deadline := time.Now().Add(4 * accessrunner.SweepEverySecond * time.Second)
+		// The API server keeps a verified token in its cache for a few seconds: once the binding is
+		// gone the credential gets Forbidden, then Unauthorized once the deleted ServiceAccount is seen.
+		deadline := time.Now().Add(6 * accessrunner.SweepEverySecond * time.Second)
 		for {
 			out, err := asToken(credential, "get", "namespaces")
+			if err != nil && strings.Contains(out, "Forbidden") && time.Now().Before(deadline) {
+				t.Logf("%s: meanwhile: %s", name, out)
+				time.Sleep(time.Second)
+				continue
+			}
 			if err != nil {
 				if !strings.Contains(out, "Unauthorized") {
 					t.Fatalf("%s: the credential failed otherwise than unauthorised: %s", name, out)

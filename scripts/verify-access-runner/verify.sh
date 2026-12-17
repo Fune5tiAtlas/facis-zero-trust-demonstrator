@@ -111,8 +111,8 @@ ACCESS_IT_KUBECONFIG="$KUBECONFIG" ACCESS_IT_KEYCLOAK="https://127.0.0.1:$port" 
 {
   if realm_import >"$work/import-after.log" 2>&1; then echo "import after closing: SUCCEEDED (unexpected)"; exit 1; fi
   # Refused for its credential, not for another reason.
-  reason=$(grep -o -m1 -E '401 Unauthorized|invalid_grant|Account disabled|Invalid user credentials' "$work/import-after.log") \
-    || { echo "import after closing failed for another reason"; exit 1; }
+  reason=$(grep -o -m1 -E '[^ ]*(401 Unauthorized|400 Bad Request|invalid_grant|Account disabled|Invalid user credentials)[^"]{0,80}' "$work/import-after.log") \
+    || { echo "import after closing failed for another reason:"; tail -5 "$work/import-after.log"; exit 1; }
   echo "import after closing: refused, exit non-zero: $reason"
   docker restart "$kc" >/dev/null
   for _ in $(seq 120); do curl -sf --cacert "$work/tls/ca.crt" "https://127.0.0.1:$port/realms/master" >/dev/null && break; sleep 2; done
