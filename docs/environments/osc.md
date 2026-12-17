@@ -541,15 +541,25 @@ chart, 10 objects for zone B's ingress alone and 16 for zone A's two roles):
 ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
 KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
 ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+LIFECYCLE_VERIFY_RECORD=deployment/train/measurements/trust.facis.cloud/<zone>/atls-gateway.json \
+TSPA_URL=https://tspa.facis.cloud/tspa-service TSPA_FRAMEWORK=trust.facis.cloud \
 KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
 ```
+
+The gateway is an attested endpoint: every install of it, each upgrade included, names its measurement
+record, or the installer refuses it before it changes anything (ZT-35,
+[TRAIN publication step](../train-publish.md#the-gate-in-the-lifecycle-step)). On these zones one writer
+keeps the list, from the records committed under `deployment/train/measurements/`, so the install
+publishes nothing: it proves, with no token, that the list already holds the measurement of the image and
+the configuration it is about to run. A new image or configuration therefore goes in this order: the
+record is committed, the writer publishes it, and only then does the install go ahead.
 
 The fallback, only if the run with the install-time values file fails, is a copy of the zone's
 committed file made for the window and kept outside the repository (never under
 `deployment/helm/ztd/zones/`, whose files CI renders, all but the example), which sets
 `atlsGateway.install: true` and the same keys, given without `ZONE_VALUES_EXTRA`:
 `ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`,
-after `install.sh render ztd-atls-gateway` from the same copy; every later install of the release is
+with the same record and TRAIN variables as above, after `install.sh render ztd-atls-gateway` from the same copy; every later install of the release is
 then made from the copy again. The comment on `atlsGateway` in both zone files still calls the choice
 between the copy and the install-time values file "not decided yet".
 

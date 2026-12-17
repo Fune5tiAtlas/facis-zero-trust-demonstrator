@@ -7,7 +7,9 @@
 #   - install ztd, atlsGateway.install false: stops, naming ztd-m3-b and the release, no kubectl create;
 #   - install ztd ztd-atls-gateway, atlsGateway.install true: stops the same way;
 #   - install ztd-atls-gateway with a stale $RENDER_DIR/ztd.yaml that holds the Namespace: still stops
-#     (only the umbrella rendered in this run counts).
+#     (only the umbrella rendered in this run counts);
+#   - install of ztd-atls-gateway, alone or with the umbrella, without the gateway's measurement record:
+#     stops before any change, naming the two variables that name one (scripts/lifecycle.sh, ZT-35).
 # With ztd-m3-b existing, install ztd passes the check and reaches `kubectl create namespace ztd-system`;
 # so does a fresh cluster with the CI zone file, whose umbrella creates every namespace but its own.
 # The two namespaces the installer creates itself, ztd-system and gatekeeper-system, are both created
@@ -110,7 +112,7 @@ run() {
   shift 4
   : >"$work/$name.calls"
   PATH="$work/bin:$PATH" STUB_LOG="$work/$name.calls" STUB_NAMESPACES="$namespaces" STUB_BROKEN="${BROKEN:-}" ZONE_VALUES="$zone" \
-    KUBE_CONTEXT=stub RENDER_DIR="$render_dir" INSTALL_ZONE_CACHE="$work/cache" \
+    KUBE_CONTEXT=stub RENDER_DIR="$render_dir" INSTALL_ZONE_CACHE="$work/cache" LIFECYCLE_VERIFY_RECORD="${RECORD:-}" \
     "$install" install "$@" >"$work/$name.out" 2>&1 || true
 }
 pass() { echo "PASS  $1"; }
@@ -127,13 +129,24 @@ stopped() {
 run off "$zone_b" "" "" ztd
 stopped off "install ztd, atlsGateway.install false, ztd-m3-b missing: stops before any change" ztd
 
-run on "$work/zone-b-gateway.yaml" "" "" ztd ztd-atls-gateway
+record_b=$root/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json
+RECORD=$record_b run on "$work/zone-b-gateway.yaml" "" "" ztd ztd-atls-gateway
 stopped on "install ztd ztd-atls-gateway, atlsGateway.install true, ztd-m3-b missing: stops before any change" ztd
 
 mkdir -p "$work/stale"
 printf 'apiVersion: v1\nkind: Namespace\nmetadata:\n  name: ztd-m3-b\n' >"$work/stale/ztd.yaml"
-run stale "$work/zone-b-gateway.yaml" "" "$work/stale" ztd-atls-gateway
+RECORD=$record_b run stale "$work/zone-b-gateway.yaml" "" "$work/stale" ztd-atls-gateway
 stopped stale "install ztd-atls-gateway with a stale rendering of the umbrella holding the Namespace: still stops" ztd-atls-gateway
+
+for case in "alone:ztd-atls-gateway" "with-umbrella:ztd ztd-atls-gateway"; do
+  what="install ${case#*:} without the gateway's measurement record: stops before any change"
+  # shellcheck disable=SC2086 # the releases are words
+  run "norecord-${case%%:*}" "$work/zone-b-gateway.yaml" "ztd-m3-b" "" ${case#*:}
+  if ! grep -q 'ztd-atls-gateway is an attested endpoint.*LIFECYCLE_PUBLISH_RECORD.*LIFECYCLE_VERIFY_RECORD.*nothing was changed' "$work/norecord-${case%%:*}.out"; then
+    miss "$what" "no refusal naming the record" "norecord-${case%%:*}"
+  elif grep -qE '^helm (upgrade|install)| (create|apply|delete|patch) ' "$work/norecord-${case%%:*}.calls"; then miss "$what" "the cluster was changed" "norecord-${case%%:*}"
+  else pass "$what"; fi
+done
 
 run present "$zone_b" "ztd-m3-b" "" ztd
 if grep -q 'does not exist and the umbrella does not create it' "$work/present.out"; then
@@ -143,7 +156,7 @@ elif ! grep -q ' create namespace ztd-system' "$work/present.calls"; then
 else pass "ztd-m3-b existing: the check passes and the run reaches kubectl create namespace ztd-system"; fi
 # ztd-m3-b written by two releases of the run, the umbrella (the gateway's lanes) and the attested
 # gateway: it is looked up once, as is every namespace.
-run whole "$work/zone-b-gateway.yaml" "ztd-m3-b" "" ztd ztd-atls-gateway
+RECORD=$record_b run whole "$work/zone-b-gateway.yaml" "ztd-m3-b" "" ztd ztd-atls-gateway
 repeated=$({ sed '/ create /q' "$work/whole.calls" | grep -oE 'get namespace [^ ]+' || true; } | sort | uniq -d | tr '\n' ' ')
 if [ -n "$repeated" ]; then miss "a namespace two releases write into is looked up once" "looked up more than once: $repeated" whole
 elif ! grep -q 'get namespace ztd-m3-b' "$work/whole.calls"; then miss "a namespace two releases write into is looked up once" "the run did not reach the check" whole

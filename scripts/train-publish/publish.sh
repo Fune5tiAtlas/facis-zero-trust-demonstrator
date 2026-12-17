@@ -25,6 +25,7 @@
 #   TSPA_FRAMEWORK       the trust framework whose list carries the entries
 #   OIDC_TOKEN_URL       token endpoint for client_credentials; with OIDC_CLIENT_ID and OIDC_CLIENT_SECRET
 #   TSPA_TOKEN_FILE      instead of the three above: a file holding a bearer token already obtained
+#                        (verify reads the public list: it needs none of the four, and uses none)
 #   TRAIN_PUBLISH_TIMEOUT   seconds per HTTP call (default 30)
 #   TRAIN_WRITE_DEADLINE    epoch seconds: no write starts at or after it (outcome lease-deadline); set by
 #                           the train-writer from its lease (scripts/train-writer, "One writer")
@@ -161,8 +162,11 @@ deadline_ok() {  # true while no deadline is set, or now is before it (whole sec
 }
 
 # ---- the token (never printed, never on a command line) ---------------------------------------
-auth="$work/auth.h"
-if [ -n "${OIDC_TOKEN_URL:-}" ]; then
+# verify writes nothing and reads the public list, so it asks for no token and uses none it is given.
+auth="$work/auth.h"; tok=""
+if [ "$action" = verify ]; then
+  :
+elif [ -n "${OIDC_TOKEN_URL:-}" ]; then
   for v in OIDC_CLIENT_ID OIDC_CLIENT_SECRET; do [ -n "${!v:-}" ] || die 2 "$v must be set with OIDC_TOKEN_URL"; done
   # jq reads both from the environment: neither value becomes an argument of any process.
   jq -rnj 'env.OIDC_CLIENT_ID as $i | env.OIDC_CLIENT_SECRET as $s

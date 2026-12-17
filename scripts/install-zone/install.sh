@@ -225,7 +225,11 @@
 #   ATTESTATION_CONFIG_DIR  the zones' attestation configuration (default: deployment/attestation)
 #   ATTESTATION_PROVISION   the attestation-provision command, as words (default: the command
 #                       built from this repository's cmd/attestation-provision, which needs go)
-# The three paths, and ZONE_VALUES_EXTRA, are taken from the directory the installer is called from.
+#   LIFECYCLE_PUBLISH_RECORD, LIFECYCLE_VERIFY_RECORD  the attested gateway's measurement record, one of
+#                       the two for every install of ztd-atls-gateway (scripts/lifecycle.sh, ZT-35):
+#                       this run publishes it into TRAIN, or proves that the framework's writer has;
+#                       with the publisher's variables (scripts/train-publish/publish.sh)
+# These paths, and ZONE_VALUES_EXTRA, are taken from the directory the installer is called from.
 #
 # Mesh settings: the installer installs the default, unrevisioned istiod, in sidecar mode (with the
 # Istio CNI plugin with ambient off) or in ambient mode (with ztunnel). It refuses, before it renders
@@ -285,6 +289,8 @@ caller_path() { case $1 in /*) printf '%s\n' "$1" ;; *) printf '%s/%s\n' "$PWD" 
 ATTESTATION_CA=$(caller_path "${ATTESTATION_CA:-$REPO/docs/contracts/keys/interim-metadata-ca.crt}")
 ATTESTATION_CONFIG_DIR=$(caller_path "${ATTESTATION_CONFIG_DIR:-$REPO/deployment/attestation}")
 [ -z "${ATTESTATION_MATERIAL:-}" ] || ATTESTATION_MATERIAL=$(caller_path "$ATTESTATION_MATERIAL")
+[ -z "${LIFECYCLE_PUBLISH_RECORD:-}" ] || LIFECYCLE_PUBLISH_RECORD=$(caller_path "$LIFECYCLE_PUBLISH_RECORD")
+[ -z "${LIFECYCLE_VERIFY_RECORD:-}" ] || LIFECYCLE_VERIFY_RECORD=$(caller_path "$LIFECYCLE_VERIFY_RECORD")
 # The digest of the material in the zone, once a step knows it (material_digest).
 MATERIAL_DIGEST=""
 # The digest of the enrolment server's TLS certificate in the zone, once a step knows it: a new
@@ -1821,6 +1827,11 @@ preflight() {
 # lifecycle step (LIFECYCLE_* settings in the environment pass through); stops the run on failure.
 deploy() {
   local i=$1 release=$2 ns=$3 line ok
+  # A measurement record describes one release. In a run that installs the attested gateway it is the
+  # gateway's, so the other releases of the run do not carry it.
+  if [ -n "$RECORD_RELEASE" ] && [ "$release" != "$RECORD_RELEASE" ]; then
+    local -x LIFECYCLE_PUBLISH_RECORD="" LIFECYCLE_VERIFY_RECORD=""
+  fi
   line=$(LIFECYCLE_RELEASE=$release LIFECYCLE_NAMESPACE=$ns LIFECYCLE_CHART=$4 \
     LIFECYCLE_VALUES_FILE=$5 LIFECYCLE_TIMEOUT=$STEP_TIMEOUT \
     LIFECYCLE_WAIT_FOR_JOBS=$([ "$6" = wait-for-jobs ] && echo true || echo false) \
@@ -1829,11 +1840,18 @@ deploy() {
   ok=$(jq -r '.ok // false' <<<"$line" 2>/dev/null || echo false)
   if [ "$ok" != true ]; then
     say "step $i/${#STEPS[@]} FAILED: release $release in $ns: $(jq -r '.error.message // "no result"' <<<"$line" 2>/dev/null)"
+    train_evidence "$line"
     jq -r '.output // empty' <<<"$line" 2>/dev/null | tail -20 >&2 || true
     cat "$work/$release.stderr" >&2
     exit 1
   fi
   say "step $i/${#STEPS[@]}: $release deployed, revision $(jq -r '.revision' <<<"$line")"
+  train_evidence "$line"
+}
+# train_evidence <result>: the evidence of the TRAIN publication step (scripts/train-publish), one line
+# per action, when the release went through it; the record of a deployment of the attested gateway.
+train_evidence() {
+  jq -r '(.publication // {}) | to_entries[] | "TRAIN \(.key): \(.value | tojson)"' <<<"$1" 2>/dev/null || true
 }
 
 # run_namespaces <release...>: every namespace the run's releases write into exists, or is created by
@@ -2062,6 +2080,14 @@ install() {
     wanted ztd-cmcd "${want[@]}" && with_attester=true
     [ "$with_server" = "$with_attester" ] \
       || die "with ATTESTATION_MATERIAL, install ztd-estserver and ztd-cmcd together: one without the other would serve or sign against old metadata; nothing was changed"
+  fi
+  # The attested gateway is deployed only with its measurement in TRAIN, published by this run or proven
+  # published (scripts/lifecycle.sh, ZT-35): refused here, before the releases that come before it.
+  RECORD_RELEASE=""
+  if wanted ztd-atls-gateway ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" ztd-atls-gateway|"* ]]; then
+    RECORD_RELEASE=ztd-atls-gateway
+    [ -n "${LIFECYCLE_PUBLISH_RECORD:-}${LIFECYCLE_VERIFY_RECORD:-}" ] \
+      || die "ztd-atls-gateway is an attested endpoint, deployed only with its measurement in TRAIN: name its measurement record in LIFECYCLE_PUBLISH_RECORD (this run publishes it) or in LIFECYCLE_VERIFY_RECORD (the framework's writer has published it) (docs/train-publish.md); nothing was changed"
   fi
   # Adopting the standalone admission objects is the operator's decision, refused before anything.
   if wanted gatekeeper ${want[@]+"${want[@]}"} && [[ " ${STEPS[*]} " == *" gatekeeper|"* ]]; then

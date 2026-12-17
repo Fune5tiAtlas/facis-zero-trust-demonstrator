@@ -1024,6 +1024,8 @@ values of its own install:
 ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
 KUBE_CONTEXT=zerotrust-b ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
 ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+LIFECYCLE_VERIFY_RECORD=deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json \
+TSPA_URL=https://tspa.facis.cloud/tspa-service TSPA_FRAMEWORK=trust.facis.cloud \
 KUBE_CONTEXT=zerotrust-b ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
 ```
 
@@ -1033,8 +1035,13 @@ Zone A's at S3 and at the upgrade right after it, each with the values of its ow
 ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
 KUBE_CONTEXT=zerotrust-a ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
 ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+LIFECYCLE_VERIFY_RECORD=deployment/train/measurements/trust.facis.cloud/zone-a/atls-gateway.json \
+TSPA_URL=https://tspa.facis.cloud/tspa-service TSPA_FRAMEWORK=trust.facis.cloud \
 KUBE_CONTEXT=zerotrust-a ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
 ```
+
+The record and the two TRAIN variables are required at every install of the gateway: it goes ahead only
+once the list is proven to hold the measurement of what it is about to run (osc.md, the same section).
 
 **The fallback, a window-only copy of the zone file**, only if the run with the install-time values
 file fails ([osc.md](osc.md#the-attested-channel-between-the-zones), "How the values given at install
@@ -1044,7 +1051,8 @@ same keys as above. `attestation.metadataCaCert` is not set in the copy: the ins
 `ATTESTATION_CA`. Every later install of the release, each upgrade included, is then made from the
 copy again, with the same values, and is installed alone. The command, as osc.md gives it, after
 `install.sh render ztd-atls-gateway` from the same copy, without `ZONE_VALUES_EXTRA`:
-`ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`.
+`ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`,
+with the zone's record and the TRAIN variables of the commands above.
 
 At every one of these installs, the fallback's included, `ATTESTATION_CA` is given as at S0: unless
 `atlsGateway.values` gives it, the installer takes the certificate `ATTESTATION_CA` names as

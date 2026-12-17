@@ -284,8 +284,13 @@ the same `ATTESTATION_CA` on every later install of its gateway.
 ```bash
 mkdir material && for a in attestation-*.tar.gz; do tar -xzf "$a" -C material; done
 ZONE_VALUES=<zone file> KUBE_CONTEXT=<context> ATTESTATION_MATERIAL="$PWD/material" \
+  LIFECYCLE_VERIFY_RECORD=<the gateway's measurement record> TSPA_URL=<the TSPA> TSPA_FRAMEWORK=<the framework> \
   scripts/install-zone/install.sh install ztd-estserver ztd-cmcd ztd-atls-gateway
 ```
+
+The gateway goes ahead only with its measurement in TRAIN: the record is the one `attestation-provision
+record` writes for the zone, and `LIFECYCLE_PUBLISH_RECORD` in its place has the install publish it
+([TRAIN publication step](train-publish.md#the-gate-in-the-lifecycle-step)).
 
 Zones A and B's committed zone files do not install the gateway (`atlsGateway.install: false`): there
 the command names `ztd-estserver ztd-cmcd` only ([OSC, B → A on the zones](environments/osc.md#b-a-on-the-zones),

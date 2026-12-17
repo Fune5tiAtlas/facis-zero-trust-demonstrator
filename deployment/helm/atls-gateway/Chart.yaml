@@ -13,5 +13,10 @@ keywords:
   - facis
   - zero-trust
   - attested-tls
+# An endpoint its peers accept by the measurement TRAIN holds: scripts/lifecycle.sh deploys it, on every
+# deployment, only with its measurement record published or proven published (ZT-35). The chart renders
+# the zone's attestation configuration as the file zone.json, against which the record is matched.
+annotations:
+  ztd.facis.io/attested-endpoint: "true"
 sources:
   - https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator

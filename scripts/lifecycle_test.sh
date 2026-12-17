@@ -8,7 +8,11 @@
 # not exist is publishRefused too, never a field of the command; a publisher missing beside the script
 # is a systemError; a Helm failure after a proven publication says what TRAIN keeps, and the next
 # proven deploy prunes it; a prune that is not proven is pruneNotProven with the release's inventory
-# in the result; no secret reaches stdout or stderr. Needs bash 5, curl, jq, python3 and
+# in the result; a chart that is an attested endpoint is never deployed without its record (ZT-35): not
+# without one, not with another image's, zone's or configuration's, not when the write is refused or
+# ignored, not when the list read back is not the one written, and, with another writer's publication
+# named instead (LIFECYCLE_VERIFY_RECORD), not before that publication is there; no secret reaches
+# stdout or stderr. Needs bash 5, curl, jq, python3 and
 # sha256sum; no cluster, no network beyond localhost.
 #
 #   scripts/lifecycle_test.sh
@@ -48,6 +52,8 @@ case "$*" in
     echo "Release deployed" ;;
   "get manifest "*) printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: stub\n' ;;
   "status "*"--output json") echo '{"version": 3}' ;;
+  "show chart "*) [ -z "${STUB_NO_CHART:-}" ] || { echo "Error: no such chart"; exit 1; }; cat "$3/Chart.yaml" ;;
+  "template "*) cat "$STUB_RENDER" ;;
 esac
 STUB
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
@@ -148,6 +154,80 @@ check "helm failure: the message says what TRAIN keeps" grep -q 'TRAIN entry kee
 check "helm failure: the entry carries both values" [ "$(teems)" = "$(printf '["%s","%s"]' "$(printf '%s\n%s' "$v1" "$v2" | sort | head -1)" "$(printf '%s\n%s' "$v1" "$v2" | sort | tail -1)")" ]
 run again LIFECYCLE_PUBLISH_RECORD="$work/r2.json"
 check "the next proven deploy prunes the leftover" eq "$rc" 0 "$(teems)" "[\"$v2\"]"
+
+echo "## an attested endpoint: no deployment without its measurement proven in TRAIN"
+mkdir -p "$work/attested"
+printf 'annotations:\n  ztd.facis.io/attested-endpoint: "true"\napiVersion: v2\nname: stub\n' > "$work/attested/Chart.yaml"
+config='{"process":{"args":["/connector"],"env":["A=1"]},"ociVersion":"1.2.0"}' rootfs=$(hex rootfs) image="registry/b/connector@sha256:$(hex image)"
+rendered() {  # rendered <file> [zone] [config] [image]: what the chart renders, as helm template prints it
+  { printf -- '---\napiVersion: v1\nkind: ConfigMap\ndata:\n  zone.json: |\n'
+    jq -n --arg z "${2:-b}" --argjson c "${3:-$config}" --arg r "$rootfs" '{zone: $z, components: [{name: "connector", rootfs_sha256: $r, oci_config: $c}]}' | sed 's/^/    /'
+    printf '  ca.pem: |\n    x\n---\nkind: Deployment\nspec:\n  containers:\n    - name: c\n      image: "%s"\n' "${4:-$image}"; } > "$1"
+}
+measured() {  # measured <file> <config>: the record of that configuration, as attestation-provision writes it
+  python3 - "$work/r1.json" "$2" "$rootfs" > "$1" <<'PY'
+import hashlib, json, sys
+r = json.load(open(sys.argv[1]))
+config = hashlib.sha256(json.dumps(json.loads(sys.argv[2]), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+r["measurement"].update(configSha256=config, rootfsSha256=sys.argv[3], value=hashlib.sha256(bytes.fromhex(config + sys.argv[3])).hexdigest())
+print(json.dumps(r))
+PY
+}
+rendered "$work/render.yaml"
+measured "$work/a1.json" "$config"; measured "$work/a0.json" '{"process":{"args":["/connector"]},"ociVersion":"1.2.0"}'
+va=$(jq -r .measurement.value "$work/a1.json")
+attested() { local name=$1; shift; run "$name" LIFECYCLE_CHART="$work/attested" STUB_RENDER="$work/render.yaml" "$@"; }
+stopped() {  # stopped <what> <run> <code>: refused with that code, helm never upgraded, the entry as it was
+  check "$1: exit 1, $3" eq "$rc" 1 "$(field "$2" .ok)" false "$(field "$2" .error.code)" "$3"
+  check "$1: helm never ran an upgrade, not even the dry-run" [ "$(upgrades "$2")" = 0 ]
+  check "$1: the entry is untouched" [ "$(teems)" = "[\"$v2\"]" ]
+}
+attested noneatall
+stopped "no record" noneatall publicationRequired
+attested bothrecords LIFECYCLE_PUBLISH_RECORD="$work/a1.json" LIFECYCLE_VERIFY_RECORD="$work/a1.json"
+stopped "both records" bothrecords publishRefused
+attested absentrecord LIFECYCLE_PUBLISH_RECORD="$work/does-not-exist.json"
+stopped "a record that does not exist" absentrecord publishRefused
+attested oldconfig LIFECYCLE_PUBLISH_RECORD="$work/a0.json"
+stopped "the record of an earlier configuration of the same image" oldconfig publishRefused
+jq '.zone = "a"' "$work/a1.json" > "$work/otherzone.json"
+attested otherzone LIFECYCLE_PUBLISH_RECORD="$work/otherzone.json"
+stopped "another zone's record" otherzone publishRefused
+jq --arg i "registry/b/connector@sha256:$(hex other)" '.image = $i' "$work/a1.json" > "$work/otherimage.json"
+attested otherimage LIFECYCLE_PUBLISH_RECORD="$work/otherimage.json"
+stopped "another image's record" otherimage publishRefused
+printf 'kind: Deployment\nspec:\n  containers:\n    - image: "%s"\n' "$image" > "$work/noconfig.yaml"
+attested noconfig LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_RENDER="$work/noconfig.yaml"
+stopped "a rendering without its attestation configuration" noconfig publishRefused
+attested nochart LIFECYCLE_PUBLISH_RECORD="$work/a1.json" STUB_NO_CHART=1
+stopped "a chart whose metadata cannot be read" nochart invalidParameter
+attested noright LIFECYCLE_PUBLISH_RECORD="$work/a1.json" OIDC_CLIENT_ID=weak
+stopped "the write refused (403)" noright publishNotProven
+attested ignored LIFECYCLE_PUBLISH_RECORD="$work/a1.json" OIDC_CLIENT_ID=ghost
+stopped "the write ignored (200, empty)" ignored publishNotProven
+check "the write ignored: the outcome says so" [ "$(field ignored .publication.publish.outcome)" = write-unconfirmed ]
+attested notyet LIFECYCLE_VERIFY_RECORD="$work/a1.json"
+stopped "another writer's publication, not there yet" notyet publishNotProven
+stale_reads() { curl -sS -o /dev/null -X POST --data-binary "{\"on\": $1}" "$base/__fake/stale-reads"; }
+stale_reads true
+attested diverges LIFECYCLE_PUBLISH_RECORD="$work/a1.json"
+stopped "the list read back is not the one written" diverges publishNotProven
+check "the list read back is not the one written: the write was accepted, the read did not prove it" eq "$(field diverges .publication.publish.tspa.status)" 200 "$(field diverges .publication.publish.outcome)" not-published
+stale_reads false
+check "the list read back is not the one written: the value was stored all the while, so it is the reading that refused it" eq "$(jq -c --arg v "$va" 'index($v) != null' <<<"$(teems)")" true
+attested accepted LIFECYCLE_PUBLISH_RECORD="$work/a1.json"
+check "its own record: deployed, published before and pruned after, the entry with the one value" eq "$rc" 0 "$(upgrades accepted)" 2 "$(teems)" "[\"$va\"]"
+check "its own record: published, then the dry-run, the deployment and the prune" \
+  [ "$(events accepted)" = "validate:running publish:running publish:succeeded dry-run:running deploy:running prune:running prune:succeeded deploy:succeeded" ]
+attested upgrade
+check "an upgrade without a record: refused as the first install is" eq "$rc" 1 "$(field upgrade .error.code)" publicationRequired "$(upgrades upgrade)" 0
+writes() { grep -cE '"method": "(PUT|PATCH|DELETE)"' "$work/requests.jsonl"; }
+before=$(writes)
+attested proven LIFECYCLE_VERIFY_RECORD="$work/a1.json" OIDC_TOKEN_URL='' OIDC_CLIENT_ID='' OIDC_CLIENT_SECRET=''
+check "another writer's publication, there: deployed, with no token" eq "$rc" 0 "$(upgrades proven)" 2 "$(field proven .publication.verify.outcome)" verified
+check "another writer's publication, there: nothing written" [ "$(writes)" = "$before" ]
+check "another writer's publication, there: the events" [ "$(events proven)" = "validate:running verify:running verify:succeeded dry-run:running deploy:running deploy:succeeded" ]
+run restore LIFECYCLE_PUBLISH_RECORD="$work/r2.json"; check "the entry back to the second record's value" eq "$rc" 0 "$(teems)" "[\"$v2\"]"
 
 echo "## the publisher missing beside the script (an installation without scripts/train-publish/)"
 mkdir -p "$work/alone"; cp "$here/lifecycle.sh" "$work/alone/lifecycle.sh"
