@@ -21,7 +21,7 @@ def pod(ns, name, labels, sidecar, suffix="x", owner="Deployment"):
     containers = [{"name": "app"}] + ([{"name": "istio-proxy"}] if sidecar else [])
     return {"metadata": {"namespace": ns, "name": name + "-" + suffix, "labels": labels, "annotations": ann,
                          "ownerReferences": [{"kind": owner, "name": name}]},
-            "spec": {"containers": containers}, "status": {"phase": "Running"}}
+            "spec": {"containers": containers, "serviceAccountName": name}, "status": {"phase": "Running"}}
 
 
 def pa(ns, name, mode, selector=None, ports=None):
@@ -39,6 +39,7 @@ def run(files):
                                             "daemonsets", "cronjobs", "peerauthentications", "authorizationpolicies",
                                             "replicasets", "jobs")}
         base["clusterspiffeids"] = {"items": [], "_absent": True}
+        base["networkpolicies"] = {"items": []}
         base["istio-configmaps"] = {"items": [{"metadata": {"name": "istio"},
                                                "data": {"mesh": "rootNamespace: istio-system\ntrustDomain: t.example\n"}}]}
         base.update(files)
@@ -66,7 +67,8 @@ code, rows = run({
 })
 assert code == 1, code
 assert rows["a"]["status"] == "covered" and rows["a"]["spiffe_id"] == "spiffe://t.example/ns/d/sa/a", rows["a"]
-assert rows["b"]["status"] == "covered-with-port-exception" and rows["b"]["port_level_mtls"] == "8443:DISABLE", rows["b"]
+# DISABLE on a port no line documents is a gap, not an exception.
+assert rows["b"]["status"] == "gap" and rows["b"]["port_level_mtls"] == "8443:DISABLE", rows["b"]
 assert rows["c"]["status"] == "gap" and "opt-out" in rows["c"]["basis"], rows["c"]
 assert rows["istiod"]["status"] == "excluded", rows["istiod"]
 
@@ -115,7 +117,8 @@ assert code == 0 and rows["a"]["status"] == "covered", rows
 # SPIRE cluster: a meshed pod that no ClusterSPIFFEID selects has no identity, so it is a gap.
 csid = {"items": [{"metadata": {"name": "plane-workloads"},
                    "spec": {"namespaceSelector": {"matchExpressions": [{"key": "plane", "operator": "Exists"}]},
-                            "podSelector": {"matchLabels": {"spire": "true"}}}}]}
+                            "podSelector": {"matchLabels": {"spire": "true"}},
+                            "spiffeIDTemplate": "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}"}}]}
 ns_plane = {"items": [{"metadata": {"name": "d", "labels": {"istio-injection": "enabled", "plane": "data"}}}]}
 code, rows = run({
     "namespaces": ns_plane, "clusterspiffeids": csid,
@@ -126,4 +129,28 @@ code, rows = run({
 assert rows["a"]["status"] == "covered" and "plane-workloads" in rows["a"]["identity_issuer"], rows["a"]
 assert rows["b"]["status"] == "gap" and rows["b"]["identity_issuer"].startswith("NONE"), rows["b"]
 assert code == 1
+# A documented entry port is an exception; UNSET on a port inherits STRICT and is no exception.
+nsd = {"items": [{"metadata": {"name": "ztd-data", "labels": {"istio-injection": "enabled"}}}]}
+gw = {"app.kubernetes.io/name": "atls-gateway"}
+code, rows = run({
+    "namespaces": nsd,
+    "deployments": {"items": [dep("ztd-data", "g", gw)]},
+    "pods": {"items": [pod("ztd-data", "g", gw, True)]},
+    "peerauthentications": {"items": [pa("istio-system", "default", "STRICT"),
+                                      pa("ztd-data", "g", "STRICT", gw, {"8443": {"mode": "DISABLE"}, "9000": {"mode": "UNSET"}})]},
+})
+assert code == 0 and rows["g"]["status"] == "covered-with-port-exception" and rows["g"]["port_level_mtls"] == "8443:DISABLE", rows
+
+# Judged on the running pod, not the template: an old replica outside the STRICT selector is a gap.
+code, rows = run({
+    "namespaces": ns,
+    "deployments": {"items": [dep("d", "a", {"app": "a", "v": "2"})]},
+    "pods": {"items": [pod("d", "a", {"app": "a", "v": "1"}, True)]},
+    "peerauthentications": {"items": [pa("d", "s", "STRICT", {"v": "2"})]},
+})
+assert code == 1 and rows["a"]["status"] == "gap", rows["a"]
+
+# A missing input file is incomplete (exit 2).
+code, _ = run({"networkpolicies": None})
+assert code == 2, code
 print("ok")

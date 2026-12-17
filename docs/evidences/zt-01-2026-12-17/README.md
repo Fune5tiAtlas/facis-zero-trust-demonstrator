@@ -1,11 +1,11 @@
 # ZT-01 Secure Service Mesh: live mesh-coverage inventory (17 Dec 2026)
 
-**Result: not met.** In zone A, every demonstrator workload running on 17 Dec is enrolled in the
-mesh under STRICT mTLS, and SPIRE is configured to issue its identity. On zone B, the five TRAIN
-workloads are outside the mesh, and the configured hop from the attested ingress to the entry
-(`ztd-edge:8443`) has mesh mTLS switched off. On IONOS, no demonstrator workload is enrolled. On all
-three clusters, the project's own admission provider runs outside the mesh, and no decision states
-whether that is in scope. None of these items has a ZT-01 deviation. The row stays **No**.
+**Result: not met.** In zone A, every running demonstrator pod is enrolled with a sidecar. Each
+has STRICT mTLS effective, with one documented exception: the attested ingress's entry port 8443.
+Each is also eligible for a SPIRE identity. On zone B, the five TRAIN workloads (four running, one
+suspended CronJob) are outside the mesh. On IONOS, no demonstrator workload is enrolled. On all
+three clusters, the project's own admission provider runs outside the mesh, and no decision says
+whether it is in scope. None of these items has a ZT-01 deviation. The row stays **No**.
 
 ## The criterion
 
@@ -20,7 +20,7 @@ protected by the configured service mesh and untrusted paths are blocked."
 | Read | 17 Dec 2026, objects at 14:28:51–14:28:53 UTC (15:28 CET); proxy logs finished at 14:29:04 UTC (zone A) and 14:29:08 UTC (zone B) |
 | Branch | `claude/zt01-2026-12-17` on the fork. Base `merge/candidate-9dec` at `f2b2be42aeb17fc81c9254fd873ba632daa57062`; the full tested SHA is in the final report |
 | Clusters | zone A: Kubernetes v1.35.6, trust domain `zone-a.trust.facis.cloud`; zone B: v1.34.7, `zone-b.trust.facis.cloud`; IONOS: v1.34.7, `ionos.trust.invalid`, ambient mode, no SPIRE |
-| Access | read-only: `kubectl get … -o json` and `kubectl logs` of the `istio-proxy` containers only. No exec, port-forward, API-server proxy or write; nothing was built or deployed |
+| Access | read-only: `kubectl get … -o json`, `kubectl version` and `kubectl logs` of the `istio-proxy` containers only. No exec, port-forward, API-server proxy or write; nothing was built or deployed |
 
 ```bash
 # per cluster: collect (read-only; the out dir is made 0700 and refused inside the repository),
@@ -32,7 +32,7 @@ python3 -I scripts/verify-mesh-coverage/test_inventory.py   # self-check of the 
 ```
 
 Observed: the self-check prints `ok`. Exit status is `1` on zone A (the undecided admission
-provider only), `1` on zone B and `1` on IONOS. Every input was readable. The raw JSON is kept out
+provider only), `1` on zone B and `1` on IONOS. The collector reported no unreadable kind; it reported two kinds as absent on IONOS (`ClusterSPIFFEID`, `CiliumNetworkPolicy`: no SPIRE, no Cilium), and the classifier's incomplete result (exit 2) was not raised. The raw JSON is kept out
 of the repository because pod specs can carry environment values. The TSVs here hold names, labels,
 identities and policy names only: no address and no secret.
 
@@ -47,14 +47,17 @@ of its own (one static `kube-system` pod on IONOS), so no running pod goes uncou
   replica must carry istio-cni's capture mark for ambient mode
   (`ambient.istio.io/redirection: enabled`). Partial enrolment is a gap. A CronJob with no running
   pod is judged from its template only and is marked `template-only`.
-- **Identity**: `spiffe://<mesh trustDomain>/ns/<ns>/sa/<service account>`. On the zones it is
-  counted only when the live `ClusterSPIFFEID` (`plane-workloads`) selects both the namespace and
-  the pod template. That makes the workload eligible for that SPIFFE ID. The SPIFFE ID is not read
-  from the proxy's certificate.
+- **Identity, mTLS and policies are judged per running pod**, from that pod's own labels and
+  service account. The template is used only for rows with no running pod. Where replicas disagree,
+  the row says `MIXED`. On the zones, the identity counts only when a live `ClusterSPIFFEID` with
+  the expected template (`…/ns/<namespace>/sa/<service account>`) selects both the namespace and the
+  pod. That makes the pod eligible for that SPIFFE ID. The ID is not read from the proxy's
+  certificate.
 - **mTLS**: the effective `PeerAuthentication` follows this precedence: workload selector, then
   namespace-wide, then mesh root. `UNSET` inherits from the next level, and the oldest object wins
-  at a level. A port-level mode other than STRICT is reported, and the row becomes
-  `covered-with-port-exception`.
+  at a level. A port set to `UNSET` inherits the workload mode. Any other port mode that is not STRICT
+  is a gap. The only exception is a port listed in the classifier's `PORT_EXEMPT`, an entry port that
+  `docs/architecture.md:860` documents. Such a row is `covered-with-port-exception`.
 - **Authorization** is recorded, not evaluated. The policies that attach to the workload are listed
   (each zone has the mesh-wide `istio-system/default-deny`). Their rules were not checked against
   the callers.
@@ -69,18 +72,20 @@ of its own (one static `kube-system` pod on IONOS), so no running pod goes uncou
 | Cluster | Demonstrator rows | Covered | Covered, port exempt | Gap | Undecided | Excluded |
 |---|---|---|---|---|---|---|
 | Zone A | 16 | 15 | 1 (attested ingress, 8443) | 0 | 1 | 13 |
-| Zone B | 25 | 17 + 1 template-only (`ocm-wallet-renew`) | 2 (attested ingress 8443, `ztd-edge` 8443) | 5 | 1 | 14 |
+| Zone B | 25 | 17 + 1 template-only (`ocm-wallet-renew`) | 2 (attested ingress 8443, `ztd-edge` 8443; both documented, line 860) | 5 | 1 | 14 |
 | IONOS | 8 | 0 | 0 | 8 | 4 | 5 |
 
 The attested ingress's 8443 port, on both zones, takes the peer zone's attested TLS from outside the
 cluster. Mutual TLS is off there by design (`docs/architecture.md:860`). `ztd-edge`'s 8443 on zone
-B is different, and is the first row of the next table.
+B is the entry's own port in direct mode, documented on the same line. The attested ingress is
+configured to forward to `ztd-edge` on Service port 8443, but the Service exposes only 443 → 8443,
+so that hop has no route until the cutover. It is recorded in `uncovered-paths.tsv`, row 1, as a
+check for the cutover (STRICT behind the channel), not as a gap of this snapshot.
 
-## Not covered (the exact list)
+## Not covered (the gaps this inventory identifies)
 
 | Cluster | What | Why it is not covered (`uncovered-paths.tsv`, `exceptions.tsv`) |
 |---|---|---|
-| Zone B | hop `ztd-atls-gateway-ingress` → `ztd-edge:8443` | The zone file names `ztd-edge:8443` as the attested ingress's upstream. Live, the entry is still in direct mode: a LoadBalancer Service, `ztd-edge-tls` DISABLE on 8443 and `ztd-edge-public` admitting any source there. The behind-channel mode the chart defines would keep the port STRICT with only the ingress identity admitted |
 | Zone B | `ztd-train`: `tspa-service`, `keycloak`, `train-zone-manager`, `tspa-public`, CronJob `tspa-republish` (suspended) | not enrolled; admitted paths: `train-writer` → TSPA and zone-manager APIs, `tcr` → `tspa-public`, `ztd-edge` → `tspa-public`, and every pod to every pod inside the namespace |
 | IONOS | `ztd-observability`: `otel-entry`, `prometheus-server`, `jaeger` | not enrolled; `allow-between-backends` admits every backend pod in both directions |
 | IONOS | `ztd-orce`: `orce`; `ztd-edge`: `ztd-edge-traefik` | not enrolled; Traefik → ORCE on 1880 |
@@ -116,8 +121,8 @@ internal calls). Neither changes the result.
 
 All 39 sidecar pods on the zones were read successfully (`log_read ok`). The mesh's Telemetry
 (`mesh-default`) logs only denials, `rbac_access_denied*` and `filter_chain_not_found`. The current
-proxy logs of those pods held **0** such lines (`denial-log-read.tsv`). Those logs begin at the
-pods' current start (15 Dec on zone A, 16 Dec on zone B), so the window is limited to that. No
+proxy logs of those pods held **0** such lines (`denial-log-read.tsv`). The pods started on 15 Dec (zone A) and 16 Dec (zone B). The collector did not record the first
+timestamp the logs returned, or any rotation, so the window those logs cover is not established. No
 mutual-TLS call record can be read without exec or an API-server proxy. The covered rows therefore
 rest on **configuration** (enrolment, SPIRE selection, STRICT, an attached default deny), not on
 traffic. The earlier proofs (`scripts/verify-mesh-identity/README.md`,
@@ -127,8 +132,10 @@ gap. The archived-record reconciliation of 17 Dec reached the same "not met" con
 
 ## What would change the row
 
-The row can change only after every listed item is fixed in one of two ways, then read again with
-the two commands above:
+Configuration alone cannot pass the row. Every listed item must first be fixed in one of the two
+ways below, and the result read again with the two commands above. Then the BDD still has to be
+demonstrated on each cluster: an in-mesh call carried over mutual TLS, and an out-of-mesh call that
+is blocked and logged.
 
 - **enrolment**: the workload is brought into the mesh, or the entry is switched to behind-channel
   mode;

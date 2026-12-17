@@ -32,7 +32,17 @@ UNDECIDED = {
     ("cert-manager", "*"): "cluster add-on; no repository text declares it outside the mesh",
 }
 REQUIRED = ("namespaces", "pods", "services", "deployments", "statefulsets", "daemonsets", "jobs", "cronjobs",
-            "replicasets", "peerauthentications", "authorizationpolicies", "clusterspiffeids", "istio-configmaps")
+            "replicasets", "peerauthentications", "authorizationpolicies", "clusterspiffeids", "istio-configmaps",
+            "networkpolicies")
+# Ports where mesh mTLS is off by design: the entry takes TLS from outside the cluster there.
+# (namespace, app.kubernetes.io/name, port) -> the line that documents it. Any other non-STRICT port is a gap.
+PORT_EXEMPT = {
+    ("ztd-data", "atls-gateway", "8443"): "docs/architecture.md:860 (outside -> entry; mutual TLS off on the entry's port)",
+    ("ztd-m3-b", "atls-gateway", "8443"): "docs/architecture.md:860",
+    ("ztd-m3-b", "ztd-edge", "8443"): "docs/architecture.md:860; deployment/helm/connector-gateway/templates/policies.yaml:285",
+}
+# The SPIFFE ID shape the zones' registration rule must have for the derived identity to hold.
+SPIFFE_TEMPLATE = "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}"
 
 
 def load(d, name):
@@ -62,8 +72,14 @@ def has_sidecar(pod):
 
 def main():
     cluster, d = sys.argv[1], sys.argv[2]
-    files = {k: load(d, k) for k in REQUIRED}
-    unreadable = [k for k, v in files.items() if v.get("_unreadable")]
+    files, unreadable = {}, []
+    for k in REQUIRED:  # a missing, malformed or failed read is incomplete, never "nothing there"
+        try:
+            files[k] = load(d, k)
+            if not isinstance(files[k], dict) or files[k].get("_unreadable") or not isinstance(files[k].get("items"), list):
+                unreadable.append(k)
+        except (OSError, ValueError):
+            unreadable.append(k)
     if unreadable:  # a failed read never counts as "nothing there"
         print(f"{cluster}: INCOMPLETE, unreadable: {', '.join(unreadable)}", file=sys.stderr)
         return 2
@@ -131,32 +147,46 @@ def main():
             enrol = ("sidecar (template only)" if inj and not opt_out else
                      "ambient (template only)" if amb and not opt_out else "none (template only)")
         enrolled = enrol.split(" ")[0] in ("sidecar", "ambient")
-        spiffe = f"spiffe://{td}/ns/{ns}/sa/{sa}" if enrolled else "-"
-        # On a SPIRE cluster the identity exists only if a ClusterSPIFFEID selects the namespace and pod.
-        if not enrolled:
-            issuer = "-"
-        elif not spire:
-            issuer = "istiod CA (no SPIRE on this cluster)"
-        else:
-            ids = [c["metadata"]["name"] for c in spiffeids["items"]
-                   if matches(c["spec"].get("namespaceSelector"), nl) and matches(c["spec"].get("podSelector"), tlabels)]
-            issuer = "SPIRE via ClusterSPIFFEID " + ",".join(ids) if ids else "NONE: no ClusterSPIFFEID selects it"
-
-        # PeerAuthentication: workload selector in ns > namespace-wide in ns > mesh root; UNSET inherits
-        # from the next level; at one level the oldest object wins. Port-level modes need a selector.
         def oldest(lst):
             return sorted(lst, key=lambda p: p["metadata"].get("creationTimestamp", ""))[:1]
-        sel_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and p["spec"].get("selector")
-                         and matches(p["spec"]["selector"], tlabels)])
-        nsw_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and not p["spec"].get("selector")])
-        root_pa = oldest([p for p in pas if p["metadata"]["namespace"] == root and not p["spec"].get("selector")])
-        chain = sel_pa + nsw_pa + root_pa
-        pa_name = ",".join(f'{p["metadata"]["namespace"]}/{p["metadata"]["name"]}' for p in chain) or "-"
-        mode = next((m for m in ((p["spec"].get("mtls") or {}).get("mode", "UNSET") for p in chain) if m != "UNSET"),
-                    "PERMISSIVE (Istio default)")
-        ports = ";".join(f'{port}:{v.get("mode")}' for p in sel_pa
-                         for port, v in (p["spec"].get("portLevelMtls") or {}).items() if v.get("mode") != "STRICT") or "-"
+
+        def evaluate(labels, sa):
+            """Identity, PeerAuthentication and non-STRICT ports for one pod's labels and account."""
+            if not spire:
+                issuer = "istiod CA (no SPIRE on this cluster)"
+            else:
+                ids = [c["metadata"]["name"] for c in spiffeids["items"]
+                       if matches(c["spec"].get("namespaceSelector"), nl) and matches(c["spec"].get("podSelector"), labels)
+                       and c["spec"].get("spiffeIDTemplate") == SPIFFE_TEMPLATE]
+                issuer = "SPIRE eligible via ClusterSPIFFEID " + ",".join(ids) if ids else "NONE: no ClusterSPIFFEID with the expected template selects it"
+            # workload selector in ns > namespace-wide in ns > mesh root; UNSET inherits; oldest wins at a level
+            sel_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and p["spec"].get("selector")
+                             and matches(p["spec"]["selector"], labels)])
+            nsw_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and not p["spec"].get("selector")])
+            root_pa = oldest([p for p in pas if p["metadata"]["namespace"] == root and not p["spec"].get("selector")])
+            chain = sel_pa + nsw_pa + root_pa
+            mode = next((m for m in ((p["spec"].get("mtls") or {}).get("mode", "UNSET") for p in chain) if m != "UNSET"),
+                        "PERMISSIVE (Istio default)")
+            ports = tuple(sorted(f"{port}:{v.get('mode')}" for p in sel_pa for port, v in (p["spec"].get("portLevelMtls") or {}).items()
+                           if v.get("mode") not in ("STRICT", "UNSET", None)))  # UNSET inherits the workload mode
+            names = ",".join(f'{p["metadata"]["namespace"]}/{p["metadata"]["name"]}' for p in chain) or "-"
+            return issuer, names, mode, ports, sa
+
+        # Policy and identity are judged on every running pod's own labels and account (a rollout can
+        # leave replicas that the current template no longer describes); template-only rows on the template.
+        subjects = [(p["metadata"].get("labels", {}), p["spec"].get("serviceAccountName") or "default") for p in wpods] \
+            or [(tlabels, sa)]
+        results = {evaluate(l, a) for l, a in subjects}
+        issuer, pa_name, mode, ports, sa = sorted(results)[0] if len(results) == 1 else \
+            (" | ".join(sorted({r[0] for r in results})), " | ".join(sorted({r[1] for r in results})),
+             "MIXED: " + " | ".join(sorted({r[2] for r in results})), sorted({x for r in results for x in r[3]}), sa)
+        spiffe = f"spiffe://{td}/ns/{ns}/sa/{sa}" if enrolled else "-"
+        app = tlabels.get("app.kubernetes.io/name", "")
+        unexempt = [x for x in ports if (ns, app, x.split(":")[0]) not in PORT_EXEMPT]
+        exempt_basis = "; ".join(PORT_EXEMPT[(ns, app, x.split(":")[0])] for x in ports if x not in unexempt)
+        ports = ";".join(ports) or "-"
         if not enrolled:
+            issuer = "-"
             mode = f"n/a (not enrolled; policy {mode} not enforced)"
 
         # Recorded, not evaluated: which policies attach (root-namespace ones mesh-wide). Policies bound
@@ -176,12 +206,13 @@ def main():
             status = "excluded"
         else:
             cls = "demonstrator"
-            if enrolled and mode == "STRICT" and not issuer.startswith("NONE"):
+            if enrolled and mode == "STRICT" and "NONE" not in issuer and not unexempt:
                 status = ("covered" if ports == "-" else "covered-with-port-exception") + ("" if wpods else "-template-only")
-                basis = f"enrolled; STRICT effective; identity: {issuer}" + ("" if ports == "-" else f"; port-level mTLS {ports}")
+                basis = f"enrolled; STRICT effective; identity: {issuer}" + ("" if ports == "-" else f"; port-level mTLS {ports}, documented: {exempt_basis}")
             else:
                 status = "gap"
-                basis = (f"enrolled, but {issuer}" if enrolled and issuer.startswith("NONE") else
+                basis = (f"enrolled, but {issuer}" if enrolled and "NONE" in issuer else
+                         f"enrolled, but mTLS off on an undocumented port: {';'.join(unexempt)}" if enrolled and unexempt and mode == "STRICT" else
                          f"enrolled, but effective mTLS mode {mode}" if enrolled else
                          "only some replicas enrolled" if enrol == "partial" else
                          "not enrolled in the mesh" + (" (explicit opt-out in pod template)" if opt_out else ""))

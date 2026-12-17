@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Read-only collection of the mesh-coverage inputs of one cluster (ZT-01).
-# Only `kubectl get` and `kubectl logs` are used: no exec, no port-forward, no proxy, no write.
+# Only `kubectl get`, `kubectl logs` and `kubectl version` are used: no exec, no port-forward, no proxy, no write.
 # Usage: collect.sh <kubeconfig> <context|-> <out dir outside the repository>
 # The out dir holds raw pod specs and ConfigMaps (environment values): it is created private (0700)
 # and refused inside the repository. Commit only what inventory.py derives from it.
 set -euo pipefail
 kc=$1 ctx=$2 out=$3
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
+# Refuse a destination inside the repository before creating or changing anything.
+parent=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P) || { echo "refused: parent of $out does not exist" >&2; exit 125; }
+case "$parent/$(basename "$out")/" in "$(cd "$repo" && pwd -P)/"*) echo "refused: $out is inside the repository" >&2; exit 125;; esac
 mkdir -p "$out" && chmod 700 "$out"
-case "$(cd "$out" && pwd -P)/" in "$(cd "$repo" && pwd -P)/"*) echo "refused: $out is inside the repository" >&2; exit 125;; esac
 k=(kubectl --kubeconfig "$kc" --request-timeout=60s)
 [ "$ctx" != "-" ] && k+=(--context "$ctx")
 # A kind the API does not serve is recorded as absent; any other failed read as unreadable, which
