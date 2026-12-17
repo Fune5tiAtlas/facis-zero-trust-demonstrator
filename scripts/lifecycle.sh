@@ -330,8 +330,10 @@ fi
 if [ -n "$record" ]; then
   # Never made here: one that is missing may have been deleted, and every mark with it, so a person decides.
   if ! kubectl get namespace "$marks_namespace" -o name >/dev/null 2>"$work/marks.err"; then
+    # The command names this cluster, for whoever copies it with another one selected. In a pod there is no context.
+    context="$(kubectl config current-context 2>/dev/null)" || context=""
     ! grep -qi notfound "$work/marks.err" \
-      || fail publishRefused "the namespace $marks_namespace, where each publication a deployment uses is marked, does not exist: the cluster's operator creates it once, before the first deployment (kubectl create namespace $marks_namespace); if it was there before, the marks are gone with it and publications already used would pass again (docs/train-publish.md); nothing was created"
+      || fail publishRefused "the namespace $marks_namespace, where each publication a deployment uses is marked, does not exist: the cluster's operator creates it once, before the first deployment (kubectl ${context:+--context $(printf %q "$context") }create namespace $marks_namespace); if it was there before, the marks are gone with it and publications already used would pass again (docs/train-publish.md); nothing was created"
     fail publishRefused "the namespace $marks_namespace, where each publication a deployment uses is marked, could not be read: $(mask <"$work/marks.err" | tail -1); nothing was created"
   fi
   if [ "$train_step" = verify ]; then
@@ -352,9 +354,10 @@ if [ -n "$record" ]; then
        fail publishRefused "the publication step refused its record (${publish_record:-$verify_record}) or configuration ($(mask <"$work/$train_step.err" | tail -1)); nothing was created" ;;
     *) event "$train_step" failed
        fail publishNotProven "the reference measurement was not proven published in TRAIN (outcome: $(jq -r --arg s "$train_step" '.[$s].outcome // "none"' <<<"$publication"))$(jq -r '
-         (.verify | select(.outcome == "publication-of-another-version") | .publication
-          | (.record | split(";")) as [$id] | first(.listed[] | select(startswith($id + ";"))) as $its
-          | "; the publication \($id) was made for \($its[$id | length + 1:]), and this deployment is of \(.record[$id | length + 1:])") //
+         (.verify | select(.outcome == "publication-of-another-version") | .publication | .record as $mine
+          | ($mine | split(";")) as [$id]
+          | first(.listed[] | select(startswith($id + ";") and . != $mine and test("^[^;]+;image-digest=sha256:[0-9a-f]{64};TEEM-sha256=[0-9a-f]{64}\\z"))) as $its
+          | "; the publication \($id) was made for \($its[$id | length + 1:]), and this deployment is of \($mine[$id | length + 1:])") //
          if (.publish.tspa.status // 0) / 100 | floor == 2 then "; its server accepted the write, so the entry may hold the new measurement" else "" end' <<<"$publication"); nothing was created" ;;
   esac
 fi

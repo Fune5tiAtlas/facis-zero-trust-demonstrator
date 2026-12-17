@@ -285,17 +285,39 @@ for_id "$work/new.json" $p5 > "$work/new5.json"
 run sameteem verify "$work/new5.json"
 other_version "the same measurement with another image" sameteem "$work/rebuilt5.json" "$work/new5.json" "$then"
 for_id "$work/r2.json" $p6 > "$work/r2p6.json"
+for_id "$work/r3.json" $p6 > "$work/r3p6.json"
 run rollback publish "$work/r2p6.json"
 run rolledback verify "$work/r2p6.json"
 check "back to the older version, with a publication of its own: proven" [ "$rc $(field rolledback .outcome) $(ids "$uuid")" = "0 verified [\"$(bound "$work/r2p6.json")\"]" ]
 # An entry that holds the id alone says no version: the record's word would be all there is for it.
-jq --arg p $p6 '(.TrustServiceProvider.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "publication") | .Value) = $p' \
-  "$work/out-rollback/last/request.json" > "$work/idalone.json"
-curl -sS -o /dev/null -X PATCH -H 'Authorization: Bearer enrolltf-token' -H 'Content-Type: application/json' --data-binary @"$work/idalone.json" "$TSPA_URL/tspa/v1/$fw/trust-list/tsp/$uuid"
+names() {  # names VALUE...: the entry's publication pairs are these, written by somebody else
+  jq '.TrustServiceProvider.TSPInformation.TSPCertificationList.TSPCertification |= map(select(.Type != "publication")) + [$ARGS.positional[] | {Type: "publication", Value: .}]' \
+    "$work/out-rollback/last/request.json" --args "$@" > "$work/names.json"
+  curl -sS -o /dev/null -X PATCH -H 'Authorization: Bearer enrolltf-token' -H 'Content-Type: application/json' --data-binary @"$work/names.json" "$TSPA_URL/tspa/v1/$fw/trust-list/tsp/$uuid"
+}
+names $p6
 run idalone verify "$work/r2p6.json"
 check "an entry with the id alone does not count" [ "$rc $(field idalone .outcome) $(ids "$uuid")" = "1 not-published-for-this-deployment [\"$p6\"]" ]
 run bindagain publish "$work/r2p6.json"
 check "published again, it says its version" [ "$rc $(ids "$uuid")" = "0 [\"$(bound "$work/r2p6.json")\"]" ]
+# The id and the right version, in a value that is not how one is written: refused, and not as another version's.
+b6=$(bound "$work/r2p6.json")
+for held in "$b6 " "$b6;extra=1" "$b6"$'\n'; do
+  names "$held"
+  for action in verify publish; do
+    listed=$(ids "$uuid") w0=$(writes); run mangled $action "$work/r2p6.json"
+    check "$action on an entry that holds $(jq -cn --arg v "${held#"$b6"}" '$v') after the publication: refused, nothing written" \
+      [ "$rc $(field mangled .outcome) $(ids "$uuid") $(writes)" = "1 not-published-for-this-deployment $listed $w0" ]
+    check "$action on it: the message shows what the entry holds, and speaks of no other version" \
+      bash -c 'grep -qF "$1" "$2" && ! grep -q "was made for" "$2"' _ "$listed" "$work/mangled.err"
+  done
+done
+names "$b6 " "$(bound "$work/r3p6.json")"; run mixed verify "$work/r2p6.json"
+other_version "beside another version's, that one is named" mixed "$work/r3p6.json" "$work/r2p6.json" "$(ids "$uuid") $(writes)"
+names "$b6" "$b6"; run twice verify "$work/r2p6.json"
+check "the publication twice in the entry does not count" [ "$rc $(field twice .outcome)" = "1 not-published-for-this-deployment" ]
+run once publish "$work/r2p6.json"
+check "published again, it is there once" [ "$rc $(ids "$uuid")" = "0 [\"$b6\"]" ]
 run backagain prune "$work/r2.json"
 check "back to r2 alone, again" [ "$rc $(teems "$uuid") $(digests "$uuid" | jq length)" = "0 [\"$v2\"] 1" ]
 
@@ -323,6 +345,12 @@ check "a record with an unknown key: exit 2" [ "$rc" = 2 ]
 for_id "$work/r1.json" latest > "$work/bad-id.json"
 run badid publish "$work/bad-id.json"
 check "a publication that is no UUID: exit 2" [ "$rc" = 2 ]
+# Every field with a form ends where its value ends: not before a newline.
+jq '.source.producedAt = "2026-01-01T00:00:00Z"' "$work/r2p1.json" > "$work/dated.json"
+for at in .component .zone .image .publication .measurement.value .measurement.configSha256 .measurement.rootfsSha256 .source.commit .source.producedAt; do
+  jq "$at += \"\\n\"" "$work/dated.json" > "$work/newline.json"; w0=$(writes); run newline publish "$work/newline.json"
+  check "a record whose $at ends in a newline: exit 2, nothing written" [ "$rc $(writes)" = "2 $w0" ]
+done
 run badact frobnicate "$work/r1.json"
 check "unknown action: exit 2" [ "$rc" = 2 ]
 set +e; "$here/publish.sh" publish --out "$work/out-x" --record >/dev/null 2>&1; rc=$?; set -e

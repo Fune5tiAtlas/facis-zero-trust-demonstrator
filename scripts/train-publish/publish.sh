@@ -95,19 +95,20 @@ if [ -n "$keep" ]; then
   [ "$action" = prune ] || die 2 "--keep is for prune only"
   [ -f "$keep" ] || die 2 "--keep FILE must exist"
 fi
+# \z and not $, which in jq also matches before a final newline.
 valid() { jq -e '
-  (.component | type == "string" and test("^[a-z][a-z0-9-]{0,62}$")) and
-  (.zone | type == "string" and test("^[a-z][a-z0-9-]{0,62}$")) and
+  (.component | type == "string" and test("^[a-z][a-z0-9-]{0,62}\\z")) and
+  (.zone | type == "string" and test("^[a-z][a-z0-9-]{0,62}\\z")) and
   (.serviceTypeIdentifier | type == "string" and length > 0) and
-  (.image | type == "string" and test("^[^@[:space:]]+@sha256:[0-9a-f]{64}$")) and
+  (.image | type == "string" and test("^[^@[:space:]]+@sha256:[0-9a-f]{64}\\z")) and
   (.measurement.type == "TEEM-sha256") and
-  (.measurement.value | type == "string" and test("^[0-9a-f]{64}$")) and
-  (.measurement.configSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
-  (.measurement.rootfsSha256 | type == "string" and test("^[0-9a-f]{64}$")) and
-  (.source.commit | type == "string" and test("^[0-9a-f]{7,40}$")) and
+  (.measurement.value | type == "string" and test("^[0-9a-f]{64}\\z")) and
+  (.measurement.configSha256 | type == "string" and test("^[0-9a-f]{64}\\z")) and
+  (.measurement.rootfsSha256 | type == "string" and test("^[0-9a-f]{64}\\z")) and
+  (.source.commit | type == "string" and test("^[0-9a-f]{7,40}\\z")) and
   (.source.tool | type == "string" and length > 0) and
-  ((.source.producedAt // "1970-01-01T00:00:00Z") | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})$")) and
-  (if has("publication") then .publication | type == "string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$") else true end) and
+  ((.source.producedAt // "1970-01-01T00:00:00Z") | type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]+)?(Z|[+-][0-9]{2}:[0-9]{2})\\z")) and
+  (if has("publication") then .publication | type == "string" and test("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\\z") else true end) and
   ((keys - ["component", "zone", "serviceTypeIdentifier", "image", "measurement", "source", "publication"]) == []) and
   ((.measurement | keys) - ["type", "value", "configSha256", "rootfsSha256"] == []) and
   ((.source | keys) - ["commit", "tool", "producedAt"] == [])
@@ -215,11 +216,13 @@ teems_of() { jq -c '[.[0].TSPInformation.TSPCertificationList.TSPCertification /
 ids_of() { jq -c '[.[0].TSPInformation.TSPCertificationList.TSPCertification // [] | .[] | select(.Type == "publication") | .Value]' "$1"; }
 digests_of() { jq -c '[.[0].TSPInformation.TSPCertificationList.TSPCertification // [] | .[] | select(.Type == "image-digest") | .Value] | unique' "$1"; }
 
-its_version() {  # its_version <publication values>: fail when one of them is the record's id, made for another version
-  local other
+its_version() {  # its_version <publication values>: fail when one of them is the record's id and not its publication
+  local others other
   [ -n "$publication" ] || return 0
-  other=$(jq -r --arg id "$publication;" --arg mine "$published_as" 'map(strings | select(startswith($id) and . != $mine)) | .[0] // empty' <<<"$1")
+  others=$(jq -c --arg id "$publication;" --arg mine "$published_as" 'map(strings | select(startswith($id) and . != $mine))' <<<"$1")
+  other=$(jq -r 'map(select(test("^[^;]+;image-digest=sha256:[0-9a-f]{64};TEEM-sha256=[0-9a-f]{64}\\z"))) | .[0] // empty' <<<"$others")
   [ -z "$other" ] || fail publication-of-another-version "the publication $publication was made for ${other#*;}, and the record is of ${published_as#*;}: each version needs a publication of its own"
+  [ "$others" = '[]' ] || fail not-published-for-this-deployment "the entry holds the publication $publication as $others, which is not how one is written for an image and a measurement ($published_as)"
 }
 
 prepare() {  # read the list, find the entry, decide the values and the method, build the request

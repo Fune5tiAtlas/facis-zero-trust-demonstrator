@@ -117,7 +117,8 @@ measurement alone cannot tell the two apart, so every deployment is held to a pu
    rendering, and compares the two whole.
 2. The list holds the measurement and not this id: `not-published-for-this-deployment`, and the deployment is
    refused (`publishNotProven`). That is a writer that never sent this record, and a write the list's server
-   answered `200` and did not store. An entry with an id alone, without its version, counts as none.
+   answered `200` and did not store. An entry with an id alone, without its version, counts as none, and so does one
+   that holds the value in another form or twice.
 3. The list holds this id for another image or another measurement: `publication-of-another-version`, refused too,
    and the message says which version that publication is for. During an upgrade the entry holds the previous and
    the new version, and one publication, the new one's: the previous version does not deploy on it, nothing is

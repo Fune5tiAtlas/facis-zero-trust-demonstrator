@@ -57,6 +57,7 @@ done
 case "${words[0]:-} ${words[1]:-}" in
   "version "*) exit 0 ;;
   "config view") echo "apiVersion: v1"; exit 0 ;;
+  "config current-context") echo stub; exit 0 ;;   # the one the installer reduced its kubeconfig to
   "get namespace") [ "${STUB_NO_NAMESPACE:-}" != "${words[2]}" ] || { echo "Error from server (NotFound): namespaces \"${words[2]}\" not found" >&2; exit 1; }
     [ "${format:-}" != name ] || echo "namespace/${words[2]}"; exit 0 ;;
   "create ") # the publication the deployment uses: made once
@@ -226,7 +227,7 @@ check "and nothing was put back" bash -c "! grep -q 'putting the attester back' 
 train; zone unmarked
 STUB_NO_NAMESPACE=ztd-publications run
 check "no namespace for the marks of used publications: refused before the first release, with the command that makes it, and not made here" \
-  bash -c "[ $rc != 0 ] && grep -q 'kubectl create namespace ztd-publications).*the run stopped before its first release' '$work/out' && ! grep -q '^TRAIN ' '$work/out' && [ ! -e '$STATE/writes' ]"
+  bash -c "[ $rc != 0 ] && grep -q 'kubectl --context stub create namespace ztd-publications).*the run stopped before its first release' '$work/out' && ! grep -q '^TRAIN ' '$work/out' && [ ! -e '$STATE/writes' ]"
 
 train; zone later
 STUB_FAIL=ztd-atls-gateway run

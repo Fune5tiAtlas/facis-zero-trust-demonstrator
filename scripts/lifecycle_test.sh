@@ -34,6 +34,7 @@ cat > "$work/bin/kubectl" <<'STUB'
 #!/usr/bin/env bash
 echo "kubectl $*" >> "$STUB_CALLS"
 case "$*" in
+  "config current-context") [ -n "${STUB_CONTEXT:-}" ] || { echo "error: current-context is not set" >&2; exit 1; }; echo "$STUB_CONTEXT" ;;
   "get namespace kube-system -o jsonpath="*) echo stub-cluster-uid ;;
   "get namespace ztd-publications -o name") [ -z "${STUB_MARKS_NAMESPACE:-}" ] || { echo "Error from server ($STUB_MARKS_NAMESPACE): namespaces \"ztd-publications\"" >&2; exit 1; }; echo "namespace/$3" ;;
   "get namespace "*" -o name") echo "namespace/$3" ;;
@@ -342,6 +343,10 @@ for form in VERIFY PUBLISH; do
     "$(field "nomarks-$form" .error.message | grep -c 'create namespace ztd-publications); if it was there before, the marks are gone with it')" 1 \
     "$(field "nomarks-$form" '.publication // {} | length')" 0 "$(grep -c '^kubectl create' "$work/nomarks-$form.calls")" 0
 done
+attested nomarksthere LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_NAMESPACE=NotFound STUB_CONTEXT='zone b'
+check "the command that makes it names the cluster the step is on, when it has a context" eq \
+  "$(field nomarksthere .error.message | grep -cF '(kubectl --context zone\ b create namespace ztd-publications)')" 1 \
+  "$(field nomarks-VERIFY .error.message | grep -cF '(kubectl create namespace ztd-publications)')" 1
 attested marksunread LIFECYCLE_VERIFY_RECORD="$work/a1-1.json" STUB_MARKS_NAMESPACE=Forbidden
 kept "a namespace of the marks that cannot be read" marksunread publishRefused
 run plainchart STUB_MARKS_NAMESPACE=NotFound
@@ -408,6 +413,35 @@ writer publish --record "$work/a1-5.json"
 list_before=$(entry_now) marks_before=$(marked)
 attested newerback LIFECYCLE_VERIFY_RECORD="$work/b1-5.json" STUB_RENDER="$work/render2.yaml"
 other_version "the new version with the publication made for the older one" newerback "$work/a1.json" "$work/b1.json"
+# The right version in a value that is not how a publication is written: refused, and never as "made for X, and this
+# deployment is of X". Beside another version's, that one is named.
+cp "$work/writer/last/request.json" "$work/request.json"
+names() {  # names VALUE...: the entry's publication pairs are these, written by somebody else
+  jq '.TrustServiceProvider.TSPInformation.TSPCertificationList.TSPCertification |= map(select(.Type != "publication")) + [$ARGS.positional[] | {Type: "publication", Value: .}]' \
+    "$work/request.json" --args "$@" > "$work/names.json"
+  curl -sS -o /dev/null -X PATCH -H 'Authorization: Bearer enrolltf-token' -H 'Content-Type: application/json' --data-binary @"$work/names.json" \
+    "$TSPA_URL/tspa/v1/$TSPA_FRAMEWORK/trust-list/tsp/$(field newerback .publication.verify.uuid)"
+}
+a5="$(id_of 5);$(version_of "$work/a1.json")"
+names "$a5 "; list_before=$(entry_now)
+attested mangled LIFECYCLE_VERIFY_RECORD="$work/a1-5.json"
+kept "its own publication with a space after it" mangled publishNotProven
+check "its own publication with a space after it: the message speaks of no other version" eq "$(field mangled .publication.verify.outcome)" not-published-for-this-deployment \
+  "$(field mangled .error.message | grep -c 'was made for')" 0
+names "$a5" "$(id_of 5);$(version_of "$work/b1.json")"; list_before=$(entry_now)
+attested both LIFECYCLE_VERIFY_RECORD="$work/a1-5.json"
+other_version "its own publication beside one of another version" both "$work/b1.json" "$work/a1.json"
+# A field that ends in a newline is not of its form, also where the record is published and deployed as it is.
+n=6
+for at in image publication; do
+  for_id "$work/a1.json" $n | jq ".$at += \"\\n\"" > "$work/newline.json"; names "$a5"; writer publish --record "$work/newline.json" || true
+  list_before=$(entry_now) marks_before=$(marked)
+  attested "newline-$at" LIFECYCLE_VERIFY_RECORD="$work/newline.json"; kept "a record whose $at ends in a newline" "newline-$at" publishRefused; n=7
+done
+names "$a5"; list_before=$(entry_now) marks_before=$(marked)
+jq '.image += "\n"' "$work/a1.json" > "$work/newline.json"; attested newline-own LIFECYCLE_PUBLISH_RECORD="$work/newline.json"
+kept "a record whose image ends in a newline, published by the deployment itself" newline-own publishRefused
+names "$a5"; list_before=$(entry_now) marks_before=$(marked)
 attested sameteem LIFECYCLE_VERIFY_RECORD="$work/c1-5.json" STUB_RENDER="$work/render3.yaml"
 other_version "another image of the same measurement" sameteem "$work/a1.json" "$work/c1.json"
 attested rollback LIFECYCLE_VERIFY_RECORD="$work/a1-5.json"

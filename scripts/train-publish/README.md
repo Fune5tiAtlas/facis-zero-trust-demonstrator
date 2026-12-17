@@ -73,7 +73,7 @@ printed to stdout as `EVENT_JSON=<json>`, the line form `scripts/lifecycle.sh` r
 
 | Field | Meaning |
 |---|---|
-| `action`, `outcome` | `publish`/`prune`/`verify`/`remove`; `published`, `pruned`, `verified`, `removed`, or why not: `list-missing` (no trust list), `token-failed`, `write-rejected` (400, 401, 403), `write-unconfirmed` (200 with an empty body: the TSPA did not run the write), `target-missing` (404 on the write), `transport-failure`, `tspa-error`, `duplicate-entry` (the list needs repair), `not-published` (the read-back differs), `not-published-for-this-deployment` (the measurement is in the list and the record's `publication` is not: this publication never happened), `publication-of-another-version` (the list holds the record's `publication` for another image or measurement, which the message names), `not-removed` (the entry is still read back), `lease-deadline` (`TRAIN_WRITE_DEADLINE`, epoch seconds the train-writer sets from its lease, has passed: no write was started) |
+| `action`, `outcome` | `publish`/`prune`/`verify`/`remove`; `published`, `pruned`, `verified`, `removed`, or why not: `list-missing` (no trust list), `token-failed`, `write-rejected` (400, 401, 403), `write-unconfirmed` (200 with an empty body: the TSPA did not run the write), `target-missing` (404 on the write), `transport-failure`, `tspa-error`, `duplicate-entry` (the list needs repair), `not-published` (the read-back differs), `not-published-for-this-deployment` (the measurement is in the list and the record's `publication` is not, as one is written for a version: this publication never happened, or the entry holds its id in another form, which the message shows), `publication-of-another-version` (the list holds the record's `publication` for another image or measurement, which the message names), `not-removed` (the entry is still read back), `lease-deadline` (`TRAIN_WRITE_DEADLINE`, epoch seconds the train-writer sets from its lease, has passed: no write was started) |
 | `uuid`, `serviceTypeIdentifier`, `image` | the entry, its lookup key and the image the value was measured for |
 | `before`, `after` | the `TEEM-sha256` values found before and written (or expected) after |
 | `publication.record`, `publication.before`, `publication.listed` | the record's publication as the entry holds one, its id with the version it is for (`null` when it names none), the ones the entry held before, and the ones read back (`null` when nothing was) |
@@ -98,7 +98,7 @@ the role, one without it, and one the write side ignores. The cases cover each o
 UUID, the old version still verifying during a rollout, a new image during a rollout, re-publishing
 the same record (with a good token, and with one the TSPA ignores), a new publication of the same measurement,
 one never made and one answered `200` and not stored, one made for another image or measurement (to `verify`,
-`publish` and `prune`), an entry with the id alone, a token already obtained, a
+`publish` and `prune`), an entry with the id alone, in another form or twice, a token already obtained, a
 writer racing the publisher each way, a template the schema refuses, an unreachable TSPA, records
 and configuration refused before any call, and that no secret or token reaches any output, the
 stand-in's request log included. Not covered: a transport failure on the write itself. Needs bash 5, curl, jq, python3 and sha256sum; seconds, no
