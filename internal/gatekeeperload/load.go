@@ -30,11 +30,12 @@ type Loader struct {
 
 	loaded atomic.Value // string: the revision Gatekeeper enforces and the TSA has active, "" when not so
 	last   string       // the revision last logged as loaded
-	// held is the last policy Gatekeeper took from this loader, nil until there is one.
+	// held is the last policy Gatekeeper confirmed in force, nil until there is one. It is what the loader
+	// goes back to when Gatekeeper does not confirm the next.
 	held   *loadable
 	failed struct {
-		bundle string
-		at     time.Time
+		bundle, why string
+		at          time.Time
 	}
 	// stored is each object's spec as the API server stored it when the loader last wrote all of it.
 	stored map[string]storedSpec
@@ -52,7 +53,7 @@ type storedSpec struct{ wanted, stored any }
 var (
 	// LoadWindow bounds the wait for Gatekeeper to report what was applied.
 	LoadWindow = 60 * time.Second
-	// RetryFailedAfter is how long a bundle Gatekeeper refused is left alone.
+	// RetryFailedAfter is how long a bundle Gatekeeper refused, or did not confirm in force, is left alone.
 	RetryFailedAfter = 5 * time.Minute
 	pause            = 500 * time.Millisecond
 )
@@ -76,8 +77,9 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 
 // Sync reads the active policy from the TSA and has Gatekeeper enforce it. A policy new to this loader
 // is first given to Gatekeeper as a candidate, a template no constraint uses: one Gatekeeper refuses
-// never reaches the template in force. Template and constraint are written every time, whatever the TSA
-// answers, so a change made beside the loader is taken back; nothing is ever removed.
+// never reaches the template in force. The last policy Gatekeeper confirmed is kept until it confirms the
+// new one in force, and given back when it does not. Template and constraint are written every time,
+// whatever the TSA answers, so a change made beside the loader is taken back; nothing is ever removed.
 func (l *Loader) Sync(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil {
@@ -85,8 +87,15 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 		}
 	}()
 	next, err := l.next(ctx)
-	if err == nil {
-		l.held = next
+	if err == nil && (l.held == nil || l.held.Bundle != next.Bundle) {
+		err = l.settle(ctx, nil, next.template, next.constraint)
+		switch {
+		case err == nil:
+			l.held = next
+		case l.held != nil:
+			l.putOff(next.Source, "not confirmed in force", err)
+			err = fmt.Errorf("revision %s: not confirmed in force: %w", next.Version, err)
+		}
 	}
 	if l.held == nil {
 		return err
@@ -112,7 +121,7 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 		return nil, err
 	}
 	if source.Bundle == l.failed.bundle && time.Since(l.failed.at) < RetryFailedAfter {
-		return nil, fmt.Errorf("revision %s was refused by Gatekeeper at %s; tried again after %s", source.Version, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
+		return nil, fmt.Errorf("revision %s was %s at %s; tried again after %s", source.Version, l.failed.why, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
 	}
 	p := &loadable{Source: source}
 	if p.template, err = Template(source); err != nil {
@@ -136,12 +145,17 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	if err := l.settle(ctx, inForce, p.candidate); err != nil {
 		var refused refusal
 		if errors.As(err, &refused) {
-			l.failed.bundle, l.failed.at = source.Bundle, time.Now()
-			l.Log.Error("policy refused", "bundle", source.Bundle, "revision", source.Version, "reason", err.Error())
+			l.putOff(source, "refused", err)
 		}
 		return nil, fmt.Errorf("revision %s: %w", source.Version, err)
 	}
 	return p, nil
+}
+
+// putOff leaves a bundle alone for a while, so that the policy in force does not change back and forth.
+func (l *Loader) putOff(s tsabundle.Source, why string, err error) {
+	l.failed.bundle, l.failed.why, l.failed.at = s.Bundle, why, time.Now()
+	l.Log.Error("policy "+why, "bundle", s.Bundle, "revision", s.Version, "reason", err.Error())
 }
 
 // read gets the active policy's source from the TSA pod.

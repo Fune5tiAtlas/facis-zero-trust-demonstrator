@@ -169,6 +169,13 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 				r.candidate.Status.ByPod[i].Errors = nil
 			}
 		},
+		"no policy left unconfirmed": func(r *gatekeeperPolicyRecord) {
+			r.loader = slices.DeleteFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not confirmed in force" })
+		},
+		"the unconfirmed policy left in force": func(r *gatekeeperPolicyRecord) { r.givenBack.Spec = r.templates["v1"].Spec },
+		"the unconfirmed policy never written": func(r *gatekeeperPolicyRecord) {
+			r.givenBack = r.templates["v2"]
+		},
 		"other pods under v2": func(r *gatekeeperPolicyRecord) {
 			r.pods["v2"] = json.RawMessage(strings.Replace(string(r.pods["v2"]), `"uid":"`, `"uid":"0`, 1))
 		},

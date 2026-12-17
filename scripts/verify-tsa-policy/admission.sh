@@ -8,7 +8,8 @@
 #   3. v2 declared (the zone's data now asks for runAsNonRoot): what v1 admitted is denied, with no pod
 #      of the TSA, the loader or Gatekeeper replaced;
 #   4. a bundle signed by another key is loaded by neither; with the TSA gone Gatekeeper keeps
-#      enforcing v2 and the loader says it is no longer current; a bundle the TSA accepts and
+#      enforcing v2 and the loader says it is no longer current; a bundle Gatekeeper took as a
+#      candidate and does not confirm in force is taken back for v2; a bundle the TSA accepts and
 #      Gatekeeper refuses stays a candidate, and v2 is in force all the while, also for a loader and
 #      for webhook pods started meanwhile;
 #   5. v1 declared again is loaded again, and a constraint changed by hand is put back, whether a field
@@ -103,7 +104,7 @@ GOOS=linux GOARCH="$arch" CGO_ENABLED=0 go build -o "$work/tsa-bundle" ./cmd/tsa
 
 step "Keys and bundles (publish script, on the kind network)"
 # v2 is a change of the zone's data. "outside" is signed by the trusted key and evaluates in the TSA,
-# with a rule (never reached) that calls a function Gatekeeper does not allow.
+# with a rule (never reached) that calls a function Gatekeeper does not allow. v5 asks what v1 asked.
 jq '.config.require_run_as_non_root = true' "$policy/data.json" > "$work/v2.json"
 mkdir -p "$work/outside/facis/admission/1.0"
 cp "$policy/data.json" "$work/outside/facis/admission/1.0/"
@@ -122,9 +123,10 @@ pub trusted "$POLICY" v1 > /w/ref-v1
 pub trusted "$POLICY" v2 /w/v2.json > /w/ref-v2
 pub other "$POLICY" v3 > /w/ref-v3
 pub trusted /w/outside/facis/admission/1.0 v4 > /w/ref-v4
+pub trusted "$POLICY" v5 > /w/ref-v5
 SH
 docker run --rm --network kind -e REG="$reg" -e POLICY="$policy" -v "$work:/w" -v "$bin:/tools:ro" -v "$root:/src:ro" "$toolbox" bash /w/publish.sh
-for r in v1 v2 v3 v4; do echo "$r $(cat "$work/ref-$r")"; done | tee "$out/bundles.txt"
+for r in v1 v2 v3 v4 v5; do echo "$r $(cat "$work/ref-$r")"; done | tee "$out/bundles.txt"
 
 step "Gatekeeper (the pinned chart, as scripts/admission/install.sh installs it; no other constraint)"
 admission_helm_home "$work/helm"
@@ -311,6 +313,39 @@ kubectl -n "$tsa_ns" scale deploy/tsa-policy-engine --replicas=1 >/dev/null
 kubectl -n "$tsa_ns" rollout status deploy/tsa-policy-engine --timeout=300s >/dev/null
 for _ in $(seq 1 60); do ready True && break; sleep 2; done
 if ready True && [ "$(enforced)" = v2 ]; then pass "tsa-gone: the TSA back, the loader is current on v2 again"; else fail "tsa-gone: the loader did not come back: $(loader_log | tail -1)"; fi
+
+# v5 passes as a candidate, and then no Gatekeeper pod can report the template in force with it: the API
+# server refuses their reports on that one generation.
+read -r uid generation < <(kubectl get constrainttemplate "$kind" -o json | jq -r '"\(.metadata.uid) \(.metadata.generation)"')
+jq -n --arg uid "$uid" --argjson next $((generation + 1)) '{apiVersion: "v1", kind: "List", items: [
+  {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy", metadata: {name: "no-report"}, spec: {failurePolicy: "Fail",
+    matchConstraints: {resourceRules: [{apiGroups: ["status.gatekeeper.sh"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["constrainttemplatepodstatuses"]}]},
+    validations: [{expression: "!(has(object.status) && has(object.status.templateUID) && object.status.templateUID == \"\($uid)\" && object.status.observedGeneration == \($next))", message: "no report on this generation"}]}},
+  {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding", metadata: {name: "no-report"}, spec: {policyName: "no-report", validationActions: ["Deny"]}}]}' \
+  | kubectl apply -f - >/dev/null
+report=$(jq -nc --arg uid "$uid" --argjson next $((generation + 1)) '{apiVersion: "status.gatekeeper.sh/v1beta1", kind: "ConstraintTemplatePodStatus", metadata: {name: "probe", namespace: "gatekeeper-system"}, status: {templateUID: $uid, observedGeneration: $next}}')
+for _ in $(seq 1 60); do
+  [[ "$(kubectl create --dry-run=server -f - <<<"$report" 2>&1 || true)" == *"no report on this generation"* ]] && break
+  sleep 1
+done
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+declare_bundle v5
+for _ in $(seq 1 120); do
+  reason=$(loader_log "$since" | jq -r 'select(.msg == "policy not confirmed in force" and .revision == "v5") | .reason' | head -1)
+  [ -z "$reason" ] || break
+  sleep 2
+done
+for _ in $(seq 1 30); do [ "$(enforced)" = v2 ] && break; sleep 1; done
+sleep 5
+kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-given-back.json"
+if [ -n "$reason" ] && ready False && jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.spec == $v2[0].spec and .metadata.generation == $was + 2' "$out/template-given-back.json" >/dev/null; then pass "not-confirmed: v5 passed as a candidate and was not confirmed in force ($reason): v2, the last one confirmed, is in force again and the loader is not ready"; else fail "not-confirmed: reason '$reason', Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-given-back.json")"; fi
+attempt not-confirmed may-run-as-root deny v2 none
+attempt not-confirmed compliant allow v2 v5
+attempt not-confirmed privileged deny v2 v5
+kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy no-report >/dev/null
+declare_bundle v2
+for _ in $(seq 1 90); do ready True && break; sleep 2; done
+if ready True && [ "$(enforced)" = v2 ]; then pass "not-confirmed: v2 declared again, and the loader is current on it at once"; else fail "not-confirmed: the loader did not come back: $(loader_log | tail -1)"; fi
 
 in_force() { kubectl get constrainttemplate "$kind" -o json | jq -c '[.metadata.uid, .metadata.generation, .spec]'; }
 was=$(in_force)

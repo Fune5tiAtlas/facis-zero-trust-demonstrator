@@ -236,7 +236,7 @@ What is new is the loader (`tsa-bundle gatekeeper`, the same image). Every `gate
 4. writes the template and one constraint (`gatekeeper.constraint`: which objects, and `deny`), each
    with the whole of its specification, so a field changed or added by hand is taken back;
 5. waits until `gatekeeper.webhooks` webhook pods report that they enforce exactly that. Only then is
-   the loader ready and the revision logged as `policy loaded`.
+   the loader ready, the revision logged as `policy loaded`, and the revision before let go.
 
 The template is annotated with the bundle and the revision, and every refusal names the revision:
 
@@ -253,11 +253,13 @@ the revision the TSA has active:
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
 | the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
 | Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
-| Gatekeeper or the Kubernetes API gives no answer on a policy | not a refusal: the loader is not ready, and tries again at the next poll |
+| Gatekeeper takes the candidate and then does not confirm the policy in force within a minute | the last confirmed policy is written back, the loader is not ready, and that bundle is tried again after five minutes |
+| Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader is not ready, and tries again at the next poll |
 
 In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
-taken back. A loader that was restarted in the meantime has none until the TSA answers, and leaves the
-cluster as it finds it.
+taken back. The last confirmed policy is in the loader's memory only: a loader that was restarted in the
+meantime has none until it has loaded the one the TSA has active, and until then leaves the cluster as it
+finds it.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.

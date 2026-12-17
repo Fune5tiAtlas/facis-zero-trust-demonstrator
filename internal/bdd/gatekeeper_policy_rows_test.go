@@ -31,8 +31,9 @@ type gatekeeperPolicyRecord struct {
 	templates map[string]gatekeeperObject
 	// The constraint under each revision, and "" for the one the run left.
 	constraints map[string]gatekeeperObject
-	// The policy only the TSA took, as Gatekeeper was asked about it.
-	candidate gatekeeperObject
+	// The policy only the TSA took, as Gatekeeper was asked about it, and the template in force after one it
+	// took as a candidate and did not confirm.
+	candidate, givenBack gatekeeperObject
 	// The signed bundle published as each revision, and what the bundle sidecar and the loader logged.
 	bundles         map[string]string
 	sidecar, loader []tsaEvent
@@ -106,6 +107,8 @@ var admissionRun = []expectedAttempt{
 	{"other-key", "may-run-as-root", "v2", "v2"},
 	{"tsa-gone", "compliant", "", ""}, {"tsa-gone", "privileged", "", "v2"},
 	{"tsa-gone-by-hand", "privileged", "", "v2"},
+	// v5 would admit the first; Gatekeeper did not confirm it, so v2 is in force.
+	{"not-confirmed", "may-run-as-root", "", "v2"}, {"not-confirmed", "compliant", "v5", ""}, {"not-confirmed", "privileged", "v5", "v2"},
 	{"refused-by-gatekeeper", "compliant", "v4", ""}, {"refused-by-gatekeeper", "privileged", "v4", "v2"},
 	{"new-loader", "privileged", "v4", "v2"},
 	{"new-webhooks", "compliant", "v4", ""}, {"new-webhooks", "privileged", "v4", "v2"},
@@ -120,6 +123,7 @@ var admissionChecks = []string{
 	"v2: no pod of the TSA, the loader or Gatekeeper was replaced",
 	"other-key: refused before the TSA (ADM-UNSIGNED: ",
 	"tsa-gone: the loader is not ready, and Gatekeeper stays on v2", `tsa-gone: excludedNamespaces ["*"] was taken out again`, "tsa-gone: the TSA back",
+	"not-confirmed: v5 passed as a candidate and was not confirmed in force", "not-confirmed: v2 declared again",
 	"refused-by-gatekeeper: revision v4: refused by Gatekeeper: ", "refused-by-gatekeeper: a loader started anew", "refused-by-gatekeeper: both webhook pods replaced",
 	"v1: declared again", "v1: Gatekeeper's policy is the repository's, as the TSA holds it",
 	"by-hand: enforcementAction dryrun was put back to deny", `by-hand: excludedNamespaces ["*"] was taken out again`,
@@ -159,7 +163,7 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 		r.sources[revision], r.templates[revision], r.constraints[revision], r.pods[revision] = s, t, c, pods
 	}
 	var left gatekeeperObject
-	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("loader-permissions.json", &r.permissions)); err != nil {
+	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-given-back.json", &r.givenBack), read("loader-permissions.json", &r.permissions)); err != nil {
 		return nil, err
 	}
 	r.constraints[""] = left
@@ -307,7 +311,7 @@ func (r *gatekeeperPolicyRecord) logged() error {
 		}
 		return n
 	}
-	for _, revision := range []string{"v1", "v2", "v4"} {
+	for _, revision := range []string{"v1", "v2", "v4", "v5"} {
 		if count(r.sidecar, "bundle activated", revision, "") == 0 {
 			return fmt.Errorf("the sidecar did not activate %s", revision)
 		}
@@ -317,6 +321,9 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	}
 	if count(r.loader, "policy refused", "v4", "refused by Gatekeeper: ") < 2 {
 		return errors.New("Gatekeeper did not refuse v4 to the loader and to the one started after it")
+	}
+	if count(r.loader, "policy not confirmed in force", "v5", "") != 1 {
+		return errors.New("the record does not show a policy that Gatekeeper did not confirm in force")
 	}
 	var loaded []string
 	for _, e := range r.loader {
@@ -362,6 +369,11 @@ func (r *gatekeeperPolicyRecord) otherFacts() error {
 	})
 	if c := r.candidate.Metadata; !refused || c.Name != "tsafacisadmissioncandidate" || c.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v4"] {
 		return errors.New("the record does not show Gatekeeper refusing v4 as a candidate")
+	}
+	// v5 was written and v2 written again: two generations on, the policy is v2's once more.
+	if b, v2 := r.givenBack, r.templates["v2"]; b.Metadata.UID != v2.Metadata.UID || b.Metadata.Generation != v2.Metadata.Generation+2 ||
+		b.Metadata.Annotations[gatekeeperload.RevisionAnnotation] != "v2" || !sameJSON(b.Spec, v2.Spec) || b.writtenByTheLoader() != nil || b.taken() != nil {
+		return errors.New("after a policy Gatekeeper did not confirm, the last one confirmed is not in force")
 	}
 	var pods []struct{ Pod, UID string }
 	if json.Unmarshal(r.pods["v1"], &pods) != nil || len(pods) < 5 || !sameJSON(r.pods["v1"], r.pods["v2"]) {

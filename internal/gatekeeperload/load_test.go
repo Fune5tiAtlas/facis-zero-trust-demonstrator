@@ -67,6 +67,8 @@ type cluster struct {
 	slow    bool // Gatekeeper reports nothing new
 	down    bool // the API answers 500
 	noKind  int  // so many requests come before the API server knows the constraint's kind
+	// silent is the revision whose template in force Gatekeeper never reports on; it takes it as a candidate.
+	silent string
 }
 
 const (
@@ -142,7 +144,9 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	answer := c.objects[r.URL.Path]
 	_ = json.NewEncoder(w).Encode(answer)
-	c.report(answer, constraint)
+	if c.silent == "" || r.URL.Path != templatePath || revision(answer) != c.silent {
+		c.report(answer, constraint)
+	}
 }
 
 func (c *cluster) store(path string, o object, constraint bool) {
@@ -338,7 +342,7 @@ func TestAPolicyGatekeeperRefusesNeverReplacesTheOneInForce(t *testing.T) {
 	}
 	// Left alone for a while; another bundle is tried at once.
 	r.source.Rego = strings.ReplaceAll(r.source.Rego, "refuse me", "")
-	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "was refused by Gatekeeper at") {
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "was refused at") {
 		t.Fatalf("a refused bundle was tried again at once: %v", err)
 	}
 	// A loader that starts with a refused bundle declared leaves the policy in force as it is.
@@ -352,6 +356,47 @@ func TestAPolicyGatekeeperRefusesNeverReplacesTheOneInForce(t *testing.T) {
 	r.source = policy(t, "v3", "")
 	if err := r.Sync(ctx); err != nil || r.Loaded() != "v3" {
 		t.Fatalf("the next bundle: %v, loaded %q", err, r.Loaded())
+	}
+}
+
+// A policy that passed as a candidate and is then not confirmed in force: the last confirmed one is given
+// back, and stays until the next is confirmed.
+func TestLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	for _, rev := range []string{"v1", "v2"} {
+		r.source = policy(t, rev, "")
+		if err := r.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirmed, _ := json.Marshal(r.c.template()["spec"])
+	r.c.silent = "v3"
+	r.source = policy(t, "v3", "")
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v3: not confirmed in force") || r.Loaded() != "" {
+		t.Fatalf("a policy never confirmed: %v, loaded %q", err, r.Loaded())
+	}
+	if now, _ := json.Marshal(r.c.template()["spec"]); string(now) != string(confirmed) || revision(r.c.template()) != "v2" {
+		t.Fatalf("the template in force is of %q, not of the last one confirmed", revision(r.c.template()))
+	}
+	// Not back and forth at every poll, and what others change is taken back to the confirmed policy.
+	r.c.byHand(templatePath, object{"targets": []any{}})
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "tried again after") || revision(r.c.template()) != "v2" {
+		t.Fatalf("at the next poll: %v, template of %q", err, revision(r.c.template()))
+	}
+	if now, _ := json.Marshal(r.c.template()["spec"]); string(now) != string(confirmed) {
+		t.Fatal("the confirmed policy was not kept")
+	}
+	// The TSA back on the confirmed revision is loaded at once; Gatekeeper well again, so is the next.
+	r.source = policy(t, "v2", "")
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v2" {
+		t.Fatalf("the confirmed policy declared again: %v, loaded %q", err, r.Loaded())
+	}
+	r.c.silent = ""
+	defer func(d time.Duration) { RetryFailedAfter = d }(RetryFailedAfter)
+	RetryFailedAfter = 0
+	r.source = policy(t, "v3", "")
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v3" || revision(r.c.template()) != "v3" {
+		t.Fatalf("Gatekeeper well again: %v, loaded %q, template of %q", err, r.Loaded(), revision(r.c.template()))
 	}
 }
 
