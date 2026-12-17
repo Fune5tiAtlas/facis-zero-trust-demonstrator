@@ -42,6 +42,6 @@ step that publishes are different programs, and this record is what passes betwe
 component and its zone, the lookup string the verifying connector will ask the TCR for, the image by
 digest, the measurement with the two halves it was built from, and the revision of the code that
 measured. It may also name the one publication it is for (`publication`, a UUID), which the deployment of an
-attested endpoint is held to ([TRAIN publication step](../train-publish.md#one-publication-one-deployment)).
+attested endpoint is held to, for this image and this measurement only ([TRAIN publication step](../train-publish.md#one-publication-one-deployment)).
 `scripts/train-publish/publish.sh` consumes it and refuses anything else; the value is
 published as a `TEEM-sha256` pair in the trust-list entry (ADR-0011, 4.2).

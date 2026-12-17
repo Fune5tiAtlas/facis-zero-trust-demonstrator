@@ -153,6 +153,12 @@ def env(name, default=None):
     return v
 
 
+def publication_value(rec):
+    """The entry's publication for a record: its id with the image and the measurement it is made for, the
+    value publish.sh writes (publication_value there)."""
+    return f"{rec['publication']};image-digest={rec['image'].split('@', 1)[-1]};TEEM-sha256={rec['measurement']['value']}"
+
+
 def now():
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -767,7 +773,7 @@ class Writer:
         return tuple(out)
 
     def entry_values(self, lst, zone, comp):
-        """The TEEM values, image digests, lookup key and publication ids of the component's entry, or None."""
+        """The TEEM values, image digests, lookup key and publications of the component's entry, or None."""
         uid = str(uuid.uuid5(PUBLISH_NS, f"{zone}/{comp}"))
         found = [e for e in live_entries(lst) if e.get("UUID") == uid]
         if not found:
@@ -785,7 +791,7 @@ class Writer:
         names none and the entry's is left as it is."""
         recs = [r for r in recs if r]
         return ({r["measurement"]["value"] for r in recs}, {r["image"].split("@", 1)[-1] for r in recs},
-                recs[0]["serviceTypeIdentifier"], {recs[0]["publication"]} if "publication" in recs[0] else None)
+                recs[0]["serviceTypeIdentifier"], {publication_value(recs[0])} if "publication" in recs[0] else None)
 
     @staticmethod
     def follows(have, want):
@@ -852,7 +858,8 @@ class Writer:
         # any step, even for a moment.
         # A lookup key that changed is a write too: publishing the current record sets the records' key. So is
         # a publication of the current record that the entry does not hold: the same values published again
-        # are another publication, for another deployment. The previous record's stays out of the entry.
+        # are another publication, for another deployment. The previous record's stays out of the entry. A
+        # record whose publication the entry holds for another version is refused by publish.sh, nothing written.
         prev = prev and {k: v for k, v in prev.items() if k != "publication"}
         steps = [("publish", r, None) for r in (cur, prev)
                  if r and (have is None or r["measurement"]["value"] not in have[0] or r["image"].split("@", 1)[-1] not in have[1]

@@ -500,14 +500,15 @@ cp "$work/baseline.json" "$work/unnamed.json"
 jq --arg p "$p_hook" '.publication = $p' "$work/unnamed.json" > "$work/baseline.json"
 jq --arg p "$p_later" '.publication = $p' "$work/unnamed.json" > "$work/later.json"
 publish publish "$work/later.json"
-check "the case: the list names the later publication" [ "$(ids) $(teems)" = "[\"$p_later\"] [\"$v_base\"]" ]
+later_as=$(jq -r '"\(.publication);image-digest=\(.image | sub("^[^@]*@"; ""));TEEM-sha256=\(.measurement.value)"' "$work/later.json")
+check "the case: the list names the later publication, of the gateway's version" [ "$(ids) $(teems)" = "[\"$later_as\"] [\"$v_base\"]" ]
 run ids0 restore --request-id ids0 --operator demo-operator
 check "a restore with no record finds the gateway's measurement and no tamper" [ "$rc" = 0 -a "$(field ids0 .data.reason)" = "no tamper is recorded" ]
 tamper ids1 "$v_tamper"
 check "the tamper is accepted: the hook is no deployment, and the publication is not its to ask for" [ "$rc" = 0 -a "$(teems)" = "[\"$v_tamper\"]" ]
-check "and leaves the entry's publication as it is" [ "$(ids)" = "[\"$p_later\"]" ]
+check "and leaves the entry's publication as it is" [ "$(ids)" = "[\"$later_as\"]" ]
 run ids1r restore --request-id ids1r --operator demo-operator
-check "the restore puts the measurement back, under the same publication" [ "$rc" = 0 -a "$(teems) $(ids)" = "[\"$v_base\"] [\"$p_later\"]" ]
+check "the restore puts the measurement back, under the same publication" [ "$rc" = 0 -a "$(teems) $(ids)" = "[\"$v_base\"] [\"$later_as\"]" ]
 mv "$work/unnamed.json" "$work/baseline.json"
 
 echo "## nothing secret in any output"

@@ -215,14 +215,17 @@ drop_writes() { curl -sS -o /dev/null -X POST --data-binary "{\"on\": $1}" "$bas
 for_id() { jq --arg p "$2" '.publication = $p' "$1"; }
 p1=11111111-1111-4111-8111-111111111111 p2=22222222-2222-4222-8222-222222222222 p3=33333333-3333-4333-8333-333333333333
 for_id "$work/r2.json" $p1 > "$work/r2p1.json"; for_id "$work/r2.json" $p2 > "$work/r2p2.json"; for_id "$work/r3.json" $p3 > "$work/r3p3.json"
-check "the list holds the measurement, and no publication's id" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] []" ]
+# bound RECORD: the publication as the entry holds it, its id with the image and the measurement it was made for.
+bound() { jq -r '"\(.publication);image-digest=\(.image | sub("^[^@]*@"; ""));TEEM-sha256=\(.measurement.value)"' "$1"; }
+b1=$(bound "$work/r2p1.json") b3=$(bound "$work/r3p3.json")
+check "the list holds the measurement, and no publication" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] []" ]
 run unmade verify "$work/r2p1.json"
 check "a publication never made, its measurement there since before: exit 1" [ "$rc" = 1 ]
 check "a publication never made, its measurement there since before: its own outcome" [ "$(field unmade .outcome)" = not-published-for-this-deployment ]
 run made publish "$work/r2p1.json"
 check "a record with a publication of its own: exit 0, published" [ "$rc $(field made .outcome)" = "0 published" ]
-check "a record with a publication of its own: the list holds it beside the measurement" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] [\"$p1\"]" ]
-check "a record with a publication of its own: the evidence names it, what was there and what was read back" [ "$(fieldc made .publication)" = "{\"record\":\"$p1\",\"before\":[],\"listed\":[\"$p1\"]}" ]
+check "a record with a publication of its own: the list holds it beside the measurement" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] [\"$b1\"]" ]
+check "a record with a publication of its own: the evidence names it, what was there and what was read back" [ "$(fieldc made .publication)" = "{\"record\":\"$b1\",\"before\":[],\"listed\":[\"$b1\"]}" ]
 run mine verify "$work/r2p1.json"
 check "verify of that publication: exit 0, verified" [ "$rc $(field mine .outcome)" = "0 verified" ]
 run another verify "$work/r2p2.json"
@@ -231,22 +234,70 @@ drop_writes true
 run dropped publish "$work/r2p2.json"
 check "a write answered 200 and never stored, the measurement there since before: exit 1" [ "$rc $(field dropped .tspa.status)" = "1 200" ]
 check "a write answered 200 and never stored, the measurement there since before: its own outcome" [ "$(field dropped .outcome)" = not-published-for-this-deployment ]
-check "a write answered 200 and never stored: the list as it was" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] [\"$p1\"]" ]
+check "a write answered 200 and never stored: the list as it was" [ "$(teems "$uuid") $(ids "$uuid")" = "[\"$v2\"] [\"$b1\"]" ]
 run droppednew publish "$work/r3p3.json"
 check "a write answered 200 and never stored, the measurement not there: not-published" [ "$rc $(field droppednew .outcome)" = "1 not-published" ]
 run blind publish "$work/r2.json"
 check "the same write with a record that names no publication passes: the id is what tells the two apart" [ "$rc $(field blind .outcome)" = "0 published" ]
 drop_writes false
 run next publish "$work/r3p3.json"
-check "the next publication takes the place of the one before, the measurements in union" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ]
+check "the next publication takes the place of the one before, the measurements in union" [ "$rc $(ids "$uuid")" = "0 [\"$b3\"]" ]
 run left verify "$work/r2p1.json"
 check "the publication before it is no longer in force: verify refuses it, its measurement still there" [ "$rc $(field left .outcome)" = "1 not-published-for-this-deployment" ]
 run pruned prune "$work/r3p3.json"
-check "prune keeps the publication" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ]
+check "prune keeps the publication" [ "$rc $(ids "$uuid")" = "0 [\"$b3\"]" ]
 run plainrec publish "$work/r2.json"
-check "a record that names none leaves the one in force" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ]
+check "a record that names none leaves the one in force" [ "$rc $(ids "$uuid")" = "0 [\"$b3\"]" ]
 run back prune "$work/r2.json"
 check "back to r2 alone" [ "$rc $(teems "$uuid")" = "0 [\"$v2\"]" ]
+
+echo "## a publication is of one image and one measurement"
+# A rollout: the entry holds the image and the measurement of the version in service and of the new one, and the
+# new one's publication. Each is of its own version: an id is nobody else's.
+other_version() {  # other_version <what> <run> <record>: refused for the version the record's id is of, nothing written
+  check "$1: exit 1, its own outcome" [ "$rc $(field "$2" .outcome)" = "1 publication-of-another-version" ]
+  check "$1: the message names the version it is of and the record's" grep -qF "was made for $(bound "$3" | cut -d';' -f2-), and the record is of $(bound "$4" | cut -d';' -f2-)" "$work/$2.err"
+  check "$1: nothing written" [ "$(ids "$uuid") $(writes)" = "$5" ]
+}
+p4=44444444-4444-4444-8444-444444444444 p5=55555555-5555-4555-8555-555555555555 p6=66666666-6666-4666-8666-666666666666
+record "$work/new.json" b connector three "registry/b/connector@sha256:$(hex image-three)"; for_id "$work/new.json" $p4 > "$work/new4.json"
+record "$work/rebuilt.json" b connector three "registry/b/connector@sha256:$(hex image-four)"; for_id "$work/rebuilt.json" $p5 > "$work/rebuilt5.json"
+run rollout publish "$work/new4.json"
+check "the new version published: the list says the image and the measurement its publication is for" [ "$rc $(ids "$uuid")" = "0 [\"$(bound "$work/new4.json")\"]" ]
+check "the new version published: both versions' images and measurements are listed" [ "$(teems "$uuid" | jq length) $(digests "$uuid" | jq length)" = "2 2" ]
+then="$(ids "$uuid") $(writes)"
+for_id "$work/r2.json" $p4 > "$work/r2p4.json"
+run older verify "$work/r2p4.json"
+other_version "the version in service with the new one's publication" older "$work/new4.json" "$work/r2p4.json" "$then"
+run olderwrite publish "$work/r2p4.json"
+other_version "the same, published" olderwrite "$work/new4.json" "$work/r2p4.json" "$then"
+run olderprune prune "$work/r2p4.json"
+other_version "the same, pruned to" olderprune "$work/new4.json" "$work/r2p4.json" "$then"
+jq --arg i "$(jq -r .image "$work/new.json")" '.image = $i' "$work/r2p4.json" > "$work/older-config.json"
+run olderconfig verify "$work/older-config.json"
+other_version "the new image with the older configuration's measurement" olderconfig "$work/new4.json" "$work/older-config.json" "$then"
+run still verify "$work/new4.json"
+check "the new version's own record is still proven by it" [ "$rc $(field still .outcome)" = "0 verified" ]
+run rebuilt publish "$work/rebuilt5.json"
+check "another image of the same measurement, published on its own" [ "$rc $(ids "$uuid")" = "0 [\"$(bound "$work/rebuilt5.json")\"]" ]
+then="$(ids "$uuid") $(writes)"
+for_id "$work/new.json" $p5 > "$work/new5.json"
+run sameteem verify "$work/new5.json"
+other_version "the same measurement with another image" sameteem "$work/rebuilt5.json" "$work/new5.json" "$then"
+for_id "$work/r2.json" $p6 > "$work/r2p6.json"
+run rollback publish "$work/r2p6.json"
+run rolledback verify "$work/r2p6.json"
+check "back to the older version, with a publication of its own: proven" [ "$rc $(field rolledback .outcome) $(ids "$uuid")" = "0 verified [\"$(bound "$work/r2p6.json")\"]" ]
+# An entry that holds the id alone says no version: the record's word would be all there is for it.
+jq --arg p $p6 '(.TrustServiceProvider.TSPInformation.TSPCertificationList.TSPCertification[] | select(.Type == "publication") | .Value) = $p' \
+  "$work/out-rollback/last/request.json" > "$work/idalone.json"
+curl -sS -o /dev/null -X PATCH -H 'Authorization: Bearer enrolltf-token' -H 'Content-Type: application/json' --data-binary @"$work/idalone.json" "$TSPA_URL/tspa/v1/$fw/trust-list/tsp/$uuid"
+run idalone verify "$work/r2p6.json"
+check "an entry with the id alone does not count" [ "$rc $(field idalone .outcome) $(ids "$uuid")" = "1 not-published-for-this-deployment [\"$p6\"]" ]
+run bindagain publish "$work/r2p6.json"
+check "published again, it says its version" [ "$rc $(ids "$uuid")" = "0 [\"$(bound "$work/r2p6.json")\"]" ]
+run backagain prune "$work/r2.json"
+check "back to r2 alone, again" [ "$rc $(teems "$uuid") $(digests "$uuid" | jq length)" = "0 [\"$v2\"] 1" ]
 
 echo "## a list that needs repair, and a broken TSPA"
 curl -sS -o /dev/null -X POST --data-binary "$(jq -cn --arg f "$rc_fw" --arg u "$uuid" '{framework:$f, uuid:$u}')" "$base/__fake/duplicate"
