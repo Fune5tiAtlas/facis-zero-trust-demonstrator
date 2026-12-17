@@ -15,10 +15,11 @@
 #               guard's sidecar forwarded it) and the guard's own, both named by the guard's first
 #               MESH-SVID-EXPIRED refusal. Pass: every request before it served, every one from it on
 #               refused with none of the resource's data, the first refusal within 30 s of it
-#   5 reconnect the Participant's connections to the guard reset (a TCP-reset rule in the guard pod's
-#               network namespace, set from the kind node, for one request), so its proxy sets up a
-#               new connection, a full handshake or a resumed TLS session; the next five requests
-#               refused, none with the resource's data
+#   5 reconnect inside step 4, 8 s after the earlier SVID the proxies hold expires: the Participant's
+#               connections to the guard reset (a TCP-reset rule in the guard pod's network namespace,
+#               set from the kind node, for one request), so its proxy sets up a new connection, a full
+#               handshake or a resumed TLS session; the next five requests refused, none with the
+#               resource's data
 #   6 recovery  SPIRE restored; the same caller served again; the alerts resolved
 # The resource's record of every request (delivered or not) and the guard's decisions are kept.
 # Kind only; Bash 4 or later; SPIRE restored on every exit.
@@ -172,12 +173,33 @@ for name in SpireServerDown SpireAgentDown; do
   else pass "3 $name firing $t s after SPIRE stopped"; fi
 done
 
-say "== 4 expiry"
+say "== 4 expiry (5 reconnect inside it)"
 # The deadline is a minute past the latest SVID either proxy holds; which credential lapses first, and
 # when, is read afterwards from the guard's first refusal, whose event names the caller's certificate's
 # NotAfter as the sidecar forwarded it and the guard's own.
 latest=$(( e_pmax > e_g ? e_pmax : e_g )); deadline=$(( latest + 60 ))
-while [ "$(date +%s)" -lt "$deadline" ]; do ask expiry; sleep 2; done
+est=$(( e_p < e_g ? e_p : e_g )); reset_done=0
+gpod=$(pod_of ztd-guard); ppod_ip=$(k -n "$NS" get pod "$(pod_of ztd-participant)" -o jsonpath='{.status.podIP}')
+pid=$(docker exec "$NODE" sh -c "crictl inspectp --output go-template --template '{{.info.pid}}' \$(crictl pods --name $gpod -q --state ready | head -1)" 2>>"$log")
+conns() { docker exec "$NODE" nsenter -t "$pid" -n ss -tnH state established 2>>"$log" | awk -v ip="$ppod_ip" '$3 ~ /:15006$/ && index($4, ip ":") == 1 {print $4}' | sort | tr '\n' ' '; }
+rule=(INPUT -s "$ppod_ip" -p tcp --dport 15006 -j REJECT --reject-with tcp-reset)
+while [ "$(date +%s)" -lt "$deadline" ]; do
+  ask expiry; sleep 2
+  if [ "$reset_done" = 0 ] && [ "$(date +%s)" -ge $(( est + 8 )) ]; then
+    # 5 reconnect: the Participant's connections to the guard's sidecar reset (a TCP-reset rule in the
+    # guard pod's network namespace for one request), so its proxy must set up a new connection, a
+    # full handshake with its expired certificate or a resumed TLS session; five requests follow.
+    reset_done=1; c_before=$(conns)
+    docker exec "$NODE" nsenter -t "$pid" -n iptables -I "${rule[@]}" >>"$log" 2>&1 || fail "5 the reset rule could not be set"
+    ask reset
+    docker exec "$NODE" nsenter -t "$pid" -n iptables -D "${rule[@]}" >>"$log" 2>&1 || fail "5 the reset rule could not be removed"
+    say "5 at $(utc), 8 s after the earlier SVID the proxies hold expired: the Participant's connections to the guard's sidecar ${c_before:-none}; one request met the reset ($ASK)"
+    r5=0
+    for _ in 1 2 3 4 5; do ask reconnect; [ "$ASK" = refused ] || r5=$((r5 + 1)); sleep 1; done
+    say "5 established after the reset: $(conns)(a port not listed before is a new connection)"
+    if [ "$r5" = 0 ]; then pass "5 after the reset, 5 requests refused, none with the resource's data"; else fail "5 $r5 of 5 requests after the reset not refused"; fi
+  fi
+done
 k -n "$NS" logs deploy/ztd-guard -c guard --since=30m 2>>"$log" \
   | jq -c --arg t "$(iso "$t0")" 'select(.kind == "decision" and .ts >= $t) | {ts, state: .payload.state, reason_code: .payload.reason_code, detail: .payload.detail}' >"$work/decisions.jsonl" 2>>"$log"
 python3 - "$attempts" "$work/decisions.jsonl" >"$work/expiry.txt" <<'EXPIRY'
@@ -218,25 +240,6 @@ else
   else fail "4 first refusal after the expiry: $lat s"; fi
 fi
 
-say "== 5 reconnect"
-# The Participant's connections to the guard are reset: while a rule in the guard pod's network
-# namespace answers its packets to the sidecar's inbound port with a TCP reset, one request is sent
-# (it meets the reset), then the rule is removed. The Participant's proxy must set up a new connection
-# for the next requests: a full handshake with its expired certificate, or a resumed TLS session.
-gpod=$(pod_of ztd-guard); ppod_ip=$(k -n "$NS" get pod "$(pod_of ztd-participant)" -o jsonpath='{.status.podIP}')
-pid=$(docker exec "$NODE" sh -c "crictl inspectp --output go-template --template '{{.info.pid}}' \$(crictl pods --name $gpod -q --state ready | head -1)" 2>>"$log")
-conns() { docker exec "$NODE" nsenter -t "$pid" -n ss -tnH state established 2>>"$log" | awk -v ip="$ppod_ip" '$3 ~ /:15006$/ && index($4, ip ":") == 1 {print $4}' | sort | tr '\n' ' '; }
-c_before=$(conns)
-rule=(INPUT -s "$ppod_ip" -p tcp --dport 15006 -j REJECT --reject-with tcp-reset)
-docker exec "$NODE" nsenter -t "$pid" -n iptables -I "${rule[@]}" >>"$log" 2>&1 || fail "5 the reset rule could not be set"
-ask reset
-docker exec "$NODE" nsenter -t "$pid" -n iptables -D "${rule[@]}" >>"$log" 2>&1 || fail "5 the reset rule could not be removed"
-say "the Participant's connections to the guard's sidecar before the reset: ${c_before:-none}; one request met the reset ($ASK)"
-r5=0
-for _ in 1 2 3 4 5; do ask reconnect; [ "$ASK" = refused ] || r5=$((r5 + 1)); sleep 2; done
-say "established after the reset: $(conns) (a port not listed before is a new connection)"
-if [ "$r5" = 0 ]; then pass "5 after the reset, 5 requests refused, none with the resource's data"; else fail "5 $r5 of 5 requests after the reset not refused"; fi
-
 say "== 6 recovery"
 t6=$(date +%s); restore || { fail "6 SPIRE not back"; exit 1; }
 say "SPIRE restore started $(clock "$t6") UTC, ready $(utc)"
@@ -253,7 +256,7 @@ k -n "$NS" logs deploy/ztd-guard -c guard --since=2h 2>>"$log" \
   | jq -c --arg t "$(iso "$((t0 - HEALTHY_S - 60))")" 'select(.kind == "decision" and .ts >= $t) | {ts, state: .payload.state, reason_code: .payload.reason_code, detail: .payload.detail, rule: .payload.rule_id, caller: .payload.caller_spiffe_id, correlation_id}' \
   >"$out/guard-decisions.jsonl" 2>>"$log" || true
 k -n "$NS" logs deploy/ztd-protected-resource -c ztd-protected-resource --since=2h 2>>"$log" | grep -F '"fresh-' >"$out/resource-log.jsonl" || true
-python3 - "$attempts" "$out/resource-log.jsonl" "$out/guard-decisions.jsonl" "$first" >"$out/requests.tsv" <<'PY'
+python3 - "$attempts" "$out/resource-log.jsonl" "$out/guard-decisions.jsonl" "${expiry:-0}" >"$out/requests.tsv" <<'PY'
 import json, sys, datetime
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
 res = {}
@@ -270,7 +273,7 @@ for l in open(sys.argv[3]):
 first = float(sys.argv[4])
 print("utc\tseconds_from_first_expiry\tphase\trequest_id\thttp\tverdict\treason\tresource_records\tguard_decision")
 for r in rows:
-    near = sorted([(t, d) for t, d in dec if r["epoch"] - 0.5 <= t <= r["epoch"] + 20], key=lambda x: x[0])
+    near = sorted([(t, d) for t, d in dec if r["epoch"] - 0.2 <= t <= r["epoch"] + 1.5], key=lambda x: x[0])
     near = [d for _, d in near]
     g = near[0] if near else None
     gtxt = f'{g["state"]} {g.get("reason_code") or ""} {g.get("detail") or ""}'.strip() if g else "none"
@@ -284,8 +287,10 @@ sys.exit(1 if any(r["verdict"] == "refused" and r["resource_records"] != "0" for
 PY
 python3 - "$out/requests.tsv" <<'PY' | tee -a "$timeline"
 import csv, sys
-rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t") if r["phase"] in ("expiry", "reconnect") and r["verdict"] == "refused"]
+rows = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t") if r["phase"] in ("expiry", "reset", "reconnect") and r["verdict"] == "refused"]
 by = {}
 for r in rows: by[r["guard_decision"]] = by.get(r["guard_decision"], 0) + 1
-print("NOTE  refusals after the expiry by the guard's decision: " + "; ".join(f"{k}: {v}" for k, v in sorted(by.items())))
+print("NOTE  refusals after the expiry, by the guard's decision (none: the request did not reach the guard): " + "; ".join(f"{k.split(' caller_not_after')[0]}: {v}" for k, v in sorted(by.items())))
+rc = [r for r in csv.DictReader(open(sys.argv[1]), delimiter="\t") if r["phase"] == "reconnect"]
+print("NOTE  the five requests after the reset, by the guard's decision: " + ", ".join(r["guard_decision"].split(" caller_not_after")[0] for r in rc))
 PY
