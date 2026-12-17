@@ -25,8 +25,10 @@ function githubRequest(token, api = 'https://api.github.com') {
 // change request. It counts when at least one approves the head commit, nobody's latest decision
 // requests changes, and, for a merged PR, the approval was given before the merge.
 function approved(pr, reviews) {
+  if (reviews.length >= 100) return false;   // ponytail: one page; fail closed rather than miss a later decision
   const latest = new Map();
   for (const r of reviews) {
+    if (pr.merged_at && !(r.submitted_at && r.submitted_at <= pr.merged_at)) continue;   // the decision at merge time
     if (!['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state) || !r.user?.login || r.user.login === pr.user.login) continue;
     latest.set(r.user.login, r);   // GitHub lists reviews oldest first
   }
