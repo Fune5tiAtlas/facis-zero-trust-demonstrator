@@ -102,6 +102,7 @@ bridge (every zone read again; the bridge drops what it holds by run_id and seq)
 | `forwarder.runAsUser` | the entry's user (10001): its files are owner-only |
 | `forwarder.zones` | per zone of the entry, the approved sources, `source` or `source@namespace` |
 | `forwarder.maxLineBytes` | the longest record line read; a longer one is skipped and counted |
+| `forwarder.logEvents` | off by default; on, the forwarder logs the run, seq, source and correlation id of each event the bridge took (no payload), a per-event receipt for evidence runs |
 
 `trustDomain`, `ui`, `producers`, `podAnnotations` and `networkPolicy` are not used in this exposure.
 

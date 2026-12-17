@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -417,5 +418,39 @@ func TestALineLongerThanTheLimitIsSkippedAndCounted(t *testing.T) {
 	want(t, r.seqs("run-a"), 1)
 	if c := f.Counts(); c.Skipped != 1 {
 		t.Fatalf("counters %+v", c)
+	}
+}
+
+// TestLogEventsNamesEachEventTheBridgeTook: with LogEvents the forwarder records the run, seq, source
+// and correlation id of every event of a request the bridge took whole, and nothing of refused ones.
+func TestLogEventsNamesEachEventTheBridgeTook(t *testing.T) {
+	r := newRig(t)
+	a := events("guard-a", "run-a", 2)
+	r.append("zone-a.jsonl", record("zone-a", "ztd-data", a[0], a[1], events("connector-a", "unapproved", 1)[0]))
+	var out bytes.Buffer
+	f := r.forwarder()
+	f.Log, f.LogEvents = slog.New(slog.NewJSONHandler(&out, nil)), true
+	r.cycle(f)
+	var got []string
+	for _, l := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var e struct {
+			Msg   string `json:"msg"`
+			RunID string `json:"run_id"`
+			Seq   int    `json:"seq"`
+		}
+		if json.Unmarshal([]byte(l), &e) == nil && e.Msg == "event forwarded" {
+			got = append(got, fmt.Sprintf("%s/%d", e.RunID, e.Seq))
+		}
+	}
+	if strings.Join(got, " ") != "run-a/0 run-a/1" {
+		t.Fatalf("event lines %v\n%s", got, out.String())
+	}
+	f2 := r.forwarder()
+	out.Reset()
+	f2.Log = slog.New(slog.NewJSONHandler(&out, nil))
+	r.append("zone-a.jsonl", record("zone-a", "ztd-data", events("guard-a", "run-b", 1)[0]))
+	r.cycle(f2)
+	if strings.Contains(out.String(), "event forwarded") {
+		t.Fatal("event lines without LogEvents")
 	}
 }

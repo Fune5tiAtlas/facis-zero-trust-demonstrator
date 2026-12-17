@@ -238,6 +238,7 @@ type Forwarder struct {
 	BatchBytes int           // bytes of events posted at most in one request
 	Backoff    time.Duration // first retry delay, doubled up to MaxBackoff
 	MaxBackoff time.Duration
+	LogEvents  bool // log the run, seq, source and correlation id of each event of a request the bridge took whole
 
 	mu    sync.Mutex
 	cp    Checkpoint
@@ -585,6 +586,21 @@ func (f *Forwarder) post(ctx context.Context, events [][]byte) error {
 	return nil
 }
 
+// logEvents records which events a request carried, by their identifiers only (no payload).
+func (f *Forwarder) logEvents(events [][]byte) {
+	for _, e := range events {
+		var id struct {
+			RunID         string `json:"run_id"`
+			Seq           uint64 `json:"seq"`
+			Source        string `json:"source"`
+			CorrelationID string `json:"correlation_id"`
+		}
+		if json.Unmarshal(e, &id) == nil {
+			f.Log.Info("event forwarded", "run_id", id.RunID, "seq", id.Seq, "source", id.Source, "correlation_id", id.CorrelationID)
+		}
+	}
+}
+
 // postOnce sends one request. A bridge that restarted since the cycle began holds none of the
 // earlier events: errReplay, and every zone is read again. The request just taken reached the new
 // bridge first, so its runs keep their events from there on (the bridge drops a lower seq as a
@@ -604,6 +620,9 @@ func (f *Forwarder) postOnce(ctx context.Context, events [][]byte) error {
 			f.count.Rejected += taken.Refused + taken.Oversized
 			f.mu.Unlock()
 			f.Log.Info("events forwarded", "posted", len(events), "accepted", taken.Accepted)
+			if f.LogEvents && taken.Refused+taken.Oversized == 0 {
+				f.logEvents(events)
+			}
 			return nil
 		}
 		f.mu.Lock()

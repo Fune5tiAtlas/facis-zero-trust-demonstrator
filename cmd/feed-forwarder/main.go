@@ -33,6 +33,7 @@ func main() {
 	interval := flag.Duration("interval", time.Second, "time between two reads of the files")
 	maxLine := flag.Int("max-line-bytes", 32<<20, "longest record line read; a longer one is skipped and counted")
 	batch := flag.Int("batch-bytes", 1<<20, "bytes of events posted at most in one request (the bridge takes 8 MiB)")
+	logEvents := flag.Bool("log-events", false, "log the identifiers of each event the bridge took (run, seq, source, correlation id)")
 	probe := flag.String("probe", "", "only check that this URL answers 200, and exit")
 	flag.Parse()
 	client := &http.Client{Timeout: 10 * time.Second}
@@ -49,7 +50,7 @@ func main() {
 		os.Exit(2)
 	}
 	f := &feedforward.Forwarder{Dir: *dir, Approvals: a.a, Bridge: *bridge, Checkpoint: *checkpoint, Client: client,
-		Log: log, MaxLine: *maxLine, BatchBytes: *batch, Backoff: time.Second, MaxBackoff: 30 * time.Second}
+		Log: log, MaxLine: *maxLine, BatchBytes: *batch, Backoff: time.Second, MaxBackoff: 30 * time.Second, LogEvents: *logEvents}
 	if err := f.Load(); err != nil {
 		log.Error("feed forwarder", "reason", err.Error())
 		os.Exit(1)

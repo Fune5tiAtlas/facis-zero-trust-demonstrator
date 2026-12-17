@@ -178,8 +178,11 @@ jq -n --arg p "$participant_run" --arg g "$guard_run" --arg pol "$policy_run" --
   '{participant_run_id: $p, guard_run_id: $g, policy_run_id: $pol, approved_for_zone_b: ($s | split(","))}' > "$EVID/runs.json"
 
 step "The feed bridge (tls-proxy) and its forwarder"
-# The digest verify.sh pushed (as verify.sh reads it).
-bridge_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$HOST_REG/feed-bridge:verify" | sed 's/.*@//')
+# The bridge and forwarder image from the working tree (the forwarder's --log-events is this branch's).
+docker build -q -f deployment/docker/feed-bridge/Dockerfile -t "$HOST_REG/feed-bridge:zt74" . >/dev/null || die "feed-bridge image"
+docker push -q "$HOST_REG/feed-bridge:zt74" >/dev/null || die "feed-bridge push"
+bridge_digest=$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$HOST_REG/feed-bridge:zt74" | grep "^$HOST_REG/" | sed 's/.*@//')
+echo "feed-bridge: $REG/feed-bridge@$bridge_digest" >> "$EVID/run.txt"
 [ -n "$bridge_digest" ] || die "feed-bridge digest"
 cat > "$EVID/bridge-values.yaml" <<EOF
 exposure: tls-proxy
@@ -188,6 +191,7 @@ tlsProxy:
   image: {repository: docker.io/envoyproxy/envoy, digest: "${ENVOY_IMAGE##*@}"}
   readers: [{namespace: $app, podLabels: {app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}}]
 forwarder:
+  logEvents: true
   zones:
     zone-b: [${sources//,/, }]
 EOF
@@ -434,8 +438,11 @@ echo "refused $(ask refused "$refused_id") $refused_id" >> "$EVID/requests.txt"
 k -n $m3 scale deploy/ztd-policy-evaluator --replicas=1 >/dev/null
 hops "$EVID/hops-after.jsonl"
 jq --arg s "$served_id" --arg r "$refused_id" '. + {served_id: $s, refused_id: $r}' "$EVID/runs.json" > "$EVID/runs.tmp" && mv "$EVID/runs.tmp" "$EVID/runs.json"
-forwarded() { k -n $obs logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null > "$EVID/forwarder.log"; k -n $obs exec entry-reader -- cat /var/lib/ztd-logs/zone-b.jsonl 2>/dev/null | grep -q "$refused_id"; }
-until_true 60 forwarded || echo "the refused request is not in the entry's file yet" >> "$EVID/timeline.txt"
+in_entry() { k -n $obs exec entry-reader -- grep -q "$refused_id" /var/lib/ztd-logs/zone-b.jsonl 2>/dev/null; }
+# (the log is read whole first: an early grep -q match under pipefail would fail the pipe)
+forwarded() { local l; l=$(k -n $obs logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null) || return 1; grep -F '"msg":"event forwarded"' <<<"$l" | grep -F "$refused_id" >/dev/null; }
+until_true 60 in_entry || echo "the refused request is not in the entry's file yet" >> "$EVID/timeline.txt"
+until_true 60 forwarded || echo "the forwarder has not logged the refused request yet" >> "$EVID/timeline.txt"
 sleep 10
 
 step "The browser: PKCE login as operator and observer, the Security feed"

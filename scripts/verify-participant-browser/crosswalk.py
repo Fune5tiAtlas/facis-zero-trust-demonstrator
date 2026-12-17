@@ -39,10 +39,15 @@ def check(ok, text):
     print(("PASS  " if ok else "FAIL  ") + text)
 
 producer = [e for e in jsonl(path("producer.jsonl")) if e.get("run_id") == run]
-bridge = {e["seq"]: e for e in jsonl(path("bridge-events.jsonl")) if e.get("run_id") == run}
+bridge_raw = [e for e in jsonl(path("bridge-events.jsonl")) if e.get("run_id") == run]
+bridge = {e["seq"]: e for e in bridge_raw}
+# The forwarder's per-event receipts (--log-events): run, seq, source, correlation id.
+receipts = [l for l in jsonl(path("forwarder.log")) if l.get("msg") == "event forwarded" and l.get("run_id") == run]
+def receipted(e):
+    return any(r.get("seq") == e["seq"] and r.get("source") == e["source"] and r.get("correlation_id") == e.get("correlation_id") for r in receipts)
 
 # The entry's file: each record line's end offset, for the events of this run in it.
-entry, raw = {}, open(entry_file, "rb").read() if os.path.exists(entry_file) else b""
+entry_raw, entry, raw = [], {}, open(entry_file, "rb").read() if os.path.exists(entry_file) else b""
 first_line = raw[: raw.find(b"\n") + 1] if b"\n" in raw else b""
 offset = 0
 for line in raw.splitlines(keepends=True):
@@ -61,6 +66,7 @@ for line in raw.splitlines(keepends=True):
                 except ValueError:
                     ev = None
                 if ev and ev.get("run_id") == run:
+                    entry_raw.append(ev)
                     entry[ev["seq"]] = (ev, attrs, offset, hashlib.sha256(line).hexdigest())
 
 cp = (load(path("forwarder-checkpoint.json"), {}) or {}).get("zones", {}).get("zone-b", {})
@@ -79,7 +85,7 @@ def row(e):
             p["state"], p.get("reason_code", ""), e.get("correlation_id", "")]
 
 cols = ["seq", "producer_ts", "phase", "state", "reason_code", "correlation_id", "entry_record_end_offset", "entry_stamp",
-        "entry_zone", "entry_namespace", "forwarder_checkpoint_past_it", "in_bridge", "browser_operator", "browser_observer"]
+        "entry_zone", "entry_namespace", "forwarder_checkpoint_past_it", "forwarder_logged", "in_bridge", "browser_operator", "browser_observer"]
 with open(path("event-ID-crosswalk.tsv"), "w") as tsv, open(path("producer-forwarder.jsonl"), "w") as pf:
     tsv.write("\t".join(cols) + "\n")
     for e in producer:
@@ -88,7 +94,8 @@ with open(path("event-ID-crosswalk.tsv"), "w") as tsv, open(path("producer-forwa
         want = row(e)
         r = [s, e["ts"], p.get("detail", ""), p["state"], p.get("reason_code", ""), e.get("correlation_id", ""),
              end if ev == e else "absent", attrs.get("ztd.source", ""), attrs.get("zone", ""), attrs.get("k8s.namespace.name", ""),
-             "yes" if end is not None and cp.get("offset", -1) >= end else "no", "yes" if bridge.get(s) == e else "no"]
+             "yes" if end is not None and cp.get("offset", -1) >= end else "no", "yes" if receipted(e) else "no",
+             "yes" if bridge.get(s) == e else "no"]
         r += ["yes" if want in browser[role] else "no" for role in ("operator", "observer")]
         tsv.write("\t".join(str(c) for c in r) + "\n")
         pf.write(json.dumps({"producer": e, "entry_resource": attrs or None, "entry_record_end_offset": end,
@@ -114,7 +121,9 @@ def delta(src, dst, code):
                    and h.get("destination", "").endswith("/sa/" + dst) and h.get("security") == "mutual_tls" and h.get("response_code") == code)
     return total("hops-after.jsonl") - total("hops-before.jsonl")
 d = {(dst, c): delta("ztd-participant", dst, c) for dst in ("ztd-connector", "ztd-guard") for c in ("200", "503")}
-check(d[("ztd-connector", "200")] >= 1 and d[("ztd-guard", "200")] == 1 and d[("ztd-guard", "503")] == 1,
+scraped = all(any(h.get("destination", "").endswith("/sa/" + dst) for h in jsonl(path(f)))
+              for f in ("hops-before.jsonl", "hops-after.jsonl") for dst in ("ztd-connector", "ztd-guard"))
+check(scraped and d[("ztd-connector", "200")] >= 1 and d[("ztd-guard", "200")] == 1 and d[("ztd-guard", "503")] == 1,
       f"during this run the Connector and the guard served the Participant's identity over mutual_tls: connector 200 x{d[('ztd-connector', '200')]}, guard 200 x{d[('ztd-guard', '200')]}, guard 503 x{d[('ztd-guard', '503')]}")
 
 # The route: producer, entry file, forwarder, bridge.
@@ -126,6 +135,10 @@ check(len(entry) == len(producer) and all(entry.get(e["seq"], (None,))[0] == e f
 check(bool(cp) and inode is not None and cp.get("inode") == inode and cp.get("first") == hashlib.sha256(first_line).hexdigest()
       and all(cp.get("offset", -1) >= end for _, _, end, _ in entry.values()),
       f"the forwarder's checkpoint names that file (inode {inode}) and stands at offset {cp.get('offset')}, past every record line of the run")
+check(bool(producer) and all(receipted(e) for e in producer) and {r.get("seq") for r in receipts} <= {e["seq"] for e in producer},
+      f"the forwarder logged each of them as taken by the bridge (run, seq, source, correlation id; {len(receipts)} receipts)")
+check(len(entry_raw) == len({e["seq"] for e in entry_raw}) and len(bridge_raw) == len({e["seq"] for e in bridge_raw}),
+      "no sequence of the run appears twice in the entry's file or at the bridge")
 check(all(bridge.get(e["seq"]) == e for e in producer) and len(bridge) == len(producer),
       "the bridge, read by the ORCE pod with its CA, holds each event with the producer's fields")
 
@@ -141,8 +154,9 @@ for name, pred in (("registration registered", lambda e: e["payload"].get("detai
                    ("request success", lambda e: e["payload"].get("detail") == "request" and e["payload"]["state"] == "success" and e.get("correlation_id") == served),
                    ("request unavailable", lambda e: e["payload"].get("detail") == "request" and e["payload"]["state"] == "unavailable" and e.get("correlation_id") == refused)):
     seqs = [e["seq"] for e in producer if pred(e)]
-    check(len(seqs) == 1, f"{name}: one event (seq {seqs})")
-check(not any(e.get("correlation_id") == refused and e["payload"]["state"] == "success" for e in producer + list(bridge.values()))
+    shown_in = [role for role in ("operator", "observer") if all(row(e) in browser[role] for e in producer if pred(e))]
+    check(len(seqs) == 1 and shown_in == ["operator", "observer"], f"{name}: one event (seq {seqs}), shown in both browsers")
+check(not any(e.get("correlation_id") == refused and e["payload"]["state"] == "success" for e in producer + entry_raw + bridge_raw)
       and not any(r[6] == refused and r[4] == "success" for rows in browser.values() for r in rows),
-      f"no success event under the refused request {refused} at the producer, the bridge or the browser")
+      f"no success event under the refused request {refused} at the producer, the entry's file, the bridge or the browser")
 sys.exit(fails)
