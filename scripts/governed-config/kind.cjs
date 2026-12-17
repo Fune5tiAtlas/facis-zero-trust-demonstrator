@@ -43,7 +43,8 @@ module.exports = {
     return res.ok && res.headers.get('docker-content-digest') === m[2];
   },
   async receipts(id) {
-    const cm = JSON.parse(kubectl('-n', RECEIPTS.ns, 'get', 'configmap', RECEIPTS.name, '-o', 'json'));
+    let cm;   // no receipt store yet: nothing was published (status stays merged, never published)
+    try { cm = JSON.parse(kubectl('-n', RECEIPTS.ns, 'get', 'configmap', RECEIPTS.name, '-o', 'json')); } catch { return undefined; }
     return cm.data?.[id] ? JSON.parse(cm.data[id]) : undefined;
   },
   writeReceipt(receipt) {
