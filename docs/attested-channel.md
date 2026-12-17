@@ -296,9 +296,12 @@ attested ingress each recorded the channel as established after mutual attestati
 with the same channel binding, naming the other zone's gateway and the TRAIN entry that vouched for
 it. Refusals, of a broken signature and of a relayed report, are shown by the wire tests and are not
 induced on the zones. The report commits to the TLS exporter rather than carrying it, as the
-[specification changes](specifications.md) declare. The row stays pending until the attested channel
-runs on the zones and such a record is committed; its steps in `internal/bdd` are bound once the row
-is marked implemented, and they refuse a record marked as a fixture.
+[specification changes](specifications.md) declare. A record of the channel on the zones is
+committed, [the A → B channel on 15 and 16 December 2026](evidences/attested-channel-zones-a-to-b-2026-12-16/README.md):
+it is of that direction only and states its own limits, among them that the version of
+`zone-record.sh` that was used is not recorded. The row stays pending for the declared
+departure on the trust root, in the paragraph above. Its steps in `internal/bdd` are bound once the
+row is marked implemented, and they refuse a record marked as a fixture.
 
 ### The verification result on the wire
 
@@ -336,8 +339,11 @@ failed verification of the peer:
 In each case the peer sees the connection close without application data.
 
 These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
-ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 stays pending until the attested channel runs on the
-zones, and is then decided as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
+ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 stays pending for the reason
+[the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) gives, with the A → B
+channel on the zones on 15 and 16 December 2026 in
+[its own record](evidences/attested-channel-zones-a-to-b-2026-12-16/README.md), and is decided as that
+section says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md)).
 

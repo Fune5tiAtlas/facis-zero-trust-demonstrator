@@ -390,8 +390,11 @@ check $? "allow-list-refuses: through the channel, a counter-connector the trust
 # under its CA: the reads both entries make answer 200; a write and the TSPA's API paths answer 404.
 pub_host=${PUBLIC_ENTRY#https://}; pub_host=${pub_host%%:*}; pub_port=${PUBLIC_ENTRY##*:}
 api="$PUBLIC_ENTRY/tspa-service/tspa/v1/$FRAMEWORK"
+# outside_curl ARGS...: curl from outside the clusters, a container on kind's network with the public entry's CA
+# at /ca.crt: the nodes' addresses are reached there as from a Linux host (Docker Desktop's host does not reach them).
+outside_curl() { docker run --rm --network kind -v "$PUBLIC_CA:/ca.crt:ro" "$CURL_IMAGE" "$@"; }
 pub() { # METHOD URL: the status
-  curl -s -m 10 -o /dev/null -w '%{http_code}' --cacert "$PUBLIC_CA" --resolve "$pub_host:$pub_port:$PUBLIC_ADDRESS" -X "$1" "$2" 2>/dev/null || true
+  outside_curl -s -m 10 -o /dev/null -w '%{http_code}' --cacert /ca.crt --resolve "$pub_host:$pub_port:$PUBLIC_ADDRESS" -X "$1" "$2" 2>/dev/null || true
 }
 pub_seen=""
 for r in "GET $api/vc/trust-list 200" "GET $api/trust-list 200" "GET $PUBLIC_ENTRY/.well-known/did.json 200" \
@@ -805,7 +808,7 @@ EOF
     via_tunnel=$(ep --proxy http://ztd-connector-gateway:8081 "https://$auth/.well-known/did.json?lane=$nc_")
   fi
   host_rc=0
-  host_out=$(curl -s -m 20 -o /dev/null -w 'status=%{http_code}' --cacert "$PUBLIC_CA" --resolve "$pub_name:$pub_port:$PUBLIC_ADDRESS" \
+  host_out=$(outside_curl -s -m 20 -o /dev/null -w 'status=%{http_code}' --cacert /ca.crt --resolve "$pub_name:$pub_port:$PUBLIC_ADDRESS" \
     "https://$auth/.well-known/did.json?lane=$nh" 2>/dev/null) || host_rc=$?
   sleep 12   # the stand-in's access log is flushed on an interval
   lane_reads=$(standin_records "$tl")
