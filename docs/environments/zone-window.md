@@ -1074,7 +1074,10 @@ KUBE_CONTEXT=zerotrust-a ATTESTATION_CA=<the metadata CA> scripts/install-zone/i
 ```
 
 The record and the two TRAIN variables are required at every install of the gateway: it goes ahead only
-once the list is proven to hold the measurement of what it is about to run (osc.md, the same section).
+once the list is proven to hold the measurement of what it is about to run, by a publication no earlier install
+used (osc.md, the same section). Each of the installs above therefore needs its zone's record committed with a
+new `publication` and published by the writer before it: two for zone B (S2, S10) and two for zone A (S3 and
+the upgrade after it), and one more for any install repeated after it failed.
 
 **The fallback, a window-only copy of the zone file**, only if the run with the install-time values
 file fails ([osc.md](osc.md#the-attested-channel-between-the-zones), "How the values given at install

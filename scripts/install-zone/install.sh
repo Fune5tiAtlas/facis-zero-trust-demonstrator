@@ -227,7 +227,8 @@
 #                       built from this repository's cmd/attestation-provision, which needs go)
 #   LIFECYCLE_PUBLISH_RECORD, LIFECYCLE_VERIFY_RECORD  the attested gateway's measurement record, one of
 #                       the two for every install of ztd-atls-gateway (scripts/lifecycle.sh, ZT-35):
-#                       this run publishes it into TRAIN, or proves that the framework's writer has;
+#                       this run publishes it into TRAIN, or proves that the framework's writer has,
+#                       with a publication no earlier install used; no other release gets the record;
 #                       with the publisher's variables (scripts/train-publish/publish.sh)
 # These paths, and ZONE_VALUES_EXTRA, are taken from the directory the installer is called from.
 #

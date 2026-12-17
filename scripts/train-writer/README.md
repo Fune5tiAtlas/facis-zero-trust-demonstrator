@@ -58,6 +58,11 @@ reading the entry back:
 | the rollout converged: `gateway.previous.json` deleted | `gateway.json` | the current value alone (`publish.sh prune`) |
 | both deleted: the component no longer runs in the zone | none | removed (`publish.sh remove`, the entry named by the record of the parent commit) |
 
+A current record that names its `publication` is published again whenever the entry does not hold that id, also
+with the same value and digest: that commit is the publication one deployment is held to
+([one publication, one deployment](../../docs/train-publish.md#one-publication-one-deployment)). The previous
+record's id stays out of the entry, and a record without one leaves the entry's as it is.
+
 So `.previous.json` is deleted **only once the rollout of the new digest has converged**. A
 `.previous.json` without a current file, a record the contract refuses, or one whose path disagrees
 with its zone or component is a refusal (`record-refused`) that blocks like any other; a component

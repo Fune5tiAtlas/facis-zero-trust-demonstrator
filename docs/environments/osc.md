@@ -595,6 +595,12 @@ publishes nothing: it proves, with no token, that the list already holds the mea
 the configuration it is about to run. A new image or configuration therefore goes in this order: the
 record is committed, the writer publishes it, and only then does the install go ahead.
 
+Each install and each upgrade needs a record of its own, with a new `publication`, also when the image and the
+configuration are the same ([one publication, one deployment](../train-publish.md#one-publication-one-deployment)):
+`attestation-provision record` writes one, and it is committed and published as above. The records committed here
+today carry none, so the install above is refused with them until each is written again; before that, the writer's
+image has to be one whose publisher knows the field, since an earlier one refuses such a record.
+
 The fallback, only if the run with the install-time values file fails, is a copy of the zone's
 committed file made for the window and kept outside the repository (never under
 `deployment/helm/ztd/zones/`, whose files CI renders, all but the example), which sets

@@ -238,7 +238,7 @@ run blind publish "$work/r2.json"
 check "the same write with a record that names no publication passes: the id is what tells the two apart" [ "$rc $(field blind .outcome)" = "0 published" ]
 drop_writes false
 run next publish "$work/r3p3.json"
-check "the next publication takes the place of the one before, the measurements in union" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ] 
+check "the next publication takes the place of the one before, the measurements in union" [ "$rc $(ids "$uuid")" = "0 [\"$p3\"]" ]
 run left verify "$work/r2p1.json"
 check "the publication before it is no longer in force: verify refuses it, its measurement still there" [ "$rc $(field left .outcome)" = "1 not-published-for-this-deployment" ]
 run pruned prune "$work/r3p3.json"

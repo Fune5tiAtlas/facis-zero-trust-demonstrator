@@ -292,7 +292,10 @@ ZONE_VALUES=<zone file> KUBE_CONTEXT=<context> ATTESTATION_MATERIAL="$PWD/materi
 
 The gateway goes ahead only with its measurement in TRAIN: the record is the one `attestation-provision
 record` writes for the zone, and `LIFECYCLE_PUBLISH_RECORD` in its place has the install publish it
-([TRAIN publication step](train-publish.md#the-gate-in-the-lifecycle-step)).
+([TRAIN publication step](train-publish.md#the-gate-in-the-lifecycle-step)). Each record carries a
+publication id of its own and serves one deployment
+([one publication, one deployment](train-publish.md#one-publication-one-deployment)): to run the command again after
+a deployment that went ahead or failed on it, write the record again, have it published, and give the new one.
 
 Zones A and B's committed zone files do not install the gateway (`atlsGateway.install: false`): there
 the command names `ztd-estserver ztd-cmcd` only ([OSC, B → A on the zones](environments/osc.md#b-a-on-the-zones),

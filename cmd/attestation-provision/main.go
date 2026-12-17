@@ -4,7 +4,7 @@
 //	attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]
 //	attestation-provision verify --zone FILE --dir DIR --ca FILE...
 //	attestation-provision check  --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]
-//	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA
+//	attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA [--publication UUID]
 //	attestation-provision rootfs --image-archive FILE --digest sha256:HEX
 //
 // render writes, under DIR: unsigned/manifest.json and unsigned/image-description.json, the
@@ -106,7 +106,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage: attestation-provision render --zone FILE --out DIR [--signed-at RFC3339]\n"+
 		"       attestation-provision verify --zone FILE --dir DIR --ca FILE...\n"+
 		"       attestation-provision check --zone FILE --cmcd ADDR --ca FILE... [--peer-cmcd ADDR]\n"+
-		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA\n"+
+		"       attestation-provision record --zone FILE --component NAME --image REF@sha256:HEX --identity STRING --commit SHA [--publication UUID]\n"+
 		"       attestation-provision rootfs --image-archive FILE --digest sha256:HEX   (Linux only)")
 	os.Exit(1)
 }
