@@ -1,7 +1,7 @@
-2026-12-17T16:10:01.227Z  operator: at the identity provider /realms/facis-ztd/protocol/openid-connect/auth (code_challenge_method=S256)
-2026-12-17T16:10:01.697Z  operator: logged in, header shows "demo-operator · ztd-operator"
-2026-12-17T16:10:03.886Z  operator: 7 events of participant-b-c2976e53b40ad77f571c897b shown; status "Connected"
-2026-12-17T16:10:06.387Z  operator: guard run guard-20261217T152113.493921680Z panels: guard-b denied Reason: POL-PDP-UNAVAILABLE Observed: 2026-12-17T16:06:51.935770961Z
-2026-12-17T16:10:06.723Z  observer: at the identity provider /realms/facis-ztd/protocol/openid-connect/auth (code_challenge_method=S256)
-2026-12-17T16:10:06.971Z  observer: logged in, header shows "demo-observer · ztd-observer"
-2026-12-17T16:10:07.140Z  observer: 7 events of participant-b-c2976e53b40ad77f571c897b shown; status "Connected"
+2026-12-17T16:21:18.079Z  operator: at the identity provider /realms/facis-ztd/protocol/openid-connect/auth (code_challenge_method=S256)
+2026-12-17T16:21:18.650Z  operator: logged in, header shows "demo-operator · ztd-operator"
+2026-12-17T16:21:20.838Z  operator: 7 events of participant-b-e463ccbf67752402cc5a2da1 shown; status "Connected"
+2026-12-17T16:21:23.349Z  operator: guard run guard-20261217T152113.493921680Z panels: guard-b denied Reason: POL-PDP-UNAVAILABLE Observed: 2026-12-17T16:21:03.9857998Z
+2026-12-17T16:21:23.737Z  observer: at the identity provider /realms/facis-ztd/protocol/openid-connect/auth (code_challenge_method=S256)
+2026-12-17T16:21:23.968Z  observer: logged in, header shows "demo-observer · ztd-observer"
+2026-12-17T16:21:24.121Z  observer: 7 events of participant-b-e463ccbf67752402cc5a2da1 shown; status "Connected"

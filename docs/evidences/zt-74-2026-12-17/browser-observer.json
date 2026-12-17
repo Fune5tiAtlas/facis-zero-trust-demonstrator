@@ -1,75 +1,75 @@
 {
  "role": "observer",
  "identity": "demo-observer · ztd-observer",
- "at": "2026-12-17T16:10:07.073Z",
- "shown_run": "participant-b-c2976e53b40ad77f571c897b",
+ "at": "2026-12-17T16:21:24.064Z",
+ "shown_run": "participant-b-e463ccbf67752402cc5a2da1",
  "status": "Connected",
  "panels": [
-  "participant-b unavailable\n\nReason: APP-TOKEN-RESOURCE-UNAVAILABLE\n\nObserved: 2026-12-17T16:06:51.939416336Z"
+  "participant-b unavailable\n\nReason: APP-TOKEN-RESOURCE-UNAVAILABLE\n\nObserved: 2026-12-17T16:21:03.989757967Z"
  ],
  "history": [
   [
    "0",
-   "2026-12-17T16:06:02.956642966Z",
+   "2026-12-17T16:20:09.930259261Z",
    "participant-b",
    "registration",
    "registering",
    "APP-STEP-STARTED",
-   "participant-b-c2976e53b40ad77f571c897b"
+   "participant-b-e463ccbf67752402cc5a2da1"
   ],
   [
    "1",
-   "2026-12-17T16:06:03.158237133Z",
+   "2026-12-17T16:20:10.208417386Z",
    "participant-b",
    "registration",
    "registered",
    "APP-STEP-COMPLETED",
-   "participant-b-c2976e53b40ad77f571c897b"
+   "participant-b-e463ccbf67752402cc5a2da1"
   ],
   [
    "2",
-   "2026-12-17T16:06:03.158328216Z",
+   "2026-12-17T16:20:10.208495636Z",
    "participant-b",
    "status",
    "presenting",
    "APP-STEP-STARTED",
-   "participant-b-c2976e53b40ad77f571c897b"
+   "participant-b-e463ccbf67752402cc5a2da1"
   ],
   [
    "3",
-   "2026-12-17T16:06:03.163652216Z",
+   "2026-12-17T16:20:10.213760845Z",
    "participant-b",
    "status",
    "acquiring_token",
    "APP-STEP-STARTED",
-   "participant-b-c2976e53b40ad77f571c897b"
+   "participant-b-e463ccbf67752402cc5a2da1"
   ],
   [
    "4",
-   "2026-12-17T16:06:03.317449216Z",
+   "2026-12-17T16:20:10.365629761Z",
    "participant-b",
    "status",
    "ready",
    "APP-STEP-COMPLETED",
-   "participant-b-c2976e53b40ad77f571c897b"
+   "participant-b-e463ccbf67752402cc5a2da1"
   ],
   [
    "5",
-   "2026-12-17T16:06:50.710477919Z",
+   "2026-12-17T16:21:03.106452758Z",
    "participant-b",
    "request",
    "success",
    "APP-RESOURCE-SUMMARY-RETURNED",
-   "0e12018603ce9fe063d9aa5cf057fe18"
+   "5c7336caafd3e62e73f0ac33ea498d91"
   ],
   [
    "6",
-   "2026-12-17T16:06:51.939416336Z",
+   "2026-12-17T16:21:03.989757967Z",
    "participant-b",
    "request",
    "unavailable",
    "APP-TOKEN-RESOURCE-UNAVAILABLE",
-   "4264162e555e515de56d70eceb2124db"
+   "afa2101fc2f5723adf0cc5c4e0447c85"
   ]
  ]
 }
