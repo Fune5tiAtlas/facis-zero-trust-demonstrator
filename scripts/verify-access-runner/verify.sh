@@ -17,8 +17,8 @@ cd "$root"
 . scripts/tools/pins.env
 
 cluster="${CLUSTER:-ztd-access}"
-net="ztd-access-$$"
-kc="ztd-access-kc-$$"
+net="$cluster-$$"
+kc="$cluster-kc-$$"
 work="$(mktemp -d)"
 export KUBECONFIG="$work/kubeconfig"
 cleanup() {
