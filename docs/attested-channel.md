@@ -299,9 +299,10 @@ in the cluster mode; both named, or neither, is refused, and the decision says w
   same 32-byte channel binding, naming the other zone's gateway (from the zone files) and the TRAIN
   entry that vouched for it; each zone's attested gateway image digest is recorded. A test record is
   refused: one marked as a fixture, and one whose channels read a trust list other than the zones'
-  TRAIN (https on a host both zones' resolvers reach, `tcr.values.egress.httpsHosts`, under the trust
-  framework of the zone files' `zone.trustDomain`; a reserved test name or a loopback or private
-  address never is).
+  TRAIN (https on the host of the zones' TRAIN instance, `deployment/helm/tspa-public/zones/zone-b.yaml`,
+  which both zones' resolvers must reach, `tcr.values.egress.httpsHosts`, with no port, query or
+  fragment, under the trust framework of the zone files' `zone.trustDomain`; a reserved test name or a
+  loopback or private address never is).
 - **two kind zones, a local record**, named by `BDD_ATLS_GATEWAY_RECORD`: the `--out` directory of
   `scripts/verify-atls-gateway/verify.sh --kind`, a clean passed run, target `kind-records` like
   ZT-63 to ZT-70. The same channel facts in each direction, with the kind zones' gateway identities;
