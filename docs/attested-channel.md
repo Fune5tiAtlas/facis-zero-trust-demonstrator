@@ -326,6 +326,12 @@ than carrying it, and the trust root comes from the receiver's configuration (ab
 [specification changes](specifications.md) declare; the second departure awaits the client's
 decision.
 
+A record of the channel on the zones is committed,
+[the A → B channel on 15 and 16 December 2026](evidences/attested-channel-zones-a-to-b-2026-12-16/README.md):
+it is of that direction only and states its own limits, among them that the version of
+`zone-record.sh` that was used is not recorded; its `zone-record-2026-12-15` directory is the record
+`BDD_ATLS_ZONE_RECORD` names, and decides the row's A → B pair.
+
 ### The verification result on the wire
 
 The handshake-complete message is CMC's own: `{"version":"1.2.0","success":…,"error":…}`, JSON. Its
@@ -362,8 +368,9 @@ failed verification of the peer:
 In each case the peer sees the connection close without application data.
 
 These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
-ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 with the record of the participant zones or of a two-zone
-kind run, as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
+ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 with the record of the participant zones (the A → B
+channel on 15 and 16 December 2026, [its own record](evidences/attested-channel-zones-a-to-b-2026-12-16/README.md))
+or of a two-zone kind run, as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md),
 [ZT-31's record](evidences/atls-gateway-kind-2026-12-17/README.md)).
