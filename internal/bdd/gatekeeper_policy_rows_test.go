@@ -39,6 +39,7 @@ type gatekeeperPolicyRecord struct {
 	permissions     json.RawMessage
 	pods            map[string]json.RawMessage
 	checks          []string
+	images          struct{ TSA, Gatekeeper string }
 }
 
 // gatekeeperObject is an object as the API server held it: who wrote each field, and what each
@@ -59,11 +60,11 @@ type gatekeeperObject struct {
 }
 
 type gatekeeperReport struct {
-	TemplateUID, ConstraintUID string
-	ObservedGeneration         int64
-	Operations                 []string
-	Enforced                   bool
-	Errors                     []struct{ Message string }
+	ID, TemplateUID, ConstraintUID string
+	ObservedGeneration             int64
+	Operations                     []string
+	Enforced                       bool
+	Errors                         []struct{ Message string }
 }
 
 // tsaEvent is one line of the bundle sidecar's or the loader's log.
@@ -158,7 +159,7 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 		r.sources[revision], r.templates[revision], r.constraints[revision], r.pods[revision] = s, t, c, pods
 	}
 	var left gatekeeperObject
-	if err := errors.Join(read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("loader-permissions.json", &r.permissions)); err != nil {
+	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("loader-permissions.json", &r.permissions)); err != nil {
 		return nil, err
 	}
 	r.constraints[""] = left
@@ -261,7 +262,8 @@ func chartConstraint() (json.RawMessage, error) {
 	return json.Marshal(values.Gatekeeper.Constraint)
 }
 
-// writtenByTheLoader: the API server says that the loader, and nobody else, wrote the object's spec.
+// writtenByTheLoader: by the API server's note, every field of the object's spec was written under the
+// loader's name. A client chooses that name, so this stands beside the logs and not in their place.
 func (o gatekeeperObject) writtenByTheLoader() error {
 	writers := []string{}
 	for _, m := range o.Metadata.ManagedFields {
@@ -313,8 +315,8 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	if count(r.sidecar, "bundle refused", "v3", "ADM-UNSIGNED: ") == 0 || count(r.sidecar, "bundle activated", "v3", "") != 0 {
 		return errors.New("the bundle of another key was not refused for its signature")
 	}
-	if count(r.loader, "policy refused", "v4", "refused by Gatekeeper: ") == 0 {
-		return errors.New("Gatekeeper refused the loader nothing")
+	if count(r.loader, "policy refused", "v4", "refused by Gatekeeper: ") < 2 {
+		return errors.New("Gatekeeper did not refuse v4 to the loader and to the one started after it")
 	}
 	var loaded []string
 	for _, e := range r.loader {
@@ -330,6 +332,20 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	}
 	if !slices.Equal(loaded, []string{"v1", "v2", "v1"}) {
 		return fmt.Errorf("the loader loaded %q", loaded)
+	}
+	return nil
+}
+
+// pinnedImages: the run used the TSA policy service and the Gatekeeper this repository pins.
+func (r *gatekeeperPolicyRecord) pinnedImages() error {
+	pins, err := readLines(repoPath("scripts/tools/pins.env"))
+	if err != nil {
+		return err
+	}
+	for name, image := range map[string]string{"TSA_POLICY_IMAGE": r.images.TSA, "GATEKEEPER_IMAGE": r.images.Gatekeeper} {
+		if image == "" || !slices.Contains(pins, name+"="+image) {
+			return fmt.Errorf("the run used %q, not the pinned %s", image, name)
+		}
 	}
 	return nil
 }
@@ -350,6 +366,14 @@ func (r *gatekeeperPolicyRecord) otherFacts() error {
 	var pods []struct{ Pod, UID string }
 	if json.Unmarshal(r.pods["v1"], &pods) != nil || len(pods) < 5 || !sameJSON(r.pods["v1"], r.pods["v2"]) {
 		return errors.New("the pods under v1 and v2 are not the same")
+	}
+	for _, report := range r.constraints[""].Status.ByPod {
+		if slices.Contains(report.Operations, "webhook") && slices.ContainsFunc(pods, func(p struct{ Pod, UID string }) bool { return p.Pod == report.ID }) {
+			return fmt.Errorf("the webhook pod %s was not replaced", report.ID)
+		}
+	}
+	if err := r.pinnedImages(); err != nil {
+		return err
 	}
 	if !sameJSON(r.permissions, json.RawMessage(loaderPermissions)) {
 		return fmt.Errorf("the loader's account may %s", r.permissions)

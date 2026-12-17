@@ -29,6 +29,7 @@ type Loader struct {
 	Log      *slog.Logger
 
 	loaded atomic.Value // string: the revision Gatekeeper enforces and the TSA has active, "" when not so
+	last   string       // the revision last logged as loaded
 	// held is the last policy Gatekeeper took from this loader, nil until there is one.
 	held   *loadable
 	failed struct {
@@ -84,24 +85,21 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 		}
 	}()
 	next, err := l.next(ctx)
-	previous := ""
-	if l.held != nil {
-		previous = l.held.Version
-	}
 	if err == nil {
 		l.held = next
 	}
 	if l.held == nil {
 		return err
 	}
-	if err := errors.Join(err, l.settle(ctx, l.held.template, l.held.constraint)); err != nil {
+	if err := errors.Join(err, l.settle(ctx, nil, l.held.template, l.held.constraint)); err != nil {
 		return err
 	}
-	if was := l.Loaded(); was != next.Version {
+	if l.Loaded() != next.Version {
 		var spec struct{ EnforcementAction string }
 		_ = json.Unmarshal(l.Constraint, &spec)
 		l.Log.Info("policy loaded", "policy", next.Repository+"/"+next.Group+"/"+next.Name, "bundle", next.Bundle, "revision", next.Version,
-			"previous_revision", previous, "action", spec.EnforcementAction)
+			"previous_revision", l.last, "action", spec.EnforcementAction)
+		l.last = next.Version
 		l.loaded.Store(next.Version)
 	}
 	return nil
@@ -129,7 +127,13 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	if p.candidate, err = Candidate(source); err != nil {
 		return nil, err
 	}
-	if err := l.settle(ctx, p.candidate); err != nil {
+	// From here on what Gatekeeper enforces is not what the TSA has active, and it stays in force.
+	l.loaded.Store("")
+	var inForce []object
+	if l.held != nil {
+		inForce = []object{l.held.template, l.held.constraint}
+	}
+	if err := l.settle(ctx, inForce, p.candidate); err != nil {
 		var refused refusal
 		if errors.As(err, &refused) {
 			l.failed.bundle, l.failed.at = source.Bundle, time.Now()
@@ -171,12 +175,15 @@ func (r refusal) Error() string { return "refused by Gatekeeper: " + string(r) }
 
 // settle writes the objects until Gatekeeper reports that it took them all; an error other than
 // errPending ends the wait. The kind of a constraint exists only a moment after its template: until
-// then, not found.
-func (l *Loader) settle(ctx context.Context, objects ...object) error {
+// then, not found. What is in force beside them is written as often, and not waited for.
+func (l *Loader) settle(ctx context.Context, inForce []object, objects ...object) error {
 	deadline := time.Now().Add(LoadWindow)
 	for {
 		var all error
 		wait := time.Now().Before(deadline)
+		for _, o := range inForce {
+			_, _ = l.write(ctx, o)
+		}
 		for _, o := range objects {
 			now, err := l.write(ctx, o)
 			if err == nil {

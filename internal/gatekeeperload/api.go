@@ -59,15 +59,16 @@ func (a *API) patch(ctx context.Context, kind, path string, body []byte) (object
 		return nil, errors.New("the Kubernetes API did not answer")
 	}
 	defer func() { _ = resp.Body.Close() }()
+	// Of a kind it does not know the API server answers in plain text, not with an object.
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errNotFound
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	var out object
 	if err != nil || json.Unmarshal(raw, &out) != nil {
 		return nil, fmt.Errorf("the Kubernetes API answered %d without an object", resp.StatusCode)
 	}
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return nil, errNotFound
-	case resp.StatusCode/100 != 2:
+	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("the Kubernetes API answered %d: %.300s", resp.StatusCode, fmt.Sprint(out["message"]))
 	}
 	return out, nil

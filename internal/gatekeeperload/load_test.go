@@ -66,6 +66,7 @@ type cluster struct {
 	pods    int
 	slow    bool // Gatekeeper reports nothing new
 	down    bool // the API answers 500
+	noKind  int  // so many requests come before the API server knows the constraint's kind
 }
 
 const (
@@ -108,8 +109,13 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method != http.MethodPatch || r.URL.Query().Get("fieldManager") != "tsa-policy-loader":
 		refuse(http.StatusBadRequest, "not a write of the loader")
 		return
-	case constraint && c.objects[templatePath] == nil, now == nil && kind != "application/apply-patch+yaml":
-		refuse(http.StatusNotFound, "404 page not found")
+	case constraint && (c.objects[templatePath] == nil || c.noKind > 0):
+		// Of a kind it does not know the API server answers in plain text.
+		c.noKind--
+		http.Error(w, "404 page not found", http.StatusNotFound)
+		return
+	case now == nil && kind != "application/apply-patch+yaml":
+		refuse(http.StatusNotFound, "not found")
 		return
 	case kind == "application/apply-patch+yaml" && r.URL.Query().Get("force") == "true":
 		var o object
@@ -374,6 +380,56 @@ func TestLoaderTriesAgainWhatWasNotRefused(t *testing.T) {
 				t.Errorf("%s, then well again: %v, loaded %q", name, err, r.Loaded())
 			}
 		}
+	}
+}
+
+// While Gatekeeper has not answered on a new policy, the loader is not ready on the one before and goes
+// on taking back what others change of it.
+func TestLoaderKeepsThePolicyInForceWhileItTriesTheNext(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	r.source = policy(t, "v1", "")
+	if err := r.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	constraint := r.c.object(constraintPath)["spec"]
+	LoadWindow = 2 * time.Second
+	r.c.mu.Lock()
+	r.c.slow = true
+	r.c.mu.Unlock()
+	r.source = policy(t, "v2", "")
+	done := make(chan error, 1)
+	go func() { done <- r.Sync(ctx) }()
+	until := func(what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(time.Second); !ok(); time.Sleep(time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("not while the next policy is tried: %s", what)
+			}
+		}
+	}
+	until("the candidate is there", func() bool { return revision(r.c.object(templatePath+"candidate")) == "v2" })
+	until("the loader is not ready", func() bool { return r.Loaded() == "" })
+	r.c.byHand(constraintPath, object{"match": object{"excludedNamespaces": []any{"*"}}})
+	until("the constraint is put back", func() bool { return reflect.DeepEqual(r.c.object(constraintPath)["spec"], constraint) })
+	select {
+	case err := <-done:
+		t.Fatalf("the wait was already over: %v", err)
+	default:
+	}
+	if err := <-done; err == nil || revision(r.c.template()) != "v1" {
+		t.Fatalf("without an answer: %v, template of %q", err, revision(r.c.template()))
+	}
+}
+
+// The kind of the constraint exists only a moment after its template, and the first load waits for it.
+func TestLoaderWaitsForTheConstraintsKind(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	var log strings.Builder
+	r.Log = slog.New(slog.NewTextHandler(&log, nil))
+	r.c.noKind = 3
+	r.source = policy(t, "v1", "")
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v1" || !strings.Contains(log.String(), `previous_revision=""`) {
+		t.Fatalf("%v, loaded %q, log: %s", err, r.Loaded(), log.String())
 	}
 }
 

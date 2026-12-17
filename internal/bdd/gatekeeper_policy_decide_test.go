@@ -175,6 +175,20 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 		"a loader that may delete": func(r *gatekeeperPolicyRecord) {
 			r.permissions = json.RawMessage(strings.Replace(string(r.permissions), `"create"`, `"create", "delete"`, 1))
 		},
+		"another TSA":   func(r *gatekeeperPolicyRecord) { r.images.TSA = "registry/tsa/policy:1@sha256:0" },
+		"no Gatekeeper": func(r *gatekeeperPolicyRecord) { r.images.Gatekeeper = "" },
+		"the webhook pods never replaced": func(r *gatekeeperPolicyRecord) {
+			c := r.constraints[""]
+			c.Status = r.constraints["v2"].Status
+			for i := range c.Status.ByPod {
+				c.Status.ByPod[i].ObservedGeneration = c.Metadata.Generation
+			}
+			r.constraints[""] = c
+		},
+		"one loader refused": func(r *gatekeeperPolicyRecord) {
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy refused" })
+			r.loader = slices.Delete(r.loader, i, i+1)
+		},
 		"one check less": func(r *gatekeeperPolicyRecord) {
 			r.checks = slices.DeleteFunc(r.checks, func(line string) bool { return strings.Contains(line, "by-hand: ") })
 		},

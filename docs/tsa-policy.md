@@ -241,14 +241,15 @@ admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admi
 ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision git-1a2b3c4d5e6f)
 ```
 
-**When something fails**, the policy in force stays in force, and the loader is not ready:
+**When something fails**, the policy in force stays in force, and the loader is ready only while that is
+the revision the TSA has active:
 
 | What | Effect |
 |---|---|
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
-| the TSA does not answer | Gatekeeper keeps enforcing; the loader says it is no longer current |
-| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, and that bundle is tried again after five minutes |
-| Gatekeeper or the Kubernetes API gives no answer on a policy | not a refusal: tried again at the next poll |
+| the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
+| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
+| Gatekeeper or the Kubernetes API gives no answer on a policy | not a refusal: the loader is not ready, and tries again at the next poll |
 
 In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
 taken back. A loader that was restarted in the meantime has none until the TSA answers, and leaves the
@@ -261,7 +262,8 @@ Until the loader is ready for the first time, this policy refuses nothing: insta
 workloads it is for. The loader's account can create and change its own three objects, by name, and
 nothing else.
 
-What the loader does not see: it trusts the TSA pod it asks, and checks no signature again, so that
+What the loader does not see: Gatekeeper compiles a candidate and does not run it, so a policy that
+compiles and then fails on an object is loaded, and denies that object; the loader trusts the TSA pod it asks, and checks no signature again, so that
 answer is as good as the network policy and the mesh in front of the pod; and Gatekeeper's own
 configuration (the webhook, its excluded namespaces) is not the loader's to keep.
 
