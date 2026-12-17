@@ -13,7 +13,7 @@ reported is described in [BDD acceptance](bdd.md).
   This page is built from the repository, not from a run: each cluster run publishes its own
   copy of the catalogue with the basis filled in.
 
-94 rows: 49 implemented, 45 pending.
+94 rows: 50 implemented, 44 pending.
 
 | Row | Requirement | Gate | Status | Runner |
 |---|---|---|---|---|
@@ -52,7 +52,7 @@ reported is described in [BDD acceptance](bdd.md).
 | [ZT-33](#zt-33) | Error Message | G4 | pending | godog |
 | [ZT-34](#zt-34) | Proxy Integration | G4 | pending | godog |
 | [ZT-35](#zt-35) | Hash Management/TRAIN Integration | G4 | pending | godog |
-| [ZT-36](#zt-36) | OPA Gatekeeper | G2 | pending | godog |
+| [ZT-36](#zt-36) | OPA Gatekeeper | G2 | implemented | godog |
 | [ZT-37](#zt-37) | OPA Gatekeeper Policies | G2 | pending | godog |
 | [ZT-38](#zt-38) | Container Signing Pipeline | G2 | pending | godog |
 | [ZT-39](#zt-39) | Participant Backend Mockup | G5 | pending | godog |
@@ -893,8 +893,8 @@ Then the remote expected hash is resolved from TRAIN and compared with the recei
 | Test type | Technical BDD / inspection |
 | Gate | G2 - Platform and documentation baseline (with BDD submission) |
 | Evidence | `evidence/bdd-zt-036/` |
-| Automation status | pending |
-| Evidence basis | none (pending) |
+| Automation status | implemented, runs on a cluster |
+| Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/admission.feature` |
 

@@ -199,6 +199,63 @@ The TSA's own import check is not a trust root: it fetches the key from the URL 
 from any host. That is why nothing but the sidecar can reach the import endpoint, and why the sidecar
 accepts only bundles that name its own loopback URL.
 
+## Gatekeeper
+
+OPA Gatekeeper enforces a Rego policy at admission: when somebody creates a pod, the API server asks
+Gatekeeper, and Gatekeeper runs the policy. This section is how that policy comes from the TSA.
+
+```text
+signed bundle ──▶ bundle sidecar ── verify, import ──▶ TSA        (release tsa-admission, policy facis/admission)
+                        ▲                               │ GET /v1/policies (loopback)
+                        └─ source, as the TSA holds it ─┘
+                        │ GET …/source
+                  tsa-policy-gatekeeper (the loader) ── ConstraintTemplate + constraint ──▶ Gatekeeper
+```
+
+The policy is `policies/tsa/facis/admission/1.0`: no privileged container, no namespace or path of the
+node, and, where the zone's data asks for it (`config.require_run_as_non_root`), no container that may
+run as root. It is published, signed, declared, verified and rolled back like the guard's, by a second
+release of the chart with `policy.name: admission` and `gatekeeper.enabled: true`, in a namespace of its
+own.
+
+What is new is the loader (`tsa-bundle gatekeeper`, the same image). Every `gatekeeper.pollSeconds` it:
+
+1. asks the TSA pod for the active policy. The sidecar reads the Rego and the data from the TSA, and
+   hands them out only while they are what the signed bundle holds;
+2. makes one ConstraintTemplate of them. Gatekeeper lets a template read no data document, so the
+   bundle's data goes into the module as the rule `tsa_data`, and `data.bundle` and `data.config` read
+   that rule instead; nothing else of the policy changes, and a policy that reads `data` in any other
+   way is refused. Policy and data therefore change in Gatekeeper in one step;
+3. applies the template and one constraint (`gatekeeper.constraint`: which objects, and `deny`), which
+   also takes back a change made by hand;
+4. waits until `gatekeeper.webhooks` webhook pods report that they enforce exactly that. Only then is
+   the loader ready and the revision logged as `policy loaded`.
+
+The template is annotated with the bundle and the revision, and every refusal names the revision:
+
+```text
+admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admission]
+ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision git-1a2b3c4d5e6f)
+```
+
+**When something fails**, Gatekeeper keeps the last policy it accepted, and the loader is not ready:
+
+| What | Effect |
+|---|---|
+| the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it |
+| the TSA does not answer | Gatekeeper keeps enforcing; the loader says it is no longer current |
+| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | the previous template is applied again; that bundle is tried again after five minutes |
+
+The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
+same `violations` as Gatekeeper's refusal.
+
+Until the loader is ready for the first time, this policy refuses nothing: install it before the
+workloads it is for. The loader's account can read, create and change its own two objects, by name, and
+nothing else.
+
+The workflow's publish job publishes the guard's bundle only; the admission policy's is published with
+the script above.
+
 ## Proof
 
 `scripts/verify-tsa-policy/verify.sh` runs it on a throwaway kind cluster — the TSA pod from this
@@ -223,8 +280,16 @@ and the adapter's fail-closed answers, including a TSA slower than the bound.
 
 The records of the last run are in [`evidences/tsa-policy/`](evidences/tsa-policy/README.md).
 
+`scripts/verify-tsa-policy/admission.sh` is the proof of the Gatekeeper part, on a kind cluster of its
+own: workloads really submitted to the API server before the policy is loaded, under two revisions,
+after a rollback and after each of the failures above, each with the TSA's own decision on the same
+object. Its record is
+[`evidences/gatekeeper-tsa-policy-kind-2026-12-17/`](evidences/gatekeeper-tsa-policy-kind-2026-12-17/README.md),
+and the Annex row ZT-36 is decided from it.
+
 ```sh
 BIN=<dir with a linux cosign and istio-crds/> scripts/verify-tsa-policy/verify.sh   # writes .dev/tsa-policy-evidence/
+BIN=<the same, and the Gatekeeper chart> scripts/verify-tsa-policy/admission.sh     # writes .dev/tsa-admission-evidence/
 ```
 
 ## Not here yet

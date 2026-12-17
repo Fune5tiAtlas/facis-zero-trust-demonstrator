@@ -1,7 +1,8 @@
 name: TSA policy
 
-# proof: the TSA policy proof on kind (scripts/verify-tsa-policy/verify.sh) for every pull request
-# that touches the TSA path; the records are the run's artefact and the verdict goes to the summary.
+# proof: the TSA policy proofs on kind (scripts/verify-tsa-policy/verify.sh, and admission.sh for the
+# policy Gatekeeper loads from the TSA) for every pull request that touches the TSA path; the records are
+# the run's artefacts and the verdicts go to the summary.
 # publish: by hand, publishes the guard's Rego bundle signed with the selected key (SIGNING_KEY_SOURCE,
 # interim by default) and prints the digest reference a pull request then declares for a zone (docs/tsa-policy.md).
 on:
@@ -10,6 +11,7 @@ on:
       - cmd/tsa-bundle/**
       - cmd/policy-evaluator/**
       - internal/tsabundle/**
+      - internal/gatekeeperload/**
       - internal/cosignverify/**
       - internal/ociclient/**
       - services/policyevaluator/**
@@ -20,6 +22,9 @@ on:
       - deployment/helm/tsa-policy/**
       - deployment/helm/guard/**
       - scripts/verify-tsa-policy/**
+      - scripts/admission/checks.sh
+      - deployment/admission/gatekeeper-values.yaml
+      - deployment/admission/webhook-scope/**
       - scripts/supplychain/publish-tsa-bundle.sh
       - scripts/tools/pins.env
       - .github/workflows/tsa-policy.yml
@@ -43,7 +48,7 @@ jobs:
     name: TSA policy proof on kind
     if: ${{ !inputs.publish }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,25 +58,37 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # The webhook-scope plugin Gatekeeper is installed with is Helm 4's (ci.yml pins the same version).
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with:
+          version: v4.3.0
+
       # The bundle's Rego in OPA at the TSA's version: the tenant-membership cases of the built-in
       # evaluator's tests, against the same policy the proof below loads into the TSA.
-      - name: Test the guard policy's Rego
+      - name: Test the policies' Rego
         run: |
           . scripts/tools/pins.env
-          docker run --rm -v "$PWD/policies/tsa/facis/guard/1.0:/p:ro" "$OPA_IMAGE" test -v /p
+          for policy in guard admission; do
+            docker run --rm -v "$PWD/policies/tsa/facis/$policy/1.0:/p:ro" "$OPA_IMAGE" test -v /p
+          done
 
       - name: Install the pinned tools
-        run: scripts/tools/install.sh "$RUNNER_TEMP/bin" kind kubectl cosign istio-crds
+        run: scripts/tools/install.sh "$RUNNER_TEMP/bin" kind kubectl cosign istio-crds gatekeeper-chart
 
       - name: Run the proof
         run: BIN="$RUNNER_TEMP/bin" scripts/verify-tsa-policy/verify.sh --out "$RUNNER_TEMP/evidence"
 
-      - name: Write the verdict to the job summary
+      - name: Run the Gatekeeper proof
+        if: ${{ !cancelled() }}
+        run: BIN="$RUNNER_TEMP/bin" scripts/verify-tsa-policy/admission.sh --out "$RUNNER_TEMP/evidence-gatekeeper"
+
+      - name: Write the verdicts to the job summary
         if: ${{ !cancelled() }}
         run: |
           {
             echo '```'
-            cat "$RUNNER_TEMP/evidence/verdict.txt"
+            cat "$RUNNER_TEMP/evidence/verdict.txt" "$RUNNER_TEMP/evidence-gatekeeper/verdict.txt"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -80,7 +97,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tsa-policy-evidence
-          path: ${{ runner.temp }}/evidence
+          path: |
+            ${{ runner.temp }}/evidence
+            ${{ runner.temp }}/evidence-gatekeeper
           if-no-files-found: error
 
   # The runner the job that holds the signing key runs on: the repository variable SIGNING_RUNNER, a

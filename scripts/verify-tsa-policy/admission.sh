@@ -307,6 +307,11 @@ sleep 3
 if [ "$(action)" = deny ]; then pass "by-hand: enforcementAction dryrun was put back to deny"; else fail "by-hand: the constraint was left at $(action)"; fi
 attempt by-hand privileged deny v1 v1
 
+loader="system:serviceaccount:$tsa_ns:tsa-policy-gatekeeper"
+may() { kubectl auth can-i "$@" --as="$loader" 2>/dev/null || true; }
+limits="$(may patch "constrainttemplates/$kind") $(may patch constrainttemplates/other) $(may delete "constrainttemplates/$kind") $(may patch "$kind/$constraint") $(may patch "$kind/other") $(may create constrainttemplates) $(may create pods) $(may get secrets -n "$tsa_ns")"
+if [ "$limits" = "yes no no yes no no no no" ]; then pass "loader: its account changes its own template and constraint, and nothing else"; else fail "loader: its account may: $limits"; fi
+
 loader_log > "$out/loader.log"
 kubectl -n "$tsa_ns" logs deploy/tsa-policy-engine -c bundle > "$out/bundle-sidecar.log"
 kubectl get "$kind" "$constraint" -o json | jq 'del(.metadata.managedFields)' > "$out/constraint.json"
