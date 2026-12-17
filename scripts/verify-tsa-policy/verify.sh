@@ -32,10 +32,10 @@ mkdir -p "$out"
 bin="$(cd "${BIN:-.tools/bin}" && pwd)"
 export PATH="$bin:$PATH"
 
-cluster=ztd-tsa
-reg_name=kind-registry-tsa
+cluster=${TSA_CLUSTER:-ztd-tsa}
+reg_name=${TSA_REGISTRY:-kind-registry-tsa}
 reg="$reg_name:5000"
-host_reg=127.0.0.1:5002
+host_reg=127.0.0.1:${TSA_REGISTRY_PORT:-5002}
 toolbox=golang:1.27@sha256:f24164268fc1e741bbdc0066dbadcf1c8426c5a8489f0729c02c3905a53032fd
 tsa_ns=ztd-tsa
 guard_ns=ztd-guard

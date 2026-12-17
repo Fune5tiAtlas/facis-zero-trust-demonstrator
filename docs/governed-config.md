@@ -106,6 +106,32 @@ be supplied by the approved integration. No live publisher is bundled.
   Echoing the requested configuration would invalidate the evidence.
   ORCE exposes a match flag and observation time.
 
+### Local publisher on the team fork
+
+`flows/demonstrator/governed-publisher.cjs` implements the four methods for a
+local demonstrator. Its only write is a pull request on the allow-listed fork
+`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
+base a `config/` branch (`config/zt45-local` for the local proof). The head
+branch name makes a retry after a lost acknowledgement find the same PR.
+
+| Kind | Target | File on the config branch | Running consumer |
+| --- | --- | --- | --- |
+| `policy-ref` | `guard-b` | `demonstrator/config/policy-guard-b.json`, `{bundle,revision}` | the `tsa-policy` release's `bundle.ref` and `bundle.revision` ([Activating, governed by Git](tsa-policy.md#activating-governed-by-git)) |
+| `trust-zone` | `zone-a`, `zone-b` | `demonstrator/config/trust-zone.json`, `{zone,framework,uuid}` | none yet in the local cluster: the adapter refuses read-back (`CFG-NO-CONSUMER`) |
+
+`bundle` is a digest reference; validation requires the registry tag
+`revision` to resolve to that digest. The adapter never merges.
+`scripts/governed-config/reconcile.mjs`, run with deployment authority,
+merges an open PR only after an approval by someone other than its author on
+its head commit, and only when the head is one commit on the current config
+branch head; otherwise it closes the PR. It applies each approved merge at its
+merge commit and then writes the receipt `{change_id,revision}` to the
+`ztd-config-receipts` ConfigMap. `status` reports `published` only for that
+receipt and merge commit. `readBack` takes the guard's policy decision and the
+TSA sidecar's last activated bundle from the running services.
+`scripts/governed-config/command.cjs` runs one command through the workflow
+with this adapter and the durable journal.
+
 ## Durable publication state
 
 The live adapter requires a synchronous journal. Supply it via
