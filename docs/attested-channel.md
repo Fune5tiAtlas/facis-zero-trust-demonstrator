@@ -380,9 +380,8 @@ accepted.
 | on a listener, the connection's `ValidUntil` passes before `Accept` takes it, after `success: true` | **none** after `success: true` | not applicable | yes | `ErrHandshakeTimeout` or `ErrEvidenceExpired` |
 
 The last two are tested by `TestErrorMessageSilentCloses`, the timeout at both ends; the own
-attester by `TestErrorMessageOwnAttesterDown`; the racing response, after a peer's response that
-carries an error, by `TestErrorMessageResponseRace`; N6 by `TestCMCFindingN6ErrorBeforeRequest`. The
-race after a response that is not JSON or of another version is not pinned by a test (N5, below). The other cases of the
+attester by `TestErrorMessageOwnAttesterDown`; the racing response by
+`TestErrorMessageResponseRace`; N6 by `TestCMCFindingN6ErrorBeforeRequest`. The other cases of the
 list under [The verification result on the wire](#the-verification-result-on-the-wire) (the binding
 export, the deadline reset) cannot be provoked without a seam and are not tested. In every case
 neither end keeps a channel and no application data passes, against a peer that follows the
@@ -469,8 +468,10 @@ did so: that test failed intermittently on a response that is not JSON or of ano
 a frame that is neither message. The test told no more than that: it accepted the two messages in
 either order, so it did not show a swapped order, and it could not tell which messages the end sent
 whole. Since commit `2ff33bcf` its peer reads the end's response first, so the test no longer meets
-the race; the race remains in CMC v0.9.15, and no test pins it. What follows was measured on the
-first return only.
+the race; the race remains in CMC v0.9.15, and no test pins it. So of the tests named under the
+table above, `TestErrorMessageResponseRace` covers the race after a peer's response that carries an
+error, and the race after a response that is not JSON or of another version is not pinned by a test.
+What follows was measured on the first return only.
 
 `TestErrorMessageResponseRace` drives the first return with a peer that sends its response with an
 error at once, as a CMC peer whose own attester fails does, checks that everything the end sends after it is the end's own two messages (the
