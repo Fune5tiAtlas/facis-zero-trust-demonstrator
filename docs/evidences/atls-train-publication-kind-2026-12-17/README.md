@@ -144,8 +144,9 @@ holds the running version's measurement alone.
 - **The same publication on another cluster.** The mark is on the cluster of the deployment, and another one does
   not see it. Nor is it tried here that someone who may delete ConfigMaps in `default` deletes the mark, which makes the
   publication usable again ([one publication, one deployment](../../train-publish.md#one-publication-one-deployment)).
-- **The writer the zones have.** Here the publisher is called in its place (`scripts/train-publish/publish.sh`). The
-  writer itself publishes a record again when its id is new; its own test needs a cluster and was not run for this.
+- **The writer the zones have.** Here the publisher is called in its place (`scripts/train-publish/publish.sh`). That
+  the writer itself publishes a record again when its id is new is shown by its own test, on another cluster and against
+  the patched TSPA (`scripts/train-writer/writer_test.sh`), not by this record.
 - **An installation that does not use the lifecycle step.** Not tried here as such: what holds it is the gateway's
   own question, which every pod asks, and which `entry-under-another-identity` shows being refused.
 
