@@ -42,9 +42,16 @@ out="$(cd "$out" && pwd)"
 
 cluster=claude-zt34 ctx=kind-claude-zt34 ns=ztd-data class=ztd-atls
 reg=claude-zt34-registry host_reg=127.0.0.1:5034
-host_addr=${ROUTES_HOST_ADDR:-198.19.248.254}   # the host as the kind node reaches it
+# The host as the kind node reaches it, and the address zone b's cmcd listens on there. The defaults
+# suit a Docker VM that forwards the host's loopback (Docker Desktop and the like); on a Linux bridge
+# set ROUTES_HOST_ADDR to the kind network's gateway and ROUTES_CMCD_BIND to that address.
+host_addr=${ROUTES_HOST_ADDR:-198.19.248.254}
+cmcd_bind=${ROUTES_CMCD_BIND:-127.0.0.1}
 node_port=30443
 work="$(mktemp -d)"
+# The run's own kubeconfig: the caller's current context is never changed.
+export KUBECONFIG="$work/kubeconfig"
+owned_cluster=false owned_registry=false
 failures=0
 pids=()
 pass() { echo "PASS  $*" | tee -a "$out/verdict.txt"; }
@@ -56,9 +63,10 @@ cleanup() {
   k -n "$ns" logs deploy/ztd-atls-gateway-ingress -c atls-gateway --tail=-1 >"$out/gateway-ingress.jsonl" 2>/dev/null || true
   for p in "${pids[@]+"${pids[@]}"}"; do kill "$p" 2>/dev/null || true; done
   cp "$work"/*.log "$work"/*.jsonl "$out/" 2>/dev/null || true
+  # Only what this run created is removed: a cluster or registry kept by an earlier run stays.
   if [ -z "${KEEP:-}" ]; then
-    kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
-    docker rm -f "$reg" >/dev/null 2>&1 || true
+    if $owned_cluster; then kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; fi
+    if $owned_registry; then docker rm -f "$reg" >/dev/null 2>&1 || true; fi
   fi
   rm -rf "$work"
 }
@@ -67,7 +75,10 @@ trap cleanup EXIT
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 step "cluster: kind $cluster, Cilium, Istio (sidecar)"
-if ! kind get clusters | grep -qx "$cluster"; then
+if kind get clusters | grep -qx "$cluster"; then
+  kind export kubeconfig --name "$cluster" >/dev/null 2>&1
+else
+  owned_cluster=true
   kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --config - <<KIND
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -97,7 +108,8 @@ helm status istiod -n istio-system --kube-context "$ctx" >/dev/null 2>&1 || {
 }
 
 step "images: the gateway from the working tree, by digest through a local registry"
-docker inspect "$reg" >/dev/null 2>&1 || docker run -d --restart=always --name "$reg" --network kind -p "$host_reg:5000" registry:2 >/dev/null
+docker inspect "$reg" >/dev/null 2>&1 || owned_registry=true
+$owned_registry && docker run -d --restart=always --name "$reg" --network kind -p "$host_reg:5000" registry:2 >/dev/null
 docker exec "$cluster-control-plane" sh -c "mkdir -p /etc/containerd/certs.d/$reg:5000 && printf '[host.\"http://$reg:5000\"]\n  capabilities = [\"pull\", \"resolve\"]\n' >/etc/containerd/certs.d/$reg:5000/hosts.toml"
 docker build -q -f deployment/docker/atls-gateway/Dockerfile -t "$host_reg/atls-gateway:routes" . >/dev/null
 docker push -q "$host_reg/atls-gateway:routes" >/dev/null
@@ -110,7 +122,7 @@ go build -o "$work/bin/connector-gateway" ./cmd/connector-gateway
 free_port() { python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'; }
 cmcd_a=127.0.0.1:$(free_port) cmcd_b_port=$(free_port) cmcd_x=127.0.0.1:$(free_port)
 fx=$work/fixtures
-ATLS_FIXTURE_DIR=$fx ATLS_FIXTURE_CMCD_A=$cmcd_a ATLS_FIXTURE_CMCD_B=127.0.0.1:$cmcd_b_port \
+ATLS_FIXTURE_DIR=$fx ATLS_FIXTURE_CMCD_A=$cmcd_a ATLS_FIXTURE_CMCD_B=$cmcd_bind:$cmcd_b_port \
   go test -count=1 -run '^TestWriteFixtures$' ./internal/atls/atlstest/ >"$work/fixtures.log" 2>&1
 # A foreign attester: zone a of a second, unrelated fixture set, whose evidence no zone CA vouches for.
 ATLS_FIXTURE_DIR=$work/foreign ATLS_FIXTURE_CMCD_A=$cmcd_x ATLS_FIXTURE_CMCD_B=127.0.0.1:$(free_port) \
@@ -137,7 +149,7 @@ sleep 3
 peer zone-a a spiffe://b/gateway "$cmcd_a"; peer_port=$peer_addr
 # The wrong peer: zone b's own credentials and attester, so its evidence verifies, but its identity is
 # not the one the ingress expects (spiffe://a/gateway).
-peer zone-b b spiffe://b/gateway "127.0.0.1:$cmcd_b_port"; wrong_port=$peer_addr
+peer zone-b b spiffe://b/gateway "$cmcd_bind:$cmcd_b_port"; wrong_port=$peer_addr
 # The unattested peer: zone a's certificate (the expected identity), evidence from the foreign attester.
 peer foreign a spiffe://b/gateway "$cmcd_x"; foreign_port=$peer_addr
 
