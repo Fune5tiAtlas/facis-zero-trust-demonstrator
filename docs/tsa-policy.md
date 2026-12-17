@@ -268,6 +268,9 @@ Until the loader is ready for the first time, this policy refuses nothing: insta
 workloads it is for. The loader's account can create and change its own three objects, by name, and
 nothing else.
 
+A new policy is written over the one before, in the same template, so in the minute it waits to be confirmed
+a webhook pod may already enforce it: by then it is signed, active in the TSA and accepted as a candidate.
+
 What the loader does not see: Gatekeeper compiles a candidate and does not run it, so a policy that
 compiles and then fails on an object is loaded, and denies that object; the loader trusts the TSA pod it asks, and checks no signature again, so that
 answer is as good as the network policy and the mesh in front of the pod; and Gatekeeper's own

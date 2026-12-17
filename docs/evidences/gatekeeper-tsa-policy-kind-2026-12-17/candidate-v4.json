@@ -4,12 +4,12 @@
     "metadata": {
         "annotations": {
             "description": "Loaded from the TSA policy service; change it by publishing a bundle (docs/tsa-policy.md).",
-            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:b94177476ae64d7907e01716f9f29dc9f1d72f1a25a2626a37541393d7a9429f",
+            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:49d55b76d8eefe646631ec9c28631230e6040b0fddd3627235a19fc19bd3c783",
             "ztd.facis.io/tsa-policy": "policies/facis/admission",
             "ztd.facis.io/tsa-revision": "v4"
         },
-        "creationTimestamp": "2026-12-17T19:38:59Z",
-        "generation": 3,
+        "creationTimestamp": "2026-12-17T20:18:51Z",
+        "generation": 4,
         "managedFields": [
             {
                 "apiVersion": "templates.gatekeeper.sh/v1",
@@ -36,7 +36,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-17T19:43:01Z"
+                "time": "2026-12-17T20:26:58Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1beta1",
@@ -51,12 +51,12 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-17T19:43:01Z"
+                "time": "2026-12-17T20:26:58Z"
             }
         ],
         "name": "tsafacisadmissioncandidate",
-        "resourceVersion": "1555",
-        "uid": "1de755c9-2314-462c-a0cf-e691b43d6be4"
+        "resourceVersion": "1890",
+        "uid": "22ee5d73-b44a-4c2e-a705-fdb0ccd15594"
     },
     "spec": {
         "crd": {
@@ -79,14 +79,14 @@
     "status": {
         "byPod": [
             {
-                "id": "gatekeeper-audit-746fc7b4c8-mlqxf",
-                "observedGeneration": 3,
+                "id": "gatekeeper-audit-746fc7b4c8-q7gsj",
+                "observedGeneration": 4,
                 "operations": [
                     "audit",
                     "generate",
                     "status"
                 ],
-                "templateUID": "1de755c9-2314-462c-a0cf-e691b43d6be4"
+                "templateUID": "22ee5d73-b44a-4c2e-a705-fdb0ccd15594"
             },
             {
                 "errors": [
@@ -95,12 +95,12 @@
                         "message": "Could not ingest Rego: unable to compile modules: 1 error occurred: template:80: rego_type_error: undefined function http.send"
                     }
                 ],
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-9wqmn",
-                "observedGeneration": 3,
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-qlqll",
+                "observedGeneration": 4,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "1de755c9-2314-462c-a0cf-e691b43d6be4"
+                "templateUID": "22ee5d73-b44a-4c2e-a705-fdb0ccd15594"
             },
             {
                 "errors": [
@@ -109,12 +109,12 @@
                         "message": "Could not ingest Rego: unable to compile modules: 1 error occurred: template:80: rego_type_error: undefined function http.send"
                     }
                 ],
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-lvlhz",
-                "observedGeneration": 3,
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-vj6df",
+                "observedGeneration": 4,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "1de755c9-2314-462c-a0cf-e691b43d6be4"
+                "templateUID": "22ee5d73-b44a-4c2e-a705-fdb0ccd15594"
             }
         ],
         "created": true

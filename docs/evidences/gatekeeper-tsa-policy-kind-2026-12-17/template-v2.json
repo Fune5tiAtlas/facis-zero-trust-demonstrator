@@ -4,11 +4,11 @@
     "metadata": {
         "annotations": {
             "description": "Loaded from the TSA policy service; change it by publishing a bundle (docs/tsa-policy.md).",
-            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:a79d07944ca553462c77100a831f02782569fbbbf05865fdc1e9117bf4a65585",
+            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:9594095735ce11c5e6cb3a00f97fa90161c655b2955500026770b6bae209ca21",
             "ztd.facis.io/tsa-policy": "policies/facis/admission",
             "ztd.facis.io/tsa-revision": "v2"
         },
-        "creationTimestamp": "2026-12-17T19:39:00Z",
+        "creationTimestamp": "2026-12-17T20:18:51Z",
         "generation": 2,
         "managedFields": [
             {
@@ -36,7 +36,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-17T19:40:22Z"
+                "time": "2026-12-17T20:20:14Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1beta1",
@@ -51,12 +51,12 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-17T19:40:22Z"
+                "time": "2026-12-17T20:20:14Z"
             }
         ],
         "name": "tsafacisadmission",
-        "resourceVersion": "1231",
-        "uid": "d65941b7-6fd4-400c-975c-8ec4af1e1d8f"
+        "resourceVersion": "1200",
+        "uid": "b28a0d7c-6c49-44af-86ac-da852e5a8dd6"
     },
     "spec": {
         "crd": {
@@ -79,30 +79,30 @@
     "status": {
         "byPod": [
             {
-                "id": "gatekeeper-audit-746fc7b4c8-mlqxf",
+                "id": "gatekeeper-audit-746fc7b4c8-q7gsj",
                 "observedGeneration": 2,
                 "operations": [
                     "audit",
                     "generate",
                     "status"
                 ],
-                "templateUID": "d65941b7-6fd4-400c-975c-8ec4af1e1d8f"
+                "templateUID": "b28a0d7c-6c49-44af-86ac-da852e5a8dd6"
             },
             {
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-9wqmn",
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-qlqll",
                 "observedGeneration": 2,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "d65941b7-6fd4-400c-975c-8ec4af1e1d8f"
+                "templateUID": "b28a0d7c-6c49-44af-86ac-da852e5a8dd6"
             },
             {
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-lvlhz",
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-vj6df",
                 "observedGeneration": 2,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "d65941b7-6fd4-400c-975c-8ec4af1e1d8f"
+                "templateUID": "b28a0d7c-6c49-44af-86ac-da852e5a8dd6"
             }
         ],
         "created": true

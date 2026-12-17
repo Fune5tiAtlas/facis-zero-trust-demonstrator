@@ -1,7 +1,7 @@
 # Gatekeeper enforcing the policy the TSA policy service holds
 
-Run of 2026-12-17, 19:36:19 to 19:44:10 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
-cluster (one node, arm64), on commit `100b0e5e16fdab869c5f0517df69d21e6f58be72` with a clean tree. The files are the
+Run of 2026-12-17, 20:16:28 to 20:28:28 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, arm64), on commit `83e26719cf8217c6bb6b84745313c52f3b15919d` with a clean tree. The files are the
 script's output, unchanged.
 
 ```bash
@@ -34,7 +34,7 @@ BDD_MODE=cluster BDD_TARGET=kind-records BDD_RUN_ID=<run> \
 
 ## Result
 
-All 43 checks passed ([verdict.txt](verdict.txt)).
+All 48 checks passed ([verdict.txt](verdict.txt)).
 
 | Stage | What was seen |
 |---|---|
@@ -44,6 +44,7 @@ All 43 checks passed ([verdict.txt](verdict.txt)).
 | v2 published and declared | the pod that may run as root is now denied too, and no pod of the TSA, the loader or Gatekeeper was replaced or restarted |
 | a package signed by another key | refused before the TSA; Gatekeeper stays on v2 |
 | the TSA stopped | Gatekeeper goes on enforcing v2, and the loader says it is no longer current; an exclusion of every namespace, added to the constraint by hand, is taken out again all the same |
+| v5 declared, which Gatekeeper takes as a candidate and then does not confirm in force (the API server refuses the reports of its pods on that one change) | after a minute v2, the last confirmed, is written back and is in force: a pod v5 would admit is denied under v2; the loader is not ready until v2 is declared again |
 | a package the TSA accepts and Gatekeeper refuses (it calls `http.send`) | it stays a candidate, a template without a constraint: the template in force is not written to, v2 stays in force, and the loader is not ready; the same for a loader started anew, and after both Gatekeeper webhook pods were replaced |
 | v1 declared again | v1 is in force again |
 | the constraint changed by hand to `dryrun`, and then given an exclusion of every namespace | both taken back |
@@ -55,6 +56,9 @@ All 43 checks passed ([verdict.txt](verdict.txt)).
 - **The mesh.** None is installed, so mTLS and the authorization policy in front of the TSA are not part of this run.
 - **The client's registry and signing key.** The packages come from a registry of the run, signed with a key made for
   it and thrown away with the cluster.
+- **The minute in which a new policy waits to be confirmed.** It is written over the one before, in the same template,
+  so a Gatekeeper pod may enforce it before it has reported it. By then it is signed, active in the TSA and accepted as
+  a candidate.
 - **A change by hand between two polls.** The loader writes every two seconds here (ten by default); until its next
   write a cluster administrator's change counts. That account can also remove Gatekeeper itself.
 - **The image signature policy.** It is another constraint, which this cluster does not have
@@ -66,7 +70,8 @@ All 43 checks passed ([verdict.txt](verdict.txt)).
 |---|---|
 | `verdict.txt`, `environment.json` | the checks, and the commit, the times and the images by digest |
 | `attempts.jsonl` | each workload submitted: the stage, the namespace, the API server's answer and the TSA's decision on the same object |
-| `bundles.txt` | the packages: v1, v2, v3 (signed by another key) and v4 (with a function Gatekeeper does not allow) |
+| `bundles.txt` | the packages: v1, v2, v3 (signed by another key), v4 (with a function Gatekeeper does not allow) and v5 (the data of v1) |
+| `template-given-back.json` | the template in force after v5 was not confirmed: v2's policy, two changes on |
 | `source-v1.json`, `source-v2.json` | the policy and data the TSA had active under each revision |
 | `template-v1.json`, `template-v2.json`, `constraint-v1.json`, `constraint-v2.json` | what Gatekeeper was given under each revision, who wrote it and what each Gatekeeper pod reported; v1 as it was declared the second time |
 | `constraint.json` | the constraint at the end of the run |

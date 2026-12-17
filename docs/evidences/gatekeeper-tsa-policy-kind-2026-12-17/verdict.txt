@@ -17,7 +17,7 @@ PASS  v2, host-network: denied: [tsa-facis-admission] ADM-HOST-NAMESPACE: the po
 PASS  v2, host-path: denied: [tsa-facis-admission] ADM-HOST-PATH: volume "node" mounts a path of the node (policy facis/admission, revision v2) 
 PASS  v2, privileged-deployment: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
 PASS  v2: no pod of the TSA, the loader or Gatekeeper was replaced or restarted
-PASS  other-key: refused before the TSA (ADM-UNSIGNED: no valid signature by a trusted key for kind-registry-tsa-admission:5000/tsa-bundles@sha256:6ca64056111ef6b5eaf00bcf2b51c9878df4f5789899638e8b01dfc120f359cc), and Gatekeeper stays on v2
+PASS  other-key: refused before the TSA (ADM-UNSIGNED: no valid signature by a trusted key for kind-registry-tsa-admission:5000/tsa-bundles@sha256:c0ab7b09072a66416927dc6ad7dff1af057d7a2ccebcab0dc8bd1f3107fcd01f), and Gatekeeper stays on v2
 PASS  other-key, may-run-as-root: denied: [tsa-facis-admission] ADM-RUN-AS-ROOT: container "app" may run as root (policy facis/admission, revision v2) 
 PASS  tsa-gone: the loader is not ready, and Gatekeeper stays on v2
 PASS  tsa-gone, compliant in admission-proof: admitted
@@ -25,6 +25,11 @@ PASS  tsa-gone, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: contai
 PASS  tsa-gone: excludedNamespaces ["*"] was taken out again
 PASS  tsa-gone-by-hand, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
 PASS  tsa-gone: the TSA back, the loader is current on v2 again
+PASS  not-confirmed: v5 passed as a candidate and was not confirmed in force (no report by Gatekeeper's webhook pods in time): v2, the last one confirmed, is in force again and the loader is not ready
+PASS  not-confirmed, may-run-as-root: denied: [tsa-facis-admission] ADM-RUN-AS-ROOT: container "app" may run as root (policy facis/admission, revision v2) 
+PASS  not-confirmed, compliant in admission-proof: admitted
+PASS  not-confirmed, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
+PASS  not-confirmed: v2 declared again, and the loader is current on it at once
 PASS  refused-by-gatekeeper: revision v4: refused by Gatekeeper: ingest_error Could not ingest Rego: unable to compile modules: 1 error occurred: template:80: rego_type_error: undefined function http.send; only a candidate: the template in force was not written to, and the loader is not ready
 PASS  refused-by-gatekeeper, compliant in admission-proof: admitted
 PASS  refused-by-gatekeeper, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
