@@ -218,6 +218,10 @@ run as root. It is published, signed, declared, verified and rolled back like th
 release of the chart with `policy.name: admission` and `gatekeeper.enabled: true`, in a namespace of its
 own.
 
+It comes on top of the image and naming policies of [`deployment/admission`](../deployment/admission/README.md)
+and changes none of them: those are installed with Gatekeeper itself, before a zone has a TSA, and stay in
+force without one.
+
 What is new is the loader (`tsa-bundle gatekeeper`, the same image). Every `gatekeeper.pollSeconds` it:
 
 1. asks the TSA pod for the active policy. The sidecar reads the Rego and the data from the TSA, and
