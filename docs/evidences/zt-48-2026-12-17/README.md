@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Branch | `claude/zt48-2026-12-17` (fork), base `merge/candidate-9dec` at `f2b2be42` |
-| Tested SHA | `1772b7a39120ec5a3996914709df691c7882d811`, clean tree |
-| Proof run | 2026-12-17 15:51:17 to 15:58:45 UTC (16:51 to 16:58 CET), exit 0 |
-| Row run | 2026-12-17 15:59:18 UTC, run id `zt48-20261217T155918Z`, `-run TestFeatures`, exit 0 |
+| Tested SHA | `9b9d12fbc27cab407236f508881da8da362f9c29`, clean tree |
+| Proof run | 2026-12-17 16:07:24 to 16:14:46 UTC (17:07 to 17:14 CET), exit 0 |
+| Row run | 2026-12-17 16:15:14 UTC, run id `zt48-20261217T161514Z`, `-run TestFeatures`, exit 0 |
 | Environment | macOS arm64 workstation; one kind cluster `claude-zt48` (kindest/node v1.35.8, kind v0.33.0), deleted by the script; Keycloak 26.7.4 and keycloak-config-cli 6.5.1-26 containers (digests in `deployment/helm/facis-ztd-keycloak/values.yaml`); PostgreSQL 16.10 and OpenBao 2.7.0 containers for the row run |
 | Images built | none: the runner binary is built from the tested SHA and run out of the cluster as the chart's ServiceAccount, as in the previous ZT-48 proofs |
 
@@ -48,7 +48,7 @@ The script itself was not changed for this.
 | Import credential after bootstrap? | refused | the realm import exits non-zero, `HTTP 400 Bad Request` at login |
 | Cluster-admin without approval | refused, nothing created | no grant `grant_signature_invalid`; self-approved `grant_self_approved`; another caller's `grant_subject_mismatch`; cluster-operator or user-admin grant `grant_operation_not_granted`; no admin ServiceAccount or binding created |
 | During the grant | full admin | `can-i * *` yes; a namespace created |
-| After the end / after revocation | old credential rejected, grant refused | sweep 0.9 s after the end and within 5 s of revocation; old token `Forbidden`, then `Unauthorized`, while the API server answered a control request; grant `grant_expired` / `grant_revoked`; objects gone |
+| After the end / after revocation | old credential rejected, grant refused | sweep 2.1 s after the end and within 2 s of revocation; old token `Forbidden`, then `Unauthorized`, while the API server answered a control request; grant `grant_expired` / `grant_revoked`; objects gone |
 | User administration after closing | with grant only | grant 200; no grant `grant_signature_invalid` |
 | Runner operations, participants and viewer | as before | the 7 earlier parts passed; the row's participant half passed ([decision.txt](decision.txt), [report](cucumber-report.json)) |
 
