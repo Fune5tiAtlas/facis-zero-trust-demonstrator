@@ -104,7 +104,7 @@ for k, v in budgets.items():
 if bad: sys.exit("detection budget: " + "; ".join(bad))
 # The alerts read only the collectors' own signals.
 trust = []
-health = r"(?:up|k8s_[a-z_]+|httpcheck_[a-z_]+|otelcol_[a-z_]+|ztd:[a-z_]+:[a-z_]+)"
+health = r"(?:up|k8s_[a-z_]+|httpcheck_[a-z_]+|otelcol_[a-z_]+|ztd_guard_[a-z_]+|ztd:[a-z_]+:[a-z_]+)"
 exprs = [r["expr"] for g in rules["groups"] for r in g["rules"]]
 names = set()
 for e in exprs:

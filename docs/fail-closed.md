@@ -152,7 +152,14 @@ Its own answers are in the [record of 11 December 2026](evidences/verification-s
 on kind without a mesh; the status list's case and what the service's outages do to the token store
 and the connector in the [scenario-hook record](evidences/scenario-hooks-kind-2026-12-11/README.md),
 in the mesh. Without its pods, or out of Ready, the service has no endpoint in the mesh, and the store
-sees it as unreachable. Its 503 and 500 carry no reason code.
+sees it as unreachable. Its 503 and 500 carry no reason code. The refusal is of an acquisition: a
+route that already holds a usable token keeps substituting it, without the verification service,
+until the token expires (the connector's default lifetime is 5 minutes) or is retired
+([Token store](token-store.md)); the scenario-hook record retired the live token before each outage.
+
+`VerificationServiceDown` fires when the Deployment `verification-service` has no available replica;
+on kind, with the real service and its chart, it fired 20 s after the scale to zero and resolved once
+it was back ([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)).
 
 ## The connector
 
@@ -194,7 +201,8 @@ resolver at zero, `CHAN-TRUST-UNREACHABLE` at both roles, no channel established
 echo ([record of 3 December 2026](evidences/train-handshake-kind-2026-12-03/README.md)). A gateway keeps
 a peer's TRAIN verdict for its cache window (`ttlSeconds`, 300 s by default; the record waited out 20 s),
 so a handshake inside that window after the resolver goes away is still admitted from the cache; the
-refusal comes at most one window after the outage ([Attested gateway](atls-gateway.md)).
+refusal of a new channel comes at most one window after the outage, and a channel admitted just
+before it keeps carrying requests for its own lifetime, up to 15 minutes ([Attested gateway](atls-gateway.md)).
 
 `TrainResolverDown` (`deployment/helm/values/prometheus.yaml`) fires when the zone's TRAIN resolver,
 the Deployment `ztd-tcr` the gateways' check asks, has no available replica; `VerificationServiceDown`
@@ -203,8 +211,9 @@ receiver (every 5 s), so the budget is that of a scrape target, counted from the
 reports no available replica: 5 + 1 + 2 + 5 + 10 = 23 s. A replica that stays Ready while it cannot
 serve, or a caller that cannot reach a Ready one, is not this signal; a resolver whose readiness probe
 fails is reported only after the probe's three failures (10 s apart for `ztd-tcr`, 5 s for the
-verification service), so the 30 s hold from the loss of the last replica, not from every fault. On kind both
-fired within 30 s of the Deployment's scale to zero and resolved once it was back
+verification service), so the 30 s hold from the loss of the last replica, not from every fault. On kind, with the real resolver
+(zone A's image) and the real verification service, both fired 20 s after the Deployment's scale to
+zero and resolved once it was back
 ([record of 17 December 2026](evidences/zt-52-2026-12-17/README.md)).
 
 ## SPIRE
@@ -222,7 +231,8 @@ agent's socket. With SPIRE away no SVID is issued or renewed. The defined behavi
 The [SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md) shows
 the alerts within 16 to 21 s in three runs, the new pod refused for 2 min 13 s until SPIRE was back,
 and recovery; it also shows requests served after the expiry over connections opened before it
-(4, 16 and 16 requests), the last row above. That row is listed under [Not fail closed](#not-fail-closed).
+(in step 4 alone 4, 16 and 16 requests; run-2 served 17 more in its step 5), the last row above; which
+connection carried each, and whether a TLS session was resumed, was not recorded. That row is listed under [Not fail closed](#not-fail-closed).
 
 ## Not fail closed
 
@@ -276,7 +286,7 @@ Also found and recorded, not changed:
 | Zone entry (TRAIN) | the TSPA; the channel carrying the list's reads | local Docker, 23 Nov 2026; kind, 8 Dec 2026 | [BDD trust lists](evidences/bdd-trust-lists-2026-11-23/README.md); [trust-list read](evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md) |
 | Attested gateways (TRAIN in the handshake) | zone B's resolver | kind, 3 Dec 2026 | [TRAIN handshake](evidences/train-handshake-kind-2026-12-03/README.md) |
 | Mesh (SPIRE) | SPIRE server and agents; a new pod during the outage | kind, 17 Dec 2026 | [SPIRE outage](evidences/spire-outage-kind-2026-12-17/README.md) |
-| Guard (policy engine), TRAIN resolver, verification service: the deployed alerts | the policy evaluator; the two Deployments (stand-ins) | kind, 17 Dec 2026 | [ZT-52](evidences/zt-52-2026-12-17/README.md) |
+| Guard (policy engine), TRAIN resolver, verification service: the deployed alerts | the policy evaluator; the two Deployments | kind, 17 Dec 2026 | [ZT-52](evidences/zt-52-2026-12-17/README.md) |
 
 The kind runs and the Go test of 11 December are from commit `31ec265d` of the integration candidate.
 The token store's catalogue is from `2da4ae41`, the branch commit merged onto the candidate as
@@ -301,8 +311,9 @@ proofs' scripts are unchanged except that line. Each record says what is known o
   shortened the lifetime to 5 minutes.
 - **TRAIN and the verification service.** Their alerts read the Deployment's available replicas: a pod
   that stays Ready while it cannot serve is not seen until its readiness probe fails. On kind the
-  Deployments were stand-ins of those names, not the services; the zone entry's own trust-list read
-  (`connector admit-peers`) has no alert.
+  resolver ran outside a gateway that asks it, and the verification service outside the mesh, beside
+  a throwaway PostgreSQL and a dev OpenBao; the zone entry's own trust-list read (`connector
+  admit-peers`) has no alert.
 - **The connector's other endpoints.** During its outages only the token endpoint and `connector
   register` were called, and `connector register` stops at its registrar token: the registration
   endpoint with a registrar token obtained before the outage, and the challenge, were not called.

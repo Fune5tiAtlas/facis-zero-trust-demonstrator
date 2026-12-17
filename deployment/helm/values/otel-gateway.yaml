@@ -142,7 +142,7 @@ config:
     # any value the client sent, and every rule selector requires ztd_source="collector"; and
     # filter/reserved drops every metric whose name, as Prometheus stores it (the remote write turns
     # other characters into "_" and trims them at the ends), is or starts a word with a reserved name:
-    # the health inputs (up, httpcheck_*, k8s_*, otelcol_*, scrape_*) and the alert series (ALERTS,
+    # the health inputs (up, httpcheck_*, k8s_*, otelcol_*, scrape_*, ztd_guard_*) and the alert series (ALERTS,
     # ALERTS_FOR_STATE), in any case; and the rules' own series (ztd:*; the remote write keeps ":",
     # so only a name with it is stored as one, and ztd_* names such as the proof's claim pass).
     resource/collector:
@@ -152,7 +152,7 @@ config:
       error_mode: ignore
       metrics:
         metric:
-          - 'IsMatch(name, "(?i)^[^a-z0-9]*((up|httpcheck|k8s|otelcol|scrape|alerts)([^a-z0-9]|$)|ztd[^a-z0-9_]*:)")'
+          - 'IsMatch(name, "(?i)^[^a-z0-9]*((up|httpcheck|k8s|otelcol|scrape|alerts|ztd[^a-z0-9]*guard)([^a-z0-9]|$)|ztd[^a-z0-9_]*:)")'
     transform/workload:
       error_mode: ignore
       metric_statements:
