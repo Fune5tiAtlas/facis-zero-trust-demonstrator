@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The zone's own releases deployed twice, with the same versions and the same values (TDR-BDD-03).
 #
+#   helm dependency build deployment/helm/ztd      (once per checkout, scripts/install-zone/README.md)
 #   redeploy.sh <kubeconfig of an empty cluster with Cilium> <new output directory>
 #
 # scripts/install-zone/install.sh runs twice, with no input; between and after, every object of the
@@ -72,7 +73,7 @@ deploy() { # shellcheck disable=SC2086 # one word per release
 
 : >"$out/verdict.txt"
 [ "$(helm list -A -o json | jq '[.[] | select(.name != "cilium")] | length')" = 0 ] || { echo "the cluster already holds releases" >&2; exit 64; }
-if deploy 1; then pass "first deploy: $(grep -cE '^step .* deployed, revision' "$out/install-1.txt") releases, from an empty cluster"; else fail "first deploy: $(tail -1 "$out/install-1.txt")"; fi
+if deploy 1; then pass "first deploy: $(grep -cE '^step .* deployed, revision' "$out/install-1.txt") releases, from an empty cluster"; else fail "first deploy: $(tail -1 "$out/install-1.txt")"; say "verdict: 1 check(s) failed"; exit 1; fi
 inventory "$out/objects-1.jsonl"; released "$out/releases-1.jsonl"
 if deploy 2; then pass "second deploy, the same versions and values, no input: exit 0"; else fail "second deploy: $(tail -1 "$out/install-2.txt")"; fi
 inventory "$out/objects-2.jsonl"; released "$out/releases-2.jsonl"
