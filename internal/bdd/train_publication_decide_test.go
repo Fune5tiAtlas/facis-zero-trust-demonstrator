@@ -54,7 +54,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 		do            func(*publicationAttempt)
 	}
 	changes := []change{
-		{"read-diverges", "a refusal that left a new revision", "as they were", func(a *publicationAttempt) { a.Release.After++ }},
+		{"read-diverges", "a refusal that left a new revision", "as they were", func(a *publicationAttempt) { *a.Release.After++ }},
 		{"read-diverges", "a refusal that left a new pod", "as they were", func(a *publicationAttempt) { a.Pods.After = append(slices.Clone(a.Pods.After), newPod) }},
 		{"read-diverges", "a refusal that left a new attester", "attester", func(a *publicationAttempt) { a.Attester.After = append(slices.Clone(a.Attester.After), newPod) }},
 		{"read-diverges", "a refusal that left new material", "material as they were", func(a *publicationAttempt) {
@@ -68,6 +68,12 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"read-diverges", "a refusal about another zone's gateway", "not about the version", func(a *publicationAttempt) { a.Train.ServiceTypeIdentifier = "spiffe://zone-b/gateway" }},
 		{"read-diverges", "a refusal for another reason", "outcome", func(a *publicationAttempt) { a.Train.Outcome = "verified" }},
 		{"read-diverges", "a refusal before TRAIN was asked", "outcome", func(a *publicationAttempt) { a.Train = nil }},
+		{"read-diverges", "a refusal about another list", "another entry of TRAIN", func(a *publicationAttempt) { a.Train.Framework = "other.test" }},
+		{"confirmed", "a proof in another entry", "another entry of TRAIN", func(a *publicationAttempt) { a.Train.UUID = "other" }},
+		{"no-record", "a refusal that does not say the release's state", "not recorded", func(a *publicationAttempt) { a.Release.Before, a.Release.After = nil, nil }},
+		{"no-record", "a refusal that does not say the pods", "not recorded", func(a *publicationAttempt) { a.Pods = beforeAfter{} }},
+		{"no-record", "a refusal that does not say the attester", "not recorded", func(a *publicationAttempt) { a.Attester = beforeAfter{} }},
+		{"no-record", "a refusal that does not say the material", "not recorded", func(a *publicationAttempt) { a.Material.Before, a.Material.After = nil, nil }},
 		{"no-record", "a refusal without a reason", "not a refusal", func(a *publicationAttempt) { a.Message = "" }},
 		{"no-record", "a refusal without an exit status", "not a refusal", func(a *publicationAttempt) { a.Exit = nil }},
 		{"no-record", "a refusal nobody declared", "not a refusal", func(a *publicationAttempt) { a.Case = "something-else" }},
@@ -91,7 +97,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"confirmed", "the attester left on the old", "attester", func(a *publicationAttempt) { a.Attester.After = a.Attester.Before }},
 		{"confirmed", "the attester without its server", "not of [cmcd estserver]", func(a *publicationAttempt) { a.Attester.After = a.Attester.After[:1] }},
 		{"confirmed", "the material left on the old", "material is not new", func(a *publicationAttempt) { a.Material.After = a.Material.Before }},
-		{"confirmed", "the other stage's revision as a base", "not an attempt", func(a *publicationAttempt) { a.Release.Before += 2; a.Release.After += 2 }},
+		{"confirmed", "the other stage's revision as a base", "not an attempt", func(a *publicationAttempt) { *a.Release.Before += 2; *a.Release.After += 2 }},
 	}
 	forms := map[string][]change{
 		"publish": {
@@ -174,7 +180,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 		"a dirty tree":                 {"environment.json", `"dirty": false`, `"dirty": true`},
 		"another proof":                {"environment.json", `"verify-train-publication"`, `"verify-atls-gateway"`},
 		"another commit":               {"environment.json", first.Source.Commit, zeros[:40]},
-		"another gateway image":        {"environment.json", first.Image[strings.LastIndex(first.Image, "@")+1:], "sha256:" + zeros},
+		"another gateway image":        {"environment.json", first.digest(), "sha256:" + zeros},
 		"a broken line":                {"publication.jsonl", `{"form":"verify"`, `{"form":"verify`},
 		"no image":                     {"record-2.json", `"image"`, `"picture"`},
 		"another component":            {"record-1.json", `"component": "atls-gateway"`, `"component": "connector"`},
@@ -182,6 +188,9 @@ func TestPublicationRecordDecider(t *testing.T) {
 		"another configuration":        {"record-1.json", first.Measurement.ConfigSha256, zeros},
 		"a value that is not measured": {"record-2.json", committed.versions["upgrade"].Measurement.Value, zeros},
 		"one image for both versions":  {"record-2.json", committed.versions["upgrade"].Image, first.Image},
+		"one image under two names": {"record-2.json", committed.versions["upgrade"].Image,
+			"registry.test/other@" + first.digest()},
+		"a list nobody read behind the stale answer": {"verdict.txt", "verify, upgrade, read-diverges: the write was stored", "verify, upgrade, read-diverges: the write"},
 	} {
 		if _, err := readPublicationRecord(mutated(t, publicationRecordDir, m[0], m[1], m[2])); err == nil {
 			t.Errorf("accepted a record with %s", name)

@@ -21,7 +21,8 @@ import (
 //	                             measurement in TRAIN, on an install and on an upgrade, and so does the
 //	                             attester, whose new material changes what a running gateway presents
 //	BDD_ATLS_GATEWAY_RECORD      the two-zone proof: at the connection each gateway resolves the peer's
-//	                             measurement from TRAIN and refuses one that is missing or differs
+//	                             measurement from TRAIN, and zone B's, in both roles, refuse one that is
+//	                             missing or differs
 //
 // A missing record fails the scenario and is named.
 
@@ -40,10 +41,17 @@ type publicationAttempt struct {
 		Before, After                           []string
 		TSPA                                    struct{ Status *int }
 	}
-	Release  struct{ Before, After int } `json:"release_revision"`
-	Pods     beforeAfter                 `json:"pods"`
-	Attester beforeAfter                 `json:"attester"`
+	Release  struct{ Before, After *int } `json:"release_revision"`
+	Pods     beforeAfter                  `json:"pods"`
+	Attester beforeAfter                  `json:"attester"`
 	Material struct{ Before, After []materialObject }
+}
+
+// recorded: the line holds the state before and after. "Nothing there" is written as 0 and as an empty
+// list; a state nobody read is absent, and absent is not the same as before.
+func (a publicationAttempt) recorded() bool {
+	return a.Release.Before != nil && a.Release.After != nil && a.Pods.Before != nil && a.Pods.After != nil &&
+		a.Attester.Before != nil && a.Attester.After != nil && a.Material.Before != nil && a.Material.After != nil
 }
 
 type beforeAfter struct{ Before, After []gatewayPod }
@@ -98,6 +106,8 @@ type publicationVersion struct {
 	Source                                        struct{ Commit string }
 }
 
+func (v publicationVersion) digest() string { return v.Image[strings.LastIndex(v.Image, "@")+1:] }
+
 // measured: the value is the one its configuration and root file system give (sha256 of the two digests).
 func (v publicationVersion) measured() bool {
 	raw, err := hex.DecodeString(v.Measurement.ConfigSha256 + v.Measurement.RootfsSha256)
@@ -124,7 +134,7 @@ func readPublicationVersions(dir string) (map[string]publicationVersion, error) 
 		versions[stage] = v
 	}
 	a, b := versions["install"], versions["upgrade"]
-	if a.Image == b.Image || a.Measurement.Value == b.Measurement.Value {
+	if a.digest() == b.digest() || a.Measurement.Value == b.Measurement.Value {
 		return nil, fmt.Errorf("%s: the upgrade is to the same image or the same measurement", dir)
 	}
 	if a.Zone != b.Zone || a.Source != b.Source {
@@ -169,6 +179,10 @@ func readPublicationRecord(dir string) (*publicationRecord, error) {
 		if !strings.Contains(string(verdict), "\nPASS  "+a.name()) {
 			return nil, fmt.Errorf("%s/verdict.txt: no line of %s", dir, a.name())
 		}
+		// What the list held while its readers were given another answer is only in the verdict.
+		if a.Case == "read-diverges" && !strings.Contains(string(verdict), "\nPASS  "+a.name()+": the write was stored and readers were still given") {
+			return nil, fmt.Errorf("%s/verdict.txt: %s without the list that held the write", dir, a.name())
+		}
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, "environment.json"))
 	if err != nil {
@@ -204,13 +218,24 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 	}
 	last := map[string]publicationAttempt{} // the form's attempt before this one
 	deployed := map[stage]bool{}
+	entry := "" // the one entry of the one list every attempt asks about
 	for _, a := range r.attempts {
 		at, install := stage{a.Form, a.Stage}, stage{a.Form, "install"}
 		if left[at] == nil || deployed[at] || (a.Stage == "upgrade" && !deployed[install]) {
 			return fmt.Errorf("%s: not an attempt of the run, or out of its order", a.name())
 		}
+		if !a.recorded() {
+			return fmt.Errorf("%s: the state before or after it is not recorded", a.name())
+		}
 		if err := a.startsFrom(last[a.Form], r.versions); err != nil {
 			return err
+		}
+		if a.Train != nil {
+			if asked := a.Train.Framework + " " + a.Train.UUID; entry == "" {
+				entry = asked
+			} else if asked != entry {
+				return fmt.Errorf("%s: asked about another entry of TRAIN (%s) than the attempts before it (%s)", a.name(), asked, entry)
+			}
 		}
 		version := r.versions[a.Stage]
 		if a.Case == "confirmed" {
@@ -238,7 +263,7 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 // version and the attester, and every attempt from what the form's attempt before it left.
 func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[string]publicationVersion) error {
 	revision := map[string]int{"install": 0, "upgrade": 1}[a.Stage]
-	if a.Release.Before != revision {
+	if *a.Release.Before != revision {
 		return fmt.Errorf("%s: not an attempt at the %s of revision %d", a.name(), a.Stage, revision+1)
 	}
 	if last.Form != "" && (!samePods(last.Pods.After, a.Pods.Before) || !samePods(last.Attester.After, a.Attester.Before) || !reflect.DeepEqual(last.Material.After, a.Material.Before)) {
@@ -307,7 +332,7 @@ func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 		return fmt.Errorf("%s: not a refusal the row knows (%q)", a.name(), a.Message)
 	case got != want.outcome:
 		return fmt.Errorf("%s: the publisher's outcome is %q, not %q", a.name(), got, want.outcome)
-	case a.Release.Before != a.Release.After || !reflect.DeepEqual(a.Pods.Before, a.Pods.After):
+	case *a.Release.Before != *a.Release.After || !reflect.DeepEqual(a.Pods.Before, a.Pods.After):
 		return fmt.Errorf("%s: the refusal did not leave the release and its pods as they were", a.name())
 	case !reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After):
 		return fmt.Errorf("%s: the refusal did not leave the attester and its material as they were", a.name())
@@ -342,8 +367,8 @@ func (a publicationAttempt) wentAhead(version publicationVersion) error {
 	if a.Form == "verify" && !a.answered() {
 		return fmt.Errorf("%s: the deployment wrote to the list another writer keeps", a.name())
 	}
-	if a.Release.After != a.Release.Before+1 {
-		return fmt.Errorf("%s: revision %d to %d", a.name(), a.Release.Before, a.Release.After)
+	if *a.Release.After != *a.Release.Before+1 {
+		return fmt.Errorf("%s: revision %d to %d", a.name(), *a.Release.Before, *a.Release.After)
 	}
 	// The run that went ahead is the one that brings the attester to the new material: what the refusals
 	// left alone is what this one changed.

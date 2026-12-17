@@ -107,6 +107,10 @@ What the gate does not cover:
   `ztd-atls-gateway` in the same install;
 - which list is asked: the one `TSPA_URL` and `TSPA_FRAMEWORK` name, not checked against the one the peer's
   resolver reads;
+- TRAIN lost between the two proofs of one installer run: the gateway is refused and its release stays as it
+  was, while the attester, deployed after the first proof, already has the new material, whose measurement
+  that proof found in the list; the installer's message speaks of the gateway's release alone. Run the
+  same install again when TRAIN answers;
 - the identity the entry is published under (`serviceTypeIdentifier`): it is the record's, and the chart
   holds only its peer's. Under another identity the peer finds no measurement and refuses the channel.
 
