@@ -35,12 +35,16 @@ REQUIRED = ("namespaces", "pods", "services", "deployments", "statefulsets", "da
             "replicasets", "peerauthentications", "authorizationpolicies", "clusterspiffeids", "istio-configmaps",
             "networkpolicies")
 # Ports where mesh mTLS is off by design: the entry takes TLS from outside the cluster there.
-# (namespace, app.kubernetes.io/name, port) -> the line that documents it. Any other non-STRICT port is a gap.
+# (namespace, pod app.kubernetes.io/name, pod app.kubernetes.io/component, port) ->
+# (the line that documents it, an AuthorizationPolicy whose presence ends the exemption or None).
+# Any other non-STRICT port is a gap. The entry's exemption holds in direct mode only: behind the
+# channel its chart renders `<name>-channel` and keeps the port STRICT.
 PORT_EXEMPT = {
-    ("ztd-data", "atls-gateway", "8443"): "docs/architecture.md:860 (outside -> entry; mutual TLS off on the entry's port)",
-    ("ztd-m3-b", "atls-gateway", "8443"): "docs/architecture.md:860",
-    ("ztd-m3-b", "ztd-edge", "8443"): "docs/architecture.md:860; deployment/helm/connector-gateway/templates/policies.yaml:285",
+    ("ztd-data", "atls-gateway", "ingress", "8443"): ("docs/architecture.md:860 (outside -> entry; mutual TLS off on the entry's port)", None),
+    ("ztd-m3-b", "atls-gateway", "ingress", "8443"): ("docs/architecture.md:860", None),
+    ("ztd-m3-b", "ztd-edge", "connector-gateway", "8443"): ("docs/architecture.md:860; deployment/helm/connector-gateway/templates/policies.yaml:285 (direct mode)", "ztd-edge-channel"),
 }
+SPIRE_CLASS = "spire-system-spire"  # deployment/helm/zone-policy/values.yaml:21
 # The SPIFFE ID shape the zones' registration rule must have for the derived identity to hold.
 SPIFFE_TEMPLATE = "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}"
 
@@ -92,7 +96,10 @@ def main():
     td = next(l.split(":", 1)[1].strip() for l in mesh.splitlines() if l.strip().startswith("trustDomain:"))
     root = next((l.split(":", 1)[1].strip() for l in mesh.splitlines() if l.strip().startswith("rootNamespace:")), "istio-system")
     spiffeids = files["clusterspiffeids"]
-    spire = not spiffeids.get("_absent")  # the API serves no ClusterSPIFFEID: no SPIRE controller
+    # No ClusterSPIFFEID API means no SPIRE controller. On a cluster that runs SPIRE anyway, that is
+    # no identity, not a fallback to istiod's CA.
+    spire = not spiffeids.get("_absent")
+    spire_running = any(p["metadata"]["namespace"] == "spire-system" for p in pods)
 
     # Every running pod is assigned to its top owner (ReplicaSet -> Deployment, Job -> CronJob);
     # a pod whose owner is not one of the rows below gets a row of its own, so none goes uncounted.
@@ -153,11 +160,12 @@ def main():
         def evaluate(labels, sa):
             """Identity, PeerAuthentication and non-STRICT ports for one pod's labels and account."""
             if not spire:
-                issuer = "istiod CA (no SPIRE on this cluster)"
+                issuer = ("NONE: SPIRE runs but its ClusterSPIFFEID API is absent" if spire_running
+                          else "istiod CA (no SPIRE on this cluster)")
             else:
                 ids = [c["metadata"]["name"] for c in spiffeids["items"]
                        if matches(c["spec"].get("namespaceSelector"), nl) and matches(c["spec"].get("podSelector"), labels)
-                       and c["spec"].get("spiffeIDTemplate") == SPIFFE_TEMPLATE]
+                       and c["spec"].get("spiffeIDTemplate") == SPIFFE_TEMPLATE and c["spec"].get("className") == SPIRE_CLASS]
                 issuer = "SPIRE eligible via ClusterSPIFFEID " + ",".join(ids) if ids else "NONE: no ClusterSPIFFEID with the expected template selects it"
             # workload selector in ns > namespace-wide in ns > mesh root; UNSET inherits; oldest wins at a level
             sel_pa = oldest([p for p in pas if p["metadata"]["namespace"] == ns and p["spec"].get("selector")
@@ -170,20 +178,31 @@ def main():
             ports = tuple(sorted(f"{port}:{v.get('mode')}" for p in sel_pa for port, v in (p["spec"].get("portLevelMtls") or {}).items()
                            if v.get("mode") not in ("STRICT", "UNSET", None)))  # UNSET inherits the workload mode
             names = ",".join(f'{p["metadata"]["namespace"]}/{p["metadata"]["name"]}' for p in chain) or "-"
-            return issuer, names, mode, ports, sa
+            unexempt, basis = [], []
+            for x in ports:
+                key = (ns, labels.get("app.kubernetes.io/name", ""), labels.get("app.kubernetes.io/component", ""), x.split(":")[0])
+                doc, ender = PORT_EXEMPT.get(key, (None, None))
+                if doc and not (ender and any(a["metadata"]["namespace"] == ns and a["metadata"]["name"] == ender for a in azs)):
+                    basis.append(doc)
+                else:
+                    unexempt.append(x)
+            return issuer, names, mode, ports, sa, tuple(unexempt), "; ".join(basis)
 
         # Policy and identity are judged on every running pod's own labels and account (a rollout can
         # leave replicas that the current template no longer describes); template-only rows on the template.
         subjects = [(p["metadata"].get("labels", {}), p["spec"].get("serviceAccountName") or "default") for p in wpods] \
             or [(tlabels, sa)]
-        results = {evaluate(l, a) for l, a in subjects}
-        issuer, pa_name, mode, ports, sa = sorted(results)[0] if len(results) == 1 else \
-            (" | ".join(sorted({r[0] for r in results})), " | ".join(sorted({r[1] for r in results})),
-             "MIXED: " + " | ".join(sorted({r[2] for r in results})), sorted({x for r in results for x in r[3]}), sa)
-        spiffe = f"spiffe://{td}/ns/{ns}/sa/{sa}" if enrolled else "-"
-        app = tlabels.get("app.kubernetes.io/name", "")
-        unexempt = [x for x in ports if (ns, app, x.split(":")[0]) not in PORT_EXEMPT]
-        exempt_basis = "; ".join(PORT_EXEMPT[(ns, app, x.split(":")[0])] for x in ports if x not in unexempt)
+        results = [evaluate(l, a) for l, a in subjects]
+
+        def agg(i, sep=" | "):  # one value when every replica agrees, else each observed value
+            vals = sorted({r[i] for r in results})
+            return vals[0] if len(vals) == 1 else sep.join(vals)
+        issuer, pa_name, sa, exempt_basis = agg(0), agg(1), agg(4, ","), agg(6, "; ")
+        modes = sorted({r[2] for r in results})
+        mode = modes[0] if len(modes) == 1 else "MIXED: " + " | ".join(modes)
+        ports = sorted({x for r in results for x in r[3]})
+        unexempt = sorted({x for r in results for x in r[5]})
+        spiffe = ",".join(f"spiffe://{td}/ns/{ns}/sa/{a}" for a in sa.split(",")) if enrolled else "-"
         ports = ";".join(ports) or "-"
         if not enrolled:
             issuer = "-"
@@ -224,4 +243,8 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (KeyError, IndexError, StopIteration, TypeError, AttributeError) as e:  # unusable input content
+        print(f"INCOMPLETE: input content not usable ({type(e).__name__}: {e})", file=sys.stderr)
+        sys.exit(2)

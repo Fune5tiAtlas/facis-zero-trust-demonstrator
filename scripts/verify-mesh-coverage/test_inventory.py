@@ -118,7 +118,8 @@ assert code == 0 and rows["a"]["status"] == "covered", rows
 csid = {"items": [{"metadata": {"name": "plane-workloads"},
                    "spec": {"namespaceSelector": {"matchExpressions": [{"key": "plane", "operator": "Exists"}]},
                             "podSelector": {"matchLabels": {"spire": "true"}},
-                            "spiffeIDTemplate": "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}"}}]}
+                            "spiffeIDTemplate": "spiffe://{{ .TrustDomain }}/ns/{{ .PodMeta.Namespace }}/sa/{{ .PodSpec.ServiceAccountName }}",
+                            "className": "spire-system-spire"}}]}
 ns_plane = {"items": [{"metadata": {"name": "d", "labels": {"istio-injection": "enabled", "plane": "data"}}}]}
 code, rows = run({
     "namespaces": ns_plane, "clusterspiffeids": csid,
@@ -131,7 +132,7 @@ assert rows["b"]["status"] == "gap" and rows["b"]["identity_issuer"].startswith(
 assert code == 1
 # A documented entry port is an exception; UNSET on a port inherits STRICT and is no exception.
 nsd = {"items": [{"metadata": {"name": "ztd-data", "labels": {"istio-injection": "enabled"}}}]}
-gw = {"app.kubernetes.io/name": "atls-gateway"}
+gw = {"app.kubernetes.io/name": "atls-gateway", "app.kubernetes.io/component": "ingress"}
 code, rows = run({
     "namespaces": nsd,
     "deployments": {"items": [dep("ztd-data", "g", gw)]},
@@ -149,6 +150,31 @@ code, rows = run({
     "peerauthentications": {"items": [pa("d", "s", "STRICT", {"v": "2"})]},
 })
 assert code == 1 and rows["a"]["status"] == "gap", rows["a"]
+
+# The egress role of the same app gets no ingress exemption.
+gwe = {"app.kubernetes.io/name": "atls-gateway", "app.kubernetes.io/component": "egress"}
+code, rows = run({
+    "namespaces": nsd,
+    "deployments": {"items": [dep("ztd-data", "e", gwe)]},
+    "pods": {"items": [pod("ztd-data", "e", gwe, True)]},
+    "peerauthentications": {"items": [pa("istio-system", "default", "STRICT"),
+                                      pa("ztd-data", "e", "STRICT", gwe, {"8443": {"mode": "DISABLE"}})]},
+})
+assert code == 1 and rows["e"]["status"] == "gap", rows
+
+# A ClusterSPIFFEID of another controller class gives no identity.
+other = json.loads(json.dumps(csid)); other["items"][0]["spec"]["className"] = "other"
+code, rows = run({
+    "namespaces": ns_plane, "clusterspiffeids": other,
+    "deployments": {"items": [dep("d", "a", {"app": "a", "spire": "true"})]},
+    "pods": {"items": [pod("d", "a", {"app": "a", "spire": "true"}, True)]},
+    "peerauthentications": {"items": [pa("istio-system", "default", "STRICT")]},
+})
+assert code == 1 and rows["a"]["status"] == "gap", rows
+
+# An empty Istio ConfigMap list is unusable input (exit 2).
+code, _ = run({"istio-configmaps": {"items": []}})
+assert code == 2, code
 
 # A missing input file is incomplete (exit 2).
 code, _ = run({"networkpolicies": None})

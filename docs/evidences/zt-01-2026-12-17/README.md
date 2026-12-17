@@ -50,17 +50,19 @@ of its own (one static `kube-system` pod on IONOS), so no running pod goes uncou
 - **Identity, mTLS and policies are judged per running pod**, from that pod's own labels and
   service account. The template is used only for rows with no running pod. Where replicas disagree,
   the row says `MIXED`. On the zones, the identity counts only when a live `ClusterSPIFFEID` with
-  the expected template (`…/ns/<namespace>/sa/<service account>`) selects both the namespace and the
-  pod. That makes the pod eligible for that SPIFFE ID. The ID is not read from the proxy's
+  the expected template (`…/ns/<namespace>/sa/<service account>`) and the zone's controller class
+  (`spire-system-spire`) selects both the namespace and the pod. That makes the pod eligible for that SPIFFE ID. The ID is not read from the proxy's
   certificate.
 - **mTLS**: the effective `PeerAuthentication` follows this precedence: workload selector, then
   namespace-wide, then mesh root. `UNSET` inherits from the next level, and the oldest object wins
   at a level. A port set to `UNSET` inherits the workload mode. Any other port mode that is not STRICT
-  is a gap. The only exception is a port listed in the classifier's `PORT_EXEMPT`, an entry port that
-  `docs/architecture.md:860` documents. Such a row is `covered-with-port-exception`.
-- **Authorization** is recorded, not evaluated. The policies that attach to the workload are listed
-  (each zone has the mesh-wide `istio-system/default-deny`). Their rules were not checked against
-  the callers.
+  is a gap. The only exception is a port listed in the classifier's `PORT_EXEMPT`: an entry port that
+  `docs/architecture.md:860` documents, bound to the pod's name and component. The `ztd-edge` port
+  is exempt only while the entry is in direct mode, that is, while no `ztd-edge-channel` policy
+  exists. Such a row is `covered-with-port-exception`.
+- **Authorization** is recorded, not evaluated. The policies that attach are listed (each zone has the
+  mesh-wide `istio-system/default-deny`), and their rules were not checked against the callers. This
+  column and the `services` column are matched on the **template** labels, not per pod.
 - **Status** is about the workload's own enrolment and its inbound mTLS. Calls a covered workload
   makes to an unenrolled destination are listed per path in `uncovered-paths.tsv`. Workloads in
   namespaces that the repository declares infrastructure are `excluded`, and `exceptions.tsv` cites
@@ -120,10 +122,12 @@ internal calls). Neither changes the result.
 ## Traffic and refusal evidence
 
 All 39 sidecar pods on the zones were read successfully (`log_read ok`). The mesh's Telemetry
-(`mesh-default`) logs only denials, `rbac_access_denied*` and `filter_chain_not_found`. The current
+`mesh-default`, rendered by `deployment/helm/zone-policy/templates/telemetry-mesh-default.yaml` and
+read live on zone B during this task (not saved by the collector), logs only denials:
+`rbac_access_denied*` and `filter_chain_not_found`. The current
 proxy logs of those pods held **0** such lines (`denial-log-read.tsv`). The pods started on 15 Dec (zone A) and 16 Dec (zone B). The collector did not record the first
 timestamp the logs returned, or any rotation, so the window those logs cover is not established. No
-mutual-TLS call record can be read without exec or an API-server proxy. The covered rows therefore
+mutual-TLS call record was collected. The covered rows therefore
 rest on **configuration** (enrolment, SPIRE selection, STRICT, an attached default deny), not on
 traffic. The earlier proofs (`scripts/verify-mesh-identity/README.md`,
 `scripts/verify-ambient-mesh/README.md`) use their own stand-ins and do not fill this per-workload

@@ -8,8 +8,12 @@ set -euo pipefail
 kc=$1 ctx=$2 out=$3
 repo=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
 # Refuse a destination inside the repository before creating or changing anything.
-parent=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P) || { echo "refused: parent of $out does not exist" >&2; exit 125; }
-case "$parent/$(basename "$out")/" in "$(cd "$repo" && pwd -P)/"*) echo "refused: $out is inside the repository" >&2; exit 125;; esac
+if [ -e "$out" ] || [ -L "$out" ]; then  # resolve the destination itself (a symlink included)
+  real=$(cd "$out" 2>/dev/null && pwd -P) || { echo "refused: $out is not a usable directory" >&2; exit 125; }
+else
+  real=$(cd "$(dirname "$out")" 2>/dev/null && pwd -P)/$(basename "$out") || { echo "refused: parent of $out does not exist" >&2; exit 125; }
+fi
+case "$real/" in "$(cd "$repo" && pwd -P)/"*) echo "refused: $out is inside the repository" >&2; exit 125;; esac
 mkdir -p "$out" && chmod 700 "$out"
 k=(kubectl --kubeconfig "$kc" --request-timeout=60s)
 [ "$ctx" != "-" ] && k+=(--context "$ctx")
