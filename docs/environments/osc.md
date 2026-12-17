@@ -208,6 +208,15 @@ the attested gateway's lanes there even with `atlsGateway.install: false`, and t
 before it changes anything, naming the namespace and the release, when a namespace of the run neither
 exists nor is created by the umbrella in the same run.
 
+The zone's operator creates one namespace more, once, before the first install of the attested gateway: the one where
+the lifecycle step marks each TRAIN publication a deployment has used
+([one publication, one deployment](../train-publish.md#one-publication-one-deployment)). It takes no label, holds no
+pod and belongs to no release; without it the gateway is not installed, and deleting it forgets the marks:
+
+```bash
+kubectl --context <context> create namespace ztd-publications
+```
+
 **Verify:** `ztd-mgmt` and `ztd-data` exist with their `ztd.facis.io/plane` label and the mesh
 label for the zone's mode, `spire-system` and `istio-system` with the plane label and without the
 mesh label, each holds a `default-deny` NetworkPolicy, and the release's post-install verification
@@ -582,15 +591,34 @@ chart, 10 objects for zone B's ingress alone and 16 for zone A's two roles):
 ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
 KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh render ztd-atls-gateway
 ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml ZONE_VALUES_EXTRA=<(<command that prints them>) \
+LIFECYCLE_VERIFY_RECORD=deployment/train/measurements/trust.facis.cloud/<zone>/atls-gateway.json \
+TSPA_URL=https://tspa.facis.cloud/tspa-service TSPA_FRAMEWORK=trust.facis.cloud \
 KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway
 ```
+
+The gateway is an attested endpoint: every install of it, each upgrade included, names its measurement
+record, or the installer refuses it before it changes anything (ZT-35,
+[TRAIN publication step](../train-publish.md#the-gate-in-the-lifecycle-step)). On these zones one writer
+keeps the list, from the records committed under `deployment/train/measurements/`, so the install
+publishes nothing: it proves, with no token, that the list already holds the measurement of the image and
+the configuration it is about to run. A new image or configuration therefore goes in this order: the
+record is committed, the writer publishes it, and only then does the install go ahead.
+
+Each install and each upgrade needs a record of its own, with a new `publication`, also when the image and the
+configuration are the same ([one publication, one deployment](../train-publish.md#one-publication-one-deployment)):
+`attestation-provision record` writes one, and it is committed and published as above. A retry needs one too: an
+install that failed once it had begun to write has used its publication. The records committed here today carry none, so the
+install above is refused with them. The order is the writer's image first, one whose publisher knows the field (an
+earlier one refuses such a record, and nothing is published; the ORCE image carries the publisher too), then the
+namespace `ztd-publications` where the zone does not have it yet
+([the zone layout](#2-the-zone-layout)), then the record, then the install.
 
 The fallback, only if the run with the install-time values file fails, is a copy of the zone's
 committed file made for the window and kept outside the repository (never under
 `deployment/helm/ztd/zones/`, whose files CI renders, all but the example), which sets
 `atlsGateway.install: true` and the same keys, given without `ZONE_VALUES_EXTRA`:
 `ZONE_VALUES=<the copy> KUBE_CONTEXT=<context> ATTESTATION_CA=<the metadata CA> scripts/install-zone/install.sh install ztd-atls-gateway`,
-after `install.sh render ztd-atls-gateway` from the same copy; every later install of the release is
+with the same record and TRAIN variables as above, after `install.sh render ztd-atls-gateway` from the same copy; every later install of the release is
 then made from the copy again. The comment on `atlsGateway` in both zone files still calls the choice
 between the copy and the install-time values file "not decided yet".
 
@@ -825,6 +853,11 @@ first for TLS too: the earlier zone gateway cannot reach an entry that accepts T
 A → B direct answers again and the channel of step 4 records `established`. After the checks after pass, the old
 Secrets are deleted, and the old CAs are no longer trusted anywhere.
 
+The attested gateways are the exception to `helm rollback`: it neither asks TRAIN nor marks a publication. Their
+upgrade and their way back are both deployments by the zone installer, the way back with the values from before,
+and each needs the measurement record of its version published in TRAIN under an id of its own first
+([one publication, one deployment](../train-publish.md#one-publication-one-deployment)).
+
 Zone B's `ztd-edge` is upgraded at S8, and the last upgrade of that release (4 Dec,
 [rc2-zone-rollout-2026-12-04](../evidences/rc2-zone-rollout-2026-12-04/README.md)) failed on a
 field-ownership conflict: the manager `kubectl-create` owns `.spec.template.spec.containers[name="envoy"].image`
@@ -987,10 +1020,13 @@ ZONE_VALUES=deployment/helm/ztd/zones/<zone>.yaml KUBE_CONTEXT=<context> \
 
 The umbrella's release namespace `ztd-system` remains: the installer creates it before the first
 release and no release owns it. It holds nothing once the umbrella is uninstalled; delete it last
-(this is also how a zone kept by the proof is removed by hand; the proof's own teardown does both):
+(this is also how a zone kept by the proof is removed by hand; the proof's own teardown does both). The namespace of the
+used publications remains too, on purpose, since an uninstall must not make one usable again. Delete it only where
+the zone is not installed again:
 
 ```bash
 kubectl --context <context> delete namespace ztd-system
+kubectl --context <context> delete namespace ztd-publications   # forgets which publications were used
 ```
 
 **Verify:** no namespace, CRD or secret belonging to the demonstrator survives. This is asserted by

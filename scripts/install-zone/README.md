@@ -71,7 +71,9 @@ refused or cannot be verified, and then writes the server's metadata ConfigMap
 (`estserver.values.metadataConfigMap`), the server's TLS Secret (`estserver.values.tlsSecret`,
 self-signed) when the zone has none or its certificate has 30 days left or does not name the Service, and the attester's Secret (`cmcd.values.materialSecret`)
 (`docs/attestation-provisioning.md`). With `ATTESTATION_MATERIAL` set, `install` runs the step before
-`ztd-estserver` and gives both releases' pods the material's digest, so new material starts new pods
+`ztd-estserver`, or, when the run installs the attested gateway too, runs it and the two releases from inside the
+gateway's own step, once TRAIN has proven the gateway's measurement again, and puts the attester back when that
+step fails later (`attester-order_test.sh`, [TRAIN publication](../../docs/train-publish.md)), and gives both releases' pods the material's digest, so new material starts new pods
 and the same material does not; with `ATTESTATION_MATERIAL`, installing one of `ztd-estserver` and
 `ztd-cmcd` without the other is refused. Run on its own, the step also restarts a server and an attester that
 are already running. Without `ATTESTATION_MATERIAL`, `install` takes the material already in the zone
@@ -121,6 +123,7 @@ scripts/install-zone/install.sh install
 | `TELEMETRY_ZONE_MGMT_NAMESPACE` | `ztd-mgmt` | demonstrator role: the zones' management namespace for that copy |
 | `ATTESTATION_MATERIAL` | unset | participant role: the directory of the pipeline's signed attestation material, one sub-directory per zone (a release's `attestation-<zone>.tar.gz` unpacked there, or the output of `scripts/attestation-provision/sign.sh`); `attestation-material` delivers the zone's. This path and the two below are taken from the directory the installer is called from |
 | `ATTESTATION_CA` | `docs/contracts/keys/interim-metadata-ca.crt` | the metadata CA certificate the material must be signed under; also the attester's and, unless the zone file gives one, the gateway's, so the same value goes with every later install of the gateway. The default file is in the repository once the interim key's ceremony certificates are committed |
+| `LIFECYCLE_PUBLISH_RECORD`, `LIFECYCLE_VERIFY_RECORD` | none | the attested gateway's measurement record, one of the two for every install of `ztd-atls-gateway`: this run publishes it into TRAIN, or proves that the framework's writer has, with a publication made for this one install ([one publication, one deployment](../../docs/train-publish.md#one-publication-one-deployment)); no other release gets it. The zone's operator has created the namespace `ztd-publications` for the marks of those used. Without one, or with one not proven in the list, the run stops before its first release ([TRAIN publication step](../../docs/train-publish.md#the-gate-in-the-lifecycle-step)), which also names the publisher's variables (`TSPA_URL`, `TSPA_FRAMEWORK` and, to publish, the OIDC client) |
 | `ATTESTATION_CONFIG_DIR` | `deployment/attestation` | the zones' attestation configuration, `<zone.name>.json` |
 | `ATTESTATION_PROVISION` | built from `cmd/attestation-provision` | the command that verifies the material, as words; without it the installer builds the command from this repository, which needs Go |
 

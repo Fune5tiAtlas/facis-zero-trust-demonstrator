@@ -32,6 +32,8 @@ import (
 //	BDD_ATLS_GATEWAY_RECORD  the --out directory of scripts/verify-atls-gateway/verify.sh --kind
 //	BDD_ATLS_TAMPER_RECORD   the records of scripts/verify-atls-gateway/train-tamper.sh (ZT-68, ZT-69, ZT-70)
 //
+//	BDD_ATLS_PUBLICATION_RECORD  verify.sh --kind --publication (ZT-35, train_publication_rows_test.go)
+//
 // and, where the record cannot show a message, by the same wire tests. A missing record fails the
 // scenario and is named; in the cluster dry run every step is skipped.
 //
@@ -521,7 +523,9 @@ type channelRows struct {
 	gateway *gatewayRecord
 	tamper  *tamperRecord
 	zone    *zoneRecord
-	report  []string
+	// publication is the record of ZT-35's first half (train_publication_rows_test.go).
+	publication *publicationRecord
+	report      []string
 	// fixtureAllowed lets the zone record be the committed fixture. Only a unit test that says it
 	// passes the fixture sets it; the suite never does, so a run of the row refuses the fixture.
 	fixtureAllowed bool
@@ -698,6 +702,16 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	// the zones (BDD_ATLS_ZONE_RECORD). Its steps are bound once the row is marked implemented and
 	// the generated files regenerated; until then the pending registration matches its clauses.
 	registerReportFormatRow(ctx, c, pendingSteps)
+
+	// ZT-35: the deployment of the gateway, both roles, waits for its measurement in TRAIN, on an install
+	// and on an upgrade; then, in the two-zone run, each channel names the TRAIN entry that vouched for
+	// the peer, and a peer whose published measurement differs or is missing gets no channel.
+	ctx.Step(exact("each attested-TLS endpoint has published its expected launch digest/measurement to TRAIN"), setUp("bdd-zt-035", c.loadPublication, c.loadGateway))
+	ctx.Step(exact("a peer connection is established"), func() error { return c.check(func() error { return c.gateway.channels() }) })
+	ctx.Step(exact("the remote expected hash is resolved from TRAIN and compared with the received attestation report AND a missing or mismatching trusted hash prevents connection establishment."),
+		func() error {
+			return c.decide(c.publication.publishedBeforeDeployed, c.gateway.publishedByDeployment, c.gateway.resolvedFromTRAIN, c.gateway.refusedByTRAIN)
+		})
 
 	// ZT-63: every gateway role started only on its zone's mock evidence verified against Git; that
 	// material carried mutually attested channels both ways; evidence that no longer matches the

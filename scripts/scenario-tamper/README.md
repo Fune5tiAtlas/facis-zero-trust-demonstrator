@@ -38,6 +38,8 @@ no `POST /scenario/reset` yet; a reset calls it, or runs the worker's `restore`.
    `established` through this entry against one expected value. Otherwise `409`, and nothing was
    changed. A measurement already in the set is `400`. A tamper already recorded and not restored is
    `409 TAMPER-SCENARIO-LOCKED`.
+   The record's `publication`, when it names one, is left out: that id is of one deployment and the hook is none.
+   Both the tamper and the restore leave the entry's own as it is.
 4. **Answer.** `202` with the baseline. What follows runs in the background and is read with the status
    call: the job's events and its final result.
 5. **Replacement.** With `TAMPER_LEASE` set, the trust-list writer's Lease is taken first (below). The

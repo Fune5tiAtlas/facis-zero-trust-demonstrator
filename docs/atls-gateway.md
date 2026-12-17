@@ -30,8 +30,9 @@ credentials:
 
 | `decision` | `reason` | When |
 |---|---|---|
-| `started` | `evidence_verified` | the startup check passed; the role serves |
+| `started` | `evidence_verified` | the startup check passed; the role serves. With the TRAIN check on, `identity` is the one its certificate carries and `train` the entry that holds its own measurement |
 | `refused` | `evidence_rejected`, `attester_unavailable` | the startup check failed; the process exits (2, 3) and serves nothing |
+| `refused` | `own_measurement_refused`, with the `CHAN-*` code | TRAIN does not hold the gateway's own measurement (the evidence's component `atls-gateway`, no other) under the identity of its certificate, the evidence holds none of that name, or TRAIN gives no answer; the process exits (4) and serves nothing ([TRAIN publication](train-publish.md#the-gateway-asks-for-itself)) |
 | `established` | `mutual_attestation` | a channel opened: `peer` (the identity expected and found), `binding` (RFC 9266, the same at both ends), `tlsVersion` (772, TLS 1.3); with the TRAIN check, `train` (`entryUUID`, `trustList`, `expectedCount`, `fromCache`: the entry that vouched for the peer and whether the resolution came from the cache) |
 | `refused` | `atls: peer rejected by verifier` | the TRAIN check refused the attested peer, after the channel's own verdict: `code` (`CHAN-MEASUREMENT-MISMATCH`, `CHAN-MEASUREMENT-UNPUBLISHED`, `CHAN-ZONE-UNKNOWN`, `CHAN-TRUST-UNREACHABLE`), `detail` (the cause in words), `peer` (the identity the certificate matched) |
 | `refused` | the refusal's sentinel (`atls: peer does not speak attested TLS 1.3`, `atls: handshake timed out`, `atls: local attester unavailable`, `atls: peer certificate identity rejected`, …), `upstream_unavailable`, `channel_expired` | a handshake or stream was refused or ended by the gateway |
@@ -115,6 +116,11 @@ Two releases of a participant zone, installed by the zone installer from the zon
 |---|---|---|---|
 | `ztd-cmcd` | management | `cmcd.install`, `cmcd.namespace`, `cmcd.values` | `app.kubernetes.io/name=cmcd`, service account `cmcd`, Service `cmcd` |
 | `ztd-atls-gateway` | data (zone B: `ztd-m3-b`, beside its entry) | `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `app.kubernetes.io/name=atls-gateway`, service account `atls-gateway`; one Deployment per role, or for the ingress a DaemonSet with one pod on every node (`ingress.perNode`) |
+
+Every install and upgrade of `ztd-atls-gateway` names the gateway's measurement record, in
+`LIFECYCLE_PUBLISH_RECORD` or `LIFECYCLE_VERIFY_RECORD`, and goes ahead only once that measurement is
+proven in TRAIN, by a publication made for that one deployment
+([TRAIN publication step](train-publish.md#the-gate-in-the-lifecycle-step)).
 
 The labels and accounts are the umbrella's contract for the lanes `atls-gateway-to-cmcd` and
 `atls-gateway-to-tcr` ([Umbrella chart](umbrella-chart.md)): the network lane and the mesh allow rule
