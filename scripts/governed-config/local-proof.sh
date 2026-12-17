@@ -46,18 +46,26 @@ observe() { # observe KIND TARGET LABEL: the running services' answer, logged wi
 }
 reconcile() { node "$here/reconcile.mjs" | tee -a "$out/reconciler.jsonl"; }
 change_row() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$(field .data.change.change_id "$2")" "$(field .data.change.pr_url "$2")" "$(field .data.progress "$2")" "$(field .data.receipt.revision "$2")" >> "$out/change-to-PR.tsv"; }
-await_approval() { # until a listed approver approves the PR's head commit
-  local pr=${1##*/} head deadline=$(($(date +%s) + ${APPROVAL_TIMEOUT:-21600}))
-  head=$(GH_TOKEN=$GITHUB_TOKEN gh api "repos/$repo/pulls/$pr" --jq .head.sha)
-  echo "$(date -u +%FT%TZ) awaiting approval of $1 (head $head) by one of $APPROVERS" | tee "$out/awaiting.txt" >&2
-  until GH_TOKEN=$GITHUB_TOKEN gh api "repos/$repo/pulls/$pr/reviews?per_page=100" | jq -e --arg h "$head" --arg a "$APPROVERS" \
-      'map(select(.state == "APPROVED" and .commit_id == $h and (.user.login | IN($a | split(",")[])))) | length > 0' >/dev/null; do
+# decision PR-URL: the effective approvers of the PR's head under the reconciler's own rule (approved()
+# in governed-publisher.cjs: latest decision per listed reviewer, none requesting changes, before any
+# merge), as JSON {approved, approvers:[{login, at, commit}]}.
+decision() {
+  GH_TOKEN=$GITHUB_TOKEN node -e '
+const {approved}=require(process.argv[1]); const [url,list]=process.argv.slice(2); const n=url.split("/").pop();
+const gh=p=>fetch("https://api.github.com/repos/Fune5tiAtlas/facis-zero-trust-demonstrator"+p,{headers:{authorization:"Bearer "+process.env.GH_TOKEN,accept:"application/vnd.github+json"}}).then(r=>r.json());
+(async()=>{const pr=await gh("/pulls/"+n), reviews=await gh("/pulls/"+n+"/reviews?per_page=100"), a=list.split(",");
+const latest=new Map(); for (const r of reviews) if (a.includes(r.user?.login) && (!pr.merged_at || r.submitted_at < pr.merged_at) && ["APPROVED","CHANGES_REQUESTED","DISMISSED"].includes(r.state)) latest.set(r.user.login,r);
+console.log(JSON.stringify({pr:url, head:pr.head.sha, author:pr.user.login, merged_at:pr.merged_at, approved:approved(pr,reviews,a),
+  approvers:[...latest.values()].filter(r=>r.state==="APPROVED"&&r.commit_id===pr.head.sha).map(r=>({login:r.user.login,at:r.submitted_at,commit:r.commit_id}))}));})();' \
+    "$here/../../flows/demonstrator/governed-publisher.cjs" "$1" "$APPROVERS"
+}
+await_approval() { # until the PR's head is approved under the reconciler's rule
+  local deadline=$(($(date +%s) + ${APPROVAL_TIMEOUT:-21600}))
+  echo "$(date -u +%FT%TZ) awaiting approval of $1 by one of $APPROVERS" | tee "$out/awaiting.txt" >&2
+  until [ "$(decision "$1" | jq -r .approved)" = true ]; do
     [ "$(date +%s)" -lt "$deadline" ] || { echo "approval of $1 timed out" | tee -a "$out/verdict.txt"; exit 3; }
     sleep 20
   done
-  GH_TOKEN=$GITHUB_TOKEN gh api "repos/$repo/pulls/$pr/reviews?per_page=100" --jq \
-    "map(select(.state == \"APPROVED\" and .commit_id == \"$head\" and (.user.login | IN(\"$APPROVERS\" | split(\",\")[]))))[-1] | {pr:\"$1\",reviewer:.user.login,state:.state,commit:.commit_id,at:.submitted_at}" \
-    | tee -a "$out/approvals.jsonl" >&2
   : > "$out/awaiting.txt"
 }
 until_settled() { # status until verified/rolled-back/rejected, reconciling in between; prints the last
@@ -101,6 +109,7 @@ check "real participant backend refused" "400 CFG-REAL-API-UNAVAILABLE" "$(field
 for c in "$@"; do
   read -r kind target next invalid <<<"$(class_def "$c")"
   echo "== $c" | tee -a "$out/verdict.txt"
+  [ "$kind" != attestation-procedure ] || node "$here/local.cjs" renew   # disposable attestation material, setup only
   before=$(observe "$kind" "$target" baseline)
 
   sub=$(cmd operator config-submit "$(change "$kind" "$target" "$next")")
@@ -112,7 +121,7 @@ for c in "$@"; do
   check "$c: unapproved PR not merged" open "$(GH_TOKEN=$GITHUB_TOKEN gh api "repos/$repo/pulls/${pr##*/}" --jq .state)"
   check "$c: running setting unchanged while in review" "$before" "$(observe "$kind" "$target" in-review)"
   await_approval "$pr"
-  done1=$(until_settled "$id"); change_row "$c change settled" "$done1"
+  done1=$(until_settled "$id"); change_row "$c change settled" "$done1"; decision "$pr" >> "$out/approvals.jsonl"
   check "$c: change verified by read-back" "verified true" "$(field '"\(.data.progress) \(.data.readBack.matched)"' "$done1")"
   check "$c: observed after the change" "$next" "$(observe "$kind" "$target" after-change)"
 
@@ -120,7 +129,7 @@ for c in "$@"; do
   rid=$(field .data.change.change_id "$rev"); change_row "$c revert" "$rev"
   check "$c: revert submitted as a PR" "200 review" "$(field '"\(.status) \(.data.progress)"' "$rev")"
   await_approval "$(field .data.change.pr_url "$rev")"
-  done2=$(until_settled "$rid"); change_row "$c revert settled" "$done2"
+  done2=$(until_settled "$rid"); change_row "$c revert settled" "$done2"; decision "$(field .data.change.pr_url "$rev")" >> "$out/approvals.jsonl"
   check "$c: revert rolled back by read-back" "rolled-back true" "$(field '"\(.data.progress) \(.data.readBack.matched)"' "$done2")"
   check "$c: observed after the revert equals the baseline" "$before" "$(observe "$kind" "$target" after-revert)"
 done

@@ -129,7 +129,8 @@ async function start(name) {
 const restart = async name => { await stop(name); await start(name); };
 
 // The attested-channel fixtures are disposable and short-lived (one hour): renew them, and restart
-// the cmcd and the zone A peer on them, once they are older than 40 minutes.
+// the cmcd and the zone A peer on them, once they are older than 40 minutes. Deployment and setup
+// only (apply, `local.cjs renew`); a read-back never restarts anything.
 async function freshAtls() {
   if (Date.now() - fs.statSync(at('atls', 'fixtures.json')).mtimeMs < 40 * 60000) return;
   execFileSync('go', ['test', '-count=1', '-run', '^TestWriteFixtures$', './internal/atls/atlstest/'], {cwd:path.join(HERE, '../..'),
@@ -211,31 +212,33 @@ const observers = {
     const own = endpoint === 'resource-a' ? [REPORT['resource-a'], REPORT.real] : [REPORT[endpoint]];
     return {payload:{endpoint:endpoint && own.includes(j.answer.report) ? endpoint : null}};
   },
+  // The participant counts only with a successful Resource on the same run and that Resource's report.
   async 'participant-backend/journey'() {
     const j = await journey('backend');
-    const source = only(j, 'participant-');
+    const source = only(j, 'participant-'), resource = only(j, 'protected-resource-');
+    const own = resource === 'protected-resource-a' ? [REPORT['resource-a'], REPORT.real] : resource ? [REPORT['resource-b']] : [];
     note({setting:'participant-backend/journey', ...j});
-    return {payload:{backend:source}};
+    return {payload:{backend:source && own.includes(j.answer.report) ? source : null}};
   },
-  // The Resource itself answers a direct request; its request log names the adapter that answered.
+  // Through the active journey: Resource A must be the one serving it, and its request log for that
+  // run names the adapter that answered (sample is the mock, cloud-api the real API). Whether the
+  // cloud answer came from the local stand-in is read from the stand-in's own request log.
   async 'mock-replacement/protected-resource'() {
-    const requestId = crypto.randomUUID(), correlation = `zt80-adapter-${requestId.slice(0, 8)}`;
-    const res = await fetch(`http://${addr('resource-a')}/demo`, {method:'POST', signal:AbortSignal.timeout(10000),
-      headers:{'content-type':'application/json'}, body:JSON.stringify({requestId, correlationId:correlation, resource:'sample-report', action:'read'})});
-    const body = await res.json();
+    const served = () => lines('stand-in').map(json).filter(l => l?.status === 200).length;
+    const before = served();
+    const j = await journey('adapter');
     let done;
     for (let i = 0; i < 30 && !done; i++, await sleep(100))
-      done = lines('resource-a').map(json).find(l => l?.msg === 'protected resource request completed' && l.requestId === requestId);
+      done = lines('resource-a').map(json).find(l => l?.msg === 'protected resource request completed' && l.correlationId === j.correlation);
     const logged = done?.adapter === 'cloud-api' ? 'real' : done?.adapter === 'sample' ? 'mock' : null;
-    const adapter = logged && res.status === 200 && body.outcome === 'success' && body.safeData?.report?.id === REPORT[logged] ? logged : null;
-    note({setting:'mock-replacement/protected-resource', requestId, answer:{status:res.status, outcome:body.outcome, reasonCode:body.reasonCode,
-      report:body.safeData?.report}, logged_adapter:done?.adapter ?? null, provider:cloudReal() ? 'api.github.com' : 'local stand-in'});
+    const adapter = logged && only(j, 'protected-resource-') === 'protected-resource-a' && j.answer.report === REPORT[logged] ? logged : null;
+    note({setting:'mock-replacement/protected-resource', ...j, logged_adapter:done?.adapter ?? null,
+      cloud_answered_by:logged !== 'real' ? null : served() > before ? 'local stand-in' : 'not the local stand-in'});
     return {payload:{adapter}};
   },
   // A fresh zone-B peer dials the running zone-A peer; each end's verdict on the other gives the
   // mode that was negotiated: mutual (both attested), server-side (only A), client-side (only B).
   async 'attestation-procedure/zone-a-zone-b'() {
-    await freshAtls();
     const file = `atls-client-${Date.now()}.json`;
     const mode = desired('attestation-procedure', 'zone-a-zone-b').mode;   // the zone-B peer's own configuration
     let exit = 0;
@@ -309,6 +312,7 @@ module.exports = {
       throw e;
     }
   },
+  renew:() => freshAtls(),
   async up() {
     for (const name of SERVICES) if (name !== 'stand-in' || !cloudReal()) await restart(name);
     dnsUp();
@@ -321,7 +325,7 @@ module.exports = {
 
 if (require.main === module) {
   const [cmd, ...args] = process.argv.slice(2);
-  const run = {up:() => module.exports.up(), down:() => module.exports.down(),
+  const run = {up:() => module.exports.up(), down:() => module.exports.down(), renew:() => module.exports.renew(),
     observe:async () => console.log(JSON.stringify(await module.exports.observe(...args)))}[cmd];
   if (!run) { console.error('usage: local.cjs up|down|observe <kind> <target>'); process.exit(64); }
   run().catch(e => { console.error(e.message); process.exit(1); });
