@@ -10,18 +10,22 @@
 #   3 outage    SPIRE stopped (server 0, agents given a nodeSelector that matches no node);
 #               SpireServerDown and SpireAgentDown firing within 30 s
 #   4 expiry    the same caller asks every 2 s, over the connections its proxy already holds, until
-#               60 s past the later of the Participant's and the guard's SVID expiry; each request is
-#               identified and recorded with its answer. Pass: every request answered after the first
-#               expiry is refused, none carries the resource's data, the first refusal is within 30 s
-#               of that expiry, and the guard's decision for it is MESH-SVID-EXPIRED
-#   5 reconnect the Participant's connections to the guard closed by the kernel (ss -K in the guard
-#               pod's network namespace, from the kind node), so its proxy sets up a new connection,
-#               resumed or new; the next requests refused, none with the resource's data
+#               60 s past the latest SVID either proxy holds; each request is identified and recorded
+#               with its answer. The first expiry is the earlier of the caller's certificate (as the
+#               guard's sidecar forwarded it) and the guard's own, both named by the guard's first
+#               MESH-SVID-EXPIRED refusal. Pass: every request before it served, every one from it on
+#               refused with none of the resource's data, the first refusal within 30 s of it
+#   5 reconnect the Participant's connections to the guard reset (a TCP-reset rule in the guard pod's
+#               network namespace, set from the kind node, for one request), so its proxy sets up a
+#               new connection, a full handshake or a resumed TLS session; the next five requests
+#               refused, none with the resource's data
 #   6 recovery  SPIRE restored; the same caller served again; the alerts resolved
 # The resource's record of every request (delivered or not) and the guard's decisions are kept.
 # Kind only; Bash 4 or later; SPIRE restored on every exit.
 #
 #   scripts/verify-spire-outage/fresh-requests.sh [--out DIR]   default .dev/spire-fresh-requests
+#   CALLER_FIRST=1  restart the guard's pod just before the outage, so that its SVID outlives the
+#                 Participant's and the caller's credential lapses first
 #   KUBE_CONTEXT  kind context (default kind-ztd)    KIND_CLUSTER  the kind cluster's name (default: the
 #   context without kind-)    SVID_TTL (default 5m)    HEALTHY_S (default 180)
 set -uo pipefail
@@ -83,7 +87,7 @@ pod_of() {
 }
 cert_expiry() {
   k -n "$NS" exec "$1" -c istio-proxy -- pilot-agent request GET certs 2>>"$log" \
-    | jq -r '[.certificates[].cert_chain[]? | select(.subject_alt_names[]?.uri? // "" | startswith("spiffe://")) | .expiration_time] | first // empty' \
+    | jq -r --arg w "${2:-min}" '[.certificates[].cert_chain[]? | select(.subject_alt_names[]?.uri? // "" | startswith("spiffe://")) | .expiration_time] | if length == 0 then empty elif $w == "max" then max else min end' \
     | { read -r t; [ -n "$t" ] && epoch "$t"; }
 }
 # ask PHASE: one identified request from the caller pod to the Participant; one line in attempts.jsonl;
@@ -140,9 +144,14 @@ rot=$([ "$e_p2" != "$e_p" ] || [ "$e_g2" != "$e_g" ] && echo "an SVID rotated du
 [ "$bad" = 0 ] && pass "2 $total requests over ${HEALTHY_S} s, all served ($rot)" || fail "2 $bad of $total requests not served ($rot)"
 
 say "== 3 outage"
-e_p=$(cert_expiry "$(pod_of ztd-participant)"); e_g=$(cert_expiry "$(pod_of ztd-guard)")
+if [ "${CALLER_FIRST:-0}" = 1 ]; then
+  k -n "$NS" rollout restart deploy/ztd-guard >>"$log" 2>&1 && k -n "$NS" rollout status deploy/ztd-guard --timeout=300s >>"$log" 2>&1
+  for _ in $(seq 1 30); do ask warm; [ "$ASK" = served ] && break; sleep 2; done
+  say "CALLER_FIRST: the guard's pod replaced before the outage ($(pod_of ztd-guard)); the request served again: $ASK"
+fi
+e_p=$(cert_expiry "$(pod_of ztd-participant)"); e_g=$(cert_expiry "$(pod_of ztd-guard)"); e_pmax=$(cert_expiry "$(pod_of ztd-participant)" max)
 [ -n "$e_p" ] && [ -n "$e_g" ] || { fail "3 the SVID expiries could not be read before the outage"; exit 1; }
-say "SVIDs held before the outage: the Participant's until $(clock "$e_p") UTC, the guard's until $(clock "$e_g") UTC"
+say "SVIDs held before the outage: the Participant's proxy $(clock "$e_p") to $(clock "$e_pmax") UTC (oldest and newest it holds), the guard's until $(clock "$e_g") UTC"
 restored=false; t0=$(date +%s)
 k -n spire-system scale statefulset spire-server --replicas=0 >>"$log" 2>&1
 k -n spire-system patch ds spire-agent --type=merge -p '{"spec":{"template":{"spec":{"nodeSelector":{"ztd.facis.io/spire-outage":"no-agent"}}}}}' >>"$log" 2>&1
@@ -164,43 +173,69 @@ for name in SpireServerDown SpireAgentDown; do
 done
 
 say "== 4 expiry"
-first=$(( e_p < e_g ? e_p : e_g )); later=$(( e_p > e_g ? e_p : e_g )); deadline=$(( later + 60 ))
-say "first expiry $(clock "$first") UTC ($([ "$e_p" -le "$e_g" ] && echo "the Participant's" || echo "the guard's")), later $(clock "$later") UTC"
+# The deadline is a minute past the latest SVID either proxy holds; which credential lapses first, and
+# when, is read afterwards from the guard's first refusal, whose event names the caller's certificate's
+# NotAfter as the sidecar forwarded it and the guard's own.
+latest=$(( e_pmax > e_g ? e_pmax : e_g )); deadline=$(( latest + 60 ))
 while [ "$(date +%s)" -lt "$deadline" ]; do ask expiry; sleep 2; done
-python3 - "$attempts" "$first" "$t0" >"$work/expiry.txt" <<'PY'
-import json, sys
+k -n "$NS" logs deploy/ztd-guard -c guard --since=30m 2>>"$log" \
+  | jq -c --arg t "$(iso "$t0")" 'select(.kind == "decision" and .ts >= $t) | {ts, state: .payload.state, reason_code: .payload.reason_code, detail: .payload.detail}' >"$work/decisions.jsonl" 2>>"$log"
+python3 - "$attempts" "$work/decisions.jsonl" >"$work/expiry.txt" <<'EXPIRY'
+import json, sys, re, datetime
 rows = [json.loads(l) for l in open(sys.argv[1]) if l.strip()]
-first, t0 = float(sys.argv[2]), float(sys.argv[3])
+decs = [json.loads(l) for l in open(sys.argv[2]) if l.strip()]
+svid = [d for d in decs if d.get("reason_code") == "MESH-SVID-EXPIRED"]
+if not svid:
+    print("none"); sys.exit()
+d = svid[0]
+ts = lambda v: datetime.datetime.fromisoformat(v.replace("Z", "+00:00")).timestamp()
+caller = ts(re.search(r"caller_not_after=(\S+)", d["detail"]).group(1))
+own = ts(re.search(r"own_not_after=(\S+)", d["detail"]).group(1))
+which = d["detail"].split()[0]
+expiry = min(caller, own)
 phase = [r for r in rows if r["phase"] in ("outage-early", "expiry")]
-before = [r for r in phase if r["epoch"] < first]
-after = [r for r in phase if r["epoch"] >= first]
+after = [r for r in phase if r["epoch"] >= expiry]
+before = [r for r in phase if r["epoch"] < expiry]
 refused_after = [r for r in after if r["verdict"] == "refused"]
-print(len(before), sum(r["verdict"] == "served" for r in before),
-      len(after), sum(r["verdict"] == "served" for r in after), sum(r["verdict"] == "leaked" for r in phase),
+refused_before = [r for r in before if r["verdict"] != "served"]
+print(which, int(caller), int(own), int(expiry), len(before), len(refused_before), len(after),
+      sum(r["verdict"] == "served" for r in after), sum(r["verdict"] == "leaked" for r in phase),
       sum(r["verdict"] == "no-answer" for r in after),
-      f'{refused_after[0]["epoch"] - first:.1f}' if refused_after else "none",
+      f'{refused_after[0]["epoch"] - expiry:.1f}' if refused_after else "none",
       refused_after[0]["requestId"] if refused_after else "none",
-      max([r["epoch"] for r in before if r["verdict"] == "served"], default=0) - first)
-PY
-read -r nb sb na sa leaked noans lat firstid lastserved <"$work/expiry.txt"
-say "during the outage before the first expiry: $nb requests, $sb served (the last $(printf '%.1f' "$lastserved") s from the expiry); from the first expiry: $na requests, $sa served, $noans without an answer"
-[ "$leaked" = 0 ] || fail "4 $leaked refused answer(s) carried the resource's data"
-[ "$sa" = 0 ] && [ "$na" -gt 0 ] && pass "4 every one of the $na requests from the first SVID expiry on refused, none with the resource's data" \
-  || fail "4 $sa of $na requests from the first SVID expiry on served"
-if [ "$lat" != none ] && python3 -c "import sys; sys.exit(0 if float('$lat') <= 30 else 1)"; then pass "4 first refusal $lat s after the first SVID expiry ($firstid)"
-else fail "4 first refusal after the expiry: $lat s"; fi
+      f'{max([r["epoch"] for r in before if r["verdict"] == "served"], default=expiry) - expiry:.1f}')
+EXPIRY
+read -r which c_na o_na expiry nb rb na sa leaked noans lat firstid lastserved <"$work/expiry.txt"
+if [ "$which" = none ]; then fail "4 the guard recorded no MESH-SVID-EXPIRED refusal"
+else
+  say "the guard's first MESH-SVID-EXPIRED: $which; the caller's certificate (as forwarded) expires $(clock "$c_na") UTC, the guard's own $(clock "$o_na") UTC"
+  say "during the outage before the first expiry ($(clock "$expiry") UTC): $nb requests, $rb not served (the last served $lastserved s from it); from it: $na requests, $sa served, $noans without an answer"
+  [ "$rb" = 0 ] || fail "4 $rb request(s) not served before any SVID expired"
+  [ "$leaked" = 0 ] || fail "4 $leaked refused answer(s) carried the resource's data"
+  if [ "$sa" = 0 ] && [ "$na" -gt 0 ]; then pass "4 every one of the $na requests from the first SVID expiry on refused, none with the resource's data"
+  else fail "4 $sa of $na requests from the first SVID expiry on served"; fi
+  if [ "$lat" != none ] && python3 -c "import sys; sys.exit(0 if 0 <= float(sys.argv[1]) <= 30 else 1)" "$lat"; then pass "4 first refusal $lat s after the first SVID expiry ($firstid, $which)"
+  else fail "4 first refusal after the expiry: $lat s"; fi
+fi
 
 say "== 5 reconnect"
+# The Participant's connections to the guard are reset: while a rule in the guard pod's network
+# namespace answers its packets to the sidecar's inbound port with a TCP reset, one request is sent
+# (it meets the reset), then the rule is removed. The Participant's proxy must set up a new connection
+# for the next requests: a full handshake with its expired certificate, or a resumed TLS session.
 gpod=$(pod_of ztd-guard); ppod_ip=$(k -n "$NS" get pod "$(pod_of ztd-participant)" -o jsonpath='{.status.podIP}')
-pid=$(docker exec "$NODE" sh -c "crictl inspectp --output go-template --template '{{.info.pid}}' \$(crictl pods --name $gpod -q | head -1)" 2>>"$log")
-before_conns=$(docker exec "$NODE" nsenter -t "$pid" -n ss -tnH state established dst "$ppod_ip" 2>>"$log" | wc -l | tr -d ' ')
-docker exec "$NODE" nsenter -t "$pid" -n ss -K -tn state established dst "$ppod_ip" >>"$log" 2>&1; kill_rc=$?
-after_conns=$(docker exec "$NODE" nsenter -t "$pid" -n ss -tnH state established dst "$ppod_ip" 2>>"$log" | wc -l | tr -d ' ')
-say "the guard pod's connections from the Participant ($ppod_ip): $before_conns established, ss -K exit $kill_rc, $after_conns left"
-[ "$kill_rc" = 0 ] && [ "$before_conns" -gt 0 ] && [ "$after_conns" = 0 ] || fail "5 the Participant's connections to the guard were not closed"
+pid=$(docker exec "$NODE" sh -c "crictl inspectp --output go-template --template '{{.info.pid}}' \$(crictl pods --name $gpod -q --state ready | head -1)" 2>>"$log")
+conns() { docker exec "$NODE" nsenter -t "$pid" -n ss -tnH state established 2>>"$log" | awk -v ip="$ppod_ip" '$3 ~ /:15006$/ && index($4, ip ":") == 1 {print $4}' | sort | tr '\n' ' '; }
+c_before=$(conns)
+rule=(INPUT -s "$ppod_ip" -p tcp --dport 15006 -j REJECT --reject-with tcp-reset)
+docker exec "$NODE" nsenter -t "$pid" -n iptables -I "${rule[@]}" >>"$log" 2>&1 || fail "5 the reset rule could not be set"
+ask reset
+docker exec "$NODE" nsenter -t "$pid" -n iptables -D "${rule[@]}" >>"$log" 2>&1 || fail "5 the reset rule could not be removed"
+say "the Participant's connections to the guard's sidecar before the reset: ${c_before:-none}; one request met the reset ($ASK)"
 r5=0
 for _ in 1 2 3 4 5; do ask reconnect; [ "$ASK" = refused ] || r5=$((r5 + 1)); sleep 2; done
-[ "$r5" = 0 ] && pass "5 after the connections were closed, 5 requests refused, none with the resource's data" || fail "5 $r5 of 5 requests after the reconnect not refused"
+say "established after the reset: $(conns) (a port not listed before is a new connection)"
+if [ "$r5" = 0 ]; then pass "5 after the reset, 5 requests refused, none with the resource's data"; else fail "5 $r5 of 5 requests after the reset not refused"; fi
 
 say "== 6 recovery"
 t6=$(date +%s); restore || { fail "6 SPIRE not back"; exit 1; }
