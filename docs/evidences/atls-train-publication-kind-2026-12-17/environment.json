@@ -1,8 +1,8 @@
 {
   "proof": "verify-train-publication",
-  "started": "2026-12-17T16:06:18Z",
-  "ended": "2026-12-17T16:27:35Z",
-  "commit": "f828815f03a2930fb7b63e3798e1d767dc62d398",
+  "started": "2026-12-17T17:28:12Z",
+  "ended": "2026-12-17T17:52:14Z",
+  "commit": "b314c3a65690e5ae8c9cec6af6e589d2c2220856",
   "dirty": false,
   "cmc_version": "v0.9.15",
   "kubernetes": "v1.35.8",
@@ -10,9 +10,9 @@
   "go": "go1.27.0",
   "platform": "linux/arm64",
   "images": {
-    "atls-gateway": "sha256:fc276f3ba9445ce720a44859e045fe4180ba40771eb3a8981039288f540d221c",
-    "cmcd": "sha256:b7781d21f31f7df45d44ecb0f4e82e66ce04b818f39ff0aa9912d8e9af993e34",
-    "estserver": "sha256:b85477fb56b3d0821ce638c1997fb0732c7d205f7e586170c2e07148c4285c2b"
+    "atls-gateway": "sha256:46347b11bce7fe1d9bbd1604c806a7bcca3f11533408335fb5a9e91ea472107f",
+    "cmcd": "sha256:ab9aa8d52f47448b5954693b4a30345f3c5d2c86398783cb25bb8068a9aab410",
+    "estserver": "sha256:3211f7a71137f92e2fd831ccbd14c336cc5e9ef910f982a16177d588f9d17b9e"
   },
   "failures": 0
 }

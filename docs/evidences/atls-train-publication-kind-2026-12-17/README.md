@@ -1,8 +1,8 @@
 # The gateway's measurement in TRAIN before the gateway, on an install and on an upgrade
 
-Run of 2026-12-17, 16:06:18 to 16:27:35 UTC, on a macOS arm64 workstation, on one kind cluster
+Run of 2026-12-17, 17:28:12 to 17:52:14 UTC, on a macOS arm64 workstation, on one kind cluster
 (`kindest/node:v1.35.8`, one control-plane and one worker, Cilium) installed as a participant zone with the enrolment
-server and the attester. The charts, the installer and the images are those of commit `f828815f03a2930fb7b63e3798e1d767dc62d398`, with a
+server and the attester. The charts, the installer and the images are those of commit `b314c3a65690e5ae8c9cec6af6e589d2c2220856`, with a
 clean tree.
 
 ```bash
@@ -15,7 +15,8 @@ An attested endpoint may serve only when its measurement is in TRAIN, and its pe
 
 - **Before the deployment**, this record: the run that installs or upgrades the gateway, which runs both
   roles (ingress and egress), changes nothing until the version's measurement is proven in TRAIN, under the
-  identity in the gateway's certificate, which is the one its peers look up.
+  identity in the gateway's certificate, which is the one its peers look up, by a publication made for that
+  deployment and used by no other.
 - **At every start of the gateway**, this record too: each role asks TRAIN for its own measurement under that
   identity, and does not serve without it.
 - **At the connection**, the [two-zone run of 8 December](../atls-gateway-kind-2026-12-08/README.md): each
@@ -37,7 +38,8 @@ Every attempt is the same command of the zone installer, for three releases in o
 server, the attester with the version's new attestation material, and the gateway. What changes between two
 attempts is the measurement record it is given, or what TRAIN answers. Before and after each one the script
 reads the revision of the gateway's release and of the attester's two, the pods of both roles, the attester's
-pods, its material on the cluster with a digest of the content, and the measurement the attester gives.
+pods, its material on the cluster with a digest of the content, the measurement the attester gives, and the
+publications that deployments have used.
 
 The attester is part of it because a running one reads its measurement log on every report: new material
 alone already changes what the gateway in service presents. The measurement it gives is read as a gateway
@@ -45,8 +47,9 @@ reads it, a fresh report from the attester, verified against each version's conf
 (`attestation-provision check`).
 
 - A **refusal** counts only when it gives the reason the case is about and leaves the three revisions, every pod,
-  by its UID, the attester's material and the measurement it gives as they were.
+  by its UID, the attester's material, the measurement it gives and the publications used as they were.
 - A **deployment** counts only when the publisher proved the measurement at both of the run's questions, the
+  publication it went ahead on is used now and was not before, the
   revision went up by one, the attester is on the new material and gives the new measurement, and both roles run
   on new, ready pods of the version's image, each of which recorded that it verified its evidence and found its own
   measurement in that entry of TRAIN, under the identity of its certificate.
@@ -61,6 +64,21 @@ attester's material goes in. Two cases lose TRAIN later than the first question:
   serve, Helm rolls back, and the installer puts the attester back. Then, in `serving-version-starts-again`, a pod
   of the version in service is deleted: it serves again only if the attester gives its own version's measurement.
 
+A measurement stays in TRAIN after the deployment it was published for, so finding it there does not say that
+anyone published it for this one. Each record therefore names one publication by an id, which the entry holds
+beside the measurement, and a deployment that goes ahead marks it as used: a ConfigMap in the namespace `default`,
+which the API server never deletes. Three cases hold the installer to that, with the measurement in TRAIN in each:
+
+- the publication of this deployment never happened. Where another writer publishes (`publication-omitted`), it sent
+  nothing for it. Where the deployment publishes (`write-never-stored`), TRAIN answered its write 200, as stored, and
+  stored nothing. In both, the entry read back holds the measurement under the id of an earlier publication.
+- `publication-used-before`: the writer publishes the measurement again under the id an earlier deployment
+  of the gateway went ahead on. Only the form where another writer publishes has this case: in the other, each run makes
+  an id of its own.
+- The same at the very end (stage `namespace-deleted`), with more taken away: the gateway is uninstalled and its
+  namespace deleted with every object in it, as the uninstall of a zone does, and made again with the gateway's
+  certificate alone. The publication the last deployment used is given again.
+
 Two versions are deployed, with different image digests and different attested configurations, the first
 installed and the second as its upgrade. The measurement is of the configuration and the root file system,
 so it is the configuration that makes the two measurements differ. All of it runs twice, once for
@@ -69,7 +87,7 @@ one writer publishes and the deployment proves it, with no token of its own (`LI
 
 ## Result
 
-All 58 checks passed ([verdict.txt](verdict.txt)). One line per attempt, with the revision, the pods,
+All 70 checks passed ([verdict.txt](verdict.txt)). One line per attempt, with the revision, the pods,
 the material and the publisher's evidence, is in [publication.jsonl](publication.jsonl).
 
 | Case | What is wrong | Both forms, install and upgrade |
@@ -80,10 +98,13 @@ the material and the publisher's evidence, is in [publication.jsonl](publication
 | `record-of-another-identity` | this version's measurement, under an identity that is not the one of the gateway's certificate | refused before TRAIN is asked: not the identity its peers look up |
 | `train-unreachable` | TRAIN does not answer | refused, `transport-failure` |
 | `write-refused` (the deployment publishes) | TRAIN answers the write with 403 | refused, `write-rejected` |
-| `write-ignored` (the deployment publishes) | TRAIN answers 200 and stores nothing | refused, `write-unconfirmed` |
+| `write-ignored` (the deployment publishes) | TRAIN answers 200 with an empty body, as for a write it does not run, and stores nothing | refused, `write-unconfirmed` |
 | `not-published-yet` (another writer publishes) | the writer has not published this version | refused, `not-published` |
 | `read-diverges` | the write is stored, and readers are still given the list from before | refused, `not-published` |
 | `second-question-lost` | TRAIN proves the measurement once, and is gone at the gateway's step | refused, `token-failed` where the deployment publishes (it asks for its token first) and `transport-failure` where it only reads; neither the gateway nor the attester was written |
+| `write-never-stored` (the deployment publishes) | the measurement is in TRAIN since an earlier publication; TRAIN answers this deployment's write 200, as stored, and stores nothing | refused, `not-published-for-this-deployment` |
+| `publication-omitted` (another writer publishes) | the measurement is in TRAIN since an earlier publication; the writer made none for this deployment | refused, `not-published-for-this-deployment` |
+| `publication-used-before` (another writer publishes) | the measurement is in TRAIN, published under the id an earlier deployment used | refused before TRAIN is asked: that publication has already served a deployment; and again once the gateway is uninstalled and its namespace deleted |
 | `entry-under-another-identity` (the upgrade) | the measurement leaves the gateway's entry after both proofs | the new pods of both roles refuse to serve; Helm rolls back, the pods in service stay, and the attester's two releases and its material are put back, giving their measurement again |
 | `serving-version-starts-again` (the upgrade) | a pod of the version in service is deleted after that | the new pod serves, on its own measurement and entry |
 | `confirmed` | nothing | deployed: both roles on new, ready pods |
@@ -93,8 +114,10 @@ the list holds: that is read after the refusals, and is what it was before them.
 
 After `read-diverges` the run reads the list both ways: what readers were given, without the
 measurement, and what the list holds, with it. The refusal is therefore for the reading and not for a
-write that never happened. `confirmed` is the last attempt, the same command with TRAIN's answer the
-only difference. After each deployment the entry holds the running version's measurement alone.
+write that never happened. `confirmed` is the last attempt of each install and upgrade, the same
+command with TRAIN's answer the only difference; where another writer publishes, it is given the same record as
+`publication-omitted`, and what changed in between is that the writer published it. After each deployment the entry
+holds the running version's measurement alone.
 
 ## Not shown here
 
@@ -116,6 +139,13 @@ only difference. After each deployment the entry holds the running version's mea
 - **What happens when a run is interrupted, or fails with the new gateway already in service.** The installer then
   asks the zone which version it is on and leaves the attester on that one's material. That is shown against a stub
   cluster only (`scripts/install-zone/attester-order_test.sh`).
+- **Two deployments that take the same publication at the same moment.** The API server creates the mark for one of
+  them only; shown against a stub cluster (`scripts/lifecycle_test.sh`).
+- **The same publication on another cluster.** The mark is on the cluster of the deployment, and another one does
+  not see it. Nor is it tried here that someone who may delete ConfigMaps in `default` deletes the mark, which makes the
+  publication usable again ([one publication, one deployment](../../train-publish.md#one-publication-one-deployment)).
+- **The writer the zones have.** Here the publisher is called in its place (`scripts/train-publish/publish.sh`). The
+  writer itself publishes a record again when its id is new; its own test needs a cluster and was not run for this.
 - **An installation that does not use the lifecycle step.** Not tried here as such: what holds it is the gateway's
   own question, which every pod asks, and which `entry-under-another-identity` shows being refused.
 
@@ -124,5 +154,5 @@ only difference. After each deployment the entry holds the running version's mea
 | File | What |
 |---|---|
 | `verdict.txt`, `environment.json` | the checks, and the commit, the times, the node image and the tools |
-| `publication.jsonl` | one line per attempt: the form, the stage, the case, the exit status, the message, the publisher's evidence, the outcome of each question to TRAIN, the gateway's revision, the attester's two, the pods, the attester, its material and the measurement it gives before and after, and how the new pods started; in `entry-under-another-identity`, also the entry as the new pods found it, and whether the installer said it put the attester back. The run's temporary directory is written `<work>`; the rest is as the run wrote it |
-| `record-1.json`, `record-2.json` | the measurement records of the two versions |
+| `publication.jsonl` | one line per attempt: the form, the stage, the case, the exit status, the message, the publisher's evidence, the outcome of each question to TRAIN, the UID of the gateway's namespace, the gateway's revision, the attester's two, the pods, the attester, its material, the measurement it gives and the publications used before and after, the publication the record named and the ones the run asked TRAIN for, and how the new pods started; in `entry-under-another-identity`, also the entry as the new pods found it, and whether the installer said it put the attester back. The run's temporary directory is written `<work>`; the rest is as the run wrote it |
+| `record-1.json`, `record-2.json` | the measurement records of the two versions, as first written; each attempt is given a copy with the id of its own publication |
