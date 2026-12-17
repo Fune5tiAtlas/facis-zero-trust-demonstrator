@@ -69,9 +69,11 @@ caller token, a grant or an issued credential.
 - The runner is itself a root of trust: its ServiceAccount can bind `cluster-admin` without a grant.
 - A grant bounds the credential, not its effects. `cluster-admin` is node-equivalent, so within the
   grant its holder can create other entitlements (bindings, tokens, node files). Those stay after the
-  end and are recorded only in the API server's audit.
-- The end relies on the runner's sweep. Rights go within 5 s, and the token is rejected seconds later
-  (about 10 s here, the API server's token cache). Kubernetes tokens last at least 10 minutes, so with
+  end. They are recorded only where the API server's audit log is enabled, and this kind proof does
+  not enable it.
+- The end relies on the runner's sweep, which runs every 5 s. Its duration depends on the API server
+  and the number of grants. In this run the rights went within 5 s, and the token was rejected about
+  10 s later (the API server's token cache). Kubernetes tokens last at least 10 minutes, so with
   the runner stopped a token outlives a shorter or revoked grant until it expires.
 - The Keycloak recovery administrator used for a re-import lasts until the closing is run again; the
   procedure requires it but nothing enforces it.

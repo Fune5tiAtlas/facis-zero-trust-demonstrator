@@ -120,13 +120,15 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
 - what a cluster administrator does with the credential during the grant. `cluster-admin` is
   equivalent to the nodes: within the grant its holder can bind another identity, mint tokens or
   certificates, or mount a node's files, and Kubernetes RBAC (allow-only) and admission (writes only)
-  cannot fence all of that. The grant bounds the credential, not its effects. Those actions are
-  recorded in the API server's audit, not reverted;
+  cannot fence all of that. The grant bounds the credential, not its effects. Those actions are not
+  reverted, and are recorded only where the API server's audit log is enabled (it is not in the kind
+  proof);
 - the runner itself: its ServiceAccount holds `bind` on `cluster-admin` without a grant, and a reader of
   either copy of its Keycloak client secret holds its user-management rights. After the closing,
   reading either takes a `cluster-admin` grant;
-- the precision of the end: with the runner up, the credential loses its rights within one sweep
-  (5 s) and is rejected once the API server's token cache drops it (seconds; about 10 s observed). With
+- the precision of the end: with the runner up, the sweep runs every 5 s, and how long it takes depends
+  on the API server and the number of grants. The credential is rejected once the API server's token
+  cache drops it (seconds). In the kind proof the rights went within 5 s and the token about 10 s later. With
   the runner stopped, no sweep runs: a grant shorter than 10 minutes keeps its token until the token
   expires, and a revoked grant keeps it until its end or the token's expiry;
 - the Keycloak recovery administrator (re-import): it lasts until the closing runs again, which the

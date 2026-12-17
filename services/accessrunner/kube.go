@@ -218,13 +218,26 @@ func (k *Kube) Sweep(ctx context.Context, now time.Time) ([]string, error) {
 		}
 	}
 	for _, path := range []string{"/api/v1/namespaces/" + ns + "/serviceaccounts", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"} {
-		status, raw, err := k.do(ctx, http.MethodGet, path+selector, "", nil)
-		var list struct{ Items []object }
-		if err != nil || status != http.StatusOK || json.Unmarshal(raw, &list) != nil {
-			fail(fmt.Errorf("sweep list: status %d", status))
-			continue
+		// In pages, so no list is cut at the response limit.
+		var items []object
+		for next := ""; ; {
+			status, raw, err := k.do(ctx, http.MethodGet, path+selector+"&limit=100&continue="+url.QueryEscape(next), "", nil)
+			var page struct {
+				Items    []object
+				Metadata struct {
+					Continue string `json:"continue"`
+				} `json:"metadata"`
+			}
+			if err != nil || status != http.StatusOK || json.Unmarshal(raw, &page) != nil {
+				fail(fmt.Errorf("sweep list: status %d", status))
+				break
+			}
+			items = append(items, page.Items...)
+			if next = page.Metadata.Continue; next == "" {
+				break
+			}
 		}
-		for _, o := range list.Items {
+		for _, o := range items {
 			id := o.Metadata.Annotations[adminGrantID]
 			var notAfter int64
 			_, scanErr := fmt.Sscan(o.Metadata.Annotations[adminNotAfter], &notAfter)

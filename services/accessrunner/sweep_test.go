@@ -22,7 +22,7 @@ func TestSweepEndsAdminGrants(t *testing.T) {
 		return fmt.Sprintf(`{"metadata":{"name":%q,"labels":{%q:"true"},"annotations":{%q:%q,%q:%q}}}`, adminName(id), adminLabel, adminGrantID, id, adminNotAfter, notAfter)
 	}
 	live := fmt.Sprint(now.Unix() + 60)
-	accounts := strings.Join([]string{sa("live", live), sa("ended", fmt.Sprint(now.Unix())), sa("revoked", live), sa("garbled", "soon")}, ",")
+	accounts := strings.Join([]string{sa("ended", fmt.Sprint(now.Unix())), sa("revoked", live), sa("garbled", "soon")}, ",")
 	// A binding whose ServiceAccount is gone, and a labelled binding the runner did not name.
 	bindings := strings.Join([]string{sa("live", live), sa("orphan", fmt.Sprint(now.Unix()-1)),
 		fmt.Sprintf(`{"metadata":{"name":"someone-else","labels":{%q:"true"}}}`, adminLabel)}, ",")
@@ -34,7 +34,13 @@ func TestSweepEndsAdminGrants(t *testing.T) {
 			_, _ = io.WriteString(w, `{"data":{"revoked":"revoked"}}`)
 		case r.Method == http.MethodGet && r.URL.Query().Get("labelSelector") != adminLabel+"=true":
 			t.Errorf("selector %q", r.URL.Query().Get("labelSelector"))
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/serviceaccounts") && r.URL.Query().Get("continue") == "":
+			// The first page holds the live grant only; the rest follow on the next page.
+			_, _ = io.WriteString(w, `{"metadata":{"continue":"page-2"},"items":[`+sa("live", live)+`]}`)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/serviceaccounts"):
+			if r.URL.Query().Get("continue") != "page-2" {
+				t.Errorf("continue %q", r.URL.Query().Get("continue"))
+			}
 			_, _ = io.WriteString(w, `{"items":[`+accounts+`]}`)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/clusterrolebindings"):
 			_, _ = io.WriteString(w, `{"items":[`+bindings+`]}`)

@@ -19,7 +19,8 @@ kubectl auth can-i bind clusterroles/cluster-admin --as "system:serviceaccount:$
   || { echo "the access runner cannot issue cluster-admin grants: refusing to close" >&2; exit 1; }
 
 # KEYCLOAK_CLOSED=1 skips the Keycloak step on a rerun after it succeeded and the Kubernetes step failed.
-if [ -z "${KEYCLOAK_CLOSED:-}" ]; then
+case "${KEYCLOAK_CLOSED:-}" in "" | 1) ;; *) echo "KEYCLOAK_CLOSED must be 1 or unset" >&2; exit 1 ;; esac
+if [ "${KEYCLOAK_CLOSED:-}" != 1 ]; then
 : "${KEYCLOAK_URL:?}" "${KEYCLOAK_USER:?}" "${KEYCLOAK_PASSWORD:?}"
 token=$(curl_kc --data-urlencode grant_type=password --data-urlencode client_id=admin-cli --data-urlencode "username=$KEYCLOAK_USER" \
   --data-urlencode "password=$KEYCLOAK_PASSWORD" "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" \
