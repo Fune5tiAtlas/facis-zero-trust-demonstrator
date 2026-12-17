@@ -66,8 +66,13 @@ other kind zone's gateway as peer, a 32-byte binding and the TRAIN entry that vo
 with one binding at both ends. `environment.json` must name the full commit and the `atls-gateway`
 image's `sha256` digest. Every accepted channel's TRAIN entry must be a UUID with one expected value,
 one entry must have vouched for each zone's gateway in both directions (`4989e45c…` for zone B's,
-`3724e47e…` for zone A's), and the two must differ. The decision states that the record is local and
-names the revision and each pair's entries. `TestReportFormatDecider` accepts this record and
+`3724e47e…` for zone A's), and the two must differ. The verdict must hold the PASS lines of each
+gateway's measurement published and read back (`bd01a285e5fc…` for both) and of the calls after the
+measurements were published again, in both directions. The decision states that the record is local
+and names the revision and each pair's measurements and entries.
+
+A limit of the check: a run in which a zone's TRAIN entry was republished under a new UUID is refused,
+although each of its channels had an entry; this run kept one entry per zone throughout. `TestReportFormatDecider` accepts this record and
 refuses a copy with one fact changed. The trust
 root that anchors the report's metadata comes from the receiver's configuration, not TRAIN or the
 response: the declared departure in the [specification changes](../../specifications.md).

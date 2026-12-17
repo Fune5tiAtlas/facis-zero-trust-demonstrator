@@ -787,6 +787,7 @@ Then the response contains the required attestation report (or an empty/null rep
 | Evidence basis | recorded per run |
 | Runner | godog |
 | Scenario file | `features/go/attested-channel.feature` |
+| Status note | Decided from one record of the attested channel: the participant zones' (zone-record.sh), or a two-zone kind run's (verify.sh --kind), which is local evidence, not the participant zones. The second acceptance criterion stays open: the receiver takes the metadata trust root from its own configuration, neither TRAIN nor the attestation response (specification changes). |
 
 ```gherkin
 Given an attestation report received during the TLS handshake

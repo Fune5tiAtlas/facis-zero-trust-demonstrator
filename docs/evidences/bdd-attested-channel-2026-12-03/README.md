@@ -18,6 +18,11 @@ BDD_TARGET=kind-records BDD_RUN_ID=<run> BDD_MODE=cluster GODOG_CUCUMBER_OUT=bun
   go test -count=1 ./internal/bdd -godog.tags='@ZT-63,@ZT-65,@ZT-66,@ZT-69,@ZT-70'
 ```
 
+These are the commands of this run. ZT-31 runs today in the cluster mode with one record, named by
+`BDD_ATLS_GATEWAY_RECORD` (a two-zone kind run) or `BDD_ATLS_ZONE_RECORD` (the participant zones):
+`BDD_TARGET=<target> BDD_RUN_ID=<run> BDD_MODE=cluster go test -count=1 ./internal/bdd -godog.tags='@ZT-31'`
+([attested channel](../../attested-channel.md)).
+
 The gateway record is the `--out` directory of `scripts/verify-atls-gateway/verify.sh --kind`, the
 tamper record that of `scripts/verify-atls-gateway/train-tamper.sh`. Each is accepted only when its
 `verdict.txt` ends in `verdict: all checks passed` with no `FAIL` line and its `environment.json`

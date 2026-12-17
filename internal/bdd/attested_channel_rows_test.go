@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -548,7 +550,8 @@ func pairChannel(dir string, decisions map[string][]connectorgateway.Event, ends
 }
 
 // entryPerZone checks that one TRAIN entry vouched for each zone's gateway wherever that zone was
-// the peer, and that the two zones' entries differ; it returns each zone's entry.
+// the peer, and that the two zones' entries differ; it returns each zone's entry. A limit: a run in
+// which a zone's entry was republished under a new UUID is refused, though each channel had an entry.
 func (entries trainEntries) entryPerZone(dir string) (map[string]string, error) {
 	one := map[string]string{}
 	for _, zone := range []string{"a", "b"} {
@@ -595,6 +598,151 @@ func (r *zoneRecord) channel() ([]string, error) {
 	return []string{
 		"attested gateway images: zone A " + r.images["zone-a"] + ", zone B " + r.images["zone-b"],
 		"TRAIN entries, zone A -> zone B: zone B's gateway " + one["b"] + " (zone A's egress), zone A's gateway " + one["a"] + " (zone B's ingress)",
+	}, nil
+}
+
+// zonesTrust is the TRAIN the zone files configure: the trust framework, the zones' trust domain
+// without its zone label (zone.trustDomain, zone-a.<framework>), and the host of the zones' TRAIN
+// instance (deployment/helm/tspa-public/zones/zone-b.yaml), which both zones' resolvers must reach
+// over HTTPS (tcr.values.egress.httpsHosts).
+func zonesTrust() (framework string, hosts []string, err error) {
+	for _, zone := range []string{"zone-a", "zone-b"} {
+		raw, err := os.ReadFile(repoPath("deployment/helm/ztd/zones/" + zone + ".yaml"))
+		if err != nil {
+			return "", nil, err
+		}
+		var f struct {
+			Zone struct {
+				TrustDomain string `yaml:"trustDomain"`
+			} `yaml:"zone"`
+			TCR struct {
+				Values struct {
+					Egress struct {
+						HTTPSHosts []string `yaml:"httpsHosts"`
+					} `yaml:"egress"`
+				} `yaml:"values"`
+			} `yaml:"tcr"`
+		}
+		if err := yaml.Unmarshal(raw, &f); err != nil {
+			return "", nil, fmt.Errorf("%s: %w", zone, err)
+		}
+		fw, ok := strings.CutPrefix(f.Zone.TrustDomain, zone+".")
+		if !ok || fw == "" || (framework != "" && fw != framework) {
+			return "", nil, fmt.Errorf("%s: zone.trustDomain %q is not %s.<the trust framework of both zones>", zone, f.Zone.TrustDomain, zone)
+		}
+		framework = fw
+		if hosts == nil {
+			hosts = f.TCR.Values.Egress.HTTPSHosts
+		} else {
+			hosts = slices.DeleteFunc(hosts, func(h string) bool { return !slices.Contains(f.TCR.Values.Egress.HTTPSHosts, h) })
+		}
+	}
+	raw, err := os.ReadFile(repoPath("deployment/helm/tspa-public/zones/zone-b.yaml"))
+	if err != nil {
+		return "", nil, err
+	}
+	var train struct {
+		Host string `yaml:"host"`
+	}
+	if err := yaml.Unmarshal(raw, &train); err != nil {
+		return "", nil, fmt.Errorf("the zones' TRAIN instance: %w", err)
+	}
+	if train.Host == "" || !slices.Contains(hosts, train.Host) {
+		return "", nil, fmt.Errorf("the zones' TRAIN host %q is not among the hosts both zones' resolvers reach (%s)", train.Host, strings.Join(hosts, ", "))
+	}
+	return framework, []string{train.Host}, nil
+}
+
+// testHost reports a host no record of the zones reads its trust list from: a reserved test name or
+// a loopback, private or link-local address.
+func testHost(host string) bool {
+	if ip := net.ParseIP(host); ip != nil {
+		return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+	}
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for _, suffix := range []string{".example", ".invalid", ".test", ".localhost"} {
+		if strings.HasSuffix(host, suffix) {
+			return true
+		}
+	}
+	return host == "localhost" || host == "example" || host == "invalid" || host == "test"
+}
+
+// zonesTrustList refuses a record of the zones whose channels did not read the zones' TRAIN: every
+// established decision's trust list must be https on the zones' TRAIN host, not a test host, under
+// /tspa-service/tspa/v1/<the zones' trust framework>/trust-list, with no port, user, query, fragment
+// or escaped character. This holds a test record off the row whether or not it carries the fixture
+// note. It returns the one trust list read.
+func (r *zoneRecord) zonesTrustList() (string, error) {
+	framework, hosts, err := zonesTrust()
+	if err != nil {
+		return "", err
+	}
+	lists := map[string]bool{}
+	for _, key := range []string{"a-egress", "b-ingress"} {
+		for _, e := range r.decisions[key] {
+			if e.Decision != "established" || e.Train == nil {
+				continue
+			}
+			u, err := url.Parse(e.Train.TrustList)
+			if err != nil || u.Scheme != "https" || u.Port() != "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" || testHost(u.Hostname()) ||
+				!slices.Contains(hosts, u.Hostname()) || u.Path != "/tspa-service/tspa/v1/"+framework+"/trust-list" {
+				return "", fmt.Errorf("%s: the trust list %q is not the zones' TRAIN (https on %s, trust framework %s): a test record, not a record of the zones",
+					r.dir, e.Train.TrustList, strings.Join(hosts, ", "), framework)
+			}
+			lists[e.Train.TrustList] = true
+		}
+	}
+	if len(lists) != 1 {
+		return "", fmt.Errorf("%s: not one trust list in the established decisions (%d)", r.dir, len(lists))
+	}
+	for list := range lists {
+		return list, nil
+	}
+	return "", nil
+}
+
+var measurementPrefix = regexp.MustCompile(`^PASS  zone ([ab]): the publisher wrote and read back zone ([ab])'s gateway measurement \(([0-9a-f]{8,64})…?\) under spiffe://zone-([ab])/gateway$`)
+
+// measurements: the run's verdict holds, for each zone's gateway, the PASS line of the measurement
+// the run published under the gateway's identity and read back, and, when the run republished the
+// measurements after its TRAIN refusals, the PASS line of the call that went through afterwards in
+// both directions. It returns the lines the decision names: each pair's measurements, as the
+// verdict gives their prefixes.
+func (r *gatewayRecord) measurements() ([]string, error) {
+	verdict, err := readLines(filepath.Join(r.dir, "verdict.txt"))
+	if err != nil {
+		return nil, err
+	}
+	published := map[string]string{} // the zone whose gateway it is -> the measurement's prefix
+	republished, passed := false, map[string]bool{}
+	for _, line := range verdict {
+		if m := measurementPrefix.FindStringSubmatch(line); m != nil && m[1] != m[2] && m[2] == m[4] {
+			if prev, ok := published[m[2]]; ok && prev != m[3] {
+				return nil, fmt.Errorf("%s: two measurements of zone %s's gateway in verdict.txt (%s…, %s…)", r.dir, m[2], prev, m[3])
+			}
+			published[m[2]] = m[3]
+		}
+		// A FAIL line of the same step cannot sit beside its PASS line here: passedRun refuses any.
+		for _, d := range []string{"a -> zone b", "b -> zone a"} {
+			if strings.Contains(line, "zone "+d+": with the measurement published again") {
+				republished = true
+				passed[d] = passed[d] || line == "PASS  zone "+d+": with the measurement published again the call went through"
+			}
+		}
+	}
+	for _, zone := range []string{"a", "b"} {
+		if published[zone] == "" {
+			other := map[string]string{"a": "b", "b": "a"}[zone]
+			return nil, fmt.Errorf("%s: the verdict holds no PASS line of zone %s's publisher writing and reading back zone %s's gateway measurement under spiffe://zone-%s/gateway", r.dir, other, zone, zone)
+		}
+	}
+	if republished && (!passed["a -> zone b"] || !passed["b -> zone a"]) {
+		return nil, fmt.Errorf("%s: the verdict does not hold, for both directions, the PASS line of the call that went through with the measurement published again", r.dir)
+	}
+	return []string{
+		"measurements, zone A -> zone B: zone B's gateway " + published["b"] + "…, zone A's gateway " + published["a"] + "… (verdict.txt: published and read back)",
+		"measurements, zone B -> zone A: zone A's gateway " + published["a"] + "…, zone B's gateway " + published["b"] + "… (verdict.txt: published and read back)",
 	}, nil
 }
 
@@ -690,8 +838,14 @@ func (c *channelRows) loadZone() error {
 	r, err := readZoneRecord(recordDir("BDD_ATLS_ZONE_RECORD"))
 	c.zone = r
 	c.report = append(c.report, "zone record: "+recordDir("BDD_ATLS_ZONE_RECORD"))
-	if err == nil && r.fixture != "" && !c.fixtureAllowed {
-		err = fmt.Errorf("%s is a fixture (%s), not a record of the zones", r.dir, r.fixture)
+	if err == nil && !c.fixtureAllowed {
+		if r.fixture != "" {
+			return fmt.Errorf("%s is a fixture (%s), not a record of the zones", r.dir, r.fixture)
+		}
+		var list string
+		if list, err = r.zonesTrustList(); err == nil {
+			c.report = append(c.report, "trust list: "+list)
+		}
 	}
 	return err
 }
@@ -786,6 +940,7 @@ func (c *channelRows) reportFormatDecide() error {
 			}
 			return named([]string{line}, nil)
 		},
+		func() error { return named(c.gateway.measurements()) },
 		func() error { return named(c.gateway.reportChannels()) })
 }
 

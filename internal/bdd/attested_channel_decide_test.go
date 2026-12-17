@@ -171,6 +171,9 @@ func reportDecides(dir string) error {
 	if _, err := r.revision(); err != nil {
 		return err
 	}
+	if _, err := r.measurements(); err != nil {
+		return err
+	}
 	_, err = r.reportChannels()
 	return err
 }
@@ -186,6 +189,11 @@ func TestReportFormatDecider(t *testing.T) {
 		commit = "8bb23e88b6cd031b10be9692fefa24f4a2dab071"
 		entryA = "3724e47e-2289-597c-83c3-d7762614cc2a" // vouched for zone A's gateway
 		entryB = "4989e45c-b9d1-56bd-8794-1a77faaba939" // vouched for zone B's gateway
+		// The verdict's lines of the measurements published and of the calls after their republication.
+		publishedB = "PASS  zone a: the publisher wrote and read back zone b's gateway measurement (bd01a285e5fc…) under spiffe://zone-b/gateway"
+		publishedA = "PASS  zone b: the publisher wrote and read back zone a's gateway measurement (bd01a285e5fc…) under spiffe://zone-a/gateway"
+		againAB    = "PASS  zone a -> zone b: with the measurement published again the call went through"
+		againBA    = "PASS  zone b -> zone a: with the measurement published again the call went through"
 	)
 	for name, m := range map[string][4]string{
 		"a dirty tree":                 {"environment.json", `"dirty": false`, `"dirty": true`, "not a clean passed run"},
@@ -205,6 +213,15 @@ func TestReportFormatDecider(t *testing.T) {
 		"a TRAIN entry not a UUID":     {"decisions-a-egress.jsonl", `"entryUUID":"` + entryB + `"`, `"entryUUID":"4989e45c"`, "not a UUID"},
 		"two expected values":          {"decisions-a-egress.jsonl", `"expectedCount":1`, `"expectedCount":2`, "expectedCount 2, not 1"},
 		"zone B vouched for otherwise": {"decisions-a-ingress.jsonl", `"entryUUID":"` + entryB + `"`, `"entryUUID":"` + entryB[:35] + `0"`, "not one TRAIN entry for zone B's gateway"},
+		"no measurement of zone B's":   {"verdict.txt", publishedB + "\n", "", "zone b's gateway measurement under spiffe://zone-b/gateway"},
+		"no measurement of zone A's":   {"verdict.txt", publishedA + "\n", "", "zone a's gateway measurement under spiffe://zone-a/gateway"},
+		"zone B's measurement failed":  {"verdict.txt", publishedB, "FAIL" + publishedB[4:], "FAIL  zone a: the publisher"},
+		"two measurements of zone B's": {"verdict.txt", publishedB, publishedB + "\n" + strings.Replace(publishedB, "bd01a285e5fc", "ce01a285e5fc", 1), "two measurements of zone b's gateway"},
+		"zone A's measurement failed":  {"verdict.txt", publishedA, "FAIL" + publishedA[4:], "FAIL  zone b: the publisher"},
+		"no call A -> B republished":   {"verdict.txt", againAB + "\n", "", "published again"},
+		"no call B -> A republished":   {"verdict.txt", againBA + "\n", "", "published again"},
+		"the call A -> B failed":       {"verdict.txt", againAB, "FAIL" + againAB[4:], "FAIL  zone a -> zone b: with the measurement"},
+		"the call B -> A failed":       {"verdict.txt", againBA, "FAIL" + againBA[4:], "FAIL  zone b -> zone a: with the measurement"},
 	} {
 		err := reportDecides(mutated(t, reportRecordDir, m[0], m[1], m[2]))
 		if err == nil {
@@ -274,6 +291,59 @@ func zoneDecides(dir string) error {
 	}
 	_, err = r.channel()
 	return err
+}
+
+// ZT-31: a record of the zones is refused as a test record when its channels read a trust list that
+// is not the zones' TRAIN, the fixture's included with its fixture note removed; the same record with
+// the zones' trust list is not.
+func TestZoneRecordTrustList(t *testing.T) {
+	const (
+		note    = `  "fixture": "made-up values written by scripts/verify-atls-gateway/zone-record_test.sh, not a run on the zones",` + "\n"
+		fixture = "https://tspa.example/tspa-service/tspa/v1/trust.facis.cloud/trust-list"
+		zones   = "https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/trust-list"
+	)
+	unnoted := mutated(t, zoneRecordFixture, "environment.json", note, "")
+	trustList := func(dir string) (string, error) {
+		r, err := readZoneRecord(dir)
+		if err != nil {
+			return "", err
+		}
+		if r.fixture != "" {
+			t.Fatalf("%s still carries the fixture note", dir)
+		}
+		return r.zonesTrustList()
+	}
+	if _, err := trustList(unnoted); err == nil || !strings.Contains(err.Error(), "the trust list \""+fixture+"\" is not the zones' TRAIN") {
+		t.Errorf("the fixture without its note: %v", err)
+	}
+	withList := func(list string) string {
+		return mutated(t, mutated(t, unnoted, "decisions-a-egress.jsonl", fixture, list), "decisions-b-ingress.jsonl", fixture, list)
+	}
+	if got, err := trustList(withList(zones)); err != nil || got != zones {
+		t.Errorf("the zones' trust list: %q, %v", got, err)
+	}
+	for name, list := range map[string]string{
+		"plain http":                   "http://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"the test framework":           "https://tspa.facis.cloud/tspa-service/tspa/v1/train.test/trust-list",
+		"a loopback address":           "https://127.0.0.1/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"a private address":            "https://10.0.0.1/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"a port":                       "https://tspa.facis.cloud:16003/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"localhost":                    "https://localhost/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"a host under .invalid":        "https://tspa.invalid/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"a host the zones not use":     "https://tspa.facis.cloud.test/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"another host the zones reach": "https://www.w3.org/tspa-service/tspa/v1/trust.facis.cloud/trust-list",
+		"a fragment":                   "https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/trust-list#x",
+		"an escaped path":              "https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/trust%2Dlist",
+	} {
+		if _, err := trustList(withList(list)); err == nil || !strings.Contains(err.Error(), "not the zones' TRAIN") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// The row's first step refuses the fixture without its note, naming the trust list.
+	t.Setenv("BDD_ATLS_ZONE_RECORD", unnoted)
+	if err := (&channelRows{}).loadZone(); err == nil || !strings.Contains(err.Error(), fixture) {
+		t.Errorf("the row's step on the fixture without its note: %v", err)
+	}
 }
 
 // ZT-31: the zone record's decider accepts the fixture (made-up values, not a run on the zones) and
@@ -378,7 +448,9 @@ func TestReportFormatSteps(t *testing.T) {
 	decides(&channelRows{}, "gateway record: "+repoPath(reportRecordDir)+"\n", localRecord+"\n",
 		"revision: commit 8bb23e88b6cd031b10be9692fefa24f4a2dab071, atls-gateway image sha256:ecf0d3093c42a67a72420ecf533c37a37e54d33444114424b44f939a6ca25798\n",
 		"TRAIN entries, zone A -> zone B: zone B's gateway 4989e45c-b9d1-56bd-8794-1a77faaba939 (zone A's egress), zone A's gateway 3724e47e-2289-597c-83c3-d7762614cc2a (zone B's ingress)\n",
-		"TRAIN entries, zone B -> zone A: zone A's gateway 3724e47e-2289-597c-83c3-d7762614cc2a (zone B's egress), zone B's gateway 4989e45c-b9d1-56bd-8794-1a77faaba939 (zone A's ingress)\n")
+		"TRAIN entries, zone B -> zone A: zone A's gateway 3724e47e-2289-597c-83c3-d7762614cc2a (zone B's egress), zone B's gateway 4989e45c-b9d1-56bd-8794-1a77faaba939 (zone A's ingress)\n",
+		"measurements, zone A -> zone B: zone B's gateway bd01a285e5fc…, zone A's gateway bd01a285e5fc… (verdict.txt: published and read back)\n",
+		"measurements, zone B -> zone A: zone A's gateway bd01a285e5fc…, zone B's gateway bd01a285e5fc… (verdict.txt: published and read back)\n")
 
 	t.Setenv("BDD_ATLS_GATEWAY_RECORD", "")
 	t.Setenv("BDD_ATLS_ZONE_RECORD", zoneRecordFixture)
