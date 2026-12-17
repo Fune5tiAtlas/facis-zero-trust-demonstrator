@@ -1,7 +1,7 @@
 # Gatekeeper enforcing the policy the TSA policy service holds
 
-Run of 2026-12-17, 20:44:32 to 20:54:53 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
-cluster (one node, arm64), on commit `8e85f4555aeb4f881b4eb881012c7d1022cd96e6` with a clean tree. The files are the
+Run of 2026-12-17, 21:53:02 to 22:04:51 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, arm64), on commit `8725bd406a56381a0d9ba0d22805d5c556f78e46` with a clean tree. The files are the
 script's output, unchanged.
 
 ```bash
@@ -60,6 +60,8 @@ All 49 checks passed ([verdict.txt](verdict.txt)).
 - **The minute in which a new policy waits to be confirmed.** It is written over the one before, in the same template,
   so a Gatekeeper pod may enforce it before it has reported it. By then it is signed, active in the TSA and accepted as
   a candidate.
+- **A policy the loader cannot load itself**, for what it reads or for its size: that it writes nothing of it and goes
+  back to the last confirmed one is shown by the loader's own tests (`internal/gatekeeperload`).
 - **A change by hand between two polls.** The loader writes every two seconds here (ten by default); until its next
   write a cluster administrator's change counts. That account can also remove Gatekeeper itself.
 - **The image signature policy.** It is another constraint, which this cluster does not have
