@@ -303,19 +303,29 @@ in the cluster mode; both named, or neither, is refused, and the decision says w
   `scripts/verify-atls-gateway/zone-record.sh`. Zone A's attested egress and zone B's attested
   ingress each recorded the channel as established after mutual attestation, over TLS 1.3, with the
   same 32-byte channel binding, naming the other zone's gateway (from the zone files) and the TRAIN
-  entry that vouched for it; each zone's attested gateway image digest is recorded. A record marked as
-  a fixture is refused.
+  entry that vouched for it; each zone's attested gateway image digest is recorded. A test record is
+  refused: one marked as a fixture, and one whose channels read a trust list other than the zones'
+  TRAIN (https on a host both zones' resolvers reach, `tcr.values.egress.httpsHosts`, under the trust
+  framework of the zone files' `zone.trustDomain`; a reserved test name or a loopback or private
+  address never is).
 - **two kind zones, a local record**, named by `BDD_ATLS_GATEWAY_RECORD`: the `--out` directory of
   `scripts/verify-atls-gateway/verify.sh --kind`, a clean passed run, target `kind-records` like
   ZT-63 to ZT-70. The same channel facts in each direction, with the kind zones' gateway identities;
-  and the revision the run was built from, a full commit and the attested gateway image's digest.
-  The [record of 17 December 2026](evidences/atls-gateway-kind-2026-12-17/README.md) is such a run:
-  two kind clusters on one workstation, not the participant zones, accepted for ZT-31 by the project
-  lead on 17 December 2026 as local proof.
+  the revision the run was built from, a full commit and the attested gateway image's digest; and the
+  measurement of each zone's gateway the run published under the gateway's identity and read back,
+  with, where the run republished the measurements after its TRAIN refusals, the calls that went
+  through afterwards in both directions (its `verdict.txt`). The decision names the revision and each
+  pair's measurements, which the revision alone does not show. Any clean passed record of
+  `verify.sh --kind` that meets these decides the row, the
+  [record of 8 December 2026](evidences/atls-gateway-kind-2026-12-08/README.md) as well; that is
+  intended. The [record of 17 December 2026](evidences/atls-gateway-kind-2026-12-17/README.md) is the
+  one committed for the row: two kind clusters on one workstation, not the participant zones, accepted
+  for ZT-31 on 17 December 2026 as local proof.
 
 In both records every accepted channel's TRAIN entry is a UUID that vouched with one expected value,
 one entry vouched for each zone's gateway wherever that zone was the peer, and the two zones' entries
-differ; the decision names them. Refusals, of a broken signature and of a relayed report, are shown
+differ; the decision names them. A run in which a zone's entry was republished under a new UUID is
+therefore refused, although each of its channels had an entry. Refusals, of a broken signature and of a relayed report, are shown
 by the wire tests and are not induced on the zones. The report commits to the TLS exporter rather
 than carrying it, and the trust root comes from the receiver's configuration (above), as the
 [specification changes](specifications.md) declare; the second departure awaits the client's
