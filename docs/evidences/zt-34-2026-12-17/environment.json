@@ -1,0 +1,15 @@
+{
+  "started": "2026-12-17T16:14:49Z",
+  "finished": "2026-12-17T16:18:34Z",
+  "commit": "fce0549fe10e1df305814ea23f73f127e58530b8",
+  "dirty": false,
+  "gatewayImageDigest": "sha256:00afc5c177b7030e5f8ddf1518c55868bf9e3cc2a1142f104c30e848d21b93d7",
+  "valuesSha256": "da06b86fc883aa6cf108cd0772dcbf05a9bddd5b259f6ea665c4b901b93f7ddf",
+  "kubernetes": "v1.35.8",
+  "kindNodeImage": "kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0",
+  "cilium": "1.20.2",
+  "istio": "1.31.5 (sidecar)",
+  "cmc": "v0.9.15",
+  "go": "go1.27.0",
+  "failures": 0
+}

@@ -1,0 +1,16 @@
+{
+  "gateway": "spiffe://cluster.local/ns/ztd-data/sa/atls-gateway",
+  "echo-a": "spiffe://cluster.local/ns/ztd-data/sa/echo-a",
+  "echo-b": "spiffe://cluster.local/ns/ztd-data/sa/echo-b",
+  "peerAuthentication": "STRICT",
+  "allowedPrincipal": "cluster.local/ns/ztd-data/sa/atls-gateway",
+  "rbacStats": {
+    "echo-a": "http.InboundPassthroughCluster;.rbac.allowed: 0;http.InboundPassthroughCluster;.rbac.denied: 0;tcp.rbac.allowed: 3;tcp.rbac.denied: 1;",
+    "echo-b": "http.InboundPassthroughCluster;.rbac.allowed: 0;http.InboundPassthroughCluster;.rbac.denied: 0;tcp.rbac.allowed: 1;tcp.rbac.denied: 0;"
+  },
+  "otherCaller": "got b''",
+  "otherDenied": {
+    "before": "0",
+    "after": "1"
+  }
+}

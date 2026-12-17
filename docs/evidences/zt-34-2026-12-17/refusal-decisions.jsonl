@@ -1,0 +1,3 @@
+{"role":"ingress","decision":"refused","reason":"atls: peer not attested"}
+{"role":"ingress","decision":"refused","reason":"atls: peer certificate identity rejected"}
+{"role":"ingress","decision":"refused","reason":"atls: peer certificate identity rejected"}

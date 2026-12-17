@@ -1,0 +1,93 @@
+[
+  {
+    "step": "create",
+    "ingress": "route",
+    "generation": 1,
+    "gatewayDecision": {
+      "role": "ingress",
+      "decision": "route_applied",
+      "reason": "ingress_resource",
+      "route": {
+        "name": "route",
+        "namespace": "ztd-data",
+        "generation": 1,
+        "target": "echo-a.ztd-data.svc.cluster.local.:8080"
+      }
+    }
+  },
+  {
+    "step": "change",
+    "ingress": "route",
+    "generation": 2,
+    "gatewayDecision": {
+      "role": "ingress",
+      "decision": "route_applied",
+      "reason": "ingress_resource",
+      "route": {
+        "name": "route",
+        "namespace": "ztd-data",
+        "generation": 2,
+        "target": "echo-b.ztd-data.svc.cluster.local.:8080"
+      }
+    }
+  },
+  {
+    "step": "delete",
+    "ingress": "route",
+    "generation": null,
+    "gatewayDecision": {
+      "role": "ingress",
+      "decision": "route_removed",
+      "reason": "no_route",
+      "route": {
+        "namespace": "ztd-data"
+      }
+    }
+  },
+  {
+    "step": "invalid-destination",
+    "ingress": "bad",
+    "generation": 1,
+    "gatewayDecision": {
+      "role": "ingress",
+      "decision": "route_rejected",
+      "reason": "invalid_destination",
+      "route": {
+        "name": "bad",
+        "namespace": "ztd-data",
+        "generation": 1
+      }
+    }
+  },
+  {
+    "step": "unsupported-shape",
+    "ingress": "bad",
+    "generation": 2,
+    "gatewayDecision": {
+      "role": "ingress",
+      "decision": "route_rejected",
+      "reason": "unsupported_route",
+      "route": {
+        "name": "bad",
+        "namespace": "ztd-data",
+        "generation": 2
+      }
+    }
+  },
+  {
+    "step": "refusal",
+    "ingress": "route",
+    "generation": 1,
+    "gatewayDecision": {
+      "role": "ingress",
+      "decision": "route_applied",
+      "reason": "ingress_resource",
+      "route": {
+        "name": "route",
+        "namespace": "ztd-data",
+        "generation": 1,
+        "target": "echo-a.ztd-data.svc.cluster.local.:8080"
+      }
+    }
+  }
+]

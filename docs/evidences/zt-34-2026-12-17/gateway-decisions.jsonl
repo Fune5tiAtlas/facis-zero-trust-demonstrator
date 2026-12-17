@@ -1,0 +1,18 @@
+{"role":"ingress","decision":"route_removed","reason":"no_route","route":{"namespace":"ztd-data"}}
+{"role":"ingress","decision":"refused","reason":"no_route","peer":"spiffe://a/gateway"}
+{"role":"ingress","decision":"route_applied","reason":"ingress_resource","route":{"name":"route","namespace":"ztd-data","generation":1,"target":"echo-a.ztd-data.svc.cluster.local.:8080"}}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://a/gateway","binding":"284840878a270b5d807567742d028a3b363e430c95c0022d17bfccc9708e484b","tlsVersion":772}
+{"role":"ingress","decision":"route_applied","reason":"ingress_resource","route":{"name":"route","namespace":"ztd-data","generation":2,"target":"echo-b.ztd-data.svc.cluster.local.:8080"}}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://a/gateway","binding":"a3781437201fdb601e400c212c67b27ca25c41b0bcbcb74167ef080af3dacaa8","tlsVersion":772}
+{"role":"ingress","decision":"route_removed","reason":"no_route","route":{"namespace":"ztd-data"}}
+{"role":"ingress","decision":"refused","reason":"no_route","peer":"spiffe://a/gateway"}
+{"role":"ingress","decision":"route_rejected","reason":"invalid_destination","route":{"name":"bad","namespace":"ztd-data","generation":1}}
+{"role":"ingress","decision":"refused","reason":"no_route","peer":"spiffe://a/gateway"}
+{"role":"ingress","decision":"route_rejected","reason":"unsupported_route","route":{"name":"bad","namespace":"ztd-data","generation":2}}
+{"role":"ingress","decision":"refused","reason":"no_route","peer":"spiffe://a/gateway"}
+{"role":"ingress","decision":"route_applied","reason":"ingress_resource","route":{"name":"route","namespace":"ztd-data","generation":1,"target":"echo-a.ztd-data.svc.cluster.local.:8080"}}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://a/gateway","binding":"b482fdf3b9c943c7fec926abec80fa811401fc5f9a76a0a4966810a341769333","tlsVersion":772}
+{"role":"ingress","decision":"refused","reason":"atls: peer not attested"}
+{"role":"ingress","decision":"refused","reason":"atls: peer certificate identity rejected"}
+{"role":"ingress","decision":"refused","reason":"atls: peer certificate identity rejected"}
+{"role":"ingress","decision":"established","reason":"mutual_attestation","peer":"spiffe://a/gateway","binding":"c977385bfc34b97a0c1aa1872f9e485edd907bf5ce61c06af4901cfb57b3af1b","tlsVersion":772}

@@ -1,0 +1,8 @@
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"4699b8e2f1c29a31127aa0bfb510d47cf6fd28547658c0245cb8717794d3ec68","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"284840878a270b5d807567742d028a3b363e430c95c0022d17bfccc9708e484b","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"a3781437201fdb601e400c212c67b27ca25c41b0bcbcb74167ef080af3dacaa8","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"452f144878bcb4442c86a395b99e5e69b04a4fda86a56dc9ee1ea49ca49710e4","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"163e316a2543ae982143ba8325594d3260bd506a1b42168a1b9980aea33f502e","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"1313ec38da832c7f7f41c1ed78a0a39cd4f7d97b5481c67faa9bfb1633633e07","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"b482fdf3b9c943c7fec926abec80fa811401fc5f9a76a0a4966810a341769333","tlsVersion":772}
+{"role":"egress","decision":"established","reason":"mutual_attestation","peer":"spiffe://b/gateway","binding":"c977385bfc34b97a0c1aa1872f9e485edd907bf5ce61c06af4901cfb57b3af1b","tlsVersion":772}

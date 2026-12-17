@@ -1,0 +1,8 @@
+PASS  none: the attested peer's stream was refused (no_route) and reached no backend
+PASS  create: Ingress route (generation 1) applied; the attested request reached echo-a
+PASS  change: generation 2 applied; echo-b alone received the next request
+PASS  delete: nothing delivered after the deletion; the Ingress of class nginx enabled nothing
+PASS  invalid: echo-c (off the lane) rejected as invalid_destination, a route with rules as unsupported_route; nothing delivered
+PASS  refusal: after an attested call through the route, the expected identity with untrusted evidence (peer not attested at the ingress, while its own attester verified the ingress), a peer of the wrong identity and a plain TLS client were refused at the handshake; echo-a received nothing from them
+PASS  control: the attested peer still reaches echo-a
+PASS  mesh: the gateway's mesh identity spiffe://cluster.local/ns/ztd-data/sa/atls-gateway is the one echo-a and echo-b admit; another workload was refused

@@ -1,0 +1,8 @@
+  Scenario: Proxy Integration
+    Given an Ingress or Gateway API resource declaring an attested-TLS-protected route
+    When the resource is applied and a peer connector initiates an attested connection
+    Then the reverse proxy accepts the attested upstream connection and routes it to the configured in-mesh backend AND a route whose peer cannot be attested receives no application traffic.
+1 scenarios (1 passed)
+3 steps (3 passed)
+--- PASS: TestFeatures (226.88s)
+ok  	github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/bdd	227.513s
