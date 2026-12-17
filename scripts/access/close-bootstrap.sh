@@ -28,7 +28,9 @@ token=$(curl_kc --data-urlencode grant_type=password --data-urlencode client_id=
 auth=(-H "Authorization: Bearer $token")
 id=$(curl_kc "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users?exact=true&username=$KEYCLOAK_USER" \
   | python3 -c 'import sys, json; u = json.load(sys.stdin); assert len(u) == 1; print(u[0]["id"])')
-for cred in $(curl_kc "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users/$id/credentials" | python3 -c 'import sys, json; [print(c["id"]) for c in json.load(sys.stdin)]'); do
+# Listed first, in a checked assignment: a failed listing stops the script before anything changes.
+creds=$(curl_kc "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users/$id/credentials" | python3 -c 'import sys, json; [print(c["id"]) for c in json.load(sys.stdin)]')
+for cred in $creds; do
   curl_kc -X DELETE "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users/$id/credentials/$cred" >/dev/null
 done
 curl_kc -X PUT "${auth[@]}" -H 'Content-Type: application/json' -d '{"enabled":false}' "$KEYCLOAK_URL/admin/realms/master/users/$id" >/dev/null
