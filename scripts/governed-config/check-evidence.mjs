@@ -39,8 +39,10 @@ for (const row of settled.values()) {
     `merge ${pr.merge_commit_sha?.slice(0, 8)}, receipt ${receipt?.revision?.slice(0, 8)}`);
 }
 const obs = tsv('journey-before-after-revert.tsv');
-for (const setting of [...new Set(obs.map(o => o.setting))]) {
-  const of = label => obs.filter(o => o.setting === setting && o.label === label).map(o => o.observed);
+// Every class with a settled step; the last observation per label (a resumed step observes again).
+const classes = new Set([...settled.values()].map(r => r.step.split(' ')[0]));
+for (const setting of [...new Set(obs.map(o => o.setting))].filter(s => classes.has(s.split('/')[0]))) {
+  const of = label => obs.filter(o => o.setting === setting && o.label === label).map(o => o.observed).slice(-1);
   const [base] = of('baseline'), [after] = of('after-change'), [back] = of('after-revert');
   check(`${setting} observed`, base && after && back && after !== base && back === base, `baseline ${base}, after change ${after}, after revert ${back}`);
 }
