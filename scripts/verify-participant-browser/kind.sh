@@ -147,6 +147,16 @@ k -n $obs rollout status deploy/otel-entry --timeout=300s >/dev/null || die "ote
 k -n $obs rollout status deploy/otel-node --timeout=300s >/dev/null || die "otel-node"
 
 step "A fresh Participant process and the producers' run IDs"
+# hops FILE: the receivers' sidecar counters (reporter destination) of the Participant's two hops.
+hops() {
+  for receiver in ztd-connector ztd-guard; do
+    k -n $m3 exec "deploy/$receiver" -c istio-proxy -- pilot-agent request GET stats/prometheus 2>/dev/null \
+      | grep '^istio_requests_total{.*reporter="destination"' || true
+  done | jq -cR '. as $line | ([scan("([a-z_]+)=\"([^\"]*)\"") | {(.[0]): .[1]}] | add) as $l
+    | {source: $l.source_principal, destination: $l.destination_principal, security: $l.connection_security_policy,
+       response_code: $l.response_code, requests: ($line | split(" ") | last | tonumber)}' > "$1"
+}
+hops "$EVID/hops-before.jsonl"
 old=$(k -n $m3 get pods -l app.kubernetes.io/instance=ztd-participant -o name)
 k -n $m3 rollout restart deploy/ztd-participant >/dev/null
 k -n $m3 rollout status deploy/ztd-participant --timeout=300s >/dev/null || die "participant restart"
@@ -422,6 +432,7 @@ k -n $m3 scale deploy/ztd-policy-evaluator --replicas=0 >/dev/null
 k -n $m3 wait --for=delete pod -l app.kubernetes.io/name=ztd-policy-evaluator --timeout=120s >/dev/null 2>&1 || true
 echo "refused $(ask refused "$refused_id") $refused_id" >> "$EVID/requests.txt"
 k -n $m3 scale deploy/ztd-policy-evaluator --replicas=1 >/dev/null
+hops "$EVID/hops-after.jsonl"
 jq --arg s "$served_id" --arg r "$refused_id" '. + {served_id: $s, refused_id: $r}' "$EVID/runs.json" > "$EVID/runs.tmp" && mv "$EVID/runs.tmp" "$EVID/runs.json"
 forwarded() { k -n $obs logs deploy/ztd-feed-bridge -c forwarder 2>/dev/null > "$EVID/forwarder.log"; k -n $obs exec entry-reader -- cat /var/lib/ztd-logs/zone-b.jsonl 2>/dev/null | grep -q "$refused_id"; }
 until_true 60 forwarded || echo "the refused request is not in the entry's file yet" >> "$EVID/timeline.txt"
@@ -442,8 +453,14 @@ k -n $app exec deploy/orce -- node -e '
   const u=process.env.FACIS_IF01_BASE_URL+"/v2/events?run_id="+process.env.FACIS_IF01_PARTICIPANT_RUN_ID+"&from_seq=0";
   const r=https.get(u,{ca},res=>{let b="";res.setEncoding("utf8");res.on("data",d=>{b+=d;});setTimeout(()=>{console.log(b);process.exit(0);},4000);});' \
   | sed -n 's/^data: //p' > "$EVID/bridge-events.jsonl"
+# The forwarder's receipt: its checkpoint (the entry file's inode, first-line digest and the offset
+# after the last record line it posted), read from its pod's emptyDir on the kind node.
+bridge_uid=$(k -n $obs get pods -l app.kubernetes.io/name=ztd-feed-bridge -o jsonpath='{.items[0].metadata.uid}')
+docker exec "$node" cat "/var/lib/kubelet/pods/$bridge_uid/volumes/kubernetes.io~empty-dir/checkpoint/checkpoint.json" \
+  > "$EVID/forwarder-checkpoint.json" 2>/dev/null || true
+k -n $obs exec entry-reader -- stat -c '{"inode": %i}' /var/lib/ztd-logs/zone-b.jsonl > "$EVID/entry-file.json" 2>/dev/null || true
 status=0
-python3 scripts/verify-participant-browser/crosswalk.py "$EVID" "$PRIVATE/zone-b.jsonl" "$participant_run" "$served_id" "$refused_id" \
+python3 scripts/verify-participant-browser/crosswalk.py "$EVID" "$PRIVATE/zone-b.jsonl" "$participant_run" "$served_id" "$refused_id" "$build_id" \
   > "$EVID/verdict.txt" || status=$?
 step "done ($status failed checks)"
 exit $status

@@ -47,8 +47,11 @@ for (const role of ['operator', 'observer']) {
   const history = await rows(page);
   const status = await page.locator('section[aria-labelledby="feed-title"] p[role="status"]').textContent();
   const panels = await page.$$eval('ul.feed-observations li', lis => lis.map(li => li.innerText));
-  fs.writeFileSync(path.join(OUT, `browser-${role}.json`), JSON.stringify({role, at: new Date().toISOString(),
-    run: PARTICIPANT_RUN, status: status.trim(), panels, history}, null, 1));
+  // What the page shows, not what was asked for: the run line and the signed-in identity.
+  const shownRun = await page.locator('p', {hasText: 'Run: '}).locator('code').first().textContent();
+  const identity = (await page.locator('.identity-label').textContent()).trim();
+  fs.writeFileSync(path.join(OUT, `browser-${role}.json`), JSON.stringify({role, identity, at: new Date().toISOString(),
+    shown_run: shownRun.trim(), status: status.trim(), panels, history}, null, 1));
   await page.screenshot({path: path.join(OUT, role === 'operator' ? 'browser-events.png' : 'browser-events-observer.png'), fullPage: true});
   log(role + ': ' + history.length + ' events of ' + PARTICIPANT_RUN + ' shown; status "' + status.trim() + '"');
   if (role === 'operator') {

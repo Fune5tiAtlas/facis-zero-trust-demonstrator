@@ -148,6 +148,7 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
       correlation_id:value.correlation_id,detail:PHASES.includes(detail) ? detail : undefined});
     if (entry.history.length > HISTORY) entry.history.shift();
     entry.replayed = value.seq;
+    entry.replayGap = value.kind === 'gap';
   }
   function reap() {
     for (const [run,entry] of runs) {
@@ -216,7 +217,10 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
                 let value;
                 try { value = event(JSON.parse(data),entry.run); } catch {}
                 if (!value || id !== String(value.seq)) return failed('FEED_INVALID_DATA');
-                const replay = entry.history && value.seq === entry.replayed + 1 && value.seq <= entry.cursor;
+                // A replay continues at the next sequence, or after the bridge's gap event (events
+                // no longer buffered) at its first retained one; the gap row stays in the history.
+                const replay = entry.history && value.seq <= entry.cursor &&
+                  (value.seq === entry.replayed + 1 || (entry.replayGap && value.seq > entry.replayed));
                 if (replay) remember(entry,value);
                 if (value.seq > entry.cursor) {
                   if (value.kind === 'gap' || value.seq !== entry.cursor + 1) {

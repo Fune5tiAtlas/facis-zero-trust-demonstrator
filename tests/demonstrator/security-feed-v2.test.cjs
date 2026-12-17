@@ -489,3 +489,26 @@ test('a configured Participant run replays its retained events into a bounded hi
     assert.equal(schema.readConfig('https://feed.invalid','',guardRun,policyRun,undefined,bad),null);
   assert.deepEqual(schema.readConfig('https://feed.invalid','',guardRun,policyRun).runs,[guardRun,policyRun]);
 });
+
+test('a Participant replay continues after the bridge reports events it no longer holds', async t => {
+  const prun = 'participant-a-89abcdef0123456789abcdef';
+  const step = seq => ({version:2,run_id:prun,seq,ts:at,source:'participant-a',kind:'step',correlation_id:prun,
+    payload:{state:'ready',reason_code:'APP-STEP-COMPLETED',detail:'status'}});
+  const gap = {...official('if01-event.v2','valid-gap'),run_id:prun,seq:0,ts:at};
+  let live;
+  const f = await setup(t,(url,res)=>{
+    const chosen = url.searchParams.get('run_id');
+    if (url.pathname.endsWith('/snapshot')) return reply(res,chosen === prun ?
+      {version:2,run_id:prun,as_of_seq:8,panels:{'participant-a':{state:'ready',ts:at}}} : demo);
+    live = stream(res);
+    // As the bridge answers from_seq=0 when events 0 to 4 were dropped: a gap at 0, then 5 on.
+    if (chosen === prun) res.write(sse(gap)+[5,6,7,8].map(s=>sse(step(s))).join(''));
+  },{FACIS_IF01_PARTICIPANT_RUN_ID:prun});
+  await until(()=>f.get(prun).history?.length===5);
+  assert.equal(f.get(prun).connected,true);
+  assert.deepEqual(f.get(prun).history.map(e=>[e.seq,e.kind]),[[0,'gap'],[5,'step'],[6,'step'],[7,'step'],[8,'step']]);
+  assert.equal(f.get(prun).history[0].reason_code,'VIS-STALE');
+  live.write(sse(step(9)));
+  await until(()=>f.get(prun).history.at(-1)?.seq===9);
+  assert.equal(f.get(prun).panels['participant-a'].seq,9);
+});
