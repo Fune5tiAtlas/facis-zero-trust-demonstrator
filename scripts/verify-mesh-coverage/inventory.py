@@ -94,7 +94,8 @@ def main():
     azs = files["authorizationpolicies"]["items"]
     mesh = next(c for c in files["istio-configmaps"]["items"] if c["metadata"]["name"] == "istio")["data"]["mesh"]
     td = next(l.split(":", 1)[1].strip() for l in mesh.splitlines() if l.strip().startswith("trustDomain:"))
-    if not td or " " in td or "/" in td:
+    td = td.strip("'\"")  # a quoted YAML scalar
+    if not td or any(c in td for c in " /'\""):
         print(f"{cluster}: INCOMPLETE, unusable trustDomain {td!r}", file=sys.stderr)
         return 2
     root = next((l.split(":", 1)[1].strip() for l in mesh.splitlines() if l.strip().startswith("rootNamespace:")), "istio-system")

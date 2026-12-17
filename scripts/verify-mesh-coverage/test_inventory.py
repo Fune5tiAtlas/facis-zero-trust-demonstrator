@@ -177,8 +177,9 @@ code, _ = run({"istio-configmaps": {"items": []}})
 assert code == 2, code
 
 # An empty trust domain is unusable input (exit 2).
-code, _ = run({"istio-configmaps": {"items": [{"metadata": {"name": "istio"}, "data": {"mesh": "trustDomain:\n"}}]}})
-assert code == 2, code
+for empty in ("trustDomain:\n", 'trustDomain: ""\n', "trustDomain: ''\n"):
+    code, _ = run({"istio-configmaps": {"items": [{"metadata": {"name": "istio"}, "data": {"mesh": empty}}]}})
+    assert code == 2, (empty, code)
 
 # A missing input file is incomplete (exit 2).
 code, _ = run({"networkpolicies": None})

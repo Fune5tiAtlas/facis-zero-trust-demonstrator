@@ -49,7 +49,7 @@ of its own (one static `kube-system` pod on IONOS), so no running pod goes uncou
   pod is judged from its template only and is marked `template-only`.
 - **Identity, mTLS and policies are judged per running pod**, from that pod's own labels and
   service account. The template is used only for rows with no running pod. Where replicas differ, the
-  row lists every observed account, SPIFFE ID and policy, and an mTLS mode that differs reads
+  row lists every observed account, SPIFFE ID and `PeerAuthentication`, and an mTLS mode that differs reads
   `MIXED`. On the zones, the identity counts only when a live `ClusterSPIFFEID` with
   the expected template (`…/ns/<namespace>/sa/<service account>`) and the zone's controller class
   (`spire-system-spire`) selects both the namespace and the pod. That makes the pod eligible for that SPIFFE ID. The ID is not read from the proxy's
