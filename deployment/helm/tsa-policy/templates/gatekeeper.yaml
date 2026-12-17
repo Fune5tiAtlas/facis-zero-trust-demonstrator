@@ -21,7 +21,7 @@ automountServiceAccountToken: false
 ---
 # This policy's template, the candidate a new policy is tried as, and the constraint, by name, and no
 # other. The loader creates them with a server-side apply, whose create the API server authorises under
-# the name in the request. It removes nothing.
+# the name in the request, and reads the last confirmed policy from the template. It removes nothing.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -30,7 +30,7 @@ rules:
   - apiGroups: [templates.gatekeeper.sh]
     resources: [constrainttemplates]
     resourceNames: [{{ $kind }}, {{ $kind }}candidate]
-    verbs: [patch, create]
+    verbs: [get, patch, create]
   - apiGroups: [constraints.gatekeeper.sh]
     resources: [{{ $kind }}]
     resourceNames: [tsa-{{ .Values.policy.group }}-{{ .Values.policy.name }}]

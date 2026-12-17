@@ -31,7 +31,8 @@ type Loader struct {
 	loaded atomic.Value // string: the revision Gatekeeper enforces and the TSA has active, "" when not so
 	last   string       // the revision last logged as loaded
 	// held is the last policy Gatekeeper confirmed in force, nil until there is one. It is what the loader
-	// goes back to when Gatekeeper does not confirm the next.
+	// goes back to when Gatekeeper does not confirm the next. The template in force carries it too
+	// (ConfirmedAnnotation), for the loader after this one.
 	held   *loadable
 	failed struct {
 		bundle, why string
@@ -45,6 +46,21 @@ type Loader struct {
 type loadable struct {
 	tsabundle.Source
 	template, constraint, candidate object
+}
+
+// same: one policy, by the bundle it came from and by what Gatekeeper is given of it.
+func (p *loadable) same(o *loadable) bool {
+	return o != nil && p.Bundle == o.Bundle && reflect.DeepEqual(p.template["spec"], o.template["spec"])
+}
+
+// confirmed is what ConfirmedAnnotation holds of a policy.
+type confirmed struct{ Bundle, Revision, Rego string }
+
+// names writes into p's template which policy was the last one confirmed.
+func (p *loadable) names(last *loadable) {
+	rego, _ := last.template["spec"].(object)["targets"].([]any)[0].(object)["rego"].(string)
+	raw, _ := json.Marshal(confirmed{last.Bundle, last.Version, rego})
+	p.template["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation] = string(raw)
 }
 
 type storedSpec struct{ wanted, stored any }
@@ -78,7 +94,7 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 // Sync reads the active policy from the TSA and has Gatekeeper enforce it. A policy new to this loader
 // is first given to Gatekeeper as a candidate, a template no constraint uses: one Gatekeeper refuses
 // never reaches the template in force. The last policy Gatekeeper confirmed is kept until it confirms the
-// new one in force, and given back when it does not. Template and constraint are written every time,
+// new one in force, and given back when it does not, also by a loader started in between. Template and constraint are written every time,
 // whatever the TSA answers, so a change made beside the loader is taken back; nothing is ever removed.
 func (l *Loader) Sync(ctx context.Context) (err error) {
 	defer func() {
@@ -87,12 +103,16 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 		}
 	}()
 	next, err := l.next(ctx)
-	if err == nil && (l.held == nil || l.held.Bundle != next.Bundle) {
+	if err == nil && !next.same(l.held) {
+		if l.held != nil {
+			next.names(l.held)
+		}
 		err = l.settle(ctx, nil, next.template, next.constraint)
 		switch {
 		case err == nil:
+			next.names(next)
 			l.held = next
-		case l.held != nil:
+		case l.held != nil && ctx.Err() == nil:
 			l.putOff(next.Source, "not confirmed in force", err)
 			err = fmt.Errorf("revision %s: not confirmed in force: %w", next.Version, err)
 		}
@@ -130,7 +150,12 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	if p.constraint, err = Constraint(source.Coordinates, l.Constraint); err != nil {
 		return nil, err
 	}
-	if l.held != nil && l.held.Bundle == source.Bundle {
+	if l.held == nil {
+		if l.held, err = l.lastConfirmed(ctx, p); err != nil {
+			return nil, fmt.Errorf("the last confirmed policy: %w", err)
+		}
+	}
+	if p.same(l.held) {
 		return p, nil
 	}
 	if p.candidate, err = Candidate(source); err != nil {
@@ -150,6 +175,34 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 		return nil, fmt.Errorf("revision %s: %w", source.Version, err)
 	}
 	return p, nil
+}
+
+// lastConfirmed is the policy the template in force names as the last one confirmed, nil when there is
+// none. It is only what to go back to: what the TSA has active is loaded as the TSA holds it.
+func (l *Loader) lastConfirmed(ctx context.Context, p *loadable) (*loadable, error) {
+	now, err := l.API.get(ctx, p.template)
+	if errors.Is(err, errNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	meta, _ := now["metadata"].(object)
+	annotations, _ := meta["annotations"].(object)
+	raw, _ := annotations[ConfirmedAnnotation].(string)
+	var c confirmed
+	if json.Unmarshal([]byte(raw), &c) != nil || c.Bundle == "" || c.Rego == "" {
+		return nil, nil
+	}
+	kind, err := Kind(p.Coordinates)
+	if err != nil {
+		return nil, err
+	}
+	last := &loadable{Source: tsabundle.Source{Coordinates: p.At(c.Revision), Bundle: c.Bundle}, constraint: p.constraint}
+	last.template = template(last.Source, kind, c.Rego)
+	last.names(last)
+	l.Log.Info("last confirmed policy found", "bundle", c.Bundle, "revision", c.Revision)
+	return last, nil
 }
 
 // putOff leaves a bundle alone for a while, so that the policy in force does not change back and forth.

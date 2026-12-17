@@ -32,8 +32,8 @@ type gatekeeperPolicyRecord struct {
 	// The constraint under each revision, and "" for the one the run left.
 	constraints map[string]gatekeeperObject
 	// The policy only the TSA took, as Gatekeeper was asked about it, and the template in force after one it
-	// took as a candidate and did not confirm.
-	candidate, givenBack gatekeeperObject
+	// took as a candidate and did not confirm: while that one waited, and after it was taken back.
+	candidate, unconfirmed, givenBack gatekeeperObject
 	// The signed bundle published as each revision, and what the bundle sidecar and the loader logged.
 	bundles         map[string]string
 	sidecar, loader []tsaEvent
@@ -92,6 +92,11 @@ var admissionCases = map[string]string{"compliant": "", "privileged": "ADM-PRIVI
 // Gatekeeper refused under, "" for a workload that was admitted.
 type expectedAttempt struct{ stage, name, tsa, refusedBy string }
 
+// otherwise: the TSA decided the other way, because the policy it had active was not the one in force.
+func (e expectedAttempt) otherwise() bool {
+	return e.stage == "not-confirmed" && e.name == "may-run-as-root"
+}
+
 // admissionRun is the run, attempt by attempt. v1 leaves running as root to the zone; v2 does not.
 var admissionRun = []expectedAttempt{
 	// The control: without the policy the same workload is admitted, so nothing else refuses it.
@@ -107,8 +112,8 @@ var admissionRun = []expectedAttempt{
 	{"other-key", "may-run-as-root", "v2", "v2"},
 	{"tsa-gone", "compliant", "", ""}, {"tsa-gone", "privileged", "", "v2"},
 	{"tsa-gone-by-hand", "privileged", "", "v2"},
-	// v5 would admit the first; Gatekeeper did not confirm it, so v2 is in force.
-	{"not-confirmed", "may-run-as-root", "", "v2"}, {"not-confirmed", "compliant", "v5", ""}, {"not-confirmed", "privileged", "v5", "v2"},
+	// v5 admits the first, as the TSA says; Gatekeeper did not confirm it, so v2 is in force.
+	{"not-confirmed", "may-run-as-root", "v5", "v2"}, {"not-confirmed", "compliant", "v5", ""}, {"not-confirmed", "privileged", "v5", "v2"},
 	{"refused-by-gatekeeper", "compliant", "v4", ""}, {"refused-by-gatekeeper", "privileged", "v4", "v2"},
 	{"new-loader", "privileged", "v4", "v2"},
 	{"new-webhooks", "compliant", "v4", ""}, {"new-webhooks", "privileged", "v4", "v2"},
@@ -123,12 +128,16 @@ var admissionChecks = []string{
 	"v2: no pod of the TSA, the loader or Gatekeeper was replaced",
 	"other-key: refused before the TSA (ADM-UNSIGNED: ",
 	"tsa-gone: the loader is not ready, and Gatekeeper stays on v2", `tsa-gone: excludedNamespaces ["*"] was taken out again`, "tsa-gone: the TSA back",
-	"not-confirmed: v5 passed as a candidate and was not confirmed in force", "not-confirmed: v2 declared again",
+	"stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, and the loader is stopped",
+	"not-confirmed: the loader started anew found v2 as the last one confirmed, v5 was not confirmed to it either (" + unreported + ")", "not-confirmed: v2 declared again",
 	"refused-by-gatekeeper: revision v4: refused by Gatekeeper: ", "refused-by-gatekeeper: a loader started anew", "refused-by-gatekeeper: both webhook pods replaced",
 	"v1: declared again", "v1: Gatekeeper's policy is the repository's, as the TSA holds it",
 	"by-hand: enforcementAction dryrun was put back to deny", `by-hand: excludedNamespaces ["*"] was taken out again`,
 	"loader: its account changes its own templates and constraint, and nothing else",
 }
+
+// What the loader says when Gatekeeper's pods do not report a policy in time.
+const unreported = "no report by Gatekeeper's webhook pods in time"
 
 // The index of the attempt in the namespace without the label, the one whose outcome is not the TSA's.
 const unlabelledAttempt = 7
@@ -163,7 +172,7 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 		r.sources[revision], r.templates[revision], r.constraints[revision], r.pods[revision] = s, t, c, pods
 	}
 	var left gatekeeperObject
-	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-given-back.json", &r.givenBack), read("loader-permissions.json", &r.permissions)); err != nil {
+	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-unconfirmed.json", &r.unconfirmed), read("template-given-back.json", &r.givenBack), read("loader-permissions.json", &r.permissions)); err != nil {
 		return nil, err
 	}
 	r.constraints[""] = left
@@ -322,7 +331,7 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	if count(r.loader, "policy refused", "v4", "refused by Gatekeeper: ") < 2 {
 		return errors.New("Gatekeeper did not refuse v4 to the loader and to the one started after it")
 	}
-	if count(r.loader, "policy not confirmed in force", "v5", "") != 1 {
+	if count(r.loader, "policy not confirmed in force", "v5", unreported) != 1 || count(r.loader, "last confirmed policy found", "v2", "") == 0 {
 		return errors.New("the record does not show a policy that Gatekeeper did not confirm in force")
 	}
 	var loaded []string
@@ -358,7 +367,7 @@ func (r *gatekeeperPolicyRecord) pinnedImages() error {
 }
 
 const loaderPermissions = `[
-	{"apiGroups": ["templates.gatekeeper.sh"], "resources": ["constrainttemplates"], "resourceNames": ["tsafacisadmission", "tsafacisadmissioncandidate"], "verbs": ["patch", "create"]},
+	{"apiGroups": ["templates.gatekeeper.sh"], "resources": ["constrainttemplates"], "resourceNames": ["tsafacisadmission", "tsafacisadmissioncandidate"], "verbs": ["get", "patch", "create"]},
 	{"apiGroups": ["constraints.gatekeeper.sh"], "resources": ["tsafacisadmission"], "resourceNames": ["tsa-facis-admission"], "verbs": ["patch", "create"]}]`
 
 // otherFacts: the policy Gatekeeper refused was only ever a candidate, the policy changed with every pod
@@ -370,8 +379,14 @@ func (r *gatekeeperPolicyRecord) otherFacts() error {
 	if c := r.candidate.Metadata; !refused || c.Name != "tsafacisadmissioncandidate" || c.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v4"] {
 		return errors.New("the record does not show Gatekeeper refusing v4 as a candidate")
 	}
-	// v5 was written and v2 written again: two generations on, the policy is v2's once more.
-	if b, v2 := r.givenBack, r.templates["v2"]; b.Metadata.UID != v2.Metadata.UID || b.Metadata.Generation != v2.Metadata.Generation+2 ||
+	// v5 was written over v2 and nobody had reported it when the first loader was stopped.
+	v2 := r.templates["v2"]
+	if u := r.unconfirmed; u.Metadata.UID != v2.Metadata.UID || u.Metadata.Generation != v2.Metadata.Generation+1 ||
+		u.Metadata.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v5"] || sameJSON(u.Spec, v2.Spec) || u.taken() == nil {
+		return errors.New("the record does not show a policy in force that Gatekeeper had not confirmed")
+	}
+	// The next one wrote v2, v5 and v2 again: four generations on, the policy is v2's once more.
+	if b := r.givenBack; b.Metadata.UID != v2.Metadata.UID || b.Metadata.Generation != v2.Metadata.Generation+4 ||
 		b.Metadata.Annotations[gatekeeperload.RevisionAnnotation] != "v2" || !sameJSON(b.Spec, v2.Spec) || b.writtenByTheLoader() != nil || b.taken() != nil {
 		return errors.New("after a policy Gatekeeper did not confirm, the last one confirmed is not in force")
 	}
@@ -477,8 +492,11 @@ func (a admissionAttempt) decidedByTheTSA(want expectedAttempt, unlabelled bool)
 	if a.TSA == nil || a.TSA.Allow == nil || a.TSA.Revision != want.tsa {
 		return fmt.Errorf("no decision of the TSA under %s", want.tsa)
 	}
-	if *a.TSA.Allow != (len(a.TSA.Violations) == 0) || (!unlabelled && *a.TSA.Allow != *a.Admitted) {
+	if *a.TSA.Allow != (len(a.TSA.Violations) == 0) || (!unlabelled && (*a.TSA.Allow != *a.Admitted) != want.otherwise()) {
 		return fmt.Errorf("the TSA decided %t with %q", *a.TSA.Allow, a.TSA.Violations)
+	}
+	if want.otherwise() {
+		return nil
 	}
 	if want.refusedBy != "" && (len(a.TSA.Violations) != 1 ||
 		!strings.Contains(a.Message, strings.TrimSuffix(a.TSA.Violations[0], suffix(want.tsa))+suffix(want.refusedBy))) {

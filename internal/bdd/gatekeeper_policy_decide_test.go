@@ -60,7 +60,7 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 				a.Message = strings.ReplaceAll(a.Message, admissionCases[want.name], "ADM-KIND")
 			}
 			changes["refused for two reasons"] = func(a *admissionAttempt) { a.Message += "\n[tsa-facis-admission] another" + suffix(want.refusedBy) }
-			if want.tsa != "" {
+			if want.tsa != "" && !want.otherwise() {
 				changes["refused by the TSA for another reason"] = func(a *admissionAttempt) { a.TSA.Violations[0] = "ADM-KIND: other" + suffix(want.tsa) }
 			}
 		}
@@ -171,6 +171,22 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 		},
 		"no policy left unconfirmed": func(r *gatekeeperPolicyRecord) {
 			r.loader = slices.DeleteFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not confirmed in force" })
+		},
+		"a policy the API refused": func(r *gatekeeperPolicyRecord) {
+			for i, e := range r.loader {
+				if e.Msg == "policy not confirmed in force" {
+					r.loader[i].Reason = "the Kubernetes API answered 403: forbidden"
+				}
+			}
+		},
+		"no last confirmed policy found": func(r *gatekeeperPolicyRecord) {
+			r.loader = slices.DeleteFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
+		},
+		"the loader stopped before v5 was written": func(r *gatekeeperPolicyRecord) { r.unconfirmed = r.templates["v2"] },
+		"the loader stopped once v5 was reported": func(r *gatekeeperPolicyRecord) {
+			for i := range r.unconfirmed.Status.ByPod {
+				r.unconfirmed.Status.ByPod[i].ObservedGeneration = r.unconfirmed.Metadata.Generation
+			}
 		},
 		"the unconfirmed policy left in force": func(r *gatekeeperPolicyRecord) { r.givenBack.Spec = r.templates["v1"].Spec },
 		"the unconfirmed policy never written": func(r *gatekeeperPolicyRecord) {

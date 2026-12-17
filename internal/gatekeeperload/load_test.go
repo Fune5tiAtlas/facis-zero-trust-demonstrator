@@ -108,6 +108,13 @@ func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Header.Get("Authorization") != "Bearer token":
 		refuse(http.StatusUnauthorized, "Unauthorized")
 		return
+	case r.Method == http.MethodGet && r.URL.Path == templatePath:
+		if now == nil {
+			refuse(http.StatusNotFound, "not found")
+			return
+		}
+		_ = json.NewEncoder(w).Encode(now)
+		return
 	case r.Method != http.MethodPatch || r.URL.Query().Get("fieldManager") != "tsa-policy-loader":
 		refuse(http.StatusBadRequest, "not a write of the loader")
 		return
@@ -372,11 +379,12 @@ func TestLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 	confirmed, _ := json.Marshal(r.c.template()["spec"])
 	r.c.silent = "v3"
 	r.source = policy(t, "v3", "")
-	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v3: not confirmed in force") || r.Loaded() != "" {
-		t.Fatalf("a policy never confirmed: %v, loaded %q", err, r.Loaded())
-	}
+	err := r.Sync(ctx)
 	if now, _ := json.Marshal(r.c.template()["spec"]); string(now) != string(confirmed) || revision(r.c.template()) != "v2" {
 		t.Fatalf("the template in force is of %q, not of the last one confirmed", revision(r.c.template()))
+	}
+	if err == nil || !strings.Contains(err.Error(), "revision v3: not confirmed in force") || r.Loaded() != "" {
+		t.Fatalf("a policy never confirmed: %v, loaded %q", err, r.Loaded())
 	}
 	// Not back and forth at every poll, and what others change is taken back to the confirmed policy.
 	r.c.byHand(templatePath, object{"targets": []any{}})
@@ -397,6 +405,71 @@ func TestLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 	r.source = policy(t, "v3", "")
 	if err := r.Sync(ctx); err != nil || r.Loaded() != "v3" || revision(r.c.template()) != "v3" {
 		t.Fatalf("Gatekeeper well again: %v, loaded %q, template of %q", err, r.Loaded(), revision(r.c.template()))
+	}
+}
+
+// A loader stopped while Gatekeeper had not confirmed the next policy leaves that one in force. The loader
+// after it finds the last confirmed one on the cluster, and gives it back.
+func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	anew := func() *Loader {
+		l := r.Loader
+		return &Loader{Source: l.Source, HTTP: l.HTTP, API: l.API, Constraint: l.Constraint, Webhooks: l.Webhooks, Log: l.Log}
+	}
+	for _, rev := range []string{"v1", "v2"} {
+		r.source = policy(t, rev, "")
+		if err := r.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirmed, _ := json.Marshal(r.c.template()["spec"])
+	givenBack := func(when string) {
+		t.Helper()
+		if now, _ := json.Marshal(r.c.template()["spec"]); string(now) != string(confirmed) || revision(r.c.template()) != "v2" {
+			t.Fatalf("%s the template in force is of %q, not of the last one confirmed", when, revision(r.c.template()))
+		}
+	}
+	r.c.silent = "v3"
+	r.source = policy(t, "v3", "")
+	stopped, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { done <- r.Sync(stopped) }()
+	for end := time.Now().Add(time.Second); revision(r.c.template()) != "v3"; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("v3 was never written")
+		}
+	}
+	stop()
+	if err := <-done; err == nil || revision(r.c.template()) != "v3" {
+		t.Fatalf("the loader was not stopped half way: %v, template of %q", err, revision(r.c.template()))
+	}
+	// Not knowing what was confirmed, a loader writes nothing.
+	l, writes := anew(), r.c.writes
+	r.c.down = true
+	if err := l.Sync(ctx); err == nil || r.c.writes != writes {
+		t.Fatalf("without the API: %v, %d writes", err, r.c.writes-writes)
+	}
+	r.c.down = false
+	if err := l.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v3: not confirmed in force") || l.Loaded() != "" {
+		t.Fatalf("a new loader on a policy never confirmed: %v, loaded %q", err, l.Loaded())
+	}
+	givenBack("after a new loader")
+	l = anew()
+	r.source = policy(t, "v2", "")
+	if err := l.Sync(ctx); err != nil || l.Loaded() != "v2" {
+		t.Fatalf("a new loader on the confirmed policy: %v, loaded %q", err, l.Loaded())
+	}
+	givenBack("with the confirmed policy declared")
+	// What the cluster says was confirmed is only what to go back to: the policy loaded is the TSA's.
+	annotations := r.c.template()["metadata"].(object)["annotations"].(object)
+	annotations[ConfirmedAnnotation] = strings.ReplaceAll(annotations[ConfirmedAnnotation].(string), "ADM-PRIVILEGED", "ADM-OTHER")
+	l = anew()
+	if err := l.Sync(ctx); err != nil || l.Loaded() != "v2" {
+		t.Fatalf("a new loader on an altered record: %v, loaded %q", err, l.Loaded())
+	}
+	givenBack("with an altered record")
+	if s, _ := r.c.template()["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation].(string); strings.Contains(s, "ADM-OTHER") || !strings.Contains(s, "ADM-PRIVILEGED") {
+		t.Fatal("the altered record was kept")
 	}
 }
 

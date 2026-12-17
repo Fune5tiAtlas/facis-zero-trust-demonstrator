@@ -13,11 +13,14 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/tsabundle"
 )
 
-// Annotations of the template: which policy it is, and the signed bundle and revision it came from.
+// Annotations of the template: which policy it is, the signed bundle and revision it came from, and the
+// last policy Gatekeeper confirmed in force, which is another one while this one waits to be confirmed.
 const (
 	PolicyAnnotation   = "ztd.facis.io/tsa-policy"
 	BundleAnnotation   = "ztd.facis.io/tsa-bundle"
 	RevisionAnnotation = "ztd.facis.io/tsa-revision"
+
+	ConfirmedAnnotation = "ztd.facis.io/tsa-confirmed"
 )
 
 type object = map[string]any
@@ -45,6 +48,10 @@ func Template(s tsabundle.Source) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	return template(s, kind, rego), nil
+}
+
+func template(s tsabundle.Source, kind, rego string) object {
 	return object{
 		"apiVersion": "templates.gatekeeper.sh/v1",
 		"kind":       "ConstraintTemplate",
@@ -61,7 +68,7 @@ func Template(s tsabundle.Source) (object, error) {
 			"crd":     object{"spec": object{"names": object{"kind": kind}}},
 			"targets": []any{object{"target": "admission.k8s.gatekeeper.sh", "rego": rego}},
 		},
-	}, nil
+	}
 }
 
 // Candidate is the same template under a kind of its own, <Kind>Candidate, which has no constraint: what

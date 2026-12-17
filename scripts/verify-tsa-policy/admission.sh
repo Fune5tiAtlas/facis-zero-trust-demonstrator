@@ -9,7 +9,8 @@
 #      of the TSA, the loader or Gatekeeper replaced;
 #   4. a bundle signed by another key is loaded by neither; with the TSA gone Gatekeeper keeps
 #      enforcing v2 and the loader says it is no longer current; a bundle Gatekeeper took as a
-#      candidate and does not confirm in force is taken back for v2; a bundle the TSA accepts and
+#      candidate and does not confirm in force is taken back for v2, also when the loader is stopped
+#      while it waits and another one has to do it; a bundle the TSA accepts and
 #      Gatekeeper refuses stays a candidate, and v2 is in force all the while, also for a loader and
 #      for webhook pods started meanwhile;
 #   5. v1 declared again is loaded again, and a constraint changed by hand is put back, whether a field
@@ -167,9 +168,12 @@ decision() {
 # attempt STAGE CASE allow|deny REVISION TSA_REVISION [NAMESPACE]: submit the case's workload. A denial
 # counts only if it is Gatekeeper's, by this policy's constraint under REVISION, with exactly the
 # violations the TSA names on the same object; an admission only if the object was created. TSA_REVISION
-# is the revision the TSA answers under, "none" when it is not there to ask.
+# is the revision the TSA answers under, "none" when it is not there to ask, and other:REVISION when its
+# decision must be the other one: the policy it has active is not the one in force.
 attempt() {
   local stage=$1 case=$2 want=$3 revision=$4 tsa_revision=$5 ns=${6:-$app_ns} object message admitted tsa=null line problems
+  local other=""
+  if [[ "$tsa_revision" == other:* ]]; then other=yes tsa_revision=${tsa_revision#other:}; fi
   object=$(workload "$case")
   if message=$(kubectl -n "$ns" create -f - <<<"$object" 2>&1); then
     admitted=true
@@ -180,15 +184,15 @@ attempt() {
     '{stage: $stage, case: $case, namespace: $ns, admitted: $admitted, enforced_revision: $revision, message: $message, tsa: $tsa}')
   echo "$line" >> "$out/attempts.jsonl"
   # The policy's lines of Gatekeeper's answer, without the revision, which may differ from the TSA's.
-  problems=$(jq -r --arg want "$want" --arg constraint "$constraint" --arg revision "$revision" --arg tsa "$tsa_revision" --arg outside "$([ "$ns" = "$app_ns" ] || echo yes)" '
+  problems=$(jq -r --arg want "$want" --arg constraint "$constraint" --arg revision "$revision" --arg tsa "$tsa_revision" --arg other "$other" --arg outside "$([ "$ns" = "$app_ns" ] || echo yes)" '
     def bare: sub(" \\(policy facis/admission, revision [^)]*\\)$"; "");
     ([.message | scan("\\[" + $constraint + "\\] [^\\[]*") | sub("^\\[[^\\]]*\\] "; "") | rtrimstr("\n")]) as $said
     | [ (if .admitted != ($want == "allow") then "admitted: \(.admitted)" else empty end),
         (if $want == "deny" and (.message | contains("admission webhook \"validation.gatekeeper.sh\" denied the request") | not) then "not a denial by Gatekeeper" else empty end),
         (if $want == "deny" and ($said == [] or any($said[]; endswith("(policy facis/admission, revision " + $revision + ")") | not)) then "not denied by the policy under " + $revision else empty end),
         (if $tsa != "none" and .tsa.bundle_revision != $tsa then "the TSA answered under \(.tsa.bundle_revision)" else empty end),
-        (if $tsa != "none" and $outside == "" and .tsa.allow != .admitted then "the TSA decided otherwise" else empty end),
-        (if $tsa != "none" and $want == "deny" and ([.tsa.violations[]? | bare] | sort) != ([$said[] | bare] | sort) then "other violations than the TSA names" else empty end)
+        (if $tsa != "none" and $outside == "" and (.tsa.allow != .admitted) != ($other != "") then "the TSA decided \(.tsa.allow)" else empty end),
+        (if $tsa != "none" and $other == "" and $want == "deny" and ([.tsa.violations[]? | bare] | sort) != ([$said[] | bare] | sort) then "other violations than the TSA names" else empty end)
       ] | join("; ")' <<<"$line")
   if [ -n "$problems" ]; then fail "$stage, $case: $problems: $message"
   elif [ "$want" = allow ]; then pass "$stage, $case in $ns: admitted"
@@ -315,12 +319,13 @@ for _ in $(seq 1 60); do ready True && break; sleep 2; done
 if ready True && [ "$(enforced)" = v2 ]; then pass "tsa-gone: the TSA back, the loader is current on v2 again"; else fail "tsa-gone: the loader did not come back: $(loader_log | tail -1)"; fi
 
 # v5 passes as a candidate, and then no Gatekeeper pod can report the template in force with it: the API
-# server refuses their reports on that one generation.
+# server refuses their reports on that change of the template, and on the one after next, which is v5
+# written once more by the loader started after the first was stopped half way.
 read -r uid generation < <(kubectl get constrainttemplate "$kind" -o json | jq -r '"\(.metadata.uid) \(.metadata.generation)"')
-jq -n --arg uid "$uid" --argjson next $((generation + 1)) '{apiVersion: "v1", kind: "List", items: [
+jq -n --arg uid "$uid" --argjson first $((generation + 1)) --argjson second $((generation + 3)) '{apiVersion: "v1", kind: "List", items: [
   {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy", metadata: {name: "no-report"}, spec: {failurePolicy: "Fail",
     matchConstraints: {resourceRules: [{apiGroups: ["status.gatekeeper.sh"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["constrainttemplatepodstatuses"]}]},
-    validations: [{expression: "!(has(object.status) && has(object.status.templateUID) && object.status.templateUID == \"\($uid)\" && object.status.observedGeneration == \($next))", message: "no report on this generation"}]}},
+    validations: [{expression: "!(has(object.status) && has(object.status.templateUID) && object.status.templateUID == \"\($uid)\" && object.status.observedGeneration in [\($first), \($second)])", message: "no report on this generation"}]}},
   {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding", metadata: {name: "no-report"}, spec: {policyName: "no-report", validationActions: ["Deny"]}}]}' \
   | kubectl apply -f - >/dev/null
 report=$(jq -nc --arg uid "$uid" --argjson next $((generation + 1)) '{apiVersion: "status.gatekeeper.sh/v1beta1", kind: "ConstraintTemplatePodStatus", metadata: {name: "probe", namespace: "gatekeeper-system"}, status: {templateUID: $uid, observedGeneration: $next}}')
@@ -328,24 +333,33 @@ for _ in $(seq 1 60); do
   [[ "$(kubectl create --dry-run=server -f - <<<"$report" 2>&1 || true)" == *"no report on this generation"* ]] && break
   sleep 1
 done
-since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 declare_bundle v5
+for _ in $(seq 1 240); do [ "$(enforced)" = v5 ] && break; sleep 0.5; done
+sleep 2
+kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-unconfirmed.json"
+first=$(loader_log)
+keep_loader_log
+kubectl -n "$tsa_ns" delete pod -l app.kubernetes.io/name=tsa-policy-gatekeeper --wait=true >/dev/null
+if [ "$(enforced)" = v5 ] && jq -e --argjson was "$generation" '.metadata.generation as $g | $g == $was + 1 and ([.status.byPod[]? | select(.observedGeneration == $g)] == [])' "$out/template-unconfirmed.json" >/dev/null \
+  && jq -es 'map(select(.revision == "v5")) == []' <<<"$first" >/dev/null; then pass "stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, and the loader is stopped"; else fail "stopped-half-way: Gatekeeper on $(enforced), $(jq -c '[.metadata.generation, .status.byPod]' "$out/template-unconfirmed.json"), the loader said $(tail -2 <<<"$first")"; fi
+unreported="no report by Gatekeeper's webhook pods in time"
 for _ in $(seq 1 120); do
-  reason=$(loader_log "$since" | jq -r 'select(.msg == "policy not confirmed in force" and .revision == "v5") | .reason' | head -1)
+  reason=$(loader_log | jq -r 'select(.msg == "policy not confirmed in force" and .revision == "v5") | .reason' | head -1)
   [ -z "$reason" ] || break
   sleep 2
 done
 for _ in $(seq 1 30); do [ "$(enforced)" = v2 ] && break; sleep 1; done
 sleep 5
 kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-given-back.json"
-if [ -n "$reason" ] && ready False && jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.spec == $v2[0].spec and .metadata.generation == $was + 2' "$out/template-given-back.json" >/dev/null; then pass "not-confirmed: v5 passed as a candidate and was not confirmed in force ($reason): v2, the last one confirmed, is in force again and the loader is not ready"; else fail "not-confirmed: reason '$reason', Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-given-back.json")"; fi
-attempt not-confirmed may-run-as-root deny v2 none
+found=$(loader_log | jq -rs 'if any(.msg == "policy loaded") then "loaded one itself" else (map(select(.msg == "last confirmed policy found")) | first | .revision) end')
+if [ "$reason" = "$unreported" ] && [ "$found" = v2 ] && ready False && jq -e --slurpfile v2 "$out/template-v2.json" --argjson was "$generation" '.spec == $v2[0].spec and .metadata.generation == $was + 4' "$out/template-given-back.json" >/dev/null; then pass "not-confirmed: the loader started anew found v2 as the last one confirmed, v5 was not confirmed to it either ($reason), and v2 is in force again; the loader is not ready"; else fail "not-confirmed: reason '$reason', last confirmed found '$found', Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-given-back.json")"; fi
+attempt not-confirmed may-run-as-root deny v2 other:v5
 attempt not-confirmed compliant allow v2 v5
 attempt not-confirmed privileged deny v2 v5
 kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy no-report >/dev/null
 declare_bundle v2
 for _ in $(seq 1 90); do ready True && break; sleep 2; done
-if ready True && [ "$(enforced)" = v2 ]; then pass "not-confirmed: v2 declared again, and the loader is current on it at once"; else fail "not-confirmed: the loader did not come back: $(loader_log | tail -1)"; fi
+if ready True && [ "$(enforced)" = v2 ]; then pass "not-confirmed: v2 declared again, and the loader is current on it"; else fail "not-confirmed: the loader did not come back: $(loader_log | tail -1)"; fi
 
 in_force() { kubectl get constrainttemplate "$kind" -o json | jq -c '[.metadata.uid, .metadata.generation, .spec]'; }
 was=$(in_force)
@@ -364,7 +378,7 @@ attempt refused-by-gatekeeper privileged deny v2 v4
 keep_loader_log
 kubectl -n "$tsa_ns" delete pod -l app.kubernetes.io/name=tsa-policy-gatekeeper --wait=true >/dev/null
 for _ in $(seq 1 120); do [ "$(loader_log | jq -rs 'map(select(.msg == "policy refused" and .revision == "v4")) | length')" = 1 ] && break; sleep 1; done
-if [ "$(loader_log | jq -rs 'map(select(.msg == "policy refused" and .revision == "v4")) | length')" = 1 ] && [ "$(in_force)" = "$was" ]; then pass "refused-by-gatekeeper: a loader started anew was refused v4 too, and did not write to the template in force"; else fail "refused-by-gatekeeper: after a new loader the template is $(in_force)"; fi
+if [ "$(loader_log | jq -rs 'map(select(.msg == "policy refused" and .revision == "v4")) | length')" = 1 ] && [ "$(in_force)" = "$was" ]; then pass "refused-by-gatekeeper: a loader started anew was refused v4 too, and the template in force did not change"; else fail "refused-by-gatekeeper: after a new loader the template is $(in_force)"; fi
 attempt new-loader privileged deny v2 v4
 kubectl -n gatekeeper-system rollout restart deploy/gatekeeper-controller-manager >/dev/null
 if kubectl -n gatekeeper-system rollout status deploy/gatekeeper-controller-manager --timeout=240s >/dev/null && [ "$(in_force)" = "$was" ]; then pass "refused-by-gatekeeper: both webhook pods replaced while v4 is declared"; else fail "refused-by-gatekeeper: the webhook pods did not come back"; fi
@@ -383,8 +397,8 @@ attempt by-hand privileged deny v1 v1
 
 loader="system:serviceaccount:$tsa_ns:tsa-policy-gatekeeper"
 may() { kubectl auth can-i "$@" --as="$loader" 2>/dev/null || true; }
-limits="$(may patch "constrainttemplates/$kind") $(may patch "constrainttemplates/${kind}candidate") $(may patch constrainttemplates/other) $(may delete "constrainttemplates/$kind") $(may patch "$kind/$constraint") $(may patch "$kind/other") $(may create constrainttemplates) $(may create pods) $(may get secrets -n "$tsa_ns")"
-if [ "$limits" = "yes yes no no yes no no no no" ]; then pass "loader: its account changes its own templates and constraint, and nothing else"; else fail "loader: its account may: $limits"; fi
+limits="$(may get "constrainttemplates/$kind") $(may patch "constrainttemplates/$kind") $(may patch "constrainttemplates/${kind}candidate") $(may patch constrainttemplates/other) $(may delete "constrainttemplates/$kind") $(may patch "$kind/$constraint") $(may patch "$kind/other") $(may create constrainttemplates) $(may create pods) $(may get secrets -n "$tsa_ns")"
+if [ "$limits" = "yes yes yes no no yes no no no no" ]; then pass "loader: its account changes its own templates and constraint, and nothing else"; else fail "loader: its account may: $limits"; fi
 
 keep_loader_log
 keep_sidecar_log
