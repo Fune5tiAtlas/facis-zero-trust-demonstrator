@@ -228,6 +228,26 @@ the same values are the zone gateway's channel-mode values (`egress.channel`, `e
 |---|---|
 | `egress.port`, `egress.callers`; `ingress.upstream` (`name`, `port`, `protocol`); per peer: its name, its entry's server name and CA (the zone gateway's `egress.peer.name`, `serverName`, `caCert`) | the peer's attested ingress address and port (`egress.peer.address`, `egress.peer.port`), the peer gateway's identity; the Secrets (`tlsSecret`, the zone gateway's client certificate, the entry's certificate); `attestation`, `cmcd.address`, `trustDomain`; `ingress.sourceRanges`, `ingress.service.loadBalancerIP`, `ingress.perNode` (`ingress.service.externalTrafficPolicy` stays `Local`, the only value the chart accepts); `atlsGateway.namespace` |
 
+**Routes from Ingress resources.** With `ingress.routes.enabled` (off by default; the zones keep
+`ingress.upstream`) the attested ingress takes its upstream from Kubernetes instead of its values: the
+one `networking.k8s.io/v1` Ingress of class `ingress.routes.ingressClass` in the release namespace
+(the chart creates the IngressClass, controller `ztd.facis.io/atls-gateway`), whose
+`spec.defaultBackend.service` names a Service of that namespace and a port by number
+(`internal/connectorgateway/routes.go`). The ingress re-reads the Ingresses every
+`ingress.routes.intervalSeconds` and follows a creation, change or deletion without a rollout; the
+streams of a replaced upstream are cut. It rejects, and then forwards nothing: two Ingresses of the
+class, rules, tls, a resource backend or a named port (`unsupported_route`); a Service that is absent,
+does not select `ztd.facis.io/attested-route=<class>`, or whose port is not TCP, is mapped to another
+target port, or is not opaque to the sidecar (`invalid_destination`). Each decision is a record
+(`route_applied`, `route_rejected`, `route_removed`, with the Ingress's name and generation); an
+attested peer's stream without a route is refused with `no_route`. Mesh and network: the
+`<name>-upstream` lane goes to pods labelled `ztd.facis.io/attested-route: <class>` on
+`ingress.routes.ports` only, the members admit the gateway's mesh identity as any upstream does, and the
+routed ingress pod alone mounts a service-account token, bound to a Role that lists Ingresses and gets
+Services of its namespace, with a lane to the API server (`<name>-routes-api`). An API error keeps the
+current upstream and is recorded once (`route_sync_failed`). Kind proof:
+`scripts/verify-atls-gateway/routes.sh`.
+
 **Health.** Each role's readiness is `GET /healthz` on `healthPort`, opened only once the startup check
 passed and the role listens; nothing probes the channel ports (a connect to the egress port opens a
 channel to the peer, a connect to the ingress port is a handshake recorded as a refusal). The channel's

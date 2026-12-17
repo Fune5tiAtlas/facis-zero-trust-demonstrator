@@ -90,6 +90,21 @@ ingress:
   # (plain streams, e.g. an echo) or tls (the peer's TLS, end to end, e.g. the Connector's entry
   # behind the channel); the composed render of a zone checks it against the upstream's Service.
   upstream: {name: "", port: 8080, protocol: tcp}
+  # Routes from Kubernetes resources instead of `upstream` (off by default; docs/atls-gateway.md,
+  # "Routes from Ingress resources"). On, the ingress takes its upstream from the one
+  # networking.k8s.io/v1 Ingress of class `ingressClass` in the release namespace (the chart creates the
+  # IngressClass), with a single Service backend (spec.defaultBackend.service, port by number), and
+  # follows its creation, change and deletion without a rollout; `upstream` is then unused. The
+  # Service must select ztd.facis.io/attested-route=<ingressClass> and expose the port as opaque (tcp…,
+  # tls…, https…). The ingress's network lane goes to pods carrying that label, on `ports` only, and
+  # its pod gets a service-account token to list Ingresses and get Services of its namespace (a Role, no
+  # write), with a lane to the API server (the Cilium entity kube-apiserver). Without a route, an
+  # attested peer's stream goes nowhere.
+  routes:
+    enabled: false
+    ingressClass: ""
+    ports: []
+    intervalSeconds: 2
   # The entry's Service: LoadBalancer on the zones, NodePort on kind (nodePort 0: assigned).
   # externalTrafficPolicy is Local, and the chart refuses Cluster: Local keeps the peer's source address
   # as the entry's network lane sees it (sourceRanges) and drops a connection on a node without a ready

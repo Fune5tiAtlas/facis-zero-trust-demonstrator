@@ -38,15 +38,42 @@ metadata:
     ztd.facis.io/connector-route: attested-ingress
     ztd.facis.io/connector-hop: entry-to-upstream
     ztd.facis.io/l7-owner: sidecar
+    {{- if not $i.routes.enabled }}
     # tcp or tls: the kind of the upstream's opaque port (the composed render checks its Service).
     ztd.facis.io/upstream-protocol: {{ $i.upstream.protocol | default "tcp" | quote }}
+    {{- end }}
 spec:
   podSelector: {matchLabels: {{ toJson $ingressSel }}}
   policyTypes: [Egress]
   egress:
+    {{- if $i.routes.enabled }}
+    # Routed: the member Services' pods that opted in to this class, on the lane's ports only.
+    - to: [{podSelector: {matchLabels: {ztd.facis.io/attested-route: {{ $i.routes.ingressClass | quote }}}}}]
+      ports:
+        {{- range $i.routes.ports }}
+        - {protocol: TCP, port: {{ . }}}
+        {{- end }}
+    {{- else }}
     - to: [{podSelector: {matchLabels: {app.kubernetes.io/name: {{ $i.upstream.name }}}}}]
       ports: [{protocol: TCP, port: {{ $i.upstream.port }}}]
+    {{- end }}
 ---
+{{- if $i.routes.enabled }}
+# The routed ingress reads its Ingress and Services from the API server: a lane to it, bound to the
+# ingress role and the gateway's account. Not a connector hop: like the lanes to cmcd and the TCR, it
+# carries no application stream.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $v.name }}-routes-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  endpointSelector:
+    matchLabels: {io.cilium.k8s.policy.serviceaccount: atls-gateway, app.kubernetes.io/component: ingress}
+  egress:
+    - toEntities: [kube-apiserver]
+---
+{{- end }}
 # The entry takes the attested channel from outside the mesh on its port: mesh mutual TLS is off
 # there and only there; the channel's own TLS 1.3 and mutual attestation take its place.
 apiVersion: security.istio.io/v1

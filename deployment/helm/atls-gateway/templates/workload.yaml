@@ -49,7 +49,8 @@ spec:
         {{- end }}
     spec:
       serviceAccountName: atls-gateway
-      automountServiceAccountToken: false
+      # Only a routed ingress reads the API (its Ingress and Services); every other pod has no token.
+      automountServiceAccountToken: {{ and (eq $role "ingress") $v.ingress.routes.enabled }}
       enableServiceLinks: false
       {{- with $v.nodeSelector }}
       nodeSelector:

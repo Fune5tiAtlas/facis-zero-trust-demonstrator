@@ -28,7 +28,14 @@
 {{- end -}}
 {{- if $v.ingress.enabled -}}
 {{- include "atls-gateway.identity" (list "ingress.peerIdentity" $v.ingress.peerIdentity) -}}
-{{- if or (not $v.ingress.upstream.name) (empty $v.ingress.sourceRanges) -}}{{ fail "ingress.upstream.name and ingress.sourceRanges are required" }}{{- end -}}
+{{- if $v.ingress.routes.enabled -}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" (toString $v.ingress.routes.ingressClass)) -}}{{ fail "ingress.routes.ingressClass must be a DNS label" }}{{- end -}}
+{{- if empty $v.ingress.routes.ports -}}{{ fail "ingress.routes.ports: the lane's ports, at least one" }}{{- end -}}
+{{- range $v.ingress.routes.ports -}}{{- include "atls-gateway.port" (list "ingress.routes.ports" .) -}}{{- end -}}
+{{- if lt (int $v.ingress.routes.intervalSeconds) 1 -}}{{ fail "ingress.routes.intervalSeconds must be at least 1" }}{{- end -}}
+{{- else if not $v.ingress.upstream.name -}}{{ fail "ingress.upstream.name is required" }}
+{{- end -}}
+{{- if empty $v.ingress.sourceRanges -}}{{ fail "ingress.sourceRanges is required" }}{{- end -}}
 {{- if gt (len $v.ingress.sourceRanges) 8 -}}{{ fail (printf "ingress.sourceRanges: %d ranges, at most 8: the list names the peer zone's egress addresses, and every range is a rule at the balancer and in the entry's lane" (len $v.ingress.sourceRanges)) }}{{- end -}}
 {{- range $v.ingress.sourceRanges -}}{{- include "atls-gateway.sourceRange" . -}}{{- end -}}
 {{- include "atls-gateway.port" (list "ingress.port" $v.ingress.port) -}}
@@ -139,7 +146,11 @@ them rolls the pod. */}}
 {{- $cfg := dict "role" $role "certificate" "/etc/gateway/tls/tls.crt" "key" "/etc/gateway/tls/tls.key" "ca" "/etc/gateway/trust/ca.pem" "cmcd" $v.cmcd.address "health" (printf "0.0.0.0:%v" $v.healthPort) -}}
 {{- if eq $role "ingress" -}}
 {{- $_ := set $cfg "listen" (printf "0.0.0.0:%v" $v.ingress.port) -}}
+{{- if $v.ingress.routes.enabled -}}
+{{- $_ := set $cfg "routes" (dict "ingressClass" $v.ingress.routes.ingressClass "namespace" (index . 1).Release.Namespace "intervalSeconds" (int $v.ingress.routes.intervalSeconds)) -}}
+{{- else -}}
 {{- $_ := set $cfg "target" (printf "%s:%v" $v.ingress.upstream.name $v.ingress.upstream.port) -}}
+{{- end -}}
 {{- $_ := set $cfg "peerIdentity" $v.ingress.peerIdentity -}}
 {{- else -}}
 {{- $_ := set $cfg "listen" (printf "0.0.0.0:%v" $v.egress.port) -}}

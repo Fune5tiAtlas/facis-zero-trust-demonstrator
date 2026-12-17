@@ -1,0 +1,33 @@
+{{- $v := .Values }}
+{{- if and $v.ingress.enabled $v.ingress.routes.enabled }}
+# Routes from Ingress resources: the class the attested ingress serves, and read access to the
+# Ingresses and Services of its own namespace, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: IngressClass
+metadata:
+  name: {{ $v.ingress.routes.ingressClass }}
+spec:
+  controller: ztd.facis.io/atls-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $v.name }}-routes
+  namespace: {{ .Release.Namespace }}
+rules:
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [list]
+  - apiGroups: [""]
+    resources: [services]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $v.name }}-routes
+  namespace: {{ .Release.Namespace }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $v.name }}-routes}
+subjects:
+  - {kind: ServiceAccount, name: atls-gateway, namespace: {{ .Release.Namespace }}}
+{{- end }}

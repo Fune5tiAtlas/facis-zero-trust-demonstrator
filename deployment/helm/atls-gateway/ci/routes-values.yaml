@@ -1,0 +1,5 @@
+# The ingress takes its upstream from the Ingress of class ztd-atls (routes), not from ingress.upstream.
+egress: {enabled: false}
+ingress:
+  upstream: {name: ""}
+  routes: {enabled: true, ingressClass: ztd-atls, ports: [8080]}

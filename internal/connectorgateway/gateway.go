@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
@@ -32,6 +33,9 @@ type Config struct {
 	// Train, when present, checks every peer's measurement against TRAIN after the channel's
 	// verdict (the "train" block); absent, the decision rests on the attestation verdict alone.
 	Train *Train `json:"train,omitempty"`
+	// Routes, when present (ingress only, with no target), takes the ingress's target from the
+	// Kubernetes Ingress of its class in its namespace instead of from this file (routes.go).
+	Routes *Routes `json:"routes,omitempty"`
 }
 
 // Attestation loads credentials from mounted files. There is deliberately no
@@ -68,13 +72,36 @@ type Event struct {
 	Detail string `json:"detail,omitempty"`
 	// Train is the TRAIN check that accepted the peer of an established channel, when configured.
 	Train *TrainRecord `json:"train,omitempty"`
+	// Route is the route resource a route decision is about (decisions route_applied,
+	// route_rejected, route_removed).
+	Route *RouteRecord `json:"route,omitempty"`
 }
 type Record func(Event)
 
 type Gateway struct {
+	// route is where new streams go; its context ends, cutting the streams it carries, when the
+	// route changes.
+	route  atomic.Pointer[route]
+	ctx    context.Context
 	addr   net.Addr
 	cancel context.CancelFunc
 	done   chan struct{}
+}
+
+// route is the in-zone (ingress) or peer (egress) address streams go to; an empty target means an
+// ingress without a route, which forwards nothing.
+type route struct {
+	target string
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// setTarget makes target the destination of new streams and cuts the streams of the previous one.
+func (g *Gateway) setTarget(target string) {
+	ctx, cancel := context.WithCancel(g.ctx)
+	if old := g.route.Swap(&route{target: target, ctx: ctx, cancel: cancel}); old != nil {
+		old.cancel()
+	}
 }
 
 func (g *Gateway) Addr() net.Addr { return g.addr }
@@ -86,7 +113,14 @@ func Start(parent context.Context, c Config, att atls.Config, record Record) (*G
 	if c.Role != "ingress" && c.Role != "egress" {
 		return nil, errors.New("role must be ingress or egress")
 	}
-	if _, _, err := net.SplitHostPort(c.Target); err != nil {
+	if c.Routes != nil {
+		if c.Role != "ingress" || c.Target != "" {
+			return nil, errors.New("routes: an ingress role without a target")
+		}
+		if err := c.Routes.Validate(); err != nil {
+			return nil, err
+		}
+	} else if _, _, err := net.SplitHostPort(c.Target); err != nil {
 		return nil, fmt.Errorf("target: %w", err)
 	}
 	if att.Mode != atls.ModeMutual {
@@ -135,7 +169,8 @@ func Start(parent context.Context, c Config, att atls.Config, record Record) (*G
 		}
 		addr, closeListener, accept = ln.Addr(), ln.Close, ln.Accept
 	}
-	g := &Gateway{addr: addr, cancel: cancel, done: make(chan struct{})}
+	g := &Gateway{ctx: ctx, addr: addr, cancel: cancel, done: make(chan struct{})}
+	g.setTarget(c.Target)
 	stop := context.AfterFunc(ctx, func() { _ = closeListener() })
 	go func() {
 		defer close(g.done)
@@ -163,10 +198,19 @@ func Start(parent context.Context, c Config, att atls.Config, record Record) (*G
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				forward(ctx, c, att, conn, record, train)
+				r := g.route.Load()
+				forward(r.ctx, c, r.target, att, conn, record, train)
 			}()
 		}
 	}()
+	if c.Routes != nil {
+		api, err := routesAPI()
+		if err != nil {
+			_ = g.Close()
+			return nil, fmt.Errorf("routes: %w", err)
+		}
+		go c.Routes.watch(ctx, api, g, record)
+	}
 	return g, nil
 }
 
@@ -190,7 +234,7 @@ func refusal(record Record, c Config, err error) {
 	record(ev)
 }
 
-func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn, record Record, train *trainAdapter) {
+func forward(ctx context.Context, cfg Config, target string, att atls.Config, incoming net.Conn, record Record, train *trainAdapter) {
 	defer func() { _ = incoming.Close() }()
 	stopIncoming := context.AfterFunc(ctx, func() { _ = incoming.Close() })
 	defer stopIncoming()
@@ -198,13 +242,18 @@ func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn
 	var outgoing net.Conn
 	var err error
 	if cfg.Role == "egress" {
-		protected, err = atls.Dial(ctx, cfg.Target, att)
+		protected, err = atls.Dial(ctx, target, att)
 		if err == nil {
 			outgoing = protected
 		}
 	} else {
 		protected = incoming.(*atls.Conn) // only atls.Listener.Accept supplies this role
-		outgoing, err = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", cfg.Target)
+		if target == "" {
+			// No route: the attested peer's stream goes nowhere and nothing is read from it.
+			record(Event{Role: cfg.Role, Decision: "refused", Reason: "no_route", Peer: protected.Peer().Identity})
+			return
+		}
+		outgoing, err = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", target)
 	}
 	if err != nil {
 		refusal(record, cfg, err)
