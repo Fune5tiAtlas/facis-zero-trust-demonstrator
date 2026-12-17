@@ -83,6 +83,7 @@ nav:
       - "Admission pack: zone A, 21 Nov": evidences/admission/zone-a-2026-11-21.md
       - "Admission pack: IONOS, 21 Nov": evidences/admission/ionos-2026-11-21.md
       - "Admission, secure pod startup (ZT-72): kind, 17 Dec": evidences/admission/kind-2026-12-17/README.md
+      - "Admission with the interim key, each namespace under the policy (ZT-72): kind, 17 Dec": evidences/admission/kind-interim-key-2026-12-17/README.md
       - "The release deployed twice (TDR-BDD-03): kind, 17 Dec": evidences/bdd-tdr-003-kind-2026-12-17/README.md
       - "Attested channel binding: about": evidences/cmc-atls-channel-binding/README.md
       - "Attested channel binding: session-loss findings": evidences/cmc-atls-channel-binding/session-loss/reconnect-findings.md
