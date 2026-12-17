@@ -273,7 +273,11 @@ of truth can disagree. The representation is decided: the CMC container measurem
 component as deployed ([ADR-0011 § 4.1](adr/0011-mock-tee-evidence-format-and-provisioning.md#41-the-published-value-is-the-container-measurement-not-the-image-digest)).
 
 Closed now (no client instance needed): endpoint list, HTTP methods, auth mechanism and required authority,
-payload schema, error/idempotency semantics, and a working local round-trip.
+payload schema, error/idempotency semantics, and a working local round-trip. Closed since (2026-11-12): the
+publication step itself, `scripts/train-publish/publish.sh`, whose two steps are proven against this same
+TSPA on kind, and its gate in `scripts/lifecycle.sh`, held by `scripts/lifecycle_test.sh` against stubs
+([TRAIN publication step](train-publish.md)); the carrier is ADR-0011's `TEEM-sha256` pair in
+`TSPCertification`, with the image digest beside it.
 
 Closed since: **the carrier decision** — `TEEM-sha256` in `TSPCertificationList` (candidate A, §1), recorded in
 ADR-0011 § 4.2 and confirmed by the client's technical team on 30 November 2026.
