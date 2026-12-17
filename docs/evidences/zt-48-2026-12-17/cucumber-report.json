@@ -44,7 +44,7 @@
                         },
                         "result": {
                             "status": "passed",
-                            "duration": 839959
+                            "duration": 580875
                         }
                     },
                     {
@@ -56,7 +56,7 @@
                         },
                         "result": {
                             "status": "passed",
-                            "duration": 135945997291
+                            "duration": 136007991292
                         }
                     },
                     {
@@ -68,7 +68,7 @@
                         },
                         "result": {
                             "status": "passed",
-                            "duration": 1022167
+                            "duration": 1185291
                         }
                     }
                 ]

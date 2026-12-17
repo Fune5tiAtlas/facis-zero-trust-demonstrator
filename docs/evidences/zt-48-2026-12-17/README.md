@@ -3,9 +3,9 @@
 | | |
 |---|---|
 | Branch | `claude/zt48-2026-12-17` (fork), base `merge/candidate-9dec` at `f2b2be42` |
-| Tested SHA | `31ad595b18b73622397080084f78c9f7b3d74a30`, clean tree |
-| Proof run | 2026-12-17 16:27:54 to 16:35:15 UTC (17:27 to 17:35 CET), exit 0 |
-| Row run | 2026-12-17 16:35:47 UTC, run id `zt48-20261217T163547Z`, `-run TestFeatures`, exit 0 |
+| Tested SHA | `eeafa59772836ce88cba7870b0a9916a9feea68e`, clean tree |
+| Proof run | 2026-12-17 16:39:52 to 16:47:09 UTC (17:39 to 17:47 CET), exit 0 |
+| Row run | 2026-12-17 16:47:54 UTC, run id `zt48-20261217T164754Z`, `-run TestFeatures`, exit 0 |
 | Environment | macOS arm64 workstation; one kind cluster `claude-zt48` (kindest/node v1.35.8, kind v0.33.0), deleted by the script; Keycloak 26.7.4 and keycloak-config-cli 6.5.1-26 containers (digests in `deployment/helm/facis-ztd-keycloak/values.yaml`); PostgreSQL 16.10 and OpenBao 2.7.0 containers for the row run |
 | Images built | none: the runner binary is built from the tested SHA and run out of the cluster as the chart's ServiceAccount, as in the previous ZT-48 proofs |
 
