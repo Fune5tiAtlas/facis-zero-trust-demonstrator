@@ -219,9 +219,12 @@ sends a request that is not JSON, of another version, of an unknown mode or aski
 attestation: the listener presents no report, answers with a handshake-complete message whose
 `success` is false, and returns no channel. `TestMalformedResponseRejected` does the same with a
 response that is not JSON, of another version, without the report the mode requires, or whose
-report is not one. After the first two, the listener's handshake-complete message races its own
-response ([N5](#the-error-message-on-the-wire)); the peer of this test answers without reading that
-response first, so the test fails intermittently on them, reading a frame that is neither message.
+report is not one. After the first two, the listener's handshake-complete message can race its own
+response when the peer answers without reading that response first
+([N5](#the-error-message-on-the-wire)). Until commit `2ff33bcf` the peer of this test answered that
+way, and the test failed intermittently on them, reading a frame that is neither message. Since
+that commit the peer reads the listener's response first, so the test no longer exercises the race,
+which remains in CMC v0.9.15.
 `TestReportWithInvalidSignatureRefused` presents a report bound to the session
 whose evidence signature is changed in one bit: it is refused as `ErrNotAttested`, and the same
 report with the bit restored is accepted.
@@ -461,11 +464,13 @@ The second return, after a response that cannot be read or is of another version
 17 December 2026, after the first. No test pins it and its outcomes were not counted. The wire tests
 above do not show it: their hand-made peer reads the end's response before it sends its own
 (`handMadePeer`), so that response is already written when CMC returns. A peer that answers without
-reading it first, as the peer of `TestMalformedResponseRejected` does, meets the race: that test
-fails intermittently on a response that is not JSON or of another version, with a frame that is
-neither message. The test tells no more than that: it accepts the two messages in either order, so
-it does not show a swapped order, and it cannot tell which messages the end sent whole. What follows
-was measured on the first return only.
+reading it first meets the race. Until commit `2ff33bcf` the peer of `TestMalformedResponseRejected`
+did so: that test failed intermittently on a response that is not JSON or of another version, with
+a frame that is neither message. The test told no more than that: it accepted the two messages in
+either order, so it did not show a swapped order, and it could not tell which messages the end sent
+whole. Since commit `2ff33bcf` its peer reads the end's response first, so the test no longer meets
+the race; the race remains in CMC v0.9.15, and no test pins it. What follows was measured on the
+first return only.
 
 `TestErrorMessageResponseRace` drives the first return with a peer that sends its response with an
 error at once, as a CMC peer whose own attester fails does, checks that everything the end sends after it is the end's own two messages (the
@@ -818,7 +823,7 @@ fail and the entry must be revisited.
 | N2 | Resource-exhaustion class issue in the attestation message framing, triggerable by a peer | Memory pressure from a single connection | Mutual TLS gates the phase; the handshake cap bounds concurrency; pod memory limits | not fixable in the wrapper (CMC requires the concrete TLS connection type). Details are withheld until coordinated disclosure with the contracting authority |
 | N3 | Channel binding reads only `tls.Config.Certificates[0]` | A dynamic or second certificate breaks the binding | Exactly one static certificate required; certificate callbacks refused (`ErrConfig`) | none |
 | N4 | The in-process backend re-initialises process-global TEE drivers on every call, without a lock; the sw driver also writes state per report (*tested*) | Data races; with two zones in one process, a report can mix one zone's key and the other's signature, and its peer refuses it | In-process backend is test-only. Test fixtures share one sw key across the zones of one PKI. Every test zone's stand-in `cmcd` attests with a private sw driver and serialises its own report generation, so it is isolated from the global driver and only the in-process backend shares it; concurrency tests use the gRPC path | a `cmcd` serving concurrent sw-driver reports races internally. This concerns mock evidence only |
-| N5 | Where CMC returns before its own response is sent, the response and the handshake-complete message are written concurrently, in every mode. It does so on two paths (`attestedtls/attestation.go`; the wait is at line 196): when the peer's response carries an error (lines 188-190), where they arrive in order, swapped, without the response, or interleaved (*tested*: `TestErrorMessageResponseRace`, [record](evidences/atls-error-message-race-2026-12-08/README.md)); and when the peer's response cannot be read or is of another version (lines 183-186), found on 17 December 2026 (source reading; no test pins it, and `TestMalformedResponseRejected` fails intermittently on it) | A swapped message, or one without the response, is read whole but as the response; an interleaved one cannot be read, and the peer waits until the end closes | The end refuses, keeps no channel and closes at once after the peer's message, or at `HandshakeTimeout`; the swapped, response-less and interleaved messages depart from ZT-33, pending on both paths, to be confirmed with the deviation text | upstream fix needed |
+| N5 | Where CMC returns before its own response is sent, the response and the handshake-complete message are written concurrently, in every mode. It does so on two paths (`attestedtls/attestation.go`; the wait is at line 196): when the peer's response carries an error (lines 188-190), where they arrive in order, swapped, without the response, or interleaved (*tested*: `TestErrorMessageResponseRace`, [record](evidences/atls-error-message-race-2026-12-08/README.md)); and when the peer's response cannot be read or is of another version (lines 183-186), found on 17 December 2026 (source reading; no test pins it; until commit `2ff33bcf` `TestMalformedResponseRejected` failed intermittently on it, and since that commit its peer reads the end's response first, so the test no longer exercises the race, which remains in CMC v0.9.15) | A swapped message, or one without the response, is read whole but as the response; an interleaved one cannot be read, and the peer waits until the end closes | The end refuses, keeps no channel and closes at once after the peer's message, or at `HandshakeTimeout`; the swapped, response-less and interleaved messages depart from ZT-33, pending on both paths, to be confirmed with the deviation text | upstream fix needed |
 | N6 | Attestation messages carry no type. When one side fails before sending its request, the other side parses its handshake-complete message as the request (*tested*: `TestCMCFindingN6ErrorBeforeRequest`, a dialer whose attester is unreachable; the listener reads its failure as a request of mutual mode and produces a report for it) | The protocol desynchronises until CMC's 10 s deadline | `HandshakeTimeout` bounds the listener side | the peer does not receive the failure as an error (ZT-33, [declared](specifications.md)); none beyond the timeout otherwise |
 | N7 | CMC returns the real handshake error only when the handshake-complete exchange succeeds | A peer that leaves early hides the cause (for example a peer whose attester is down, or a plain-TLS peer) | Complete-stage failure without an attestation result on this side is reported as `ErrPeerAborted`; with a result, as `ErrNotAttested` | the precise cause is lost for peers that leave early |
 | N8 | CMC's client does not close the TLS connection when attestation fails (*tested*: `TestCMCFindingN8DialerKeepsConnection` on CMC's `Dial`; with garbage collection off the peer sees no close after it returned, a forced collection closes it) | Socket held until garbage collection | In the mutual mode `Dial` does not use CMC's client and closes the connection itself (`TestDialerClosesAfterRefusal`, `TestErrorMessageFromDialer`). The one-sided modes keep it (`TestOneSidedDialerKeepsConnection`): a documented limitation of those modes, not approved; no gateway uses them | one-sided modes only; upstream fix needed |
