@@ -697,4 +697,8 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 	if !strings.Contains(logs.String(), `"caller_sub":"`+caller+`"`) || !strings.Contains(logs.String(), `"approver_sub":"`+approver+`"`) {
 		t.Errorf("the audit records lack the caller or the approver:\n%s", logs.String())
 	}
+	// Kept for the evidence only when no credential was found in it.
+	if file := os.Getenv("ACCESS_IT_AUDIT_OUT"); file != "" && !t.Failed() {
+		_ = os.WriteFile(file, logs.Bytes(), 0o644)
+	}
 }

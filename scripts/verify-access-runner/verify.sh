@@ -102,7 +102,7 @@ kubectl -n ztd-access create secret generic access-runner-client --from-literal=
 ACCESS_IT_KUBECONFIG="$KUBECONFIG" ACCESS_IT_KEYCLOAK="https://127.0.0.1:$port" ACCESS_IT_KEYCLOAK_CA="$work/tls/ca.crt" ACCESS_IT_ADMIN_PASSWORD="$admin_pass" \
   ACCESS_IT_RUNNER_CERT="$work/tls/runner.crt" ACCESS_IT_RUNNER_KEY="$work/tls/runner.key" \
   ACCESS_IT_REDIRECT="$redirect" ACCESS_IT_RUNNER_SECRET="$runner_secret" \
-  ACCESS_IT_BREAKGLASS_KUBECONFIG="$work/breakglass.kubeconfig" \
+  ACCESS_IT_BREAKGLASS_KUBECONFIG="$work/breakglass.kubeconfig" ACCESS_IT_AUDIT_OUT="$out/runner-audit.jsonl" \
   go test ./services/accessrunner -count=1 -run TestRunnerAgainstKindAndKeycloak -v -timeout 15m 2>&1 | tee "$out/go-test.log"
 [ "${PIPESTATUS[0]}" -eq 0 ] || exit 1
 
