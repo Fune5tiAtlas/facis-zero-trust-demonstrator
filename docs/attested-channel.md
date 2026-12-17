@@ -290,15 +290,19 @@ is implemented yet.
 report, `TestMutualHandshake` (one binding at both ends), `TestHandshakeInEachMode`,
 `TestRelayedReportRefused` (a report bound to another session refused as a binding mismatch),
 `TestReportWithInvalidSignatureRefused`, `TestReportSignaturesVerifyWithOpenSSL` and
-`TestReportVerifiesFromBoundedInputs`, and from a record of the attested channel on the zones,
-captured by `scripts/verify-atls-gateway/zone-record.sh`: zone A's attested egress and zone B's
-attested ingress each recorded the channel as established after mutual attestation, over TLS 1.3,
-with the same channel binding, naming the other zone's gateway and the TRAIN entry that vouched for
-it. Refusals, of a broken signature and of a relayed report, are shown by the wire tests and are not
-induced on the zones. The report commits to the TLS exporter rather than carrying it, as the
-[specification changes](specifications.md) declare. The row stays pending until the attested channel
-runs on the zones and such a record is committed; its steps in `internal/bdd` are bound once the row
-is marked implemented, and they refuse a record marked as a fixture.
+`TestReportVerifiesFromBoundedInputs`, and from the record of a two-zone run on kind,
+`scripts/verify-atls-gateway/verify.sh --kind`, named by `BDD_ATLS_GATEWAY_RECORD`: in each
+direction the dialling zone's attested egress and the accepting zone's attested ingress each recorded
+the channel as established after mutual attestation, over TLS 1.3, with a 32-byte channel binding,
+naming the other zone's gateway and the TRAIN entry that vouched for it, with one binding at both
+ends. The row runs in the cluster mode, target `kind-records`, like ZT-63 to ZT-70, and is decided
+from the [record of 17 December 2026](evidences/atls-gateway-kind-2026-12-17/README.md). That record
+is local, two kind clusters on one workstation, not the participant zones, and the row's decision
+says so; the project lead accepted it for ZT-31 on 17 December 2026. Refusals, of a broken signature
+and of a relayed report, are shown by the wire tests. The report commits to the TLS exporter rather
+than carrying it, and the trust root comes from the receiver's configuration (above), as the
+[specification changes](specifications.md) declare; the second departure awaits the client's
+decision.
 
 ### The verification result on the wire
 
@@ -335,11 +339,11 @@ failed verification of the peer:
 
 In each case the peer sees the connection close without application data.
 
-These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-63,
-ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 stays pending until the attested channel runs on the
-zones, and is then decided as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
+These tests decide ZT-29, ZT-30 and ZT-32 as BDD rows, and with the two-zone kind records ZT-31,
+ZT-63, ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70; ZT-31 as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
-[verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md)).
+[verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md),
+[ZT-31's record](evidences/atls-gateway-kind-2026-12-17/README.md)).
 
 ### The error message on the wire
 

@@ -18,5 +18,6 @@ it. The gateway identities are the zones' as the zone files give them
 | `environment.json` | the proof's name (`attested-channel-zones`), start and end, the CMC version, each zone's attested gateway image digest, the count of failures, and the `fixture` note |
 | `verdict.txt` | one PASS or FAIL line per check, ending in the verdict line |
 
-`TestZoneRecordDecider` (`internal/bdd/attested_channel_decide_test.go`) accepts this fixture and
-refuses copies of it with one fact changed.
+No Go test reads it: the BDD row ZT-31 is decided from a two-zone run on kind
+(`BDD_ATLS_GATEWAY_RECORD`), not from a record of the zones. It stays as the golden output of
+`zone-record_test.sh`.

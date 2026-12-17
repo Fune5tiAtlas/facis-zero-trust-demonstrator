@@ -26,21 +26,15 @@ import (
 // cmcd over gRPC and a hand-made peer that reads and writes the attestation messages itself. No
 // cluster is involved, and none is needed to see a message on the wire.
 //
-// ZT-63, ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70 are between two Connectors in two clusters. They run in the
-// cluster mode and are decided from the records of the two-zone runs on kind, named by
+// ZT-31, ZT-63, ZT-65, ZT-66, ZT-68, ZT-69 and ZT-70 are between two Connectors in two clusters. They run
+// in the cluster mode and are decided from the records of the two-zone runs on kind, named by
 //
 //	BDD_ATLS_GATEWAY_RECORD  the --out directory of scripts/verify-atls-gateway/verify.sh --kind
 //	BDD_ATLS_TAMPER_RECORD   the records of scripts/verify-atls-gateway/train-tamper.sh (ZT-68, ZT-69, ZT-70)
 //
 // and, where the record cannot show a message, by the same wire tests. A missing record fails the
-// scenario and is named; in the cluster dry run every step is skipped.
-//
-// ZT-31 is decided from the wire tests of the report and a record of the attested channel on the
-// zones, named by
-//
-//	BDD_ATLS_ZONE_RECORD  the --out directory of scripts/verify-atls-gateway/zone-record.sh
-//
-// Its steps are bound only once the row is implemented (registerReportFormatRow).
+// scenario and is named; in the cluster dry run every step is skipped. ZT-31's record is a local run
+// on two kind zones, not on the participant zones, and its decision says so.
 const pkgATLS = "internal/atls"
 
 var (
@@ -363,78 +357,6 @@ func (r *tamperRecord) told() error {
 	return nil
 }
 
-// zoneRecord is a record of the attested channel on the zones, as zone-record.sh writes it: the
-// decisions of zone A's attested egress and zone B's attested ingress, the images, the verdict.
-type zoneRecord struct {
-	dir       string
-	decisions map[string][]connectorgateway.Event // "a-egress", "b-ingress"
-	// fixture is environment.json's fixture note: set on the committed fixture of made-up values,
-	// which zone-record.sh never writes.
-	fixture string
-}
-
-var imageDigest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
-
-// readZoneRecord reads a zone record and checks its own verdict: every check passed, no failure
-// counted, the proof's name, an attested gateway image digest for each zone. It does not use
-// passedRun: on the zones nothing is built from a working tree, so there is no commit or dirty tree.
-func readZoneRecord(dir string) (*zoneRecord, error) {
-	if dir == "" {
-		return nil, errors.New("the row needs BDD_ATLS_ZONE_RECORD, the --out directory of scripts/verify-atls-gateway/zone-record.sh run against the zones")
-	}
-	verdict, err := readLines(filepath.Join(dir, "verdict.txt"))
-	if err != nil {
-		return nil, err
-	}
-	for _, line := range verdict {
-		if strings.HasPrefix(line, "FAIL") {
-			return nil, fmt.Errorf("%s: the verdict holds a FAIL line: %s", dir, line)
-		}
-	}
-	if len(verdict) == 0 || verdict[len(verdict)-1] != "verdict: all checks passed" {
-		return nil, fmt.Errorf("%s: the capture did not pass", dir)
-	}
-	raw, err := os.ReadFile(filepath.Join(dir, "environment.json"))
-	if err != nil {
-		return nil, err
-	}
-	var env struct {
-		Fixture  string
-		Proof    string
-		Failures *int
-		Images   map[string]string
-	}
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, fmt.Errorf("%s/environment.json: %w", dir, err)
-	}
-	if env.Proof != "attested-channel-zones" {
-		return nil, fmt.Errorf("%s: environment.json names the proof %q, not a record of the zones (attested-channel-zones)", dir, env.Proof)
-	}
-	if env.Failures == nil || *env.Failures != 0 {
-		return nil, fmt.Errorf("%s: environment.json does not count zero failures", dir)
-	}
-	for _, zone := range []string{"zone-a", "zone-b"} {
-		if !imageDigest.MatchString(env.Images[zone]) {
-			return nil, fmt.Errorf("%s: environment.json names no attested gateway image digest for %s", dir, zone)
-		}
-	}
-	r := &zoneRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}, fixture: env.Fixture}
-	for _, key := range []string{"a-egress", "b-ingress"} {
-		lines, err := readLines(filepath.Join(dir, "decisions-"+key+".jsonl"))
-		if err != nil {
-			return nil, err
-		}
-		for _, line := range lines {
-			var e connectorgateway.Event
-			if err := json.Unmarshal([]byte(line), &e); err != nil {
-				return nil, fmt.Errorf("decisions-%s.jsonl: %w", key, err)
-			}
-			r.decisions[key] = append(r.decisions[key], e)
-		}
-	}
-	return r, nil
-}
-
 // zoneGateway is the identity of a zone's attested gateway, from the zone file in the repository
 // (deployment/helm/ztd/zones), never from the record.
 func zoneGateway(zone string) (string, error) {
@@ -477,42 +399,48 @@ func channelFacts(e connectorgateway.Event, peer string) []string {
 	return missing
 }
 
-// channel: zone A's egress and zone B's ingress each recorded a channel established after mutual
-// attestation, TLS 1.3, with the other zone's gateway as peer and the TRAIN entry that vouched for
-// it, and one such channel carries the same binding at both ends.
-func (r *zoneRecord) channel() error {
-	ends := []struct{ key, name, peerZone string }{{"a-egress", "zone A's egress", "zone-b"}, {"b-ingress", "zone B's ingress", "zone-a"}}
-	bindings := make([]map[string]bool, len(ends))
-	for i, end := range ends {
-		peer, err := zoneGateway(end.peerZone)
-		if err != nil {
-			return err
+// reportChannels: in each direction the dialling zone's egress and the accepting zone's ingress each
+// recorded a channel established after mutual attestation, TLS 1.3, with the other kind zone's
+// gateway as peer, a 32-byte binding and the TRAIN entry that vouched for the peer, and one such
+// channel carries the same binding at both ends. The peers are the kind zones' (spiffe://zone-a and
+// zone-b), as channels() names them, not the participant zones' of deployment/helm/ztd/zones.
+func (r *gatewayRecord) reportChannels() error {
+	for _, d := range [][2]string{{"a", "b"}, {"b", "a"}} {
+		from, to := d[0], d[1]
+		ends := []struct{ key, name, peer string }{
+			{from + "-egress", "zone " + strings.ToUpper(from) + "'s egress", "spiffe://zone-" + to + "/gateway"},
+			{to + "-ingress", "zone " + strings.ToUpper(to) + "'s ingress", "spiffe://zone-" + from + "/gateway"},
 		}
-		bindings[i] = map[string]bool{}
-		var lacks []string
-		for _, e := range r.decisions[end.key] {
-			if e.Decision != "established" {
-				continue
+		bindings := make([]map[string]bool, len(ends))
+		for i, end := range ends {
+			bindings[i] = map[string]bool{}
+			var lacks []string
+			for _, e := range r.decisions[end.key] {
+				if e.Decision != "established" {
+					continue
+				}
+				if missing := channelFacts(e, end.peer); len(missing) > 0 {
+					lacks = append(lacks, strings.Join(missing, ", "))
+					continue
+				}
+				bindings[i][e.Binding] = true
 			}
-			if missing := channelFacts(e, peer); len(missing) > 0 {
-				lacks = append(lacks, strings.Join(missing, ", "))
-				continue
+			if len(bindings[i]) == 0 {
+				if len(lacks) == 0 {
+					lacks = []string{"no established decision"}
+				}
+				return fmt.Errorf("%s: %s recorded no channel the row accepts: %s", r.dir, end.name, strings.Join(lacks, "; "))
 			}
-			bindings[i][e.Binding] = true
 		}
-		if len(bindings[i]) == 0 {
-			if len(lacks) == 0 {
-				lacks = []string{"no established decision"}
-			}
-			return fmt.Errorf("%s: %s recorded no channel the row accepts: %s", r.dir, end.name, strings.Join(lacks, "; "))
+		shared := false
+		for b := range bindings[0] {
+			shared = shared || bindings[1][b]
+		}
+		if !shared {
+			return fmt.Errorf("%s: the binding differs: no channel binding recorded at both %s and %s", r.dir, ends[0].name, ends[1].name)
 		}
 	}
-	for b := range bindings[0] {
-		if bindings[1][b] {
-			return nil
-		}
-	}
-	return fmt.Errorf("%s: the binding differs: no channel binding recorded at both zone A's egress and zone B's ingress", r.dir)
+	return nil
 }
 
 // channelRows holds one scenario's state: its test runs and the records it reads.
@@ -520,11 +448,7 @@ type channelRows struct {
 	servicesProof
 	gateway *gatewayRecord
 	tamper  *tamperRecord
-	zone    *zoneRecord
 	report  []string
-	// fixtureAllowed lets the zone record be the committed fixture. Only a unit test that says it
-	// passes the fixture sets it; the suite never does, so a run of the row refuses the fixture.
-	fixtureAllowed bool
 }
 
 func (c *channelRows) loadGateway() error {
@@ -544,19 +468,6 @@ func (c *channelRows) loadTamper() error {
 	r, err := readTamperRecord(recordDir("BDD_ATLS_TAMPER_RECORD"))
 	c.tamper = r
 	c.report = append(c.report, "tamper record: "+recordDir("BDD_ATLS_TAMPER_RECORD"))
-	return err
-}
-
-func (c *channelRows) loadZone() error {
-	if c.dryRun {
-		return godog.ErrSkip
-	}
-	r, err := readZoneRecord(recordDir("BDD_ATLS_ZONE_RECORD"))
-	c.zone = r
-	c.report = append(c.report, "zone record: "+recordDir("BDD_ATLS_ZONE_RECORD"))
-	if err == nil && r.fixture != "" && !c.fixtureAllowed {
-		err = fmt.Errorf("%s is a fixture (%s), not a record of the zones", r.dir, r.fixture)
-	}
 	return err
 }
 
@@ -597,13 +508,21 @@ const (
 	zt31Then  = "the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected."
 )
 
+// localRecord is the line of ZT-31's decision that says where its record comes from.
+const localRecord = "record: local, two kind zones (scripts/verify-atls-gateway/verify.sh --kind), not the participant zones"
+
 // reportFormatSetUp, reportFormatTests and reportFormatDecide are the steps of ZT-31: set up and load
-// the zone record, run the wire tests of the report, decide from the tests and the record.
+// the gateway record of the two kind zones, run the wire tests of the report, decide from the tests
+// and the record.
 func (c *channelRows) reportFormatSetUp() error {
 	if err := c.setUpWith("bdd-zt-031"); err != nil {
 		return err
 	}
-	return c.loadZone()
+	if err := c.loadGateway(); err != nil {
+		return err
+	}
+	c.report = append(c.report, localRecord)
+	return nil
 }
 
 func (c *channelRows) reportFormatTests(cx context.Context) error {
@@ -611,7 +530,7 @@ func (c *channelRows) reportFormatTests(cx context.Context) error {
 }
 
 func (c *channelRows) reportFormatDecide() error {
-	return c.decide(func() error { return c.passed(zt31Tests...) }, func() error { return c.zone.channel() })
+	return c.decide(func() error { return c.passed(zt31Tests...) }, func() error { return c.gateway.reportChannels() })
 }
 
 // stepRegistrar is the part of godog's ScenarioContext that registers a step.
@@ -628,11 +547,11 @@ func implemented(pending []string, given string) bool {
 	return !slices.Contains(pending, exact(given))
 }
 
-// registerReportFormatRow registers the steps of ZT-31 once the row is implemented. After the flip
-// it is a cluster row: the wire tests passed, then the zone record shows one attested channel
-// between the zones with the same binding at both ends, TLS 1.3, each end naming the other zone's
-// gateway and its TRAIN entry. Refusals are shown by the wire tests (a relayed report, a broken
-// signature), never induced on the zones.
+// registerReportFormatRow registers the steps of ZT-31 while the row is implemented. It is a cluster
+// row: the wire tests passed, then the gateway record of the two kind zones shows, in each direction,
+// one attested channel with the same binding at both ends, TLS 1.3, each end naming the other zone's
+// gateway and its TRAIN entry. Refusals of a relayed report and a broken signature are shown by the
+// wire tests.
 func registerReportFormatRow(ctx stepRegistrar, c *channelRows, pending []string) {
 	if !implemented(pending, zt31Given) {
 		return
@@ -694,9 +613,10 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 
 	// ZT-31: the report's signatures verify with OpenSSL alone, the receiver needs nothing besides
 	// the report, its trust root, TRAIN and its own session, one binding at both ends, a relayed
-	// report and a broken signature refused (the wire tests), and the attested channel recorded on
-	// the zones (BDD_ATLS_ZONE_RECORD). Its steps are bound once the row is marked implemented and
-	// the generated files regenerated; until then the pending registration matches its clauses.
+	// report and a broken signature refused (the wire tests), and the attested channel recorded at
+	// both ends in both directions by the two-zone run on kind (BDD_ATLS_GATEWAY_RECORD), a local
+	// record. Its steps are bound while the row is marked implemented; put back to pending and
+	// regenerated, the pending registration matches its clauses instead.
 	registerReportFormatRow(ctx, c, pendingSteps)
 
 	// ZT-63: every gateway role started only on its zone's mock evidence verified against Git; that

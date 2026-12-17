@@ -4,7 +4,7 @@
 # runs, with the verdict on one condition: one channel recorded at both ends as established after
 # mutual attestation, TLS 1.3, with the same channel binding, each end naming the other zone's gateway
 # and the TRAIN entry that vouched for it. That is the rollout's pass condition
-# (docs/environments/osc.md) and the one internal/bdd decides the attestation report's row from.
+# (docs/environments/osc.md).
 #
 # Reads only: `kubectl get` and `kubectl logs`, nothing in a zone is changed. The gateways'
 # namespaces and identities come from the zone files (deployment/helm/ztd/zones/zone-a.yaml and
