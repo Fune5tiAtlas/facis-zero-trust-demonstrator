@@ -146,7 +146,7 @@ while PostgreSQL answers and at least one issuer is trusted ([Verification servi
 |---|---|---|
 | PostgreSQL | opening a request refused, 503, body `not ready` | not ready |
 | OpenBao (transit, which signs the outcome) | a request is still opened (no signature needed); a presentation answered 500, body `signer`, no outcome; the request recorded consumed with detail `signer-failed` | **still Ready**: readiness does not ask OpenBao |
-| The status list (revocation, ZT-51), unreachable or serving a list that does not verify, once the cached list has expired | the outcome is signed `failed` / `CRED-STATUS-UNAVAILABLE`; the token store refuses the acquisition `CRED-OUTCOME-NOT-VERIFIED` with that cause, and the resource is not reached | the status list's alert, `revocation-endpoint-alerts`, measured on a cluster by `scripts/verify-observability/verify.sh`, not in these records |
+| The status list (revocation, ZT-51), unreachable or serving a list that does not verify, once the cached list has expired | the outcome is signed `failed` / `CRED-STATUS-UNAVAILABLE`; the token store refuses the acquisition `CRED-OUTCOME-NOT-VERIFIED` with that cause, and the resource is not reached | the status list's alert, `revocation-endpoint-alerts`, which `scripts/verify-observability/verify.sh` times when run on a cluster; no timed result in these records |
 
 Its own answers are in the [record of 11 December 2026](evidences/verification-service-kind-2026-12-11/README.md),
 on kind without a mesh; the status list's case and what the service's outages do to the token store
@@ -302,7 +302,7 @@ proofs' scripts are unchanged except that line. Each record says what is known o
   `ZtdGuardDependencyDown` (the zone gateway's scrape); its kind measurement is in the
   [record of 17 December 2026](evidences/zt-52-2026-12-17/README.md), and the guard's other rules
   stay in its Go test only. The SPIRE alerts are in the [SPIRE outage record](evidences/spire-outage-kind-2026-12-17/README.md).
-  The status list's alert is measured on a cluster by `scripts/verify-observability/verify.sh`
+  The status list's alert is timed by `scripts/verify-observability/verify.sh` when run on a cluster
   (`revocation-endpoint-alerts`), not in these records. TRAIN's resolver and the verification service:
   the limit below.
 - **SPIRE.** Access is refused only once a new SVID or a new connection is needed, not when SPIRE
