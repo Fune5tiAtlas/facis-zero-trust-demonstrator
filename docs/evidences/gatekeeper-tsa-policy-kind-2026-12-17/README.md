@@ -1,7 +1,7 @@
 # Gatekeeper enforcing the policy the TSA policy service holds
 
-Run of 2026-12-17, 18:55:36 to 19:04:59 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
-cluster (one node, arm64), on commit `22cd50840f1169b23afcd0083adb9c3940a3ef75` with a clean tree. The files are the
+Run of 2026-12-17, 19:36:19 to 19:44:10 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, arm64), on commit `100b0e5e16fdab869c5f0517df69d21e6f58be72` with a clean tree. The files are the
 script's output, unchanged.
 
 ```bash
@@ -19,10 +19,10 @@ for exactly the violations the TSA names when it is asked about the same object.
 only when the API server created the object. Every attempt, with both answers, is one line of
 [attempts.jsonl](attempts.jsonl).
 
-That the policy came **through the TSA** rests on four things in the record, none of them the script's word: the
-sidecar's log of each package it verified and activated, the loader's log of what it loaded, the policy the TSA
-served beside the template on the cluster, and the API server's own note of who wrote that template and the
-constraint (`managedFields`): the loader, and nobody else.
+That the policy came **through the TSA** rests on four things in the record, read together: the sidecar's log of each
+package it verified and activated, the loader's log of what it loaded, the policy the TSA served beside the
+template on the cluster, and the API server's note of the name under which that template and the constraint were
+written (`managedFields`): the loader's alone. A client chooses that name itself, so it is no proof by itself.
 
 The row is decided from this record:
 
