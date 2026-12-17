@@ -1,0 +1,74 @@
+{
+ "role": "observer",
+ "at": "2026-12-17T15:54:56.279Z",
+ "run": "participant-b-6e0ce21c4cbe8bcd93feefd1",
+ "status": "Connected",
+ "panels": [
+  "participant-b unavailable\n\nReason: APP-TOKEN-RESOURCE-UNAVAILABLE\n\nObserved: 2026-12-17T15:54:35.600538218Z"
+ ],
+ "history": [
+  [
+   "0",
+   "2026-12-17T15:53:47.661631376Z",
+   "participant-b",
+   "registration",
+   "registering",
+   "APP-STEP-STARTED",
+   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+  ],
+  [
+   "1",
+   "2026-12-17T15:53:47.959938126Z",
+   "participant-b",
+   "registration",
+   "registered",
+   "APP-STEP-COMPLETED",
+   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+  ],
+  [
+   "2",
+   "2026-12-17T15:53:47.960025709Z",
+   "participant-b",
+   "status",
+   "presenting",
+   "APP-STEP-STARTED",
+   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+  ],
+  [
+   "3",
+   "2026-12-17T15:53:47.965003793Z",
+   "participant-b",
+   "status",
+   "acquiring_token",
+   "APP-STEP-STARTED",
+   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+  ],
+  [
+   "4",
+   "2026-12-17T15:53:48.114257126Z",
+   "participant-b",
+   "status",
+   "ready",
+   "APP-STEP-COMPLETED",
+   "participant-b-6e0ce21c4cbe8bcd93feefd1"
+  ],
+  [
+   "5",
+   "2026-12-17T15:54:34.371368967Z",
+   "participant-b",
+   "request",
+   "success",
+   "APP-RESOURCE-SUMMARY-RETURNED",
+   "39e7a8b045d8754bc420ebae1e8e34f8"
+  ],
+  [
+   "6",
+   "2026-12-17T15:54:35.600538218Z",
+   "participant-b",
+   "request",
+   "unavailable",
+   "APP-TOKEN-RESOURCE-UNAVAILABLE",
+   "8303c077fbc9421435b044d913a29e41"
+  ]
+ ]
+}

@@ -1,0 +1,9 @@
+PASS  the Participant wrote 7 IF-01 v2 events under run participant-b-6e0ce21c4cbe8bcd93feefd1
+PASS  the entry's zone-b file holds 7 of them, each stamped ztd.source=collector, zone zone-b, namespace ztd-m3
+PASS  registration registered: producer -> entry file -> bridge -> operator and observer browser (seq [1])
+PASS  status ready: producer -> entry file -> bridge -> operator and observer browser (seq [4])
+PASS  request success under 39e7a8b045d8754bc420ebae1e8e34f8: producer -> entry file -> bridge -> operator and observer browser (seq [5])
+PASS  request unavailable under 8303c077fbc9421435b044d913a29e41: producer -> entry file -> bridge -> operator and observer browser (seq [6])
+PASS  no success event under the refused request 8303c077fbc9421435b044d913a29e41 at the producer, the bridge or the browser
+PASS  the operator's browser lists the run's last 7 events, sequence 0..6
+PASS  the observer's browser lists the run's last 7 events, sequence 0..6

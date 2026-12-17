@@ -1,0 +1,4 @@
+{"source":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-participant","destination":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-connector","security":"unknown","response_code":"200","requests":2}
+{"source":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-participant","destination":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-connector","security":"unknown","response_code":"400","requests":1}
+{"source":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-participant","destination":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-guard","security":"unknown","response_code":"200","requests":1}
+{"source":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-participant","destination":"spiffe://cluster.local/ns/ztd-m3/sa/ztd-guard","security":"unknown","response_code":"503","requests":1}
