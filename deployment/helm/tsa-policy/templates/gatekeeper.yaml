@@ -2,7 +2,8 @@
 {{- include "tsa.validate" . -}}
 {{- $kind := printf "tsa%s%s" .Values.policy.group .Values.policy.name }}
 # The loader: reads the active policy from tsa-policy-engine and writes it to the cluster as one
-# ConstraintTemplate and one constraint, which Gatekeeper enforces (cmd/tsa-bundle gatekeeper).
+# ConstraintTemplate and one constraint, which Gatekeeper enforces (cmd/tsa-bundle gatekeeper). A new
+# policy is first a template without a constraint, <kind>candidate.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -18,8 +19,9 @@ metadata:
   namespace: {{ .Release.Namespace }}
 automountServiceAccountToken: false
 ---
-# This policy's template and its constraint, by name, and no other. The loader creates them with a
-# server-side apply, whose create the API server authorises under the name in the request.
+# This policy's template, the candidate a new policy is tried as, and the constraint, by name, and no
+# other. The loader creates them with a server-side apply, whose create the API server authorises under
+# the name in the request. It removes nothing.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -27,12 +29,12 @@ metadata:
 rules:
   - apiGroups: [templates.gatekeeper.sh]
     resources: [constrainttemplates]
-    resourceNames: [{{ $kind }}]
-    verbs: [get, patch, create]
+    resourceNames: [{{ $kind }}, {{ $kind }}candidate]
+    verbs: [patch, create]
   - apiGroups: [constraints.gatekeeper.sh]
     resources: [{{ $kind }}]
     resourceNames: [tsa-{{ .Values.policy.group }}-{{ .Values.policy.name }}]
-    verbs: [get, patch, create]
+    verbs: [patch, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

@@ -1,8 +1,6 @@
 package bdd
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/cucumber/godog"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/gatekeeperload"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/tsabundle"
@@ -30,18 +29,45 @@ type gatekeeperPolicyRecord struct {
 	// What the TSA served and what Gatekeeper was given, by revision.
 	sources   map[string]tsabundle.Source
 	templates map[string]gatekeeperObject
-	// The constraint as the run left it.
-	constraint gatekeeperObject
+	// The constraint under each revision, and "" for the one the run left.
+	constraints map[string]gatekeeperObject
+	// The policy only the TSA took, as Gatekeeper was asked about it.
+	candidate gatekeeperObject
+	// The signed bundle published as each revision, and what the bundle sidecar and the loader logged.
+	bundles         map[string]string
+	sidecar, loader []tsaEvent
+	permissions     json.RawMessage
+	pods            map[string]json.RawMessage
+	checks          []string
 }
 
+// gatekeeperObject is an object as the API server held it: who wrote each field, and what each
+// Gatekeeper pod reported of it.
 type gatekeeperObject struct {
 	Kind     string
 	Metadata struct {
-		Name        string
-		Annotations map[string]string
+		Name, UID     string
+		Generation    int64
+		Annotations   map[string]string
+		ManagedFields []struct {
+			Manager  string
+			FieldsV1 map[string]any
+		}
 	}
-	Spec json.RawMessage
+	Spec   json.RawMessage
+	Status struct{ ByPod []gatekeeperReport }
 }
+
+type gatekeeperReport struct {
+	TemplateUID, ConstraintUID string
+	ObservedGeneration         int64
+	Operations                 []string
+	Enforced                   bool
+	Errors                     []struct{ Message string }
+}
+
+// tsaEvent is one line of the bundle sidecar's or the loader's log.
+type tsaEvent struct{ Msg, Bundle, Revision, Reason string }
 
 // admissionAttempt is one line of attempts.jsonl: a workload submitted to the API server, what the
 // server answered, and the TSA's decision on the same object (null when it was not there to ask).
@@ -78,9 +104,25 @@ var admissionRun = []expectedAttempt{
 	// takes, Gatekeeper keeps enforcing v2.
 	{"other-key", "may-run-as-root", "v2", "v2"},
 	{"tsa-gone", "compliant", "", ""}, {"tsa-gone", "privileged", "", "v2"},
+	{"tsa-gone-by-hand", "privileged", "", "v2"},
 	{"refused-by-gatekeeper", "compliant", "v4", ""}, {"refused-by-gatekeeper", "privileged", "v4", "v2"},
+	{"new-loader", "privileged", "v4", "v2"},
+	{"new-webhooks", "compliant", "v4", ""}, {"new-webhooks", "privileged", "v4", "v2"},
 	{"rollback", "may-run-as-root", "v1", ""}, {"rollback", "privileged", "v1", "v1"},
 	{"by-hand", "privileged", "v1", "v1"},
+}
+
+// admissionChecks are the run's checks that are not an attempt, by how their line starts.
+var admissionChecks = []string{
+	"v1: active in the TSA and enforced by both webhook pods", "v1: Gatekeeper's policy is the repository's, as the TSA holds it",
+	"v2: active in the TSA and enforced by both webhook pods", "v2: Gatekeeper's policy is the repository's, as the TSA holds it",
+	"v2: no pod of the TSA, the loader or Gatekeeper was replaced",
+	"other-key: refused before the TSA (ADM-UNSIGNED: ",
+	"tsa-gone: the loader is not ready, and Gatekeeper stays on v2", `tsa-gone: excludedNamespaces ["*"] was taken out again`, "tsa-gone: the TSA back",
+	"refused-by-gatekeeper: revision v4: refused by Gatekeeper: ", "refused-by-gatekeeper: a loader started anew", "refused-by-gatekeeper: both webhook pods replaced",
+	"v1: declared again", "v1: Gatekeeper's policy is the repository's, as the TSA holds it",
+	"by-hand: enforcementAction dryrun was put back to deny", `by-hand: excludedNamespaces ["*"] was taken out again`,
+	"loader: its account changes its own templates and constraint, and nothing else",
 }
 
 // The index of the attempt in the namespace without the label, the one whose outcome is not the TSA's.
@@ -93,7 +135,8 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 	if err := passedRun(dir, "verify-tsa-admission"); err != nil {
 		return nil, err
 	}
-	r := &gatekeeperPolicyRecord{sources: map[string]tsabundle.Source{}, templates: map[string]gatekeeperObject{}}
+	r := &gatekeeperPolicyRecord{sources: map[string]tsabundle.Source{}, templates: map[string]gatekeeperObject{},
+		constraints: map[string]gatekeeperObject{}, bundles: map[string]string{}, pods: map[string]json.RawMessage{}}
 	read := func(name string, v any) error {
 		raw, err := os.ReadFile(filepath.Join(dir, name))
 		if err == nil {
@@ -106,29 +149,52 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 	}
 	for _, revision := range []string{"v1", "v2"} {
 		var s tsabundle.Source
-		var t gatekeeperObject
-		if err := errors.Join(read("source-"+revision+".json", &s), read("template-"+revision+".json", &t)); err != nil {
+		var t, c gatekeeperObject
+		var pods json.RawMessage
+		if err := errors.Join(read("source-"+revision+".json", &s), read("template-"+revision+".json", &t),
+			read("constraint-"+revision+".json", &c), read("pods-"+revision+".json", &pods)); err != nil {
 			return nil, err
 		}
-		r.sources[revision], r.templates[revision] = s, t
+		r.sources[revision], r.templates[revision], r.constraints[revision], r.pods[revision] = s, t, c, pods
 	}
-	if err := read("constraint.json", &r.constraint); err != nil {
+	var left gatekeeperObject
+	if err := errors.Join(read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("loader-permissions.json", &r.permissions)); err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "attempts.jsonl"))
+	r.constraints[""] = left
+	published, err := readLines(filepath.Join(dir, "bundles.txt"))
 	if err != nil {
 		return nil, err
 	}
-	lines := bufio.NewScanner(bytes.NewReader(raw))
-	lines.Buffer(nil, 1<<20)
-	for lines.Scan() {
-		var a admissionAttempt
-		if err := json.Unmarshal(lines.Bytes(), &a); err != nil {
-			return nil, fmt.Errorf("%s/attempts.jsonl: %w", dir, err)
-		}
-		r.attempts = append(r.attempts, a)
+	for _, line := range published {
+		revision, bundle, _ := strings.Cut(line, " ")
+		r.bundles[revision] = bundle
 	}
-	return r, lines.Err()
+	if r.checks, err = readLines(filepath.Join(dir, "verdict.txt")); err != nil {
+		return nil, err
+	}
+	if r.sidecar, err = readJSONLines[tsaEvent](filepath.Join(dir, "bundle-sidecar.log")); err != nil {
+		return nil, err
+	}
+	if r.loader, err = readJSONLines[tsaEvent](filepath.Join(dir, "loader.log")); err != nil {
+		return nil, err
+	}
+	r.attempts, err = readJSONLines[admissionAttempt](filepath.Join(dir, "attempts.jsonl"))
+	return r, err
+}
+
+func readJSONLines[T any](path string) ([]T, error) {
+	lines, err := readLines(path)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]T, len(lines))
+	for i, line := range lines {
+		if err := json.Unmarshal([]byte(line), &out[i]); err != nil {
+			return nil, fmt.Errorf("%s, line %d: %w", path, i+1, err)
+		}
+	}
+	return out, nil
 }
 
 var bundleReference = regexp.MustCompile(`^[^@/]+/[^@]+@sha256:[0-9a-f]{64}$`)
@@ -147,7 +213,7 @@ func (r *gatekeeperPolicyRecord) loadedThroughTheTSA() error {
 			return err
 		}
 		got := r.templates[revision]
-		if s.Version != revision || !bundleReference.MatchString(s.Bundle) {
+		if s.Version != revision || !bundleReference.MatchString(s.Bundle) || s.Bundle != r.bundles[revision] {
 			return fmt.Errorf("%s: the TSA served revision %q of %q", revision, s.Version, s.Bundle)
 		}
 		if got.Kind != w.Kind || got.Metadata.Name != w.Metadata.Name || !sameJSON(withoutDefaults(got.Spec), w.Spec) {
@@ -158,13 +224,146 @@ func (r *gatekeeperPolicyRecord) loadedThroughTheTSA() error {
 				return fmt.Errorf("%s: the template's %s is %q, not %q", revision, k, got.Metadata.Annotations[k], v)
 			}
 		}
+		if err := errors.Join(got.writtenByTheLoader(), got.taken()); err != nil {
+			return fmt.Errorf("%s, template: %w", revision, err)
+		}
 	}
 	if a, b := r.sources["v1"], r.sources["v2"]; a.Bundle == b.Bundle || sameJSON(a.Data, b.Data) {
 		return errors.New("the two revisions are one policy")
 	}
-	var spec struct{ EnforcementAction string }
-	if json.Unmarshal(r.constraint.Spec, &spec) != nil || spec.EnforcementAction != "deny" || r.constraint.Kind != "TsaFacisAdmission" {
-		return fmt.Errorf("the constraint %s does not deny", r.constraint.Kind)
+	want, err := chartConstraint()
+	if err != nil {
+		return err
+	}
+	for revision, c := range r.constraints {
+		if c.Kind != "TsaFacisAdmission" || c.Metadata.Name != "tsa-facis-admission" || !sameJSON(c.Spec, want) {
+			return fmt.Errorf("the constraint %s %s under %q is not the chart's: %s", c.Kind, c.Metadata.Name, revision, c.Spec)
+		}
+		if err := errors.Join(c.writtenByTheLoader(), c.taken()); err != nil {
+			return fmt.Errorf("constraint under %q: %w", revision, err)
+		}
+	}
+	return errors.Join(r.logged(), r.otherFacts())
+}
+
+// chartConstraint is the constraint's spec as the chart has it when nobody sets another.
+func chartConstraint() (json.RawMessage, error) {
+	raw, err := os.ReadFile(repoPath("deployment/helm/tsa-policy/values.yaml"))
+	if err != nil {
+		return nil, err
+	}
+	var values struct {
+		Gatekeeper struct{ Constraint map[string]any }
+	}
+	if err := yaml.Unmarshal(raw, &values); err != nil || values.Gatekeeper.Constraint["enforcementAction"] != "deny" {
+		return nil, fmt.Errorf("the chart's constraint does not deny: %w", err)
+	}
+	return json.Marshal(values.Gatekeeper.Constraint)
+}
+
+// writtenByTheLoader: the API server says that the loader, and nobody else, wrote the object's spec.
+func (o gatekeeperObject) writtenByTheLoader() error {
+	writers := []string{}
+	for _, m := range o.Metadata.ManagedFields {
+		if m.FieldsV1["f:spec"] != nil && !slices.Contains(writers, m.Manager) {
+			writers = append(writers, m.Manager)
+		}
+	}
+	if !slices.Equal(writers, []string{"tsa-policy-loader"}) {
+		return fmt.Errorf("its spec was written by %q", writers)
+	}
+	return nil
+}
+
+// taken: two webhook pods or more reported the object as it is, each without an error, and of a
+// constraint that they enforce it.
+func (o gatekeeperObject) taken() error {
+	webhooks := 0
+	for _, p := range o.Status.ByPod {
+		if !slices.Contains(p.Operations, "webhook") || p.ObservedGeneration != o.Metadata.Generation {
+			continue
+		}
+		if p.TemplateUID+p.ConstraintUID != o.Metadata.UID || len(p.Errors) > 0 || (p.TemplateUID == "" && !p.Enforced) {
+			return errors.New("a webhook pod did not take it")
+		}
+		webhooks++
+	}
+	if o.Metadata.UID == "" || webhooks < 2 {
+		return fmt.Errorf("%d webhook pods took it", webhooks)
+	}
+	return nil
+}
+
+// logged: the sidecar verified and activated the bundles the loader then loaded, v1, v2 and v1 again,
+// refused the one of another key for its signature, and the loader was refused the one only the TSA took.
+func (r *gatekeeperPolicyRecord) logged() error {
+	count := func(log []tsaEvent, msg, revision, reason string) (n int) {
+		for _, e := range log {
+			if e.Msg == msg && e.Revision == revision && e.Bundle == r.bundles[revision] && strings.HasPrefix(e.Reason, reason) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, revision := range []string{"v1", "v2", "v4"} {
+		if count(r.sidecar, "bundle activated", revision, "") == 0 {
+			return fmt.Errorf("the sidecar did not activate %s", revision)
+		}
+	}
+	if count(r.sidecar, "bundle refused", "v3", "ADM-UNSIGNED: ") == 0 || count(r.sidecar, "bundle activated", "v3", "") != 0 {
+		return errors.New("the bundle of another key was not refused for its signature")
+	}
+	if count(r.loader, "policy refused", "v4", "refused by Gatekeeper: ") == 0 {
+		return errors.New("Gatekeeper refused the loader nothing")
+	}
+	var loaded []string
+	for _, e := range r.loader {
+		if e.Msg != "policy loaded" {
+			continue
+		}
+		if e.Bundle == "" || e.Bundle != r.bundles[e.Revision] {
+			return fmt.Errorf("the loader loaded %s as %s", e.Bundle, e.Revision)
+		}
+		if len(loaded) == 0 || loaded[len(loaded)-1] != e.Revision {
+			loaded = append(loaded, e.Revision)
+		}
+	}
+	if !slices.Equal(loaded, []string{"v1", "v2", "v1"}) {
+		return fmt.Errorf("the loader loaded %q", loaded)
+	}
+	return nil
+}
+
+const loaderPermissions = `[
+	{"apiGroups": ["templates.gatekeeper.sh"], "resources": ["constrainttemplates"], "resourceNames": ["tsafacisadmission", "tsafacisadmissioncandidate"], "verbs": ["patch", "create"]},
+	{"apiGroups": ["constraints.gatekeeper.sh"], "resources": ["tsafacisadmission"], "resourceNames": ["tsa-facis-admission"], "verbs": ["patch", "create"]}]`
+
+// otherFacts: the policy Gatekeeper refused was only ever a candidate, the policy changed with every pod
+// in place, the loader's account is held to its objects, and the run made every check.
+func (r *gatekeeperPolicyRecord) otherFacts() error {
+	refused := slices.ContainsFunc(r.candidate.Status.ByPod, func(p gatekeeperReport) bool {
+		return slices.Contains(p.Operations, "webhook") && len(p.Errors) > 0
+	})
+	if c := r.candidate.Metadata; !refused || c.Name != "tsafacisadmissioncandidate" || c.Annotations[gatekeeperload.BundleAnnotation] != r.bundles["v4"] {
+		return errors.New("the record does not show Gatekeeper refusing v4 as a candidate")
+	}
+	var pods []struct{ Pod, UID string }
+	if json.Unmarshal(r.pods["v1"], &pods) != nil || len(pods) < 5 || !sameJSON(r.pods["v1"], r.pods["v2"]) {
+		return errors.New("the pods under v1 and v2 are not the same")
+	}
+	if !sameJSON(r.permissions, json.RawMessage(loaderPermissions)) {
+		return fmt.Errorf("the loader's account may %s", r.permissions)
+	}
+	checks := slices.Clone(r.checks)
+	for _, want := range admissionChecks {
+		i := slices.IndexFunc(checks, func(line string) bool { return strings.HasPrefix(line, "PASS  "+want) })
+		if i < 0 {
+			return fmt.Errorf("the run did not check %q", want)
+		}
+		checks = slices.Delete(checks, i, i+1)
+	}
+	if len(checks) != len(admissionRun)+1 {
+		return fmt.Errorf("the verdict holds %d lines that are no check of this run", len(checks)-len(admissionRun)-1)
 	}
 	return nil
 }

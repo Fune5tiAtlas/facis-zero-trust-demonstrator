@@ -226,9 +226,12 @@ What is new is the loader (`tsa-bundle gatekeeper`, the same image). Every `gate
    bundle's data goes into the module as the rule `tsa_data`, and `data.bundle` and `data.config` read
    that rule instead; nothing else of the policy changes, and a policy that reads `data` in any other
    way is refused. Policy and data therefore change in Gatekeeper in one step;
-3. applies the template and one constraint (`gatekeeper.constraint`: which objects, and `deny`), which
-   also takes back a change made by hand;
-4. waits until `gatekeeper.webhooks` webhook pods report that they enforce exactly that. Only then is
+3. tries a policy it has not loaded yet as a candidate, the same template under the kind
+   `<Kind>Candidate`, which has no constraint and so decides nothing. Only when Gatekeeper's webhook
+   pods report no error on it does it go on;
+4. writes the template and one constraint (`gatekeeper.constraint`: which objects, and `deny`), each
+   with the whole of its specification, so a field changed or added by hand is taken back;
+5. waits until `gatekeeper.webhooks` webhook pods report that they enforce exactly that. Only then is
    the loader ready and the revision logged as `policy loaded`.
 
 The template is annotated with the bundle and the revision, and every refusal names the revision:
@@ -238,20 +241,29 @@ admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admi
 ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision git-1a2b3c4d5e6f)
 ```
 
-**When something fails**, Gatekeeper keeps the last policy it accepted, and the loader is not ready:
+**When something fails**, the policy in force stays in force, and the loader is not ready:
 
 | What | Effect |
 |---|---|
-| the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it |
+| the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
 | the TSA does not answer | Gatekeeper keeps enforcing; the loader says it is no longer current |
-| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | the previous template is applied again; that bundle is tried again after five minutes |
+| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, and that bundle is tried again after five minutes |
+| Gatekeeper or the Kubernetes API gives no answer on a policy | not a refusal: tried again at the next poll |
+
+In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
+taken back. A loader that was restarted in the meantime has none until the TSA answers, and leaves the
+cluster as it finds it.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
 
 Until the loader is ready for the first time, this policy refuses nothing: install it before the
-workloads it is for. The loader's account can read, create and change its own two objects, by name, and
+workloads it is for. The loader's account can create and change its own three objects, by name, and
 nothing else.
+
+What the loader does not see: it trusts the TSA pod it asks, and checks no signature again, so that
+answer is as good as the network policy and the mesh in front of the pod; and Gatekeeper's own
+configuration (the webhook, its excluded namespaces) is not the loader's to keep.
 
 The workflow's publish job publishes the guard's bundle only; the admission policy's is published with
 the script above.

@@ -29,6 +29,9 @@ func Kind(c tsabundle.Coordinates) (string, error) {
 	if !word.MatchString(c.Group) || !word.MatchString(c.Name) {
 		return "", errors.New("a policy Gatekeeper loads needs a group and a name of lower-case letters and digits")
 	}
+	if strings.HasSuffix(c.Name, "candidate") {
+		return "", errors.New("a policy's name must not end in candidate, which is the loader's")
+	}
 	return "Tsa" + strings.ToUpper(c.Group[:1]) + c.Group[1:] + strings.ToUpper(c.Name[:1]) + c.Name[1:], nil
 }
 
@@ -59,6 +62,20 @@ func Template(s tsabundle.Source) (object, error) {
 			"targets": []any{object{"target": "admission.k8s.gatekeeper.sh", "rego": rego}},
 		},
 	}, nil
+}
+
+// Candidate is the same template under a kind of its own, <Kind>Candidate, which has no constraint: what
+// Gatekeeper says of it is what it would say of the policy, and it decides nothing.
+func Candidate(s tsabundle.Source) (object, error) {
+	o, err := Template(s)
+	if err != nil {
+		return nil, err
+	}
+	kind, _ := Kind(s.Coordinates)
+	kind += "Candidate"
+	o["metadata"].(object)["name"] = strings.ToLower(kind)
+	o["spec"].(object)["crd"] = object{"spec": object{"names": object{"kind": kind}}}
+	return o, nil
 }
 
 // Rego is the bundle's policy with its data in it. Gatekeeper lets a template read no document of

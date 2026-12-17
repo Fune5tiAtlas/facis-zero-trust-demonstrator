@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -28,11 +29,23 @@ type Loader struct {
 	Log      *slog.Logger
 
 	loaded atomic.Value // string: the revision Gatekeeper enforces and the TSA has active, "" when not so
+	// held is the last policy Gatekeeper took from this loader, nil until there is one.
+	held   *loadable
 	failed struct {
 		bundle string
 		at     time.Time
 	}
+	// stored is each object's spec as the API server stored it when the loader last wrote all of it.
+	stored map[string]storedSpec
 }
+
+// loadable is one policy of the TSA, ready for Gatekeeper.
+type loadable struct {
+	tsabundle.Source
+	template, constraint, candidate object
+}
+
+type storedSpec struct{ wanted, stored any }
 
 // Timings, shortened by the tests.
 var (
@@ -60,46 +73,71 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 	}
 }
 
-// Sync reads the active policy from the TSA and has Gatekeeper enforce it. Both objects are applied
-// every time, so a change made beside the loader is taken back. On any failure Gatekeeper is left with,
-// or given back, the last policy it accepted; nothing is ever removed.
+// Sync reads the active policy from the TSA and has Gatekeeper enforce it. A policy new to this loader
+// is first given to Gatekeeper as a candidate, a template no constraint uses: one Gatekeeper refuses
+// never reaches the template in force. Template and constraint are written every time, whatever the TSA
+// answers, so a change made beside the loader is taken back; nothing is ever removed.
 func (l *Loader) Sync(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil {
 			l.loaded.Store("")
 		}
 	}()
-	source, err := l.read(ctx)
-	if err != nil {
+	next, err := l.next(ctx)
+	previous := ""
+	if l.held != nil {
+		previous = l.held.Version
+	}
+	if err == nil {
+		l.held = next
+	}
+	if l.held == nil {
 		return err
 	}
-	if source.Bundle == l.failed.bundle && time.Since(l.failed.at) < RetryFailedAfter {
-		return fmt.Errorf("revision %s was refused by Gatekeeper at %s; tried again after %s", source.Version, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
-	}
-	template, err := Template(source)
-	if err != nil {
+	if err := errors.Join(err, l.settle(ctx, l.held.template, l.held.constraint)); err != nil {
 		return err
 	}
-	constraint, err := Constraint(source.Coordinates, l.Constraint)
-	if err != nil {
-		return err
-	}
-	before, err := l.API.get(ctx, template)
-	if err != nil && !errors.Is(err, errNotFound) {
-		return err
-	}
-	if err := l.settle(ctx, template, func(o object) error { return l.accepted(o, "errors") }); err != nil {
-		l.failed.bundle, l.failed.at = source.Bundle, time.Now()
-		return errors.Join(fmt.Errorf("revision %s: %w", source.Version, err), l.restore(ctx, before))
-	}
-	if err := l.settle(ctx, constraint, func(o object) error { return l.accepted(o, "enforced") }); err != nil {
-		return fmt.Errorf("revision %s, the constraint: %w", source.Version, err)
-	}
-	if was := l.Loaded(); was != source.Version {
-		l.Log.Info("policy loaded", "policy", source.Repository+"/"+source.Group+"/"+source.Name, "bundle", source.Bundle, "revision", source.Version, "previous_revision", revision(before))
-		l.loaded.Store(source.Version)
+	if was := l.Loaded(); was != next.Version {
+		var spec struct{ EnforcementAction string }
+		_ = json.Unmarshal(l.Constraint, &spec)
+		l.Log.Info("policy loaded", "policy", next.Repository+"/"+next.Group+"/"+next.Name, "bundle", next.Bundle, "revision", next.Version,
+			"previous_revision", previous, "action", spec.EnforcementAction)
+		l.loaded.Store(next.Version)
 	}
 	return nil
+}
+
+// next is the policy the TSA has active, when Gatekeeper takes it.
+func (l *Loader) next(ctx context.Context) (*loadable, error) {
+	source, err := l.read(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if source.Bundle == l.failed.bundle && time.Since(l.failed.at) < RetryFailedAfter {
+		return nil, fmt.Errorf("revision %s was refused by Gatekeeper at %s; tried again after %s", source.Version, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
+	}
+	p := &loadable{Source: source}
+	if p.template, err = Template(source); err != nil {
+		return nil, err
+	}
+	if p.constraint, err = Constraint(source.Coordinates, l.Constraint); err != nil {
+		return nil, err
+	}
+	if l.held != nil && l.held.Bundle == source.Bundle {
+		return p, nil
+	}
+	if p.candidate, err = Candidate(source); err != nil {
+		return nil, err
+	}
+	if err := l.settle(ctx, p.candidate); err != nil {
+		var refused refusal
+		if errors.As(err, &refused) {
+			l.failed.bundle, l.failed.at = source.Bundle, time.Now()
+			l.Log.Error("policy refused", "bundle", source.Bundle, "revision", source.Version, "reason", err.Error())
+		}
+		return nil, fmt.Errorf("revision %s: %w", source.Version, err)
+	}
+	return p, nil
 }
 
 // read gets the active policy's source from the TSA pod.
@@ -117,32 +155,38 @@ func (l *Loader) read(ctx context.Context) (tsabundle.Source, error) {
 	if resp.StatusCode != http.StatusOK {
 		return s, fmt.Errorf("the TSA policy service answered %d", resp.StatusCode)
 	}
-	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&s) != nil || s.Coordinates.Validate() != nil || s.Rego == "" || s.Bundle == "" {
+	if json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&s) != nil || s.Validate() != nil || s.Rego == "" || s.Bundle == "" {
 		return s, errors.New("the TSA policy service answered without a policy")
 	}
 	return s, nil
 }
 
-// errPending: Gatekeeper has not reported on the applied object yet.
-var errPending = errors.New("Gatekeeper did not report it in time")
+// errPending: Gatekeeper has not reported on what was written yet.
+var errPending = errors.New("no report by Gatekeeper's webhook pods in time")
 
-// settle applies o and waits until done says Gatekeeper took it; any error of done but errPending ends
-// the wait. The kind of a constraint exists only a moment after its template: until then, not found.
-func (l *Loader) settle(ctx context.Context, o object, done func(object) error) error {
+// refusal is Gatekeeper's own error on a policy, as opposed to one it never gave an answer on.
+type refusal string
+
+func (r refusal) Error() string { return "refused by Gatekeeper: " + string(r) }
+
+// settle writes the objects until Gatekeeper reports that it took them all; an error other than
+// errPending ends the wait. The kind of a constraint exists only a moment after its template: until
+// then, not found.
+func (l *Loader) settle(ctx context.Context, objects ...object) error {
 	deadline := time.Now().Add(LoadWindow)
 	for {
-		now, err := l.API.apply(ctx, o)
-		if err == nil {
-			err = done(now)
+		var all error
+		wait := time.Now().Before(deadline)
+		for _, o := range objects {
+			now, err := l.write(ctx, o)
+			if err == nil {
+				err = l.taken(now)
+			}
+			all = errors.Join(all, err)
+			wait = wait && (err == nil || errors.Is(err, errPending) || errors.Is(err, errNotFound))
 		}
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, errPending) && !errors.Is(err, errNotFound) {
-			return err
-		}
-		if !time.Now().Before(deadline) {
-			return err
+		if all == nil || !wait {
+			return all
 		}
 		select {
 		case <-ctx.Done():
@@ -150,6 +194,28 @@ func (l *Loader) settle(ctx context.Context, o object, done func(object) error) 
 		case <-time.After(pause):
 		}
 	}
+}
+
+// write makes the object's spec what o says and nothing more. An apply takes back the fields it names
+// and leaves the ones somebody else added, such as one more exclusion in a constraint's match; when the
+// spec is not the one the API server stored for o, the whole of it is replaced.
+func (l *Loader) write(ctx context.Context, o object) (object, error) {
+	now, err := l.API.apply(ctx, o)
+	if err != nil {
+		return nil, err
+	}
+	known := l.stored[path(o)]
+	if known.wanted != nil && reflect.DeepEqual(known.wanted, o["spec"]) && reflect.DeepEqual(known.stored, now["spec"]) {
+		return now, nil
+	}
+	if now, err = l.API.replaceSpec(ctx, o); err != nil {
+		return nil, err
+	}
+	if l.stored == nil {
+		l.stored = map[string]storedSpec{}
+	}
+	l.stored[path(o)] = storedSpec{wanted: o["spec"], stored: now["spec"]}
+	return now, nil
 }
 
 // status is what each Gatekeeper pod reports of a template or a constraint.
@@ -169,9 +235,9 @@ type status struct {
 	}
 }
 
-// accepted: as many webhook pods as configured report this very generation, and none reports an error.
-// With "enforced" each of them must also say that it enforces it.
-func (l *Loader) accepted(o object, want string) error {
+// taken: as many webhook pods as configured report this very generation, and none reports an error. Of a
+// constraint each of them must also say that it enforces it.
+func (l *Loader) taken(o object) error {
 	raw, _ := json.Marshal(o)
 	var s status
 	if json.Unmarshal(raw, &s) != nil {
@@ -183,42 +249,14 @@ func (l *Loader) accepted(o object, want string) error {
 			continue
 		}
 		if len(p.Errors) > 0 {
-			return fmt.Errorf("refused by Gatekeeper: %.300s", strings.TrimSpace(p.Errors[0].Code+" "+p.Errors[0].Message))
+			return refusal(fmt.Sprintf("%.300s", strings.TrimSpace(p.Errors[0].Code+" "+p.Errors[0].Message)))
 		}
-		if slices.Contains(p.Operations, "webhook") && (want != "enforced" || p.Enforced) {
+		if slices.Contains(p.Operations, "webhook") && (o["kind"] == "ConstraintTemplate" || p.Enforced) {
 			webhooks++
 		}
 	}
 	if webhooks < l.Webhooks {
 		return errPending
 	}
-	return nil
-}
-
-func revision(template object) string {
-	meta, _ := template["metadata"].(object)
-	annotations, _ := meta["annotations"].(object)
-	rev, _ := annotations[RevisionAnnotation].(string)
-	return rev
-}
-
-// restore gives Gatekeeper back the template it had before, when that was one of this loader.
-func (l *Loader) restore(ctx context.Context, before object) error {
-	if revision(before) == "" {
-		return nil
-	}
-	meta := before["metadata"].(object)
-	annotations := object{}
-	for k, v := range meta["annotations"].(object) {
-		if strings.HasPrefix(k, "ztd.facis.io/") || k == "description" {
-			annotations[k] = v
-		}
-	}
-	previous := object{"apiVersion": before["apiVersion"], "kind": before["kind"], "spec": before["spec"],
-		"metadata": object{"name": meta["name"], "annotations": annotations}}
-	if err := l.settle(ctx, previous, func(o object) error { return l.accepted(o, "errors") }); err != nil {
-		return fmt.Errorf("the previous policy, revision %s, was not restored: %w", revision(before), err)
-	}
-	l.Log.Info("previous policy restored", "revision", revision(before))
 	return nil
 }

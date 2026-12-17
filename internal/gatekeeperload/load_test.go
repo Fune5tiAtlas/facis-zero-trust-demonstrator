@@ -55,84 +55,149 @@ func TestRegoMovesTheBundlesDataIntoTheModule(t *testing.T) {
 	}
 }
 
-// cluster is the Kubernetes API with Gatekeeper behind it: an applied object is given a generation when
-// its spec changed, and Gatekeeper's webhook pods report it after the next read, refusing a template
-// whose Rego holds "refuse me".
+// cluster is the Kubernetes API with Gatekeeper behind it. An apply leaves the fields it does not name,
+// a JSON patch replaces the spec, and the server adds a default to a template. An object gets a new
+// generation when its spec changed, and Gatekeeper's webhook pods report it after the next read,
+// refusing a template whose Rego holds "refuse me".
 type cluster struct {
 	mu      sync.Mutex
 	objects map[string]object
 	writes  int
 	pods    int
 	slow    bool // Gatekeeper reports nothing new
+	down    bool // the API answers 500
+}
+
+const (
+	templatePath   = "/apis/templates.gatekeeper.sh/v1/constrainttemplates/tsafacisadmission"
+	constraintPath = "/apis/constraints.gatekeeper.sh/v1beta1/tsafacisadmission/tsa-facis-admission"
+)
+
+func merge(into, from object) object {
+	out := object{}
+	for k, v := range into {
+		out[k] = v
+	}
+	for k, v := range from {
+		a, _ := out[k].(object)
+		b, ok := v.(object)
+		if ok && a != nil {
+			v = merge(a, b)
+		}
+		out[k] = v
+	}
+	return out
 }
 
 func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if r.Header.Get("Authorization") != "Bearer token" {
-		w.WriteHeader(http.StatusUnauthorized)
-		_, _ = io.WriteString(w, `{"message":"Unauthorized"}`)
-		return
+	refuse := func(status int, message string) {
+		w.WriteHeader(status)
+		_, _ = io.WriteString(w, `{"message":"`+message+`"}`)
 	}
 	constraint := strings.HasPrefix(r.URL.Path, "/apis/constraints.gatekeeper.sh/")
-	if constraint && c.objects["/apis/templates.gatekeeper.sh/v1/constrainttemplates/tsafacisadmission"] == nil {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, `{"message":"404 page not found"}`)
-		return
-	}
 	now := c.objects[r.URL.Path]
-	if r.Method == http.MethodPatch {
-		if r.URL.Query().Get("fieldManager") != "tsa-policy-loader" || r.URL.Query().Get("force") != "true" || r.Header.Get("Content-Type") != "application/apply-patch+yaml" {
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
+	switch kind := r.Header.Get("Content-Type"); {
+	case c.down:
+		refuse(http.StatusInternalServerError, "etcd")
+		return
+	case r.Header.Get("Authorization") != "Bearer token":
+		refuse(http.StatusUnauthorized, "Unauthorized")
+		return
+	case r.Method != http.MethodPatch || r.URL.Query().Get("fieldManager") != "tsa-policy-loader":
+		refuse(http.StatusBadRequest, "not a write of the loader")
+		return
+	case constraint && c.objects[templatePath] == nil, now == nil && kind != "application/apply-patch+yaml":
+		refuse(http.StatusNotFound, "404 page not found")
+		return
+	case kind == "application/apply-patch+yaml" && r.URL.Query().Get("force") == "true":
 		var o object
 		_ = json.NewDecoder(r.Body).Decode(&o)
-		meta := o["metadata"].(object)
-		meta["uid"], meta["generation"] = "uid", 1.0
-		if now != nil {
-			meta["generation"] = now["metadata"].(object)["generation"]
-			o["status"] = now["status"]
-			if !reflect.DeepEqual(now["spec"], o["spec"]) {
-				meta["generation"] = meta["generation"].(float64) + 1
-			}
+		if now == nil {
+			now = object{"metadata": object{"uid": "uid", "generation": 0.0}}
 		}
-		c.objects[r.URL.Path] = o
-		c.writes++
-		answer, _ := json.Marshal(o)
-		if !c.slow {
-			spec, _ := json.Marshal(o["spec"])
-			pods := []any{}
-			for range c.pods {
-				pod := object{"observedGeneration": meta["generation"], "operations": []any{"webhook"}}
-				if constraint {
-					pod["constraintUID"], pod["enforced"] = "uid", true
-				} else {
-					pod["templateUID"] = "uid"
-				}
-				if strings.Contains(string(spec), "refuse me") {
-					pod["errors"] = []any{object{"code": "ingest_error", "message": "rego_type_error"}}
-				}
-				pods = append(pods, pod)
-			}
-			o["status"] = object{"byPod": append(pods, object{"observedGeneration": meta["generation"], "operations": []any{"audit"}, "templateUID": "uid"})}
+		c.store(r.URL.Path, merge(now, o), constraint)
+	case kind == "application/json-patch+json":
+		var ops []struct {
+			Op, Path string
+			Value    object
 		}
-		_, _ = w.Write(answer)
+		if json.NewDecoder(r.Body).Decode(&ops) != nil || len(ops) != 1 || ops[0].Op != "replace" || ops[0].Path != "/spec" {
+			refuse(http.StatusBadRequest, "another patch")
+			return
+		}
+		o := merge(now, object{})
+		o["spec"] = ops[0].Value
+		c.store(r.URL.Path, o, constraint)
+	default:
+		refuse(http.StatusBadRequest, "another write")
 		return
 	}
-	if now == nil {
-		w.WriteHeader(http.StatusNotFound)
-		_, _ = io.WriteString(w, `{"message":"not found"}`)
-		return
-	}
-	_ = json.NewEncoder(w).Encode(now)
+	answer := c.objects[r.URL.Path]
+	_ = json.NewEncoder(w).Encode(answer)
+	c.report(answer, constraint)
 }
 
-func (c *cluster) template() object {
+func (c *cluster) store(path string, o object, constraint bool) {
+	if !constraint {
+		o["spec"] = merge(o["spec"].(object), object{"crd": object{"spec": object{"validation": object{"legacySchema": false}}}})
+	}
+	if now := c.objects[path]; now == nil || !reflect.DeepEqual(now["spec"], o["spec"]) {
+		meta := merge(o["metadata"].(object), object{})
+		meta["generation"] = meta["generation"].(float64) + 1
+		o["metadata"] = meta
+	}
+	c.objects[path] = o
+	c.writes++
+}
+
+func (c *cluster) report(o object, constraint bool) {
+	if c.slow {
+		return
+	}
+	generation := o["metadata"].(object)["generation"]
+	spec, _ := json.Marshal(o["spec"])
+	pods := []any{object{"observedGeneration": generation, "operations": []any{"audit"}, "templateUID": "uid"}}
+	for range c.pods {
+		pod := object{"observedGeneration": generation, "operations": []any{"webhook"}}
+		if constraint {
+			pod["constraintUID"], pod["enforced"] = "uid", true
+		} else {
+			pod["templateUID"] = "uid"
+		}
+		if strings.Contains(string(spec), "refuse me") {
+			pod["errors"] = []any{object{"code": "ingest_error", "message": "rego_type_error"}}
+		}
+		pods = append(pods, pod)
+	}
+	o["status"] = object{"byPod": pods}
+}
+
+func (c *cluster) object(path string) object {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.objects["/apis/templates.gatekeeper.sh/v1/constrainttemplates/tsafacisadmission"]
+	return c.objects[path]
 }
+
+func (c *cluster) template() object { return c.object(templatePath) }
+
+// byHand changes an object's spec as somebody beside the loader would.
+func (c *cluster) byHand(path string, spec object) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	o := merge(c.objects[path], object{"spec": spec})
+	c.store(path, o, path == constraintPath)
+}
+
+func revision(template object) string {
+	meta, _ := template["metadata"].(object)
+	annotations, _ := meta["annotations"].(object)
+	rev, _ := annotations[RevisionAnnotation].(string)
+	return rev
+}
+
+const wantedConstraint = `{"enforcementAction":"deny","match":{"namespaceSelector":{"matchLabels":{"a":"b"}}}}`
 
 type rig struct {
 	*Loader
@@ -156,7 +221,7 @@ func newRig(t *testing.T) *rig {
 	t.Cleanup(api.Close)
 	r.Loader = &Loader{Source: tsa.URL + coords.SourcePath(), HTTP: tsa.Client(), Webhooks: 2, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		API:        &API{Base: api.URL, HTTP: api.Client(), Token: func() (string, error) { return "token\n", nil }},
-		Constraint: json.RawMessage(`{"enforcementAction":"deny"}`)}
+		Constraint: json.RawMessage(wantedConstraint)}
 	return r
 }
 
@@ -186,7 +251,7 @@ func TestLoaderFollowsTheTSA(t *testing.T) {
 			t.Fatalf("%s: the template is not the policy with its data: %s", rev, spec)
 		}
 	}
-	constraint := r.c.objects["/apis/constraints.gatekeeper.sh/v1beta1/tsafacisadmission/tsa-facis-admission"]
+	constraint := r.c.object(constraintPath)
 	if constraint["kind"] != "TsaFacisAdmission" || constraint["spec"].(object)["enforcementAction"] != "deny" {
 		t.Fatalf("constraint: %v", constraint)
 	}
@@ -195,36 +260,120 @@ func TestLoaderFollowsTheTSA(t *testing.T) {
 	if err := r.Sync(ctx); err == nil || r.Loaded() != "" || revision(r.c.template()) != "v2" {
 		t.Fatalf("without the TSA: %v, loaded %q, template of %q", err, r.Loaded(), revision(r.c.template()))
 	}
-	// A change made beside the loader is taken back.
-	r.c.template()["spec"] = object{}
-	r.source = policy(t, "v2", "")
-	if err := r.Sync(ctx); err != nil || len(r.c.template()["spec"].(object)) == 0 {
-		t.Fatalf("a changed template was left: %v", err)
+}
+
+// What somebody changes beside the loader is taken back: a field the loader wrote, a field it did not
+// write, and with the TSA gone or a refused bundle declared just the same.
+func TestLoaderTakesBackWhatOthersChange(t *testing.T) {
+	ctx := context.Background()
+	for state, change := range map[string]func(*rig){
+		"the TSA there":    func(*rig) {},
+		"the TSA gone":     func(r *rig) { r.source = nil },
+		"a refused bundle": func(r *rig) { r.source = policy(t, "v2", "\n# refuse me\n") },
+	} {
+		for what, hand := range map[string]struct {
+			path string
+			spec object
+		}{
+			"another action":        {constraintPath, object{"enforcementAction": "dryrun"}},
+			"an excluded namespace": {constraintPath, object{"match": object{"excludedNamespaces": []any{"*"}}}},
+			"one more label":        {constraintPath, object{"match": object{"namespaceSelector": object{"matchLabels": object{"c": "d"}}}}},
+			"another policy":        {templatePath, object{"targets": []any{}}},
+			"one more field":        {templatePath, object{"crd": object{"spec": object{"names": object{"shortNames": []any{"x"}}}}}},
+		} {
+			r := newRig(t)
+			r.source = policy(t, "v1", "")
+			if err := r.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			template, constraint := r.c.template()["spec"], r.c.object(constraintPath)["spec"]
+			var wanted any
+			_ = json.Unmarshal([]byte(wantedConstraint), &wanted)
+			if !reflect.DeepEqual(constraint, wanted) {
+				t.Fatalf("the constraint is %v", constraint)
+			}
+			change(r)
+			_ = r.Sync(ctx)
+			r.c.byHand(hand.path, hand.spec)
+			if reflect.DeepEqual(r.c.template()["spec"], template) && reflect.DeepEqual(r.c.object(constraintPath)["spec"], constraint) {
+				t.Fatalf("%s: nothing was changed by hand", what)
+			}
+			err := r.Sync(ctx)
+			if !reflect.DeepEqual(r.c.template()["spec"], template) || !reflect.DeepEqual(r.c.object(constraintPath)["spec"], constraint) {
+				t.Errorf("%s, %s: left as it was changed", state, what)
+			}
+			if (err == nil) != (state == "the TSA there") || (r.Loaded() == "v1") != (err == nil) {
+				t.Errorf("%s, %s: %v, loaded %q", state, what, err, r.Loaded())
+			}
+		}
 	}
 }
 
-func TestLoaderRestoresThePolicyBeforeOneGatekeeperRefuses(t *testing.T) {
+func TestAPolicyGatekeeperRefusesNeverReplacesTheOneInForce(t *testing.T) {
 	ctx, r := context.Background(), newRig(t)
 	r.source = policy(t, "v1", "")
 	if err := r.Sync(ctx); err != nil {
 		t.Fatal(err)
 	}
-	good, _ := json.Marshal(r.c.template()["spec"])
+	inForce, _ := json.Marshal(r.c.template())
+	unchanged := func(when string) {
+		t.Helper()
+		if now, _ := json.Marshal(r.c.template()); string(now) != string(inForce) {
+			t.Fatalf("%s the template in force changed: of %q", when, revision(r.c.template()))
+		}
+	}
 	r.source = policy(t, "v2", "\n# refuse me\n")
-	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "refused by Gatekeeper: ingest_error rego_type_error") || r.Loaded() != "" {
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v2: refused by Gatekeeper: ingest_error rego_type_error") || r.Loaded() != "" {
 		t.Fatalf("a refused policy: %v, loaded %q", err, r.Loaded())
 	}
-	if now, _ := json.Marshal(r.c.template()["spec"]); string(now) != string(good) || revision(r.c.template()) != "v1" {
-		t.Fatalf("the template is of %q, not the one before", revision(r.c.template()))
+	unchanged("with a refused policy")
+	if got := revision(r.c.object(templatePath + "candidate")); got != "v2" {
+		t.Fatalf("the candidate is of %q", got)
 	}
-	// Left alone for a while, then tried again; another bundle is tried at once.
-	writes := r.c.writes
-	if err := r.Sync(ctx); err == nil || r.c.writes != writes {
+	// Left alone for a while; another bundle is tried at once.
+	r.source.Rego = strings.ReplaceAll(r.source.Rego, "refuse me", "")
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "was refused by Gatekeeper at") {
 		t.Fatalf("a refused bundle was tried again at once: %v", err)
 	}
+	// A loader that starts with a refused bundle declared leaves the policy in force as it is.
+	fresh := *r.Loader
+	fresh.held, fresh.failed.bundle, fresh.stored = nil, "", nil
+	r.source = policy(t, "v2", "\n# refuse me\n")
+	if err := fresh.Sync(ctx); err == nil || fresh.Loaded() != "" {
+		t.Fatalf("a new loader with a refused policy: %v, loaded %q", err, fresh.Loaded())
+	}
+	unchanged("with a new loader and a refused policy")
 	r.source = policy(t, "v3", "")
 	if err := r.Sync(ctx); err != nil || r.Loaded() != "v3" {
 		t.Fatalf("the next bundle: %v, loaded %q", err, r.Loaded())
+	}
+}
+
+// No answer is not a refusal: the bundle is tried again at the next poll.
+func TestLoaderTriesAgainWhatWasNotRefused(t *testing.T) {
+	ctx := context.Background()
+	for name, trouble := range map[string]func(*rig, bool){
+		"an API that fails":       func(r *rig, on bool) { r.c.down = on },
+		"a webhook pod missing":   func(r *rig, on bool) { r.c.pods = map[bool]int{true: 1, false: 2}[on] },
+		"a Gatekeeper that waits": func(r *rig, on bool) { r.c.slow = on },
+	} {
+		for _, revisionNow := range []string{"v1", "v2"} { // the one in force, and a new one
+			r := newRig(t)
+			r.source = policy(t, "v1", "")
+			if err := r.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r.source = policy(t, revisionNow, "")
+			trouble(r, true)
+			err := r.Sync(ctx)
+			if revisionNow == "v2" && (err == nil || strings.Contains(err.Error(), "refused") || r.Loaded() != "" || revision(r.c.template()) != "v1") {
+				t.Errorf("%s: %v, loaded %q, template of %q", name, err, r.Loaded(), revision(r.c.template()))
+			}
+			trouble(r, false)
+			if err := r.Sync(ctx); err != nil || r.Loaded() != revisionNow {
+				t.Errorf("%s, then well again: %v, loaded %q", name, err, r.Loaded())
+			}
+		}
 	}
 }
 
@@ -255,6 +404,7 @@ func TestLoaderRefusesAPolicyItCannotGive(t *testing.T) {
 		"no policy":        func(s *tsabundle.Source) { s.Rego = "" },
 		"no bundle":        func(s *tsabundle.Source) { s.Bundle = "" },
 		"a name with dots": func(s *tsabundle.Source) { s.Name = "a.b" },
+		"a candidate's":    func(s *tsabundle.Source) { s.Name = "admissioncandidate" },
 	} {
 		r.source = policy(t, "v1", "")
 		change(r.source)

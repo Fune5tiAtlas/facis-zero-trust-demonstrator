@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// API is the little of the Kubernetes API the loader uses: read one object, apply one object.
+// API is the little of the Kubernetes API the loader uses: two ways to write one object.
 type API struct {
 	Base  string
 	HTTP  *http.Client
@@ -42,20 +42,18 @@ func InCluster() (*API, error) {
 // errNotFound: the object, or its kind, does not exist (yet).
 var errNotFound = errors.New("not found")
 
-func (a *API) do(ctx context.Context, method, path string, body []byte) (object, error) {
+func (a *API) patch(ctx context.Context, kind, path string, body []byte) (object, error) {
 	token, err := a.Token()
 	if err != nil {
 		return nil, errors.New("no service account token")
 	}
-	req, err := http.NewRequestWithContext(ctx, method, a.Base+path, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPatch, a.Base+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(token))
 	req.Header.Set("Accept", "application/json")
-	if body != nil {
-		req.Header.Set("Content-Type", "application/apply-patch+yaml")
-	}
+	req.Header.Set("Content-Type", kind)
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
 		return nil, errors.New("the Kubernetes API did not answer")
@@ -85,15 +83,22 @@ func path(o object) string {
 	return "/apis/" + o["apiVersion"].(string) + "/" + kind + "/" + o["metadata"].(object)["name"].(string)
 }
 
-func (a *API) get(ctx context.Context, o object) (object, error) {
-	return a.do(ctx, http.MethodGet, path(o), nil)
-}
+const fieldManager = "?fieldManager=tsa-policy-loader"
 
-// apply is a server-side apply as the loader, which takes back any field another writer changed.
+// apply is a server-side apply as the loader: it creates the object, and takes back every field it names.
 func (a *API) apply(ctx context.Context, o object) (object, error) {
 	body, err := json.Marshal(o)
 	if err != nil {
 		return nil, err
 	}
-	return a.do(ctx, http.MethodPatch, path(o)+"?fieldManager=tsa-policy-loader&force=true", body)
+	return a.patch(ctx, "application/apply-patch+yaml", path(o)+fieldManager+"&force=true", body)
+}
+
+// replaceSpec makes o's spec all there is in the object's spec.
+func (a *API) replaceSpec(ctx context.Context, o object) (object, error) {
+	body, err := json.Marshal([]object{{"op": "replace", "path": "/spec", "value": o["spec"]}})
+	if err != nil {
+		return nil, err
+	}
+	return a.patch(ctx, "application/json-patch+json", path(o)+fieldManager, body)
 }

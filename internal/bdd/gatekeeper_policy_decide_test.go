@@ -2,6 +2,7 @@ package bdd
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -108,8 +109,76 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 			r.sources["v2"], r.templates["v2"] = r.sources["v1"], r.templates["v1"]
 		},
 		"a constraint that only warns": func(r *gatekeeperPolicyRecord) {
-			r.constraint.Spec = json.RawMessage(strings.Replace(string(r.constraint.Spec), `"deny"`, `"warn"`, 1))
+			c := r.constraints["v1"]
+			c.Spec = json.RawMessage(strings.Replace(string(c.Spec), `"deny"`, `"warn"`, 1))
+			r.constraints["v1"] = c
 		},
+		"a constraint that excludes every namespace": func(r *gatekeeperPolicyRecord) {
+			c := r.constraints[""]
+			c.Spec = json.RawMessage(strings.Replace(string(c.Spec), `"match": {`, `"match": {"excludedNamespaces": ["*"],`, 1))
+			r.constraints[""] = c
+		},
+		"a constraint one webhook pod enforces": func(r *gatekeeperPolicyRecord) {
+			for i, p := range r.constraints["v2"].Status.ByPod {
+				if slices.Contains(p.Operations, "webhook") {
+					r.constraints["v2"].Status.ByPod[i].Operations = nil
+					return
+				}
+			}
+		},
+		"a constraint Gatekeeper reported before its last change": func(r *gatekeeperPolicyRecord) {
+			c := r.constraints["v1"]
+			c.Metadata.Generation++
+			r.constraints["v1"] = c
+		},
+		"a template somebody else wrote": func(r *gatekeeperPolicyRecord) {
+			for i := range r.templates["v1"].Metadata.ManagedFields {
+				r.templates["v1"].Metadata.ManagedFields[i].Manager = "kubectl"
+			}
+		},
+		"a template nobody is known to have written": func(r *gatekeeperPolicyRecord) {
+			x := r.templates["v2"]
+			x.Metadata.ManagedFields = nil
+			r.templates["v2"] = x
+		},
+		"a template a webhook pod reported an error on": func(r *gatekeeperPolicyRecord) {
+			for i := range r.templates["v1"].Status.ByPod {
+				r.templates["v1"].Status.ByPod[i].Errors = []struct{ Message string }{{"refused"}}
+			}
+		},
+		"bundles that were not published": func(r *gatekeeperPolicyRecord) { r.bundles["v1"] = r.bundles["v3"] },
+		"no log of the loader":            func(r *gatekeeperPolicyRecord) { r.loader = nil },
+		"no log of the sidecar":           func(r *gatekeeperPolicyRecord) { r.sidecar = nil },
+		"a loader that loaded v4": func(r *gatekeeperPolicyRecord) {
+			r.loader = append(r.loader, tsaEvent{Msg: "policy loaded", Bundle: r.bundles["v4"], Revision: "v4"})
+		},
+		"a loader that never came back to v1": func(r *gatekeeperPolicyRecord) {
+			r.loader = slices.DeleteFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy loaded" && e.Revision == "v1" })
+			r.loader = append([]tsaEvent{{Msg: "policy loaded", Bundle: r.bundles["v1"], Revision: "v1"}}, r.loader...)
+		},
+		"the other key's bundle activated": func(r *gatekeeperPolicyRecord) {
+			r.sidecar = append(r.sidecar, tsaEvent{Msg: "bundle activated", Bundle: r.bundles["v3"], Revision: "v3"})
+		},
+		"the other key's bundle refused by the registry": func(r *gatekeeperPolicyRecord) {
+			for i := range r.sidecar {
+				r.sidecar[i].Reason = strings.Replace(r.sidecar[i].Reason, "ADM-UNSIGNED", "ADM-REGISTRY", 1)
+			}
+		},
+		"a candidate Gatekeeper took": func(r *gatekeeperPolicyRecord) {
+			for i := range r.candidate.Status.ByPod {
+				r.candidate.Status.ByPod[i].Errors = nil
+			}
+		},
+		"other pods under v2": func(r *gatekeeperPolicyRecord) {
+			r.pods["v2"] = json.RawMessage(strings.Replace(string(r.pods["v2"]), `"uid":"`, `"uid":"0`, 1))
+		},
+		"a loader that may delete": func(r *gatekeeperPolicyRecord) {
+			r.permissions = json.RawMessage(strings.Replace(string(r.permissions), `"create"`, `"create", "delete"`, 1))
+		},
+		"one check less": func(r *gatekeeperPolicyRecord) {
+			r.checks = slices.DeleteFunc(r.checks, func(line string) bool { return strings.Contains(line, "by-hand: ") })
+		},
+		"a check of something else": func(r *gatekeeperPolicyRecord) { r.checks = append(r.checks, "PASS  nothing was checked") },
 	} {
 		r := read()
 		do(r)
