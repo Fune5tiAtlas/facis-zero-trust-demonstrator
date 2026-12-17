@@ -408,12 +408,24 @@ The others of that bulletin do not apply to the zones:
 
 A later bulletin that raises the floor for an advisory that applies moves the pin the same way.
 
+Open point, pending approval by the project lead: zone B's `ztd-m3-b` runs the project's proxy
+runtime instead of the pin, through a hand patch of its injector. In git, the zone file's
+`mesh.namespaceProxyImages` entry pins `proxy-runtime@sha256:3b8fe2fb…` (since 2026-11-23), and
+`deployment/docker/proxy-runtime` moved to the 1.31.5 base only in a commit of 2026-12-08 that
+reached `main` on 2026-12-09 (#80), so that runtime is not covered by this floor until it is
+rebuilt on the pinned release and re-pinned. The pods may run another digest than the entry;
+`scripts/install-zone/README.md` ("A zone whose injector carries a hand patch is not covered")
+shows how to read it.
+
 **Upgrades.** An upgrade changes the pinned version and digest in the installer and re-reads the
 digest of every image tag in the values files (`docker buildx imagetools inspect <image>:<tag>`
 prints the index digest), then reruns `scripts/verify-mesh-identity/verify.sh`, whose record goes
 to the run directory outside the repository. A zone that is already installed moves to a new
-Istio pin in place: the installer is rerun, then `scripts/install-zone/roll-proxies.sh` restarts the
-workloads whose proxies still run the previous image and fails while any proxy does
+Istio pin in place: the installer is rerun with the zone's file, the meshed workloads are
+restarted, and `scripts/install-zone/roll-proxies.sh`, which only reads the cluster, fails while any
+injected proxy differs from its expected image and while the zone file has a
+`mesh.namespaceProxyImages` entry, and prints the restarts it suggests for the operator to run. A
+zone whose injector carries a hand patch, zone B, is outside that procedure and is upgraded by hand
 (`scripts/install-zone/README.md`). The local proof runs on kind node v1.35.8 with Cilium
 1.20.2; the participant clusters run Kubernetes v1.34.7 with the provider's
 Cilium 1.19.6 in tunnel mode, and the same proof is re-run there with the keep opt-in after every
