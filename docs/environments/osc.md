@@ -853,6 +853,11 @@ first for TLS too: the earlier zone gateway cannot reach an entry that accepts T
 A → B direct answers again and the channel of step 4 records `established`. After the checks after pass, the old
 Secrets are deleted, and the old CAs are no longer trusted anywhere.
 
+The attested gateways are the exception to `helm rollback`: it neither asks TRAIN nor marks a publication. Their
+upgrade and their way back are both deployments by the zone installer, the way back with the values from before,
+and each needs the measurement record of its version published in TRAIN under an id of its own first
+([one publication, one deployment](../train-publish.md#one-publication-one-deployment)).
+
 Zone B's `ztd-edge` is upgraded at S8, and the last upgrade of that release (4 Dec,
 [rc2-zone-rollout-2026-12-04](../evidences/rc2-zone-rollout-2026-12-04/README.md)) failed on a
 field-ownership conflict: the manager `kubectl-create` owns `.spec.template.spec.containers[name="envoy"].image`

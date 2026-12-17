@@ -69,7 +69,8 @@ anyone published it for this one. Nor does an id alone: during an upgrade the en
 versions. Each record therefore names one publication by an id, the entry holds that id together with the image digest
 and the measurement it was made for, and the installer compares the three with its own record. A deployment that goes
 ahead marks the publication as used: a ConfigMap in the namespace `ztd-publications`, which the cluster's operator makes
-once and which belongs to no release. These cases hold the installer to that, with the measurement in TRAIN in each:
+once and which belongs to no release. These cases hold the installer to that, with the measurement in TRAIN in each
+(for a publication already used the installer refuses before it asks TRAIN, so the line holds no answer of TRAIN):
 
 - the publication of this deployment never happened. Where another writer publishes (`publication-omitted`), it sent
   nothing for it. Where the deployment publishes (`write-never-stored`), TRAIN answered its write 200, as stored, and

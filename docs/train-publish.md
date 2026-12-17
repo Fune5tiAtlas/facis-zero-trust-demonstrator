@@ -170,6 +170,10 @@ Where one writer keeps the list, as on the zones, making a publication is a comm
 publishes it, since the entry does not hold that publication, and only then can the install go ahead, once. Every install,
 every upgrade and every retry needs that commit first.
 
+A record is for one deployment, of any chart: the step marks its publication as used whatever chart it is given with
+it. The zone installer hands the record to the gateway's step alone. The ORCE node hands its own environment to every
+deployment, so a record left set there is spent by the first chart deployed, and the gateway is then refused.
+
 **The records committed for the two zones today carry no `publication`**, so the next install of the gateway there
 is refused with them. The order there:
 
