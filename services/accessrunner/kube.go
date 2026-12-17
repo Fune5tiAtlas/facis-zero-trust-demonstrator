@@ -29,20 +29,24 @@ type Kube struct {
 // dnsLabel is a Kubernetes namespace, deployment, pod or container name.
 var dnsLabel = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]{0,251}[a-z0-9])?$`)
 
-func (k *Kube) do(ctx context.Context, method, path, contentType string, body []byte) (int, []byte, error) {
+func (k *Kube) send(ctx context.Context, method, path, contentType string, body []byte) (*http.Response, error) {
 	token, err := os.ReadFile(k.TokenFile)
 	if err != nil {
-		return 0, nil, errors.New("runner credential unavailable")
+		return nil, errors.New("runner credential unavailable")
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(k.API, "/")+path, bytes.NewReader(body))
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
-	resp, err := k.HTTP.Do(req)
+	return k.HTTP.Do(req)
+}
+
+func (k *Kube) do(ctx context.Context, method, path, contentType string, body []byte) (int, []byte, error) {
+	resp, err := k.send(ctx, method, path, contentType, body)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -221,15 +225,24 @@ func (k *Kube) Sweep(ctx context.Context, now time.Time) ([]string, error) {
 		// In pages, so no list is cut at the response limit.
 		var items []object
 		for next := ""; ; {
-			status, raw, err := k.do(ctx, http.MethodGet, path+selector+"&limit=100&continue="+url.QueryEscape(next), "", nil)
 			var page struct {
 				Items    []object
 				Metadata struct {
 					Continue string `json:"continue"`
 				} `json:"metadata"`
 			}
-			if err != nil || status != http.StatusOK || json.Unmarshal(raw, &page) != nil {
-				fail(fmt.Errorf("sweep list: status %d", status))
+			// Decoded from the body as it comes: a page is not cut at do's response limit.
+			resp, err := k.send(ctx, http.MethodGet, path+selector+"&limit=100&continue="+url.QueryEscape(next), "", nil)
+			if err == nil {
+				if resp.StatusCode != http.StatusOK {
+					err = fmt.Errorf("status %d", resp.StatusCode)
+				} else {
+					err = json.NewDecoder(resp.Body).Decode(&page)
+				}
+				_ = resp.Body.Close()
+			}
+			if err != nil {
+				fail(fmt.Errorf("sweep list: %v", err))
 				break
 			}
 			items = append(items, page.Items...)

@@ -36,7 +36,8 @@ func TestSweepEndsAdminGrants(t *testing.T) {
 			t.Errorf("selector %q", r.URL.Query().Get("labelSelector"))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/serviceaccounts") && r.URL.Query().Get("continue") == "":
 			// The first page holds the live grant only; the rest follow on the next page.
-			_, _ = io.WriteString(w, `{"metadata":{"continue":"page-2"},"items":[`+sa("live", live)+`]}`)
+			// It is also larger than do's 1 MiB response limit.
+			_, _ = io.WriteString(w, `{"metadata":{"continue":"page-2","padding":"`+strings.Repeat("x", 2<<20)+`"},"items":[`+sa("live", live)+`]}`)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/serviceaccounts"):
 			if r.URL.Query().Get("continue") != "page-2" {
 				t.Errorf("continue %q", r.URL.Query().Get("continue"))

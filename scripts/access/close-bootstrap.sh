@@ -12,6 +12,7 @@
 # optional KEYCLOAK_CA, RUNNER_NAMESPACE (ztd-access) and KEYCLOAK_CLOSED. Prints no credential.
 set -euo pipefail
 : "${KUBECONFIG:?}"
+if [ -n "${KEYCLOAK_CLOSED+set}" ] && [ "$KEYCLOAK_CLOSED" != 1 ]; then echo "KEYCLOAK_CLOSED must be 1 or unset" >&2; exit 1; fi
 curl_kc() { curl -sS --fail ${KEYCLOAK_CA:+--cacert "$KEYCLOAK_CA"} "$@"; }
 
 # The runner must be able to issue cluster-admin before the standing binding goes.
@@ -19,7 +20,6 @@ kubectl auth can-i bind clusterroles/cluster-admin --as "system:serviceaccount:$
   || { echo "the access runner cannot issue cluster-admin grants: refusing to close" >&2; exit 1; }
 
 # KEYCLOAK_CLOSED=1 skips the Keycloak step on a rerun after it succeeded and the Kubernetes step failed.
-case "${KEYCLOAK_CLOSED:-}" in "" | 1) ;; *) echo "KEYCLOAK_CLOSED must be 1 or unset" >&2; exit 1 ;; esac
 if [ "${KEYCLOAK_CLOSED:-}" != 1 ]; then
 : "${KEYCLOAK_URL:?}" "${KEYCLOAK_USER:?}" "${KEYCLOAK_PASSWORD:?}"
 token=$(curl_kc --data-urlencode grant_type=password --data-urlencode client_id=admin-cli --data-urlencode "username=$KEYCLOAK_USER" \
