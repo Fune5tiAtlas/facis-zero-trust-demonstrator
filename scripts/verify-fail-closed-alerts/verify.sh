@@ -7,6 +7,7 @@
 #   outage    scaled to 0; the alert firing in Prometheus's alerts API, active after the scale, within
 #             30 s, and in ALERTS{ztd_source="collector"}
 #   recovery  scaled back; the Deployment available again and the alert resolved
+# A cluster without those services takes stand-ins.yaml (beside this script) and TCR/VS naming them.
 # Never on a real zone: the context must be a kind context. Records in --out: timeline.md,
 # verdict.txt, alert-<name>.json, alerts-series-<name>.json, run.log. Bash 4 or later.
 #

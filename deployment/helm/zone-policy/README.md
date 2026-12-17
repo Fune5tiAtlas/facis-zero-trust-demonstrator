@@ -87,6 +87,11 @@ naming a path, a method, a host or an address:
   caller. It is mesh-wide and not per pod because the proxy rule below refuses `proxy.istio.io/config`
   and any `PROXY_CONFIG` but `{}`; `meshConfig.defaultConfig.proxyHeaders` would be written into
   every pod's `PROXY_CONFIG` by the injector.
+- **Connection lifetime** (sidecar mode only, as above). `connection-max-duration`, an `EnvoyFilter`
+  in the root namespace, ends every inbound HTTP connection of every sidecar 15 s after it opened.
+  Certificates are checked only when a connection is set up; this bounds how long an expired SVID
+  keeps an open connection serving (ZT-52, [Fail-closed behaviour](../../../docs/fail-closed.md#spire)).
+  TCP connections are not cut.
 - **The denial log.** `mesh-default`, a `Telemetry` in the mesh root namespace, enables the
   access-log provider `denialLog.provider` (`denial-log`, defined by the `istiod` release in
   `deployment/helm/values/istiod.yaml`) with the filter
