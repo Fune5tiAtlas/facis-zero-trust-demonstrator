@@ -1,17 +1,17 @@
 case	grant_id	approved_by_distinct_approver	not_after_utc	event_utc	expected	observed
-no grant	-	-	-	2026-12-17T16:08:42Z	refused	403 grant_signature_invalid
-no caller token	it-admin-scope	yes	+600 s	2026-12-17T16:08:42Z	refused	401 caller_unauthenticated
-self-approved	it-admin-self	no (approver = subject)	+3600 s	2026-12-17T16:08:42Z	refused	403 grant_self_approved
-another caller's grant	it-admin-scope	yes	+600 s	2026-12-17T16:08:42Z	refused	403 grant_subject_mismatch
-out of scope: cluster-operator grant	it-cluster-operator-*	yes	+3600 s	2026-12-17T16:08:42Z	refused	403 grant_operation_not_granted
-out of scope: user-admin grant	it-user-admin-*	yes	+3600 s	2026-12-17T16:08:42Z	refused	403 grant_operation_not_granted
-out of scope: admin grant for cluster-restart	it-admin-scope	yes	+600 s	2026-12-17T16:08:42Z	refused	403 grant_operation_not_granted
-within the grant	it-admin-expiry-1797523752	yes	2026-12-17T16:09:12Z	2026-12-17T16:08:42Z	issued, full admin	done; can-i * * = yes; namespace it-admin-made created
-grant end: sweep	it-admin-expiry-1797523752	yes	2026-12-17T16:09:12Z	2026-12-17T16:09:14.1Z	SA and binding deleted	cluster-admin credential ended (ServiceAccount, binding)
-grant end: old credential	it-admin-expiry-1797523752	yes	2026-12-17T16:09:12Z	by 2026-12-17T16:09:22Z	rejected	Forbidden after the binding went, then Unauthorized; break-glass control answered
-grant end: same grant again	it-admin-expiry-1797523752	yes	2026-12-17T16:09:12Z	2026-12-17T16:09:22.4Z	refused	403 grant_expired
-revocation: issued	it-admin-revoked	yes	+3600 s	2026-12-17T16:09:22.5Z	issued	done
-revocation: sweep	it-admin-revoked	yes	+3600 s	2026-12-17T16:09:24.0Z	SA and binding deleted	cluster-admin credential ended (ServiceAccount, binding)
-revocation: old credential	it-admin-revoked	yes	+3600 s	by 2026-12-17T16:09:33Z	rejected	Forbidden, then Unauthorized; break-glass control answered
-revocation: same grant again	it-admin-revoked	yes	+3600 s	2026-12-17T16:09:33.5Z	refused	403 grant_revoked
+no grant	-	-	-	2026-12-17T16:29:13Z	refused	403 grant_signature_invalid
+no caller token	it-admin-scope	yes	+600 s	2026-12-17T16:29:13Z	refused	401 caller_unauthenticated
+self-approved	it-admin-self	no (approver = subject)	+3600 s	2026-12-17T16:29:13Z	refused	403 grant_self_approved
+another caller's grant	it-admin-scope	yes	+600 s	2026-12-17T16:29:13Z	refused	403 grant_subject_mismatch
+out of scope: cluster-operator grant	it-cluster-operator-*	yes	+3600 s	2026-12-17T16:29:13Z	refused	403 grant_operation_not_granted
+out of scope: user-admin grant	it-user-admin-*	yes	+3600 s	2026-12-17T16:29:13Z	refused	403 grant_operation_not_granted
+out of scope: admin grant for cluster-restart	it-admin-scope	yes	+600 s	2026-12-17T16:29:13Z	refused	403 grant_operation_not_granted
+within the grant	it-admin-expiry-1797524983	yes	2026-12-17T16:29:43Z	2026-12-17T16:29:13.9Z	issued, full admin	done; can-i * * = yes; namespace it-admin-made created
+grant end: sweep	it-admin-expiry-1797524983	yes	2026-12-17T16:29:43Z	2026-12-17T16:29:44.6Z	SA and binding deleted	cluster-admin credential ended (ServiceAccount, binding)
+grant end: old credential	it-admin-expiry-1797524983	yes	2026-12-17T16:29:43Z	before 2026-12-17T16:29:54.3Z	rejected	Forbidden after the binding went, then Unauthorized; break-glass control answered
+grant end: same grant again	it-admin-expiry-1797524983	yes	2026-12-17T16:29:43Z	2026-12-17T16:29:54.3Z	refused	403 grant_expired
+revocation: issued	it-admin-revoked	yes	+3600 s	2026-12-17T16:29:54.4Z	issued	done
+revocation: sweep	it-admin-revoked	yes	+3600 s	2026-12-17T16:29:54.6Z	SA and binding deleted	cluster-admin credential ended (ServiceAccount, binding)
+revocation: old credential	it-admin-revoked	yes	+3600 s	before 2026-12-17T16:30:05.2Z	rejected	Forbidden, then Unauthorized; break-glass control answered
+revocation: same grant again	it-admin-revoked	yes	+3600 s	2026-12-17T16:30:05.2Z	refused	403 grant_revoked
 runner operations (existing)	it-user-admin-*	yes	+8 s grant	see access-runner.log	ends at its time	403 grant_expired with the same caller token
