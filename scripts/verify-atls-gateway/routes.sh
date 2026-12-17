@@ -41,7 +41,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
 cluster=claude-zt34 ctx=kind-claude-zt34 ns=ztd-data class=ztd-atls
-reg=claude-zt34-registry host_reg=127.0.0.1:5034
+reg=claude-zt34-registry
 # The host as the kind node reaches it, and the address zone b's cmcd listens on there. The defaults
 # suit a Docker VM that forwards the host's loopback (Docker Desktop and the like); on a Linux bridge
 # set ROUTES_HOST_ADDR to the kind network's gateway and ROUTES_CMCD_BIND to that address.
@@ -129,9 +129,10 @@ helm status istiod -n istio-system --kube-context "$ctx" >/dev/null 2>&1 || {
 
 step "images: the gateway from the working tree, by digest through a local registry"
 if ! docker inspect "$reg" >/dev/null 2>&1; then
-  docker run -d --restart=always --name "$reg" --network kind -p "$host_reg:5000" registry:2 >/dev/null
+  docker run -d --restart=always --name "$reg" --network kind -p "127.0.0.1:$(free_port):5000" registry:2 >/dev/null
   owned_registry=true
 fi
+host_reg=127.0.0.1:$(docker port "$reg" 5000/tcp | head -1 | sed 's/.*://')
 docker exec "$cluster-control-plane" sh -c "mkdir -p /etc/containerd/certs.d/$reg:5000 && printf '[host.\"http://$reg:5000\"]\n  capabilities = [\"pull\", \"resolve\"]\n' >/etc/containerd/certs.d/$reg:5000/hosts.toml"
 docker build -q -f deployment/docker/atls-gateway/Dockerfile -t "$host_reg/atls-gateway:routes" . >/dev/null
 docker push -q "$host_reg/atls-gateway:routes" >/dev/null
