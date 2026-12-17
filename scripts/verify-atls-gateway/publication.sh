@@ -176,13 +176,15 @@ for form in publish verify; do
     train_before=$(in_train)
     named=LIFECYCLE_PUBLISH_RECORD
     if [ "$form" = verify ]; then named=LIFECYCLE_VERIFY_RECORD; fi
-    # The record: none; another version's; this image with another version's measurement.
+    # The record: none; this version's measurement with another version's image; this image with another
+    # version's measurement, which is not the one of the material the same run delivers.
     refused no-record "deployed only with its measurement in TRAIN"
-    export "$named=$other_record"
+    jq --slurpfile o "$other_record" '.image = $o[0].image' "$record" >"$work/mixed-image.json"
+    export "$named=$work/mixed-image.json"
     refused record-of-another-image "not of the image this release runs"
-    jq --slurpfile o "$other_record" '.measurement = $o[0].measurement' "$record" >"$work/mixed.json"
-    export "$named=$work/mixed.json"
-    refused record-of-another-configuration "not of the component, the zone and the configuration this release renders"
+    jq --slurpfile o "$other_record" '.measurement = $o[0].measurement' "$record" >"$work/mixed-configuration.json"
+    export "$named=$work/mixed-configuration.json"
+    refused record-of-another-configuration "not of the attestation material this run delivers"
     export "$named=$record"
     not_proven="not proven published in TRAIN"
     TSPA_URL=http://127.0.0.1:1/tspa-service refused train-unreachable "$not_proven" transport-failure
