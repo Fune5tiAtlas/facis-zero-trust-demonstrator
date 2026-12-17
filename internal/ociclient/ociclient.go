@@ -9,18 +9,21 @@ package ociclient
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"net/textproto"
 	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // Media types the client asks for. An index is fetched like a manifest; deciding whether it is
@@ -41,6 +44,9 @@ var (
 	ErrDigestMismatch = errors.New("ociclient: digest mismatch")
 	// ErrTooLarge: the response exceeds its bound.
 	ErrTooLarge = errors.New("ociclient: response too large")
+
+	// A digest is quoted in no error: a manifest nobody has verified yet may be where it comes from.
+	errInvalidDigest = errors.New("ociclient: not a sha256 digest")
 )
 
 var (
@@ -137,19 +143,19 @@ func New(o Options) *Client {
 func (c *Client) redirectPolicy(listed map[string][]string) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		if len(via) >= 3 {
-			return errors.New("too many redirects")
+			return refusal("too many redirects")
 		}
 		origin, previous := via[0].URL.Host, via[len(via)-1].URL.Scheme
 		samePlainHost := req.URL.Scheme == "http" && previous == "http" && c.plainHTTP[origin] && req.URL.Host == origin
 		if req.URL.Scheme != "https" && !samePlainHost {
-			return errors.New("redirect away from https refused")
+			return refusal("redirect away from https refused")
 		}
 		if req.URL.User != nil {
-			return errors.New("redirect with user information refused")
+			return refusal("redirect with user information refused")
 		}
 		if req.URL.Host != origin {
 			if !slices.Contains(listed[origin], req.URL.Host) {
-				return errors.New("redirect to another host refused")
+				return refusal("redirect to another host refused")
 			}
 			req.Header.Del("Authorization")
 		}
@@ -183,7 +189,7 @@ type ImageManifest struct {
 // ManifestByDigest fetches repository@digest and verifies the content hashes to digest.
 func (c *Client) ManifestByDigest(ctx context.Context, registry, repository, digest string) (*Manifest, error) {
 	if !ValidDigest(digest) {
-		return nil, fmt.Errorf("ociclient: invalid digest %q", digest)
+		return nil, errInvalidDigest
 	}
 	m, err := c.manifest(ctx, registry, repository, digest)
 	if err != nil {
@@ -227,7 +233,7 @@ func (c *Client) manifest(ctx context.Context, registry, repository, ref string)
 // Blob fetches repository@digest and verifies the content hashes to digest.
 func (c *Client) Blob(ctx context.Context, registry, repository, digest string) ([]byte, error) {
 	if !ValidDigest(digest) {
-		return nil, fmt.Errorf("ociclient: invalid digest %q", digest)
+		return nil, errInvalidDigest
 	}
 	body, _, err := c.get(ctx, registry, repository, "blobs/"+digest, "*/*", c.MaxBlobBytes)
 	if err != nil {
@@ -268,7 +274,7 @@ func (c *Client) get(ctx context.Context, registry, repository, path, accept str
 
 		resp, err := c.http.Do(req)
 		if err != nil {
-			return nil, nil, transportError(registry, err)
+			return nil, nil, transportError(ctx, registry, err)
 		}
 		if resp.StatusCode == http.StatusUnauthorized && attempt == 0 {
 			challenge := resp.Header.Get("WWW-Authenticate")
@@ -286,29 +292,59 @@ func (c *Client) get(ctx context.Context, registry, repository, path, accept str
 	}
 }
 
-// transportError names the registry and leaves out the URL net/http puts in its errors: after a redirect
-// that is the Location received, which may carry a signed query and any text its sender chose.
-func transportError(registry string, err error) error {
-	var ue *url.Error
-	if errors.As(err, &ue) {
-		err = ue.Err
-	}
-	return fmt.Errorf("ociclient: %s: %w", registry, unquoted(err))
+// refusal is a reason in this client's own words.
+type refusal string
+
+func (r refusal) Error() string { return string(r) }
+
+// transportError names the registry and the reason, and nothing received: the errors of net/http and of
+// what it uses quote addresses, header names, status lines and a certificate's names, which are their
+// sender's text and may hold a signed query.
+func transportError(ctx context.Context, registry string, err error) error {
+	return fmt.Errorf("ociclient: %s: %w", registry, reason(ctx, err))
 }
 
-// unquoted replaces the errors in which net/http quotes what it received: a Location it cannot parse, a
-// malformed status line, header or trailer, and the text a server closes an HTTP/2 connection with.
-func unquoted(err error) error {
-	var malformed textproto.ProtocolError
-	switch text := err.Error(); {
-	case strings.HasPrefix(text, "failed to parse Location header"):
-		return errors.New("redirect to an address that cannot be read refused")
-	case errors.As(err, &malformed), strings.HasPrefix(text, "net/http: HTTP/1.x transport connection broken"):
-		return errors.New("malformed or interrupted HTTP answer")
-	case strings.HasPrefix(text, "http2: server sent GOAWAY"):
-		return errors.New("HTTP/2 connection closed by the server")
+// reason says why a request failed. Only what is listed here is told apart; the text of every other error
+// is dropped, so an error nobody thought of quotes nothing. The end of a context keeps its identity,
+// whatever cause it was ended with: net/http answers with the cause.
+func reason(ctx context.Context, err error) error {
+	var (
+		own         refusal
+		errno       syscall.Errno
+		dns         *net.DNSError
+		timeout     net.Error
+		unknownCA   x509.UnknownAuthorityError
+		wrongHost   x509.HostnameError
+		invalid     x509.CertificateInvalidError
+		certificate *tls.CertificateVerificationError
+	)
+	switch {
+	case errors.As(err, &own):
+		return own
+	case ctx.Err() != nil:
+		return ctx.Err()
+	case errors.Is(err, context.Canceled):
+		return context.Canceled
+	case errors.Is(err, context.DeadlineExceeded):
+		return context.DeadlineExceeded
+	case errors.As(err, &dns):
+		return refusal("the host's name does not resolve")
+	case errors.As(err, &timeout) && timeout.Timeout():
+		return refusal("no answer in time")
+	case errors.As(err, &errno):
+		return refusal(errno.Error()) // the system's own words, such as "connection refused"
+	case errors.As(err, &unknownCA):
+		return refusal("the host's certificate is signed by an unknown authority")
+	case errors.As(err, &wrongHost):
+		return refusal("the host's certificate is for another name")
+	case errors.As(err, &invalid) && invalid.Reason == x509.Expired:
+		return refusal("the host's certificate has expired or is not yet valid")
+	case errors.As(err, &certificate):
+		return refusal("the host's certificate was refused")
+	case errors.Is(err, http.ErrSchemeMismatch):
+		return refusal("the host answers https with plain http")
 	}
-	return err
+	return refusal("the answer could not be read")
 }
 
 func (c *Client) authorize(req *http.Request, registry, scope, token string) {
@@ -360,14 +396,14 @@ func (c *Client) login(ctx context.Context, registry, scope, challenge string) (
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, realm.String(), nil)
 	if err != nil {
-		return "", err
+		return "", transportError(ctx, registry, err)
 	}
 	if cred := c.credentials[registry]; cred != (Credential{}) {
 		req.SetBasicAuth(cred.Username, cred.Password)
 	}
 	resp, err := c.tokenHTTP.Do(req)
 	if err != nil {
-		return "", transportError(registry, err)
+		return "", transportError(ctx, registry, err)
 	}
 	body, err := readBounded(resp, 1<<20)
 	if err != nil {
@@ -378,7 +414,7 @@ func (c *Client) login(ctx context.Context, registry, scope, challenge string) (
 		AccessToken string `json:"access_token"`
 	}
 	if err := json.Unmarshal(body, &t); err != nil {
-		return "", fmt.Errorf("ociclient: %s: token response: %w", registry, err)
+		return "", fmt.Errorf("ociclient: %s: token response is not the JSON of a token", registry)
 	}
 	token := t.Token
 	if token == "" {
@@ -441,7 +477,7 @@ func readBounded(resp *http.Response, limit int64) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return nil, unquoted(err)
+		return nil, transportError(resp.Request.Context(), resp.Request.URL.Host, err)
 	}
 	if int64(len(body)) > limit {
 		return nil, ErrTooLarge

@@ -203,6 +203,8 @@ for image in "${images[@]}"; do
       [ "$with_resolved" != "verified ok" ] || break
     done
     [ "$with_resolved" = "verified ok" ] || continue
+    # It is kept in signatures.jsonl, through one argument of a program: 64 KiB fit in any system's limit.
+    [ "$(wc -c <"$work/payload")" -le 65536 ] || stop "control: the signed payload of $image is larger than 64 KiB"
     jq -e --arg digest "$digest" --arg repository "$repository" '.critical | .type == "cosign container image signature"
       and .image["docker-manifest-digest"] == $digest and .identity["docker-reference"] == $repository' "$work/payload" >/dev/null || continue
     found=true

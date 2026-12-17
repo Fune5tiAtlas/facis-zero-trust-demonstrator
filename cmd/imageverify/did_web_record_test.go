@@ -206,6 +206,49 @@ func TestDIDWebScriptKeepsUnusableAnswersOut(t *testing.T) {
 	}
 }
 
+// Nor what the document holds where the key's kind is named, nor a payload too large to be kept.
+func TestDIDWebScriptKeepsTheDocumentOut(t *testing.T) {
+	image := "ghcr.io/org/app@sha256:" + strings.Repeat("a", 64)
+	for change, want := range map[string]string{
+		`jq '.verificationMethod[0].type = "s3cr3t"' did.json`:             "FAIL  key: an assertion key of the document is not a JsonWebKey2020 of did:web:release.test:keys",
+		`jq '.verificationMethod[0].controller = "s3cr3t"' did.json`:       "FAIL  key: an assertion key of the document is not a JsonWebKey2020 of did:web:release.test:keys",
+		`jq '.verificationMethod[0].publicKeyJwk.kty = "s3cr3t"' did.json`: "FAIL  key: the document's key is not the EC P-256 an image signature is verified with",
+		`jq '.verificationMethod[0].publicKeyJwk.crv = "s3cr3t"' did.json`: "FAIL  key: the document's key is not the EC P-256 an image signature is verified with",
+		`printf 's3cr3t%.0s' {1..12000}`:                                   "FAIL  control: the payload of " + image + " is not the one its signature manifest names",
+		`printf '%s' '{"critical":{"type":"cosign container image signature","image":{"docker-manifest-digest":"` + strings.TrimPrefix(image, "ghcr.io/org/app@") + `"},"identity":{"docker-reference":"ghcr.io/org/app"}},"s3cr3t":"'"$(printf 's3cr3t%.0s' {1..12000})"'"}'`: "FAIL  control: the signed payload of " + image + " is larger than 64 KiB",
+	} {
+		r := newDIDWebRun(t)
+		file := "did.json"
+		if strings.HasPrefix(change, "printf") {
+			file = "payload"
+		}
+		sh(t, filepath.Join(r.dir, "files"), change+" > changed && mv changed "+file)
+		if strings.Contains(change, "critical") { // signed by the release's key, as its manifest says
+			sh(t, filepath.Join(r.dir, "files"), `jq --arg d "sha256:$(openssl dgst -sha256 -r payload | cut -d' ' -f1)" --arg s "$(openssl dgst -sha256 -sign release.key payload | openssl base64 -A)" '.layers[0].digest = $d | .layers[0].annotations["dev.cosignproject.cosign/signature"] = $s' signature-manifest > changed && mv changed signature-manifest`)
+		}
+		printed, verdict, status := r.run(t)
+		lines := strings.Split(verdict, "\n")
+		if status != 1 || lines[len(lines)-1] != want || strings.Contains(printed+verdict, "s3cr3t") {
+			t.Errorf("%s: exit %d, want %q and nothing received: %s\n%s", change, status, want, verdict, printed)
+		}
+	}
+}
+
+// A layer somebody else added beside the signature, however large, is passed over like any other whose
+// signature does not verify.
+func TestDIDWebScriptPassesOverALargeStranger(t *testing.T) {
+	r := newDIDWebRun(t)
+	files := filepath.Join(r.dir, "files")
+	sh(t, files, `printf 'x%.0s' {1..70000} > stranger
+		d=$(openssl dgst -sha256 -r stranger | cut -d' ' -f1)
+		jq --arg d "sha256:$d" '.layers = [.layers[0] + {digest: $d}] + .layers' signature-manifest > changed && mv changed signature-manifest
+		printf 'case $url in */blobs/sha256:%s) give stranger ;; esac\n' "$d" > registry`)
+	printed, verdict, status := r.run(t)
+	if status != 0 || strings.Count(verdict, "PASS  ") != 6 {
+		t.Errorf("exit %d: %s\n%s", status, verdict, printed)
+	}
+}
+
 // The refusal of the other key is imageverify's exit status 1 and its words; the words alone are not it.
 func TestDIDWebScriptWantsARefusalsExitStatus(t *testing.T) {
 	for _, status := range []int{0, 2, 3} {

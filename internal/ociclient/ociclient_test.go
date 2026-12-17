@@ -4,15 +4,22 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
+	"net/url"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 )
 
@@ -421,8 +428,8 @@ func TestErrorsKeepTheURLOut(t *testing.T) {
 		"redirect refused":       {"https://other.test/blob" + signed, "", "registry.test: redirect to another host refused"},
 		"user information":       {"https://s3cr3t:s3cr3t@cdn.test/blob", "", "registry.test: redirect with user information refused"},
 		"other scheme":           {"s3cr3t://cdn.test/blob", "", "registry.test: redirect away from https refused"},
-		"address not readable":   {"https://cdn.test/%zz" + signed, "", "registry.test: redirect to an address that cannot be read refused"},
-		"token address likewise": {"", "https://registry.test/%zz" + signed, "registry.test: redirect to an address that cannot be read refused"},
+		"address not readable":   {"https://cdn.test/%zz" + signed, "", "registry.test: the answer could not be read"},
+		"token address likewise": {"", "https://registry.test/%zz" + signed, "registry.test: the answer could not be read"},
 		"storage answers 403":    {"https://cdn.test/blob" + signed, "", "cdn.test: status 403"},
 		"token request refused":  {"", "https://other.test/token" + signed, "registry.test: redirect to another host refused"},
 		"token request answered": {"", "https://registry.test/denied" + signed, "registry.test: status 403"},
@@ -490,8 +497,103 @@ func TestErrorsKeepAMalformedAnswerOut(t *testing.T) {
 			}
 		})
 	}
-	if err := unquoted(errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug="s3cr3t"`)); strings.Contains(err.Error(), "s3cr3t") {
-		t.Errorf("the text an HTTP/2 connection is closed with is in the error: %v", err)
+}
+
+// Only the reasons this client words itself are told apart. Any other error, whatever it is and whoever
+// made it, is one fixed sentence; a certificate's names and a resolver's question stay out of the known ones.
+func TestReasonQuotesNothing(t *testing.T) {
+	const unknown = "the answer could not be read"
+	names := &x509.Certificate{DNSNames: []string{"s3cr3t.test"}, Subject: pkix.Name{CommonName: "s3cr3t"}}
+	for want, errs := range map[string][]error{
+		unknown: {
+			errors.New(`http2: server sent GOAWAY and closed the connection; LastStreamID=1, ErrCode=NO_ERROR, debug="s3cr3t"`),
+			errors.New(`stream error: stream ID 1; PROTOCOL_ERROR; invalid header field name "https://cdn.test/blob?x-amz-signature=s3cr3t"`),
+			errors.New(`malformed HTTP response "https://cdn.test/blob?x-amz-signature=s3cr3t"`),
+			errors.New("s3cr3t"), // a proxy's status text
+			io.ErrUnexpectedEOF,
+			textproto.ProtocolError("malformed MIME header line: s3cr3t"),
+		},
+		"the host's certificate is for another name":               {x509.HostnameError{Certificate: names, Host: "s3cr3t"}},
+		"the host's certificate is signed by an unknown authority": {x509.UnknownAuthorityError{Cert: names}},
+		"the host's certificate has expired or is not yet valid":   {x509.CertificateInvalidError{Cert: names, Reason: x509.Expired, Detail: "s3cr3t"}},
+		"the host's certificate was refused":                       {&tls.CertificateVerificationError{Err: errors.New("s3cr3t")}, &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Cert: names, Reason: x509.NotAuthorizedToSign, Detail: "s3cr3t"}}},
+		"the host's name does not resolve":                         {&net.OpError{Op: "dial", Err: &net.DNSError{Name: "s3cr3t", Err: "no such host"}}},
+		"connection refused":                                       {&net.OpError{Op: "dial", Addr: &net.UnixAddr{Name: "s3cr3t"}, Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}},
+		"the host answers https with plain http":                   {http.ErrSchemeMismatch},
+		"redirect to another host refused":                         {refusal("redirect to another host refused")},
+		"no answer in time":                                        {&net.OpError{Op: "read", Addr: &net.UnixAddr{Name: "s3cr3t"}, Err: os.ErrDeadlineExceeded}},
+		context.DeadlineExceeded.Error():                           {fmt.Errorf("s3cr3t: %w", context.DeadlineExceeded)},
+		context.Canceled.Error():                                   {fmt.Errorf("s3cr3t: %w", context.Canceled)},
+	} {
+		for _, err := range errs {
+			for _, e := range []error{err, &url.Error{Op: "Get", URL: "https://cdn.test/blob?sig=s3cr3t", Err: err}, fmt.Errorf("s3cr3t: %w", err)} {
+				if got := transportError(context.Background(), "registry.test", e).Error(); got != "ociclient: registry.test: "+want {
+					t.Errorf("%v: %q, want %q", e, got, want)
+				}
+			}
+		}
+	}
+	if err := transportError(context.Background(), "r", &url.Error{Err: context.DeadlineExceeded}); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("the end of the context is lost: %v", err)
+	}
+}
+
+// What a registry answers to a login, and what a manifest gives for a digest, is in no error either: each
+// is compared whole.
+func TestRefusalsQuoteNothing(t *testing.T) {
+	const at = "ociclient: registry.test: "
+	for name, tc := range map[string]struct{ challenge, token, want string }{
+		"another scheme":         {`s3cr3t realm="s3cr3t"`, "", at + "unauthorized"},
+		"realm not readable":     {`Bearer realm="https://registry.test/%zz?s3cr3t"`, "", at + "invalid token realm"},
+		"realm without a host":   {`Bearer realm="s3cr3t"`, "", at + "invalid token realm"},
+		"realm on another host":  {`Bearer realm="https://s3cr3t.test/token"`, "", at + "token realm on another host refused"},
+		"realm with a user":      {`Bearer realm="https://s3cr3t@registry.test/token"`, "", at + "token realm with user information refused"},
+		"realm over http":        {`Bearer realm="http://registry.test/s3cr3t"`, "", at + "token realm must use https"},
+		"token not JSON":         {`Bearer realm="https://registry.test/token"`, "s3cr3t", at + "token response is not the JSON of a token"},
+		"token of another type":  {`Bearer realm="https://registry.test/token"`, `{"token": {"s3cr3t": 1}}`, at + "token response is not the JSON of a token"},
+		"token missing":          {`Bearer realm="https://registry.test/token"`, `{"s3cr3t": "s3cr3t"}`, at + "empty or oversized token"},
+		"token past its bound":   {`Bearer realm="https://registry.test/token"`, `{"token": "` + strings.Repeat("s3cr3t", maxTokenBytes) + `"}`, at + "empty or oversized token"},
+		"token cut off":          {`Bearer realm="https://registry.test/cut"`, "", at + "token: " + at + "the answer could not be read"},
+		"blob cut off, no login": {"", "", at + "the answer could not be read"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNet()
+			n.serve(t, "registry.test", func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case r.URL.Path == "/token":
+					_, _ = w.Write([]byte(tc.token))
+				case r.URL.Path == "/cut" || tc.challenge == "":
+					w.Header().Set("Content-Length", "100")
+					_, _ = w.Write([]byte("s3cr3t"))
+				default:
+					w.Header().Set("WWW-Authenticate", tc.challenge)
+					w.WriteHeader(http.StatusUnauthorized)
+				}
+			})
+			_, err := New(Options{HTTPClient: n.client()}).Blob(context.Background(), "registry.test", "app", digestOf(nil))
+			if err == nil || err.Error() != tc.want {
+				t.Errorf("err = %v, want %q", err, tc.want)
+			}
+		})
+	}
+	c := New(Options{})
+	const digest, want = "https://cdn.test/blob?sig=s3cr3t", "ociclient: not a sha256 digest"
+	if _, err := c.Blob(context.Background(), "registry.test", "app", digest); err == nil || err.Error() != want {
+		t.Errorf("a blob of something that is no digest: err = %v", err)
+	}
+	if _, err := c.ManifestByDigest(context.Background(), "registry.test", "app", digest); err == nil || err.Error() != want {
+		t.Errorf("a manifest of something that is no digest: err = %v", err)
+	}
+}
+
+// A context ended with a cause is still an ended context.
+func TestAContextEndedWithACause(t *testing.T) {
+	n := newNet()
+	n.serve(t, "registry.test", func(http.ResponseWriter, *http.Request) {})
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errors.New("s3cr3t"))
+	if _, err := New(Options{HTTPClient: n.client()}).Blob(ctx, "registry.test", "app", digestOf(nil)); !errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "s3cr3t") {
+		t.Errorf("err = %v, want the end of the context", err)
 	}
 }
 
