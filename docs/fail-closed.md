@@ -219,25 +219,37 @@ zero and resolved once it was back
 ## SPIRE
 
 The mesh's mutual TLS uses the SPIRE SVIDs: each proxy takes its certificate over SDS from the SPIRE
-agent's socket. With SPIRE away no SVID is issued or renewed. The defined behaviour:
+agent's socket. With SPIRE away no SVID is issued or renewed. A proxy checks certificates only when a
+connection is set up, so on its own a connection set up before an SVID expired kept serving after it
+([SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md)). On the
+protected path the guard therefore checks the credentials on every request (`config.svid_freshness`,
+[guard chart](../deployment/helm/guard/README.md)): the caller's certificate as its sidecar verified and
+forwarded it (`X-Forwarded-Client-Cert`, `Cert`, zone-policy's `xfcc-sanitize-set`) and the guard's own
+SVID (its sidecar's admin `/certs`, read every 5 s). Either expired, or its own not read for 15 s, the
+request is refused `503 MESH-SVID-EXPIRED` before policy, and the decision event names both expiries.
+The guard's sidecar ends each inbound HTTP connection 30 s after it opened (`EnvoyFilter`
+`ztd-guard-connection-age`), so a caller reconnects with its current SVID. The defined behaviour:
 
-| Phase | A request is | Reported |
+| Phase | A request on the protected path is | Reported |
 |---|---|---|
-| SPIRE away, SVIDs still valid (at most their lifetime: 4 h in the zones, renewed at half of it, so 2 to 4 h left at the outage; 5 min in the kind record) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
+| SPIRE away, SVIDs still valid (at most their lifetime: 4 h in the zones, renewed at half of it, so 2 to 4 h left at the outage; 5 min on kind) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
+| from the first expiry of the caller's certificate (as its connection carries it) or the guard's own SVID | refused `MESH-SVID-EXPIRED`, on a reused, a resumed or a new connection; a full handshake with an expired certificate fails before the guard | as above |
 | a workload that needs a new SVID: a new or restarted pod | not served: its proxy gets no SVID and the pod never becomes ready | as above |
-| a new connection after the SVID's expiry, with a full handshake | refused: the expired certificate does not validate (a resumed TLS session may skip that check; not measured) | as above |
-| a connection opened before the expiry | **still served** while it stays open: a proxy checks the peer's certificate only when a connection is set up | as above |
+| SPIRE back | served again once the proxies hold renewed SVIDs and the caller's connection is renewed (at most 30 s at the guard) | the alerts resolve |
 
-The [SPIRE outage record of 17 December 2026](evidences/spire-outage-kind-2026-12-17/README.md) shows
-the alerts within 16 to 21 s in three runs, the new pod refused for 2 min 13 s until SPIRE was back,
-and recovery; it also shows requests served after the expiry over connections opened before it
-(in step 4 alone 4, 16 and 16 requests; run-2 served 17 more in its step 5), the last row above; which
-connection carried each, and whether a TLS session was resumed, was not recorded. That row is listed under [Not fail closed](#not-fail-closed).
+On kind with a 5-minute lifetime the same caller, asking every 2 s over the connections its proxy
+already held, was served until the first expiry and refused from it, within one request (0.6 to 1.9 s),
+whichever credential lapsed first, the caller's or the guard's; after its connection was reset inside
+that window its proxy resumed a TLS session with the expired certificate and was refused by the guard;
+no refused request reached the protected resource; 250 and more requests across SVID rotations, with
+the connection bound, were all served; access recovered about 34 s after SPIRE's restore began
+([record of 18 December 2026](evidences/zt-52-2026-12-17/spire-fresh/README.md)). The bound holds on
+the guarded path only: other mesh paths still check certificates when a connection is set up.
 
 ## Not fail closed
 
-Five behaviours keep something open while a dependency is away. The first two and the last are
-accepted and documented degradation. The third is recorded as found and the fourth read from the code; in both the
+Four behaviours keep something open while a dependency is away. The first two are accepted and
+documented degradation. The third is recorded as found and the fourth read from the code; in both the
 downstream refusal is the fail-closed result.
 
 - **The warm guard's key set.** A guard that holds the connector's keys keeps verifying with them for
@@ -257,13 +269,6 @@ downstream refusal is the fail-closed result.
   guard reports `policy_engine` down and refuses `POL-PDP-UNAVAILABLE`
   ([record](evidences/guard-catalogue-tsa-kind-2026-12-11/README.md)). The evaluator's Ready condition was not
   recorded: that it stays Ready is read from the code, not observed.
-
-- **Open connections after an SVID's expiry, SPIRE away.** A connection the proxies opened before the
-  expiry keeps carrying requests after it ([SPIRE](#spire)); refusal comes once a new connection or a
-  new SVID is needed, which this record does not bound in time. An `EnvoyFilter` capping the
-  connection's lifetime was considered and not adopted: a draining HTTP/2 connection still admits new
-  streams, a TLS session resumption may skip the certificate, and every meshed caller would pay the
-  reconnects. Accepted, pending a decision on a shorter SVID lifetime.
 
 Also found and recorded, not changed:
 
@@ -305,10 +310,11 @@ proofs' scripts are unchanged except that line. Each record says what is known o
   The status list's alert is timed by `scripts/verify-observability/verify.sh` when run on a cluster
   (`revocation-endpoint-alerts`), not in these records. TRAIN's resolver and the verification service:
   the limit below.
-- **SPIRE.** Access is refused only once a new SVID or a new connection is needed, not when SPIRE
-  stops: with the zones' 4-hour lifetime a running workload keeps a valid SVID for 2 to 4 hours after
-  the outage, and an open connection serves past the expiry ([SPIRE](#spire)). The kind record
-  shortened the lifetime to 5 minutes.
+- **SPIRE.** Access is refused from the first SVID expiry on the guarded path, not when SPIRE stops:
+  with the zones' 4-hour lifetime a running workload keeps a valid SVID for 2 to 4 hours after the
+  outage ([SPIRE](#spire)). The kind records shortened the lifetime to 5 minutes. The per-request check
+  is the guard's: other mesh paths (to the token store, the connector, PostgreSQL) still check
+  certificates only when a connection is set up.
 - **TRAIN and the verification service.** Their alerts read the Deployment's available replicas: a pod
   that stays Ready while it cannot serve is not seen until its readiness probe fails. On kind the
   resolver ran outside a gateway that asks it, and the verification service outside the mesh, beside
