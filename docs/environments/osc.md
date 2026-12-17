@@ -13,7 +13,10 @@ zone B with their zone files and the keep opt-in, the release `ztd-openbao` incl
 passed; the runs on zone A and zone B, of 26 October 2026, left both zones installed on their interim
 trust domains, and the zone files record that both were re-installed on their final names on
 2 December 2026 (see [What has been run](#what-has-been-run)).
-Steps 5 to 7 have not been run.
+Steps 5 to 7 have not been run. For step 7, the attested gateways were installed on both zones on
+15 December 2026 and the A → B channel was established on 15 and 16 December 2026; the record of
+those runs holds neither of the step's two journeys
+([Observed on the zones on 15 and 16 December 2026](#observed-on-the-zones-on-15-and-16-december-2026)).
 
 ## Before you start
 
@@ -492,6 +495,44 @@ the software they are running, and that evidence is bound to the TLS connection 
 **Verify:** run the successful journey end to end from zone A, then the tampered-measurement
 journey, and confirm the second one aborts the handshake before any application traffic flows.
 
+### Observed on the zones on 15 and 16 December 2026
+
+The two subsections after this one, [The attested channel between the zones](#the-attested-channel-between-the-zones)
+and [B → A on the zones](#b-a-on-the-zones), are the plan: the steps, their order, their decisions
+and the dated facts they rest on, kept as the order to follow for what is left. This passage is what
+was observed on the zones on those two days. It marks no step of the plan as passed and claims no
+requirement as met.
+
+**Installed on 15 December 2026.** The release `ztd-atls-gateway` (chart `atls-gateway-0.1.0`) on both
+zones, each from the zone's committed file with an install-time values file over it (below, "How the
+values given at install reach the installer"):
+
+- zone B, in `ztd-m3-b`: the ingress role only, three pods; the egress role disabled. The release was
+  at revision 2, of 15 December 2026: a second pass pinned the address of its ingress Service;
+- zone A, in `ztd-data`: one egress pod and three ingress pods, the release at revision 1. The second
+  pass, which pins the address of zone A's ingress Service (below, "The addresses"), was not made: on
+  15 and 16 December 2026 that Service had no address assigned.
+
+**The A → B channel, on 15 and 16 December 2026.** Four runs: zone A's attested gateway (egress) opened
+channels to zone B's attested gateway (ingress), and each run reached all three of zone B's ingress
+pods. In each try of runs 1 to 3 both ends recorded the channel as `established` after
+`mutual_attestation`, over TLS 1.3, with the same channel binding; of run 4 the record keeps only, per
+try, the same binding at zone A and at a zone B pod. The runs, how they were collected and their limits
+are in the record
+[attested-channel-zones-a-to-b-2026-12-16](../evidences/attested-channel-zones-a-to-b-2026-12-16/README.md).
+
+**Not shown.** The four points the record lists under
+[Not demonstrated in the zones](../evidences/attested-channel-zones-a-to-b-2026-12-16/README.md#not-demonstrated-in-the-zones): application data through the channel,
+delivery to `ztd-edge` in zone B, the B to A direction, and the refusal of a tampered binding. The
+A → B cutover (S6) and the B → A direction (zone B's egress role, S10) had not been done on those two
+days: the direct path between the zones was still the one in use.
+
+**`atlsGateway.install: false` is the committed default.** The chart's values
+(`deployment/helm/ztd/values.yaml`) and the committed zone files (`zone-a.yaml` and `zone-b.yaml` under
+`deployment/helm/ztd/zones/`) all hold `atlsGateway.install: false`. The installs of 15 December 2026
+set it to `true` through their install-time values file. The committed value is therefore the files'
+default and does not describe what was installed on the zones.
+
 ### The attested channel between the zones
 
 The composition of the Connector's zone gateway with the attested-channel gateway
@@ -499,9 +540,9 @@ The composition of the Connector's zone gateway with the attested-channel gatewa
 charts and proven on two kind zones, in both directions (`scripts/verify-connector-channel/`, record
 [connector-channel-kind-2026-11-30](../evidences/connector-channel-kind-2026-11-30/README.md) for A → B,
 [connector-channel-kind-2026-12-07](../evidences/connector-channel-kind-2026-12-07/README.md) for both directions with the allow list, zone A's entry then reading the list by an address lane, since withdrawn;
-[connector-channel-trust-list-read-kind-2026-12-08](../evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md) with zone A's read through the channel), not yet installed here; B → A is
+[connector-channel-trust-list-read-kind-2026-12-08](../evidences/connector-channel-trust-list-read-kind-2026-12-08/README.md) with zone A's read through the channel), not yet in place here: the attested gateways were installed on the zones on 15 December 2026, and the cutover (step 5) had not been made on 16 December 2026 ([observed](#observed-on-the-zones-on-15-and-16-december-2026)); B → A is
 [below](#b-a-on-the-zones). The zone files hold the attested gateway's block
-with `install: false`, its image and the values of its roles, and its namespace: zone A `ztd-data`, beside the zone gateway; zone B `ztd-m3-b`,
+with `install: false` (the committed default, which the installs of 15 December 2026 set to `true` at install), its image and the values of its roles, and its namespace: zone A `ztd-data`, beside the zone gateway; zone B `ztd-m3-b`,
 beside its entry `ztd-edge`. The attester and the enrolment server the gateway's startup check asks
 (`cmcd`, `estserver`) are `install: true` in both files, with the names of the objects their signed
 material is delivered into, and are installed from the committed files at S0
@@ -656,7 +697,10 @@ the `connector-gateway` chart and its own proof.
 ### B → A on the zones
 
 The second direction ([Through the attested channel](../architecture.md#through-the-attested-channel),
-B → A) adds to each zone the role of the attested gateway it does not run yet: zone A the ingress, in
+B → A) adds to each zone the role of the attested gateway it does not run yet (the plan's
+wording: zone A's install of 15 December 2026 brought its three ingress pods too, their Service with
+no address assigned on 15 and 16 December 2026, and zone B's egress role was disabled,
+[observed](#observed-on-the-zones-on-15-and-16-december-2026)): zone A the ingress, in
 `ztd-data`, in front of its own entry `ztd-edge` behind the channel; zone B the egress, in `ztd-m3-b`,
 behind its own zone gateway `ztd-connector-gateway` in the channel mode. Both roles run under the one
 account `atls-gateway`, so the roles of one namespace are told apart by pod label at the network layer, not
