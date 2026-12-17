@@ -27,6 +27,8 @@
 #   scripts/verify-spire-outage/fresh-requests.sh [--out DIR]   default .dev/spire-fresh-requests
 #   CALLER_FIRST=1  restart the guard's pod just before the outage, so that its SVID outlives the
 #                 Participant's and the caller's credential lapses first
+#   GUARD_FIRST=1   restart the Participant's pod just before the outage instead, so that the guard's
+#                 own SVID lapses first
 #   KUBE_CONTEXT  kind context (default kind-ztd)    KIND_CLUSTER  the kind cluster's name (default: the
 #   context without kind-)    SVID_TTL (default 5m)    HEALTHY_S (default 180)
 set -uo pipefail
@@ -149,6 +151,10 @@ if [ "${CALLER_FIRST:-0}" = 1 ]; then
   k -n "$NS" rollout restart deploy/ztd-guard >>"$log" 2>&1 && k -n "$NS" rollout status deploy/ztd-guard --timeout=300s >>"$log" 2>&1
   for _ in $(seq 1 30); do ask warm; [ "$ASK" = served ] && break; sleep 2; done
   say "CALLER_FIRST: the guard's pod replaced before the outage ($(pod_of ztd-guard)); the request served again: $ASK"
+elif [ "${GUARD_FIRST:-0}" = 1 ]; then
+  k -n "$NS" rollout restart deploy/ztd-participant >>"$log" 2>&1 && k -n "$NS" rollout status deploy/ztd-participant --timeout=300s >>"$log" 2>&1
+  for _ in $(seq 1 30); do ask warm; [ "$ASK" = served ] && break; sleep 2; done
+  say "GUARD_FIRST: the Participant's pod replaced before the outage ($(pod_of ztd-participant)); the request served again: $ASK"
 fi
 e_p=$(cert_expiry "$(pod_of ztd-participant)"); e_g=$(cert_expiry "$(pod_of ztd-guard)"); e_pmax=$(cert_expiry "$(pod_of ztd-participant)" max)
 [ -n "$e_p" ] && [ -n "$e_g" ] || { fail "3 the SVID expiries could not be read before the outage"; exit 1; }
