@@ -429,8 +429,11 @@ fi
 # ClusterIP Service of its own on PUBLIC_PORT, under the same certificate: tspa-tls12 answers the same reads
 # with TLS 1.2 at most; tspa-http-list serves the DID document and the run's VC re-signed with the run's key
 # (vcsign/) for an http:// list location. A reader is pointed at either by a host alias of the public name.
-curl -fsS -m 20 --cacert "$pki/trust-ca.crt" --resolve "$public_name:$public_port:$(node_ip b)" \
-  "$public_api/$framework/vc/trust-list" -o "$work/vc.json" || die "zone B: the trust-list VC cannot be read from the public entry"
+# From outside the clusters: a container on kind's network, where the nodes' addresses are reached as from a
+# Linux host (Docker Desktop's host does not reach them).
+docker run --rm --network kind -v "$pki/trust-ca.crt:/ca.crt:ro" "$CURL_IMAGE" -fsS -m 20 --cacert /ca.crt \
+  --resolve "$public_name:$public_port:$(node_ip b)" "$public_api/$framework/vc/trust-list" >"$work/vc.json" \
+  || die "zone B: the trust-list VC cannot be read from the public entry"
 go run ./scripts/verify-connector-channel/vcsign "$work/vc.json" "$pki/signing-key.jwk" \
   "http://$public_name:$public_port/tspa-service/tspa/v1/$framework/trust-list" >"$work/vc-http.json" \
   || die "the VC cannot be re-signed"
