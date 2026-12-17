@@ -1,7 +1,7 @@
 # Gatekeeper enforcing the policy the TSA policy service holds
 
-Run of 2026-12-17, 18:22:56 to 18:31:25 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
-cluster (one node, arm64), on commit `4f93ddd4ffbdd06394e62287ce0d555858d7327e` with a clean tree. The files are the
+Run of 2026-12-17, 18:55:36 to 19:04:59 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, arm64), on commit `22cd50840f1169b23afcd0083adb9c3940a3ef75` with a clean tree. The files are the
 script's output, unchanged.
 
 ```bash
@@ -19,6 +19,11 @@ for exactly the violations the TSA names when it is asked about the same object.
 only when the API server created the object. Every attempt, with both answers, is one line of
 [attempts.jsonl](attempts.jsonl).
 
+That the policy came **through the TSA** rests on four things in the record, none of them the script's word: the
+sidecar's log of each package it verified and activated, the loader's log of what it loaded, the policy the TSA
+served beside the template on the cluster, and the API server's own note of who wrote that template and the
+constraint (`managedFields`): the loader, and nobody else.
+
 The row is decided from this record:
 
 ```bash
@@ -29,7 +34,7 @@ BDD_MODE=cluster BDD_TARGET=kind-records BDD_RUN_ID=<run> \
 
 ## Result
 
-All 35 checks passed ([verdict.txt](verdict.txt)).
+All 43 checks passed ([verdict.txt](verdict.txt)).
 
 | Stage | What was seen |
 |---|---|
@@ -38,11 +43,11 @@ All 35 checks passed ([verdict.txt](verdict.txt)).
 | the same privileged pod in a namespace without the admission label | admitted: Gatekeeper is not asked there |
 | v2 published and declared | the pod that may run as root is now denied too, and no pod of the TSA, the loader or Gatekeeper was replaced or restarted |
 | a package signed by another key | refused before the TSA; Gatekeeper stays on v2 |
-| the TSA stopped | Gatekeeper goes on enforcing v2, and the loader says it is no longer current |
-| a package the TSA accepts and Gatekeeper refuses (it calls `http.send`) | Gatekeeper is given v2 back and enforces it, and the loader is not ready |
+| the TSA stopped | Gatekeeper goes on enforcing v2, and the loader says it is no longer current; an exclusion of every namespace, added to the constraint by hand, is taken out again all the same |
+| a package the TSA accepts and Gatekeeper refuses (it calls `http.send`) | it stays a candidate, a template without a constraint: the template in force is not written to, v2 stays in force, and the loader is not ready; the same for a loader started anew, and after both Gatekeeper webhook pods were replaced |
 | v1 declared again | v1 is in force again |
-| the constraint changed by hand to `dryrun` | put back to `deny` |
-| the loader's account | may change its own template and constraint, and nothing else |
+| the constraint changed by hand to `dryrun`, and then given an exclusion of every namespace | both taken back |
+| the loader's account | may change its own two templates and its constraint, and nothing else |
 
 ## Not shown here
 
@@ -50,6 +55,8 @@ All 35 checks passed ([verdict.txt](verdict.txt)).
 - **The mesh.** None is installed, so mTLS and the authorization policy in front of the TSA are not part of this run.
 - **The client's registry and signing key.** The packages come from a registry of the run, signed with a key made for
   it and thrown away with the cluster.
+- **A change by hand between two polls.** The loader writes every two seconds here (ten by default); until its next
+  write a cluster administrator's change counts. That account can also remove Gatekeeper itself.
 - **The image signature policy.** It is another constraint, which this cluster does not have
   ([admission record](../admission/kind-2026-12-17/README.md)).
 
@@ -61,6 +68,9 @@ All 35 checks passed ([verdict.txt](verdict.txt)).
 | `attempts.jsonl` | each workload submitted: the stage, the namespace, the API server's answer and the TSA's decision on the same object |
 | `bundles.txt` | the packages: v1, v2, v3 (signed by another key) and v4 (with a function Gatekeeper does not allow) |
 | `source-v1.json`, `source-v2.json` | the policy and data the TSA had active under each revision |
-| `template-v1.json`, `template-v2.json`, `constraint.json` | what Gatekeeper was given |
-| `loader.log`, `bundle-sidecar.log` | what was loaded and what was refused, with the reason |
+| `template-v1.json`, `template-v2.json`, `constraint-v1.json`, `constraint-v2.json` | what Gatekeeper was given under each revision, who wrote it and what each Gatekeeper pod reported; v1 as it was declared the second time |
+| `constraint.json` | the constraint at the end of the run |
+| `candidate-v4.json` | the package Gatekeeper refused, with its error |
+| `pods-v1.json`, `pods-v2.json` | the pods and their restarts before and after the change to v2 |
+| `loader.log`, `bundle-sidecar.log` | what was loaded and what was refused, with the reason, of every pod the run had |
 | `loader-permissions.json` | the rules of the loader's account |

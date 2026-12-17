@@ -4,13 +4,13 @@
       "templates.gatekeeper.sh"
     ],
     "resourceNames": [
-      "tsafacisadmission"
+      "tsafacisadmission",
+      "tsafacisadmissioncandidate"
     ],
     "resources": [
       "constrainttemplates"
     ],
     "verbs": [
-      "get",
       "patch",
       "create"
     ]
@@ -26,7 +26,6 @@
       "tsafacisadmission"
     ],
     "verbs": [
-      "get",
       "patch",
       "create"
     ]

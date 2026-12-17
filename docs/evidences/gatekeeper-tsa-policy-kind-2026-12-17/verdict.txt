@@ -17,20 +17,28 @@ PASS  v2, host-network: denied: [tsa-facis-admission] ADM-HOST-NAMESPACE: the po
 PASS  v2, host-path: denied: [tsa-facis-admission] ADM-HOST-PATH: volume "node" mounts a path of the node (policy facis/admission, revision v2) 
 PASS  v2, privileged-deployment: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
 PASS  v2: no pod of the TSA, the loader or Gatekeeper was replaced or restarted
-PASS  other-key: refused before the TSA (ADM-UNSIGNED: no valid signature by a trusted key for kind-registry-tsa-admission:5000/tsa-bundles@sha256:2133f089f83b5d469365d75f43d7b304793076ab8e8c02e26a4d91d0bfd6d2ac), and Gatekeeper stays on v2
+PASS  other-key: refused before the TSA (ADM-UNSIGNED: no valid signature by a trusted key for kind-registry-tsa-admission:5000/tsa-bundles@sha256:aef8d3f862d1feaa3cb49d28ffde5c23cfb60d9480cb453805681b8b3cebb9f3), and Gatekeeper stays on v2
 PASS  other-key, may-run-as-root: denied: [tsa-facis-admission] ADM-RUN-AS-ROOT: container "app" may run as root (policy facis/admission, revision v2) 
 PASS  tsa-gone: the loader is not ready, and Gatekeeper stays on v2
 PASS  tsa-gone, compliant in admission-proof: admitted
 PASS  tsa-gone, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
+PASS  tsa-gone: excludedNamespaces ["*"] was taken out again
+PASS  tsa-gone-by-hand, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
 PASS  tsa-gone: the TSA back, the loader is current on v2 again
-PASS  refused-by-gatekeeper: revision v4: refused by Gatekeeper: ingest_error Could not ingest Rego: unable to compile modules: 1 error occurred: template:80: rego_type_error: undefined function http.send; Gatekeeper given v2 back, the loader not ready
+PASS  refused-by-gatekeeper: revision v4: refused by Gatekeeper: ingest_error Could not ingest Rego: unable to compile modules: 1 error occurred: template:80: rego_type_error: undefined function http.send; only a candidate: the template in force was not written to, and the loader is not ready
 PASS  refused-by-gatekeeper, compliant in admission-proof: admitted
 PASS  refused-by-gatekeeper, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
+PASS  refused-by-gatekeeper: a loader started anew was refused v4 too, and did not write to the template in force
+PASS  new-loader, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
+PASS  refused-by-gatekeeper: both webhook pods replaced while v4 is declared
+PASS  new-webhooks, compliant in admission-proof: admitted
+PASS  new-webhooks, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
 PASS  v1: declared again, active in the TSA and enforced by both webhook pods
 PASS  v1: Gatekeeper's policy is the repository's, as the TSA holds it, with that revision's data
 PASS  rollback, may-run-as-root in admission-proof: admitted
 PASS  rollback, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v1) 
 PASS  by-hand: enforcementAction dryrun was put back to deny
+PASS  by-hand: excludedNamespaces ["*"] was taken out again
 PASS  by-hand, privileged: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v1) 
-PASS  loader: its account changes its own template and constraint, and nothing else
+PASS  loader: its account changes its own templates and constraint, and nothing else
 verdict: all checks passed
