@@ -59,7 +59,7 @@ reading the entry back:
 | both deleted: the component no longer runs in the zone | none | removed (`publish.sh remove`, the entry named by the record of the parent commit) |
 
 A current record that names its `publication` is published again whenever the entry does not hold that publication,
-its id with the record's image and measurement, also with the same value and digest: that commit is the publication
+its id with the record's image and measurement, once, also with the same value and digest: that commit is the publication
 one deployment is held to
 ([one publication, one deployment](../../docs/train-publish.md#one-publication-one-deployment)). The previous
 record's publication stays out of the entry, and a record without one leaves the entry's as it is. A record of another

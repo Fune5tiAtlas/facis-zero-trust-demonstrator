@@ -537,6 +537,15 @@ ucommit "Back to the old version, with the new one's publication"
   && pass "the old version's record with the new one's publication: refused, the entry as it was" || fail "another version's publication: $(last_receipt)"
 rec 2 | jq --arg p "$(pub 3)" '.publication = $p' > "$g/gateway.json"; ucommit "The new version again"
 last_receipt | jq -e '.outcome == "success"' >/dev/null && [ "$(entry "$m_uuid")" = "$rolling" ] && pass "its own record again: success, the entry as it was" || fail "the new version again: $(last_receipt)"
+# The right pair twice in the entry, as another hand may leave it: no deployment goes ahead on it, so it is not what
+# the record wants either, and the record's next commit writes it once.
+entry "$m_uuid" | jq '{TrustServiceProvider: (.TSPInformation.TSPCertificationList.TSPCertification |= . + map(select(.Type == "publication")))}' > "$work/twice.json"
+curl -s -o /dev/null -X PATCH -H "Authorization: Bearer $(token)" -H 'Content-Type: application/json' --data-binary @"$work/twice.json" "$api/$fw/trust-list/tsp/$m_uuid"
+twice=$(certs publication)
+rec 2 | jq --arg p "$(pub 3)" '.publication = $p | .source.tool += ", again"' > "$g/gateway.json"; ucommit "The same record, its source told otherwise"
+[ "$(jq length <<<"$twice")" = 2 ] && [ "$(certs publication)" = "$(one "$(pub_of 3 2)")" ] && [ "$(certs TEEM-sha256)" = "$(pair "$(hex value-1)" "$(hex value-2)")" ] \
+  && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["publish"]' >/dev/null \
+  && pass "the publication twice in the entry: not converged, written once again" || fail "a publication twice: $twice, then $(certs publication), $(last_receipt | jq -c .measurements)"
 git -C "$work/upstream" rm -q "$mdir/zone-b/gateway.previous.json"; ucommit "The gateway's rollout converged"
 [ "$(certs TEEM-sha256)" = "$(one "$(hex value-2)")" ] && [ "$(certs image-digest)" = "$(one "sha256:$(hex image-2)")" ] \
   && last_receipt | jq -e '.outcome == "success" and .measurements[0].actions == ["prune"]' >/dev/null \

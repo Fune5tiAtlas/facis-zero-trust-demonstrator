@@ -782,7 +782,7 @@ class Writer:
         return ({c.get("Value") for c in certs if c.get("Type") == "TEEM-sha256"},
                 {c.get("Value") for c in certs if c.get("Type") == "image-digest"},
                 found[0]["TSPServices"]["TSPService"][0].get("ServiceTypeIdentifier"),
-                {c.get("Value") for c in certs if c.get("Type") == "publication"})
+                [c.get("Value") for c in certs if c.get("Type") == "publication"])   # a list: one written twice is not one
 
     @staticmethod
     def wanted(recs):
@@ -791,7 +791,7 @@ class Writer:
         names none and the entry's is left as it is."""
         recs = [r for r in recs if r]
         return ({r["measurement"]["value"] for r in recs}, {r["image"].split("@", 1)[-1] for r in recs},
-                recs[0]["serviceTypeIdentifier"], {publication_value(recs[0])} if "publication" in recs[0] else None)
+                recs[0]["serviceTypeIdentifier"], [publication_value(recs[0])] if "publication" in recs[0] else None)
 
     @staticmethod
     def follows(have, want):
