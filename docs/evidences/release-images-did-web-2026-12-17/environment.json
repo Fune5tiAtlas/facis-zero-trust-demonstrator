@@ -4,9 +4,10 @@
   "release": "v0.1.0-rc.5",
   "manifestSha256": "461c6dc545290106c7f630b08249cc8b037ae4efb9f07dc29108501a1da0f196",
   "images": 28,
-  "commit": "0b244bee1f4a23214bbffeec87b52678e44c3485",
-  "startedAt": "2026-12-17T01:39:24Z",
-  "finishedAt": "2026-12-17T01:44:39Z",
+  "commit": "ed791c1f76b55b4542cb81e5b61d50f28f539cc2",
+  "startedAt": "2026-12-17T09:57:54Z",
+  "finishedAt": "2026-12-17T10:03:48Z",
+  "machine": "Darwin arm64",
   "go": "go1.27.0",
   "openssl": "OpenSSL 4.1.0",
   "registryCredentials": false
