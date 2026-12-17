@@ -5,7 +5,8 @@ TLS 1.3 floor and a read of the new gateway measurements in TRAIN, and only then
 S6 of [B → A on the zones](osc.md#b-a-on-the-zones)). This page is a procedure. It records nothing as
 done on the clusters, apart from the facts it marks as read from the zones on 9 or 10 December 2026,
 what it marks as the team's findings of 9 December 2026, what it marks as stated on 10 December
-2026, and what it marks as read from zone B or stated on 11 December 2026.
+2026, what it marks as read from zone B or stated on 11 December 2026, and what the passage
+[Observed on the zones on 15 and 16 December 2026](#observed-on-the-zones-on-15-and-16-december-2026) gives.
 
 The order of the five steps below is the order of this window (for steps 1 to 4, decision of
 10 December 2026 by the project lead). Where `osc.md` or another page of the repository orders a
@@ -13,6 +14,12 @@ step differently, or gives no order, the step says so.
 
 The window is planned for 14 December 2026, pending the client's confirmation (decision of
 10 December 2026 by the project lead).
+
+That date and everything else on this page, apart from the passage
+[Observed on the zones on 15 and 16 December 2026](#observed-on-the-zones-on-15-and-16-december-2026),
+belongs to the plan: the steps, their order, their decisions and the dated reads they rest on, kept
+as the order to follow for what is left. What was observed on the zones on 15 and 16 December 2026 is
+in that passage, and where a sentence cites it.
 
 Some of the questions this page left open were settled as decisions for this window, taken on 9 December 2026,
 and four on 10 December 2026: the workload that sends the tamper scenario's probe, the rerun of the
@@ -78,6 +85,27 @@ Each step has four parts: **Precondition**, **Command**, **Check** and **Rollbac
 the repository, a decision, the team's findings nor the kind proof gives reads "not stated in the
 repository".
 
+## Observed on the zones on 15 and 16 December 2026
+
+Not a step of the plan, and it marks none as passed. On 15 December 2026 the release
+`ztd-atls-gateway` was installed on both zones, each from the zone's committed file with an
+install-time values file over it, and on 15 and 16 December 2026 the A → B channel was established
+from zone A's attested egress to each of zone B's three attested ingress pods. The A → B cutover (S6)
+had not been made on those two days. The facts per zone, what was not shown, and why the committed
+`atlsGateway.install: false` does not describe what was installed are in
+[osc.md](osc.md#observed-on-the-zones-on-15-and-16-december-2026); the runs and their limits are in the record
+[attested-channel-zones-a-to-b-2026-12-16](../evidences/attested-channel-zones-a-to-b-2026-12-16/README.md).
+
+Where it meets this page's plan:
+
+- zone A: the upgrade that pins its ingress address right after S3 was not made. On 15 and
+  16 December 2026 zone A's ingress Service had no address assigned;
+- zone B: a second pass of the install, of 15 December 2026, pinned the address of its attested
+  ingress. This page lists that address as **OPEN** (who reserves it, and its value); who reserved
+  the pinned address is not among the observed facts, so the item is not closed here;
+- the committed zone files keep `atlsGateway.install: false`, their default and the chart's: the
+  installs set it to `true` through the install-time values file.
+
 ## Before the window
 
 You need:
@@ -95,7 +123,10 @@ You need:
   (`metadataConfigMap: attestation-metadata`, `tlsSecret: estserver-tls`, `materialSecret:
   cmcd-material`; the comment on `estserver` in each file). `atlsGateway.install` stays `false` in
   both: "the gateway is installed in the zone window" from a copy of the file kept outside the
-  repository (the comment on `atlsGateway` in each file). The runbook uses an install-time values
+  repository (the comment on `atlsGateway` in each file). `false` is the committed default, in both
+  zone files and in the chart's `deployment/helm/ztd/values.yaml`: the installs of 15 December 2026
+  set it to `true` through an install-time values file, so the committed value does not describe what
+  was installed on the zones ([observed](#observed-on-the-zones-on-15-and-16-december-2026)). The runbook uses an install-time values
   file over the committed file to install it, the copy being the fallback if that run fails (see the
   install values below). From a committed file alone the installer
   refuses `ztd-atls-gateway` as an unknown release (`install.sh`, `unknown release`);
@@ -997,7 +1028,9 @@ the committed file's `atlsGateway.install: false` then stands, and the installer
 `ztd-atls-gateway` as an unknown release. The file is proven on kind for a layered trust domain
 ([install-values-kind-2026-12-09](../evidences/install-values-kind-2026-12-09/README.md)); the
 gateway's values are covered only by rendering them, in `values-extra_test.sh`, and not on a zone
-(that record, "What it does not prove").
+(that record, "What it does not prove"). That is the record's statement of 9 December 2026; the
+installs of 15 December 2026 on both zones were made with such a file
+([observed](#observed-on-the-zones-on-15-and-16-december-2026)).
 
 The keys the file sets at each install, from the table of
 [osc.md](osc.md#the-attested-channel-between-the-zones) (all under `atlsGateway.values` but
@@ -1051,7 +1084,9 @@ At every one of these installs, the fallback's included, `ATTESTATION_CA` is giv
 `attestation.metadataCaCert`, and it adds the zone's `deployment/attestation/<zone.name>.json` as
 `attestation.zone` (`install.sh`, lines 907 to 926, and its header on `ATTESTATION_CA`).
 Zone B's fixed address of its attested ingress, `ingress.service.loadBalancerIP` at S2 (A → B step 2,
-"its own fixed address"): who reserves it, and its value, are **OPEN**.
+"its own fixed address"): who reserves it, and its value, are **OPEN**. A second pass of zone B's
+install pinned an address on 15 December 2026; who reserved it is not among the observed facts
+([observed](#observed-on-the-zones-on-15-and-16-december-2026)).
 
 For S1, S4 and S6 `osc.md` gives the values and the order and no command line; for S5 it gives the
 reads and checks of the prerequisites of the trust-list read. The other installer commands for the
@@ -2341,7 +2376,9 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
 - No longer open: the order between the zones at S0, zone B first (decision of 10 December 2026 by
   the project lead).
 - **OPEN:** zone B's fixed attested-ingress address (`ingress.service.loadBalancerIP` at S2): who
-  reserves it, and its value. Asked on 10 December 2026; still open as of that day.
+  reserves it, and its value. Asked on 10 December 2026; still open as of that day. An address was
+  pinned at zone B's install on 15 December 2026
+  ([observed](#observed-on-the-zones-on-15-and-16-december-2026)).
 - Where the A → B entry pair takes the entry CA, and where the row "Checks after" of `osc.md`'s swap
   goes, now that the swap is not in S5; whether the leaf checks of its row "Before the window" are run
   before S2 and S3.
