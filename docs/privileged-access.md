@@ -14,6 +14,7 @@ the runner holds them.
 | `cluster-operator` | `cluster-logs` | a plane namespace, a pod, a container, 1 to 1000 lines | nothing; returns the lines |
 | `user-admin` | `keycloak-list-users` | none | nothing; returns the first 100 users of `facis-ztd` and whether they are enabled |
 | `user-admin` | `keycloak-disable-user`, `keycloak-enable-user` | a username | the user's enabled flag, refused for a user holding `ztd-operator` or `admin` or any `realm-management` role, directly, by a group or by a composite |
+| `cluster-admin` | `cluster-admin-credential` | none | creates, for this grant, a ServiceAccount `ztd-admin-<hash of the grant id>` in the runner's namespace and a ClusterRoleBinding of it to `cluster-admin`, and returns a token of that ServiceAccount; both are deleted when the grant ends or is revoked |
 
 The table is `Roles` in `services/accessrunner/policy.go`; a grant names the digest of it
 (`policy_version`), so a grant approved under one set of roles is refused under another.
@@ -54,7 +55,10 @@ credential.
 
 - **Kubernetes:** the ServiceAccount `ztd-access-runner`, with `patch` on deployments and `get` on
   pods' logs in each plane namespace, and `get` on its revocation list. Kubernetes cannot confine a
-  patch to one annotation; the runner does.
+  patch to one annotation; the runner does. For `cluster-admin-credential` it also holds `create`,
+  `list` and `delete` on ServiceAccounts and `create` on their tokens in its own namespace, `create`
+  and `delete` on ClusterRoleBindings, and `bind` on the ClusterRole `cluster-admin` only. That makes
+  the runner, and whoever controls it, a root of trust of the cluster.
 - **Keycloak:** the confidential client `ztd-access-runner` (service account only, no login flows,
   full scope off) with `view-users`, `manage-users` and `view-clients` of `realm-management` in
   `facis-ztd`. `view-clients` is what reading a user's client roles needs. Keycloak does not stop
@@ -67,15 +71,54 @@ credential.
   Keycloak chart's `accessRunner.secretRef` in Keycloak's namespace and the access chart's
   `keycloak.secretRef` in the runner's. The import places it in the realm's JSON as it is.
 
+## Cluster administration and the bootstrap credentials
+
+After bootstrap, nobody holds standing cluster or Keycloak administration. Each administrative
+session is a grant of the role `cluster-admin`, approved by someone else, valid for at most 8 h.
+
+- **Issue.** `cluster-admin-credential` creates the grant's ServiceAccount and its binding to
+  `cluster-admin`, and returns a token for it. Calling it again under the same grant returns a new
+  token for the same ServiceAccount. The response carries the token; the audit line does not.
+- **End.** Every 5 s the runner deletes the binding and the ServiceAccount of each grant that has
+  ended or is on the revocation list. It also deletes them when it cannot read the grant's state. Deleting
+  the ServiceAccount makes the API server reject every token issued for it. Kubernetes issues no token
+  shorter than 10 minutes, so each token's own expiry is the grant's end or 10 minutes from issue,
+  whichever is later. While the runner is stopped, a grant shorter than that keeps working until the
+  token expires.
+- **Closing the bootstrap.** `scripts/access/close-bootstrap.sh` runs once the installation is provisioned
+  and the access chart installed. It refuses to run if the runner cannot bind `cluster-admin`. It then:
+  1. removes the Keycloak bootstrap administrator's credentials and disables the account. That
+     administrator (`KC_BOOTSTRAP_ADMIN_*`, a temporary admin in Keycloak 26) is also the credential
+     of the realm import job, so a later import is refused. The account is kept, disabled: Keycloak
+     creates a bootstrap administrator from its environment only into an empty master realm, and a
+     restart with the same environment does not bring it back;
+  2. deletes the ClusterRoleBinding `kubeadm:cluster-admins`, which gives the kubeadm/kind
+     administrator kubeconfig its rights. That kubeconfig is then refused.
+- **What remains.** The only remaining `cluster-admin` binding is Kubernetes' built-in one for the group
+  `system:masters`. Its credential is the control plane's `super-admin.conf`, on the node's disk.
+  It is the infrastructure root of trust, not a standing entitlement of a person, and anyone who can
+  reach it already controls the node. User administration in Keycloak continues through `user-admin`
+  grants. No other Keycloak administration is possible.
+- **Re-import or other Keycloak administration.** Use a `cluster-admin` grant to run
+  `kc.sh bootstrap-admin user` in the Keycloak pod (temporary admin), run the import, and close again
+  with the script. The grant bounds the session; the temporary admin is disabled by the closing.
+- **Break-glass.** Recovery without the runner uses `super-admin.conf` from the node: recreate the binding
+  (`kubectl create clusterrolebinding kubeadm:cluster-admins --clusterrole cluster-admin --group
+  kubeadm:cluster-admins`) and close again when done.
+- **Managed clusters.** On OSC/IONOS the provider issues the administrator kubeconfig, and the provider
+  keeps it as its own break-glass. The closing does not apply there, and the demonstrator's zones are not
+  closed by this change.
+
 ## What it does not cover
 
 These keep privileges outside the runner, and are not time-bound by it:
 
 - the runner's own credentials, and whoever can change the runner, its chart or its configuration
   (the approvers, the target, the plane namespaces);
-- the Keycloak bootstrap administrator of the master realm, and the administrator credential the
-  realm import job uses;
-- the administrative kubeconfigs of the clusters held today (`docs/environments/`);
+- the Keycloak bootstrap administrator and the import credential until `close-bootstrap.sh` has run,
+  and the target zones, where it has not been run;
+- the provider-issued administrative kubeconfigs of the managed clusters held today
+  (`docs/environments/`), and a node's `super-admin.conf` (break-glass, above);
 - a stolen caller token together with a grant for that caller, until the token or the grant ends or
   the grant is revoked: the access token is a bearer token;
 - an operation already started when its grant ends, which completes.
@@ -101,7 +144,15 @@ the grant, a namespace outside the plane, an extra parameter, a user privileged 
 group. A revoked grant stays refused across a chart upgrade and a rollback; an unreadable revocation
 list refuses; a grant stops working at its end with the same caller token; plain HTTP is not served;
 and `kubectl auth can-i` shows the ServiceAccount allowed its operations and refused the other
-namespaces, verbs and resources the test names. `services/accessrunner` has unit tests of the grant
+namespaces, verbs and resources the test names. The test then closes the bootstrap. The kind
+administrator kubeconfig is then refused, and so is the Keycloak bootstrap administrator. Only the
+`system:masters` binding of `cluster-admin` is left, and user administration still works with a
+grant and is refused without one. `cluster-admin-credential` is refused without a grant, for a
+self-approved grant, another caller's grant, and a `cluster-operator` or `user-admin` grant. Its
+credential runs an administrative change during the grant. After the grant ends, and after it is
+revoked, the same credential is rejected by the API server, and the grant itself is refused.
+`verify.sh` then shows that the realm import is refused with its credential, also after a Keycloak
+restart. `services/accessrunner` has unit tests of the grant
 and caller-token rules, the revocation list's format, the key set's expiry, the bounds on grant times
 and the time check just before an operation starts.
 

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# Ends the standing administrative credentials of an installation once it is provisioned and the
+# access runner is installed (docs/privileged-access.md, "After bootstrap"):
+#   1. Keycloak: the bootstrap administrator of the master realm, which the realm import also uses,
+#      loses its password and is disabled. It is kept, disabled, so the master realm is never empty:
+#      Keycloak creates a bootstrap administrator from its environment only into an empty master realm.
+#   2. Kubernetes: the ClusterRoleBinding kubeadm:cluster-admins, which gives the kubeadm/kind
+#      administrator kubeconfig (group kubeadm:cluster-admins) cluster-admin, is deleted.
+# From then on cluster administration is a cluster-admin-credential grant of the runner, user
+# administration a user-admin grant, and anything else needs the break-glass path of the same doc.
+# Env: KUBECONFIG (the bootstrap administrator's), KEYCLOAK_URL, KEYCLOAK_USER, KEYCLOAK_PASSWORD,
+# optional KEYCLOAK_CA and RUNNER_NAMESPACE (ztd-access). Prints no credential.
+set -euo pipefail
+: "${KUBECONFIG:?}" "${KEYCLOAK_URL:?}" "${KEYCLOAK_USER:?}" "${KEYCLOAK_PASSWORD:?}"
+curl_kc() { curl -sS --fail ${KEYCLOAK_CA:+--cacert "$KEYCLOAK_CA"} "$@"; }
+
+# The runner must be able to issue cluster-admin before the standing binding goes.
+kubectl auth can-i bind clusterroles/cluster-admin --as "system:serviceaccount:${RUNNER_NAMESPACE:-ztd-access}:ztd-access-runner" >/dev/null \
+  || { echo "the access runner cannot issue cluster-admin grants: refusing to close" >&2; exit 1; }
+
+token=$(curl_kc --data-urlencode grant_type=password --data-urlencode client_id=admin-cli --data-urlencode "username=$KEYCLOAK_USER" \
+  --data-urlencode "password=$KEYCLOAK_PASSWORD" "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" \
+  | python3 -c 'import sys, json; print(json.load(sys.stdin)["access_token"])')
+auth=(-H "Authorization: Bearer $token")
+id=$(curl_kc "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users?exact=true&username=$KEYCLOAK_USER" \
+  | python3 -c 'import sys, json; u = json.load(sys.stdin); assert len(u) == 1; print(u[0]["id"])')
+for cred in $(curl_kc "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users/$id/credentials" | python3 -c 'import sys, json; [print(c["id"]) for c in json.load(sys.stdin)]'); do
+  curl_kc -X DELETE "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users/$id/credentials/$cred" >/dev/null
+done
+curl_kc -X PUT "${auth[@]}" -H 'Content-Type: application/json' -d '{"enabled":false}' "$KEYCLOAK_URL/admin/realms/master/users/$id" >/dev/null
+echo "keycloak: bootstrap administrator $KEYCLOAK_USER disabled, credentials removed"
+
+kubectl delete clusterrolebinding kubeadm:cluster-admins >/dev/null
+echo "kubernetes: clusterrolebinding kubeadm:cluster-admins deleted"
