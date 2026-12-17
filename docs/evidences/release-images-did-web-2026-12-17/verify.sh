@@ -16,37 +16,56 @@
 #             made for the run. A signature or a payload that is not there stops the run: it is never
 #             taken for a refusal. signatures.jsonl keeps the bytes and both answers, image by image.
 #             cmd/imageverify is then given the other key too, and must answer ADM-UNSIGNED for every
-#             image: alone that code would also fit a missing signature, which the first half rules out
+#             image. It reads the registry again, and that code also fits a signature that is missing:
+#             the first half is the one that shows the key to be the reason
 #
 #   verify.sh <did:web:...> <release-manifest.json> <release-manifest.json.sig> <out dir>
 #
-# Run from the repository's root, on a clean tree, so that the commit recorded is the code that ran.
-# Needs bash 4 or later, curl, git, go, jq, openssl and xxd; registry credentials and ~/.curlrc are not
-# used. A run that does not reach its end leaves a FAIL line, and exit status 1 from a stage; 64 is a
-# bad argument, a tree with changes or an out dir that is not empty, with nothing written.
+# Run from the repository's root, on a clean tree. What runs is built from the commit recorded, not from
+# the tree, and this file must be that commit's own. Needs bash 4 or later, OpenSSL 3 or later, curl,
+# git, go, jq, tar and xxd. Of the caller's environment only PATH, HOME, TMPDIR and where Go keeps its
+# files and takes its toolchain from are used: no proxy, CA file, GIT_DIR or Go flag, no registry
+# credentials, no ~/.curlrc or ~/.jq. The out dir is made by the run and must not exist.
+#
+# verdict.txt says FAIL from the moment it exists and is replaced, whole, as the last act: a run that is
+# killed leaves the FAIL. Exit status 64: the run did not start, and no out dir was made. Any other
+# status than 0: it did not reach its end.
+{ # read whole before it runs, so an edit of this file during the run changes nothing
 set -euo pipefail
-[ $# -eq 4 ] || { echo "usage: $0 <did:web:...> <release-manifest.json> <release-manifest.json.sig> <out dir>" >&2; exit 64; }
-[ "${BASH_VERSINFO[0]}" -ge 4 ] || { echo "bash 4 or later is needed, this is $BASH_VERSION" >&2; exit 64; }
-did=$1 manifest=$2 signature=$3 out=$4
-[ -f cmd/imageverify/main.go ] || { echo "run it from the repository's root" >&2; exit 64; }
-for tool in curl git go jq openssl xxd; do command -v "$tool" >/dev/null || { echo "missing tool: $tool" >&2; exit 64; }; done
-[ -s "$manifest" ] && [ -s "$signature" ] || { echo "no manifest or no signature" >&2; exit 64; }
-[[ $did =~ ^did:web:[a-z0-9.-]+(:[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]] || { echo "not a did:web this script reads: $did" >&2; exit 64; }
-[ ! -e "$out" ] || [ -z "$(ls -A "$out")" ] || { echo "$out is not empty: name a new directory" >&2; exit 64; }
-if ! commit=$(git rev-parse --verify HEAD) || ! changes=$(git status --porcelain); then echo "git cannot say which commit this is" >&2; exit 64; fi
-[ -z "$changes" ] || { echo "the tree has changes: the commit recorded would not be the code that ran" >&2; exit 64; }
-mkdir -p "$out"
-: >"$out/verdict.txt"
-work=$(mktemp -d)
-ended=false
-finish() {
-  [ "$ended" = true ] || echo "FAIL  the run ended before its last stage" | tee -a "$out/verdict.txt"
-  rm -rf "$work"
-}
-trap finish EXIT
-pass() { echo "PASS  $1" | tee -a "$out/verdict.txt"; }
+set +C
+type compgen >/dev/null 2>&1 || { echo "this bash has no compgen, which lists the environment to clear" >&2; exit 64; }
+while read -r name; do unset -f "$name"; done < <(compgen -A function)
+while read -r name; do
+  case $name in PATH | HOME | TMPDIR | GOPATH | GOCACHE | GOMODCACHE | GOTOOLCHAIN) ;; *) unset "$name" 2>/dev/null || export -n "${name?}" ;; esac
+done < <(compgen -e)
+export GOENV=off GOWORK=off
+refuse() { echo "$1" >&2; exit 64; }
+[ $# -eq 4 ] || refuse "usage: $0 <did:web:...> <release-manifest.json> <release-manifest.json.sig> <out dir>"
+[ "${BASH_VERSINFO[0]}" -ge 4 ] || refuse "bash 4 or later is needed, this is $BASH_VERSION"
+did=$1 out=$4
+[ -f cmd/imageverify/main.go ] || refuse "run it from the repository's root"
+for tool in curl git go jq openssl tar xxd; do command -v "$tool" >/dev/null || refuse "missing tool: $tool"; done
+case $(openssl version) in "OpenSSL "[3-9]*) ;; *) refuse "OpenSSL 3 or later is needed, this is $(openssl version)" ;; esac
+[[ $did =~ ^did:web:[a-z0-9.-]+(:[A-Za-z0-9_-][A-Za-z0-9._-]*)*$ ]] || refuse "not a did:web this script reads: $did"
+if ! commit=$(git rev-parse --verify HEAD) || ! changes=$(git status --porcelain --untracked-files=all); then refuse "git cannot say which commit this is"; fi
+[ -z "$changes" ] || refuse "the tree has changes: commit them, or run on a clean tree"
+case ${TMPDIR:-/} in /*) ;; *) refuse "TMPDIR is not an absolute path: $TMPDIR" ;; esac
+work=$(mktemp -d) || refuse "no temporary directory"
+trap 'rm -rf "$work"' EXIT
+src=$work/src
+mkdir "$src"
+git -c core.autocrlf=false -c core.attributesFile=/dev/null archive "$commit" | tar -x -C "$src" || refuse "the files of commit $commit could not be read"
+cmp -s "$0" "$src/docs/evidences/release-images-did-web-2026-12-17/verify.sh" || refuse "$0 is not the script of commit $commit"
+manifest=$work/manifest.json signature=$work/manifest.sig # read once: what is verified is what is used
+cp "$2" "$manifest" && cp "$3" "$signature" && [ -s "$manifest" ] && [ -s "$signature" ] || refuse "no manifest or no signature"
+mkdir "$out" || refuse "name an out dir that does not exist, in a directory that does"
+jq() { HOME=$work command jq "$@"; }
+publish() { cp "$1" "$out/.verdict.new" && mv "$out/.verdict.new" "$out/verdict.txt"; }
+echo "FAIL  the run did not reach its end" >"$work/first"
+publish "$work/first"
+pass() { echo "PASS  $1" | tee -a "$work/verdict"; }
 # What a message quotes may come from the network: printable characters only.
-stop() { printf 'FAIL  %s\n' "$1" | LC_ALL=C tr -cd '\n[:print:]' | tee -a "$out/verdict.txt"; ended=true; exit 1; }
+stop() { printf 'FAIL  %s\n' "$1" | LC_ALL=C tr -cd '\n[:print:]' | tee -a "$work/verdict"; publish "$work/verdict"; exit 1; }
 sha() { openssl dgst -sha256 -r "$1" | cut -d' ' -f1; }
 started=$(date -u +%FT%TZ)
 
@@ -86,7 +105,7 @@ while IFS=$'\t' read -r type controller kty crv x y; do
   cat "$work/$n.pub" >>"$out/resolved-key.pub"
   args+=(-key "$work/$n.pub")
 done <"$work/keys.tsv"
-go run ./cmd/didweb -did "$location" "${args[@]}" >"$work/again.json" 2>"$work/didweb.err" || stop "key: cmd/didweb does not take the key back: $(tail -1 "$work/didweb.err")"
+go run -C "$src" ./cmd/didweb -did "$location" "${args[@]}" >"$work/again.json" 2>"$work/didweb.err" || stop "key: cmd/didweb does not take the key back: $(tail -1 "$work/didweb.err")"
 cmp -s "$work/again.json" "$out/served.json" || stop "key: cmd/didweb writes another document for the key read"
 pass "key: $n EC P-256 assertion key read from the document; cmd/didweb writes the same document back, byte for byte"
 
@@ -100,10 +119,11 @@ done
 jq -e --arg did "$did" --arg sha "$(sha "$out/served.json")" \
   '.trustAnchor == $did and ([.assets[] | select(.name == "did.json") | .sha256] == [$sha])' "$manifest" >/dev/null \
   || stop "manifest: it names another trust anchor or another did.json"
-pass "manifest: the signature of $(jq -r .tag "$manifest") verifies under the resolved key, and the manifest names this DID and this document"
+tag=$(jq -er '.tag | strings | select(. != "")' "$manifest") || stop "manifest: it names no release"
+pass "manifest: the signature of $tag verifies under the resolved key, and the manifest names this DID and this document"
 
 # images
-jq -r '.images[] | .repository + "@" + .digest' "$manifest" >"$work/images"
+jq -r '.images[] | .repository + "@" + .digest' "$manifest" >"$work/images" || stop "images: the manifest's list could not be read"
 total=$(wc -l <"$work/images" | tr -d ' ')
 [ "$total" -gt 0 ] || stop "images: the manifest lists none"
 prefix=$(sed 's|/[^/]*$||' "$work/images" | sort -u)
@@ -111,32 +131,45 @@ prefix=$(sed 's|/[^/]*$||' "$work/images" | sort -u)
 while read -r image; do
   [[ $image =~ ^[a-z0-9.-]+(:[0-9]+)?(/[a-z0-9._-]+)+@sha256:[0-9a-f]{64}$ ]] || stop "images: not an image by digest: $image"
 done <"$work/images"
-go build -o "$work/imageverify" ./cmd/imageverify || stop "images: cmd/imageverify does not build"
+go build -C "$src" -o "$work/imageverify" ./cmd/imageverify || stop "images: cmd/imageverify does not build"
 # Fewer arguments than any system's limit; the list holds no space.
 mapfile -t images <"$work/images"
-"$work/imageverify" -key "$out/resolved-key.pub" -repository "$prefix" "${images[@]}" >"$out/images.txt" || true
-ok=$(grep -c '^verified  ' "$out/images.txt" || true)
-[ "$ok" = "$total" ] || stop "images: $ok of $total verify with the resolved key"
-pass "images: $ok of $total verify with the resolved key (signature, SBOM, mock attestation, linux/amd64)"
+# Its whole answer is compared, never counted line by line: a refusal may quote what the network said.
+sed 's/^/verified  /' "$work/images" >"$work/expected"
+"$work/imageverify" -key "$out/resolved-key.pub" -repository "$prefix" "${images[@]}" >"$out/images.txt" || stop "images: cmd/imageverify refuses some of the $total, see images.txt"
+cmp -s "$work/expected" "$out/images.txt" || stop "images: cmd/imageverify's answer is not 'verified' for each of the $total images and nothing else"
+pass "images: $total of $total verify with the resolved key (signature, SBOM, mock attestation, linux/amd64)"
 
 # control: one read of the registry per image, two keys on the bytes it gave
 registry=${prefix%%/*}
-fetch() { # <repository> <path> <accept> <file>: sets status; anonymous, HTTPS only, redirects too
-  local url="https://$registry/v2/$1/$2" challenge realm service scope
-  local get=(curl -q -sS -g -L --max-time 30 --proto '=https' --proto-redir '=https')
-  status=$("${get[@]}" ${token:+-H "Authorization: Bearer $token"} -H "Accept: $3" -D "$work/headers" -o "$4" -w '%{http_code}' "$url") \
+# A registry may send a blob's reader to its storage host, and no further than the one named here; the
+# token is asked of the registry itself, and no redirect of that request is followed.
+case $registry in ghcr.io) storage=pkg-containers.githubusercontent.com ;; *) storage="" ;; esac
+get() { curl -q -sS -g --max-time 30 --proto '=https' "$@"; }
+fetch() { # <repository> <path> <accept> <file>: sets status; anonymous, HTTPS only
+  local url="https://$registry/v2/$1/$2" challenge realm service scope to
+  status=$(get ${token:+-H "Authorization: Bearer $token"} -H "Accept: $3" -D "$work/headers" -o "$4" -w '%{http_code}' "$url") \
     || stop "control: $url did not answer"
-  [ "$status" = 401 ] && [ -z "$token" ] || return 0
-  challenge=$(tr -d '\r' <"$work/headers" | grep -i '^www-authenticate: bearer ' | tail -1) || stop "control: $registry asks for something else than a bearer token"
-  realm=$(sed -n 's/.*realm="\([^"]*\)".*/\1/p' <<<"$challenge")
-  service=$(sed -n 's/.*service="\([^"]*\)".*/\1/p' <<<"$challenge")
-  scope=$(sed -n 's/.*scope="\([^"]*\)".*/\1/p' <<<"$challenge")
-  # The registry wrote this URL: it must be one, and not an option of curl's.
-  [[ $realm =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]] || stop "control: $registry sends its readers to no HTTPS address for a token"
-  token=$("${get[@]}" -G --data-urlencode "service=$service" --data-urlencode "scope=$scope" "$realm" | jq -er '.token // .access_token') \
-    || stop "control: $registry gives no anonymous token for $1"
-  [ -n "$token" ] || stop "control: $registry gives an empty token for $1"
-  fetch "$@"
+  if [ "$status" = 401 ] && [ -z "$token" ]; then
+    challenge=$(tr -d '\r' <"$work/headers" | grep -i '^www-authenticate: bearer ' | tail -1) || stop "control: $registry asks for something else than a bearer token"
+    realm=$(sed -n 's/.*realm="\([^"]*\)".*/\1/p' <<<"$challenge")
+    service=$(sed -n 's/.*service="\([^"]*\)".*/\1/p' <<<"$challenge")
+    scope=$(sed -n 's/.*scope="\([^"]*\)".*/\1/p' <<<"$challenge")
+    on_host "$realm" "$registry" || stop "control: $registry names a token issuer that is not itself: $realm"
+    token=$(get -G --data-urlencode "service=$service" --data-urlencode "scope=$scope" "$realm" | jq -er '.token // .access_token') \
+      || stop "control: $registry gives no anonymous token for $1"
+    [[ $token =~ ^[A-Za-z0-9._~+/=-]+$ ]] || stop "control: what $registry gives for $1 is not a token"
+    fetch "$@"
+    return
+  fi
+  case $status in 301 | 302 | 303 | 307 | 308) ;; *) return 0 ;; esac
+  to=$(tr -d '\r' <"$work/headers" | sed -n 's/^[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *//p' | tail -1)
+  if [ -z "$storage" ] || ! on_host "$to" "$storage"; then stop "control: $registry redirects to another host than its storage: $to"; fi
+  status=$(get -H "Accept: $3" -o "$4" -w '%{http_code}' "$to") || stop "control: the storage of $registry did not answer"
+}
+on_host() { # <url> <host>: an HTTPS URL of exactly that host, without user or port
+  local rest=${1#https://}
+  [ "$rest" != "$1" ] && [ "${rest%%[/?#]*}" = "$2" ] && [[ $1 =~ ^[[:graph:]]+$ ]]
 }
 answer() { # <public key> <signature> <payload>: what openssl says, in lower case; nothing on an error
   { openssl dgst -sha256 -verify "$1" -signature "$2" "$3" 2>/dev/null || true; } | tr '[:upper:]' '[:lower:]'
@@ -183,14 +216,16 @@ for image in "${images[@]}"; do
 done
 [ "$(wc -l <"$out/signatures.jsonl" | tr -d ' ')" = "$total" ] || stop "control: signatures.jsonl does not hold every image"
 pass "control: $total of $total signatures, each read once, verify with the resolved key and are refused with a key made for the run"
+sed 's/.*/REFUSED   &: ADM-UNSIGNED: no valid signature by a trusted key for &/' "$work/images" >"$work/expected"
 "$work/imageverify" -key "$out/other-key.pub" -repository "$prefix" "${images[@]}" >"$out/control-other-key.txt" || true
-refused=$(grep -c '^REFUSED .*: ADM-UNSIGNED: ' "$out/control-other-key.txt" || true)
-[ "$refused" = "$total" ] || stop "control: cmd/imageverify refuses $refused of $total as unsigned with the other key"
-pass "control: cmd/imageverify, given that other key, refuses $refused of $total as ADM-UNSIGNED"
+cmp -s "$work/expected" "$out/control-other-key.txt" || stop "control: cmd/imageverify's answer with the other key is not ADM-UNSIGNED for each of the $total images and nothing else"
+pass "control: cmd/imageverify, given that other key, answers ADM-UNSIGNED for $total of $total"
 
-jq -n --arg did "$did" --arg url "$url" --arg tag "$(jq -r .tag "$manifest")" --arg manifest "$(sha "$manifest")" \
+jq -n --arg did "$did" --arg url "$url" --arg tag "$tag" --arg manifest "$(sha "$manifest")" \
   --arg commit "$commit" --arg started "$started" --arg finished "$(date -u +%FT%TZ)" \
-  --arg go "$(go env GOVERSION)" --arg openssl "$(openssl version | cut -d' ' -f1-2)" --argjson images "$total" \
+  --arg go "$(go version "$work/imageverify" | sed 's/.*: //')" --arg openssl "$(openssl version | cut -d' ' -f1-2)" --arg machine "$(uname -sm)" --argjson images "$total" \
   '{did: $did, url: $url, release: $tag, manifestSha256: $manifest, images: $images, commit: $commit,
-    startedAt: $started, finishedAt: $finished, go: $go, openssl: $openssl, registryCredentials: false}' >"$out/environment.json"
-ended=true
+    startedAt: $started, finishedAt: $finished, machine: $machine, go: $go, openssl: $openssl, registryCredentials: false}' >"$out/environment.json"
+publish "$work/verdict"
+exit 0
+}
