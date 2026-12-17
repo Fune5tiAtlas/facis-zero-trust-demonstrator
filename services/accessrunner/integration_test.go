@@ -517,14 +517,18 @@ func TestRunnerAgainstKindAndKeycloak(t *testing.T) {
 		if status, raw, _ := e.admin(http.MethodDelete, "/users/"+direct+"/role-mappings/clients/"+rm[0].ID, []any{roleRep}); status != http.StatusNoContent {
 			t.Fatalf("removing the fixture's manage-users: %d %s", status, raw)
 		}
-		_, roles, _ := e.admin(http.MethodGet, "/clients/"+rm[0].ID+"/roles", nil)
+		status, roles, _ := e.admin(http.MethodGet, "/clients/"+rm[0].ID+"/roles", nil)
 		var rmRoles []struct{ Name string }
-		_ = json.Unmarshal(roles, &rmRoles)
+		if status != http.StatusOK || json.Unmarshal(roles, &rmRoles) != nil || len(rmRoles) == 0 {
+			t.Fatalf("listing realm-management roles: %d", status)
+		}
 		holders := map[string]bool{}
 		for _, r := range rmRoles {
-			_, raw, _ := e.admin(http.MethodGet, "/clients/"+rm[0].ID+"/roles/"+r.Name+"/users", nil)
+			status, raw, _ := e.admin(http.MethodGet, "/clients/"+rm[0].ID+"/roles/"+r.Name+"/users?max=1000", nil)
 			var users []struct{ Username string }
-			_ = json.Unmarshal(raw, &users)
+			if status != http.StatusOK || json.Unmarshal(raw, &users) != nil {
+				t.Fatalf("holders of %s: %d", r.Name, status)
+			}
 			for _, u := range users {
 				holders[u.Username] = true
 			}

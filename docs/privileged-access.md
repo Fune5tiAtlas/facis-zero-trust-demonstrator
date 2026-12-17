@@ -95,7 +95,8 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
      creates a bootstrap administrator from its environment only into an empty master realm, and a
      restart with the same environment does not bring it back;
   2. deletes the ClusterRoleBinding `kubeadm:cluster-admins`, which gives the kubeadm/kind
-     administrator kubeconfig its rights. That kubeconfig is then refused.
+     administrator kubeconfig its rights. That kubeconfig is then refused. If this step fails after
+     the first succeeded, rerun with `KEYCLOAK_CLOSED=1`.
 - **What remains.** The only remaining `cluster-admin` binding is Kubernetes' built-in one for the group
   `system:masters`. Its credential is the control plane's `super-admin.conf`, on the node's disk.
   It is the infrastructure root of trust, not a standing entitlement of a person, and anyone who can
@@ -116,14 +117,20 @@ session is a grant of the role `cluster-admin`, approved by someone else, valid 
 
 ## What it does not cover
 
-- what a cluster administrator does with the credential during the grant. For example, a binding they
-  create for another identity stays after the grant ends. The grant bounds the credential, not its
-  effects. Those actions are recorded in the API server's audit, not reverted;
+- what a cluster administrator does with the credential during the grant. `cluster-admin` is
+  equivalent to the nodes: within the grant its holder can bind another identity, mint tokens or
+  certificates, or mount a node's files, and Kubernetes RBAC (allow-only) and admission (writes only)
+  cannot fence all of that. The grant bounds the credential, not its effects. Those actions are
+  recorded in the API server's audit, not reverted;
 - the runner itself: its ServiceAccount holds `bind` on `cluster-admin` without a grant, and a reader of
   either copy of its Keycloak client secret holds its user-management rights. After the closing,
   reading either takes a `cluster-admin` grant;
-- a stopped runner: no sweep runs, so a grant shorter than 10 minutes keeps its token until the token
-  expires;
+- the precision of the end: with the runner up, the credential loses its rights within one sweep
+  (5 s) and is rejected once the API server's token cache drops it (seconds; about 10 s observed). With
+  the runner stopped, no sweep runs: a grant shorter than 10 minutes keeps its token until the token
+  expires, and a revoked grant keeps it until its end or the token's expiry;
+- the Keycloak recovery administrator (re-import): it lasts until the closing runs again, which the
+  procedure does but nothing enforces;
 
 These keep privileges outside the runner, and are not time-bound by it:
 

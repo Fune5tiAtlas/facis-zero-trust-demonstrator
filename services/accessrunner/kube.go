@@ -143,6 +143,7 @@ func (k *Kube) create(ctx context.Context, path string, obj any) ([]byte, error)
 type object struct {
 	Metadata struct {
 		Name        string            `json:"name"`
+		UID         string            `json:"uid"`
 		Labels      map[string]string `json:"labels"`
 		Annotations map[string]string `json:"annotations"`
 	} `json:"metadata"`
@@ -231,12 +232,15 @@ func (k *Kube) Sweep(ctx context.Context, now time.Time) ([]string, error) {
 			if scanErr == nil && revErr == nil && !revoked && now.Unix() < notAfter && o.owned(id, notAfter) {
 				continue
 			}
-			// Only the runner's own names: a labelled object of another name is left, and reported.
+			// Only the runner's own names: a labelled object of another name is left, and reported. A
+			// labelled ztd-admin- object whose state does not hold is deleted: the sweep fails closed.
 			if !strings.HasPrefix(o.Metadata.Name, "ztd-admin-") {
 				fail(fmt.Errorf("sweep: labelled object %s is not the runner's", o.Metadata.Name))
 				continue
 			}
-			if status, _, err := k.do(ctx, http.MethodDelete, path+"/"+o.Metadata.Name, "", nil); err != nil || (status != http.StatusOK && status != http.StatusNotFound) {
+			// Only the object listed: a replacement made since has another uid and is left (409).
+			precondition, _ := json.Marshal(map[string]any{"preconditions": map[string]string{"uid": o.Metadata.UID}})
+			if status, _, err := k.do(ctx, http.MethodDelete, path+"/"+o.Metadata.Name, "application/json", precondition); err != nil || (status != http.StatusOK && status != http.StatusNotFound) {
 				fail(fmt.Errorf("sweep delete: status %d", status))
 				continue
 			}

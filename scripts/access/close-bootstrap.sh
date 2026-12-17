@@ -9,15 +9,18 @@
 # From then on cluster administration is a cluster-admin-credential grant of the runner, user
 # administration a user-admin grant, and anything else needs the break-glass path of the same doc.
 # Env: KUBECONFIG (the bootstrap administrator's), KEYCLOAK_URL, KEYCLOAK_USER, KEYCLOAK_PASSWORD,
-# optional KEYCLOAK_CA and RUNNER_NAMESPACE (ztd-access). Prints no credential.
+# optional KEYCLOAK_CA, RUNNER_NAMESPACE (ztd-access) and KEYCLOAK_CLOSED. Prints no credential.
 set -euo pipefail
-: "${KUBECONFIG:?}" "${KEYCLOAK_URL:?}" "${KEYCLOAK_USER:?}" "${KEYCLOAK_PASSWORD:?}"
+: "${KUBECONFIG:?}"
 curl_kc() { curl -sS --fail ${KEYCLOAK_CA:+--cacert "$KEYCLOAK_CA"} "$@"; }
 
 # The runner must be able to issue cluster-admin before the standing binding goes.
 kubectl auth can-i bind clusterroles/cluster-admin --as "system:serviceaccount:${RUNNER_NAMESPACE:-ztd-access}:ztd-access-runner" >/dev/null \
   || { echo "the access runner cannot issue cluster-admin grants: refusing to close" >&2; exit 1; }
 
+# KEYCLOAK_CLOSED=1 skips the Keycloak step on a rerun after it succeeded and the Kubernetes step failed.
+if [ -z "${KEYCLOAK_CLOSED:-}" ]; then
+: "${KEYCLOAK_URL:?}" "${KEYCLOAK_USER:?}" "${KEYCLOAK_PASSWORD:?}"
 token=$(curl_kc --data-urlencode grant_type=password --data-urlencode client_id=admin-cli --data-urlencode "username=$KEYCLOAK_USER" \
   --data-urlencode "password=$KEYCLOAK_PASSWORD" "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" \
   | python3 -c 'import sys, json; print(json.load(sys.stdin)["access_token"])')
@@ -29,6 +32,7 @@ for cred in $(curl_kc "${auth[@]}" "$KEYCLOAK_URL/admin/realms/master/users/$id/
 done
 curl_kc -X PUT "${auth[@]}" -H 'Content-Type: application/json' -d '{"enabled":false}' "$KEYCLOAK_URL/admin/realms/master/users/$id" >/dev/null
 echo "keycloak: bootstrap administrator $KEYCLOAK_USER disabled, credentials removed"
+fi
 
 kubectl delete clusterrolebinding kubeadm:cluster-admins >/dev/null
 echo "kubernetes: clusterrolebinding kubeadm:cluster-admins deleted"
