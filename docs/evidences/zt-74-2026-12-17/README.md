@@ -168,12 +168,13 @@ read from its pod's emptyDir. It names the entry file by inode 693925, which mat
 Each of the run's seven events has exactly one receipt there, naming the same run, seq, source and
 correlation ID as the producer. No receipt names a seq the Participant did not write. The forwarder
 writes such a receipt only after the bridge took the whole request. The log's counters show
-`rejected: 0`. The forwarder's 1703 `namespace_mismatch` refusals have one source: receipts written
-in the first, flat format by two earlier forwarder pods of this branch, which are still in the
-entry's file. That includes five receipts for this run, logged before the bridge upgrade completed at
+`rejected: 0`. The forwarder's 1703 `namespace_mismatch` refusals come from receipts written in the
+first, flat format by two earlier forwarder pods of this branch, which are still in the entry's file.
+This attribution was measured in the private entry file and cannot be read from this record: the
+refusal lines name no pod. That includes five receipts for this run, logged before the bridge upgrade completed at
 16:26:57. Their top-level `run_id` and `seq` made the collector mark them as events, and the
-forwarder refused them because they come from `ztd-observability`. The current pod's 914 receipts,
-in the nested format, are not marked.
+forwarder refused them because they come from `ztd-observability`. In that file, none of the current
+pod's receipts (nested format; 914 when measured, 915 in its log, which was read later) are marked.
 
 ### Only one writer
 

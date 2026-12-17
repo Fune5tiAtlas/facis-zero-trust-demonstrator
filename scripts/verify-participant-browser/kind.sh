@@ -459,7 +459,7 @@ PARTICIPANT_RUN=$participant_run GUARD_RUN=$guard_run SERVED_ID=$served_id REFUS
 step "Records: producer lines, the entry's file, the forwarder, the bridge as the ORCE reads it"
 for p in participant guard policy-evaluator protected-resource; do lines $p; done > "$EVID/producer.jsonl"
 k -n $obs exec entry-reader -- cat /var/lib/ztd-logs/zone-b.jsonl > "$PRIVATE/zone-b.jsonl"
-k -n $obs logs deploy/ztd-feed-bridge -c forwarder > "$EVID/forwarder.log" 2>&1 || true
+k -n $obs logs deploy/ztd-feed-bridge -c forwarder > "$EVID/forwarder.log" || die "reading the forwarder's log"
 # The ORCE pod reads the bridge with the same base URL and CA as its flow.
 k -n $app exec deploy/orce -- node -e '
   const https=require("https"),fs=require("fs"),ca=fs.readFileSync(process.env.FACIS_IF01_CA_FILE,"utf8");

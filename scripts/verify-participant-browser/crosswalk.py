@@ -117,13 +117,14 @@ check(code == 503 and body.get("correlationId") == refused and body.get("outcome
       f"refused request {refused}: 503 unavailable, no data")
 
 # The trusted channel: receiver-side counters that grew during this run, by peer identity.
+def principal(sa): return "spiffe://cluster.local/ns/ztd-m3/sa/" + sa
 def delta(src, dst, code):
     def total(f):
-        return sum(h["requests"] for h in jsonl(path(f)) if h.get("source", "").endswith("/sa/" + src)
-                   and h.get("destination", "").endswith("/sa/" + dst) and h.get("security") == "mutual_tls" and h.get("response_code") == code)
+        return sum(h["requests"] for h in jsonl(path(f)) if h.get("source") == principal(src)
+                   and h.get("destination") == principal(dst) and h.get("security") == "mutual_tls" and h.get("response_code") == code)
     return total("hops-after.jsonl") - total("hops-before.jsonl")
 d = {(dst, c): delta("ztd-participant", dst, c) for dst in ("ztd-connector", "ztd-guard") for c in ("200", "503")}
-scraped = all(any(h.get("destination", "").endswith("/sa/" + dst) for h in jsonl(path(f)))
+scraped = all(any(h.get("destination") == principal(dst) for h in jsonl(path(f)))
               for f in ("hops-before.jsonl", "hops-after.jsonl") for dst in ("ztd-connector", "ztd-guard"))
 check(scraped and d[("ztd-connector", "200")] >= 1 and d[("ztd-guard", "200")] == 1 and d[("ztd-guard", "503")] == 1,
       f"during this run the Connector and the guard served the Participant's identity over mutual_tls: connector 200 x{d[('ztd-connector', '200')]}, guard 200 x{d[('ztd-guard', '200')]}, guard 503 x{d[('ztd-guard', '503')]}")
