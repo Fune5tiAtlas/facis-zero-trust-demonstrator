@@ -6,13 +6,17 @@
 #   - TRAIN lost between the two questions: nothing on the cluster is written, no release, no pod;
 #   - the gateway's release failing after the attester's turn: the three objects of the material and the
 #     two releases are what they were, and the run says so;
+#   - the gateway's step failing once the gateway is deployed (what it deployed could not be read): the
+#     attester stays on the material of the version now in service, and the run says so;
+#   - the run interrupted in the gateway's step: the attester goes back all the same;
 #   - the same without an attester before: nothing to put back, and said;
+#   - an attester whose last release failed: the run stops before anything is written;
 #   - every step going well: the order (TRAIN, dry-run, material, server, attester, gateway), each once;
 #   - a record that publishes under another identity than the gateway's certificate, and a certificate that
 #     cannot be read: refused before TRAIN is asked, nothing written;
 #   - a cluster that does not answer for the attester's state: the run stops and writes nothing;
 #   - the attester alone, with a gateway in service: material of that gateway's configuration goes in, of
-#     another one it is refused and nothing is written.
+#     another one it is refused and nothing is written, also where the zone file itself installs no gateway.
 #
 # No cluster: a stub kubectl keeps Secrets and ConfigMaps as files (what runs client-side goes to the real
 # one), a stub helm keeps revisions and renders with the real one, and scripts/train-publish/fake_tspa.py
@@ -84,7 +88,7 @@ args=("$@")
 [ "${1:-}" != --kube-context ] || shift 2
 revision() { cat "$STATE/release-$1" 2>/dev/null || echo 0; }
 case ${1:-} in
-  list) for f in "$STATE"/release-*; do [ -e "$f" ] && jq -cn --arg n "${f##*/release-}" --arg r "$(cat "$f")" '{name: $n, revision: $r, status: "deployed"}'; done | jq -s . ;;
+  list) for f in "$STATE"/release-*; do [ -e "$f" ] && n=${f##*/release-} && jq -cn --arg n "$n" --arg r "$(cat "$f")" --arg s "$(cat "$STATE/status-$n" 2>/dev/null || echo deployed)" '{name: $n, revision: $r, status: $s}'; done | jq -s . ;;
   show) # the second question to TRAIN is the second run of scripts/lifecycle.sh over the gateway's chart
     if [[ "$3" == *atls-gateway ]]; then
       echo "ask" >>"$STATE/asks"
@@ -98,15 +102,24 @@ case ${1:-} in
   upgrade)
     if [[ " $* " == *" --dry-run=server "* ]]; then echo "dry-run $2" >>"$STATE/order"; exit 0; fi
     echo "upgrade $2" >>"$STATE/writes"
+    if [ "$2" = "${STUB_INTERRUPT:-}" ]; then
+      # A run interrupted: the installer gets the signal while helm waits, and helm rolls back.
+      kill -TERM "$(cat "$STATE/installer")"; echo $(($(revision "$2") + 2)) >"$STATE/release-$2"; echo "Error: interrupted"; exit 1
+    fi
     if [ "$2" = "${STUB_FAIL:-}" ]; then echo $(($(revision "$2") + 2)) >"$STATE/release-$2"; echo "Error: context deadline exceeded"; exit 1; fi
-    echo $(($(revision "$2") + 1)) >"$STATE/release-$2" ;;
+    echo $(($(revision "$2") + 1)) >"$STATE/release-$2"
+    if [ "$2" = ztd-atls-gateway ]; then
+      "$KUBECTL" create configmap ztd-atls-gateway-attestation --from-file=zone.json="$NEW_ZONE" --dry-run=client -o json >"$STATE/configmap-ztd-atls-gateway-attestation"
+    fi ;;
   rollback) echo "rollback $2 $3" >>"$STATE/writes"; echo $(($(revision "$2") + 1)) >"$STATE/release-$2" ;;
   status) jq -n --argjson r "$(revision "$2")" '{version: $r}' ;;
-  get) printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: stub\n' ;;
+  get) [ -z "${STUB_UNREAD:-}" ] || [ "$3" != "$STUB_UNREAD" ] || { echo "Error: i/o timeout" >&2; exit 1; }
+    printf -- '---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: stub\n' ;;
   *) exit 1 ;;
 esac
 SH
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
+export KUBECTL=$real_kubectl NEW_ZONE=$root/deployment/attestation/zone-b.json
 
 # Zone B's file with the gateway, of the image and the configuration its committed record measures.
 record=$root/deployment/train/measurements/trust.facis.cloud/zone-b/atls-gateway.json
@@ -170,9 +183,9 @@ run() {
   local releases=(ztd-estserver ztd-cmcd ztd-atls-gateway)
   [ $# = 0 ] || releases=("$@")
   rc=0
-  PATH="$work/bin:$PATH" ZONE_VALUES="$work/zone.yaml" KUBE_CONTEXT=stub INSTALL_ZONE_CACHE="$work/cache" STEP_TIMEOUT=1m \
+  PATH="$work/bin:$PATH" ZONE_VALUES="${ZONE:-$work/zone.yaml}" KUBE_CONTEXT=stub INSTALL_ZONE_CACHE="$work/cache" STEP_TIMEOUT=1m \
     ATTESTATION_MATERIAL="$work/material" ATTESTATION_CA="$work/est.crt" ATTESTATION_PROVISION="$work/verifier" LIFECYCLE_VERIFY_RECORD="${RECORD:-$record}" \
-    "$root/scripts/install-zone/install.sh" install "${releases[@]}" >"$work/out" 2>&1 || rc=$?
+    bash -c 'echo $$ >"$STATE/installer"; exec "$0" install "$@"' "$root/scripts/install-zone/install.sh" "${releases[@]}" >"$work/out" 2>&1 || rc=$?
   data after
 }
 untouched() { [ ! -e "$STATE/writes" ] || { cat "$STATE/writes"; return 1; }; cmp "$STATE/before" "$STATE/after"; }
@@ -201,6 +214,24 @@ check "both releases went back to their revision, and both start new pods, the s
   test "$(sed -n '/^upgrade ztd-atls-gateway/,$p' "$STATE/writes" | grep -v '^apply\|^upgrade' | tr '\n' ' ')" = "rollback ztd-estserver 2 restart rollback ztd-cmcd 3 restart "
 check "and the run says so" grep -q "the attester is back: $mgmt/$secret" "$work/out"
 
+jq '.validity_days += 1' "$root/deployment/attestation/zone-b.json" >"$work/older.json"
+serving() { object configmap ztd-atls-gateway-attestation --from-file=zone.json="$1" >"$STATE/configmap-ztd-atls-gateway-attestation"; }
+train; zone late; serving "$work/older.json"
+STUB_UNREAD=ztd-atls-gateway run
+check "the gateway deployed, and the step failing after it: the run fails" bash -c "[ $rc != 0 ] && grep -q 'FAILED: release ztd-atls-gateway' '$work/out'"
+check "the attester stays on the material of the version now in service, and the run says so" \
+  bash -c "! cmp -s '$STATE/before' '$STATE/after' && ! grep -q '^rollback\|^restart' '$STATE/writes' && grep -q 'the attester stays on it' '$work/out'"
+
+train; zone interrupted; serving "$work/older.json"
+STUB_INTERRUPT=ztd-atls-gateway run
+check "interrupted in the gateway's step: the run fails and what the attester reads is what it read before" bash -c "[ $rc != 0 ] && grep -q 'interrupted in the gateway' '$work/out' && cmp '$STATE/before' '$STATE/after'"
+check "and the run says the attester is back" grep -q "the attester is back: $mgmt/$secret" "$work/out"
+
+train; zone unsettled; echo failed >"$STATE/status-ztd-cmcd"
+run
+check "an attester whose last release failed: refused with its state, before TRAIN is asked, nothing written" \
+  bash -c "[ $rc != 0 ] && grep -q 'release ztd-cmcd is failed, not deployed' '$work/out' && [ ! -e '$STATE/asks' ] && [ ! -e '$STATE/writes' ]"
+
 train; zone first without-attester
 STUB_FAIL=ztd-atls-gateway run
 check "without an attester before: the run fails and says there is nothing to put back" bash -c "[ $rc != 0 ] && grep -q 'had no attester in service before this run' '$work/out'"
@@ -219,11 +250,14 @@ train; zone broken
 STUB_BROKEN=$metadata run
 check "a cluster that does not answer for the attester's state: the run stops, nothing written" bash -c "[ $rc != 0 ] && grep -q 'could not be read from $mgmt: Unable to connect' '$work/out' && [ ! -e '$STATE/writes' ]"
 
-serving() { object configmap ztd-atls-gateway-attestation --from-file=zone.json="$1" >"$STATE/configmap-ztd-atls-gateway-attestation"; }
-zone alone; jq '.validity_days += 1' "$root/deployment/attestation/zone-b.json" >"$work/older.json"; serving "$work/older.json"
+zone alone; serving "$work/older.json"
 run ztd-estserver ztd-cmcd
 check "the attester alone, with material of another configuration than the gateway in service: refused, nothing written" \
   bash -c "[ $rc != 0 ] && grep -q 'of another configuration than the attested gateway in service.*nothing was written' '$work/out' && [ ! -e '$STATE/writes' ]"
+python3 -c 'import sys, yaml; z = yaml.safe_load(open(sys.argv[1])); z["atlsGateway"]["install"] = False; yaml.safe_dump(z, open(sys.argv[2], "w"), sort_keys=False)' "$work/zone.yaml" "$work/no-gateway.yaml"
+ZONE=$work/no-gateway.yaml run ztd-estserver ztd-cmcd
+check "the same with a zone file that installs no gateway: refused too, nothing written" \
+  bash -c "[ $rc != 0 ] && grep -q 'of another configuration than the attested gateway in service' '$work/out' && [ ! -e '$STATE/writes' ]"
 run
 check "the same material with the gateway goes in" test "$rc:$(grep -c '^upgrade' "$STATE/writes")" = 0:3
 zone renewed; serving "$root/deployment/attestation/zone-b.json"

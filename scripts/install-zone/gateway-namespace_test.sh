@@ -71,6 +71,7 @@ case "${args[0]:-} ${args[1]:-}" in
     echo "Error from server (NotFound): namespaces \"${args[2]:-}\" not found" >&2; exit 1 ;;
   "get crd") exit 0 ;;
   "create namespace") echo "namespace/${args[2]:-} created"; exit 0 ;;
+  "get configmap") [ "${args[2]:-}" != ztd-atls-gateway-attestation ] || { echo "Error from server (NotFound): configmaps \"${args[2]}\" not found" >&2; exit 1; } ;;
   "get secret") [ "${args[2]:-}" != "$STUB_GATEWAY_SECRET" ] || { base64 <"$STUB_GATEWAY_CERT"; exit 0; } ;;
 esac
 echo "kubectl stub: refused" >>"$STUB_LOG"
@@ -79,7 +80,7 @@ SH
 cat >"$work/bin/helm" <<SH
 #!/usr/bin/env bash
 echo "helm \$*" >>"\$STUB_LOG"
-[ "\${1:-} \${2:-}" = "list -n" ] && { echo '[]'; exit 0; }
+[ "\${1:-} \${2:-}" = "list -n" ] || [ "\${1:-} \${3:-}" = "--kube-context list" ] && { echo '[]'; exit 0; }
 if [ "\${1:-} \${2:-}" = "template ztd" ] && [ -n "\${STUB_EXTRA_NS:-}" ]; then
   "$real_helm" "\$@" || exit
   printf -- '---\\napiVersion: v1\\nkind: ConfigMap\\nmetadata:\\n  name: extra\\n  namespace: "%s"\\n' "\$STUB_EXTRA_NS"
@@ -175,7 +176,7 @@ for case in "same:another image's record:not of the image this release runs.*not
   what="install ztd-estserver ztd-cmcd ztd-atls-gateway with new material and $what: stops before the material is written"
   ATTESTATION_MATERIAL=$work/material-$m ATTESTATION_CA=$work/ca.pem ATTESTATION_PROVISION=$work/verifier RECORD=$record_b \
     run "material-$m" "$work/zone-b-gateway.yaml" "ztd-m3-b ztd-mgmt" "" ztd-estserver ztd-cmcd ztd-atls-gateway
-  after=$(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/material-$m.calls" | grep -v " get secret $STUB_GATEWAY_SECRET " | head -1 || true)
+  after=$(grep -E '^helm (upgrade|install)| (create|apply|delete|patch|annotate|label|get secret|get configmap) ' "$work/material-$m.calls" | grep -v " get secret $STUB_GATEWAY_SECRET \| get configmap ztd-atls-gateway-attestation " | head -1 || true)
   if ! grep -q "$reason" "$work/material-$m.out"; then miss "$what" "no refusal of the record" "material-$m"
   elif [ -n "$after" ]; then miss "$what" "the run went on: $after" "material-$m"
   else pass "$what"; fi

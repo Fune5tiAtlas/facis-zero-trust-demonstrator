@@ -275,21 +275,22 @@ func TestRunRefusesAConfigurationItCannotHonour(t *testing.T) {
 		cfg  map[string]any
 		want string
 	}{
-		"missing file":           {args: []string{"--config", filepath.Join(dir, "absent.json")}, want: "no such file"},
-		"positional argument":    {args: []string{"--config", configFile(t, dir, "pos", good), "extra"}, want: "positional"},
-		"unknown field":          {cfg: with(map[string]any{"plainTLS": true}), want: "unknown field"},
-		"unknown role":           {cfg: with(map[string]any{"role": "relay"}), want: "ingress or egress"},
-		"certificate missing":    {cfg: with(map[string]any{"certificate": filepath.Join(dir, "none.pem")}), want: "gateway certificate"},
-		"attestation incomplete": {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json"}}), want: "metadataCA"},
-		"attestation negative":   {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json", "metadataCA": []string{m.ca}, "timeoutSeconds": -1}}), want: "negative"},
-		"health without port":    {cfg: with(map[string]any{"health": "0.0.0.0"}), want: "health"},
-		"train without resolver": {cfg: with(map[string]any{"train": map[string]any{}}), want: "train.tcr"},
-		"train resolver path":    {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080/tcr/v1/resolve"}}), want: "origin only"},
-		"train resolver address": {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://127.0.0.1:8080"}}), want: "not by address"},
-		"train negative window":  {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "ttlSeconds": -1}}), want: "ttlSeconds"},
-		"train long resolution":  {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "resolveTimeoutSeconds": 10}}), want: "below the handshake"},
-		"train ca with http":     {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "ca": m.ca}}), want: "https origin"},
-		"train ca missing":       {cfg: with(map[string]any{"train": map[string]any{"tcr": "https://tcr.test:8443", "ca": filepath.Join(dir, "none.pem")}}), want: "train.ca"},
+		"missing file":                    {args: []string{"--config", filepath.Join(dir, "absent.json")}, want: "no such file"},
+		"positional argument":             {args: []string{"--config", configFile(t, dir, "pos", good), "extra"}, want: "positional"},
+		"unknown field":                   {cfg: with(map[string]any{"plainTLS": true}), want: "unknown field"},
+		"unknown role":                    {cfg: with(map[string]any{"role": "relay"}), want: "ingress or egress"},
+		"certificate missing":             {cfg: with(map[string]any{"certificate": filepath.Join(dir, "none.pem")}), want: "gateway certificate"},
+		"attestation incomplete":          {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json"}}), want: "metadataCA"},
+		"attestation negative":            {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json", "metadataCA": []string{m.ca}, "timeoutSeconds": -1}}), want: "negative"},
+		"health without port":             {cfg: with(map[string]any{"health": "0.0.0.0"}), want: "health"},
+		"train without the startup check": {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080"}}), want: "train needs the attestation block"},
+		"train without resolver":          {cfg: with(map[string]any{"train": map[string]any{}}), want: "train.tcr"},
+		"train resolver path":             {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080/tcr/v1/resolve"}}), want: "origin only"},
+		"train resolver address":          {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://127.0.0.1:8080"}}), want: "not by address"},
+		"train negative window":           {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "ttlSeconds": -1}}), want: "ttlSeconds"},
+		"train long resolution":           {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "resolveTimeoutSeconds": 10}}), want: "below the handshake"},
+		"train ca with http":              {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080", "ca": m.ca}}), want: "https origin"},
+		"train ca missing":                {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json", "metadataCA": []string{m.ca}}, "train": map[string]any{"tcr": "https://tcr.test:8443", "ca": filepath.Join(dir, "none.pem")}}), want: "train.ca"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -573,16 +574,27 @@ func TestRunRecordsRefusalsOfUnattestedPeers(t *testing.T) {
 // With the train block, the ingress asks TRAIN about the attested peer after the channel's verdict
 // and records a refusal with its reason code, its cause and the peer. The test zones' evidence
 // carries no container measurement, so the peer is refused as a mismatch before the resolver is
-// consulted: the resolver sees no request, and no call makes it through the pair.
+// consulted: the resolver is asked for the ingress's own measurement, at its start, and never for the
+// peer's, and no call makes it through the pair.
 func TestRunRecordsTrainRefusalWithItsCode(t *testing.T) {
 	pki := atlstest.NewPKI(t)
 	a, b := atlstest.NewZone(t, pki, "a"), atlstest.NewZone(t, pki, "b")
 	dir := t.TempDir()
 	ma, mb := materialOf(t, dir, a, b), materialOf(t, dir, b, a)
 	var resolverCalls, upstreamCalls atomic.Int64
+	checkEvidence = func(context.Context, string, []*x509.Certificate, *provision.Zone) (*provision.Evidence, error) {
+		return &provision.Evidence{Verified: map[string][]byte{"atls-gateway": bytes.Repeat([]byte{0xab}, 32)}}, nil
+	}
+	t.Cleanup(func() { checkEvidence = provision.Check })
 	resolver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resolverCalls.Add(1)
-		w.WriteHeader(http.StatusInternalServerError)
+		var q struct {
+			Issuer string `json:"issuer"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&q)
+		if q.Issuer != mb.identity {
+			resolverCalls.Add(1)
+		}
+		writeResolution(w, q.Issuer, mb.identity, strings.Repeat("ab", 32))
 	}))
 	defer resolver.Close()
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -598,7 +610,8 @@ func TestRunRecordsTrainRefusalWithItsCode(t *testing.T) {
 	ingress := configFile(t, dir, "train-ingress", map[string]any{
 		"role": "ingress", "listen": ingressAddr, "target": strings.TrimPrefix(upstream.URL, "http://"),
 		"certificate": mb.cert, "key": mb.key, "ca": mb.ca, "cmcd": mb.cmcd, "peerIdentity": ma.identity,
-		"train": map[string]any{"tcr": "http://localhost:" + resolverPort, "ttlSeconds": 5, "resolveTimeoutSeconds": 2},
+		"attestation": map[string]any{"zone": filepath.Join("..", "..", "deployment", "attestation", "zone-b.json"), "metadataCA": []string{mb.ca}},
+		"train":       map[string]any{"tcr": "http://localhost:" + resolverPort, "ttlSeconds": 5, "resolveTimeoutSeconds": 2},
 	})
 	egress := configFile(t, dir, "train-egress", map[string]any{
 		"role": "egress", "listen": egressAddr, "target": ingressAddr,

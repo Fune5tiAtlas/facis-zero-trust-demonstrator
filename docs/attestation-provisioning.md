@@ -260,7 +260,9 @@ in both cases nothing is written. The paths are taken from the directory the ins
 from, and what is verified is what is delivered, byte for byte
 (`scripts/install-zone/attestation-material_test.sh`).
 
-`install` runs the step before the enrolment server's release when `ATTESTATION_MATERIAL` is set, and
+`install` runs the step before the enrolment server's release when `ATTESTATION_MATERIAL` is set (in a run that
+also installs the attested gateway, the step and the two releases go in from inside the gateway's own step,
+[TRAIN publication](train-publish.md#the-attester-goes-in-with-the-gateway-not-before-it)), and
 gives the server's and the attester's pods the material's digest as an annotation, so new material
 starts new pods and the same material does not; it refuses to install one of the two releases with
 new material without the other, which would leave one of them on the old. `cmcd` reads the signed metadata once, at start, and the measurement log on
@@ -294,7 +296,10 @@ record` writes for the zone, and `LIFECYCLE_PUBLISH_RECORD` in its place has the
 
 Zones A and B's committed zone files do not install the gateway (`atlsGateway.install: false`): there
 the command names `ztd-estserver ztd-cmcd` only ([OSC, B → A on the zones](environments/osc.md#b-a-on-the-zones),
-"S0's command").
+"S0's command"). That command is for a zone without a gateway in service, or for newer material of the
+configuration its gateway was deployed with: the installer reads that configuration from the zone, whatever the
+zone file says, and refuses material of another one. Material of a new configuration goes in with the gateway:
+the command above, with the install-time values that turn the gateway on (`ZONE_VALUES_EXTRA`).
 
 Verifying needs Go, with which the installer builds `attestation-provision` from the repository, or
 `ATTESTATION_PROVISION` naming one already built.

@@ -107,10 +107,16 @@ deploys the enrolment server and the attester from inside the gateway's own step
 3. only then the material is written and the server and the attester are deployed;
 4. Helm rolls the gateway out.
 
-TRAIN failing the first or the second question leaves the zone as it was: nothing has been written, and the
-gateway in service goes on presenting its own version's measurement. A failure later, the new gateway not
+TRAIN failing the first or the second question leaves the gateway and its attester as they were: neither has
+been written, and the gateway in service goes on presenting its own version's measurement. (Failing the second,
+the other releases the same run installs before the gateway are in, and with `LIFECYCLE_PUBLISH_RECORD` the
+list holds the new measurement beside the old one.) A failure later, the new gateway not
 becoming ready for instance, is undone: Helm puts the gateway back, and the installer puts back the three
-objects of the material and the two releases of the attester, which start new pods. Between steps 3 and 4,
+objects of the material and the two releases of the attester, which start new pods; interrupting the run there
+(Ctrl-C) does the same. A step can also fail with the new gateway already in service, the old measurement not
+proven pruned from TRAIN for instance: the installer asks the zone which version is in service, and then
+leaves the attester on that version's material. Where the attester has a release that is not `deployed`, so that
+there would be nothing to go back to, the run is refused before anything is written. Between steps 3 and 4,
 and until it is undone, the gateway in service presents the new measurement, which is in TRAIN by then
 beside its own; a peer whose cached answer is older than the publication refuses it for up to 300 s, as it
 does any new version ([TRAIN resolution](train-resolve.md)). The installer says which of the two happened,
@@ -123,7 +129,9 @@ material's.
 The gate is in the deployment, and a pod can be started without it. So the gateway asks too: with the TRAIN
 check on (`train.enabled`), each role, at every start, looks up its own measurement, the one its startup check
 has just verified, under the identity of its own certificate, through the zone's resolver and with the same
-rules it applies to a peer (`internal/connectorgateway`, `CheckOwn`). While TRAIN does not hold it there, or gives
+rules it applies to a peer (`internal/connectorgateway`, `CheckOwn`; a certificate with a URI is looked up in the
+list of that URI's own trust domain, since `train.pointers` is for peers without one). The check needs the startup check's
+evidence, so a configuration with `train` and no `attestation` is refused. While TRAIN does not hold it there, or gives
 no answer within `attestation.timeoutSeconds`, the role records `refused` with `own_measurement_refused` and the
 reason code, exits and serves nothing. That holds for a release made with Helm directly, for a chart without
 the annotation, for a measurement published under another identity or in another list than the one the zone's

@@ -25,6 +25,11 @@ in_train() {
     [(.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [])[]
      | select(tojson | contains($name)) | .. | objects | select(.Type? == "TEEM-sha256") | .Value] | sort'
 }
+# entry: the gateway's entry in the list, whatever it is under: its identity and its measurements.
+entry() {
+  curl -sS --max-time 10 "$(list_url)" | jq -c '[(.TrustServiceStatusList.TrustServiceProviderList.TrustServiceProvider // [])[] | select(.TSPTradeName == "zone-a-atls-gateway")
+    | {uuid: .UUID, identity: ([.. | objects | .ServiceTypeIdentifier? // empty][0]), values: [.. | objects | select(.Type? == "TEEM-sha256") | .Value]}][0]'
+}
 # stale_reads true|false: from now on every read of the list answers with the list as it is now,
 # whatever is written after; false ends it.
 stale_reads() {
@@ -115,6 +120,8 @@ writer() {
 # gives, into before_* and after_*.
 state_before() { before_revision=$(revision) before_pods=$(gateway_pods) before_attester=$(attester_pods) before_material=$(material) before_presented=$(presented); }
 state_after() { after_revision=$(revision) after_pods=$(gateway_pods) after_attester=$(attester_pods) after_material=$(material) after_presented=$(presented); }
+# readable NAME: what the attester gives was read, before and after: a value of neither version says nothing.
+readable() { [ "$before_presented" != unverified ] && [ "$after_presented" != unverified ] || { fail "$form, $stage, $1: the attester's report could not be read, or is of neither version (${before_presented:0:12}, ${after_presented:0:12})"; return 1; }; }
 # line NAME: one line in publication.jsonl, of the state before and after, rc, message, evidence, outcomes,
 # started and refused_starts.
 line() {
@@ -122,10 +129,12 @@ line() {
     --argjson evidence "${evidence:-null}" --argjson outcomes "$outcomes" --argjson started "$started" --argjson refused "$refused_starts" \
     --argjson rb "$before_revision" --argjson ra "$after_revision" \
     --argjson pb "$before_pods" --argjson pa "$after_pods" --argjson ab "$before_attester" --argjson aa "$after_attester" \
+    --argjson moved "${moved:-null}" --argjson back "$(grep -q 'the attester is back: ' "$out/$form-$stage-$1.txt" 2>/dev/null && echo true || echo false)" \
     --argjson mb "$before_material" --argjson ma "$after_material" --arg vb "$before_presented" --arg va "$after_presented" \
     '{form: $form, stage: $stage, case: $case, exit: $exit, message: $message, train: $evidence, train_outcomes: $outcomes,
       release_revision: {before: $rb, after: $ra}, pods: {before: $pb, after: $pa}, attester: {before: $ab, after: $aa},
-      material: {before: $mb, after: $ma}, presented: {before: $vb, after: $va}, started: $started, refused_starts: $refused}' >>"$out/publication.jsonl"
+      material: {before: $mb, after: $ma}, presented: {before: $vb, after: $va}, started: $started, refused_starts: $refused,
+      entry_moved_to: $moved, attester_put_back: $back}' >>"$out/publication.jsonl"
 }
 # attempt NAME: the installer's command for the attester and the gateway, with the environment it is called
 # in. The evidence kept is of the publication before the run's first release (the gateway's own step repeats it);
@@ -134,7 +143,7 @@ line() {
 # message, the publisher's evidence in evidence, and one line in publication.jsonl.
 attempt() {
   local name=$1 log=$out/$form-$stage-$1.txt
-  rc=0 started="[]" refused_starts="[]"
+  rc=0 started="[]" refused_starts="[]" moved=null
   state_before
   install_releases a "$log" ztd-estserver ztd-cmcd "$gateway_release" || rc=$?
   [ -z "${watcher:-}" ] || { kill "$watcher" 2>/dev/null || true; wait "$watcher" 2>/dev/null || true; watcher=""; }
@@ -143,11 +152,16 @@ attempt() {
   evidence=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | head -1)
   outcomes=$(sed -nE 's/^TRAIN (publish|verify): //p' "$log" | jq -cs 'map(.outcome)')
   [ "$rc" != 0 ] || started=$(starts "$after_pods")
-  [ ! -s "$work/refused-starts" ] || refused_starts=$(sort -u "$work/refused-starts" | jq -cs .)
+  if [ -s "$work/new-starts" ]; then
+    refused_starts=$(sort -u "$work/new-starts" | jq -cs 'map(select(.reason == "own_measurement_refused") | {role, uid, reason, identity, code})')
+    started=$(sort -u "$work/new-starts" | jq -cs --argjson before "$before_pods" 'map(select(.decision == "started" and (.uid as $u | all($before[]; .uid != $u))) | del(.decision, .code))')
+  fi
+  [ ! -s "$work/moved" ] || moved=$(cat "$work/moved")
   line "$name"
 }
 # unchanged: the release, its pods, the attester, its material and what it gives are those from before.
 unchanged() {
+  readable "$1" || return 1
   if [ "$before_revision" != "$after_revision" ] || [ "$before_pods" != "$after_pods" ]; then
     fail "$form, $stage, $1: refused, but the release or its pods changed: revision $before_revision to $after_revision"; return 1
   elif [ "$before_attester" != "$after_attester" ] || [ "$before_material" != "$after_material" ] || [ "$before_presented" != "$after_presented" ]; then
@@ -175,8 +189,9 @@ refused() {
 # second_question_lost: TRAIN answers the run's question before its first release and not the one of the
 # gateway's own step: the connection the run asks through ends once the first proof is in its log.
 second_question_lost() {
-  local name=second-question-lost log=$out/$form-$stage-second-question-lost.txt first=verified
-  [ "$form" = verify ] || first=published
+  # The form that writes to the list asks for its token first, so that is the question without an answer.
+  local name=second-question-lost log=$out/$form-$stage-second-question-lost.txt first=verified lost=transport-failure
+  [ "$form" = verify ] || { first=published; lost=token-failed; }
   ( until grep -q '^TRAIN ' "$log" 2>/dev/null; do sleep 0.1; done; kill "$tspa_pf" ) &
   watcher=$!
   attempt "$name"
@@ -184,7 +199,7 @@ second_question_lost() {
   # The form whose deployment has no token of its own goes on without one.
   [ "$form" = publish ] || unset OIDC_TOKEN_URL OIDC_CLIENT_ID OIDC_CLIENT_SECRET
   if [ "$rc" = 0 ]; then fail "$form, $stage, $name: the gateway was deployed"
-  elif [ "$outcomes" != "[\"$first\",\"transport-failure\"]" ] || [[ "$message" != *"$not_proven"* ]]; then fail "$form, $stage, $name: not the case: TRAIN answered $outcomes: $message"
+  elif [ "$outcomes" != "[\"$first\",\"$lost\"]" ] || [[ "$message" != *"$not_proven"* ]]; then fail "$form, $stage, $name: not the case: TRAIN answered $outcomes: $message"
   elif unchanged "$name"; then pass "$form, $stage, $name: TRAIN answered the run's first question ($first) and not its second; nothing was written: $(left)"
   fi
 }
@@ -194,27 +209,35 @@ second_question_lost() {
 entry_moved() {
   local name=entry-under-another-identity pod role version=$work/material-before
   k a -n ztd-mgmt get secret cmcd-material -o jsonpath='{.metadata.resourceVersion}' >"$version"
-  : >"$work/refused-starts"
+  rm -f "$work/moved"; : >"$work/new-starts"
   (
     until now=$(k a -n ztd-mgmt get secret cmcd-material -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null) && [ "$now" != "$(cat "$version")" ]; do sleep 1; done
     writer remove "$record" || true; writer publish "$work/elsewhere.json" || true
+    entry >"$work/moved" || true
     while sleep 2; do
       k a -n ztd-data get pods -l app.kubernetes.io/name=atls-gateway --no-headers -o custom-columns=NAME:.metadata.name,ROLE:.metadata.labels.'app\.kubernetes\.io/component',UID:.metadata.uid 2>/dev/null | while read -r pod role uid; do
         k a -n ztd-data logs "$pod" -c atls-gateway --tail=-1 2>/dev/null </dev/null | grep '^{' | jq -c --arg role "$role" --arg uid "$uid" \
-          'select(.reason == "own_measurement_refused") | {role: $role, uid: $uid, reason, identity, code}' >>"$work/refused-starts" || true
+          'select(.reason == "own_measurement_refused" or .decision == "started") | {role: $role, uid: $uid, decision, reason, identity, code, entry: .train.entryUUID, expected: .train.expectedCount}' >>"$work/new-starts" || true
       done || true
     done
   ) &
   watcher=$!
   STEP_TIMEOUT=2m attempt "$name"
-  rm -f "$work/refused-starts"
+  rm -f "$work/new-starts" "$work/moved"
+  readable "$name" || true
   # TRAIN as it was before the case.
   writer remove "$work/elsewhere.json" || true; writer publish "$other_record" || fail "$form, $stage, $name: the list was not put back: $(tail -1 "$out/$form-writer.txt")"
   if [ "$rc" = 0 ]; then fail "$form, $stage, $name: the gateway was deployed"; return
+  elif ! jq -e --arg v "$value" '.identity == "spiffe://elsewhere.example/gateway" and (.values | index($v) != null)' <<<"$moved" >/dev/null; then
+    fail "$form, $stage, $name: the list did not hold the measurement under another identity: $moved"; return
+  elif [ "$started" != "[]" ]; then fail "$form, $stage, $name: a new pod served: $started"; return
   elif ! jq -e --arg id "$(jq -r .serviceTypeIdentifier "$record")" --argjson before "$before_pods" 'length > 0 and ([.[].role] | unique) == ["egress", "ingress"]
       and all(.identity == $id and .code == "CHAN-MEASUREMENT-UNPUBLISHED" and (.uid as $u | all($before[]; .uid != $u)))' <<<"$refused_starts" >/dev/null; then
     fail "$form, $stage, $name: the new pods did not refuse to serve for want of their own entry: $refused_starts: $message"; return
   elif [ "$before_pods" != "$after_pods" ]; then fail "$form, $stage, $name: the pods in service changed: $before_pods to $after_pods"; return
+  elif ! grep -q 'the attester is back: ' "$out/$form-$stage-$name.txt" || ! jq -e --argjson before "$before_material" 'all(.version as $v | all($before[]; .version != $v))' <<<"$after_material" >/dev/null \
+      || ! jq -e --argjson before "$before_attester" 'all(.uid as $u | all($before[]; .uid != $u))' <<<"$after_attester" >/dev/null; then
+    fail "$form, $stage, $name: the attester was not changed and put back: $before_material to $after_material, $before_attester to $after_attester"; return
   elif [ "$(jq -c 'map({name, content})' <<<"$before_material")" != "$(jq -c 'map({name, content})' <<<"$after_material")" ] || [ "$before_presented" != "$after_presented" ] \
       || ! jq -e '([.[].role] | unique) == ["cmcd", "estserver"] and all(.ready)' <<<"$after_attester" >/dev/null; then
     fail "$form, $stage, $name: the gateway in service was left with another attester: $before_material, ${before_presented:0:12} to $after_material, ${after_presented:0:12}, $after_attester"; return
@@ -222,7 +245,7 @@ entry_moved() {
   pass "$form, $stage, $name: the new pods of both roles asked TRAIN under the identity of their certificate, found no entry and did not serve; helm rolled back, the pods in service are the ones from before, and the attester gives ${after_presented:0:12}… again, from the material of before"
   # A pod of the version in service that starts again: it serves only if the attester gives its own version.
   local old serving
-  name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" started="[]" refused_starts="[]"
+  name=serving-version-starts-again rc=0 message="" evidence="" outcomes="[]" started="[]" refused_starts="[]" moved=null
   state_before
   old=$(jq -r 'map(select(.role == "ingress"))[0].name' <<<"$before_pods")
   k a -n ztd-data delete pod "$old" --wait=true >/dev/null

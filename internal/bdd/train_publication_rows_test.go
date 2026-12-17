@@ -54,6 +54,23 @@ type publicationAttempt struct {
 	Presented     struct{ Before, After *string } `json:"presented"`
 	Started       []gatewayStart                  `json:"started"`
 	RefusedStarts []gatewayStart                  `json:"refused_starts"`
+
+	// EntryMovedTo is the gateway's entry in the list while the new pods of entryMoved started, and
+	// AttesterPutBack that the installer said it put the attester back.
+	EntryMovedTo *struct {
+		UUID, Identity string
+		Values         []string
+	} `json:"entry_moved_to"`
+	AttesterPutBack bool `json:"attester_put_back"`
+}
+
+// read: what the attester gives is one of the versions' measurements, and nothing only where there is no
+// attester. A report nobody could read, or of neither version, is not the same as before.
+func (a publicationAttempt) read(versions map[string]publicationVersion) bool {
+	known := func(value string, attester []gatewayPod) bool {
+		return (value == "" && len(attester) == 0) || value == versions["install"].Measurement.Value || value == versions["upgrade"].Measurement.Value
+	}
+	return known(*a.Presented.Before, a.Attester.Before) && known(*a.Presented.After, a.Attester.After)
 }
 
 // gatewayStart is what a pod recorded of its own start: served or not, the identity of its certificate and,
@@ -112,7 +129,7 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 	identity := publicationRefusal{says: "the identity its peers look up"}
 	// TRAIN proves the measurement before the run's first release and is gone at the gateway's own step.
 	lost := func(first string) publicationRefusal {
-		return publicationRefusal{says: unproven("transport-failure").says, outcome: first}
+		return publicationRefusal{says: "not proven published in TRAIN (outcome: ", outcome: first}
 	}
 	return map[string]map[string]publicationRefusal{
 		"publish": {
@@ -130,6 +147,9 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 		},
 	}
 }()
+
+// publicationLost are the outcomes of a question TRAIN did not answer: the form that writes asks for its token first.
+var publicationLost = map[string][]string{"publish": {"token-failed", "transport-failure"}, "verify": {"transport-failure"}}
 
 // The two lines of each upgrade where TRAIN proved the measurement and then held it under another identity:
 // the new pods do not serve, and the version in service still does.
@@ -279,6 +299,9 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 		if err := a.startsFrom(last[a.Form], r.versions); err != nil {
 			return err
 		}
+		if !a.read(r.versions) {
+			return fmt.Errorf("%s: what the attester gives was not read (%q, %q)", a.name(), *a.Presented.Before, *a.Presented.After)
+		}
 		if a.Train != nil {
 			if asked := a.Train.Framework + " " + a.Train.UUID; entry == "" {
 				entry = asked
@@ -386,7 +409,12 @@ func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 		outcomes = append(outcomes, want.outcome)
 	}
 	if a.Case == "second-question-lost" {
-		outcomes = append(outcomes, "transport-failure")
+		second := publicationLost[a.Form][0]
+		if len(a.TrainOutcomes) == 2 && slices.Contains(publicationLost[a.Form], a.TrainOutcomes[1]) {
+			second = a.TrainOutcomes[1]
+		}
+		outcomes = append(outcomes, second)
+		want.says += second + ")"
 	}
 	switch {
 	case !known || a.Exit == nil || *a.Exit == 0 || !strings.Contains(a.Message, want.says):
@@ -455,6 +483,17 @@ func (a publicationAttempt) notServed(version publicationVersion) error {
 		return fmt.Errorf("%s: the attester's material does not hold what it held", a.name())
 	case *a.Presented.Before != *a.Presented.After:
 		return fmt.Errorf("%s: the gateway in service was left presenting another measurement", a.name())
+	}
+	if m := a.EntryMovedTo; m == nil || m.Identity == "" || m.Identity == version.ServiceTypeIdentifier || !slices.Contains(m.Values, version.Measurement.Value) {
+		return fmt.Errorf("%s: the list did not hold the measurement under another identity: %v", a.name(), m)
+	}
+	// The attester had been on the new material, and was put back: other writes, other pods, and said.
+	written := !slices.ContainsFunc(a.Material.After, func(m materialObject) bool { return slices.Contains(a.Material.Before, m) })
+	replaced := !slices.ContainsFunc(a.Attester.After, func(p gatewayPod) bool {
+		return slices.ContainsFunc(a.Attester.Before, func(b gatewayPod) bool { return b.UID == p.UID })
+	})
+	if !written || !replaced || !a.AttesterPutBack {
+		return fmt.Errorf("%s: the attester was not changed and put back", a.name())
 	}
 	if err := podsOf(a.Attester.After, "", "cmcd", "estserver"); err != nil {
 		return fmt.Errorf("%s: the attester put back: %w", a.name(), err)

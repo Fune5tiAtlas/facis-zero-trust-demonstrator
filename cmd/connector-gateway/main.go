@@ -209,8 +209,12 @@ func load(path string) (*fileConfig, error) {
 		}
 	}
 	if cfg.Train != nil {
-		if err := cfg.Train.Validate(); err != nil {
+		if err := cfg.Train.Check(); err != nil {
 			return nil, err
+		}
+		// The gateway's own question to TRAIN is about the evidence the startup check verifies.
+		if cfg.StartupCheck == nil {
+			return nil, errors.New("train needs the attestation block: the gateway asks TRAIN for its own measurement before it serves")
 		}
 	}
 	return &cfg, nil

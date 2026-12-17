@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -365,6 +366,7 @@ func TestCheckOwn(t *testing.T) {
 		down     bool
 		measured string
 		identity string
+		pointer  string
 		code     string
 	}{
 		"published":                       {cert: zoneA, answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway"},
@@ -373,7 +375,9 @@ func TestCheckOwn(t *testing.T) {
 		"no answer":                       {cert: zoneA, down: true, measured: teemPublished, identity: "spiffe://zone-a/gateway", code: trainresolve.CodeTrustUnreachable},
 		"one of two identities published": {cert: &x509.Certificate{URIs: []*url.URL{uri("spiffe://zone-a/gateway"), uri("spiffe://zone-a/other")}},
 			answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway spiffe://zone-a/other", code: trainresolve.CodeMeasurementUnpublished},
-		"a DNS identity at the pointers": {cert: &x509.Certificate{DNSNames: []string{"gateway.zone-a.example"}}, pointers: []string{"zone-a.example"},
+		"a URI identity, in its own domain's list whatever the pointers": {cert: zoneA, pointers: []string{"zone-b.example"}, pointer: "zone-a",
+			answers: map[string]trainresolve.Expected{"spiffe://zone-a/gateway": published}, measured: teemPublished, identity: "spiffe://zone-a/gateway"},
+		"a DNS identity at the pointers": {cert: &x509.Certificate{DNSNames: []string{"gateway.zone-a.example"}}, pointers: []string{"zone-a.example"}, pointer: "zone-a.example",
 			answers: map[string]trainresolve.Expected{"gateway.zone-a.example": published}, measured: teemPublished, identity: "gateway.zone-a.example"},
 	}
 	for name, c := range cases {
@@ -381,6 +385,9 @@ func TestCheckOwn(t *testing.T) {
 			useSource(t, sourceFunc(func(l trainresolve.Lookup) (trainresolve.Expected, error) {
 				if c.down {
 					return trainresolve.Expected{}, errors.New("connection refused")
+				}
+				if c.pointer != "" && !slices.Equal(l.Pointers, []string{c.pointer}) {
+					t.Errorf("looked up at %v, not at %s", l.Pointers, c.pointer)
 				}
 				exp := c.answers[l.Key]
 				exp.Key, exp.Pointers = l.Key, l.Pointers

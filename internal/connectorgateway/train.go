@@ -100,6 +100,13 @@ func (t *Train) Validate() error {
 	return nil
 }
 
+// Check validates the block and the CA file it names, so that a configuration this gateway cannot honour is
+// refused before anything is asked or recorded.
+func (t *Train) Check() error {
+	_, err := t.verifier()
+	return err
+}
+
 // verifier validates the block, loads the CA and builds the verifier over the resolver.
 func (t *Train) verifier() (*trainresolve.Verifier, error) {
 	if err := t.Validate(); err != nil {
@@ -136,8 +143,9 @@ func (t *Train) verifier() (*trainresolve.Verifier, error) {
 
 // CheckOwn asks TRAIN about this gateway what its peers will ask: whether the measurements its own
 // verified evidence carries (the template hash of each component, by name) are published under the
-// identity they know it by, the URI its certificate carries (the DNS names when it carries none, looked
-// up at the configured pointers, as a peer does with such an identity). Every identity of the certificate
+// identity they know it by, the URI its certificate carries, in the list its own trust domain points to
+// (the configured pointers are for peers and do not apply to it). A certificate without a URI is looked up by
+// its DNS names at the configured pointers, as a peer does with such an identity. Every identity of the certificate
 // must be published, since any of them may be the one a peer expects. It returns the identities and the
 // record of the last one's check; a refusal is the verifier's, with its reason code.
 func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, measured map[string][]byte) (string, TrainRecord, error) {
@@ -151,7 +159,11 @@ func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, measured m
 	if len(identities) == 0 {
 		return "", TrainRecord{}, errors.New("train: the gateway's certificate carries no identity a peer could look up")
 	}
-	v, err := t.verifier()
+	own := *t
+	if len(leaf.URIs) > 0 {
+		own.Pointers = nil
+	}
+	v, err := own.verifier()
 	if err != nil {
 		return "", TrainRecord{}, fmt.Errorf("train: %w", err)
 	}
@@ -159,16 +171,16 @@ func (t *Train) CheckOwn(ctx context.Context, leaf *x509.Certificate, measured m
 	for _, d := range measured {
 		digests = append(digests, trainresolve.Digest{Hex: hex.EncodeToString(d), HashAlg: "SHA-256"})
 	}
-	own := strings.Join(identities, " ")
+	names := strings.Join(identities, " ")
 	var record TrainRecord
 	for _, id := range identities {
 		out, err := v.Check(ctx, trainresolve.Peer{Identity: id, Digests: digests})
 		if err != nil {
-			return own, TrainRecord{}, err
+			return names, TrainRecord{}, err
 		}
 		record = TrainRecord{EntryUUID: out.Expected.EntryUUID, TrustList: out.Expected.TrustList, ExpectedCount: len(out.Expected.Values), FromCache: out.FromCache}
 	}
-	return own, record, nil
+	return names, record, nil
 }
 
 // trainAdapter is the channel's PeerVerifier over the TRAIN verifier. It hands the verifier the

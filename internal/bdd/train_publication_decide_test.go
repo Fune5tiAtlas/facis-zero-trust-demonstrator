@@ -49,7 +49,16 @@ func TestPublicationRecordDecider(t *testing.T) {
 	}
 	zeros := strings.Repeat("0", 64)
 	newPod := gatewayPod{Role: "cmcd", UID: "new", Ready: true}
-	none := ""
+	none, unread := "", "unverified"
+	// other: the measurement of the version the attester did not give before.
+	otherThan := func(given string) *string {
+		v := committed.versions["upgrade"].Measurement.Value
+		if given == v {
+			v = committed.versions["install"].Measurement.Value
+		}
+		return &v
+	}
+	other := func(a *publicationAttempt) *string { return otherThan(*a.Presented.Before) }
 	type change struct {
 		at, name, say string
 		do            func(*publicationAttempt)
@@ -75,7 +84,8 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"no-record", "a refusal that does not say the pods", "not recorded", func(a *publicationAttempt) { a.Pods = beforeAfter{} }},
 		{"no-record", "a refusal that does not say the attester", "not recorded", func(a *publicationAttempt) { a.Attester = beforeAfter{} }},
 		{"no-record", "a refusal that does not say the material", "not recorded", func(a *publicationAttempt) { a.Material.Before, a.Material.After = nil, nil }},
-		{"read-diverges", "a refusal after which the gateway presents another measurement", "presents", func(a *publicationAttempt) { a.Presented.After = &zeros }},
+		{"read-diverges", "a refusal after which the gateway presents another measurement", "presents", func(a *publicationAttempt) { a.Presented.After = other(a) }},
+		{"read-diverges", "a report nobody could read", "was not read", func(a *publicationAttempt) { a.Presented.After = &unread }},
 		{"read-diverges", "a run that asked TRAIN again", "questions", func(a *publicationAttempt) { a.TrainOutcomes = append(slices.Clone(a.TrainOutcomes), "verified") }},
 		{"no-record", "a refusal that does not say what the attester gives", "not recorded", func(a *publicationAttempt) { a.Presented.Before = nil }},
 		{"no-record", "a refusal that does not say TRAIN's answers", "not recorded", func(a *publicationAttempt) { a.TrainOutcomes = nil }},
@@ -87,7 +97,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 			a.Material.After = append(slices.Clone(a.Material.After), materialObject{"cmcd-material", "new", "new"})
 		}},
 		{"second-question-lost", "an attester started again after it", "attester", func(a *publicationAttempt) { a.Attester.After = append(slices.Clone(a.Attester.After), newPod) }},
-		{"second-question-lost", "another measurement presented after it", "presents", func(a *publicationAttempt) { a.Presented.After = &zeros }},
+		{"second-question-lost", "another measurement presented after it", "presents", func(a *publicationAttempt) { a.Presented.After = other(a) }},
 		{"confirmed", "a proof asked for once", "two questions", func(a *publicationAttempt) { a.TrainOutcomes = a.TrainOutcomes[:1] }},
 		{"confirmed", "pods that say nothing of their own entry", "own entry", func(a *publicationAttempt) { a.Started = nil }},
 		{"confirmed", "a pod that says nothing of its own entry", "own entry", func(a *publicationAttempt) { a.Started = a.Started[1:] }},
@@ -95,7 +105,7 @@ func TestPublicationRecordDecider(t *testing.T) {
 		{"confirmed", "a pod that started on another entry", "own entry", func(a *publicationAttempt) { a.Started[0].Entry = "other" }},
 		{"confirmed", "a pod that started without an entry", "own entry", func(a *publicationAttempt) { a.Started[0].Entry = "" }},
 		{"confirmed", "a pod that started on an empty entry", "own entry", func(a *publicationAttempt) { a.Started[0].Expected = 0 }},
-		{"confirmed", "another measurement presented after it", "present the version", func(a *publicationAttempt) { a.Presented.After = &zeros }},
+		{"confirmed", "another measurement presented after it", "present the version", func(a *publicationAttempt) { a.Presented.After = otherThan(*a.Presented.After) }},
 		{"no-record", "a refusal without a reason", "not a refusal", func(a *publicationAttempt) { a.Message = "" }},
 		{"no-record", "a refusal without an exit status", "not a refusal", func(a *publicationAttempt) { a.Exit = nil }},
 		{"no-record", "a refusal nobody declared", "not a refusal", func(a *publicationAttempt) { a.Case = "something-else" }},
@@ -190,12 +200,18 @@ func TestPublicationRecordDecider(t *testing.T) {
 			"other pods in service":                  {entryMoved, "", "not the ones from before", func(a *publicationAttempt) { a.Pods.After = a.Pods.After[:1] }},
 			"the new material left":                  {entryMoved, "", "does not hold", func(a *publicationAttempt) { a.Material.After[0].Content = zeros }},
 			"material nobody read":                   {entryMoved, "", "does not hold", func(a *publicationAttempt) { a.Material.After[0].Content = "" }},
-			"the new measurement still presented":    {entryMoved, "", "presenting another", func(a *publicationAttempt) { a.Presented.After = &zeros }},
+			"the new measurement still presented":    {entryMoved, "", "presenting another", func(a *publicationAttempt) { a.Presented.After = other(a) }},
+			"an entry nobody read":                   {entryMoved, "", "under another identity", func(a *publicationAttempt) { a.EntryMovedTo = nil }},
+			"the entry under its own identity":       {entryMoved, "", "under another identity", func(a *publicationAttempt) { a.EntryMovedTo.Identity = a.Train.ServiceTypeIdentifier }},
+			"an entry without the measurement":       {entryMoved, "", "under another identity", func(a *publicationAttempt) { a.EntryMovedTo.Values = nil }},
+			"an attester that never changed":         {entryMoved, "", "changed and put back", func(a *publicationAttempt) { a.Attester.After = a.Attester.Before }},
+			"material that was never written":        {entryMoved, "", "changed and put back", func(a *publicationAttempt) { a.Material.After = a.Material.Before }},
+			"an attester nobody put back":            {entryMoved, "", "changed and put back", func(a *publicationAttempt) { a.AttesterPutBack = false }},
 			"no attester left":                       {entryMoved, "", "put back", func(a *publicationAttempt) { a.Attester.After = []gatewayPod{} }},
 			"a serving version that never restarted": {startsAgain, "does not start from", "", nil},
 			"a pod that did not come back":           {startsAgain, "", "more than a pod", func(a *publicationAttempt) { *a.Exit = 1 }},
 			"another release by then":                {startsAgain, "", "more than a pod", func(a *publicationAttempt) { *a.Release.After++ }},
-			"another measurement by then":            {startsAgain, "", "more than a pod", func(a *publicationAttempt) { a.Presented.After = &none }},
+			"another measurement by then":            {startsAgain, "", "was not read", func(a *publicationAttempt) { a.Presented.After = &none }},
 			"no pod that started again":              {startsAgain, "", "new pod(s)", func(a *publicationAttempt) { a.Pods.After = a.Pods.Before }},
 			"a pod of the new version":               {startsAgain, "", "ready pod of the image", func(a *publicationAttempt) { a.Pods.After[0].Image = "sha256:" + zeros }},
 			"a pod that says nothing of its entry":   {startsAgain, "", "own entry", func(a *publicationAttempt) { a.Started = nil }},
@@ -217,7 +233,8 @@ func TestPublicationRecordDecider(t *testing.T) {
 		}
 		refused(form+": an upgrade from a gateway that presents another measurement", "does not start from", func(attempts []publicationAttempt) []publicationAttempt {
 			a := &attempts[at(attempts, form, "upgrade", "no-record")]
-			a.Presented.Before, a.Presented.After = &zeros, &zeros
+			a.Presented.Before = other(a)
+			a.Presented.After = a.Presented.Before
 			return attempts
 		})
 		refused(form+": the upgrade before the install", "out of its order", func(attempts []publicationAttempt) []publicationAttempt {
