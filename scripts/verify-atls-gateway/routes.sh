@@ -48,6 +48,9 @@ reg=claude-zt34-registry host_reg=127.0.0.1:5034
 host_addr=${ROUTES_HOST_ADDR:-198.19.248.254}
 cmcd_bind=${ROUTES_CMCD_BIND:-127.0.0.1}
 node_port=30443
+# One run at a time on the named cluster: a second invocation is refused, never let to reset the first.
+lock="${TMPDIR:-/tmp}/verify-atls-gateway-routes-$cluster.lock"
+mkdir "$lock" 2>/dev/null || { echo "refused: another run holds $lock" >&2; exit 125; }
 work="$(mktemp -d)"
 # The run's own kubeconfig: the caller's current context is never changed.
 export KUBECONFIG="$work/kubeconfig"
@@ -69,6 +72,7 @@ cleanup() {
     if $owned_registry; then docker rm -f "$reg" >/dev/null 2>&1 || true; fi
   fi
   rm -rf "$work"
+  rmdir "$lock" 2>/dev/null || true
 }
 trap cleanup EXIT
 
