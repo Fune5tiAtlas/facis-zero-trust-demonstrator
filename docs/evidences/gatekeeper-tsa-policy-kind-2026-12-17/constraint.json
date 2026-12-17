@@ -1,0 +1,93 @@
+{
+  "apiVersion": "constraints.gatekeeper.sh/v1beta1",
+  "kind": "TsaFacisAdmission",
+  "metadata": {
+    "creationTimestamp": "2026-12-17T18:25:50Z",
+    "generation": 3,
+    "name": "tsa-facis-admission",
+    "resourceVersion": "1674",
+    "uid": "a6b2ab64-c4cf-44ed-9821-8d22f9b0abe2"
+  },
+  "spec": {
+    "enforcementAction": "deny",
+    "match": {
+      "kinds": [
+        {
+          "apiGroups": [
+            ""
+          ],
+          "kinds": [
+            "Pod"
+          ]
+        },
+        {
+          "apiGroups": [
+            "apps"
+          ],
+          "kinds": [
+            "Deployment",
+            "ReplicaSet",
+            "StatefulSet",
+            "DaemonSet"
+          ]
+        },
+        {
+          "apiGroups": [
+            "batch"
+          ],
+          "kinds": [
+            "Job"
+          ]
+        }
+      ],
+      "namespaceSelector": {
+        "matchLabels": {
+          "facis.ztd/admission-proof": "true"
+        }
+      }
+    }
+  },
+  "status": {
+    "auditTimestamp": "2026-12-17T18:30:39Z",
+    "byPod": [
+      {
+        "constraintUID": "a6b2ab64-c4cf-44ed-9821-8d22f9b0abe2",
+        "enforced": true,
+        "enforcementPointsStatus": [
+          {
+            "enforcementPoint": "vap.k8s.io",
+            "message": "K8sNativeValidation engine is missing",
+            "observedGeneration": 3,
+            "state": "error"
+          }
+        ],
+        "id": "gatekeeper-audit-746fc7b4c8-fxhmf",
+        "observedGeneration": 3,
+        "operations": [
+          "audit",
+          "generate",
+          "status"
+        ]
+      },
+      {
+        "constraintUID": "a6b2ab64-c4cf-44ed-9821-8d22f9b0abe2",
+        "enforced": true,
+        "id": "gatekeeper-controller-manager-56fdb7fdf6-mph4k",
+        "observedGeneration": 3,
+        "operations": [
+          "webhook"
+        ]
+      },
+      {
+        "constraintUID": "a6b2ab64-c4cf-44ed-9821-8d22f9b0abe2",
+        "enforced": true,
+        "id": "gatekeeper-controller-manager-56fdb7fdf6-xvgph",
+        "observedGeneration": 3,
+        "operations": [
+          "webhook"
+        ]
+      }
+    ],
+    "totalViolations": 0
+  }
+}

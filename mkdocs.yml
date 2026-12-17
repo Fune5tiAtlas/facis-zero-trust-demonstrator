@@ -117,6 +117,7 @@ nav:
       - "BDD row ZT-48, privileged access and the participants' roles: 17 Dec": evidences/bdd-zt-048-2026-12-17/README.md
       - "A release's images verified with the key its did:web document gives: v0.1.0-rc.5, 17 Dec": evidences/release-images-did-web-2026-12-17/README.md
       - "The common path across two zones with one request id, and refused without authorization: kind, 17 Dec": evidences/common-path-kind-2026-12-17/README.md
+      - "Gatekeeper enforcing the policy the TSA policy service holds: kind, 17 Dec": evidences/gatekeeper-tsa-policy-kind-2026-12-17/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md

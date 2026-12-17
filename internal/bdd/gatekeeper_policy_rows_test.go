@@ -150,7 +150,7 @@ func (r *gatekeeperPolicyRecord) loadedThroughTheTSA() error {
 		if s.Version != revision || !bundleReference.MatchString(s.Bundle) {
 			return fmt.Errorf("%s: the TSA served revision %q of %q", revision, s.Version, s.Bundle)
 		}
-		if got.Kind != w.Kind || got.Metadata.Name != w.Metadata.Name || !sameJSON(got.Spec, w.Spec) {
+		if got.Kind != w.Kind || got.Metadata.Name != w.Metadata.Name || !sameJSON(withoutDefaults(got.Spec), w.Spec) {
 			return fmt.Errorf("%s: the template Gatekeeper was given is not the policy the TSA served", revision)
 		}
 		for k, v := range w.Metadata.Annotations {
@@ -167,6 +167,23 @@ func (r *gatekeeperPolicyRecord) loadedThroughTheTSA() error {
 		return fmt.Errorf("the constraint %s does not deny", r.constraint.Kind)
 	}
 	return nil
+}
+
+// withoutDefaults is a template's spec without the one value the API server adds to it, a constraint
+// schema left empty. A schema that says anything stays, and then the spec is not the loader's.
+func withoutDefaults(spec json.RawMessage) json.RawMessage {
+	var s map[string]any
+	if json.Unmarshal(spec, &s) != nil {
+		return spec
+	}
+	crd, _ := s["crd"].(map[string]any)
+	inner, _ := crd["spec"].(map[string]any)
+	if !reflect.DeepEqual(inner["validation"], map[string]any{"legacySchema": false}) {
+		return spec
+	}
+	delete(inner, "validation")
+	raw, _ := json.Marshal(s)
+	return raw
 }
 
 func sameJSON(a, b json.RawMessage) bool {
