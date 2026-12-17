@@ -3,7 +3,8 @@
 # logs per context and records every request it gets.
 #   - a matching pair of logs: the four files are written, the verdict ends in "verdict: all checks
 #     passed", the stand-in saw only get and logs requests, and the record is the committed fixture
-#     internal/bdd/testdata/attested-channel-zones/ (the times and the fixture note aside);
+#     internal/bdd/testdata/attested-channel-zones/ (the times and the fixture note aside), which internal/bdd's decider
+#     is tested on;
 #   - ZONE_A_CONTEXT or ZONE_B_CONTEXT unset: exit 64 naming the variable, before any request;
 #   - the two ends with different bindings: a FAIL line, a counted failure, exit non-zero;
 #   - refusals that name addresses (IPv4 and IPv6, in peer and detail): the record holds none;

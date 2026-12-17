@@ -25,6 +25,9 @@ const (
 	verdictRecordDir = "docs/evidences/atls-verdict-on-wire-kind-2026-12-03"
 	// reportRecordDir is the two-zone run on kind ZT-31 is decided from.
 	reportRecordDir = "docs/evidences/atls-gateway-kind-2026-12-17"
+	// zoneRecordFixture is a fixture in the format of a record of the attested channel on the zones,
+	// written by scripts/verify-atls-gateway/zone-record_test.sh: made-up values, not a run on the zones.
+	zoneRecordFixture = "internal/bdd/testdata/attested-channel-zones"
 )
 
 // mutated copies a record (a repository path, or an absolute one) to a temporary directory and
@@ -165,7 +168,11 @@ func reportDecides(dir string) error {
 	if err != nil {
 		return err
 	}
-	return r.reportChannels()
+	if _, err := r.revision(); err != nil {
+		return err
+	}
+	_, err = r.reportChannels()
+	return err
 }
 
 // ZT-31: the decider accepts the committed two-zone run on kind and refuses a copy with any one fact
@@ -174,7 +181,12 @@ func TestReportFormatDecider(t *testing.T) {
 	if err := reportDecides(repoPath(reportRecordDir)); err != nil {
 		t.Fatalf("%s: %v", reportRecordDir, err)
 	}
-	const first = "e5424755084b72d9422a44b3af0e4c11fe9564ce0334f0b591aef7c155303c18" // the first channel A -> B
+	const (
+		first  = "e5424755084b72d9422a44b3af0e4c11fe9564ce0334f0b591aef7c155303c18" // the first channel A -> B
+		commit = "8bb23e88b6cd031b10be9692fefa24f4a2dab071"
+		entryA = "3724e47e-2289-597c-83c3-d7762614cc2a" // vouched for zone A's gateway
+		entryB = "4989e45c-b9d1-56bd-8794-1a77faaba939" // vouched for zone B's gateway
+	)
 	for name, m := range map[string][4]string{
 		"a dirty tree":                 {"environment.json", `"dirty": false`, `"dirty": true`, "not a clean passed run"},
 		"a FAIL line in the verdict":   {"verdict.txt", "PASS  zone A: with its attester back", "FAIL  zone A: with its attester back", "FAIL  zone A"},
@@ -185,6 +197,14 @@ func TestReportFormatDecider(t *testing.T) {
 		"the wrong peer at an end":     {"decisions-a-egress.jsonl", `"peer":"spiffe://zone-b/gateway"`, `"peer":"spiffe://zone-c/gateway"`, "not spiffe://zone-b/gateway"},
 		"another reason at an end":     {"decisions-b-egress.jsonl", `"reason":"mutual_attestation"`, `"reason":"server_attestation"`, "not mutual_attestation"},
 		"no channel at zone B's entry": {"decisions-b-ingress.jsonl", `"decision":"established"`, `"decision":"refused"`, "no established decision"},
+		"a short commit":               {"environment.json", `"commit": "` + commit + `"`, `"commit": "` + commit[:8] + `"`, "not a full lowercase hex commit"},
+		"an uppercase commit":          {"environment.json", `"commit": "` + commit + `"`, `"commit": "` + strings.ToUpper(commit) + `"`, "not a full lowercase hex commit"},
+		"a commit not in hex":          {"environment.json", `"commit": "` + commit + `"`, `"commit": "` + commit[:39] + `z"`, "not a full lowercase hex commit"},
+		"no atls-gateway image":        {"environment.json", `"atls-gateway": "sha256:`, `"atls-gw": "sha256:`, "no atls-gateway image digest"},
+		"a short image digest":         {"environment.json", `"atls-gateway": "sha256:ecf0d3093c42a67a`, `"atls-gateway": "sha256:ecf0d3093c42a67`, "no atls-gateway image digest"},
+		"a TRAIN entry not a UUID":     {"decisions-a-egress.jsonl", `"entryUUID":"` + entryB + `"`, `"entryUUID":"4989e45c"`, "not a UUID"},
+		"two expected values":          {"decisions-a-egress.jsonl", `"expectedCount":1`, `"expectedCount":2`, "expectedCount 2, not 1"},
+		"zone B vouched for otherwise": {"decisions-a-ingress.jsonl", `"entryUUID":"` + entryB + `"`, `"entryUUID":"` + entryB[:35] + `0"`, "not one TRAIN entry for zone B's gateway"},
 	} {
 		err := reportDecides(mutated(t, reportRecordDir, m[0], m[1], m[2]))
 		if err == nil {
@@ -192,6 +212,13 @@ func TestReportFormatDecider(t *testing.T) {
 		} else if !strings.Contains(err.Error(), m[3]) {
 			t.Errorf("%s: the refusal does not name %q: %v", name, m[3], err)
 		}
+	}
+	// Zone A's gateway vouched for by zone B's entry, at both of zone B's ends: one entry for both zones.
+	same := mutated(t, mutated(t, reportRecordDir, "decisions-b-egress.jsonl", entryA, entryB), "decisions-b-ingress.jsonl", entryA, entryB)
+	if err := reportDecides(same); err == nil {
+		t.Error("accepted the record with one TRAIN entry for both zones")
+	} else if !strings.Contains(err.Error(), "the same TRAIN entry") {
+		t.Errorf("one TRAIN entry for both zones: the refusal does not name it: %v", err)
 	}
 	// Every binding at zone B's ingress changed, still 32 bytes: the two ends share none.
 	// An unchanged copy (the replace is a no-op); the bindings are rewritten below.
@@ -240,13 +267,72 @@ func TestReportFormatDecider(t *testing.T) {
 	}
 }
 
-// ZT-31: the row's three steps, called in order outside godog with the committed record named,
-// decide passed and name the record, its being local and the tests' logs; without a record the first
-// step fails naming the variable; in the cluster dry run every step is skipped. The second step runs
-// the wire tests. The decision is written under a target of its own and removed afterwards: a unit
-// test's decision is not the row's evidence, and bundles/bdd is uploaded by the release workflow.
+func zoneDecides(dir string) error {
+	r, err := readZoneRecord(dir)
+	if err != nil {
+		return err
+	}
+	_, err = r.channel()
+	return err
+}
+
+// ZT-31: the zone record's decider accepts the fixture (made-up values, not a run on the zones) and
+// refuses a copy with any one fact the row rests on changed, naming the fact; a record of the
+// two-zone run on kind is not a zone record. The decider passes the fixture here; the row's steps
+// refuse it unless the caller allows it (TestReportFormatSteps).
+func TestZoneRecordDecider(t *testing.T) {
+	if err := zoneDecides(repoPath(zoneRecordFixture)); err != nil {
+		t.Fatalf("the fixture %s was refused: %v", zoneRecordFixture, err)
+	}
+	const pattern = "0123456789abcdef"
+	for name, m := range map[string][4]string{
+		"a binding at one end":       {"decisions-b-ingress.jsonl", `"binding":"` + pattern, `"binding":"fedcba9876543210`, "binding"},
+		"the TLS version":            {"decisions-a-egress.jsonl", `"tlsVersion":772`, `"tlsVersion":771`, "TLS 1.3"},
+		"the reason":                 {"decisions-b-ingress.jsonl", `"reason":"mutual_attestation"`, `"reason":"server_attestation"`, "reason"},
+		"the peer":                   {"decisions-a-egress.jsonl", `"peer":"spiffe://zone-b.`, `"peer":"spiffe://zone-c.`, "peer"},
+		"the TRAIN entry removed":    {"decisions-b-ingress.jsonl", `,"train":{`, `,"untrained":{`, "TRAIN"},
+		"an image digest removed":    {"environment.json", `"zone-b": "sha256:`, `"zone-b": "`, "image digest"},
+		"a FAIL line in the verdict": {"verdict.txt", "PASS  zone B ingress", "FAIL  zone B ingress", "FAIL line"},
+		"the kind run's proof name":  {"environment.json", `"attested-channel-zones"`, `"verify-atls-gateway"`, "proof"},
+		"a failure counted":          {"environment.json", `"failures": 0`, `"failures": 1`, "failures"},
+		"the verdict not passed":     {"verdict.txt", "verdict: all checks passed", "verdict: 1 check(s) failed", "did not pass"},
+		"no channel at zone A's end": {"decisions-a-egress.jsonl", `"decision":"established"`, `"decision":"refused"`, "no established decision"},
+		"a TRAIN entry not a UUID":   {"decisions-b-ingress.jsonl", `"entryUUID":"00000000-0000-5000-8000-000000000001"`, `"entryUUID":"zone-a"`, "not a UUID"},
+		"two expected values":        {"decisions-a-egress.jsonl", `"expectedCount":1`, `"expectedCount":2`, "expectedCount 2, not 1"},
+		"one entry for both zones":   {"decisions-b-ingress.jsonl", `"entryUUID":"00000000-0000-5000-8000-000000000001"`, `"entryUUID":"00000000-0000-5000-8000-000000000002"`, "the same TRAIN entry"},
+	} {
+		err := zoneDecides(mutated(t, zoneRecordFixture, m[0], m[1], m[2]))
+		if err == nil {
+			t.Errorf("accepted the fixture with %s", name)
+		} else if !strings.Contains(err.Error(), m[3]) {
+			t.Errorf("%s: the refusal does not name %q: %v", name, m[3], err)
+		}
+	}
+	// The same binding at both ends, 16 bytes instead of 32: only the length check refuses it.
+	full, short := `"binding":"`+pattern+pattern+pattern+pattern, `"binding":"`+pattern+pattern
+	both := mutated(t, mutated(t, zoneRecordFixture, "decisions-a-egress.jsonl", full, short), "decisions-b-ingress.jsonl", full, short)
+	if err := zoneDecides(both); err == nil {
+		t.Error("accepted the fixture with a 16-byte binding at both ends")
+	} else if !strings.Contains(err.Error(), "not 32 bytes") {
+		t.Errorf("a 16-byte binding at both ends: the refusal does not name the length: %v", err)
+	}
+	if err := zoneDecides(repoPath(gatewayRecordDir)); err == nil {
+		t.Error("accepted a record of the two-zone run on kind as a zone record")
+	}
+	if err := zoneDecides(""); err == nil || !strings.Contains(err.Error(), "BDD_ATLS_ZONE_RECORD") {
+		t.Errorf("no record: %v", err)
+	}
+}
+
+// ZT-31: the row's three steps, called in order outside godog, decide passed from either record and
+// name it, which record it is, what it was checked on and the tests' logs: the committed kind record
+// (local), and the zones' fixture when the caller allows it (this test passes a fixture, never
+// evidence). With the fixture named but not allowed, as in a run of the row, the first step refuses it
+// as a fixture; with both records named or neither it fails naming both variables; in the cluster dry
+// run every step is skipped. The second step runs the wire tests. The decisions are written under a
+// target of their own and removed afterwards: a unit test's decision is not the row's evidence, and
+// bundles/bdd is uploaded by the release workflow.
 func TestReportFormatSteps(t *testing.T) {
-	t.Setenv("BDD_ATLS_GATEWAY_RECORD", reportRecordDir)
 	t.Setenv("BDD_TARGET", "unit-test-not-evidence")
 	t.Setenv("BDD_RUN_ID", "TestReportFormatSteps")
 	// On a failure the run's decision and failing test lines are quoted before the steps below reset
@@ -263,32 +349,56 @@ func TestReportFormatSteps(t *testing.T) {
 		_ = os.RemoveAll(repoPath("bundles/bdd/evidence/bdd-zt-031/unit-test-not-evidence"))
 		_ = os.Remove(repoPath("bundles/bdd/evidence/bdd-zt-031")) // only when nothing else is in it
 	})
-	c := &channelRows{}
-	if err := c.reportFormatSetUp(); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.reportFormatTests(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.reportFormatDecide(); err != nil {
-		t.Fatal(err)
-	}
-	raw, err := os.ReadFile(filepath.Join(c.evidence, "decision.txt"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	decision := string(raw)
-	for _, want := range []string{"bdd-zt-031 passed\n", "gateway record: " + repoPath(reportRecordDir) + "\n", localRecord + "\n",
-		"test logs: " + filepath.Join(c.evidence, "internal_atls.jsonl")} {
-		if !strings.Contains(decision, want) {
-			t.Errorf("decision.txt holds no %q:\n%s", want, decision)
+	decides := func(c *channelRows, want ...string) {
+		t.Helper()
+		if err := c.reportFormatSetUp(); err != nil {
+			t.Fatal(err)
 		}
+		if err := c.reportFormatTests(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.reportFormatDecide(); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(c.evidence, "decision.txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decision := string(raw)
+		for _, w := range append(want, "bdd-zt-031 passed\n", "test logs: "+filepath.Join(c.evidence, "internal_atls.jsonl")) {
+			if !strings.Contains(decision, w) {
+				t.Errorf("decision.txt holds no %q:\n%s", w, decision)
+			}
+		}
+		quote()
 	}
 
-	quote()
+	t.Setenv("BDD_ATLS_ZONE_RECORD", "")
+	t.Setenv("BDD_ATLS_GATEWAY_RECORD", reportRecordDir)
+	decides(&channelRows{}, "gateway record: "+repoPath(reportRecordDir)+"\n", localRecord+"\n",
+		"revision: commit 8bb23e88b6cd031b10be9692fefa24f4a2dab071, atls-gateway image sha256:ecf0d3093c42a67a72420ecf533c37a37e54d33444114424b44f939a6ca25798\n",
+		"TRAIN entries, zone A -> zone B: zone B's gateway 4989e45c-b9d1-56bd-8794-1a77faaba939 (zone A's egress), zone A's gateway 3724e47e-2289-597c-83c3-d7762614cc2a (zone B's ingress)\n",
+		"TRAIN entries, zone B -> zone A: zone A's gateway 3724e47e-2289-597c-83c3-d7762614cc2a (zone B's egress), zone B's gateway 4989e45c-b9d1-56bd-8794-1a77faaba939 (zone A's ingress)\n")
+
 	t.Setenv("BDD_ATLS_GATEWAY_RECORD", "")
-	if err := (&channelRows{}).reportFormatSetUp(); err == nil || !strings.Contains(err.Error(), "BDD_ATLS_GATEWAY_RECORD") {
-		t.Errorf("without a record the first step returned %v", err)
+	t.Setenv("BDD_ATLS_ZONE_RECORD", zoneRecordFixture)
+	if err := (&channelRows{}).reportFormatSetUp(); err == nil || !strings.Contains(err.Error(), "is a fixture") {
+		t.Fatalf("the fixture named without being allowed: the first step returned %v", err)
+	}
+	decides(&channelRows{fixtureAllowed: true}, "zone record: "+repoPath(zoneRecordFixture)+"\n", zonesRecord+"\n",
+		"TRAIN entries, zone A -> zone B: zone B's gateway 00000000-0000-5000-8000-000000000002 (zone A's egress), zone A's gateway 00000000-0000-5000-8000-000000000001 (zone B's ingress)\n")
+
+	for name, both := range map[string]bool{"both records named": true, "no record named": false} {
+		zones, kind := "", ""
+		if both {
+			zones, kind = zoneRecordFixture, reportRecordDir
+		}
+		t.Setenv("BDD_ATLS_ZONE_RECORD", zones)
+		t.Setenv("BDD_ATLS_GATEWAY_RECORD", kind)
+		err := (&channelRows{fixtureAllowed: true}).reportFormatSetUp()
+		if err == nil || !strings.Contains(err.Error(), "BDD_ATLS_ZONE_RECORD") || !strings.Contains(err.Error(), "BDD_ATLS_GATEWAY_RECORD") {
+			t.Errorf("%s: the first step returned %v", name, err)
+		}
 	}
 
 	dry := &channelRows{servicesProof: servicesProof{dryRun: true}}
