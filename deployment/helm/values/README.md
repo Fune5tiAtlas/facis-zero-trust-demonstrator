@@ -45,7 +45,8 @@ plane namespace. An upgrade of a chart re-reads every digest.
 | `istio-cni` | `cni` 1.31.5 | Istio 1.31.5 release archive, `manifests/charts/istio-cni` | `istio-system` |
 
 The ambient path of the installer (a zone file with `mesh.mode: ambient`: the demonstrator cluster,
-ADR-0018) installs Istio from its own pin, apart from the zones' 1.31.1, and installs no SPIRE
+ADR-0018) installs Istio from its own pin, apart from the zones' 1.31.5 (the live zones run 1.31.4
+under the exception recorded in `docs/dependencies.md`), and installs no SPIRE
 release:
 
 | Release | Chart | Source | Namespace |
