@@ -40,7 +40,9 @@ approvals by a second account of the project lead and are superseded
 
 - **Consumer:** zone A's attested gateway. The selection sets its `train.pointers` to `[<zone>]`
   ([TRAIN resolution](../../train-resolve.md#the-lookup-key-and-pointer), `WithPointers`). The
-  gateway resolves every peer through the TCR under that pointer at the handshake.
+  gateway resolves every peer through the TCR under that pointer at the handshake, or reuses a
+  cached resolution within its TTL. The proof set the TTL to 1 s and waited it out before each
+  probe, so every probe caused a fresh lookup.
 - **Environment:** the two kind zones of `scripts/verify-atls-gateway/verify.sh --kind`.
   Its run passed 48 checks and failed 1, an enrolment-server log line unrelated to TRAIN
   (`setup/verify-atls-gateway-verdict.txt`).
@@ -75,8 +77,8 @@ Files: `journey-before-after-revert.tsv`, `probes.jsonl`, `observations.jsonl`,
 
 ## Policy: `policy/`
 
-- **Consumer:** the guard's IF-05 evaluator. The policy reference sets the `tsa-policy` release's
-  active bundle (`bundle.ref`, `bundle.revision`).
+- **Consumer:** the guard's IF-05 evaluator. The policy reference sets the active bundle of the `tsa`
+  Helm release (chart `tsa-policy`) (`bundle.ref`, `bundle.revision`).
 - **Environment:** `scripts/verify-tsa-policy/verify.sh` with `KEEP=1`. Its 15 checks passed
   (`setup/tsa-policy-setup-verdict.txt`).
 - **Read-back:** the evaluator's decision revision plus the bundle the sidecar last activated.
