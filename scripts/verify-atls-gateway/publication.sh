@@ -202,7 +202,7 @@ entry_moved() {
       k a -n ztd-data get pods -l app.kubernetes.io/name=atls-gateway --no-headers -o custom-columns=NAME:.metadata.name,ROLE:.metadata.labels.'app\.kubernetes\.io/component',UID:.metadata.uid 2>/dev/null | while read -r pod role uid; do
         k a -n ztd-data logs "$pod" -c atls-gateway --tail=-1 2>/dev/null </dev/null | grep '^{' | jq -c --arg role "$role" --arg uid "$uid" \
           'select(.reason == "own_measurement_refused") | {role: $role, uid: $uid, reason, identity, code}' >>"$work/refused-starts" || true
-      done
+      done || true
     done
   ) &
   watcher=$!

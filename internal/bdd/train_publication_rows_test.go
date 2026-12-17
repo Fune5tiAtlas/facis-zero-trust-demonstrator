@@ -18,8 +18,10 @@ import (
 //
 //	BDD_ATLS_PUBLICATION_RECORD  the --out directory of scripts/verify-atls-gateway/verify.sh --kind
 //	                             --publication: the deployment of the gateway, both roles, waits for its
-//	                             measurement in TRAIN, on an install and on an upgrade, and so does the
-//	                             attester, whose new material changes what a running gateway presents
+//	                             measurement in TRAIN under the identity of its certificate, on an install
+//	                             and on an upgrade, and so does the attester, whose new material changes
+//	                             what a running gateway presents; a role that does not find its own
+//	                             measurement there does not serve
 //	BDD_ATLS_GATEWAY_RECORD      the two-zone proof: at the connection each gateway resolves the peer's
 //	                             measurement from TRAIN, and zone B's, in both roles, refuse one that is
 //	                             missing or differs
@@ -27,8 +29,10 @@ import (
 // A missing record fails the scenario and is named.
 
 // publicationAttempt is one line of publication.jsonl: one run of the installer's command for the
-// gateway's release, with the release, the pods of both roles, the attester's pods and its material before
-// and after it.
+// gateway's release, with the release, the pods of both roles, the attester's pods, its material and the
+// measurement it gives (which is what a gateway in service presents) before and after it. Train is the run's
+// first question to TRAIN, TrainOutcomes the answer to each. In the line serving-version-starts-again there is
+// no installer: a pod of the version in service was deleted.
 type publicationAttempt struct {
 	Form    string
 	Stage   string
@@ -45,19 +49,42 @@ type publicationAttempt struct {
 	Pods     beforeAfter                  `json:"pods"`
 	Attester beforeAfter                  `json:"attester"`
 	Material struct{ Before, After []materialObject }
+
+	TrainOutcomes []string                        `json:"train_outcomes"`
+	Presented     struct{ Before, After *string } `json:"presented"`
+	Started       []gatewayStart                  `json:"started"`
+	RefusedStarts []gatewayStart                  `json:"refused_starts"`
+}
+
+// gatewayStart is what a pod recorded of its own start: served or not, the identity of its certificate and,
+// served, the TRAIN entry that holds its own measurement under that identity.
+type gatewayStart struct {
+	Role, UID, Reason, Code, Identity, Entry string
+	Expected                                 int
 }
 
 // recorded: the line holds the state before and after. "Nothing there" is written as 0 and as an empty
 // list; a state nobody read is absent, and absent is not the same as before.
 func (a publicationAttempt) recorded() bool {
 	return a.Release.Before != nil && a.Release.After != nil && a.Pods.Before != nil && a.Pods.After != nil &&
-		a.Attester.Before != nil && a.Attester.After != nil && a.Material.Before != nil && a.Material.After != nil
+		a.Attester.Before != nil && a.Attester.After != nil && a.Material.Before != nil && a.Material.After != nil &&
+		a.Presented.Before != nil && a.Presented.After != nil && a.TrainOutcomes != nil
 }
 
 type beforeAfter struct{ Before, After []gatewayPod }
 
-// materialObject is the Secret or the ConfigMap of the attester's material: every write is another version.
-type materialObject struct{ Name, Version string }
+// materialObject is the Secret or the ConfigMap of the attester's material: every write is another version,
+// and Content the digest of what it holds.
+type materialObject struct{ Name, Version, Content string }
+
+// contents: what each object holds, whichever write put it there.
+func contents(objects []materialObject) map[string]string {
+	held := map[string]string{}
+	for _, m := range objects {
+		held[m.Name] = m.Content
+	}
+	return held
+}
 
 type gatewayPod struct {
 	Role, UID, Name, Image string
@@ -82,19 +109,37 @@ var publicationRefusals = func() map[string]map[string]publicationRefusal {
 	noRecord := publicationRefusal{says: "deployed only with its measurement in TRAIN"}
 	image := publicationRefusal{says: "not of the image this release runs"}
 	configuration := publicationRefusal{says: "not of the attestation material this run delivers"}
+	identity := publicationRefusal{says: "the identity its peers look up"}
+	// TRAIN proves the measurement before the run's first release and is gone at the gateway's own step.
+	lost := func(first string) publicationRefusal {
+		return publicationRefusal{says: unproven("transport-failure").says, outcome: first}
+	}
 	return map[string]map[string]publicationRefusal{
 		"publish": {
 			"no-record": noRecord, "record-of-another-image": image, "record-of-another-configuration": configuration,
-			"train-unreachable": unproven("transport-failure"), "write-refused": unproven("write-rejected", 403),
+			"record-of-another-identity": identity,
+			"train-unreachable":          unproven("transport-failure"), "write-refused": unproven("write-rejected", 403),
 			"write-ignored": unproven("write-unconfirmed", 200), "read-diverges": unproven("not-published", 200, 201),
+			"second-question-lost": lost("published"),
 		},
 		"verify": {
 			"no-record": noRecord, "record-of-another-image": image, "record-of-another-configuration": configuration,
-			"train-unreachable": unproven("transport-failure"), "not-published-yet": unproven("not-published"),
-			"read-diverges": unproven("not-published"),
+			"record-of-another-identity": identity,
+			"train-unreachable":          unproven("transport-failure"), "not-published-yet": unproven("not-published"),
+			"read-diverges": unproven("not-published"), "second-question-lost": lost("verified"),
 		},
 	}
 }()
+
+// The two lines of each upgrade where TRAIN proved the measurement and then held it under another identity:
+// the new pods do not serve, and the version in service still does.
+const (
+	entryMoved  = "entry-under-another-identity"
+	startsAgain = "serving-version-starts-again"
+)
+
+// publicationProof is the outcome that lets a form's deployment go ahead.
+var publicationProof = map[string]string{"publish": "published", "verify": "verified"}
 
 // publicationVersions are the two versions the run deploys: the first installed, the second the upgrade.
 var publicationVersions = map[string]string{"install": "record-1.json", "upgrade": "record-2.json"}
@@ -203,8 +248,9 @@ func readPublicationRecord(dir string) (*publicationRecord, error) {
 
 // publishedBeforeDeployed decides the record: in each form, a first install and then an upgrade of the
 // gateway's release went ahead exactly once, on the publisher's proof of that version's measurement, after
-// every refusal of the form had left the release, the pods of both roles, the attester and its material as
-// they were.
+// every refusal of the form had left the release, the pods of both roles, the attester, its material and what it
+// gives as they were; and each upgrade shows the new pods refusing to serve while TRAIN holds their
+// measurement under another identity, with the version in service still presenting its own.
 func (r *publicationRecord) publishedBeforeDeployed() error {
 	type stage struct{ form, name string }
 	left := map[stage]map[string]bool{}
@@ -213,6 +259,9 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 			left[stage{form, name}] = map[string]bool{}
 			for refusal := range refusals {
 				left[stage{form, name}][refusal] = true
+			}
+			if name == "upgrade" {
+				left[stage{form, name}][entryMoved], left[stage{form, name}][startsAgain] = true, true
 			}
 		}
 	}
@@ -238,17 +287,24 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 			}
 		}
 		version := r.versions[a.Stage]
-		if a.Case == "confirmed" {
-			if err := a.wentAhead(version); err != nil {
-				return err
+		var err error
+		switch a.Case {
+		case "confirmed":
+			err, deployed[at] = a.wentAhead(version), true
+		case entryMoved:
+			err = a.notServed(version)
+		case startsAgain:
+			if last[a.Form].Case != entryMoved {
+				return fmt.Errorf("%s: not right after %s", a.name(), entryMoved)
 			}
-			deployed[at] = true
-		} else {
-			if err := a.refusedAsItWas(version); err != nil {
-				return err
-			}
-			delete(left[at], a.Case)
+			err = a.servesAgain(r.versions["install"], entry)
+		default:
+			err = a.refusedAsItWas(version)
 		}
+		if err != nil {
+			return err
+		}
+		delete(left[at], a.Case)
 		last[a.Form] = a
 	}
 	for at, refusals := range left {
@@ -262,11 +318,10 @@ func (r *publicationRecord) publishedBeforeDeployed() error {
 // startsFrom: the first install starts with no pod of the gateway, the upgrade with both roles on the first
 // version and the attester, and every attempt from what the form's attempt before it left.
 func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[string]publicationVersion) error {
-	revision := map[string]int{"install": 0, "upgrade": 1}[a.Stage]
-	if *a.Release.Before != revision {
-		return fmt.Errorf("%s: not an attempt at the %s of revision %d", a.name(), a.Stage, revision+1)
+	if install := a.Stage == "install"; install != (*a.Release.Before == 0) || (last.Form != "" && *a.Release.Before != *last.Release.After) {
+		return fmt.Errorf("%s: not an attempt at the %s, from revision %d", a.name(), a.Stage, *a.Release.Before)
 	}
-	if last.Form != "" && (!samePods(last.Pods.After, a.Pods.Before) || !samePods(last.Attester.After, a.Attester.Before) || !reflect.DeepEqual(last.Material.After, a.Material.Before)) {
+	if last.Form != "" && (*last.Presented.After != *a.Presented.Before || !samePods(last.Pods.After, a.Pods.Before) || !samePods(last.Attester.After, a.Attester.Before) || !reflect.DeepEqual(last.Material.After, a.Material.Before)) {
 		return fmt.Errorf("%s: does not start from what %s left", a.name(), last.name())
 	}
 	if a.Stage == "install" {
@@ -280,6 +335,9 @@ func (a publicationAttempt) startsFrom(last publicationAttempt, versions map[str
 	}
 	if err := podsOf(a.Attester.Before, "", "cmcd", "estserver"); err != nil {
 		return fmt.Errorf("%s: before the upgrade, the attester: %w", a.name(), err)
+	}
+	if *a.Presented.Before != versions["install"].Measurement.Value {
+		return fmt.Errorf("%s: the gateway in service does not present its own version's measurement before the upgrade", a.name())
 	}
 	return nil
 }
@@ -323,25 +381,42 @@ func (a publicationAttempt) answered(statuses ...int) bool {
 
 func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 	want, known := publicationRefusals[a.Form][a.Case]
-	got := ""
+	got, outcomes := "", []string{}
 	if a.Train != nil {
 		got = a.Train.Outcome
+	}
+	if want.outcome != "" {
+		outcomes = append(outcomes, want.outcome)
+	}
+	if a.Case == "second-question-lost" {
+		outcomes = append(outcomes, "transport-failure")
 	}
 	switch {
 	case !known || a.Exit == nil || *a.Exit == 0 || !strings.Contains(a.Message, want.says):
 		return fmt.Errorf("%s: not a refusal the row knows (%q)", a.name(), a.Message)
 	case got != want.outcome:
 		return fmt.Errorf("%s: the publisher's outcome is %q, not %q", a.name(), got, want.outcome)
+	case !slices.Equal(a.TrainOutcomes, outcomes):
+		return fmt.Errorf("%s: TRAIN answered the run's questions with %v, not %v", a.name(), a.TrainOutcomes, outcomes)
 	case *a.Release.Before != *a.Release.After || !reflect.DeepEqual(a.Pods.Before, a.Pods.After):
 		return fmt.Errorf("%s: the refusal did not leave the release and its pods as they were", a.name())
 	case !reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After):
 		return fmt.Errorf("%s: the refusal did not leave the attester and its material as they were", a.name())
+	case *a.Presented.Before != *a.Presented.After:
+		return fmt.Errorf("%s: the refusal changed the measurement the gateway in service presents", a.name())
 	}
 	if a.Train == nil {
 		return nil
 	}
 	if err := a.asked(version); err != nil {
 		return err
+	}
+	if a.Case == "second-question-lost" {
+		// The measurement is in the list: what was lost is the second answer.
+		if !slices.Contains(a.Train.After, version.Measurement.Value) {
+			return fmt.Errorf("%s: the first question was not answered with the measurement", a.name())
+		}
+		return nil
 	}
 	if a.Case != "train-unreachable" && !a.answered(want.status...) {
 		return fmt.Errorf("%s: the list's server did not answer the write as the case needs (%v)", a.name(), want.status)
@@ -353,13 +428,86 @@ func (a publicationAttempt) refusedAsItWas(version publicationVersion) error {
 	return nil
 }
 
+// notServed: TRAIN proved the measurement to the run's two questions and the attester was brought to it; by the
+// time the new pods asked, the entry was under another identity than the one of their certificate. Neither
+// role served, the pods in service stayed, and the attester gives the measurement of the version they run again.
+func (a publicationAttempt) notServed(version publicationVersion) error {
+	proof := publicationProof[a.Form]
+	if a.Exit == nil || *a.Exit == 0 || a.Train == nil || a.Train.Outcome != proof || !slices.Equal(a.TrainOutcomes, []string{proof, proof}) {
+		return fmt.Errorf("%s: not a deployment that failed after TRAIN proved its measurement twice: %v", a.name(), a.TrainOutcomes)
+	}
+	if err := a.asked(version); err != nil {
+		return err
+	}
+	roles := map[string]bool{}
+	for _, s := range a.RefusedStarts {
+		if s.Reason != "own_measurement_refused" || s.Code != "CHAN-MEASUREMENT-UNPUBLISHED" || s.Identity != version.ServiceTypeIdentifier ||
+			s.UID == "" || slices.ContainsFunc(a.Pods.Before, func(p gatewayPod) bool { return p.UID == s.UID }) {
+			return fmt.Errorf("%s: %v is not a new pod that found no entry of its own", a.name(), s)
+		}
+		roles[s.Role] = true
+	}
+	switch {
+	case !roles["egress"] || !roles["ingress"] || len(roles) != 2:
+		return fmt.Errorf("%s: the starts refused are not of both roles: %v", a.name(), a.RefusedStarts)
+	case len(a.Started) > 0 || *a.Release.After <= *a.Release.Before:
+		return fmt.Errorf("%s: a new pod served, or the release was not rolled back (revision %d to %d)", a.name(), *a.Release.Before, *a.Release.After)
+	case !reflect.DeepEqual(a.Pods.Before, a.Pods.After):
+		return fmt.Errorf("%s: the pods in service are not the ones from before", a.name())
+	case len(a.Material.After) != 2 || !reflect.DeepEqual(contents(a.Material.Before), contents(a.Material.After)) || slices.ContainsFunc(a.Material.After, func(m materialObject) bool { return m.Content == "" }):
+		return fmt.Errorf("%s: the attester's material does not hold what it held", a.name())
+	case *a.Presented.Before != *a.Presented.After:
+		return fmt.Errorf("%s: the gateway in service was left presenting another measurement", a.name())
+	}
+	if err := podsOf(a.Attester.After, "", "cmcd", "estserver"); err != nil {
+		return fmt.Errorf("%s: the attester put back: %w", a.name(), err)
+	}
+	return nil
+}
+
+// servesAgain: after that failure a pod of the version in service, deleted, came back: ready, on that
+// version's own measurement, found in TRAIN under its own identity. Nothing else changed.
+func (a publicationAttempt) servesAgain(serving publicationVersion, entry string) error {
+	if a.Exit == nil || *a.Exit != 0 || a.Train != nil || *a.Release.Before != *a.Release.After || *a.Presented.Before != *a.Presented.After ||
+		!reflect.DeepEqual(a.Attester.Before, a.Attester.After) || !reflect.DeepEqual(a.Material.Before, a.Material.After) {
+		return fmt.Errorf("%s: more than a pod changed", a.name())
+	}
+	isNew := func(p gatewayPod) bool {
+		return !slices.ContainsFunc(a.Pods.Before, func(b gatewayPod) bool { return b.UID == p.UID })
+	}
+	if n := len(slices.DeleteFunc(slices.Clone(a.Pods.After), func(p gatewayPod) bool { return !isNew(p) })); n != 1 || len(a.Pods.After) != len(a.Pods.Before) {
+		return fmt.Errorf("%s: %d new pod(s), not the one that replaced the deleted", a.name(), n)
+	}
+	if err := podsOf(a.Pods.After, serving.Image, "egress", "ingress"); err != nil {
+		return fmt.Errorf("%s: %w", a.name(), err)
+	}
+	return a.startedOnOwn(serving, entry, slices.DeleteFunc(slices.Clone(a.Pods.After), func(p gatewayPod) bool { return !isNew(p) }))
+}
+
+// startedOnOwn: each of the pods recorded that it serves, on evidence it verified and on the entry of TRAIN
+// that holds its own measurement under the identity of its certificate.
+func (a publicationAttempt) startedOnOwn(version publicationVersion, entry string, pods []gatewayPod) error {
+	for _, p := range pods {
+		if !slices.ContainsFunc(a.Started, func(s gatewayStart) bool {
+			return s.UID == p.UID && s.Role == p.Role && s.Reason == "evidence_verified" && s.Identity == version.ServiceTypeIdentifier && s.Expected > 0 &&
+				s.Entry != "" && (entry == s.Entry || strings.HasSuffix(entry, " "+s.Entry))
+		}) {
+			return fmt.Errorf("%s: %s pod %s did not start on its own entry in TRAIN: %v", a.name(), p.Role, p.Name, a.Started)
+		}
+	}
+	return nil
+}
+
 func (a publicationAttempt) wentAhead(version publicationVersion) error {
-	proof, value := map[string]string{"publish": "published", "verify": "verified"}[a.Form], version.Measurement.Value
+	proof, value := publicationProof[a.Form], version.Measurement.Value
 	if a.Exit == nil || *a.Exit != 0 || a.Train == nil || a.Train.Outcome != proof || !slices.Contains(a.Train.After, value) {
 		return fmt.Errorf("%s: without the publisher's proof %q of the version's measurement", a.name(), proof)
 	}
 	if err := a.asked(version); err != nil {
 		return err
+	}
+	if !slices.Equal(a.TrainOutcomes, []string{proof, proof}) {
+		return fmt.Errorf("%s: TRAIN answered the run's two questions with %v", a.name(), a.TrainOutcomes)
 	}
 	if a.Form == "publish" && (slices.Contains(a.Train.Before, value) || !a.answered(200, 201)) {
 		return fmt.Errorf("%s: the measurement was in the list before this deployment published it", a.name())
@@ -388,7 +536,10 @@ func (a publicationAttempt) wentAhead(version publicationVersion) error {
 	if err := podsOf(a.Pods.After, version.Image, "egress", "ingress"); err != nil {
 		return fmt.Errorf("%s: after the deployment: %w", a.name(), err)
 	}
-	return nil
+	if *a.Presented.After != value {
+		return fmt.Errorf("%s: the gateway does not present the version's measurement after the deployment", a.name())
+	}
+	return a.startedOnOwn(version, a.Train.UUID, a.Pods.After)
 }
 
 // resolvedFromTRAIN: each channel recorded at either end names the TRAIN entry whose measurement
