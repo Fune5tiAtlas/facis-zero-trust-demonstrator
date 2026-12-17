@@ -34,8 +34,9 @@ removal of its caller; the upgrade of zone A's `ztd-openbao` with the administra
 the project lead takes, instead of a reinstall on a new store; S9's replacement of the slice's
 Participant and its rollback; the order of steps 1 to 4
 and the order between the zones at step 4 and S0; the server-side dry run on the day for admission;
-and the planned date of the window. Zone B's fixed attested-ingress address was asked then too, and
-stays open. More were taken on 11 December 2026 by the project lead: the order after S6 (the probe
+and the planned date of the window. Zone B's fixed attested-ingress address was asked then too;
+of that question, who reserved the address stays open.
+More were taken on 11 December 2026 by the project lead: the order after S6 (the probe
 caller's checks, the reads for the Trust Zone row, the tamper scenario, and the token path's rerun
 after the tamper); that "after the tamper" means after the scenario's restore, with the zone already
 restored; that the probe's caller is removed when the owner of the tamper scenario announces the end
@@ -101,8 +102,8 @@ Where it meets this page's plan:
 - zone A: the upgrade that pins its ingress address right after S3 was not made. On 15 and
   16 December 2026 zone A's ingress Service had no address assigned;
 - zone B: a second pass of the install, of 15 December 2026, pinned the address of its attested
-  ingress. This page lists that address as **OPEN** (who reserves it, and its value); who reserved
-  the pinned address is not among the observed facts, so the item is not closed here;
+  ingress. Of this page's **OPEN** item on that address, who reserved it remains: it is not among
+  the observed facts;
 - the committed zone files keep `atlsGateway.install: false`, their default and the chart's: the
   installs set it to `true` through the install-time values file.
 
@@ -1039,7 +1040,8 @@ zone's release sets every key of the install before it again:
 
 - S2, zone B (`zone-b.yaml`, `zerotrust-b`): `atlsGateway.install: true`, `tlsSecret`, `trustCaCert`,
   `ingress.sourceRanges` (zone A's egress address, while not committed in zone B's file) and
-  `ingress.service.loadBalancerIP` (zone B's fixed attested-ingress address, open below).
+  `ingress.service.loadBalancerIP` (zone B's fixed attested-ingress address; who reserved it is open,
+  below).
 - S3, zone A (`zone-a.yaml`, `zerotrust-a`): `atlsGateway.install: true`, `tlsSecret`, `trustCaCert`
   and `egress.peer.address` (zone B's attested ingress address, its `loadBalancerIP` of S2); zone A's
   file commits its `ingress.sourceRanges`, and S3 sets no `loadBalancerIP`.
@@ -1084,9 +1086,9 @@ At every one of these installs, the fallback's included, `ATTESTATION_CA` is giv
 `attestation.metadataCaCert`, and it adds the zone's `deployment/attestation/<zone.name>.json` as
 `attestation.zone` (`install.sh`, lines 907 to 926, and its header on `ATTESTATION_CA`).
 Zone B's fixed address of its attested ingress, `ingress.service.loadBalancerIP` at S2 (A → B step 2,
-"its own fixed address"): who reserves it, and its value, are **OPEN**. A second pass of zone B's
-install pinned an address on 15 December 2026; who reserved it is not among the observed facts
-([observed](#observed-on-the-zones-on-15-and-16-december-2026)).
+"its own fixed address"): zone B's ingress address was pinned on 15 December 2026
+([observed](#observed-on-the-zones-on-15-and-16-december-2026)). Who reserved it is still to be
+identified (**OPEN**).
 
 For S1, S4 and S6 `osc.md` gives the values and the order and no command line; for S5 it gives the
 reads and checks of the prerequisites of the trust-list read. The other installer commands for the
@@ -2375,10 +2377,10 @@ What remains open after the decisions, the team's findings of 9 December 2026, t
   `zone-policy` for their mesh side, is stated).
 - No longer open: the order between the zones at S0, zone B first (decision of 10 December 2026 by
   the project lead).
-- **OPEN:** zone B's fixed attested-ingress address (`ingress.service.loadBalancerIP` at S2): who
-  reserves it, and its value. Asked on 10 December 2026; still open as of that day. An address was
-  pinned at zone B's install on 15 December 2026
-  ([observed](#observed-on-the-zones-on-15-and-16-december-2026)).
+- **OPEN:** who reserved zone B's fixed attested-ingress address (`ingress.service.loadBalancerIP` at
+  S2). Who reserves it, and its value, were asked on 10 December 2026 and still open as of that day.
+  The address was pinned at zone B's install on 15 December 2026
+  ([observed](#observed-on-the-zones-on-15-and-16-december-2026)), so its value is no longer open.
 - Where the A → B entry pair takes the entry CA, and where the row "Checks after" of `osc.md`'s swap
   goes, now that the swap is not in S5; whether the leaf checks of its row "Before the window" are run
   before S2 and S3.
