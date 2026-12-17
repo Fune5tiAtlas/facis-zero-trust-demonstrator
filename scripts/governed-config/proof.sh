@@ -4,10 +4,10 @@
 # revert, and the refusals. Each command goes through scripts/governed-config/command.cjs (the
 # workflow, the real adapter and the durable journal); the reconciler merges and deploys.
 #
-#   GITHUB_TOKEN=<fork writer> REVIEWER_TOKEN=<another GitHub identity> KUBECONFIG=<kind> \
+#   GITHUB_TOKEN=<fork writer> KUBECONFIG=<kind> \
 #   V1=<ref> V2=<ref> scripts/governed-config/proof.sh --out DIR
 #
-# HOST_REGISTRY and BUNDLE_REPOSITORY (scripts/governed-config/kind.cjs) must name that cluster's registry. Without REVIEWER_TOKEN the run stops at the first approval (exit 3). Exit status: failed checks.
+# HOST_REGISTRY and BUNDLE_REPOSITORY (scripts/governed-config/kind.cjs) must name that cluster's registry. Approvals are not given by this script (scripts/governed-config/approval.sh): it prints each PR URL and waits up to APPROVAL_WAIT seconds for an approval by a human other than the author and outside EXCLUDED_REVIEWERS, else stops before merge (exit 3). Exit status: failed checks.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -25,12 +25,8 @@ decide() { # the guard's decision for the fixed probe request, under the running
     "$here/kind.cjs" "$1" | tee -a "$out/decisions.jsonl" | tail -1
 }
 reconcile() { node "$here/reconcile.mjs" | tee -a "$out/reconciler.jsonl"; }
-approve() { # approve PR <url> as the reviewer identity
-  [ -n "${REVIEWER_TOKEN:-}" ] || { echo "approval needed for $1; set REVIEWER_TOKEN" >&2; exit 3; }
-  GH_TOKEN=$REVIEWER_TOKEN gh api -X POST "repos/$repo/pulls/${1##*/}/reviews" -f event=APPROVE \
-    -f body='Reviewed: configuration change for the local demonstrator.' --jq '{pr:.pull_request_url,state:.state,reviewer:.user.login,commit:.commit_id}' \
-    | tee -a "$out/approvals.jsonl"
-}
+. "$here/approval.sh"
+approve() { await_approval "$1"; }
 until_settled() { # status until verified/rolled-back, reconciling in between; prints the last
   local id=$1 last
   for _ in $(seq 1 45); do
