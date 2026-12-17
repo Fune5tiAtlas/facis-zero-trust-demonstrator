@@ -3,4 +3,4 @@ PASS  key: 1 EC P-256 assertion key read from the document; cmd/didweb writes th
 PASS  manifest: the signature of v0.1.0-rc.5 verifies under the resolved key, and the manifest names this DID and this document
 PASS  images: 28 of 28 verify with the resolved key (signature, SBOM, mock attestation, linux/amd64)
 PASS  control: 28 of 28 signatures, each read once, verify with the resolved key and are refused with a key made for the run
-PASS  control: cmd/imageverify, given that other key, answers ADM-UNSIGNED for 28 of 28
+PASS  control: cmd/imageverify, given that other key, answers ADM-UNSIGNED for 28 of 28 and exits 1
