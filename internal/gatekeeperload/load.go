@@ -33,7 +33,10 @@ type Loader struct {
 	// held is the last policy Gatekeeper confirmed in force, nil until there is one. It is what the loader
 	// goes back to when Gatekeeper does not confirm the next. The template in force carries it too
 	// (ConfirmedAnnotation), for the loader after this one.
-	held   *loadable
+	held *loadable
+	// back says the last confirmed policy has to be written back, with success, before the TSA is asked again:
+	// when the loader has just found it on the cluster, and when a write of it failed.
+	back   bool
 	failed struct {
 		bundle, why string
 		at          time.Time
@@ -48,22 +51,78 @@ type loadable struct {
 	template, constraint, candidate object
 }
 
+// storedPolicy is the last confirmed policy as the annotations of the template on the cluster hold it, when it
+// is of's and whole: the template and the record both name of's policy, and the record has a revision, the bundle
+// and the Rego. That is what the TSA's answer is held to as well (read, next). Otherwise why it is not: the
+// loader then has nothing to go back to. Whose policy it is can be told without the TSA; that the Rego is the
+// signed bundle's cannot.
+func storedPolicy(annotations object, of tsabundle.Coordinates) (confirmed, string) {
+	raw, _ := annotations[ConfirmedAnnotation].(string)
+	if raw == "" {
+		return confirmed{}, "the template has no record of a confirmed policy"
+	}
+	var c confirmed
+	if json.Unmarshal([]byte(raw), &c) != nil {
+		return confirmed{}, "the record of the confirmed policy cannot be read"
+	}
+	policy := policyName(of)
+	switch named, _ := annotations[PolicyAnnotation].(string); {
+	case named != policy:
+		return confirmed{}, fmt.Sprintf("the template is of policy %.100q, not of %q", named, policy)
+	case c.Policy != policy:
+		return confirmed{}, fmt.Sprintf("the record is of policy %.100q, not of %q", c.Policy, policy)
+	case of.At(c.Revision).Validate() != nil || c.Bundle == "" || c.Rego == "":
+		return confirmed{}, "the record lacks the revision, the bundle or the Rego"
+	}
+	return c, ""
+}
+
 // same: one policy, by the bundle it came from and by what Gatekeeper is given of it.
 func (p *loadable) same(o *loadable) bool {
 	return o != nil && p.Bundle == o.Bundle && reflect.DeepEqual(p.template["spec"], o.template["spec"])
 }
 
-// confirmed is what ConfirmedAnnotation holds of a policy.
-type confirmed struct{ Bundle, Revision, Rego string }
+// confirmed is what ConfirmedAnnotation holds of a policy: which policy it is, the bundle and revision it came
+// from, and the Rego Gatekeeper was given.
+type confirmed struct{ Policy, Bundle, Revision, Rego string }
 
 // maxConfirmed is what a policy may take in ConfirmedAnnotation: of the 256 KiB the API server allows for all
 // the annotations of an object, with room for the others.
 const maxConfirmed = 200 << 10
 
+// maxAnnotations is what the API server allows an object for all its annotations, keys and values together.
+const maxAnnotations = 256 << 10
+
+// annotationBytes is the size of o's annotations as the API server counts it, the record of the last confirmed
+// policy left out.
+func annotationBytes(o object) (n int) {
+	annotations, _ := o["metadata"].(object)["annotations"].(object)
+	for k, v := range annotations {
+		if s, _ := v.(string); k != ConfirmedAnnotation {
+			n += len(k) + len(s)
+		}
+	}
+	return n
+}
+
+// tooLarge says why p is not a policy the loader can hold, or nothing. Its record takes at most maxConfirmed, and
+// the other annotations of its template leave room for a record of that size: its own, or that of the policy it
+// replaces, which its template carries until Gatekeeper confirms it. So the API server takes every template the
+// loader writes, for its size: one it refused would be refused at every try, and the TSA never asked again.
+func (p *loadable) tooLarge() string {
+	if n := len(p.asConfirmed()); n > maxConfirmed {
+		return fmt.Sprintf("its record takes %d bytes, of at most %d", n, maxConfirmed)
+	}
+	if n, most := annotationBytes(p.template), maxAnnotations-maxConfirmed-len(ConfirmedAnnotation); n > most {
+		return fmt.Sprintf("its template takes %d bytes of annotations beside the record, of at most %d", n, most)
+	}
+	return ""
+}
+
 // asConfirmed is p as ConfirmedAnnotation holds it.
 func (p *loadable) asConfirmed() string {
 	rego, _ := p.template["spec"].(object)["targets"].([]any)[0].(object)["rego"].(string)
-	raw, _ := json.Marshal(confirmed{p.Bundle, p.Version, rego})
+	raw, _ := json.Marshal(confirmed{policyName(p.Coordinates), p.Bundle, p.Version, rego})
 	return string(raw)
 }
 
@@ -130,7 +189,11 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 	if l.held == nil {
 		return err
 	}
-	if err := errors.Join(err, l.settle(ctx, nil, l.held.template, l.held.constraint)); err != nil {
+	// When this fails the last confirmed policy is not in force for all the loader knows: the next pass writes
+	// it back before it asks the TSA.
+	back := l.settle(ctx, nil, l.held.template, l.held.constraint)
+	l.back = back != nil
+	if err := errors.Join(err, back); err != nil {
 		return err
 	}
 	if l.Loaded() != next.Version {
@@ -151,14 +214,20 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 		return nil, err
 	}
 	// What was last confirmed is on the cluster, and it is put back before the TSA is asked: whatever the TSA
-	// answers, whether it answers, and however long it takes to. Sync writes it again and waits for Gatekeeper.
+	// answers, whether it answers, and however long it takes to. While the API server does not take that write
+	// the TSA is not asked: the write is tried again at the next pass. Sync writes the policy once more, waits
+	// for Gatekeeper, and says whether the next pass starts with the write.
 	if l.held == nil {
 		if l.held, err = l.lastConfirmed(ctx, of); err != nil {
 			return nil, fmt.Errorf("the last confirmed policy: %w", err)
 		}
-		if l.held != nil {
-			_, _ = l.write(ctx, l.held.template)
-			_, _ = l.write(ctx, l.held.constraint)
+		l.back = l.held != nil
+	}
+	if l.back {
+		for _, o := range []object{l.held.template, l.held.constraint} {
+			if _, err := l.write(ctx, o); err != nil {
+				return nil, fmt.Errorf("the last confirmed policy is not written back, and the TSA is not asked: %w", err)
+			}
 		}
 	}
 	source, err := l.read(ctx)
@@ -175,8 +244,8 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	if p.template, err = Template(source); err != nil {
 		return nil, err
 	}
-	if n := len(p.asConfirmed()); n > maxConfirmed {
-		return nil, fmt.Errorf("revision %s is too large to load: %d bytes, of at most %d", source.Version, n, maxConfirmed)
+	if why := p.tooLarge(); why != "" {
+		return nil, fmt.Errorf("revision %s is too large to load: %s", source.Version, why)
 	}
 	if p.constraint, err = Constraint(source.Coordinates, l.Constraint); err != nil {
 		return nil, err
@@ -219,9 +288,9 @@ func (l *Loader) lastConfirmed(ctx context.Context, of tsabundle.Coordinates) (*
 	}
 	meta, _ := now["metadata"].(object)
 	annotations, _ := meta["annotations"].(object)
-	raw, _ := annotations[ConfirmedAnnotation].(string)
-	var c confirmed
-	if json.Unmarshal([]byte(raw), &c) != nil || c.Bundle == "" || c.Rego == "" {
+	c, why := storedPolicy(annotations, of)
+	if why != "" {
+		l.Log.Warn("no confirmed policy to go back to on the cluster", "reason", why)
 		return nil, nil
 	}
 	last := &loadable{Source: tsabundle.Source{Coordinates: of.At(c.Revision), Bundle: c.Bundle}}
@@ -229,8 +298,13 @@ func (l *Loader) lastConfirmed(ctx context.Context, of tsabundle.Coordinates) (*
 		return nil, err
 	}
 	last.template = template(last.Source, kind, c.Rego)
+	// A record larger than a policy the loader holds is not one it wrote: it loads none such (next).
+	if why := last.tooLarge(); why != "" {
+		l.Log.Warn("no confirmed policy to go back to on the cluster", "reason", "the record is larger than the loader writes: "+why)
+		return nil, nil
+	}
 	last.names(last)
-	l.Log.Info("last confirmed policy found", "bundle", c.Bundle, "revision", c.Revision)
+	l.Log.Info("last confirmed policy found", "policy", c.Policy, "bundle", fmt.Sprintf("%.300s", c.Bundle), "revision", c.Revision)
 	return last, nil
 }
 

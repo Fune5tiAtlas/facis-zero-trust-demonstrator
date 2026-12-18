@@ -81,6 +81,14 @@ a TSA that holds the request, shows the order (`internal/gatekeeperload`).
 - **How long an unconfirmed policy stays while no loader runs.** Nothing takes it back then. Here v5 was in the
   template for five seconds in all, from its write by the first loader to its replacement by the next; the record has
   no time for the first loader's stop. A loader that starts takes it back at its first pass.
+- **A record on the cluster that is not the loader's policy, or not whole.** The run has only the record the loader
+  itself wrote. That a loader does not go back to a record, or a template, that names another policy or none, or to a
+  record without a revision, a bundle or the Rego, or one larger than a policy the loader loads, is in the loader's
+  own tests (`internal/gatekeeperload`); the loader of this run did not check that yet. That the Rego in the record
+  is the signed bundle's no loader can tell without the TSA.
+- **A write of the last confirmed policy that the Kubernetes API does not take.** Here it took every one. That the TSA
+  is then not asked, and the write tried again at every pass until the template and the constraint were both taken, is
+  in the loader's own tests (`internal/gatekeeperload`); the loader of this run did not do that yet.
 - **A TSA that answers the loader started anew, but not with the policy.** In the run it had no pod. An answer without
   a policy, and another policy's, are in the loader's own tests (`internal/gatekeeperload`).
 - **A policy the loader cannot load itself**, for what it reads or for its size: that it writes nothing of it and goes

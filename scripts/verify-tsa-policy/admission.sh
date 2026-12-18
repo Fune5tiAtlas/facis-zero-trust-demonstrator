@@ -346,7 +346,8 @@ running() { kubectl -n "$tsa_ns" get pod -l "app.kubernetes.io/name=$1" -o json 
 gone() { for _ in $(seq 1 180); do [ "$(running "$1" || true)" = 0 ] && return 0; sleep 1; done; return 1; }
 kubectl -n "$tsa_ns" scale deploy/tsa-policy-gatekeeper --replicas=0 >/dev/null
 if gone tsa-policy-gatekeeper && [ "$(enforced)" = v5 ] && jq -e --argjson was "$generation" '.metadata.generation as $g | $g == $was + 1 and ([.status.byPod[]? | select(.observedGeneration == $g)] == [])
-    and (.metadata.annotations["ztd.facis.io/tsa-confirmed"] | fromjson | .Revision) == "v2"' "$out/template-unconfirmed.json" >/dev/null \
+    and (.metadata.annotations as $a | $a["ztd.facis.io/tsa-confirmed"] | fromjson
+      | .Revision == "v2" and .Policy == "policies/facis/admission" and .Policy == $a["ztd.facis.io/tsa-policy"])' "$out/template-unconfirmed.json" >/dev/null \
   && jq -es 'map(select(.revision == "v5")) == []' <<<"$first" >/dev/null; then pass "stopped-half-way: v5 passed as a candidate and is written, no webhook pod has reported it, the template names v2 as the last one confirmed, and the loader is stopped"; else fail "stopped-half-way: Gatekeeper on $(enforced), $(jq -c '[.metadata.generation, .status.byPod]' "$out/template-unconfirmed.json"), the loader said $(tail -2 <<<"$first")"; fi
 
 # The TSA goes as well, and only then is a loader started. It cannot ask which policy is active; the one

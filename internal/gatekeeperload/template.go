@@ -25,6 +25,9 @@ const (
 
 type object = map[string]any
 
+// policyName is how the template and the record of the last confirmed policy name a policy.
+func policyName(c tsabundle.Coordinates) string { return c.Repository + "/" + c.Group + "/" + c.Name }
+
 var word = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
 
 // Kind is the constraint kind of a policy: Tsa<Group><Name>. Its lower case names the template.
@@ -59,7 +62,7 @@ func template(s tsabundle.Source, kind, rego string) object {
 			"name": strings.ToLower(kind),
 			"annotations": object{
 				"description":      "Loaded from the TSA policy service; change it by publishing a bundle (docs/tsa-policy.md).",
-				PolicyAnnotation:   s.Repository + "/" + s.Group + "/" + s.Name,
+				PolicyAnnotation:   policyName(s.Coordinates),
 				BundleAnnotation:   s.Bundle,
 				RevisionAnnotation: s.Version,
 			},

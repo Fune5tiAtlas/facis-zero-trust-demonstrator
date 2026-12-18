@@ -67,7 +67,9 @@ type cluster struct {
 	pods    int
 	slow    bool // Gatekeeper reports nothing new
 	down    bool // the API answers 500
-	noKind  int  // so many requests come before the API server knows the constraint's kind
+	// readOnly: the API answers the loader's writes 500, and its reads as ever
+	readOnly bool
+	noKind   int // so many requests come before the API server knows the constraint's kind
 	// silent is the revision whose template in force Gatekeeper never reports on; it takes it as a candidate.
 	silent string
 	// stop is called once the template in force has been written in full as revision stopOn, by apply and by
@@ -134,6 +136,9 @@ func (c *cluster) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	case r.Method != http.MethodPatch || r.URL.Query().Get("fieldManager") != "tsa-policy-loader":
 		refuse(http.StatusBadRequest, "not a write of the loader")
+		return
+	case c.readOnly:
+		refuse(http.StatusInternalServerError, "etcd")
 		return
 	case constraint && (c.objects[templatePath] == nil || c.noKind > 0):
 		// Of a kind it does not know the API server answers in plain text.
@@ -231,6 +236,13 @@ func (c *cluster) annotate(change func(annotations object)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	change(c.objects[templatePath]["metadata"].(object)["annotations"].(object))
+}
+
+// change gives the cluster other faults, between two passes of the loader.
+func (c *cluster) change(faults func(*cluster)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	faults(c)
 }
 
 // byHand changes an object's spec as somebody beside the loader would.
@@ -519,20 +531,142 @@ func TestANewLoaderWithoutTheTSAGivesBackTheLastConfirmedPolicy(t *testing.T) {
 			}
 		})
 	}
-	// With no record of a confirmed policy on the cluster, or one that cannot be read, there is nothing to go back
-	// to: nothing is written.
-	for name, lose := range map[string]func(annotations object){
-		"no record":             func(a object) { delete(a, ConfirmedAnnotation) },
-		"a record cut off":      func(a object) { a[ConfirmedAnnotation] = a[ConfirmedAnnotation].(string)[:40] },
-		"a record of no policy": func(a object) { a[ConfirmedAnnotation] = `{"Bundle":"registry/b@sha256:v2","Revision":"v2"}` },
+	// With no record of a confirmed policy on the cluster, one that cannot be read, or one that is not whole, there is
+	// nothing to go back to: nothing is written. Nor is there with a policy that is not this loader's, by the
+	// template's name of it or by the record's, however alike the names; nor with a record larger than the loader
+	// writes, by its bundle address or by its Rego. The loader says which it was.
+	record := func(change func(string) string) func(object) {
+		return func(a object) { a[ConfirmedAnnotation] = change(a[ConfirmedAnnotation].(string)) }
+	}
+	replace := func(old, new string) func(object) {
+		return record(func(s string) string { return strings.Replace(s, old, new, 1) })
+	}
+	for name, c := range map[string]struct {
+		lose func(annotations object)
+		why  string
+	}{
+		"no record":                               {func(a object) { delete(a, ConfirmedAnnotation) }, "the template has no record of a confirmed policy"},
+		"a record cut off":                        {record(func(s string) string { return s[:40] }), "the record of the confirmed policy cannot be read"},
+		"a template of another policy":            {func(a object) { a[PolicyAnnotation] = "other/facis/admission" }, "the template is of policy"},
+		"a template that names none":              {func(a object) { delete(a, PolicyAnnotation) }, "the template is of policy"},
+		"a template named in another case":        {func(a object) { a[PolicyAnnotation] = "Policies/facis/admission" }, "the template is of policy"},
+		"a template named longer":                 {func(a object) { a[PolicyAnnotation] = "policies/facis/admission-two" }, "the template is of policy"},
+		"a template named at length":              {func(a object) { a[PolicyAnnotation] = strings.Repeat("p", 100<<10) }, "the template is of policy"},
+		"a record named at length":                {replace(`"Policy":"policies/facis/admission"`, `"Policy":"`+strings.Repeat("p", 100<<10)+`"`), "the record is of policy"},
+		"a record named in another case":          {replace(`"Policy":"policies/facis/admission"`, `"Policy":"Policies/facis/admission"`), "the record is of policy"},
+		"a record named longer":                   {replace(`"Policy":"policies/facis/admission"`, `"Policy":"policies/facis/admission-two"`), "the record is of policy"},
+		"a record with too long a bundle address": {replace(`"Bundle":"registry/b@sha256:v2"`, `"Bundle":"`+strings.Repeat("b", 60<<10)+`"`), "bytes of annotations beside the record"},
+		"a record with too much Rego":             {replace(`"Rego":"`, `"Rego":"# `+strings.Repeat("x", 200<<10)+`\n`), "its record takes"},
+		"a record of another policy":              {replace(`"Policy":"policies/facis/admission"`, `"Policy":"other/facis/admission"`), "the record is of policy"},
+		"a record that names no policy":           {replace(`"Policy":"policies/facis/admission",`, ``), "the record is of policy"},
+		"a record without a revision":             {replace(`"Revision":"v2"`, `"Revision":""`), "the record lacks the revision, the bundle or the Rego"},
+		"a record of no revision":                 {replace(`"Revision":"v2"`, `"Revision":"../v2"`), "the record lacks the revision, the bundle or the Rego"},
+		"a record without a bundle":               {replace(`"Bundle":"registry/b@sha256:v2"`, `"Bundle":""`), "the record lacks the revision, the bundle or the Rego"},
+		"a record without the Rego": {record(func(string) string {
+			return `{"Policy":"policies/facis/admission","Bundle":"registry/b@sha256:v2","Revision":"v2"}`
+		}), "the record lacks the revision, the bundle or the Rego"},
 	} {
 		r, anew, _ := stoppedHalfWay(t)
-		r.c.annotate(lose)
+		before, _ := json.Marshal(r.c.template()["metadata"])
+		r.c.annotate(c.lose)
+		if now, _ := json.Marshal(r.c.template()["metadata"]); string(now) == string(before) {
+			t.Fatalf("%s: the case changed nothing of the template", name)
+		}
+		var log strings.Builder
+		r.Log = slog.New(slog.NewTextHandler(&log, nil))
 		r.source = nil
-		writes := r.c.writes
+		writes, asked := r.c.writes, r.asked.Load()
 		if err := anew().Sync(ctx); err == nil || r.c.writes != writes || revision(r.c.template()) != "v3" {
 			t.Fatalf("%s: %v, %d writes", name, err, r.c.writes-writes)
 		}
+		// It said why, in lines no longer for what the record holds, and went on to ask the TSA, which is how it
+		// comes by a policy then.
+		if !strings.Contains(log.String(), "no confirmed policy to go back to") || !strings.Contains(log.String(), c.why) || r.asked.Load() == asked || log.Len() > 4<<10 {
+			t.Fatalf("%s: the TSA asked %d times, %d bytes of log: %.2000s", name, r.asked.Load()-asked, log.Len(), log.String())
+		}
+	}
+}
+
+// A policy of which the template would not leave room for a record, its own or that of the policy before it, is
+// not loaded: confirmed, it could never be written again, and the TSA never asked again. The loader keeps the
+// policy it has, keeps asking, and loads the next one that fits. A bundle address of 60 KiB is enough for that.
+func TestAPolicyWhoseTemplateWouldNotFitIsNotLoaded(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	for _, rev := range []string{"v1", "v2"} {
+		r.source = policy(t, rev, "")
+		if err := r.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	large := *policy(t, "v3", "")
+	large.Bundle = "registry/" + strings.Repeat("b", 60<<10) + "@sha256:v3"
+	if record := len(large.Bundle) + len(large.Rego); record > maxConfirmed {
+		t.Fatalf("the policy is refused for its record already: %d bytes", record)
+	}
+	r.source = &large
+	for pass := int32(1); pass <= 3; pass++ {
+		asked := r.asked.Load()
+		if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "too large to load") || !strings.Contains(err.Error(), "bytes of annotations beside the record") {
+			t.Fatalf("pass %d with a policy of which the template would not fit: %v", pass, err)
+		}
+		if revision(r.c.template()) != "v2" || r.asked.Load() != asked+1 {
+			t.Fatalf("pass %d: template of %q, the TSA asked %d times", pass, revision(r.c.template()), r.asked.Load()-asked)
+		}
+	}
+	r.source = policy(t, "v4", "")
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v4" || revision(r.c.template()) != "v4" {
+		t.Fatalf("the next policy that fits: %v, loaded %q", err, r.Loaded())
+	}
+}
+
+// A record that names the loader's policy and is whole, of which the API server would refuse the template for its
+// size at every pass: the loader does not go back to it, and loads what the TSA has active. A record with a bundle
+// address as long as the loader itself would take is gone back to.
+func TestANewLoaderDoesNotGoBackToARecordTooLargeToWriteBack(t *testing.T) {
+	ctx := context.Background()
+	r, anew, _ := stoppedHalfWay(t)
+	r.c.annotate(func(a object) {
+		a[ConfirmedAnnotation] = strings.Replace(a[ConfirmedAnnotation].(string), `"Bundle":"registry/b@sha256:v2"`, `"Bundle":"`+strings.Repeat("b", 140<<10)+`"`, 1)
+	})
+	if record := r.c.template()["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation].(string); len(record) < 140<<10 {
+		t.Fatalf("the record was not made larger: %d bytes", len(record))
+	}
+	var log strings.Builder
+	r.Log = slog.New(slog.NewTextHandler(&log, nil))
+	r.c.silent = ""
+	l, asked := anew(), r.asked.Load()
+	if err := l.Sync(ctx); err != nil || l.Loaded() != "v3" || revision(r.c.template()) != "v3" || r.asked.Load() == asked {
+		t.Fatalf("with a record the API refuses: %v, loaded %q, the TSA asked %d times", err, l.Loaded(), r.asked.Load()-asked)
+	}
+	if !strings.Contains(log.String(), "no confirmed policy to go back to") || !strings.Contains(log.String(), "the record is larger than the loader writes") {
+		t.Fatalf("the loader did not say that it had nothing to go back to: %.2000s", log.String())
+	}
+	// The record is the loaded policy's now, and the next pass has nothing to warn of.
+	record := r.c.template()["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation].(string)
+	log.Reset()
+	if err := l.Sync(ctx); err != nil || !strings.Contains(record, `"Revision":"v3"`) || len(record) > 100<<10 || strings.Contains(log.String(), "level=WARN") {
+		t.Fatalf("the next pass: %v, a record of %d bytes, log: %s", err, len(record), log.String())
+	}
+
+	// A bundle address of 50 KiB leaves room for a record, and for the record of the policy that replaces it.
+	r, anew, _ = stoppedHalfWay(t)
+	r.c.annotate(func(a object) {
+		a[ConfirmedAnnotation] = strings.Replace(a[ConfirmedAnnotation].(string), `"Bundle":"registry/b@sha256:v2"`, `"Bundle":"`+strings.Repeat("b", 50<<10)+`"`, 1)
+	})
+	active := r.source
+	r.source = nil
+	l = anew()
+	if err := l.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the TSA policy service") || revision(r.c.template()) != "v2" {
+		t.Fatalf("with a large record that can be written back: %v, template of %q", err, revision(r.c.template()))
+	}
+	if n := annotationBytes(r.c.template()); n < 50<<10 || n > maxAnnotations-maxConfirmed {
+		t.Fatalf("the template written back takes %d bytes of annotations beside the record", n)
+	}
+	// And the TSA's policy takes its place once the TSA answers and Gatekeeper reports.
+	r.source, r.c.silent = active, ""
+	if err := l.Sync(ctx); err != nil || l.Loaded() != "v3" || revision(r.c.template()) != "v3" {
+		t.Fatalf("the TSA back after a large record: %v, loaded %q", err, l.Loaded())
 	}
 }
 
@@ -573,6 +707,71 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicyBeforeItAsksTheTSA(t *testing.
 		t.Fatalf("a TSA nobody can reach: %v, loaded %q", err, l.Loaded())
 	}
 	givenBack("with a TSA nobody can reach")
+}
+
+// A loader started anew asks the TSA nothing until the last confirmed policy is written back: while the API takes
+// no write of it, or not all of it, the TSA waits, and the write is tried again at the next pass.
+func TestANewLoaderAsksTheTSAOnlyOnceTheLastConfirmedPolicyIsWrittenBack(t *testing.T) {
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		fault func(*cluster)
+		lasts bool // until it is taken away, so the next pass fails the same way
+	}{
+		"no write taken":           {func(c *cluster) { c.readOnly = true }, true},
+		"the constraint not taken": {func(c *cluster) { c.noKind = 1 }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r, anew, givenBack := stoppedHalfWay(t)
+			l, asked := anew(), r.asked.Load()
+			r.c.change(c.fault)
+			passes := 1
+			if c.lasts {
+				passes = 2
+			}
+			for pass := 1; pass <= passes; pass++ {
+				if err := l.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the last confirmed policy is not written back") || r.asked.Load() != asked {
+					t.Fatalf("pass %d with the write refused: %v, the TSA asked %d times", pass, err, r.asked.Load()-asked)
+				}
+			}
+			if c.lasts && revision(r.c.template()) != "v3" {
+				t.Fatalf("with no write taken the template in force is of %q", revision(r.c.template()))
+			}
+			// The write is taken: the policy is back, and only now is the TSA asked. It does not answer.
+			r.c.change(func(c *cluster) { c.readOnly, c.noKind = false, 0 })
+			r.source = nil
+			if err := l.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the TSA policy service") || r.asked.Load() == asked {
+				t.Fatalf("once the write was taken: %v, the TSA asked %d times", err, r.asked.Load()-asked)
+			}
+			givenBack("once the write was taken")
+		})
+	}
+}
+
+// So with the loader that was running: when what it went back to could not be written, it writes that with
+// success before it asks the TSA again.
+func TestTheLoaderAsksTheTSAAgainOnlyOnceWhatItWentBackToIsWritten(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.source = policy(t, "v2", "")
+	if err := r.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, _ := json.Marshal(r.c.template()["spec"])
+	// v3 is written and never confirmed, and from then on the API takes no write: v2 cannot be put back.
+	r.c.silent, r.source = "v3", policy(t, "v3", "")
+	r.c.stopOn, r.c.stop = "v3", func() { r.c.readOnly = true }
+	if err := r.Sync(ctx); err == nil || revision(r.c.template()) != "v3" {
+		t.Fatalf("a policy never confirmed that could not be taken back: %v, template of %q", err, revision(r.c.template()))
+	}
+	asked := r.asked.Load()
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the last confirmed policy is not written back") || r.asked.Load() != asked {
+		t.Fatalf("the next pass with the write refused: %v, the TSA asked %d times", err, r.asked.Load()-asked)
+	}
+	r.c.change(func(c *cluster) { c.readOnly = false })
+	err := r.Sync(ctx)
+	if now, _ := json.Marshal(r.c.template()["spec"]); err == nil || string(now) != string(confirmed) || revision(r.c.template()) != "v2" || r.asked.Load() == asked {
+		t.Fatalf("once the write was taken: %v, template of %q, the TSA asked %d times", err, revision(r.c.template()), r.asked.Load()-asked)
+	}
 }
 
 func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
