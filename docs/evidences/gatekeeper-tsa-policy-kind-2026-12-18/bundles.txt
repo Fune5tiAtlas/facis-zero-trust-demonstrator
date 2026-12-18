@@ -1,0 +1,5 @@
+v1 kind-registry-tsa-admission:5000/tsa-bundles@sha256:bd4a40a51a3e035400531174d4b7030d7844f036005c31fdf3a4b7a2d3653358
+v2 kind-registry-tsa-admission:5000/tsa-bundles@sha256:c38a0d3cd883e45aee2b8d5ac01bf6c01d2f22ab4b6b927a9caad91d1d1368fb
+v3 kind-registry-tsa-admission:5000/tsa-bundles@sha256:ab39dcf166ca7ee4ad72f69d19eea6704b5a65858747df32797d3f9c4981c6ea
+v4 kind-registry-tsa-admission:5000/tsa-bundles@sha256:3593ea2b673886a9582bc7f92088eba0450466151c3d8780bf5f3394de30554e
+v5 kind-registry-tsa-admission:5000/tsa-bundles@sha256:444392f6e15a7645a3d2896df3f98ad239d9b21dc8228b7ba45986ccdc20bd26

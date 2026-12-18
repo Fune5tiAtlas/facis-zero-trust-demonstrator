@@ -2,8 +2,8 @@
     "apiVersion": "constraints.gatekeeper.sh/v1beta1",
     "kind": "TsaFacisAdmission",
     "metadata": {
-        "creationTimestamp": "2026-12-17T23:59:47Z",
-        "generation": 3,
+        "creationTimestamp": "2026-12-18T00:22:34Z",
+        "generation": 7,
         "managedFields": [
             {
                 "apiVersion": "constraints.gatekeeper.sh/v1beta1",
@@ -19,7 +19,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-17T23:59:47Z"
+                "time": "2026-12-18T00:30:31Z"
             },
             {
                 "apiVersion": "constraints.gatekeeper.sh/v1beta1",
@@ -35,12 +35,12 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-18T00:07:44Z"
+                "time": "2026-12-18T00:30:33Z"
             }
         ],
         "name": "tsa-facis-admission",
-        "resourceVersion": "2172",
-        "uid": "6243ee1e-0706-4a95-ab6a-61b9cb52ac6f"
+        "resourceVersion": "2251",
+        "uid": "8973faaf-80fd-435e-b28d-4340256f1448"
     },
     "spec": {
         "enforcementAction": "deny",
@@ -82,21 +82,21 @@
         }
     },
     "status": {
-        "auditTimestamp": "2026-12-18T00:07:39Z",
+        "auditTimestamp": "2026-12-18T00:30:26Z",
         "byPod": [
             {
-                "constraintUID": "6243ee1e-0706-4a95-ab6a-61b9cb52ac6f",
+                "constraintUID": "8973faaf-80fd-435e-b28d-4340256f1448",
                 "enforced": true,
                 "enforcementPointsStatus": [
                     {
                         "enforcementPoint": "vap.k8s.io",
                         "message": "K8sNativeValidation engine is missing",
-                        "observedGeneration": 3,
+                        "observedGeneration": 7,
                         "state": "error"
                     }
                 ],
-                "id": "gatekeeper-audit-746fc7b4c8-2nf2b",
-                "observedGeneration": 3,
+                "id": "gatekeeper-audit-746fc7b4c8-jdvxz",
+                "observedGeneration": 7,
                 "operations": [
                     "audit",
                     "generate",
@@ -104,19 +104,19 @@
                 ]
             },
             {
-                "constraintUID": "6243ee1e-0706-4a95-ab6a-61b9cb52ac6f",
+                "constraintUID": "8973faaf-80fd-435e-b28d-4340256f1448",
                 "enforced": true,
-                "id": "gatekeeper-controller-manager-6b45bcc46c-9x7xb",
-                "observedGeneration": 3,
+                "id": "gatekeeper-controller-manager-6756b5597d-jsvgm",
+                "observedGeneration": 7,
                 "operations": [
                     "webhook"
                 ]
             },
             {
-                "constraintUID": "6243ee1e-0706-4a95-ab6a-61b9cb52ac6f",
+                "constraintUID": "8973faaf-80fd-435e-b28d-4340256f1448",
                 "enforced": true,
-                "id": "gatekeeper-controller-manager-6b45bcc46c-bg9rd",
-                "observedGeneration": 3,
+                "id": "gatekeeper-controller-manager-6756b5597d-vgsxr",
+                "observedGeneration": 7,
                 "operations": [
                     "webhook"
                 ]

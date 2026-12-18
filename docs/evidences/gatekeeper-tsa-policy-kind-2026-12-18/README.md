@@ -1,8 +1,8 @@
 # Gatekeeper enforcing the policy the TSA policy service holds
 
-Run from 2026-12-17 23:57:20 to 2026-12-18 00:08:17 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway
-kind cluster (one node, arm64), on commit `eb483f72486419e51d3653d58941838f4a8ffe75` with a clean tree. The files are
-the script's output, unchanged.
+Run of 2026-12-18, 00:20:10 to 00:30:34 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, arm64), on commit `d5507d167bab9643e18f35f5017af4099aafdfe0` with a clean tree. The files are the
+script's output, unchanged.
 
 ```bash
 BIN=<a linux cosign, istio-crds/ and the Gatekeeper chart> scripts/verify-tsa-policy/admission.sh --out <dir>
@@ -28,7 +28,7 @@ The row is decided from this record:
 
 ```bash
 BDD_MODE=cluster BDD_TARGET=kind-records BDD_RUN_ID=<run> \
-  BDD_GATEKEEPER_TSA_RECORD="$PWD/docs/evidences/gatekeeper-tsa-policy-kind-2026-12-17" \
+  BDD_GATEKEEPER_TSA_RECORD="$PWD/docs/evidences/gatekeeper-tsa-policy-kind-2026-12-18" \
   go test -count=1 ./internal/bdd -run TestFeatures -godog.tags='@ZT-36'
 ```
 
@@ -45,17 +45,24 @@ All 53 checks passed ([verdict.txt](verdict.txt)).
 | a package signed by another key | refused before the TSA; Gatekeeper stays on v2 |
 | the TSA stopped | Gatekeeper goes on enforcing v2, and the loader says it is no longer current; an exclusion of every namespace, added to the constraint by hand, is taken out again all the same |
 | v5 declared, which Gatekeeper takes as a candidate; then no pod of Gatekeeper can report the template in force with it (the API server refuses those reports), and the loader is stopped while it waits | v5 is in the template, unconfirmed, and the template names v2 as the last one confirmed; no loader runs |
-| the TSA stopped as well, and only then a loader started | it finds v2 on the cluster as the last one confirmed and writes it back at its first pass, in the same second, without the TSA, which has no pod and does not answer it: both webhook pods report v2's template, and the pod that v5 would admit is denied under v2; the loader is not ready |
+| the TSA stopped as well, and only then a loader started | it finds v2 on the cluster as the last one confirmed and writes it back in the same second, before it asks the TSA, which has no pod and does not answer it: both webhook pods report v2's template, and the pod that v5 would admit is denied under v2; the loader is not ready |
 | the TSA started again, with v5 active | the same loader tries v5, which is not confirmed within the minute this time either; v2 is written back and is in force: a pod that the TSA, on v5, allows is denied under v2; the loader is not ready until v2 is declared again |
 | a package the TSA accepts and Gatekeeper refuses (it calls `http.send`) | it stays a candidate, a template without a constraint: the template in force is not written to, v2 stays in force, and the loader is not ready; the same for a loader started anew, and after both Gatekeeper webhook pods were replaced |
 | v1 declared again | v1 is in force again |
 | the constraint changed by hand to `dryrun`, and then given an exclusion of every namespace | both taken back |
 | the loader's account | may change its own two templates and its constraint, and nothing else |
 
-The transition, by the times in the record (UTC, 18 December): the first loader wrote v5 at 00:04:06
-(`template-unconfirmed.json`); it was stopped, and then the TSA; the loader started after them found v2 at 00:04:12.055
-and the template was v2's again at 00:04:12 (`template-without-tsa.json`, `loader.log`); once Gatekeeper had reported
-that to it, at 00:04:12.575, it logged that the TSA had not answered. With the TSA back it gave v5 up at 00:05:21.
+The transition, by the times in the record (UTC): the first loader wrote v5 at 00:26:42
+(`template-unconfirmed.json`); it was stopped, and then the TSA; the loader started after them found v2 at 00:26:48.091
+and the template was v2's again at 00:26:48 (`template-without-tsa.json`, `loader.log`); once Gatekeeper had reported
+that to it, at 00:26:48.612, it logged that the TSA had not answered. The TSA's next pod was made at 00:26:51
+(`tsa-pods-back.json`), and with v5 active again the loader gave it up at 00:27:55.
+
+That the TSA was not there when v2 was written back rests on three things: the run scaled it to no pod and waited for
+none before it started the loader; the loader's own line; and the only TSA pod there was afterwards, made three seconds
+after the template was v2's again. That the loader writes before it asks, and so does not wait for a TSA that is silent
+rather than gone, is shown by its own test with a TSA that holds the request (`internal/gatekeeperload`); in this run
+the request to the TSA failed within half a second.
 
 ## Not shown here
 
@@ -85,6 +92,7 @@ that to it, at 00:04:12.575, it logged that the TSA had not answered. With the T
 | `attempts.jsonl` | each workload submitted: the stage, the namespace, the API server's answer and the TSA's decision on the same object |
 | `bundles.txt` | the packages: v1, v2, v3 (signed by another key), v4 (with a function Gatekeeper does not allow) and v5 (the data of v1) |
 | `template-unconfirmed.json`, `template-without-tsa.json`, `template-given-back.json` | the template with v5 when the loader was stopped, one change after v2 and reported by no pod; v2's policy again, two changes after v2, written by the loader started without the TSA and reported by both webhook pods; and at the end v2's policy still, four changes after v2: v5 and v2 written by that loader once the TSA was back |
+| `tsa-pods-back.json` | the TSA's pod once it was started again, with the time it was made |
 | `source-v1.json`, `source-v2.json` | the policy and data the TSA had active under each revision |
 | `template-v1.json`, `template-v2.json`, `constraint-v1.json`, `constraint-v2.json` | what Gatekeeper was given under each revision, who wrote it and what each Gatekeeper pod reported; v1 as it was declared the second time |
 | `constraint.json` | the constraint at the end of the run |

@@ -318,7 +318,7 @@ The records of the last run are in [`evidences/tsa-policy/`](evidences/tsa-polic
 own: workloads really submitted to the API server before the policy is loaded, under two revisions,
 after a rollback and after each of the failures above, each with the TSA's own decision on the same
 object. Its record is
-[`evidences/gatekeeper-tsa-policy-kind-2026-12-17/`](evidences/gatekeeper-tsa-policy-kind-2026-12-17/README.md),
+[`evidences/gatekeeper-tsa-policy-kind-2026-12-18/`](evidences/gatekeeper-tsa-policy-kind-2026-12-18/README.md),
 and the Annex row ZT-36 is decided from it.
 
 ```sh

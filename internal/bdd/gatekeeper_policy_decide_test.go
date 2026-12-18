@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const gatekeeperPolicyRecordDir = "docs/evidences/gatekeeper-tsa-policy-kind-2026-12-17"
+const gatekeeperPolicyRecordDir = "docs/evidences/gatekeeper-tsa-policy-kind-2026-12-18"
 
 func decideGatekeeperPolicy(dir string) error {
 	r, err := readGatekeeperPolicyRecord(dir)
