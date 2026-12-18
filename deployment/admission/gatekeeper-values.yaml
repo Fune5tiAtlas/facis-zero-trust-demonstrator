@@ -38,6 +38,11 @@ controllerManager:
 # No mutation in this wave.
 disableMutation: true
 
+# The webhook refuses a policy that makes HTTP requests. The chart's own default, "{http.send}", names no
+# function: Gatekeeper compares the text as it is, so http.send would stay allowed. The chart gives this
+# to the webhook pods only, not to the audit pod, which decides no admission.
+disabledBuiltins: ["http.send"]
+
 # The provider keeps its own cache, keyed on the trust policy and emptied when it changes; a
 # Gatekeeper-side cache would keep admitting an image after its key is removed.
 externaldataProviderResponseCacheTTL: 0s

@@ -248,6 +248,7 @@ func InitializeScenario(ctx *godog.ScenarioContext) {
 	ctx.Step(`^it reports no mechanism outside the baseline and no setting the register misquotes$`, crypto.itReportsNoMechanismOutsideTheBaseline)
 	dryRun := os.Getenv("BDD_MODE") == "cluster-dryrun"
 	registerAdmissionProof(ctx, dryRun)
+	registerGatekeeperPolicyRow(ctx, dryRun)
 	registerChartGate(ctx, dryRun)
 	registerSecretsBaseline(ctx, dryRun)
 	registerPlaneSeparationProof(ctx, dryRun)
