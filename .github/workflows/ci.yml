@@ -314,6 +314,47 @@ jobs:
       - name: Run the publisher's cases against the TSPA stand-in
         run: bash scripts/train-publish/publish_test.sh
 
+  # The trust lists as a file governed by pull request: reconcile.sh against the same stand-in, one
+  # case per outcome an operator may rely on (the contract's refusals, PUT/PATCH/DELETE of the entries
+  # it owns, the publisher's entry untouched, conflict, drift, tokens, a racing writer, the zones).
+  # Seconds; the proof against the real TSPA on kind is .github/workflows/train-publish.yml.
+  train-trust-list:
+    name: TRAIN trust lists
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Validate every trust-list file in the repository against its contract
+        run: |
+          for f in deployment/train/trust-lists/*.json; do
+            scripts/train-trust-list/reconcile.sh validate --file "$f"
+          done
+
+      - name: Run the reconciler's cases against the TSPA stand-in
+        run: bash scripts/train-trust-list/reconcile_test.sh
+
+  # The TRAIN resolution at the handshake: the gateway's resolver (internal/trainresolve) through
+  # its probe, against the publisher's entries in the TSPA stand-in and the resolver stand-in that
+  # answers the TCR's API over them; one case per outcome a verdict can have (accepted, cache,
+  # mismatch, no measurement, unknown zone, not published, zero values, a rolling update, a removal
+  # within the TTL, an unverified credential, a resolver failing or down). Seconds; the proof against
+  # the real TSPA and name server on kind is .github/workflows/train-publish.yml.
+  train-resolve:
+    name: TRAIN resolution at the handshake
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Run the resolution's cases against the stand-ins
+        run: bash scripts/train-resolve/resolve_test.sh
+
   # The whole admission catalogue in a real Gatekeeper: a kind cluster with Gatekeeper (pinned chart,
   # cache off), the provider and a local registry of test images signed with the release script and
   # an ephemeral key. Includes provider-down, Gatekeeper-down and trust-removal cases.
@@ -715,6 +756,17 @@ jobs:
       - name: Render zone A's tenant releases
         run: scripts/install-zone/tenants_test.sh
 
+      # The delivery of a zone's attestation material by the zone installer, against a kubectl that
+      # records: verified first, delivered byte for byte, refused material writing nothing.
+      - name: Deliver a zone's attestation material
+        run: scripts/install-zone/attestation-material_test.sh
+
+      # The installer's namespace precondition: a namespace the run writes into that neither exists nor
+      # is created by the umbrella rendered in the same run (zone B's ztd-m3-b, the attested gateway's)
+      # stops the install before anything changes. Stub kubectl and helm, no cluster.
+      - name: Refuse a namespace nobody creates
+        run: scripts/install-zone/gateway-namespace_test.sh
+
       # The umbrella's admission release, rendered the way the zone installer installs it: the kind
       # zone with admission.install and the provider settings of ci/admission-values.yaml. Release
       # gatekeeper must carry Gatekeeper with both webhooks scoped by the ztd-webhook-scope
@@ -784,6 +836,29 @@ jobs:
           python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
           scripts/ci/check-policy-addresses.sh
           scripts/ci/check-policy-addresses_test.sh
+
+      # The channel route's retry, connection duration and connection cap (docs/atls-gateway.md): every
+      # render of the Connector gateway in its channel mode retries only on connect-failure and
+      # reset-before-request (never reset: a request in flight when the channel is cut would be delivered
+      # twice), at most once (num_retries 0 or 1, set), closes the peer cluster's connections below 870 s
+      # and caps them with max_connections from 1 to 127 (the attested gateway accepts 128 per role); the
+      # test plants a reset, a second retry, a cap out of range and drops the duration and the cap.
+      - name: Check the channel route's retry, connection duration and connection cap
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          scripts/ci/check-channel-route.sh
+          scripts/ci/check-channel-route_test.sh
+
+      # The attested ingress's per-node mode (docs/atls-gateway.md): a render of the attested gateway
+      # with ingress.perNode (ci/per-node-values.yaml) has its ingress as one DaemonSet whose rolling
+      # update keeps a node's pod while the new one starts (maxSurge 1, maxUnavailable 0), no ingress
+      # Deployment, the egress a Deployment and the ingress Service on Local; a render without it has no
+      # DaemonSet. The test plants a lost pod, a Deployment, a Cluster policy and a stray DaemonSet.
+      - name: Check the attested ingress's per-node mode
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --user pyyaml
+          scripts/ci/check-per-node-ingress.sh
+          scripts/ci/check-per-node-ingress_test.sh
 
       # One L7 owner per path (SRS 2.3.3, Table 4; ADR-0009): no CiliumNetworkPolicy or
       # CiliumClusterwideNetworkPolicy the umbrella, zone-policy and ztd-openbao render with each
@@ -990,7 +1065,7 @@ jobs:
           # Exactly these objects: the pairs' allow rules (one per allow-matrix row), the lane-port
           # DENYs, the default deny, STRICT, the denial log and the two admission policies.
           pairs = sorted(("AuthorizationPolicy", "allow-" + r) for r in ("atls-gateway-to-cmcd", "atls-gateway-to-tcr",
-                         "connector-to-openbao", "pdp-adapter-to-tsa", "token-store-to-openbao",
+                         "cmcd-to-estserver", "connector-to-openbao", "pdp-adapter-to-tsa", "token-store-to-openbao",
                          "token-store-to-verification-service", "workloads-to-otel-collector"))
           lane_ports = {"lane-ports-connector-to-openbao": ("openbao", ["8200"], "connector-to-openbao,token-store-to-openbao"),
                         "lane-ports-token-store-to-verification-service": ("verification-service", ["8080"], "token-store-to-verification-service"),
@@ -1271,6 +1346,9 @@ jobs:
 
       - name: Test the key source, the key check and the SBOM key set
         run: scripts/supplychain/keys_test.sh
+
+      - name: Test the metadata key source, its key check and the key ceremony
+        run: scripts/supplychain/metadata-keys_test.sh
 
       - name: Test the registry selection
         run: scripts/supplychain/registry_test.sh

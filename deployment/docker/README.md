@@ -12,9 +12,9 @@ Envoy 1.36.10 and updates its pinned OpenSSL and glibc packages. `postgres-runti
 retains the upstream Istio 1.31.5 binaries, keeps the APT packages pinned and updates its pinned
 glibc and D-Bus packages; selecting it for a workload does not update its control plane.
 
-The two Ubuntu-based images take a distribution security update by naming the package and its fixed
-version, never by a general upgrade: a new advisory against a package of the base is answered by a new
-pin here.
+The Ubuntu-based images (`envoy-runtime`, `proxy-runtime` and `tspa`) take a distribution security
+update by naming the package and its fixed version, never by a general upgrade: a new advisory against
+a package of the base is answered by a new pin here. `tspa` pins its glibc packages that way.
 
 The proxy's `vex.json` attributes nine alerts to their actual fixed release: four historical ones
 and five of the seven advisories of the security bulletin that 1.31.5 answers, the High ones, whose
@@ -28,6 +28,17 @@ Until 31 December 2026 that does not hold for `/usr/local/bin/pilot-agent`: the 
 `scan-exception.json` leaves the whole file out of the scan, so a new finding in this binary does not
 fail it either, and the nine alerts above, all in the same file, are not displayed. Every other file
 of the image stays under the gate.
+
+`atls-gateway/` builds the attested-channel gateway (`cmd/connector-gateway`), the binary at
+`/atls-gateway` under user 65532 as the zone attestation files measure it, with CMC's `nodefaults,grpc`
+tags since CGO is off; `cmcd/` builds CMC's `cmcd` at the version `go.mod` pins, in a scratch module
+whose shared dependencies are raised to the repository's pinned versions, with the
+`nodefaults,grpc,socket,sw` tags ([docs/atls-gateway.md](../../docs/atls-gateway.md)).
+
+`estserver/` builds CMC's `estserver` at the same pinned version, the same way: a scratch module whose
+shared dependencies are raised to this repository's versions, CGO off. The one dependency that wants
+cgo, the SQLite driver of the TPM endorsement-key database, is never opened here (`verifyEkCert` is
+off) and builds as a stub.
 
 `trace-echo/` builds the observability proof's instrumented echo (`tools/trace-echo`), which is never
 part of a zone; it is built, scanned and signed with the others.

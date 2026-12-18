@@ -26,6 +26,24 @@
 #                                 with the zone file and the overlay deep-merged on top, lists replaced,
 #                                 as the installer merges them: the zone facts the checks read); on a
 #                                 failure sets render_error (one line) and returns 1.
+#   composition_zones <umbrella>  prints the composition's CI zones, <umbrella>/ci/composition/zone-<x>.yaml,
+#                                 one per line
+#   composition_releases <zone>   prints one line "<chart> <release> <file>" per release beside <zone>
+#                                 (<zone> a composition zone file): <zone without .yaml>.<chart>.<release>.yaml
+#                                 is rendered from deployment/helm/<chart>, and the two-part
+#                                 <zone without .yaml>.<release>.yaml from deployment/helm/connector-gateway.
+#                                 The charts are those of this repository, wherever <zone> lies.
+#                                 A sibling naming a chart directory that does not exist prints
+#                                 "FAIL <file>: ..." instead; every caller stops on a FAIL line (read
+#                                 through mapfile < <(...), the function's status is lost).
+#   render_composition <root> <zone> <dir>
+#                                 the composed render of one zone of the attested-channel composition
+#                                 (docs/atls-gateway.md, "Interface for the routing"): <zone> layered on
+#                                 <umbrella>/ci/values.yaml, rendered as render_zone does (the attested
+#                                 gateway included), plus each release beside it (composition_releases:
+#                                 the Connector gateway, and the Participant behind the entry) rendered
+#                                 into atlsGateway.namespace as <dir>/mesh/<release>.yaml. Sets the same
+#                                 variables as render_zone.
 #   overlay_keys <overlay>        non-zero, naming them on stderr, when the overlay sets a key outside
 #                                 those scripts/install-zone/overlay-keys.py allows (or is not one YAML
 #                                 document, or holds a dotted key)
@@ -113,6 +131,81 @@ print((z.get("guard") or {}).get("install") is True)' "$zone")" = True ]; then
       fi
       render_files+=("$dir/mesh/ztd-guard.yaml"); render_releases+=", ztd-guard"
     fi
+    local block release
+    for block in estserver:ztd-estserver cmcd:ztd-cmcd atlsGateway:ztd-atls-gateway; do
+      release=${block#*:}
+      if [ "$(python3 -c 'import sys,yaml
+z = yaml.safe_load(open(sys.argv[1])) or {}
+print((z.get(sys.argv[2]) or {}).get("install") is True)' "$zone" "${block%%:*}")" = True ]; then
+        if ! ZONE_VALUES=$zone RENDER_DIR=$dir/mesh "$root/scripts/install-zone/install.sh" render "$release" >"$dir/$release.log" 2>&1; then
+          render_error="$release does not render: $(grep -v '^$' "$dir/$release.log" | tail -3 | tr '\n' ' ')"
+          return 1
+        fi
+        render_files+=("$dir/mesh/$release.yaml"); render_releases+=", $release"
+      fi
+    done
   fi
+  return 0
+}
+
+composition_zones() {
+  local z
+  for z in "$1"/ci/composition/zone-*.yaml; do
+    case $(basename "$z") in zone-*.*.yaml) continue;; esac
+    [ -f "$z" ] && printf '%s\n' "$z"
+  done
+}
+
+# The charts of composition_releases: deployment/helm of the repository holding this file, wherever the
+# zone file lies.
+render_zones_charts=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../deployment/helm" && pwd)
+composition_releases() {
+  local zone=$1 helm_dir=$render_zones_charts f rest chart release
+  for f in "${zone%.yaml}".*.yaml; do
+    [ -f "$f" ] || continue
+    rest=$(basename "${f%.yaml}"); rest=${rest#*.}
+    case $rest in
+      *.*) chart=${rest%%.*}; release=${rest#*.} ;;
+      *) chart=connector-gateway; release=$rest ;;
+    esac
+    if [ ! -f "$helm_dir/$chart/Chart.yaml" ]; then
+      printf 'FAIL %s: names the chart %s, but deployment/helm/%s does not exist\n' "$f" "$chart" "$chart"
+      continue
+    fi
+    printf '%s %s %s\n' "$chart" "$release" "$f"
+  done
+}
+
+render_composition() {
+  local root=$1 zone=$2 dir=$3 ns f release chart line releases
+  mkdir -p "$dir"
+  if ! python3 - "$root/deployment/helm/ztd/ci/values.yaml" "$zone" "$dir/zone.yaml" <<'PY'; then
+import sys, yaml
+def merge(base, top):
+    if isinstance(base, dict) and isinstance(top, dict):
+        return {**base, **{k: merge(base[k], v) if k in base else v for k, v in top.items()}}
+    return top
+base, top = (yaml.safe_load(open(f)) or {} for f in sys.argv[1:3])
+yaml.safe_dump(merge(base, top), open(sys.argv[3], "w"), sort_keys=False)
+PY
+    render_files=(); render_releases=""; render_mode=""
+    render_error="the composition zone cannot be layered on the CI zone file"; return 1
+  fi
+  render_zone "$root" "$dir/zone.yaml" "$dir" || return 1
+  ns=$(python3 -c 'import sys,yaml
+print(((yaml.safe_load(open(sys.argv[1])) or {}).get("atlsGateway") or {}).get("namespace") or "")' "$dir/zone.yaml")
+  [ -n "$ns" ] || { render_error="the composition zone sets no atlsGateway.namespace"; return 1; }
+  mapfile -t releases < <(composition_releases "$zone")
+  for line in ${releases[@]+"${releases[@]}"}; do
+    case $line in FAIL\ *) render_error=${line#FAIL }; return 1;; esac
+  done
+  for line in ${releases[@]+"${releases[@]}"}; do
+    read -r chart release f <<<"$line"
+    if ! helm template "$release" "$root/deployment/helm/$chart" -n "$ns" -f "$f" >"$dir/mesh/$release.yaml" 2>"$dir/$release.err"; then
+      render_error="$release does not render: $(grep -v '^$' "$dir/$release.err" | head -3 | tr '\n' ' ')"
+      return 1
+    fi
+    render_files+=("$dir/mesh/$release.yaml"); render_releases+=", $release"
+  done
   return 0
 }

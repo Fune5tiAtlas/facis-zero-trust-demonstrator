@@ -97,9 +97,12 @@ object is rendered.
 | `telemetryExport.clientSecret` | `ztd-telemetry-client` | The Secret holding the zone's client certificate, in `ztd-otel-node` and the management namespace; read by the installer |
 | `observabilityBackends.*` | `ztd-observability`; no zone; no source range; 30 d, 9 GB | Demonstrator role: the backends' namespace, the entry's per-zone listeners (`entry.zones`), its sources (`entry.sourceRanges`, IPv4 ranges of prefix `/16` to `/32`, or `entry.inClusterSources` on kind), Prometheus's retention, its size bound and the volume sizes |
 | `allowMatrix` | the lanes of architecture §6 | Data-plane → management-plane lanes, as data, each with the caller's `serviceAccount` (see below) |
-| `intraPlanePairs` | `[]` | Pairs inside one plane namespace between components of different releases, enforced at the mesh layer only (see below) |
+| `intraPlanePairs` | `cmcd-to-estserver` | Pairs inside one plane namespace between components of different releases, enforced at the mesh layer only (see below) |
 | `verification.enabled` | `true` | Post-install job that reads the layout back and fails the release if it is wrong |
 | `verification.image` | `curlimages/curl` by digest | Image of the verification job |
+| `estserver.install`, `estserver.namespace`, `estserver.values` | `false`, `""`, `{}` | The zone installer installs the enrolment server release `ztd-estserver` ([deployment/helm/estserver](../estserver/README.md)) into `estserver.namespace`, which must be `cmcd.namespace`, before the attester; a zone that installs the attester installs it too. The umbrella renders nothing from it |
+| `cmcd.install`, `cmcd.namespace`, `cmcd.values` | `false`, `""`, `{}` | The zone installer installs the attester release `ztd-cmcd` ([deployment/helm/cmcd](../cmcd/README.md)) into `cmcd.namespace` (the management plane) with `cmcd.values`; the umbrella renders nothing from the block |
+| `atlsGateway.install`, `atlsGateway.namespace`, `atlsGateway.values` | `false`, `""`, `{}` | The zone installer installs the attested-channel gateway release `ztd-atls-gateway` ([deployment/helm/atls-gateway](../atls-gateway/README.md)) into `atlsGateway.namespace` (the data plane) with `atlsGateway.values`, `zone.trustDomain` and the zone's attestation configuration from Git; the umbrella renders nothing from the block |
 | `openbao.*`, `openbaoBootstrap`, `openbaoExternal` | unset | Refused by the schema: the chart installs no OpenBao (below), and no zone file places the release `ztd-openbao` on a node |
 | `openbaoServiceTokens[]` | `[]` | Not rendered here: the installer passes it to `ztd-openbao` as `bootstrap.serviceTokens`, the components that sign with OpenBao transit (`name`, `transitMount`, `period`); see [Secrets, service tokens](../../../docs/secrets.md#service-tokens) |
 
@@ -146,7 +149,9 @@ The Cilium rules set `enableDefaultDeny` false: they add their lane and leave th
 ## Allow matrix as data
 
 Each `allowMatrix` entry names a source (`from`) and a destination (`to`), each a plane (or an
-explicit namespace) with a pod selector and optional ports, and renders two NetworkPolicies: an
+explicit namespace, or `namespaceOf: atlsGateway`: the attested gateway's `atlsGateway.namespace` when
+the zone sets it, the plane's namespace otherwise) with a pod selector and optional ports, and renders
+two NetworkPolicies: an
 egress rule in the source namespace and an ingress rule in the destination namespace. The
 selectors are the label contract with the component charts (`app.kubernetes.io/name`), so a
 component that lands under another name changes the matrix, not the templates.
@@ -184,8 +189,9 @@ two injected pods of one plane namespace, and its mesh rule records `sidecar`) f
 namespace between components of different releases. The network layer is already open inside a
 plane namespace (`allow-intra-plane`), so this chart renders nothing for it and only refuses an
 entry whose two endpoints are not in one namespace; the installer copies the entries to
-`zone-policy` after the matrix rows, where each becomes an allow rule by identity. Empty today: the
-component task that brings a same-plane caller adds its pair here. A release whose own pods call
+`zone-policy` after the matrix rows, where each becomes an allow rule by identity. One entry today,
+`cmcd-to-estserver`: the attester fetching its metadata from the zone's enrolment server. A component
+that brings another same-plane caller adds its pair here. A release whose own pods call
 one another (the secret store's jobs and its server) declares those pairs in its own chart. So does
 a release whose service accounts carry its release name, for the pairs from its pods to another
 release's pods in the same plane, so that the zone values need not repeat a release name chosen

@@ -51,7 +51,10 @@ pair per value in force; `{Type: image-digest, Value: sha256:…}` pairs follow 
 reader can tie the entry to the image a pod reports. `ServiceTypeIdentifier` carries the
 connector's identifier, the field the TCR matches. `publish` writes the union of the values already
 there and the record's; `prune` writes the record's alone; `verify` only reads back. Details,
-outcomes and configuration: [scripts/train-publish](../scripts/train-publish/README.md).
+outcomes and configuration: [scripts/train-publish](../scripts/train-publish/README.md). The
+other entries of the same list, the issuers the framework trusts, are governed by a file in this
+repository and reconciled by another step, which never touches the publisher's entries
+([TRAIN trust lists](train-trust-lists.md)).
 
 ## The gate in the lifecycle step
 
@@ -106,7 +109,7 @@ attestation component triggers that, and the ADR leaves it as an item to raise w
 | Each attested component publishes its expected measurement to TRAIN before it rolls out | on kind, with a stand-in component and real measurements of the fixture bundle (`verify-train-publish/evidence.md`) | measurement records for the real components (the measuring side); the client's TSPA |
 | The pipeline step gates the rollout on the publication | `lifecycle.sh` with the stand-in (`lifecycle_test.sh`); the same two steps around real rollouts on kind | a release deployed with `LIFECYCLE_PUBLISH_RECORD` set, once a component has a record; the record as a field of the lifecycle command in the ORCE node |
 | The published digest matches the running image | on kind: pod `imageID` equals the published digest, the configuration inside the pod is the one measured | the same check on the components once they carry records |
-| The read side resolves the entry and compares | — | the attested-channel work (ZT-64, ZT-67): the TCR lookup and the comparison; the agreement on the carrier and the lookup-key string |
+| The read side resolves the entry and compares | [TRAIN resolution at the handshake](train-resolve.md): the gateway's resolver asks the TCR under the peer's identity, selects the `TEEM-sha256` values and compares them with the peer's verified measurements, on kind against the real list and name server through the resolver stand-in (`verify-train-resolve/evidence.md`) | the resolver behind the attested channel's peer verifier (the gateway work); the agreement on the lookup-key string (the identity verbatim, proposed there); a real TCR |
 
 After the merge the ticket stays blocked, not done, until the client's instance confirms the
 rows below.

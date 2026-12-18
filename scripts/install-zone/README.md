@@ -49,17 +49,45 @@ demonstrator's, only when the zone file sets `admission.install: true` (off in e
 |---|---|---|---|
 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
-The umbrella creates every namespace the later releases install into; the lifecycle step never
-creates one. `ztd-openbao` and the zone gateway come after istiod and the registration rule of
+The umbrella creates the plane namespaces the later releases install into; the lifecycle step never
+creates one, and the installer creates only the umbrella's release namespace (`ztd-system`) and
+`gatekeeper-system`. A namespace the zone owns, such as the attested gateway's `atlsGateway.namespace`
+(`ztd-m3-b` on zone B, where the umbrella renders the gateway's lanes even with `atlsGateway.install:
+false`), is created by the zone's operator before the install, with the zone's mesh label (zone B,
+`mesh.mode: sidecar`: `istio-injection: enabled`, or `istio.io/rev: <mesh.revision>`) and a plane label
+`ztd.facis.io/plane`, so that its pods run a sidecar with an SVID under the zone's STRICT mutual TLS;
+`install` checks only that it exists. After rendering and before it changes
+the cluster, `install` checks every namespace the run's releases write into: each must exist, or be a
+`Namespace` of the umbrella rendered in the same run. Otherwise it stops, naming the namespace and the
+release, and changes nothing (`gateway-namespace_test.sh`); a name that is not a DNS label stops it
+the same way before it reaches kubectl. Each namespace is looked up once; a lookup
+that fails for another reason than a missing namespace (no permission, a timeout) stops the run with
+kubectl's error. The umbrella's release namespace is exempt only when the umbrella (`ztd`, or
+`ztd-demonstrator` in the demonstrator role) is in the run, which then creates it. `ztd-openbao` and the zone gateway come after istiod and the registration rule of
 `zone-policy`, so their pods are created with a sidecar, a SPIRE entry and an SVID
 (`docs/secrets.md`). The two telemetry releases (the node collectors and the zone gateway,
 `docs/adr/0017-central-observability-backends.md`) export to the demonstrator cluster's entry with
 the zone's client certificate, the Secret `ztd-telemetry-client` in `ztd-otel-node` and the management
 namespace, which the demonstrator role's step `telemetry-client-certs` creates. `install` stops before
 `otel-node` when that Secret is missing, says so and prints the command; the releases before it stay
-installed. The installer creates two namespaces: the umbrella's release namespace, `ztd-system`, which holds
-the release record and its verification job, and, for release `gatekeeper`, `gatekeeper-system`, Gatekeeper's
-own. Release `gatekeeper` renders the admission policy (constraint templates, constraints, exemptions) only where
+installed. The attester (`ztd-cmcd`, when the zone file installs it) fetches its signed metadata
+from the zone's enrolment server (`ztd-estserver`, which a zone file that installs the attester must
+install too, in the same namespace, before it). Both run over what the step **`attestation-material`**
+(also a command of its own) writes: it verifies the zone's directory under `ATTESTATION_MATERIAL`
+against the metadata CA and the zone's configuration in Git, writes nothing when the material is
+refused or cannot be verified, and then writes the server's metadata ConfigMap
+(`estserver.values.metadataConfigMap`), the server's TLS Secret (`estserver.values.tlsSecret`,
+self-signed) when the zone has none or its certificate has 30 days left or does not name the Service, and the attester's Secret (`cmcd.values.materialSecret`)
+(`docs/attestation-provisioning.md`). With `ATTESTATION_MATERIAL` set, `install` runs the step before
+`ztd-estserver` and gives both releases' pods the material's digest, so new material starts new pods
+and the same material does not; with `ATTESTATION_MATERIAL`, installing one of `ztd-estserver` and
+`ztd-cmcd` without the other is refused. Run on its own, the step also restarts a server and an attester that
+are already running. Without `ATTESTATION_MATERIAL`, `install` takes the material already in the zone
+as it is, without verifying it again: it says what the Secret records, and stops before
+`ztd-estserver` when the Secret or the metadata ConfigMap is missing (it prints the command), cannot be
+read, was delivered for another zone or has passed the end of its validity. The installer creates two namespaces, both before its first release: the umbrella's release
+namespace, `ztd-system`, which holds the release record and its verification job, when the umbrella is
+in the run, and, when release `gatekeeper` is, `gatekeeper-system`, Gatekeeper's own. Release `gatekeeper` renders the admission policy (constraint templates, constraints, exemptions) only where
 the zone file leaves `admission.policy.managedBy` at `helm` (kind, IONOS); on zone A and zone B
 (`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release `gatekeeper`,
 its stages, and the adoption of an admission stack that `scripts/admission/install.sh` installed
@@ -99,6 +127,10 @@ scripts/install-zone/install.sh install
 | `TELEMETRY_ZONE_MGMT_NAMESPACE` | `ztd-mgmt` | demonstrator role: the zones' management namespace for that copy |
 | `ADMISSION_POLICY_TIMEOUT` | `300` | with `admission.policy.managedBy: argocd`, how long each wait for Argo CD's policy (constraint CRDs, then enforced constraints) lasts before the installer stops |
 | `ADMISSION_ADOPT` | unset | `1` lets release `gatekeeper` adopt the objects of `scripts/admission/install.sh`; without it the installer refuses, before anything, a zone that still has them |
+| `ATTESTATION_MATERIAL` | unset | participant role: the directory of the pipeline's signed attestation material, one sub-directory per zone (a release's `attestation-<zone>.tar.gz` unpacked there, or the output of `scripts/attestation-provision/sign.sh`); `attestation-material` delivers the zone's. This path and the two below are taken from the directory the installer is called from |
+| `ATTESTATION_CA` | `docs/contracts/keys/interim-metadata-ca.crt` | the metadata CA certificate the material must be signed under; also the attester's and, unless the zone file gives one, the gateway's, so the same value goes with every later install of the gateway. The default file is in the repository once the interim key's ceremony certificates are committed |
+| `ATTESTATION_CONFIG_DIR` | `deployment/attestation` | the zones' attestation configuration, `<zone.name>.json` |
+| `ATTESTATION_PROVISION` | built from `cmd/attestation-provision` | the command that verifies the material, as words; without it the installer builds the command from this repository, which needs Go |
 
 - **`install`** first renders all the releases of the role and path (or the named ones) with their
   zone facts, so a missing fact or a failed coupling (below) stops the run before anything is

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/trainresolve"
 )
 
 type Config struct {
@@ -28,6 +29,9 @@ type Config struct {
 	CA           string `json:"ca"`
 	Cmcd         string `json:"cmcd"`
 	PeerIdentity string `json:"peerIdentity"`
+	// Train, when present, checks every peer's measurement against TRAIN after the channel's
+	// verdict (the "train" block); absent, the decision rests on the attestation verdict alone.
+	Train *Train `json:"train,omitempty"`
 }
 
 // Attestation loads credentials from mounted files. There is deliberately no
@@ -57,6 +61,13 @@ type Event struct {
 	Peer       string `json:"peer,omitempty"`
 	Binding    string `json:"binding,omitempty"`
 	TLSVersion uint16 `json:"tlsVersion,omitempty"`
+	// Code is the registered reason code of a refusal that has one (the CHAN-* family of the TRAIN
+	// check); the Reason stays the channel's sentinel.
+	Code string `json:"code,omitempty"`
+	// Detail is the cause of such a refusal in words: the verifier's reason, then its cause.
+	Detail string `json:"detail,omitempty"`
+	// Train is the TRAIN check that accepted the peer of an established channel, when configured.
+	Train *TrainRecord `json:"train,omitempty"`
 }
 type Record func(Event)
 
@@ -83,6 +94,20 @@ func Start(parent context.Context, c Config, att atls.Config, record Record) (*G
 	}
 	if record == nil {
 		return nil, errors.New("gateway requires a decision recorder")
+	}
+	// The TRAIN check, when configured, is the channel's peer verifier: asked after the attestation
+	// verdict, within the handshake deadline, on both roles.
+	var train *trainAdapter
+	if c.Train != nil {
+		if att.PeerVerifier != nil {
+			return nil, errors.New("train: the attestation configuration already carries a peer verifier")
+		}
+		v, err := c.Train.verifier()
+		if err != nil {
+			return nil, fmt.Errorf("train: %w", err)
+		}
+		train = newTrainAdapter(v)
+		att.PeerVerifier = train
 	}
 	// Validate even the egress configuration before accepting local connections.
 	probe, err := atls.Listen("127.0.0.1:0", att)
@@ -131,30 +156,41 @@ func Start(parent context.Context, c Config, att atls.Config, record Record) (*G
 				if ctx.Err() != nil || errors.Is(e, net.ErrClosed) {
 					return
 				}
-				refusal(record, c.Role, e)
+				refusal(record, c, e)
 				continue
 			}
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
 				defer func() { <-slots }()
-				forward(ctx, c, att, conn, record)
+				forward(ctx, c, att, conn, record, train)
 			}()
 		}
 	}()
 	return g, nil
 }
 
-func refusal(record Record, role string, err error) {
-	reason := "upstream_unavailable"
+// refusal records a channel the role could not establish: the channel's sentinel as the reason,
+// and, when the TRAIN check refused the attested peer, the check's reason code and its cause. The
+// peer is named then, since the verifier runs only once the peer's certificate matched the
+// configured identity.
+func refusal(record Record, c Config, err error) {
+	ev := Event{Role: c.Role, Decision: "refused", Reason: "upstream_unavailable"}
 	var e *atls.Error
 	if errors.As(err, &e) {
-		reason = e.Kind.Error()
+		ev.Reason = e.Kind.Error()
+		var t *trainresolve.Error
+		if errors.Is(err, atls.ErrPeerRejected) && errors.As(err, &t) {
+			ev.Peer, ev.Code, ev.Detail = c.PeerIdentity, t.Code, t.Reason
+			if t.Err != nil {
+				ev.Detail += ": " + t.Err.Error()
+			}
+		}
 	}
-	record(Event{Role: role, Decision: "refused", Reason: reason})
+	record(ev)
 }
 
-func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn, record Record) {
+func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn, record Record, train *trainAdapter) {
 	defer func() { _ = incoming.Close() }()
 	stopIncoming := context.AfterFunc(ctx, func() { _ = incoming.Close() })
 	defer stopIncoming()
@@ -171,7 +207,7 @@ func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn
 		outgoing, err = (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, "tcp", cfg.Target)
 	}
 	if err != nil {
-		refusal(record, cfg.Role, err)
+		refusal(record, cfg, err)
 		return
 	}
 	defer func() { _ = outgoing.Close() }()
@@ -184,7 +220,7 @@ func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn
 		_ = outgoing.Close()
 	})
 	defer expiry.Stop()
-	record(Event{Role: cfg.Role, Decision: "established", Reason: "mutual_attestation", Peer: protected.Peer().Identity, Binding: hex.EncodeToString(protected.Binding()), TLSVersion: protected.ConnectionState().Version})
+	record(Event{Role: cfg.Role, Decision: "established", Reason: "mutual_attestation", Peer: protected.Peer().Identity, Binding: hex.EncodeToString(protected.Binding()), TLSVersion: protected.ConnectionState().Version, Train: train.take(protected.Peer())})
 	done := make(chan struct{})
 	go func() { relay(outgoing, incoming); close(done) }()
 	relay(incoming, outgoing)

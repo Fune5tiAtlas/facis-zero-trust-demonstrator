@@ -17,6 +17,7 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `supplychain/publish-tsa-bundle.sh` | pack, sign, push and sign a Rego bundle for the TSA; prints its digest reference |
 | `verify-mesh-identity/verify.sh` | evidence that the mesh identities are SPIRE's, on kind or a participant cluster: installs the zone's eight mesh releases, not the telemetry releases `otel-node` and `otel-gateway` (`verify-observability`) |
 | `verify-plane-separation/verify.sh` | executes the plane-separation allow matrix against an installed zone and attributes every refusal to its layer (network, mesh); `verify-plane-separation/plan.sh` the part that reads no cluster (rows, cross-check, probe plan, per-row decision), sourced; `verify-plane-separation/verify_test.sh` its offline cases |
+| `verify-atls-gateway/verify.sh` | two kind zones, each a participant zone through `install-zone` with the enrolment server (`ztd-estserver`), the attester (`ztd-cmcd`) and the attested-channel gateway (`ztd-atls-gateway`) built from the working tree and provisioned as the pipeline does: a call each way over the mutually attested channel with both ends' records compared, a plain-TLS stranger refused at the entry, the attester away and back, the configuration tampered and restored ([docs/atls-gateway.md](../docs/atls-gateway.md)) |
 | `lib/` | sourced by the cluster proofs, never run: `proof.sh` (CI refusal, context guard, run directory, check accounting, redaction), `probe.sh` (placement, probes and outcome classes, denial log, Cilium reads, capture-rule lift, routing check), `doc-table.sh` (the heading-based reader of the architecture document's tables, shared with `check-plane-separation.sh`) |
 | `check-crypto-baseline.sh` | the cryptographic register (`docs/crypto-baseline.md`) against the repository: accepted mechanisms, the text each row quotes, and a scan of the Go code and the deployment configuration for the patterns the page lists; it cannot find a missing row |
 | `verify-crypto-baseline/verify.sh` | the keys and certificates the configuration generates: the admission provider's certificates, the SPIRE server's rendered CA key type, and a Keycloak container upgraded from its default keys by the chart's realm |
@@ -35,7 +36,12 @@ Bash is the language for scripts under `scripts/` per the Technical Development 
 | `ci/check-policy-addresses.sh` | no address in a policy: renders the umbrella, `zone-policy` and `ztd-openbao` with every shipped zone file and the CI zone file and fails on any `ipBlock`, CIDR rule or address literal in a NetworkPolicy, CiliumNetworkPolicy or AuthorizationPolicy, but an exact set of declared openings read against the zone's facts (the ZT-25 reading in `docs/specifications.md`); `ci/check-policy-addresses_test.sh` its cases |
 | `ci/check-policy-l7-owner.sh` | one L7 owner per path: the same renderings, failing on any Cilium policy with a port field that sends traffic to Cilium's L7 proxy (an `http`, `kafka`, `l7` or `l7proto` rule, `listener`, `serverNames`, `terminatingTLS`, `originatingTLS`), on any Cilium Envoy configuration and on any allow-matrix policy without the `ztd.facis.io/l7-owner` its render's mesh mode allows for its row (`sidecar` in sidecar mode, `none` only on a row that says none; `none` in ambient mode); `ci/check-policy-l7-owner_test.sh` its cases (the shared render path is `ci/render-zones.sh`) |
 | `train-publish/publish.sh` | publish an attested component's reference measurement into TRAIN through the TSPA before its rollout and prune it after; the read-back of the trust list is the proof, `publish_test.sh` the fast test |
+| `train-trust-list/reconcile.sh` | make a trust framework's TRAIN trust list follow `deployment/train/trust-lists/<framework>.json`: `validate` and `diff` for the pull request, `plan`, `apply` (PUT, PATCH, DELETE of the entries it marks as its own, read-back as the proof) and `verify` for drift; `reconcile_test.sh` the fast test |
+| `verify-train-trust-list/verify.sh` | evidence for the reconciliation against the real TSPA on kind: the repository's file applied, an issuer renamed and removed with the time to the read-back against the 300 s window, the publisher's entry untouched, conflict, tokens, zones refused without a zone manager |
 | `verify-train-publish/verify.sh` | evidence for the publication step against the real TSPA on kind: real measurement records, the publisher gating a stand-in's rollouts through the induced days of `matrix.tsv`, pod imageID equal to the published digest; `.github/workflows/train-publish.yml` runs it with the TSPA image cached |
+| `train-resolve/fake_tcr.py` | the Trust Content Resolver's resolve API as a stand-in over a real or stand-in trust list: pointers resolved through DNS or given, the entry whose lookup key equals the issuer returned as the TCR returns it; `--vc-unverified` and `--fail` induce what a verifier must refuse |
+| `train-resolve/resolve_test.sh` | the TRAIN resolution's fast cases: the publisher's entries in the TSPA stand-in, the resolver stand-in over them, the probe `cmd/train-resolve-probe` verifying peers with `internal/trainresolve`; accepted, cache, mismatch, no measurement, unknown zone, not published, zero values, rolling update, removal within the TTL, unverified credential, resolver failing or down |
+| `verify-train-resolve/verify.sh` | evidence for the TRAIN resolution against the real TSPA and name server on kind: the zones' PTR records, the publisher's entry under the peer's identity, every verdict with its reason code, the removal refused within the real 300 s window, the resolver down or failing; `.github/workflows/train-publish.yml` runs it with the TSPA image cached |
 
 ## Guard policy-hook proofs (`verify-policy-hook/`)
 
@@ -82,9 +88,22 @@ templates the probe renders.
 `attestation-provision/prove.sh` provisions every zone's mock attestation evidence from its file in
 `deployment/attestation/`, from zero: the pinned `cmcd`, `estserver` and `metatool`, a throwaway
 PKI, one `estserver` and one `cmcd` per zone as plain processes, and the gateway's startup check
-against each `cmcd`. It then changes one measurement and shows the evidence change, and refuses
-reference values signed outside the metadata CA. Needs go, jq and openssl; `--out DIR` keeps the
-records and logs. See [docs/attestation-provisioning.md](../docs/attestation-provisioning.md).
+against each `cmcd`. It then changes one measurement and shows the evidence change, refuses
+reference values signed outside the metadata CA, shows that reference values signed with the
+`estserver`'s own key are refused by the other zone's `cmcd`, and that a `cmcd` started without its
+`estserver`, or without trust in its certificate, has no evidence that verifies. Needs Linux (it
+refuses to start elsewhere, exit status 125), go, jq and openssl; `--out DIR` keeps the records and
+logs. See [docs/attestation-provisioning.md](../docs/attestation-provisioning.md).
+
+`attestation-provision/sign.sh` is the signing step both that proof and the release pipeline run:
+for each zone file it renders, signs the reference values with CMC's `metatool` and the key it is
+given (`--key`, a file or `env://VAR`, an unencrypted ECDSA P-256 key that reaches `metatool` on
+standard input; `--cert`, `--ca`), verifies the result as delivery does, and leaves the zone's
+material under `--out DIR/<zone>/`. `sign.sh --build-tools DIR` builds the two tools it runs, which
+the pipeline does before any step holds the key. `attestation-provision/sign_test.sh` runs the step
+as the pipeline does and holds it to its refusals. The key's source in the pipeline, its check and
+the ceremony that creates one are `supplychain/metadata-key-source.sh`, `metadata-check-key.sh` and
+`metadata-key-ceremony.sh` (cases: `supplychain/metadata-keys_test.sh`).
 
 ## Attested channel proofs (`atls-probe/`)
 
