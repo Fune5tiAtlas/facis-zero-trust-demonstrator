@@ -35,7 +35,8 @@ import (
 //	BDD_ATLS_TAMPER_RECORD   the records of scripts/verify-atls-gateway/train-tamper.sh (ZT-68, ZT-69, ZT-70)
 //
 // and, where the record cannot show a message, by the same wire tests. A missing record fails the
-// scenario and is named; in the cluster dry run every step is skipped.
+// scenario and is named, and so does a record marked as a fixture (test data) in its
+// environment.json; in the cluster dry run every step is skipped.
 //
 // ZT-31 is decided from the wire tests of the report and exactly one of two records of the attested
 // channel:
@@ -91,7 +92,9 @@ func readLines(path string) ([]string, error) {
 	return lines, s.Err()
 }
 
-// passedRun checks a proof's own verdict and environment: every check passed, none failed, a clean tree.
+// passedRun checks a proof's own verdict and environment: every check passed, none failed, a clean tree,
+// and no fixture note. The note is the mark of test data, which the proofs never write: a record that
+// carries it is refused, whichever row reads it.
 func passedRun(dir, proof string) error {
 	verdict, err := readLines(filepath.Join(dir, "verdict.txt"))
 	if err != nil {
@@ -110,12 +113,16 @@ func passedRun(dir, proof string) error {
 		return err
 	}
 	var env struct {
+		Fixture  string
 		Proof    string
 		Dirty    *bool
 		Failures *int
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return fmt.Errorf("%s/environment.json: %w", dir, err)
+	}
+	if env.Fixture != "" {
+		return fmt.Errorf("%s is a fixture (%s), not a run of %s", dir, env.Fixture, proof)
 	}
 	if env.Proof != proof || env.Dirty == nil || *env.Dirty || env.Failures == nil || *env.Failures != 0 {
 		return fmt.Errorf("%s: environment.json is not a clean passed run of %s", dir, proof)
@@ -128,9 +135,6 @@ type gatewayRecord struct {
 	dir       string
 	calls     []string
 	decisions map[string][]connectorgateway.Event // by zone and role: "a-egress", "b-ingress", ...
-	// fixture is environment.json's fixture note, the mark of test data: verify.sh --kind never
-	// writes it, so a record that carries it is not a run on kind.
-	fixture string
 }
 
 func readGatewayRecord(dir string) (*gatewayRecord, error) {
@@ -140,15 +144,7 @@ func readGatewayRecord(dir string) (*gatewayRecord, error) {
 	if err := passedRun(dir, "verify-atls-gateway"); err != nil {
 		return nil, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "environment.json"))
-	if err != nil {
-		return nil, err
-	}
-	var env struct{ Fixture string }
-	if err := json.Unmarshal(raw, &env); err != nil {
-		return nil, fmt.Errorf("%s/environment.json: %w", dir, err)
-	}
-	r := &gatewayRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}, fixture: env.Fixture}
+	r := &gatewayRecord{dir: dir, decisions: map[string][]connectorgateway.Event{}}
 	calls, err := readLines(filepath.Join(dir, "calls.txt"))
 	if err != nil {
 		return nil, err
@@ -925,9 +921,6 @@ func (c *channelRows) reportFormatSetUp() error {
 	default:
 		if err := c.loadGateway(); err != nil {
 			return err
-		}
-		if c.gateway.fixture != "" {
-			return fmt.Errorf("%s is a fixture (%s), not a run on kind", c.gateway.dir, c.gateway.fixture)
 		}
 		c.report = append(c.report, localRecord)
 	}
