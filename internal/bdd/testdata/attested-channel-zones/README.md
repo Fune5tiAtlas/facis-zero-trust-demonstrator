@@ -19,4 +19,5 @@ it. The gateway identities are the zones' as the zone files give them
 | `verdict.txt` | one PASS or FAIL line per check, ending in the verdict line |
 
 `TestZoneRecordDecider` (`internal/bdd/attested_channel_decide_test.go`) accepts this fixture and
-refuses copies of it with one fact changed.
+refuses copies of it with one fact changed. The row's steps refuse it as a fixture when it is named in
+`BDD_ATLS_ZONE_RECORD`, unless the unit test that passes it allows it (`TestReportFormatSteps`).

@@ -55,7 +55,9 @@ go run ./cmd/bddreport --require-complete --rows features/annex-rows.txt --out b
 
 `features/annex/annex-a.json` is the one source: the 94 rows of Annex A v1.7, exported once from
 the client's workbook (its SHA-256 is recorded), each with its statement split into Given, When and
-Then, its family, runner, status (`implemented` or `pending`) and whether it runs on a cluster.
+Then, its family, runner, status (`implemented` or `pending`) and whether it runs on a cluster, and,
+on an implemented row, an optional one-line `note` that qualifies its status in the catalogue (what
+decides it, what stays open); the note is not Annex text.
 `go run ./cmd/bddpack` renders from it every feature file except the hand-written
 `features/js/lifecycle.feature`, the pending step definitions of both runners
 (`internal/bdd/pending_gen_test.go`, `features/js/steps/pending.gen.mjs`), `features/annex-rows.txt`
