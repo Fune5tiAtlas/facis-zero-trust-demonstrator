@@ -31,7 +31,7 @@ provider's own code and with cosign. The log shows 29 `verified` lines from the 
 
 ## Read back from the registry, apart from the release
 
-Workflow `zt-harbor-evidence.yml`, job "ZT-71 read back and verify", run 50236874643. The job logged in
+Workflow `zt-harbor-evidence.yml`, job "ZT-71 read back and verify", run 50238392100. The job logged in
 with the read-only robot account ([read-verify/verify.txt](read-verify/verify.txt)):
 
 - The provider's code (`cmd/imageverify`) reports `verified` for all 29 digests: signature by the trusted
@@ -45,7 +45,7 @@ with the read-only robot account ([read-verify/verify.txt](read-verify/verify.tx
 
 ## The gate refuses what lacks a signature or an attestation
 
-Job "ZT-71 admission gate on kind", run 50236874643 ([gate/gate.txt](gate/gate.txt), [gate/denials.txt](gate/denials.txt)).
+Job "ZT-71 admission gate on kind", run 50238392100 ([gate/gate.txt](gate/gate.txt), [gate/denials.txt](gate/denials.txt)).
 Script: [harbor-gate-kind.sh](harbor-gate-kind.sh). Admission was installed with `scripts/admission/install.sh`. The provider
 image was `<registry>/zt/admission-provider@sha256:b55bfcb0…`, from this release. It trusted `<registry>/zt`
 with the interim key, plus a local registry holding the controls under an ephemeral key. The checks are
@@ -64,7 +64,7 @@ server-side dry runs in the labelled namespace `ztd-adm-001`.
 The first run of this job, 50235922256, refused the first image (`ADM-REGISTRY-DENIED`) and admitted the
 other 28 and all the controls as expected. The provider had not yet taken up the widened trust when the
 first request came. The script now waits until the provider admits one release image (`ztd-warmup`) before
-it runs the cases; run 50236874643 then passed every case.
+it runs the cases. Runs 50236874643 and 50238392100 (which adds the image-set and profile checks) then passed every case.
 
 The controls without an attestation are not in the client's registry. Making them there would need the
 signing key, which only the release environment holds. They carry a valid signature from a key the gate
