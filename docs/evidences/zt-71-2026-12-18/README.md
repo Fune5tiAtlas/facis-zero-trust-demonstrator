@@ -27,7 +27,7 @@ Release run [50228929591](https://github.com/Fune5tiAtlas/facis-zero-trust-demon
 Maven Central answered HTTP 429; that attempt signed nothing. In attempt 2 the job "Candidate images"
 succeeded. Its step "Sign, attest and verify every image by digest" signed every image, attached the
 CycloneDX SBOM and the mock attestation, and verified each one with the read-only robot account, with the
-provider's own code and with cosign. The log shows 29 `cosign verified` lines.
+provider's own code and with cosign. The log shows 29 `verified` lines from the provider's code and 29 `cosign verified` lines ([release-verify-lines.txt](release-verify-lines.txt)).
 
 ## Read back from the registry, apart from the release
 
