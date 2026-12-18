@@ -61,6 +61,10 @@ Read on 2026-12-18 ([source-access.json](source-access.json)):
   pull requests merged into upstream `main` by the upstream maintainers ([writers.txt](writers.txt)). The
   15 December record also counts four writers (one admin, three with write) but does not name them; the
   names here are read on 18 December ([source-access.json](source-access.json)).
+- Project lead authorisation, 18 December 2026: the project lead confirms that the four accounts that
+  can write to the fork (`Fune5tiAtlas`, `lfortes-dev`, `rgomes-ui`, `blopes-atals`) were the project's
+  authorised policy committers when the package was published. FACIS confirmed the three developers as
+  members of the development team and onboarded XFSC contributors on 16 December.
 - The signing key is a secret of the `release` environment. That environment admits `main`, `candidate/*`,
   `fixtures/*` and the `v*` tags. The workflow itself refuses every ref other than `main`.
 
