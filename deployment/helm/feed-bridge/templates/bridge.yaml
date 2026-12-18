@@ -119,8 +119,10 @@ spec:
           configMap: {name: ztd-feed-bridge-envoy}
         - name: tls
           secret: {secretName: ztd-feed-bridge-tls, items: [{key: tls.crt, path: tls.crt}, {key: tls.key, path: tls.key}]}
+        # The claim is mounted as the entry already mounts it (a second read-only mount of the same
+        # ReadWriteOnce ext4 volume fails); the forwarder container still sees it read-only.
         - name: entry-logs
-          persistentVolumeClaim: {claimName: {{ .Values.forwarder.claimName }}, readOnly: true}
+          persistentVolumeClaim: {claimName: {{ .Values.forwarder.claimName }}}
         # The forwarder's read positions: kept across a restart of its container, gone with the pod,
         # whose bridge starts empty and is filled again from the oldest files.
         - name: checkpoint

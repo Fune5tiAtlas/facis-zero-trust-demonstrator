@@ -381,7 +381,9 @@ channel on 15 and 16 December 2026, [its own record](evidences/attested-channel-
 or of a two-zone kind run, as [the report's section](#the-attestation-report-its-signatures-and-the-receivers-inputs) says
 ([record](evidences/bdd-attested-channel-2026-12-03/README.md),
 [verdict on the wire](evidences/atls-verdict-on-wire-kind-2026-12-03/README.md),
-[ZT-31's record](evidences/atls-gateway-kind-2026-12-17/README.md)).
+[ZT-31's record](evidences/atls-gateway-kind-2026-12-17/README.md)). Every row that reads a
+two-zone kind record, `BDD_ATLS_GATEWAY_RECORD` or `BDD_ATLS_TAMPER_RECORD`, refuses one marked as a
+fixture in its `environment.json` (test data, which `verify.sh` and `train-tamper.sh` never write).
 
 ### The error message on the wire
 
