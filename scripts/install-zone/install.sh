@@ -1301,6 +1301,14 @@ if release in ("otel-node", "otel-gateway"):
         values["config"]["receivers"]["filelog"]["exclude"] = [f"/var/log/pods/{inc['namespace']}_*/*/*.log"]
     if release == "otel-gateway":
         values["config"]["receivers"]["http_check/revocation"]["targets"][0]["endpoint"] = te["revocationStatusListUrl"]
+        # The guard's dependency report (ZT-52, the policy engine's alert): scraped from the guard's
+        # metrics Service in guard.namespace when the zone installs the guard, no job otherwise.
+        jobs = values["config"]["receivers"]["prometheus"]["config"]["scrape_configs"]
+        guard = next(j for j in jobs if j["job_name"] == "ztd-guard")
+        if fact(doc, "guard.install") is True:
+            guard["static_configs"][0]["targets"] = [f"ztd-guard-metrics.{fact(doc, 'guard.namespace')}.svc:9090"]
+        else:
+            jobs.remove(guard)
 if release == "otel-entry":
     e = ob.get("entry") or {}
     cfg = values["config"]

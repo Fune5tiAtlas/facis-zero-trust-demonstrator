@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"runtime"
@@ -139,10 +140,25 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 
 	// The guard's runtime as Envoy's ext_authz hook.
 	cfg.JWKSURL, cfg.PolicyURL, cfg.StoreURL = local(dependencyListener)+"/jwks", local(dependencyListener), local(dependencyListener)
+	// The chart enables the SVID check (svid_freshness): the guard's own SVID comes from a stand-in of
+	// its sidecar's admin /certs on the loopback, the caller's from the forwarded certificate.
+	if cfg.SVIDFreshness == nil {
+		t.Fatal("the chart's guard configuration has no svid_freshness")
+	}
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(envoyCerts(time.Now().Add(time.Hour))))
+	}))
+	t.Cleanup(admin.Close)
+	cfg.SVIDFreshness.OwnCertsURL = admin.URL + "/certs"
 	guardRuntime, err := New(cfg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One read now, then the production poller for the rest of the test: a slow Envoy start does not
+	// age the read past ownMaxAge, and the stand-in's expiry is an hour from each read.
+	guardRuntime.own.read(ctx)
+	go guardRuntime.RunSVID(ctx)
+	forwarded := xfccWithCert(t, cfg.AllowedCallers[0], time.Now().Add(time.Hour))
 	hookListener := listen()
 	hookServer := grpc.NewServer()
 	envoyhook.RegisterAuthz(hookServer, guardRuntime)
@@ -258,7 +274,7 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 
 	t.Run("a gRPC call with the right credential reaches the resource with the substituted one", func(t *testing.T) {
 		token, proof := credential("report:read", grpcMethodUnderTest)
-		if err := call("authorization", "DPoP "+token, "dpop", proof, "x-forwarded-client-cert", "URI="+participant); err != nil {
+		if err := call("authorization", "DPoP "+token, "dpop", proof, "x-forwarded-client-cert", forwarded); err != nil {
 			t.Fatalf("the call was refused: %v", err)
 		}
 		mu.Lock()
@@ -290,14 +306,14 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 		headers func() []string
 		code    codes.Code
 	}{
-		{"no credential", func() []string { return []string{"x-forwarded-client-cert", "URI=" + participant} }, codes.Unauthenticated},
+		{"no credential", func() []string { return []string{"x-forwarded-client-cert", forwarded} }, codes.Unauthenticated},
 		{"a proof made for the REST route", func() []string {
 			token, proof := credential("report:read", "/demo")
-			return []string{"authorization", "DPoP " + token, "dpop", proof, "x-forwarded-client-cert", "URI=" + participant}
+			return []string{"authorization", "DPoP " + token, "dpop", proof, "x-forwarded-client-cert", forwarded}
 		}, codes.Unauthenticated},
 		{"a token the policy has no rule for", func() []string {
 			token, proof := credential("report:other", grpcMethodUnderTest)
-			return []string{"authorization", "DPoP " + token, "dpop", proof, "x-forwarded-client-cert", "URI=" + participant}
+			return []string{"authorization", "DPoP " + token, "dpop", proof, "x-forwarded-client-cert", forwarded}
 		}, codes.PermissionDenied},
 		{"a caller the guard does not admit", func() []string {
 			token, proof := credential("report:read", grpcMethodUnderTest)
@@ -319,7 +335,7 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 	t.Run("a gRPC method the guard does not name is no route", func(t *testing.T) {
 		token, proof := credential("report:read", "/grpc.health.v1.Health/Watch")
 		beforeGRPC, beforeREST := count()
-		callCtx, stop := context.WithTimeout(metadata.AppendToOutgoingContext(ctx, "authorization", "DPoP "+token, "dpop", proof, "x-forwarded-client-cert", "URI="+participant), 10*time.Second)
+		callCtx, stop := context.WithTimeout(metadata.AppendToOutgoingContext(ctx, "authorization", "DPoP "+token, "dpop", proof, "x-forwarded-client-cert", forwarded), 10*time.Second)
 		defer stop()
 		// Envoy has no route for the path and answers 404, which a gRPC client reads as
 		// Unimplemented. A deadline or a reset would mean the call got further than that.
@@ -338,7 +354,7 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 		request.Host = authority
 		request.Header.Set("Authorization", "DPoP "+token)
 		request.Header.Set("DPoP", proof)
-		request.Header.Set("X-Forwarded-Client-Cert", "URI="+participant)
+		request.Header.Set("X-Forwarded-Client-Cert", forwarded)
 		response, err := http.DefaultClient.Do(request)
 		if err != nil {
 			t.Fatal(err)
@@ -367,7 +383,10 @@ func renderGuardChart(t *testing.T, ctx context.Context) guardRender {
 	t.Helper()
 	chart := "../../deployment/helm/guard"
 	out, err := exec.CommandContext(ctx, "helm", "template", "guard", chart, "-f", chart+"/ci/values.yaml",
-		"--set", "grpc.methods={"+grpcMethodUnderTest+"}", "--show-only", "templates/config.yaml").CombinedOutput()
+		"--set", "grpc.methods={"+grpcMethodUnderTest+"}",
+		// The SVID check, paired with the CI values' placeholder guard digest (svidFreshness).
+		"--set", "svidFreshness.enabled=true", "--set", "svidFreshness.guardDigest=sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		"--show-only", "templates/config.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, out)
 	}
