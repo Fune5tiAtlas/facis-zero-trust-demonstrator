@@ -78,7 +78,9 @@ Admission refusals, one code per cause: `ADM-UNSIGNED`, `ADM-NO-ATTESTATION`,
 `ADM-ARCH-UNSUPPORTED` (only `linux/amd64` is admitted), `ADM-INDEX-UNSUPPORTED` (only
 single-platform manifests are admitted), `ADM-NOT-DIGEST`,
 `ADM-REGISTRY-DENIED`, `ADM-NAME-INVALID`, and `ADM-PROVIDER-DOWN` when verification cannot run —
-admission then fails closed.
+admission then fails closed. The admission policy Gatekeeper loads from the TSA policy service
+([TSA policy service](tsa-policy.md)) refuses with five more: `ADM-PRIVILEGED`, `ADM-HOST-NAMESPACE`,
+`ADM-HOST-PATH`, `ADM-RUN-AS-ROOT` and `ADM-KIND`.
 
 ### Mapping of existing vocabularies
 
