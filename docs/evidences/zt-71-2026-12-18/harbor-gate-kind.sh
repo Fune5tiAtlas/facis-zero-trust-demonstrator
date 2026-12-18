@@ -83,9 +83,9 @@ pod() { # name image
   printf 'apiVersion: v1\nkind: Pod\nmetadata:\n  name: %s\n  namespace: %s\nspec:\n  securityContext:\n    runAsNonRoot: true\n    runAsUser: 65534\n    seccompProfile: {type: RuntimeDefault}\n  containers:\n    - name: app\n      image: "%s"\n      securityContext:\n        allowPrivilegeEscalation: false\n        capabilities: {drop: [ALL]}\n' "$1" "$ns" "$2"
 }
 # Server-side dry runs. The provider refuses while it has no answer yet, so an admission is retried.
-admitted() { # case image
+admitted() { # case image [tries]
   local o
-  for _ in $(seq 30); do
+  for _ in $(seq "${3:-30}"); do
     if o=$(kubectl create --dry-run=server -f - <<<"$(pod "$1" "$2")" 2>&1); then pass "$1 admitted: $2"; return; fi
     sleep 2
   done
@@ -98,6 +98,8 @@ denied() { # case code image
   echo "$o" >> "$out/denials.txt"
 }
 
+# The provider takes up its widened trust on its own schedule: wait until it admits an image of the release.
+admitted ztd-warmup "${images[0]}" 90
 log "== Every image of the release, from the client's registry"
 for image in "${images[@]}"; do
   name="${image%@*}"; admitted "ztd-${name##*/}" "$image"
