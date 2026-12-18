@@ -1,9 +1,9 @@
 # ZT-52 fail-secure: the deployed alerts and the policy engine's refusal, on kind
 
 Runs of 2026-12-17, 15:08 to 15:39 UTC (16:08 to 16:39 CET), on a macOS workstation, on one disposable
-kind cluster `claude-zt52` (Docker Desktop runtime), deleted after the runs.
+kind cluster `ztd-zt52` (Docker Desktop runtime), deleted after the runs.
 
-- Branch `claude/zt52-2026-12-17`, base `f2b2be42` (integration candidate `merge/candidate-9dec`). The
+- Branch `dec/zt52-spire-expiry`, base `f2b2be42` (integration candidate `merge/candidate-9dec`). The
   slice and the observability stack were installed from commit `1bc085f396bee950932281fe860cf7868ac0ffb8`,
   tree clean (`slice/environment.json`); `run-2` ran its script at `f2f8ad9c`, tree clean, which adds only
   `scripts/verify-fail-closed-alerts/verification-service.sh`. The later commits add this record,
@@ -20,22 +20,22 @@ behaviour per component, with its bound, is in [Fail-closed behaviour](../../fai
 ## Commands
 
 ```
-KEEP=1 ENVOY_RUNTIME_IMAGE=<zone A's envoy-runtime digest> TOKEN_PATH_KIND_CLUSTER=claude-zt52 \
+KEEP=1 ENVOY_RUNTIME_IMAGE=<zone A's envoy-runtime digest> TOKEN_PATH_KIND_CLUSTER=ztd-zt52 \
   scripts/verify-token-path-zone/verify.sh --out <slice>            # 29 PASS, no FAIL (slice/verdict.txt)
-KUBE_CONTEXT=kind-claude-zt52 scripts/dev/kind-cert-manager-up.sh
-KUBE_CONTEXT=kind-claude-zt52 ZONE_VALUES=deployment/helm/ztd/ci/demonstrator-values.yaml \
-  TELEMETRY_ZONES=kind=kind-claude-zt52 scripts/install-zone/install.sh install
-KUBE_CONTEXT=kind-claude-zt52 ZONE_VALUES=<slice>/zone.yaml scripts/install-zone/install.sh install otel-node otel-gateway
+KUBE_CONTEXT=kind-ztd-zt52 scripts/dev/kind-cert-manager-up.sh
+KUBE_CONTEXT=kind-ztd-zt52 ZONE_VALUES=deployment/helm/ztd/ci/demonstrator-values.yaml \
+  TELEMETRY_ZONES=kind=kind-ztd-zt52 scripts/install-zone/install.sh install
+KUBE_CONTEXT=kind-ztd-zt52 ZONE_VALUES=<slice>/zone.yaml scripts/install-zone/install.sh install otel-node otel-gateway
 # the slice's zone file plus guard.values.metrics.scraper = the zone gateway
 #   (spiffe://kind.facis-ztd.local/ns/ztd-mgmt/sa/otel-gateway, ztd-mgmt, app.kubernetes.io/name: otel-collector)
-KUBE_CONTEXT=kind-claude-zt52 ZONE_VALUES=<zone with scraper> scripts/install-zone/install.sh install ztd-guard
+KUBE_CONTEXT=kind-ztd-zt52 ZONE_VALUES=<zone with scraper> scripts/install-zone/install.sh install ztd-guard
 # run-1: stand-ins (scripts/verify-fail-closed-alerts/stand-ins.yaml), superseded by run-2
 # run-2: the real services
 #   the slice's zone file plus a tcr block (install true, ztd-mgmt, zone A's tcr image by digest)
-KUBE_CONTEXT=kind-claude-zt52 ZONE_VALUES=<zone with tcr> scripts/install-zone/install.sh install ztd-tcr
-KUBE_CONTEXT=kind-claude-zt52 VS_IMAGE=<zone A's verification-service image by digest> \
+KUBE_CONTEXT=kind-ztd-zt52 ZONE_VALUES=<zone with tcr> scripts/install-zone/install.sh install ztd-tcr
+KUBE_CONTEXT=kind-ztd-zt52 VS_IMAGE=<zone A's verification-service image by digest> \
   scripts/verify-fail-closed-alerts/verification-service.sh          # namespace zt52-vs, Ready
-KUBE_CONTEXT=kind-claude-zt52 TCR=ztd-mgmt/ztd-tcr VS=zt52-vs/verification-service \
+KUBE_CONTEXT=kind-ztd-zt52 TCR=ztd-mgmt/ztd-tcr VS=zt52-vs/verification-service \
   scripts/verify-fail-closed-alerts/verify.sh --out <alerts>         # exit 0 (run-2/verdict.txt)
 scripts/verify-observability/test-alert-rules.sh                    # promtool: SUCCESS (promtool.txt)
 ```

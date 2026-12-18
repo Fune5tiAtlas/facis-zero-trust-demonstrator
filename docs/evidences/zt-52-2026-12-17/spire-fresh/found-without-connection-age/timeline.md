@@ -1,5 +1,5 @@
 # Fresh protected requests on an established session, SPIRE away: 2026-12-17T22:22:41Z
-context kind-claude-zt52, commit 4c750835, SVID_TTL 5m
+context kind-ztd-zt52, commit 4c750835, SVID_TTL 5m
 == 1 ttl
 PASS  1 SVID lifetime 5m: the Participant's SVID expires 22:27:56 UTC, the guard's 22:27:56 UTC
 == 2 healthy
