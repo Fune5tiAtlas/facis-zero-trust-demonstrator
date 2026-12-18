@@ -5,8 +5,9 @@
 //
 //	connector-gateway --config /etc/gateway/gateway.json
 //
-// The configuration is the channel configuration of internal/connectorgateway plus two optional
-// fields: an "attestation" block, with which the gateway first obtains a fresh attestation report
+// The configuration is the channel configuration of internal/connectorgateway, with its optional
+// "train" block (the TRAIN check of every peer's measurement after the channel's verdict), plus two
+// optional fields: an "attestation" block, with which the gateway first obtains a fresh attestation report
 // from its zone's cmcd and verifies it against the metadata CA and the zone's attestation
 // configuration in Git (internal/atls/provision.Check) before it opens any listener, so a zone
 // whose evidence is not the one in Git refuses to serve; and "health", an address on which GET
@@ -189,6 +190,11 @@ func load(path string) (*fileConfig, error) {
 		}
 		if a.TimeoutSeconds < 0 {
 			return nil, errors.New("attestation.timeoutSeconds must not be negative")
+		}
+	}
+	if cfg.Train != nil {
+		if err := cfg.Train.Validate(); err != nil {
+			return nil, err
 		}
 	}
 	return &cfg, nil

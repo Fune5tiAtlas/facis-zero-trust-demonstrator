@@ -73,11 +73,15 @@ contract with the component charts:
 |---|---|---|---|
 | `pdp-adapter-to-tsa` | `app.kubernetes.io/name=ztd-policy-evaluator` (the guard chart's PDP adapter) | `ztd-policy-evaluator` | `tsa-policy-engine` |
 | `atls-gateway-to-cmcd` | `atls-gateway` (the attested-channel gateway, [deployment/helm/atls-gateway](../deployment/helm/atls-gateway/README.md); IF-07 v0) | `atls-gateway` | `cmcd` (the attester, [deployment/helm/cmcd](../deployment/helm/cmcd/README.md)) |
-| `atls-gateway-to-tcr` | `atls-gateway` (as above) | `atls-gateway` | `tcr` (reserved: the TCR has no chart yet) |
+| `atls-gateway-to-tcr` | `atls-gateway` (as above) | `atls-gateway` | `tcr` (the gateway's `train` check reaches the Trust Content Resolver here; the TCR has no chart yet) |
 | `workloads-to-otel-collector` | every data-plane pod | none: the whole plane (the namespace) | `otel-collector`, ports 4317 and 4318 only |
 | `token-store-to-verification-service` | `ztd-token-store` (`app.kubernetes.io/component=server`) | `ztd-token-store` | `verification-service`, port 8080 only |
 | `connector-to-openbao` | `ztd-connector` | `ztd-connector` | `openbao` (`component=server`), port 8200 only |
 | `token-store-to-openbao` | `ztd-token-store` (`app.kubernetes.io/component=server`) | `ztd-token-store` | `openbao` (`component=server`), port 8200 only |
+
+The two `atls-gateway` lanes start in the gateway's namespace (`namespaceOf: atlsGateway`): the data
+plane, or the namespace the zone file gives in `atlsGateway.namespace` (zone B: `ztd-m3-b`, beside its
+entry); the umbrella, the installer's copy to zone-policy and its pairs check resolve it the same way.
 
 `intraPlanePairs` takes entries of the same shape for a pair inside one plane namespace between
 components of different releases. The chart renders nothing for them, as `allow-intra-plane` already

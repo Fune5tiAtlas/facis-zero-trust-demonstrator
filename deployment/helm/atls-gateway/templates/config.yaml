@@ -24,6 +24,18 @@ data:
   metadata-ca.pem: |
     {{- $v.attestation.metadataCaCert | nindent 4 }}
 {{- end }}
+{{- if and $v.train.enabled $v.train.caCert }}
+---
+# The TRAIN check's trust anchor: the CA the resolver's certificate chains to (https origins).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $v.name }}-train
+  namespace: {{ .Release.Namespace }}
+data:
+  ca.pem: |
+    {{- $v.train.caCert | nindent 4 }}
+{{- end }}
 {{- range $role := list "ingress" "egress" }}
 {{- if (index $v $role).enabled }}
 ---
