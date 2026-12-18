@@ -8,7 +8,6 @@ name: Harbor evidence (ZT-71, ZT-12)
 on:
   push:
     branches: ['dec/zt71-zt12-harbor']
-    paths: ['.github/workflows/zt-harbor-evidence.yml', 'docs/evidences/zt-71-2026-12-18/*.sh', 'docs/evidences/zt-71-2026-12-18/images.txt']
 
 permissions:
   contents: read
