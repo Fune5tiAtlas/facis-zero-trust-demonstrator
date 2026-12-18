@@ -587,35 +587,35 @@
    "conditions": [
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:08:33Z",
+     "lastTransitionTime": "2026-12-18T05:53:05Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "PodReadyToStartContainers"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:08:28Z",
+     "lastTransitionTime": "2026-12-18T05:53:04Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "Initialized"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:08:33Z",
+     "lastTransitionTime": "2026-12-18T05:53:05Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "Ready"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:08:33Z",
+     "lastTransitionTime": "2026-12-18T05:53:05Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "ContainersReady"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:08:28Z",
+     "lastTransitionTime": "2026-12-18T05:53:04Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "PodScheduled"
@@ -627,7 +627,7 @@
       "cpu": "50m",
       "memory": "64Mi"
      },
-     "containerID": "containerd://5a6ba25c023597a434ddab4d77a9bdea5c7ddfc86d98c900e638bb3aff840a82",
+     "containerID": "containerd://be6b8bb87ebed7df83c0f7f40a7caeca040225c7859fb97886a0d9cc449f5e1d",
      "image": "sha256:6f0e69ffa60b1a9cd4cd613ec346bc8c2ae546a8fde3d2e342412bd9cb00c925",
      "imageID": "ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/envoy-runtime@sha256:d476bcdd015653e590a12623fb59bddab098c8007c4ed256701c7526ec4345bf",
      "lastState": {},
@@ -636,7 +636,7 @@
      "resources": {
       "limits": {
        "cpu": "500m",
-       "memory": "512Mi"
+       "memory": "256Mi"
       },
       "requests": {
        "cpu": "50m",
@@ -647,18 +647,30 @@
      "started": true,
      "state": {
       "running": {
-       "startedAt": "2026-12-18T05:08:32Z"
+       "startedAt": "2026-12-18T05:53:05Z"
       }
      },
      "user": {
       "linux": {
-       "gid": 0,
+       "gid": 65532,
        "supplementalGroups": [
-        0
+        65532
        ],
-       "uid": 0
+       "uid": 65532
       }
-     }
+     },
+     "volumeMounts": [
+      {
+       "mountPath": "/etc/runtime",
+       "name": "config",
+       "readOnly": true,
+       "recursiveReadOnly": "Disabled"
+      },
+      {
+       "mountPath": "/tmp",
+       "name": "tmp"
+      }
+     ]
     }
    ],
    "hostIP": "10.250.0.2",
@@ -669,14 +681,14 @@
    ],
    "observedGeneration": 1,
    "phase": "Running",
-   "podIP": "100.64.2.7",
+   "podIP": "100.64.2.86",
    "podIPs": [
     {
-     "ip": "100.64.2.7"
+     "ip": "100.64.2.86"
     }
    ],
    "qosClass": "Burstable",
-   "startTime": "2026-12-18T05:08:28Z"
+   "startTime": "2026-12-18T05:53:04Z"
   }
  ],
  [
@@ -1649,35 +1661,35 @@
    "conditions": [
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:12:17Z",
+     "lastTransitionTime": "2026-12-18T05:54:21Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "PodReadyToStartContainers"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:12:14Z",
+     "lastTransitionTime": "2026-12-18T05:54:20Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "Initialized"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:12:17Z",
+     "lastTransitionTime": "2026-12-18T05:54:21Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "Ready"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:12:17Z",
+     "lastTransitionTime": "2026-12-18T05:54:21Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "ContainersReady"
     },
     {
      "lastProbeTime": null,
-     "lastTransitionTime": "2026-12-18T05:12:14Z",
+     "lastTransitionTime": "2026-12-18T05:54:20Z",
      "observedGeneration": 1,
      "status": "True",
      "type": "PodScheduled"
@@ -1689,7 +1701,7 @@
       "cpu": "50m",
       "memory": "64Mi"
      },
-     "containerID": "containerd://34368b80936c75ed41e706b72a52b5ed5045be8c605f79c5d41f930ea342cb3d",
+     "containerID": "containerd://160855622ac12bb8eb24ee60ac5f411f65b3ca92154d40d722e7db0a48699c5f",
      "image": "sha256:4a30f8d5887aff04130856b1b33c135c3b6c6312e57c8b906d49ccb1ef93ae4e",
      "imageID": "ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/protected-resource@sha256:fe3ed579b132a036f777cdc162c71e6d77aa375eae9b986dc0ecc1c0fb13c079",
      "lastState": {},
@@ -1698,7 +1710,7 @@
      "resources": {
       "limits": {
        "cpu": "500m",
-       "memory": "512Mi"
+       "memory": "256Mi"
       },
       "requests": {
        "cpu": "50m",
@@ -1709,14 +1721,14 @@
      "started": true,
      "state": {
       "running": {
-       "startedAt": "2026-12-18T05:12:16Z"
+       "startedAt": "2026-12-18T05:54:20Z"
       }
      },
      "user": {
       "linux": {
-       "gid": 0,
+       "gid": 65532,
        "supplementalGroups": [
-        0
+        65532
        ],
        "uid": 65532
       }
@@ -1731,14 +1743,14 @@
    ],
    "observedGeneration": 1,
    "phase": "Running",
-   "podIP": "100.64.2.245",
+   "podIP": "100.64.2.222",
    "podIPs": [
     {
-     "ip": "100.64.2.245"
+     "ip": "100.64.2.222"
     }
    ],
    "qosClass": "Burstable",
-   "startTime": "2026-12-18T05:12:14Z"
+   "startTime": "2026-12-18T05:54:20Z"
   }
  ],
  [
