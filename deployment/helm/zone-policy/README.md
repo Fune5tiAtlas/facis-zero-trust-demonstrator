@@ -86,7 +86,9 @@ naming a path, a method, a host or an address:
   so the guard and the token store, which take their caller from it, see only the authenticated
   caller. It is mesh-wide and not per pod because the proxy rule below refuses `proxy.istio.io/config`
   and any `PROXY_CONFIG` but `{}`; `meshConfig.defaultConfig.proxyHeaders` would be written into
-  every pod's `PROXY_CONFIG` by the injector.
+  every pod's `PROXY_CONFIG` by the injector. It also forwards the verified client certificate itself
+  (`Cert`, URL-encoded PEM): the guard refuses a request once that certificate has expired, on a
+  reused or resumed connection too (ZT-52, [Fail-closed behaviour](../../../docs/fail-closed.md#spire)).
 - **The denial log.** `mesh-default`, a `Telemetry` in the mesh root namespace, enables the
   access-log provider `denialLog.provider` (`denial-log`, defined by the `istiod` release in
   `deployment/helm/values/istiod.yaml`) with the filter

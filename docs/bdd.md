@@ -55,7 +55,9 @@ go run ./cmd/bddreport --require-complete --rows features/annex-rows.txt --out b
 
 `features/annex/annex-a.json` is the one source: the 94 rows of Annex A v1.7, exported once from
 the client's workbook (its SHA-256 is recorded), each with its statement split into Given, When and
-Then, its family, runner, status (`implemented` or `pending`) and whether it runs on a cluster.
+Then, its family, runner, status (`implemented` or `pending`) and whether it runs on a cluster, and,
+on an implemented row, an optional one-line `note` that qualifies its status in the catalogue (what
+decides it, what stays open); the note is not Annex text.
 `go run ./cmd/bddpack` renders from it every feature file except the hand-written
 `features/js/lifecycle.feature`, the pending step definitions of both runners
 (`internal/bdd/pending_gen_test.go`, `features/js/steps/pending.gen.mjs`), `features/annex-rows.txt`
@@ -205,10 +207,10 @@ Engine, TRAIN, SPIRE and OCM, each with access denied and the failure detected a
 
 | Component | Access denied | Detected and alerted within 30 s |
 |---|---|---|
-| Policy Engine (with the guard's key set and token store) | `TestGuardFailsClosedPerDependency` (`services/token-store/internal/server`): `503 POL-PDP-UNAVAILABLE` from the real guard ([Fail-closed behaviour](fail-closed.md)); on kind, `scripts/verify-guard-catalogue` (`pdp-down`, and `tsa-down` with `--tsa`) | in the same test, in a Prometheus that scrapes the guard directly; the demonstrator's Prometheus does not load the guard's rules (`deployment/helm/guard/README.md`, "Dependencies") |
-| TRAIN | ZT-18's proof: an unavailable trust list refuses the peer `503 CHAN-TRUST-UNREACHABLE` | not wired: the resolution probe of [TRAIN DNS](train-dns.md#how-a-failure-stays-quiet-and-the-alert-that-does-not-let-it) is specified only |
-| SPIRE | not exercised | the SPIRE alerts, measured on a cluster by `scripts/verify-observability/verify.sh` |
-| OCM (the status list and the verification service) | `scripts/verify-scenario-hooks`, on kind: with the status list away (its cache expired), then the verification service, its PostgreSQL or its OpenBao away, the acquisition is not activated and the resource is not reached (and, for the verification service, the connector issues no token) | the status list: `revocation-endpoint-alerts` of `scripts/verify-observability/verify.sh`; the verification service: not wired |
+| Policy Engine (with the guard's key set and token store) | `TestGuardFailsClosedPerDependency` (`services/token-store/internal/server`): `503 POL-PDP-UNAVAILABLE` from the real guard ([Fail-closed behaviour](fail-closed.md)); on kind, `scripts/verify-guard-catalogue` (`pdp-down`, and `tsa-down` with `--tsa`) | in the same test; and in the demonstrator's Prometheus, `ZtdGuardDependencyDown` from the zone gateway's scrape of the guard, on kind by `scripts/verify-fail-closed-alerts` ([record](evidences/zt-52-2026-12-17/README.md)) |
+| TRAIN | ZT-18's proof: an unavailable trust list refuses the peer `503 CHAN-TRUST-UNREACHABLE` | `TrainResolverDown` (the zone's resolver, Deployment `ztd-tcr`, without an available replica), measured on kind with the real resolver by `scripts/verify-fail-closed-alerts` ([record](evidences/zt-52-2026-12-17/README.md)); the resolution probe of [TRAIN DNS](train-dns.md#how-a-failure-stays-quiet-and-the-alert-that-does-not-let-it) is specified only |
+| SPIRE | `scripts/verify-spire-outage/fresh-requests.sh` on kind: the same caller over its open connections is served until the first SVID expiry on the guarded path and refused `MESH-SVID-EXPIRED` by the guard from it, within one request, on a reused or a resumed connection, with nothing at the protected resource; a new pod gets no SVID ([Fail-closed behaviour](fail-closed.md#spire), [record](evidences/zt-52-2026-12-17/spire-fresh/README.md)); refusal follows the SVID's expiry (2 to 4 h in the zones), not SPIRE's stop | `SpireServerDown`, `SpireAgentDown` within 30 s, same runs |
+| OCM (the status list and the verification service) | `scripts/verify-scenario-hooks`, on kind: with the status list away (its cache expired), then the verification service, its PostgreSQL or its OpenBao away, the acquisition is not activated and the resource is not reached (and, for the verification service, the connector issues no token) | the status list: `revocation-endpoint-alerts` of `scripts/verify-observability/verify.sh`; the verification service: `VerificationServiceDown`, measured on kind with the real service by `scripts/verify-fail-closed-alerts` ([record](evidences/zt-52-2026-12-17/README.md)) |
 
 ## The deployment-lifecycle pack
 

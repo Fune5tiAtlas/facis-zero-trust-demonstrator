@@ -557,8 +557,9 @@
       "then": "the report signature is cryptographically verifiable, required supporting information is available, and the TLS-exporter channel binding matches the active TLS channel AND a report with invalid signature or channel binding is rejected.",
       "family": "attested-channel",
       "runner": "go",
-      "status": "pending",
-      "cluster": false
+      "status": "implemented",
+      "cluster": true,
+      "note": "Decided from one record of the attested channel: the participant zones' (zone-record.sh), or a two-zone kind run's (verify.sh --kind), which is local evidence, not the participant zones. The second acceptance criterion stays open: the receiver takes the metadata trust root from its own configuration, neither TRAIN nor the attestation response (specification changes)."
     },
     {
       "id": "ZT-32",
