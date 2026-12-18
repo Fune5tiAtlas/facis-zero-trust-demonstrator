@@ -1698,10 +1698,12 @@ material_of_the_gateway() {
 
 # gateway_takes <gateway configuration> <zone configuration>: the gateway deployed with the first checks, at its
 # start, evidence of the second signed under ATTESTATION_CA: the same configuration, and that CA among its own.
+# The CA's certificates are bound before the comparison, not inside it: jq 1.8 takes `A and B as $c | C` as
+# `(A and B) as $c | C`, where jq 1.7 took it as `A and (B as $c | C)`.
 gateway_takes() {
   jq -en --argjson serving "$1" --slurpfile zone "$2" --rawfile ca "$ATTESTATION_CA" '
     def certificates: [scan("-----BEGIN CERTIFICATE-----[^-]*-----END CERTIFICATE-----") | gsub("\\s"; "")];
-    $serving.zone == $zone[0] and ($ca | certificates) as $c | ($c | length) > 0 and ($c - ($serving.ca | certificates)) == []' >/dev/null 2>"$work/takes.err"
+    ($ca | certificates) as $c | $serving.zone == $zone[0] and ($c | length) > 0 and ($c - ($serving.ca | certificates)) == []' >/dev/null 2>"$work/takes.err"
 }
 
 # gateway_configuration: what the zone's attested gateway was deployed with to check its own evidence, as one
