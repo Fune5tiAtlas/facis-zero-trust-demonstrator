@@ -15,8 +15,8 @@
  
 -cluster=ztd-tsa
 -reg_name=kind-registry-tsa
-+cluster=claude-zt45
-+reg_name=claude-zt45-registry
++cluster=ztd-zt45
++reg_name=ztd-zt45-registry
  reg="$reg_name:5000"
 -host_reg=127.0.0.1:5002
 +host_reg=127.0.0.1:5032

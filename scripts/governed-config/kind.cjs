@@ -8,7 +8,7 @@ const env = (k, d) => process.env[k] || d;
 const TSA_NS = env('TSA_NAMESPACE', 'ztd-tsa'), GUARD_NS = env('GUARD_NAMESPACE', 'ztd-guard');
 const RECEIPTS = {ns:env('RECEIPT_NAMESPACE', 'ztd-config'), name:'ztd-config-receipts'};
 const HOST_REGISTRY = env('HOST_REGISTRY', 'http://127.0.0.1:5032');           // the registry, as the host reaches it
-const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'claude-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
+const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'ztd-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
 const kubectl = (...args) => execFileSync('kubectl', args, {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
 
 // The request the guard sends for an entitled summary call (verify-tsa-policy's probe).

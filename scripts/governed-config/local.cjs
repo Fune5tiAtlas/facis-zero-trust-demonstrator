@@ -23,7 +23,7 @@ const RUN = process.env.LOCAL_RUN;
 if (!RUN || !path.isAbsolute(RUN)) throw Error('LOCAL_RUN must name the absolute run directory');
 const at = (...p) => path.join(RUN, ...p);
 const HERE = __dirname;
-const DNS_CONTAINER = 'claude-zt80-dns';
+const DNS_CONTAINER = 'ztd-zt80-dns';
 // Child processes get a minimal environment: never the proof's GitHub credential.
 const BASE_ENV = {PATH:process.env.PATH, HOME:process.env.HOME};
 const DOCKER_ENV = {...BASE_ENV, DOCKER_CONTEXT:process.env.DOCKER_CONTEXT || 'desktop-linux'};

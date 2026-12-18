@@ -8,10 +8,10 @@ before opening a PR. On this evidence the row stays **No**.
 | | |
 | --- | --- |
 | Run | 2026-12-17 14:47:40Z to 14:52:12Z (15:47 to 15:52 CET). An earlier full run at `7f74fe68` (14:35 to 14:40Z, PRs #1 to #4, also no failures) is kept in `run-1-at-7f74fe68/` |
-| Branch | `claude/zt45-2026-12-17` on the team fork, code tested at `138e0ffb` |
+| Branch | `dec/zt45-governed-config` on the team fork, code tested at `138e0ffb` |
 | Base | `merge/candidate-9dec` `f2b2be42` |
 | Config branch | `config/zt45-local` on `Fune5tiAtlas/facis-zero-trust-demonstrator`, created at `f2b2be42` plus `2f3f1dad` (declares bundle v1) |
-| Cluster | kind `claude-zt45`, Kubernetes v1.35.8, arm64, one node |
+| Cluster | kind `ztd-zt45`, Kubernetes v1.35.8, arm64, one node |
 | Images | `running-images.txt` (by digest): XFSC TSA policy 1.1.4 `sha256:0275b144…`; tsa-bundle, policy-evaluator and guard built from this tree |
 | Bundles | `tsa-bundles.txt`: v1 `sha256:fe196028…` and v2 `sha256:d36765d4…`, both signed by the run's cosign key |
 
