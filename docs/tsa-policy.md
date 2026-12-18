@@ -264,10 +264,12 @@ the revision the TSA has active:
 
 In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
 taken back. A loader that was started meanwhile does the same with the last confirmed policy the template
-names, from its first pass on and before it asks the TSA: it finds the template by the policy its source
-address names. Where there is no template, or it names no policy the loader can read (none was confirmed
-yet, or the annotation was removed or damaged), and for as long as the Kubernetes API does not answer, it
-leaves the cluster as it finds it until the TSA answers.
+names, which it finds by the policy its source address names: at its first pass it writes that policy
+before it asks the TSA, and from then on, like any loader, once the TSA has answered or failed to, which
+takes ten seconds at most. Where there is no template, or it names no policy the loader can read (none
+was confirmed yet, or the annotation was removed or damaged), it has nothing to go back to and writes
+nothing until the TSA gives it a policy; and for as long as the Kubernetes API does not answer, it can
+neither read nor write.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.

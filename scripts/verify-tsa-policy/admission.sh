@@ -354,6 +354,8 @@ if gone tsa-policy-gatekeeper && [ "$(enforced)" = v5 ] && jq -e --argjson was "
 keep_sidecar_log
 kubectl -n "$tsa_ns" scale deploy/tsa-policy-engine --replicas=0 >/dev/null
 gone tsa-policy-engine || true
+# What the API server lists of the TSA right before the loader is started: nothing, not even a pod on its way out.
+kubectl -n "$tsa_ns" get pod -l app.kubernetes.io/name=tsa-policy-engine -o json | jq -c '[.items[] | {pod: .metadata.name, uid: .metadata.uid, deleting: .metadata.deletionTimestamp}]' > "$out/tsa-pods-gone.json"
 left=$(kubectl get constrainttemplate "$kind" -o json | jq -c '[.metadata.annotations["ztd.facis.io/tsa-revision"], .metadata.generation]')
 kubectl -n "$tsa_ns" scale deploy/tsa-policy-gatekeeper --replicas=1 >/dev/null
 # back: the template is v2's again, one change after v5, and both webhook pods report that change.
@@ -369,8 +371,9 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 # What the new loader said: the policy it found, why it loaded none, and how long after it found the
-# policy the template was last changed by it (the API server keeps that time by the second): less than
-# the ten seconds after which it gives a silent TSA up, since it writes before it asks.
+# policy the template was last changed by it (the API server keeps that time by the second). The TSA's
+# address answers nothing at once here, so this does not show that the loader writes before it asks: its
+# own test, with a TSA that holds the request, does.
 said=$({ loader_log || true; } | jq -cs --slurpfile now "$out/template-without-tsa.json" '
   def at: sub("\\.[0-9]+"; "") | fromdateiso8601;
   (map(select(.msg == "last confirmed policy found")) | first) as $found
@@ -378,9 +381,9 @@ said=$({ loader_log || true; } | jq -cs --slurpfile now "$out/template-without-t
      unanswered: (map(select(.msg == "policy not loaded")) | first | .reason),
      took: (([$now[0].metadata.managedFields[] | select(.manager == "tsa-policy-loader") | .time | at] | max) - ($found.time | at))}' 2>/dev/null || echo '{}')
 unanswered="the TSA policy service did not answer"
-if [ "$left" = "[\"v5\",$((generation + 1))]" ] && [ "$(running tsa-policy-engine || true)" = 0 ] && ready False \
+if [ "$left" = "[\"v5\",$((generation + 1))]" ] && [ "$(cat "$out/tsa-pods-gone.json")" = "[]" ] && [ "$(running tsa-policy-engine || true)" = 0 ] && ready False \
   && jq -e --arg unanswered "$unanswered" '.found == "v2" and .unanswered == $unanswered and .took >= 0 and .took < 10' <<<"$said" >/dev/null \
-  && back; then pass "restarted-without-tsa: with no TSA pod, the loader started anew found v2 as the last one confirmed and put it back, as both webhook pods report; it could not ask the TSA ($unanswered) and is not ready; $(jq -r .took <<<"$said") s after it found the policy"; else fail "restarted-without-tsa: before the start $left, the loader said $said, Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-without-tsa.json"), TSA pods '$(running tsa-policy-engine || true)'"; fi
+  && back; then pass "restarted-without-tsa: with no TSA pod, the loader started anew found v2 as the last one confirmed and put it back, as both webhook pods report; it could not ask the TSA ($unanswered) and is not ready; $(jq -r .took <<<"$said") s after it found the policy"; else fail "restarted-without-tsa: before the start $left and TSA pods $(cat "$out/tsa-pods-gone.json"), the loader said $said, Gatekeeper on $(enforced), generation $generation -> $(jq .metadata.generation "$out/template-without-tsa.json"), TSA pods '$(running tsa-policy-engine || true)'"; fi
 attempt restarted-without-tsa may-run-as-root deny v2 none
 attempt restarted-without-tsa compliant allow v2 none
 attempt restarted-without-tsa privileged deny v2 none

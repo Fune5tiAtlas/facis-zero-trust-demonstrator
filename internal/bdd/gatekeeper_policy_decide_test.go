@@ -240,6 +240,9 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 			}
 			r.tsaBack[0].Created = back
 		},
+		"a TSA pod there when the loader was started": func(r *gatekeeperPolicyRecord) {
+			r.tsaGone = append(r.tsaGone, struct{ Pod string }{r.tsaBack[0].Pod})
+		},
 		"two TSA pods":        func(r *gatekeeperPolicyRecord) { r.tsaBack = append(r.tsaBack, r.tsaBack[0]) },
 		"no TSA pod recorded": func(r *gatekeeperPolicyRecord) { r.tsaBack = nil },
 		"the confirmed policy back before the loader found it": func(r *gatekeeperPolicyRecord) {

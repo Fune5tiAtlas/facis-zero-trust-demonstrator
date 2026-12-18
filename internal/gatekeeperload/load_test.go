@@ -70,6 +70,11 @@ type cluster struct {
 	noKind  int  // so many requests come before the API server knows the constraint's kind
 	// silent is the revision whose template in force Gatekeeper never reports on; it takes it as a candidate.
 	silent string
+	// stop is called once the template in force has been written in full as revision stopOn, by apply and by
+	// replacing its spec: the loader waiting on it is stopped while none of its requests is on the way.
+	stopOn  string
+	stop    func()
+	written int
 }
 
 const (
@@ -96,6 +101,17 @@ func merge(into, from object) object {
 func (c *cluster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.serve(w, r)
+	if c.stop == nil || r.Method != http.MethodPatch || r.URL.Path != templatePath || revision(c.objects[templatePath]) != c.stopOn {
+		return
+	}
+	if c.written++; c.written == 2 {
+		c.stop()
+		c.stop = nil
+	}
+}
+
+func (c *cluster) serve(w http.ResponseWriter, r *http.Request) {
 	refuse := func(status int, message string) {
 		w.WriteHeader(status)
 		_, _ = io.WriteString(w, `{"message":"`+message+`"}`)
@@ -209,6 +225,13 @@ func (c *cluster) object(path string) object {
 }
 
 func (c *cluster) template() object { return c.object(templatePath) }
+
+// annotate changes the annotations of the template in force as somebody beside the loader would.
+func (c *cluster) annotate(change func(annotations object)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	change(c.objects[templatePath]["metadata"].(object)["annotations"].(object))
+}
 
 // byHand changes an object's spec as somebody beside the loader would.
 func (c *cluster) byHand(path string, spec object) {
@@ -453,15 +476,9 @@ func stoppedHalfWay(t *testing.T) (r *rig, anew func() *Loader, givenBack func(w
 	r.c.silent = "v3"
 	r.source = policy(t, "v3", "")
 	stopped, stop := context.WithCancel(ctx)
-	done := make(chan error, 1)
-	go func() { done <- r.Sync(stopped) }()
-	for end := time.Now().Add(time.Second); revision(r.c.template()) != "v3"; time.Sleep(time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatal("v3 was never written")
-		}
-	}
-	stop()
-	if err := <-done; err == nil || revision(r.c.template()) != "v3" {
+	t.Cleanup(stop)
+	r.c.stopOn, r.c.stop = "v3", stop
+	if err := r.Sync(stopped); err == nil || stopped.Err() == nil || revision(r.c.template()) != "v3" {
 		t.Fatalf("the loader was not stopped half way: %v, template of %q", err, revision(r.c.template()))
 	}
 	return r, anew, givenBack
@@ -510,7 +527,7 @@ func TestANewLoaderWithoutTheTSAGivesBackTheLastConfirmedPolicy(t *testing.T) {
 		"a record of no policy": func(a object) { a[ConfirmedAnnotation] = `{"Bundle":"registry/b@sha256:v2","Revision":"v2"}` },
 	} {
 		r, anew, _ := stoppedHalfWay(t)
-		lose(r.c.template()["metadata"].(object)["annotations"].(object))
+		r.c.annotate(lose)
 		r.source = nil
 		writes := r.c.writes
 		if err := anew().Sync(ctx); err == nil || r.c.writes != writes || revision(r.c.template()) != "v3" {
@@ -588,8 +605,9 @@ func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {
 	}
 	givenBack("with the confirmed policy declared")
 	// What the cluster says was confirmed is only what to go back to: the policy loaded is the TSA's.
-	annotations := r.c.template()["metadata"].(object)["annotations"].(object)
-	annotations[ConfirmedAnnotation] = strings.ReplaceAll(annotations[ConfirmedAnnotation].(string), "ADM-PRIVILEGED", "ADM-OTHER")
+	r.c.annotate(func(a object) {
+		a[ConfirmedAnnotation] = strings.ReplaceAll(a[ConfirmedAnnotation].(string), "ADM-PRIVILEGED", "ADM-OTHER")
+	})
 	l = anew()
 	if err := l.Sync(ctx); err != nil || l.Loaded() != "v2" {
 		t.Fatalf("a new loader on an altered record: %v, loaded %q", err, l.Loaded())
