@@ -21,7 +21,7 @@
 #     observer and records the Security feed; the records below are collected and cross-checked.
 #
 # Environment: KUBECONFIG (the kept cluster's), CLUSTER (its name), REG (its registry as the nodes
-# see it, e.g. kind-registry-claude-zt74:5000), HOST_REG (as this host sees it), CHAIN (stamp.sh's
+# see it, e.g. kind-registry-ztd-zt74:5000), HOST_REG (as this host sees it), CHAIN (stamp.sh's
 # chain.yaml), ZTD_EVIDENCE_DIR (new, outside the repository), PRIVATE (new directory, 0700, outside
 # the repository: generated passwords and the local CA key; never copied into evidence),
 # PLAYWRIGHT_MODULE (path of the playwright package). Needs docker, kubectl, helm, jq, openssl,

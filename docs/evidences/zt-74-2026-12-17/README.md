@@ -15,10 +15,10 @@ is mutual TLS between workload identities plus a DPoP-bound token through the Co
 | | |
 |---|---|
 | Run | 17 Dec 2026, 16:33:10–16:34:36 UTC (17:33–17:34 CET), [`timeline.txt`](timeline.txt) |
-| Branch / tested SHA | `claude/zt74-2026-12-17` @ `5f8a58781e1d4928d8146ef26723d82d58638b91`, clean tree ([`run.txt`](run.txt)) |
+| Branch / tested SHA | `dec/zt74-ui-participant-events` @ `5f8a58781e1d4928d8146ef26723d82d58638b91`, clean tree ([`run.txt`](run.txt)) |
 | Base | `merge/candidate-9dec` @ `f2b2be42` |
 | Flow build | `14bad529b7b1e43a42a6b7c45ddabb5ed7c1e46cf72c6868b9c85c6ed331d4ed` (new; the candidate's was `b81be3b4…`). The ORCE returns it as `X-FACIS-Flow-Build`, and `check-startup.mjs` confirmed it together with all 9 assets ([`check-startup.json`](check-startup.json), [`anonymous-session.headers`](anonymous-session.headers)) |
-| Where | kind cluster `claude-zt74`: one node, Kubernetes v1.35.8, Istio 1.31.5 with istiod's CA, trust domain `cluster.local`, on Docker Desktop on an arm64 workstation. The cluster was created for this row and deleted afterwards. No zone and no IONOS object was touched. |
+| Where | kind cluster `ztd-zt74`: one node, Kubernetes v1.35.8, Istio 1.31.5 with istiod's CA, trust domain `cluster.local`, on Docker Desktop on an arm64 workstation. The cluster was created for this row and deleted afterwards. No zone and no IONOS object was touched. |
 | Participant run | `participant-b-63a241304ccdb4649dbe76e1` ([`runs.json`](runs.json)) |
 | Requests | served `1168f632ec01bda2c470eebe52d739fa` (200); refused `33570a830d5a11fa1cb759fb0dc961f7` (503, sent while the policy evaluator was scaled to zero) |
 | Result | 18 of 18 checks PASS ([`verdict.txt`](verdict.txt)); the runner exited with status 0 |
@@ -105,10 +105,10 @@ FACIS merge and target rollout pending.
    - **Cross-check.** `crosswalk.py` decided the 18 checks.
 
 ```sh
-KEEP=1 GUARD_CATALOGUE_KIND_CLUSTER=claude-zt74 GUARD_CATALOGUE_REGISTRY_NAME=kind-registry-claude-zt74 \
+KEEP=1 GUARD_CATALOGUE_KIND_CLUSTER=ztd-zt74 GUARD_CATALOGUE_REGISTRY_NAME=kind-registry-ztd-zt74 \
 GUARD_CATALOGUE_HOST_REGISTRY=127.0.0.1:5079 scripts/verify-guard-catalogue/verify.sh --participant --out <private dir>
 ZTD_EVIDENCE_DIR=<private dir>/stamp scripts/verify-if01-central-feed/stamp.sh
-KUBECONFIG=<kind kubeconfig> CLUSTER=claude-zt74 REG=kind-registry-claude-zt74:5000 HOST_REG=127.0.0.1:5079 \
+KUBECONFIG=<kind kubeconfig> CLUSTER=ztd-zt74 REG=kind-registry-ztd-zt74:5000 HOST_REG=127.0.0.1:5079 \
 CHAIN=<private dir>/stamp/chain.yaml ZTD_EVIDENCE_DIR=<new dir> PRIVATE=<new 0700 dir> \
 PLAYWRIGHT_MODULE=<playwright package> scripts/verify-participant-browser/kind.sh   # exit status = failed checks
 ```
