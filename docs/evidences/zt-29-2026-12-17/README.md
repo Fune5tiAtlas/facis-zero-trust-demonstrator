@@ -4,7 +4,7 @@
 
 ## Outbound request sizes
 
-On 17 December 2026, all 18 first requests sent by local executables were 30-byte JSON messages with a version, the configured mode and zero optional bytes. The comparison passed in both report-free directions at equality (0 ≤ 0). Every handshake completed and carried application data. The tested implementation is `claude/zt29-2026-12-17@153c5dea`, based on `10ce241d`.
+On 17 December 2026, all 18 first requests sent by local executables were 30-byte JSON messages with a version, the configured mode and zero optional bytes. The comparison passed in both report-free directions at equality (0 ≤ 0). Every handshake completed and carried application data. The tested implementation is `dec/zt29-request-size@153c5dea`, based on `10ce241d`.
 
 ## Byte counts
 
