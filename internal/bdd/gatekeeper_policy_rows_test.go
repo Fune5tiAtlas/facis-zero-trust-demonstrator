@@ -39,10 +39,15 @@ type gatekeeperPolicyRecord struct {
 	// The signed bundle published as each revision, and what the bundle sidecar and the loader logged.
 	bundles         map[string]string
 	sidecar, loader []tsaEvent
-	permissions     json.RawMessage
-	pods            map[string]json.RawMessage
-	checks          []string
-	images          struct{ TSA, Gatekeeper string }
+	// The TSA's pods once it was started again, after the loader started without it had put the policy back.
+	tsaBack []struct {
+		Pod, UID string
+		Created  time.Time
+	}
+	permissions json.RawMessage
+	pods        map[string]json.RawMessage
+	checks      []string
+	images      struct{ TSA, Gatekeeper string }
 }
 
 // gatekeeperObject is an object as the API server held it: who wrote each field, and what each
@@ -184,7 +189,7 @@ func readGatekeeperPolicyRecord(dir string) (*gatekeeperPolicyRecord, error) {
 		r.sources[revision], r.templates[revision], r.constraints[revision], r.pods[revision] = s, t, c, pods
 	}
 	var left gatekeeperObject
-	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-unconfirmed.json", &r.unconfirmed), read("template-without-tsa.json", &r.withoutTSA), read("template-given-back.json", &r.givenBack), read("loader-permissions.json", &r.permissions)); err != nil {
+	if err := errors.Join(read("environment.json", &r.images), read("constraint.json", &left), read("candidate-v4.json", &r.candidate), read("template-unconfirmed.json", &r.unconfirmed), read("template-without-tsa.json", &r.withoutTSA), read("template-given-back.json", &r.givenBack), read("tsa-pods-back.json", &r.tsaBack), read("loader-permissions.json", &r.permissions)); err != nil {
 		return nil, err
 	}
 	r.constraints[""] = left
@@ -361,7 +366,8 @@ func (r *gatekeeperPolicyRecord) logged() error {
 		return errors.New("the record does not show a policy that Gatekeeper did not confirm in force to a loader started anew")
 	}
 	// That loader was started without the TSA. The first thing it said after finding v2 on the cluster is that it could
-	// not ask the TSA, and it says so only once v2 is back and reported to it: within a minute of finding it.
+	// not ask the TSA, and it says so only once v2 is back and reported to it: within ten seconds of finding it,
+	// which is before a TSA that is silent has been given up on.
 	gaveUp := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not confirmed in force" })
 	found := gaveUp - 1
 	for r.loader[found].Msg == "policy not loaded" {
@@ -377,8 +383,12 @@ func (r *gatekeeperPolicyRecord) logged() error {
 		}
 	}
 	// The API server keeps the time of a change by the second.
-	if after := back.Sub(r.loader[found].Time.Truncate(time.Second)); after < 0 || after > time.Minute {
+	if after := back.Sub(r.loader[found].Time.Truncate(time.Second)); after < 0 || after >= 10*time.Second {
 		return fmt.Errorf("without the TSA, the last confirmed policy was put back %s after the loader found it", after)
+	}
+	// The TSA pod there is afterwards did not exist yet when the policy was back.
+	if len(r.tsaBack) != 1 || r.tsaBack[0].UID == "" || !r.tsaBack[0].Created.After(back) {
+		return errors.New("the record does not show that the TSA's pod was made after the last confirmed policy was back")
 	}
 	var loaded []string
 	for _, e := range r.loader {

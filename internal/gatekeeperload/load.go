@@ -103,7 +103,7 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 // Sync reads the active policy from the TSA and has Gatekeeper enforce it. A policy new to this loader
 // is first given to Gatekeeper as a candidate, a template no constraint uses: one Gatekeeper refuses
 // never reaches the template in force. The last policy Gatekeeper confirmed is kept until it confirms the
-// new one in force, and given back when it does not, also by a loader started in between, with or without the
+// new one in force, and given back when it does not, also by a loader started in between, before it asks the
 // TSA: the cluster holds it. Template and constraint are written every time, whatever the TSA answers, so a
 // change made beside the loader is taken back; nothing is ever removed.
 func (l *Loader) Sync(ctx context.Context) (err error) {
@@ -150,10 +150,15 @@ func (l *Loader) next(ctx context.Context) (*loadable, error) {
 	if err != nil {
 		return nil, err
 	}
-	// What was last confirmed is on the cluster, whatever the TSA answers and whether it answers.
+	// What was last confirmed is on the cluster, and it is put back before the TSA is asked: whatever the TSA
+	// answers, whether it answers, and however long it takes to. Sync writes it again and waits for Gatekeeper.
 	if l.held == nil {
 		if l.held, err = l.lastConfirmed(ctx, of); err != nil {
 			return nil, fmt.Errorf("the last confirmed policy: %w", err)
+		}
+		if l.held != nil {
+			_, _ = l.write(ctx, l.held.template)
+			_, _ = l.write(ctx, l.held.constraint)
 		}
 	}
 	source, err := l.read(ctx)

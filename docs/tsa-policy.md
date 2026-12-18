@@ -255,18 +255,19 @@ the revision the TSA has active:
 |---|---|
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
 | the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
-| the loader is started while the TSA does not answer | it reads the last confirmed policy from the template and writes it, at its first pass: a policy left there unconfirmed is taken back without the TSA; the loader is not ready |
+| a loader is started, with the TSA there or not | before it asks the TSA anything it writes the last confirmed policy the template names: a policy written there and not yet recorded as confirmed is taken back, also when Gatekeeper had reported it by then; the loader is ready again once the policy the TSA has active is confirmed |
 | the loader can make no template of the policy, for example because it reads `data` in another way, or because it takes more than 200 KiB with its data, which is what the template can carry of the last confirmed one | nothing is written of it; the loader is not ready, and tries again at the next poll |
 | Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
 | Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the last confirmed policy is written back, the loader is not ready, and that bundle is tried again after five minutes |
-| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: it writes the last confirmed policy back first, whether the TSA answers or not, and tries the new one once the TSA has it active |
+| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else takes it back. That loader writes the last confirmed policy back first, whether the TSA answers or not, and tries the new one once the TSA has it active |
 | Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader is not ready, and tries again at the next poll |
 
 In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
 taken back. A loader that was started meanwhile does the same with the last confirmed policy the template
-names, from its first pass on and with or without the TSA: it finds the template by the policy its source
-address names. Only where the template names none, before any policy was ever confirmed, does it leave
-the cluster as it finds it until the TSA answers.
+names, from its first pass on and before it asks the TSA: it finds the template by the policy its source
+address names. Where there is no template, or it names no policy the loader can read (none was confirmed
+yet, or the annotation was removed or damaged), and for as long as the Kubernetes API does not answer, it
+leaves the cluster as it finds it until the TSA answers.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.

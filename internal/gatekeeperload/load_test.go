@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -230,6 +231,8 @@ type rig struct {
 	*Loader
 	c      *cluster
 	source *tsabundle.Source // what the TSA pod answers; nil: 503
+	hang   chan struct{}     // not nil: the TSA pod answers nothing until it is closed
+	asked  atomic.Int32      // the requests the TSA pod got
 }
 
 func newRig(t *testing.T) *rig {
@@ -237,6 +240,10 @@ func newRig(t *testing.T) *rig {
 	LoadWindow, pause = 300*time.Millisecond, time.Millisecond
 	r := &rig{c: &cluster{objects: map[string]object{}, pods: 2}}
 	tsa := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		r.asked.Add(1)
+		if r.hang != nil {
+			<-r.hang
+		}
 		if r.source == nil || q.URL.Path != coords.SourcePath() {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
@@ -495,14 +502,60 @@ func TestANewLoaderWithoutTheTSAGivesBackTheLastConfirmedPolicy(t *testing.T) {
 			}
 		})
 	}
-	// With no record of a confirmed policy on the cluster there is nothing to go back to: nothing is written.
-	r, anew, _ := stoppedHalfWay(t)
-	delete(r.c.template()["metadata"].(object)["annotations"].(object), ConfirmedAnnotation)
-	r.source = nil
-	writes := r.c.writes
-	if err := anew().Sync(ctx); err == nil || r.c.writes != writes || revision(r.c.template()) != "v3" {
-		t.Fatalf("without a record: %v, %d writes", err, r.c.writes-writes)
+	// With no record of a confirmed policy on the cluster, or one that cannot be read, there is nothing to go back
+	// to: nothing is written.
+	for name, lose := range map[string]func(annotations object){
+		"no record":             func(a object) { delete(a, ConfirmedAnnotation) },
+		"a record cut off":      func(a object) { a[ConfirmedAnnotation] = a[ConfirmedAnnotation].(string)[:40] },
+		"a record of no policy": func(a object) { a[ConfirmedAnnotation] = `{"Bundle":"registry/b@sha256:v2","Revision":"v2"}` },
+	} {
+		r, anew, _ := stoppedHalfWay(t)
+		lose(r.c.template()["metadata"].(object)["annotations"].(object))
+		r.source = nil
+		writes := r.c.writes
+		if err := anew().Sync(ctx); err == nil || r.c.writes != writes || revision(r.c.template()) != "v3" {
+			t.Fatalf("%s: %v, %d writes", name, err, r.c.writes-writes)
+		}
 	}
+}
+
+// The last confirmed policy is put back before the TSA is asked anything: a TSA that takes its time to answer, or
+// to fail, does not keep an unconfirmed policy in force meanwhile.
+func TestANewLoaderGivesBackTheLastConfirmedPolicyBeforeItAsksTheTSA(t *testing.T) {
+	ctx := context.Background()
+	r, anew, givenBack := stoppedHalfWay(t)
+	r.hang = make(chan struct{})
+	answer := sync.OnceFunc(func() { close(r.hang) })
+	t.Cleanup(answer)
+	l, done, before := anew(), make(chan error, 1), r.asked.Load()
+	go func() { done <- l.Sync(ctx) }()
+	for end := time.Now().Add(5 * time.Second); r.asked.Load() == before; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the TSA was never asked")
+		}
+	}
+	// The TSA has the request and has not answered it: v2 is back already.
+	givenBack("while the TSA has not answered")
+	select {
+	case err := <-done:
+		t.Fatalf("the loader did not wait for the TSA: %v", err)
+	default:
+	}
+	// It answers at last, with the policy nobody confirmed, and Gatekeeper reports it now: it is loaded.
+	r.c.silent = ""
+	answer()
+	if err := <-done; err != nil || l.Loaded() != "v3" {
+		t.Fatalf("once the TSA answered: %v, loaded %q", err, l.Loaded())
+	}
+
+	// A TSA nobody can reach: the same, and the loader says why it loaded nothing.
+	r, anew, givenBack = stoppedHalfWay(t)
+	l = anew()
+	l.Source = "http://127.0.0.1:1" + coords.SourcePath()
+	if err := l.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the TSA policy service did not answer") || l.Loaded() != "" {
+		t.Fatalf("a TSA nobody can reach: %v, loaded %q", err, l.Loaded())
+	}
+	givenBack("with a TSA nobody can reach")
 }
 
 func TestANewLoaderGivesBackTheLastConfirmedPolicy(t *testing.T) {

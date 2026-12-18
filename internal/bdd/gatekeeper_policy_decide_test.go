@@ -224,10 +224,24 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 				r.loader = slices.Delete(r.loader, i, i+1)
 			}
 		},
-		"the confirmed policy back two minutes after the loader found it": func(r *gatekeeperPolicyRecord) {
+		"the confirmed policy back ten seconds after the loader found it": func(r *gatekeeperPolicyRecord) {
 			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
-			r.loader[i].Time = r.loader[i].Time.Add(-2 * time.Minute)
+			r.loader[i].Time = r.loader[i].Time.Add(-11 * time.Second)
 		},
+		"a TSA pod that was there all along": func(r *gatekeeperPolicyRecord) {
+			r.tsaBack[0].Created = r.tsaBack[0].Created.Add(-time.Minute)
+		},
+		"a TSA pod made in the second the policy was back": func(r *gatekeeperPolicyRecord) {
+			var back time.Time
+			for _, m := range r.withoutTSA.Metadata.ManagedFields {
+				if m.Manager == "tsa-policy-loader" && m.Time.After(back) {
+					back = m.Time
+				}
+			}
+			r.tsaBack[0].Created = back
+		},
+		"two TSA pods":        func(r *gatekeeperPolicyRecord) { r.tsaBack = append(r.tsaBack, r.tsaBack[0]) },
+		"no TSA pod recorded": func(r *gatekeeperPolicyRecord) { r.tsaBack = nil },
 		"the confirmed policy back before the loader found it": func(r *gatekeeperPolicyRecord) {
 			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
 			r.loader[i].Time = r.loader[i].Time.Add(time.Minute)
