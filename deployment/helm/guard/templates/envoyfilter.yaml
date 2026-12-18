@@ -1,10 +1,11 @@
 {{- /*
-The guard's inbound sidecar ends each HTTP connection 30 s after it opened (ZT-52). The guard refuses
-a request whose caller certificate has expired (svid_freshness), but that refusal is an answer: the
-caller's proxy keeps the connection, and the certificate it was set up with, for as long as it stays
-open, so after SPIRE is back a caller would be refused until something closed it. Bounding the
-connection's age makes the caller's proxy set up a new one, with its current SVID, at most 30 s after
-SPIRE has renewed it. On the guard's pods only (workloadSelector), not mesh-wide.
+Envoy starts draining each of the guard sidecar's inbound HTTP connections 30 s after it opened
+(max_connection_duration) and closes it once its requests are answered or the drain period ends (ZT-52).
+The guard refuses a request whose caller certificate has expired (svidFreshness), but that refusal is
+an answer: without this the caller's proxy keeps the connection, and the certificate it was set up
+with, for as long as it stays open, and after SPIRE is back the caller would stay refused. With it the
+caller's proxy sets up a new connection, with its current SVID, on a request after the drain; when
+depends on the caller. On the guard's pods only (workloadSelector), not mesh-wide.
 */ -}}
 {{- if .Values.svidFreshness.enabled }}
 apiVersion: networking.istio.io/v1alpha3
