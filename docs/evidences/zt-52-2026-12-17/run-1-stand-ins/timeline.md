@@ -1,5 +1,5 @@
 # Policy engine, TRAIN resolver and verification service away: 2026-12-17T15:24:25Z
-context kind-claude-zt52, commit 1bc085f3
+context kind-ztd-zt52, commit 1bc085f3
 == ZtdGuardDependencyDown (ztd-data/ztd-policy-evaluator)
 PASS  ZtdGuardDependencyDown before: ztd-data/ztd-policy-evaluator available, the alert not active
 PASS  ZtdGuardDependencyDown before: the request is served

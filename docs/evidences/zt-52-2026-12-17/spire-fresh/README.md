@@ -1,8 +1,8 @@
 # ZT-52 SPIRE: fresh protected requests on an established session, on kind
 
 Runs of 2026-12-17, 23:14 to 23:49 UTC (18 December, 00:14 to 00:49 CET), on a macOS workstation, on
-one disposable kind cluster `claude-zt52` (Docker Desktop runtime), deleted after the runs. Branch
-`claude/zt52-2026-12-17`.
+one disposable kind cluster `ztd-zt52` (Docker Desktop runtime), deleted after the runs. Branch
+`dec/zt52-spire-expiry`.
 
 ## What changed
 
@@ -29,9 +29,9 @@ proxy.golang.org, which timed out. The guard was then reinstalled with the image
 documentation only (`docs/fail-closed.md`, `docs/bdd.md`).
 
 ```
-HEALTHY_S=300 KUBE_CONTEXT=kind-claude-zt52 scripts/verify-spire-outage/fresh-requests.sh --out run-A
-CALLER_FIRST=1 KUBE_CONTEXT=kind-claude-zt52 scripts/verify-spire-outage/fresh-requests.sh --out run-B
-GUARD_FIRST=1  KUBE_CONTEXT=kind-claude-zt52 scripts/verify-spire-outage/fresh-requests.sh --out run-C
+HEALTHY_S=300 KUBE_CONTEXT=kind-ztd-zt52 scripts/verify-spire-outage/fresh-requests.sh --out run-A
+CALLER_FIRST=1 KUBE_CONTEXT=kind-ztd-zt52 scripts/verify-spire-outage/fresh-requests.sh --out run-B
+GUARD_FIRST=1  KUBE_CONTEXT=kind-ztd-zt52 scripts/verify-spire-outage/fresh-requests.sh --out run-C
 ```
 
 SVID lifetime 5 minutes (zones: 4 hours). The same caller (`operator` → the Participant → the guard →
