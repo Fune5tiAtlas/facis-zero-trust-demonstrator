@@ -1,0 +1,1 @@
+{"time":"2026-12-18T05:12:16.515883097Z","level":"INFO","msg":"protected resource starting","address":":8086","mode":"sample"}
