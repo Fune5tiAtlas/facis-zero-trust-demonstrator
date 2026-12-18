@@ -15,8 +15,13 @@ key=docs/contracts/keys/interim-cosign.pub
 mock_type=https://facis.eu/ztd/mock-attestation/v1
 sbom_type=https://cyclonedx.org/bom
 first="${images[0]%@*}"; prefix="${first%/*}"
-failures=0
 log() { echo "$*" | tee -a "$out/verify.txt"; }
+failures=0
+# The defined set: one image per deployment/docker/<name>/Dockerfile, each exactly once, nothing else.
+expected=$(for d in deployment/docker/*/Dockerfile; do basename "$(dirname "$d")"; done | LC_ALL=C sort)
+listed=$(for i in "${images[@]}"; do n="${i%@*}"; echo "${n##*/}"; done | LC_ALL=C sort)
+[ "$expected" = "$listed" ] || { echo "the image list is not the defined set:"; diff <(echo "$expected") <(echo "$listed"); exit 1; }
+log "defined set: $(wc -w <<<"$expected") images, all listed"
 
 log "== provider code (cmd/imageverify), key $key, repository $prefix"
 # shellcheck disable=SC2086 # the flags are a word list on purpose
@@ -42,8 +47,11 @@ for image in "${images[@]}"; do
   if [ "sha256:$subject" != "$digest" ] || [ "$ptype" != "$mock_type" ]; then
     log "FAIL  $name: mock statement subject sha256:$subject, type $ptype"; failures=$((failures + 1)); continue
   fi
-  if cmp -s "$out/predicates/$name.mock.predicate.json" <(jq -S . docs/contracts/samples/sw.mock.json); then profile=sw; else profile="not the sw sample"; fi
-  log "PASS  $image: signature, SBOM and mock attestations verify; mock subject = digest; profile $profile"
+  # The release attaches the sw profile (sign-verify.sh); any other predicate is a failure.
+  if ! cmp -s "$out/predicates/$name.mock.predicate.json" <(jq -S . docs/contracts/samples/sw.mock.json); then
+    log "FAIL  $name: mock predicate is not the sw profile sample"; failures=$((failures + 1)); continue
+  fi
+  log "PASS  $image: signature, SBOM and mock attestations verify; mock subject = digest; profile sw"
 done
 
 log "== TEE profile samples (cmd/mockattest validates each against the schema admission enforces)"

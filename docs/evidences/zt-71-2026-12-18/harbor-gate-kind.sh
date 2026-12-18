@@ -29,8 +29,13 @@ mapfile -t images < "$images_file"
 provider=$(printf '%s\n' "${images[@]}" | grep -m1 '/admission-provider@')
 harbor_prefix="${provider%/admission-provider@*}"
 
-failures=0
 log() { echo "$*" | tee -a "$out/gate.txt"; }
+failures=0
+# The defined set: one image per deployment/docker/<name>/Dockerfile, each exactly once, nothing else.
+expected=$(for d in deployment/docker/*/Dockerfile; do basename "$(dirname "$d")"; done | LC_ALL=C sort)
+listed=$(for i in "${images[@]}"; do n="${i%@*}"; echo "${n##*/}"; done | LC_ALL=C sort)
+[ "$expected" = "$listed" ] || { echo "the image list is not the defined set:"; diff <(echo "$expected") <(echo "$listed"); exit 1; }
+log "defined set: $(wc -w <<<"$expected") images, all listed"
 pass() { log "PASS  $*"; }
 fail() { log "FAIL  $*"; failures=$((failures + 1)); }
 
