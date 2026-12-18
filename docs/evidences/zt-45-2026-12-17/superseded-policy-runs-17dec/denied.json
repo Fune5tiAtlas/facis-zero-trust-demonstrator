@@ -7,7 +7,7 @@
       "kind": "policy-ref",
       "target": "guard-b",
       "payload": {
-        "bundle": "claude-zt45-registry:5000/tsa-bundles@sha256:d36765d4635e7d480e45153fb757bbd5325ca5c9c4321de59b53904e96512f43",
+        "bundle": "ztd-zt45-registry:5000/tsa-bundles@sha256:d36765d4635e7d480e45153fb757bbd5325ca5c9c4321de59b53904e96512f43",
         "revision": "v2"
       }
     },
@@ -22,7 +22,7 @@
       "kind": "policy-ref",
       "target": "guard-b",
       "payload": {
-        "bundle": "claude-zt45-registry:5000/tsa-bundles@sha256:d36765d4635e7d480e45153fb757bbd5325ca5c9c4321de59b53904e96512f43",
+        "bundle": "ztd-zt45-registry:5000/tsa-bundles@sha256:d36765d4635e7d480e45153fb757bbd5325ca5c9c4321de59b53904e96512f43",
         "revision": "v9"
       }
     },

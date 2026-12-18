@@ -13,7 +13,7 @@ before opening a PR. On this evidence the row stays **No**.
 | Branch | `dec/zt45-governed-config` on the team fork, code tested at `138e0ffb` |
 | Base | `merge/candidate-9dec` `f2b2be42` |
 | Config branch | `config/zt45-local` on `Fune5tiAtlas/facis-zero-trust-demonstrator`, created at `f2b2be42` plus `2f3f1dad` (declares bundle v1) |
-| Cluster | kind `claude-zt45`, Kubernetes v1.35.8, arm64, one node |
+| Cluster | kind `ztd-zt45`, Kubernetes v1.35.8, arm64, one node |
 | Images | `running-images.txt` (by digest): XFSC TSA policy 1.1.4 `sha256:0275b144…`; tsa-bundle, policy-evaluator and guard built from this tree |
 | Bundles | `tsa-bundles.txt`: v1 `sha256:fe196028…` and v2 `sha256:d36765d4…`, both signed by the run's cosign key |
 

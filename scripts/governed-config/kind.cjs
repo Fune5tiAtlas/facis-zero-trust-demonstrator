@@ -12,7 +12,7 @@ const env = (k, d) => process.env[k] || d;
 const TSA_NS = env('TSA_NAMESPACE', 'ztd-tsa'), GUARD_NS = env('GUARD_NAMESPACE', 'ztd-guard');
 const RECEIPTS = {ns:env('RECEIPT_NAMESPACE', 'ztd-config'), name:'ztd-config-receipts'};
 const HOST_REGISTRY = env('HOST_REGISTRY', 'http://127.0.0.1:5032');           // the registry, as the host reaches it
-const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'claude-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
+const BUNDLE_REPOSITORY = env('BUNDLE_REPOSITORY', 'ztd-zt45-registry:5000/tsa-bundles');   // the chart's bundle.repository
 const ZONE_SH = path.join(__dirname, 'zone.sh');
 const zone = (...args) => execFileSync('bash', [ZONE_SH, ...args], {encoding:'utf8', timeout:600000, stdio:['pipe', 'pipe', 'pipe']});
 // Every trust-zone observation is kept for the evidence (OBSERVATIONS, a JSON-lines file).
