@@ -14,7 +14,7 @@ attested reached no backend.
 | | |
 |---|---|
 | Run | 2026-12-17 16:14:49Z to 16:18:34Z (17:14:49 to 17:18:34 CET) |
-| Branch | `claude/zt34-2026-12-17` on the fork `Fune5tiAtlas/facis-zero-trust-demonstrator` |
+| Branch | `dec/zt34-gateway-api-routes` on the fork `Fune5tiAtlas/facis-zero-trust-demonstrator` |
 | Tested SHA | `fce0549fe10e1df305814ea23f73f127e58530b8` (clean tree) |
 | Base | `merge/candidate-9dec` at `f2b2be42` |
 | Gateway image | built from the tree, `sha256:00afc5c177b7030e5f8ddf1518c55868bf9e3cc2a1142f104c30e848d21b93d7` (local registry) |
@@ -29,7 +29,7 @@ The BDD step for ZT-34 (`internal/bdd/proxy_routes_rows_test.go`) runs
 `scripts/verify-atls-gateway/routes.sh`, then decides from the run's verdict, the gateway's decision
 records and the refusal records. The script does the following:
 
-1. It creates the kind cluster `claude-zt34` (Cilium, Istio). It builds the gateway image from the tree
+1. It creates the kind cluster `ztd-zt34` (Cilium, Istio). It builds the gateway image from the tree
    and pushes it to a local registry.
 2. It runs on the host the zone a and zone b attesters (cmcd, sw driver, generated fixtures). It also
    runs a third, foreign attester whose evidence no zone CA vouches for. The peer connectors on the

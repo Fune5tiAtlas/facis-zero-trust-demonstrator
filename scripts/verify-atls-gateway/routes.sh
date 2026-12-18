@@ -19,7 +19,7 @@
 #              policy): another workload of the namespace is refused; the identities are recorded
 #
 #   scripts/verify-atls-gateway/routes.sh --out DIR
-#       KEEP=1 keeps the cluster claude-zt34 and the registry. The cluster is reused when it exists.
+#       KEEP=1 keeps the cluster ztd-zt34 and the registry. The cluster is reused when it exists.
 # Needs docker, kind, kubectl, helm, jq, openssl, go, python3. Exit status: the number of failed checks.
 set -euo pipefail
 
@@ -40,8 +40,8 @@ done
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 
-cluster=claude-zt34 ctx=kind-claude-zt34 ns=ztd-data class=ztd-atls
-reg=claude-zt34-registry
+cluster=ztd-zt34 ctx=kind-ztd-zt34 ns=ztd-data class=ztd-atls
+reg=ztd-zt34-registry
 # The host as the kind node reaches it (default: the node's host.docker.internal), and the address zone
 # b's cmcd listens on there. The defaults suit a Docker VM that forwards the host's loopback (Docker
 # Desktop and the like); on a Linux bridge set ROUTES_HOST_ADDR to the kind network's gateway and

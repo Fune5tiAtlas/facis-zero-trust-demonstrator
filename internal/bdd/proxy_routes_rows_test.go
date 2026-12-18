@@ -17,7 +17,7 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorgateway"
 )
 
-// ZT-34 runs scripts/verify-atls-gateway/routes.sh: one kind cluster (claude-zt34, created and
+// ZT-34 runs scripts/verify-atls-gateway/routes.sh: one kind cluster (ztd-zt34, created and
 // deleted by the script) with Cilium and Istio, the attested ingress installed once from Helm and
 // routed by Ingress resources, the peer connector and the attesters on the host. Cluster mode, since
 // the proof owns a kind cluster; never a zone context.

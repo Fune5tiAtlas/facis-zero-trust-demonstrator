@@ -1,6 +1,6 @@
 # The one values file of this run: installed once, never edited; routes come from Ingress resources.
 name: ztd-atls-gateway
-image: {repository: claude-zt34-registry:5000/atls-gateway, digest: "sha256:00afc5c177b7030e5f8ddf1518c55868bf9e3cc2a1142f104c30e848d21b93d7"}
+image: {repository: ztd-zt34-registry:5000/atls-gateway, digest: "sha256:00afc5c177b7030e5f8ddf1518c55868bf9e3cc2a1142f104c30e848d21b93d7"}
 tlsSecret: atls-gateway-tls
 cmcd: {address: "192.168.65.254:62719"}
 attestation: {enabled: false}
