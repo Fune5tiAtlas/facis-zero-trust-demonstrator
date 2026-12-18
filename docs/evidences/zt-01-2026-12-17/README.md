@@ -18,7 +18,7 @@ protected by the configured service mesh and untrusted paths are blocked."
 | | |
 |---|---|
 | Read | 17 Dec 2026, objects at 14:28:51–14:28:53 UTC (15:28 CET); proxy logs finished at 14:29:04 UTC (zone A) and 14:29:08 UTC (zone B) |
-| Branch | `claude/zt01-2026-12-17` on the fork. Base `merge/candidate-9dec` at `f2b2be42aeb17fc81c9254fd873ba632daa57062`; the full tested SHA is in the final report |
+| Branch | `dec/zt01-mesh-inventory` on the fork. Base `merge/candidate-9dec` at `f2b2be42aeb17fc81c9254fd873ba632daa57062`; the full tested SHA is in the final report |
 | Clusters | zone A: Kubernetes v1.35.6, trust domain `zone-a.trust.facis.cloud`; zone B: v1.34.7, `zone-b.trust.facis.cloud`; IONOS: v1.34.7, `ionos.trust.invalid`, ambient mode, no SPIRE |
 | Access | read-only: `kubectl get … -o json`, `kubectl version` and `kubectl logs` of the `istio-proxy` containers only. No exec, port-forward, API-server proxy or write; nothing was built or deployed |
 
