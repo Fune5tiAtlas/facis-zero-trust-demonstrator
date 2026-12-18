@@ -96,11 +96,17 @@ the caller's certificate, as its sidecar forwards it in `X-Forwarded-Client-Cert
 zone-policy's `xfcc-sanitize-set`), or this pod's own SVID, read every 5 s from its sidecar's admin
 `/certs` on the loopback, has expired, or when its own SVID has not been read for 15 s. The decision
 event names both expiries. A proxy checks certificates only when a connection is set up; this check
-holds on a connection set up before the expiry, reused or resumed. The chart's `EnvoyFilter`
-`ztd-guard-connection-age` ends each of the guard sidecar's inbound HTTP connections 30 s after it
-opened, so that once SPIRE is back a caller reconnects with its renewed SVID instead of being refused
-on a connection that still carries the expired one. Without zone-policy's `Cert` the guard refuses
-every request `MESH-PAIR-DENIED`: the two go out together. [Fail-closed behaviour](../../../docs/fail-closed.md#spire)
+holds on a connection set up before the expiry, reused or resumed. With it the chart renders the
+`EnvoyFilter` `ztd-guard-connection-age`: Envoy starts draining each of the guard sidecar's inbound
+HTTP connections 30 s after it opened (max_connection_duration) and closes it once its requests are
+answered or the drain period ends, so that after SPIRE is back the caller's proxy sets up a new
+connection, with its renewed SVID, on a later request; when it does depends on the caller (33 s after
+SPIRE's restore began on kind). Without zone-policy's `Cert` the guard refuses every request
+`MESH-PAIR-DENIED`: the two go out together, zone-policy first.
+
+The check is off by default (`svidFreshness.enabled`). A guard binary older than the check refuses the
+`svid_freshness` key at startup, so the chart renders it only with `svidFreshness.guardDigest` equal to
+`images.guard.digest`: set both to the digest of a guard that has the check, in one change. [Fail-closed behaviour](../../../docs/fail-closed.md#spire)
 has the bound and the record.
 
 ## Dependencies

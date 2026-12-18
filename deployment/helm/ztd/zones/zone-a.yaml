@@ -152,6 +152,11 @@ guard:
       published_base_url: http://ztd-guard:8080
       peer_zone: zone-a
     policyRevision: zone-a-m3-v1
+    # ZT-52, the per-request SVID check: stays off until the guard built from claude/zt52-2026-12-17
+    # (ef75a9f5 or later) is signed and published. Then, after zone-policy's xfcc-sanitize-set with Cert
+    # is rolled out, set images.guard.digest above and guardDigest here to that one digest together, with
+    # enabled: true; the chart refuses to render the check for any other image digest.
+    svidFreshness: {enabled: false, guardDigest: "sha256:REPLACE-with-the-signed-guard-of-ef75a9f5-or-later"}
     # The zone gateway scrapes the guard's dependency report for the policy engine's alert (ZT-52).
     metrics:
       scraper: {principal: spiffe://zone-a.trust.facis.cloud/ns/ztd-mgmt/sa/otel-gateway, namespace: ztd-mgmt, podLabels: {app.kubernetes.io/name: otel-collector}}

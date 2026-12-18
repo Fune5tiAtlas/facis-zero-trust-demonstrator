@@ -227,15 +227,14 @@ protected path the guard therefore checks the credentials on every request (`con
 forwarded it (`X-Forwarded-Client-Cert`, `Cert`, zone-policy's `xfcc-sanitize-set`) and the guard's own
 SVID (its sidecar's admin `/certs`, read every 5 s). Either expired, or its own not read for 15 s, the
 request is refused `503 MESH-SVID-EXPIRED` before policy, and the decision event names both expiries.
-The guard's sidecar ends each inbound HTTP connection 30 s after it opened (`EnvoyFilter`
-`ztd-guard-connection-age`), so a caller reconnects with its current SVID. The defined behaviour:
+Envoy's max_connection_duration of 30 s on the guard sidecar's inbound HTTP connections (`EnvoyFilter` `ztd-guard-connection-age`) starts draining each connection 30 s after it opened: Envoy closes it once its requests in flight are answered, or at the end of the drain period. It does not set when the caller reconnects: the caller's proxy sets up a new connection, with its current SVID, on its next request. The defined behaviour:
 
 | Phase | A request on the protected path is | Reported |
 |---|---|---|
 | SPIRE away, SVIDs still valid (at most their lifetime: 4 h in the zones, renewed at half of it, so 2 to 4 h left at the outage; 5 min on kind) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
 | from the first expiry of the caller's certificate (as its connection carries it) or the guard's own SVID | refused `MESH-SVID-EXPIRED`, on a reused, a resumed or a new connection; a full handshake with an expired certificate fails before the guard | as above |
 | a workload that needs a new SVID: a new or restarted pod | not served: its proxy gets no SVID and the pod never becomes ready | as above |
-| SPIRE back | served again once the proxies hold renewed SVIDs and the caller's connection is renewed (at most 30 s at the guard) | the alerts resolve |
+| SPIRE back | served again once the proxies hold renewed SVIDs and the caller's next request uses a connection set up after the old one was drained (measured on kind: 33 s after SPIRE's restore began; no fixed bound) | the alerts resolve |
 
 On kind with a 5-minute lifetime the same caller, asking every 2 s over the connections its proxy
 already held, was served until the first expiry and refused from it, within one request (the guard's first refusal 0.1 to 2.0 s after it),

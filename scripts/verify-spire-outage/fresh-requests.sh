@@ -119,6 +119,8 @@ ask() {
 say "# Fresh protected requests on an established session, SPIRE away: $(utc)"
 say "context $CTX, commit $(git rev-parse --short HEAD 2>/dev/null)$([ -n "$(git status --porcelain 2>/dev/null)" ] && echo ' with uncommitted changes'), SVID_TTL $SVID_TTL"
 
+k -n "$NS" get configmap ztd-guard-config -o jsonpath='{.data.config\.json}' 2>>"$log" | jq -e '.svid_freshness.own_certs_url' >/dev/null 2>&1 \
+  || { fail "preflight: the guard runs without svid_freshness (the chart's svidFreshness)"; exit 1; }
 say "== 1 ttl"
 helm pull spire --repo "$SPIRE_REPO" --version "$SPIRE_VERSION" --destination "$work" >>"$log" 2>&1 \
   && echo "$SPIRE_SHA256  $work/spire-$SPIRE_VERSION.tgz" | shasum -a 256 -c - >>"$log" 2>&1 \
@@ -236,6 +238,12 @@ EXPIRY
 read -r which c_na o_na expiry nb rb na sa leaked noans lat firstid lastserved <"$work/expiry.txt"
 if [ "$which" = none ]; then fail "4 the guard recorded no MESH-SVID-EXPIRED refusal"
 else
+  [ "$reset_done" = 1 ] || fail "5 the session was never reset: the expiry window closed first"
+  # The request that met the reset, once it falls after the first expiry, must be refused like every other.
+  reset_row=$(jq -c --argjson e "${expiry:-0}" 'select(.phase == "reset") | {after: (.epoch >= $e), verdict}' "$attempts" | head -1)
+  if [ -z "$reset_row" ]; then fail "5 the request that met the reset is not recorded"
+  elif [ "$(jq -r .after <<<"$reset_row")" = true ] && [ "$(jq -r .verdict <<<"$reset_row")" != refused ]; then fail "5 the request that met the reset, after the expiry, was $(jq -r .verdict <<<"$reset_row")"
+  else pass "5 the request that met the reset: $(jq -r .verdict <<<"$reset_row")$([ "$(jq -r .after <<<"$reset_row")" = true ] && echo ', after the first expiry' || echo ', before the first expiry')"; fi
   say "the guard's first MESH-SVID-EXPIRED: $which; the caller's certificate (as forwarded) expires $(clock "$c_na") UTC, the guard's own $(clock "$o_na") UTC"
   say "during the outage before the first expiry ($(clock "$expiry") UTC): $nb requests, $rb not served (the last served $lastserved s from it); from it: $na requests, $sa served, $noans without an answer"
   [ "$rb" = 0 ] || fail "4 $rb request(s) not served before any SVID expired"

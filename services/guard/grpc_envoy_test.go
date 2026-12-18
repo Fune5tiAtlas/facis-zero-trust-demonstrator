@@ -154,7 +154,10 @@ func TestGuardedGRPCThroughEnvoy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// One read now, then the production poller for the rest of the test: a slow Envoy start does not
+	// age the read past ownMaxAge, and the stand-in's expiry is an hour from each read.
 	guardRuntime.own.read(ctx)
+	go guardRuntime.RunSVID(ctx)
 	forwarded := xfccWithCert(t, cfg.AllowedCallers[0], time.Now().Add(time.Hour))
 	hookListener := listen()
 	hookServer := grpc.NewServer()

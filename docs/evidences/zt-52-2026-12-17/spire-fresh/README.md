@@ -12,9 +12,12 @@ one disposable kind cluster `claude-zt52` (Docker Desktop runtime), deleted afte
   as the guard's sidecar verified and forwarded it, or the guard's own SVID (its sidecar's admin
   `/certs`, read every 5 s) has expired; the decision event names both expiries.
 - **zone-policy** `xfcc-sanitize-set`: `set_current_client_cert_details.cert: true` (mesh-wide).
-- **guard chart**: `config.svid_freshness` on by default; `EnvoyFilter` `ztd-guard-connection-age`
-  (the guard's pods only) ends each inbound HTTP connection after 30 s, so a caller reconnects with its
-  renewed SVID once SPIRE is back.
+- **guard chart**: `config.svid_freshness` (on by default at `0ba809a7`, the chart these runs used;
+  since `ef75a9f5`'s successor off by default and paired with the guard image digest,
+  `svidFreshness`); `EnvoyFilter` `ztd-guard-connection-age` (the guard's pods only): Envoy starts
+  draining each inbound HTTP connection 30 s after it opened (max_connection_duration) and closes it
+  once its requests are answered or the drain period ends. It sets no reconnect deadline: the caller's
+  proxy sets up a new connection on its next request.
 
 The slice (`scripts/verify-token-path-zone`, 30 PASS) was installed from `1abaa5e7`; its tree was dirty
 by one uncommitted line, `GOPROXY=http://host.docker.internal:8099,off` in the protected resource's
@@ -47,18 +50,20 @@ decision per request).
 | requests from it on / served | 29 / 0 | 68 / 0 | 66 / 0 |
 | first refused request after the expiry: sent / guard's decision | +1.9 s / +2.0 s, `MESH-SVID-EXPIRED` `caller_svid_expired` | +1.6 s / +1.6 s, `caller_svid_expired` | +0.0 s / +0.1 s, `own_svid_expired` |
 | refusals by the guard / before the guard | 22 / 13 | 52 / 22 | 4 / 68 |
-| session reset 8 s after the expiry | a new connection (port 48136) carried the expired certificate (a resumed TLS session) and its 5 requests were refused by the guard, `caller_svid_expired` | the same (port 56594) | no new connection: the guard's expired certificate fails the handshake; 5 refused before the guard |
+| session reset 8 s after the expiry | the reset request and the next 5 refused; a new socket (port 48136) listed beside the old one, and the guard's decisions name the expired caller certificate, `caller_svid_expired`: consistent with a resumed TLS session (not recorded per request) | the same (port 56594) | the reset request and the next 5 refused with no guard decision and no new socket: consistent with a failed handshake on the guard's expired certificate |
 | refused requests with a record at the protected resource | 0 | 0 | 0 |
 | served again after SPIRE's restore began | 33 s | 33 s | 33 s |
 
-"Before the guard" is a request refused without a guard decision: once the connection's 30 s bound
-ended it, a full handshake with an expired certificate fails. Every refused answer carried no resource
+"Before the guard" is a request refused without a guard decision: no guard decision was recorded within
+1.5 s of it, which is what a connection that could not be set up (a full handshake with an expired
+certificate) gives; the handshake failure itself is not recorded. Every refused answer carried no resource
 data. Every served request is in the protected resource's record (374, 253, 257), and no refused one.
 
 Found and kept (`found-without-connection-age/`): with the guard check and without the connection
 bound, after SPIRE's restore the caller was still refused for more than 4 minutes, because its proxy
 kept the connection set up with the expired certificate (the guard's refusal is an answer, not a
-close). That is why the chart bounds the guard's inbound connections to 30 s.
+close). That is why the chart drains the guard's inbound connections after 30 s; with it, the caller
+was served again 33 s after SPIRE's restore began in each run. That is a measurement, not a bound.
 
 ## Limits
 
