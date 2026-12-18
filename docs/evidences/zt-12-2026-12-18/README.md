@@ -86,4 +86,4 @@ helm uninstall policy-puller -n argocd
 kubectl -n argocd patch appproject ztd-bootstrap --type json -p '[{"op":"remove","path":"/spec/sourceRepos/1"}]'
 ```
 
-The children then read the same Git revision as before 05:31 UTC.
+The children then read the Git branch they read before 05:31 UTC; at the switch it was at `1c9eea7cd24f10b1504ffc7f27646050f5217cac`. The rollback was not exercised.
