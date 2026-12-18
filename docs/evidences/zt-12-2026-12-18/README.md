@@ -18,7 +18,7 @@ package in the client's registry, published from the reviewed upstream path. Git
 | Reviewed source | upstream `eclipse-xfsc/facis-zero-trust-demonstrator` `main` at `40965cd1f220690c757e242d0f3368e62268ae7a`, merged 2026-12-17 22:12 UTC (pull request #73); `deployment/admission` there is identical to the catalogue that was published | [source-access.json](source-access.json), [package.txt](package.txt) |
 | Build and publication | `policy-publish.yml`, run 50230799748, `workflow_dispatch` on the fork's `main` (`fdb42420`), in the `release` environment. Steps: the gator suite, the key check, the package, push, sign and verify | [run.json](run.json) |
 | Package | `<registry>/zt/policy-18dec/admission@sha256:3bf52f967b0878c79f3205add70ca48757a9213bf9584974a2a958d615644f3c`, tags `0.0.1-fdb424203b02` and `main` (of that repository). Layer `sha256:5eb3e0fa…3bcab`, signed with the interim key | [manifest.json](manifest.json) |
-| Same bytes as upstream | the package rebuilt in CI from the upstream commit's `deployment/admission` with the upstream commit's `policy-package.sh` gives the published layer byte for byte. The signature verifies against the upstream commit's interim public key. A control key is refused | [package.txt](package.txt) (CI job "ZT-12 package against the upstream commit") |
+| Same bytes as upstream | the package rebuilt in CI (job "ZT-12 package against the upstream commit" of `zt-harbor-evidence.yml`, run listed in [package.txt](package.txt)) from the upstream commit's `deployment/admission` with the upstream commit's `policy-package.sh` gives the published layer byte for byte. The signature verifies against the upstream commit's interim public key. A control key is refused | [package.txt](package.txt) |
 | Zone puller | CronJob `argocd/ztd-policy-puller` (chart `deployment/helm/policy-puller` of the upstream commit, signed puller image, interim public key, egress to the registry host only, every 5 minutes). First run 05:32:02 UTC: `applied …@sha256:3bf52f96… (created 2026-12-15T13:27:04-01:00) to argocd/ztd-admission` | [zone-a-puller.json](zone-a-puller.json), [zone-a-puller-events.json](zone-a-puller-events.json) |
 | Argo CD | parent `ztd-admission` rendered from the upstream commit's `deployment/helm/admission-gitops`. Its children `admission-templates`, `admission-constraints` and `admission-exemptions` have source `oci://<registry>/zt/policy-18dec/admission` at revision `sha256:3bf52f96…` and are Synced and Healthy | [zone-a-applications.json](zone-a-applications.json) |
 | Gatekeeper | the four ConstraintTemplates and four constraints are tracked by those children. The live `k8sztdallowedrepositories` Rego and the `ztd-allowed-repositories` parameters carry `allowedDigests`, which the package has and the Git branch the zone read before does not. All constraints are `deny` and enforced by every Gatekeeper pod, in namespaces labelled `facis.ztd/admission-proof=true` | [zone-a-policy-objects.json](zone-a-policy-objects.json) |
@@ -57,6 +57,10 @@ Read on 2026-12-18 ([source-access.json](source-access.json)):
 - The fork's `main`, from which the package was built, has an active rule: a pull request with one
   approval, no force push, no deletion. No actor may bypass it. Four accounts can write to the fork, all of
   them project team members: one admin and three with write access.
+- The four accounts are the project's own team: the project lead (admin) and three developers. Each has
+  pull requests merged into upstream `main` by the upstream maintainers ([writers.txt](writers.txt)). The
+  15 December record also counts four writers (one admin, three with write) but does not name them; the
+  names here are read on 18 December ([source-access.json](source-access.json)).
 - The signing key is a secret of the `release` environment. That environment admits `main`, `candidate/*`,
   `fixtures/*` and the `v*` tags. The workflow itself refuses every ref other than `main`.
 
