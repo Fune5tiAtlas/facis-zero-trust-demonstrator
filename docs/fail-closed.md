@@ -232,15 +232,17 @@ Envoy's max_connection_duration of 30 s on the guard sidecar's inbound HTTP conn
 | Phase | A request on the protected path is | Reported |
 |---|---|---|
 | SPIRE away, SVIDs still valid (at most their lifetime: 4 h in the zones, renewed at half of it, so 2 to 4 h left at the outage; 5 min on kind) | served | `SpireServerDown`, `SpireAgentDown` within 30 s of the outage |
-| from the first expiry of the caller's certificate (as its connection carries it) or the guard's own SVID | refused `MESH-SVID-EXPIRED`, on a reused, a resumed or a new connection; a full handshake with an expired certificate fails before the guard | as above |
+| from the first expiry of the caller's certificate (as its connection carries it) or the guard's own SVID | refused: by the guard `MESH-SVID-EXPIRED` on any connection that reaches it, whether reused or newly set up (the guard reads the certificate each request carries); a request on no established connection gets no answer from the guard | as above |
 | a workload that needs a new SVID: a new or restarted pod | not served: its proxy gets no SVID and the pod never becomes ready | as above |
 | SPIRE back | served again once the proxies hold renewed SVIDs and the caller's next request uses a connection set up after the old one was drained (measured on kind: 33 s after SPIRE's restore began; no fixed bound) | the alerts resolve |
 
 On kind with a 5-minute lifetime the same caller, asking every 2 s over the connections its proxy
 already held, was served until the first expiry and refused from it, within one request (the guard's first refusal 0.1 to 2.0 s after it),
 in three runs: twice the caller's certificate lapsed first, once the guard's own. A session reset
-inside that window was resumed with the expired certificate and refused by the guard, or failed its
-handshake; no refused request reached the protected resource; 152 to 254 requests across SVID
+inside that window was followed by refusals only: in two runs the guard's decisions named the
+expired caller certificate on a new socket (consistent with a resumed TLS session), in the third the
+requests got no guard decision (consistent with a failed handshake); the TLS behaviour itself was not
+recorded; no refused request reached the protected resource; 152 to 254 requests across SVID
 rotations, with the connection bound, were all served; access was back 33 s after SPIRE's restore
 began ([record of 18 December 2026](evidences/zt-52-2026-12-17/spire-fresh/README.md)). The bound holds on
 the guarded path only: other mesh paths still check certificates when a connection is set up.

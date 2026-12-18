@@ -91,12 +91,12 @@ service's `Check` in token mode (`PROTECTED_RESOURCE_GRPC_ADDRESS`, chart value 
 
 ## SPIRE credentials on every request (ZT-52)
 
-With `config.svid_freshness` (the default) the guard refuses a request `503 MESH-SVID-EXPIRED` once
+With `svidFreshness.enabled` (off by default; see below) the guard refuses a request `503 MESH-SVID-EXPIRED` once
 the caller's certificate, as its sidecar forwards it in `X-Forwarded-Client-Cert` (`Cert`, set by
 zone-policy's `xfcc-sanitize-set`), or this pod's own SVID, read every 5 s from its sidecar's admin
 `/certs` on the loopback, has expired, or when its own SVID has not been read for 15 s. The decision
 event names both expiries. A proxy checks certificates only when a connection is set up; this check
-holds on a connection set up before the expiry, reused or resumed. With it the chart renders the
+holds on every request that reaches the guard, on a connection set up before the expiry or after it (the kind runs saw refusals consistent with a resumed session). With it the chart renders the
 `EnvoyFilter` `ztd-guard-connection-age`: Envoy starts draining each of the guard sidecar's inbound
 HTTP connections 30 s after it opened (max_connection_duration) and closes it once its requests are
 answered or the drain period ends, so that after SPIRE is back the caller's proxy sets up a new

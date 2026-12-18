@@ -383,7 +383,10 @@ func renderGuardChart(t *testing.T, ctx context.Context) guardRender {
 	t.Helper()
 	chart := "../../deployment/helm/guard"
 	out, err := exec.CommandContext(ctx, "helm", "template", "guard", chart, "-f", chart+"/ci/values.yaml",
-		"--set", "grpc.methods={"+grpcMethodUnderTest+"}", "--show-only", "templates/config.yaml").CombinedOutput()
+		"--set", "grpc.methods={"+grpcMethodUnderTest+"}",
+		// The SVID check, paired with the CI values' placeholder guard digest (svidFreshness).
+		"--set", "svidFreshness.enabled=true", "--set", "svidFreshness.guardDigest=sha256:0000000000000000000000000000000000000000000000000000000000000000",
+		"--show-only", "templates/config.yaml").CombinedOutput()
 	if err != nil {
 		t.Fatalf("helm template: %v\n%s", err, out)
 	}
