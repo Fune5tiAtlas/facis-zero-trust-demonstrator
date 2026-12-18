@@ -213,9 +213,15 @@ func TestGatekeeperPolicyRecordDecider(t *testing.T) {
 		},
 		"the confirmed policy back only with the TSA": func(r *gatekeeperPolicyRecord) { r.withoutTSA = r.givenBack },
 		"a loader started anew that could ask the TSA": func(r *gatekeeperPolicyRecord) {
-			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not loaded" && e.Reason == unanswered })
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" }) + 1
 			for ; r.loader[i].Msg == "policy not loaded" && r.loader[i].Reason == unanswered; i++ {
-				r.loader[i].Reason = "revision v5 was not confirmed in force"
+				r.loader[i].Reason = "the TSA policy service answered 503"
+			}
+		},
+		"a loader started anew that asked the TSA at once": func(r *gatekeeperPolicyRecord) {
+			i := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" }) + 1
+			for r.loader[i].Msg == "policy not loaded" {
+				r.loader = slices.Delete(r.loader, i, i+1)
 			}
 		},
 		"the confirmed policy back two minutes after the loader found it": func(r *gatekeeperPolicyRecord) {

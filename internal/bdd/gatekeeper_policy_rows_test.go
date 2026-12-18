@@ -362,8 +362,12 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	}
 	// That loader was started without the TSA. The first thing it said after finding v2 on the cluster is that it could
 	// not ask the TSA, and it says so only once v2 is back and reported to it: within a minute of finding it.
-	found := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "last confirmed policy found" })
-	if next := r.loader[found+1]; next.Msg != "policy not loaded" || next.Reason != unanswered {
+	gaveUp := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not confirmed in force" })
+	found := gaveUp - 1
+	for r.loader[found].Msg == "policy not loaded" {
+		found--
+	}
+	if found+1 == gaveUp || r.loader[found+1].Reason != unanswered {
 		return errors.New("the record does not show that the loader started anew could not ask the TSA")
 	}
 	var back time.Time
