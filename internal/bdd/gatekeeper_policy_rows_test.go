@@ -369,8 +369,8 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	}
 	// That loader was started without the TSA. The first thing it said after finding v2 on the cluster is that it could
 	// not ask the TSA, and it says so only once v2 is back and reported to it: within ten seconds of finding it.
-	// That it writes before it asks is not for this record to show, with a TSA whose address answers nothing at
-	// once: the loader's own test, with a TSA that holds the request, shows it.
+	// That it writes before it asks is not for this record to show: a request to a TSA with no pod may fail at
+	// once or stay open. The loader's own test, with a TSA that holds the request, shows it.
 	gaveUp := slices.IndexFunc(r.loader, func(e tsaEvent) bool { return e.Msg == "policy not confirmed in force" })
 	found := gaveUp - 1
 	for r.loader[found].Msg == "policy not loaded" {
@@ -391,7 +391,7 @@ func (r *gatekeeperPolicyRecord) logged() error {
 	}
 	// The TSA had no pod when the loader was started, and the one there is afterwards did not exist yet when the
 	// policy was back.
-	if len(r.tsaGone) != 0 || len(r.tsaBack) != 1 || r.tsaBack[0].UID == "" || !r.tsaBack[0].Created.After(back) {
+	if r.tsaGone == nil || len(r.tsaGone) != 0 || len(r.tsaBack) != 1 || r.tsaBack[0].UID == "" || !r.tsaBack[0].Created.After(back) {
 		return errors.New("the record does not show that the TSA had no pod from the loader's start until the last confirmed policy was back")
 	}
 	var loaded []string

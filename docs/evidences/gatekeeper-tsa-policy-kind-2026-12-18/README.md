@@ -60,11 +60,14 @@ logged that the TSA had not answered. The TSA's next pod was made at 00:52:52 (`
 active again the loader gave it up at 00:53:57.
 
 That the TSA was not there when v2 was written back rests on three things: the run scaled it to no pod, waited for
-none, and recorded that none was listed, not even one on its way out, right before it started the loader; the loader's
-own line; and the only TSA pod there was afterwards, made five seconds after the template was v2's again. Why the
-loader's request failed is not in the record beyond its own line. That the loader writes before it asks, and so does
-not wait for a TSA that is silent rather than gone, is not shown by this run, in which the TSA's address answered
-nothing at once: the loader's own test, with a TSA that holds the request, shows it (`internal/gatekeeperload`).
+none, and recorded that none was listed, not even one on its way out, right before it started the loader (the file has
+no time of its own: that order is the script's); the loader's own line; and the only TSA pod there was afterwards, made
+five seconds after the template was v2's again. Why the loader's request failed is not in the record beyond its own
+line. That the loader writes before it asks, and so does not wait for a TSA that is silent rather than gone, is not
+shown by this run: that loader's first request failed 21 ms after it found the policy. Other requests in the same log,
+to a TSA that was not serving, stayed open for the ten seconds the loader waits (lines 1 to 4 and 7 to 8 of
+`loader.log`, twelve seconds apart), so a failure at once is not a property of the cluster. The loader's own test, with
+a TSA that holds the request, shows the order (`internal/gatekeeperload`).
 
 ## Not shown here
 
@@ -75,8 +78,9 @@ nothing at once: the loader's own test, with a TSA that holds the request, shows
 - **The minute in which a new policy waits to be confirmed.** It is written over the one before, in the same template,
   so a Gatekeeper pod may enforce it before it has reported it. By then it is signed, active in the TSA and accepted as
   a candidate.
-- **How long an unconfirmed policy stays while no loader runs.** Nothing takes it back then. Here that was the five
-  seconds the run took to stop the loader and the TSA; a loader that starts takes it back at its first pass.
+- **How long an unconfirmed policy stays while no loader runs.** Nothing takes it back then. Here v5 was in the
+  template for five seconds in all, from its write by the first loader to its replacement by the next; the record has
+  no time for the first loader's stop. A loader that starts takes it back at its first pass.
 - **A TSA that answers the loader started anew, but not with the policy.** In the run it had no pod. An answer without
   a policy, and another policy's, are in the loader's own tests (`internal/gatekeeperload`).
 - **A policy the loader cannot load itself**, for what it reads or for its size: that it writes nothing of it and goes

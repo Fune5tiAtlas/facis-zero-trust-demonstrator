@@ -371,9 +371,9 @@ for _ in $(seq 1 120); do
   sleep 1
 done
 # What the new loader said: the policy it found, why it loaded none, and how long after it found the
-# policy the template was last changed by it (the API server keeps that time by the second). The TSA's
-# address answers nothing at once here, so this does not show that the loader writes before it asks: its
-# own test, with a TSA that holds the request, does.
+# policy the template was last changed by it (the API server keeps that time by the second). A request to
+# a TSA with no pod may fail at once or stay open, so this does not show that the loader writes before it
+# asks: its own test, with a TSA that holds the request, does.
 said=$({ loader_log || true; } | jq -cs --slurpfile now "$out/template-without-tsa.json" '
   def at: sub("\\.[0-9]+"; "") | fromdateiso8601;
   (map(select(.msg == "last confirmed policy found")) | first) as $found
