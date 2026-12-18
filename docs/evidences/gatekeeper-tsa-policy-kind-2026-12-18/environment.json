@@ -1,8 +1,8 @@
 {
   "proof": "verify-tsa-admission",
-  "started": "2026-12-18T00:20:10Z",
-  "ended": "2026-12-18T00:30:34Z",
-  "commit": "d5507d167bab9643e18f35f5017af4099aafdfe0",
+  "started": "2026-12-18T00:45:58Z",
+  "ended": "2026-12-18T00:57:42Z",
+  "commit": "dd46e1710f7f510c302c2fd08024207b7e317744",
   "dirty": false,
   "failures": 0,
   "kubernetes": "v1.35.8",
@@ -10,5 +10,5 @@
   "node_arch": "arm64",
   "gatekeeper": "openpolicyagent/gatekeeper:v3.23.1@sha256:dfc6fc78753f5564303429c1c1fdfe611df17be224ab22c09ce9d2a73c468a8d",
   "tsa": "node-654e3bca7fbeeed18f81d7c7.ps-xaas.io/tsa/policy:1.1.4@sha256:0275b144e1bb03ded111cdd12e185930fc53d4e8a4f65168feb56a6cc8c25862",
-  "tsa_bundle_digest": "sha256:51263ee237cc6d2308d1d438b75cd7ddce50b048df1c96341146ba42392fd40a"
+  "tsa_bundle_digest": "sha256:19d79faf02a16ff7bfc4fdd908cfc01e7e8c795717bded90ec2edb14b10dbb79"
 }

@@ -17,7 +17,7 @@ PASS  v2, host-network: denied: [tsa-facis-admission] ADM-HOST-NAMESPACE: the po
 PASS  v2, host-path: denied: [tsa-facis-admission] ADM-HOST-PATH: volume "node" mounts a path of the node (policy facis/admission, revision v2) 
 PASS  v2, privileged-deployment: denied: [tsa-facis-admission] ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision v2) 
 PASS  v2: no pod of the TSA, the loader or Gatekeeper was replaced or restarted
-PASS  other-key: refused before the TSA (ADM-UNSIGNED: no valid signature by a trusted key for kind-registry-tsa-admission:5000/tsa-bundles@sha256:ab39dcf166ca7ee4ad72f69d19eea6704b5a65858747df32797d3f9c4981c6ea), and Gatekeeper stays on v2
+PASS  other-key: refused before the TSA (ADM-UNSIGNED: no valid signature by a trusted key for kind-registry-tsa-admission:5000/tsa-bundles@sha256:21da541e54a8d216f8236f3d270903d4a84b0bfd83b1584c6d0aad7eca690a27), and Gatekeeper stays on v2
 PASS  other-key, may-run-as-root: denied: [tsa-facis-admission] ADM-RUN-AS-ROOT: container "app" may run as root (policy facis/admission, revision v2) 
 PASS  tsa-gone: the loader is not ready, and Gatekeeper stays on v2
 PASS  tsa-gone, compliant in admission-proof: admitted
