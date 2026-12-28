@@ -109,3 +109,8 @@ manifest and image verification. Revision 2 above needed neither flag.
 - The second ORCE of the cluster (`xfsc-orce-dev`), which is not part of the release.
 - Anything about the telemetry feed: ORCE reads no feed on this cluster yet, and its chart has no
   value for the feed's address or its CA.
+
+The addresses of the cluster in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one, also where an address is written with hyphens
+inside a name (`orce.<address>.sslip.io`). The name of the cluster's one node is replaced by `ionos-node-1`,
+to keep it apart from the zones' `node-1`. Nothing else is changed.

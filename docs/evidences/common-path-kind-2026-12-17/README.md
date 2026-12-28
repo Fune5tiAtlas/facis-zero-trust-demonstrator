@@ -114,3 +114,8 @@ The three requests and their answers are one JSON line each in
   [`slice-prove.txt`](common-path/slice-prove.txt). The same facts are read
   from files in `environment.json`, and case 2b counts `prove` passed only when E1 is its one failure.
 - ZT-74's visualization (the status pushed to it) is not part of this run.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed. The `/16` prefixes are
+kept, as written, so two networks can look like one: in `common-path/values/zone-a.yaml` the ranges on
+lines 31 and 145 were two different networks, and the address on line 157 belongs to the second.

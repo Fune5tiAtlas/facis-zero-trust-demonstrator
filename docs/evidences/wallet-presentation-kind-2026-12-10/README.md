@@ -95,3 +95,6 @@ uncommitted changes. Earlier runs from `2e072240`, on 9 and 10 December, are not
 - the sixth passed 29 cases and failed 7b: the status server logged no fetch of the revoked list,
   and the request was answered 200. The workstation was asleep, apart from brief wakes, from 00:42 UTC,
   while 7b ran, to about 04:05; that this caused it is not shown. This run kept the workstation awake.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.
