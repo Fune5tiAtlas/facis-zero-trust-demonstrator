@@ -798,12 +798,12 @@ absolute path at least two levels deep: no wildcard, comma, double quote, backsl
 control character, `.` or `..` segment, so that an entry is exactly one path and never the root or a
 top-level directory. What a deeper path hides is for the review of the file. The job prints a valid
 exception into the run summary; one that has expired or breaks any of these rules fails the build
-before the scan, with the reason as an error annotation. The ORCE image carries one for the upstream ORCE runtime and kubectl, expiring 31 December 2026;
+before the scan, with the reason as an error annotation. The ORCE image carries one for the upstream ORCE runtime and kubectl, expiring 28 February 2027;
 the Helm it builds from source is back under the gate. The TSPA image carries one for the
 dependencies of the upstream TRAIN trust-framework manager inside its WAR, expiring the same day; the
 Tomcat it runs on and its operating system packages stay under the gate. The TRAIN zone manager
-image carries one for the Debian packages of its base that Debian has no fix for, expiring
-31 December 2026.
+image carries one for the Debian packages, of its base and the ones it installs, that Debian has no
+fix for, expiring 28 February 2027.
 
 A finding that does not apply can instead be stated, one CVE and one exact package version at a time,
 in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, which lists what it
