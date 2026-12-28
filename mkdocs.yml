@@ -125,6 +125,7 @@ nav:
       - "ZT-52 deployed alerts and the policy engine's refusal: kind, 17 Dec": evidences/zt-52-2026-12-17/README.md
       - "ZT-52 SPIRE: fresh requests on an established session, kind, 18 Dec": evidences/zt-52-2026-12-17/spire-fresh/README.md
       - "Attested channel gateway on kind, the record of BDD row ZT-31 (local): 17 Dec": evidences/atls-gateway-kind-2026-12-17/README.md
+      - "No channel when this end's own attestation report cannot be produced: 17 Dec": evidences/zt70-own-report-2026-12-17/README.md
   - Architecture decisions:
       - Overview: adr/index.md
       - Decision ledger: adr/decision-ledger.md

@@ -25,7 +25,8 @@ package atls_test
 //     the nothing-follows read and the size, for the same cases.
 //   - TestOneSidedModeLimitations, "own attester down" (modes_test.go, N11): a listener in
 //     ModeServer whose attester is down, against a real dialer and against a peer claiming
-//     success. Added here: the dialer in ModeClient, its raw response, and a peer that refuses.
+//     success, which the wrapper refuses. Added here: the dialer in ModeClient, its raw response,
+//     and a peer that refuses. The mutual mode is in own_report_test.go.
 //   - TestAttesterUnavailable, TestNoResultBeforeFailure (behaviour_test.go): an end whose own
 //     attester is down in mutual mode is refused at both ends. Added here: what goes on the wire
 //     (N6, TestCMCFindingN6ErrorBeforeRequest).
@@ -566,9 +567,11 @@ func attesterDownResponse(t *testing.T, raw []byte) {
 
 // ZT-33 when an end's own attester is down while it must present a report: CMC states the failure
 // in the response, not in the handshake-complete message (N11), and a peer that refuses on it
-// leaves no channel at either end. Mutual mode fails earlier, before the request (N6); the
-// one-sided mode in which the failing end is the only prover reaches the response. The listener
-// in ModeServer against a real dialer is TestOneSidedModeLimitations.
+// leaves no channel at either end. The failing end names its own attester as the refusal. With an
+// unreachable attester the mutual mode fails earlier, before the request (N6); the one-sided mode
+// in which the failing end is the only prover reaches the response. The listener in ModeServer
+// against a real dialer is TestOneSidedModeLimitations; the mutual mode with an attester that
+// fails only the report is TestOwnReportFailureRefusesChannel.
 func TestErrorMessageOwnAttesterDown(t *testing.T) {
 	t.Run("listener, hand-made client", func(t *testing.T) {
 		f := newFixture(t)
@@ -589,7 +592,7 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		if a.conn != nil {
 			t.Fatal("a channel was returned")
 		}
-		assertRefusal(t, a.err, atls.ErrNotAttested)
+		assertRefusal(t, a.err, atls.ErrAttesterUnavailable)
 		after, closed := afterLast(c, wireWait)
 		nothingFollows(t, wire{after: after, closed: closed}, true)
 		logClose(t, "listener", "peer answers", time.Since(last))
@@ -642,7 +645,7 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		if conn != nil {
 			t.Fatal("a channel was returned")
 		}
-		assertRefusal(t, err, atls.ErrNotAttested)
+		assertRefusal(t, err, atls.ErrAttesterUnavailable)
 		nothingFollows(t, wire{after: msgs[2]}, false)
 		logClose(t, "dialer", "after a forced collection", closedByCollection(t, sv.conn))
 	})
@@ -658,14 +661,10 @@ func TestErrorMessageOwnAttesterDown(t *testing.T) {
 		}
 		// The listener's handshake-complete message races its response here (N5,
 		// TestErrorMessageResponseRace; docs/attested-channel.md, "The response and the error
-		// message race"): it can arrive swapped with the response, without it, or interleaved with it, and
-		// the dialer, reading it in the wrong place, then refuses as the peer having left. Either way
-		// both ends refuse and neither keeps a channel. The mutual mode races the same way.
-		if errors.Is(err, atls.ErrPeerAborted) {
-			t.Logf("the dialer refused as the peer having left, without the listener's message: %v", err)
-		} else {
-			assertRefusal(t, err, atls.ErrNotAttested)
-		}
+		// message race"): it can arrive swapped with the response, without it, or interleaved with it.
+		// However the dialer reads it, it has seen its own response leave without a report by then
+		// and names its own attester. Both ends refuse and neither keeps a channel.
+		assertRefusal(t, err, atls.ErrAttesterUnavailable)
 		a := <-acc
 		if a.conn != nil {
 			t.Fatal("the listener kept a channel")

@@ -263,8 +263,10 @@ func TestOneSidedModeLimitations(t *testing.T) {
 			t.Fatalf("CMC now treats an unsolicited report differently: %v", a.err)
 		}
 	})
-	// N11: when this end's own report cannot be produced, CMC tells only the peer. An honest peer
-	// refuses, and so the channel fails at both ends; a peer that claims success anyway gets it.
+	// N11: when this end's own report cannot be produced, CMC tells only the peer, and here, where
+	// this end has no verdict of its own to give, its handshake-complete message still says
+	// success. An honest peer refuses, and so the channel fails at both ends; a peer that claims
+	// success anyway is refused by the wrapper, which returns no channel without its own report.
 	t.Run("own attester down", func(t *testing.T) {
 		f := newFixture(t)
 		server := withMode(f.a.Config(t, f.b), atls.ModeServer)
@@ -274,9 +276,11 @@ func TestOneSidedModeLimitations(t *testing.T) {
 		if _, err := dial(t, ln.Addr().String(), withMode(f.b.Config(t, f.a), atls.ModeServer)); err == nil {
 			t.Fatal("an honest client accepted a server without a report")
 		}
-		if a := <-acc; a.err == nil {
+		a := <-acc
+		if a.conn != nil {
 			t.Fatal("the server kept a channel its honest client refused")
 		}
+		assertRefusal(t, a.err, atls.ErrAttesterUnavailable)
 		acc = acceptOne(ln, 15*time.Second)
 		c := fakeTLSClient(t, ln.Addr().String(), f.b)
 		sendMsg(t, c, attestedtls.AtlsHandshakeRequest{Version: atlsVersion, Attest: attestedtls.Attest_Server})
@@ -284,14 +288,21 @@ func TestOneSidedModeLimitations(t *testing.T) {
 		sendMsg(t, c, attestedtls.AtlsHandshakeResponse{Version: atlsVersion})
 		resp := recvMsg(t, c)
 		sendMsg(t, c, attestedtls.AtlsHandshakeComplete{Version: atlsVersion, Success: true})
-		recvMsg(t, c)
+		done := recvMsg(t, c)
 		var r attestedtls.AtlsHandshakeResponse
 		if err := json.Unmarshal(resp, &r); err != nil || r.Error == "" || len(r.Report) != 0 {
 			t.Fatalf("CMC no longer reports its failure to the peer: %s", resp)
 		}
-		if a := <-acc; a.err != nil {
-			t.Fatalf("CMC now refuses on its own failed report: %v", a.err)
+		var said attestedtls.AtlsHandshakeComplete
+		if err := json.Unmarshal(done, &said); err != nil || !said.Success {
+			t.Fatalf("CMC now tells the peer of its own failed report: %s", done)
 		}
+		a = <-acc
+		if a.conn != nil {
+			t.Fatal("the server returned a channel without its own report")
+		}
+		assertRefusal(t, a.err, atls.ErrAttesterUnavailable)
+		expectClosed(t, c)
 	})
 }
 

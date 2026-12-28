@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
 	"github.com/Fraunhofer-AISEC/cmc/attestedtls"
 )
 
@@ -123,6 +124,25 @@ func (g *gate) release() {
 // dialGate is shared by all Dial calls of the process: the dialer side of the channel.
 var dialGate = newGate()
 
+// responseObserver is the serializer of one handshake's messages. It tells the recorder what this
+// end's attestation response carries; what is sent is unchanged.
+type responseObserver struct {
+	ar.Serializer
+	rec *recorder
+}
+
+func (o responseObserver) Marshal(v any) ([]byte, error) {
+	switch resp := v.(type) {
+	case *attestedtls.AtlsHandshakeResponse:
+		if resp != nil {
+			o.rec.sawResponse(resp.Report, resp.Error)
+		}
+	case attestedtls.AtlsHandshakeResponse:
+		o.rec.sawResponse(resp.Report, resp.Error)
+	}
+	return o.Serializer.Marshal(v)
+}
+
 // cmcConfig builds the per-connection CMC configuration: this zone's attester, the configured
 // attestation mode over mTLS, JSON handshake messages, and a callback bound to this connection only.
 func (p *prepared) cmcOptions(rec *recorder) ([]attestedtls.ConnectionOption[attestedtls.CmcConfig], error) {
@@ -134,6 +154,9 @@ func (p *prepared) cmcOptions(rec *recorder) ([]attestedtls.ConnectionOption[att
 	// CMC identifies their encoding by concrete type, so it needs the original.
 	if p.inProcess == nil {
 		ser = requestSerializer{ser}
+	}
+	if rec.presents {
+		ser = responseObserver{Serializer: ser, rec: rec}
 	}
 	opts := []attestedtls.ConnectionOption[attestedtls.CmcConfig]{
 		attestedtls.WithAttest(p.cmcMode()),
@@ -188,6 +211,11 @@ func (p *prepared) accept(tc *tls.Conn, rec *recorder) (*Conn, error) {
 	if len(peers) == 0 {
 		return nil, refuse(ErrNotAttested, "peer presented no certificate", nil)
 	}
+	// No channel without this end's own report, whatever CMC and the peer concluded (N11). In the
+	// mutual mode the verdict below already refused on it; the one-sided modes are refused here.
+	if err := rec.ownRequired(); err != nil {
+		return nil, err
+	}
 	var (
 		peer PeerAttestation
 		err  error
@@ -221,6 +249,9 @@ func (p *prepared) accept(tc *tls.Conn, rec *recorder) (*Conn, error) {
 // end's whole verdict: the verdict rules, then the PeerVerifier, within ctx.
 func (p *prepared) newRecorder(ctx context.Context) *recorder {
 	rec := newRecorder(p.rewrite)
+	// The in-process backend (tests only) hands the serializer to CMC's report generation, which
+	// accepts CMC's own serializer types only, so its response cannot be observed.
+	rec.presents = p.presentsReport() && p.inProcess == nil
 	if p.attestsPeer() {
 		rec.decide = func() (PeerAttestation, error) { return p.verdict(ctx, rec) }
 	}
@@ -228,8 +259,14 @@ func (p *prepared) newRecorder(ctx context.Context) *recorder {
 }
 
 // verdict applies the verdict rules to the recorded result and asks the PeerVerifier. A verifier
-// that returns after ctx ended is a handshake timeout, whatever it returned.
+// that returns after ctx ended is a handshake timeout, whatever it returned. It refuses first, and
+// asks no verifier, when this end's own response carried no report: CMC has sent the response by
+// the time it verifies the peer's (attestedtls/attestation.go:196), and would otherwise tell the
+// peer success (N11).
 func (p *prepared) verdict(ctx context.Context, rec *recorder) (PeerAttestation, error) {
+	if err := rec.ownRequired(); err != nil {
+		return PeerAttestation{}, err
+	}
 	leaf := rec.peerLeaf()
 	if leaf == nil {
 		return PeerAttestation{}, refuse(ErrNotAttested, "peer presented no certificate", nil)

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
@@ -96,7 +97,22 @@ type recorder struct {
 	decided bool
 	peer    PeerAttestation
 	refusal *Error
+	// presents: this end presents its own report in its mode, and its response is observed.
+	presents bool
+	// own is what this end's attestation response carried when CMC marshalled it; ownErr is the
+	// error it stated.
+	own    ownReport
+	ownErr string
 }
+
+// ownReport is what the recorder saw of this end's own attestation response.
+type ownReport int
+
+const (
+	ownUnseen  ownReport = iota // no response was marshalled
+	ownPresent                  // a report and no error
+	ownMissing                  // an error, or no report
+)
 
 func newRecorder(rewrite func(*ar.AttestationResult) bool) *recorder {
 	return &recorder{first: make(chan struct{}), rewrite: rewrite}
@@ -149,6 +165,48 @@ func (r *recorder) decision() (PeerAttestation, error) {
 		return PeerAttestation{}, r.refusal
 	}
 	return r.peer, nil
+}
+
+// sawResponse records what this end's attestation response carries. CMC marshals the response in
+// a goroutine of its own, before the peer can read it. A response without a report stays recorded.
+func (r *recorder) sawResponse(report []byte, errText string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.presents || r.own == ownMissing {
+		return
+	}
+	r.own, r.ownErr = ownPresent, ""
+	if len(report) == 0 || errText != "" {
+		r.own, r.ownErr = ownMissing, errText
+	}
+}
+
+// ownFailure is the refusal of a handshake in which this end's response was seen to carry no
+// report (CMC v0.9.15 only tells the peer, limitation N11); nil otherwise.
+func (r *recorder) ownFailure() *Error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.own != ownMissing {
+		return nil
+	}
+	if r.ownErr == "" {
+		return refuse(ErrAttesterUnavailable, "the local attester returned no attestation report for this end", nil)
+	}
+	return refuse(ErrAttesterUnavailable, "the local attester could not produce this end's attestation report", errors.New(r.ownErr))
+}
+
+// ownRequired refuses unless this end's response was seen to carry a report, on an end that
+// presents one: a response that was never seen refuses too.
+func (r *recorder) ownRequired() error {
+	if err := r.ownFailure(); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.presents && r.own != ownPresent {
+		return refuse(ErrAttesterUnavailable, "this end's attestation response was not seen to carry a report", nil)
+	}
+	return nil
 }
 
 // refused returns the refusal decide reached in the callback, or nil.

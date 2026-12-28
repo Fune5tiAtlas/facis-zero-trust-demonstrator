@@ -138,6 +138,17 @@ func (p *prepared) attestsPeer() bool {
 	return true
 }
 
+// presentsReport reports whether this end presents its own attestation report in its mode.
+func (p *prepared) presentsReport() bool {
+	switch p.mode {
+	case ModeServer:
+		return p.role == roleServer
+	case ModeClient:
+		return p.role == roleClient
+	}
+	return true
+}
+
 // cmcMode is the mode as CMC names it.
 func (p *prepared) cmcMode() attestedtls.AttestSelect {
 	switch p.mode {
