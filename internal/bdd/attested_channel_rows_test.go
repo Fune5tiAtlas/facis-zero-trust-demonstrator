@@ -54,7 +54,7 @@ import (
 const pkgATLS = "internal/atls"
 
 var (
-	zt29Tests = []string{"TestClientModeOnTheWire", "TestModeOnTheWire", "TestModesMustMatch", "TestMalformedRequestDoesNotAdvance"}
+	zt29Tests = []string{"TestClientModeOnTheWire", "TestModeOnTheWire", "TestModesMustMatch", "TestMalformedRequestDoesNotAdvance", "TestCMCFindingN6ErrorBeforeRequest"}
 	zt30Tests = []string{"TestModeOnTheWire", "TestClientModeOnTheWire", "TestMalformedResponseRejected"}
 	zt32Tests = []string{"TestListenerVerdictOnTheWire", "TestDialerVerdictOnTheWire", "TestMalformedRequestDoesNotAdvance", "TestMalformedResponseRejected"}
 	zt68Tests = []string{"TestDialerVerdictOnTheWire", "TestListenerVerdictOnTheWire"}
@@ -1013,9 +1013,15 @@ func registerAttestedChannelRows(ctx *godog.ScenarioContext, dryRun bool) {
 	// mode is refused at both ends; a malformed request, an unknown version or mode, or a request for
 	// no attestation gets no report and a failed handshake-complete message, and no channel.
 	ctx.Step(exact("a Connector initiates an attested-TLS handshake"), setUp("bdd-zt-029"))
-	ctx.Step(exact("it creates an attestation request"), tests(zt29Tests))
+	zt29Size := []string{"TestFirstRequestSize"}
+	ctx.Step(exact("it creates an attestation request"), func(cx context.Context) error {
+		if err := c.run(cx, pkgATLS, zt29Tests); err != nil {
+			return err
+		}
+		return c.run(cx, pkgATLS+"/atlstest", zt29Size)
+	})
 	ctx.Step(exact("the request is machine-readable and states the requested server-side, client-side or mutual attestation mode AND malformed requests or unsupported required attestation information do not advance the handshake."),
-		func() error { return c.decide(passed(zt29Tests)) })
+		func() error { return c.decide(passed(zt29Tests), passed(zt29Size)) })
 
 	// ZT-30: each end's response carries a report exactly where the mode asks for one, and an empty
 	// one elsewhere; what it carries besides the report is smaller than the report (or 64 bytes
