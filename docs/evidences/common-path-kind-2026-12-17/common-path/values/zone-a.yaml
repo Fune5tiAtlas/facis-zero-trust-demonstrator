@@ -28,7 +28,7 @@ networkPolicy:
   kubeApi:
     enabled: true
     cidrs:
-    - 172.18.0.0/16
+    - 203.0.113.0/16
     ports:
     - 6443
   meshControlPlane:
@@ -142,7 +142,7 @@ atlsGateway:
         nodePort: 30443
         externalTrafficPolicy: Local
       sourceRanges:
-      - 172.19.0.0/16
+      - 203.0.113.137/16
     egress:
       enabled: true
       callers:
@@ -154,7 +154,7 @@ atlsGateway:
           app.kubernetes.io/name: ztd-unlisted-gateway
       peer:
         name: zone-b
-        address: 172.19.0.5
+        address: 203.0.113.138
         port: 30443
         identity: spiffe://zone-b/gateway
 openbaoKubernetesAuth:
