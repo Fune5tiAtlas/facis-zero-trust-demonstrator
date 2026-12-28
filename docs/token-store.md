@@ -652,22 +652,9 @@ that never leaves OpenBao; it is not the end state. The two ways out are a holde
 leaked store token signs only as the store's holder) and signing through the W-Stack's own signer,
 so the wallet keeps its key to itself and the store asks it for a presentation.
 
-For the demonstrator the credential is issued by the fixture issuer of
-[the OID4VP fixtures](../features/fixtures/oid4vp/README.md), bound to the wallet key's public
-JWK (the latest version, as the DID document lists it):
-
-```bash
-go run ./cmd/sdjwt-fixture issue --holder-jwk wallet-key.jwk --role participant-operator \
-  --entitlement write --status-uri https://status.zone-b.example/lists/participant.jwt \
-  --status-index 42 --valid-for 720h --out holder-credential.sd-jwt
-```
-
-`--holder-jwk` is a public P-256 JWK; one with a private member (`d`) is refused. The credential
-carries a fresh `jti`, is written with mode 0600 and, as for `file`, is credential-class: it goes
-into the credentials Secret, never a ConfigMap. The fixture issuer's key is built from a scalar in
-the source, so anyone can sign as it: a verification service whose trust set lists it accepts any
-credential of that issuer, and the fixtures' own rule (never in a deployed trust set) holds for
-every zone that is more than a demonstration.
+The credential is bound to the wallet key's public JWK (the latest version, as the DID document
+lists it). As for `file`, it is credential-class: it goes into the credentials Secret, never a
+ConfigMap.
 
 **Verification.** `go test ./internal/verificationclient/... ./internal/verificationtest/...`
 runs the hook against the in-test verification service (`internal/verificationtest`: the
@@ -985,7 +972,9 @@ out of service, so the next use of the route acquires again and presents the cre
   sweep removes them later, as for any retired row), `proof_jti`, `replay_epoch` and `verified_outcome`
   are untouched. A route with no live row has nothing to retire: success with no ids. Either way the
   route's generation (`route_generation`, migration 6) is raised in the same transaction. An unknown
-  route name is refused (CLI exit 2, HTTP 404 `TOK-ROUTE-UNKNOWN`).
+  route name is refused (CLI exit 2, HTTP 404 `TOK-ROUTE-UNKNOWN`). A retirement the database does
+  not confirm answers HTTP 503 `TOK-RETIRE-FAILED`: it may not have happened, and a retry is safe,
+  since a repeated retirement finds nothing more to retire.
 - **Ordering.** Activation (an acquisition, or a renewal's replacement) and retirement take the same
   transaction-scoped advisory lock on the route (`route:<peer_zone>|<audience>|<tenant>`), after
   activation's lock on its token id. A renewal claimed before the retirement loses its claim: its
@@ -995,6 +984,17 @@ out of service, so the next use of the route acquires again and presents the cre
   so a token obtained before the operator retired the route never comes back. An acquisition started
   after the retirement activates. No clock takes part, and both transactions pin READ COMMITTED, so a
   retirement committed while the activation waited for the lock is seen whatever the session default.
+- **Upgrade order.** A replica of an older build does not read the generation: it can activate a
+  token after a replica of this build has retired the route. So the upgrade to migration 6 goes in
+  this order:
+  1. apply migration 6 with `runtime.retireCallers` empty and no `token-store retire` run, replace
+     every replica, and wait until the old replicas and any `token-store acquire` still running have
+     ended;
+  2. only then allow retirements, by HTTP (`runtime.retireCallers`) or by `token-store retire`.
+
+  To go back, stop the retirements first. The older build runs on schema 6 (a database ahead is
+  current for it, [Migrations](#migrations)). `migrate down --to 5` comes only once no replica of this
+  build is left, and runs with this build's binary: an older one refuses it.
 - **`POST /internal/retire`.** Body `{"route", "actor", "scenarioId", "requestId"}` (route required,
   each at most 256 characters, no other field); 200 `{"route","retired":[token ids]}`. Admitted only to
   `--retire-callers`, its own list: a replay or substitution caller is refused 403 `TOK-CALLER-DENIED`.
@@ -1006,7 +1006,7 @@ out of service, so the next use of the route acquires again and presents the cre
   code, `ACQ-PEER-REFUSED`, `ACQ-TOKEN-INVALID`, `ACQ-ACTIVATION-REFUSED`) is 409
   `{"route","outcome":"refused","code","cause"}`, `cause` being the verifier's reason when the store
   refused a signed outcome (e.g. `CRED-OUTCOME-NOT-VERIFIED` with `CRED-REVOKED`); any other failure is
-  503 `{"outcome":"failed","code"}`. The token value is never in the answer.
+  503 `{"route","outcome":"failed","code"}`. The token value is never in the answer.
 - **Tests.** `internal/acquire/retire_test.go` (PostgreSQL): the route's row retired and the other
   tenant's kept, replay and consumption records untouched, idempotence, the unknown route, a renewal
   claim ended, the rollback when the record fails, the generation raised, the route lock; with OpenBao,

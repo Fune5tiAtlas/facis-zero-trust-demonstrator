@@ -41,8 +41,8 @@ both dependencies answered.
 | `openbao.address` | `http://ztd-openbao.ztd-mgmt.svc:8200` | The key-value store's base URL, `http(s)://host[:port]` without a path; the chart refuses anything else |
 | `openbao.auth.method` | `token` | `token`: runtime mode reads `runtime.openbaoTokenKey` from the credentials Secret. `kubernetes`: log in with a projected service-account token ([Secrets: Kubernetes auth](../../../docs/secrets.md#kubernetes-auth)) |
 | `runtime.credentialKeys` | `[]` | With `kubernetes`: the only keys of the credentials Secret mounted (the routes' files); the OpenBao token key is refused, so a static token left in the Secret never reaches the pod |
-| `runtime.holderSecret` | `""` | A second Secret, a presentation holder's files (the seed Job's keys `credential.sdjwt` and `holder-key.pem`), mounted read-only at `/var/run/token-store/holder`, those two keys only; a route's holder `{kind: file}` names them there. Empty: nothing mounted |
-| `runtime.holderKeyInSecret` | `true` | `false` for a credential bound to the organisational wallet's transit key (the seed chart's `holder.transitKey`): that Secret has no `holder-key.pem`, so only `credential.sdjwt` is mounted, and a route's holder `{kind: transit}` presents it with the wallet's key |
+| `runtime.holderSecret` | `""` | A second Secret, a presentation holder's files, mounted read-only at `/var/run/token-store/holder`, these two keys only: `credential.sdjwt` (the SD-JWT credential) and `holder-key.pem` (the credential's holder key, a P-256 private key in PEM). A route's holder `{kind: file}` names them there. Empty: nothing mounted |
+| `runtime.holderKeyInSecret` | `true` | `false` for a credential bound to the organisational wallet's transit key: that Secret has no `holder-key.pem`, so only `credential.sdjwt` is mounted, and a route's holder `{kind: transit}` presents it with the wallet's key |
 | `openbao.auth.role` | `""` | The OpenBao role; required with `kubernetes` |
 | `openbao.auth.mount` | `kubernetes` | The auth mount |
 | `openbao.auth.audience` | `openbao` | The projected token's audience, bound by the role |
