@@ -20,9 +20,11 @@ ZONE_VALUES=deployment/helm/ztd/zones/zone-<a|b>.yaml ZTD_EVIDENCE_DIR=<run dire
 | B (`zerotrust-b`) | `r08c62d2d` | `005164e5` | 01:07:16 - 01:20:07 | 1 | 40 / 0 / 6 / 1 | 1 ([below](#zone-b)) | superseded by `r95a25dd3` |
 | B (`zerotrust-b`) | `r95a25dd3` | `8347a4dc` | 09:27:19 - 09:39:59 | **0** | 40 / 0 / 6 / 1 | **0** ([below](#zone-b-second-run)) | **the record ZT-49 is decided from** |
 
-Each run's record is the verifier's own three files, as written: [`zone-a/`](zone-a/),
+Each run's record is the verifier's own three files, unchanged but for the names of the nodes: [`zone-a/`](zone-a/),
 [`zone-b/`](zone-b/) and [`zone-b-r2/`](zone-b-r2/) (`evidence.md`, `matrix.csv`, `environment.json`). Every cluster address is
 `<address>` (the verifier's masking); the workstation path of the repository is written `<repository>`.
+The verifier writes the real node names; here they are `node-<n>`, the same node always by the same number
+within a zone (zone A's `node-1` is not zone B's).
 
 ## The temporary change to the admission policy
 
@@ -69,7 +71,7 @@ the verifier's image (`kubectl run --dry-run=server` in `ztd-network-check`; not
    `scripts/tools/pins.env`) before zone B's run, whose umbrella rendered.
 2. **Callers not scheduled (4 checks).** The verifier places a row's callers on one node other than the
    destination's (`other_node`); with three data-plane namespaces (`tenant-a`, `tenant-b`, `ztd-data`)
-   that put most of them on node `…-fztmf`, which reached 99 % of its allocatable CPU in requests. Seven
+   that put most of them on node `node-2`, which reached 99 % of its allocatable CPU in requests. Seven
    pods stayed `Pending` (`Insufficient cpu`): `mesh-prober-1` in `tenant-a`, `tenant-b`, `ztd-data` and
    `ztd-mgmt`, and `token-store-to-openbao-impostor`, `token-store-to-openbao-unlabelled`,
    `train-writer-to-openbao-caller` in `ztd-data`.

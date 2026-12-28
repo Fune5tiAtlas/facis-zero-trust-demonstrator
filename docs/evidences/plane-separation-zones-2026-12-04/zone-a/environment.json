@@ -11,11 +11,11 @@
     "cni": "registry.osc/osc/gardener/cilium/cilium:v1.19.6",
     "hubble": [
       {
-        "node": "shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf",
+        "node": "node-2",
         "available": true
       },
       {
-        "node": "shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h",
+        "node": "node-1",
         "available": true
       }
     ]

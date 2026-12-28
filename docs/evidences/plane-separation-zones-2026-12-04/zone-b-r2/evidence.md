@@ -12,13 +12,13 @@ Layers. **Network layer**: a drop (`denied(28)` or `denied(56)` from curl, or a 
 - PASS: pod-to-pod routing keeps a pod's address between nodes: no native routing with masquerading on and a node's pod range outside ipv4-native-routing-cidr (a pod on another node would reach a pod as remote-node, not as itself)
   routing-mode=tunnel tunnel-protocol=vxlan enable-ipv4-masquerade=true enable-bpf-masquerade=false: pod addresses are kept between nodes
 - PASS: the SPIRE agent runs on at least one node, where the stand-ins are placed
-  shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6
+  node-2 node-3 node-1
 
 ```
 NAME STATUS ROLES AGE VERSION INTERNAL-IP EXTERNAL-IP OS-IMAGE KERNEL-VERSION CONTAINER-RUNTIME
-shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
-shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
-shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
+node-2 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
+node-3 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
+node-1 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
 ```
 
 
@@ -116,70 +116,70 @@ management-to-data  ztd-data/data-target  stand-in  meshed  ports 8080
 
 ```
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-probe-0 1/1 Running 0 44s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-1 1/1 Running 0 43s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-probe-2 1/1 Running 0 43s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
+probe-0 1/1 Running 0 44s <address> node-2 <none> <none>
+probe-1 1/1 Running 0 43s <address> node-3 <none> <none>
+probe-2 1/1 Running 0 43s <address> node-1 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-probe-0 1/1 Running 0 43s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-1 1/1 Running 0 42s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-probe-2 1/1 Running 0 42s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
+probe-0 1/1 Running 0 43s <address> node-2 <none> <none>
+probe-1 1/1 Running 0 42s <address> node-3 <none> <none>
+probe-2 1/1 Running 0 42s <address> node-1 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-atls-gateway-to-cmcd-caller 2/2 Running 0 74s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-atls-gateway-to-tcr-caller 2/2 Running 0 72s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-connector-to-openbao-caller 2/2 Running 0 60s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-connector-to-openbao-impostor 2/2 Running 0 59s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-connector-to-openbao-unlabelled 2/2 Running 0 58s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-data-target 2/2 Running 0 99s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-mesh-prober-0 2/2 Running 0 50s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-mesh-prober-1 2/2 Running 0 49s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-mesh-prober-2 2/2 Running 0 49s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
-pdp-adapter-to-tsa-caller 2/2 Running 0 78s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-pdp-adapter-to-tsa-impostor 2/2 Running 0 77s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-pdp-adapter-to-tsa-unlabelled 2/2 Running 0 77s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-probe-0 1/1 Running 0 35s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-1 1/1 Running 0 35s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-probe-2 1/1 Running 0 34s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
-token-store-to-openbao-caller 2/2 Running 0 55s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-token-store-to-openbao-impostor 2/2 Running 0 54s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-token-store-to-openbao-unlabelled 2/2 Running 0 54s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-token-store-to-verification-service-caller 2/2 Running 0 65s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-token-store-to-verification-service-impostor 2/2 Running 0 64s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-token-store-to-verification-service-unlabelled 2/2 Running 0 64s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> 0/1
-train-writer-to-openbao-caller 2/2 Running 0 51s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
-workloads-to-otel-collector-caller 2/2 Running 0 69s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> 0/1
+atls-gateway-to-cmcd-caller 2/2 Running 0 74s <address> node-2 <none> 0/1
+atls-gateway-to-tcr-caller 2/2 Running 0 72s <address> node-3 <none> 0/1
+connector-to-openbao-caller 2/2 Running 0 60s <address> node-3 <none> 0/1
+connector-to-openbao-impostor 2/2 Running 0 59s <address> node-3 <none> 0/1
+connector-to-openbao-unlabelled 2/2 Running 0 58s <address> node-3 <none> 0/1
+data-target 2/2 Running 0 99s <address> node-2 <none> <none>
+mesh-prober-0 2/2 Running 0 50s <address> node-2 <none> <none>
+mesh-prober-1 2/2 Running 0 49s <address> node-3 <none> <none>
+mesh-prober-2 2/2 Running 0 49s <address> node-1 <none> <none>
+pdp-adapter-to-tsa-caller 2/2 Running 0 78s <address> node-2 <none> 0/1
+pdp-adapter-to-tsa-impostor 2/2 Running 0 77s <address> node-2 <none> 0/1
+pdp-adapter-to-tsa-unlabelled 2/2 Running 0 77s <address> node-2 <none> 0/1
+probe-0 1/1 Running 0 35s <address> node-2 <none> <none>
+probe-1 1/1 Running 0 35s <address> node-3 <none> <none>
+probe-2 1/1 Running 0 34s <address> node-1 <none> <none>
+token-store-to-openbao-caller 2/2 Running 0 55s <address> node-3 <none> 0/1
+token-store-to-openbao-impostor 2/2 Running 0 54s <address> node-3 <none> 0/1
+token-store-to-openbao-unlabelled 2/2 Running 0 54s <address> node-3 <none> 0/1
+token-store-to-verification-service-caller 2/2 Running 0 65s <address> node-2 <none> 0/1
+token-store-to-verification-service-impostor 2/2 Running 0 64s <address> node-2 <none> 0/1
+token-store-to-verification-service-unlabelled 2/2 Running 0 64s <address> node-2 <none> 0/1
+train-writer-to-openbao-caller 2/2 Running 0 51s <address> node-3 <none> 0/1
+workloads-to-otel-collector-caller 2/2 Running 0 69s <address> node-3 <none> 0/1
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-cmcd 2/2 Running 0 105s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-mesh-prober-0 2/2 Running 0 49s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-mesh-prober-1 2/2 Running 0 49s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-mesh-prober-2 2/2 Running 0 48s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
-otel-collector 2/2 Running 0 104s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-0 1/1 Running 0 35s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-1 1/1 Running 0 35s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-probe-2 1/1 Running 0 34s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
-tsa-policy-engine 2/2 Running 0 106s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-tspa 2/2 Running 0 101s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-verification-service 2/2 Running 0 102s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
+cmcd 2/2 Running 0 105s <address> node-3 <none> <none>
+mesh-prober-0 2/2 Running 0 49s <address> node-2 <none> <none>
+mesh-prober-1 2/2 Running 0 49s <address> node-3 <none> <none>
+mesh-prober-2 2/2 Running 0 48s <address> node-1 <none> <none>
+otel-collector 2/2 Running 0 104s <address> node-2 <none> <none>
+probe-0 1/1 Running 0 35s <address> node-2 <none> <none>
+probe-1 1/1 Running 0 35s <address> node-3 <none> <none>
+probe-2 1/1 Running 0 34s <address> node-1 <none> <none>
+tsa-policy-engine 2/2 Running 0 106s <address> node-3 <none> <none>
+tspa 2/2 Running 0 101s <address> node-3 <none> <none>
+verification-service 2/2 Running 0 102s <address> node-1 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-probe-0 1/1 Running 0 43s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-1 1/1 Running 0 43s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-probe-2 1/1 Running 0 43s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
+probe-0 1/1 Running 0 43s <address> node-2 <none> <none>
+probe-1 1/1 Running 0 43s <address> node-3 <none> <none>
+probe-2 1/1 Running 0 43s <address> node-1 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-mesh-prober-0 2/2 Running 0 49s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-mesh-prober-1 2/2 Running 0 48s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-mesh-prober-2 2/2 Running 0 48s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
-probe-0 1/1 Running 0 35s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz <none> <none>
-probe-1 1/1 Running 0 34s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg <none> <none>
-probe-2 1/1 Running 0 34s <address> shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 <none> <none>
+mesh-prober-0 2/2 Running 0 49s <address> node-2 <none> <none>
+mesh-prober-1 2/2 Running 0 48s <address> node-3 <none> <none>
+mesh-prober-2 2/2 Running 0 48s <address> node-1 <none> <none>
+probe-0 1/1 Running 0 35s <address> node-2 <none> <none>
+probe-1 1/1 Running 0 34s <address> node-3 <none> <none>
+probe-2 1/1 Running 0 34s <address> node-1 <none> <none>
 ```
 
 
 ## 6. The control channels of the management plane
 
-- PASS: control channel: the SPIRE agent of node shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz is attested to the server (and not banned)
+- PASS: control channel: the SPIRE agent of node node-2 is attested to the server (and not banned)
   attested agents for the node: 1
-- PASS: control channel: the SPIRE agent of node shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg is attested to the server (and not banned)
+- PASS: control channel: the SPIRE agent of node node-3 is attested to the server (and not banned)
   attested agents for the node: 1
-- PASS: control channel: the SPIRE agent of node shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6 is attested to the server (and not banned)
+- PASS: control channel: the SPIRE agent of node node-1 is attested to the server (and not banned)
   attested agents for the node: 1
 - PASS: control channel: every SPIRE agent is attested
   3 agents; not attested: none
@@ -302,14 +302,14 @@ Section 6's row `management-to-data`: DENY at both layers by the default deny al
 
 | Row | ZT-55 role | Caller's namespace | Legitimate caller | Network layer | Mesh layer | Destination |
 |---|---|---|---|---|---|---|
-| pdp-adapter-to-tsa | Policy Engine | ztd-data | pdp-adapter-to-tsa-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg): :8080 200 | unlabelled (service account ztd-policy-evaluator, no row labels), tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account pdp-adapter-to-tsa-impostor), tsa-policy-engine.ztd-mgmt.svc:8080 403 | stand-in |
-| atls-gateway-to-cmcd | Attestation (CMC) | ztd-data | atls-gateway-to-cmcd-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg) | legitimate labels outside the row's namespace, cmcd.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| atls-gateway-to-tcr | TRAIN (resolution) | ztd-data | atls-gateway-to-tcr-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz) | legitimate labels outside the row's namespace, tcr.ztd-mgmt.svc:8087 denied(28) | — | real |
-| workloads-to-otel-collector | Observability stack | ztd-data | workloads-to-otel-collector-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz): :4317 200; :4318 200 | n/a (otel-collector.ztd-mgmt.svc): the row selects every pod of ztd-data, so no pod lacks its labels; off the row's ports, otel-collector.ztd-mgmt.svc:8080 denied(28) | n/a (otel-collector.ztd-mgmt.svc): the row admits every identity of ztd-data, so no identity is an impostor | stand-in |
-| token-store-to-verification-service | OCM | ztd-data | token-store-to-verification-service-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-rspf6): :8080 200 | unlabelled (service account ztd-token-store, no row labels), verification-service.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account token-store-to-verification-service-impostor), verification-service.ztd-mgmt.svc:8080 403 | stand-in |
-| connector-to-openbao | Secret store | ztd-data | connector-to-openbao-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz): :8200 200 | unlabelled (service account ztd-connector, no row labels), ztd-openbao.ztd-mgmt.svc:8200 denied(28) | impostor (row labels, service account connector-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 403 | real |
-| token-store-to-openbao | Secret store | ztd-data | token-store-to-openbao-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz): :8200 200 | unlabelled (service account ztd-token-store, no row labels), ztd-openbao.ztd-mgmt.svc:8200 denied(28) | impostor (row labels, service account token-store-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 403 | real |
-| train-writer-to-openbao | Secret store | ztd-data | train-writer-to-openbao-caller (on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg; destination on shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-9vdlz) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| pdp-adapter-to-tsa | Policy Engine | ztd-data | pdp-adapter-to-tsa-caller (on node-2; destination on node-3): :8080 200 | unlabelled (service account ztd-policy-evaluator, no row labels), tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account pdp-adapter-to-tsa-impostor), tsa-policy-engine.ztd-mgmt.svc:8080 403 | stand-in |
+| atls-gateway-to-cmcd | Attestation (CMC) | ztd-data | atls-gateway-to-cmcd-caller (on node-2; destination on node-3) | legitimate labels outside the row's namespace, cmcd.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| atls-gateway-to-tcr | TRAIN (resolution) | ztd-data | atls-gateway-to-tcr-caller (on node-3; destination on node-2) | legitimate labels outside the row's namespace, tcr.ztd-mgmt.svc:8087 denied(28) | — | real |
+| workloads-to-otel-collector | Observability stack | ztd-data | workloads-to-otel-collector-caller (on node-3; destination on node-2): :4317 200; :4318 200 | n/a (otel-collector.ztd-mgmt.svc): the row selects every pod of ztd-data, so no pod lacks its labels; off the row's ports, otel-collector.ztd-mgmt.svc:8080 denied(28) | n/a (otel-collector.ztd-mgmt.svc): the row admits every identity of ztd-data, so no identity is an impostor | stand-in |
+| token-store-to-verification-service | OCM | ztd-data | token-store-to-verification-service-caller (on node-2; destination on node-1): :8080 200 | unlabelled (service account ztd-token-store, no row labels), verification-service.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account token-store-to-verification-service-impostor), verification-service.ztd-mgmt.svc:8080 403 | stand-in |
+| connector-to-openbao | Secret store | ztd-data | connector-to-openbao-caller (on node-3; destination on node-2): :8200 200 | unlabelled (service account ztd-connector, no row labels), ztd-openbao.ztd-mgmt.svc:8200 denied(28) | impostor (row labels, service account connector-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 403 | real |
+| token-store-to-openbao | Secret store | ztd-data | token-store-to-openbao-caller (on node-3; destination on node-2): :8200 200 | unlabelled (service account ztd-token-store, no row labels), ztd-openbao.ztd-mgmt.svc:8200 denied(28) | impostor (row labels, service account token-store-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 403 | real |
+| train-writer-to-openbao | Secret store | ztd-data | train-writer-to-openbao-caller (on node-3; destination on node-2) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
 | catch-all | any management-plane destination not listed above | ztd-data | — | TCP, proxy-less, istio-system/istiod (istiod-c5499b966-lx7tr):8080 denied(28); TCP, proxy-less, istio-system/istiod (istiod-c5499b966-lx7tr):15010 denied(28); istio-system/istiod (istiod-c5499b966-lx7tr):15012 open, declared opening (proposed); TCP, proxy-less, istio-system/istiod (istiod-c5499b966-lx7tr):15014 denied(28); TCP, proxy-less, istio-system/istiod (istiod-c5499b966-lx7tr):15017 denied(28) | n/a (istio-system/istiod): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed) | real |
 | spire-server | SPIRE control plane | ztd-data | — | TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8080 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8081 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8082 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8083 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):9443 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):9988 denied(28) | n/a (spire-system/spire-controller-manager-webhook): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed); n/a (spire-system/spire-server): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed); n/a (spire-system/spire-server-metrics): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed) | real |
 | tspa | TRAIN (publication) | ztd-data | — | TCP, proxy-less, ztd-mgmt/tspa (tspa):8080 denied(28) | behind a probe-scoped opening, ztd-mgmt/tspa:8080 403 | stand-in |

@@ -12,13 +12,13 @@ Layers. **Network layer**: a drop (`denied(28)` or `denied(56)` from curl, or a 
 - PASS: pod-to-pod routing keeps a pod's address between nodes: no native routing with masquerading on and a node's pod range outside ipv4-native-routing-cidr (a pod on another node would reach a pod as remote-node, not as itself)
   routing-mode=tunnel tunnel-protocol=vxlan enable-ipv4-masquerade=true enable-bpf-masquerade=false: pod addresses are kept between nodes
 - PASS: the SPIRE agent runs on at least one node, where the stand-ins are placed
-  shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf
+  node-1 node-2 node-3
 
 ```
 NAME STATUS ROLES AGE VERSION INTERNAL-IP EXTERNAL-IP OS-IMAGE KERNEL-VERSION CONTAINER-RUNTIME
-shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
-shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
-shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
+node-1 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
+node-2 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
+node-3 Ready worker 55d v1.34.7 <address> <none> Garden Linux 2150.7.0 6.18.38-cloud-amd64 containerd://2.2.6
 ```
 
 
@@ -127,97 +127,97 @@ management-to-data  ztd-data/ztd-policy-evaluator   real  meshed  ports 8080
 
 ```
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-atls-gateway-to-cmcd-caller 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-tcr-caller 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-connector-to-openbao-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-mesh-prober-0 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
+atls-gateway-to-cmcd-caller 2/2 Running 0 22m <address> node-2 <none> 0/1
+atls-gateway-to-tcr-caller 2/2 Running 0 22m <address> node-2 <none> 0/1
+connector-to-openbao-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+mesh-prober-0 2/2 Running 0 20m <address> node-1 <none> <none>
 mesh-prober-1 0/2 Pending 0 20m <none> <none> <none> <none>
-mesh-prober-2 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-pdp-adapter-to-tsa-caller 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-token-store-to-openbao-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-token-store-to-verification-service-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> 0/1
-train-writer-to-openbao-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-workloads-to-otel-collector-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
+mesh-prober-2 2/2 Running 0 20m <address> node-3 <none> <none>
+pdp-adapter-to-tsa-caller 2/2 Running 0 22m <address> node-2 <none> 0/1
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
+token-store-to-openbao-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+token-store-to-verification-service-caller 2/2 Running 0 21m <address> node-1 <none> 0/1
+train-writer-to-openbao-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+workloads-to-otel-collector-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-atls-gateway-to-cmcd-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-tcr-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-connector-to-openbao-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-mesh-prober-0 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
+atls-gateway-to-cmcd-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+atls-gateway-to-tcr-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+connector-to-openbao-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+mesh-prober-0 2/2 Running 0 20m <address> node-1 <none> <none>
 mesh-prober-1 0/2 Pending 0 20m <none> <none> <none> <none>
-mesh-prober-2 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-pdp-adapter-to-tsa-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-token-store-to-openbao-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-token-store-to-verification-service-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> 0/1
-train-writer-to-openbao-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-workloads-to-otel-collector-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
+mesh-prober-2 2/2 Running 0 20m <address> node-3 <none> <none>
+pdp-adapter-to-tsa-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
+token-store-to-openbao-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+token-store-to-verification-service-caller 2/2 Running 0 21m <address> node-1 <none> 0/1
+train-writer-to-openbao-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+workloads-to-otel-collector-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-atls-gateway-to-cmcd-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-cmcd-impostor 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-cmcd-unlabelled 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-tcr-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-tcr-impostor 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-atls-gateway-to-tcr-unlabelled 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-connector-to-openbao-caller 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-connector-to-openbao-impostor 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-connector-to-openbao-unlabelled 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-mesh-prober-0 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
+atls-gateway-to-cmcd-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+atls-gateway-to-cmcd-impostor 2/2 Running 0 21m <address> node-2 <none> 0/1
+atls-gateway-to-cmcd-unlabelled 2/2 Running 0 21m <address> node-2 <none> 0/1
+atls-gateway-to-tcr-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+atls-gateway-to-tcr-impostor 2/2 Running 0 21m <address> node-2 <none> 0/1
+atls-gateway-to-tcr-unlabelled 2/2 Running 0 21m <address> node-2 <none> 0/1
+connector-to-openbao-caller 2/2 Running 0 20m <address> node-2 <none> 0/1
+connector-to-openbao-impostor 2/2 Running 0 20m <address> node-2 <none> 0/1
+connector-to-openbao-unlabelled 2/2 Running 0 20m <address> node-2 <none> 0/1
+mesh-prober-0 2/2 Running 0 20m <address> node-1 <none> <none>
 mesh-prober-1 0/2 Pending 0 20m <none> <none> <none> <none>
-mesh-prober-2 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-pdp-adapter-to-tsa-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-pdp-adapter-to-tsa-impostor 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-pdp-adapter-to-tsa-unlabelled 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-token-store-to-openbao-caller 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
+mesh-prober-2 2/2 Running 0 20m <address> node-3 <none> <none>
+pdp-adapter-to-tsa-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
+pdp-adapter-to-tsa-impostor 2/2 Running 0 21m <address> node-2 <none> 0/1
+pdp-adapter-to-tsa-unlabelled 2/2 Running 0 21m <address> node-2 <none> 0/1
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
+token-store-to-openbao-caller 2/2 Running 0 20m <address> node-2 <none> 0/1
 token-store-to-openbao-impostor 0/2 Pending 0 20m <none> <none> <none> 0/1
 token-store-to-openbao-unlabelled 0/2 Pending 0 20m <none> <none> <none> 0/1
-token-store-to-verification-service-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> 0/1
-token-store-to-verification-service-impostor 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> 0/1
-token-store-to-verification-service-unlabelled 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> 0/1
+token-store-to-verification-service-caller 2/2 Running 0 21m <address> node-1 <none> 0/1
+token-store-to-verification-service-impostor 2/2 Running 0 21m <address> node-1 <none> 0/1
+token-store-to-verification-service-unlabelled 2/2 Running 0 21m <address> node-1 <none> 0/1
 train-writer-to-openbao-caller 0/2 Pending 0 20m <none> <none> <none> 0/1
-workloads-to-otel-collector-caller 2/2 Running 0 21m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> 0/1
+workloads-to-otel-collector-caller 2/2 Running 0 21m <address> node-2 <none> 0/1
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-cmcd 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-mesh-prober-0 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
+cmcd 2/2 Running 0 22m <address> node-1 <none> <none>
+mesh-prober-0 2/2 Running 0 20m <address> node-1 <none> <none>
 mesh-prober-1 0/2 Pending 0 20m <none> <none> <none> <none>
-mesh-prober-2 2/2 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-otel-collector 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-tcr 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-tsa-policy-engine 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-tspa 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
-verification-service 2/2 Running 0 22m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
+mesh-prober-2 2/2 Running 0 20m <address> node-3 <none> <none>
+otel-collector 2/2 Running 0 22m <address> node-1 <none> <none>
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
+tcr 2/2 Running 0 22m <address> node-1 <none> <none>
+tsa-policy-engine 2/2 Running 0 22m <address> node-1 <none> <none>
+tspa 2/2 Running 0 22m <address> node-3 <none> <none>
+verification-service 2/2 Running 0 22m <address> node-2 <none> <none>
 NAME READY STATUS RESTARTS AGE IP NODE NOMINATED NODE READINESS GATES
-probe-0 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h <none> <none>
-probe-1 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf <none> <none>
-probe-2 1/1 Running 0 20m <address> shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf <none> <none>
+probe-0 1/1 Running 0 20m <address> node-1 <none> <none>
+probe-1 1/1 Running 0 20m <address> node-2 <none> <none>
+probe-2 1/1 Running 0 20m <address> node-3 <none> <none>
 ```
 
 
 ## 6. The control channels of the management plane
 
-- PASS: control channel: the SPIRE agent of node shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h is attested to the server (and not banned)
+- PASS: control channel: the SPIRE agent of node node-1 is attested to the server (and not banned)
   attested agents for the node: 1
-- PASS: control channel: the SPIRE agent of node shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf is attested to the server (and not banned)
+- PASS: control channel: the SPIRE agent of node node-2 is attested to the server (and not banned)
   attested agents for the node: 1
-- PASS: control channel: the SPIRE agent of node shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-j82gf is attested to the server (and not banned)
+- PASS: control channel: the SPIRE agent of node node-3 is attested to the server (and not banned)
   attested agents for the node: 1
 - PASS: control channel: every SPIRE agent is attested
   3 agents; not attested: none
@@ -528,30 +528,30 @@ Section 6's row `management-to-data`: DENY at both layers by the default deny al
 
 | Row | ZT-55 role | Caller's namespace | Legitimate caller | Network layer | Mesh layer | Destination |
 |---|---|---|---|---|---|---|
-| pdp-adapter-to-tsa | Policy Engine | tenant-a | pdp-adapter-to-tsa-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| atls-gateway-to-cmcd | Attestation (CMC) | tenant-a | atls-gateway-to-cmcd-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, cmcd.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| atls-gateway-to-tcr | TRAIN (resolution) | tenant-a | atls-gateway-to-tcr-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, tcr.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| workloads-to-otel-collector | Observability stack | tenant-a | workloads-to-otel-collector-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4317 denied(28); legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4318 denied(28) | — | stand-in |
-| token-store-to-verification-service | OCM | tenant-a | token-store-to-verification-service-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf) | legitimate labels outside the row's namespace, verification-service.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| connector-to-openbao | Secret store | tenant-a | connector-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
-| token-store-to-openbao | Secret store | tenant-a | token-store-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
-| train-writer-to-openbao | Secret store | tenant-a | train-writer-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
-| pdp-adapter-to-tsa | Policy Engine | tenant-b | pdp-adapter-to-tsa-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| atls-gateway-to-cmcd | Attestation (CMC) | tenant-b | atls-gateway-to-cmcd-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, cmcd.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| atls-gateway-to-tcr | TRAIN (resolution) | tenant-b | atls-gateway-to-tcr-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, tcr.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| workloads-to-otel-collector | Observability stack | tenant-b | workloads-to-otel-collector-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4317 denied(28); legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4318 denied(28) | — | stand-in |
-| token-store-to-verification-service | OCM | tenant-b | token-store-to-verification-service-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf) | legitimate labels outside the row's namespace, verification-service.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
-| connector-to-openbao | Secret store | tenant-b | connector-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
-| token-store-to-openbao | Secret store | tenant-b | token-store-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
-| train-writer-to-openbao | Secret store | tenant-b | train-writer-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
-| pdp-adapter-to-tsa | Policy Engine | ztd-data | pdp-adapter-to-tsa-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h): :8080 200 | unlabelled (service account ztd-policy-evaluator, no row labels), tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account pdp-adapter-to-tsa-impostor), tsa-policy-engine.ztd-mgmt.svc:8080 403 | stand-in |
-| atls-gateway-to-cmcd | Attestation (CMC) | ztd-data | atls-gateway-to-cmcd-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h): :8080 200 | unlabelled (service account atls-gateway, no row labels), cmcd.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account atls-gateway-to-cmcd-impostor), cmcd.ztd-mgmt.svc:8080 403 | stand-in |
-| atls-gateway-to-tcr | TRAIN (resolution) | ztd-data | atls-gateway-to-tcr-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h): :8080 200 | unlabelled (service account atls-gateway, no row labels), tcr.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account atls-gateway-to-tcr-impostor), tcr.ztd-mgmt.svc:8080 403 | stand-in |
-| workloads-to-otel-collector | Observability stack | ztd-data | workloads-to-otel-collector-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h): :4317 200; :4318 200 | n/a (otel-collector.ztd-mgmt.svc): the row selects every pod of ztd-data, so no pod lacks its labels; off the row's ports, otel-collector.ztd-mgmt.svc:8080 denied(28) | n/a (otel-collector.ztd-mgmt.svc): the row admits every identity of ztd-data, so no identity is an impostor | stand-in |
-| token-store-to-verification-service | OCM | ztd-data | token-store-to-verification-service-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf): :8080 200 | unlabelled (service account ztd-token-store, no row labels), verification-service.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account token-store-to-verification-service-impostor), verification-service.ztd-mgmt.svc:8080 403 | stand-in |
-| connector-to-openbao | Secret store | ztd-data | connector-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h): :8200 200 | unlabelled (service account ztd-connector, no row labels), ztd-openbao.ztd-mgmt.svc:8200 denied(28) | impostor (row labels, service account connector-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 403 | real |
-| token-store-to-openbao | Secret store | ztd-data | token-store-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h): :8200 200 | **FAIL** unlabelled (service account ztd-token-store, no row labels), ztd-openbao.ztd-mgmt.svc:8200 error(no | **FAIL** impostor (row labels, service account token-store-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 error(no | real |
-| train-writer-to-openbao | Secret store | ztd-data | train-writer-to-openbao-caller (on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-fztmf; destination on shoot--eco--zerotrust-a-worker-fvsba-z1-785f7-22p4h) | **FAIL** legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 error(no | — | real |
+| pdp-adapter-to-tsa | Policy Engine | tenant-a | pdp-adapter-to-tsa-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| atls-gateway-to-cmcd | Attestation (CMC) | tenant-a | atls-gateway-to-cmcd-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, cmcd.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| atls-gateway-to-tcr | TRAIN (resolution) | tenant-a | atls-gateway-to-tcr-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, tcr.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| workloads-to-otel-collector | Observability stack | tenant-a | workloads-to-otel-collector-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4317 denied(28); legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4318 denied(28) | — | stand-in |
+| token-store-to-verification-service | OCM | tenant-a | token-store-to-verification-service-caller (on node-1; destination on node-2) | legitimate labels outside the row's namespace, verification-service.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| connector-to-openbao | Secret store | tenant-a | connector-to-openbao-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| token-store-to-openbao | Secret store | tenant-a | token-store-to-openbao-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| train-writer-to-openbao | Secret store | tenant-a | train-writer-to-openbao-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| pdp-adapter-to-tsa | Policy Engine | tenant-b | pdp-adapter-to-tsa-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| atls-gateway-to-cmcd | Attestation (CMC) | tenant-b | atls-gateway-to-cmcd-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, cmcd.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| atls-gateway-to-tcr | TRAIN (resolution) | tenant-b | atls-gateway-to-tcr-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, tcr.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| workloads-to-otel-collector | Observability stack | tenant-b | workloads-to-otel-collector-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4317 denied(28); legitimate labels outside the row's namespace, otel-collector.ztd-mgmt.svc:4318 denied(28) | — | stand-in |
+| token-store-to-verification-service | OCM | tenant-b | token-store-to-verification-service-caller (on node-1; destination on node-2) | legitimate labels outside the row's namespace, verification-service.ztd-mgmt.svc:8080 denied(28) | — | stand-in |
+| connector-to-openbao | Secret store | tenant-b | connector-to-openbao-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| token-store-to-openbao | Secret store | tenant-b | token-store-to-openbao-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| train-writer-to-openbao | Secret store | tenant-b | train-writer-to-openbao-caller (on node-2; destination on node-1) | legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 denied(28) | — | real |
+| pdp-adapter-to-tsa | Policy Engine | ztd-data | pdp-adapter-to-tsa-caller (on node-2; destination on node-1): :8080 200 | unlabelled (service account ztd-policy-evaluator, no row labels), tsa-policy-engine.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account pdp-adapter-to-tsa-impostor), tsa-policy-engine.ztd-mgmt.svc:8080 403 | stand-in |
+| atls-gateway-to-cmcd | Attestation (CMC) | ztd-data | atls-gateway-to-cmcd-caller (on node-2; destination on node-1): :8080 200 | unlabelled (service account atls-gateway, no row labels), cmcd.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account atls-gateway-to-cmcd-impostor), cmcd.ztd-mgmt.svc:8080 403 | stand-in |
+| atls-gateway-to-tcr | TRAIN (resolution) | ztd-data | atls-gateway-to-tcr-caller (on node-2; destination on node-1): :8080 200 | unlabelled (service account atls-gateway, no row labels), tcr.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account atls-gateway-to-tcr-impostor), tcr.ztd-mgmt.svc:8080 403 | stand-in |
+| workloads-to-otel-collector | Observability stack | ztd-data | workloads-to-otel-collector-caller (on node-2; destination on node-1): :4317 200; :4318 200 | n/a (otel-collector.ztd-mgmt.svc): the row selects every pod of ztd-data, so no pod lacks its labels; off the row's ports, otel-collector.ztd-mgmt.svc:8080 denied(28) | n/a (otel-collector.ztd-mgmt.svc): the row admits every identity of ztd-data, so no identity is an impostor | stand-in |
+| token-store-to-verification-service | OCM | ztd-data | token-store-to-verification-service-caller (on node-1; destination on node-2): :8080 200 | unlabelled (service account ztd-token-store, no row labels), verification-service.ztd-mgmt.svc:8080 denied(28) | impostor (row labels, service account token-store-to-verification-service-impostor), verification-service.ztd-mgmt.svc:8080 403 | stand-in |
+| connector-to-openbao | Secret store | ztd-data | connector-to-openbao-caller (on node-2; destination on node-1): :8200 200 | unlabelled (service account ztd-connector, no row labels), ztd-openbao.ztd-mgmt.svc:8200 denied(28) | impostor (row labels, service account connector-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 403 | real |
+| token-store-to-openbao | Secret store | ztd-data | token-store-to-openbao-caller (on node-2; destination on node-1): :8200 200 | **FAIL** unlabelled (service account ztd-token-store, no row labels), ztd-openbao.ztd-mgmt.svc:8200 error(no | **FAIL** impostor (row labels, service account token-store-to-openbao-impostor), ztd-openbao.ztd-mgmt.svc:8200 error(no | real |
+| train-writer-to-openbao | Secret store | ztd-data | train-writer-to-openbao-caller (on node-2; destination on node-1) | **FAIL** legitimate labels outside the row's namespace, ztd-openbao.ztd-mgmt.svc:8200 error(no | — | real |
 | catch-all | any management-plane destination not listed above | tenant-a | — | TCP, proxy-less, istio-system/istiod (istiod-c5499b966-hvl6h):8080 denied(28); TCP, proxy-less, istio-system/istiod (istiod-c5499b966-hvl6h):15010 denied(28); istio-system/istiod (istiod-c5499b966-hvl6h):15012 open, declared opening (proposed); TCP, proxy-less, istio-system/istiod (istiod-c5499b966-hvl6h):15014 denied(28); TCP, proxy-less, istio-system/istiod (istiod-c5499b966-hvl6h):15017 denied(28) | n/a (istio-system/istiod): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed) | real |
 | spire-server | SPIRE control plane | tenant-a | — | TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8080 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8081 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8082 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):8083 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):9443 denied(28); TCP, proxy-less, spire-system/spire-controller-manager-webhook (spire-server-0):9988 denied(28) | n/a (spire-system/spire-controller-manager-webhook): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed); n/a (spire-system/spire-server): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed); n/a (spire-system/spire-server-metrics): mesh: n/a, the destination has no proxy (the SPIRE and Istio control planes are not meshed) | real |
 | tspa | TRAIN (publication) | tenant-a | — | TCP, proxy-less, ztd-mgmt/tspa (tspa):8080 denied(28) | behind a probe-scoped opening, ztd-mgmt/tspa:8080 403 | stand-in |

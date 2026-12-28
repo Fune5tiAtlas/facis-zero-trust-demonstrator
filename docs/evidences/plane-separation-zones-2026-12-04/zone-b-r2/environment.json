@@ -11,7 +11,7 @@
     "cni": "registry.osc/osc/gardener/cilium/cilium:v1.19.6",
     "hubble": [
       {
-        "node": "shoot--eco--zerotrust-b-worker-fxsxd-z1-bd5c7-hfmqg",
+        "node": "node-3",
         "available": true
       }
     ]
