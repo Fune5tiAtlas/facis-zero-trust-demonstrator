@@ -236,8 +236,12 @@ paths:
                 $ref: '#/components/schemas/refusal'
         '503':
           description: >-
-            TOK-RETIRE-FAILED - the database did not confirm the retirement, so it may not have
-            happened. A retry is safe: a repeated retirement finds nothing more to retire.
+            TOK-RETIRE-FAILED - the database did not confirm the retirement, so it may have
+            happened or not. A retry never leaves an older token active: each retirement raises the
+            route's generation and retires the token live at that moment, so if the first one went
+            through and the route has acquired another token since, the retry retires that one too,
+            and an acquisition in flight is refused at its activation. The route may then have to
+            acquire again.
           content:
             application/json:
               schema:
@@ -307,8 +311,11 @@ paths:
           description: >-
             Failed: the acquisition could not complete (the outcome source, the store, the peer,
             the key or the key-value store); code is the acquisition's ACQ-* code. A route that
-            already holds a live token that has not expired fails too (ACQ-ACTIVATION-FAILED): the
-            acquisition never replaces one, and the token it just obtained is deleted.
+            already holds a live token that has not expired, bound to a store key that is still
+            active, fails too (ACQ-ACTIVATION-FAILED): the acquisition does not replace it, and
+            deletes the value of the token it just obtained, or leaves it to the orphan sweep when
+            the delete fails. A live token whose key is no longer active is retired with the
+            expired ones, and the acquisition answers 200.
           content:
             application/json:
               schema:
