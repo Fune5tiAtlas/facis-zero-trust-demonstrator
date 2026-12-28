@@ -15,7 +15,7 @@ glibc and D-Bus packages; selecting it for a workload does not update its contro
 The Ubuntu-based images (`envoy-runtime`, `proxy-runtime`, `tcr` and `tspa`) take a distribution
 security update by naming the package and its fixed version, never by a general upgrade: a new
 advisory against a package of the base is answered by a new pin here. `tcr` and `tspa` pin their
-glibc packages that way.
+glibc packages that way, and `tcr` its shadow packages (`login`, `passwd`).
 
 The proxy's `vex.json` attributes nine alerts to their actual fixed release: four historical ones
 and five of the seven advisories of the security bulletin that 1.31.5 answers, the High ones, whose
