@@ -9,9 +9,9 @@ Zone file `deployment/helm/ztd/zones/zone-b.yaml`, trust domain `zone-b.trust.fa
 
 ## Keycloak
 
-- PASS: Keycloak OIDC discovery `https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd/.well-known/openid-configuration`: HTTP 200 over verified TLS, issuer equal to the configured realm, authorization, token and JWKS endpoints under it
+- PASS: Keycloak OIDC discovery `https://keycloak.203.0.113.22.sslip.io/realms/facis-ztd/.well-known/openid-configuration`: HTTP 200 over verified TLS, issuer equal to the configured realm, authorization, token and JWKS endpoints under it
   status and curl exit: 200 0
-- PASS: Keycloak JWKS `https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd/protocol/openid-connect/certs`: HTTP 200, at least one signing key
+- PASS: Keycloak JWKS `https://keycloak.203.0.113.22.sslip.io/realms/facis-ztd/protocol/openid-connect/certs`: HTTP 200, at least one signing key
   status and curl exit: 200 0; keys: [{"kid":"vRri4G1Eyzw_LM-BEb-u2fjxYq4T6Orc_8fb_bQ2ZhY","kty":"RSA","alg":"RS256","use":"sig"},{"kid":"CMOD-GaBuzj6ALyEC1cZd7no_dCVMxKMWBJxorzsej4","kty":"RSA","alg":"RSA-OAEP","use":"enc"}]
 
 ## TSPA (TRAIN trust list)
@@ -41,3 +41,6 @@ command terminated with exit code 28; entries:
 
 - PASS: every object labelled app.kubernetes.io/part-of=verify-dependencies removed
   none left
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.
