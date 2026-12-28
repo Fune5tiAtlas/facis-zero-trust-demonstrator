@@ -154,15 +154,26 @@ func TestParseServe(t *testing.T) {
 	}
 }
 
+// notNeededByConnector names the token store's migrations after schemaVersion that the connector does
+// not use, so its readiness does not wait for them.
+var notNeededByConnector = map[string]bool{
+	"0006_route_generation.up.sql": true, // the token store's retirement fence; the connector never reads it
+}
+
 // schemaVersion follows the token store's migrations: a new migration fails this test until someone
-// decides whether the connector needs it.
+// decides whether the connector needs it (raise schemaVersion) or not (name it above).
 func TestSchemaVersionIsTheNewestMigration(t *testing.T) {
 	files, err := filepath.Glob("../token-store/internal/schema/migrations/*.up.sql")
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no migrations: %v", err)
 	}
-	if len(files) != schemaVersion {
-		t.Errorf("schemaVersion is %d, the token store has %d migrations", schemaVersion, len(files))
+	if len(files) < schemaVersion {
+		t.Fatalf("schemaVersion is %d, the token store has %d migrations", schemaVersion, len(files))
+	}
+	for _, f := range files[schemaVersion:] {
+		if !notNeededByConnector[filepath.Base(f)] {
+			t.Errorf("migration %s is newer than schemaVersion %d: raise it, or name it in notNeededByConnector", filepath.Base(f), schemaVersion)
+		}
 	}
 }
 
