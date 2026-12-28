@@ -62,7 +62,7 @@ func packagedConnection(t *testing.T, binary, cmcd string, end, peer *Zone, mode
 		args = append(args, "--attestation-mode", mode.String(), "--cert", certPath, "--key", keyPath, "--ca", end.PKI.CAFile,
 			"--cmcd", cmcd, "--peer-id", peer.Identity, "--record", filepath.Join(dir, "record.json"))
 	}
-	entry.Close()
+	_ = entry.Close()
 	cmd := exec.CommandContext(t.Context(), binary, args...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -95,12 +95,14 @@ func packagedConnection(t *testing.T, binary, cmcd string, end, peer *Zone, mode
 	} else {
 		if mode == atls.ModeMutual {
 			local = dial()
-			t.Cleanup(func() { local.Close() })
+			t.Cleanup(func() { _ = local.Close() })
 		}
 		wire = tls.Server(accept(), pc)
 	}
-	t.Cleanup(func() { wire.Close() })
-	wire.SetDeadline(time.Now().Add(10 * time.Second))
+	t.Cleanup(func() { _ = wire.Close() })
+	if err := wire.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	if err := wire.HandshakeContext(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -116,12 +118,14 @@ func packagedConnection(t *testing.T, binary, cmcd string, end, peer *Zone, mode
 		}
 		if role == "listener" {
 			local = accept()
-			defer local.Close()
+			defer func() { _ = local.Close() }()
 		}
 		if _, err := wire.Write([]byte("!")); err != nil {
 			t.Fatal(err)
 		}
-		local.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if err := local.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
 		var b [1]byte
 		if _, err := io.ReadFull(local, b[:]); err != nil || b[0] != '!' {
 			t.Fatalf("gateway forwarding: %q, %v", b, err)
@@ -135,8 +139,10 @@ func loopback(t *testing.T) *net.TCPListener {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { ln.Close() })
-	ln.SetDeadline(time.Now().Add(10 * time.Second))
+	t.Cleanup(func() { _ = ln.Close() })
+	if err := ln.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	return ln
 }
 
@@ -162,7 +168,7 @@ func startRequestDaemon(t *testing.T, binary string, end *Zone, id string, items
 		t.Fatal(err)
 	}
 	writeFile(t, path, raw)
-	entry.Close()
+	_ = entry.Close()
 	cmd := exec.CommandContext(t.Context(), binary, "--config", path)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
