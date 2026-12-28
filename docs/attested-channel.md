@@ -135,9 +135,9 @@ caller's configuration.
 ## What a returned channel guarantees (fail closed)
 
 `Dial` and `Accept` return a connection only when **all** of the following hold. Any other outcome
-returns a refusal and closes the connection, with one exception: the dialer of a one-sided mode goes
-through CMC's own `Dial`, which keeps the connection of a failed attestation open until a garbage
-collection (N8).
+returns a refusal and closes the connection, with one exception: the dialer of a one-sided mode,
+whose connection CMC's own `Dial` owns, leaves it open after a failed attestation until a garbage
+collection (N8), and against a silent server until the server or keep-alive ends it (Finding 2).
 
 1. **TLS 1.3 with mutual certificate authentication.** This holds whatever the caller's `tls.Config`
    allows: the wrapper forces TLS 1.3 as the minimum and requires a client certificate. Key exchange
