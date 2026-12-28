@@ -135,7 +135,9 @@ caller's configuration.
 ## What a returned channel guarantees (fail closed)
 
 `Dial` and `Accept` return a connection only when **all** of the following hold. Any other outcome
-closes the connection and returns a refusal.
+returns a refusal and closes the connection, with one exception: the dialer of a one-sided mode goes
+through CMC's own `Dial`, which keeps the connection of a failed attestation open until a garbage
+collection (N8).
 
 1. **TLS 1.3 with mutual certificate authentication.** This holds whatever the caller's `tls.Config`
    allows: the wrapper forces TLS 1.3 as the minimum and requires a client certificate. Key exchange
@@ -469,7 +471,8 @@ the end's error message) to the end of the stream at the peer. The value for eac
 | listener | handshaken and not accepted before `ValidUntil` | `ValidUntil` (the expiry timer in `handle`) | 1.0 s with 1 s set |
 
 The dialer's handshake slot (`MaxConcurrentHandshakes`, default 8, one pool for every `Dial` of the
-process) is released when CMC returns. Against a silent peer that is right after the close
+process) is released when CMC returns; on the dialer of a one-sided mode, whose `PeerVerifier` may
+outlive the deadline, only once that verifier has returned too. Against a silent peer that is right after the close
 (`TestErrorMessageDialerSilentPeerFreesSlot`: a new `Dial` succeeds while the silent peer still
 keeps its end open). If CMC is in a call to the local `cmcd` when the deadline ends, the call runs
 to its own bound, 10 s (`attestedtls/grpc.go:74,115,237`, `timeoutSec` in
@@ -668,8 +671,10 @@ sw-driver evidence is signed with a bare key and has no certificate.
   holds no connection it could close: it stops waiting for the verifier at the deadline, so CMC
   tells the server `success: false` then and the server closes the connection; the dialer's own
   socket is left to a garbage collection, as after any failed attestation on that path (N8). The
-  slot stays
-  taken until the verifier returns.
+  slot stays taken until the verifier returns. CMC's listener gives the exchange a fixed 10 s read
+  and write deadline from its start, on the listener, on the mutual dialer, and for a one-sided
+  dialer on the server it talks to: a `PeerVerifier` that takes longer fails the handshake whatever
+  `HandshakeTimeout` says.
 - A listener takes a handshake slot before it accepts a TCP connection. While every slot is busy it
   stops accepting, and further connections wait in the operating system's backlog: the process
   holds no goroutine, descriptor or timer for them, so the cap bounds what incoming connections
