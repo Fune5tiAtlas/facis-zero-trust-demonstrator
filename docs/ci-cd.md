@@ -809,11 +809,11 @@ stays under the gate.
 
 A finding that does not apply can instead be stated, one CVE and one exact package version at a time,
 in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, which lists what it
-suppressed. The TCR image (deployment/docker/tcr) states eight CVEs `not_affected`, each with the
-reason the TCR does not reach the code: seven of Spring Framework 6.2.19, fixed in open source only
-in Spring Framework 7.0.9 (Spring lists commercial 6.2.20 fixes), and one of Spring Boot 3.5.16,
-fixed in open source only in Spring Boot 4.0.10 and 4.1.3 (Spring lists commercial 3.5.18 fixes). A
-version change makes the statements stop matching.
+suppressed. The TCR image (deployment/docker/tcr) states eight CVEs `not_affected`, and each
+statement says why the CVE does not affect the TCR: seven of Spring Framework 6.2.19, fixed in open
+source only in Spring Framework 7.0.9 (Spring lists commercial 6.2.20 fixes), and one of Spring
+Boot 3.5.16, fixed in open source only in Spring Boot 4.0.10 and 4.1.3 (Spring lists commercial
+3.5.18 fixes). A version change makes the statements stop matching.
 
 ## Pipeline gates
 

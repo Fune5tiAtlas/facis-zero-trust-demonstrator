@@ -9,6 +9,7 @@
       "vulnerability": {
         "name": "CVE-2026-47884"
       },
+      "timestamp": "2026-12-02T15:00:00+00:00",
       "products": [
         {
           "@id": "pkg:maven/org.springframework/spring-webmvc@6.2.19"
@@ -22,6 +23,7 @@
       "vulnerability": {
         "name": "CVE-2026-47890"
       },
+      "timestamp": "2026-12-02T15:00:00+00:00",
       "products": [
         {
           "@id": "pkg:maven/org.springframework/spring-webmvc@6.2.19"
@@ -38,6 +40,7 @@
       "vulnerability": {
         "name": "CVE-2026-47892"
       },
+      "timestamp": "2026-12-02T15:00:00+00:00",
       "products": [
         {
           "@id": "pkg:maven/org.springframework/spring-webflux@6.2.19"
