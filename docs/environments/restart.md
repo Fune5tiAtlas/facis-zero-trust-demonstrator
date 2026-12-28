@@ -10,14 +10,15 @@ own, and SPIRE issues new SVIDs. Three things do not come back on their own:
   by hand ([Secrets, after a restart](../secrets.md#after-a-restart-manual-unseal)). Until then the
   token path refuses.
 - **Dates run out during the stop.** The trust zone's DNS signatures, the trust list's credential
-  and the gateways' attestation material carry expiry dates. A stopped cluster renews none of them,
-  and the jobs that renew the first two run on a fixed schedule, not at start. Of the dated items,
-  only the TSPA's did-configuration is issued again at start.
+  and the gateways' attestation material carry expiry dates. A stopped cluster renews none of them.
+  The DNS signatures are renewed on a fixed schedule, not at start, and the credential on the
+  writer's next pass once it is due. Of the dated items, only the TSPA's did-configuration is issued
+  again at start.
 - **Tokens lapse.** Some of OpenBao's tokens are renewed only by an install or an upgrade, and some
   are not renewable.
 
 This page is a procedure. It has not been run on the zones. A stop and start of zone B that follows
-it is its test ([The rehearsal](#the-rehearsal-on-zone-b)), before any longer stop. The IONOS cluster
+it is its test ([The rehearsal](#the-rehearsal-on-zone-b)), before any stop of the zones. The IONOS cluster
 is not covered: it has one node, and its mesh comes back when its DaemonSets do
 ([IONOS](ionos.md)).
 
@@ -29,8 +30,8 @@ anything needs it.
 
 | Item | Lifetime | Renewed by | When it runs out | Source |
 | --- | --- | --- | --- | --- |
-| DNS signatures of the trust zone (zone B) | 28 days from the last write or re-sign | the zone manager's `keeper` sidecar, every day at 00:05 UTC, never at start | validating resolvers refuse the zone's answers, if the parent zone publishes a DS | [TRAIN DNS](../train-dns.md), `deployment/docker/train-zone-manager/zone-keeper.sh` |
-| The trust list's credential (zone B) | 30 days from the last publication (`P30D`) | the CronJob `tspa-republish`, Mondays at 03:17 UTC | the zone entry's allow list refuses every request (503, `CHAN-TRUST-UNREACHABLE`); the TCR does not check the date | `deployment/helm/tspa-republish/README.md`, `internal/trustlist/trustlist.go` |
+| DNS signatures of the trust zone (zone B) | 28 days from the last write or re-sign | the zone manager's `keeper` sidecar, every day at 00:05 UTC, never at start | validating resolvers refuse the zone's answers: the parent zone publishes a DS (read on zone B on 28 December 2026) | [TRAIN DNS](../train-dns.md), `deployment/docker/train-zone-manager/zone-keeper.sh` |
+| The trust list's credential (zone B) | 30 days from the last publication (`P30D`) | the TRAIN writer, on a pass once the credential is older than six days (`resign.enabled`); on zone B the CronJob `tspa-republish` is suspended (read on zone B on 28 December 2026) | the zone entry's allow list refuses every request (503, `CHAN-TRUST-UNREACHABLE`); the TCR does not check the date | `deployment/helm/train-writer/README.md`, `internal/trustlist/trustlist.go` |
 | The TSPA's did-configuration (zone B) | 30 days from issue | the TSPA, at every start and on a read once half the period has passed | gateways with `requireDidVerified: true` refuse their peer | [Publishing to TRAIN](../tspa-publish-api.md), [the zone window](zone-window.md#the-tspas-well-knownvalidity) |
 | Signed attestation material (both zones) | 30 days from the release's signing | a new release, or a run of the release workflow on a `candidate/*` branch, then its delivery | the attested channel closes, and the gateway's attestation check fails | [Attestation provisioning](../attestation-provisioning.md) |
 | OpenBao verification token (both zones) | 768 h (32 days), periodic | the bootstrap and the verification hook, so only an install or an upgrade of `ztd-openbao` | the hook fails, and the next upgrade stops | [Secrets](../secrets.md) |
@@ -42,11 +43,9 @@ The DNS signatures, the trust list's credential and the attestation material car
 so their time runs during a stop. Whether OpenBao counts a token's lifetime while the server is
 stopped is not stated in the repository. This page assumes it does, and the rehearsal confirms it.
 
-The shortest time left on these items, counted from the stop, is the longest stop after which the
-start below works without a recovery. Right after the renewals [before the stop](#before-the-stop),
-the DNS signatures and the trust list's credential allow at most 28 days. The attestation material
-and the tokens are not renewed by this page, so the end of the material's validity and the tokens'
-remaining time can make it shorter. A lapsed token is not renewed by this page either:
+The longest stop is set by the first of these dates to expire, counted from the stop, with a margin
+for the start and its checks. The dates of the zones are recorded [before the stop](#before-the-stop),
+outside the repository; this page gives none. A lapsed token is not renewed by this page:
 
 - the W-Stack tokens come back only with a back-out and a new install
   ([Secrets](../secrets.md#kubernetes-auth));
@@ -57,53 +56,42 @@ remaining time can make it shorter. A lapsed token is not renewed by this page e
 
 ## Who holds what
 
-- **The unseal key.** Each zone's OpenBao has one unseal key: a single share, threshold 1, with no
-  automatic unseal. There are no shares held by people. Whoever can read Secrets in the
-  management namespace of that zone can unseal the store, which in practice means the zone's
-  cluster administrators and the bindings listed in
-  [Who can unseal the store](../secrets.md#who-can-unseal-the-store). The page does not repeat where
-  the key is kept. `scripts/secrets/unseal.sh` reads it without printing it.
+- **The unseal key.** Each zone's OpenBao has one unseal key and no automatic unseal. There are no
+  shares held by people. The key is held by the zone's cluster administrators and the bindings
+  listed in [Who can unseal the store](../secrets.md#who-can-unseal-the-store).
+  `scripts/secrets/unseal.sh` reads it without printing it.
 - **The zone operator** runs the steps on a zone. One person changes a cluster at a time, and says
   so to the team before starting and when done.
 - **The owner of the TRAIN publication** runs or confirms the TRAIN steps on zone B: the re-sign,
-  the republication and the writer's cycle.
+  the credential's renewal and the writer's cycle.
 
 ## The TRAIN renewal
 
-Run before the stop and after the start, on zone B, by the owner of the TRAIN publication. Use the
-namespace the zone manager runs in (see [Not stated](#not-stated-in-the-repository)). `<dir>` is an
-absolute path outside the repository, and `<phase>` is `before` or `after`, so that the start does not
-overwrite what the stop recorded:
+Run before the stop and after the start, on zone B, by the owner of the TRAIN publication. The zone
+manager runs in `ztd-train`, with its `keeper` sidecar (read on zone B on 28 December 2026). `<dir>` is an absolute path outside
+the repository, and `<phase>` is `before` or `after`, so that the start does not overwrite what the
+stop recorded:
 
 ```bash
 mkdir -p <dir>/<phase>
-kubectl --context zerotrust-b -n <zone manager namespace> exec deploy/train-zone-manager -c keeper -- zone-keeper resign-now
+kubectl --context zerotrust-b -n ztd-train exec deploy/train-zone-manager -c keeper -- zone-keeper resign-now
 ZONE=trust.facis.cloud OUT=<dir>/<phase>/train-dns.md scripts/verify-train-dns/verify.sh
-
-kubectl --context zerotrust-b -n ztd-train-writer scale deployment/train-writer --replicas=0
-kubectl --context zerotrust-b -n ztd-train-writer wait --for=delete pod -l app.kubernetes.io/name=train-writer --timeout=2m
-job=tspa-republish-$(date -u +%Y%m%d%H%M)
-kubectl --context zerotrust-b -n ztd-train create job "$job" --from=cronjob/tspa-republish
-kubectl --context zerotrust-b -n ztd-train wait --for=condition=complete job/"$job" --timeout=16m
-kubectl --context zerotrust-b -n ztd-train logs job/"$job"
-```
-
-Only once the Job shows `Complete`, or `Failed` (its deadline is 15 minutes, with up to three
-retries), the writer comes back:
-
-```bash
-kubectl --context zerotrust-b -n ztd-train get job "$job"
-kubectl --context zerotrust-b -n ztd-train-writer scale deployment/train-writer --replicas=1
+kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer | grep -E '"event":"resign(ed|-failed)"' | tail -1
 ```
 
 - `resign-now` fails unless the expiry of the served signatures moves. `verify.sh` fails when fewer
   than 7 days of signatures are left (`MIN_SIG_DAYS`). It writes its record to `OUT`, which by
   default is a file beside the script, in the checkout.
-- The republication passes only when the credential then expires later than before. Its log prints
-  the credential's issue and expiry dates before and after (`VC <issued> .. <expires>`).
-- The writer is held at zero replicas, its pod gone, while the job runs. The job and the writer both write the
-  whole list, and an entry change made by one while the other writes is lost
-  (`deployment/helm/tspa-republish/README.md`).
+- The trust list's credential is renewed by the writer, not by this page: on a pass once the
+  credential is older than six days, it re-publishes the list and logs `resigned` with the expiry
+  before and after (`expiresBefore`, `expiresAfter`), or `resign-failed`
+  (`deployment/helm/train-writer/README.md`). Before the stop the last `resigned` line records the
+  credential's expiry. The log is the current pod's: a writer restarted since its last renewal
+  shows no such line, and the expiry is then read where the writer reads it, the `expirationDate`
+  of `<tspa.url>/tspa/v1/<framework>/vc/trust-list`, from inside `ztd-train`. After the start the
+  log is read once the writer is ready, after its first pass: when a renewal is due, a new
+  `resigned` line with a later `expiresAfter` confirms it; when none is due, the expiry is read as
+  above.
 
 ## Before the stop
 
@@ -123,14 +111,26 @@ kubectl --context zerotrust-b -n ztd-train-writer scale deployment/train-writer 
      changes means upgrading the gateways that name it: each is a repair, not a check;
    - `helm list -A` of each zone, with the revisions;
    - the expiry of the DNS signatures (`verify.sh`'s record in `<dir>/before`) and of the trust list's
-     credential (the republication's log);
+     credential (the writer's last `resigned` line);
+   - the remaining time of the OpenBao tokens, which no script reads. The verification token ends
+     768 h after the last install or upgrade of `ztd-openbao` (the `UPDATED` column of
+     `helm --kube-context <context> list -A --filter '^ztd-openbao$'`), and the W-Stack tokens 768 h
+     after their install. The wallet's token is renewed every day while the zone runs, so it has up
+     to 768 h from the stop. A token that would end before the stop does, with its margin, is
+     renewed first where it can be: the verification token by an upgrade of `ztd-openbao` with the
+     release's own chart and values, since the verification hook renews it on every upgrade
+     ([Secrets](../secrets.md)). The W-Stack tokens cannot be renewed, so they limit the stop;
    - the end of validity of each zone's attestation material:
 
      ```bash
      kubectl --context <context> -n ztd-mgmt get secret cmcd-material -o jsonpath='{.metadata.annotations.ztd\.facis\.io/metadata-not-after}'
      ```
 
-4. **Check the TRAIN reads pass now**, so that a failure after the start is known to be new. Each
+4. **Check that the realm the Keycloak of `ztd-train` imports at start holds what the running server
+   has.** That Keycloak has no volume and no external database (read on zone B on 28 December 2026):
+   a change made by hand on the running server and missing from the realm it imports is lost at the
+   restart.
+5. **Check the TRAIN reads pass now**, so that a failure after the start is known to be new. Each
    zone gets its own directory, since the read replaces the files of a directory it is given:
 
    ```bash
@@ -138,8 +138,7 @@ kubectl --context zerotrust-b -n ztd-train-writer scale deployment/train-writer 
    KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>/before/zone-a
    ```
 
-5. **Do not stop at 00:05 UTC or on a Monday at 03:17 UTC**, when the daily re-sign and the weekly
-   republication run.
+6. **Do not stop at 00:05 UTC**, when the daily re-sign runs.
 
 Nothing in the repository needs the workloads stopped in a given order before the cluster stops.
 
@@ -175,14 +174,15 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
    that started while OpenBao was sealed is checked by its logs. The OCM wallet reads its token at
    start, so its pods need no restart unless the token was issued again.
 5. **TRAIN, on zone B.** The zone manager's readiness checks that it serves the zone, not that the
-   signatures are fresh. Run [the TRAIN renewal](#the-train-renewal) with `<phase>` `after`, then check the did-configuration
-   the TSPA issued at start:
+   signatures are fresh. Run [the TRAIN renewal](#the-train-renewal) with `<phase>` `after` (its
+   writer log once the writer is ready, below), then check the did-configuration the TSPA issued at
+   start:
 
    ```bash
    curl -s https://tspa.facis.cloud/.well-known/did-configuration.json | jq -c '[.. | objects | to_entries[] | select(.key | test("issuanceDate|expirationDate")) | {(.key): .value}]'
    ```
 
-   The TRAIN writer, scaled back to one replica, is ready only after a pass that held its Lease
+   The TRAIN writer is ready only after a pass that held its Lease
    (`deployment/helm/train-writer/templates/deployment.yaml`, `scripts/train-writer/README.md`). A
    writer that exits with status 3 has lost its history, because more than 200 commits were merged
    while it was stopped or the branch was force-pushed. It needs the operator recovery in
@@ -232,14 +232,16 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
 
 ## The rehearsal on zone B
 
-Before any stop longer than a day, zone B is stopped and started once with this page. The
-rehearsal records the time each step took, and these points:
+Before any stop of the zones, however short, zone B is stopped and started once with this page.
+The rehearsal records the time each step took, and these points:
 
 - that the nodes, the volumes and the LoadBalancer addresses come back the same;
 - that OpenBao comes back sealed with its data, and is ready after `unseal.sh`;
 - that the zone's tokens keep their remaining lifetime across the stop;
 - that the TRAIN renewal and the writer's cycle pass;
-- that zone A's TRAIN read passes against zone B afterwards.
+- that zone A's TRAIN read passes against zone B afterwards;
+- that it ends with a new call from zone A to zone B answered 200, the A → B call of
+  [The attested channel between the zones](osc.md#the-attested-channel-between-the-zones).
 
 A rehearsal shorter than 4 hours does not show what happens once the SVIDs have expired, and one
 shorter than 24 hours does not show SPIRE's CA after it has expired. Neither does it show a lapsed
@@ -253,16 +255,6 @@ renewals and the records above.
 - What SPIRE does after a stop longer than the SVIDs' 4 hours or the CA's 24 hours: the SPIRE outage
   proofs ran for minutes, on kind. Whether the current SPIRE values still give a 24 hour CA.
 - Whether OpenBao counts token lifetimes while the server is stopped.
-- When the verification token of each zone was last renewed, and so how much of its 32 days is left.
-  No script reads it.
-- The namespace zone B's zone manager runs in: the chart's README uses `ztd-mgmt`, and the zone window's
-  reads of zone B found its release in `ztd-train`. Also whether that release has the `keeper` sidecar
-  with the daily re-sign. To confirm on the zone.
-- Whether the parent zone publishes a DS for the trust zone, which decides whether expired signatures
-  are refused or the zone is taken as unsigned ([TRAIN DNS](../train-dns.md)).
-- Whether the Keycloak of `ztd-train` keeps, across a restart, the changes made on the running
-  server. To confirm on the zone.
-- Whether `tspa-republish` catches up on a Monday it missed. Its template sets no
-  `startingDeadlineSeconds`.
+- A script that reads the remaining time of a zone's OpenBao tokens.
 - A start order for the workloads. The controllers start them as they come; the checks above follow
   the install order.
