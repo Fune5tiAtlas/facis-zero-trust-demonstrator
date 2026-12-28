@@ -78,3 +78,6 @@ the publisher Job's pod could not be scheduled (memory requests at 98 % of the n
 memory with sd-jwt-service), the wallet lane fell back to the key Job, and no signer was there to
 ask. Cassandra's lower request comes from that run. A second run from the uncommitted change, with
 that request, passed 34 cases; it is not recorded here.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.

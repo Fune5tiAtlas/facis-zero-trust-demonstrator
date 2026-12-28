@@ -15,15 +15,15 @@ pod/ztd-verify-openbao-8jh9l                0/2     Completed   0             17
 
 NAME                           TYPE        CLUSTER-IP     EXTERNAL-IP   PORT(S)              AGE
 service/ocm-cassandra          ClusterIP   None           <none>        9042/TCP,7000/TCP    14m
-service/ocm-nats               ClusterIP   10.96.21.91    <none>        4222/TCP             14m
-service/ocm-wallet-retrieval   ClusterIP   10.96.143.75   <none>        8080/TCP             12m
-service/ocm-wallet-signer      ClusterIP   10.96.90.6     <none>        8080/TCP,50051/TCP   12m
-service/ocm-wallet-storage     ClusterIP   10.96.18.121   <none>        8080/TCP             12m
-service/verification-service   ClusterIP   10.96.218.48   <none>        8080/TCP             14m
-service/ztd-openbao            ClusterIP   10.96.160.93   <none>        8200/TCP,8201/TCP    18m
+service/ocm-nats               ClusterIP   203.0.113.100    <none>        4222/TCP             14m
+service/ocm-wallet-retrieval   ClusterIP   203.0.113.101   <none>        8080/TCP             12m
+service/ocm-wallet-signer      ClusterIP   203.0.113.102     <none>        8080/TCP,50051/TCP   12m
+service/ocm-wallet-storage     ClusterIP   203.0.113.103   <none>        8080/TCP             12m
+service/verification-service   ClusterIP   203.0.113.104   <none>        8080/TCP             14m
+service/ztd-openbao            ClusterIP   203.0.113.105   <none>        8200/TCP,8201/TCP    18m
 service/ztd-openbao-internal   ClusterIP   None           <none>        8200/TCP,8201/TCP    18m
-service/ztd-postgres           ClusterIP   10.96.24.69    <none>        5432/TCP             14m
-service/ztd-status-list        ClusterIP   10.96.191.55   <none>        8080/TCP             14m
+service/ztd-postgres           ClusterIP   203.0.113.106    <none>        5432/TCP             14m
+service/ztd-status-list        ClusterIP   203.0.113.107   <none>        8080/TCP             14m
 
 NAME                                                                                 ACTION   AGE
 authorizationpolicy.security.istio.io/allow-atls-gateway-to-cmcd                     ALLOW    18m

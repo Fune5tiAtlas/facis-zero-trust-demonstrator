@@ -48,3 +48,6 @@ non-credential, under the run's own outcome key; they carry no credential.
 - An alert: none is wired for the verification service
   ([BDD, fail-secure behaviour](../../bdd.md#fail-secure-behaviour-zt-52)).
 - The service itself scaled to zero: that outage is seen by its caller, in the scenario-hook record.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.
