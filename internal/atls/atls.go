@@ -33,6 +33,7 @@ import (
 	"sync"
 
 	ar "github.com/Fraunhofer-AISEC/cmc/attestationreport"
+	"github.com/Fraunhofer-AISEC/cmc/attestedtls"
 	"github.com/Fraunhofer-AISEC/cmc/cmc"
 
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/internal/testhook"
@@ -62,4 +63,17 @@ var (
 func jsonSerializer() (ar.Serializer, error) {
 	jsonOnce.Do(func() { jsonSer, jsonErr = ar.NewJsonSerializer() })
 	return jsonSer, jsonErr
+}
+
+type requestSerializer struct{ ar.Serializer }
+
+func (s requestSerializer) Marshal(v any) ([]byte, error) {
+	// CMC v0.9.15 sendAtlsRequest marshals &req, where req is already a
+	// pointer. Omit the unbounded advertisement so the peer sends full metadata.
+	if req, ok := v.(**attestedtls.AtlsHandshakeRequest); ok && req != nil && *req != nil {
+		out := **req
+		out.Cached = nil
+		return s.Serializer.Marshal(&out)
+	}
+	return s.Serializer.Marshal(v)
 }

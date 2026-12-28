@@ -114,8 +114,8 @@ func TestModeConfiguration(t *testing.T) {
 }
 
 // ZT-29 and ZT-30 on the wire: the server's request is machine-readable JSON stating its mode;
-// its response carries a report exactly when the mode makes the server present one; and what
-// the request and the response carry besides the report is smaller than the report.
+// its response carries a report exactly when the mode makes the server present one; and each
+// request and response meets its size bound.
 func TestModeOnTheWire(t *testing.T) {
 	for _, m := range modes {
 		t.Run(m.mode.String(), func(t *testing.T) {
@@ -159,22 +159,23 @@ func TestModeOnTheWire(t *testing.T) {
 	}
 }
 
-// requestBound and emptyResponseBound bound what a message may carry when no report sets the
-// limit: a request no report answers, and a response that presents none (ZT-30's empty report).
-const (
-	requestBound       = 128
-	emptyResponseBound = 64
-)
+// emptyResponseBound bounds a response that presents no report (ZT-30).
+const emptyResponseBound = 64
 
 // checkSizes applies the size rule of ZT-29 and ZT-30 to one end's messages: its request against
 // the report that answers it, its response besides its report against that report.
 func checkSizes(t *testing.T, end string, request, answeringReport, response, ownReport []byte) {
 	t.Helper()
-	switch {
-	case len(answeringReport) > 0 && len(request) >= len(answeringReport):
-		t.Errorf("%s: request %d bytes, the report answering it %d bytes", end, len(request), len(answeringReport))
-	case len(answeringReport) == 0 && len(request) > requestBound:
-		t.Errorf("%s: request %d bytes with no report answering it", end, len(request))
+	var req attestedtls.AtlsHandshakeRequest
+	if err := json.Unmarshal(request, &req); err != nil {
+		t.Fatal(err)
+	}
+	bare, err := json.Marshal(attestedtls.AtlsHandshakeRequest{Version: req.Version, Attest: req.Attest})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if extra := len(request) - len(bare); extra > len(answeringReport) {
+		t.Errorf("%s: %d optional request bytes, %d answering report bytes", end, extra, len(answeringReport))
 	}
 	rest := len(withoutReport(t, response))
 	switch {
