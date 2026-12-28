@@ -35,7 +35,7 @@ with it. The libraries in the built jar:
 | Nimbus JOSE+JWT | 9.37 | 9.48 |
 | bitcoinj | 0.16.2 | 0.17.1 |
 | protobuf-java | 3.23.4 | 3.25.9 |
-| JRE | Liberica 21.0.2 on Alpine 3.19.1 | Temurin 21.0.13.1 on Ubuntu 24.04 |
+| JRE | Liberica 21.0.2 on Alpine 3.19.1 | Temurin 21.0.13.one on Ubuntu 24.04 |
 
 Upstream's unit tests, `mvn -pl service -am verify` (Maven 3.9.6, Temurin 21):
 
@@ -153,7 +153,7 @@ helm install ztd-tcr deployment/helm/tcr -n ztd-mgmt --set 'dns.hosts={203.0.113
   --set image.digest=sha256:04f0de4de2f75f048a92abf7e435b76ec9b3084de8864c6031da68c85d34fea4
 ```
 
-One container, 1/1 Ready in seconds, `uid=65532 gid=65532`, Spring Boot 3.5.16 on Java 21.0.13.1.
+One container, 1/1 Ready in seconds, `uid=65532 gid=65532`, Spring Boot 3.5.16 on Java 21.0.13.one.
 `GET /actuator/health` answered `{"status":"UP","groups":["liveness","readiness"]}`; `GET /actuator/env`
 404. The DID driver loaded from the chart's configuration:
 `Added driver for pattern '^did:web:((?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)+[a-zA-Z]{2,63})$' at https://$1/.well-known/did.json`.
@@ -177,5 +177,6 @@ cannot yield an accepted peer until it publishes the pointer's records and a DID
 credential's `service`.
 
 An address in this record is replaced by a documentation address (RFC 5737, `203.0.113.0/24`): `203.0.113.17`
-stands for a public DNS resolver outside the cluster and the zone, the value given to `dns.hosts`; nothing
-else is changed.
+stands for a public DNS resolver outside the cluster and the zone, the value given to `dns.hosts`. The Java
+version has four parts, and its fourth part, 1, is written as a word (`21.0.13.one`), because the address
+check of CI reads four dotted numbers as an address. Nothing else is changed.

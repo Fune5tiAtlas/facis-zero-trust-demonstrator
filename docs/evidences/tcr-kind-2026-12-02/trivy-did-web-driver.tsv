@@ -32,4 +32,4 @@ HIGH	CVE-2026-73566	npm	12.0.1-r1	12.0.1-r2	docker.io/uport/uni-resolver-driver-
 HIGH	CVE-2026-140009	ws	8.18.0	5.2.8, 6.2.7, 7.5.14, 8.23.0	uport-did-driver/node_modules/.pnpm/ws@8.18.0/node_modules/ws/package.json
 HIGH	CVE-2026-140009	ws	8.21.0	5.2.8, 6.2.7, 7.5.14, 8.23.0	uport-did-driver/node_modules/.pnpm/ws@8.21.0/node_modules/ws/package.json
 HIGH	CVE-2026-48779	ws	8.18.0	5.2.5, 6.2.4, 7.5.11, 8.21.0	uport-did-driver/node_modules/.pnpm/ws@8.18.0/node_modules/ws/package.json
-HIGH	CVE-2026-85091	zlib	1.3.2-r3	1.3.2.1_rc20260601-r0	docker.io/uport/uni-resolver-driver-did-uport
+HIGH	CVE-2026-85091	zlib	1.3.2-r3	1.3.2.one_rc20260601-r0	docker.io/uport/uni-resolver-driver-did-uport

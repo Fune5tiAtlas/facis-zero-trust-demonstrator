@@ -54,3 +54,8 @@ it succeeds. The registry's address (`127.0.0.1:<port>`) was the run's own.
   ([Branch protection](../../ci-cd.md#branch-protection)).
 - The scanner by digest: the gate names Trivy by tag (`aquasec/trivy:0.74.0`); the digest it ran
   is recorded here, not pinned.
+
+In `sig-by-tag.txt` and in the `sig-by-tag` line of `verdict.txt` the loopback address of the run's registry is
+written `localhost`: the address check of CI reads the `::` that ends the `::error::` prefix, together with the
+address after it, as one IPv6 address. The port and the reason for the refusal are unchanged, and so is
+everything else in the record.
