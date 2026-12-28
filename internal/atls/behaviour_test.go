@@ -17,6 +17,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -522,6 +523,64 @@ func TestPeerVerifierRejects(t *testing.T) {
 		assertRefusal(t, err, atls.ErrPeerRejected)
 		if !errors.Is(err, errTrust) {
 			t.Fatal("the verifier's error is not inspectable")
+		}
+	})
+}
+
+// A PeerVerifier error refuses the channel in a one-sided mode too, and the peer is told in the
+// handshake-complete message (ZT-33): in ModeServer the dialer verifies, through CMC's own Dial; in
+// ModeClient the listener does.
+func TestPeerVerifierRejectsOneSided(t *testing.T) {
+	f := newFixture(t)
+	errTrust := errors.New("peer not on the trust list")
+	t.Run("dialer in server mode", func(t *testing.T) {
+		ln := listen(t, withMode(f.b.Config(t, f.a), atls.ModeServer))
+		acc := acceptOne(ln, 15*time.Second)
+		var calls atomic.Int64
+		cc := withMode(f.a.Config(t, f.b), atls.ModeServer)
+		cc.PeerVerifier = atls.PeerVerifierFunc(func(context.Context, atls.PeerAttestation) error {
+			calls.Add(1)
+			return errTrust
+		})
+		c, err := dial(t, ln.Addr().String(), cc)
+		if c != nil {
+			_ = c.Close()
+			t.Fatal("a channel was returned")
+		}
+		assertRefusal(t, err, atls.ErrPeerRejected)
+		if !errors.Is(err, errTrust) {
+			t.Fatal("the verifier's error is not inspectable")
+		}
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("the verifier was asked %d times, want 1", n)
+		}
+		srv := <-acc
+		if srv.conn != nil {
+			_ = srv.conn.Close()
+			t.Fatal("the server got a channel from a client that refused it")
+		}
+		// success:false in the client's handshake-complete message, not a closed connection.
+		toldFailure(t, srv.err)
+	})
+	t.Run("listener in client mode", func(t *testing.T) {
+		var calls atomic.Int64
+		sc := withMode(f.b.Config(t, f.a), atls.ModeClient)
+		sc.PeerVerifier = atls.PeerVerifierFunc(func(context.Context, atls.PeerAttestation) error {
+			calls.Add(1)
+			return errTrust
+		})
+		ln := listen(t, sc)
+		acc := acceptOne(ln, 15*time.Second)
+		cli, err := dial(t, ln.Addr().String(), withMode(f.a.Config(t, f.b), atls.ModeClient))
+		if cli != nil {
+			_ = cli.Close()
+			t.Fatal("the client got a channel from a server that refused it")
+		}
+		toldFailure(t, err)
+		err = (<-acc).err
+		assertRefusal(t, err, atls.ErrPeerRejected)
+		if n := calls.Load(); n != 1 {
+			t.Fatalf("the verifier was asked %d times, want 1", n)
 		}
 	})
 }

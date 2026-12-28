@@ -262,8 +262,10 @@ func (p *prepared) newRecorder(ctx context.Context) *recorder {
 	return rec
 }
 
-// verdict applies the verdict rules to the recorded result and asks the PeerVerifier. A verifier
-// that returns after ctx ended is a handshake timeout, whatever it returned. It refuses first, and
+// verdict applies the verdict rules to the recorded result, asks the PeerVerifier and checks the
+// evidence validity again once the verifier accepted, so that evidence ending while the verifier
+// ran is refused in CMC's handshake-complete message. A verifier that returns after ctx ended is a
+// handshake timeout, whatever it returned. It refuses first, and
 // asks no verifier, when this end's own response carried no report: CMC has sent the response by
 // the time it verifies the peer's (attestedtls/attestation.go:196), and would otherwise tell the
 // peer success (N11).
@@ -283,15 +285,47 @@ func (p *prepared) verdict(ctx context.Context, rec *recorder) (PeerAttestation,
 	// (verifyPeer); a handshake that got here carries that identity.
 	peer.Identity = p.expected
 	if p.verifier != nil {
-		err := p.verifier.VerifyPeer(ctx, peer)
-		if ctx.Err() != nil {
-			return PeerAttestation{}, timeoutError(ctx)
+		if err := p.askVerifier(ctx, rec, peer); err != nil {
+			return PeerAttestation{}, err
 		}
-		if err != nil {
-			return PeerAttestation{}, refuse(ErrPeerRejected, "the peer verifier refused the attested peer", err)
+		if err := stillValid(peer, time.Now()); err != nil {
+			return PeerAttestation{}, err
 		}
 	}
 	return peer, nil
+}
+
+// askVerifier asks the PeerVerifier. A verifier that returns after ctx ended is a handshake
+// timeout, whatever it returned.
+//
+// On the dialer of a one-sided mode the answer is not awaited past ctx: that dialer goes through
+// CMC's own Dial, and the wrapper holds no connection it could close at the deadline. Returning
+// the timeout lets CMC send its handshake-complete message with success:false at the deadline, and
+// the server closes the connection on it. The verifier keeps running in its own goroutine;
+// rec.verifying lets Dial hold the handshake slot until it returns.
+func (p *prepared) askVerifier(ctx context.Context, rec *recorder, peer PeerAttestation) error {
+	var err error
+	if p.role == roleClient && p.cmcMode() != attestedtls.Attest_Mutual {
+		answer := make(chan error, 1)
+		rec.verifying.Add(1)
+		go func() {
+			defer rec.verifying.Done()
+			answer <- p.verifier.VerifyPeer(ctx, peer)
+		}()
+		select {
+		case err = <-answer:
+		case <-ctx.Done():
+		}
+	} else {
+		err = p.verifier.VerifyPeer(ctx, peer)
+	}
+	if ctx.Err() != nil {
+		return timeoutError(ctx)
+	}
+	if err != nil {
+		return refuse(ErrPeerRejected, "the peer verifier refused the attested peer", err)
+	}
+	return nil
 }
 
 // Dial opens an attested TLS 1.3 channel to addr. It returns only when the server's
@@ -324,9 +358,13 @@ func Dial(ctx context.Context, addr string, cfg Config) (*Conn, error) {
 	}
 	done := make(chan dialed, 1)
 	go func() {
-		// The slot is held until CMC returns and the connection is finished, so peer
-		// verifications still running and calls to the local attester count against the cap.
-		defer dialGate.release()
+		// The slot is held until CMC returns, the connection is finished and no PeerVerifier of
+		// this handshake still runs (askVerifier), so peer verifications and calls to the local
+		// attester count against the cap.
+		defer func() {
+			rec.verifying.Wait()
+			dialGate.release()
+		}()
 		var d dialed
 		if p.cmcMode() == attestedtls.Attest_Mutual {
 			d.conn, d.err = p.dialOwned(ctx, addr, tlsCfg, opts, rec)
@@ -395,7 +433,8 @@ func (p *prepared) dialOwned(ctx context.Context, addr string, tlsCfg *tls.Confi
 // dialComponent is Dial in the one-sided modes, through CMC's own Dial: there the side CMC plays
 // decides who attests and the mode travels in the request, so the listener's side cannot stand in
 // for it. CMC's Dial does not close the connection of a failed attestation (N8) and has no deadline
-// in the attestation phase (Finding 2).
+// in the attestation phase (Finding 2). A PeerVerifier still running at the deadline is not
+// awaited (askVerifier), so CMC tells the server success:false then.
 func (p *prepared) dialComponent(ctx context.Context, addr string, tlsCfg *tls.Config,
 	opts []attestedtls.ConnectionOption[attestedtls.CmcConfig], rec *recorder) (*Conn, error) {
 	c, err := attestedtls.Dial("tcp", addr, tlsCfg, opts...)

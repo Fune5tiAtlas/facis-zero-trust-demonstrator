@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -257,14 +258,48 @@ func TestSlowVerifierTimesOut(t *testing.T) {
 			if d := time.Since(start); d > deadline+time.Second {
 				t.Fatalf("Dial returned after %v, handshake timeout %v", d, deadline)
 			}
-			// The verifier runs before the dialer's handshake-complete message, so the server is
-			// told the attestation failed once the verifier returns, and keeps no channel.
+			// The mutual dialer owns its connection and closes it at the deadline, before the
+			// verifier returns: the server sees the end of the stream, not a message (the handshake
+			// timeout of ZT-33's declared departure), and keeps no channel.
 			srv := <-acc
 			if srv.conn != nil {
 				_ = srv.conn.Close()
 				t.Fatal("the server got a channel from a client whose verifier timed out")
 			}
 			assertAnyRefusal(t, srv.err)
+		})
+		// In ModeServer only the dialer attests, through CMC's own Dial, which holds the connection
+		// the wrapper cannot close. The dialer stops waiting for its verifier at the deadline, so
+		// CMC tells the server success:false then, not when the verifier returns: the server, which
+		// waits far longer, is refused by then. (With a verifier that honours its context this
+		// passed before too; the one that ignores it is the case that shows the deadline.)
+		t.Run("dialer in server mode, verifier "+name, func(t *testing.T) {
+			sc := withMode(f.b.Config(t, f.a), atls.ModeServer)
+			sc.HandshakeTimeout = 15 * time.Second
+			ln := listen(t, sc)
+			acc := acceptOne(ln, 15*time.Second)
+			cc := withMode(f.a.Config(t, f.b), atls.ModeServer)
+			cc.HandshakeTimeout = deadline
+			cc.PeerVerifier = v
+			start := time.Now()
+			c, err := atls.Dial(context.Background(), ln.Addr().String(), cc)
+			if c != nil {
+				_ = c.Close()
+			}
+			assertRefusal(t, err, atls.ErrHandshakeTimeout)
+			if d := time.Since(start); d > deadline+time.Second {
+				t.Fatalf("Dial returned after %v, handshake timeout %v", d, deadline)
+			}
+			srv := <-acc
+			if srv.conn != nil {
+				_ = srv.conn.Close()
+				t.Fatal("the server got a channel from a client whose verifier timed out")
+			}
+			// Told in the client's handshake-complete message, not by a closed connection.
+			toldFailure(t, srv.err)
+			if d := time.Since(start); d > deadline+time.Second {
+				t.Fatalf("the server was refused after %v, the client's handshake timeout %v", d, deadline)
+			}
 		})
 		t.Run("listener, verifier "+name, func(t *testing.T) {
 			sc := f.b.Config(t, f.a)
@@ -290,6 +325,148 @@ func TestSlowVerifierTimesOut(t *testing.T) {
 			}
 		})
 	}
+}
+
+// ZT-30: the evidence validity is checked again once the PeerVerifier accepted. Evidence that ends
+// while the verifier runs refuses the channel at the dialer, and the server is told so in the
+// dialer's handshake-complete message, in the mutual mode and in the one-sided mode in which only
+// the dialer verifies.
+func TestEvidenceEndsWhileVerifierRuns(t *testing.T) {
+	for _, m := range []struct {
+		name string
+		mode atls.Mode
+	}{{"mutual", atls.ModeMutual}, {"server mode", atls.ModeServer}} {
+		t.Run(m.name, func(t *testing.T) {
+			f, end := expiringFixture(t) // zone a's evidence ends at end
+			sc := withMode(f.a.Config(t, f.b), m.mode)
+			sc.HandshakeTimeout = 15 * time.Second
+			ln := listen(t, sc)
+			acc := acceptOne(ln, 15*time.Second)
+			cc := withMode(f.b.Config(t, f.a), m.mode)
+			cc.HandshakeTimeout = 15 * time.Second
+			var calls atomic.Int64
+			cc.PeerVerifier = atls.PeerVerifierFunc(func(context.Context, atls.PeerAttestation) error {
+				calls.Add(1)
+				time.Sleep(time.Until(end) + 200*time.Millisecond)
+				return nil
+			})
+			c, err := atls.Dial(context.Background(), ln.Addr().String(), cc)
+			if c != nil {
+				_ = c.Close()
+				t.Fatal("a channel was returned with evidence that ended while the verifier ran")
+			}
+			assertRefusal(t, err, atls.ErrEvidenceExpired)
+			if n := calls.Load(); n != 1 {
+				t.Fatalf("the verifier was asked %d times, want 1", n)
+			}
+			srv := <-acc
+			if srv.conn != nil {
+				_ = srv.conn.Close()
+				t.Fatal("the server got a channel from a client that refused its evidence")
+			}
+			toldFailure(t, srv.err)
+		})
+	}
+}
+
+// The dialer of a one-sided mode whose verifier outlives the deadline: CMC tells the server
+// success:false at the deadline and the server closes the connection, but the dialer's own socket
+// stays open until a garbage collection finalises it (N8). CMC's Dial does not close it and the
+// wrapper never holds it. A documented limitation of those modes, which no gateway uses.
+func TestOneSidedVerifierTimeoutLeavesSocket(t *testing.T) {
+	f := newFixture(t)
+	sc := withMode(f.b.Config(t, f.a), atls.ModeServer)
+	sc.HandshakeTimeout = 15 * time.Second
+	ln := listen(t, sc)
+	acc := acceptOne(ln, 15*time.Second)
+	addr, client := relayToServer(t, ln.Addr().String())
+	const deadline = 1500 * time.Millisecond
+	cc := withMode(f.a.Config(t, f.b), atls.ModeServer)
+	cc.HandshakeTimeout = deadline
+	cc.PeerVerifier = lateVerifier
+
+	noCollection(t)
+	start := time.Now()
+	c, err := atls.Dial(context.Background(), addr, cc)
+	if c != nil {
+		_ = c.Close()
+		t.Fatal("a channel was returned")
+	}
+	assertRefusal(t, err, atls.ErrHandshakeTimeout)
+	srv := <-acc
+	if srv.conn != nil {
+		_ = srv.conn.Close()
+		t.Fatal("the server got a channel")
+	}
+	toldFailure(t, srv.err)
+	if d := time.Since(start); d > deadline+time.Second {
+		t.Fatalf("the server was refused after %v, the client's handshake timeout %v", d, deadline)
+	}
+	cl := <-client
+	if cl == nil {
+		t.Fatal("the relay lost the connection")
+	}
+	t.Cleanup(func() { _ = cl.Close() })
+	if after, closed := afterLast(cl, time.Second); len(after) > 0 || closed {
+		t.Fatalf("the one-sided dialer now closes its socket (read %q, closed %v): update the limitation", after, closed)
+	}
+	logClose(t, "dialer, ModeServer, verifier past the deadline", "after a forced collection", closedByCollection(t, cl))
+}
+
+// The dialer of a one-sided mode stops waiting for its PeerVerifier at the deadline but keeps its
+// handshake slot until the verifier returns, so verifiers that ignore their context never run more
+// often at once than MaxConcurrentHandshakes.
+func TestOneSidedVerifierKeepsSlot(t *testing.T) {
+	f := newFixture(t)
+	ln := listen(t, withMode(f.b.Config(t, f.a), atls.ModeServer))
+	acceptAll(ln)
+	oneSlot := func() atls.Config {
+		c := withMode(f.a.Config(t, f.b), atls.ModeServer)
+		c.MaxConcurrentHandshakes = 1
+		c.HandshakeTimeout = time.Second
+		return c
+	}
+	plain := func() error {
+		c, err := atls.Dial(context.Background(), ln.Addr().String(), oneSlot())
+		if c != nil {
+			_ = c.Close()
+		}
+		return err
+	}
+	untilDialed := func(why string, within time.Duration) {
+		t.Helper()
+		for deadline := time.Now().Add(within); plain() != nil; {
+			if time.Now().After(deadline) {
+				t.Fatalf("no Dial succeeded with one slot %s", why)
+			}
+		}
+	}
+	untilDialed("before the test", wireWait) // no other test's handshake holds a slot
+
+	release := make(chan struct{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free)
+	slow := oneSlot()
+	slow.PeerVerifier = atls.PeerVerifierFunc(func(context.Context, atls.PeerAttestation) error {
+		<-release // ignores its context
+		return nil
+	})
+	c, err := atls.Dial(context.Background(), ln.Addr().String(), slow)
+	if c != nil {
+		_ = c.Close()
+		t.Fatal("a channel was returned")
+	}
+	assertRefusal(t, err, atls.ErrHandshakeTimeout)
+
+	// The verifier still runs: the only slot is still taken.
+	err = plain()
+	assertRefusal(t, err, atls.ErrHandshakeTimeout)
+	if !strings.Contains(err.Error(), "no handshake slot") {
+		t.Fatalf("refused for another reason than the slot: %v", err)
+	}
+	free()
+	untilDialed("after the verifier returned", closeSlack)
 }
 
 // Peer verification holds the handshake slot: with a slow verifier on both ends, no end runs

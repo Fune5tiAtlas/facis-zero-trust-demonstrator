@@ -490,7 +490,9 @@ decides who attests, and the mode travels in the request and must equal the peer
 dialer's. `Dial` there keeps CMC's own `Dial`: after a failed attestation it does not close the
 connection, which is closed when a garbage collection finalises the socket (N8), and against a peer
 silent after the error message nothing closes it but the peer (Finding 2), which then also keeps a
-handshake slot. `TestOneSidedDialerKeepsConnection` pins it. No gateway uses these modes: the
+handshake slot. `TestOneSidedDialerKeepsConnection` pins it, and
+`TestOneSidedVerifierTimeoutLeavesSocket` the same after a `PeerVerifier` that outlives the deadline,
+whose refusal CMC still sends as `success: false`. No gateway uses these modes: the
 connector gateway refuses any mode but mutual (`internal/connectorgateway/gateway.go:92`). This open
 close is a documented limitation of those modes, not approved and not part of the declared departure
 from ZT-33. Their error messages are not part of this limitation: they depart, or not, as in the
@@ -658,11 +660,15 @@ sw-driver evidence is signed with a bare key and has no certificate.
 - The handshake slot and the handshake deadline cover the whole handshake: TLS, the attestation
   exchange, the verdict rules, the `PeerVerifier` and the channel binding. A `PeerVerifier` therefore
   never runs more often at once than the cap allows. It runs inside CMC's attestation exchange,
-  before the handshake-complete message. When the deadline passes while it runs, the handshake is
-  refused with `ErrHandshakeTimeout`, also when the verifier ignores its context and accepts the
-  peer later: that verdict is a refusal and the peer is told `success: false`. The listener closes
-  the connection at the deadline. The dialer returns at the deadline, but CMC holds its connection,
-  so the peer learns the outcome when the verifier returns (or at its own deadline). The slot stays
+  before the handshake-complete message, so its refusal reaches the peer there as `success: false`.
+  When the deadline passes while it runs, the handshake is refused with `ErrHandshakeTimeout`, also
+  when the verifier ignores its context and accepts the peer later. The listener and the mutual
+  dialer close the connection at the deadline, with no message (the handshake timeout of the
+  declared departure from ZT-33). The dialer of a one-sided mode goes through CMC's own `Dial` and
+  holds no connection it could close: it stops waiting for the verifier at the deadline, so CMC
+  tells the server `success: false` then and the server closes the connection; the dialer's own
+  socket is left to a garbage collection, as after any failed attestation on that path (N8). The
+  slot stays
   taken until the verifier returns.
 - A listener takes a handshake slot before it accepts a TCP connection. While every slot is busy it
   stops accepting, and further connections wait in the operating system's backlog: the process
@@ -676,7 +682,8 @@ sw-driver evidence is signed with a bare key and has no certificate.
 - `Dial` returns within the context deadline or `HandshakeTimeout`, whichever is sooner, peer
   verification included. If CMC is still blocked in the peer exchange at that point, the
   connection it returns later is closed; a `PeerVerifier` still running then can only end in a
-  refusal. The goroutine keeps its handshake slot until CMC and the verifier have
+  refusal, sent to the peer at the deadline as described above. The goroutine keeps its handshake
+  slot until CMC and the verifier have
   returned, so stalled peers and slow verifiers cannot exceed the cap.
 - The listener closes a connection whose handshake outlives `HandshakeTimeout`.
 
