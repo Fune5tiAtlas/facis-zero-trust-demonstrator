@@ -113,6 +113,8 @@ The Deployment uses the Recreate strategy, so the token store's database was bri
   unchanged, bash 5, OpenSSL 4.1): zone A 6/6 and zone B 11/11 meshed pods hold their own SPIFFE ID,
   verify against the SPIRE bundle, and run native sidecars; every `PeerAuthentication` is `STRICT`
   ([`zone-a-mesh-readback.txt`](zone-a-mesh-readback.txt), [`zone-b-mesh-readback.txt`](zone-b-mesh-readback.txt)).
+  In both the names of the nodes are replaced by `node-<n>`: numbered per zone (zone A's `node-1` is not
+  zone B's), the same node always by the same number. Nothing else is changed.
 - On zone B, `ztd-edge`, `ztd-guard` and `ztd-policy-evaluator` were not recreated and still run proxy
   `fd4b5075…`. They will get `9ea7d6ae…` the next time they are recreated. The injector and
   zone-policy already agree on the new proxy.
