@@ -803,7 +803,9 @@ the Helm it builds from source is back under the gate. The TSPA image carries on
 dependencies of the upstream TRAIN trust-framework manager inside its WAR, expiring the same day; the
 Tomcat it runs on and its operating system packages stay under the gate. The TRAIN zone manager
 image carries one for the Debian packages, of its base and the ones it installs, that Debian has no
-fix for, expiring 28 February 2027.
+fix for, expiring 28 February 2027. The Istio proxy runtime image carries one for the upstream
+Istio agent, `/usr/local/bin/pilot-agent`, expiring 28 February 2027; every other file of the image
+stays under the gate.
 
 A finding that does not apply can instead be stated, one CVE and one exact package version at a time,
 in an OpenVEX `vex.json` next to the Dockerfile; the job passes it to the scan, which lists what it
