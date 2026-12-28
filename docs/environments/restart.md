@@ -65,6 +65,17 @@ outside the repository; this page gives none. A lapsed token is not renewed by t
 - **The owner of the TRAIN publication** runs or confirms the TRAIN steps on zone B: the re-sign,
   the credential's renewal and the writer's cycle.
 
+## Reading a date
+
+A read of a date can come back empty without an error: a missing annotation, a document without the
+field, an object the query does not match. Every date this page reads goes through this check, in
+the shell that runs the steps, so an empty read fails the step. Without a valid date the zone is not
+stopped, and after the start the step fails:
+
+```bash
+date_or_fail() { if [[ $1 =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T ]]; then echo "$1"; else echo "no valid date: '$1'" >&2; return 1; fi; }
+```
+
 ## The TRAIN renewal
 
 Run before the stop and after the start, on zone B, by the owner of the TRAIN publication. The zone
@@ -76,7 +87,7 @@ stop recorded:
 mkdir -p <dir>/<phase>
 kubectl --context zerotrust-b -n ztd-train exec deploy/train-zone-manager -c keeper -- zone-keeper resign-now
 ZONE=trust.facis.cloud OUT=<dir>/<phase>/train-dns.md scripts/verify-train-dns/verify.sh
-kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer | grep -E '"event":"resign(ed|-failed)"' | tail -1
+date_or_fail "$(curl -sS --fail https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/vc/trust-list | jq -r '.expirationDate // empty')" > <dir>/<phase>/trust-list-vc-expiry.txt
 ```
 
 - `resign-now` fails unless the expiry of the served signatures moves. `verify.sh` fails when fewer
@@ -85,13 +96,19 @@ kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer | gre
 - The trust list's credential is renewed by the writer, not by this page: on a pass once the
   credential is older than six days, it re-publishes the list and logs `resigned` with the expiry
   before and after (`expiresBefore`, `expiresAfter`), or `resign-failed`
-  (`deployment/helm/train-writer/README.md`). Before the stop the last `resigned` line records the
-  credential's expiry. The log is the current pod's: a writer restarted since its last renewal
-  shows no such line, and the expiry is then read where the writer reads it, the `expirationDate`
-  of `<tspa.url>/tspa/v1/<framework>/vc/trust-list`, from inside `ztd-train`. After the start the
-  log is read once the writer is ready, after its first pass: when a renewal is due, a new
-  `resigned` line with a later `expiresAfter` confirms it; when none is due, the expiry is read as
-  above.
+  (`deployment/helm/train-writer/README.md`). Its expiry is always read on the credential the
+  public entry serves (`deployment/helm/tspa-public/README.md`), before the stop and after the
+  start: the `expirationDate` above.
+- The writer's log only confirms a renewal after the start. It can hold less than the pod's life
+  (read on zone B on 28 December 2026: it began at midnight, with no restart), so an earlier
+  renewal is not in it. After the start, once the writer is ready after its first pass, the `curl`
+  line above runs again, since the first read can come before that pass. When a renewal was due, a
+  new `resigned` line and a served `expirationDate` later than the one recorded before the stop
+  confirm it:
+
+  ```bash
+  kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer | grep -E '"event":"resign(ed|-failed)"' | tail -1
+  ```
 
 ## Before the stop
 
@@ -111,19 +128,39 @@ kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer | gre
      changes means upgrading the gateways that name it: each is a repair, not a check;
    - `helm list -A` of each zone, with the revisions;
    - the expiry of the DNS signatures (`verify.sh`'s record in `<dir>/before`) and of the trust list's
-     credential (the writer's last `resigned` line);
-   - the remaining time of the OpenBao tokens, which no script reads. The verification token ends
-     768 h after the last install or upgrade of `ztd-openbao` (the `UPDATED` column of
-     `helm --kube-context <context> list -A --filter '^ztd-openbao$'`), and the W-Stack tokens 768 h
-     after their install. The wallet's token is renewed every day while the zone runs, so it has up
-     to 768 h from the stop. A token that would end before the stop does, with its margin, is
-     renewed first where it can be: the verification token by an upgrade of `ztd-openbao` with the
-     release's own chart and values, since the verification hook renews it on every upgrade
-     ([Secrets](../secrets.md)). The W-Stack tokens cannot be renewed, so they limit the stop;
+     credential (`<dir>/before/trust-list-vc-expiry.txt`);
+   - the remaining time of the OpenBao tokens, which no script reads. Each is counted from its last
+     renewal that succeeded, not from the stop and not from Helm's `UPDATED` column, which a failed
+     upgrade changes too.
+     - The verification token ends 768 h after the verification hook's last renewal. The hook's Job
+       `ztd-verify-openbao` is kept until the next run replaces it
+       (`deployment/helm/ztd-openbao/templates/verify-hook.yaml`): its log holds the renewal, and
+       its start is when it ran.
+
+       ```bash
+       kubectl --context <context> -n ztd-mgmt logs job/ztd-verify-openbao -c verify | grep -F 'ok   verification token renewed' &&
+         date_or_fail "$(kubectl --context <context> -n ztd-mgmt get job ztd-verify-openbao -o jsonpath='{.status.startTime}')"
+       ```
+
+       Without that line the last run did not renew the token, and the time left is not known.
+     - The wallet's token ends 768 h after the renewal CronJob's last success:
+
+       ```bash
+       date_or_fail "$(kubectl --context zerotrust-b -n ztd-mgmt get cronjob ocm-wallet-renew -o jsonpath='{.status.lastSuccessfulTime}')"
+       ```
+
+     - The W-Stack tokens end 768 h after their install. The repository gives no read of that
+       time: it is the one recorded by whoever installed them.
+
+     A token that would end before the stop does, with its margin, is renewed first where it can
+     be: the verification token by an upgrade of `ztd-openbao` with the release's own chart and
+     values, since the verification hook renews it on every upgrade ([Secrets](../secrets.md)),
+     checked by the hook's log as above. The W-Stack tokens cannot be renewed, so they limit the
+     stop;
    - the end of validity of each zone's attestation material:
 
      ```bash
-     kubectl --context <context> -n ztd-mgmt get secret cmcd-material -o jsonpath='{.metadata.annotations.ztd\.facis\.io/metadata-not-after}'
+     date_or_fail "$(kubectl --context <context> -n ztd-mgmt get secret cmcd-material -o jsonpath='{.metadata.annotations.ztd\.facis\.io/metadata-not-after}')"
      ```
 
 4. **Check that the realm the Keycloak of `ztd-train` imports at start holds what the running server
@@ -159,14 +196,20 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
    ([Troubleshooting](../troubleshooting.md)).
 3. **Istio.** istiod and the CNI DaemonSet ready. On the zones the proxies take their certificates
    from SPIRE, not from istiod.
-4. **OpenBao.** `ztd-openbao-0` is `Running` but not ready: it is sealed. With the zone's context
-   current (the script uses it):
+4. **OpenBao.** `ztd-openbao-0` is `Running` but not ready: it is sealed. `unseal.sh` uses the
+   current context. Each command runs only if the one before it passed: a failed `use-context`
+   leaves the previous zone current, and the script would unseal that one. The UID is the one
+   recorded before the stop:
 
    ```bash
-   kubectl config use-context <context>
-   scripts/secrets/unseal.sh
-   kubectl -n ztd-mgmt exec ztd-openbao-0 -c openbao -- bao status   # Sealed false
+   kubectl config use-context <context> &&
+     [ "$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')" = "<kube-system UID>" ] &&
+     scripts/secrets/unseal.sh &&
+     kubectl -n ztd-mgmt exec ztd-openbao-0 -c openbao -- bao status ||
+     echo "stopped: wrong zone, or OpenBao is still sealed" >&2
    ```
+
+   `bao status` shows `Sealed false`.
 
    The connector and the token store log in again on their own, and their pods become ready without
    a restart ([Kubernetes auth](../secrets.md#kubernetes-auth)). For the verification service a
@@ -176,11 +219,16 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
 5. **TRAIN, on zone B.** The zone manager's readiness checks that it serves the zone, not that the
    signatures are fresh. Run [the TRAIN renewal](#the-train-renewal) with `<phase>` `after` (its
    writer log once the writer is ready, below), then check the did-configuration the TSPA issued at
-   start:
+   start. It is not recorded before the stop, since the TSPA issues it again at every start:
 
    ```bash
-   curl -s https://tspa.facis.cloud/.well-known/did-configuration.json | jq -c '[.. | objects | to_entries[] | select(.key | test("issuanceDate|expirationDate")) | {(.key): .value}]'
+   curl -sS --fail https://tspa.facis.cloud/.well-known/did-configuration.json > <dir>/after/did-configuration.json &&
+     date_or_fail "$(jq -r '[.. | objects | .issuanceDate? | strings] | min // empty' <dir>/after/did-configuration.json)" &&
+     date_or_fail "$(jq -r '[.. | objects | .expirationDate? | strings] | min // empty' <dir>/after/did-configuration.json)"
    ```
+
+   The issuance is later than the start, and the expiry 30 days after it. An issuance from before
+   the stop means the TSPA did not issue it again.
 
    The TRAIN writer is ready only after a pass that held its Lease
    (`deployment/helm/train-writer/templates/deployment.yaml`, `scripts/train-writer/README.md`). A
