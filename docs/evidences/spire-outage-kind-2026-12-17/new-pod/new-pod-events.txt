@@ -8,4 +8,5 @@ Events:
   Normal   Pulled     2m11s                 kubelet            spec.initContainers{istio-proxy}: Container image "docker.io/istio/proxyv2@sha256:3a859d99ee5716a74a858769ea458c8324fa4f4b284ed34dacb4ea57393edeef" already present on machine and can be accessed by the pod
   Normal   Created    2m11s                 kubelet            spec.initContainers{istio-proxy}: Container created
   Normal   Started    2m11s                 kubelet            spec.initContainers{istio-proxy}: Container started
-  Warning  Unhealthy  105s (x25 over 2m9s)  kubelet            spec.initContainers{istio-proxy}: Startup probe failed: Get "http://10.244.0.132:15021/healthz/ready": dial tcp 10.244.0.132:15021: connect: connection refused
+  Warning  Unhealthy  105s (x25 over 2m9s)  kubelet            spec.initContainers{istio-proxy}: Startup probe failed: Get "http://203.0.113.35:15021/healthz/ready": dial tcp 203.0.113.35:15021: connect: connection refused
+# The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737, 203.0.113.0/24), the same address always by the same one; nothing else is changed.

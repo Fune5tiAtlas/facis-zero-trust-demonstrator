@@ -54,7 +54,7 @@ stay in the run directory.
 **Addresses.** `verify.sh` writes cluster addresses as their Service through `sed -E -i`, which is GNU
 sed's form; on this workstation's BSD sed the in-place rewrite did not happen, and the run directory
 kept the raw cluster addresses. The files committed here were rewritten after the run with the same
-rules (`10.96.7.103:` as `<ztd-atls-gateway-egress>:`, `10.96.60.154:` as `<ztd-participant>:`); no
+rules (`203.0.113.56:` as `<ztd-atls-gateway-egress>:`, `203.0.113.21:` as `<ztd-participant>:`); no
 peer node address appeared in them. The script's `sed -i` is unchanged by this record.
 
 ## What it does not show
@@ -71,3 +71,6 @@ peer node address appeared in them. The script's `sed -i` is unchanged by this r
 - Zone A has no M3 namespace and no entry on the zones (`deployment/helm/ztd/zones/zone-a.yaml`): kind
   creates `ztd-m3-a` from the routing fixture; B → A on the zones would need both.
 - The images were built for `linux/arm64`, not `linux/amd64` as the release pipeline builds them.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.

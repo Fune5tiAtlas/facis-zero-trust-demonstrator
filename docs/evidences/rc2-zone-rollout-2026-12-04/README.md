@@ -63,7 +63,7 @@ The upgrade failed before anything was applied. Server-side apply reported a con
 `.spec.template.spec.containers[name="envoy"].image` is co-owned by field manager `kubectl-create`
 (2026-10-27, from before Helm adopted the Deployment on 21 Nov). The server dry run used as the gate
 does not detect this conflict. The Deployment did not change: generation 6, the same pod (46 h old,
-0 restarts), LoadBalancer `160.44.12.245` unchanged, public route PASS before and after. `helm
+0 restarts), LoadBalancer `203.0.113.5` unchanged, public route PASS before and after. `helm
 rollback ztd-edge 3` (now revision 5, `deployed`) returned the release record to a deployed state.
 The rollback changed no object: generation stayed at 6. Getting past the conflict requires
 `--force-conflicts`, which moves ownership of the field from `kubectl-create` to Helm. That was not
@@ -84,7 +84,7 @@ The Deployment uses the Recreate strategy, so the token store's database was bri
 
 ## Live demo paths
 
-- Public route `https://160.44.12.245` (CA-verified): `/health` `ok`, `/state` `ready` and `POST /demo`
+- Public route `https://203.0.113.5` (CA-verified): `/health` `ok`, `/state` `ready` and `POST /demo`
   `{"resource":"sample-report","action":"read"}` returned `200 success RESOURCE_REPORT_RETURNED`,
   report `CLOUD-PULL-REQUESTS` (the GitHub dock). This was checked before the rollout, after B3, B4,
   B5, B7, B8 and B9, and at the end (10:05:43). `/reset` was not called.
@@ -152,7 +152,10 @@ target was revision 5. The admission provider was warmed with server-side dry ru
 |---|---|
 | Release | `ztd-edge` revision 5 → 6, `deployed` |
 | Deployment | rolled out; pod 2/2 Running, 0 restarts; Envoy on `2f4c63ba…` |
-| Public address | unchanged, `160.44.12.245` |
+| Public address | unchanged, `203.0.113.5` |
 | Route | `/health` 200, `/state` 200; `POST /demo` with the documented body: `success`, `RESOURCE_REPORT_RETURNED`, report `CLOUD-PULL-REQUESTS` |
 
 With this, 13 of the 23 rc.2 images run on the zones by their release digest.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.

@@ -61,3 +61,7 @@ kubectl -n ztd-data exec deploy/ztd-caller -c caller -- \
 - Refusal of a tampered channel binding is recorded on kind
   (`docs/evidences/tamper-probe-zone-gateway-kind-2026-12-10`), not in the zones.
 - Software (mock) attestation on both gateways.
+
+The address in `channel/application-zone-b-channel-entry.log` (the `upstream` of the entry) is replaced by a
+documentation address (RFC 5737, `203.0.113.0/24`); nothing else is changed. That file carries no note of its
+own: it is one JSON line of the application's log.

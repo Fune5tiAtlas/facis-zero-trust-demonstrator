@@ -149,7 +149,7 @@ build stage, the same `tcr.jar` (SHA-256 `474669c8…1298` in both images), the 
 
 ```sh
 kind load docker-image ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/tcr:proof-arm64 --name ztd-tcr-proof
-helm install ztd-tcr deployment/helm/tcr -n ztd-mgmt --set 'dns.hosts={1.1.1.1}' \
+helm install ztd-tcr deployment/helm/tcr -n ztd-mgmt --set 'dns.hosts={203.0.113.17}' \
   --set image.digest=sha256:04f0de4de2f75f048a92abf7e435b76ec9b3084de8864c6031da68c85d34fea4
 ```
 
@@ -175,3 +175,7 @@ The gateway's resolver against it, as before:
 Exit 2: refused, fail closed. What the earlier record says it does not show still holds: the live zone
 cannot yield an accepted peer until it publishes the pointer's records and a DID document with the
 credential's `service`.
+
+An address in this record is replaced by a documentation address (RFC 5737, `203.0.113.0/24`): `203.0.113.17`
+stands for a public DNS resolver outside the cluster and the zone, the value given to `dns.hosts`; nothing
+else is changed.

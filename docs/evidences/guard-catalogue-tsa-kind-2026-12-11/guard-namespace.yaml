@@ -1,3 +1,5 @@
+# The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+# 203.0.113.0/24), the same address always by the same one; nothing else is changed.
 apiVersion: v1
 items:
 - apiVersion: apps/v1
@@ -865,9 +867,9 @@ items:
     resourceVersion: "822"
     uid: dd4ee143-1716-4e73-82ca-48193deec44c
   spec:
-    clusterIP: 10.96.141.203
+    clusterIP: 203.0.113.23
     clusterIPs:
-    - 10.96.141.203
+    - 203.0.113.23
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
@@ -895,9 +897,9 @@ items:
     resourceVersion: "804"
     uid: 16f09a6b-680c-43e8-a787-b79300d5b764
   spec:
-    clusterIP: 10.96.206.140
+    clusterIP: 203.0.113.24
     clusterIPs:
-    - 10.96.206.140
+    - 203.0.113.24
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
@@ -925,9 +927,9 @@ items:
     resourceVersion: "1117"
     uid: 775afff5-4a98-4ee3-9043-6b3abae17990
   spec:
-    clusterIP: 10.96.68.101
+    clusterIP: 203.0.113.25
     clusterIPs:
-    - 10.96.68.101
+    - 203.0.113.25
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
@@ -957,9 +959,9 @@ items:
     resourceVersion: "1380"
     uid: 420d1b47-b41c-4e86-ad95-b6bc2efc1c89
   spec:
-    clusterIP: 10.96.167.177
+    clusterIP: 203.0.113.26
     clusterIPs:
-    - 10.96.167.177
+    - 203.0.113.26
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
@@ -989,9 +991,9 @@ items:
     resourceVersion: "1383"
     uid: 4b9882fb-a1a1-43e0-bf5f-439cd52becd2
   spec:
-    clusterIP: 10.96.191.92
+    clusterIP: 203.0.113.27
     clusterIPs:
-    - 10.96.191.92
+    - 203.0.113.27
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
@@ -1023,9 +1025,9 @@ items:
     resourceVersion: "1324"
     uid: 58971376-b401-4c94-a0e3-07228f0b02af
   spec:
-    clusterIP: 10.96.57.115
+    clusterIP: 203.0.113.28
     clusterIPs:
-    - 10.96.57.115
+    - 203.0.113.28
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
@@ -1063,9 +1065,9 @@ items:
     resourceVersion: "1269"
     uid: f4684dd3-ab7d-4af2-86c7-cb38207b3dec
   spec:
-    clusterIP: 10.96.192.97
+    clusterIP: 203.0.113.29
     clusterIPs:
-    - 10.96.192.97
+    - 203.0.113.29
     internalTrafficPolicy: Cluster
     ipFamilies:
     - IPv4
