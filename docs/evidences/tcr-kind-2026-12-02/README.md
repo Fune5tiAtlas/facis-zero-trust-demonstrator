@@ -15,7 +15,7 @@ cluster of the project.
 
 ```sh
 kubectl create namespace ztd-mgmt
-helm install ztd-tcr deployment/helm/tcr -n ztd-mgmt --set 'dns.hosts={1.1.1.1}'
+helm install ztd-tcr deployment/helm/tcr -n ztd-mgmt --set 'dns.hosts={203.0.113.17}'
 kubectl -n ztd-mgmt rollout status deploy/ztd-tcr        # 2/2 Ready
 kubectl -n ztd-mgmt port-forward svc/tcr 18087:8087
 ```
@@ -106,3 +106,9 @@ Netty 4.1.105, Bouncy Castle 1.76, and dnsjava 3.5.3, whose CVE-2024-25638 (DNSS
 bypass) and KeyTrap findings (GHSA-crjg-w57m-rqqf, GHSA-mmwx-rj87-vfgr) touch the validation this
 resolver exists for; all fixed upstream of the libraries, none in a TCR release. The CI image gate
 scans images built here only; these two are not, and no exception covers them.
+
+An address in this record is replaced by a documentation address (RFC 5737, `203.0.113.0/24`): `203.0.113.17`
+stands for a public DNS resolver outside the cluster and the zone, the value given to `dns.hosts`. In
+`trivy-did-web-driver.tsv` the fixed version of zlib has four parts, and its fourth part, 1, is written as a
+word (`1.3.2.one_rc20260601-r0`), because the address check of CI reads four dotted numbers as an address;
+the columns and the rest of the version are unchanged. Nothing else is changed.

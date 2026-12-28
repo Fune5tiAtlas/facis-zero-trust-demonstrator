@@ -20,8 +20,8 @@ Chart spire 0.30.2 (server 1.15.3, agents 1.15.3, controller-manager 0.7.0; the 
 
 ```
 NAME STATUS ROLES AGE VERSION INTERNAL-IP EXTERNAL-IP OS-IMAGE KERNEL-VERSION CONTAINER-RUNTIME
-ztd-spire-upgrade-control-plane Ready control-plane 4m43s v1.35.8 172.18.0.5 <none> Debian GNU/Linux 13 (trixie) 6.8.0-147-generic containerd://2.3.4
-ztd-spire-upgrade-worker Ready <none> 4m30s v1.35.8 172.18.0.6 <none> Debian GNU/Linux 13 (trixie) 6.8.0-147-generic containerd://2.3.4
+ztd-spire-upgrade-control-plane Ready control-plane 4m43s v1.35.8 203.0.113.51 <none> Debian GNU/Linux 13 (trixie) 6.8.0-147-generic containerd://2.3.4
+ztd-spire-upgrade-worker Ready <none> 4m30s v1.35.8 203.0.113.52 <none> Debian GNU/Linux 13 (trixie) 6.8.0-147-generic containerd://2.3.4
 ```
 
 
@@ -170,3 +170,6 @@ rollback: 23 line(s) read, matching:
 All checks passed.
 
 Cluster: deleted at the end of the run.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.

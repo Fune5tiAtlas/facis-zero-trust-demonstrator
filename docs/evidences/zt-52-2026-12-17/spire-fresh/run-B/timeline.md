@@ -11,8 +11,8 @@ SPIRE stopped at 23:30:50 UTC
 PASS  3 SpireServerDown firing 20 s after SPIRE stopped
 PASS  3 SpireAgentDown firing 20 s after SPIRE stopped
 == 4 expiry (5 reconnect inside it)
-5 at 2026-12-17T23:34:18Z, 8 s after the earlier SVID the proxies hold expired: the Participant's connections to the guard's sidecar 10.244.0.193:54164 ; one request met the reset (refused)
-5 established after the reset: 10.244.0.193:54164 10.244.0.193:56594 (a port not listed before is a new connection)
+5 at 2026-12-17T23:34:18Z, 8 s after the earlier SVID the proxies hold expired: the Participant's connections to the guard's sidecar 203.0.113.54:54164 ; one request met the reset (refused)
+5 established after the reset: 203.0.113.54:54164 203.0.113.54:56594 (a port not listed before is a new connection)
 PASS  5 after the reset, 5 requests refused, none with the resource's data
 the guard's first MESH-SVID-EXPIRED: caller_svid_expired; the caller's certificate (as forwarded) expires 23:34:10 UTC, the guard's own 23:35:45 UTC
 during the outage before the first expiry (23:34:10 UTC): 99 requests, 0 not served (the last served -0.6 s from it); from it: 68 requests, 0 served, 0 without an answer
@@ -25,3 +25,6 @@ PASS  6 SpireServerDown and SpireAgentDown resolved by 2026-12-17T23:37:19Z
 PASS  every refused request has no record at the protected resource
 NOTE  refusals after the expiry, by the guard's decision (none: the request did not reach the guard): denied MESH-SVID-EXPIRED caller_svid_expired: 52; none: 22
 NOTE  the five requests after the reset, by the guard's decision: denied MESH-SVID-EXPIRED caller_svid_expired, denied MESH-SVID-EXPIRED caller_svid_expired, denied MESH-SVID-EXPIRED caller_svid_expired, denied MESH-SVID-EXPIRED caller_svid_expired, denied MESH-SVID-EXPIRED caller_svid_expired
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.

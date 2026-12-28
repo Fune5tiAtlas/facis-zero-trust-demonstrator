@@ -69,7 +69,7 @@ deployment "ztd-admission-provider" successfully rolled out
 admchk windows: Error from server (Forbidden): error when creating "STDIN": admission webhook "validation.gatekeeper.sh" denied the request: [ztd-verified-images] ADM-NOT-LINUX: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/fixture
 admchk app: pod/ztd-zt13-app 
 2026-12-04T09:51:45Z B1 health: 2/2 Ready restarts 0 new digest; windows refused ADM-NOT-LINUX, app admitted. PASS. admission rev9->10
-2026-12-04T09:53:30Z B baseline: warm (9 new images) admitted on try 2 after ADM-PROVIDER-DOWN on try 1 (no other refusal code); public route https://160.44.12.245 health ok, state ready, POST /demo 200 success RESOURCE_REPORT_RETURNED CLOUD-PULL-REQUESTS (GitHub dock); TCR resolve via port-forward svc/tcr 8087: pointer zone-b.trust.facis.cloud -> did:web:tspa.facis.cloud didVerified true vcVerified true; train-writer 2/2 Running, lease renewing every ~60s, no write in progress
+2026-12-04T09:53:30Z B baseline: warm (9 new images) admitted on try 2 after ADM-PROVIDER-DOWN on try 1 (no other refusal code); public route https://203.0.113.5 health ok, state ready, POST /demo 200 success RESOURCE_REPORT_RETURNED CLOUD-PULL-REQUESTS (GitHub dock); TCR resolve via port-forward svc/tcr 8087: pointer zone-b.trust.facis.cloud -> did:web:tspa.facis.cloud didVerified true vcVerified true; train-writer 2/2 Running, lease renewing every ~60s, no write in progress
 2026-12-04T09:53:42Z B2 before: injector data.config proxy-runtime@fd4b5075.. (4 occurrences); zone-policy rev8 namespaceProxyImages.ztd-m3-b=proxy-runtime@fd4b5075..; patch diff verified digest-only
 2026-12-04T09:53:42Z B2 injector patch start
 configmap/istio-sidecar-injector patched
@@ -132,7 +132,7 @@ deployment "ztd-participant" successfully rolled out
    1 true restarts=0 newdigest=true
 2026-12-04T09:57:58Z B8 route: health 200 ok state 200 ready demo 200 success RESOURCE_REPORT_RETURNED {"reportId": null, "report": {"content": "33 open pull requests on the first page of at most 100.", "id": "CLOUD-PULL-REQUESTS",
 2026-12-04T09:58:05Z B8 health: participant 2/2 new digest restarts 0, no WARN/ERROR, state ready, /demo PASS. ztd-participant rev5->6
-{"type":"LoadBalancer","lb":[{"ip":"160.44.12.245","ipMode":"VIP"}]}
+{"type":"LoadBalancer","lb":[{"ip":"203.0.113.5","ipMode":"VIP"}]}
 2026-12-04T09:58:06Z B9 before: ztd-edge rev 3
 2026-12-04T09:58:17Z B9 warm (envoy-runtime,proxy-runtime): pod/ztd-rc2-warm
 2026-12-04T09:58:17Z B9 upgrade start
@@ -141,9 +141,9 @@ Error: UPGRADE FAILED: conflict occurred while applying object ztd-m3-b/ztd-edge
 2026-12-04T09:58:22Z B9 upgrade rc=1 in 5s
 deployment "ztd-edge" successfully rolled out
    2 true restarts=0 newdigest=false
-{"type":"LoadBalancer","lb":[{"ip":"160.44.12.245","ipMode":"VIP"}]}
+{"type":"LoadBalancer","lb":[{"ip":"203.0.113.5","ipMode":"VIP"}]}
 2026-12-04T09:58:29Z B9 route: ROUTE PASS
-2026-12-04T09:58:51Z B9 upgrade FAILED before applying: SSA conflict, field .spec.template.spec.containers[envoy].image owned by manager 'kubectl-create'; Deployment unchanged (old digest 0cd70a69.., 2/2 Ready), LB 160.44.12.245 unchanged, route PASS
+2026-12-04T09:58:51Z B9 upgrade FAILED before applying: SSA conflict, field .spec.template.spec.containers[envoy].image owned by manager 'kubectl-create'; Deployment unchanged (old digest 0cd70a69.., 2/2 Ready), LB 203.0.113.5 unchanged, route PASS
 2026-12-04T09:59:07Z B9 rollback start: helm rollback ztd-edge 3 (restore release record; Deployment content identical)
 Rollback was a success! Happy Helming!
 {"revision":5,"status":"deployed","description":"Rollback to 3"}
@@ -179,18 +179,19 @@ ztd-policy-evaluator-6d6d497645-dct4r istio-validation=fd4b5075,istio-proxy=fd4b
 ztd-postgres-554f6b8fc8-sflff istio-validation=9ea7d6ae,istio-proxy=9ea7d6ae ready=[true] restarts=[0]
 ztd-protected-resource-688bd9f4f7-wk8hg istio-validation=9ea7d6ae,istio-proxy=9ea7d6ae ready=[true] restarts=[0]
 ztd-token-store-5ddfcd477f-mjf9q istio-validation=9ea7d6ae,istio-proxy=9ea7d6ae ready=[true] restarts=[0]
-2026-12-04T09:55:53Z Unhealthy ztd-connector-7f5b8cf56d-gzdbj Startup probe failed: Get "http://100.64.3.64:15021/healthz/ready": dial tcp 100.64.3.64:15021: connect: connection refused
+2026-12-04T09:55:53Z Unhealthy ztd-connector-7f5b8cf56d-gzdbj Startup probe failed: Get "http://203.0.113.30:15021/healthz/ready": dial tcp 203.0.113.30:15021: connect: connection refused
 2026-12-04T09:54:57Z Unhealthy ztd-connector-b48b555d9-zlbjf Readiness probe failed: HTTP probe failed with statuscode: 503
-2026-12-04T09:54:56Z Unhealthy ztd-postgres-554f6b8fc8-sflff Startup probe failed: Get "http://100.64.3.36:15021/healthz/ready": dial tcp 100.64.3.36:15021: connect: connection refused
+2026-12-04T09:54:56Z Unhealthy ztd-postgres-554f6b8fc8-sflff Startup probe failed: Get "http://203.0.113.31:15021/healthz/ready": dial tcp 203.0.113.31:15021: connect: connection refused
 2026-12-04T09:57:18Z Unhealthy ztd-protected-resource-688bd9f4f7-wk8hg Readiness probe failed: HTTP probe failed with statuscode: 500
 2026-12-04T09:57:11Z ReplicaSetCreateError ztd-protected-resource Failed to create new replica set "ztd-protected-resource-688bd9f4f7": admission webhook "validation.gatekeeper.sh" denied the request: [ztd-verified-i
-2026-12-04T09:56:45Z Unhealthy ztd-token-store-5ddfcd477f-mjf9q Startup probe failed: Get "http://100.64.3.214:15021/healthz/ready": dial tcp 100.64.3.214:15021: connect: connection refused
+2026-12-04T09:56:45Z Unhealthy ztd-token-store-5ddfcd477f-mjf9q Startup probe failed: Get "http://203.0.113.32:15021/healthz/ready": dial tcp 203.0.113.32:15021: connect: connection refused
 2026-12-04T09:56:47Z Unhealthy ztd-token-store-675c4f6bc-j8kzz Readiness probe failed: HTTP probe failed with statuscode: 503
-2026-12-04T09:56:52Z Unhealthy ztd-token-store-675c4f6bc-j8kzz Readiness probe failed: Get "http://100.64.3.102:15020/app-health/server/readyz": dial tcp 100.64.3.102:15020: connect: connection refused
-2026-12-04T09:56:30Z Unhealthy ztd-token-store-migrate-jf7qr Startup probe failed: Get "http://100.64.3.5:15021/healthz/ready": dial tcp 100.64.3.5:15021: connect: connection refused
+2026-12-04T09:56:52Z Unhealthy ztd-token-store-675c4f6bc-j8kzz Readiness probe failed: Get "http://203.0.113.33:15020/app-health/server/readyz": dial tcp 203.0.113.33:15020: connect: connection refused
+2026-12-04T09:56:30Z Unhealthy ztd-token-store-migrate-jf7qr Startup probe failed: Get "http://203.0.113.34:15021/healthz/ready": dial tcp 203.0.113.34:15021: connect: connection refused
 2026-12-04T09:56:24Z FailedCreate ztd-token-store-migrate Error creating: admission webhook "validation.gatekeeper.sh" denied the request: [ztd-verified-images] ADM-PROVIDER-DOWN: verification did not finish 
 2026-12-04T10:03:02Z zone B transient events during rollout: ReplicaSetCreateError ztd-protected-resource 09:57:11Z and FailedCreate ztd-token-store-migrate 09:56:24Z, both [ztd-verified-images] ADM-PROVIDER-DOWN (provider cold cache despite warm-up), retried by the controllers and succeeded within seconds; startup-probe refusals of new sidecars during start; all converged
 2026-12-04T10:03:02Z pods not recreated keep proxy-runtime fd4b5075..: ztd-edge, ztd-guard, ztd-policy-evaluator (excluded/stopped releases); they get 9ea7d6ae.. on their next recreation
 2026-12-04T10:05:43Z final route: ROUTE PASS
 2026-12-04T10:05:46Z final TCR: TCR PASS
 2026-12-04T10:05:46Z verify.sh (read-only, zone-a + zone-b; IONOS not read per scope) rc=0 -> verify/; mesh readback zone A 6/6 and zone B 11/11 own SPIFFE ID verified against SPIRE bundle, all native sidecars
+# The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737, 203.0.113.0/24), the same address always by the same one; nothing else is changed.

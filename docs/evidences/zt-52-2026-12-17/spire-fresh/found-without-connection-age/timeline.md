@@ -15,9 +15,12 @@ during the outage before the first expiry (22:27:56 UTC): 42 requests, 0 not ser
 PASS  4 every one of the 93 requests from the first SVID expiry on refused, none with the resource's data
 PASS  4 first refusal 0.6 s after the first SVID expiry (fresh-222756-195, caller_svid_expired)
 == 5 reconnect
-the Participant's connections to the guard's sidecar before the reset: 10.244.0.193:47632 10.244.0.193:60174 10.244.0.193:60630 ; one request met the reset (refused)
-established after the reset: 10.244.0.193:47632 10.244.0.193:60174 10.244.0.193:60630  (a port not listed before is a new connection)
+the Participant's connections to the guard's sidecar before the reset: 203.0.113.54:47632 203.0.113.54:60174 203.0.113.54:60630 ; one request met the reset (refused)
+established after the reset: 203.0.113.54:47632 203.0.113.54:60174 203.0.113.54:60630  (a port not listed before is a new connection)
 PASS  5 after the reset, 5 requests refused, none with the resource's data
 == 6 recovery
 SPIRE restore started 22:31:30 UTC, ready 2026-12-17T22:32:02Z
 FAIL  stopped early (exit 143)
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.

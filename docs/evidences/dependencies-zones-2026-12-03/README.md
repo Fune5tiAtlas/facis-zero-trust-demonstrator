@@ -23,7 +23,7 @@ resolve.
 
 | Dependency | Endpoint (where it is configured) | Probe | Zone A | Zone B |
 |---|---|---|---|---|
-| Keycloak | realm issuer `https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd` (`keycloak.publicUrl` of `deployment/helm/facis-ztd-keycloak/values.yaml`, `/realms/facis-ztd` from its `templates/configmap.yaml`) | OIDC discovery over verified TLS: issuer equal to the configured one, authorization, token and JWKS endpoints under it; the JWKS it names holds a signing key | pass | pass |
+| Keycloak | realm issuer `https://keycloak.203.0.113.22.sslip.io/realms/facis-ztd` (`keycloak.publicUrl` of `deployment/helm/facis-ztd-keycloak/values.yaml`, `/realms/facis-ztd` from its `templates/configmap.yaml`) | OIDC discovery over verified TLS: issuer equal to the configured one, authorization, token and JWKS endpoints under it; the JWKS it names holds a signing key | pass | pass |
 | TSPA | `did:web:tspa.facis.cloud`, the DID behind the zones' trust-scheme pointers | DID document (a verification method, a `gx-trust-list-issuer` service), the trust-list credential that service names (issued by the DID, proof by its key), the trust list the credential names (provider entries) | pass, directly | through the TCR (below) |
 | TCR | Service `tcr` in `ztd-mgmt` on 8087 (zone B only), `POST /tcr/v1/resolve` with the zone's trust domain as pointer and `spiffe://zone-b.trust.facis.cloud/gateway` as key (`docs/train-resolve.md`) | pointer resolved in DNS to the TSPA's DID, DID document verified, credential verified, trust list returned (entry `atls-gateway (zone-b)`) | n/a, no TCR | pass |
 
@@ -49,3 +49,8 @@ namespace (no injection, no default deny), image `curlimages/curl:8.10.1` by dig
 - Keycloak is the demonstrator's realm on the IONOS cluster. TRAIN's own Keycloak in `ztd-train` on
   zone B serves the TSPA's administration API and was not probed.
 - DNSSEC of the trust-scheme pointer is as the TCR validates it; the probe does not query DNS itself.
+
+The addresses of the cluster and the zone in this record are replaced by documentation addresses (RFC 5737,
+`203.0.113.0/24`), the same address always by the same one; nothing else is changed.
+`zone-a/keycloak-discovery.json` and `zone-b/keycloak-discovery.json` carry no note of their own: each is the
+server's answer, kept as one JSON line.
