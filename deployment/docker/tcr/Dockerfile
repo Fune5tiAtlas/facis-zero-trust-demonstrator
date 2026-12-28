@@ -48,7 +48,7 @@ FROM docker.io/library/eclipse-temurin:21-jre-noble@sha256:4a673699672c04b06a192
 # Ed25519 signature, the TSPA's trust-list credential among them, fails to verify (vcVerified false).
 # glibc takes the distribution's security update published after the base was built.
 RUN apt-get update && apt-get install -y --no-install-recommends libsodium23=1.0.18-1ubuntu0.24.04.1 \
-    libc6=2.39-0ubuntu8.13 libc-bin=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13 \
+    libc6=2.39-0ubuntu8.14 libc-bin=2.39-0ubuntu8.14 locales=2.39-0ubuntu8.14 \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /tcr.jar /app/tcr.jar
 USER 65532:65532
