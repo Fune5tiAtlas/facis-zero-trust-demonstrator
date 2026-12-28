@@ -16,16 +16,16 @@ pod/ztd-verify-openbao-t9qvf                0/2     Completed   0             23
 
 NAME                           TYPE        CLUSTER-IP      EXTERNAL-IP   PORT(S)              AGE
 service/ocm-cassandra          ClusterIP   None            <none>        9042/TCP,7000/TCP    20m
-service/ocm-nats               ClusterIP   10.96.107.130   <none>        4222/TCP             20m
-service/ocm-wallet-retrieval   ClusterIP   10.96.148.86    <none>        8080/TCP             18m
-service/ocm-wallet-sdjwt       ClusterIP   10.96.169.231   <none>        3000/TCP             18m
-service/ocm-wallet-signer      ClusterIP   10.96.218.188   <none>        8080/TCP,50051/TCP   18m
-service/ocm-wallet-storage     ClusterIP   10.96.91.199    <none>        8080/TCP             18m
-service/verification-service   ClusterIP   10.96.206.89    <none>        8080/TCP             20m
-service/ztd-openbao            ClusterIP   10.96.140.173   <none>        8200/TCP,8201/TCP    24m
+service/ocm-nats               ClusterIP   203.0.113.118   <none>        4222/TCP             20m
+service/ocm-wallet-retrieval   ClusterIP   203.0.113.119    <none>        8080/TCP             18m
+service/ocm-wallet-sdjwt       ClusterIP   203.0.113.120   <none>        3000/TCP             18m
+service/ocm-wallet-signer      ClusterIP   203.0.113.121   <none>        8080/TCP,50051/TCP   18m
+service/ocm-wallet-storage     ClusterIP   203.0.113.122    <none>        8080/TCP             18m
+service/verification-service   ClusterIP   203.0.113.123    <none>        8080/TCP             20m
+service/ztd-openbao            ClusterIP   203.0.113.124   <none>        8200/TCP,8201/TCP    24m
 service/ztd-openbao-internal   ClusterIP   None            <none>        8200/TCP,8201/TCP    24m
-service/ztd-postgres           ClusterIP   10.96.133.172   <none>        5432/TCP             20m
-service/ztd-status-list        ClusterIP   10.96.249.165   <none>        8080/TCP             20m
+service/ztd-postgres           ClusterIP   203.0.113.125   <none>        5432/TCP             20m
+service/ztd-status-list        ClusterIP   203.0.113.126   <none>        8080/TCP             20m
 
 NAME                                                                                 ACTION   AGE
 authorizationpolicy.security.istio.io/allow-atls-gateway-to-cmcd                     ALLOW    24m

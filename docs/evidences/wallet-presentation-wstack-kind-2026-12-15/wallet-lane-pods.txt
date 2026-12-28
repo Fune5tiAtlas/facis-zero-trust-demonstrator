@@ -39,11 +39,11 @@ ztd-mgmt  ztd-verify-openbao-t9qvf  Succeeded  0
 ztd-wallet  ocm-wallet-edge-66bd4cf9c6-gwjpr  Running  0    
 
 # events of the lane's namespace (warnings)
-2026-12-15T14:50:11Z  ocm-cassandra-0  Unhealthy  Startup probe failed: Get "http://10.244.0.34:15021/healthz/ready": dial tcp 10.244.0.34:15021: connect: connection refused
+2026-12-15T14:50:11Z  ocm-cassandra-0  Unhealthy  Startup probe failed: Get "http://203.0.113.127:15021/healthz/ready": dial tcp 203.0.113.127:15021: connect: connection refused
 2026-12-15T14:51:09Z  ocm-cassandra-0  Unhealthy  Startup probe failed: Connection error: ('Unable to connect to any servers', {'127.0.0.1:9042': ConnectionRefusedError(111, "Tried connecting to [('127.0.0.1', 9042)]. Last error: Connection refused")
-2026-12-15T14:51:35Z  ocm-cassandra-keyspace-tgr44  Unhealthy  Startup probe failed: Get "http://10.244.0.137:15021/healthz/ready": dial tcp 10.244.0.137:15021: connect: connection refused
-2026-12-15T14:49:56Z  ocm-nats-78f96b9649-7s96m  Unhealthy  Startup probe failed: Get "http://10.244.0.218:15021/healthz/ready": dial tcp 10.244.0.218:15021: connect: connection refused
-2026-12-15T14:52:50Z  ocm-wallet-key-vknmx  Unhealthy  Startup probe failed: Get "http://10.244.0.199:15021/healthz/ready": dial tcp 10.244.0.199:15021: connect: connection refused
-2026-12-15T14:53:01Z  ocm-wallet-publisher-rw8w5  Unhealthy  Startup probe failed: Get "http://10.244.0.245:15021/healthz/ready": dial tcp 10.244.0.245:15021: connect: connection refused
+2026-12-15T14:51:35Z  ocm-cassandra-keyspace-tgr44  Unhealthy  Startup probe failed: Get "http://203.0.113.128:15021/healthz/ready": dial tcp 203.0.113.128:15021: connect: connection refused
+2026-12-15T14:49:56Z  ocm-nats-78f96b9649-7s96m  Unhealthy  Startup probe failed: Get "http://203.0.113.129:15021/healthz/ready": dial tcp 203.0.113.129:15021: connect: connection refused
+2026-12-15T14:52:50Z  ocm-wallet-key-vknmx  Unhealthy  Startup probe failed: Get "http://203.0.113.130:15021/healthz/ready": dial tcp 203.0.113.130:15021: connect: connection refused
+2026-12-15T14:53:01Z  ocm-wallet-publisher-rw8w5  Unhealthy  Startup probe failed: Get "http://203.0.113.131:15021/healthz/ready": dial tcp 203.0.113.131:15021: connect: connection refused
 2026-12-15T14:52:32Z  ocm-wallet-storage-547d9b8559-bf4s2  BackOff  Back-off restarting failed container storage in pod ocm-wallet-storage-547d9b8559-bf4s2_ztd-mgmt(33a5cd93-acd0-426e-b1c5-292a91ceb27b)
-2026-12-15T14:49:25Z  ztd-status-list-79966f656b-hfwkd  Unhealthy  Startup probe failed: Get "http://10.244.0.215:15021/healthz/ready": dial tcp 10.244.0.215:15021: connect: connection refused
+2026-12-15T14:49:25Z  ztd-status-list-79966f656b-hfwkd  Unhealthy  Startup probe failed: Get "http://203.0.113.132:15021/healthz/ready": dial tcp 203.0.113.132:15021: connect: connection refused
