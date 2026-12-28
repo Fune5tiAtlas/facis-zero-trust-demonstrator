@@ -19,6 +19,8 @@ namespaces, the certificate held by its proxy (`pilot-agent request GET config_d
 | Proxy is a native sidecar | 6 of 6 | 11 of 11 |
 
 Records: [`zone-a-mesh-readback.txt`](zone-a-mesh-readback.txt), [`zone-b-mesh-readback.txt`](zone-b-mesh-readback.txt).
+In both the names of the nodes are replaced by `node-<n>`: numbered per zone (zone A's `node-1` is not zone
+B's), the same node always by the same number. Nothing else is changed.
 
 ## What this does not show
 
