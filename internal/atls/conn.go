@@ -233,6 +233,10 @@ func (p *prepared) accept(tc *tls.Conn, rec *recorder) (*Conn, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The TLS verification of this connection matched the certificate against p.expected
+	// (verifyPeer); a handshake that got here carries that identity, whether the peer is attested
+	// or not.
+	peer.Identity = p.expected
 	binding, err := cs.ExportKeyingMaterial(bindingLabel, nil, bindingLen)
 	if err != nil {
 		return nil, refuse(ErrNotAttested, "cannot export the channel binding", textCause(err))

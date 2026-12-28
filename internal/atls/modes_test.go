@@ -34,7 +34,8 @@ func TestHandshakeInEachMode(t *testing.T) {
 	for _, m := range modes {
 		t.Run(m.mode.String(), func(t *testing.T) {
 			f := newFixture(t) // server zone a, client zone b
-			cli, srv := pair(t, withMode(f.a.Config(t, f.b), m.mode), withMode(f.b.Config(t, f.a), m.mode))
+			sc, cc := withMode(f.a.Config(t, f.b), m.mode), withMode(f.b.Config(t, f.a), m.mode)
+			cli, srv := pair(t, sc, cc)
 			want := func(attested bool) atls.Verdict {
 				if attested {
 					return atls.VerdictSuccess
@@ -45,8 +46,13 @@ func TestHandshakeInEachMode(t *testing.T) {
 				name     string
 				conn     *atls.Conn
 				attested bool
-			}{{"client's view of the server", cli, m.server}, {"server's view of the client", srv, m.client}} {
+				identity string // the identity this end expects of its peer
+			}{{"client's view of the server", cli, m.server, cc.ExpectedPeerIdentity}, {"server's view of the client", srv, m.client, sc.ExpectedPeerIdentity}} {
 				p := end.conn.Peer()
+				// The identity the peer's certificate matched, attested or not.
+				if end.identity == "" || p.Identity != end.identity {
+					t.Errorf("%s: identity %q, want %q", end.name, p.Identity, end.identity)
+				}
 				if p.Verdict != want(end.attested) || p.AttestedAt.IsZero() == end.attested || p.PeerID == "" || p.ValidUntil.IsZero() ||
 					(!end.attested && len(p.Measurements) > 0) {
 					t.Errorf("%s: verdict %q, attested at %v, %d measurements, PeerID %q, ValidUntil %v",
