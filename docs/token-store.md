@@ -377,12 +377,14 @@ zone-B harness of the tests is `internal/connectortest`
    read: the signature is checked by the peer's resources (`internal/tokenverify`).
 6. The token value is written to KV v2 at `ztd/token-store/upstream/<token_id>`, create-only.
 7. One transaction consumes the receipt (conditionally: unconsumed, verified, for the route's audience
-   and not expired at the store's clock), retires the route's live rows that have expired, and
+   and not expired at the store's clock), retires the route's live rows that have expired or whose
+   store key is no longer active (such a token can no longer be substituted), and
    inserts the `upstream_token` row `active` with `token_ref` (the KV path), `key_ref`, the token's
    `iat` and `exp`, and `renew_after` at 75 % of its lifetime, together with the `upstream.acquired`
    audit row. A route has at most one live row (`active` or `renewing`; a unique index of migration
-   4), so `Acquire` never replaces a token that is still valid: on such a route the insert is refused,
-   the transaction is confirmed rolled back and the value deleted (`ACQ-ACTIVATION-FAILED`). That
+   4), so `Acquire` never replaces a valid token of an active key: on such a route the insert is
+   refused, the transaction is confirmed rolled back and the value deleted, or left for the orphan
+   sweep when the delete fails (`ACQ-ACTIVATION-FAILED`). That
    holds for `token-store acquire --route` too. Replacing a valid token is [renewal](#renewal)'s.
 
 **The store's key.** The store's DPoP key is its transit key (`signing_key` in the configuration),
@@ -996,8 +998,11 @@ out of service, so the next use of the route acquires again and presents the cre
   are untouched. A route with no live row has nothing to retire: success with no ids. Either way the
   route's generation (`route_generation`, migration 6) is raised in the same transaction. An unknown
   route name is refused (CLI exit 2, HTTP 404 `TOK-ROUTE-UNKNOWN`). A retirement the database does
-  not confirm answers HTTP 503 `TOK-RETIRE-FAILED`: it may not have happened, and a retry is safe,
-  since a repeated retirement finds nothing more to retire.
+  not confirm answers HTTP 503 `TOK-RETIRE-FAILED`: it may have happened or not. A retry never
+  leaves an older token active, since each retirement raises the generation and retires the token
+  live at that moment: if the first one went through and the route has acquired another token
+  since, the retry retires that one too, and an acquisition in flight is refused at its
+  activation, so the route may have to acquire again.
 - **Ordering.** Activation (an acquisition, or a renewal's replacement) and retirement take the same
   transaction-scoped advisory lock on the route (`route:<peer_zone>|<audience>|<tenant>`), after
   activation's lock on its token id. A renewal claimed before the retirement loses its claim: its
@@ -1017,7 +1022,8 @@ out of service, so the next use of the route acquires again and presents the cre
 
   To go back, stop the retirements first. The older build runs on schema 6 (a database ahead is
   current for it, [Migrations](#migrations)). `migrate down --to 5` comes only once no replica of this
-  build is left, and runs with this build's binary: an older one refuses it.
+  build is left and no `token-store acquire` of this build is still running, since both read the
+  table the revert drops, and it runs with this build's binary: an older one refuses it.
 - **`POST /internal/retire`.** Body `{"route", "actor", "scenarioId", "requestId"}` (route required,
   each at most 256 characters, no other field); 200 `{"route","retired":[token ids]}`. Admitted only to
   `--retire-callers`, its own list: a replay or substitution caller is refused 403 `TOK-CALLER-DENIED`.
