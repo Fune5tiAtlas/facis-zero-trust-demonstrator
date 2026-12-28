@@ -714,46 +714,118 @@ func TestErrorMessageRelaysPeerText(t *testing.T) {
 	}
 }
 
-// A mutual dialer whose attester is unavailable sends its failure before its request.
-func TestDialerFailureBeforeRequest(t *testing.T) {
-	f := newFixture(t)
-	cc := f.a.Config(t, f.b)
-	cc.CmcdAddr = atlstest.UnreachableCmcd(t)
-	noCollection(t)
-	first := make(chan []byte, 1)
-	conns := make(chan *tls.Conn, 1)
-	addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
-		raw, _ := readFrame(c)
-		_ = writeMsg(c, peerAccepts)
-		_, _ = c.Write(appData)
-		first <- raw
-		conns <- c
+// Finding N6: attestation messages carry no type. A dialer whose own attester is unreachable fails
+// before it sends its request, and the first message its peer receives is its handshake-complete
+// message. A real listener reads it as a request of mutual mode and carries on: it is not received
+// as the error it is.
+func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
+	t.Run("hand-made server", func(t *testing.T) {
+		f := newFixture(t)
+		cc := f.a.Config(t, f.b)
+		cc.CmcdAddr = atlstest.UnreachableCmcd(t)
+		noCollection(t)
+		first := make(chan []byte, 1)
+		conns := make(chan *tls.Conn, 1)
+		addr := fakeTLSServer(t, f.b, func(c *tls.Conn) {
+			raw, _ := readFrame(c)
+			_ = writeMsg(c, peerAccepts)
+			_, _ = c.Write(appData)
+			first <- raw
+			conns <- c
+		})
+		_, err := dial(t, addr, cc)
+		assertRefusal(t, err, atls.ErrAttesterUnavailable)
+		var raw []byte
+		select {
+		case raw = <-first:
+		case <-time.After(2 * wireWait):
+			t.Fatal("the hand-made server did not finish")
+		}
+		done := failureMessage(t, raw)
+		if !strings.Contains(done.Error, "failed to fetch peer cache") {
+			t.Fatalf("finding N6 no longer holds: first message %s", raw)
+		}
+		c := <-conns
+		t.Cleanup(func() { _ = c.Close() })
+		start := time.Now()
+		after, closed := afterLast(c, wireWait)
+		w := wire{after: after, closed: closed, closeIn: time.Since(start)}
+		nothingFollows(t, w, true)
+		closedWithin(t, w, closeSlack)
+		logClose(t, "dialer", "peer answers", w.closeIn)
 	})
-	_, err := dial(t, addr, cc)
-	assertRefusal(t, err, atls.ErrAttesterUnavailable)
-	var raw []byte
-	select {
-	case raw = <-first:
-	case <-time.After(2 * wireWait):
-		t.Fatal("the hand-made server did not finish")
-	}
-	done := failureMessage(t, raw)
-	if !strings.Contains(done.Error, "failed to fetch peer cache") {
-		t.Fatalf("finding N6 no longer holds: first message %s", raw)
-	}
-	c := <-conns
-	t.Cleanup(func() { _ = c.Close() })
-	start := time.Now()
-	after, closed := afterLast(c, wireWait)
-	w := wire{after: after, closed: closed, closeIn: time.Since(start)}
-	nothingFollows(t, w, true)
-	closedWithin(t, w, closeSlack)
-	logClose(t, "dialer", "peer answers", w.closeIn)
+	// What a listener does with such a message, read from a hand-made client in the failed
+	// dialer's place: it answers with its response, waits for the client's, and closes the
+	// connection at its HandshakeTimeout without a handshake-complete message.
+	t.Run("hand-made client in the failed dialer's place", func(t *testing.T) {
+		f := newFixture(t)
+		sc := f.b.Config(t, f.a)
+		sc.HandshakeTimeout = silentTimeout
+		ln := listen(t, sc)
+		acc := acceptOne(ln, 20*time.Second)
+		c := fakeTLSClient(t, ln.Addr().String(), f.a)
+		recvMsg(t, c) // the listener's request
+		sendMsg(t, c, attestedtls.AtlsHandshakeComplete{Version: atlsVersion, Error: "failed to fetch peer cache"})
+		last := time.Now()
+		var frames [][]byte
+		for {
+			raw, err := readFrame(c)
+			if err != nil {
+				var ne net.Error
+				if errors.As(err, &ne) && ne.Timeout() {
+					t.Fatal("the listener did not close the connection")
+				}
+				break
+			}
+			frames = append(frames, raw)
+		}
+		closeIn := time.Since(last)
+		if len(frames) != 1 || !bytes.Contains(frames[0], []byte(`"report"`)) {
+			t.Fatalf("finding N6 no longer holds: the listener sent %d frames, want its response with a report", len(frames))
+		}
+		if closeIn > silentTimeout+closeSlack {
+			t.Fatalf("closed %v after the message, HandshakeTimeout %v", closeIn, silentTimeout)
+		}
+		a := <-acc
+		if a.conn != nil {
+			t.Fatal("a channel was returned")
+		}
+		assertRefusal(t, a.err, atls.ErrHandshakeTimeout)
+		logClose(t, "listener", "peer silent", closeIn)
+	})
+	t.Run("real listener", func(t *testing.T) {
+		f := newFixture(t)
+		sc := f.b.Config(t, f.a)
+		// The listener waits for a response the failed dialer never sends; keep it short.
+		sc.HandshakeTimeout = 2 * time.Second
+		ln := listen(t, sc)
+		acc := acceptOne(ln, 20*time.Second)
+		cc := f.a.Config(t, f.b)
+		cc.CmcdAddr = atlstest.UnreachableCmcd(t)
+		_, err := dial(t, ln.Addr().String(), cc)
+		assertRefusal(t, err, atls.ErrAttesterUnavailable)
+		a := <-acc
+		if a.conn != nil {
+			t.Fatal("a channel was returned")
+		}
+		assertAnyRefusal(t, a.err)
+		ae := refusalError(t, a.err)
+		if ae.Reason == "the peer reported a failed attestation" || strings.Contains(a.err.Error(), "reports failed attestation") {
+			t.Fatalf("finding N6 no longer holds: the listener received the dialer's error as an error: %v", a.err)
+		}
+		// The listener took the dialer's handshake-complete message for a request of mutual mode
+		// and produced its own report for it.
+		if attest, verify := f.b.CmcdCalls(); attest != 1 || verify != 0 {
+			t.Fatalf("finding N6 no longer holds: the listener's cmcd made %d reports and %d verifications", attest, verify)
+		}
+	})
 }
 
 // ZT-29 / N6: when a dialer fails before sending its request, the listener must
-// reject its first message as malformed before asking cmcd to attest.
-func TestCMCFindingN6ErrorBeforeRequest(t *testing.T) {
+// reject its first message as malformed before asking cmcd to attest. Not met yet: it fails until
+// the wrapper checks the first message itself, and TestCMCFindingN6ErrorBeforeRequest, which pins
+// what happens today, goes when it passes.
+func TestMalformedFirstMessageGetsNoReport(t *testing.T) {
 	// Inspect every byte following the first inbound message. The listener may
 	// send a refusal before closing.
 	t.Run("hand-made client in the failed dialer's place", func(t *testing.T) {

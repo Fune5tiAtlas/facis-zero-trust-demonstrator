@@ -54,7 +54,7 @@ import (
 const pkgATLS = "internal/atls"
 
 var (
-	zt29Tests = []string{"TestClientModeOnTheWire", "TestModeOnTheWire", "TestModesMustMatch", "TestMalformedRequestDoesNotAdvance", "TestCMCFindingN6ErrorBeforeRequest"}
+	zt29Tests = []string{"TestClientModeOnTheWire", "TestModeOnTheWire", "TestModesMustMatch", "TestMalformedRequestDoesNotAdvance", "TestMalformedFirstMessageGetsNoReport"}
 	zt30Tests = []string{"TestModeOnTheWire", "TestClientModeOnTheWire", "TestMalformedResponseRejected"}
 	zt32Tests = []string{"TestListenerVerdictOnTheWire", "TestDialerVerdictOnTheWire", "TestMalformedRequestDoesNotAdvance", "TestMalformedResponseRejected"}
 	zt68Tests = []string{"TestDialerVerdictOnTheWire", "TestListenerVerdictOnTheWire"}
