@@ -24,9 +24,10 @@ is not covered: it has one node, and its mesh comes back when its DaemonSets do
 
 ## How long a stop can last
 
-Each item below expires on a date or after a lifetime. A stop is safe only if it ends with time
-left on all of them, or if the steps [after the start](#after-the-start) renew the item before
-anything needs it.
+Each item below expires on a date or after a lifetime. A planned stop ends before the first of
+them expires, with a margin, as set out below. Renewing an item after it has expired is a
+recovery, not the plan: until then validating resolvers refuse the zone's DNS answers, the zone
+entry refuses every request, and the credential waits for a pass of the writer that goes through.
 
 | Item | Lifetime | Renewed by | When it runs out | Source |
 | --- | --- | --- | --- | --- |
@@ -67,13 +68,24 @@ outside the repository; this page gives none. A lapsed token is not renewed by t
 
 ## Reading a date
 
-A read of a date can come back empty without an error: a missing annotation, a document without the
-field, an object the query does not match. Every date this page reads goes through this check, in
-the shell that runs the steps, so an empty read fails the step. Without a valid date the zone is not
-stopped, and after the start the step fails:
+A read of a date can come back empty or wrong without an error: a missing annotation, a document
+without the field, an object the query does not match. Every date this page reads goes through
+`date_or_fail`, in the shell that runs the steps (bash or zsh, with Python 3.11 or later). It
+refuses an empty, partial or impossible date, or one without a time zone, and prints a valid one
+in UTC, so that two dates compare as text. `not_before <date> <other>` refuses a date earlier than
+the other, or either one empty, and `container_started <context> <namespace> <deployment>` reads
+when the first container of the Deployment's pod started. Without a valid
+date the zone is not stopped, and after the start the step fails:
 
 ```bash
-date_or_fail() { if [[ $1 =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T ]]; then echo "$1"; else echo "no valid date: '$1'" >&2; return 1; fi; }
+date_or_fail() { python3 -c 'import sys, datetime as d; t = d.datetime.fromisoformat(sys.argv[1]); sys.exit(1) if t.tzinfo is None else print(t.astimezone(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1" 2>/dev/null || { echo "no valid date: '$1'" >&2; return 1; }; }
+not_before() { [[ -n $1 && -n $2 && ! $1 < $2 ]] || { echo "'$1' is empty or earlier than '$2'" >&2; return 1; }; }
+container_started() {
+  local sel name
+  sel=$(kubectl --context "$1" -n "$2" get deploy "$3" -o go-template='{{range $k, $v := .spec.selector.matchLabels}}{{$k}}={{$v}},{{end}}') &&
+    name=$(kubectl --context "$1" -n "$2" get deploy "$3" -o jsonpath='{.spec.template.spec.containers[0].name}') &&
+    date_or_fail "$(kubectl --context "$1" -n "$2" get pods -l "${sel%,}" -o jsonpath="{.items[0].status.containerStatuses[?(@.name==\"$name\")].state.running.startedAt}")"
+}
 ```
 
 ## The TRAIN renewal
@@ -84,31 +96,47 @@ the repository, and `<phase>` is `before` or `after`, so that the start does not
 stop recorded:
 
 ```bash
-mkdir -p <dir>/<phase>
-kubectl --context zerotrust-b -n ztd-train exec deploy/train-zone-manager -c keeper -- zone-keeper resign-now
-ZONE=trust.facis.cloud OUT=<dir>/<phase>/train-dns.md scripts/verify-train-dns/verify.sh
-date_or_fail "$(curl -sS --fail https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/vc/trust-list | jq -r '.expirationDate // empty')" > <dir>/<phase>/trust-list-vc-expiry.txt
+mkdir -p <dir>/<phase> &&
+  kubectl --context zerotrust-b -n ztd-train exec deploy/train-zone-manager -c keeper -- zone-keeper resign-now &&
+  ZONE=trust.facis.cloud OUT=<dir>/<phase>/train-dns.md scripts/verify-train-dns/verify.sh &&
+  date_or_fail "$(curl -sS --fail https://tspa.facis.cloud/tspa-service/tspa/v1/trust.facis.cloud/vc/trust-list | jq -r '.expirationDate // empty')" > <dir>/<phase>/trust-list-vc-expiry.txt
 ```
 
 - `resign-now` fails unless the expiry of the served signatures moves. `verify.sh` fails when fewer
   than 7 days of signatures are left (`MIN_SIG_DAYS`). It writes its record to `OUT`, which by
   default is a file beside the script, in the checkout.
 - The trust list's credential is renewed by the writer, not by this page: on a pass once the
-  credential is older than six days, it re-publishes the list and logs `resigned` with the expiry
-  before and after (`expiresBefore`, `expiresAfter`), or `resign-failed`
-  (`deployment/helm/train-writer/README.md`). Its expiry is always read on the credential the
-  public entry serves (`deployment/helm/tspa-public/README.md`), before the stop and after the
-  start: the `expirationDate` above.
-- The writer's log only confirms a renewal after the start. It can hold less than the pod's life
-  (read on zone B on 28 December 2026: it began at midnight, with no restart), so an earlier
-  renewal is not in it. After the start, once the writer is ready after its first pass, the `curl`
-  line above runs again, since the first read can come before that pass. When a renewal was due, a
-  new `resigned` line and a served `expirationDate` later than the one recorded before the stop
-  confirm it:
+  credential is older than six days (less than 24 days before its expiry, since it lasts `P30D`),
+  it re-publishes the list and logs `resigned` with the expiry before and after (`expiresBefore`,
+  `expiresAfter`), or `resign-failed` or `resign-refused` (`scripts/train-writer/writer.py`). Its
+  expiry is always read on the credential the public entry serves
+  (`deployment/helm/tspa-public/README.md`), before the stop and after the start: the
+  `expirationDate` above.
+- After the start the writer has made a pass once its `ready` file is newer than its container's
+  start. The file sits in an `emptyDir` and the writer never removes it, so a container restarted
+  in a pod that was kept shows the old file: the writer then looks ready before its first pass,
+  and so does a writer that exits with status 3, each time it starts again. Once it has made a pass, the
+  `curl` line above runs again, since the first read can come before that pass, and the writer's
+  records since its start are read:
 
   ```bash
-  kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer | grep -E '"event":"resign(ed|-failed)"' | tail -1
+  started=$(container_started zerotrust-b ztd-train-writer train-writer) &&
+    ready=$(date_or_fail "$(kubectl --context zerotrust-b -n ztd-train-writer exec deploy/train-writer -c writer -- python3 -c 'import os, datetime as d; print(d.datetime.fromtimestamp(os.path.getmtime("/tmp/train-writer/ready"), d.timezone.utc).isoformat())')") &&
+    not_before "$ready" "$started" &&
+    kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer -c writer --since-time="$started" | grep -E '"event":"(resigned|resign-failed|resign-refused|pass-failed|history-lost)"'
   ```
+
+  - When a renewal was due, the last of the `resigned`, `resign-failed` and `resign-refused` lines
+    is `resigned`, with an `expiresAfter` later than the expiry recorded before the stop and the
+    same instant as the one served now. Any other last line, or none, fails the step: the log can
+    hold less than the pod's life (read on zone B on 28 December 2026: it began at midnight, with
+    no restart), so a missing line is never taken for a renewal. When none was due there is no
+    `resigned` line, but a `resign-refused` or `resign-failed` still fails the step: the writer
+    checks its placeholder entry on every pass, before it looks at the credential's age.
+  - A `history-lost` line fails the step.
+  - `pass-failed` lines are expected while OpenBao is sealed
+    ([After the start](#after-the-start), step 4). One whose `ts` is later than the `ready` file's
+    time means the last pass failed: the step is read again after the next pass.
 
 ## Before the stop
 
@@ -132,21 +160,24 @@ date_or_fail "$(curl -sS --fail https://tspa.facis.cloud/tspa-service/tspa/v1/tr
    - the remaining time of the OpenBao tokens, which no script reads. Each is counted from its last
      renewal that succeeded, not from the stop and not from Helm's `UPDATED` column, which a failed
      upgrade changes too.
-     - The verification token ends 768 h after the verification hook's last renewal. The hook's Job
-       `ztd-verify-openbao` is kept until the next run replaces it
-       (`deployment/helm/ztd-openbao/templates/verify-hook.yaml`): its log holds the renewal, and
-       its start is when it ran.
+     - The verification token ends 768 h after the start of the verification hook's last run, if
+       that run succeeded. The hook's Job `ztd-verify-openbao` is kept until the next run replaces
+       it, and it succeeds only when it renewed the token
+       (`deployment/helm/ztd-openbao/templates/verify-hook.yaml`). Its pod, and so its log, can be
+       gone (read on both zones on 28 December 2026), so the Job itself is read:
 
        ```bash
-       kubectl --context <context> -n ztd-mgmt logs job/ztd-verify-openbao -c verify | grep -F 'ok   verification token renewed' &&
+       [ "$(kubectl --context <context> -n ztd-mgmt get job ztd-verify-openbao -o jsonpath='{.status.succeeded}')" = 1 ] &&
          date_or_fail "$(kubectl --context <context> -n ztd-mgmt get job ztd-verify-openbao -o jsonpath='{.status.startTime}')"
        ```
 
-       Without that line the last run did not renew the token, and the time left is not known.
-     - The wallet's token ends 768 h after the renewal CronJob's last success:
+       Without that success, whether the token was renewed, and so the time left, is not known.
+     - The wallet's token ends 768 h after the start of the renewal CronJob's last Job that
+       succeeded, which the CronJob keeps (`deployment/helm/ocm-wallet/templates/renew-cronjob.yaml`).
+       The CronJob's `lastSuccessfulTime` is that Job's end, not its start:
 
        ```bash
-       date_or_fail "$(kubectl --context zerotrust-b -n ztd-mgmt get cronjob ocm-wallet-renew -o jsonpath='{.status.lastSuccessfulTime}')"
+       date_or_fail "$(kubectl --context zerotrust-b -n ztd-mgmt get jobs -o json | jq -r '[.items[] | select(any(.metadata.ownerReferences[]?; .name == "ocm-wallet-renew") and .status.succeeded == 1) | .status.startTime] | max // empty')"
        ```
 
      - The W-Stack tokens end 768 h after their install. The repository gives no read of that
@@ -155,7 +186,7 @@ date_or_fail "$(curl -sS --fail https://tspa.facis.cloud/tspa-service/tspa/v1/tr
      A token that would end before the stop does, with its margin, is renewed first where it can
      be: the verification token by an upgrade of `ztd-openbao` with the release's own chart and
      values, since the verification hook renews it on every upgrade ([Secrets](../secrets.md)),
-     checked by the hook's log as above. The W-Stack tokens cannot be renewed, so they limit the
+     checked by the hook's Job as above. The W-Stack tokens cannot be renewed, so they limit the
      stop;
    - the end of validity of each zone's attestation material:
 
@@ -206,7 +237,7 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
      [ "$(kubectl get namespace kube-system -o jsonpath='{.metadata.uid}')" = "<kube-system UID>" ] &&
      scripts/secrets/unseal.sh &&
      kubectl -n ztd-mgmt exec ztd-openbao-0 -c openbao -- bao status ||
-     echo "stopped: wrong zone, or OpenBao is still sealed" >&2
+     { echo "stopped: wrong zone, or OpenBao is still sealed" >&2; false; }
    ```
 
    `bao status` shows `Sealed false`.
@@ -215,25 +246,35 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
    a restart ([Kubernetes auth](../secrets.md#kubernetes-auth)). For the verification service a
    refused login fails its start or the one outcome, not its readiness, so a verification service
    that started while OpenBao was sealed is checked by its logs. The OCM wallet reads its token at
-   start, so its pods need no restart unless the token was issued again.
+   start, so its pods need no restart unless the token was issued again. The TRAIN writer logs in
+   to OpenBao and reads its secrets on every pass (`scripts/train-writer/writer.py`): while OpenBao
+   is sealed each pass logs `pass-failed`, and after the unseal the next pass goes through, with no
+   restart.
 5. **TRAIN, on zone B.** The zone manager's readiness checks that it serves the zone, not that the
-   signatures are fresh. Run [the TRAIN renewal](#the-train-renewal) with `<phase>` `after` (its
-   writer log once the writer is ready, below), then check the did-configuration the TSPA issued at
+   signatures are fresh. Run [the TRAIN renewal](#the-train-renewal) with `<phase>` `after`, with
+   its read of the writer once the writer has made a pass, then check the did-configuration the TSPA issued at
    start. It is not recorded before the stop, since the TSPA issues it again at every start:
 
    ```bash
    curl -sS --fail https://tspa.facis.cloud/.well-known/did-configuration.json > <dir>/after/did-configuration.json &&
-     date_or_fail "$(jq -r '[.. | objects | .issuanceDate? | strings] | min // empty' <dir>/after/did-configuration.json)" &&
-     date_or_fail "$(jq -r '[.. | objects | .expirationDate? | strings] | min // empty' <dir>/after/did-configuration.json)"
+     issued=$(date_or_fail "$(jq -r '[.. | objects | .issuanceDate? | strings] | min // empty' <dir>/after/did-configuration.json)") &&
+     date_or_fail "$(jq -r '[.. | objects | .expirationDate? | strings] | min // empty' <dir>/after/did-configuration.json)" &&
+     tspa_started=$(container_started zerotrust-b ztd-train tspa-service) &&
+     not_before "$issued" "$tspa_started"
    ```
 
-   The issuance is later than the start, and the expiry 30 days after it. An issuance from before
-   the stop means the TSPA did not issue it again.
+   The issuance is not before the start of the TSPA's container, and the expiry is 30 days after
+   it. An issuance from before that start means the TSPA did not issue it again.
 
-   The TRAIN writer is ready only after a pass that held its Lease
-   (`deployment/helm/train-writer/templates/deployment.yaml`, `scripts/train-writer/README.md`). A
-   writer that exits with status 3 has lost its history, because more than 200 commits were merged
-   while it was stopped or the branch was force-pushed. It needs the operator recovery in
+   The TRAIN writer's readiness is its `ready` file, which a pass that held its Lease writes
+   (`deployment/helm/train-writer/templates/deployment.yaml`, `scripts/train-writer/README.md`); a
+   file left by an earlier pass makes it ready too, which is why the renewal reads the file's time.
+   A writer that exits with status 3 (`history-lost`) cannot follow its history: its checkpoint is
+   more than 200 first-parent commits back, or no longer on the first-parent history, for example
+   after a force push or after the branch was fast-forwarded to one that had merged the candidate
+   (`scripts/train-writer/writer.py`). Such a writer never writes its `ready` file again, so the
+   renewal's read stops before the log; its `history-lost` line is in the log of the container
+   before the restart (`kubectl logs --previous`). It needs the operator recovery in
    `scripts/train-writer/README.md`.
 6. **The TRAIN reads**, zone B first, then zone A, as before the stop:
 
