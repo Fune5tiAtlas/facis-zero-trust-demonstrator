@@ -978,9 +978,16 @@ step "The feed bridge in the mesh: the UI reads it, nobody else does"
 logs guard >> "$out/guard-events.jsonl"
 kubectl -n "$ns" logs deploy/ztd-policy-evaluator -c policy-evaluator >> "$out/policy-events.jsonl" 2>/dev/null || true
 feed_bridge_up
-# The producers' lines, posted by the one identity the chart admits to /ingest.
-cat "$out/guard-events.jsonl" "$out/policy-events.jsonl" | kubectl -n "$ns" exec -i operator -c curl -- \
-  curl -sS -m 30 -X POST -H 'Content-Type: application/x-ndjson' --data-binary @- "$bridge/ingest" > "$out/feed-ingest.json" 2>&1 || true
+# The producers' lines, posted by the one identity the chart admits to /ingest. The operator's
+# sidecar can learn of the new bridge a moment after its rollout ("no healthy upstream"): the post is
+# repeated until the bridge answers it, as in participant.sh.
+# shellcheck disable=SC2329 # run by wait_until
+ingest() {
+  cat "$out/guard-events.jsonl" "$out/policy-events.jsonl" | kubectl -n "$ns" exec -i operator -c curl -- \
+    curl -sS -m 30 -X POST -H 'Content-Type: application/x-ndjson' --data-binary @- "$bridge/ingest" > "$out/feed-ingest.json" 2>&1 || true
+  jq -e '.accepted' "$out/feed-ingest.json" >/dev/null 2>&1
+}
+wait_until 60 ingest || true
 if [ "$(jq -r '.accepted // 0' "$out/feed-ingest.json" 2>/dev/null)" -gt 0 ]; then pass "ingest by the producer identity: $(cat "$out/feed-ingest.json")"; else fail "ingest: $(head -c 200 "$out/feed-ingest.json")"; fi
 found=0
 for run in $(jq -r .run_id "$out/guard-events.jsonl" "$out/policy-events.jsonl" 2>/dev/null | sort -u); do
