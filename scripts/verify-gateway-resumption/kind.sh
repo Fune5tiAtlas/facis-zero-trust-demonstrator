@@ -23,8 +23,10 @@
 #
 # --allow-resumption removes the two settings from the rendered listeners before they are applied (the
 # chart as it was before them): the checks no-ticket and second-full of each entry must then fail, and
-# nothing else, which shows the proof sees a resumption when there is one; run.txt then ends with
-# CONTROL: as expected, or CONTROL: NOT as expected and the checks that failed.
+# nothing else, which shows the proof sees a resumption when there is one; run.txt then carries
+# CONTROL: as expected, or CONTROL: NOT as expected and the checks that failed, just before its VERDICT
+# line: an expected control ends with VERDICT: FAIL (4 check(s) failed, with --allow-resumption)
+# and exits 4.
 #
 #   scripts/verify-gateway-resumption/kind.sh [--out DIR] [--envoy-image REF@sha256:...] [--allow-resumption]
 #       --out: default .dev/gateway-resumption (git-ignored); a relative DIR is taken from where the

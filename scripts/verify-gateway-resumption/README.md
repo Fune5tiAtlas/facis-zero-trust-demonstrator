@@ -48,8 +48,9 @@ connection checks that no older version, with its session-id resumption, is acce
 `--allow-resumption` removes the two settings from the rendered listeners before they are applied (the
 chart as it was before them): `no-ticket` and `second-full` of each entry must then fail, and nothing else.
 That shows the check sees a resumption when there is one: the same client, offering the saved session,
-then resumes it. `run.txt` then ends with `CONTROL: as expected`, or with `CONTROL: NOT as expected` and
-the checks that failed.
+then resumes it. `run.txt` then carries `CONTROL: as expected`, or `CONTROL: NOT as expected` and the
+checks that failed, just before its `VERDICT` line. An expected control ends with
+`VERDICT: FAIL (4 check(s) failed, with --allow-resumption)`, and its exit status is 4.
 
 It writes, into `--out DIR` (default `.dev/gateway-resumption`, git-ignored; a relative `DIR` is taken
 from where the script is run, and only the files named here are replaced in it), `run.txt` (the commit,
