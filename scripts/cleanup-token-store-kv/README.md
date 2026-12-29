@@ -22,12 +22,15 @@ Exactly what the store's own sweep deletes, by the same rule:
   until it commits, in a read-only READ COMMITTED transaction (explicit: under a REPEATABLE READ
   default the snapshot would predate the wait), checks in a later statement that the row is still
   as both looks found it and deletes while the lock is held. An activation that commits meanwhile
-  keeps its value.
+  keeps its value. If the database session ends before the check has answered, no answer is taken
+  from it: the script deletes nothing more, prints the counts so far and exits non-zero.
 
 No timestamp is compared: not the rows' `updated_at`, not OpenBao's `created_time`, not this
 machine's clock against either, so clock skew between the operator's machine, the database and
 OpenBao changes nothing. Deletion is of the metadata path, so every version and the metadata go.
 The rows stay: they are history. Anything under the prefix that is not a token id is left alone.
+The script writes nothing to `audit_event`. The store's own sweep records `upstream.orphan_deleted`
+only for a value without a row; for a retired or failed token the row itself keeps the history.
 
 It never reads a `data/` path, so no token value is read, and it prints counts only, never an id or
 a value. The OpenBao token is read from a file per request and passed to curl in a header file,

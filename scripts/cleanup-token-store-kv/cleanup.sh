@@ -116,21 +116,37 @@ printf ',"second_look":{%s},"unused_in_both":%s' "$(cat "$work/counts")" "$(wc -
 mkfifo "$work/to-psql" "$work/from-psql"
 $psql_cmd -qAt < "$work/to-psql" > "$work/from-psql" 2>/dev/null &
 exec 3> "$work/to-psql" 4< "$work/from-psql"
-q() { printf '%s\n\\echo __end\n' "$1" >&3; local l out=''; while IFS= read -r l <&4; do [ "$l" = __end ] && break; out=$l; done; printf '%s' "$out"; }
-deleted=0 kept=0 failed=0
+# A write to a session that has gone fails instead of killing the script, so the counts still print.
+trap '' PIPE
+# q SQL: the statement's last output line, and success only once psql echoed the end marker. A
+# session that ends before it (psql gone, connection lost) fails q, so no answer is taken from a
+# session that may no longer hold the lock. The write is in a subshell: bash 3.2 (macOS) keeps a
+# failed write's buffer and would flush it to stdout later.
+q() {
+  (printf '%s\n\\echo __end\n' "$1" >&3) 2>/dev/null || return 1
+  local l out=''
+  while IFS= read -r l <&4; do
+    [ "$l" = __end ] && { printf '%s' "$out"; return 0; }
+    out=$l
+  done
+  return 1
+}
+lost() { failed=$((failed + 1)) lost=1; }
+deleted=0 kept=0 failed=0 lost=0
 while read -r id class; do
   [[ "$id" =~ $uuid ]] || continue
-  now=$(q "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; SET LOCAL lock_timeout = '30s'; SELECT pg_advisory_xact_lock(hashtextextended('$id'::text, 0)); SELECT coalesce((SELECT CASE WHEN state IN ('active', 'renewing') THEN 'live' ELSE 'dead' END FROM upstream_token WHERE token_id = '$id'), 'none');")
+  now=$(q "BEGIN ISOLATION LEVEL READ COMMITTED READ ONLY; SET LOCAL lock_timeout = '30s'; SELECT pg_advisory_xact_lock(hashtextextended('$id'::text, 0)); SELECT coalesce((SELECT CASE WHEN state IN ('active', 'renewing') THEN 'live' ELSE 'dead' END FROM upstream_token WHERE token_id = '$id'), 'none');") || { lost; break; }
   if [ "$now" != "$class" ]; then
-    q "ROLLBACK;" >/dev/null
+    q "ROLLBACK;" >/dev/null || { lost; break; }
     case "$now" in live|dead|none) kept=$((kept + 1)) ;; *) failed=$((failed + 1)) ;; esac
     continue
   fi
   call DELETE "$meta/$id" >/dev/null
   case "$(cat "$work/status")" in 204|200) deleted=$((deleted + 1)) ;; *) failed=$((failed + 1)) ;; esac
-  q "COMMIT;" >/dev/null
+  q "COMMIT;" >/dev/null || { lost; break; }
 done < "$work/candidates"
 exec 3>&- 4<&-
 wait
 printf ',"deleted":%s,"kept_changed_at_recheck":%s,"failed":%s}\n' "$deleted" "$kept" "$failed"
+[ "$lost" = 0 ] || echo "the database session ended before its answer: stopped, nothing more deleted" >&2
 [ "$failed" = 0 ]
