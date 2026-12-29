@@ -73,6 +73,7 @@ clear the Lease's holder.
 | `202` | | Baseline accepted, the change is running |
 | `200` | | Status; or a restore with nothing recorded and nothing left of a tamper, with what it read |
 | `400` | `HOOK-REQUEST-INVALID` | Malformed call, a gateway outside the list, a measurement in the published set |
+| `400` | | A body ORCE cannot read (for example in a charset it cannot decode): refused before the hook, in the same shape as `413` (`errors.fields.command` `could not be read`) |
 | `401` | `HOOK-UNAUTHENTICATED` | No valid access token of the viewer |
 | `403` | `UI-NOT-AUTHORISED` | The viewer does not hold `ztd-operator` |
 | `409` | `TAMPER-BASELINE-NOT-SINGLE` | No published value, or more than one (a rollout) |
