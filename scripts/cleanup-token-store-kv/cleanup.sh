@@ -5,7 +5,8 @@
 # looks, --wait apart by this script's own timer, both found it unused in the same way (both
 # without a row, or both with its row retired or failed), and a final check under the token's
 # advisory lock (the one activation holds) still finds it so; the deletion is of all versions and
-# the metadata, made while that lock is held. No timestamp from the database,
+# the metadata, made while that lock is held. OpenBao's DELETE is not tied to the lock, so the run
+# needs the store's acquisitions and renewals stopped. No timestamp from the database,
 # OpenBao or this machine is compared with another. See README.md.
 set -euo pipefail
 export LC_ALL=C
@@ -18,7 +19,8 @@ usage: cleanup.sh --openbao-url URL --token-file FILE --kv-prefix PREFIX --psql 
   --token-file FILE   a file holding an OpenBao token with list, read and delete on
                       <mount>/metadata/<prefix>/*; read per request, never printed
   --kv-prefix PREFIX  the store's kv_prefix (acquisition.json), e.g. ztd/m3/zone-b/upstream
-  --psql "COMMAND"    a psql command line reading SQL on stdin, connected to the store's database
+  --psql "COMMAND"    a psql command line reading SQL on stdin, connected to the store's database;
+                      the script adds -X, so no psqlrc is read
   --mount NAME        the KV v2 mount (default secret)
   --wait SECONDS      with --apply, the time between the two looks (default 600, the store's
                       orphan age; less is refused)
@@ -54,11 +56,13 @@ meta="$bao/v1/$mount/metadata/$prefix"
 uuid='^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 # call METHOD URL: the answer's body on stdout, its status in $work/status. The token goes to curl
-# in a header file, never on a command line.
+# in a header file, never on a command line. A request is bounded to 30 s; one that times out has
+# status 000, and a DELETE so ended counts as failed and is not repeated: whether the value went is
+# not known, and a later run checks it again.
 call() {
   printf 'X-Vault-Token: %s\n' "$(tr -d '\r\n' < "$token_file")" > "$work/hdr"
   rm -f "$work/body"
-  curl -sS -o "$work/body" -w '%{http_code}' -H @"$work/hdr" -X "$1" "$2" > "$work/status" 2>/dev/null || echo 000 > "$work/status"
+  curl -sS --max-time 30 -o "$work/body" -w '%{http_code}' -H @"$work/hdr" -X "$1" "$2" > "$work/status" 2>/dev/null || echo 000 > "$work/status"
   rm -f "$work/hdr"
   cat "$work/body" 2>/dev/null || true
 }
@@ -82,7 +86,7 @@ look() {
     after=$next
   done
   grep -E "$uuid" "$work/keys" | sort -u > "$work/ids" || true
-  $psql_cmd -qAtF ' ' -v ON_ERROR_STOP=1 > "$work/rows" <<SQL
+  $psql_cmd -X -qAtF ' ' -v ON_ERROR_STOP=1 > "$work/rows" <<SQL
 BEGIN READ ONLY;
 SELECT token_id, CASE WHEN state IN ('active', 'renewing') THEN 'live' ELSE 'dead' END
   FROM upstream_token WHERE token_ref LIKE '${prefix}/%';
@@ -114,7 +118,8 @@ printf ',"second_look":{%s},"unused_in_both":%s' "$(cat "$work/counts")" "$(wc -
 # held, then end the transaction. An activation of that token_id waits on the lock and cannot
 # commit in between.
 mkfifo "$work/to-psql" "$work/from-psql"
-$psql_cmd -qAt < "$work/to-psql" > "$work/from-psql" 2>/dev/null &
+# -X: no psqlrc, whose ON_ERROR_ROLLBACK=on would let the check answer after a failed lock wait.
+$psql_cmd -X -qAt < "$work/to-psql" > "$work/from-psql" 2>/dev/null &
 exec 3> "$work/to-psql" 4< "$work/from-psql"
 # A write to a session that has gone fails instead of killing the script, so the counts still print.
 trap '' PIPE
