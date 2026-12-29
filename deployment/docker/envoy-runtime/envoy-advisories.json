@@ -1,44 +1,20 @@
 {
   "about": "The Envoy binary in this image, read against the security advisories that envoyproxy/envoy publishes on GitHub. The image scan does not see this binary, which belongs to no package, so this file is its assessment: every published advisory whose fix this version does not carry, with a conclusion. Statuses and justifications use the OpenVEX names. Renew it when the base image changes or a new advisory is published.",
   "assessed": "2026-12-29",
-  "base": "docker.io/envoyproxy/envoy@sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394",
+  "base": "docker.io/envoyproxy/envoy@sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed",
   "envoy": {
-    "version": "1.36.10",
-    "revision": "053a8989382dd91542ecf0cef8f379b9cb761cdd",
+    "version": "1.39.6",
+    "revision": "aacd0340210b536e99ec44ebe59ab9d16b259552",
     "readFrom": "envoy --version in the image built from this directory",
     "sameBinaryAs": "ENVOY_IMAGE in scripts/tools/pins.env: this image is built on it by digest, so the two carry the same Envoy binary; the connector-gateway, feed-bridge and guard charts run ENVOY_IMAGE by default, through the project's mirror"
   },
-  "line": "1.36: out of support since 2026-10-14 (RELEASES.md of envoyproxy/envoy); its last release is 1.36.13",
+  "line": "1.39: supported until 2027-07-14 (RELEASES.md of envoyproxy/envoy); 1.39.6 is its latest release",
   "advisories": {
     "source": "https://github.com/envoyproxy/envoy/security/advisories",
     "published": 137,
     "newestPublished": "2026-12-23"
   },
   "notCarried": [
-    {
-      "id": "GHSA-8vc2-jrm4-835w",
-      "severity": "high",
-      "fixedIn": "1.36.12",
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "impact": "An unauthenticated crash in the OAuth2 HTTP filter (envoy.filters.http.oauth2). No Envoy configuration of this project uses that filter: it is named nowhere in deployment/, scripts/ or flows/, where the HTTP filters configured are the router and ext_authz, and ext_proc in one proof (scripts/verify-policy-hook)."
-    },
-    {
-      "id": "GHSA-47vj-9r25-wv5j",
-      "severity": "medium",
-      "fixedIn": "1.36.12",
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "impact": "A crash in the api_key_auth HTTP filter (envoy.filters.http.api_key_auth). No Envoy configuration of this project uses that filter: it is named nowhere in deployment/, scripts/ or flows/, where the HTTP filters configured are the router and ext_authz, and ext_proc in one proof (scripts/verify-policy-hook)."
-    },
-    {
-      "id": "GHSA-3wvj-j6qm-62mr",
-      "severity": "critical",
-      "fixedIn": "1.36.12",
-      "status": "not_affected",
-      "justification": "vulnerable_code_not_in_execute_path",
-      "impact": "An out-of-bounds write in the Brotli decompressor. No configuration of this project sets up a decompressor or Brotli. The advisory's text names 1.36.11 as vulnerable while its range starts at 1.18.0; whether 1.36.10 carries the flaw was not settled, as the decompressor is not configured either way."
-    },
     {
       "id": "GHSA-474h-mmf7-3cp7",
       "severity": "medium",

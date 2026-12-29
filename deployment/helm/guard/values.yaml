@@ -2,8 +2,8 @@
 images:
   guard: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/guard, digest: ""}
   policy: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/policy-evaluator, digest: ""}
-  # Mirror the pinned Envoy v1.36.10 image without changing its manifest digest.
-  envoy: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394"}
+  # Mirror the pinned Envoy v1.39.6 image without changing its manifest digest.
+  envoy: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed"}
 # The zone letter: the IF-01 v2 decision events carry source guard-<zone> and policy-<zone>.
 zone: b
 trustDomain: zone-b.trust.invalid
