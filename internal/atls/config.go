@@ -76,17 +76,16 @@ type Config struct {
 	// otherwise.
 	ExpectedPeerIdentity string
 
-	// HandshakeTimeout bounds the whole handshake, attestation and PeerVerifier included. Zero
-	// means DefaultHandshakeTimeout. Dial also honours the context deadline, whichever is sooner.
-	// The attestation component sets its own 10 s read and write deadline on the exchange at the
-	// listener and, in the mutual mode, at the dialer; a dialer of a one-sided mode meets the same
-	// deadline at the server it talks to. A value above 10 s does not lengthen the exchange. A
-	// PeerVerifier, which runs inside it, fails the handshake when it takes longer than that, except
-	// on the dialer of a one-sided mode whose HandshakeTimeout is above 10 s: each end sends its
-	// success: true before it reads the other's, so after the server has given up at its deadline
-	// the dialer can still read the success: true the server sent first. Dial then returns a
-	// connection the server has already closed, unless the server's TCP reset arrives before the
-	// dialer has finished writing its message: then it refuses with ErrNotAttested.
+	// HandshakeTimeout bounds the whole handshake, attestation and PeerVerifier included. Zero means
+	// DefaultHandshakeTimeout. Dial also honours the context deadline, whichever is sooner. The
+	// attestation component sets its own 10 s read and write deadline on the exchange at the listener
+	// and, in the mutual mode, at the dialer; a dialer of a one-sided mode meets the same deadline at
+	// the server it talks to. A value above 10 s does not lengthen the exchange. A PeerVerifier that
+	// takes longer than 10 s fails the handshake on a listener and in the mutual mode, whatever
+	// HandshakeTimeout says. On a dialer in ModeServer with a HandshakeTimeout above 10 s, Dial may
+	// fail, or may return a connection the server has already closed. A successful Dial there means
+	// the server's identity and attestation were verified, not that the server accepted the session:
+	// only an answer from the application shows that.
 	HandshakeTimeout time.Duration
 
 	// ChannelLifetime bounds PeerAttestation.ValidUntil. Zero means DefaultChannelLifetime.

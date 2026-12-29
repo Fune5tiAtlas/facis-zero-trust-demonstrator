@@ -490,42 +490,46 @@ func TestOneSidedVerifierTimeoutLeavesSocket(t *testing.T) {
 	logClose(t, "dialer, ModeServer, verifier past the deadline", "after a forced collection", closedByCollection(t, cl))
 }
 
-// A PeerVerifier of a one-sided dialer that takes longer than the attestation component's fixed
-// 10 s exchange deadline, under a larger HandshakeTimeout, does not always fail the handshake.
-// The server has nothing to verify in ModeServer: it sends its handshake-complete message with
-// success: true at once and gives up when its 10 s deadline passes, closing its end. When the
-// verifier returns, the dialer sends its own message and then reads the server's success: true,
-// which was already there. Dial then returns a connection the server has already closed, unless the
-// server's TCP reset arrives before the dialer has finished writing its message: then it refuses
-// with ErrNotAttested. The relay here forwards everything the server sends, its TLS close_notify
-// included, and withholds only the FIN and the reset, so the reset never reaches the dialer.
+// A PeerVerifier of a dialer in ModeServer that takes longer than the attestation component's
+// fixed 10 s exchange deadline, under a HandshakeTimeout above 10 s, does not always fail the
+// handshake: Dial may fail, or may return a connection the server has already closed. The server
+// has nothing to verify in ModeServer: it sends its handshake-complete message with success: true
+// at once and gives up when its 10 s deadline passes. Here the verifier returns only after the
+// server has given up, and a relay that forwards everything the server sends, its TLS close_notify
+// included, and withholds only the FIN and the reset makes Dial return the closed connection. A
+// successful Dial there shows that the server was verified, not that it accepted the session.
 func TestOneSidedSlowVerifierGetsClosedChannel(t *testing.T) {
 	if testing.Short() {
-		t.Skip("waits 11 s")
+		t.Skip("waits 10 s")
 	}
 	f := newFixture(t)
 	sc := withMode(f.b.Config(t, f.a), atls.ModeServer)
 	sc.HandshakeTimeout = 30 * time.Second
 	ln := listen(t, sc)
 	acc := acceptOne(ln, 30*time.Second)
+	var srv accepted
+	gaveUp := make(chan struct{})
+	go func() { srv = <-acc; close(gaveUp) }()
 	addr, client := relayToServer(t, ln.Addr().String())
 	cc := withMode(f.a.Config(t, f.b), atls.ModeServer)
 	cc.HandshakeTimeout = 30 * time.Second
 	cc.PeerVerifier = atls.PeerVerifierFunc(func(context.Context, atls.PeerAttestation) error {
-		time.Sleep(11 * time.Second) // past the component's 10 s, within HandshakeTimeout
+		select { // past the component's 10 s, within HandshakeTimeout
+		case <-gaveUp:
+		case <-time.After(20 * time.Second):
+		}
 		return nil
 	})
 
 	conn, err := atls.Dial(context.Background(), addr, cc)
 	if err != nil {
-		t.Fatalf("Dial refused the channel (%v): a one-sided dialer whose verifier outlives the component's 10 s now fails; update the documentation of HandshakeTimeout", err)
+		t.Fatalf("Dial refused the channel (%v): a dialer in ModeServer whose verifier outlives the component's 10 s now fails; update the documentation of HandshakeTimeout", err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	var srv accepted
 	select {
-	case srv = <-acc:
-	case <-time.After(time.Second):
-		t.Fatal("the server had not given up when Dial returned")
+	case <-gaveUp:
+	default:
+		t.Fatal("the verifier returned before the server gave up")
 	}
 	if srv.conn != nil {
 		_ = srv.conn.Close()

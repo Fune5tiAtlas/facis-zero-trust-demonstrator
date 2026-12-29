@@ -673,17 +673,12 @@ sw-driver evidence is signed with a bare key and has no certificate.
   socket is left to a garbage collection, as after any failed attestation on that path (N8). The
   slot stays taken until the verifier returns. CMC's listener gives the exchange a fixed 10 s read
   and write deadline from its start, on the listener, on the mutual dialer, and for a one-sided
-  dialer on the server it talks to. A `PeerVerifier` that takes longer fails the handshake whatever
-  `HandshakeTimeout` says, except on the dialer of a one-sided mode with a `HandshakeTimeout` above
-  10 s. There the 10 s count only at the server, and each end sends its `success: true` before it
-  reads the other's: the server gives up at its deadline and closes, and the dialer, once its verifier
-  returns, can still read the `success: true` the server had already sent. `Dial` then returns a
-  connection the server has already closed, even when the server's close has already reached the
-  dialer, because a write after that close still succeeds until the server's reset comes back
-  (`TestOneSidedSlowVerifierGetsClosedChannel`, through a relay that sends no reset). The first read on
-  that connection reports the end of the stream. Only when the reset arrives before the dialer has
-  finished writing its message, as on a loopback connection, does the write fail and `Dial` refuse
-  with `ErrNotAttested`.
+  dialer on the server it talks to. A `PeerVerifier` that takes longer than 10 s fails the handshake
+  on a listener and in the mutual mode, whatever `HandshakeTimeout` says. On a dialer in
+  `ModeServer` with a `HandshakeTimeout` above 10 s, `Dial` may fail, or may return a connection the
+  server has already closed. A successful `Dial` there means the server's identity and attestation
+  were verified, not that the server accepted the session: only an answer from the application shows
+  that.
 - A listener takes a handshake slot before it accepts a TCP connection. While every slot is busy it
   stops accepting, and further connections wait in the operating system's backlog: the process
   holds no goroutine, descriptor or timer for them, so the cap bounds what incoming connections
