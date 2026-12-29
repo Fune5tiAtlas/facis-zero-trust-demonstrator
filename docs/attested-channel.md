@@ -677,10 +677,13 @@ sw-driver evidence is signed with a bare key and has no certificate.
   `HandshakeTimeout` says, except on the dialer of a one-sided mode with a `HandshakeTimeout` above
   10 s. There the 10 s count only at the server, and each end sends its `success: true` before it
   reads the other's: the server gives up at its deadline and closes, and the dialer, once its verifier
-  returns, can still read the `success: true` the server had already sent. If the server's close has
-  not reached the dialer when it sends its own message, `Dial` returns a connection the server has
-  already closed (`TestOneSidedSlowVerifierGetsClosedChannel`, through a relay that holds the close
-  back); if it has, the dialer's write fails and `Dial` refuses with `ErrNotAttested`.
+  returns, can still read the `success: true` the server had already sent. `Dial` then returns a
+  connection the server has already closed, even when the server's close has already reached the
+  dialer, because a write after that close still succeeds until the server's reset comes back
+  (`TestOneSidedSlowVerifierGetsClosedChannel`, through a relay that sends no reset). The first read on
+  that connection reports the end of the stream. Only when the reset arrives before the dialer has
+  finished writing its message, as on a loopback connection, does the write fail and `Dial` refuse
+  with `ErrNotAttested`.
 - A listener takes a handshake slot before it accepts a TCP connection. While every slot is busy it
   stops accepting, and further connections wait in the operating system's backlog: the process
   holds no goroutine, descriptor or timer for them, so the cap bounds what incoming connections
