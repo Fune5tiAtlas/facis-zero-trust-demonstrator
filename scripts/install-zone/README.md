@@ -604,7 +604,8 @@ done
 ```
 
 The participant clusters of zone A and zone B (contexts `zerotrust-a`, `zerotrust-b`) have their
-zone files, `deployment/helm/ztd/zones/zone-a.yaml` and `zone-b.yaml`, on interim trust domains.
+zone files, `deployment/helm/ztd/zones/zone-a.yaml` and `zone-b.yaml`: zone A's on its final trust
+domain, `zone-a.trust.facis.cloud`, and zone B's on an interim one.
 The installer has no guard of its own; the proof `scripts/verify-mesh-identity/verify.sh` installs
 there only behind its participant-cluster opt-in (`ZTD_CONFIRM_CLUSTER`), and leaves the zone
 installed only behind its keep opt-in (`ZTD_KEEP_ZONE`) when every check passed; an interrupted or

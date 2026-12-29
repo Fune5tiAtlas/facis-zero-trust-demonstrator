@@ -10,8 +10,9 @@ The two clusters were provided on 9 October 2026 and the facts on this page were
 to 1.19.6 and to a VXLAN overlay on 21 October. Steps 1 to 4 have been run on both: the proof on
 every node has been run on the local kind cluster with the default kind zone file and on zone A and
 zone B with their zone files and the keep opt-in, the release `ztd-openbao` included, and every check
-passed; both zones are left installed on their interim trust domains (see
-[What has been run](#what-has-been-run)).
+passed; the runs on zone A and zone B, of 26 October 2026, left both zones installed on their interim
+trust domains, and zone A was re-installed on its final name, `zone-a.trust.facis.cloud`, on
+2 December 2026 (see [What has been run](#what-has-been-run)).
 Steps 5 to 7 have not been run.
 
 ## Before you start
@@ -349,8 +350,10 @@ server and controller-manager ready, one agent and one CSI driver pod ready per 
 agent per node, and the trust domain in use. A run that stops before its clean slate (a failed
 routing check, or an error or interrupt among the preconditions) uninstalls and installs nothing:
 the cluster is left as found, a zone it already runs included. Past the clean slate, a failed check
-or an interrupted run tears the zone down whatever the opt-in; without it the run always does. A kept zone runs on its **interim trust
-domain** until the re-install with the final name; it is not acceptance evidence until then. A
+or an interrupted run tears the zone down whatever the opt-in; without it the run always does. A
+zone kept on its **interim trust domain** is not acceptance evidence until the re-install with the
+final name. The runs of 26 October 2026 kept both zones on their interim names; zone A was
+re-installed with its final name on 2 December 2026. A
 re-run of the proof on a kept zone starts from its clean slate, which uninstalls the zone first
 (and so regenerates the SPIRE root CA and every SVID).
 
@@ -368,9 +371,11 @@ that asked for it. What a run shows, section by section, is in
 
 ### What has been run
 
-Both zones are **left installed** on their interim trust domains by the runs of the proof on every
-node below. The provider's Cilium routes in tunnel mode (VXLAN), read off both clusters on 25 October
-2026 and again by the routing check of those runs.
+The runs of the proof on every node on zone A and zone B below, of 26 October 2026, **left** both
+zones **installed** on their interim trust domains. Zone A was re-installed on its final name,
+`zone-a.trust.facis.cloud`, on 2 December 2026 (a new SPIRE CA, new SVIDs). The provider's Cilium
+routes in tunnel mode (VXLAN), read off both clusters on 25 October 2026 and again by the routing
+check of those runs.
 
 The proof on every node, with none of its own pods pinned, has been run on the local kind cluster (two workers, a
 fresh cluster from `scripts/dev/kind-cilium-up.sh`) with the default kind zone file
