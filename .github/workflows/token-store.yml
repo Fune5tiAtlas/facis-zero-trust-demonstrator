@@ -120,7 +120,7 @@ jobs:
       # Run twice, once per access-token form the connector issues.
       # A skipped test means a missing dependency, so it fails the job. The OpenBao Kubernetes-auth
       # test needs a cluster's service-account tokens and runs in its own kind proof
-      # (scripts/verify-openbao-kubernetes-auth), so it is left out here. Left out for the same reason:
+      # (scripts/verify-openbao-kubernetes-auth, the workflow openbao-kubernetes-auth.yml), so it is left out here. Left out for the same reason:
       # the in-process CMC tests, which skip themselves under the race detector (the library races on
       # its process-global drivers; the handshake is covered over gRPC), the live API dock, which needs
       # a provider token, and the guarded gRPC call through Envoy, which policy-hook.yml runs.

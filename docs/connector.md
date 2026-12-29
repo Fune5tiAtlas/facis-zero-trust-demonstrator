@@ -190,7 +190,8 @@ from a Secret of the release namespace, and the key-value store token and the co
 secrets (the two HMAC secrets and the registrar's client secret) are the four keys of one
 credentials Secret, mounted as files. The zone (`zone`, `a` or `b`) names the source of the
 security-state events. The transit key that signs the access tokens is created before the install,
-`ecdsa-p256` and not exportable, and the key-value store token's policy allows reading
+`ecdsa-p256` and not exportable (on a zone by the `ztd-openbao` bootstrap, from the zone file's
+`openbaoKubernetesAuth.signingKeys`), and the key-value store token's policy allows reading
 `transit/keys/<key>` and updating `transit/sign/<key>`.
 
 Readiness is green only while all four checks answer `ok`
