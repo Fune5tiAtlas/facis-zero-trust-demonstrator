@@ -161,7 +161,8 @@ Linux figure, and is what the target-cluster run of the guard is measured agains
   can be built on a core that is already tested against the contract fixtures and both filters.
 - Positive: the failure behaviour is a bootstrap setting with a reason code for the caller, so a
   policy outage is a refusal that the UI can name.
-- Negative: the proofs pin Envoy v1.36.10, whose upstream line leaves support on 2026-10-14. A
+- Negative: the proofs pin Envoy, now v1.39.6, whose upstream line is supported until 2027-07-14
+  (the pin was v1.36.10 until 2026-12-29; that line left support on 2026-10-14). A
   bump is a change of the pin in `scripts/tools/pins.env` re-verified by the same proofs; what
   matters more is the Envoy the mesh ships, against which the hook is verified again when it is
   attached (the mesh-mode record names the Istio release).

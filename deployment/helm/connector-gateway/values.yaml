@@ -3,7 +3,7 @@
 # `ingress` (the zone's entry: TLS from outside -> one in-zone upstream). Exactly one is enabled.
 name: ztd-connector-gateway
 # Pinned Envoy, by digest only (the mirror of scripts/tools/pins.env ENVOY_IMAGE, as the guard chart).
-image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394"}
+image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed"}
 # The zone's SPIFFE trust domain: the callers' principals (egress role).
 trustDomain: ""
 nodeSelector: {}

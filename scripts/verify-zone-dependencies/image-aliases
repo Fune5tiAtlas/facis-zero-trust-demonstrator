@@ -2,6 +2,7 @@
 # HEAD: the name the chart's values.yaml gives, then the name accepted in its place. Only these: any
 # other image the release's values put where the chart names one fails 2a.
 # The guard, connector-gateway, feed-bridge and tenant charts name Envoy's image (envoy: the project's
-# v1.36.10 mirror, or the upstream image); the zones run the release's envoy-runtime image, Envoy
-# v1.36.10 with the distribution's security updates (deployment/docker/envoy-runtime).
+# v1.39.6 mirror, or the upstream image); the zones run the release's envoy-runtime image, Envoy
+# with the distribution's security updates (deployment/docker/envoy-runtime): v1.39.6 from the
+# first release built on that base.
 envoy envoy-runtime

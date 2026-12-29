@@ -21,7 +21,7 @@ resources:
 # exposure: tls-proxy only.
 tlsProxy:
   # Pinned Envoy, by digest only (the mirror of scripts/tools/pins.env ENVOY_IMAGE, as the guard chart).
-  image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:3a76238cdf52c7a3e33951f44c02d694108e6481feffe6663bf9319f55ec1394"}
+  image: {repository: ghcr.io/eclipse-xfsc/facis-zero-trust-demonstrator/envoy, digest: "sha256:1fde8efee875e4e4f6a39a90fe49d9338e1caacce5762034ef9fb4bbb9ad6aed"}
   port: 8443
   # The pods admitted to the feed port, each by namespace and pod labels (both required), e.g. the
   # demonstrator's ORCE (release orce of deployment/helm/orce in ztd-orce):
