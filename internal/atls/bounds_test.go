@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -494,9 +495,10 @@ func TestOneSidedVerifierTimeoutLeavesSocket(t *testing.T) {
 // The server has nothing to verify in ModeServer: it sends its handshake-complete message with
 // success: true at once and gives up when its 10 s deadline passes, closing its end. When the
 // verifier returns, the dialer sends its own message and then reads the server's success: true,
-// which was already there. If the server's close has not reached the dialer by then (here a relay
-// holds it back), Dial returns a connection the server has already closed. When the close has
-// reached it, the dialer's write fails and Dial refuses with ErrNotAttested.
+// which was already there. Dial then returns a connection the server has already closed, unless the
+// server's TCP reset arrives before the dialer has finished writing its message: then it refuses
+// with ErrNotAttested. The relay here forwards everything the server sends, its TLS close_notify
+// included, and withholds only the FIN and the reset, so the reset never reaches the dialer.
 func TestOneSidedSlowVerifierGetsClosedChannel(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits 11 s")
@@ -522,25 +524,24 @@ func TestOneSidedSlowVerifierGetsClosedChannel(t *testing.T) {
 	var srv accepted
 	select {
 	case srv = <-acc:
-	default:
-		t.Fatal("Dial returned before the server gave up")
+	case <-time.After(time.Second):
+		t.Fatal("the server had not given up when Dial returned")
 	}
 	if srv.conn != nil {
 		_ = srv.conn.Close()
 		t.Fatal("the server kept a channel")
 	}
 	assertRefusal(t, srv.err, atls.ErrHandshakeTimeout)
-	// The server's end is gone: once the relay lets the client see it, the returned channel ends.
+	// The server's close_notify has already come through the relay: the first read on the returned
+	// channel reports the end of the stream.
 	cl := <-client
 	if cl == nil {
 		t.Fatal("the relay lost the connection")
 	}
-	_ = cl.Close()
+	t.Cleanup(func() { _ = cl.Close() })
 	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := conn.Read(make([]byte, 1)); err == nil {
-		t.Fatal("the returned channel delivered data from a server that had closed")
-	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
-		t.Fatal("the returned channel did not end once the server's close reached it")
+	if n, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("the first read on the returned channel gave %d bytes and %v, want io.EOF", n, err)
 	}
 }
 
