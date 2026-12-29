@@ -415,9 +415,11 @@ The scenario driver hook that deploys and uninstalls a release through the ORCE 
 what the lifecycle acceptance scenarios (TDR-BDD-01..04) drive, and it is the same workflow an
 operator uses.
 
-- **Command:** `POST /lifecycle` on ORCE, HTTP Basic (`httpNodeAuth`), TLS 1.3, management plane
-  only — [OpenAPI definition](lifecycle.openapi.yaml). The answer comes at once: `202` with
-  `data.accepted`, or `400` with `errors.fields` naming each invalid parameter.
+- **Command:** `POST /lifecycle` on ORCE, HTTP Basic (`httpNodeAuth`), TLS 1.3 —
+  [OpenAPI definition](lifecycle.openapi.yaml). The answer comes at once: `202` with
+  `data.accepted`, or `400` with `errors.fields` naming each invalid parameter. Before the flow,
+  ORCE refuses a body larger than 5 MB with `413`, and a compressed body with `415` (ORCE does not
+  accept compressed request bodies), in the same result shape; neither is kept in the context.
 - **Result:** asynchronous, kept in the ORCE flow context under `lifecycle.jobs[requestId]` —
   [JSON Schema](lifecycle-result.schema.json). Read it with the ORCE admin API,
   `GET /context/flow/ztd-lifecycle-tab/lifecycle`, using a read-only bearer token.

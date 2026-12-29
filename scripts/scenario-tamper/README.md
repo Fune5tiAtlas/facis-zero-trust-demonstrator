@@ -82,6 +82,8 @@ clear the Lease's holder.
 | `409` | `TAMPER-ENTRY-CHANGED` | Restore: the entry is neither the tampered value nor the baseline |
 | `409` | `TAMPER-STATE-LOST` | Restore: nothing is recorded, but an entry holds one value that is not its record's, or the Lease names a scenario |
 | `409` | `HOOK-REQUEST-CONFLICT` | The `requestId` was already used |
+| `413` | | The body is larger than 5 MB: ORCE refuses it before the hook, in the lifecycle result shape (`errors.fields.command`, [ORCE flows](../../docs/flows.md)) |
+| `415` | | A `Content-Encoding` other than a single `identity`: ORCE does not accept compressed request bodies, and refuses the request before reading its body; a `POST` in the same shape as `413`, a `GET` as plain text |
 | `502` | `TAMPER-LEASE-FAILED`, `TAMPER-LIST-UNREADABLE`, `TAMPER-PUBLISHER-FAILED` | Nothing was changed |
 | `502` | `TAMPER-NOT-PROVEN`, `TAMPER-RESTORE-NOT-PROVEN` | A write or its read-back was not proven: run the restore |
 | `503` | `HOOK-STEP-UNAVAILABLE`, `HOOK-AUTH-UNAVAILABLE` | The hook or the realm's keys are not configured or not reachable, or the probe could not run (it could not read the caller or the gateway's log): nothing changed |
