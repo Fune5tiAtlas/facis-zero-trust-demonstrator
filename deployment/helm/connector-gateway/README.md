@@ -134,7 +134,11 @@ its match is one exact authority and nothing else (no `invert_match`, no second 
 `ingress.port` behind a Service of `ingress.service.type`, every request routed to the Service
 `ingress.upstream.name` of the namespace, whose own rules must admit this release's identity
 (`<trust domain>/ns/<namespace>/sa/<name>`) and pods. Mutual TLS is off on the entry's port only
-(`<name>-tls`); `<name>-public` admits that port.
+(`<name>-tls`); `<name>-public` admits that port. The entry resumes no TLS session, by ticket or by
+session cache, in every mode: each connection makes the full handshake, and where the entry requires a
+client certificate (the allow list on) it is checked again on each one, so a session cannot outlive a
+change to the client CA or to the allow list's certificate requirement (Envoy advisory
+GHSA-cgpp-6xcr-2533).
 
 **Ingress behind the channel** (`ingress.behindChannel.enabled`, off by default): the zone's public address
 belongs to the attested-channel ingress, which forwards the peer's TLS, unread, to this entry. The Service is
