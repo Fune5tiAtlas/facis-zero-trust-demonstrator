@@ -16,9 +16,9 @@ jobs:
     name: Go tests
     uses: eclipse-xfsc/dev-ops/.github/workflows/go-test.yml@main
     # The shared workflow defaults to Go 1.24 and cannot read go.mod; keep this
-    # in step with the go directive there.
+    # in step with the toolchain directive there.
     with:
-      go-version: '1.27'
+      go-version: '1.27.5'
 
   lint:
     name: Go lint

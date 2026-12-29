@@ -72,18 +72,21 @@ leave the licence gate and the release SBOM with nothing to read.
 
 ### Go version
 
-`go.mod` declares **Go 1.27**. The version is not chosen freely: a module cannot declare a lower Go
-version than its dependencies, and `authelia.com/provider/oauth2` v0.3.2, which the connector's
-OAuth2 provider is built on, requires Go 1.27.
+`go.mod` declares **Go 1.27** (`go 1.27.0`) and names **Go 1.27.5** as its toolchain
+(`toolchain go1.27.5`).
+The `go` line is not chosen freely: a module cannot declare a lower Go version than its
+dependencies, and `authelia.com/provider/oauth2` v0.3.2, which the connector's OAuth2 provider is
+built on, requires Go 1.27. The `toolchain` line is the Go that CI builds and tests this module
+with outside the images, the same release the images' Go builder stage pins, so that both carry the
+standard library's security fixes; the `go` line stays the lowest Go the module accepts.
 
-Nothing in the shared org workflows reads `go.mod`. Each sets up its own fixed Go version, and
-`actions/setup-go` disables automatic toolchain download, so an older Go stops with
-`go.mod requires go >= 1.27` before it does any work. How each job gets its Go version:
+Nothing in the shared org workflows reads `go.mod`. How each job gets its Go version:
 
 | Job | How it gets Go | Consequence |
 |---|---|---|
-| `Go tests` (shared `go-test.yml`) | `go-version` input, default 1.24 | `ci.yml` passes `1.27`; keep it in step with `go.mod` by hand |
-| `Go lint`, BDD suite, `sbom.yml` | `go-version-file: go.mod` | follow `go.mod` by themselves |
+| `Go tests` (shared `go-test.yml`) | `go-version` input, default 1.24 | `ci.yml` passes `1.27.5`; keep it in step with the `toolchain` line by hand |
+| steps on `actions/setup-go` v7.0.0 with `go-version-file: go.mod` (among them `Go lint`, the BDD suite, `sbom.yml`, and `release.yml`'s `candidate` and `Release` jobs, which run on the signing runner) | the `toolchain` line | Go 1.27.5 is installed, and `GOTOOLCHAIN=local` keeps every later `go` command on it |
+| steps on `actions/setup-go` v5.6.0 with `go-version-file: go.mod` (among them `Chart lint and render` and several of the proofs on kind; all on GitHub's hosted runners) | the `go` line only | Go 1.27.0 is installed; every `go` command run inside the repository then switches itself to the `toolchain` line's Go 1.27.5, which the first one fetches from the Go module proxy and checks against the Go checksum database |
 | Licence scan in `eclipse-dash.yml` | none | the Eclipse Dash tool reads `go.sum` and needs no Go toolchain |
 | shared `eclipse-dash-licence-go.yml` | hard-coded 1.21, no input | cannot run on this module — not used |
 | shared `sbom-golang.yml` | hard-coded 1.23.8, no input | cannot run on this module — not used |
@@ -443,10 +446,11 @@ hold no key and stay on hosted runners.
 
 Activation: register the runner with the repository, give it the labels, check it is online
 (Settings → Actions → Runners), then set `SIGNING_RUNNER`. The runner needs Docker with Buildx, Git,
-`curl`, `jq`, `gh`, `openssl` and Python 3, and a runner version that the actions run on: at least
-2.327.1. Go, Helm and Node are installed by the jobs, cosign, Syft and Grype by
-`scripts/tools/install.sh` (linux/amd64). `scripts/supplychain/runner-labels_test.sh` holds the
-check to its refusals.
+`curl`, `jq`, `gh`, `openssl` and Python 3, no `GOTOOLCHAIN` set in its environment (so that
+`actions/setup-go` reads the `toolchain` line, see [Go version](#go-version)), and a runner version
+that the actions run on: at least 2.327.1. Go, Helm and Node are installed by the jobs, cosign, Syft
+and Grype by `scripts/tools/install.sh` (linux/amd64). `scripts/supplychain/runner-labels_test.sh`
+holds the check to its refusals.
 
 Two more checks come before the first credential (`scripts/supplychain/signing-target.sh`):
 

@@ -184,7 +184,8 @@ the pinned Syft and Grype write by default.
 CMC v0.9.15 adds the following modules to `go.mod`, with two exceptions: `google.golang.org/protobuf`
 was already on `main` at v1.36.11, and CMC and `github.com/containerd/containerd/v2` raise it to the
 pseudo-version below; `golang.org/x/sync` was already on `main` (for `github.com/jackc/pgx/v5`) and
-stays at v0.23.0. All of them are free and open-source software.
+CMC does not raise it; `golang.org/x/text` v0.45.0 now raises it to v0.25.0. All of them are free
+and open-source software.
 Like every other third-party component, each is declared in writing with its licence (tender
 clause 9.5), and the client confirms the included FOSS components and their versions (TDR,
 "Open-Source Software"). That confirmation includes the CMC pin, v0.9.15, itself, and the two
@@ -224,7 +225,7 @@ the in-process backend.
 | `go.uber.org/atomic` | v1.11.0 | MIT | no |
 | `go.uber.org/multierr` | v1.11.0 | MIT | no |
 | `golang.org/x/exp` | v0.0.0-20260410095643-746e56fc9e2f | BSD-3-Clause | yes |
-| `golang.org/x/sync` | v0.23.0 | BSD-3-Clause | yes |
+| `golang.org/x/sync` | v0.25.0 | BSD-3-Clause | yes |
 | `google.golang.org/protobuf` | v1.36.12-0.20260120151049-f2248ac996af | BSD-3-Clause | yes |
 | `gopkg.in/sourcemap.v1` | v1.0.5 | BSD-2-Clause | no |
 
