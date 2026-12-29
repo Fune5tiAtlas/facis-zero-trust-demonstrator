@@ -31,7 +31,9 @@
 #   scripts/verify-gateway-resumption/kind.sh [--out DIR] [--envoy-image REF@sha256:...] [--allow-resumption]
 #       --out: default .dev/gateway-resumption (git-ignored); a relative DIR is taken from where the
 #       script is run, and only the files below are replaced in it. KEEP=1 keeps the cluster and the
-#       registry.
+#       registry. A cluster named ztd-resumption or a container named ztd-resumption-registry that
+#       already exists stops the run (set-up failure) and is left as it is: on exit the run removes
+#       only what it created.
 #
 # Writes run.txt (the commit, PASS/FAIL lines, the verdict), the client's output of each connection
 # (<entry>-<n>.txt), the rendered TLS settings of each entry (listener-<entry>.txt) and the Envoy
@@ -79,11 +81,17 @@ port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); p
 host_reg=localhost:$port        # the same registry from this machine, for uploads
 work=$(mktemp -d)
 export KUBECONFIG="$work/kubeconfig"
+# Set to 1 right before this run creates the cluster or the registry container, so that on exit the
+# run removes only what it created, a half-made one included, and never one that was there before.
+made_cluster=0 made_registry=0
 # shellcheck disable=SC2329 # run by the EXIT trap
 cleanup() {
-  if [ "${KEEP:-0}" = 1 ]; then echo "kept: cluster $cluster, registry $reg_name, KUBECONFIG=$KUBECONFIG"; return; fi
-  kind delete cluster --name "$cluster" >/dev/null 2>&1 || true
-  docker rm -f "$reg_name" >/dev/null 2>&1 || true
+  if [ "${KEEP:-0}" = 1 ]; then
+    if [ "$made_cluster" = 1 ] || [ "$made_registry" = 1 ]; then echo "kept: cluster $cluster, registry $reg_name, KUBECONFIG=$KUBECONFIG"; fi
+    return
+  fi
+  if [ "$made_cluster" = 1 ]; then kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; fi
+  if [ "$made_registry" = 1 ]; then docker rm -f "$reg_name" >/dev/null 2>&1 || true; fi
   rm -rf "$work"
 }
 trap cleanup EXIT
@@ -95,7 +103,9 @@ step() { echo; echo "== $*"; }
 k() { kubectl --request-timeout=60s "$@"; }
 
 step "Cluster and registry"
-grep -qx "$cluster" <<<"$(kind get clusters 2>/dev/null)" && die "a cluster named $cluster already exists"
+grep -qx "$cluster" <<<"$(kind get clusters 2>/dev/null)" && die "a cluster named $cluster already exists (left as it is)"
+docker container inspect "$reg_name" >/dev/null 2>&1 && die "a container named $reg_name already exists (left as it is)"
+made_cluster=1
 kind create cluster --name "$cluster" --image "$KIND_NODE_IMAGE" --wait 180s --config - >/dev/null <<'EOF' || die "kind create cluster"
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
@@ -104,7 +114,11 @@ containerdConfigPatches:
     [plugins."io.containerd.grpc.v1.cri".registry]
       config_path = "/etc/containerd/certs.d"
 EOF
-docker run -d --name "$reg_name" --network kind -p "127.0.0.1:$port:5000" "$REGISTRY_IMAGE" >/dev/null || die "starting the registry"
+# Created first, then started: a create that fails (another container took the name meanwhile) leaves
+# nothing of this run's, and a registry that fails to start still leaves its container, which is ours.
+docker create --name "$reg_name" --network kind -p "127.0.0.1:$port:5000" "$REGISTRY_IMAGE" >/dev/null || die "creating the registry"
+made_registry=1
+docker start "$reg_name" >/dev/null || die "starting the registry"
 for node in $(kind get nodes --name "$cluster"); do
   docker exec "$node" mkdir -p "/etc/containerd/certs.d/$reg"
   printf '[host."http://%s"]\n' "$reg" | docker exec -i "$node" cp /dev/stdin "/etc/containerd/certs.d/$reg/hosts.toml"
@@ -241,6 +255,10 @@ conn() {
 state() { k -n "res-$1" get pod "$2" -o jsonpath='{.metadata.uid} {.status.podIP} {.status.containerStatuses[?(@.name=="envoy")].restartCount}'; }
 full() { grep -q -E '^New, TLSv1\.3, Cipher is ' "$1" && grep -q -E 'Verify return code: 0 \(ok\)' "$1" && grep -q -E '^HTTP/1\.1 [0-9]{3} ' "$1"; }
 tickets() { grep -c 'Post-Handshake New Session Ticket arrived' "$1" || true; }
+# The entry refused the client in TLS: the client reports the entry's certificate_required alert (TLS
+# 1.3, RFC 8446 section 4.4.2.4), which only the entry can send, and got no HTTP status line. A
+# connection that failed on the client's side (no address, no route, a timeout) shows no such alert.
+cert_refused() { grep -q 'alert certificate required' "$1" && ! grep -q -E '^HTTP/1\.1 [0-9]{3} ' "$1"; }
 
 step "Connections"
 for mode in allowlist ingress; do
@@ -273,8 +291,10 @@ for mode in allowlist ingress; do
     conn "$mode" 3 -
     if grep -q -E '^HTTP/1\.1 [0-9]{3} ' "$out/$mode-3.txt"; then
       fail "$mode no-certificate-refused: a client without a certificate got an answer"
+    elif cert_refused "$out/$mode-3.txt"; then
+      pass "$mode no-certificate-refused: a client without a certificate got no answer (the entry's certificate required alert)"
     else
-      pass "$mode no-certificate-refused: a client without a certificate got no answer"
+      fail "$mode no-certificate-refused: the connection without a certificate failed without the entry's certificate required alert ($mode-3.txt)"
     fi
   fi
   conn "$mode" 4 "$cert" - tls1_2
