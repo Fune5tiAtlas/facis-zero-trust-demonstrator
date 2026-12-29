@@ -658,7 +658,11 @@ them. `scripts/trust-anchor/serve.sh` installs it and
 by `cmd/didweb` from a key made for the run, is `scripts/verify-trust-anchor/verify.sh`
 ([record of 9 December 2026](evidences/trust-anchor-kind-2026-12-09/README.md)), run by hand. The
 check's own cases, `scripts/trust-anchor/check_test.sh`, need no cluster and run in the
-`TRAIN trust lists` job of the CI workflow on every pull request.
+`TRAIN trust lists` job of the CI workflow on every pull request, as do the cases of how the proof
+treats kind clusters, `scripts/verify-trust-anchor/cluster_test.sh`. The link holds only while the
+trust list's credential is within its validity: the resolver does not look at the credential's
+dates, so the check reads the credential itself and fails on one that has expired, and it wants the
+entry's supply point to be the document's URL.
 
 Activation, in this order:
 
@@ -689,7 +693,9 @@ Activation, in this order:
    `scripts/trust-anchor/check.sh --did-json did.json --tcr <resolver URL> --pointer zone-a.trust.facis.cloud --pointer zone-b.trust.facis.cloud --service-name release-signing --require-did-verified`.
    It passes only when every pointer is followed and, for every framework they lead to, the resolver
    reports no error, verified the list's credential and its DID configuration, and the list names the
-   DID as the active service `release-signing`.
+   DID as the active service `release-signing`; every active entry for the DID carries the document's
+   URL as its supply point; and the list's credential, which the check reads itself, has not passed
+   its `expirationDate`.
 
 A new signing key (a change of key source) means a new `did.json` from the next release: steps 2 and 3
 again with it. The DID, its URL and the trust-list entry stay as they are, and the document reaches the
