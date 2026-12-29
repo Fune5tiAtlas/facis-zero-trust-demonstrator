@@ -66,15 +66,15 @@ the 4 November scan flagged too; Eclipse has since approved it, so it is no long
 | Dependency | Version | Why it is pending | Review |
 |---|---|---|---|
 | `github.com/Fraunhofer-AISEC/cmc` | v0.9.15 | not verified automatically by Dash | no work item recorded |
-| `github.com/containerd/containerd/v2` | v2.3.2 | not verified automatically by Dash | no work item recorded |
+| `github.com/containerd/containerd/v2` | v2.3.7 | not verified automatically by Dash | no work item recorded |
 | `github.com/edgelesssys/ego` | v1.9.0 | not verified automatically by Dash | no work item recorded |
 | `github.com/envoyproxy/protoc-gen-validate` (from `main`, with the policy hook; not new with CMC) | v1.3.3 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-attestation` | v0.6.0 | not verified automatically by Dash | no work item recorded |
+| `github.com/google/go-attestation` | v0.6.1 | not verified automatically by Dash | no work item recorded |
 | `github.com/google/go-configfs-tsm` | v0.3.3 | not verified automatically by Dash | no work item recorded |
 | `github.com/google/go-eventlog` | v0.0.2 | not verified automatically by Dash | no work item recorded |
 | `github.com/google/go-sev-guest` | v0.14.1 | not verified automatically by Dash | no work item recorded |
 | `github.com/google/go-tdx-guest` | v0.3.2-0.20250131194449-460f94c01da7 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-tpm-tools` (in `go.sum` only, not in `go.mod`) | v0.4.6 | not verified automatically by Dash | no work item recorded |
+| `github.com/google/go-tpm-tools` (in `go.sum` only, not in `go.mod`) | v0.4.7 | not verified automatically by Dash | no work item recorded |
 | `github.com/google/go-tpm` | v0.9.8 | not verified automatically by Dash | no work item recorded |
 | `github.com/google/logger` | v1.1.2 | not verified automatically by Dash | no work item recorded |
 | `github.com/opencontainers/runtime-spec` | v1.3.0 | not verified automatically by Dash | no work item recorded |
@@ -181,11 +181,13 @@ the pinned Syft and Grype write by default.
 
 ### Brought in by CMC
 
-CMC v0.9.15 adds the following modules to `go.mod`, with two exceptions: `google.golang.org/protobuf`
-was already on `main` at v1.36.11, and CMC and `github.com/containerd/containerd/v2` raise it to the
-pseudo-version below; `golang.org/x/sync` was already on `main` (for `github.com/jackc/pgx/v5`) and
-CMC does not raise it; `golang.org/x/text` v0.45.0 now raises it to v0.25.0. All of them are free
-and open-source software.
+CMC v0.9.15 adds the following modules to `go.mod`, with two exceptions:
+`google.golang.org/protobuf` was already on `main` at v1.36.11; CMC and
+`github.com/containerd/containerd/v2` ask for a pseudo-version before v1.36.12, and the
+`google.golang.org/genproto/googleapis` modules and the OpenTelemetry modules `otlptrace` and
+`otlptracehttp` now raise it to v1.36.12 itself; `golang.org/x/sync` was already on `main` (for
+`github.com/jackc/pgx/v5`) and CMC does not raise it; `golang.org/x/text` v0.45.0 now raises it to
+v0.25.0. All of them are free and open-source software.
 Like every other third-party component, each is declared in writing with its licence (tender
 clause 9.5), and the client confirms the included FOSS components and their versions (TDR,
 "Open-Source Software"). That confirmation includes the CMC pin, v0.9.15, itself, and the two
@@ -199,13 +201,13 @@ the in-process backend.
 | Module | Version | Licence | Linked with `nodefaults,grpc` |
 |---|---|---|---|
 | `github.com/Microsoft/go-winio` | v0.6.3-0.20251027160822-ad3df93bed29 | MIT | no (Windows only; never linked on Linux) |
-| `github.com/containerd/containerd/v2` | v2.3.2 | Apache-2.0 | yes |
+| `github.com/containerd/containerd/v2` | v2.3.7 | Apache-2.0 | yes |
 | `github.com/containerd/continuity` | v0.5.0 | Apache-2.0 | yes |
 | `github.com/containerd/log` | v0.1.0 | Apache-2.0 | yes |
 | `github.com/dsnet/golib/memfile` | v1.0.0 | BSD-3-Clause | no |
 | `github.com/edgelesssys/ego` | v1.9.0 | MPL-2.0 | no (SGX driver, needs cgo) |
 | `github.com/fxamacker/cbor/v2` | v2.9.1 | MIT | yes |
-| `github.com/google/go-attestation` | v0.6.0 | Apache-2.0 | yes |
+| `github.com/google/go-attestation` | v0.6.1 | Apache-2.0 | yes |
 | `github.com/google/go-configfs-tsm` | v0.3.3 | Apache-2.0 | no |
 | `github.com/google/go-eventlog` | v0.0.2 | Apache-2.0 | no |
 | `github.com/google/go-sev-guest` | v0.14.1 | Apache-2.0 | no |
@@ -226,7 +228,7 @@ the in-process backend.
 | `go.uber.org/multierr` | v1.11.0 | MIT | no |
 | `golang.org/x/exp` | v0.0.0-20260410095643-746e56fc9e2f | BSD-3-Clause | yes |
 | `golang.org/x/sync` | v0.25.0 | BSD-3-Clause | yes |
-| `google.golang.org/protobuf` | v1.36.12-0.20260120151049-f2248ac996af | BSD-3-Clause | yes |
+| `google.golang.org/protobuf` | v1.36.12 | BSD-3-Clause | yes |
 | `gopkg.in/sourcemap.v1` | v1.0.5 | BSD-2-Clause | no |
 
 Licences were read from each module's licence file; Dash and the SBOM remain authoritative.
