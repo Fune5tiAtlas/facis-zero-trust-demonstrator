@@ -16,7 +16,8 @@ scripts/verify-gateway-resumption/kind.sh --envoy-image docker.io/envoyproxy/env
 ```
 
 It creates one kind cluster (`ztd-resumption`, the pinned node image) and a throwaway registry on the
-kind network, and removes both on exit (`KEEP=1` keeps them). The images: the gateway's Envoy
+kind network, and removes both on exit (`KEEP=1` keeps them). A cluster or a container that already
+has one of those names stops the run before it creates anything, and is left as it is. The images: the gateway's Envoy
 (`ENVOY_IMAGE` of `scripts/tools/pins.env`, or `--envoy-image`), pulled by the node by digest; the
 connector (`admit-peers`) built from the working tree; a client of the pinned test base with OpenSSL. A
 throwaway CA issues the entry's server certificate and a client certificate.
@@ -42,14 +43,15 @@ connection checks that no older version, with its session-id resumption, is acce
 | `<entry> no-ticket` | the entry sends no session ticket on it (no `Post-Handshake New Session Ticket arrived`) and the client saves no session |
 | `<entry> second-full` | the second connection does not print `Reused, TLSv1.3`, and makes the full handshake as the first did; its PASS line says whether it offered a session (only when the first one saved one) |
 | `<entry> same-pod` | the entry's pod (its UID and address) and the restart count of its Envoy are the same before the first connection and after the second |
-| `allowlist no-certificate-refused` | a third connection, without a client certificate, gets no HTTP status line |
+| `allowlist no-certificate-refused` | a third connection, without a client certificate, gets no HTTP status line, and the client reports the entry's `alert certificate required` (a failure on the client's side shows no such alert) |
 | `<entry> tls12-refused` | a TLS 1.2 connection (`-tls1_2`) prints no `New, TLSv1.x` or `Reused, TLSv1.x` line and no HTTP status line, and the client reports the entry's `alert protocol version` |
 
 `--allow-resumption` removes the two settings from the rendered listeners before they are applied (the
 chart as it was before them): `no-ticket` and `second-full` of each entry must then fail, and nothing else.
 That shows the check sees a resumption when there is one: the same client, offering the saved session,
-then resumes it. `run.txt` then ends with `CONTROL: as expected`, or with `CONTROL: NOT as expected` and
-the checks that failed.
+then resumes it. `run.txt` then carries `CONTROL: as expected`, or `CONTROL: NOT as expected` and the
+checks that failed, just before its `VERDICT` line. An expected control ends with
+`VERDICT: FAIL (4 check(s) failed, with --allow-resumption)`, and its exit status is 4.
 
 It writes, into `--out DIR` (default `.dev/gateway-resumption`, git-ignored; a relative `DIR` is taken
 from where the script is run, and only the files named here are replaced in it), `run.txt` (the commit,
