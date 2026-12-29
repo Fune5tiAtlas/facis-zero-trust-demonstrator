@@ -673,8 +673,12 @@ sw-driver evidence is signed with a bare key and has no certificate.
   socket is left to a garbage collection, as after any failed attestation on that path (N8). The
   slot stays taken until the verifier returns. CMC's listener gives the exchange a fixed 10 s read
   and write deadline from its start, on the listener, on the mutual dialer, and for a one-sided
-  dialer on the server it talks to: a `PeerVerifier` that takes longer fails the handshake whatever
-  `HandshakeTimeout` says.
+  dialer on the server it talks to. A `PeerVerifier` that takes longer than 10 s fails the handshake
+  on a listener and in the mutual mode, whatever `HandshakeTimeout` says. On a dialer in
+  `ModeServer` with a `HandshakeTimeout` above 10 s, `Dial` may fail, or may return a connection the
+  server has already closed. A successful `Dial` there means the server's identity and attestation
+  were verified, not that the server accepted the session: only an answer from the application shows
+  that.
 - A listener takes a handshake slot before it accepts a TCP connection. While every slot is busy it
   stops accepting, and further connections wait in the operating system's backlog: the process
   holds no goroutine, descriptor or timer for them, so the cap bounds what incoming connections
