@@ -79,7 +79,9 @@ type Config struct {
 	// HandshakeTimeout bounds the whole handshake, attestation and PeerVerifier included. Zero
 	// means DefaultHandshakeTimeout. Dial also honours the context deadline, whichever is sooner.
 	// The attestation component sets its own 10 s read and write deadline on the exchange at the
-	// listener and, in the mutual mode, at the dialer, so a value above 10 s does not lengthen it.
+	// listener and, in the mutual mode, at the dialer; a dialer of a one-sided mode meets the same
+	// deadline at the server it talks to. A value above 10 s does not lengthen the exchange, and a
+	// PeerVerifier, which runs inside it, fails the handshake when it takes longer than that.
 	HandshakeTimeout time.Duration
 
 	// ChannelLifetime bounds PeerAttestation.ValidUntil. Zero means DefaultChannelLifetime.

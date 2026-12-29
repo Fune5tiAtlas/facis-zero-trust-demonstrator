@@ -17,7 +17,10 @@
 //     PeerVerifier, if configured, accepted the peer. On an end that does not, no result exists
 //     and the peer carries VerdictNotAttested.
 //
-// Every refusal closes the connection and returns an *Error matching exactly one sentinel.
+// Every refusal returns an *Error matching exactly one sentinel and closes the connection, except
+// on the dialer of a one-sided mode, whose connection CMC's own Dial owns: after a failed
+// attestation it stays open until a garbage collection (CMC limitation N8), and against a silent
+// server until the server or keep-alive ends it (CMC Finding 2).
 //
 // On a returned channel, Read and Write return io.EOF and timeout errors as the connection
 // returns them, and every other error as an *Error matching ErrChannelLost that wraps the cause.

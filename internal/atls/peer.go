@@ -89,14 +89,18 @@ type recorder struct {
 	identity error
 	// leaf is the peer's TLS leaf certificate, recorded when the TLS handshake verified it.
 	leaf *x509.Certificate
-	// decide is this end's whole verdict on the peer (the verdict rules and the PeerVerifier).
+	// decide is this end's whole verdict on the peer (the verdict rules, the PeerVerifier and the
+	// evidence validity once the verifier accepted).
 	// It runs in the result callback, which CMC calls before it reads the result's status and
 	// sends its handshake-complete message (CMC v0.9.15 attestedtls/grpc.go:134-148,
 	// libapi.go:110-124); a refusal sets the status to fail, so the peer is told success:false.
 	decide  func() (PeerAttestation, error)
 	decided bool
-	peer    PeerAttestation
-	refusal *Error
+	// verifying counts PeerVerifier calls still running after decide stopped waiting for them
+	// (askVerifier, on the dialer of a one-sided mode).
+	verifying sync.WaitGroup
+	peer      PeerAttestation
+	refusal   *Error
 	// presents: this end presents its own report in its mode, and its response is observed.
 	presents bool
 	// own is what this end's attestation response carried when CMC marshalled it; ownErr is the
