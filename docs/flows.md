@@ -95,8 +95,10 @@ otherwise parse the body first and answer with an HTML error page and a stack tr
 `POST /scenario/tamper/restore`. The body is read with the limit (5 MB) of the JSON parser it
 replaces, on the path as Express routes it (any case, with or without a trailing slash); a body
 over the limit is refused with `413` in the same shape, before the flow, and so is not in the
-context. ORCE does not accept compressed request bodies: on every path Express serves (the flow
-endpoints, the editor and its admin API, and uibuilder's routes), a request whose
+context. A body that cannot be read at all (for example in a charset the reader cannot decode) is
+refused the same way, with `400` and `could not be read`. ORCE does not accept compressed request
+bodies: on every path Express serves (the flow endpoints, the editor and its admin API, and
+uibuilder's routes), a request whose
 `Content-Encoding` is anything but a single `identity` (any case) is refused with `415` before its
 body is read, a command in the same shape; only an `OPTIONS` request is answered first, with `204`
 by the CORS handler, which does not read the body either. WebSocket upgrades and the uibuilder

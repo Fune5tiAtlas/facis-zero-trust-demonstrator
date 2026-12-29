@@ -48,7 +48,10 @@ paths:
               schema: { $ref: '#/components/schemas/Result' }
               example: { type: result, ok: true, action: deploy, requestId: ztd-bdd-ci-1234-01-9f2c1a7b, data: { accepted: true }, ui: { toast: { kind: success, message: Request accepted. } }, errors: null }
         '400':
-          description: Refused before anything ran. errors.fields names each invalid parameter; the same result is kept in the context.
+          description: >-
+            Refused before anything ran. errors.fields names each invalid parameter. A body ORCE
+            cannot read (for example in a charset it cannot decode) is refused the same way before
+            the flow, with errors.fields.command "could not be read".
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Result' }
