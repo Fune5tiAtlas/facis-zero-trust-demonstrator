@@ -96,7 +96,7 @@ otherwise parse the body first and answer with an HTML error page and a stack tr
 replaces, on the path as Express routes it (any case, with or without a trailing slash); a body
 over the limit is refused with `413` in the same shape, before the flow, and so is not in the
 context. ORCE does not accept compressed request bodies: on every path Express serves (the flow
-endpoints, the editor and its admin API, uibuilder's routes and the static files), a request whose
+endpoints, the editor and its admin API, and uibuilder's routes), a request whose
 `Content-Encoding` is anything but a single `identity` (any case) is refused with `415` before its
 body is read, a command in the same shape; only an `OPTIONS` request is answered first, with `204`
 by the CORS handler, which does not read the body either. WebSocket upgrades and the uibuilder
@@ -105,7 +105,9 @@ Socket.IO path never reach Express, and decode no `Content-Encoding` either. A r
 one as `lifecycleMalformed`, `{result, time}`. `scripts/verify-orce-errors/verify.sh` proves these
 refusals on the command paths and the admin API, and that record, against a container of the ORCE
 image. It also proves that uibuilder's telemetry is off (`uibuilder.telemetryEnabled: false` in
-`settings.js`): ORCE sends nothing to the plugin author's server.
+`settings.js`): ORCE sends nothing to the plugin author's server. And it proves that the static file
+route is off (`httpStatic: false`) while the editor still loads its theme's stylesheets and script;
+the fonts and images those ask for under `/dynamicsrc/` are not served.
 
 A node that alters the security outcome of a journey does not decide it: the decision stays on the
 connector and guard path, and the node reports it. This is the same boundary

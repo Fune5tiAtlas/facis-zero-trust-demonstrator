@@ -84,6 +84,11 @@ module.exports = {
   // Fixed on purpose: the upstream image sets FLOWS=flows.json, which would load its demo flows.
   flowFile: 'lifecycle.json',
 
+  // The static file route is off. The editor's theme (editorTheme.page in the upstream settings)
+  // still loads its stylesheets and script through the editor's own routes; the fonts and images
+  // those ask for under /dynamicsrc/ are not served.
+  httpStatic: false,
+
   // The editor and admin API. A person administers ORCE with the user; the acceptance runner
   // reads the lifecycle results from the flow context with a read-only bearer token.
   adminAuth: {
