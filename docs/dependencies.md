@@ -18,69 +18,36 @@ and are the authoritative list. This page records the components chosen and why.
 
 ### Pending Eclipse IP review
 
-Dependencies Dash cannot clear yet. They are not exceptions: each stays here until Eclipse approves it,
-and is removed then. The earlier two, `golang.org/x/text` v0.42.0
+Dependencies Dash cannot clear yet. They are not exceptions: each stays here until Dash clears it,
+by an Eclipse approval or by licence data Dash accepts on its own, and is removed then.
+
+None is pending as of 29 December 2026. That day the licence gate's run 52509466282 gave Dash a
+`go.sum` identical to this repository's on that day: 109 items, one per module version in it. Dash
+found licence data for 61 with the Eclipse Foundation and for the other 48 with ClearlyDefined, and
+answered "Vetted license information was found for all content. No further investigation is
+required." The log gives those totals only, not which of the two answered for each module. The run
+came from a pull request of a fork, so it only checked and filed no review request.
+
+Dash thereby cleared everything this section listed until then, each at the version in `go.sum`:
+
+- the 12 that awaited a review request: eight `go.opentelemetry.io/otel` modules,
+  `github.com/grpc-ecosystem/grpc-gateway/v2`, `google.golang.org/genproto/googleapis/api`,
+  `github.com/envoyproxy/protoc-gen-validate` and `github.com/jackc/pgx/v5`;
+- the three added on 21 November 2026 for the verification service's check of TRAIN trust-list VCs:
+  `github.com/piprate/json-gold`, `github.com/cayleygraph/quad` and
+  `github.com/pquerna/cachecontrol`;
+- the 16 that Dash did not verify automatically in the scans of 4 and 6 November 2026:
+  `github.com/Fraunhofer-AISEC/cmc` and 14 modules that came with it, and
+  `github.com/envoyproxy/protoc-gen-validate`, which that list named too.
+
+Approved earlier, by 23 October 2026: `golang.org/x/text` v0.42.0
 ([iplab #32075](https://gitlab.eclipse.org/eclipsefdn/emo-team/iplab/-/work_items/32075)) and
 `github.com/santhosh-tekuri/jsonschema/v6` v6.0.3
-([iplab #32387](https://gitlab.eclipse.org/eclipsefdn/emo-team/iplab/-/work_items/32387)), were approved
-by 23 October 2026. Pending, each awaiting the IP review request a committer files:
+([iplab #32387](https://gitlab.eclipse.org/eclipsefdn/emo-team/iplab/-/work_items/32387)).
 
-| Module | Version | Licence |
-|---|---|---|
-| `go.opentelemetry.io/otel` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/metric` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/trace` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/log` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/sdk` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/sdk/metric` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/exporters/otlp/otlptrace` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp` | v1.47.0 | Apache-2.0 AND BSD-3-Clause |
-| `github.com/grpc-ecosystem/grpc-gateway/v2` | v2.30.0 | BSD-3-Clause |
-| `google.golang.org/genproto/googleapis/api` | v0.0.0-20260928230214-8a89bd6388cc | Apache-2.0 |
-| `github.com/envoyproxy/protoc-gen-validate` | v1.3.3 | Apache-2.0 |
-| `github.com/jackc/pgx/v5` | v5.11.0 | MIT |
-
-Also pending, added 21 November 2026 for the verification service's own check of
-TRAIN trust-list VCs ([Verification service](verification-service.md)); no review requested yet:
-
-| Dependency | Version | Licence | Why |
-|---|---|---|---|
-| `github.com/piprate/json-gold` | v0.9.1 | Apache-2.0 | JSON-LD URDNA2015 canonicalisation for the JsonWebSignature2020 proof of a trust-list VC |
-| `github.com/cayleygraph/quad` | v1.3.0 | Apache-2.0 | N-Quads serialisation, required by json-gold |
-| `github.com/pquerna/cachecontrol` | v0.2.0 | Apache-2.0 | HTTP cache headers of json-gold's default document loader (not used: contexts are embedded), required by json-gold |
-
-The 16 below are what Dash did not verify automatically in two scans. Fifteen are recorded from the
-latest scan of the attested-channel dependencies, on 4 November 2026, which ran before those
-dependencies were rebased onto the current `main`. Each version below is the one in `go.sum` now, but
-four modules that reached `go.sum` from `main` with the policy hook were not in that scanned tree, so
-that scan says nothing about them: `github.com/cncf/xds/go`,
-`github.com/envoyproxy/go-control-plane/envoy`, `github.com/envoyproxy/protoc-gen-validate` and
-`github.com/planetscale/vtprotobuf`.
-
-The 6 November 2026 scan covered a `go.mod` and `go.sum` identical to `main`'s, which hold those four
-modules and not the 15 others below that came with CMC. Of the four it flagged only
-`github.com/envoyproxy/protoc-gen-validate` v1.3.3, the one row recorded from this scan, and it did
-not flag the other three. The only other module it flagged is `google.golang.org/grpc` v1.83.2, which
-the 4 November scan flagged too; Eclipse has since approved it, so it is no longer listed.
-
-| Dependency | Version | Why it is pending | Review |
-|---|---|---|---|
-| `github.com/Fraunhofer-AISEC/cmc` | v0.9.15 | not verified automatically by Dash | no work item recorded |
-| `github.com/containerd/containerd/v2` | v2.3.7 | not verified automatically by Dash | no work item recorded |
-| `github.com/edgelesssys/ego` | v1.9.0 | not verified automatically by Dash | no work item recorded |
-| `github.com/envoyproxy/protoc-gen-validate` (from `main`, with the policy hook; not new with CMC) | v1.3.3 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-attestation` | v0.6.1 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-configfs-tsm` | v0.3.3 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-eventlog` | v0.0.2 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-sev-guest` | v0.14.1 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-tdx-guest` | v0.3.2-0.20250131194449-460f94c01da7 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-tpm-tools` (in `go.sum` only, not in `go.mod`) | v0.4.7 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/go-tpm` | v0.9.8 | not verified automatically by Dash | no work item recorded |
-| `github.com/google/logger` | v1.1.2 | not verified automatically by Dash | no work item recorded |
-| `github.com/opencontainers/runtime-spec` | v1.3.0 | not verified automatically by Dash | no work item recorded |
-| `github.com/pion/dtls/v3` | v3.1.4 | not verified automatically by Dash | no work item recorded |
-| `github.com/plgd-dev/go-coap/v3` | v3.5.1 | not verified automatically by Dash | no work item recorded |
-| `github.com/veraison/go-cose` | v1.3.0 | not verified automatically by Dash | no work item recorded |
+Dash's answer is about licences only. It does not replace the client's confirmation of the included
+FOSS components and their versions, the CMC pin among them (see
+[Brought in by CMC](#brought-in-by-cmc)).
 
 ## Licence exceptions
 
@@ -163,7 +130,7 @@ Direct dependencies of the Go module. Transitive dependencies are listed in the 
 | `github.com/envoyproxy/go-control-plane/envoy` | v1.37.0 | Apache-2.0 | the Envoy `ext_authz` and `ext_proc` API types the guard policy hook is served through (`cmd/policy-hook-probe`); only its `envoyhook` package may import them |
 | `google.golang.org/grpc` | v1.83.2 | Apache-2.0 | gRPC transport of the policy hook's Envoy services. Transport to the zone's `cmcd` (through CMC), and the in-process `cmcd` stand-in of the `internal/atls` tests. |
 | `go.opentelemetry.io/otel`, `/otel/sdk`, `/otel/trace`, `/otel/exporters/otlp/otlptrace/otlptracehttp` | v1.47.0 | Apache-2.0 AND BSD-3-Clause | the OpenTelemetry Go SDK of the observability proof's echo service (`tools/trace-echo`): W3C trace-context propagation and one server span per request, exported by OTLP/HTTP |
-| `github.com/piprate/json-gold` | v0.9.1 | Apache-2.0 | URDNA2015 canonicalisation of TRAIN trust-list VCs in the verification service (pending Eclipse IP review, above) |
+| `github.com/piprate/json-gold` | v0.9.1 | Apache-2.0 | URDNA2015 canonicalisation of TRAIN trust-list VCs in the verification service |
 | `github.com/opencontainers/runtime-spec` | v1.3.0 | Apache-2.0 | the OCI runtime configuration type of a zone's measured containers (`internal/atls/provision`); already in the build through CMC |
 | `google.golang.org/genproto/googleapis/rpc` | v0.0.0-20260928230214-8a89bd6388cc | Apache-2.0 | the `google.rpc` `Status` type the guard policy hook sets in its `ext_authz` answers (`cmd/policy-hook-probe/internal/envoyhook`) |
 | `github.com/Fraunhofer-AISEC/cmc` | v0.9.15 (commit `6754d3c`) | Apache-2.0 | Attested TLS (CMC `attestedtls`) for the inter-zone channel, wrapped by `internal/atls`, the only package allowed to import it. Unmodified upstream. See [Attested channel control](attested-channel.md). Its types and hashing also render each zone's reference values and measurement log (`internal/atls/provision`), the provisioning proof builds its `cmcd` and `estserver` at this version, the zones run both as images built at this version (`deployment/docker/cmcd`, `deployment/docker/estserver`), and the release's signing step signs each zone's reference metadata with CMC's `metatool` at this version, built with the versions this repository pins of every module the two share ([Attestation evidence provisioning](attestation-provisioning.md)). |

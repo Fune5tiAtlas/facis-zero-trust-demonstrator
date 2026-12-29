@@ -53,7 +53,7 @@ For each VC location the TCR resolves, in this order, failing closed at every st
 5. The trust list at `credentialSubject.trustlistURI` has the multihash `credentialSubject.hash`.
 
 A verified VC is cached by the SHA-256 of its bytes for at most 5 minutes and never past its expiry.
-Canonicalisation uses `github.com/piprate/json-gold` (Apache-2.0, pending Eclipse IP review,
+Canonicalisation uses `github.com/piprate/json-gold` (Apache-2.0, see
 [Dependencies](dependencies.md)). The check runs against a VC signed by our patched TSPA image
 (`testdata/tspa/`, produced by `scripts/verify-tspa-vc/run.sh`) and against VCs signed in the tests
 to cover each refusal: expired, no validity end, not yet valid, expiry or subject changed after
