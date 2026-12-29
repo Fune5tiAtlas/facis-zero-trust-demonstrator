@@ -91,12 +91,18 @@ A command body that is not JSON is refused by the flow itself, with `400` and th
 object as any other refusal. The admin API shares the root of the flow endpoints and would
 otherwise parse the body first and answer with an HTML error page and a stack trace in the log, so
 `httpAdminMiddleware` in `settings.js` hands the body of `POST /lifecycle` to the flow as text.
-The body is read with the limit (5 MB) and the decompression of the JSON parser it replaces, on
-the path as Express routes it (`/lifecycle`, any case, with or without a trailing slash); a body
-over the limit is refused with `413` in the same shape, before the flow, and so is not in the
-context. A refused malformed body has no `requestId` to file it under; the flow context holds the
-last one as `lifecycleMalformed`, `{result, time}`. `scripts/verify-orce-errors/verify.sh` proves
-this against a container of the ORCE image.
+The body is read with the limit (5 MB) of the JSON parser it replaces, on the path as Express
+routes it (`/lifecycle`, any case, with or without a trailing slash); a body over the limit is
+refused with `413` in the same shape, before the flow, and so is not in the context. ORCE does not
+accept compressed request bodies: on every path Express serves (the flow endpoints, the editor and
+its admin API, uibuilder's routes and the static files), a request whose `Content-Encoding` is
+anything but a single `identity` (any case) is refused with `415` before its body is read, a
+command in the same shape; only an `OPTIONS` request is answered first, with `204` by the CORS
+handler, which does not read the body either. WebSocket upgrades and the uibuilder Socket.IO path
+never reach Express, and decode no `Content-Encoding` either. A refused malformed body has no
+`requestId` to file it under; the flow context holds the last one as `lifecycleMalformed`,
+`{result, time}`. `scripts/verify-orce-errors/verify.sh` proves these refusals on the command paths
+and the admin API, and that record, against a container of the ORCE image.
 
 A node that alters the security outcome of a journey does not decide it: the decision stays on the
 connector and guard path, and the node reports it. This is the same boundary
