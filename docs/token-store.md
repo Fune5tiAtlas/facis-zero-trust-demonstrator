@@ -346,9 +346,10 @@ was unchanged. Expired records are swept every minute.
 The store obtains the token it substitutes on a route from the peer zone's Connector through the
 verified-presentation grant ([IF-02 v1.1](api-docs.md#if-02-connector-authorization-surface),
 [Connector OAuth2 provider](oauth2-provider.md#verified-presentation-grant)). The code is
-`services/token-store/internal/acquire`; `Acquirer.Acquire(ctx, route)` is what substitution calls
-on demand and `Acquirer.Replace(ctx, route, fence)` what renewal calls, and there is no HTTP endpoint
-for either.
+`services/token-store/internal/acquire`. `Acquirer.Acquire(ctx, route)` is what substitution calls
+on demand, and what `token-store acquire --route` and `POST /internal/acquire` run for a named route
+([Retirement](#retirement)); `Acquirer.Replace(ctx, route, fence)` is what renewal calls, with no HTTP
+endpoint of its own.
 
 The calls to the Connector (the challenge, the grant with its DPoP proof and one nonce retry, and the
 response checks below) are the shared client `internal/connectorclient`, which the Participant also
