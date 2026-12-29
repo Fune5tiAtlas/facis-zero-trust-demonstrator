@@ -16,9 +16,14 @@ managementNamespace: ztd-mgmt
 # The Kubernetes API lane of the bootstrap Job under Cilium (zone fact: cni.cilium.enabled). Under
 # Cilium a NetworkPolicy ipBlock does not select the API server, so the chart opens the Job's lane
 # with a CiliumNetworkPolicy to the kube-apiserver entity; with another CNI the umbrella's
-# networkPolicy.kubeApi lane must be open in the management plane.
+# networkPolicy.kubeApi lane must be open in the management plane. `kubeApi.ports` is the port the
+# API server listens on behind the `kubernetes` Service (zone fact: networkPolicy.kubeApi.ports;
+# 6443 on kind, 443 on zone A and zone B): the chart's Cilium lanes to the API server, the
+# bootstrap's and the server's TokenReview lane, open the Service port 443 and these ports only.
 cilium:
   enabled: true
+  kubeApi:
+    ports: [6443]
 
 # The zone's mesh (zone facts: mesh.mode and zone.trustDomain). Under a mesh (any mode but none) the
 # release renders the allow rules of its own pairs (templates/authorizationpolicy-own-pairs.yaml):

@@ -321,6 +321,7 @@ by the zone file:
 | `ztd-openbao` | `managementNamespace`, `openbao.global.namespace` (and its release namespace) | `planes.management.namespace` |
 | `ztd-openbao` | `openbao.server.dataStorage.storageClass` | `zone.storageClass` |
 | `ztd-openbao` | `cilium.enabled` | `cni.cilium.enabled` |
+| `ztd-openbao` | `cilium.kubeApi.ports`, the API server's ports its Cilium lanes open besides the `kubernetes` Service port 443 | `networkPolicy.kubeApi.ports` |
 | `ztd-openbao` | `trustDomain`, `mesh.mode` | `zone.trustDomain`, `mesh.mode` (its own pairs' rules render only under a mesh) |
 | `ztd-openbao` | `bootstrap.serviceTokens` | `openbaoServiceTokens` (the umbrella's default is none) |
 | `ztd-openbao` | `kubernetesAuth` (`enabled`, `signingKeys`, `roles`) | `openbaoKubernetesAuth` (the umbrella's default is off, with none) |

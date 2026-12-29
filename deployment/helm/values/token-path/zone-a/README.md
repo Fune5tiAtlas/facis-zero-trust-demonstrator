@@ -39,6 +39,20 @@ EXPECTED_CLUSTER_UID=<kube-system UID of zone A> KUBE_CONTEXT=<zone A's context>
 | The three clients at the connector: `store-route-report-read`, `store-route-report-summary` (the resource's audience) and `participant` (the guard's audience) | the install script, through the registrar, from a pod under the ServiceAccount `operator` that it creates and removes |
 | For the length of one run only: the ConfigMap `install-token-path-lock` (`install`, `prove`, `uninstall`; the run's id, command and start, no secret), the ServiceAccount and the Pod `operator` (the registrations, `prove`), the Pod `participant-probe` (`prove`) | the run, each labelled `ztd.facis.io/created-by=install-token-path` and `ztd.facis.io/run=<the run's id>`, and removed by it by name and by that run label, never by name alone |
 
+On a new zone the guard comes first, without waiting. `scripts/install-zone/install.sh install`
+waits for each release to become ready and rolls back one that does not, and `ztd-guard` becomes
+ready only once the token store answers, which this script installs after it. On a zone without
+`ztd-guard`, install the zone's releases before it by name, then the guard from the zone
+installer's own render without waiting, as the kind proof does (`scripts/verify-token-path-zone`),
+then this script:
+
+```bash
+ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml RENDER_DIR=<a new directory> \
+  scripts/install-zone/install.sh render ztd-guard
+helm --kube-context <zone A's context> upgrade --install ztd-guard deployment/helm/guard -n ztd-data \
+  -f <that directory>/ztd-guard.values.yaml
+```
+
 The install must not find the five releases, those Secrets and ConfigMaps, or a claim
 `ztd-postgres` of an earlier install: preflight lists each one that exists. A read that fails is
 never taken for "absent": it makes the line NOT READY or stops the run with "could not read".
@@ -102,3 +116,9 @@ in the two `callers` lists while the account does not exist: whoever may create 
 exception: when `deployment/ztd-guard`, read after the wait, reports unavailable replicas, it is
 restarted once (recorded in the log and in `guard.txt`); a read that fails stops the run without a
 restart.
+
+`uninstall --yes` removes the five releases by name, each one `helm status` finds in `ztd-data`: it
+does not check that this script installed them. Run it only on a zone where they are the slice's.
+Besides them it removes only the objects that carry the script's label and what the hooks of
+`ztd-connector` and `ztd-token-store` left (by the release's instance label and Helm's hook
+annotation).

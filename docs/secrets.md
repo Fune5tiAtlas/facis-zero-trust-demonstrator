@@ -137,7 +137,9 @@ the pod being replaced (still listed by the Service) and leaves the new one seal
 **Network.** The Job reaches the Kubernetes API from the management plane; on a meshed zone the call
 leaves through its sidecar as plain TCP, since the API server has no sidecar. Under Cilium the chart
 opens that lane itself, as a `CiliumNetworkPolicy` to the `kube-apiserver` entity for the Job's pods
-only (the zone fact `cni.cilium.enabled`). With another CNI the umbrella's `networkPolicy.kubeApi`
+only (the zone fact `cni.cilium.enabled`), on the `kubernetes` Service port 443 and the zone's API
+port (`cilium.kubeApi.ports`, the zone fact `networkPolicy.kubeApi.ports`: 6443 on kind, 443 on
+zone A and zone B), as the umbrella's lane. With another CNI the umbrella's `networkPolicy.kubeApi`
 lane must be open (on kind, `scripts/secrets/kind-api-lane.sh` prints it from the live cluster).
 
 ### Service tokens
@@ -294,7 +296,7 @@ service logs in with its own service-account identity and gets a short-lived tok
 `kubernetesAuth.enabled` and `openbao.server.authDelegator.enabled` (the chart refuses one without the
 other) the release binds the server's ServiceAccount `ztd-openbao` to `system:auth-delegator`, so the
 server may create TokenReviews; under Cilium it opens the server's lane to the `kube-apiserver`
-entity (`CiliumNetworkPolicy ztd-openbao-kube-api`); with another CNI the umbrella's
+entity (`CiliumNetworkPolicy ztd-openbao-kube-api`, on the same ports as the bootstrap's lane); with another CNI the umbrella's
 `networkPolicy.kubeApi` lane must be open, and the server needs DNS for `kubernetes.default.svc`. The
 bootstrap, while it holds the root token (the first install, `state=initialized`), enables
 `auth/kubernetes/`, sets `kubernetes_host` to `https://kubernetes.default.svc` (the server then uses

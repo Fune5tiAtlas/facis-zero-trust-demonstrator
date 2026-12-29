@@ -15,7 +15,8 @@ The chart wraps the upstream `openbao` chart 0.28.3 (OpenBao v2.5.4), a dependen
 - **the bootstrap Job** `ztd-openbao-bootstrap-<hash>`, a regular Job (not a hook: a sealed server is
   not ready, and with `--wait` Helm runs post-install hooks only once every regular resource is
   ready), with its ServiceAccount, Role and RoleBinding, and under Cilium a `CiliumNetworkPolicy` to
-  the `kube-apiserver` entity for its pods. It initialises the server once, keeps the unseal key in
+  the `kube-apiserver` entity for its pods, on port 443 and the zone's API port
+  (`cilium.kubeApi.ports`). It initialises the server once, keeps the unseal key in
   the Secret `ztd-openbao-bootstrap`, unseals, enables KV version 2 at `secret/` and transit at
   `transit/`, issues a narrow periodic verification token and revokes the root token. It first
   waits until the server pod runs the StatefulSet's update revision, read once the StatefulSet's
