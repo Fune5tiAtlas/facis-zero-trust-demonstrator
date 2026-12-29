@@ -8,7 +8,7 @@ attestations verify.
 
 Runtime dependencies are packaged separately from application binaries. `envoy-runtime` retains
 Envoy 1.39.6 and updates its pinned OpenSSL and glibc packages. `postgres-runtime` uses PostgreSQL
-16.15 and rebuilds the same upstream gosu source with the patched Go toolchain. `proxy-runtime`
+16.16 and rebuilds the same upstream gosu source with the patched Go toolchain. `proxy-runtime`
 retains the upstream Istio 1.31.5 binaries, keeps the APT packages pinned and updates its pinned
 glibc and D-Bus packages; selecting it for a workload does not update its control plane.
 
