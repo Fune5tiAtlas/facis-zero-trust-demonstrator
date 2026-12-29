@@ -17,6 +17,12 @@ security update by naming the package and its fixed version, never by a general 
 advisory against a package of the base is answered by a new pin here. `tcr` and `tspa` pin their
 glibc packages that way, and `tcr` its shadow packages (`login`, `passwd`).
 
+The Envoy binary of `envoy-runtime` and `proxy-runtime` belongs to no package, so the image scan
+does not see it. `envoy-advisories.json` beside each Dockerfile records it instead: the version and
+revision `envoy --version` prints in the image, read against the security advisories that
+`envoyproxy/envoy` publishes, with a statement for each advisory the binary does not carry. A new
+base for either image needs a new reading; nothing checks that automatically yet.
+
 The proxy's `vex.json` attributes nine alerts to their actual fixed release: four historical ones
 and five of the seven advisories of the security bulletin that 1.31.5 answers, the High ones, whose
 fixes reached the main branch after the release was cut (the two Medium ones are below the scan's
