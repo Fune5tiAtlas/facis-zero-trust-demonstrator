@@ -84,6 +84,11 @@ module.exports = {
   // Fixed on purpose: the upstream image sets FLOWS=flows.json, which would load its demo flows.
   flowFile: 'lifecycle.json',
 
+  // The static file route is off. The editor's theme (editorTheme.page in the upstream settings)
+  // still loads its stylesheets and script through the editor's own routes; the fonts and images
+  // those ask for under /dynamicsrc/ are not served.
+  httpStatic: false,
+
   // The editor and admin API. A person administers ORCE with the user; the acceptance runner
   // reads the lifecycle results from the flow context with a read-only bearer token.
   adminAuth: {
@@ -133,5 +138,9 @@ module.exports = {
 
   // The admin API returns context values through the same encoder as the debug sidebar; the
   // lifecycle results must come back whole, not truncated at the 1000-character default.
-  debugMaxLength: 1000000
+  debugMaxLength: 1000000,
+
+  // uibuilder sends usage telemetry (an instance id, versions, the platform and counts) to its
+  // author's server by default. ORCE sends none: the log says "Telemetry: Off".
+  uibuilder: { telemetryEnabled: false }
 }

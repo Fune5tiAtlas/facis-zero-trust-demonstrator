@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Proves, against a running ORCE container, that a malformed lifecycle command is refused in a
 # machine-readable way: a JSON answer, the error object in the flow context, and a log that holds
-# nothing but JSON records; and that ORCE refuses a compressed request body with 415, on the
-# command paths and the admin API alike, before reading it. The image is the first-party ORCE image
-# (ORCE_IMAGE); this checkout's flow and settings are mounted over the ones it was built with, so
-# the check is of the working tree.
+# nothing but JSON records; that ORCE refuses a compressed request body with 415, on the command
+# paths and the admin API alike, before reading it; that its static file route is off, while the
+# editor still loads its theme; and that uibuilder's telemetry is off. The image is the
+# first-party ORCE image (ORCE_IMAGE); this checkout's flow and settings are mounted over the ones
+# it was built with, so the check is of the working tree.
 set -euo pipefail
 
 : "${ORCE_IMAGE:?set ORCE_IMAGE to the first-party ORCE image, built from deployment/docker/orce/Dockerfile}"
@@ -108,7 +109,23 @@ check test "$(printf '{"type":"command","action":"nope"}' >"$work/command.json" 
 what="a command without credentials is refused before the flow"
 check test "$(curl -s -o /dev/null -w '%{http_code}' -X POST "$url/lifecycle" -H 'content-type: application/json' -d '{not json')" = 401
 
+# The static file route is off (httpStatic). The editor still loads its theme's stylesheets and
+# script, which come through the editor's own theme routes.
+themes=$(curl -s "$url/" | sed 's|&#x2F;|/|g' | grep -o -E '(href|src)="theme/[^"]+\.(css|js)"' | sed -E 's/^(href|src)="//; s/"$//' | sort -u || true)
+codes=$(for t in $themes; do curl -s -o /dev/null -w '%{http_code}\n' "$url/$t"; done | sort -u | tr '\n' ' ' || true)
+what="the editor's theme serves its stylesheets and script"
+check test "$(grep -c '\.css$' <<<"$themes" || true)" -ge 1 -a "$(grep -c '\.js$' <<<"$themes" || true)" -ge 1 -a "$codes" = "200 "
+
+what="no static file is served, even with the HTTP user's credentials"
+check test "$(for f in settings.js lifecycle.json; do curl -s -o /dev/null -w '%{http_code} ' -u "$user:$pass" "$url/$f"; done)" = "404 404 "
+
 docker logs "$name" >"$work/orce.log" 2>&1
+what="the static file route is off: the start-up log names no static root"
+check test "$(grep -c 'HTTP Static' "$work/orce.log" || true)" = 0
+
+what="uibuilder's telemetry is off: its start-up record says so and no send is attempted"
+check test "$(grep -c 'Telemetry: Off' "$work/orce.log")" -ge 1 -a "$(grep -c 'sendTelemetry' "$work/orce.log")" = 0
+
 what="every log line is one JSON record with the documented fields"
 check test "$(jq -R 'fromjson? // null | if type == "object" and keys_unsorted == ["time","level","type","name","id","msg"] then empty else 1 end' "$work/orce.log" | wc -l | tr -d ' ')" = 0 -a -s "$work/orce.log"
 
