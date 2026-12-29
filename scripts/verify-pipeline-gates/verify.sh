@@ -163,10 +163,11 @@ db_repository=()
 docker run --rm -v "$cache:/root/.cache/trivy" "$trivy_image" image --quiet --download-db-only --timeout 30m \
   "${db_repository[@]}" >"$EVID/trivy-db.txt" 2>&1 || die "downloading the vulnerability database: $(tail -1 "$EVID/trivy-db.txt" | cut -c1-240)"
 # The port is chosen here, as in the other proofs: with one Docker chose itself, Docker Desktop's
-# daemon could not push to it.
+# daemon could not push to it. The registry listens on the IPv4 loopback only and is named localhost,
+# so the references in the evidence carry no address.
 port=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])') || die "choosing a port"
-registry=127.0.0.1:$port
-docker run -d --name "$reg_name" -p "$registry:5000" "$REGISTRY_IMAGE" >/dev/null || die "starting the registry"
+registry=localhost:$port
+docker run -d --name "$reg_name" -p "127.0.0.1:$port:5000" "$REGISTRY_IMAGE" >/dev/null || die "starting the registry"
 for _ in $(seq 30); do curl -fsS "http://$registry/v2/" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "http://$registry/v2/" >/dev/null || die "the registry does not answer"
 push() { # push <repository name>: the fixture pushed there, its digest printed
