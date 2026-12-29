@@ -133,5 +133,9 @@ module.exports = {
 
   // The admin API returns context values through the same encoder as the debug sidebar; the
   // lifecycle results must come back whole, not truncated at the 1000-character default.
-  debugMaxLength: 1000000
+  debugMaxLength: 1000000,
+
+  // uibuilder sends usage telemetry (an instance id, versions, the platform and counts) to its
+  // author's server by default. ORCE sends none: the log says "Telemetry: Off".
+  uibuilder: { telemetryEnabled: false }
 }

@@ -102,7 +102,9 @@ handler, which does not read the body either. WebSocket upgrades and the uibuild
 never reach Express, and decode no `Content-Encoding` either. A refused malformed body has no
 `requestId` to file it under; the flow context holds the last one as `lifecycleMalformed`,
 `{result, time}`. `scripts/verify-orce-errors/verify.sh` proves these refusals on the command paths
-and the admin API, and that record, against a container of the ORCE image.
+and the admin API, and that record, against a container of the ORCE image. It also proves that
+uibuilder's telemetry is off (`uibuilder.telemetryEnabled: false` in `settings.js`): ORCE sends
+nothing to the plugin author's server.
 
 A node that alters the security outcome of a journey does not decide it: the decision stays on the
 connector and guard path, and the node reports it. This is the same boundary
