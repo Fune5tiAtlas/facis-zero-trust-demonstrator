@@ -42,16 +42,36 @@ EXPECTED_CLUSTER_UID=<kube-system UID of zone A> KUBE_CONTEXT=<zone A's context>
 On a new zone the guard comes first, without waiting. `scripts/install-zone/install.sh install`
 waits for each release to become ready and rolls back one that does not, and `ztd-guard` becomes
 ready only once the token store answers, which this script installs after it. On a zone without
-`ztd-guard`, install the zone's releases before it by name, then the guard from the zone
-installer's own render without waiting, as the kind proof does (`scripts/verify-token-path-zone`),
-then this script:
+`ztd-guard`, install by name, in this order:
 
-```bash
-ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml RENDER_DIR=<a new directory> \
-  scripts/install-zone/install.sh render ztd-guard
-helm --kube-context <zone A's context> upgrade --install ztd-guard deployment/helm/guard -n ztd-data \
-  -f <that directory>/ztd-guard.values.yaml
-```
+1. the zone's releases that come before the guard:
+
+   ```bash
+   ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=<zone A's context> \
+     scripts/install-zone/install.sh install ztd spire-crds spire istio-base istiod istio-cni zone-policy ztd-openbao
+   ```
+
+2. the guard, from the zone installer's own render, without waiting, as the kind proof does
+   (`scripts/verify-token-path-zone`):
+
+   ```bash
+   ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml RENDER_DIR=<a new directory> \
+     scripts/install-zone/install.sh render ztd-guard
+   helm --kube-context <zone A's context> upgrade --install ztd-guard deployment/helm/guard -n ztd-data \
+     -f <that directory>/ztd-guard.values.yaml
+   ```
+
+3. this script;
+4. the tenants:
+
+   ```bash
+   ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=<zone A's context> \
+     scripts/install-zone/install.sh install ztd-tenant-tenant-a ztd-tenant-tenant-b
+   ```
+
+The telemetry releases, `otel-node` and `otel-gateway`, come once the zone file records the
+telemetry export's entry address and the revocation status-list URL: with both empty, as in
+`zones/zone-a.yaml` today, the zone installer refuses them.
 
 The install must not find the five releases, those Secrets and ConfigMaps, or a claim
 `ztd-postgres` of an earlier install: preflight lists each one that exists. A read that fails is

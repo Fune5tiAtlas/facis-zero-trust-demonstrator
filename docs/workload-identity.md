@@ -65,8 +65,9 @@ trust domain itself is never resolved; only the trust framework's records are.
 | Zone | `zone.trustDomain` |
 |---|---|
 | kind (local proof) | `kind.facis-ztd.local`, the local fixture zone the trust-list verification uses; a `.local` name is acceptable here and nowhere else |
-| zone A, zone B (final) | `zone-a.<zone>` and `zone-b.<zone>`, where `<zone>` is the delegated trust-framework zone; recorded in the zone files once the zone is named and the Technical Design Authority confirms the names |
-| zone A, zone B (interim) | `zone-a.trust.invalid` and `zone-b.trust.invalid`, in `zones/zone-a.yaml` and `zones/zone-b.yaml` until then, so that SPIRE and the mesh can be installed and proven on the participant clusters before the delegation lands. `.invalid` is reserved and can never resolve or be delegated, so an interim name is never taken for a real one. A zone installed on an interim name is re-installed with the final one, and is not acceptance evidence until then |
+| zone A | `zone-a.trust.facis.cloud`, under the delegated trust-framework zone `trust.facis.cloud`; the zone was re-installed on this name on 2 December 2026, after the interim `zone-a.trust.invalid`. Evidence recorded on the interim name is not acceptance evidence |
+| zone B (final) | `zone-b.<zone>`, where `<zone>` is the delegated trust-framework zone; recorded in the zone file once the Technical Design Authority confirms the name |
+| zone B (interim) | `zone-b.trust.invalid`, in `zones/zone-b.yaml` until then, so that SPIRE and the mesh can be installed and proven on the participant cluster before the final name is recorded. `.invalid` is reserved and can never resolve or be delegated, so an interim name is never taken for a real one. A zone installed on an interim name is re-installed with the final one, and is not acceptance evidence until then |
 | IONOS | `ionos.trust.invalid`, interim: istiod's mesh trust domain, without SPIRE ([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)); not federated with the zones, replaced when the final trust domains are decided |
 
 `zone.trustDomain` is a zone fact with no default; the umbrella's schema requires it wherever

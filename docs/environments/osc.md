@@ -22,11 +22,12 @@ You need:
   resources. This guide uses the context names the delivered kubeconfigs carry: `zerotrust-a` for
   zone A and `zerotrust-b` for zone B; the mesh-identity proof accepts those two names only;
 - network reachability from both clusters to the registries the pinned images are pulled from;
-- the zone files `deployment/helm/ztd/zones/zone-a.yaml` and `zone-b.yaml`. Their trust domains
-  are **interim**, `zone-a.trust.invalid` and `zone-b.trust.invalid`, until the DNS zone delegated
-  to the trust framework is named and the Technical Design Authority confirms the final names
-  `zone-a.<zone>` and `zone-b.<zone>`; a zone installed on an interim name is re-installed with the
-  final one ([Workload identity](../workload-identity.md#the-trust-domain));
+- the zone files `deployment/helm/ztd/zones/zone-a.yaml` and `zone-b.yaml`. Zone A's trust domain
+  is `zone-a.trust.facis.cloud`, under the DNS zone delegated to the trust framework,
+  `trust.facis.cloud`; zone A was re-installed on it on 2 December 2026, after the interim
+  `zone-a.trust.invalid`. Zone B's is **interim**, `zone-b.trust.invalid`, until the Technical
+  Design Authority confirms the final name `zone-b.<zone>`; a zone installed on an interim name is
+  re-installed with the final one ([Workload identity](../workload-identity.md#the-trust-domain));
 - the DNS zone delegation for the trust framework in place before the trust-list steps (5 to 7),
   which resolve the trust framework's records;
 - Helm v4.3.0, the version the pipeline pins, kubectl, `jq`, `curl`, `openssl` and `python3` with
@@ -128,7 +129,8 @@ The zone files record each cluster: `deployment/helm/ztd/zones/zone-a.yaml` and 
   `zone.loadBalancer.type: cloud` (the provider provisions LoadBalancer Services; nothing in the
   zone exercises one yet);
 - `zone.trustDomain`: the zone's SPIFFE trust domain, a name under the DNS zone delegated to the
-  trust framework, one per zone, today the interim `zone-a.trust.invalid` / `zone-b.trust.invalid`.
+  trust framework, one per zone, today `zone-a.trust.facis.cloud` for zone A and the interim
+  `zone-b.trust.invalid` for zone B.
   It is fixed in the SPIRE root CA at install
   ([Workload identity](../workload-identity.md#the-trust-domain)); without it nothing renders;
 - `mesh.mode: sidecar`, `cni.cilium.enabled: true`, the control-plane namespaces `spire-system`
@@ -206,8 +208,9 @@ Details: [Workload identity](../workload-identity.md).
 The zone facts this step needs, in the zone file `deployment/helm/ztd/zones/<zone>.yaml`:
 
 - `zone.trustDomain`: the zone's SPIFFE trust domain, a name under the DNS zone delegated to the
-  trust framework (interim `zone-a.trust.invalid` / `zone-b.trust.invalid` until the Technical Design
-  Authority confirms the final names), fixed in the SPIRE root CA at install;
+  trust framework (`zone-a.trust.facis.cloud` for zone A; for zone B the interim
+  `zone-b.trust.invalid` until the Technical Design Authority confirms the final name), fixed in the
+  SPIRE root CA at install;
 - `spire-system` in `planes.extra` with `mesh: false`, and the openings `identityServer` and
   `controlPlaneWebhooks` enabled;
 - `networkPolicy.kubeApi` enabled with the API server's port, which the agents and the

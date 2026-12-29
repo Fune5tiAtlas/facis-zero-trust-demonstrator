@@ -95,7 +95,7 @@ installs no OpenBao.
 
 | Zone file | `zone.trustDomain` | Status |
 |---|---|---|
-| `zone-a.yaml` | `zone-a.trust.invalid` | interim, until the delegated trust-framework zone is named and the Technical Design Authority confirms `zone-a.<zone>` |
+| `zone-a.yaml` | `zone-a.trust.facis.cloud` | final, under the delegated zone `trust.facis.cloud`; installed 2026-12-02 |
 | `zone-b.yaml` | `zone-b.trust.invalid` | interim, until the delegated trust-framework zone is named and the Technical Design Authority confirms `zone-b.<zone>` |
 | `ionos.yaml` | `ionos.trust.invalid` | interim, istiod's mesh trust domain (no SPIRE), not federated with the zones; replaced when the final trust domains are decided |
 
