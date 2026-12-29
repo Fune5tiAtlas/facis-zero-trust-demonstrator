@@ -282,6 +282,7 @@ printf 'path "transit/keys/%s" {\n  capabilities = ["read"]\n}\npath "transit/si
 expect "a policy with the sign path alone, no glob, is written" 204 "$work/root.hdr" PUT sys/policies/acl/narrow-signer "$(jq -Rs '{policy: .}' "$work/narrow.hcl")"
 api "$work/root.hdr" POST auth/token/create-orphan '{"policies":["narrow-signer"],"no_default_policy":true,"ttl":"10m"}' > "$work/narrow.json"
 printf 'X-Vault-Token: %s\n' "$(jq -r .auth.client_token "$work/narrow.json")" > "$work/narrow.hdr"
+jq -r .auth.client_token "$work/narrow.json" >> "$work/secrets"
 rm -f "$work/narrow.json"
 expect "without <mount>/sign/<key>/* a token cannot sign where cosign signs (sign/$key/sha2-256)" 403 "$work/narrow.hdr" POST "transit/sign/$key/sha2-256" '{"input":"Y3VzdG9keQ=="}'
 
@@ -320,10 +321,10 @@ if grep -qE 'BEGIN (EC )?PRIVATE KEY' "$work/sign-verify.txt" "$work/audit.log";
 else pass "no private key in the signing log or OpenBao's audit log"; fi
 
 rc=0; grep -rlF -f "$work/secrets" "$out" > "$work/leaks.txt" || rc=$?
-if [ "$(wc -l < "$work/secrets" | tr -d ' ')" -ne 3 ] || grep -qx 'null' "$work/secrets"; then fail "the run's three secrets were not all captured for the search"
-elif [ "$rc" -eq 0 ]; then fail "the root token, the unseal key or the signing token in: $(tr '\n' ' ' < "$work/leaks.txt")"
+if [ "$(wc -l < "$work/secrets" | tr -d ' ')" -ne 4 ] || grep -qx 'null' "$work/secrets"; then fail "the run's four secrets were not all captured for the search"
+elif [ "$rc" -eq 0 ]; then fail "the root token, the unseal key, the signing token or the narrow-signer token in: $(tr '\n' ' ' < "$work/leaks.txt")"
 elif [ "$rc" -gt 1 ]; then fail "the search for the run's secrets failed (grep exit $rc)"
-else pass "neither the root token, the unseal key nor the signing token is in the record"; fi
+else pass "none of the root token, the unseal key, the signing token and the narrow-signer token is in the record"; fi
 
 step "The anchor's did:web document, from the public key OpenBao holds"
 go run ./cmd/didweb -did tspa.facis.cloud/ztd/release-keys -key "$out/openbao-transit-cosign.pub" > "$out/did.json"

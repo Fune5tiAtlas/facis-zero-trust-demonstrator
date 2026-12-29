@@ -22,16 +22,27 @@ Exactly what the store's own sweep deletes, by the same rule:
   until it commits, in a read-only READ COMMITTED transaction (explicit: under a REPEATABLE READ
   default the snapshot would predate the wait), checks in a later statement that the row is still
   as both looks found it and deletes while the lock is held. An activation that commits meanwhile
-  keeps its value.
+  keeps its value. If the database session ends before the check has answered, no answer is taken
+  from it: the script deletes nothing more, prints the counts so far and exits non-zero.
+
+OpenBao's DELETE is unconditional: nothing ties it to the lock, so a session the database ends
+between the check and the DELETE has already let the lock go. The cleanup therefore runs with the
+store's acquisitions and renewals stopped, and those in progress already finished. Every OpenBao
+request is bounded to 30 s; a DELETE that times out counts as failed and is not repeated, since it
+is not known whether the value went, and a later run checks it again.
 
 No timestamp is compared: not the rows' `updated_at`, not OpenBao's `created_time`, not this
 machine's clock against either, so clock skew between the operator's machine, the database and
 OpenBao changes nothing. Deletion is of the metadata path, so every version and the metadata go.
 The rows stay: they are history. Anything under the prefix that is not a token id is left alone.
+The script writes nothing to `audit_event`. The store's own sweep records `upstream.orphan_deleted`
+only for a value without a row; for a retired or failed token the row itself keeps the history.
 
 It never reads a `data/` path, so no token value is read, and it prints counts only, never an id or
 a value. The OpenBao token is read from a file per request and passed to curl in a header file,
-never on a command line. The database is only read, in read-only transactions.
+never on a command line. The database is only read, in read-only transactions, and psql runs with
+`-X`: an operator's `psqlrc` (`ON_ERROR_ROLLBACK=on`, for one) cannot let the check answer after a
+lock wait that failed.
 
 ## Running it on zone B
 
@@ -57,7 +68,8 @@ scripts/cleanup-token-store-kv/cleanup.sh \
   --psql "kubectl -n ztd-m3-b exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -d requester"
 ```
 
-Check the counts, then run the same command with `--apply`. The dry run prints one JSON line:
+Check the counts, then, with the store's acquisitions and renewals stopped, run the same command
+with `--apply`. The dry run prints one JSON line:
 
 ```json
 {"prefix":"ztd/m3/zone-b/upstream","apply":false,"first_look":{"values":3007,"live":1,"retired_or_failed":3001,"without_row":5}}
