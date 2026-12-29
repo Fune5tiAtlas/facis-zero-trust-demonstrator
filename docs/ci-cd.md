@@ -86,18 +86,18 @@ Nothing in the shared org workflows reads `go.mod`. How each job gets its Go ver
 |---|---|---|
 | `Go tests` (shared `go-test.yml`) | `go-version` input, default 1.24 | `ci.yml` passes `1.27.5`; keep it in step with the `toolchain` line by hand |
 | steps on `actions/setup-go` v7.0.0 with `go-version-file: go.mod` (among them `Go lint`, the BDD suite, `sbom.yml`, and `release.yml`'s `candidate` and `Release` jobs, which run on the signing runner) | the `toolchain` line | Go 1.27.5 is installed, and `GOTOOLCHAIN=local` keeps every later `go` command on it |
-| steps on `actions/setup-go` v5.6.0 with `go-version-file: go.mod` (among them `Chart lint and render` and several of the proofs on kind; all on GitHub's hosted runners) | the `go` line only | Go 1.27.0 is installed; every `go` command run inside the repository then switches itself to the `toolchain` line's Go 1.27.5, which the first one fetches from the Go module proxy and checks against the Go checksum database |
+| steps on `actions/setup-go` v5.6.0 with `go-version-file: go.mod` (among them `Chart lint and render` and several of the proofs on kind; all on GitHub's hosted runners) | the `go` line only | Go 1.27.0 is installed; every `go` command run inside the repository then switches itself to the `toolchain` line's Go 1.27.5; only when the runner does not have it yet does the first one fetch it from the Go module proxy, and either way the `go` command checks it against the Go checksum database |
 | Licence scan in `eclipse-dash.yml` | none | the Eclipse Dash tool reads `go.sum` and needs no Go toolchain |
-| shared `eclipse-dash-licence-go.yml` | hard-coded 1.21, no input | cannot run on this module — not used |
-| shared `sbom-golang.yml` | hard-coded 1.23.8, no input | cannot run on this module — not used |
+| shared `eclipse-dash-licence-go.yml` | hard-coded 1.21, no input | not used; not tested on this module |
+| shared `sbom-golang.yml` | hard-coded 1.23.8, no input | not used; not tested on this module |
 
-The last two are why the licence scan and the SBOM run locally. The licence job does what the shared
-one does — the same Eclipse Dash tool with the same review arguments — and the SBOM job keeps the
-shared rule of attaching an SBOM to every release that lacks one, with the pinned actions and declared
-permissions this repository requires of its own workflows. The SBOM job goes further than the shared
-one: it uses the pinned Syft, the same tool as the image SBOMs, checks the result and signs it (see
-[Release SBOM](#release-sbom)). They can go back to
-being references once the shared workflows accept a Go version or read `go.mod`; that is a change to
+The last two, with a hard-coded Go and no input, are why the licence scan and the SBOM run locally.
+The licence job does what the shared one does — the same Eclipse Dash tool with the same review
+arguments — and the SBOM job keeps the shared rule of attaching an SBOM to every release that lacks
+one, with the pinned actions and declared permissions this repository requires of its own workflows.
+The SBOM job goes further than the shared one: it uses the pinned Syft, the same tool as the image
+SBOMs, checks the result and signs it (see [Release SBOM](#release-sbom)). They can go back to being
+references once the shared workflows accept a Go version or read `go.mod`; that is a change to
 propose in `eclipse-xfsc/dev-ops`.
 
 ## Chart gate
@@ -977,8 +977,8 @@ branch — a one-time repository setting a maintainer applies. The folder may be
 
 ## Adding a workflow
 
-Reference the shared workflow rather than reimplementing it, unless it cannot run on this module
-(see [Go version](#go-version)):
+Reference the shared workflow rather than reimplementing it, unless it cannot be given this module's
+Go version (see [Go version](#go-version)):
 
 ```yaml
 jobs:
