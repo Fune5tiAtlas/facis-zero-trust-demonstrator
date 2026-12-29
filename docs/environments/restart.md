@@ -78,7 +78,7 @@ when the first container of the Deployment's pod started. Without a valid
 date the zone is not stopped, and after the start the step fails:
 
 ```bash
-date_or_fail() { python3 -c 'import sys, datetime as d; t = d.datetime.fromisoformat(sys.argv[1]); sys.exit(1) if t.tzinfo is None else print(t.astimezone(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1" 2>/dev/null || { echo "no valid date: '$1'" >&2; return 1; }; }
+date_or_fail() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null || { echo "date_or_fail needs Python 3.11 or later, found: $(python3 -V 2>&1)" >&2; return 1; }; python3 -c 'import sys, datetime as d; t = d.datetime.fromisoformat(sys.argv[1]); sys.exit(1) if t.tzinfo is None else print(t.astimezone(d.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$1" 2>/dev/null || { echo "no valid date: '$1'" >&2; return 1; }; }
 not_before() { [[ -n $1 && -n $2 && ! $1 < $2 ]] || { echo "'$1' is empty or earlier than '$2'" >&2; return 1; }; }
 container_started() {
   local sel name
@@ -117,13 +117,14 @@ mkdir -p <dir>/<phase> &&
   in a pod that was kept shows the old file: the writer then looks ready before its first pass,
   and so does a writer that exits with status 3, each time it starts again. Once it has made a pass, the
   `curl` line above runs again, since the first read can come before that pass, and the writer's
-  records since its start are read:
+  records since its start are saved, and filtered only once the read has worked:
 
   ```bash
   started=$(container_started zerotrust-b ztd-train-writer train-writer) &&
     ready=$(date_or_fail "$(kubectl --context zerotrust-b -n ztd-train-writer exec deploy/train-writer -c writer -- python3 -c 'import os, datetime as d; print(d.datetime.fromtimestamp(os.path.getmtime("/tmp/train-writer/ready"), d.timezone.utc).isoformat())')") &&
     not_before "$ready" "$started" &&
-    kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer -c writer --since-time="$started" | grep -E '"event":"(resigned|resign-failed|resign-refused|pass-failed|history-lost)"'
+    kubectl --context zerotrust-b -n ztd-train-writer logs deploy/train-writer -c writer --since-time="$started" > <dir>/<phase>/train-writer.log &&
+    { grep -E '"event":"(resigned|resign-failed|resign-refused|pass-failed|history-lost)"' <dir>/<phase>/train-writer.log || echo "none of the five lines since $started"; }
   ```
 
   - When a renewal was due, the last of the `resigned`, `resign-failed` and `resign-refused` lines
@@ -202,8 +203,8 @@ mkdir -p <dir>/<phase> &&
    zone gets its own directory, since the read replaces the files of a directory it is given:
 
    ```bash
-   KUBE_CONTEXT=zerotrust-b ZONE=b scripts/train-resolve/zone-read.sh --out <dir>/before/zone-b
-   KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>/before/zone-a
+   KUBE_CONTEXT=zerotrust-b ZONE=b scripts/train-resolve/zone-read.sh --out <dir>/before/zone-b &&
+     KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>/before/zone-a
    ```
 
 6. **Do not stop at 00:05 UTC**, when the daily re-sign runs.
@@ -258,7 +259,8 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
    ```bash
    curl -sS --fail https://tspa.facis.cloud/.well-known/did-configuration.json > <dir>/after/did-configuration.json &&
      issued=$(date_or_fail "$(jq -r '[.. | objects | .issuanceDate? | strings] | min // empty' <dir>/after/did-configuration.json)") &&
-     date_or_fail "$(jq -r '[.. | objects | .expirationDate? | strings] | min // empty' <dir>/after/did-configuration.json)" &&
+     expires=$(date_or_fail "$(jq -r '[.. | objects | .expirationDate? | strings] | min // empty' <dir>/after/did-configuration.json)") &&
+     { [ "$expires" = "$(python3 -c 'import sys, datetime as d; print((d.datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ") + d.timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ"))' "$issued")" ] || { echo "expiry $expires is not 30 days after the issuance $issued" >&2; false; }; } &&
      tspa_started=$(container_started zerotrust-b ztd-train tspa-service) &&
      not_before "$issued" "$tspa_started"
    ```
@@ -279,8 +281,8 @@ needs the one before it. Do zone B first, because zone A's TRAIN checks read zon
 6. **The TRAIN reads**, zone B first, then zone A, as before the stop:
 
    ```bash
-   KUBE_CONTEXT=zerotrust-b ZONE=b scripts/train-resolve/zone-read.sh --out <dir>/after/zone-b
-   KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>/after/zone-a
+   KUBE_CONTEXT=zerotrust-b ZONE=b scripts/train-resolve/zone-read.sh --out <dir>/after/zone-b &&
+     KUBE_CONTEXT=zerotrust-a ZONE=a scripts/train-resolve/zone-read.sh --out <dir>/after/zone-a
    ```
 
 7. **The gateways.** The attested gateway's startup check fails closed (exit 2 or 3), and its
