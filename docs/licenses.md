@@ -10,8 +10,9 @@ licence.
 
 - **Go dependencies** go through the Eclipse Dash licence gate on every pull request
   (`.github/workflows/eclipse-dash.yml`). A dependency Dash cannot clear is sent to the Eclipse IP
-  team for review, and a `restricted` licence blocks the merge. At the time of writing the gate
-  reports Go dependencies still awaiting that IP review; the review, not a waiver, closes it.
+  team for review, and a `restricted` licence blocks the merge. As of 29 December 2026 the gate
+  reports none awaiting that review ([OSS dependencies](dependencies.md)); when one does, the
+  review, not a waiver, closes it.
 - **Every release** publishes a CycloneDX SBOM with licences (`.github/workflows/sbom.yml`); it is
   the authoritative inventory.
 - The chosen components and the reasons for them are recorded in
