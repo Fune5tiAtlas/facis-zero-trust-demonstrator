@@ -1037,6 +1037,9 @@ an acceptance scenario, not by eye.
 - **A maintenance window on both zones** (SPIRE, Istio, Argo CD's TLS 1.3 floor, TRAIN, then the
   gateways' S0 to S6) follows [The zone window](zone-window.md), which orders the steps, gives for
   each the command, check and rollback the repository states, and lists what it leaves open.
+- **A stop of the zones** (the provider powering the clusters down, then up again) follows
+  [Stopping and starting the zones](restart.md): what lapses during a stop, what to renew before it,
+  and the unseal and the checks after the start.
 - **Logs, metrics and traces** are collected in the zone by the OpenTelemetry Collector and sent to
   the demonstrator cluster. Metrics and traces are read through the Prometheus and Jaeger interfaces;
   the logs are written to one file per zone (`/var/lib/ztd-logs/<zone>.jsonl` on the volume

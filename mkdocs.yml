@@ -24,6 +24,7 @@ nav:
       - Overview: environments/index.md
       - T-Systems OSC: environments/osc.md
       - The zone window: environments/zone-window.md
+      - Stopping and starting the zones: environments/restart.md
       - IONOS Cloud: environments/ionos.md
       - Application workloads: environments/application-workloads.md
       - Capability sheets: environments/capabilities/index.md
