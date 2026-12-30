@@ -17,7 +17,8 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/tsabundle"
 )
 
-// Loader keeps Gatekeeper on the policy the TSA has active.
+// Loader keeps Gatekeeper on the policy the TSA has active, and on no other: while it knows of no such policy
+// that Gatekeeper confirmed, it has Gatekeeper refuse what the constraint selects (Blocked).
 type Loader struct {
 	Source string // the bundle sidecar's source URL
 	HTTP   *http.Client
@@ -30,14 +31,14 @@ type Loader struct {
 
 	loaded atomic.Value // string: the revision Gatekeeper enforces and the TSA has active, "" when not so
 	last   string       // the revision last logged as loaded
-	// held is the last policy Gatekeeper confirmed in force, nil until there is one. It is what the loader
-	// goes back to when Gatekeeper does not confirm the next. The template in force carries it too
-	// (ConfirmedAnnotation), for the loader after this one.
+	// held is the policy this loader read from the TSA and Gatekeeper confirmed in force, nil when there is
+	// none: at the loader's start, whatever the cluster holds, and after a policy of the TSA that did not come
+	// into force. It is kept only in the loader: nothing on the cluster is taken for a policy of the TSA.
 	held *loadable
-	// back says the last confirmed policy has to be written back, with success, before the TSA is asked again:
-	// when the loader has just found it on the cluster, and when a write of it failed.
-	back   bool
-	failed struct {
+	// inForce is what the loader last wrote to be in force, the policy or the block: nothing at its start.
+	inForce []object
+	blocked bool
+	failed  struct {
 		bundle, why string
 		at          time.Time
 	}
@@ -51,84 +52,9 @@ type loadable struct {
 	template, constraint, candidate object
 }
 
-// storedPolicy is the last confirmed policy as the annotations of the template on the cluster hold it, when it
-// is of's and whole: the template and the record both name of's policy, and the record has a revision, the bundle
-// and the Rego. That is what the TSA's answer is held to as well (read, next). Otherwise why it is not: the
-// loader then has nothing to go back to. Whose policy it is can be told without the TSA; that the Rego is the
-// signed bundle's cannot.
-func storedPolicy(annotations object, of tsabundle.Coordinates) (confirmed, string) {
-	raw, _ := annotations[ConfirmedAnnotation].(string)
-	if raw == "" {
-		return confirmed{}, "the template has no record of a confirmed policy"
-	}
-	var c confirmed
-	if json.Unmarshal([]byte(raw), &c) != nil {
-		return confirmed{}, "the record of the confirmed policy cannot be read"
-	}
-	policy := policyName(of)
-	switch named, _ := annotations[PolicyAnnotation].(string); {
-	case named != policy:
-		return confirmed{}, fmt.Sprintf("the template is of policy %.100q, not of %q", named, policy)
-	case c.Policy != policy:
-		return confirmed{}, fmt.Sprintf("the record is of policy %.100q, not of %q", c.Policy, policy)
-	case of.At(c.Revision).Validate() != nil || c.Bundle == "" || c.Rego == "":
-		return confirmed{}, "the record lacks the revision, the bundle or the Rego"
-	}
-	return c, ""
-}
-
 // same: one policy, by the bundle it came from and by what Gatekeeper is given of it.
 func (p *loadable) same(o *loadable) bool {
 	return o != nil && p.Bundle == o.Bundle && reflect.DeepEqual(p.template["spec"], o.template["spec"])
-}
-
-// confirmed is what ConfirmedAnnotation holds of a policy: which policy it is, the bundle and revision it came
-// from, and the Rego Gatekeeper was given.
-type confirmed struct{ Policy, Bundle, Revision, Rego string }
-
-// maxConfirmed is what a policy may take in ConfirmedAnnotation: of the 256 KiB the API server allows for all
-// the annotations of an object, with room for the others.
-const maxConfirmed = 200 << 10
-
-// maxAnnotations is what the API server allows an object for all its annotations, keys and values together.
-const maxAnnotations = 256 << 10
-
-// annotationBytes is the size of o's annotations as the API server counts it, the record of the last confirmed
-// policy left out.
-func annotationBytes(o object) (n int) {
-	annotations, _ := o["metadata"].(object)["annotations"].(object)
-	for k, v := range annotations {
-		if s, _ := v.(string); k != ConfirmedAnnotation {
-			n += len(k) + len(s)
-		}
-	}
-	return n
-}
-
-// tooLarge says why p is not a policy the loader can hold, or nothing. Its record takes at most maxConfirmed, and
-// the other annotations of its template leave room for a record of that size: its own, or that of the policy it
-// replaces, which its template carries until Gatekeeper confirms it. So the API server takes every template the
-// loader writes, for its size: one it refused would be refused at every try, and the TSA never asked again.
-func (p *loadable) tooLarge() string {
-	if n := len(p.asConfirmed()); n > maxConfirmed {
-		return fmt.Sprintf("its record takes %d bytes, of at most %d", n, maxConfirmed)
-	}
-	if n, most := annotationBytes(p.template), maxAnnotations-maxConfirmed-len(ConfirmedAnnotation); n > most {
-		return fmt.Sprintf("its template takes %d bytes of annotations beside the record, of at most %d", n, most)
-	}
-	return ""
-}
-
-// asConfirmed is p as ConfirmedAnnotation holds it.
-func (p *loadable) asConfirmed() string {
-	rego, _ := p.template["spec"].(object)["targets"].([]any)[0].(object)["rego"].(string)
-	raw, _ := json.Marshal(confirmed{policyName(p.Coordinates), p.Bundle, p.Version, rego})
-	return string(raw)
-}
-
-// names writes into p's template which policy was the last one confirmed.
-func (p *loadable) names(last *loadable) {
-	p.template["metadata"].(object)["annotations"].(object)[ConfirmedAnnotation] = last.asConfirmed()
 }
 
 type storedSpec struct{ wanted, stored any }
@@ -161,45 +87,59 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 
 // Sync reads the active policy from the TSA and has Gatekeeper enforce it. A policy new to this loader
 // is first given to Gatekeeper as a candidate, a template no constraint uses: one Gatekeeper refuses
-// never reaches the template in force. The last policy Gatekeeper confirmed is kept until it confirms the
-// new one in force, and given back when it does not, also by a loader started in between, before it asks the
-// TSA: the cluster holds it. Template and constraint are written every time, whatever the TSA answers, so a
-// change made beside the loader is taken back; nothing is ever removed.
+// never reaches the template in force. Template and constraint are written every time, so a change made
+// beside the loader is taken back; nothing is ever removed.
+//
+// What is in force when that does not succeed:
+//   - the TSA does not say which policy it has active (no answer, or none that is this policy's): the policy
+//     this loader loaded stays, for it is the last the TSA was known to have active; a loader that loaded none
+//     blocks;
+//   - the TSA has a policy active that Gatekeeper cannot be given, refuses, or does not confirm in force within
+//     LoadWindow: the loader blocks. The policy before it is not put back: it is no longer the TSA's.
+//
+// A loader takes nothing from the cluster for a policy: what a template there says of itself, anyone who
+// may write templates can have written.
 func (l *Loader) Sync(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil {
 			l.loaded.Store("")
 		}
 	}()
-	next, err := l.next(ctx)
-	if err == nil && !next.same(l.held) {
-		if l.held != nil {
-			next.names(l.held)
-		}
-		err = l.settle(ctx, nil, next.template, next.constraint)
-		switch {
-		case err == nil:
-			next.names(next)
-			l.held = next
-		case l.held != nil && ctx.Err() == nil:
-			l.putOff(next.Source, "not confirmed in force", err)
-			err = fmt.Errorf("revision %s: not confirmed in force: %w", next.Version, err)
-		}
-	}
-	if l.held == nil {
+	of, err := tsabundle.SourceCoordinates(l.Source)
+	if err != nil {
 		return err
 	}
-	// When this fails the last confirmed policy is not in force for all the loader knows: the next pass writes
-	// it back before it asks the TSA.
-	back := l.settle(ctx, nil, l.held.template, l.held.constraint)
-	l.back = back != nil
-	if err := errors.Join(err, back); err != nil {
-		return err
+	source, err := l.read(ctx)
+	if err == nil && source.At(of.Version) != of {
+		err = errors.New("the TSA policy service answered with another policy")
+	}
+	if err != nil {
+		if l.held == nil {
+			return l.block(ctx, of, err)
+		}
+		return errors.Join(err, l.settle(ctx, nil, l.held.template, l.held.constraint))
+	}
+	next, err := l.make(source)
+	if err == nil && next.same(l.held) {
+		if err := l.settle(ctx, nil, l.held.template, l.held.constraint); err != nil {
+			return err
+		}
+	} else {
+		if err == nil {
+			err = l.replace(ctx, next)
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err != nil {
+			return l.block(ctx, of, fmt.Errorf("revision %s: %w", source.Version, err))
+		}
+		l.held, l.blocked, l.inForce = next, false, []object{next.template, next.constraint}
 	}
 	if l.Loaded() != next.Version {
 		var spec struct{ EnforcementAction string }
 		_ = json.Unmarshal(l.Constraint, &spec)
-		l.Log.Info("policy loaded", "policy", next.Repository+"/"+next.Group+"/"+next.Name, "bundle", next.Bundle, "revision", next.Version,
+		l.Log.Info("policy loaded", "policy", policyName(next.Coordinates), "bundle", next.Bundle, "revision", next.Version,
 			"previous_revision", l.last, "action", spec.EnforcementAction)
 		l.last = next.Version
 		l.loaded.Store(next.Version)
@@ -207,105 +147,66 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 	return nil
 }
 
-// next is the policy the TSA has active, when Gatekeeper takes it.
-func (l *Loader) next(ctx context.Context) (*loadable, error) {
-	of, err := tsabundle.SourceCoordinates(l.Source)
-	if err != nil {
-		return nil, err
-	}
-	// What was last confirmed is on the cluster, and it is put back before the TSA is asked: whatever the TSA
-	// answers, whether it answers, and however long it takes to. While the API server does not take that write
-	// the TSA is not asked: the write is tried again at the next pass. Sync writes the policy once more, waits
-	// for Gatekeeper, and says whether the next pass starts with the write.
-	if l.held == nil {
-		if l.held, err = l.lastConfirmed(ctx, of); err != nil {
-			return nil, fmt.Errorf("the last confirmed policy: %w", err)
-		}
-		l.back = l.held != nil
-	}
-	if l.back {
-		for _, o := range []object{l.held.template, l.held.constraint} {
-			if _, err := l.write(ctx, o); err != nil {
-				return nil, fmt.Errorf("the last confirmed policy is not written back, and the TSA is not asked: %w", err)
-			}
-		}
-	}
-	source, err := l.read(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if source.At(of.Version) != of {
-		return nil, errors.New("the TSA policy service answered with another policy")
-	}
+// make is the TSA's active policy as Gatekeeper's objects, when it is one the loader can give and has not just
+// failed to.
+func (l *Loader) make(source tsabundle.Source) (p *loadable, err error) {
 	if source.Bundle == l.failed.bundle && time.Since(l.failed.at) < RetryFailedAfter {
-		return nil, fmt.Errorf("revision %s was %s at %s; tried again after %s", source.Version, l.failed.why, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
+		return nil, fmt.Errorf("it was %s at %s; tried again after %s", l.failed.why, l.failed.at.UTC().Format(time.RFC3339), RetryFailedAfter)
 	}
-	p := &loadable{Source: source}
+	p = &loadable{Source: source}
 	if p.template, err = Template(source); err != nil {
 		return nil, err
-	}
-	if why := p.tooLarge(); why != "" {
-		return nil, fmt.Errorf("revision %s is too large to load: %s", source.Version, why)
 	}
 	if p.constraint, err = Constraint(source.Coordinates, l.Constraint); err != nil {
 		return nil, err
 	}
-	if p.same(l.held) {
-		return p, nil
-	}
 	if p.candidate, err = Candidate(source); err != nil {
 		return nil, err
-	}
-	// From here on what Gatekeeper enforces is not what the TSA has active, and it stays in force.
-	l.loaded.Store("")
-	var inForce []object
-	if l.held != nil {
-		inForce = []object{l.held.template, l.held.constraint}
-	}
-	if err := l.settle(ctx, inForce, p.candidate); err != nil {
-		var refused refusal
-		if errors.As(err, &refused) {
-			l.putOff(source, "refused", err)
-		}
-		return nil, fmt.Errorf("revision %s: %w", source.Version, err)
 	}
 	return p, nil
 }
 
-// lastConfirmed is the policy the policy's template in force names as the last one confirmed, nil when there is
-// none. It is only what to go back to: what the TSA has active is loaded as the TSA holds it.
-func (l *Loader) lastConfirmed(ctx context.Context, of tsabundle.Coordinates) (*loadable, error) {
-	kind, err := Kind(of)
+// replace puts p in force: as a candidate first, with what is in force written beside it, then as the template
+// and the constraint, until Gatekeeper confirms them.
+func (l *Loader) replace(ctx context.Context, p *loadable) error {
+	// From here on what Gatekeeper enforces is not what the TSA has active.
+	l.loaded.Store("")
+	if err := l.settle(ctx, l.inForce, p.candidate); err != nil {
+		var refused refusal
+		if errors.As(err, &refused) {
+			l.putOff(p.Source, "refused", err)
+		}
+		return err
+	}
+	if err := l.settle(ctx, nil, p.template, p.constraint); err != nil {
+		if ctx.Err() == nil {
+			l.putOff(p.Source, "not confirmed in force", err)
+		}
+		return fmt.Errorf("not confirmed in force: %w", err)
+	}
+	return nil
+}
+
+// block has Gatekeeper refuse what the constraint selects, because of why, and holds no policy from then on.
+// It answers with why, and with what kept the block from being confirmed in force.
+func (l *Loader) block(ctx context.Context, of tsabundle.Coordinates, why error) error {
+	l.held = nil
+	template, err := Blocked(of)
 	if err != nil {
-		return nil, err
+		return errors.Join(why, err)
 	}
-	now, err := l.API.get(ctx, template(tsabundle.Source{Coordinates: of}, kind, ""))
-	if errors.Is(err, errNotFound) {
-		return nil, nil
-	}
+	constraint, err := Constraint(of, l.Constraint)
 	if err != nil {
-		return nil, err
+		return errors.Join(why, err)
 	}
-	meta, _ := now["metadata"].(object)
-	annotations, _ := meta["annotations"].(object)
-	c, why := storedPolicy(annotations, of)
-	if why != "" {
-		l.Log.Warn("no confirmed policy to go back to on the cluster", "reason", why)
-		return nil, nil
+	if !l.blocked {
+		l.Log.Warn("admissions blocked", "policy", policyName(of), "code", BlockedCode, "reason", why.Error())
 	}
-	last := &loadable{Source: tsabundle.Source{Coordinates: of.At(c.Revision), Bundle: c.Bundle}}
-	if last.constraint, err = Constraint(of, l.Constraint); err != nil {
-		return nil, err
+	l.blocked, l.inForce = true, []object{template, constraint}
+	if err := l.settle(ctx, nil, template, constraint); err != nil {
+		return errors.Join(why, fmt.Errorf("the block is not confirmed in force: %w", err))
 	}
-	last.template = template(last.Source, kind, c.Rego)
-	// A record larger than a policy the loader holds is not one it wrote: it loads none such (next).
-	if why := last.tooLarge(); why != "" {
-		l.Log.Warn("no confirmed policy to go back to on the cluster", "reason", "the record is larger than the loader writes: "+why)
-		return nil, nil
-	}
-	last.names(last)
-	l.Log.Info("last confirmed policy found", "policy", c.Policy, "bundle", fmt.Sprintf("%.300s", c.Bundle), "revision", c.Revision)
-	return last, nil
+	return why
 }
 
 // putOff leaves a bundle alone for a while, so that the policy in force does not change back and forth.

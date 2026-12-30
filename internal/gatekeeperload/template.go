@@ -13,14 +13,19 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/tsabundle"
 )
 
-// Annotations of the template: which policy it is, the signed bundle and revision it came from, and the
-// last policy Gatekeeper confirmed in force, which is another one while this one waits to be confirmed.
+// Annotations of the template: which policy it is, and the signed bundle and revision it came from. They
+// are there to be read by people: the loader reads none of them back.
 const (
 	PolicyAnnotation   = "ztd.facis.io/tsa-policy"
 	BundleAnnotation   = "ztd.facis.io/tsa-bundle"
 	RevisionAnnotation = "ztd.facis.io/tsa-revision"
+)
 
-	ConfirmedAnnotation = "ztd.facis.io/tsa-confirmed"
+// BlockedCode is the reason code of every refusal while no policy of the TSA is in force, and BlockedRevision
+// what the template then names as its revision.
+const (
+	BlockedCode     = "ADM-NO-POLICY"
+	BlockedRevision = "none"
 )
 
 type object = map[string]any
@@ -72,6 +77,19 @@ func template(s tsabundle.Source, kind, rego string) object {
 			"targets": []any{object{"target": "admission.k8s.gatekeeper.sh", "rego": rego}},
 		},
 	}
+}
+
+// Blocked is the policy's template while the loader knows of no policy of the TSA that Gatekeeper confirmed:
+// under the policy's own kind, so the policy's constraint selects the same objects, it refuses every one of them.
+// It is the loader's own Rego, with nothing of a bundle in it.
+func Blocked(c tsabundle.Coordinates) (object, error) {
+	kind, err := Kind(c)
+	if err != nil {
+		return nil, err
+	}
+	rego := "package tsablocked\n\nviolation[{\"msg\": msg}] {\n\tmsg := \"" + BlockedCode +
+		": no verified policy of the TSA policy service is in force (policy " + c.Group + "/" + c.Name + ", revision " + BlockedRevision + ")\"\n}\n"
+	return template(tsabundle.Source{Coordinates: c.At(BlockedRevision)}, kind, rego), nil
 }
 
 // Candidate is the same template under a kind of its own, <Kind>Candidate, which has no constraint: what

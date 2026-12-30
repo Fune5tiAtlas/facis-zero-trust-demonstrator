@@ -88,10 +88,6 @@ func path(o object) string {
 
 const fieldManager = "?fieldManager=tsa-policy-loader"
 
-func (a *API) get(ctx context.Context, o object) (object, error) {
-	return a.do(ctx, http.MethodGet, "", path(o), nil)
-}
-
 // apply is a server-side apply as the loader: it creates the object, and takes back every field it names.
 func (a *API) apply(ctx context.Context, o object) (object, error) {
 	body, err := json.Marshal(o)
