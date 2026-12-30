@@ -181,3 +181,23 @@ func Constraint(c tsabundle.Coordinates, spec json.RawMessage) (object, error) {
 		"spec":       spec,
 	}, nil
 }
+
+// Blocking is the constraint while the loader blocks: the configured one with the action deny, whatever action it
+// names, and without the actions per enforcement point that belong to the action scoped. The configured action
+// says what a violation of the TSA's policy does; the block is no policy to try out, and refuses.
+func Blocking(c tsabundle.Coordinates, spec json.RawMessage) (object, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(spec, &fields); err != nil || fields == nil {
+		return nil, errors.New("the constraint's spec is not a JSON object")
+	}
+	if string(fields["enforcementAction"]) != `"deny"` {
+		fields["enforcementAction"] = json.RawMessage(`"deny"`)
+		delete(fields, "scopedEnforcementActions")
+		denying, err := json.Marshal(fields)
+		if err != nil {
+			return nil, err
+		}
+		spec = denying
+	}
+	return Constraint(c, spec)
+}

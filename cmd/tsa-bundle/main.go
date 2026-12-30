@@ -239,6 +239,11 @@ func gatekeeper(args []string) error {
 	if err != nil {
 		return fmt.Errorf("source_url: %w", err)
 	}
+	// The loader blocks with this spec and the action deny. A spec it could write no block with stops it here,
+	// before anything is written.
+	if _, err := gatekeeperload.Blocking(of, cfg.Constraint); err != nil {
+		return fmt.Errorf("constraint: %w", err)
+	}
 	api, err := gatekeeperload.InCluster()
 	if err != nil {
 		return err

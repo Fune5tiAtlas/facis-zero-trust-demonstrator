@@ -23,7 +23,8 @@ type Loader struct {
 	Source string // the bundle sidecar's source URL
 	HTTP   *http.Client
 	API    *API
-	// Constraint is the constraint's spec: what the policy is asked about, and what a refusal does.
+	// Constraint is the constraint's spec: what the policy is asked about, and what a violation of it does. The
+	// block uses the same spec with the action deny (Blocking).
 	Constraint json.RawMessage
 	// Webhooks is how many Gatekeeper webhook pods must enforce a revision before it counts as loaded.
 	Webhooks int
@@ -166,15 +167,19 @@ func (l *Loader) start(ctx context.Context, of tsabundle.Coordinates) error {
 	if err != nil {
 		return err
 	}
-	constraint, err := Constraint(of, l.Constraint)
+	constraint, err := Blocking(of, l.Constraint)
 	if err != nil {
 		return err
 	}
-	if _, err := l.write(ctx, template); err != nil {
-		return fmt.Errorf("the block of the loader's start is not written: %w", err)
-	}
+	// The template first: whatever template the cluster holds is gone with this write, and under a constraint
+	// that denies the block is in force with it. Under one that only reports, it is with the next write, which
+	// is made also when this one failed: neither write of a block lets more through than was let through before.
+	_, err = l.write(ctx, template)
 	// The kind of a constraint exists only a moment after its template: not found is for the next write of it.
-	if _, err := l.write(ctx, constraint); err != nil && !errors.Is(err, errNotFound) {
+	if _, late := l.write(ctx, constraint); err == nil && !errors.Is(late, errNotFound) {
+		err = late
+	}
+	if err != nil {
 		return fmt.Errorf("the block of the loader's start is not written: %w", err)
 	}
 	l.started, l.inForce = true, []object{template, constraint}
@@ -224,7 +229,9 @@ func (l *Loader) replace(ctx context.Context, p *loadable) error {
 		}
 		return err
 	}
-	if err := l.settle(ctx, nil, p.template, p.constraint); err != nil {
+	// The template before the constraint: the constraint may have an action that only reports, and under it the
+	// template of before, which may be the block's, would refuse nothing.
+	if err := l.inOrder(ctx, p.template, p.constraint); err != nil {
 		if ctx.Err() == nil {
 			l.putOff(p.Source, "not confirmed in force", err)
 		}
@@ -233,7 +240,10 @@ func (l *Loader) replace(ctx context.Context, p *loadable) error {
 	return nil
 }
 
-// block has Gatekeeper refuse what the constraint selects, because of why, and holds no policy from then on.
+// block has Gatekeeper refuse what the constraint selects, because of why, and holds no policy from then on. It
+// refuses whatever action the constraint is configured with. The template is written first, as at the start: it
+// is what takes a template out that is not the loader's. Where the constraint only reported until then, the block
+// refuses from the constraint's write on.
 // It answers with why, and with what kept the block from being confirmed in force.
 func (l *Loader) block(ctx context.Context, of tsabundle.Coordinates, why error) error {
 	l.held = nil
@@ -241,7 +251,7 @@ func (l *Loader) block(ctx context.Context, of tsabundle.Coordinates, why error)
 	if err != nil {
 		return errors.Join(why, err)
 	}
-	constraint, err := Constraint(of, l.Constraint)
+	constraint, err := Blocking(of, l.Constraint)
 	if err != nil {
 		return errors.Join(why, err)
 	}
@@ -294,6 +304,16 @@ func (r refusal) Error() string { return "refused by Gatekeeper: " + string(r) }
 // errPending ends the wait. The kind of a constraint exists only a moment after its template: until
 // then, not found. What is in force beside them is written as often, and not waited for.
 func (l *Loader) settle(ctx context.Context, inForce []object, objects ...object) error {
+	return l.settling(ctx, false, inForce, objects...)
+}
+
+// inOrder is settle for objects of which one must not be in the cluster without the one before it: an object is
+// not written in a pass in which the Kubernetes API did not take the one before.
+func (l *Loader) inOrder(ctx context.Context, objects ...object) error {
+	return l.settling(ctx, true, nil, objects...)
+}
+
+func (l *Loader) settling(ctx context.Context, inOrder bool, inForce []object, objects ...object) error {
 	deadline := time.Now().Add(LoadWindow)
 	for {
 		var all error
@@ -303,11 +323,15 @@ func (l *Loader) settle(ctx context.Context, inForce []object, objects ...object
 		}
 		for _, o := range objects {
 			now, err := l.write(ctx, o)
-			if err == nil {
+			written := err == nil
+			if written {
 				err = l.taken(now)
 			}
 			all = errors.Join(all, err)
 			wait = wait && (err == nil || errors.Is(err, errPending) || errors.Is(err, errNotFound))
+			if inOrder && !written {
+				break
+			}
 		}
 		if all == nil || !wait {
 			return all

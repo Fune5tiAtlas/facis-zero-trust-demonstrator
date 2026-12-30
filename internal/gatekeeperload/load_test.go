@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -242,7 +243,50 @@ func revision(template object) string {
 	return rev
 }
 
-const wantedConstraint = `{"enforcementAction":"deny","match":{"namespaceSelector":{"matchLabels":{"a":"b"}}}}`
+const (
+	wantedMatch      = `"match":{"namespaceSelector":{"matchLabels":{"a":"b"}}}`
+	wantedConstraint = `{"enforcementAction":"deny",` + wantedMatch + `}`
+)
+
+// configured is a rig whose constraint has another action than deny, and that constraint as the cluster holds it.
+func configured(t *testing.T, action string) (*rig, any) {
+	t.Helper()
+	r := newRig(t)
+	r.Constraint = json.RawMessage(`{"enforcementAction":"` + action + `",` + wantedMatch + `}`)
+	var spec any
+	_ = json.Unmarshal(r.Constraint, &spec)
+	return r, spec
+}
+
+// held gives, each time it is called, what the cluster held in turn since the call before, after every request
+// the loader sent to the Kubernetes API: the revision of the template in force with the constraint's action.
+func (r *rig) held(t *testing.T) func() []string {
+	t.Helper()
+	var states []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		r.c.ServeHTTP(w, q)
+		r.c.mu.Lock()
+		defer r.c.mu.Unlock()
+		state := revision(r.c.objects[templatePath]) + " with "
+		if constraint := r.c.objects[constraintPath]; constraint == nil {
+			state += "no constraint"
+		} else {
+			state += fmt.Sprint(constraint["spec"].(object)["enforcementAction"])
+		}
+		if len(states) == 0 || states[len(states)-1] != state {
+			states = append(states, state)
+		}
+	}))
+	t.Cleanup(api.Close)
+	r.API = &API{Base: api.URL, HTTP: api.Client(), Token: r.API.Token}
+	return func() []string {
+		r.c.mu.Lock()
+		defer r.c.mu.Unlock()
+		since := states
+		states = nil
+		return since
+	}
+}
 
 type rig struct {
 	*Loader
@@ -293,7 +337,7 @@ func (r *rig) anew() *Loader {
 }
 
 // blocked: the template in force is the loader's block, with nothing of a policy in it, and the constraint is
-// the configured one.
+// the one every rig selects with, with the action deny, whatever action the rig is configured with.
 func (r *rig) blocked(t *testing.T, when string) {
 	t.Helper()
 	spec, _ := json.Marshal(r.c.template()["spec"])
@@ -321,6 +365,327 @@ func TestTheBlockRefusesEverythingUnderThePolicysKind(t *testing.T) {
 	}
 	if _, err := Blocked(tsabundle.Coordinates{Repository: "policies", Group: "a.b", Name: "x", Version: "1.0"}); err == nil {
 		t.Fatal("a block for a policy with no kind")
+	}
+}
+
+func TestTheBlocksConstraintDenies(t *testing.T) {
+	const scoped = `"scopedEnforcementActions":[{"action":"warn","enforcementPoints":[{"name":"validation.gatekeeper.sh"}]}],`
+	for name, spec := range map[string]string{
+		"dryrun":             `{"enforcementAction":"dryrun",` + wantedMatch + `}`,
+		"warn":               `{"enforcementAction":"warn",` + wantedMatch + `}`,
+		"scoped":             `{"enforcementAction":"scoped",` + scoped + wantedMatch + `}`,
+		"no action":          `{` + wantedMatch + `}`,
+		"null":               `{"enforcementAction":null,` + wantedMatch + `}`,
+		"a number":           `{"enforcementAction":1,` + wantedMatch + `}`,
+		"an object":          `{"enforcementAction":{"deny":"deny"},` + wantedMatch + `}`,
+		"empty":              `{"enforcementAction":"",` + wantedMatch + `}`,
+		"Deny":               `{"enforcementAction":"Deny",` + wantedMatch + `}`,
+		"DENY":               `{"enforcementAction":"DENY",` + wantedMatch + `}`,
+		"deny and a space":   `{"enforcementAction":"deny ",` + wantedMatch + `}`,
+		"deny by an escape":  `{"enforcementAction":"\u0064eny",` + wantedMatch + `}`,
+		"twice, dryrun last": `{"enforcementAction":"deny","enforcementAction":"dryrun",` + wantedMatch + `}`,
+		"deny":               wantedConstraint,
+	} {
+		o, err := Blocking(coords, json.RawMessage(spec))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		raw, _ := json.Marshal(o["spec"])
+		if string(raw) != wantedConstraint || o["kind"] != "TsaFacisAdmission" || o["metadata"].(object)["name"] != "tsa-facis-admission" {
+			t.Fatalf("%s: the block's constraint is %s, %v", name, raw, o)
+		}
+	}
+	// The spec that denies already is written as it was configured, byte for byte: the same object as the policy's.
+	spaced := `{ "match": {}, "scopedEnforcementActions": [], "enforcementAction": "deny" }`
+	if o, err := Blocking(coords, json.RawMessage(spaced)); err != nil || string(o["spec"].(json.RawMessage)) != spaced {
+		t.Fatalf("a spec that denies was rewritten: %v, %v", o, err)
+	}
+	// The actions per enforcement point go with every action that is replaced, also by another spelling of
+	// their key, and nothing else of the spec does.
+	const parameters = `,"parameters":{"labels":["a"],"enforcementAction":"dryrun"}`
+	for name, spec := range map[string]string{
+		"scoped":          `{"enforcementAction":"scoped",` + scoped + wantedMatch + parameters + `}`,
+		"dryrun":          `{"enforcementAction":"dryrun",` + scoped + wantedMatch + parameters + `}`,
+		"warn":            `{"enforcementAction":"warn",` + scoped + wantedMatch + parameters + `}`,
+		"no action":       `{` + scoped + wantedMatch + parameters + `}`,
+		"no points":       `{"enforcementAction":"dryrun","scopedEnforcementActions":null,` + wantedMatch + parameters + `}`,
+		"by an escape":    `{"enforcementAction":"dryrun","scopedEnforcement\u0041ctions":[],` + wantedMatch + parameters + `}`,
+		"only parameters": `{"enforcementAction":"dryrun",` + wantedMatch + parameters + `}`,
+	} {
+		o, err := Blocking(coords, json.RawMessage(spec))
+		if raw, _ := json.Marshal(o["spec"]); err != nil || string(raw) != `{"enforcementAction":"deny",`+wantedMatch+parameters+`}` {
+			t.Fatalf("%s, with the actions per enforcement point and parameters: %s, %v", name, raw, err)
+		}
+	}
+	// Only the constraint's own action counts.
+	nested := `{"match":{"enforcementAction":"deny","namespaceSelector":{"matchLabels":{"a":"b"}}}}`
+	o, err := Blocking(coords, json.RawMessage(nested))
+	if raw, _ := json.Marshal(o["spec"]); err != nil || string(raw) != `{"enforcementAction":"deny",`+nested[1:] {
+		t.Fatalf("an action named in the match only: %s, %v", raw, err)
+	}
+	for _, spec := range []string{`null`, `[]`, `"deny"`, `{`, ``} {
+		if o, err := Blocking(coords, json.RawMessage(spec)); err == nil {
+			t.Fatalf("a block's constraint of the spec %q: %v", spec, o)
+		}
+	}
+}
+
+// The configured action says what a violation of the TSA's policy does. The block is no policy: under an action
+// that only reports it refuses all the same, at the loader's start, without the TSA and after a change by hand,
+// and the policy written over it has the configured action again.
+func TestTheBlockDeniesUnderAnActionThatOnlyReports(t *testing.T) {
+	ctx := context.Background()
+	for name, spec := range map[string]string{
+		"dryrun":    `{"enforcementAction":"dryrun",` + wantedMatch + `}`,
+		"warn":      `{"enforcementAction":"warn",` + wantedMatch + `}`,
+		"no action": `{` + wantedMatch + `}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			r.Constraint = json.RawMessage(spec)
+			var configured any
+			_ = json.Unmarshal(r.Constraint, &configured)
+			policys := func(when string) {
+				t.Helper()
+				if got := r.c.object(constraintPath)["spec"]; !reflect.DeepEqual(got, configured) || revision(r.c.template()) != "v1" {
+					t.Fatalf("%s: the constraint is %v under the template of %q", when, got, revision(r.c.template()))
+				}
+			}
+			r.source = policy(t, "v1", "")
+			r.hang = make(chan struct{})
+			release := sync.OnceFunc(func() { close(r.hang) })
+			t.Cleanup(release)
+			asked, done := r.asked.Load(), make(chan error, 1)
+			go func() { done <- r.Sync(ctx) }()
+			for deadline := time.Now().Add(5 * time.Second); r.asked.Load() == asked; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the loader did not ask the TSA")
+				}
+			}
+			r.blocked(t, "the block of the start, before the TSA answered")
+			release()
+			if err := <-done; err != nil || r.Loaded() != "v1" {
+				t.Fatalf("%v, loaded %q", err, r.Loaded())
+			}
+			policys("the policy over the block of the start")
+
+			r.hang, r.source = nil, nil
+			fresh := r.anew()
+			if err := fresh.Sync(ctx); err == nil || fresh.Loaded() != "" {
+				t.Fatalf("a new loader without the TSA: %v, loaded %q", err, fresh.Loaded())
+			}
+			r.blocked(t, "a new loader without the TSA")
+			r.c.byHand(constraintPath, object{"enforcementAction": "dryrun"})
+			if r.c.object(constraintPath)["spec"].(object)["enforcementAction"] != "dryrun" {
+				t.Fatal("nothing was changed by hand")
+			}
+			if err := fresh.Sync(ctx); err == nil || fresh.Loaded() != "" {
+				t.Fatalf("still without the TSA: %v, loaded %q", err, fresh.Loaded())
+			}
+			r.blocked(t, "the block's constraint changed by hand")
+			r.source = policy(t, "v1", "")
+			if err := fresh.Sync(ctx); err != nil || fresh.Loaded() != "v1" {
+				t.Fatalf("the TSA back: %v, loaded %q", err, fresh.Loaded())
+			}
+			policys("the policy over the block, once the TSA was back")
+		})
+	}
+}
+
+// Under an action that only reports, the block goes on refusing while a candidate waits for Gatekeeper, also after
+// a change by hand: what the loader writes beside a candidate is its block, not the configured constraint.
+func TestTheBlockDeniesWhileACandidateWaits(t *testing.T) {
+	ctx := context.Background()
+	for _, action := range []string{"dryrun", "warn"} {
+		for name, withoutTheTSA := range map[string]bool{"the block of the start": false, "the block after a pass without the TSA": true} {
+			t.Run(action+", "+name, func(t *testing.T) {
+				r, _ := configured(t, action)
+				r.source = policy(t, "v1", "")
+				if err := r.Sync(ctx); err != nil {
+					t.Fatal(err)
+				}
+				fresh := r.anew()
+				if withoutTheTSA {
+					r.source = nil
+					if err := fresh.Sync(ctx); err == nil {
+						t.Fatal("loaded without the TSA")
+					}
+				}
+				r.source = policy(t, "v2", "")
+				r.c.change(func(c *cluster) { c.slow = true })
+				done := make(chan error, 1)
+				go func() { done <- fresh.Sync(ctx) }()
+				for deadline := time.Now().Add(5 * time.Second); revision(r.c.object(templatePath+"candidate")) != "v2"; time.Sleep(time.Millisecond) {
+					if time.Now().After(deadline) {
+						t.Fatal("no candidate")
+					}
+				}
+				time.Sleep(LoadWindow / 4)
+				r.blocked(t, "while the candidate waits")
+				r.c.byHand(constraintPath, object{"enforcementAction": action})
+				time.Sleep(LoadWindow / 4)
+				r.blocked(t, "while the candidate waits, after a change by hand")
+				if err := <-done; err == nil {
+					t.Fatal("loaded a candidate Gatekeeper never reported on")
+				}
+				r.blocked(t, "after the candidate's wait")
+			})
+		}
+	}
+}
+
+// The TSA's policy keeps the configured action: at the polls after its load, without the TSA, and while the next
+// policy waits as a candidate.
+func TestThePolicyKeepsTheConfiguredAction(t *testing.T) {
+	ctx := context.Background()
+	for _, action := range []string{"dryrun", "warn"} {
+		t.Run(action, func(t *testing.T) {
+			r, spec := configured(t, action)
+			policys := func(when string) {
+				t.Helper()
+				if got := r.c.object(constraintPath)["spec"]; !reflect.DeepEqual(got, spec) || revision(r.c.template()) != "v1" {
+					t.Fatalf("%s: the constraint is %v under the template of %q", when, got, revision(r.c.template()))
+				}
+			}
+			r.source = policy(t, "v1", "")
+			for pass := range 3 {
+				if err := r.Sync(ctx); err != nil || r.Loaded() != "v1" {
+					t.Fatalf("pass %d: %v, loaded %q", pass+1, err, r.Loaded())
+				}
+				policys(fmt.Sprintf("pass %d", pass+1))
+			}
+			r.source = nil
+			if err := r.Sync(ctx); err == nil {
+				t.Fatal("ready without the TSA")
+			}
+			policys("without the TSA")
+			r.source = policy(t, "v2", "")
+			r.c.change(func(c *cluster) { c.slow = true })
+			done := make(chan error, 1)
+			go func() { done <- r.Sync(ctx) }()
+			for deadline := time.Now().Add(5 * time.Second); revision(r.c.object(templatePath+"candidate")) != "v2"; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("no candidate")
+				}
+			}
+			time.Sleep(LoadWindow / 4)
+			policys("while the next policy waits as a candidate")
+			if err := <-done; err == nil {
+				t.Fatal("loaded a candidate Gatekeeper never reported on")
+			}
+			r.blocked(t, "after the candidate's wait")
+		})
+	}
+}
+
+// What the cluster holds between the loader's writes, under an action that only reports. To the policy, the
+// policy's template comes first and the configured action after it: the loader never puts the block's template
+// under that action. To the block, the template comes first as well, so the block refuses from the constraint's
+// write on.
+func TestTheOrderOfTheLoadersWritesUnderAnActionThatOnlyReports(t *testing.T) {
+	ctx := context.Background()
+	r, _ := configured(t, "dryrun")
+	held := r.held(t)
+	if err := r.Sync(ctx); err == nil {
+		t.Fatal("loaded without the TSA")
+	}
+	r.blocked(t, "without the TSA")
+	held()
+	r.source = policy(t, "v1", "")
+	if err := r.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := held(); !reflect.DeepEqual(got, []string{"none with deny", "v1 with deny", "v1 with dryrun"}) {
+		t.Fatalf("to the policy, the cluster held in turn %v", got)
+	}
+	// The loader that holds v1 blocks: the TSA has a policy active that Gatekeeper refuses.
+	r.source = policy(t, "v2", "\n# refuse me\n")
+	if err := r.Sync(ctx); err == nil {
+		t.Fatal("loaded a policy Gatekeeper refuses")
+	}
+	r.blocked(t, "a policy Gatekeeper refuses")
+	if got := held(); !reflect.DeepEqual(got, []string{"v1 with dryrun", "none with dryrun", "none with deny"}) {
+		t.Fatalf("to the block, the cluster held in turn %v", got)
+	}
+	// And a new loader, over a policy in force with the configured action.
+	r.source = policy(t, "v1", "")
+	if err := r.anew().Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := held(); !reflect.DeepEqual(got, []string{"none with deny", "v1 with deny", "v1 with dryrun"}) {
+		t.Fatalf("back to the policy, the cluster held in turn %v", got)
+	}
+	r.source = nil
+	if err := r.anew().Sync(ctx); err == nil {
+		t.Fatal("a new loader loaded without the TSA")
+	}
+	if got := held(); !reflect.DeepEqual(got, []string{"none with dryrun", "none with deny"}) {
+		t.Fatalf("at a start, the cluster held in turn %v", got)
+	}
+}
+
+// The policy's constraint is not written before the Kubernetes API has taken the policy's template: under an action
+// that only reports, the block's template with that constraint would refuse nothing while no policy is in force.
+func TestTheBlockRefusesUntilThePolicysTemplateIsWritten(t *testing.T) {
+	ctx := context.Background()
+	r, _ := configured(t, "dryrun")
+	if err := r.Sync(ctx); err == nil {
+		t.Fatal("loaded without the TSA")
+	}
+	r.blocked(t, "without the TSA")
+	held := r.held(t)
+	r.c.change(func(c *cluster) { c.broke = templatePath })
+	r.source = policy(t, "v1", "")
+	if err := r.Sync(ctx); err == nil || r.Loaded() != "" {
+		t.Fatalf("a policy whose template the API did not take: %v, loaded %q", err, r.Loaded())
+	}
+	if got := held(); !reflect.DeepEqual(got, []string{"none with deny"}) {
+		t.Fatalf("with the policy's template not taken, the cluster held in turn %v", got)
+	}
+	r.blocked(t, "the API not taking the policy's template")
+	// With the API back, a loader writes the template and only then the configured action.
+	r.c.change(func(c *cluster) { c.broke = "" })
+	fresh := r.anew()
+	if err := fresh.Sync(ctx); err != nil || fresh.Loaded() != "v1" {
+		t.Fatalf("the API back: %v, loaded %q", err, fresh.Loaded())
+	}
+	if got := held(); !reflect.DeepEqual(got, []string{"none with deny", "v1 with deny", "v1 with dryrun"}) {
+		t.Fatalf("with the API back, the cluster held in turn %v", got)
+	}
+}
+
+// Neither write of a block lets more through than was let through before, so both are made whatever the other
+// answered: where the Kubernetes API does not take the block's template, its constraint denies all the same, and
+// the template of before refuses from then on.
+func TestTheBlocksConstraintIsWrittenAlsoWhenItsTemplateIsNotTaken(t *testing.T) {
+	ctx := context.Background()
+	for name, atTheStart := range map[string]bool{"a loader that holds the policy": false, "a loader's start": true} {
+		t.Run(name, func(t *testing.T) {
+			r, _ := configured(t, "dryrun")
+			r.source = policy(t, "v1", "")
+			if err := r.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			held := r.held(t)
+			r.c.change(func(c *cluster) { c.broke = templatePath })
+			l, asked := r.Loader, r.asked.Load()
+			if atTheStart {
+				l = r.anew()
+			} else {
+				// The TSA has a policy active that Gatekeeper refuses: the loader has to block.
+				r.source = policy(t, "v2", "\n# refuse me\n")
+			}
+			err := l.Sync(ctx)
+			if err == nil || l.Loaded() != "" {
+				t.Fatalf("%v, loaded %q", err, l.Loaded())
+			}
+			if atTheStart && (!strings.Contains(err.Error(), "the block of the loader's start is not written") || r.asked.Load() != asked) {
+				t.Fatalf("%v, the TSA asked %d times", err, r.asked.Load()-asked)
+			}
+			if got := held(); !reflect.DeepEqual(got, []string{"v1 with dryrun", "v1 with deny"}) {
+				t.Fatalf("with the block's template not taken, the cluster held in turn %v", got)
+			}
+		})
 	}
 }
 
