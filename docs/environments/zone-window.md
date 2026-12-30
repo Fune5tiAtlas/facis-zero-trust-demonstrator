@@ -478,8 +478,9 @@ any workload with a mesh identity could stop istiod through port 15012".
 
 **Precondition.** Step 1 done on the zone.
 
-**Command.** The installer, with the four Istio releases named, then `roll-proxies.sh`, which restarts
-the workloads whose proxy runs another `proxyv2` image:
+**Command.** The installer, with the four Istio releases named, then `roll-proxies.sh`, which only reads
+the cluster and prints the restarts of the workloads whose proxy is not on its expected image. Read
+those commands, run them, and run the script again until it exits 0:
 
 ```bash
 export ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a
@@ -487,16 +488,16 @@ scripts/install-zone/install.sh install istio-base istiod istio-cni zone-policy
 scripts/install-zone/roll-proxies.sh
 ```
 
-The README's own block ("Upgrading a zone in place") is
-`KUBE_CONTEXT=<context> scripts/install-zone/install.sh install`, without `ZONE_VALUES` and without
-release names. Without `ZONE_VALUES` the installer reads the kind zone's file (see
+The README's own block ("Upgrading a zone in place") runs `scripts/install-zone/install.sh install`
+with `ZONE_VALUES` and `KUBE_CONTEXT`, without release names. Without `ZONE_VALUES` the installer
+reads the kind zone's file (see
 [Before the window](#before-the-window)), so export it. Naming the releases is a choice of this page,
 not of the README. Without names, from either committed zone file, `install` is refused before
 anything is rendered or installed: it includes `otel-node` and `otel-gateway`, and both files leave
 `telemetryExport.entry.address` empty, and zone B's also `telemetryExport.revocationStatusListUrl`
 ([the zone layout](osc.md#2-the-zone-layout); the comment on `estserver` in both zone files says that an
 install naming no release is refused while that is so). The README's
-own block, given a zone's `ZONE_VALUES`, is therefore refused on zone A and zone B. Once a file states those facts, an
+own block is therefore refused on zone A and zone B. Once a file states those facts, an
 `install` without names upgrades every release of the zone's plan, not only the four the README names
 ("The installer upgrades `istio-base`, `istiod`, `istio-cni` and `zone-policy` in order"), and stops at
 the first release whose precondition is not in the zone (osc.md, the same section). `install.sh plan`,
@@ -546,10 +547,10 @@ start of the window" is the decision's wording; [The order](#the-order) gives th
 it. The
 upgrade leaves the StatefulSet unchanged, so it does not restart the server (the
 [token path's section](#the-token-paths-proof-on-zone-a-after-the-tamper), "What changed in the
-store's block"); this step's `roll-proxies.sh` does.
+store's block"); this step's restarts, those `roll-proxies.sh` suggests, do.
 
-An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` while
-`roll-proxies.sh` waits, behind the README's check that the current context is the zone.
+An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` after
+its restart, behind the README's check that the current context is the zone.
 
 Admission and the new `proxyv2`, read on the zones on 10 December 2026: on both zones Gatekeeper holds
 four constraints, `ztd-allowed-repositories` (one repository prefix, the project's on `ghcr.io`),
@@ -581,13 +582,15 @@ Which namespaces the 1.31.5 `proxyv2` then reaches under the label is the day's 
 **Check.** With release names, the installer judges each named release only by its own resources
 (`scripts/install-zone/README.md`, "Usage"). The README gives the zone-wide judgement, every pod in the
 plane and control-plane namespaces Ready, only for a run without names. For this step it is not
-stated in the repository. `roll-proxies.sh` exits 0 only when no running container in the cluster
-runs a `proxyv2` image other than `proxySocketPolicy.proxyImage`. It names every pod left on another
-image (bare pods and Job pods are not restarted). The installer's `zone-policy` step runs the
+stated in the repository. `roll-proxies.sh` exits 0 only when every proxy in the cluster
+runs its expected image, `proxySocketPolicy.proxyImage` on zone A. It names every pod left on another
+image, and says why it suggests no restart for one (a bare pod or a Job pod, for example). The
+installer's `zone-policy` step runs the
 identity-band Jobs.
 
-**Rollback.** Rerun the installer from the previous commit, then `roll-proxies.sh` from the same
-commit. The README reruns `install` without names; this page names the same four releases, for the
+**Rollback.** Rerun the installer from the previous commit, then restart the meshed workloads by
+hand: `roll-proxies.sh` checks against its own commit's pin only. The README reruns `install`
+without names; this page names the same four releases, for the
 reason above. A rollback below the security floor reopens the advisories that set it. Prefer the rerun
 to a `helm rollback` of `istiod`, which can also bring back TLS 1.2 on ports 15012 and 15017
 (`scripts/install-zone/README.md`, "Rollback").
@@ -627,38 +630,52 @@ with the command lines of the decision of 9 December 2026 for the injector:
 `kubectl -n istio-system get configmap istio-sidecar-injector -o yaml --show-managed-fields`.
 
 **Command step 2.** `install.sh install istio-base`. Then the injector, by the decision's command lines: render
-`istiod`'s values and dry-run its upgrade on the server.
+`istiod`, and dry-run the rendered injector ConfigMap on the server. The decision's own dry run was
+`helm upgrade --dry-run=server`; it is corrected here, because that one passes over a hand edit of a
+field the release owns, so it would show no conflict and the real upgrade would then fail.
 
 ```bash
 export RENDER_DIR=$(mktemp -d); scripts/install-zone/install.sh render istiod
-chart="${INSTALL_ZONE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone}/istio-1.31.5/istio-control/istio-discovery"
-helm --kube-context "$KUBE_CONTEXT" upgrade istiod "$chart" --namespace istio-system -f "$RENDER_DIR/istiod.values.yaml" --dry-run=server
+python3 -c 'import sys, yaml; print(yaml.safe_dump(next(d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "istio-sidecar-injector")))' \
+  <"$RENDER_DIR/istiod.yaml" \
+  | kubectl --context "$KUBE_CONTEXT" -n istio-system apply --server-side --field-manager=helm --dry-run=server -f -
+```
+
+That covers the injector ConfigMap only, while `--force-conflicts` below covers the whole release. The
+managers of the release's other objects, where only `helm` is expected, and `pilot-discovery` (istiod
+itself) on the two webhook configurations:
+
+```bash
+kubectl --context "$KUBE_CONTEXT" -n istio-system get -f "$RENDER_DIR/istiod.yaml" --show-managed-fields -o json \
+  | jq -r '.items[] | "\(.kind)/\(.metadata.name): \([.metadata.managedFields[]? | select(.subresource == null) | .manager] | unique | join(" "))"'
 ```
 
 If the dry run shows no conflict, the README's own step applies: `install.sh install istiod`. If the
-only conflict is `.data.config` of `istio-sidecar-injector`, the same upgrade without
-`--dry-run=server`:
+only conflict is `.data.config` of `istio-sidecar-injector`, and no other object has another manager,
+the upgrade by hand:
 
 ```bash
+chart="${INSTALL_ZONE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone}/istio-1.31.5/istio-control/istio-discovery"
 helm --kube-context "$KUBE_CONTEXT" upgrade istiod "$chart" --namespace istio-system -f "$RENDER_DIR/istiod.values.yaml" \
   --force-conflicts --rollback-on-failure --wait=watcher --timeout 10m
 ```
 
-Any other conflict stops the step: the decision covers that one conflict only. These match `install.sh` as written: `render` writes `<release>.values.yaml` into `RENDER_DIR`, the
+Any other conflict or manager stops the step: the decision covers that one conflict only. These match `install.sh` as written:
+`render` writes `<release>.yaml` and `<release>.values.yaml` into `RENDER_DIR`, the
 cache is `INSTALL_ZONE_CACHE`, else `${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone`, and the
 `istiod` chart is `istio-control/istio-discovery` of the archive unpacked as
 `istio-$ISTIO_VERSION`, 1.31.5. The installer's own upgrade (`scripts/lifecycle.sh`) also passes
 `--install`, and reaches the zone through a kubeconfig holding only `KUBE_CONTEXT` instead of
 `--kube-context`. With `RENDER_DIR` still exported, the later `install` runs of this step write
 their renderings into the same directory. The README: "The manual change holds `.data.config` under
-another field manager, so the `istiod` upgrade can stop on a conflict there. The installer has no
-option to take that field over: only after a server-side dry run shows it is the only conflict, run
-that one `helm upgrade` by hand with the pinned `istiod` chart of the release archive (the
+another field manager, so a conflict there is to be expected, and the installer has no option to take
+that field over: only when it is the only conflict, run that one `helm upgrade` by hand with the
+pinned `istiod` chart of the release archive (the
 installer's cache, `INSTALL_ZONE_CACHE`), the values `install.sh render istiod` writes
 (`RENDER_DIR`) and `--force-conflicts` added, keeping the installer's other flags
 (`scripts/lifecycle.sh`): `--namespace istio-system --rollback-on-failure --wait=watcher --timeout
-10m`". The README gives no full command line for the dry run or the manual upgrade; the lines above
-are the decision's. If the release does
+10m`". The dry run above is the README's; it gives no full command line for the manual upgrade, and
+that line is the decision's. If the release does
 not become Ready, it is rolled back, "and Helm passes `--force-conflicts` to that rollback too, so
 the injector ConfigMap holds the previous release's template without the manual change: apply the
 saved ConfigMap's `.data` at once".
@@ -682,10 +699,10 @@ run the namespace's image.
 **Command step 4.** `install.sh install istio-cni`, then `install.sh install zone-policy`, with the zone file's
 `mesh.namespaceProxyImages` naming the image the injector now writes there.
 
-**Command step 5.** `scripts/install-zone/roll-proxies.sh`. It looks only for `proxyv2` images, so it neither restarts
-`ztd-m3-b`'s workloads nor reports their proxies. Restart that namespace's Deployments and
-StatefulSets by hand (`kubectl -n <namespace> rollout restart`, then `rollout status`), a database
-first.
+**Command step 5.** `scripts/install-zone/roll-proxies.sh`. It only reads the cluster. Run the restarts it suggests for
+the other namespaces; it suggests none for `ztd-m3-b`, whose image is an entry of the zone file.
+Restart that namespace's Deployments and StatefulSets by hand (`kubectl -n <namespace> rollout
+restart`, then `rollout status`), a database first.
 
 The `kubectl` lines of command steps 1 and 5 are the README's, and like the README's they carry no
 `--context`. They act on kubectl's current context, so check that it is `zerotrust-b` first, as the
@@ -697,9 +714,10 @@ image in `ztd-m3-b`, and refuses new pods there while the injector writes anothe
 **Check.** The installer, run here with release names, judges each release only by its own resources
 (`scripts/install-zone/README.md`, "Usage"). The zone-wide judgement of a run without names does not
 happen on zone B in this step. The manual upgrade is judged by Helm's own wait (`--wait=watcher`).
-`roll-proxies.sh` as for zone A, for every namespace but `ztd-m3-b`. For `ztd-m3-b` the
-repository has no single command; it says to "check that every proxy there runs the namespace's
-image". Compare the image of the `istio-proxy` and `istio-validation` init containers of every pod in
+`roll-proxies.sh` compares every proxy with its expected image, those of `ztd-m3-b` with the zone
+file's entry, but on zone B it exits 1 even when all of them match, because of that entry. It then
+lists the proxies of `ztd-m3-b` only, each as "on its namespace image". By hand, compare the image of
+the `istio-proxy` and `istio-validation` init containers of every pod in
 `ztd-m3-b` with `mesh.namespaceProxyImages.ztd-m3-b` in `zone-b.yaml`, and of every other meshed pod
 with `proxySocketPolicy.proxyImage` in `deployment/helm/zone-policy/values.yaml`.
 
@@ -1762,9 +1780,9 @@ installs and upgrades nothing:
   does not show the tree of the store's install at 16:54 to 16:57. What the release on the zone runs is
   read on the zone, not from this render.
 
-This window restarts OpenBao in step 2, not here. `roll-proxies.sh` restarts every StatefulSet whose
-pods carry a `proxyv2` image other than the pinned one (`scripts/install-zone/roll-proxies.sh`, its
-header, lines 11 to 15), and the server is meshed. After that restart it stays sealed until
+This window restarts OpenBao in step 2, not here. `roll-proxies.sh` suggests the restart of
+OpenBao's StatefulSet (update strategy `RollingUpdate`) while its proxy is not on the pinned image (`scripts/install-zone/README.md`,
+"Upgrading a zone in place"), and the server is meshed. After that restart it stays sealed until
 `scripts/secrets/unseal.sh` runs ([step 2](#zone-a)).
 
 **Who uses zone A's OpenBao.** From the committed zone file at `1d1520ed`, whose plan lists the same 16
