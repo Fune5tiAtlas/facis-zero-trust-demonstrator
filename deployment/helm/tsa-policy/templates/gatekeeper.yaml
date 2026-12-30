@@ -1,6 +1,8 @@
 {{- if .Values.gatekeeper.enabled }}
 {{- include "tsa.validate" . -}}
 {{- $kind := printf "tsa%s%s" .Values.policy.group .Values.policy.name }}
+{{- /* The loader reads its configuration once, at its start: the pod carries the checksum of what it reads. */}}
+{{- $config := toJson (dict "source_url" (printf "http://tsa-policy-engine.%s:8080%s" .Release.Namespace (include "tsa.sourcePath" .)) "poll_seconds" (int .Values.gatekeeper.pollSeconds) "webhooks" (int .Values.gatekeeper.webhooks) "constraint" .Values.gatekeeper.constraint) }}
 # The loader: reads the active policy from tsa-policy-engine and writes it to the cluster as one
 # ConstraintTemplate and one constraint, which Gatekeeper enforces (cmd/tsa-bundle gatekeeper). A new
 # policy is first a template without a constraint, <kind>candidate.
@@ -10,7 +12,7 @@ metadata:
   name: tsa-policy-gatekeeper
   namespace: {{ .Release.Namespace }}
 data:
-  config.json: {{ toJson (dict "source_url" (printf "http://tsa-policy-engine.%s:8080%s" .Release.Namespace (include "tsa.sourcePath" .)) "poll_seconds" (int .Values.gatekeeper.pollSeconds) "webhooks" (int .Values.gatekeeper.webhooks) "constraint" .Values.gatekeeper.constraint) | quote }}
+  config.json: {{ $config | quote }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -62,7 +64,7 @@ spec:
         app.kubernetes.io/part-of: facis-zero-trust-demonstrator
         spiffe.io/spire-managed-identity: "true"
       annotations:
-        checksum/config: {{ toJson .Values.gatekeeper | sha256sum }}
+        checksum/config: {{ $config | sha256sum }}
         {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
