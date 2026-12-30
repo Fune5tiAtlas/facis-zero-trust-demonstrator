@@ -558,7 +558,8 @@ trust domain) and the same `Telemetry`, with the `denial-log` provider defined i
 `deployment/helm/values/istiod-ambient.yaml` under the same name. ztunnel enforces them, on L4
 only: no proxy is injected and no waypoint is deployed, so every allow rule there records the L7
 owner `none`, as the umbrella's policies do under `mesh.mode: ambient`. A lane that names ports gets
-a ztunnel-enforced DENY policy on top (`lane-ports-<lane>`, also owner `none`), which holds its
+a ztunnel-enforced DENY policy on top (`lane-ports-<lane>`, also owner `none`; lanes from one
+namespace to the same destination with the same ports share one, named after the first), which holds its
 source namespace to those ports: the pair's ALLOW and that DENY together give the lane's ports and
 nothing else. A denial on this path is read in **ztunnel's own log** (`kubectl -n istio-system logs
 -l app=ztunnel`): ztunnel writes one access line per connection (`connection complete`), naming

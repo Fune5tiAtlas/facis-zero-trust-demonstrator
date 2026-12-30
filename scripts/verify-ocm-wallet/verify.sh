@@ -637,7 +637,7 @@ fi
 if ! helm template mesh "$wallet_chart" -n "$mgmt" -f "$wallet_chart/ci/values.yaml" -f "$wallet_chart/ci/presentation-verify-values.yaml" >"$work/mesh-verify.yaml" 2>"$work/policy.log"; then
   fail "7d the wallet's presentation-verification variant does not render: $(tail -2 "$work/policy.log" | tr '\n' ' ')"
 elif scripts/ci/check-policy-addresses.sh --manifest ocm-mesh "$work/mesh.yaml" "$work/mesh-backbone.yaml" "$work/mesh-verify.yaml" >"$work/policy.log" 2>&1 \
-   && scripts/ci/check-policy-l7-owner.sh --manifest ocm-mesh "$work/mesh.yaml" "$work/mesh-backbone.yaml" "$work/mesh-verify.yaml" >>"$work/policy.log" 2>&1; then
+   && scripts/ci/check-policy-l7-owner.sh --manifest ocm-mesh --mode sidecar "$work/mesh.yaml" "$work/mesh-backbone.yaml" "$work/mesh-verify.yaml" >>"$work/policy.log" 2>&1; then
   pass "7d the mesh variants carry no address in a policy and one L7 owner on each of their $(cat "$work/mesh.yaml" "$work/mesh-backbone.yaml" "$work/mesh-verify.yaml" | grep -c 'ztd.facis.io/pair:') allow rules"
 else
   fail "7d a policy check does not pass the mesh variants (its FAIL lines, or the end of its output when it stopped for another reason):"

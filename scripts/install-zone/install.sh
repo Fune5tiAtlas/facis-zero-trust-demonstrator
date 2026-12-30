@@ -105,22 +105,6 @@
 # only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
 # releases are dropped afterwards, their objects kept.
 #
-#  11 gatekeeper   gatekeeper-system  either role, only when the zone file sets admission.install: the
-#                                admission release of the umbrella chart - Gatekeeper, the
-#                                image-verification provider, the admission policy and the admission pool
-#
-# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
-# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
-# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
-# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
-# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
-# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
-# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
-# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
-# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
-# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
-# releases are dropped afterwards, their objects kept.
-#
 # The demonstrator cluster (zone.role demonstrator: IONOS; on kind ci/demonstrator-values.yaml, in
 # the same cluster as the kind zone) without a mesh is five releases and one step, all into the
 # backends' namespace (observabilityBackends.namespace) except the umbrella. In ambient mode (IONOS)
@@ -156,6 +140,22 @@
 #                                the zone's allow matrix as lanePorts), the mesh default deny, one
 #                                allow rule per allow-matrix row and intra-plane pair (L7 owner
 #                                none), the denial log; no mesh tracing (tracing.enabled false)
+#
+# Last on every path and in either role, only when the zone file sets admission.install:
+#     gatekeeper   gatekeeper-system  the admission release of the umbrella chart - Gatekeeper, the
+#                                image-verification provider, the admission policy and the admission pool
+#
+# The admission release is the umbrella chart installed a second time, into Gatekeeper's namespace,
+# with Gatekeeper's values (deployment/admission/gatekeeper-values.yaml), its image pins
+# (scripts/tools/pins.env) and the ztd-webhook-scope post-renderer, which limits both Gatekeeper
+# webhooks to the namespaces labelled facis.ztd/admission-proof=true. On a first install it goes in
+# four stages, each a deploy of the same release waiting on the one before: Gatekeeper; the provider,
+# the constraint templates and the exemptions; the constraints, once Gatekeeper has generated their
+# CRDs; the admission pool, once every Ready webhook replica enforces every constraint. A stage whose
+# successor's condition already holds is skipped, so an upgrade is one deploy. Admission objects that
+# scripts/admission/install.sh installed (releases gatekeeper, admission, admission-pool) are adopted
+# only with ADMISSION_ADOPT=1 (helm --take-ownership, docs/umbrella-chart.md); the records of the old
+# releases are dropped afterwards, their objects kept.
 #
 # Usage:
 #   scripts/install-zone/install.sh install [release...]
@@ -988,7 +988,8 @@ chart_path() {
 # intraPlanePairs entry has none and zone-policy defaults it to sidecar). Then the derived values of
 # the observability releases: the pinned images of scripts/tools/pins.env, and what follows from the
 # zone file beyond a single fact (the collectors' exporter, the entry's listeners per zone, the
-# silent-zone rules per zone, the volumes). Paths travel as arguments, never inside the source.
+# silent-zone rules per zone, the volumes). A source written !<YAML>
+# is that literal value, not a zone fact. Paths travel as arguments, never inside the source.
 # "admission": the zone file over Gatekeeper's values and pins, with the switches of stage
 # $ADMISSION_STAGE (default 4, everything).
 # Then the derived values of the observability releases: the pinned images of
@@ -2314,9 +2315,9 @@ install() {
   zone_file
   MESH_SCOPE=$(admission_only ${want[@]+"${want[@]}"})
   zone_mesh "$MESH_SCOPE"
+  known_releases ${want[@]+"${want[@]}"}
   telemetry_facts ${want[@]+"${want[@]}"}
   preflight
-  known_releases ${want[@]+"${want[@]}"}
   # New material reaches the enrolment server and the attester only together: the server takes new
   # metadata only in new pods, and the attester fetches once and reads the log on every report, so
   # installing one of the two with new material leaves the other on the old.
@@ -2351,8 +2352,9 @@ install() {
     fi
   fi
   # An enforced data plane needs the allow-list in the constraint too: where Argo CD keeps the policy,
-  # the zone file reaches only the provider, so the live constraint is checked before release ztd.
-  if wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
+  # the zone file reaches only the provider, so the live constraint is checked before release ztd
+  # (every path but the demonstrator without a mesh, whose umbrella renders no data plane).
+  if [ "$MESH_PATH" != none ] && wanted ztd ${want[@]+"${want[@]}"}; then data_plane_parity; fi
   # Every release is checked to render, with its zone facts, before the first one is installed; the
   # verdict of the pairs coupling is kept in the log.
   render ${want[@]+"${want[@]}"} >"$work/render.log"
@@ -2436,6 +2438,7 @@ install() {
 # stops the step: only the umbrella creates namespaces.
 telemetry_client_certs() {
   zone_file
+  zone_mesh
   [ "$ROLE" = demonstrator ] || die "telemetry-client-certs runs with the demonstrator cluster's zone file (zone.role demonstrator)"
   [ -n "${TELEMETRY_ZONES:-}" ] || die "telemetry-client-certs: TELEMETRY_ZONES is empty (<zone>=<context>[,...])"
   local backends known pair zone ctx dir ns mgmt=${TELEMETRY_ZONE_MGMT_NAMESPACE:-ztd-mgmt}

@@ -23,7 +23,6 @@ ADR-0009), ten Helm releases (eleven with the admission release) in a fixed orde
 | 8 | `ztd-openbao` | the management namespace (`ztd-mgmt`) | `deployment/helm/ztd-openbao`, its `openbao` 0.28.3 dependency built from `Chart.lock` | chart defaults + zone facts; also waits for its Jobs, which reach the server through the release's own allow rules |
 | 9 | `otel-node` | `ztd-otel-node` | `opentelemetry-collector` 0.176.1 (pinned in `scripts/tools/pins.env`) | `deployment/helm/values/otel-node.yaml` + derived values |
 | 10 | `otel-gateway` | the management namespace | `opentelemetry-collector` 0.176.1 | `deployment/helm/values/otel-gateway.yaml` + derived values |
-| 11 | `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release; either role, only with `admission.install: true` | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
 **The ambient path** (`mesh.mode: ambient`: the demonstrator cluster on its provider's Calico,
 without SPIRE, [ADR-0018](../../docs/adr/0018-service-mesh-on-the-demonstrator-cluster.md)), six
@@ -37,6 +36,19 @@ releases, with Istio from its own pin and no SPIRE or OpenBao release:
 | 4 | `istio-cni` | `istio-system` | `cni` 1.31.4 (ambient on, chained behind the cluster's CNI) | `deployment/helm/values/istio-cni-ambient.yaml` |
 | 5 | `ztunnel` | `istio-system` | `ztunnel` 1.31.4 (`manifests/charts/ztunnel` of the same archive) | `deployment/helm/values/ztunnel.yaml` |
 | 6 | `zone-policy` | `istio-system` | `deployment/helm/zone-policy` with `spire.enabled: false` | chart defaults + zone facts (the allow matrix and the plane namespaces as `lanePorts`, and the pairs and plane namespaces as on the sidecar path): the STRICT `PeerAuthentication`, the lane-port `AuthorizationPolicy`s, the admission policy `no-sidecar-in-planes`, the mesh default deny with one allow rule per pair, and the denial log; nothing of SPIRE |
+
+A participant zone file in ambient mode that sets `guard`, `estserver`, `cmcd`, `tcr`, `atlsGateway`,
+`statusList`, `verificationService`, `seedCredential`, `scenarioHooks` or `tenants` `.install` is
+refused before anything is rendered or installed, naming the keys: these releases take their identity
+from SPIRE and their caller from the `X-Forwarded-Client-Cert` header, which only the sidecars sanitise
+(`xfcc-sanitize-set`, [ADR-0009](../../docs/adr/0009-service-mesh-mode-istio-sidecar-with-cilium.md)); no sidecar runs on this path.
+
+**The admission release**, on every path and in either role, after the path's releases and the
+demonstrator's, only when the zone file sets `admission.install: true` (off in every shipped zone file):
+
+| Release | Namespace | Chart | Values |
+|---|---|---|---|
+| `gatekeeper` | `gatekeeper-system` | `deployment/helm/ztd`, the admission release | the zone file + `deployment/admission/gatekeeper-values.yaml` + the Gatekeeper image pins; in four stages, through the `ztd-webhook-scope` post-renderer |
 
 The umbrella creates the plane namespaces the later releases install into; the lifecycle step never
 creates one, and the installer creates only the umbrella's release namespace (`ztd-system`) and
@@ -81,10 +93,11 @@ as it is, without verifying it again: it says what the Secret records, and stops
 `ztd-estserver` when the Secret or the metadata ConfigMap is missing (it prints the command), cannot be
 read, was delivered for another zone or has passed the end of its validity. The installer creates two namespaces, both before its first release: the umbrella's release
 namespace, `ztd-system`, which holds the release record and its verification job, when the umbrella is
-in the run, and, when release 11 is, `gatekeeper-system`, Gatekeeper's own. Release 11 renders the admission policy (constraint templates, constraints, exemptions) only where
+in the run, and, when release `gatekeeper` is, `gatekeeper-system`, Gatekeeper's own. Release `gatekeeper` renders the admission policy (constraint templates, constraints, exemptions) only where
 the zone file leaves `admission.policy.managedBy` at `helm` (kind, IONOS); on zone A and zone B
-(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release 11, its stages, and the adoption of an admission stack that `scripts/admission/install.sh`
-installed (`ADMISSION_ADOPT=1`) are described in
+(`argocd`) Argo CD keeps the policy, and the installer waits for it instead of applying it. Release `gatekeeper`,
+its stages, and the adoption of an admission stack that `scripts/admission/install.sh` installed
+(`ADMISSION_ADOPT=1`) are described in
 [docs/umbrella-chart.md](../../docs/umbrella-chart.md#admission-in-the-umbrella). The admission
 release's dependencies come from `deployment/helm/ztd/charts`: run `helm dependency build
 deployment/helm/ztd` first, and again after a change to `deployment/helm/admission` or
@@ -141,19 +154,19 @@ scripts/install-zone/install.sh install
 - **`render`** renders every release, or only the ones named; a name that is not one of the role's
   and path's releases (participant, sidecar: `ztd`, `spire-crds`, `spire`, `istio-base`, `istiod`,
   `istio-cni`, `zone-policy`, `ztd-openbao`, `otel-node`, `otel-gateway`; ambient: `ztd`,
-  `istio-base`, `istiod`, `istio-cni`, `ztunnel`, `zone-policy`; the demonstrator cluster: below;
-  either role: `gatekeeper` when the zone opts in) stops it with a non-zero exit and the list of
-  valid names, before anything is rendered.
+  `istio-base`, `istiod`, `istio-cni`, `ztunnel`, `zone-policy`; the demonstrator cluster: below; on
+  every path: `gatekeeper` when the zone opts in)
+  stops it with a non-zero exit and the list of valid names, before anything is rendered.
 - **`plan`** prints the role and the selected path and lists its steps (with the admission release when the zone opts in) without touching a cluster; `install` against an unreachable
   cluster prints the same list and refuses to continue, changing nothing.
 - Every command first checks that the zone file exists, and stops with `zone file not found:
   <path>` and a non-zero exit when it does not. `help` (or `-h`, `--help`) prints the usage and
   exits 0; any other word prints the usage and `unknown command '<word>'` on stderr and exits 2.
-- **`uninstall`** removes the releases in reverse order (`gatekeeper` when the zone opts in; sidecar:
-  `otel-gateway`, `otel-node`, `ztd-openbao`, `zone-policy`, `istio-cni`, `istiod`, `istio-base`,
-  `spire`, `spire-crds`, then the umbrella, which takes the namespaces, the OpenBao volume and its
-  bootstrap Secret with it; ambient: `zone-policy`, `ztunnel`, `istio-cni`, `istiod`, `istio-base`,
-  then the umbrella) and
+- **`uninstall`** removes the releases in reverse order (`gatekeeper` first when the zone opts in;
+  sidecar: `otel-gateway`, `otel-node`,
+  `ztd-openbao`, `zone-policy`, `istio-cni`, `istiod`, `istio-base`, `spire`, `spire-crds`, then the
+  umbrella, which takes the namespaces, the OpenBao volume and its bootstrap Secret with it; ambient:
+  `zone-policy`, `ztunnel`, `istio-cni`, `istiod`, `istio-base`, then the umbrella) and
   removes the CRDs each release owned, including the ones Istio's `base` chart marks to be kept by
   Helm. Delete the workloads in the plane namespaces first: a pod that still mounts the SPIFFE CSI
   volume when the driver goes holds its namespace in `Terminating`.
@@ -234,7 +247,8 @@ With `mesh.mode: ambient` (IONOS, [ADR-0018](../../docs/adr/0018-service-mesh-on
 the demonstrator cluster also runs the ambient mesh: the ambient path's six releases come first,
 its umbrella named `ztd` (the release the IONOS cluster holds, so an install upgrades it in place),
 rendering the plane namespaces and openings of the ambient path as well as the backends' namespace,
-then `istio-base`, `istiod`, `istio-cni`, `ztunnel` and `zone-policy`, then releases 2 to 5 above.
+then `istio-base`, `istiod`, `istio-cni`, `ztunnel` and `zone-policy`, then releases 2 to 5 above
+(and `gatekeeper` last, when the zone opts in).
 `ztd-demonstrator` is the name without a mesh only, where on kind the demonstrator shares the cluster
 with the kind zone's `ztd`. `mesh.mode` is `none` or `ambient` there, never `sidecar`.
 
@@ -436,16 +450,17 @@ tree that plant a mismatch:
 The chart versions and digests of SPIRE and Istio are at the top of `install.sh`, those of the
 observability stack in `scripts/tools/pins.env` with their images (the installer sets the images on
 the charts), all listed in `docs/dependencies.md` (the upstream OpenBao chart: in
-`deployment/helm/ztd-openbao/Chart.lock`); the identity and mesh images are pinned by tag and digest in
-the values files under `deployment/helm/values/`. The SPIRE
-charts come from `https://spiffe.github.io/helm-charts-hardened/` and are checked against their
-sha256. The Istio charts come from the release archive `istio-1.31.5-linux-amd64.tar.gz`, checked
-against its published sha256, which covers the three charts; Istio's OCI registry serves the same
-charts at 1.31.5. An
-upgrade changes a version and its digest here and reruns `scripts/verify-mesh-identity/verify.sh`.
-The ambient path has its own pin, `ISTIO_AMBIENT_VERSION` 1.31.4 (the release of the security
-advisory of 6 Nov 2026) with `ISTIO_AMBIENT_ARCHIVE_SHA256`; the zones keep 1.31.1 until their own
-upgrade. An upgrade of the ambient pin reruns `scripts/verify-ambient-mesh/verify.sh`.
+`deployment/helm/ztd-openbao/Chart.lock`); the identity and mesh images are pinned by tag and digest
+in the values files under `deployment/helm/values/`. The SPIRE charts come from
+`https://spiffe.github.io/helm-charts-hardened/` and are checked against their sha256. The Istio
+charts come from the release archive `istio-1.31.5-linux-amd64.tar.gz`, checked against its
+published sha256, which covers the three charts; Istio's OCI registry serves the same charts at
+1.31.5. An upgrade changes a version and its digest here and reruns
+`scripts/verify-mesh-identity/verify.sh`. The ambient path has its own pin, `ISTIO_AMBIENT_VERSION`
+1.31.4 (the release of the security advisory of 6 Nov 2026) with `ISTIO_AMBIENT_ARCHIVE_SHA256`; the
+zones' pin is 1.31.5, and the live zones run 1.31.4 under the exception recorded in
+`docs/dependencies.md`. An upgrade of the ambient pin reruns
+`scripts/verify-ambient-mesh/verify.sh`.
 
 ## Upgrading a zone in place
 
@@ -558,11 +573,11 @@ the previous commit's values keep it.
 
 ## Tools
 
-`bash` 3.2 or later (macOS's `/bin/bash` is the floor), `helm` (v4.3.0, the pipeline's),
-`kubectl`, `jq`, `curl`, `python3` with PyYAML, and `sha256sum` or `shasum`. No CI runner ships
-bash 3.2, so the floor is checked by hand: `render` with no release names, the path `install` takes
-first, is run once under a bash 3.2 binary (a Mac, or the `bash:3.2` container with the host's
-`helm` and the chart cache mounted), from the repository root:
+`bash` 3.2 or later (macOS's `/bin/bash` is the floor), `helm` (v4.3.0, the pipeline's), `kubectl`,
+`jq` (1.6 or later for `roll-proxies.sh`), `curl`, `python3` with PyYAML, and `sha256sum` or
+`shasum`. No CI runner ships bash 3.2, so the floor is checked by hand: `render` with no release
+names, the path `install` takes first, is run once under a bash 3.2 binary (a Mac, or the `bash:3.2`
+container with the host's `helm` and the chart cache mounted), from the repository root:
 
 ```bash
 docker run --rm -v "$PWD:/repo" -w /repo -v "$(command -v helm):/usr/local/bin/helm:ro" \
@@ -580,6 +595,11 @@ read-only, the chart cache mounted writable): exit 0, all eight releases rendere
 and one before it (2026-10-09) showed a zone copy with
 `mesh.revision: canary` exiting 1 naming the key with nothing rendered; the script before that fix
 stopped there with `want[@]: unbound variable` and still exited 0 having rendered nothing.
+
+`roll-proxies.sh` keeps to the same floor and to BSD tools. Its test, which needs no cluster and no
+`helm`, last ran under bash 3.2.57 on 2026-12-16, once in the `bash:3.2` container with `python3`,
+`py3-yaml` and `jq` added, and once with the FreeBSD-derived `sed`, `grep`, `sort`, `fold` and
+`mktemp` of Chimera Linux: all checks passed both times. It has not been run on a Mac.
 
 On a kind host, raise `fs.inotify.max_user_instances` to 512 first
 (`sudo sysctl -w fs.inotify.max_user_instances=512`): every kind node shares the host kernel, and

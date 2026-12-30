@@ -13,7 +13,9 @@
 # in a policy of another pod selector than the chart's fails too; an overlay that sets more than the
 # two address keys, writes one as a dotted key, brings a key in by a merge key or holds a second
 # document is refused by the check and by the installer; --overlay without --zone is refused; a
-# missing render overlay fails its zone. Every input is written to a temporary directory.
+# missing render overlay fails its zone; that zone's admission release renders no network policy and
+# nothing of release ztd at any stage; and the installer refuses to enforce its data plane while the
+# live constraint lacks an allow-listed digest (stubbed cluster tools). Every input is written to a temporary directory.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
@@ -359,6 +361,44 @@ fi
 
 mkdir -p "$work/ionos"
 helm template ztd "$root/deployment/helm/ztd" -n ztd-system -f "$ionos" -f "$overlay" >"$work/ionos/ztd.yaml"
+# The admission release of the same zone, opted in with admission.install and rendered by the installer
+# at each of its four stages: no network policy, no plane namespace and no other object of release
+# ztd, for which it would be a second owner (its install would fail, an adoption would take them over).
+python3 - "$ionos" "$work/ionos-admission.yaml" <<'PY'
+import sys, yaml
+zone = yaml.safe_load(open(sys.argv[1]))
+zone.setdefault("admission", {})["install"] = True
+yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
+PY
+for stage in 1 2 3 4; do
+  title="the demonstrator cluster's admission release, stage $stage, renders no network policy and nothing of release ztd"
+  if ! ADMISSION_STAGE=$stage ZONE_VALUES=$work/ionos-admission.yaml ZONE_OVERLAY=$overlay \
+      RENDER_DIR=$work/admission-$stage "$root/scripts/install-zone/install.sh" render gatekeeper >"$work/log" 2>&1; then
+    fail "$title" "it does not render"
+  elif ! python3 - "$stage" "$work/ionos/ztd.yaml" "$work/admission-$stage/gatekeeper.yaml" >"$work/log" 2>&1 <<'PY'
+import sys, yaml
+stage = int(sys.argv[1])
+ztd, admission = ([d for d in yaml.safe_load_all(open(p)) if d] for p in sys.argv[2:])
+def key(d):
+    return d["kind"], d["metadata"].get("namespace", ""), d["metadata"]["name"]
+# The stage really is the one asked for, so that an empty or wrong render cannot pass.
+kinds = {d["kind"] for d in admission}
+got = ("ValidatingWebhookConfiguration" in kinds, "Provider" in kinds,
+       any(d["apiVersion"].startswith("constraints.gatekeeper.sh/") for d in admission), "Namespace" in kinds)
+if got != (True, stage >= 2, stage >= 3, stage >= 4):
+    sys.exit(f"not stage {stage}: Gatekeeper, provider, constraints, pool rendered: {got}")
+planes = {d["metadata"]["name"] for d in ztd if d["kind"] == "Namespace"}
+if not {"ztd-mgmt", "ztd-data", "istio-system"} <= planes:
+    sys.exit(f"release ztd renders the namespaces {sorted(planes)}, not the planes")
+theirs = {key(d) for d in ztd}
+bad = [key(d) for d in admission if d["kind"].endswith("NetworkPolicy") or key(d) in theirs
+       or d["metadata"].get("namespace") in planes]
+if bad:
+    sys.exit("\n".join("/".join(k) for k in bad))
+PY
+  then fail "$title" "it renders them, or not the stage"
+  else echo "ok    $title"; fi
+done
 # plant <case>: the ionos rendering of the release ztd with one case planted, into $work/<case>/ztd.yaml.
 plant() {
   mkdir -p "$work/$1"
@@ -583,6 +623,44 @@ if "$work/tree/scripts/ci/check-policy-addresses.sh" "$work/tree/deployment/helm
 elif ! grep -q 'FAIL deployment/helm/ztd/zones/ionos\.yaml: the render overlay deployment/helm/ztd/ci/ionos\.overlay\.yaml is missing' "$work/log"; then
   fail "a missing render overlay fails the zone, naming it" "the output does not name the missing overlay"
 else echo "ok    a missing render overlay fails the zone, naming it"; fi
+
+# 9. The installer's allow-list preflight on the demonstrator cluster's ambient umbrella, which renders a
+#    data plane: with the data plane enforced and the policy kept by Argo CD, `install ztd` is refused
+#    while the live constraint lacks a digest of the zone's allow-list. No cluster: kubectl and helm are
+#    stubs on PATH and the kubeconfig is empty; the stub helm fails, so a run that passes the
+#    preflight stops at its first render, before any deploy.
+mkdir -p "$work/stub"
+cat >"$work/stub/kubectl" <<'STUB'
+#!/bin/sh
+case "$*" in
+  "--context stub version"*) ;;
+  "config view"*) echo '{"apiVersion": "v1", "kind": "Config"}' ;;
+  "get k8sztdallowedrepositories ztd-allowed-repositories -o json") echo "$STUB_CONSTRAINT" ;;
+  *) echo "stub kubectl: unexpected call: $*" >&2; exit 1 ;;
+esac
+STUB
+printf '#!/bin/sh\necho "stub helm: $*" >&2\nexit 1\n' >"$work/stub/helm"
+chmod +x "$work/stub/kubectl" "$work/stub/helm"
+digest=registry.example.invalid/image@sha256:$(printf 'a%.0s' $(seq 64))
+python3 - "$ionos" "$work/ionos-enforced.yaml" "$digest" <<'PY'
+import sys, yaml
+zone = yaml.safe_load(open(sys.argv[1]))
+zone["admission"] = {"install": False, "enforceDataPlane": True, "policy": {"managedBy": "argocd"}}
+zone["admissionProvider"]["trust"]["allowedDigests"] = [sys.argv[3]]
+yaml.safe_dump(zone, open(sys.argv[2], "w"), sort_keys=False)
+PY
+# preflight <title> <allowedDigests of the live constraint> <text the stopped run must print>
+preflight() {
+  if PATH="$work/stub:$PATH" KUBECONFIG=/dev/null KUBE_CONTEXT=stub ZONE_VALUES=$work/ionos-enforced.yaml \
+      ZONE_OVERLAY=$overlay STUB_CONSTRAINT="{\"spec\": {\"parameters\": {\"allowedDigests\": [$2]}}}" \
+      "$root/scripts/install-zone/install.sh" install ztd >"$work/log" 2>&1; then fail "$1" "exit 0"
+  elif ! grep -qF -- "$3" "$work/log"; then fail "$1" "the output does not hold: $3"
+  else echo "ok    $1"; fi
+}
+preflight "the ambient umbrella is refused while Argo CD's constraint lacks an allow-listed digest" "" \
+  "ztd-allowed-repositories lacks the allow-listed digest(s) $digest"
+preflight "the ambient umbrella passes that preflight once the constraint holds the digest" "\"$digest\"" \
+  "release ztd does not render"
 
 if [ "$failures" -ne 0 ]; then
   echo "$failures case(s) failed"

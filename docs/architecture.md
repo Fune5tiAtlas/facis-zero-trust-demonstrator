@@ -159,11 +159,11 @@ cluster mode of the harness and executes this matrix from every data-plane names
 | aTLS gateway → TCR resolve (`atls-gateway-to-tcr`) | TRAIN (resolution) | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-atls-gateway-to-tcr-egress`, `allow-atls-gateway-to-tcr-ingress`); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-atls-gateway-to-tcr` | `<trust domain>/ns/<atlsGateway.namespace, default ztd-data>/sa/atls-gateway` | `@ZT-55 @BDD-ZT-055` |
 | aTLS gateway → cmcd (`atls-gateway-to-cmcd`) | Attestation (CMC) | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-atls-gateway-to-cmcd-egress`, `allow-atls-gateway-to-cmcd-ingress`); mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-atls-gateway-to-cmcd` | `<trust domain>/ns/<atlsGateway.namespace, default ztd-data>/sa/atls-gateway` | `@ZT-55 @BDD-ZT-055` |
 | workloads → OTel collector (export only; `workloads-to-otel-collector`) | Observability stack | ALLOW (declared bypass, ZT-26) | NetworkPolicy: ALLOW, L3/L4 only, the pair (`allow-workloads-to-otel-collector-egress`, `allow-workloads-to-otel-collector-ingress`) from every data-plane pod, egress rule limiting the source to the collector's export ports 4317 and 4318 (ZT-26); on the demonstrator cluster (ambient) the rule also opens the HBONE port 15008, and a ztunnel-enforced DENY `AuthorizationPolicy` (`zone-policy`) holds the lane to the export ports; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-workloads-to-otel-collector`, ports 4317 and 4318 | every identity of the namespace `ztd-data` (source namespace) | `@ZT-55 @BDD-ZT-055` |
-| token store → verification service (`token-store-to-verification-service`) | OCM | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-token-store-to-verification-service-egress`, `allow-token-store-to-verification-service-ingress`), port 8080; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-token-store-to-verification-service`, port 8080 | `<trust domain>/ns/ztd-data/sa/ztd-token-store` | `@ZT-55 @BDD-ZT-055` |
+| token store → verification service (`token-store-to-verification-service`) | OCM | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-token-store-to-verification-service-egress`, `allow-token-store-to-verification-service-ingress`), port 8080; on the demonstrator cluster (ambient) the rule also opens the HBONE port 15008, and a ztunnel-enforced DENY `AuthorizationPolicy` (`zone-policy`) holds the lane to its port; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-token-store-to-verification-service`, port 8080 | `<trust domain>/ns/ztd-data/sa/ztd-token-store` | `@ZT-55 @BDD-ZT-055` |
 | scenario-hook runner → status list (`scenario-hooks-to-status-list`) | OCM | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-scenario-hooks-to-status-list-egress`, `allow-scenario-hooks-to-status-list-ingress`), port 8080; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-scenario-hooks-to-status-list`, port 8080; the status list admits the runner to `PUT` of an entry and `GET` of a list only | `<trust domain>/ns/ztd-data/sa/scenario-hooks` | `@ZT-55 @BDD-ZT-055` |
 | scenario-hook runner → verification service (`scenario-hooks-to-verification-service`) | OCM | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-scenario-hooks-to-verification-service-egress`, `allow-scenario-hooks-to-verification-service-ingress`), port 8080; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-scenario-hooks-to-verification-service`, port 8080; the revocation probe, under a fresh challenge of its own | `<trust domain>/ns/ztd-data/sa/scenario-hooks` | `@ZT-55 @BDD-ZT-055` |
-| connector → OpenBao (`connector-to-openbao`) | Secret store | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-connector-to-openbao-egress`, `allow-connector-to-openbao-ingress`), port 8200; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-connector-to-openbao`, port 8200 | `<trust domain>/ns/ztd-data/sa/ztd-connector` | `@ZT-55 @BDD-ZT-055` |
-| token store → OpenBao (`token-store-to-openbao`) | Secret store | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-token-store-to-openbao-egress`, `allow-token-store-to-openbao-ingress`), port 8200; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-token-store-to-openbao`, port 8200 | `<trust domain>/ns/ztd-data/sa/ztd-token-store` | `@ZT-55 @BDD-ZT-055` |
+| connector → OpenBao (`connector-to-openbao`) | Secret store | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-connector-to-openbao-egress`, `allow-connector-to-openbao-ingress`), port 8200; on the demonstrator cluster (ambient) the rule also opens the HBONE port 15008, and a ztunnel-enforced DENY `AuthorizationPolicy` (`zone-policy`) holds the lane to its port; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-connector-to-openbao`, port 8200 | `<trust domain>/ns/ztd-data/sa/ztd-connector` | `@ZT-55 @BDD-ZT-055` |
+| token store → OpenBao (`token-store-to-openbao`) | Secret store | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-token-store-to-openbao-egress`, `allow-token-store-to-openbao-ingress`), port 8200; on the demonstrator cluster (ambient) the rule also opens the HBONE port 15008, and a ztunnel-enforced DENY `AuthorizationPolicy` (`zone-policy`) holds the lane to its port; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-token-store-to-openbao`, port 8200 | `<trust domain>/ns/ztd-data/sa/ztd-token-store` | `@ZT-55 @BDD-ZT-055` |
 | train-writer, namespace `trainWriter.namespace` (`ztd-train-writer`; a zone that does not run the writer renders neither layer of this row) → OpenBao (`train-writer-to-openbao`) | Secret store | ALLOW (named pair) | NetworkPolicy: ALLOW, L3/L4 only, the pod pair (`allow-train-writer-to-openbao-egress`, `allow-train-writer-to-openbao-ingress`), port 8200; mesh: ALLOW, L7 owner (mesh proxy: sidecar or waypoint, per `mesh.mode`), mTLS, `allow-train-writer-to-openbao`, port 8200 | `<trust domain>/ns/ztd-train-writer/sa/train-writer` | `@ZT-55 @BDD-ZT-055` |
 | any data-plane workload → TSPA (trust-list publication) | TRAIN (publication) | **DENY** | NetworkPolicy: DENY; mesh: DENY | none | `@ZT-55 @BDD-ZT-055` |
 | any data-plane workload → SPIRE server | SPIRE control plane | **DENY** | NetworkPolicy: DENY; mesh: DENY | none | `@ZT-55 @BDD-ZT-055` |
@@ -375,66 +375,12 @@ The verdict is read from the zone's declared policy, not set here:
   which selects the namespace's own pods. Every row of the allow matrix renders its egress rule in the
   caller's namespace and its ingress rule in the destination's, and no row has a data-plane
   destination. The egress of a management-plane namespace is limited to name resolution, its own
-  namespace, istiod's xDS port and the API server ([Declared openings](#declared-openings-of-the-network-baseline)).
-- **Mesh.** The `default-deny` AuthorizationPolicy admits nothing. Every `allow-<row>` policy selects a
-  destination in a management-plane namespace, and the one `intraPlanePairs` entry (`cmcd-to-estserver`) is inside the management plane, so a data-plane
-  workload's proxy refuses every management-plane caller with `403 RBAC: access denied` and logs the
-  refusal with both SPIFFE IDs. A caller without a proxy, such as a pod of the SPIRE or Istio
-  namespace, has no identity: the destination's proxy resets its plain-text connection under the
-  mesh-wide mutual TLS mode `STRICT` (`PeerAuthentication` `default` of `zone-policy`), and writes no
-  denial line, because the denial log records authorization refusals only. No data-plane destination
-  runs without a proxy: the admission policy's capture rule refuses a pod without one in an injected
-  plane namespace, and the reachability scenario fails on a data-plane workload it finds without one.
-- **Replies and collection.** The reply of a permitted row travels on the connection its data-plane
-  caller opened, so it is not a path initiated from the management plane. No pulled collection, such
-  as metrics scraped by the observability interfaces, is deployed. One would be a new row of this
-  table with its own justification.
-
-The reachability scenario `@ZT-55 @BDD-ZT-055` probes this row from every management-plane namespace
-toward every Service of every data-plane namespace, at both layers. Before probing, it checks the rule
-above against the rendered umbrella and against the policies the cluster holds, and it fails on a rule
-that admits this direction, naming it as an opening this section does not dispose.
-
-### L7 owner of the paths outside the matrix
-
-The zone's other paths have an owner too, so that no path is left to two decision points. Only the
-intra-plane lane is mesh traffic; the others reach a destination that runs without a mesh proxy, or
-are not mTLS traffic, so nothing takes an L7 decision on them (`none`) and Cilium is held to L3/L4
-there as everywhere in the plane namespaces.
-
-| Path | L7 owner | Why |
-|---|---|---|
-| intra-plane lane: two meshed pods of one plane namespace (`allow-intra-plane`; the umbrella's `intraPlanePairs`, the secret store's own `allow-ztd-openbao-bootstrap-to-server` and `allow-ztd-verify-openbao-to-server`, and on a zone that runs the OCM wallet lane each wallet's `allow-<release>-…` rules to the signer, its engine, OpenBao, NATS and Cassandra and the stores' `allow-ocm-cassandra-keyspace-to-node`) | `sidecar` | mesh traffic under STRICT mTLS; the destination's sidecar decides alone, its rule carries `ztd.facis.io/l7-owner: sidecar` |
-| control-plane openings: `meshControlPlane` (istiod xDS), `controlPlaneWebhooks`, `identityServer` ([Declared openings](#declared-openings-of-the-network-baseline)) | `none` | istiod and the SPIRE server run without a proxy, the webhook callers and the SPIRE agents are not meshed: the network layer imposes the restriction at L3/L4 |
-| the API lane (`kubeApi`) | `none` | the API server is outside the mesh; a Cilium L3/L4 policy to the `kube-apiserver` entity |
-| workloads → DNS ([Supporting services](#supporting-services-outside-the-management-plane)) | `none` | plaintext DNS to a resolver without a proxy; `allow-dns-egress` carries `ztd.facis.io/l7-owner: none`, and a DNS-aware Cilium rule stays admitted (ZT-26 bypass) |
-
-### Management plane → data plane
-
-The acceptance test of ZT-55 (Annex A, BDD-ZT-055) tests reachability from both planes. The allow
-matrix above disposes the paths a data-plane workload initiates toward the management plane; this
-table disposes the paths a management-plane workload initiates toward the data plane. A
-management-plane workload is any pod of a namespace labelled management plane, the SPIRE and Istio
-namespaces among them. No such path is permitted: the zone renders no rule at either layer that
-admits one, so each is denied by the default deny alone.
-
-| From management-plane workload → (row) | Allowed? | Enforcement (NetworkPolicy; mesh AuthorizationPolicy) | Principal admitted | Test |
-|---|---|---|---|---|
-| any management-plane workload → any data-plane workload (`management-to-data`) | **DENY** | NetworkPolicy: DENY; mesh: DENY | none | `@ZT-55 @BDD-ZT-055` |
-
-The verdict is read from the zone's declared policy, not set here:
-
-- **NetworkPolicy.** The umbrella renders `default-deny`, for ingress and egress, in every plane
-  namespace. The only ingress it admits into a data-plane namespace from a pod is `allow-intra-plane`,
-  which selects the namespace's own pods. Every row of the allow matrix renders its egress rule in the
-  caller's namespace and its ingress rule in the destination's, and no row has a data-plane
-  destination. The egress of a management-plane namespace is limited to name resolution, its own
   namespace, istiod's xDS port and the API server ([Declared openings](#declared-openings-of-the-network-baseline)),
   and, for the zone gateway of the observability stack, the SPIRE server's metrics ports and the
   telemetry entry outside the zone ([Observability placement](#observability-placement-zt-55-zt-26)):
   none of them reaches a data-plane namespace.
 - **Mesh.** The `default-deny` AuthorizationPolicy admits nothing. Every `allow-<row>` policy selects a
-  destination in a management-plane namespace, and `intraPlanePairs` is empty, so a data-plane
+  destination in a management-plane namespace, and the one `intraPlanePairs` entry (`cmcd-to-estserver`) is inside the management plane, so a data-plane
   workload's proxy refuses every management-plane caller with `403 RBAC: access denied` and logs the
   refusal with both SPIFFE IDs. A caller without a proxy, such as a pod of the SPIRE or Istio
   namespace, has no identity: the destination's proxy resets its plain-text connection under the
@@ -453,6 +399,32 @@ The reachability scenario `@ZT-55 @BDD-ZT-055` probes this row from every manage
 toward every Service of every data-plane namespace, at both layers. Before probing, it checks the rule
 above against the rendered umbrella and against the policies the cluster holds, and it fails on a rule
 that admits this direction, naming it as an opening this section does not dispose.
+
+**On the demonstrator cluster.** The verdict is the same on the IONOS cluster in ambient mode
+([ADR-0018](adr/0018-service-mesh-on-the-demonstrator-cluster.md)): its umbrella renders no rule that
+names the management plane as a source in the data plane, and the mesh's `default-deny` admits nothing.
+How the mesh refuses differs. No pod has a proxy of its own: the destination node's ztunnel decides at
+L4, so a refused caller reads a reset connection, never a `403`, and the refusal is a line of ztunnel's
+log ([On the ambient mesh](workload-identity.md#mesh-authorization)). In place of the capture rule,
+`no-sidecar-in-planes` refuses a pod that opts out of the mesh. Traffic from the node's network namespace passes both layers there,
+as the ZT-55 reading in [Specifications](specifications.md) declares. The reachability scenario does not
+run on that cluster: its verifier accepts a local kind cluster or a participant cluster only. The
+cluster's own proof, `scripts/verify-ambient-mesh/verify.sh`, calls from the data plane only and does
+not probe this direction.
+
+### L7 owner of the paths outside the matrix
+
+The zone's other paths have an owner too, so that no path is left to two decision points. Only the
+intra-plane lane is mesh traffic; the others reach a destination that runs without a mesh proxy, or
+are not mTLS traffic, so nothing takes an L7 decision on them (`none`) and Cilium is held to L3/L4
+there as everywhere in the plane namespaces.
+
+| Path | L7 owner | Why |
+|---|---|---|
+| intra-plane lane: two meshed pods of one plane namespace (`allow-intra-plane`; the umbrella's `intraPlanePairs`, the secret store's own `allow-ztd-openbao-bootstrap-to-server` and `allow-ztd-verify-openbao-to-server`, and on a zone that runs the OCM wallet lane each wallet's `allow-<release>-…` rules to the signer, its engine, OpenBao, NATS and Cassandra and the stores' `allow-ocm-cassandra-keyspace-to-node`) | `sidecar` | mesh traffic under STRICT mTLS; the destination's sidecar decides alone, its rule carries `ztd.facis.io/l7-owner: sidecar` |
+| control-plane openings: `meshControlPlane` (istiod xDS), `controlPlaneWebhooks`, `identityServer` ([Declared openings](#declared-openings-of-the-network-baseline)) | `none` | istiod and the SPIRE server run without a proxy, the webhook callers and the SPIRE agents are not meshed: the network layer imposes the restriction at L3/L4 |
+| the API lane (`kubeApi`) | `none` | the API server is outside the mesh; a Cilium L3/L4 policy to the `kube-apiserver` entity |
+| workloads → DNS ([Supporting services](#supporting-services-outside-the-management-plane)) | `none` | plaintext DNS to a resolver without a proxy; `allow-dns-egress` carries `ztd.facis.io/l7-owner: none`, and a DNS-aware Cilium rule stays admitted (ZT-26 bypass) |
 
 ### Supporting services (outside the management plane)
 

@@ -38,7 +38,12 @@ func readTenantRecord(dir string) (*tenantRecord, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(verdict) == 0 || verdict[len(verdict)-1] != "verdict: PASS" {
+	// A note appended after the verdict (the record's address masking) is not part of the result.
+	result := verdict
+	for len(result) > 0 && strings.HasPrefix(result[len(result)-1], "# ") {
+		result = result[:len(result)-1]
+	}
+	if len(result) == 0 || result[len(result)-1] != "verdict: PASS" {
 		return nil, fmt.Errorf("%s: the tenant proof did not pass", dir)
 	}
 	for _, line := range verdict {
