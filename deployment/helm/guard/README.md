@@ -192,6 +192,15 @@ refused with `tenant.enabled`, whose `tenant_members` names one Participant, and
 `participantServiceAccount` or name an account twice. `scripts/verify-second-participant` proves a
 second Participant on kind.
 
+The guard does not bind a caller's identity to the client of its token: it checks the caller, the
+token and the token's DPoP proof, then routes by scope. One Participant using another's token is
+refused because the token is DPoP-bound (`cnf.jkt`). Each Participant generates its DPoP key in memory
+at startup (`services/participant`), and the key is never stored in a Secret, so another caller has no
+key to make the proof with, and the guard refuses with `TOK-JKT-MISMATCH`. This rests on two
+assumptions: the key stays in the Participant's process, and each Participant's pod mounts only its own
+client Secret. The second is what keeps the Participants apart: a pod holding another Participant's
+client Secret could make its own key and obtain a token of that client, which the DPoP check accepts.
+
 ## Tenant mode (ZT-53)
 
 `tenant.enabled` makes the release a tenant's guard, installed into the tenant's namespace (one

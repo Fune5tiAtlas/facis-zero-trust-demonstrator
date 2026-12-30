@@ -25,7 +25,8 @@ directory's `zone-extra.yaml`, where the guard admits `ztd-participant-b`
 - the store's route `report-read` and its secret key;
 - the scope map's role `report-reader`.
 
-`prove` then runs every case of the slice, plus the second Participant's:
+`prove` then runs every case of the slice, plus the second Participant's (then `uninstall`, first with
+values that do not match the installed second release, which it refuses with nothing removed):
 
 | Case | What it shows |
 |---|---|
@@ -40,6 +41,10 @@ directory's `zone-extra.yaml`, where the guard admits `ztd-participant-b`
 - kind, not a zone: zone A's values name one Participant and are not changed.
 - Both Participants use the slice's fixture outcome signer. Each presents a fixture outcome with its
   own role, not a credential from a wallet.
+- The guard does not bind a caller to its token's client. A token used by another Participant is
+  refused because it is DPoP-bound to a key that only its own Participant holds, in memory
+  (deployment/helm/guard/README.md, "More than one Participant"). That refusal is not one of these
+  cases.
 - The resource never sees a Participant's own client. The guard sends the request on with the store's
   token for the route of the caller's scope, so at the resource the second Participant shows up as
   the other route (S3).

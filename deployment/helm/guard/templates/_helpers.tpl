@@ -19,7 +19,7 @@
 {{- $extra := .Values.additionalParticipantServiceAccounts | default list -}}
 {{- if and $extra .Values.tenant.enabled -}}{{ fail "additionalParticipantServiceAccounts is not for a tenant's guard (tenant.enabled): its tenant_members name one Participant" }}{{- end -}}
 {{- range $extra -}}
-{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (toString .))) (eq (toString .) $.Values.participantServiceAccount) -}}{{ fail (printf "additionalParticipantServiceAccounts: %v is not another ServiceAccount name" .) }}{{- end -}}
+{{- if or (not (kindIs "string" .)) (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" (toString .))) (eq (toString .) $.Values.participantServiceAccount) -}}{{ fail (printf "additionalParticipantServiceAccounts: %v is not another ServiceAccount name" .) }}{{- end -}}
 {{- end -}}
 {{- if ne (len $extra) (len (uniq $extra)) -}}{{ fail "additionalParticipantServiceAccounts names an account twice" }}{{- end -}}
 {{- if and .Values.tenant.callerNamespaces (not .Values.tenant.enabled) -}}{{ fail "tenant.callerNamespaces needs tenant.enabled" }}{{- end -}}

@@ -19,8 +19,9 @@
 #                 has the summary; the resource's record names the store's client of the route
 #                 report-read; the guard's allowed event names the second identity and its own client; a client the
 #                 connector never registered refused at the challenge, invalid_client)
-#   5 uninstall   install-token-path uninstall --yes: the second release and its client's objects
-#                 are gone with the rest
+#   5 uninstall   install-token-path uninstall --yes: first with values whose second Participant
+#                 mounts another Secret, refused with nothing removed; then with the slice's values:
+#                 the second release and its client's objects are gone with the rest
 #   6 records     no record under --out holds a private key or an OpenBao token
 #
 #   scripts/verify-second-participant/verify.sh [--out DIR]   default .dev/second-participant
@@ -149,6 +150,24 @@ else fail "4 prove: $(head -1 "$out/prove/verdict.txt" 2>/dev/null); $(grep -E '
 
 # ---------------------------------------------------------------- 5 uninstall
 step "5 uninstall"
+# First with values that name the same release but another client Secret: the release is then not
+# this install's, and uninstall must stop before it removes anything.
+mkdir -p "$work/other-slice"; cp -R "$work/kind-slice/." "$work/other-slice/"
+python3 - "$work/other-slice/$second.yaml" <<'PY'
+import sys, yaml
+v = yaml.safe_load(open(sys.argv[1]))
+v["secretMounts"][0]["secretName"] = "ztd-participant-other-client"
+yaml.safe_dump(v, open(sys.argv[1], "w"), sort_keys=False)
+PY
+before=$(h list -n "$ns" -o json | jq -r '[.[].name] | sort | join(" ")') || before=""
+if scripts/install-token-path/install.sh uninstall --yes --values "$work/other-slice" --out "$out/uninstall-other" > "$out/uninstall-other.log" 2>&1; then
+  fail "5a uninstall with values whose second Participant mounts another Secret exits 0: it should have refused"
+else
+  after=$(h list -n "$ns" -o json | jq -r '[.[].name] | sort | join(" ")') || after=""
+  grep -q "is not this install's second Participant" "$out/uninstall-other.log" && [ -n "$before" ] && [ "$before" = "$after" ] \
+    && pass "5a uninstall with values whose second Participant mounts another Secret refuses: '$(grep -o "release $second is not this install's second Participant[^.]*" "$out/uninstall-other.log" | head -1)', and every release is still there ($after)" \
+    || fail "5a uninstall with the other values: releases before '$before', after '$after'; its log: $(tail -2 "$out/uninstall-other.log" | tr '\n' ' ')"
+fi
 if scripts/install-token-path/install.sh uninstall --yes --values "$work/kind-slice" --out "$out/uninstall" > "$out/uninstall.log" 2>&1; then
   left=$(h list -n "$ns" -o json | jq -r '[.[] | select(.name != "ztd-guard") | .name] | join(" ")')
   if listed=$(k -n "$ns" get secret,configmap -o name); then objects=$(grep -E "/$second-client\$" <<<"$listed" | tr '\n' ' ' || true); else objects="(the Secrets and ConfigMaps of $ns could not be read)"; fi

@@ -36,7 +36,10 @@
 # client Secret). The install registers its client (Secret of its secretMounts, ConfigMap
 # <release>-client with its client id) and installs it after ztd-participant; preflight wants the
 # guard to admit it (guard.values.additionalParticipantServiceAccounts); prove adds the cases S1-S5;
-# uninstall removes it first. scripts/verify-second-participant/verify.sh rehearses it on kind.
+# uninstall removes it first. A release of that name is taken for this install's only when it is of
+# the application-service chart, carries that name, mounts its client Secret and that Secret is this
+# script's: otherwise preflight is NOT READY and uninstall stops with nothing removed.
+# scripts/verify-second-participant/verify.sh rehearses it on kind.
 # Without the block, none of this runs.
 # --out DIR (default .dev/install-token-path) takes the records: never a secret. Nothing in it is
 # removed. The logs carry the run's start time in their names (<command>-<time>.log,
@@ -571,6 +574,22 @@ store_group=("configmap $n_acquisition" "secret $n_store")
 participant_group=("secret $n_participant" "configmap $n_clients")
 second_group=()
 [ -z "$second" ] || second_group=("secret $n_second" "configmap $n_second_clients")
+# second_ours: the release $second, which exists, is this install's second Participant: its chart is
+# application-service, its values carry that name and mount the client Secret $n_second, and that
+# Secret is this script's. Another release that has the configured name is not: $why says what
+# differs. A read that fails is never taken for "ours".
+second_ours() {
+  local chart values
+  why=""
+  if ! try "the metadata of release $second" h get metadata "$second" -n "$ns" -o json; then why=$unread; return 1; fi
+  chart=$(jq -r '.chart // empty' <<<"$answer" 2>/dev/null) || chart=""
+  if ! try "the values of release $second" h get values "$second" -n "$ns" -o json; then why=$unread; return 1; fi
+  values=$(jq -c --arg s "$n_second" '{name, mounts: ((.secretMounts // []) | map(.secretName) | index($s) != null)}' <<<"$answer" 2>/dev/null) || values=""
+  if [ "$chart" != application-service ]; then why="release $second is of the chart '${chart:-not read}', not application-service"; return 1; fi
+  if [ "$values" != "$(jq -nc --arg n "$second" '{name: $n, mounts: true}')" ]; then why="release $second does not carry this install's values (name $second, mounting the Secret $n_second): read ${values:-nothing}"; return 1; fi
+  if ! try "the labels of Secret $ns/$n_second" k -n "$ns" get secret "$n_second" --ignore-not-found -o jsonpath='{.metadata.name}|{.metadata.labels.ztd\.facis\.io/created-by}'; then why=$unread; return 1; fi
+  if [ "$answer" != "$n_second|$created_by" ]; then why="the Secret $n_second that release $second mounts does not exist or was not created by this script"; return 1; fi
+}
 # helper_look KIND NAME: one of the run's own helper objects (the Pod and ServiceAccount operator,
 # the Pod participant-probe), as the cluster has it: $helper is absent, terminating, foreign (not
 # this script's), stale (this script's, another run's or none's) or own; $helper_text says it, with
@@ -712,6 +731,9 @@ preflight() {
   # The five releases and what the install creates.
   for name in "${releases[@]}"; do
     status=$(release_status "$name")
+    if [ -n "$second" ] && [ "$name" = "$second" ] && [ -n "$status" ] && [ "$status" != unreadable ] && ! second_ours; then
+      not "release $name exists and is not this install's second Participant: $why. Name another release in slice.json's second_participant"; continue
+    fi
     if [ -z "$status" ]; then ready "release $name is not installed yet (helm status: release: not found)"
     elif [ "$status" = unreadable ]; then not "release $name: could not read it with helm status, so it is not known to be absent: $(helm_said)"
     elif [ "$resume" = true ] && [ "$status" = deployed ]; then ready "release $name is deployed: kept (--resume)"
@@ -1945,6 +1967,9 @@ uninstall() {
     status=$(release_status "$name")
     [ "$status" != unreadable ] || die "could not read release $name with helm status, so it is not known to be absent: $(helm_said). Nothing was removed"
     statuses="$statuses $name=${status:-absent}"
+    if [ -n "$second" ] && [ "$name" = "$second" ] && [ -n "$status" ] && ! second_ours; then
+      die "release $name is not this install's second Participant: $why. Nothing was removed"
+    fi
   done
   # A run's own helper objects are not this command's to remove: one that is there is of a run
   # that is active, or that died, and its removal is by hand, by that run's label.
