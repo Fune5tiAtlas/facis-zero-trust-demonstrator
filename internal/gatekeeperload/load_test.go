@@ -70,7 +70,9 @@ type cluster struct {
 	// broken: Gatekeeper reports an error on every template that is not the loader's block
 	broken bool
 	down   bool // the API answers 500
-	noKind int  // so many requests come before the API server knows the constraint's kind
+	// broke is the one path the API answers 500 for.
+	broke  string
+	noKind int // so many requests come before the API server knows the constraint's kind
 	// silent is the revision whose template in force Gatekeeper never reports on; it takes it as a candidate.
 	silent string
 	// seen is every revision the template in force was written as, in order and without repeats.
@@ -117,7 +119,7 @@ func (c *cluster) serve(w http.ResponseWriter, r *http.Request) {
 	constraint := strings.HasPrefix(r.URL.Path, "/apis/constraints.gatekeeper.sh/")
 	now := c.objects[r.URL.Path]
 	switch kind := r.Header.Get("Content-Type"); {
-	case c.down:
+	case c.down || r.URL.Path == c.broke:
 		refuse(http.StatusInternalServerError, "etcd")
 		return
 	case r.Header.Get("Authorization") != "Bearer token":
@@ -445,7 +447,7 @@ func TestAPolicyGatekeeperRefusesBlocks(t *testing.T) {
 	if err := r.Sync(ctx); err != nil || r.Loaded() != "v3" {
 		t.Fatalf("the next bundle: %v, loaded %q", err, r.Loaded())
 	}
-	if !reflect.DeepEqual(r.c.seen, []string{"v1", BlockedRevision, "v3"}) {
+	if !reflect.DeepEqual(r.c.seen, []string{BlockedRevision, "v1", BlockedRevision, "v3"}) {
 		t.Fatalf("the template in force was of %v", r.c.seen)
 	}
 }
@@ -485,7 +487,7 @@ func TestAPolicyNotConfirmedInForceBlocks(t *testing.T) {
 	if err := r.Sync(ctx); err != nil || r.Loaded() != "v3" || revision(r.c.template()) != "v3" {
 		t.Fatalf("Gatekeeper well again: %v, loaded %q, template of %q", err, r.Loaded(), revision(r.c.template()))
 	}
-	if !reflect.DeepEqual(r.c.seen, []string{"v1", "v2", "v3", BlockedRevision, "v2", "v3"}) {
+	if !reflect.DeepEqual(r.c.seen, []string{BlockedRevision, "v1", "v2", "v3", BlockedRevision, "v2", "v3"}) {
 		t.Fatalf("the template in force was of %v", r.c.seen)
 	}
 }
@@ -495,6 +497,7 @@ func TestAPolicyNotConfirmedInForceBlocks(t *testing.T) {
 // loads the TSA's.
 func TestANewLoaderTakesNoPolicyFromTheCluster(t *testing.T) {
 	ctx := context.Background()
+	const lax = "package facis.admission\n\nviolation[{\"msg\": \"never\"}] { false }\n"
 	planted := func(t *testing.T) *rig {
 		r := newRig(t)
 		r.source = policy(t, "v2", "")
@@ -502,16 +505,17 @@ func TestANewLoaderTakesNoPolicyFromTheCluster(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Somebody replaces the policy by one that refuses nothing, and leaves every annotation saying v2; the
-		// record a loader of before would have gone back to says the same.
-		lax := "package facis.admission\n\nviolation[{\"msg\": \"never\"}] { false }\n"
+		// record a loader of before would have gone back to says the same. The constraint no longer denies.
 		record, _ := json.Marshal(object{"Policy": "policies/facis/admission", "Bundle": r.source.Bundle, "Revision": "v2", "Rego": lax})
 		r.c.change(func(c *cluster) {
 			o := merge(c.objects[templatePath], object{"metadata": object{"annotations": object{"ztd.facis.io/tsa-confirmed": string(record)}}})
 			o["spec"] = merge(o["spec"].(object), object{"targets": []any{object{"target": "admission.k8s.gatekeeper.sh", "rego": lax}}})
 			c.store(templatePath, o, false)
 		})
-		if spec, _ := json.Marshal(r.c.template()["spec"]); !strings.Contains(string(spec), "never") || revision(r.c.template()) != "v2" {
-			t.Fatalf("nothing was planted: %s", spec)
+		r.c.byHand(constraintPath, object{"enforcementAction": "dryrun"})
+		if spec, _ := json.Marshal(r.c.template()["spec"]); !strings.Contains(string(spec), "never") || revision(r.c.template()) != "v2" ||
+			r.c.object(constraintPath)["spec"].(object)["enforcementAction"] != "dryrun" {
+			t.Fatalf("nothing was planted: %s, %v", spec, r.c.object(constraintPath)["spec"])
 		}
 		return r
 	}
@@ -533,10 +537,118 @@ func TestANewLoaderTakesNoPolicyFromTheCluster(t *testing.T) {
 		if err := fresh.Sync(ctx); err != nil || fresh.Loaded() != "v2" {
 			t.Fatalf("%v, loaded %q", err, fresh.Loaded())
 		}
-		// Never blocked on the way: a loader that starts with the TSA there refuses nothing the policy admits.
+		// Blocked on the way, as the loader before it was at its own start: the block is the first thing a loader
+		// writes, so the planted policy is gone before the TSA is asked.
 		spec, _ := json.Marshal(r.c.template()["spec"])
-		if strings.Contains(string(spec), "never") || !strings.Contains(string(spec), "ADM-PRIVILEGED") || !reflect.DeepEqual(r.c.seen, []string{"v2"}) || r.c.reads != 0 {
-			t.Fatalf("not the TSA's policy, or blocked on the way (%v), or read (%d): %.300s", r.c.seen, r.c.reads, spec)
+		if strings.Contains(string(spec), "never") || !strings.Contains(string(spec), "ADM-PRIVILEGED") ||
+			!reflect.DeepEqual(r.c.seen, []string{BlockedRevision, "v2", BlockedRevision, "v2"}) || r.c.reads != 0 {
+			t.Fatalf("not the TSA's policy, or not blocked on the way (%v), or read (%d): %.300s", r.c.seen, r.c.reads, spec)
+		}
+	})
+	t.Run("before the TSA answers", func(t *testing.T) {
+		r := planted(t)
+		r.hang = make(chan struct{})
+		// Also when this test fails first: the TSA's server does not close while a request of it waits.
+		release := sync.OnceFunc(func() { close(r.hang) })
+		t.Cleanup(release)
+		fresh, asked, done := r.anew(), r.asked.Load(), make(chan error, 1)
+		go func() { done <- fresh.Sync(ctx) }()
+		for deadline := time.Now().Add(5 * time.Second); r.asked.Load() == asked; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the new loader did not ask the TSA")
+			}
+		}
+		// The TSA has the loader's request and has answered nothing: the block is in force already, and the
+		// constraint denies again.
+		r.blocked(t, "a new loader, before the TSA answered")
+		release()
+		if err := <-done; err != nil || fresh.Loaded() != "v2" {
+			t.Fatalf("after the TSA's answer: %v, loaded %q", err, fresh.Loaded())
+		}
+	})
+	t.Run("while Gatekeeper has not taken the candidate", func(t *testing.T) {
+		r := planted(t)
+		// The TSA moved on while no loader ran, and Gatekeeper is slow with the new candidate.
+		r.source = policy(t, "v3", "")
+		r.c.change(func(c *cluster) { c.slow = true })
+		fresh, done := r.anew(), make(chan error, 1)
+		go func() { done <- fresh.Sync(ctx) }()
+		time.Sleep(LoadWindow / 2)
+		r.blocked(t, "a new loader, half the window into the candidate's wait")
+		if err := <-done; err == nil || fresh.Loaded() != "" {
+			t.Fatalf("with no report on the candidate: %v, loaded %q", err, fresh.Loaded())
+		}
+		r.blocked(t, "a new loader whose candidate got no report")
+		if seen := r.c.seen; !reflect.DeepEqual(seen, []string{BlockedRevision, "v2", BlockedRevision}) {
+			t.Fatalf("the template in force was of %v", seen)
+		}
+	})
+	t.Run("the block changed by hand while the candidate waits", func(t *testing.T) {
+		r := planted(t)
+		r.source = policy(t, "v3", "")
+		r.c.change(func(c *cluster) { c.slow = true })
+		fresh, done := r.anew(), make(chan error, 1)
+		go func() { done <- fresh.Sync(ctx) }()
+		for deadline := time.Now().Add(5 * time.Second); revision(r.c.object(templatePath+"candidate")) != "v3"; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the new loader did not give Gatekeeper the candidate")
+			}
+		}
+		// The block of the start is what this loader has in force: it writes it back while the candidate waits.
+		r.c.byHand(templatePath, object{"targets": []any{object{"target": "admission.k8s.gatekeeper.sh", "rego": lax}}})
+		r.c.byHand(constraintPath, object{"enforcementAction": "dryrun"})
+		time.Sleep(LoadWindow / 4)
+		r.blocked(t, "a new loader whose block was changed by hand while the candidate waits")
+		if err := <-done; err == nil || fresh.Loaded() != "" {
+			t.Fatalf("with no report on the candidate: %v, loaded %q", err, fresh.Loaded())
+		}
+	})
+	// Half a block is none: the loader does not go on to the TSA with one of the two not written, at that pass or
+	// at the next. A constraint whose kind is not there yet is no such failure: TestLoaderWaitsForTheConstraintsKind.
+	for what, path := range map[string]string{"the template": templatePath, "the constraint": constraintPath} {
+		t.Run("the Kubernetes API not taking "+what+" at the start", func(t *testing.T) {
+			r := planted(t)
+			r.c.change(func(c *cluster) { c.broke = path })
+			fresh, asked := r.anew(), r.asked.Load()
+			if err := fresh.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the block of the loader's start is not written") || r.asked.Load() != asked || fresh.Loaded() != "" {
+				t.Fatalf("%v, the TSA asked %d times more, loaded %q", err, r.asked.Load()-asked, fresh.Loaded())
+			}
+			r.c.change(func(c *cluster) { c.broke = "" })
+			// The next pass writes the whole block before it asks the TSA, which is held here until that is seen.
+			r.hang = make(chan struct{})
+			release := sync.OnceFunc(func() { close(r.hang) })
+			t.Cleanup(release)
+			done := make(chan error, 1)
+			go func() { done <- fresh.Sync(ctx) }()
+			for deadline := time.Now().Add(5 * time.Second); r.asked.Load() == asked; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the loader did not ask the TSA once the API was back")
+				}
+			}
+			r.blocked(t, "the API back, before the TSA answered")
+			release()
+			if err := <-done; err != nil || fresh.Loaded() != "v2" {
+				t.Fatalf("the API back: %v, loaded %q", err, fresh.Loaded())
+			}
+			if seen := r.c.seen; !reflect.DeepEqual(seen, []string{BlockedRevision, "v2", BlockedRevision, "v2"}) {
+				t.Fatalf("the template in force was of %v", seen)
+			}
+		})
+	}
+	t.Run("the Kubernetes API down at the start", func(t *testing.T) {
+		r := planted(t)
+		r.c.change(func(c *cluster) { c.down = true })
+		fresh, asked := r.anew(), r.asked.Load()
+		// The block is not written, so the TSA is not asked either: nothing is loaded over a template nobody checked.
+		if err := fresh.Sync(ctx); err == nil || !strings.Contains(err.Error(), "the block of the loader's start is not written") || r.asked.Load() != asked {
+			t.Fatalf("%v, the TSA asked %d times more", err, r.asked.Load()-asked)
+		}
+		r.c.change(func(c *cluster) { c.down = false })
+		if err := fresh.Sync(ctx); err != nil || fresh.Loaded() != "v2" {
+			t.Fatalf("the API back: %v, loaded %q", err, fresh.Loaded())
+		}
+		if seen := r.c.seen; !reflect.DeepEqual(seen, []string{BlockedRevision, "v2", BlockedRevision, "v2"}) {
+			t.Fatalf("the template in force was of %v", seen)
 		}
 	})
 }
@@ -691,7 +803,10 @@ func TestLoaderWaitsForTheConstraintsKind(t *testing.T) {
 	var log strings.Builder
 	r.Log = slog.New(slog.NewTextHandler(&log, nil))
 	r.c.noKind = 3
-	if err := r.Sync(ctx); err == nil || strings.Contains(err.Error(), "the block is not confirmed") || strings.Count(log.String(), "admissions blocked") != 1 {
+	// A loader says once that it started blocking, and once why it blocks on.
+	if err := r.Sync(ctx); err == nil || strings.Contains(err.Error(), "the block is not confirmed") ||
+		strings.Count(log.String(), `msg="started blocking"`) != 1 || strings.Count(log.String(), `msg="admissions blocked"`) != 1 ||
+		strings.Index(log.String(), `msg="started blocking"`) > strings.Index(log.String(), `msg="admissions blocked"`) {
 		t.Fatalf("the block: %v, log: %s", err, log.String())
 	}
 	r.c.noKind = 3

@@ -17,8 +17,8 @@ import (
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/tsabundle"
 )
 
-// Loader keeps Gatekeeper on the policy the TSA has active, and on no other: while it knows of no such policy
-// that Gatekeeper confirmed, it has Gatekeeper refuse what the constraint selects (Blocked).
+// Loader keeps Gatekeeper on the policy the TSA has active, and on no other: from its start on, while it knows
+// of no such policy that Gatekeeper confirmed, it has Gatekeeper refuse what the constraint selects (Blocked).
 type Loader struct {
 	Source string // the bundle sidecar's source URL
 	HTTP   *http.Client
@@ -36,10 +36,11 @@ type Loader struct {
 	// force, and after Gatekeeper's error on the one held. It is kept only in the loader: nothing on the cluster
 	// is taken for a policy of the TSA.
 	held *loadable
-	// inForce is what the loader last wrote to be in force, the policy or the block: nothing at its start.
+	// inForce is what the loader last wrote to be in force, the policy or the block: the block from its start on.
 	inForce []object
-	blocked bool
-	failed  struct {
+	// started: the block of the loader's start is written. blocked: the loader said why it blocks.
+	started, blocked bool
+	failed           struct {
 		bundle, why string
 		at          time.Time
 	}
@@ -102,7 +103,7 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 //     stays, and the loader is not ready.
 //
 // A loader takes nothing from the cluster for a policy: what a template there says of itself, anyone who
-// may write templates can have written.
+// may write templates can have written. So the first thing a loader writes, before it asks the TSA, is the block.
 func (l *Loader) Sync(ctx context.Context) (err error) {
 	defer func() {
 		if err != nil {
@@ -112,6 +113,11 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 	of, err := tsabundle.SourceCoordinates(l.Source)
 	if err != nil {
 		return err
+	}
+	if !l.started {
+		if err := l.start(ctx, of); err != nil {
+			return err
+		}
 	}
 	source, err := l.read(ctx)
 	if err == nil && source.At(of.Version) != of {
@@ -148,6 +154,31 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 		l.last = next.Version
 		l.loaded.Store(next.Version)
 	}
+	return nil
+}
+
+// start writes the block over whatever the cluster holds for the policy, before the TSA is asked: until the
+// TSA's policy is in force, which takes the TSA's answer and Gatekeeper's on the candidate, nothing but the block
+// decides. It does not wait for Gatekeeper: every pass after it writes the block again or the TSA's policy, and
+// waits for that.
+func (l *Loader) start(ctx context.Context, of tsabundle.Coordinates) error {
+	template, err := Blocked(of)
+	if err != nil {
+		return err
+	}
+	constraint, err := Constraint(of, l.Constraint)
+	if err != nil {
+		return err
+	}
+	if _, err := l.write(ctx, template); err != nil {
+		return fmt.Errorf("the block of the loader's start is not written: %w", err)
+	}
+	// The kind of a constraint exists only a moment after its template: not found is for the next write of it.
+	if _, err := l.write(ctx, constraint); err != nil && !errors.Is(err, errNotFound) {
+		return fmt.Errorf("the block of the loader's start is not written: %w", err)
+	}
+	l.started, l.inForce = true, []object{template, constraint}
+	l.Log.Info("started blocking", "policy", policyName(of), "code", BlockedCode, "reason", "no policy of the TSA policy service is confirmed in force yet")
 	return nil
 }
 
