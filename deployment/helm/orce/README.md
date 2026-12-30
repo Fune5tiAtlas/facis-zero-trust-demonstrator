@@ -8,7 +8,7 @@ installs it from each release; the steps are in
 
 | Renders | Contents |
 |---|---|
-| `Deployment/orce` | one replica, non-root, all capabilities dropped, RuntimeDefault seccomp; credentials from the existing Secret; runs as the existing ServiceAccount `orce`; with `feed.*`, `FACIS_IF01_BASE_URL`, `NODE_EXTRA_CA_CERTS` and a read-only mount of the CA Secret's `ca.crt` |
+| `Deployment/orce` | one replica, non-root, all capabilities dropped, RuntimeDefault seccomp; credentials from the existing Secret; runs as the existing ServiceAccount `orce`; with `feed.*`, `FACIS_IF01_BASE_URL`, `NODE_EXTRA_CA_CERTS` and a read-only mount of the CA Secret's `ca.crt`; with `approvedRealTargets`, `FACIS_APPROVED_REAL_TARGETS` |
 | `Service/orce` | port 1880 |
 | `NetworkPolicy/orce-ingress` | admits port 1880 from pods of the release namespace and from the ingress controller's pods only |
 | `Ingress/orce` | HTTPS on `ingress.host`, certificate from cert-manager (`ingress.clusterIssuer`) |
@@ -27,6 +27,7 @@ installs it from each release; the steps are in
 | `ingressController.namespace`, `.podLabels` | `ztd-edge`, `app.kubernetes.io/name: traefik` | the only pods outside the namespace that may reach ORCE |
 | `feed.baseUrl` | `""` | the IF-01 feed's HTTPS address without a trailing slash, given to the flows as `FACIS_IF01_BASE_URL`; on IONOS `https://ztd-feed-bridge.ztd-observability.svc:8443` |
 | `feed.caSecret` | `""` | a Secret in the release namespace, created outside the chart, whose `ca.crt` is the feed's CA; mounted at `/etc/ztd/if01-feed/ca.crt` and named in `NODE_EXTRA_CA_CERTS`. Required with `feed.baseUrl`, and refused without `feed.baseUrl` |
+| `approvedRealTargets` | `{}` | the service approved to replace a mock application role: `participant-backend` only, to its base URL, `http(s)://<DNS name>[:<port>]` and nothing after them, without its scheme's default port; given to the flows as `FACIS_APPROVED_REAL_TARGETS` ([docs/governed-config.md](../../../docs/governed-config.md#approved-real-targets)). Empty, `real` is refused for every role |
 
 **TLS 1.3.** The Ingress names no TLSOption, so Traefik applies its `default` TLSOption, which
 `deployment/ingress/traefik-tls-options.yaml` sets to a TLS 1.3 minimum for every host it

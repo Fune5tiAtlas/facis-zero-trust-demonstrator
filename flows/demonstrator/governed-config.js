@@ -1,6 +1,9 @@
 // IF-06 orchestration. The deployment supplies a trusted PR adapter, never a TSPA writer.
 // The factory is self-contained so the identity flow can embed the same implementation.
-function createGovernedConfig({provider, validate, beginPublication, randomUUID, now = Date.now,
+// validate checks a change's shape, for new changes and for what the journal, the provider's baseline
+// and read-back hold; approve (optional) checks only what is newly submitted, a revert included, so a
+// change the deployment no longer approves can still be read and backed out.
+function createGovernedConfig({provider, validate, approve, beginPublication, randomUUID, now = Date.now,
   fixtureOnly = false, journal, timeoutMs = 10000} = {}) {
   const commands = ['config-submit', 'config-status', 'config-revert'];
   let enabled = false, stopped = false;
@@ -134,6 +137,7 @@ function createGovernedConfig({provider, validate, beginPublication, randomUUID,
   try {
     enabled = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 10000 &&
       [validate, beginPublication, randomUUID].every(fn => typeof fn === 'function') &&
+      (approve === undefined || typeof approve === 'function') &&
       ['validate','submit','status','readBack'].every(key => typeof provider?.[key] === 'function');
     if (enabled && fixtureOnly !== true) restore();
   } catch { enabled = false; }
@@ -157,7 +161,7 @@ function createGovernedConfig({provider, validate, beginPublication, randomUUID,
       return reject(409, 'CFG-REVERT-NOT-AVAILABLE');
     }
     let next;
-    try { next = draft(input); }
+    try { next = draft(input); if (approve) approve(next); }
     catch (e) { return reject(400, e.code === 'CFG-REAL-API-UNAVAILABLE' ? e.code : 'CFG-SCHEMA-INVALID'); }
     let id, unlock;
     try {

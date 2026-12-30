@@ -318,7 +318,7 @@ to a cluster directly.
 | `trust-zone` | yes | `zone-a` or `zone-b` | `{"zone": "<target>"}` | target is a known zone |
 | `policy-ref` | yes | `guard-a` or `guard-b` | `{"bundle": "<name>", "revision": "<revision>"}` | bundle and revision exist in the registry |
 | `measurement` | yes | `zone-a-gateway` or `zone-b-gateway` | `{"digest": "sha256:<64 hex>"}` | digest present and well-formed |
-| `mock-replacement` | yes | `participant-backend` or `protected-resource` | `{"adapter": "mock"}` or `{"adapter": "real"}` | `real` only once the client has chosen the API |
+| `mock-replacement` | yes | `participant-backend` or `protected-resource` | `{"adapter": "mock"}` or `{"adapter": "real"}` | `real` only for `participant-backend`, and only when the deployment lists its service ([approved real targets](governed-config.md#approved-real-targets)) |
 | `protected-resource` | no — read-only in this phase | | | |
 | `participant-backend` | no — read-only in this phase | | | |
 | `dns-record` | no — read-only in this phase | | | |

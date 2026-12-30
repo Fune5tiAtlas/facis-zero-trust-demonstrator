@@ -404,6 +404,12 @@
           canOperate() {
             return !this.identityMode || this.identity.canOperate === true;
           },
+          // The flow names the roles the deployment approved a real service for; it decides again on
+          // every change, so this only spares an operator a refused draft.
+          realApproved() {
+            const roles = this.identityMode && this.isAuthenticated ? this.identity.approvedRealRoles : null;
+            return this.draftConfig.kind === "mock-replacement" && Array.isArray(roles) && roles.includes(this.draftConfig.target);
+          },
           isAuthenticated() {
             return !this.identityMode || this.identity.state === "authenticated";
           },
@@ -559,6 +565,12 @@
                 status: ((_d = item.data) == null ? void 0 : _d.unavailable) ? "Unavailable" : ((_e = item.data) == null ? void 0 : _e.blocked) ? "Blocked" : item.data?.outcome === "error" ? "Error" : "Sent"
               };
             });
+          }
+        },
+        watch: {
+          // A real adapter drafted for a role that is no longer approved goes back to mock.
+          realApproved(approved) {
+            if (!approved && this.draftConfig.adapter === "real") { this.draftConfig.adapter = "mock"; this.clearConfigError(); }
           }
         },
         mounted() {
@@ -1345,7 +1357,7 @@
                 <label class="config-field"><span>Target</span><select v-model="draftConfig.target" :disabled="!canOperate" @change="clearConfigError()"><template v-if="draftConfig.kind === 'trust-zone'"><option value="zone-a">zone-a</option><option value="zone-b">zone-b</option></template><template v-else-if="draftConfig.kind === 'policy-ref'"><option value="guard-a">guard-a</option><option value="guard-b">guard-b</option></template><template v-else-if="draftConfig.kind === 'measurement'"><option value="zone-a-gateway">zone-a-gateway</option><option value="zone-b-gateway">zone-b-gateway</option></template><template v-else><option value="participant-backend">participant-backend</option><option value="protected-resource">protected-resource</option></template></select></label>
                 <template v-if="draftConfig.kind === 'policy-ref'"><label class="config-field" :class="{ 'field-invalid': configErrors.bundle }"><span>Policy bundle</span><input ref="policyBundle" v-model="draftConfig.bundle" @input="clearConfigError('bundle')" type="text" maxlength="200" :disabled="!canOperate" :aria-invalid="!!configErrors.bundle" :aria-describedby="configErrors.bundle ? 'policy-bundle-error' : null" /><small v-if="configErrors.bundle" id="policy-bundle-error" class="field-error" role="alert">{{ configErrors.bundle }}</small></label><label class="config-field" :class="{ 'field-invalid': configErrors.revision }"><span>Policy revision</span><input ref="policyRevision" v-model="draftConfig.revision" @input="clearConfigError('revision')" type="text" maxlength="200" :disabled="!canOperate" :aria-invalid="!!configErrors.revision" :aria-describedby="configErrors.revision ? 'policy-revision-error' : null" /><small v-if="configErrors.revision" id="policy-revision-error" class="field-error" role="alert">{{ configErrors.revision }}</small></label><p>Registry verification is unavailable. A preview does not confirm that this bundle and revision exist.</p></template>
                 <label v-if="draftConfig.kind === 'measurement'" class="config-field" :class="{ 'field-invalid': configErrors.digest }"><span>Measurement digest</span><input ref="measurementDigest" v-model="draftConfig.digest" @input="clearConfigError('digest')" type="text" placeholder="sha256:&lt;64 hex characters&gt;" maxlength="71" :disabled="!canOperate" :aria-invalid="!!configErrors.digest" :aria-describedby="configErrors.digest ? 'measurement-digest-help measurement-digest-error' : 'measurement-digest-help'" /><small id="measurement-digest-help">sha256 followed by a colon and 64 hexadecimal characters</small><small v-if="configErrors.digest" id="measurement-digest-error" class="field-error" role="alert">{{ configErrors.digest }}</small></label>
-                <label v-if="draftConfig.kind === 'mock-replacement'" class="config-field"><span>Adapter</span><select v-model="draftConfig.adapter" @change="clearConfigError()" :disabled="!canOperate"><option value="mock">mock</option><option value="real" disabled>real · awaiting approved API</option></select></label>
+                <label v-if="draftConfig.kind === 'mock-replacement'" class="config-field"><span>Adapter</span><select v-model="draftConfig.adapter" @change="clearConfigError()" :disabled="!canOperate"><option value="mock">mock</option><option value="real" :disabled="!realApproved">{{ realApproved ? 'real · approved service' : 'real · awaiting approved API' }}</option></select></label>
               </div>
               <aside class="configuration-safety">
                 <span class="card-tag">{{ governedConfig ? 'Review workflow' : 'Local draft control' }}</span>

@@ -127,3 +127,23 @@ test('all hook commands use the same mounted ZTD session path, including a rever
     f.component.beforeUnmount.call(f.app);
   }
 });
+test('the real adapter is offered only for a role the flow names as approved, and falls back to mock', () => {
+  const f = fixture('authenticated');
+  const approved = (identity, draft, identityMode = true, isAuthenticated = true) =>
+    f.component.computed.realApproved.call({identity, identityMode, isAuthenticated, draftConfig: {kind: 'mock-replacement', adapter: 'mock', ...draft}});
+  const roles = {approvedRealRoles: ['participant-backend']};
+  assert.equal(approved(roles, {target: 'participant-backend'}), true);
+  assert.equal(approved(roles, {target: 'protected-resource'}), false);
+  assert.equal(approved({}, {target: 'participant-backend'}), false);
+  assert.equal(approved({approvedRealRoles: 'participant-backend'}, {target: 'participant-backend'}), false);
+  assert.equal(approved(roles, {kind: 'trust-zone', target: 'participant-backend'}), false);
+  assert.equal(approved(roles, {target: 'participant-backend'}, true, false), false);
+  assert.equal(approved(roles, {target: 'participant-backend'}, false), false);
+  f.app.draftConfig = {...f.app.draftConfig, kind: 'mock-replacement', target: 'protected-resource', adapter: 'real'};
+  f.component.watch.realApproved.call(f.app, false);
+  assert.equal(f.app.draftConfig.adapter, 'mock');
+  f.app.draftConfig.adapter = 'real';
+  f.component.watch.realApproved.call(f.app, true);
+  assert.equal(f.app.draftConfig.adapter, 'real');
+  assert.match(f.component.template, /<option value="real" :disabled="!realApproved">/);
+});
