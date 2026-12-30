@@ -8,7 +8,7 @@
             "ztd.facis.io/tsa-policy": "policies/facis/admission",
             "ztd.facis.io/tsa-revision": "none"
         },
-        "creationTimestamp": "2026-12-30T14:48:57Z",
+        "creationTimestamp": "2026-12-30T18:10:22Z",
         "generation": 5,
         "managedFields": [
             {
@@ -36,7 +36,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-30T14:55:03Z"
+                "time": "2026-12-30T18:16:04Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1beta1",
@@ -51,12 +51,12 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-30T14:55:04Z"
+                "time": "2026-12-30T18:16:04Z"
             }
         ],
         "name": "tsafacisadmission",
-        "resourceVersion": "1743",
-        "uid": "9b7c39b8-e0e1-4041-80e8-2cfbf11cf021"
+        "resourceVersion": "1665",
+        "uid": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
     },
     "spec": {
         "crd": {
@@ -79,30 +79,30 @@
     "status": {
         "byPod": [
             {
-                "id": "gatekeeper-audit-746fc7b4c8-ljlxc",
+                "id": "gatekeeper-audit-746fc7b4c8-xwlcl",
                 "observedGeneration": 5,
                 "operations": [
                     "audit",
                     "generate",
                     "status"
                 ],
-                "templateUID": "9b7c39b8-e0e1-4041-80e8-2cfbf11cf021"
+                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
             },
             {
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-7hbvz",
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-5dpww",
                 "observedGeneration": 5,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "9b7c39b8-e0e1-4041-80e8-2cfbf11cf021"
+                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
             },
             {
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-gbft7",
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-6rfxt",
                 "observedGeneration": 5,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "9b7c39b8-e0e1-4041-80e8-2cfbf11cf021"
+                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
             }
         ],
         "created": true
