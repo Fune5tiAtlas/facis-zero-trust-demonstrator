@@ -579,9 +579,9 @@ func TestThePolicyKeepsTheConfiguredAction(t *testing.T) {
 }
 
 // What the cluster holds between the loader's writes, under an action that only reports. To the policy, the
-// policy's template comes first and the configured action after it: the loader never puts the block's template
-// under that action. To the block, the template comes first as well, so the block refuses from the constraint's
-// write on.
+// policy's template comes first and the configured action after it: the loader never writes that action over
+// the block's template. To the block, the template comes first as well, so the block refuses from the
+// constraint's write on.
 func TestTheOrderOfTheLoadersWritesUnderAnActionThatOnlyReports(t *testing.T) {
 	ctx := context.Background()
 	r, _ := configured(t, "dryrun")
@@ -654,9 +654,9 @@ func TestTheBlockRefusesUntilThePolicysTemplateIsWritten(t *testing.T) {
 	}
 }
 
-// Neither write of a block lets more through than was let through before, so both are made whatever the other
-// answered: where the Kubernetes API does not take the block's template, its constraint denies all the same, and
-// the template of before refuses from then on.
+// Of what the constraint selects, neither write of a block lets more through than was let through before, so
+// both are made whatever the other answered: where the Kubernetes API does not take the block's template, its
+// constraint denies all the same, and the template of before refuses from then on.
 func TestTheBlocksConstraintIsWrittenAlsoWhenItsTemplateIsNotTaken(t *testing.T) {
 	ctx := context.Background()
 	for name, atTheStart := range map[string]bool{"a loader that holds the policy": false, "a loader's start": true} {
@@ -684,6 +684,51 @@ func TestTheBlocksConstraintIsWrittenAlsoWhenItsTemplateIsNotTaken(t *testing.T)
 			}
 			if got := held(); !reflect.DeepEqual(got, []string{"v1 with dryrun", "v1 with deny"}) {
 				t.Fatalf("with the block's template not taken, the cluster held in turn %v", got)
+			}
+		})
+	}
+}
+
+// The policy's constraint follows the policy's template in the same pass, without waiting for Gatekeeper's report
+// on that template: what keeps it back is the Kubernetes API not taking the template, not Gatekeeper not having
+// confirmed it. A policy that is tried out does not stand under the block's deny for the time Gatekeeper takes.
+func TestThePolicysConstraintDoesNotWaitForGatekeepersReport(t *testing.T) {
+	ctx := context.Background()
+	r, _ := configured(t, "dryrun")
+	if err := r.Sync(ctx); err == nil {
+		t.Fatal("loaded without the TSA")
+	}
+	held := r.held(t)
+	// Gatekeeper takes v1 as a candidate and never reports on it as the template in force.
+	r.c.change(func(c *cluster) { c.silent = "v1" })
+	r.source = policy(t, "v1", "")
+	if err := r.Sync(ctx); err == nil || r.Loaded() != "" {
+		t.Fatalf("a policy Gatekeeper never confirmed: %v, loaded %q", err, r.Loaded())
+	}
+	want := []string{"none with deny", "v1 with deny", "v1 with dryrun", "none with dryrun", "none with deny"}
+	if got := held(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("while the policy waited to be confirmed, the cluster held in turn %v", got)
+	}
+}
+
+// A loader that holds a policy writes that policy's constraint also in a pass in which the Kubernetes API did not
+// take the policy's template: a constraint changed by hand is taken back all the same.
+func TestAHeldPolicysConstraintIsWrittenAlsoWhenItsTemplateIsNotTaken(t *testing.T) {
+	ctx := context.Background()
+	for _, action := range []string{"deny", "dryrun"} {
+		t.Run(action, func(t *testing.T) {
+			r, spec := configured(t, action)
+			r.source = policy(t, "v1", "")
+			if err := r.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			r.c.byHand(constraintPath, object{"enforcementAction": "warn", "match": object{"excludedNamespaces": []any{"*"}}})
+			r.c.change(func(c *cluster) { c.broke = templatePath })
+			if err := r.Sync(ctx); err == nil {
+				t.Fatal("ready although the API did not take the template")
+			}
+			if got := r.c.object(constraintPath)["spec"]; !reflect.DeepEqual(got, spec) || revision(r.c.template()) != "v1" {
+				t.Fatalf("the constraint changed by hand is %v under the template of %q", got, revision(r.c.template()))
 			}
 		})
 	}

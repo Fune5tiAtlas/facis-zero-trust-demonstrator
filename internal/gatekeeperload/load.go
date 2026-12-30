@@ -172,8 +172,8 @@ func (l *Loader) start(ctx context.Context, of tsabundle.Coordinates) error {
 		return err
 	}
 	// The template first: whatever template the cluster holds is gone with this write, and under a constraint
-	// that denies the block is in force with it. Under one that only reports, it is with the next write, which
-	// is made also when this one failed: neither write of a block lets more through than was let through before.
+	// that denies the block is in force with it. Under one that only reports, it is with the next write, made
+	// also when this one failed: of what the constraint selects, neither write lets more through than before.
 	_, err = l.write(ctx, template)
 	// The kind of a constraint exists only a moment after its template: not found is for the next write of it.
 	if _, late := l.write(ctx, constraint); err == nil && !errors.Is(late, errNotFound) {
