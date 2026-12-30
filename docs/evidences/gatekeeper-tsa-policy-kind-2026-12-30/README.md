@@ -89,8 +89,9 @@ All 73 checks passed ([verdict.txt](verdict.txt)).
 - **Gatekeeper's error on the policy this loader loaded.** This record has none. That the loader
   blocks then, whether the TSA names that policy or does not say which it has active, is in the loader's own
   tests.
-- **A block the Kubernetes API does not take.** Here it took every one. What was in force then stays, at a loader's
-  start too: that loader asks the TSA nothing until its block is written. The loader's own tests have both cases.
+- **A block the Kubernetes API does not take.** Here it took every one. Of the block's two objects, the one the API
+  did not take stays as it was, at a loader's start too: that loader asks the TSA nothing until its block is
+  written. The loader's own tests have both cases.
 - **A change by hand between two polls.** The loader writes every two seconds here (ten by default); until its next
   write a cluster administrator's change counts. That account can also remove Gatekeeper itself, or change how its
   webhook fails.
