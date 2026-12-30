@@ -275,7 +275,7 @@ once, with the reason. The block ends when the policy the TSA has active is conf
 | the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else changes it. That loader asks the TSA, and loads its policy or blocks |
 | Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader blocks, and tries again at the next poll |
 | Gatekeeper stops confirming the policy this loader loaded while the TSA still has it active, for example because a webhook pod is being replaced | the policy stays; after a minute without the reports the loader is not ready, until it is confirmed again |
-| Gatekeeper reports an error on the policy this loader loaded, for example after an upgrade that no longer compiles it | Gatekeeper enforces nothing of it then: the loader blocks |
+| Gatekeeper reports an error on the policy this loader loaded, for example after an upgrade that no longer compiles it | Gatekeeper enforces nothing of it then: the loader blocks, whether the TSA answers or not |
 | the Kubernetes API does not take the block, or Gatekeeper does not confirm it | what was in force stays in force; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll |
 
 What blocking costs: a TSA that does not answer a loader that has just started, or a published policy

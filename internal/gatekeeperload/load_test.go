@@ -647,6 +647,43 @@ func TestTroubleWithThePolicyInForce(t *testing.T) {
 	}
 }
 
+// The same error of Gatekeeper's while the TSA does not say which policy it has active. Without the error the
+// policy this loader loaded stays; with it Gatekeeper enforces nothing of that policy, and the loader blocks
+// all the same. It loads the policy again when the TSA names it and Gatekeeper takes it.
+func TestAnErrorOnThePolicyInForceBlocksWhateverTheTSASays(t *testing.T) {
+	ctx := context.Background()
+	for state, tsa := range map[string]func(*rig){
+		"the TSA gone":               func(r *rig) { r.source = nil },
+		"an answer without a policy": func(r *rig) { s := *r.source; s.Rego = ""; r.source = &s },
+		"another policy's answer":    func(r *rig) { s := *r.source; s.Name = "guard"; r.source = &s },
+	} {
+		r := newRig(t)
+		r.source = policy(t, "v1", "")
+		if err := r.Sync(ctx); err != nil || r.Loaded() != "v1" {
+			t.Fatalf("%s: v1 not loaded: %v", state, err)
+		}
+		tsa(r)
+		if err := r.Sync(ctx); err == nil || r.Loaded() != "" || revision(r.c.template()) != "v1" {
+			t.Fatalf("%s: %v, loaded %q, template of %q", state, err, r.Loaded(), revision(r.c.template()))
+		}
+		r.c.change(func(c *cluster) { c.broken = true })
+		_ = r.Sync(ctx) // Gatekeeper reports after it answered the write: the loader sees the error at the next pass
+		if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v1: no longer in force: refused by Gatekeeper") || r.Loaded() != "" {
+			t.Fatalf("%s, an error on the policy in force: %v, loaded %q", state, err, r.Loaded())
+		}
+		r.blocked(t, state+", an error on the policy in force")
+		if err := r.Sync(ctx); err == nil || r.Loaded() != "" {
+			t.Fatalf("%s, at the next poll: %v, loaded %q", state, err, r.Loaded())
+		}
+		r.blocked(t, state+", at the next poll")
+		r.c.change(func(c *cluster) { c.broken = false })
+		r.source = policy(t, "v1", "")
+		if err := r.Sync(ctx); err != nil || r.Loaded() != "v1" {
+			t.Fatalf("%s, Gatekeeper well and the TSA on v1 again: %v, loaded %q", state, err, r.Loaded())
+		}
+	}
+}
+
 // The kind of the constraint exists only a moment after its template, and the first load waits for it.
 func TestLoaderWaitsForTheConstraintsKind(t *testing.T) {
 	ctx, r := context.Background(), newRig(t)

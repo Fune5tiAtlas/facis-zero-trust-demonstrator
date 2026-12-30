@@ -96,8 +96,8 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 //     blocks;
 //   - the TSA has a policy active that Gatekeeper cannot be given, refuses, or does not confirm in force within
 //     LoadWindow: the loader blocks. The policy before it is not put back: it is no longer the TSA's;
-//   - Gatekeeper reports an error on the policy this loader loaded: the loader blocks. No report of it in
-//     time is not an error: the policy stays, and the loader is not ready.
+//   - Gatekeeper reports an error on the policy this loader loaded: the loader blocks, whether the TSA
+//     answers or not. No report of it in time is not an error: the policy stays, and the loader is not ready.
 //
 // A loader takes nothing from the cluster for a policy: what a template there says of itself, anyone who
 // may write templates can have written.
@@ -119,16 +119,11 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 		if l.held == nil {
 			return l.block(ctx, of, err)
 		}
-		return errors.Join(err, l.settle(ctx, nil, l.held.template, l.held.constraint))
+		return errors.Join(err, l.keep(ctx, of))
 	}
 	next, err := l.make(source)
 	if err == nil && next.same(l.held) {
-		if err := l.settle(ctx, nil, l.held.template, l.held.constraint); err != nil {
-			// Gatekeeper's own error on the policy it had confirmed: it enforces nothing of it any more.
-			var refused refusal
-			if errors.As(err, &refused) {
-				return l.block(ctx, of, fmt.Errorf("revision %s: no longer in force: %w", source.Version, err))
-			}
+		if err := l.keep(ctx, of); err != nil {
 			return err
 		}
 	} else {
@@ -152,6 +147,17 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 		l.loaded.Store(next.Version)
 	}
 	return nil
+}
+
+// keep writes the policy this loader loaded once more. Gatekeeper's own error on it, a policy it had confirmed,
+// means that it enforces nothing of it any more: the loader blocks, whatever the TSA says then.
+func (l *Loader) keep(ctx context.Context, of tsabundle.Coordinates) error {
+	err := l.settle(ctx, nil, l.held.template, l.held.constraint)
+	var refused refusal
+	if errors.As(err, &refused) {
+		return l.block(ctx, of, fmt.Errorf("revision %s: no longer in force: %w", l.held.Version, err))
+	}
+	return err
 }
 
 // make is the TSA's active policy as Gatekeeper's objects, when it is one the loader can give and has not just
