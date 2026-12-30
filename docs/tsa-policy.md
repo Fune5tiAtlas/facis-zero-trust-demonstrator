@@ -236,11 +236,11 @@ What is new is the loader (`tsa-bundle gatekeeper`, the same image). Every `gate
 4. writes the template and one constraint (`gatekeeper.constraint`: which objects, and `deny`), each
    with the whole of its specification, so a field changed or added by hand is taken back;
 5. waits until `gatekeeper.webhooks` webhook pods report that they enforce exactly that. Only then is
-   the loader ready, the revision logged as `policy loaded`, and the revision before let go.
-   Until then the template also carries the last confirmed policy, in the annotation
-   `ztd.facis.io/tsa-confirmed`, so that a loader started in the meantime knows it too, without asking
-   the TSA. That record names the policy it is of (`repository/group/name`), its revision and its
-   bundle, beside the Rego Gatekeeper was given.
+   the loader ready, and the revision logged as `policy loaded`.
+
+The loader keeps the policy it loaded in its own memory and nowhere else. It reads nothing back from the
+cluster: what a template there says of itself, whoever may write templates can have written. A policy
+is the TSA's only when this loader read it from the TSA.
 
 The template is annotated with the bundle and the revision, and every refusal names the revision:
 
@@ -249,52 +249,47 @@ admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admi
 ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision git-1a2b3c4d5e6f)
 ```
 
-**When something fails**, the policy in force stays in force, and the loader is ready only while that is
-the revision the TSA has active:
+**While the loader knows of no policy of the TSA that Gatekeeper confirmed, it blocks.** It writes a
+template of its own under the policy's kind, with nothing of a bundle in it, and the same constraint:
+every object the constraint selects is refused, and no other object is touched.
+
+```text
+admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admission]
+ADM-NO-POLICY: no verified policy of the TSA policy service is in force (policy facis/admission, revision none)
+```
+
+The template then names `none` as its revision, the loader is not ready, and it logs `admissions blocked`
+once, with the reason. The block ends when the policy the TSA has active is confirmed in force.
+
+**When something fails:**
 
 | What | Effect |
 |---|---|
-| the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it, and the loader stays ready on the revision before |
-| the TSA does not answer | Gatekeeper keeps enforcing; the loader is not ready |
-| a loader is started, with the TSA there or not | before it asks the TSA anything it writes the last confirmed policy the template names: a policy written there and not yet recorded as confirmed is taken back, also when Gatekeeper had reported it by then; the loader is ready again once the policy the TSA has active is confirmed |
-| the template on the cluster, or its record of the last confirmed policy, names another policy than the loader's or none, or the record lacks the revision, the bundle or the Rego, or is larger than a policy the loader loads (the two limits two rows below) | the loader does not go back to it: it logs `no confirmed policy to go back to on the cluster` with the reason, and writes nothing until the TSA gives it a policy |
-| the Kubernetes API does not take the write of the last confirmed policy, whatever its answer, at a loader's start or after a policy that was not confirmed | the TSA is not asked: the loader is not ready, and tries the write again at every poll; only once the template and the constraint were both taken does it ask the TSA again |
-| the loader can make no template of the policy, for example because it reads `data` in another way, or because it takes more than 200 KiB with its data, which is what the template can carry of the last confirmed one, or because the bundle's address and the template's other annotations would not leave room for such a record within the 256 KiB the Kubernetes API allows an object | nothing is written of it; the loader is not ready, and tries again at the next poll |
-| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the template in force is not touched, the loader is not ready, and that bundle is tried again after five minutes |
-| Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the last confirmed policy is written back, the loader is not ready, and that bundle is tried again after five minutes |
-| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else takes it back. That loader writes the last confirmed policy back first, whether the TSA answers or not, and tries the new one once the TSA has it active |
-| Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader is not ready, and tries again at the next poll |
+| the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it; the TSA keeps the revision before active, and the loader stays ready on it |
+| the TSA does not answer, or answers with no policy or with another policy's, and this loader has loaded a policy | Gatekeeper keeps enforcing that policy, the last one the TSA was known to have active; the loader is not ready, and goes on writing it, so a change made by hand is still taken back |
+| the same, and this loader has loaded none: at its start, whatever the cluster holds, or while it blocks | it blocks |
+| a loader is started with the TSA there | it writes nothing until the TSA has answered, which takes ten seconds at most, and then loads the TSA's policy like any new one; until then the template on the cluster stays as it was |
+| the loader can make no template of the policy the TSA has active, for example because it reads `data` in another way | nothing of it is written; the loader blocks, and tries again at every poll |
+| Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the loader blocks, and that bundle is tried again after five minutes |
+| Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the block is written over it, and that bundle is tried again after five minutes. The revision before is not written back: it is no longer what the TSA has active |
+| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else changes it. That loader asks the TSA, and loads its policy or blocks |
+| Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader blocks, and tries again at the next poll |
+| Gatekeeper stops confirming the policy this loader loaded while the TSA still has it active, for example because a webhook pod is being replaced | the policy stays; the loader is not ready until it is confirmed again |
+| the Kubernetes API does not take the block, or Gatekeeper does not confirm it | what was in force stays in force; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll |
 
-In each of them the loader goes on writing the last policy it loaded, so a change made by hand is still
-taken back. A loader that was started meanwhile does the same with the last confirmed policy the template
-names, which it finds by the policy its source address names: at its first pass it writes that policy
-before it asks the TSA, and from then on, like any loader, once the TSA has answered or failed to, which
-takes ten seconds at most. Where there is no template, or it names no policy the loader can read (none
-was confirmed yet, or the annotation was removed or damaged), or the policy it names is not the loader's
-own, it has nothing to go back to and writes nothing until the TSA gives it a policy. A write of the last
-confirmed policy that the Kubernetes API does not take is tried again before anything else at the next pass,
-and the TSA is not asked until it was taken: a loader that is starting has not asked the TSA at all by then,
-and one that was running asked it last in the pass in which that write failed.
-
-What the loader checks of that record is whose policy it is, that it is whole, and that it is no larger than
-a policy the loader loads: at most 200 KiB of record, and a bundle address and other annotations that leave
-room for a record of that size. So the template made of it, and the template of the policy that replaces it,
-which carries that record until Gatekeeper confirms it, are ones the Kubernetes API takes for their size.
-That size is counted for what the loader writes: annotations somebody else put on the template count
-towards the API's limit too, and a write refused for them is tried again like any other. That the Rego in
-the record is the signed bundle's the loader cannot tell without the TSA, which is where the bundle is kept. The record is the cluster's, so whoever may change the
-template may change the record too; the policy is the signed bundle's again once the TSA answers and
-Gatekeeper confirms what it has active.
+What blocking costs: a TSA that does not answer a loader that has just started, or a published policy
+that Gatekeeper cannot take, stops every admission the constraint selects until the TSA answers or the
+revision before is declared again. Pods that already run are not affected. The loader is one pod, so
+that is what a restart of it costs while the TSA is away.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
 
-Until the loader is ready for the first time, do not count on this policy: install it before the
-workloads it is for. The loader's account can create and change its own three objects, by name, and
-nothing else. The last confirmed policy is kept in the cluster under the same protection as the policy
-in force: whoever may change the template may change both while no loader runs, and the loader started then
-writes what that record names until it can load the policy the TSA has active, which it takes as the TSA
-holds it.
+Before the loader has started for the first time nothing of this is in force, the block included:
+install it before the workloads it is for. The loader's account can create and change its own three
+objects, by name; it can read none of them, and nothing else. Whoever may write templates can change
+the template in force, the policy and the block alike; the loader writes its own back at the next poll,
+and takes nothing from what it finds.
 
 A new policy is written over the one before, in the same template, so in the minute it waits to be confirmed
 a webhook pod may already enforce it: by then it is signed, active in the TSA and accepted as a candidate.
@@ -335,7 +330,7 @@ The records of the last run are in [`evidences/tsa-policy/`](evidences/tsa-polic
 own: workloads really submitted to the API server before the policy is loaded, under two revisions,
 after a rollback and after each of the failures above, each with the TSA's own decision on the same
 object. Its record is
-[`evidences/gatekeeper-tsa-policy-kind-2026-12-18/`](evidences/gatekeeper-tsa-policy-kind-2026-12-18/README.md),
+[`evidences/gatekeeper-tsa-policy-kind-2026-12-30/`](evidences/gatekeeper-tsa-policy-kind-2026-12-30/README.md),
 and the Annex row ZT-36 is decided from it.
 
 ```sh

@@ -30,7 +30,7 @@ const (
 
 type object = map[string]any
 
-// policyName is how the template and the record of the last confirmed policy name a policy.
+// policyName is how the template names a policy.
 func policyName(c tsabundle.Coordinates) string { return c.Repository + "/" + c.Group + "/" + c.Name }
 
 var word = regexp.MustCompile(`^[a-z][a-z0-9]*$`)
