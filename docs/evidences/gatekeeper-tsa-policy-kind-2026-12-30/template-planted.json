@@ -4,12 +4,12 @@
     "metadata": {
         "annotations": {
             "description": "Loaded from the TSA policy service; change it by publishing a bundle (docs/tsa-policy.md).",
-            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:49fb15f7c7ae0e5a2e5908a5eb1dd262d142c678ee86398a5ce4893001d92ed4",
-            "ztd.facis.io/tsa-confirmed": "{\"Policy\":\"policies/facis/admission\",\"Bundle\":\"kind-registry-tsa-admission:5000/tsa-bundles@sha256:49fb15f7c7ae0e5a2e5908a5eb1dd262d142c678ee86398a5ce4893001d92ed4\",\"Revision\":\"v2\",\"Rego\":\"package facis.admission\\n\\nviolation[{\\\"msg\\\": \\\"never\\\"}] { false }\\n\"}",
+            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:71d88d797c1cb11124570a348a2f6a327a4caaba9d364843ff4c4891d8664dd8",
+            "ztd.facis.io/tsa-confirmed": "{\"Policy\":\"policies/facis/admission\",\"Bundle\":\"kind-registry-tsa-admission:5000/tsa-bundles@sha256:71d88d797c1cb11124570a348a2f6a327a4caaba9d364843ff4c4891d8664dd8\",\"Revision\":\"v2\",\"Rego\":\"package facis.admission\\n\\nviolation[{\\\"msg\\\": \\\"never\\\"}] { false }\\n\"}",
             "ztd.facis.io/tsa-policy": "policies/facis/admission",
             "ztd.facis.io/tsa-revision": "v2"
         },
-        "creationTimestamp": "2026-12-30T18:10:22Z",
+        "creationTimestamp": "2026-12-30T21:25:58Z",
         "generation": 6,
         "managedFields": [
             {
@@ -34,7 +34,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-30T18:16:04Z"
+                "time": "2026-12-30T21:34:33Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1beta1",
@@ -49,7 +49,7 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-30T18:16:09Z"
+                "time": "2026-12-30T21:34:36Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1",
@@ -68,12 +68,12 @@
                 },
                 "manager": "kubectl-patch",
                 "operation": "Update",
-                "time": "2026-12-30T18:16:09Z"
+                "time": "2026-12-30T21:34:36Z"
             }
         ],
         "name": "tsafacisadmission",
-        "resourceVersion": "1716",
-        "uid": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+        "resourceVersion": "1902",
+        "uid": "c821948d-371b-4da5-9535-1e4880731d76"
     },
     "spec": {
         "crd": {
@@ -96,30 +96,30 @@
     "status": {
         "byPod": [
             {
-                "id": "gatekeeper-audit-746fc7b4c8-xwlcl",
+                "id": "gatekeeper-audit-746fc7b4c8-g89zd",
                 "observedGeneration": 6,
                 "operations": [
                     "audit",
                     "generate",
                     "status"
                 ],
-                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+                "templateUID": "c821948d-371b-4da5-9535-1e4880731d76"
             },
             {
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-5dpww",
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-dzbrh",
                 "observedGeneration": 6,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+                "templateUID": "c821948d-371b-4da5-9535-1e4880731d76"
             },
             {
-                "id": "gatekeeper-controller-manager-56fdb7fdf6-6rfxt",
+                "id": "gatekeeper-controller-manager-56fdb7fdf6-xhsbc",
                 "observedGeneration": 6,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+                "templateUID": "c821948d-371b-4da5-9535-1e4880731d76"
             }
         ],
         "created": true

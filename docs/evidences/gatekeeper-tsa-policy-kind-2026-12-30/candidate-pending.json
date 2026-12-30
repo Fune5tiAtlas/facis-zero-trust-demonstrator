@@ -4,12 +4,12 @@
     "metadata": {
         "annotations": {
             "description": "Loaded from the TSA policy service; change it by publishing a bundle (docs/tsa-policy.md).",
-            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:80dc01ff6a2fcd45f5273b812b3042927de6f52cf51e8c53b91babd3fde69cce",
-            "ztd.facis.io/tsa-confirmed": "{\"Policy\":\"policies/facis/admission\",\"Bundle\":\"kind-registry-tsa-admission:5000/tsa-bundles@sha256:80dc01ff6a2fcd45f5273b812b3042927de6f52cf51e8c53b91babd3fde69cce\",\"Revision\":\"v1\",\"Rego\":\"package facis.admission\\n\\nviolation[{\\\"msg\\\": \\\"never\\\"}] { false }\\n\"}",
+            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:96b4fdae0c5369025abeaff0b5fe358399ee822aca64ad731ab4fe5fb7720ccf",
+            "ztd.facis.io/tsa-confirmed": "{\"Policy\":\"policies/facis/admission\",\"Bundle\":\"kind-registry-tsa-admission:5000/tsa-bundles@sha256:96b4fdae0c5369025abeaff0b5fe358399ee822aca64ad731ab4fe5fb7720ccf\",\"Revision\":\"v1\",\"Rego\":\"package facis.admission\\n\\nviolation[{\\\"msg\\\": \\\"never\\\"}] { false }\\n\"}",
             "ztd.facis.io/tsa-policy": "policies/facis/admission",
             "ztd.facis.io/tsa-revision": "v1"
         },
-        "creationTimestamp": "2026-12-30T18:10:43Z",
+        "creationTimestamp": "2026-12-30T21:29:43Z",
         "generation": 8,
         "managedFields": [
             {
@@ -37,7 +37,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-30T18:20:13Z"
+                "time": "2026-12-30T21:38:42Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1beta1",
@@ -52,7 +52,7 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-30T18:20:09Z"
+                "time": "2026-12-30T21:38:39Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1",
@@ -66,12 +66,12 @@
                 },
                 "manager": "kubectl-patch",
                 "operation": "Update",
-                "time": "2026-12-30T18:20:09Z"
+                "time": "2026-12-30T21:38:39Z"
             }
         ],
         "name": "tsafacisadmissioncandidate",
-        "resourceVersion": "2450",
-        "uid": "e483431f-0678-409c-8cea-60e6ab266953"
+        "resourceVersion": "2640",
+        "uid": "ccb00840-2a8f-495f-88d6-cbe213c5fc76"
     },
     "spec": {
         "crd": {
@@ -94,30 +94,30 @@
     "status": {
         "byPod": [
             {
-                "id": "gatekeeper-audit-746fc7b4c8-xwlcl",
+                "id": "gatekeeper-audit-746fc7b4c8-g89zd",
                 "observedGeneration": 7,
                 "operations": [
                     "audit",
                     "generate",
                     "status"
                 ],
-                "templateUID": "e483431f-0678-409c-8cea-60e6ab266953"
+                "templateUID": "ccb00840-2a8f-495f-88d6-cbe213c5fc76"
             },
             {
-                "id": "gatekeeper-controller-manager-679747cbcf-fkrft",
+                "id": "gatekeeper-controller-manager-598fd5b556-6tpx8",
                 "observedGeneration": 7,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "e483431f-0678-409c-8cea-60e6ab266953"
+                "templateUID": "ccb00840-2a8f-495f-88d6-cbe213c5fc76"
             },
             {
-                "id": "gatekeeper-controller-manager-679747cbcf-pcfkq",
+                "id": "gatekeeper-controller-manager-598fd5b556-q42gw",
                 "observedGeneration": 7,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "e483431f-0678-409c-8cea-60e6ab266953"
+                "templateUID": "ccb00840-2a8f-495f-88d6-cbe213c5fc76"
             }
         ],
         "created": true

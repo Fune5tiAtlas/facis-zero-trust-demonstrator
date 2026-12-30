@@ -4,12 +4,12 @@
     "metadata": {
         "annotations": {
             "description": "Loaded from the TSA policy service; change it by publishing a bundle (docs/tsa-policy.md).",
-            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:80dc01ff6a2fcd45f5273b812b3042927de6f52cf51e8c53b91babd3fde69cce",
-            "ztd.facis.io/tsa-confirmed": "{\"Policy\":\"policies/facis/admission\",\"Bundle\":\"kind-registry-tsa-admission:5000/tsa-bundles@sha256:80dc01ff6a2fcd45f5273b812b3042927de6f52cf51e8c53b91babd3fde69cce\",\"Revision\":\"v1\",\"Rego\":\"package facis.admission\\n\\nviolation[{\\\"msg\\\": \\\"never\\\"}] { false }\\n\"}",
+            "ztd.facis.io/tsa-bundle": "kind-registry-tsa-admission:5000/tsa-bundles@sha256:96b4fdae0c5369025abeaff0b5fe358399ee822aca64ad731ab4fe5fb7720ccf",
+            "ztd.facis.io/tsa-confirmed": "{\"Policy\":\"policies/facis/admission\",\"Bundle\":\"kind-registry-tsa-admission:5000/tsa-bundles@sha256:96b4fdae0c5369025abeaff0b5fe358399ee822aca64ad731ab4fe5fb7720ccf\",\"Revision\":\"v1\",\"Rego\":\"package facis.admission\\n\\nviolation[{\\\"msg\\\": \\\"never\\\"}] { false }\\n\"}",
             "ztd.facis.io/tsa-policy": "policies/facis/admission",
             "ztd.facis.io/tsa-revision": "v1"
         },
-        "creationTimestamp": "2026-12-30T18:10:22Z",
+        "creationTimestamp": "2026-12-30T21:25:58Z",
         "generation": 14,
         "managedFields": [
             {
@@ -37,7 +37,7 @@
                 },
                 "manager": "tsa-policy-loader",
                 "operation": "Apply",
-                "time": "2026-12-30T18:21:35Z"
+                "time": "2026-12-30T21:40:04Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1",
@@ -51,7 +51,7 @@
                 },
                 "manager": "kubectl-patch",
                 "operation": "Update",
-                "time": "2026-12-30T18:20:09Z"
+                "time": "2026-12-30T21:38:39Z"
             },
             {
                 "apiVersion": "templates.gatekeeper.sh/v1beta1",
@@ -66,12 +66,12 @@
                 "manager": "gatekeeper",
                 "operation": "Update",
                 "subresource": "status",
-                "time": "2026-12-30T18:21:35Z"
+                "time": "2026-12-30T21:40:04Z"
             }
         ],
         "name": "tsafacisadmission",
-        "resourceVersion": "2595",
-        "uid": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+        "resourceVersion": "2785",
+        "uid": "c821948d-371b-4da5-9535-1e4880731d76"
     },
     "spec": {
         "crd": {
@@ -94,30 +94,30 @@
     "status": {
         "byPod": [
             {
-                "id": "gatekeeper-audit-746fc7b4c8-xwlcl",
+                "id": "gatekeeper-audit-746fc7b4c8-g89zd",
                 "observedGeneration": 14,
                 "operations": [
                     "audit",
                     "generate",
                     "status"
                 ],
-                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+                "templateUID": "c821948d-371b-4da5-9535-1e4880731d76"
             },
             {
-                "id": "gatekeeper-controller-manager-679747cbcf-fkrft",
+                "id": "gatekeeper-controller-manager-598fd5b556-6tpx8",
                 "observedGeneration": 14,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+                "templateUID": "c821948d-371b-4da5-9535-1e4880731d76"
             },
             {
-                "id": "gatekeeper-controller-manager-679747cbcf-pcfkq",
+                "id": "gatekeeper-controller-manager-598fd5b556-q42gw",
                 "observedGeneration": 14,
                 "operations": [
                     "webhook"
                 ],
-                "templateUID": "9b7995c0-d1c5-4ef5-94d1-b83c0127652e"
+                "templateUID": "c821948d-371b-4da5-9535-1e4880731d76"
             }
         ],
         "created": true

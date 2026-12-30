@@ -1,7 +1,7 @@
 # Gatekeeper enforcing the policy the TSA policy service holds, and blocking without one
 
-Run of 2026-12-30, 18:08:26 to 18:21:37 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
-cluster (one node, amd64), on commit `6afb03a1b8957eafb38353c1298d2cade13c8518`, with nothing changed in the
+Run of 2026-12-30, 21:24:23 to 21:40:09 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, amd64), on commit `178d699daab851959936aa209d7aadf3add216bf`, with nothing changed in the
 working tree (`dirty: false` in the record). The files are the script's output, unchanged.
 
 ```bash
@@ -67,7 +67,7 @@ All 73 checks passed ([verdict.txt](verdict.txt)).
   template, so a Gatekeeper pod may enforce it before it has reported it. By then it is signed, active in the TSA
   and accepted as a candidate. Here v5 stayed so for that minute, and then the block replaced it.
 - **That the block of a start comes before the TSA is asked.** No file here says when the TSA was asked. The record
-  has the block written at 18:20:12 and v1 to the candidate at 18:20:13, by the API server's time, which it keeps
+  has the block written at 21:38:41 and v1 to the candidate at 21:38:42, by the API server's time, which it keeps
   by the second, and not how long the loader's pod had run by its first write. That the block comes before the
   request of the TSA is in the loader's own tests (`internal/gatekeeperload`): a new loader has written its block
   while the TSA has answered nothing.
@@ -81,6 +81,9 @@ All 73 checks passed ([verdict.txt](verdict.txt)).
 - **A start over a constraint changed by hand.** Both times the run planted a policy it left the constraint as it
   was. That a loader's start writes the constraint as well, and that it asks the TSA nothing while either write
   fails (a constraint whose kind is not there yet is no failure), is in the loader's own tests.
+- **Another action than `deny`.** The run uses the chart's `enforcementAction: deny`. That the block refuses
+  with `dryrun`, `warn`, `scoped` or no action configured, and that the policy written over it has the
+  configured action again, is in the loader's own tests; what Gatekeeper does under those actions is not here.
 - **A TSA that answers, but not with the policy**, and **a policy the loader cannot make a template of**: both are
   in the loader's own tests.
 - **Gatekeeper's error on the policy this loader loaded.** This record has none. That the loader
