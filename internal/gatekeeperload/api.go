@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// API is the little of the Kubernetes API the loader uses: one object read, and two ways to write one.
+// API is the little of the Kubernetes API the loader uses: two ways to write an object. It reads none.
 type API struct {
 	Base  string
 	HTTP  *http.Client

@@ -327,7 +327,7 @@ step "4. What must not be loaded, and the TSA gone"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 declare_bundle v3
 for _ in $(seq 1 90); do
-  reason=$(kubectl -n "$tsa_ns" logs deploy/tsa-policy-engine -c bundle --since-time="$since" | jq -r --arg ref "$(cat "$work/ref-v3")" 'select(.msg == "bundle refused" and .bundle == $ref) | .reason' | head -1)
+  reason=$({ kubectl -n "$tsa_ns" logs deploy/tsa-policy-engine -c bundle --since-time="$since" || true; } | jq -r --arg ref "$(cat "$work/ref-v3")" 'select(.msg == "bundle refused" and .bundle == $ref) | .reason' | head -1)
   [ -z "$reason" ] || break
   sleep 2
 done
@@ -439,7 +439,7 @@ loaded v2 "declared again, active in the TSA and enforced by both webhook pods"
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 declare_bundle v4
 for _ in $(seq 1 120); do
-  reason=$(loader_log "$since" | jq -r 'select(.msg == "policy not loaded" and (.reason | startswith("revision v4: refused by Gatekeeper"))) | .reason' | head -1)
+  reason=$({ loader_log "$since" || true; } | jq -r 'select(.msg == "policy not loaded" and (.reason | startswith("revision v4: refused by Gatekeeper"))) | .reason' | head -1)
   [ -z "$reason" ] || break
   sleep 2
 done

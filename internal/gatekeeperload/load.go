@@ -95,7 +95,9 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 //     this loader loaded stays, for it is the last the TSA was known to have active; a loader that loaded none
 //     blocks;
 //   - the TSA has a policy active that Gatekeeper cannot be given, refuses, or does not confirm in force within
-//     LoadWindow: the loader blocks. The policy before it is not put back: it is no longer the TSA's.
+//     LoadWindow: the loader blocks. The policy before it is not put back: it is no longer the TSA's;
+//   - Gatekeeper reports an error on the policy this loader loaded: the loader blocks. No report of it in
+//     time is not an error: the policy stays, and the loader is not ready.
 //
 // A loader takes nothing from the cluster for a policy: what a template there says of itself, anyone who
 // may write templates can have written.
@@ -122,6 +124,11 @@ func (l *Loader) Sync(ctx context.Context) (err error) {
 	next, err := l.make(source)
 	if err == nil && next.same(l.held) {
 		if err := l.settle(ctx, nil, l.held.template, l.held.constraint); err != nil {
+			// Gatekeeper's own error on the policy it had confirmed: it enforces nothing of it any more.
+			var refused refusal
+			if errors.As(err, &refused) {
+				return l.block(ctx, of, fmt.Errorf("revision %s: no longer in force: %w", source.Version, err))
+			}
 			return err
 		}
 	} else {

@@ -3,6 +3,7 @@ package gatekeeperload
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -66,8 +67,10 @@ type cluster struct {
 	writes  int
 	pods    int
 	slow    bool // Gatekeeper reports nothing new
-	down    bool // the API answers 500
-	noKind  int  // so many requests come before the API server knows the constraint's kind
+	// broken: Gatekeeper reports an error on every template that is not the loader's block
+	broken bool
+	down   bool // the API answers 500
+	noKind int  // so many requests come before the API server knows the constraint's kind
 	// silent is the revision whose template in force Gatekeeper never reports on; it takes it as a candidate.
 	silent string
 	// seen is every revision the template in force was written as, in order and without repeats.
@@ -199,7 +202,7 @@ func (c *cluster) report(o object, constraint bool) {
 		} else {
 			pod["templateUID"] = "uid"
 		}
-		if strings.Contains(string(spec), "refuse me") {
+		if strings.Contains(string(spec), "refuse me") || (c.broken && !constraint && !strings.Contains(string(spec), BlockedCode)) {
 			pod["errors"] = []any{object{"code": "ingest_error", "message": "rego_type_error"}}
 		}
 		pods = append(pods, pod)
@@ -612,6 +615,36 @@ func TestLoaderKeepsThePolicyInForceWhileItTriesTheNext(t *testing.T) {
 		t.Fatalf("without an answer: %v", err)
 	}
 	r.blocked(t, "without an answer")
+}
+
+// Gatekeeper in trouble with the very policy this loader loaded, and the TSA still on it. No report in time: the
+// policy stays, and the loader is not ready. An error of Gatekeeper's on it: nothing of it is enforced, and the
+// loader blocks.
+func TestTroubleWithThePolicyInForce(t *testing.T) {
+	ctx, r := context.Background(), newRig(t)
+	r.source = policy(t, "v1", "")
+	if err := r.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	r.c.change(func(c *cluster) { c.slow = true })
+	r.c.byHand(templatePath, object{"crd": object{"spec": object{"names": object{"shortNames": []any{"x"}}}}})
+	if err := r.Sync(ctx); err == nil || !errors.Is(err, errPending) || r.Loaded() != "" || revision(r.c.template()) != "v1" {
+		t.Fatalf("no report on the policy in force: %v, loaded %q, template of %q", err, r.Loaded(), revision(r.c.template()))
+	}
+	r.c.change(func(c *cluster) { c.slow = false })
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v1" {
+		t.Fatalf("reported again: %v, loaded %q", err, r.Loaded())
+	}
+	r.c.change(func(c *cluster) { c.broken = true })
+	_ = r.Sync(ctx) // Gatekeeper reports after it answered the write: the loader sees the error at the next pass
+	if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v1: no longer in force: refused by Gatekeeper") || r.Loaded() != "" {
+		t.Fatalf("an error on the policy in force: %v, loaded %q", err, r.Loaded())
+	}
+	r.blocked(t, "an error on the policy in force")
+	r.c.change(func(c *cluster) { c.broken = false })
+	if err := r.Sync(ctx); err != nil || r.Loaded() != "v1" {
+		t.Fatalf("Gatekeeper well again: %v, loaded %q", err, r.Loaded())
+	}
 }
 
 // The kind of the constraint exists only a moment after its template, and the first load waits for it.
