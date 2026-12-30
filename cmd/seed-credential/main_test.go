@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -80,7 +81,8 @@ func testIssuer(t *testing.T) (issuer, *ecdsa.PrivateKey) {
 }
 
 func testOptions(statusURI string) options {
-	return options{vct: defaultVCT, jti: "urn:uuid:seed-0001", organisation: defaultOrganisation, statusURI: statusURI,
+	return options{vct: defaultVCT, jti: "urn:uuid:seed-0001", role: defaultRole, entitlement: defaultEntitlement,
+		organisation: defaultOrganisation, statusURI: statusURI,
 		statusIndex: 0, validity: 90 * 24 * time.Hour, minRemaining: 7 * 24 * time.Hour,
 		namespace: "ztd-data", secret: "seeded-credential", credentialKey: "credential.sdjwt", holderKeyKey: "holder-key.pem"}
 }
@@ -144,8 +146,30 @@ func TestIssuedCredentialIsJudgedLikeAPresentation(t *testing.T) {
 		}
 		return v
 	}
-	if v := judge(); v.Status != if03.StatusVerified || len(v.CredentialRefs) != 1 || v.CredentialRefs[0] != iss.name+"#"+o.jti {
-		t.Fatalf("clear entry: %+v, want verified with ref %s#%s", v, iss.name, o.jti)
+	if v := judge(); v.Status != if03.StatusVerified || len(v.CredentialRefs) != 1 || v.CredentialRefs[0] != iss.name+"#"+o.jti ||
+		v.Claims["role"] != "participant" || v.Claims["entitlement"] != "read" {
+		t.Fatalf("clear entry: %+v, want verified participant/read with ref %s#%s", v, iss.name, o.jti)
+	}
+	// A second role, by configuration only: the verifier reads that role and entitlement.
+	o2 := o
+	o2.role, o2.entitlement = "auditor", "audit"
+	if action, err := seed(context.Background(), o2, iss, nil, store, now); err != nil || action != "issued" {
+		t.Fatalf("seed of the second role: %q %v", action, err)
+	}
+	if v := judge(); v.Status != if03.StatusVerified || v.Claims["role"] != "auditor" || v.Claims["entitlement"] != "audit" {
+		t.Fatalf("second role: %+v, want verified auditor/audit", v)
+	}
+	// A role only: no entitlement claim, which the verifier then leaves out.
+	o3 := o
+	o3.role, o3.entitlement = "report-viewer", ""
+	if action, err := seed(context.Background(), o3, iss, nil, store, now); err != nil || action != "issued" {
+		t.Fatalf("seed of a role only: %q %v", action, err)
+	}
+	if v := judge(); v.Status != if03.StatusVerified || v.Claims["role"] != "report-viewer" || len(v.Claims) != 1 {
+		t.Fatalf("a role only: %+v, want verified report-viewer without an entitlement", v)
+	}
+	if action, err := seed(context.Background(), o, iss, nil, store, now); err != nil || action != "issued" {
+		t.Fatalf("seed back to the first role: %q %v", action, err)
 	}
 	revoked = true
 	if v := judge(); v.Status != if03.StatusRevoked || v.ReasonCode != if03.CodeRevoked {
@@ -182,11 +206,14 @@ func TestSeedIsIdempotent(t *testing.T) {
 		t.Fatalf("second: %q %v, %d writes", a, err, store.writes)
 	}
 	cases := map[string]func(*options, *issuer, *time.Time){
-		"rotate":        func(o *options, _ *issuer, _ *time.Time) { o.rotate = true },
-		"other jti":     func(o *options, _ *issuer, _ *time.Time) { o.jti = "urn:uuid:seed-0002" },
-		"other index":   func(o *options, _ *issuer, _ *time.Time) { o.statusIndex = 3 },
-		"other issuer":  func(_ *options, i *issuer, _ *time.Time) { other, _ := testIssuer(t); *i = other },
-		"expiring soon": func(_ *options, _ *issuer, n *time.Time) { *n = n.Add(85 * 24 * time.Hour) },
+		"rotate":            func(o *options, _ *issuer, _ *time.Time) { o.rotate = true },
+		"other jti":         func(o *options, _ *issuer, _ *time.Time) { o.jti = "urn:uuid:seed-0002" },
+		"other index":       func(o *options, _ *issuer, _ *time.Time) { o.statusIndex = 3 },
+		"other role":        func(o *options, _ *issuer, _ *time.Time) { o.role = "auditor" },
+		"other entitlement": func(o *options, _ *issuer, _ *time.Time) { o.entitlement = "write" },
+		"no entitlement":    func(o *options, _ *issuer, _ *time.Time) { o.entitlement = "" },
+		"other issuer":      func(_ *options, i *issuer, _ *time.Time) { other, _ := testIssuer(t); *i = other },
+		"expiring soon":     func(_ *options, _ *issuer, n *time.Time) { *n = n.Add(85 * 24 * time.Hour) },
 	}
 	for name, change := range cases {
 		o2, iss2, at := o, iss, now
@@ -351,10 +378,27 @@ func TestParseRequiresTheSeedInputs(t *testing.T) {
 		"header-jwk not a boolean": {"--header-jwk", "yes"},
 		"wallet mount not a path":  {"--holder-transit-mount", "ocm//x", "--holder-transit-key", "wallet-zone-a"},
 		"wallet key not a name":    {"--holder-transit-mount", "ocm/zone-a", "--holder-transit-key", "a/b"},
+		"empty role":               {"--role", ""},
+		"role with a space":        {"--role", "participant reader"},
+		"entitlement too long":     {"--entitlement", strings.Repeat("e", 129)},
+		"the unverified role":      {"--role", "unverified"},
 	} {
 		if _, err := parse("issue", append(append([]string{}, base...), extra...), env, &discard{}); err == nil {
 			t.Errorf("%s was accepted", name)
 		}
+	}
+	if o, err := parse("issue", base, env, &discard{}); err != nil || o.role != "participant" || o.entitlement != "read" {
+		t.Fatalf("default role and entitlement: %q %q %v", o.role, o.entitlement, err)
+	}
+	roleEnv := func(k string) string {
+		return map[string]string{"SEED_CREDENTIAL_ROLE": "auditor", "SEED_CREDENTIAL_ENTITLEMENT": "audit"}[k]
+	}
+	if o, err := parse("issue", base, roleEnv, &discard{}); err != nil || o.role != "auditor" || o.entitlement != "audit" {
+		t.Fatalf("role and entitlement from the environment: %q %q %v", o.role, o.entitlement, err)
+	}
+	if o, err := parse("issue", append(append([]string{}, base...), "--role", "report-viewer", "--entitlement="), roleEnv, &discard{}); err != nil ||
+		o.role != "report-viewer" || o.entitlement != "" {
+		t.Fatalf("a role only, over the environment's entitlement: %q %q %v", o.role, o.entitlement, err)
 	}
 	o, err := parse("issue", append(append([]string{}, base...), "--holder-transit-mount", "ocm/zone-a",
 		"--holder-transit-key", "wallet-zone-a", "--header-jwk", "true"), env, &discard{})

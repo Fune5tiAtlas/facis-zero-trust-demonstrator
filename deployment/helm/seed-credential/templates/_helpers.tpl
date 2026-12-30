@@ -21,6 +21,13 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not .Values.credential.jti -}}
 {{- fail "credential.jti is required: the seeded credential's stable id" -}}
 {{- end -}}
+{{- $name := "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" -}}
+{{- if or (not (regexMatch $name (.Values.credential.role | toString))) (and (ne (.Values.credential.entitlement | toString) "") (not (regexMatch $name (.Values.credential.entitlement | toString)))) -}}
+{{- fail "credential.role and credential.entitlement (empty: a role only) must each be 1 to 128 letters, digits, '.', '_', ':' or '-', starting with a letter or digit" -}}
+{{- end -}}
+{{- if eq (.Values.credential.role | toString) "unverified" -}}
+{{- fail "credential.role unverified is the role a verifier writes when it read no credential; issue another" -}}
+{{- end -}}
 {{- if not (regexMatch "^https?://[^/?#]+/" (.Values.credential.statusURI | toString)) -}}
 {{- fail "credential.statusURI must be the status list's absolute URL" -}}
 {{- end -}}

@@ -21,7 +21,11 @@
 #                 retire-fixture-token, verify-revocation "revoked", acquire-route refused
 #                 CRED-OUTCOME-NOT-VERIFIED; no request at the resource
 #   6 reset       publish-status 0, read-status 0, the wait, reset-resource, reset-participant,
-#                 observe-bootstrap "ready", acquire-route activated
+#                 observe-bootstrap "ready", acquire-route activated; then other roles by the seed
+#                 release's values only, the store restarted on each: viewer without an entitlement
+#                 (kind's scope map gives it report:summary) activated; auditor/audit (in no entry)
+#                 refused ACQ-PEER-REFUSED, no request at the resource; the first role back, activated
+#                 again
 #   7 prove       install-token-path prove on the switched slice (the fixture routes)
 #   8 rollback    revocation-route --rollback: the store's acquisition and the connector's
 #                 ConfigMap equal to their pre-switch data, the store's image back; prove again
@@ -51,7 +55,7 @@ reg="$reg_name:5000"
 keep=false; case "${KEEP:-}" in '' | 0 | false | no) ;; *) keep=true ;; esac
 if [ -e "$out" ] && [ ! -d "$out" ]; then echo "--out $out is not a directory" >&2; exit 1; fi
 if [ -d "$out" ] && [ -n "$(ls -A "$out")" ]; then echo "--out $out is not empty: give a new or empty directory" >&2; exit 1; fi
-if [ -z "${ZONE_OUT:-}" ] && { kind get clusters 2>/dev/null | grep -Fxq "$cluster" || docker inspect "$reg_name" >/dev/null 2>&1; }; then
+if [ -z "${ZONE_OUT:-}" ] && { grep -Fxq "$cluster" <<<"$(kind get clusters 2>/dev/null)" || docker inspect "$reg_name" >/dev/null 2>&1; }; then
   echo "refusing to replace an existing local cluster ($cluster) or registry ($reg_name)" >&2; exit 1
 fi
 umask 077
@@ -333,6 +337,45 @@ code=$(hook reset-participant s5 2)
 expect "6f observe-bootstrap" 200 '"ready"' observe-bootstrap s6 2
 code=$(hook acquire-route s7 2)
 [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "6g acquire-route activated after the reset" || fail "6g acquire-route: $code $(head -c 300 "$work/answer.json")"
+# retire ID: the route's live token retired first, as the runner does before an acquisition: the
+# store keeps one live token a route, and one acquired in 6g would still be live.
+retire() { local code; code=$(hook retire-fixture-token "$1" 2 '"participant-reader"'); [ "$code" = 200 ] || fail "retire $1 before the acquisition: $code $(head -c 300 "$work/answer.json")"; }
+# reseed LABEL ROLE ENTITLEMENT: the seed release upgraded with that role and entitlement only (its Job
+# must reissue: the credential it keeps carries another pair), then the store restarted, so its pod
+# reads the new Secret now and not after the kubelet's next sync.
+reseed() {
+  local log
+  if ! h upgrade ztd-seed-credential deployment/helm/seed-credential -n "$mgmt" -f "$work/render/ztd-seed-credential.values.yaml" \
+      --set-string credential.role="$2" --set-string credential.entitlement="$3" --wait --wait-for-jobs --timeout 6m > "$out/seed-$2.log" 2>&1; then
+    fail "$1 the seed release with role $2: $(tail -3 "$out/seed-$2.log" | tr '\n' ' ')"; return 1
+  fi
+  log=$(k -n "$mgmt" logs job/ztd-seed-credential-seed 2>/dev/null | grep -F '"msg":"seeded credential"' | tail -1)
+  if [ "$(jq -r '[.action, .role, .entitlement] | join("|")' <<<"$log" 2>/dev/null)" = "issued|$2|$3" ] \
+    && k -n "$ns" rollout restart deploy/ztd-token-store >/dev/null && k -n "$ns" rollout status deploy/ztd-token-store --timeout=240s >/dev/null; then
+    pass "$1 the seed release's values alone (credential.role $2, credential.entitlement '${3}'): its Job issued a new credential with that pair, and the store restarted on it"
+  else fail "$1 the seed Job's record '${log:-none}' (wanted action issued, role $2, entitlement '${3}'), or the store's restart"; return 1; fi
+}
+if reseed "6h" viewer ""; then
+  retire u1
+  code=$(hook acquire-route t1 2)
+  [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] \
+    && pass "6i acquire-route activated with the second role: the connector maps the role viewer, without an entitlement, to report:summary" \
+    || fail "6i acquire-route with the second role: $code $(head -c 300 "$work/answer.json")"
+fi
+if reseed "6j" auditor audit; then
+  retire u2
+  before=$(requests)
+  code=$(hook acquire-route t2 2)
+  [ "$code" = 200 ] && [ "$(jq -r '[.value.outcome, .value.code] | join(" ")' "$work/answer.json")" = "refused ACQ-PEER-REFUSED" ] \
+    && pass "6k acquire-route with a role the connector's scope map does not hold (auditor, audit) refused ACQ-PEER-REFUSED: $(value)" \
+    || fail "6k acquire-route with an unmapped role: $code $(head -c 300 "$work/answer.json")"
+  [ "$before" != ERR ] && [ "$(requests)" = "$before" ] && pass "6l no request reached the protected resource with the unmapped role ($before records before and after)" || fail "6l the resource saw requests: $before -> $(requests)"
+fi
+if reseed "6m" participant read; then
+  retire u3
+  code=$(hook acquire-route t3 2)
+  [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "6n acquire-route activated with the first role back" || fail "6n acquire-route with the first role back: $code $(head -c 300 "$work/answer.json")"
+fi
 kill "$pf_pid" 2>/dev/null || true; pf_pid=""
 
 # ---------------------------------------------------------------- 7 prove

@@ -27,6 +27,13 @@ issuer: ""            # e.g. https://issuer.zone-a.trust.facis.cloud
 credential:
   vct: https://facis.example/credentials/participant
   jti: ""             # stable id, e.g. urn:uuid:...
+  # The role and entitlement claims, which the connector's scope map turns into scopes: by default
+  # the participant-reader profile's. Another pair issues a credential with a second role, and an
+  # empty entitlement one with a role only (as the scope map's role-only entries); a credential with
+  # another pair is reissued at the next run. Both need an image built with --role and --entitlement:
+  # an older one fails on a role only (it has no --entitlement) and ignores the other values.
+  role: participant
+  entitlement: read
   organisation: Zone A GmbH
   statusURI: ""       # the status list the credential names (the status-list service's canonical URI)
   statusIndex: 0

@@ -4,6 +4,12 @@
 path's rerun: `scripts/install-zone/provision-revocation.sh` (every phase, with the four releases
 between them), then `scripts/install-token-path/install.sh revocation-route`, the runner's revoke and
 reset through its HTTPS API, `install.sh prove` on the switched slice, and `revocation-route --rollback`.
+Between the reset and the prove it issues other roles by the seed release's values only
+(`credential.role`, `credential.entitlement`), restarting the store on each: `viewer` without an
+entitlement, which kind's scope map gives `report:summary`, is activated; `auditor`/`audit`, in no
+entry of the map, is refused at the connector
+(`ACQ-PEER-REFUSED`) and no request reaches the resource; with the first role back the acquisition is
+activated again.
 
 ```
 scripts/verify-revocation-route/verify.sh [--out DIR]       # default .dev/revocation-route
@@ -25,3 +31,8 @@ and acquire endpoints, in place of release v0.1.0-rc.5's digest).
 - The runner is reached by `kubectl port-forward` with a self-signed certificate; its source ranges and
   public name are not exercised (`scripts/verify-scenario-hooks` shows the refusals).
 - FIXTURE trust: the verification service trusts the demonstrator issuer through a pinned trust list.
+- The roles are judged at the connector, not by the resource: the route's token goes to the runner's
+  acquisition only (the guard's tenants select the fixture routes, which `install.sh prove` calls),
+  and kind's scope map gives both mapped roles `report:summary`, the one scope kind delegates. The
+  resource's two answers (`report:read`, `report:summary`) need a route client registered for both
+  scopes and a tenant that selects that route.

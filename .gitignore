@@ -44,3 +44,5 @@ __pycache__/
 
 # The connector binary a local "go build ./services/connector" leaves behind
 /services/connector/connector
+# The seed job's binary a local "go build ./cmd/seed-credential" leaves behind
+/seed-credential
