@@ -18,7 +18,10 @@
 #      policy is loaded; a bundle the TSA accepts and Gatekeeper refuses stays a candidate, and the
 #      loader blocks, as do a loader and webhook pods started meanwhile;
 #   5. v1 declared again is loaded again, and a constraint changed by hand is put back, whether a field
-#      was changed or one was added, and with the TSA gone too.
+#      was changed or one was added, and with the TSA gone too; with the loader stopped and the TSA still
+#      there, the policy that refuses nothing is put in the template again, and Gatekeeper's answer on the
+#      candidate is held: a loader started then writes its block over that policy first, and the block
+#      refuses until Gatekeeper has taken v1 as a candidate.
 #
 # Every attempt is a workload really submitted to the API server, with the TSA's own decision on it.
 # No mesh is installed, so mTLS and the AuthorizationPolicy of the TSA pod are not part of this proof.
@@ -351,18 +354,25 @@ if ready True && [ "$(enforced)" = v2 ]; then pass "tsa-gone: the TSA back, the 
 
 # v5 passes as a candidate, and then no Gatekeeper pod can report the template in force with it: the API
 # server refuses their reports on that change of the template.
+# no_report UID GENERATION: from here on the API server refuses what a Gatekeeper pod reports of that change
+# of that template, until the admission policy named no-report is deleted.
+no_report() {
+  local report
+  jq -n --arg uid "$1" --argjson next "$2" '{apiVersion: "v1", kind: "List", items: [
+    {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy", metadata: {name: "no-report"}, spec: {failurePolicy: "Fail",
+      matchConstraints: {resourceRules: [{apiGroups: ["status.gatekeeper.sh"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["constrainttemplatepodstatuses"]}]},
+      validations: [{expression: "!(has(object.status) && has(object.status.templateUID) && object.status.templateUID == \"\($uid)\" && object.status.observedGeneration == \($next))", message: "no report on this generation"}]}},
+    {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding", metadata: {name: "no-report"}, spec: {policyName: "no-report", validationActions: ["Deny"]}}]}' \
+    | kubectl apply -f - >/dev/null
+  report=$(jq -nc --arg uid "$1" --argjson next "$2" '{apiVersion: "status.gatekeeper.sh/v1beta1", kind: "ConstraintTemplatePodStatus", metadata: {name: "probe", namespace: "gatekeeper-system"}, status: {templateUID: $uid, observedGeneration: $next}}')
+  for _ in $(seq 1 60); do
+    [[ "$(kubectl create --dry-run=server -f - <<<"$report" 2>&1 || true)" == *"no report on this generation"* ]] && return 0
+    sleep 1
+  done
+  fail "no-report: the API server does not refuse a report on change $2 of that template"
+}
 read -r uid generation < <(kubectl get constrainttemplate "$kind" -o json | jq -r '"\(.metadata.uid) \(.metadata.generation)"')
-jq -n --arg uid "$uid" --argjson next $((generation + 1)) '{apiVersion: "v1", kind: "List", items: [
-  {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicy", metadata: {name: "no-report"}, spec: {failurePolicy: "Fail",
-    matchConstraints: {resourceRules: [{apiGroups: ["status.gatekeeper.sh"], apiVersions: ["*"], operations: ["CREATE", "UPDATE"], resources: ["constrainttemplatepodstatuses"]}]},
-    validations: [{expression: "!(has(object.status) && has(object.status.templateUID) && object.status.templateUID == \"\($uid)\" && object.status.observedGeneration == \($next))", message: "no report on this generation"}]}},
-  {apiVersion: "admissionregistration.k8s.io/v1", kind: "ValidatingAdmissionPolicyBinding", metadata: {name: "no-report"}, spec: {policyName: "no-report", validationActions: ["Deny"]}}]}' \
-  | kubectl apply -f - >/dev/null
-report=$(jq -nc --arg uid "$uid" --argjson next $((generation + 1)) '{apiVersion: "status.gatekeeper.sh/v1beta1", kind: "ConstraintTemplatePodStatus", metadata: {name: "probe", namespace: "gatekeeper-system"}, status: {templateUID: $uid, observedGeneration: $next}}')
-for _ in $(seq 1 60); do
-  [[ "$(kubectl create --dry-run=server -f - <<<"$report" 2>&1 || true)" == *"no report on this generation"* ]] && break
-  sleep 1
-done
+no_report "$uid" $((generation + 1))
 since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 declare_bundle v5
 for _ in $(seq 1 240); do [ "$(enforced)" = v5 ] && break; sleep 0.5; done
@@ -397,15 +407,23 @@ kubectl -n "$tsa_ns" scale deploy/tsa-policy-engine --replicas=0 >/dev/null
 gone tsa-policy-gatekeeper || true
 gone tsa-policy-engine || true
 lax=$'package facis.admission\n\nviolation[{"msg": "never"}] { false }\n'
-kubectl patch constrainttemplate "$kind" --type merge -p "$(jq -nc --arg rego "$lax" --arg bundle "$(cat "$work/ref-v2")" '{metadata: {annotations: {
-    "ztd.facis.io/tsa-revision": "v2", "ztd.facis.io/tsa-bundle": $bundle,
-    "ztd.facis.io/tsa-confirmed": ({Policy: "policies/facis/admission", Bundle: $bundle, Revision: "v2", Rego: $rego} | tojson)}},
-  spec: {targets: [{target: "admission.k8s.gatekeeper.sh", rego: $rego}]}}')" >/dev/null
-for _ in $(seq 1 90); do
-  kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-planted.json"
-  jq -e '.metadata.generation as $g | [.status.byPod[]? | select(.operations | index("webhook")) | select(.observedGeneration == $g and ((.errors // []) == []))] | length > 1' "$out/template-planted.json" >/dev/null && break
-  sleep 1
-done
+# took FILE: two webhook pods or more reported the template in FILE as it is there, without an error.
+took() { jq -e '.metadata.generation as $g | [.status.byPod[]? | select(.operations | index("webhook")) | select(.observedGeneration == $g and ((.errors // []) == []))] | length > 1' "$1" >/dev/null; }
+# plant REVISION FILE [TEMPLATE]: put that policy in the template in force, or in TEMPLATE, named REVISION;
+# FILE is the template once both webhook pods took it.
+plant() {
+  local template=${3:-$kind}
+  kubectl patch constrainttemplate "$template" --type merge -p "$(jq -nc --arg rego "$lax" --arg revision "$1" --arg bundle "$(cat "$work/ref-$1")" '{metadata: {annotations: {
+      "ztd.facis.io/tsa-revision": $revision, "ztd.facis.io/tsa-bundle": $bundle,
+      "ztd.facis.io/tsa-confirmed": ({Policy: "policies/facis/admission", Bundle: $bundle, Revision: $revision, Rego: $rego} | tojson)}},
+    spec: {targets: [{target: "admission.k8s.gatekeeper.sh", rego: $rego}]}}')" >/dev/null
+  for _ in $(seq 1 90); do
+    kubectl get constrainttemplate "$template" -o json --show-managed-fields > "$2"
+    took "$2" && break
+    sleep 1
+  done
+}
+plant v2 "$out/template-planted.json"
 if [ "$(running tsa-policy-gatekeeper || true)" = 0 ] && [ "$(running tsa-policy-engine || true)" = 0 ] && [ "$(enforced)" = v2 ] \
   && jq -e --arg rego "$lax" '.spec.targets[0].rego == $rego' "$out/template-planted.json" >/dev/null; then
   pass "planted: with no loader and no TSA, the template in force was given by hand a policy that refuses nothing, named v2, and both webhook pods took it"
@@ -479,6 +497,64 @@ attempt rollback privileged deny v1 v1
 by_hand "by-hand: enforcementAction dryrun was put back to deny" '{"spec":{"enforcementAction":"dryrun"}}'
 by_hand "by-hand: excludedNamespaces [\"*\"] was taken out again" '{"spec":{"match":{"excludedNamespaces":["*"]}}}'
 attempt by-hand privileged deny v1 v1
+
+# A loader started with the TSA there, over a planted policy. The loader is stopped and the TSA keeps v1
+# active; the policy that refuses nothing is put by hand in the template in force, named v1, and a privileged
+# pod is admitted. To hold Gatekeeper's answer on the candidate, the same policy is put in the candidate, so
+# that v1 written to it is a change Gatekeeper has to report, and the API server refuses the reports on that
+# change. A loader started then writes its block over the planted policy first, which the run sees as: no
+# later than v1 to the candidate, by the second, as the API server keeps the time of a write. While Gatekeeper
+# has not taken v1 as a candidate, the block refuses what the TSA's own policy admits.
+keep_loader_log
+kubectl -n "$tsa_ns" scale deploy/tsa-policy-gatekeeper --replicas=0 >/dev/null
+gone tsa-policy-gatekeeper || true
+plant v1 "$out/template-planted-with-tsa.json"
+plant v1 "$out/candidate-planted.json" "${kind}candidate"
+if [ "$(running tsa-policy-gatekeeper || true)" = 0 ] && [ "$(running tsa-policy-engine || true)" = 1 ] && [ "$(enforced)" = v1 ] \
+  && jq -e --arg rego "$lax" '.spec.targets[0].rego == $rego' "$out/template-planted-with-tsa.json" >/dev/null && took "$out/template-planted-with-tsa.json" \
+  && jq -e --arg rego "$lax" '.spec.targets[0].rego == $rego' "$out/candidate-planted.json" >/dev/null && took "$out/candidate-planted.json"; then
+  pass "planted-with-tsa: with no loader and the TSA there on v1, the template in force and the candidate were given by hand a policy that refuses nothing, named v1, and both webhook pods took them"
+else fail "planted-with-tsa: the template in force is of $(enforced), loader pods $(running tsa-policy-gatekeeper || true), TSA pods $(running tsa-policy-engine || true)"; fi
+attempt planted-with-tsa privileged allow v1 other:v1
+read -r uid held < <(jq -r '"\(.metadata.uid) \(.metadata.generation)"' "$out/candidate-planted.json")
+no_report "$uid" $((held + 1))
+kubectl -n "$tsa_ns" scale deploy/tsa-policy-gatekeeper --replicas=1 >/dev/null
+blocked "started-with-tsa: with the TSA there on v1, the loader started anew wrote its block over the planted policy, and both webhook pods enforce it"
+kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-started-with-tsa.json"
+attempt started-with-tsa compliant deny none other:v1
+attempt started-with-tsa privileged deny none none
+# The loader waits a minute for Gatekeeper's answer on the candidate, and then says why it goes on blocking: in
+# the line in which it blocks, or, when it blocked already for a first request that failed, in the line of a
+# policy not loaded. A line of that kind before its first one is a start whose write failed, tried again.
+pending="revision v1: $unreported"
+# said_pending: the loader's log on standard input has such a line.
+said_pending() { jq -es --arg pending "$pending" 'any(.[]; (.msg == "admissions blocked" or .msg == "policy not loaded") and ((.reason // "") | startswith($pending)))' >/dev/null; }
+for _ in $(seq 1 150); do
+  { loader_log || true; } | said_pending && break
+  sleep 1
+done
+kubectl get constrainttemplate "${kind}candidate" -o json --show-managed-fields > "$out/candidate-pending.json"
+# written FILE: when the loader last wrote the object's spec, as the API server noted it, by the second.
+written() { jq -r '[.metadata.managedFields[] | select(.manager == "tsa-policy-loader" and .fieldsV1["f:spec"] != null) | .time] | max // ""' "$1"; }
+first=$(written "$out/template-started-with-tsa.json")
+said=$({ loader_log || true; })
+if said_pending <<<"$said" \
+  && jq -es '([.[] | select(.msg != "policy not loaded")][0] | .msg == "started blocking" and .code == "ADM-NO-POLICY") and all(.[]; .msg != "policy loaded")' <<<"$said" >/dev/null \
+  && [ -n "$first" ] && [[ ! "$first" > "$(written "$out/candidate-pending.json")" ]] \
+  && jq -e --argjson held "$held" '.metadata.generation as $g | $g == $held + 1 and .metadata.annotations["ztd.facis.io/tsa-revision"] == "v1"
+      and ([.status.byPod[]? | select(.observedGeneration == $g)] == [])' "$out/candidate-pending.json" >/dev/null; then
+  pass "started-with-tsa: that loader said first that it started blocking, wrote its block no later, by the second, than v1 to the candidate, loaded no policy while no webhook pod reported the candidate, and said why it goes on blocking ($pending)"
+else fail "started-with-tsa: the candidate is at generation $(jq '.metadata.generation' "$out/candidate-pending.json") after $held, written $(written "$out/candidate-pending.json") and the block $first, and the loader said: $(head -3 <<<"$said")"; fi
+attempt still-pending compliant deny none other:v1
+kubectl delete validatingadmissionpolicybinding,validatingadmissionpolicy no-report >/dev/null
+loaded v1 "Gatekeeper's answer on the candidate let through: the TSA's policy is loaded, and the block is gone"
+kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-taken-with-tsa.json"
+if jq -e --slurpfile planted "$out/template-planted-with-tsa.json" --slurpfile v1 "$out/template-v1.json" \
+    '.metadata.generation == $planted[0].metadata.generation + 2 and .metadata.uid == $planted[0].metadata.uid and .spec == $v1[0].spec' "$out/template-taken-with-tsa.json" >/dev/null; then
+  pass "candidate-taken: the template in force is v1's again, two changes after the planted policy: the block, and v1 over it"
+else fail "candidate-taken: the template is at generation $(jq '.metadata.generation' "$out/template-taken-with-tsa.json") after $(jq '.metadata.generation' "$out/template-planted-with-tsa.json")"; fi
+attempt candidate-taken may-run-as-root allow v1 v1
+attempt candidate-taken privileged deny v1 v1
 
 loader="system:serviceaccount:$tsa_ns:tsa-policy-gatekeeper"
 may() { kubectl auth can-i "$@" --as="$loader" 2>/dev/null || true; }
