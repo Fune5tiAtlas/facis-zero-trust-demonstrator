@@ -263,7 +263,8 @@ actions per enforcement point of `scoped`, at every start of the loader and when
 is in force. The loader writes the block's template first and its constraint next: under such an action
 the block refuses from the second write on, and a block of which only the template is written reports,
 as the policy did. A policy's constraint is written only once the API has taken that policy's template,
-so the loader never puts its block's template under an action that only reports.
+so the loader never writes an action that only reports over its block: a block that refuses goes on
+refusing until a policy's template has taken its place.
 
 To try a policy out, name in the constraint's `match` only namespaces where a refusal does no harm.
 `match` is also all the block covers: a namespace taken out of it is decided by neither the policy nor
@@ -295,7 +296,7 @@ gone earlier, when that policy is written over it.
 | Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader blocks, and tries again at the next poll |
 | Gatekeeper stops confirming the policy this loader loaded while the TSA still has it active, for example because a webhook pod is being replaced | the policy stays; after a minute without the reports the loader is not ready, until it is confirmed again |
 | Gatekeeper reports an error on the policy this loader loaded, for example after an upgrade that no longer compiles it | Gatekeeper enforces nothing of it then: the loader blocks, whether the TSA names that policy or does not say which it has active |
-| the Kubernetes API does not take the block, or Gatekeeper does not confirm it | what was in force stays in force; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll. At its start it says `the block of the loader's start is not written`, and asks the TSA nothing until the block is written. A constraint whose kind Gatekeeper has not made yet is no such failure: nothing is enforced without it, and the loader writes it a moment later. The two writes of a block are made whatever the other answered. Where the constraint in the cluster does not deny, a block of which the API took only the template refuses nothing until the constraint is written too; one of which it took only the constraint leaves the template of before, which denies from then on |
+| the Kubernetes API does not take the block, or Gatekeeper does not confirm it | of the block's two objects, the one the API did not take stays as it was, and a webhook pod that has not taken the block yet decides by what it had; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll. At its start it says `the block of the loader's start is not written`, and asks the TSA nothing until the block is written. A constraint whose kind Gatekeeper has not made yet is no such failure: nothing is enforced without it, and the loader writes it a moment later. The two writes of a block are made whatever the other answered. Where the constraint in the cluster does not deny, a block of which the API took only the template refuses nothing until the constraint is written too; one of which it took only the constraint leaves the template of before, which denies from then on |
 
 What blocking costs: a TSA that does not answer a loader that has just started, or a published policy
 that Gatekeeper cannot take, stops every admission the constraint selects until the TSA answers or the
@@ -325,9 +326,10 @@ block alike; the loader writes its own back at the next poll, and takes nothing 
 
 A new policy is written over the one before, in the same template, so in the minute it waits to be confirmed
 a webhook pod may already enforce it: by then it is signed, active in the TSA and accepted as a candidate.
-Written over a block, the policy takes the block's place with that write, not when it is confirmed: with
-`deny` the policy refuses from then on, and with another action nothing is refused any more, also in the
-minute before the policy is confirmed.
+Written over a block, the policy takes the block's place when its template is written, not when it is
+confirmed. From then on the policy refuses: with the block's `deny` until its own constraint is written
+a moment later, and after that it does what the configured action says, which with `dryrun` or `warn` is
+to refuse nothing, also in the minute before the policy is confirmed.
 
 What the loader does not see: Gatekeeper compiles a candidate and does not run it, so a policy that
 compiles and then fails on an object is loaded, and denies that object; the loader trusts the TSA pod it asks, and checks no signature again, so that
