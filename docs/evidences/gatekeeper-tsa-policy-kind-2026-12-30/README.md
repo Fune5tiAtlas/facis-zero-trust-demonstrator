@@ -1,10 +1,9 @@
 # Gatekeeper enforcing the policy the TSA policy service holds, and blocking without one
 
-Run of 2026-12-30, 09:57:06 to 10:08:35 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
-cluster (one node, arm64), on commit `283be7e62fdb7c3f5319491f8cb9c73db7533671`. The files are the script's
-output, unchanged. The record says `dirty: true` for one change, made for this run alone and not committed: the
-BusyBox package of `deployment/docker/tsa-git/Dockerfile` was set to the build its repository has for arm64. The
-loader, the chart and the script are the commit's.
+Run of 2026-12-30, 14:46:16 to 14:59:17 UTC, of `scripts/verify-tsa-policy/admission.sh` on a throwaway kind
+cluster (one node, amd64), on commit `fa4b1e6ae14b33a327821f112fe1c12ad7630d3b`, with nothing changed in the
+working tree (`dirty: false` in the record). The files are the script's output, unchanged. The one commit
+between that one and this record adds a sentence to the documentation: no code the run uses.
 
 ```bash
 BIN=<a linux cosign, istio-crds/ and the Gatekeeper chart> scripts/verify-tsa-policy/admission.sh --out <dir>
@@ -37,9 +36,9 @@ All 62 checks passed ([verdict.txt](verdict.txt)).
 | Stage | What was seen |
 |---|---|
 | before the loader is installed | a privileged pod is admitted: nothing else on the cluster refuses it |
-| the loader started, and a package the TSA does not verify declared (v0, signed by another key) | the loader has no policy of the TSA: both webhook pods enforce its block, a compliant pod and a privileged one are refused with `ADM-NO-POLICY`, and the privileged pod in a namespace without the admission label is admitted |
+| the loader started, and a package the TSA does not verify declared (v0, signed by another key) | the TSA holds no policy, and the loader has none of it (what it logged is that the TSA did not answer; that v0 was refused is not in the sidecar's record, only that it was never active): both webhook pods enforce its block, a compliant pod and a privileged one are refused with `ADM-NO-POLICY`, and the privileged pod in a namespace without the admission label is admitted |
 | v1 loaded from the TSA | the privileged pod and Deployment, the pod on the node's network and the one with a path of the node are denied; the compliant pod is admitted, and so is one that may run as root |
-| v2 published and declared | the pod that may run as root is now denied too, and no pod of the TSA, the loader or Gatekeeper was replaced or restarted |
+| v2 declared | the pod that may run as root is now denied too, and no pod of the TSA, the loader or Gatekeeper was replaced or restarted |
 | a package signed by another key (v3) | refused before the TSA; Gatekeeper stays on v2 |
 | the TSA stopped | Gatekeeper goes on enforcing v2, which this loader loaded, and the loader says it is no longer current; an exclusion of every namespace, added to the constraint by hand, is taken out again |
 | v5 declared, which Gatekeeper takes as a candidate; then no pod of Gatekeeper can report the template in force with it (the API server refuses those reports) | after a minute the loader does not go back to v2: it blocks. A compliant pod and one that may run as root, both of which the TSA allows on v5, and a privileged pod are refused with `ADM-NO-POLICY` |
@@ -54,7 +53,6 @@ All 62 checks passed ([verdict.txt](verdict.txt)).
 ## Not shown here
 
 - **A zone.** Nothing was installed on one.
-- **An amd64 node.** This run is on arm64, with the one change named above.
 - **The mesh.** None is installed, so mTLS and the authorization policy in front of the TSA are not part of this run.
 - **The client's registry and signing key.** The packages come from a registry of the run, signed with a key made
   for it and thrown away with the cluster.
@@ -69,11 +67,17 @@ All 62 checks passed ([verdict.txt](verdict.txt)).
   (`internal/gatekeeperload`).
 - **A TSA that answers, but not with the policy**, and **a policy the loader cannot make a template of**: both are
   in the loader's own tests.
+- **Gatekeeper's error on the policy this loader loaded.** This record has none. That the loader
+  blocks then, whether the TSA names that policy or does not say which it has active, is in the loader's own
+  tests.
 - **A block the Kubernetes API does not take.** Here it took every one. What was in force then stays; the loader's
   own tests have the case.
 - **A change by hand between two polls.** The loader writes every two seconds here (ten by default); until its next
   write a cluster administrator's change counts. That account can also remove Gatekeeper itself, or change how its
   webhook fails.
+- **The annotations somebody else put on the template.** The loader writes its own and removes no other: the
+  record planted by hand (`ztd.facis.io/tsa-confirmed`) is still on the template in the later files. The loader
+  reads none of them, and the policy in force is its own.
 - **The image signature policy.** It is another constraint, which this cluster does not have.
 
 ## Files
