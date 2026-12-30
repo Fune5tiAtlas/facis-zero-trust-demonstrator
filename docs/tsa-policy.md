@@ -275,13 +275,15 @@ once, with the reason. The block ends when the policy the TSA has active is conf
 | the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else changes it. That loader asks the TSA, and loads its policy or blocks |
 | Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader blocks, and tries again at the next poll |
 | Gatekeeper stops confirming the policy this loader loaded while the TSA still has it active, for example because a webhook pod is being replaced | the policy stays; after a minute without the reports the loader is not ready, until it is confirmed again |
-| Gatekeeper reports an error on the policy this loader loaded, for example after an upgrade that no longer compiles it | Gatekeeper enforces nothing of it then: the loader blocks, whether the TSA answers or not |
+| Gatekeeper reports an error on the policy this loader loaded, for example after an upgrade that no longer compiles it | Gatekeeper enforces nothing of it then: the loader blocks, whether the TSA names that policy or does not say which it has active |
 | the Kubernetes API does not take the block, or Gatekeeper does not confirm it | what was in force stays in force; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll |
 
 What blocking costs: a TSA that does not answer a loader that has just started, or a published policy
 that Gatekeeper cannot take, stops every admission the constraint selects until the TSA answers or the
-revision before is declared again. Pods that already run are not affected. The loader is one pod, so
-that is what a restart of it costs while the TSA is away.
+revision before is declared again. So does an error Gatekeeper reports on the loaded policy while the
+TSA does not answer: the loader holds no policy after it, and blocks until the TSA answers, even when
+Gatekeeper is well again. Pods that already run are not affected. The loader is one pod, so a block is
+also what a restart of it costs while the TSA is away.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
@@ -329,8 +331,8 @@ The records of the last run are in [`evidences/tsa-policy/`](evidences/tsa-polic
 
 `scripts/verify-tsa-policy/admission.sh` is the proof of the Gatekeeper part, on a kind cluster of its
 own: workloads really submitted to the API server before the policy is loaded, under two revisions,
-after a rollback and after each of the failures above, each with the TSA's own decision on the same
-object. Its record is
+after a rollback and after most of the failures above, each with the TSA's own decision on the same
+object. Its record, which names what the run does not show, is
 [`evidences/gatekeeper-tsa-policy-kind-2026-12-30/`](evidences/gatekeeper-tsa-policy-kind-2026-12-30/README.md),
 and the Annex row ZT-36 is decided from it.
 

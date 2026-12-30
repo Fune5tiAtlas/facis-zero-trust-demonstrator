@@ -668,7 +668,8 @@ func TestAnErrorOnThePolicyInForceBlocksWhateverTheTSASays(t *testing.T) {
 		}
 		r.c.change(func(c *cluster) { c.broken = true })
 		_ = r.Sync(ctx) // Gatekeeper reports after it answered the write: the loader sees the error at the next pass
-		if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v1: no longer in force: refused by Gatekeeper") || r.Loaded() != "" {
+		if err := r.Sync(ctx); err == nil || !strings.Contains(err.Error(), "revision v1: no longer in force: refused by Gatekeeper") ||
+			!strings.Contains(err.Error(), "the TSA policy service answered") || r.Loaded() != "" {
 			t.Fatalf("%s, an error on the policy in force: %v, loaded %q", state, err, r.Loaded())
 		}
 		r.blocked(t, state+", an error on the policy in force")

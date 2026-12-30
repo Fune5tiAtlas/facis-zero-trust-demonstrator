@@ -32,8 +32,9 @@ type Loader struct {
 	loaded atomic.Value // string: the revision Gatekeeper enforces and the TSA has active, "" when not so
 	last   string       // the revision last logged as loaded
 	// held is the policy this loader read from the TSA and Gatekeeper confirmed in force, nil when there is
-	// none: at the loader's start, whatever the cluster holds, and after a policy of the TSA that did not come
-	// into force. It is kept only in the loader: nothing on the cluster is taken for a policy of the TSA.
+	// none: at the loader's start, whatever the cluster holds, after a policy of the TSA that did not come into
+	// force, and after Gatekeeper's error on the one held. It is kept only in the loader: nothing on the cluster
+	// is taken for a policy of the TSA.
 	held *loadable
 	// inForce is what the loader last wrote to be in force, the policy or the block: nothing at its start.
 	inForce []object
@@ -96,8 +97,9 @@ func (l *Loader) Run(ctx context.Context, poll time.Duration) {
 //     blocks;
 //   - the TSA has a policy active that Gatekeeper cannot be given, refuses, or does not confirm in force within
 //     LoadWindow: the loader blocks. The policy before it is not put back: it is no longer the TSA's;
-//   - Gatekeeper reports an error on the policy this loader loaded: the loader blocks, whether the TSA
-//     answers or not. No report of it in time is not an error: the policy stays, and the loader is not ready.
+//   - Gatekeeper reports an error on the policy this loader loaded: the loader blocks, whether the TSA names
+//     that policy or does not say which it has active. No report of it in time is not an error: the policy
+//     stays, and the loader is not ready.
 //
 // A loader takes nothing from the cluster for a policy: what a template there says of itself, anyone who
 // may write templates can have written.
