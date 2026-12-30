@@ -432,12 +432,14 @@ func TestTheBlocksConstraintDenies(t *testing.T) {
 
 // The configured action says what a violation of the TSA's policy does. The block is no policy: under an action
 // that only reports it refuses all the same, at the loader's start, without the TSA and after a change by hand,
-// and the policy written over it has the configured action again.
+// and the policy written over it has the configured action again, with its list where the action is scoped.
 func TestTheBlockDeniesUnderAnActionThatOnlyReports(t *testing.T) {
 	ctx := context.Background()
 	for name, spec := range map[string]string{
-		"dryrun":    `{"enforcementAction":"dryrun",` + wantedMatch + `}`,
-		"warn":      `{"enforcementAction":"warn",` + wantedMatch + `}`,
+		"dryrun": `{"enforcementAction":"dryrun",` + wantedMatch + `}`,
+		"warn":   `{"enforcementAction":"warn",` + wantedMatch + `}`,
+		"scoped": `{"enforcementAction":"scoped","scopedEnforcementActions":[{"action":"warn",` +
+			`"enforcementPoints":[{"name":"validation.gatekeeper.sh"}]}],` + wantedMatch + `}`,
 		"no action": `{` + wantedMatch + `}`,
 	} {
 		t.Run(name, func(t *testing.T) {
