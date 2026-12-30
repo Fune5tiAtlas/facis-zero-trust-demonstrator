@@ -237,7 +237,9 @@ spec:
 {{- end }}
 ---
 # The lane between the backends: the entry -> Prometheus (remote write) and Jaeger (OTLP). Inside the
-# namespace only.
+# namespace only, and never the IF-01 feed bridge (deployment/helm/feed-bridge, exposure tls-proxy):
+# policies add up, so a lane that selected its pod would open the feed port to every pod here, and
+# the bridge's own policy admits its named readers only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -246,16 +248,22 @@ metadata:
   labels:
     {{- include "ztd.labels" . | nindent 4 }}
 spec:
-  podSelector: {}
+  podSelector:
+    matchExpressions:
+      - {key: app.kubernetes.io/name, operator: NotIn, values: [ztd-feed-bridge]}
   policyTypes:
     - Ingress
     - Egress
   ingress:
     - from:
-        - podSelector: {}
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: NotIn, values: [ztd-feed-bridge]}
   egress:
     - to:
-        - podSelector: {}
+        - podSelector:
+            matchExpressions:
+              - {key: app.kubernetes.io/name, operator: NotIn, values: [ztd-feed-bridge]}
 ---
 # The entry's listeners, one per zone, and nothing else, from the zones' egress addresses.
 apiVersion: networking.k8s.io/v1

@@ -5,14 +5,15 @@
 #
 #   1 a kind cluster (kindnet, which enforces NetworkPolicy) and a local registry, both named for this
 #     run (if01feed-<random>); cert-manager from scripts/dev/kind-cert-manager-up.sh;
-#   2 the backends' namespace ztd-observability as the ztd chart renders it on the demonstrator role:
-#     default deny both ways, and the lane between the backends (every pod of the namespace to every
-#     other); the entry's log volume otel-entry-logs, written by a stand-in for the entry, as user
-#     10001 with owner-only files, in the format the pinned collector writes (one OTLP JSON logs
-#     request per line, internal/feedforward/testdata), with a rotated backup of zone A; each record
-#     stamped ztd.source=collector as the node collector stamps what it reads from a pod's log file,
-#     except two that stand for records a workload pushed over OTLP to the zone gateway
-#     (scripts/verify-if01-central-feed/stamp.sh proves the stamping with the pinned collector);
+#   2 the backends' namespace ztd-observability as the ztd chart renders it on the demonstrator
+#     role: default deny both ways, DNS to kube-dns, and the lane between the backends (every pod of
+#     the namespace but the bridge's to every other); the entry's log volume otel-entry-logs,
+#     written by a stand-in for the entry, as user 10001 with owner-only files, in the format the
+#     pinned collector writes (one OTLP JSON logs request per line, internal/feedforward/testdata),
+#     with a rotated backup of zone A; each record stamped ztd.source=collector as the node
+#     collector stamps what it reads from a pod's log file, except two that stand for records a
+#     workload pushed over OTLP to the zone gateway (scripts/verify-if01-central-feed/stamp.sh
+#     proves the stamping with the pinned collector);
 #   3 the bridge from the working tree in tls-proxy mode, with the forwarder approving guard-a and
 #     policy-a for zone A, guard-b for zone B, all from ztd-data; the ORCE from deployment/helm/orce
 #     (release orce in ztd-orce, the image ORCE_IMAGE) with its feed values, the copy of the bridge's
@@ -45,6 +46,7 @@
 #   outsider-refused          a pod with the ORCE's labels in another namespace cannot connect
 #   unlabelled-refused        a pod of ztd-orce without the ORCE's labels cannot connect
 #   partial-refused           a pod of ztd-orce with the first of the ORCE's two labels only cannot connect
+#   backend-peer-refused      a pod of the backends' namespace, with egress to the bridge, cannot connect
 #   reader-cannot-write       POST /ingest, POST /v2/snapshot, GET /healthz and GET /ingest from the reader: 404 from Envoy
 #   impostor-refused          zone B's event claiming guard-a is not in the feed, counted zone_mismatch
 #   unapproved-refused        zone A's connector-a event is not in the feed, counted unapproved_source
@@ -78,7 +80,7 @@ for tool in docker kind kubectl helm jq openssl htpasswd python3; do
 done
 # OpenSSL 3: LibreSSL (macOS's /usr/bin/openssl) has no x509 -ext, and the runbook states OpenSSL 3's
 # output (subject=CN=..., the constraints' lines) that the evidence of this run is compared with.
-openssl version | grep -qE '^OpenSSL ([3-9]|[1-9][0-9])\.' || die "openssl must be OpenSSL 3 or later: $(openssl version)"
+grep -qE '^OpenSSL ([3-9]|[1-9][0-9])\.' <<<"$(openssl version)" || die "openssl must be OpenSSL 3 or later: $(openssl version)"
 
 # The runbook's Verify (docs/environments/ionos.md, The IF-01 feed, step 5): its JavaScript, which the
 # check runbook-verify runs in the chart's pod, and the output the runbook states. The runbook's block
@@ -179,12 +181,22 @@ spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: allow-between-backends, namespace: $ns}
+metadata: {name: allow-dns-egress, namespace: $ns}
 spec:
   podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}, podSelector: {matchLabels: {k8s-app: kube-dns}}}]
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-between-backends, namespace: $ns}
+spec:
+  podSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [ztd-feed-bridge]}]}
   policyTypes: [Ingress, Egress]
-  ingress: [{from: [{podSelector: {}}]}]
-  egress: [{to: [{podSelector: {}}]}]
+  ingress: [{from: [{podSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [ztd-feed-bridge]}]}}]}]
+  egress: [{to: [{podSelector: {matchExpressions: [{key: app.kubernetes.io/name, operator: NotIn, values: [ztd-feed-bridge]}]}}]}]
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -280,7 +292,7 @@ helm install ztd-feed-bridge deployment/helm/feed-bridge -n "$ns" -f "$EVID/valu
   || { k -n "$ns" get pods,certificates >&2 || true; tail -3 "$EVID/install.txt" >&2; die "the bridge did not become ready"; }
 k -n "$ns" get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d >"$EVID/ca.crt"
 
-step "Readers: a curl stand-in with the ORCE's labels, beside it a pod without labels and one with the first label only, an outsider with the ORCE's labels"
+step "Readers: a curl stand-in with the ORCE's labels, beside it a pod without labels and one with the first label only, an outsider with the ORCE's labels, a peer in the backends' namespace"
 k -n ztd-orce create configmap feed-ca --from-file=ca.crt="$EVID/ca.crt" >/dev/null
 client() { # client <name> <namespace> <labels, a YAML flow mapping>
   k apply -f - >/dev/null <<EOF
@@ -303,7 +315,18 @@ client curl-reader ztd-orce '{app.kubernetes.io/name: orce, app.kubernetes.io/in
 client unlabelled ztd-orce '{}'
 client name-only ztd-orce '{app.kubernetes.io/name: orce}'
 client outsider if01feed-outsider '{app.kubernetes.io/name: orce, app.kubernetes.io/instance: orce}'
-for p in ztd-orce/curl-reader ztd-orce/unlabelled ztd-orce/name-only if01feed-outsider/outsider; do
+client backend-peer "$ns" '{app.kubernetes.io/name: backend-peer}'
+# The peer's own egress to the bridge is open, so what refuses it is the bridge's side.
+k apply -f - >/dev/null <<YAML || die "the peer's egress policy"
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: backend-peer-to-bridge, namespace: $ns}
+spec:
+  podSelector: {matchLabels: {app.kubernetes.io/name: backend-peer}}
+  policyTypes: [Egress]
+  egress: [{to: [{podSelector: {matchLabels: {app.kubernetes.io/name: ztd-feed-bridge}}}], ports: [{port: 8443, protocol: TCP}]}]
+YAML
+for p in ztd-orce/curl-reader ztd-orce/unlabelled ztd-orce/name-only if01feed-outsider/outsider "$ns/backend-peer"; do
   k -n "${p%/*}" wait --for=condition=Ready "pod/${p#*/}" --timeout=120s >/dev/null || die "pod $p not ready"
 done
 feed=https://ztd-feed-bridge.$ns.svc:8443
@@ -340,7 +363,7 @@ orce() { k -n ztd-orce exec "$orce_pod" -c orce -- "$@"; }
 # --- 4. the checks -----------------------------------------------------------------------------------
 step "Checks"
 snapshot() { as ztd-orce/curl-reader curl -sS --cacert /ca/ca.crt "$feed/v2/snapshot?run_id=$1"; }
-at_seq() { snapshot kind-guard-a 2>/dev/null | grep -q "\"as_of_seq\":$1"; }
+at_seq() { grep -q "\"as_of_seq\":$1" <<<"$(snapshot kind-guard-a 2>/dev/null)"; }
 until_true 30 at_seq 2 || true
 snapshot kind-guard-a >"$EVID/snapshot-kind-guard-a.json" 2>&1 || true
 as ztd-orce/curl-reader curl -sS -N --max-time 3 --cacert /ca/ca.crt "$feed/v2/events?run_id=kind-guard-a&from_seq=0" >"$EVID/events-kind-guard-a.txt" 2>/dev/null || true
@@ -351,15 +374,17 @@ if jq -e '.version == 2 and .as_of_seq == 2 and .panels["guard-a"].state == "all
   verdict reader-reads-snapshot PASS "as_of_seq 2, panel guard-a allowed; /v2/events ids $ids; $(grep -o 'SSL connection using [^ ]*' "$EVID/tls-handshake.txt" | head -1)"
 else verdict reader-reads-snapshot FAIL "snapshot $(head -c 300 "$EVID/snapshot-kind-guard-a.json"); ids '$ids'"; fi
 
+# The executable, not the command line: Node-RED renames its process title (node-red) once started.
 orce cat /proc/1/cmdline 2>/dev/null | tr '\0' ' ' >"$EVID/orce-pid1.txt" || true
+pid1_exe=$(orce readlink /proc/1/exe 2>/dev/null) || pid1_exe=""
 orce cat /proc/1/environ 2>/dev/null | tr '\0' '\n' | grep -E '^(FACIS_IF01_BASE_URL|NODE_EXTRA_CA_CERTS)=' | sort >"$EVID/orce-environment.txt" || true
 mounted=$(orce sha256sum /etc/ztd/if01-feed/ca.crt 2>/dev/null | cut -d' ' -f1) || mounted=""
 bridge=$(openssl dgst -sha256 -r "$EVID/ca.crt" | cut -d' ' -f1) || bridge=""
 if [ "$(cat "$EVID/orce-environment.txt")" = "FACIS_IF01_BASE_URL=$feed
 NODE_EXTRA_CA_CERTS=/etc/ztd/if01-feed/ca.crt" ] && [ -n "$mounted" ] && [ "$mounted" = "$bridge" ] \
-   && grep -q '^node ' "$EVID/orce-pid1.txt"; then
-  verdict orce-feed-environment PASS "PID 1 $(cut -c1-60 "$EVID/orce-pid1.txt"): $(paste -sd' ' "$EVID/orce-environment.txt"); the mounted ca.crt is the bridge's (sha256 $bridge)"
-else verdict orce-feed-environment FAIL "PID 1 '$(cut -c1-60 "$EVID/orce-pid1.txt")'; $(paste -sd' ' "$EVID/orce-environment.txt"); mounted ca.crt sha256 '$mounted', the bridge's '$bridge'"; fi
+   && [ "${pid1_exe##*/}" = node ]; then
+  verdict orce-feed-environment PASS "PID 1 $pid1_exe ($(cut -c1-60 "$EVID/orce-pid1.txt" | sed 's/ *$//')): $(paste -sd' ' "$EVID/orce-environment.txt"); the mounted ca.crt is the bridge's (sha256 $bridge)"
+else verdict orce-feed-environment FAIL "PID 1 '${pid1_exe:-unread}' ('$(cut -c1-60 "$EVID/orce-pid1.txt" | sed 's/ *$//')'); $(paste -sd' ' "$EVID/orce-environment.txt"); mounted ca.crt sha256 '$mounted', the bridge's '$bridge'"; fi
 
 # Each exec's output apart from kubectl's own messages (such as the exit code of a refused read).
 orce node -e "$read_feed" >"$EVID/orce-read.json" 2>"$EVID/orce-read.stderr.txt" || true
@@ -456,7 +481,8 @@ if out=$(as ztd-orce/curl-reader curl -sS -o /dev/null --tls-max 1.2 --cacert /c
 elif refused_with "$out" "curl: (35)"; then verdict tls12-refused PASS "TLS 1.2 at most: $(echo "$out" | tr '\n' ' ' | head -c 160)"
 else verdict tls12-refused FAIL "not curl's handshake error: $(echo "$out" | tr '\n' ' ' | head -c 160)"; fi
 
-for pair in "outsider-refused if01feed-outsider/outsider" "unlabelled-refused ztd-orce/unlabelled" "partial-refused ztd-orce/name-only"; do
+for pair in "outsider-refused if01feed-outsider/outsider" "unlabelled-refused ztd-orce/unlabelled" "partial-refused ztd-orce/name-only" \
+            "backend-peer-refused $ns/backend-peer"; do
   name=${pair% *} pod=${pair#* }
   if out=$(as "$pod" curl -sS -k -o /dev/null --connect-timeout 5 --max-time 8 "$feed/v2/snapshot?run_id=kind-guard-a" 2>&1); then
     verdict "$name" FAIL "$pod reached the feed"

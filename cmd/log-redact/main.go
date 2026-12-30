@@ -4,7 +4,8 @@
 // passed on as it came. A record is dropped whole when it is not valid JSON or not valid UTF-8, when
 // one of those fields is not a text or holds U+FFFD, or when one holds a part of a credential
 // (base64url of a JSON object with a member, as a JWS's protected header or payload is, or of an
-// SD-JWT disclosure), as it is or base64-encoded again (up to twice). A line over MaxLine is
+// SD-JWT disclosure), as it is or base64-encoded again (up to twice). In what is passed on, every IP
+// address is replaced by Masked and a text over MaxField bytes is cut. A line over MaxLine is
 // removed unread. Every other line is dropped, and each run of lines dropped is counted by a
 // notice, written as soon as no more output is waiting. It is for the OCM W-Stack signer 2.3.9, whose presentation and
 // credential verification print each presentation or credential they verify to stderr, as given,
@@ -29,6 +30,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -313,7 +315,7 @@ var zapLevels = map[string]bool{"debug": true, "info": true, "warn": true, "erro
 // its Fields not a text, holding U+FFFD (what a JSON reader puts for a \u escape of half a surrogate
 // pair, so that what is written would not be what was read), or holding a part of a credential. A
 // field written twice counts by its last value, as it reads in JSON; the value left out is never
-// passed on.
+// passed on. Every field but the level is passed on masked and cut (passOn).
 func rewrite(line []byte) ([]byte, bool) {
 	line = bytes.TrimRight(line, "\r\n")
 	if !bytes.HasPrefix(line, []byte(`{"level":`)) || !utf8.Valid(line) || !json.Valid(line) {
@@ -338,6 +340,9 @@ func rewrite(line []byte) ([]byte, bool) {
 		if name == "level" && !zapLevels[value] {
 			return nil, false
 		}
+		if name != "level" {
+			value = passOn(value)
+		}
 		if out.Len() > 1 {
 			out.WriteByte(',')
 		}
@@ -347,6 +352,192 @@ func rewrite(line []byte) ([]byte, bool) {
 	}
 	out.WriteString("}\n")
 	return out.Bytes(), true
+}
+
+// MaxField is the most bytes of a field's text passed on; a longer text is cut to fit, at a character's
+// start, and ends with Cut. The signer's messages and errors are far shorter; what it prints of a
+// request it could not read is not.
+const MaxField = 1024
+
+// Cut ends a text that was cut, and Masked stands for each IP address in a text passed on.
+const (
+	Cut    = " [cut]"
+	Masked = "<address>"
+)
+
+// passOn gives value as it is passed on: its IP addresses masked, then cut to MaxField.
+func passOn(value string) string {
+	value = maskAddresses(value)
+	if len(value) <= MaxField {
+		return value
+	}
+	end := MaxField - len(Cut)
+	for end > 0 && !utf8.RuneStart(value[end]) {
+		end--
+	}
+	return value[:end] + Cut
+}
+
+var (
+	// v6Run is a run of the characters of an IPv6 address with two colons at least (an IPv4-mapped
+	// one included); v4Dotted four or more dotted numbers; v4Dashed four numbers joined by
+	// hyphens, as in a pod's DNS name.
+	v6Run    = regexp.MustCompile(`[0-9A-Fa-f.:]*:[0-9A-Fa-f.:]*:[0-9A-Fa-f.:]*`)
+	v4Dotted = regexp.MustCompile(`[0-9]+(?:\.[0-9]+){3,}`)
+	v4Dashed = regexp.MustCompile(`[0-9]{1,3}(?:-[0-9]{1,3}){3}`)
+)
+
+// maskAddresses replaces each IP address in s by Masked:
+//   - IPv6, also with its last 32 bits dotted: a run of its characters is masked from the first
+//     place where an address starts to the run's end (a port or more groups after the address
+//     included, a colon or full stop ending a sentence not), with a zone after it; an address starts
+//     at the run, when no letter, digit or underscore stands before it, or after one of the run's
+//     colons or full stops (addr:fd00::1, peer.2001:db8::1), and ends where no letter, digit or
+//     underscore follows (std::error is a name, and "::" alone is no address);
+//   - IPv4, dotted with leading zeros or not, whatever stands next to it; a dotted number of five
+//     parts or more is masked whole when four parts in a row make an address;
+//   - IPv4 joined by hyphens (10-1-2-3), when no letter, digit or hyphen stands next to it.
+//
+// It masks rather more than less: an OID or a version whose four parts in a row are numbers up to
+// 255, and a name such as dead::beef, read as addresses.
+func maskAddresses(s string) string {
+	s = maskV6(s)
+	s = replaceMatches(s, v4Dotted, func(s string, i, j int) (int, int, bool) {
+		parts := strings.Split(s[i:j], ".")
+		for k := 0; k+4 <= len(parts); k++ {
+			if v4Parts(parts[k : k+4]) {
+				return i, j, true
+			}
+		}
+		return 0, 0, false
+	})
+	return replaceMatches(s, v4Dashed, func(s string, i, j int) (int, int, bool) {
+		if wordByte(s, i-1) || wordByte(s, j) || byteAt(s, i-1) == '-' || byteAt(s, j) == '-' {
+			return 0, 0, false
+		}
+		return i, j, v4Parts(strings.Split(s[i:j], "-"))
+	})
+}
+
+// maxV6 is the length of the longest IPv6 address text, an IPv4-mapped one, without a zone.
+const maxV6 = len("ffff:ffff:ffff:ffff:ffff:ffff:255.255.255.255")
+
+// maskV6 replaces by Masked each IPv6 address in s, as maskAddresses describes.
+func maskV6(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range v6Run.FindAllStringIndex(s, -1) {
+		i, j := m[0], m[1]
+		for p := max(i, last); p < j; p++ {
+			if p == i && wordByte(s, i-1) || p > i && s[p-1] != ':' && s[p-1] != '.' {
+				continue
+			}
+			e := v6End(s, p, j)
+			if e < 0 {
+				continue
+			}
+			end := j
+			for end > e && (s[end-1] == ':' || s[end-1] == '.') {
+				end--
+			}
+			if end == j && byteAt(s, j) == '%' && zoneByte(s, j+1) {
+				for end = j + 1; zoneByte(s, end); end++ {
+				}
+				for s[end-1] == '.' || s[end-1] == '-' {
+					end--
+				}
+			}
+			b.WriteString(s[last:p])
+			b.WriteString(Masked)
+			last = end
+			break
+		}
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// zoneByte tells whether s holds at i a character of an IPv6 zone: a letter, a digit, an
+// underscore, a hyphen or a full stop.
+func zoneByte(s string, i int) bool {
+	return wordByte(s, i) || byteAt(s, i) == '-' || byteAt(s, i) == '.'
+}
+
+// v6End is the end of the longest IPv6 address that starts at p in the run of s that ends at j, or
+// -1 when there is none.
+func v6End(s string, p, j int) int {
+	for e := min(j, p+maxV6); e > p; e-- {
+		if e < j && s[e] != ':' && s[e] != '.' || e == j && wordByte(s, j) {
+			continue
+		}
+		if tok := s[p:e]; tok != "::" {
+			if a, err := netip.ParseAddr(tok); err == nil && a.Is6() {
+				return e
+			}
+		}
+	}
+	return -1
+}
+
+// replaceMatches replaces by Masked the part of each match of re in s that keep accepts.
+func replaceMatches(s string, re *regexp.Regexp, keep func(s string, i, j int) (int, int, bool)) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range re.FindAllStringIndex(s, -1) {
+		if i, j, ok := keep(s, m[0], m[1]); ok {
+			b.WriteString(s[last:i])
+			b.WriteString(Masked)
+			last = j
+		}
+	}
+	b.WriteString(s[last:])
+	return b.String()
+}
+
+// v4Parts tells whether parts are the four numbers of an IPv4 address, leading zeros allowed.
+func v4Parts(parts []string) bool {
+	if len(parts) != 4 {
+		return false
+	}
+	for _, p := range parts {
+		if len(p) == 0 || len(p) > 3 || !allDigits(p) {
+			return false
+		}
+		if atoi(p) > 255 {
+			return false
+		}
+	}
+	return true
+}
+
+func atoi(p string) int {
+	n := 0
+	for i := 0; i < len(p); i++ {
+		n = n*10 + int(p[i]-'0')
+	}
+	return n
+}
+
+func allDigits(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return len(s) > 0
+}
+
+func byteAt(s string, i int) byte {
+	if i < 0 || i >= len(s) {
+		return 0
+	}
+	return s[i]
+}
+
+// wordByte tells whether s holds a letter, a digit or an underscore at i.
+func wordByte(s string, i int) bool {
+	c := byteAt(s, i)
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 // jsonText writes s as a JSON text, with <, > and & as they are.

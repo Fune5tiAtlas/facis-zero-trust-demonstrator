@@ -497,7 +497,8 @@ runs in the `tls-proxy` exposure of its chart (`deployment/helm/feed-bridge`, RE
    file and, where the approval names one, for the record's namespace (`forwarder.zones`,
    `source@namespace`), and posts it to the bridge's `/ingest` on the pod's loopback. An event from an
    unstamped record, claiming another zone's producer, from another namespace, or from a source
-   approved nowhere, is refused and counted.
+   approved nowhere, is refused and counted, and so is one longer than the 64 KiB line the bridge
+   reads or written over several lines.
 4. Envoy in the same pod terminates TLS 1.3 with a certificate from the chart's own cert-manager CA
    and passes only `GET` of the feed's paths to the bridge. The NetworkPolicy admits the ORCE's pods
    (`tlsProxy.readers`: namespace `ztd-orce` and the pod labels of the release `orce`,

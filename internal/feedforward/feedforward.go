@@ -23,6 +23,13 @@
 //   - unapproved_source: the source is approved for no zone;
 //   - namespace_mismatch: the source is approved for this zone, from another namespace.
 //
+// An approved event is still not posted, so that what reaches the bridge is the event approved and
+// one the bridge takes, when it is
+//
+//   - oversized: longer than MaxEvent, the longest line the bridge takes;
+//   - not_one_line: written over more than one line. The bridge reads one event a line, and the parts
+//     of such an event could read there as other events, which were never approved.
+//
 // Files are read in order, oldest backup first, and a batch is posted before the next is read, so
 // each producer's events reach the bridge in the order the entry wrote them. The read position of
 // each zone (the file's inode, a digest of its first line and the offset after the last record
@@ -64,7 +71,13 @@ const (
 	UnapprovedSource      = "unapproved_source"
 	NamespaceMismatch     = "namespace_mismatch"
 	Unstamped             = "unstamped"
+	Oversized             = "oversized"
+	NotOneLine            = "not_one_line"
 )
+
+// MaxEvent is the longest event posted, the longest line the bridge takes
+// (internal/feedbridge.MaxLine).
+const MaxEvent = 64 * 1024
 
 // Stamp is the resource attribute, and its value, of a record read from a pod's log file by the
 // zone's node collector.
@@ -184,12 +197,20 @@ func (a Approvals) Extract(zone string, line []byte) (events [][]byte, refused [
 					continue
 				}
 				reason := ""
-				if !stamped {
+				switch {
+				case !stamped:
 					reason = Unstamped
-				} else if resZone != zone {
+				case resZone != zone:
 					reason = ZoneAttributeMismatch
-				} else {
+				default:
 					reason = a.check(zone, ev.Source, ns)
+				}
+				switch {
+				case reason != "":
+				case len(body) > MaxEvent:
+					reason = Oversized
+				case bytes.IndexByte(body, '\n') >= 0:
+					reason = NotOneLine
 				}
 				if reason != "" {
 					refused = append(refused, Refusal{Reason: reason, Source: ev.Source, RunID: *ev.RunID})

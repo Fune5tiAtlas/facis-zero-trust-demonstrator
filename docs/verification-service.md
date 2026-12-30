@@ -118,8 +118,9 @@ depend on the W-Stack: with the signer down every presentation the policy verifi
 
 The signer prints every presentation it verifies; the wallet chart runs it under the log redactor
 (`cmd/log-redact`), which passes only the records of the signer's zap log, and of each only the
-fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and `operation`, written anew; no byte of
-the line read is passed on as it came. A record is dropped when it is not valid UTF-8, or when one
+fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and `operation`, written anew, with every IP
+address replaced by `<address>` and a text over 1024 bytes cut; no byte of the line read is passed on
+as it came. A record is dropped when it is not valid UTF-8, or when one
 of those fields is not a text, holds U+FFFD, or holds a part of a credential: base64url of a JSON
 object with a member (a JWS's protected header or payload; the name in any script, empty or over
 64 bytes included; the object of any length or depth, cut short or not valid JSON after the name) or

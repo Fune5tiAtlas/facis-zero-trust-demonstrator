@@ -130,8 +130,9 @@ passes signals and the exit status through. Of the signer's output it passes on 
 its zap log (one JSON object a line, valid JSON and valid UTF-8, its `level` first, one of zap's
 levels), and of each only the fields `level`, `ts`, `logger`, `caller`, `msg`, `error` and
 `operation`, written anew in that order: no byte of the line read is passed on as it came, a field
-written twice is passed on by the value a JSON reader takes, and every other field is left out. A
-record is dropped whole when one of those fields is not a text, holds U+FFFD (what a JSON reader
+written twice is passed on by the value a JSON reader takes, and every other field is left out. In
+the fields passed on (all but `level`) every IP address is replaced by `<address>` and a text over
+1024 bytes is cut and marked ` [cut]`. A record is dropped whole when one of those fields is not a text, holds U+FFFD (what a JSON reader
 puts for half a surrogate pair), or holds a part of a credential: base64url of a JSON object with a
 member (a JWS's protected header or payload) or of an SD-JWT disclosure (a JSON array that starts
 with its salt: a text of any length or null, or a number, true, false, an empty object or an array

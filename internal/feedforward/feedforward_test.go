@@ -419,3 +419,46 @@ func TestALineLongerThanTheLimitIsSkippedAndCounted(t *testing.T) {
 		t.Fatalf("counters %+v", c)
 	}
 }
+
+// An approved event the bridge would not take as one line is refused here and counted, and the events
+// after it are posted: it never reaches the bridge, so no request can grow past what the bridge
+// reads (one event alone is at most MaxEvent, a batch at most BatchBytes).
+func TestAnEventTheBridgeCannotTakeIsRefusedAndTheFeedGoesOn(t *testing.T) {
+	if MaxEvent != feedbridge.MaxLine {
+		t.Fatalf("MaxEvent %d, the bridge's MaxLine %d", MaxEvent, feedbridge.MaxLine)
+	}
+	r := newRig(t)
+	big := `{"schema_version":2,"run_id":"run-big","seq":0,"source":"guard-a","pad":"` + strings.Repeat("x", MaxEvent) + `"}`
+	a := events("guard-a", "run-a", 2)
+	r.append("zone-a.jsonl", record("zone-a", "ztd-data", a[0])+record("zone-a", "ztd-data", big)+record("zone-a", "ztd-data", a[1]))
+	f := r.forwarder()
+	r.cycle(f)
+	want(t, r.seqs("run-a"), 2)
+	if got := r.seqs("run-big"); len(got) != 0 {
+		t.Fatalf("the oversized event reached the bridge: %v", got)
+	}
+	if c := f.Counts(); c.Refused[Oversized] != 1 || c.Rejected != 0 || c.Retried != 0 {
+		t.Fatalf("counters %+v", c)
+	}
+}
+
+// An approved event written over several lines is refused: the bridge reads one event a line, and a
+// line of such an event can be another event that was never approved.
+func TestAnEventOverSeveralLinesIsRefused(t *testing.T) {
+	a := approvals(t, "zone-a=guard-a@ztd-data")
+	guardA, unapproved := events("guard-a", "ra", 1)[0], events("connector-a", "rc", 1)[0]
+	for name, body := range map[string]string{
+		"a newline between members":     strings.Replace(guardA, ",", ",\n", 1),
+		"another event on a line of it": strings.TrimSuffix(guardA, "}") + `,"x":` + "\n" + unapproved + "\n}",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !json.Valid([]byte(body)) {
+				t.Fatalf("the case is no JSON object: %q", body)
+			}
+			got, refused, err := a.Extract("zone-a", []byte(strings.TrimSpace(record("zone-a", "ztd-data", body))))
+			if err != nil || len(got) != 0 || len(refused) != 1 || refused[0].Reason != NotOneLine {
+				t.Fatalf("want %s, got %q, refused %v, err %v", NotOneLine, got, refused, err)
+			}
+		})
+	}
+}

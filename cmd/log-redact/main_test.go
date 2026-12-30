@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 const presentation = "eyJhbGciOiJFUzI1NiIsInR5cCI6ImRjK3NkLWp3dCJ9.eyJpc3MiOiJodHRwczovL2kifQ.c2lnbmF0dXJl~WyJzYWx0Iiwicm9sZSIsInAiXQ~eyJhbGciOiJFUzI1NiJ9.eyJub25jZSI6Im4ifQ.c2ln"
@@ -161,7 +162,7 @@ func TestRedactCredentialParts(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
-		"version 2.3.9.1 of a.b.c",
+		"version 2.3.9 of a.b.c",
 		"base64 of no JWS: " + base64.StdEncoding.EncodeToString([]byte("a plain sentence, with.dots.in.it")),
 		"a name with no colon: " + b64([]byte(`{"a"}`)),
 		"a name with a control character: " + b64([]byte("{\"\x01\":1}")),
@@ -189,16 +190,17 @@ func TestRedactCredentialParts(t *testing.T) {
 }
 
 // A line built to hold many names that are no members, of every length looked for, after many {, is
-// judged in one pass.
+// judged in one pass, and passed on cut to MaxField.
 func TestRedactManyNames(t *testing.T) {
 	r := base64.RawURLEncoding.EncodeToString([]byte(strings.Repeat(`{"a"`, 4096) + strings.Repeat(`,"alg"`, 4096) +
 		strings.Repeat(`{"`+strings.Repeat("a", 64)+`"`, 1024)))
-	line := record(t, strings.TrimSpace(strings.Repeat(r+" ", 4))) + "\n"
+	msg := strings.TrimSpace(strings.Repeat(r+" ", 4))
+	line := record(t, msg) + "\n"
 	var out bytes.Buffer
 	if err := Redact(strings.NewReader(line), &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != line {
+	if out.String() != record(t, passOn(msg))+"\n" {
 		t.Fatalf("redacted: no name is a member")
 	}
 }
@@ -226,7 +228,8 @@ func TestRedactOverMaxLine(t *testing.T) {
 			t.Errorf("%s: got %q", name, out.String()[:min(out.Len(), 80)])
 		}
 	}
-	// A record of MaxLine bytes, its newline included, passes; one byte more is removed.
+	// A record of MaxLine bytes, its newline included, passes (its msg cut to MaxField); one byte more
+	// is removed.
 	pad := MaxLine - len(record(t, "")) - 1
 	for n, want := range map[int]bool{pad: true, pad + 1: false} {
 		rec := record(t, strings.Repeat("a", n)) + "\n"
@@ -234,7 +237,8 @@ func TestRedactOverMaxLine(t *testing.T) {
 		if err := Redact(strings.NewReader(rec), &out); err != nil {
 			t.Fatal(err)
 		}
-		if got := out.String() == rec; got != want || (!want && out.String() != Notice(1)+"\n") {
+		passed := record(t, passOn(strings.Repeat("a", n))) + "\n"
+		if got := out.String() == passed; got != want || (!want && out.String() != Notice(1)+"\n") {
 			t.Errorf("a record of %d bytes: %q", len(rec), out.String()[:min(out.Len(), 80)])
 		}
 	}
@@ -247,7 +251,7 @@ func TestRedactLongLine(t *testing.T) {
 	if err := Redact(strings.NewReader(long+plain), &out); err != nil {
 		t.Fatal(err)
 	}
-	if got := out.String(); got != Notice(1)+"\n"+plain {
+	if got := out.String(); got != Notice(1)+"\n"+record(t, passOn(strings.Repeat("a", 200<<10)))+"\n" {
 		t.Fatalf("long lines: %q", got[:min(len(got), 80)])
 	}
 }
@@ -501,5 +505,96 @@ func TestRunPassesSignalsOn(t *testing.T) {
 	}
 	if code := run([]string{"run", "--", "sh", "-c", "kill -KILL $$"}, io.Discard, io.Discard); code != 128+int(syscall.SIGKILL) {
 		t.Fatalf("killed child: %d", code)
+	}
+}
+
+// Every IP address in a field passed on is masked, in each shape the signer's messages and errors
+// can hold one; what only looks like one is kept.
+func TestRedactMasksAddresses(t *testing.T) {
+	for name, c := range map[string]struct{ in, want string }{
+		"IPv4 with a port":            {"dial tcp 10.0.12.7:8200: connect: refused", "dial tcp <address>:8200: connect: refused"},
+		"IPv4 with leading zeros":     {"peer 010.000.012.007", "peer <address>"},
+		"IPv4 ending a sentence":      {"from 192.168.1.20.", "from <address>."},
+		"IPv4 in a name":              {"pod.10.1.2.3.nip.io", "pod.<address>.nip.io"},
+		"IPv4 with hyphens":           {"10-1-2-3.ztd-data.pod", "<address>.ztd-data.pod"},
+		"IPv4 among five parts":       {"at 1.10.0.0.7 now", "at <address> now"},
+		"IPv6":                        {"dial tcp [fd00:10:96::1]:443: timeout", "dial tcp [<address>]:443: timeout"},
+		"IPv6 with a port":            {"remote fe80::1:52114 closed", "remote <address> closed"},
+		"IPv4-mapped IPv6":            {"from ::ffff:10.0.0.9", "from <address>"},
+		"IPv6 ending a sentence":      {"listener on 2001:db8::7.", "listener on <address>."},
+		"two addresses":               {"10.0.0.1 -> 10.0.0.2", "<address> -> <address>"},
+		"a version of four parts":     {"signer 2.3.9.1", "signer <address>"},
+		"a version":                   {"signer 2.3.9, collector 0.162.0", "signer 2.3.9, collector 0.162.0"},
+		"an OID":                      {"OID 1.2.840.113549.1.1.11", "OID 1.2.840.113549.1.1.11"},
+		"an octet over 255":           {"256.1.2.3", "256.1.2.3"},
+		"a time":                      {"at 19:00:00.123", "at 19:00:00.123"},
+		"a date":                      {"on 2026-12-30", "on 2026-12-30"},
+		"a name with colons":          {"std::error and h2::codec", "std::error and h2::codec"},
+		"two colons alone":            {"scope ::", "scope ::"},
+		"IPv6 ending in two colons":   {"[fd00::]:80 in fd00:10:96::/108", "[<address>]:80 in <address>/108"},
+		"IPv6 after a label":          {"addr:fd00::1 ip:2001:db8::1 src:fd00::2 :fd00::3", "addr:<address> ip:<address> src:<address> :<address>"},
+		"IPv6 with a zone":            {"address:fe80::1%eth0.100 closed.", "address:<address> closed."},
+		"IPv6 after another":          {"fd00::1:fd00::2", "<address>"},
+		"IPv6 after a full stop":      {"peer.2001:db8::1 .fd00::9abc", "peer.<address> .<address>"},
+		"IPv6 after a hex label":      {"dead:2001:db8:a:b:c:d:e:9999", "<address>"},
+		"IPv4-mapped, leading zeros":  {"::ffff:010.000.000.001", "<address>"},
+		"a zone, then colons":         {"fe80::1%a::1 [fe80::1%a::]:80", "<address>::1 [<address>::]:80"},
+		"IPv6 before a name":          {"fd00::1.svc", "<address>.svc"},
+		"IPv6 in a URL":               {"http://[fd00::1]:80/x", "http://[<address>]:80/x"},
+		"IPv6 with a port as a group": {"to fd00::1:8080", "to <address>"},
+		"hyphens in a longer name":    {"pool-1-10-1-2-3 and 1-2-3-4-5", "pool-1-10-1-2-3 and 1-2-3-4-5"},
+		"a source file and its line":  {"signer/service.go:1509", "signer/service.go:1509"},
+	} {
+		var out bytes.Buffer
+		in := `{"level":"error","msg":"` + c.in + `","error":"` + c.in + `"}`
+		if err := Redact(strings.NewReader(in+"\n"), &out); err != nil {
+			t.Fatal(err)
+		}
+		want := `{"level":"error","msg":"` + c.want + `","error":"` + c.want + `"}` + "\n"
+		if out.String() != want {
+			t.Errorf("%s: got %q, want %q", name, out.String(), want)
+		}
+	}
+}
+
+// No text makes the masking fail: what is passed on is never over MaxField, and stays UTF-8.
+func FuzzPassOn(f *testing.F) {
+	for _, s := range []string{"fe80::1%a::1", "[fe80::1%a::]:80", "::ffff:010.000.000.001", "std::error", "10-1-2-3", strings.Repeat("é:", 600)} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		out := passOn(s)
+		if len(out) > MaxField {
+			t.Errorf("%d bytes passed on", len(out))
+		}
+		if utf8.ValidString(s) && !utf8.ValidString(out) {
+			t.Errorf("not UTF-8: %q", out)
+		}
+	})
+}
+
+// A text over MaxField is cut at a character's start and marked; the level is never masked or cut.
+func TestRedactCutsLongFields(t *testing.T) {
+	long := strings.Repeat("é", MaxField) // two bytes each
+	var out bytes.Buffer
+	if err := Redact(strings.NewReader(`{"level":"warn","msg":"`+long+`","caller":"c"}`+"\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	var rec map[string]string
+	if err := json.Unmarshal(out.Bytes(), &rec); err != nil {
+		t.Fatalf("not one record: %q", out.String())
+	}
+	msg := rec["msg"]
+	if len(msg) > MaxField || !strings.HasSuffix(msg, Cut) || !utf8.ValidString(msg) || !strings.HasPrefix(long, strings.TrimSuffix(msg, Cut)) {
+		t.Errorf("msg of %d bytes, cut as %q...", len(msg), msg[max(0, len(msg)-20):])
+	}
+	if rec["level"] != "warn" || rec["caller"] != "c" {
+		t.Errorf("other fields changed: %v", rec)
+	}
+	exact := strings.Repeat("a", MaxField)
+	out.Reset()
+	_ = Redact(strings.NewReader(`{"level":"info","msg":"`+exact+`"}`+"\n"), &out)
+	if out.String() != `{"level":"info","msg":"`+exact+`"}`+"\n" {
+		t.Errorf("a text of MaxField bytes was changed")
 	}
 }

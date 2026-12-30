@@ -127,7 +127,8 @@ participant zone, and the backends' namespace beside them; the backends stay out
 participant trust domains and outside the mesh. The backends' namespace is
 `observabilityBackends.namespace` (`ztd-observability`), labelled `ztd.facis.io/role:
 observability-backends` and without plane or mesh label, with `default-deny`, `allow-dns-egress`, `allow-between-backends` (the entry to Prometheus and
-Jaeger, inside the namespace), and `allow-telemetry-entry-ingress`: the
+Jaeger, inside the namespace, never the IF-01 feed bridge's pod, which admits its named readers
+only), and `allow-telemetry-entry-ingress`: the
 entry's pods, on the per-zone listener ports only, from the zones' egress addresses
 (`observabilityBackends.entry.sourceRanges`; on kind from the in-cluster sources). Prometheus
 and Jaeger get no opening from outside. The schema refuses a demonstrator in sidecar mode (`none`
