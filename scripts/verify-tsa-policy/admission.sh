@@ -419,6 +419,12 @@ if [ "$(cat "$out/tsa-pods-gone.json")" = "[]" ]; then
   blocked "restarted-without-tsa: with no TSA pod, the loader started anew took nothing of the planted policy and blocks"
 else fail "restarted-without-tsa: a TSA pod was still listed: $(cat "$out/tsa-pods-gone.json")"; fi
 kubectl get constrainttemplate "$kind" -o json --show-managed-fields > "$out/template-without-tsa.json"
+# The block can be confirmed in force before `kubectl logs` gives out the first lines of the loader just
+# started: wait for its reason, then judge its whole log.
+for _ in $(seq 1 60); do
+  { loader_log || true; } | jq -es --arg unanswered "$unanswered" 'any(.[]; .msg == "admissions blocked" and .reason == $unanswered)' >/dev/null && break
+  sleep 1
+done
 if { loader_log || true; } | jq -es --arg unanswered "$unanswered" 'all(.[]; .msg != "policy loaded") and any(.[]; .msg == "admissions blocked" and .code == "ADM-NO-POLICY" and .reason == $unanswered)' >/dev/null \
   && [ "$(running tsa-policy-engine || true)" = 0 ] && jq -e '.spec.targets[0].rego | contains("never") | not' "$out/template-without-tsa.json" >/dev/null; then
   pass "restarted-without-tsa: that loader loaded no policy and said why it blocks ($unanswered)"
