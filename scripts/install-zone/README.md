@@ -556,9 +556,16 @@ directory is taken off the import path before the script's own imports; the list
 in a temporary directory removed on exit and on a PIPE, INT, QUIT, TERM or HUP signal, and jq runs
 with `HOME` set to it.
 
+Run the restarts one workload at a time, and wait for each before the next: the printed command, then
+the same command with `rollout status` in place of `rollout restart` and `--timeout=10m`. Go on only
+when it exits 0; when it does not, stop there. `roll-proxies.sh` compares images and does not read
+whether a pod is Ready, so its exit 0 does not replace that wait.
+
 A restarted workload that needs a manual step before it is Ready waits for that step. An OpenBao
-server that carries the mesh proxy is one: it seals itself on every restart, so after restarting it
-run `scripts/secrets/unseal.sh`. `unseal.sh` acts on kubectl's current context, not on
+server that carries the mesh proxy is one: it seals itself on every restart, so after restarting it,
+and before its `rollout status`, run `scripts/secrets/unseal.sh`. That is done only when it prints
+`ztd-openbao-0 unsealed`; on "already unsealed" (the old pod still answers) or an error, look at the
+pod with `kubectl get pod` and run it again. `unseal.sh` acts on kubectl's current context, not on
 `KUBE_CONTEXT`, so run it only behind a check that the current context is the zone being upgraded
 (set `zone` to the context given to `roll-proxies.sh` as `KUBE_CONTEXT`):
 
@@ -624,30 +631,24 @@ Upgrade such a zone release by release, not in one run:
 
 1. Before the upgrade, save the whole `istio-sidecar-injector` ConfigMap, with its managed fields
    (`kubectl -n istio-system get configmap istio-sidecar-injector -o yaml --show-managed-fields`).
-2. `install.sh install istio-base`, then the `kubectl apply` dry run of the rendered injector
-   ConfigMap, under Helm's own field manager (under kubectl's, the fields Helm owns would conflict too):
+2. `install.sh install istio-base`, then the `kubectl apply` dry run of every object of the rendered
+   release, under Helm's own field manager (under kubectl's, the fields Helm owns would conflict too):
 
    ```bash
-   export RENDER_DIR=$(mktemp -d); ZONE_VALUES="${ZONE_VALUES:?set ZONE_VALUES}" scripts/install-zone/install.sh render istiod
-   python3 -c 'import sys, yaml; print(yaml.safe_dump(next(d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "istio-sidecar-injector")))' \
-     <"$RENDER_DIR/istiod.yaml" \
-     | kubectl --context "${KUBE_CONTEXT:?set KUBE_CONTEXT}" -n istio-system apply --server-side --field-manager=helm --dry-run=server -f -
+   export RENDER_DIR=$(mktemp -d)
+   ZONE_VALUES="${ZONE_VALUES:?set ZONE_VALUES}" scripts/install-zone/install.sh render istiod &&
+     KUBE_CONTEXT="${KUBE_CONTEXT:?set KUBE_CONTEXT}" scripts/install-zone/check-release-conflicts.sh "$RENDER_DIR/istiod.yaml"; echo "exit $?"
    ```
 
-   It checks that ConfigMap only, while `--force-conflicts` below covers the whole release. So also list
-   who manages each object of the release; besides `helm`, expect only `pilot-discovery` (istiod itself)
-   on the two webhook configurations, and the hand edit's manager on the injector ConfigMap. Stop on any
-   other until it is explained:
+   `check-release-conflicts.sh` covers the whole release, because `--force-conflicts` below does too. It
+   exits 0 without a conflict and 4 when the only one is `.data.config` of `istio-sidecar-injector`.
+   Any other exit stops the step until its message, or each line marked `STOP`, is explained. Run it
+   right before the upgrade.
 
-   ```bash
-   kubectl --context "${KUBE_CONTEXT:?set KUBE_CONTEXT}" -n istio-system get -f "$RENDER_DIR/istiod.yaml" --show-managed-fields -o json \
-     | jq -r '.items[] | "\(.kind)/\(.metadata.name): \([.metadata.managedFields[]? | select(.subresource == null) | .manager] | unique | join(" "))"'
-   ```
-
-   Only when the dry run reports no conflict, `install.sh install istiod`. The manual change holds
+   Only on exit 0, `install.sh install istiod`. The manual change holds
    `.data.config` under another field manager, so a conflict there is to be expected, and the installer
-   has no option to take that field over: only when it is the only conflict, run that one `helm upgrade`
-   by hand with the pinned
+   has no option to take that field over: only on exit 4, when it is the only conflict, run
+   that one `helm upgrade` by hand with the pinned
    `istiod` chart of the release archive (the installer's cache, `INSTALL_ZONE_CACHE`), the values
    `install.sh render istiod` writes (`RENDER_DIR`) and `--force-conflicts` added, keeping the
    installer's other flags (`scripts/lifecycle.sh`): `--namespace istio-system --rollback-on-failure
@@ -662,7 +663,8 @@ Upgrade such a zone release by release, not in one run:
    `mesh.namespaceProxyImages` naming the image the injector now writes there.
 5. `roll-proxies.sh`, with the zone's `ZONE_VALUES` and `KUBE_CONTEXT`. It suggests no restart for a
    namespace with an entry, and on such a zone it exits 1 even when every proxy is on its expected
-   image. Run the restarts it suggests for the other namespaces. Then restart this namespace's
+   image. Run the restarts it suggests for the other namespaces, one at a time as
+   above. Then restart this namespace's
    Deployments and StatefulSets by hand (`kubectl -n <namespace> rollout restart`, then `rollout
    status`), a database first, and run the check again: it still lists this namespace's proxies,
    and each must read "on its namespace image", with no proxy of another namespace listed.
@@ -681,7 +683,9 @@ restart the namespace's workloads again.
 
 **Rollback.** Rerun the installer from the previous commit (the previous pin), with the zone's
 `ZONE_VALUES` and `KUBE_CONTEXT` as above (`plan` first), then restart the meshed workloads by hand
-(`kubectl rollout restart`): `roll-proxies.sh` checks against this commit's pin only. This read-only
+(`kubectl rollout restart`, then `rollout status`, one at a time, with the
+OpenBao unseal in between as above): `roll-proxies.sh` checks
+against this commit's pin only. This read-only
 command lists every pod with a proxy and its containers' images (raw cluster data, not checked or
 escaped); no line may still show the 1.31.5 digest,
 `sha256:3a859d99ee5716a74a858769ea458c8324fa4f4b284ed34dacb4ea57393edeef`:

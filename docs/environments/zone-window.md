@@ -479,14 +479,24 @@ any workload with a mesh identity could stop istiod through port 15012".
 **Precondition.** Step 1 done on the zone.
 
 **Command.** The installer, with the four Istio releases named, then `roll-proxies.sh`, which only reads
-the cluster and prints the restarts of the workloads whose proxy is not on its expected image. Read
-those commands, run them, and run the script again until it exits 0:
+the cluster and prints the restarts of the workloads whose proxy is not on its expected image:
 
 ```bash
 export ZONE_VALUES=deployment/helm/ztd/zones/zone-a.yaml KUBE_CONTEXT=zerotrust-a
 scripts/install-zone/install.sh install istio-base istiod istio-cni zone-policy
 scripts/install-zone/roll-proxies.sh
 ```
+
+Read those commands and run them one workload at a time, each waited for before the next:
+
+```bash
+kubectl --context "$KUBE_CONTEXT" -n <namespace> rollout restart <kind>/<name>
+kubectl --context "$KUBE_CONTEXT" -n <namespace> rollout status <kind>/<name> --timeout=10m
+```
+
+Go on to the next workload only when `rollout status` exits 0; when it does not, stop there. Then run
+`roll-proxies.sh` again until it exits 0. Both are needed: the script compares images only, so it can
+exit 0 while a pod with the right image is not Ready.
 
 The README's own block ("Upgrading a zone in place") runs `scripts/install-zone/install.sh install`
 with `ZONE_VALUES` and `KUBE_CONTEXT`, without release names. Without `ZONE_VALUES` the installer
@@ -549,8 +559,11 @@ upgrade leaves the StatefulSet unchanged, so it does not restart the server (the
 [token path's section](#the-token-paths-proof-on-zone-a-after-the-tamper), "What changed in the
 store's block"); this step's restarts, those `roll-proxies.sh` suggests, do.
 
-An OpenBao server with a mesh proxy seals itself on restart. Run `scripts/secrets/unseal.sh` after
-its restart, behind the README's check that the current context is the zone.
+An OpenBao server with a mesh proxy seals itself on restart, and is not Ready until it is unsealed. For
+it, run `scripts/secrets/unseal.sh` between the two commands, behind the README's check that the
+current context is the zone. The step is done only when it prints `ztd-openbao-0 unsealed`; on
+"already unsealed" (the old pod still answers) or an error, look at the pod with `kubectl get pod` and
+run it again. `rollout status` then ends.
 
 Admission and the new `proxyv2`, read on the zones on 10 December 2026: on both zones Gatekeeper holds
 four constraints, `ztd-allowed-repositories` (one repository prefix, the project's on `ghcr.io`),
@@ -583,13 +596,17 @@ Which namespaces the 1.31.5 `proxyv2` then reaches under the label is the day's 
 (`scripts/install-zone/README.md`, "Usage"). The README gives the zone-wide judgement, every pod in the
 plane and control-plane namespaces Ready, only for a run without names. For this step it is not
 stated in the repository. `roll-proxies.sh` exits 0 only when every proxy in the cluster
-runs its expected image, `proxySocketPolicy.proxyImage` on zone A. It names every pod left on another
+runs its expected image, `proxySocketPolicy.proxyImage` on zone A. It does not read whether a pod is
+Ready: that is the `rollout status` of each restarted workload, all of which must have exited 0. It
+names every pod left on another
 image, and says why it suggests no restart for one (a bare pod or a Job pod, for example). The
 installer's `zone-policy` step runs the
 identity-band Jobs.
 
 **Rollback.** Rerun the installer from the previous commit, then restart the meshed workloads by
-hand: `roll-proxies.sh` checks against its own commit's pin only. The README reruns `install`
+hand, one at a time, each with its `rollout status` and, for OpenBao, the unseal in between, as
+above: `roll-proxies.sh` checks against its own commit's
+pin only. The README reruns `install`
 without names; this page names the same four releases, for the
 reason above. A rollback below the security floor reopens the advisories that set it. Prefer the rerun
 to a `helm rollback` of `istiod`, which can also bring back TLS 1.2 on ports 15012 and 15017
@@ -630,29 +647,21 @@ with the command lines of the decision of 9 December 2026 for the injector:
 `kubectl -n istio-system get configmap istio-sidecar-injector -o yaml --show-managed-fields`.
 
 **Command step 2.** `install.sh install istio-base`. Then the injector, by the decision's command lines: render
-`istiod`, and dry-run the rendered injector ConfigMap on the server. The decision's own dry run was
+`istiod`, and dry-run every rendered object on the server. The decision's own dry run was
 `helm upgrade --dry-run=server`; it is corrected here, because that one passes over a hand edit of a
 field the release owns, so it would show no conflict and the real upgrade would then fail.
 
 ```bash
-export RENDER_DIR=$(mktemp -d); scripts/install-zone/install.sh render istiod
-python3 -c 'import sys, yaml; print(yaml.safe_dump(next(d for d in yaml.safe_load_all(sys.stdin) if d and d["kind"] == "ConfigMap" and d["metadata"]["name"] == "istio-sidecar-injector")))' \
-  <"$RENDER_DIR/istiod.yaml" \
-  | kubectl --context "$KUBE_CONTEXT" -n istio-system apply --server-side --field-manager=helm --dry-run=server -f -
+export RENDER_DIR=$(mktemp -d)
+scripts/install-zone/install.sh render istiod &&
+  scripts/install-zone/check-release-conflicts.sh "$RENDER_DIR/istiod.yaml"; echo "exit $?"
 ```
 
-That covers the injector ConfigMap only, while `--force-conflicts` below covers the whole release. The
-managers of the release's other objects, where only `helm` is expected, and `pilot-discovery` (istiod
-itself) on the two webhook configurations:
+It covers all of the release's objects, because `--force-conflicts` below does too, and prints one line
+for each. Run it right before the upgrade, and again if anything was changed in between.
 
-```bash
-kubectl --context "$KUBE_CONTEXT" -n istio-system get -f "$RENDER_DIR/istiod.yaml" --show-managed-fields -o json \
-  | jq -r '.items[] | "\(.kind)/\(.metadata.name): \([.metadata.managedFields[]? | select(.subresource == null) | .manager] | unique | join(" "))"'
-```
-
-If the dry run shows no conflict, the README's own step applies: `install.sh install istiod`. If the
-only conflict is `.data.config` of `istio-sidecar-injector`, and no other object has another manager,
-the upgrade by hand:
+Exit 0, no conflict: the README's own step applies, `install.sh install istiod`. Exit 4, the only
+conflict in the release is `.data.config` of `istio-sidecar-injector`: run the upgrade by hand.
 
 ```bash
 chart="${INSTALL_ZONE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone}/istio-1.31.5/istio-control/istio-discovery"
@@ -660,7 +669,8 @@ helm --kube-context "$KUBE_CONTEXT" upgrade istiod "$chart" --namespace istio-sy
   --force-conflicts --rollback-on-failure --wait=watcher --timeout 10m
 ```
 
-Any other conflict or manager stops the step: the decision covers that one conflict only. These match `install.sh` as written:
+Any other exit stops the step, and the lines marked `STOP` say why: the decision covers that one
+conflict only. These match `install.sh` as written:
 `render` writes `<release>.yaml` and `<release>.values.yaml` into `RENDER_DIR`, the
 cache is `INSTALL_ZONE_CACHE`, else `${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install-zone`, and the
 `istiod` chart is `istio-control/istio-discovery` of the archive unpacked as
@@ -669,7 +679,7 @@ cache is `INSTALL_ZONE_CACHE`, else `${XDG_CACHE_HOME:-$HOME/.cache}/ztd-install
 `--kube-context`. With `RENDER_DIR` still exported, the later `install` runs of this step write
 their renderings into the same directory. The README: "The manual change holds `.data.config` under
 another field manager, so a conflict there is to be expected, and the installer has no option to take
-that field over: only when it is the only conflict, run that one `helm upgrade` by hand with the
+that field over: only on exit 4, when it is the only conflict, run that one `helm upgrade` by hand with the
 pinned `istiod` chart of the release archive (the
 installer's cache, `INSTALL_ZONE_CACHE`), the values `install.sh render istiod` writes
 (`RENDER_DIR`) and `--force-conflicts` added, keeping the installer's other flags
@@ -700,9 +710,11 @@ run the namespace's image.
 `mesh.namespaceProxyImages` naming the image the injector now writes there.
 
 **Command step 5.** `scripts/install-zone/roll-proxies.sh`. It only reads the cluster. Run the restarts it suggests for
-the other namespaces; it suggests none for `ztd-m3-b`, whose image is an entry of the zone file.
-Restart that namespace's Deployments and StatefulSets by hand (`kubectl -n <namespace> rollout
-restart`, then `rollout status`), a database first.
+the other namespaces as on zone A, one workload at a time, each followed by its `rollout status` and,
+for OpenBao, the unseal in between; it suggests none for `ztd-m3-b`, whose image is an entry of the
+zone file.
+Restart that namespace's Deployments and StatefulSets by hand in the same way (`kubectl -n <namespace>
+rollout restart`, then `rollout status`), a database first.
 
 The `kubectl` lines of command steps 1 and 5 are the README's, and like the README's they carry no
 `--context`. They act on kubectl's current context, so check that it is `zerotrust-b` first, as the

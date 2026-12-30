@@ -865,6 +865,11 @@ jobs:
       - name: Layer an install-time values file over the zone file
         run: scripts/install-zone/values-extra_test.sh
 
+      # The field-manager conflicts of an istiod upgrade, read object by object before a forced one: only
+      # the injector's own field lets the procedure go on. Stub kubectl, no cluster.
+      - name: Refuse a forced upgrade over an unexpected conflict
+        run: scripts/install-zone/check-release-conflicts_test.sh
+
       # The umbrella's admission release, rendered the way the zone installer installs it: the kind
       # zone with admission.install and the provider settings of ci/admission-values.yaml. Release
       # gatekeeper must carry Gatekeeper with both webhooks scoped by the ztd-webhook-scope
