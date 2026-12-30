@@ -66,7 +66,8 @@ func tlsFixture(t *testing.T, target, environment string, results map[string]str
 	return dir
 }
 
-// The decider accepts a passing record of each zone and refuses a set with one fact changed.
+// The decider accepts a passing record of each zone and of the demonstrator cluster, and refuses a set
+// with one fact changed.
 func TestTLSRecordDecider(t *testing.T) {
 	const passed = `{"proof":"verify-tls-endpoints","target":"TARGET","dirty":false,"failures":0,"meshMinimum":"TLSV1_3"}`
 	page := func(lines ...string) string {
@@ -81,12 +82,16 @@ func TestTLSRecordDecider(t *testing.T) {
 	}
 	const both, approval = "`api-server` and `estserver`", deviationApproval + "14 December 2026. Ends later"
 	approved := page(row(both, approval))
-	a, b := tlsFixture(t, "zone-a", passed, nil), tlsFixture(t, "zone-b", passed, nil)
-	if err := decideTLS([]string{a, b}, approved); err != nil {
+	a, b, d := tlsFixture(t, "zone-a", passed, nil), tlsFixture(t, "zone-b", passed, nil), tlsFixture(t, "ionos", passed, nil)
+	all := []string{a, b, d}
+	if err := decideTLS(all, approved); err != nil {
 		t.Fatal(err)
 	}
 	zoneB := func(environment string, results map[string]string) []string {
-		return []string{a, tlsFixture(t, "zone-b", environment, results)}
+		return []string{a, tlsFixture(t, "zone-b", environment, results), d}
+	}
+	hosted := func(results map[string]string) []string {
+		return []string{a, b, tlsFixture(t, "ionos", passed, results)}
 	}
 	// The record of a listener the list no longer names under that endpoint.
 	moved := tlsFixture(t, "zone-b", passed, nil)
@@ -103,18 +108,22 @@ func TestTLSRecordDecider(t *testing.T) {
 		page string
 		want string
 	}{
-		"one zone only":                 {[]string{a}, approved, "want one of zone-a"},
-		"a kind record":                 {[]string{a, tlsFixture(t, "kind", passed, nil)}, approved, "want one of zone-a"},
-		"a deviation not approved":      {[]string{a, b}, page(row(both, "Not approved yet")), "is not approved"},
-		"an approval without a date":    {[]string{a, b}, page(row(both, deviationApproval+"a later day. Ends later")), "is not approved"},
-		"an approval with a condition":  {[]string{a, b}, page(row(both, deviationApproval+"14 December 2026, for the zones. Ends later")), "is not approved"},
-		"an approval by one of the two": {[]string{a, b}, page(row(both, "Approved for both endpoints by the Project Leader on 14 December 2026. Awaiting the other")), "is not approved"},
-		"an approval for one endpoint":  {[]string{a, b}, page(row(both, strings.Replace(approval, "both endpoints", "`estserver`", 1))), "is not approved"},
-		"an approval further on":        {[]string{a, b}, page(row(both, "Not yet "+approval)), "is not approved"},
-		"another row's approval":        {[]string{a, b}, page(row(both, "Not approved yet"), "| TLS | "+both+" | - | "+approval+" |"), "is not approved"},
-		"no deviation":                  {[]string{a, b}, page("| TLS | " + both + " | - | " + approval + " |"), "0 rows"},
-		"two rows of the deviation":     {[]string{a, b}, page(row(both, approval), row(both, approval)), "2 rows"},
-		"an endpoint it leaves out":     {[]string{a, b}, page(row("`api-server`", approval)), "does not name `estserver`"},
+		"one zone only":                 {[]string{a}, approved, "want one of each of [ionos zone-a zone-b]"},
+		"no demonstrator record":        {[]string{a, b}, approved, "want one of each of [ionos zone-a zone-b]"},
+		"a kind record":                 {[]string{a, b, tlsFixture(t, "kind", passed, nil)}, approved, "want one of each of"},
+		"two records of one zone":       {[]string{a, b, d, tlsFixture(t, "zone-a", passed, nil)}, approved, "want one of each of"},
+		"TLS 1.2 on the hosted istiod":  {hosted(map[string]string{"istiod-xds": tls12Too}), approved, "ionos: istiod-xds  is not TLS 1.3 only"},
+		"the hosted entry left out":     {hosted(map[string]string{"telemetry-entry-zone-b": ""}), approved, "ionos: telemetry-entry-zone-b is not in the record"},
+		"a deviation not approved":      {all, page(row(both, "Not approved yet")), "is not approved"},
+		"an approval without a date":    {all, page(row(both, deviationApproval+"a later day. Ends later")), "is not approved"},
+		"an approval with a condition":  {all, page(row(both, deviationApproval+"14 December 2026, for the zones. Ends later")), "is not approved"},
+		"an approval by one of the two": {all, page(row(both, "Approved for both endpoints by the Project Leader on 14 December 2026. Awaiting the other")), "is not approved"},
+		"an approval for one endpoint":  {all, page(row(both, strings.Replace(approval, "both endpoints", "`estserver`", 1))), "is not approved"},
+		"an approval further on":        {all, page(row(both, "Not yet "+approval)), "is not approved"},
+		"another row's approval":        {all, page(row(both, "Not approved yet"), "| TLS | "+both+" | - | "+approval+" |"), "is not approved"},
+		"no deviation":                  {all, page("| TLS | " + both + " | - | " + approval + " |"), "0 rows"},
+		"two rows of the deviation":     {all, page(row(both, approval), row(both, approval)), "2 rows"},
+		"an endpoint it leaves out":     {all, page(row("`api-server`", approval)), "does not name `estserver`"},
 		"a modified tree":               {zoneB(strings.Replace(passed, "false", "true", 1), nil), approved, "modified tree"},
 		"a failed run":                  {zoneB(strings.Replace(passed, `"failures":0`, `"failures":1`, 1), nil), approved, "the run failed"},
 		"no failure count":              {zoneB(strings.Replace(passed, `"failures":0,`, "", 1), nil), approved, "the run failed"},
@@ -124,7 +133,7 @@ func TestTLSRecordDecider(t *testing.T) {
 		"a reset on a declared one":     {zoneB(passed, map[string]string{"api-server": tlsReset}), approved, "does more than accept TLS 1.2"},
 		"TLS 1.1 on a declared one":     {zoneB(passed, map[string]string{"api-server": tls11Too}), approved, "does more than accept TLS 1.2"},
 		"another proof's record":        {zoneB(strings.Replace(passed, "verify-tls-endpoints", "verify-tls13", 1), nil), approved, "the record is of"},
-		"another Service's record":      {[]string{a, moved}, approved, "the list names spire-system/spire-server:443"},
+		"another Service's record":      {[]string{a, moved, d}, approved, "the list names spire-system/spire-server:443"},
 		"an endpoint not probed":        {zoneB(passed, map[string]string{"tspa": "null"}), approved, "tspa  was not probed"},
 		"an endpoint left out":          {zoneB(passed, map[string]string{"spire-server": ""}), approved, "spire-server is not in the record"},
 	} {

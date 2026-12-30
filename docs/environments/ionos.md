@@ -648,6 +648,27 @@ BDD_MODE=cluster BDD_TLS_ENDPOINTS=<keycloak host>:443,<orce host>:443 \
 
 Not yet applied to this cluster.
 
+## TLS versions of the cluster's endpoints
+
+`scripts/verify-tls-endpoints/verify.sh` probes the endpoints that
+`scripts/verify-tls-endpoints/endpoints.yaml` names for `ionos`: the API server, istiod, the admission
+webhook and its provider, cert-manager's webhook, the telemetry entry's two listeners and the public
+ingress's load balancer. It creates,
+changes and deletes nothing, and sends no request and no credential; it takes this cluster under its
+context name once that name is typed again for the run, and the zone file of the demonstrator role:
+
+```bash
+KUBE_CONTEXT=<context> ZTD_CONFIRM_CLUSTER=<context> scripts/verify-tls-endpoints/verify.sh
+```
+
+**Verify:** the run ends with `verdict: all checks passed` once every listed endpoint is installed
+and accepts TLS 1.3 alone, the API server excepted under its
+[declared deviation](../specifications.md#tls-1-2-endpoints); before that it fails and names the
+endpoint. A LoadBalancer Service or a webhook's Service outside `kube-system` that the list does not
+name fails it too. The public ingress refuses TLS 1.2 only once the TLSOption of
+[TLS 1.3 on the public ingress](#tls-13-on-the-public-ingress) is applied, and cert-manager's webhook
+only when that installation sets its minimum: this repository configures neither.
+
 ## Operations
 
 - **The pipeline is the record.** Every image that reaches a cluster was built by the pipeline and

@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
-# verify-tls-endpoints: attempts TLS 1.3, 1.2, 1.1 and 1.0 against the TLS endpoints of an installed zone
-# that endpoints.yaml beside this script names, and records which versions each accepts. Behind TDR-BDD-07.
-# It creates, changes and deletes nothing in the cluster, and sends no request and no credential.
+# verify-tls-endpoints: attempts TLS 1.3, 1.2, 1.1 and 1.0 against the TLS endpoints of an installed zone,
+# or of the demonstrator cluster on IONOS, that endpoints.yaml beside this script names, and records which
+# versions each accepts. Behind TDR-BDD-07. It creates, changes and deletes nothing in the cluster, and
+# sends no request and no credential.
 #
 #   KUBE_CONTEXT=zerotrust-b ZTD_CONFIRM_CLUSTER=zerotrust-b scripts/verify-tls-endpoints/verify.sh
+#   KUBE_CONTEXT=<IONOS context> ZTD_CONFIRM_CLUSTER=<IONOS context> scripts/verify-tls-endpoints/verify.sh
+#
+# The target is the zone file's zone.name: zone-a or zone-b on a participant cluster, ionos on the
+# demonstrator cluster (any context name, confirmed; ZONE_VALUES defaults to zones/ionos.yaml), kind on a
+# kind cluster, where every entry of zone-a or zone-b counts and the entries of the demonstrator cluster
+# alone do not.
 #
 # The probe (cmd/tls-probe) runs on this machine:
 #   pod            through kubectl port-forward, to every ready pod behind the Service. The connection
@@ -24,6 +31,9 @@
 #                CGO_ENABLED=0 go build -trimpath -buildvcs=false -o tls-probe ./cmd/tls-probe
 # NOT_INSTALLED  kind only: comma-separated names of listed endpoints this cluster does without. Any other
 #                endpoint whose Service is missing fails the run; one named here that exists is probed
+# ZONE_VALUES    the cluster's zone file (default: zones/zone-a.yaml or zone-b.yaml by the context on a
+#                participant cluster, zones/ionos.yaml on the demonstrator cluster, where the local copy
+#                with the API addresses reads the same)
 # The run directory (ZTD_EVIDENCE_DIR, or a new one outside the repository) gets evidence.md, verdict.txt,
 # environment.json and endpoints.json; every address is masked, and the host names of the API server and of
 # the load balancers.
@@ -35,6 +45,8 @@ PROOF_NAME=verify-tls-endpoints
 case ${1:-} in -h|--help) sed -n '2,/^# Exit/p' "$0" | sed 's/^# \{0,1\}//'; exit 0;; '') ;; *) echo "$PROOF_NAME: unknown argument: $1" >&2; exit 125;; esac
 [ -n "${ZTD_EVIDENCE_DIR:-}" ] && ZTD_EVIDENCE_DIR=$(realpath -m "$ZTD_EVIDENCE_DIR")
 [ -n "${TLS_PROBE:-}" ] && TLS_PROBE=$(realpath -m "$TLS_PROBE")
+# A relative zone file is the caller's, read before the run moves to the repository.
+case ${ZONE_VALUES:-} in ''|/*) ;; *) ZONE_VALUES=$PWD/$ZONE_VALUES;; esac
 cd "$(dirname "$0")" || exit 125
 REPO=$(git rev-parse --show-toplevel); cd "$REPO" || exit 125
 # shellcheck disable=SC2034 # read by proof_guard_context
@@ -44,10 +56,10 @@ CHART=$REPO/deployment/helm/ztd
 proof_refuse_ci
 CONTEXT=${KUBE_CONTEXT:-$(kubectl config current-context)}
 # shellcheck disable=SC2034 # read by proof_guard_context
-PROOF_OTHER_CONTEXT="the list is a zone's"
-proof_guard_context
+PROOF_OTHER_CONTEXT="the list is a zone's or the demonstrator cluster's (ZTD_CONFIRM_CLUSTER=<context>)"
+proof_guard_context demonstrator
 for tool in jq python3; do command -v "$tool" >/dev/null || { echo "$PROOF_NAME: missing tool: $tool" >&2; exit 125; }; done
-TARGET=kind; [ "$CLUSTER_KIND" = kind ] || TARGET=zone-${CONTEXT#zerotrust-}
+TARGET=kind; [ "$CLUSTER_KIND" = kind ] || TARGET=$zone_name
 
 work=$(mktemp -d); forward=
 cleanup() { [ -z "$forward" ] || kill "$forward" 2>/dev/null; rm -rf "$work"; }
@@ -132,7 +144,7 @@ echo "$host" >"$work/hosts"   # masked in the record
 
 section "Endpoints"
 : >"$work/records"
-mapfile -t entries < <(jq -c --arg t "$TARGET" '.[] | select($t == "kind" or (.zones | index($t)))' "$work/list.json")
+mapfile -t entries < <(jq -c --arg t "$TARGET" '.[] | select(.zones | if $t == "kind" then index("zone-a") or index("zone-b") else index($t) end)' "$work/list.json")
 for e in "${entries[@]}"; do
   name=$(jq -r .name <<<"$e") path=$(jq -r '.path // ""' <<<"$e") sni=$(jq -r '.serverName // ""' <<<"$e")
   if [ "$path" = api-server ]; then
