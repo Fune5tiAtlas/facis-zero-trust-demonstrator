@@ -293,8 +293,9 @@ start of it costs a block as well: from its first write until the TSA's policy i
 is a moment when Gatekeeper already knows that policy as a candidate and `gatekeeper.webhooks` of its
 webhook pods report it. It lasts for as long as the TSA is away, or as one of those pods is: a loader
 replaced in the same node drain as a webhook pod blocks until that pod is back. If the candidate still
-counts the report of the pod that left when the policy is written over the block, the policy is not
-confirmed in force, and the block is back until that policy is tried again five minutes later.
+counts the report of the pod that left, the policy is written over the block. Unless `gatekeeper.webhooks`
+webhook pods report it within a minute, it is not confirmed in force and the block is back: that loader
+tries the policy again five minutes later.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
