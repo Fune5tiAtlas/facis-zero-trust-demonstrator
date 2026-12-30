@@ -251,17 +251,21 @@ ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision 
 
 **While the loader knows of no policy of the TSA that Gatekeeper confirmed, it blocks.** It writes a
 template of its own under the policy's kind, with nothing of a bundle in it, and the same constraint:
-every object the constraint selects is refused, and no other object is touched. The block refuses
-through that constraint, as a policy does: with an `enforcementAction` other than `deny`, which is
-what the chart sets, neither refuses anything, and the loader still logs that admissions are blocked.
+every object the constraint selects is refused, and no other object is touched. The block is the first
+thing a loader writes when it starts, before it asks the TSA, over whatever template the cluster holds
+then. The one thing it writes over its block is the policy the TSA has active, once Gatekeeper has
+taken that policy as a candidate. The block refuses through the constraint, as a policy does: the
+chart sets its `enforcementAction` to `deny`, and with another action neither refuses anything, while
+the loader still logs that admissions are blocked.
 
 ```text
 admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admission]
 ADM-NO-POLICY: no verified policy of the TSA policy service is in force (policy facis/admission, revision none)
 ```
 
-The template then names `none` as its revision, the loader is not ready, and it logs `admissions blocked`
-once, with the reason. The block ends when the policy the TSA has active is confirmed in force.
+The template then names `none` as its revision and the loader is not ready. It logs `started blocking`
+at its start, and `admissions blocked` once, with the reason, when a policy fails to come into force. The
+block ends when the policy the TSA has active is confirmed in force.
 
 **When something fails:**
 
@@ -270,22 +274,27 @@ once, with the reason. The block ends when the policy the TSA has active is conf
 | the bundle is not signed by the trust root | neither the TSA nor Gatekeeper gets it; the TSA keeps the revision before active, and the loader stays ready on it |
 | the TSA does not answer, or answers with no policy or with another policy's, and this loader has loaded a policy | Gatekeeper keeps enforcing that policy, the last one the TSA was known to have active; the loader is not ready, and goes on writing it, so a change made by hand is still taken back |
 | the same, and this loader has loaded none: at its start, whatever the cluster holds, or while it blocks | it blocks |
-| a loader is started with the TSA there | it writes nothing until the TSA has answered, which takes ten seconds at most, and Gatekeeper has taken that policy as a candidate, which takes a minute at most; then it writes the TSA's policy like any new one. Until then the template on the cluster stays as it was, whoever wrote it |
+| a loader is started, with the TSA there | it writes the block first, over the template the cluster holds, whoever wrote it, and then asks the TSA. It gives Gatekeeper the TSA's policy as a candidate, and writes it over the block once Gatekeeper has taken it. Until then the block decides, however long that takes: after a minute without Gatekeeper's answer the loader says why it goes on blocking, and tries again |
 | the loader can make no template of the policy the TSA has active, for example because it reads `data` in another way | nothing of it is written; the loader blocks, and tries again at every poll |
 | Gatekeeper refuses a policy the TSA accepted (a function it does not allow) | only the candidate was it; the loader blocks, and that bundle is tried again after five minutes |
 | Gatekeeper takes the candidate and then does not confirm the policy in force within a minute, or the Kubernetes API fails on it | the block is written over it, and that bundle is tried again after five minutes. The revision before is not written back: it is no longer what the TSA has active |
-| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else changes it. That loader asks the TSA, and loads its policy or blocks |
+| the loader is stopped in that minute | the new policy stays, unconfirmed, until a loader runs again: nothing else changes it. That loader writes its block first, asks the TSA, and loads its policy or goes on blocking |
 | Gatekeeper or the Kubernetes API gives no answer on a candidate | not a refusal: the loader blocks, and tries again at the next poll |
 | Gatekeeper stops confirming the policy this loader loaded while the TSA still has it active, for example because a webhook pod is being replaced | the policy stays; after a minute without the reports the loader is not ready, until it is confirmed again |
 | Gatekeeper reports an error on the policy this loader loaded, for example after an upgrade that no longer compiles it | Gatekeeper enforces nothing of it then: the loader blocks, whether the TSA names that policy or does not say which it has active |
-| the Kubernetes API does not take the block, or Gatekeeper does not confirm it | what was in force stays in force; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll |
+| the Kubernetes API does not take the block, or Gatekeeper does not confirm it | what was in force stays in force; the loader is not ready, says `the block is not confirmed in force`, and writes the block again at every poll. At its start it says `the block of the loader's start is not written`, and asks the TSA nothing until the block is written. A constraint whose kind Gatekeeper has not made yet is no such failure: nothing is enforced without it, and the loader writes it a moment later |
 
 What blocking costs: a TSA that does not answer a loader that has just started, or a published policy
 that Gatekeeper cannot take, stops every admission the constraint selects until the TSA answers or the
 revision before is declared again. So does an error Gatekeeper reports on the loaded policy while the
 TSA does not answer: the loader holds no policy after it, and blocks until the TSA answers, even when
-Gatekeeper is well again. Pods that already run are not affected. The loader is one pod, so a block is
-also what a restart of it costs while the TSA is away.
+Gatekeeper is well again. Pods that already run are not affected. The loader is one pod, and every
+start of it costs a block as well: from its first write until the TSA's policy is in force again. That
+is a moment when Gatekeeper already knows that policy as a candidate and `gatekeeper.webhooks` of its
+webhook pods report it. It lasts for as long as the TSA is away, or as one of those pods is: a loader
+replaced in the same node drain as a webhook pod blocks until that pod is back. If the candidate still
+counts the report of the pod that left when the policy is written over the block, the policy is not
+confirmed in force, and the block is back until that policy is tried again five minutes later.
 
 The TSA answers on the same objects for anyone who may ask it (`callers`): `decision.allow`, and the
 same `violations` as Gatekeeper's refusal.
