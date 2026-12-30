@@ -100,8 +100,16 @@ spec:
         - name: seed
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
           imagePullPolicy: IfNotPresent
-          {{- /* An empty entitlement (a role only) needs the flag: an empty variable counts as unset. */}}
-          args: ["issue"{{ if eq (.Values.credential.entitlement | toString) "" }}, "--entitlement="{{ end }}]
+          {{- /* Another pair than the default goes as flags, never as variables: an image without
+          --role and --entitlement then fails on them, where it would ignore the variables and issue
+          participant/read. An empty entitlement (a role only) needs the flag anyway. */}}
+          {{- $role := .Values.credential.role | toString }}
+          {{- $entitlement := .Values.credential.entitlement | toString }}
+          {{- if and (eq $role "participant") (eq $entitlement "read") }}
+          args: ["issue"]
+          {{- else }}
+          args: ["issue", {{ printf "--role=%s" $role | quote }}, {{ printf "--entitlement=%s" $entitlement | quote }}]
+          {{- end }}
           env:
             - {name: SEED_CREDENTIAL_OPENBAO_URL, value: {{ .Values.openbao.address | quote }}}
             - {name: SEED_CREDENTIAL_OPENBAO_TOKEN_FILE, value: {{ printf "/openbao/%s" .Values.openbao.tokenKey | quote }}}
@@ -110,8 +118,6 @@ spec:
             - {name: SEED_CREDENTIAL_ISSUER, value: {{ .Values.issuer | quote }}}
             - {name: SEED_CREDENTIAL_VCT, value: {{ .Values.credential.vct | quote }}}
             - {name: SEED_CREDENTIAL_JTI, value: {{ .Values.credential.jti | quote }}}
-            - {name: SEED_CREDENTIAL_ROLE, value: {{ .Values.credential.role | quote }}}
-            - {name: SEED_CREDENTIAL_ENTITLEMENT, value: {{ .Values.credential.entitlement | toString | quote }}}
             - {name: SEED_CREDENTIAL_ORGANISATION, value: {{ .Values.credential.organisation | quote }}}
             - {name: SEED_CREDENTIAL_STATUS_URI, value: {{ .Values.credential.statusURI | quote }}}
             - {name: SEED_CREDENTIAL_STATUS_INDEX, value: {{ .Values.credential.statusIndex | toString | quote }}}

@@ -35,11 +35,12 @@ The connector's scope map turns the verified `role` and `entitlement` into scope
 exactly, and a client gets only those of its own scopes ([Application services](application-services.md#scope-table)
 for the resource's answer to each). So a second role is a setting: `credential.role` and
 `credential.entitlement` (`--role`, `--entitlement`; on a zone, `seedCredential.values.credential` in
-its file, with a seed-credential image built from this change: an older one ignores them, and fails
-on a role only) issue a credential whose presentation gets the scopes the map gives that pair within the
-client's, or none. An empty `credential.entitlement` (`--entitlement=`) issues a role only, for a
-map entry without an entitlement; `SEED_CREDENTIAL_ENTITLEMENT` cannot, as an empty variable counts
-as unset. Each is 1 to 128 letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit;
+its file, with a seed-credential image that has the two flags) issue a credential whose presentation
+gets the scopes the map gives that pair within the client's, or none. The chart passes a pair other
+than `participant`/`read` as the two flags, never as variables, so an older image fails on them
+instead of issuing the default pair. An empty `credential.entitlement` (`--entitlement=`) issues a
+role only, for a map entry without an entitlement; `SEED_CREDENTIAL_ENTITLEMENT` cannot, as an empty
+variable counts as unset. Each is 1 to 128 letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit;
 the role `unverified` is refused, as the role a verifier writes when it read no credential.
 
 The JWT header carries `typ` and the `kid`. With `openbao.headerJWK: true` (`--header-jwk true`) it

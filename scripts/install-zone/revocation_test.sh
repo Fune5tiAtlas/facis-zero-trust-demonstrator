@@ -6,7 +6,9 @@
 # status list and credential the same issuer and key, the credential's status URI the list's
 # canonical URI, the verifier's status prefix that URI's directory, the runner the same list; the jwk
 # header (demonstrator.headerJWK) off in the list and the credential alike by default, and on in both
-# when the block sets it. With the blocks off the plan lists none of the four; on without
+# when the block sets it. The credential's default role and entitlement run the seed Job with args
+# ["issue"] alone, and another pair (one with a role only too) goes as --role and --entitlement,
+# never as variables. With the blocks off the plan lists none of the four; on without
 # demonstrator.issuer the run stops. Zone B's file (the W-Stack check, no runner) with its three blocks
 # on renders the jwk header in the list and the credential, the credential bound to the wallet's key
 # and written for the token store of ztd-m3-b, the verifier calling the wallet's signer and naming
@@ -82,6 +84,34 @@ elif [ "$(grep -c 'name: STATUS_LIST_HEADER_JWK, value: "true"' "$work/jwk/ztd-s
 else
   echo "ok    demonstrator.headerJWK puts the jwk in the lists and the credential alike"
 fi
+
+# The credential's role and entitlement: the default pair runs the Job as before (no flag, which zone
+# A's pinned image would refuse), and any other pair goes as the two flags, never as variables, so an
+# image without them fails instead of issuing the default pair.
+seed_args() { # seed_args <dir>: the seed Job's args line
+  grep -E '^ +args: ' "$1/ztd-seed-credential.yaml" | sed -E 's/^ +args: //'
+}
+if [ "$(seed_args "$work/on")" != '["issue"]' ] || grep -qE 'SEED_CREDENTIAL_(ROLE|ENTITLEMENT)' "$work/on/ztd-seed-credential.yaml"; then
+  echo "FAIL  the default pair does not run the seed Job with args [\"issue\"] alone: $(seed_args "$work/on")"; failures=$((failures + 1))
+else
+  echo "ok    the default pair runs the seed Job with args [\"issue\"] alone"
+fi
+for pair in "auditor|audit|[\"issue\", \"--role=auditor\", \"--entitlement=audit\"]" "viewer||[\"issue\", \"--role=viewer\", \"--entitlement=\"]"; do
+  role=${pair%%|*}; rest=${pair#*|}; entitlement=${rest%%|*}; want=${rest#*|}
+  python3 - "$work/on.yaml" "$work/pair-$role.yaml" "$role" "$entitlement" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["seedCredential"]["values"].setdefault("credential", {}).update(role=sys.argv[3], entitlement=sys.argv[4])
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+  if ! ZONE_VALUES="$work/pair-$role.yaml" RENDER_DIR="$work/pair-$role" KUBE_CONTEXT=none "$root/scripts/install-zone/install.sh" render ztd-seed-credential >"$work/pair-$role.log" 2>&1; then
+    echo "FAIL  the credential with role $role does not render: $(tail -3 "$work/pair-$role.log")"; failures=$((failures + 1))
+  elif [ "$(seed_args "$work/pair-$role")" != "$want" ] || grep -qE 'SEED_CREDENTIAL_(ROLE|ENTITLEMENT)' "$work/pair-$role/ztd-seed-credential.yaml"; then
+    echo "FAIL  role $role, entitlement '$entitlement' does not go as the two flags alone: $(seed_args "$work/pair-$role")"; failures=$((failures + 1))
+  else
+    echo "ok    role $role, entitlement '$entitlement' goes to the seed Job as the two flags alone"
+  fi
+done
 
 zone "$work/off.yaml" 0 https://issuer.zone-a.trust.facis.cloud
 ZONE_VALUES="$work/off.yaml" KUBE_CONTEXT=none "$root/scripts/install-zone/install.sh" plan >"$work/off.log" 2>&1 || true
