@@ -251,7 +251,9 @@ ADM-PRIVILEGED: container "app" is privileged (policy facis/admission, revision 
 
 **While the loader knows of no policy of the TSA that Gatekeeper confirmed, it blocks.** It writes a
 template of its own under the policy's kind, with nothing of a bundle in it, and the same constraint:
-every object the constraint selects is refused, and no other object is touched.
+every object the constraint selects is refused, and no other object is touched. The block refuses
+through that constraint, as a policy does: with an `enforcementAction` other than `deny`, which is
+what the chart sets, neither refuses anything, and the loader still logs that admissions are blocked.
 
 ```text
 admission webhook "validation.gatekeeper.sh" denied the request: [tsa-facis-admission]
