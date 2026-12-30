@@ -8,6 +8,11 @@ images:
 zone: b
 trustDomain: zone-b.trust.invalid
 participantServiceAccount: ztd-participant
+# More Participants of this namespace that the guard admits besides participantServiceAccount, each a
+# ServiceAccount whose pods carry it as app.kubernetes.io/name (as the application-service chart labels
+# them): the guard's mesh rule and network policy, its allowed_callers and the policy's
+# participant_callers. Empty: one Participant. Not with tenant.enabled.
+additionalParticipantServiceAccounts: []
 resourceName: ztd-protected-resource
 resourcePort: 8080
 # Unary gRPC methods guarded besides the REST route, as full method paths

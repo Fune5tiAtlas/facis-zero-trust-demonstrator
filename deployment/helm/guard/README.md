@@ -180,6 +180,18 @@ disjoint from `config.scope_tenants`). Insufficient scope is its own rule, `m3-s
 `trustDomain` from `zone.trustDomain`; `install.sh render ztd-guard` renders it the same way, and
 the policy checks (`scripts/ci/render-zones.sh`) render it for every shipped zone file that sets it.
 
+## More than one Participant
+
+`participantServiceAccount` names the namespace's Participant. `additionalParticipantServiceAccounts`
+(empty by default) names more Participants of the same namespace, each a ServiceAccount whose pods
+carry the same name as `app.kubernetes.io/name`, as the application-service chart labels them. Each one
+is added to the guard's AuthorizationPolicy, its ingress NetworkPolicy, its `allowed_callers` and the
+evaluator's `participant_callers`. Each Participant brings its own client and token: the guard picks
+the store's tenant by the token's scope (`config.scope_tenants`), never by the caller. The list is
+refused with `tenant.enabled`, whose `tenant_members` names one Participant, and it must not name
+`participantServiceAccount` or name an account twice. `scripts/verify-second-participant` proves a
+second Participant on kind.
+
 ## Tenant mode (ZT-53)
 
 `tenant.enabled` makes the release a tenant's guard, installed into the tenant's namespace (one
