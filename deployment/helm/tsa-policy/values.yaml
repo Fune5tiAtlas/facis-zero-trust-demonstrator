@@ -51,7 +51,9 @@ gatekeeper:
   # ready: the replicas of gatekeeper-controller-manager (the Gatekeeper chart's default is 3).
   webhooks: 3
   pollSeconds: 10
-  # The constraint's spec: what a refusal does and which objects the policy decides.
+  # The constraint's spec: which objects the policy decides, and what a violation of it does. The
+  # block, which the loader writes while no verified policy is in force, always denies: with another
+  # action here the policy does what that action says, and the block still refuses.
   constraint:
     enforcementAction: deny
     match:
