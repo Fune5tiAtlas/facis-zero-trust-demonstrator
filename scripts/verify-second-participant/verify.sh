@@ -14,11 +14,14 @@
 #                 policy, the delegable scope report:read, the store's route report-read and its
 #                 secret key, the scope map's role report-reader, ztd-participant-b.yaml
 #   3 install     install-token-path install: the six releases
-#   4 prove       install-token-path prove: every case, among them S1-S5 (the second Participant
+#   4 prove       install-token-path prove: every case, among them S1-S7 (the second Participant
 #                 ready with its own token; its call answered with the full report where the first's
 #                 has the summary; the resource's record names the store's client of the route
 #                 report-read; the guard's allowed event names the second identity and its own client; a client the
-#                 connector never registered refused at the challenge, invalid_client)
+#                 connector never registered refused at the challenge, invalid_client; the first
+#                 Participant's client used from the second's identity: TOK-JKT-MISMATCH with another
+#                 key's proof, TOK-CALLER-MISMATCH with its own). The slice sets caller_binding and the
+#                 zone's guard requireCallerBinding (zone-extra.yaml), checked in group 2
 #   5 uninstall   install-token-path uninstall --yes: first with values whose second Participant
 #                 mounts another Secret, refused with nothing removed; then with the slice's values:
 #                 the second release and its client's objects are gone with the rest
@@ -111,6 +114,7 @@ s["scope_map"].append({"role": "report-reader", "scopes": ["report:read"]})
 s["routes"].append({"name": "report-read", "tenant": "report-read", "role": "report-reader", "scope": "report:read",
                     "client_name": "store-route-read", "client_secret_key": "client-secret-read"})
 s["second_participant"] = {"release": second, "client_name": "participant-b", "scope": "report:read"}
+s["caller_binding"] = True
 json.dump(s, open(f"{d}/slice.json", "w"), indent=1)
 co = load("ztd-connector")
 ns = next(c["namespace"] for c in co["callers"]["oauth"] if c["name"] == "ztd-participant")
@@ -130,7 +134,11 @@ pb["secretMounts"] = [{"name": "client", "secretName": f"{second}-client", "moun
 dump(second, pb)
 PY
 cp "$work/kind-slice/"*.yaml "$work/kind-slice/slice.json" "$out/values/"
-pass "2 the kind values name the second Participant $second (role report-reader, scope report:read) beside ztd-participant (role viewer, scope report:summary), with the store's route of each scope (values/)"
+pass "2 the kind values name the second Participant $second (role report-reader, scope report:read) beside ztd-participant (role viewer, scope report:summary), with the store's route of each scope, and bind each Participant's client to its workload (slice.json caller_binding; values/)"
+# The guard the zone runs requires the binding (zone-extra.yaml): read from its configuration.
+got=$(k -n "$ns" get configmap ztd-guard-config -o go-template='{{index .data "config.json"}}' 2>/dev/null | jq -r '.require_caller_binding // false' 2>/dev/null) || got=""
+[ "$got" = true ] && pass "2 the zone's guard requires the caller binding: require_caller_binding is true in ConfigMap $ns/ztd-guard-config" \
+  || fail "2 the zone's guard does not require the caller binding: require_caller_binding is '${got:-not read}' in ConfigMap $ns/ztd-guard-config"
 
 # ---------------------------------------------------------------- 3 install
 step "3 install"
@@ -143,9 +151,9 @@ else fail "3 install: $(tail -3 "$out/install.log" | tr '\n' ' ')"; exit 1; fi
 # ---------------------------------------------------------------- 4 prove
 step "4 prove"
 if scripts/install-token-path/install.sh prove --values "$work/kind-slice" --out "$out/prove" > "$out/prove.log" 2>&1; then
-  got=$(grep -cE '^PASS  S[1-5] ' "$out/prove/verdict.txt" || true)
-  [ "$got" = 5 ] && pass "4 prove: $(head -1 "$out/prove/verdict.txt"); the second Participant's cases S1-S5 among them" \
-    || fail "4 prove passes, but $got of the five cases S1-S5 are in its verdict"
+  got=$(grep -cE '^PASS  S[1-7] ' "$out/prove/verdict.txt" || true)
+  [ "$got" = 7 ] && pass "4 prove: $(head -1 "$out/prove/verdict.txt"); the second Participant's cases S1-S7 among them" \
+    || fail "4 prove passes, but $got of the seven cases S1-S7 are in its verdict"
 else fail "4 prove: $(head -1 "$out/prove/verdict.txt" 2>/dev/null); $(grep -E '^FAIL ' "$out/prove/verdict.txt" 2>/dev/null | cut -c1-300 | tr '\n' ' ')"; fi
 
 # ---------------------------------------------------------------- 5 uninstall

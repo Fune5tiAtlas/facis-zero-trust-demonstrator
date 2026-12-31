@@ -192,14 +192,32 @@ refused with `tenant.enabled`, whose `tenant_members` names one Participant, and
 `participantServiceAccount` or name an account twice. `scripts/verify-second-participant` proves a
 second Participant on kind.
 
-The guard does not bind a caller's identity to the client of its token: it checks the caller, the
-token and the token's DPoP proof, then routes by scope. One Participant using another's token is
-refused because the token is DPoP-bound (`cnf.jkt`). Each Participant generates its DPoP key in memory
-at startup (`services/participant`), and the key is never stored in a Secret, so another caller has no
-key to make the proof with, and the guard refuses with `TOK-JKT-MISMATCH`. This rests on two
-assumptions: the key stays in the Participant's process, and each Participant's pod mounts only its own
-client Secret. The second is what keeps the Participants apart: a pod holding another Participant's
-client Secret could make its own key and obtain a token of that client, which the DPoP check accepts.
+One Participant using another's token is refused by the proof check and, when its client was
+registered with a `spiffe_id`, by the caller binding as well:
+
+- The token is DPoP-bound (`cnf.jkt`). Each Participant generates its DPoP key in memory at startup
+  (`services/participant`) and never stores it in a Secret, so another caller has no key to make the
+  proof with, and the guard refuses with `TOK-JKT-MISMATCH`.
+- The token names its client's workload. A client registered with `spiffe_id` (`connector register
+  --spiffe-id`, [connector](../../../docs/connector.md)) gets tokens carrying that SPIFFE ID, and the
+  guard compares it, as a whole ID, with the mesh caller after the proof check. Another caller is
+  refused `403 TOK-CALLER-MISMATCH`, the decision event's detail naming the token's ID when it fits the
+  event's 512-byte detail. This holds also for a pod that holds another Participant's client Secret,
+  makes its own key and obtains a token of that client: the DPoP check accepts that token, the binding
+  does not.
+
+A token of a client registered without `spiffe_id` carries no ID, and the guard accepts it unless
+`requireCallerBinding` is on (off by default), when it refuses it `TOK-CALLER-MISMATCH` too. Until it
+is on, the binding is advisory: it holds only for the clients that declare one, and the Participants
+stay apart by the assumption that each pod mounts only its own client Secret. The plan is to turn it on
+wherever a second Participant runs, not only in the kind proof. The chart renders the guard's
+`require_caller_binding` only when the value is on, since a guard binary older than the check refuses
+the key at startup: turn it on with a guard image that has the check, after every Participant's client
+is registered with its `spiffe_id`. `scripts/install-token-path` registers both Participants with it
+when `slice.json` sets `caller_binding`; a client keeps the binding it was registered with, so a slice
+installed without it needs new registrations. `scripts/verify-second-participant` proves on kind, with
+both on, that a bound token is refused from another Participant; no case there sends a token of an
+unbound client.
 
 ## Tenant mode (ZT-53)
 

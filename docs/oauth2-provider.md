@@ -73,7 +73,8 @@ interfaces and the `Challenge` and `VerifiedOutcome` types; `ErrConsumed`;
 codes. With the review of that grant, before it was merged: `TokenRecord.GrantType` (field 10);
 `RegistrationConfig.DelegableScopes` (field 3); `ChallengeStore.LockChallenge`; and
 `ChallengeStore.ConsumeChallenge` and `OutcomeStore.ConsumeOutcome` take the instant they act at,
-so the provider's one clock decides every validity question.
+so the provider's one clock decides every validity question. For the caller binding:
+`SPIFFEIDMember`, the name of the client metadata member and of the token claim.
 
 ```bash
 OAUTH2PROVIDER_API_UPDATE=1 go test -run TestContractAPIIsFrozen ./services/connector/internal/oauth2provider
@@ -104,6 +105,17 @@ those the deployment offers. Violations are refused with `invalid_client_metadat
 
 A client that registers with `dpop_bound_access_tokens: true` can afterwards only obtain tokens by
 presenting a DPoP proof.
+
+A registrar may bind a client to the mesh identity it is for, with the optional member `spiffe_id`
+(`oauth2provider.SPIFFEIDMember`): the SPIFFE ID of the workload, for example
+`spiffe://td/ns/ztd-data/sa/ztd-participant`. The registrar declares it because the connector does not
+see the workload at registration; the registrar already decides the client's scopes. The connector
+checks its form (the SPIFFE ID specification, section 2: `spiffe://`, a trust domain, a path, at most
+2048 bytes), not who it names. It is stored with the client's metadata, and the registration fails
+when the stored client does not carry it as sent. Nothing changes it afterwards: the connector routes
+no client configuration endpoint. The library keeps a member it does not know in its `Extra` maps
+and its default registration strategy copies them both ways, so the member is stored and read back
+without a schema change; the registration gate admits no other unknown member.
 
 The generated client secret is returned once, in the registration response. Only its bcrypt hash is
 stored.
@@ -162,6 +174,7 @@ Header: `typ` `at+jwt`, `alg` `ES256`, `kid` the signer's `KeyID()`. Nothing els
 | `jti` | A random id per token |
 | `iat`, `nbf`, `exp` | Integer seconds. The lifetime defaults to five minutes with a signer |
 | `cnf.jkt` | The thumbprint of the key of the DPoP proof validated at the token endpoint |
+| `spiffe_id` | Only for a client registered with `spiffe_id`: that value, from the client, never from the request. The guard refuses the token from any other caller |
 
 `scope` is a string, as RFC 9068 section 2.2.3 defines it and as the resource-side verifier reads
 it. The library's default is a JSON list under the same name, which the verifier refuses; the adapter

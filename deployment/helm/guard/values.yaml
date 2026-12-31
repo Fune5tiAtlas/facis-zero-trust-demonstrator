@@ -48,6 +48,13 @@ svidFreshness:
   enabled: false
   guardDigest: ""
   ownCertsURL: http://127.0.0.1:15000/certs
+# The caller binding: a token whose client the Connector bound to a workload (its spiffe_id) is used
+# only by that workload, and the guard refuses it 403 TOK-CALLER-MISMATCH from any other mesh caller.
+# With requireCallerBinding the guard also refuses a token whose client is bound to none. Off by
+# default, so a client registered without spiffe_id is still accepted: until it is on, the binding
+# holds only for the clients that declare one. Rendered as config require_caller_binding only when
+# on, since a guard binary older than the check refuses the key at startup.
+requireCallerBinding: false
 # Tenant mode (ZT-53): the release is a tenant's guard, installed in the tenant's namespace. Its
 # route belongs to that namespace (config target_tenant, from where it is installed, never from a
 # request) and its policy evaluator admits only that namespace's Participant as a member

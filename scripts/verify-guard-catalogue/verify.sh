@@ -70,6 +70,9 @@ istio_sha256=043cd2de1613a7e17a9bc8337b9b382c7901ed8d4d83dc88325b816bedd8f17f
 ns=ztd-m3
 td=cluster.local
 guard_id=spiffe://$td/ns/$ns/sa/ztd-guard
+participant_id=spiffe://$td/ns/$ns/sa/ztd-participant
+# A workload of the namespace that is not the Participant: a client bound to it is not the Participant's.
+elsewhere_id=spiffe://$td/ns/$ns/sa/ztd-elsewhere
 issuer=https://connector.verify.invalid
 inbound=https://guard.facis.invalid
 upstream=https://resource.facis.invalid
@@ -486,7 +489,8 @@ spec: {selector: {app.kubernetes.io/name: ztd-connector}, ports: [{name: http, p
 EOF
 if kubectl -n "$ns" rollout status deploy/ztd-connector --timeout=180s >/dev/null 2>&1; then pass "the connector is ready"; else fail "connector: $(kubectl -n "$ns" logs deploy/ztd-connector -c connector --tail=5 2>&1 | tr '\n' ';')"; fi
 
-# The registrar's DPoP-bound registration token, then one client per role (register NAME SCOPE AUD).
+# The registrar's DPoP-bound registration token, then one client per role (register NAME SCOPE AUD
+# [SPIFFE ID the client is bound to]).
 ec_key "$work/registrar.pem"
 code=$(dpop_call "$work/registrar.pem" POST "$token_url" "" "$work/registrar.http" -u "registrar:$registrar_secret" \
   --data-urlencode grant_type=client_credentials --data-urlencode scope=connector:client_registration \
@@ -497,17 +501,19 @@ register() {
   local code
   code=$(dpop_call "$work/registrar.pem" POST "$register_url" "$(ath_of "$registration_token")" "$work/register-$1.http" \
     -H "Authorization: DPoP $registration_token" -H 'Content-Type: application/json' --data-binary \
-    "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
-      token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}')")
+    "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" --arg w "${4:-}" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
+      token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}
+      + if $w == "" then {} else {spiffe_id: $w} end')")
   [ "$code" = 201 ] || { fail "registration $1: $code"; exit 1; }
   body_of "$work/register-$1.http" | jq -r '.client_id + " " + .client_secret'
 }
 read -r route_id route_secret < <(register store-route report:summary "$upstream")
-read -r viewer_id viewer_secret < <(register viewer report:summary "$inbound")
+read -r viewer_id viewer_secret < <(register viewer report:summary "$inbound" "$participant_id")
 read -r blocked_id blocked_secret < <(register blocked report:summary "$inbound")
 read -r unrelated_id unrelated_secret < <(register unrelated other:read "$inbound")
 read -r full_id full_secret < <(register full report:full "$inbound")
-pass "five clients registered: the store's route (upstream audience) and four participants (inbound audience)"
+read -r elsewhere_client elsewhere_secret < <(register elsewhere report:summary "$inbound" "$elsewhere_id")
+pass "six clients registered: the store's route (upstream audience) and five participants (inbound audience), the viewer bound to the Participant's workload and one to another"
 
 store_token=$(bao token create -policy=root -ttl=2h -format=json </dev/null | jq -r .auth.client_token)
 kubectl -n "$ns" create secret generic ztd-token-store-credentials --from-literal=openbao-token="$store_token" \
@@ -626,7 +632,7 @@ login() {
   [ "$code" = 200 ] || { echo "grant $code $(body_of "$work/grant.http" | head -c 200)" >&2; return 1; }
   body_of "$work/grant.http" | jq -r .access_token
 }
-for who in viewer blocked unrelated full other; do ec_key "$work/$who.pem"; done
+for who in viewer blocked unrelated full elsewhere other; do ec_key "$work/$who.pem"; done
 viewer_token=$(login "$viewer_id" "$viewer_secret" viewer "$work/viewer.pem")
 blocked_token=$(login "$blocked_id" "$blocked_secret" viewer "$work/blocked.pem")
 unrelated_token=$(login "$unrelated_id" "$unrelated_secret" unrelated "$work/unrelated.pem")
@@ -889,7 +895,9 @@ guarded participant insufficient-scope "$unrelated_token" "$work/unrelated.pem" 
 guarded participant policy-only-denial "$blocked_token" "$work/blocked.pem" >/dev/null; expect policy-only-denial 403 POL-RULE-DENY m3-client-blocked yes
 guarded participant presentation-required "$full_token" "$work/full.pem" >/dev/null; expect presentation-required 401 POL-PRESENTATION-REQUIRED m3-presentation-required yes
 if [ "$(body_of "$out/presentation-required.http" | jq -r '.oid4vp_link // empty')" = "$oid4vp" ]; then pass "presentation-required: the body carries the OID4VP link from the deployed evaluator"; else fail "presentation-required: no OID4VP link"; fi
-# The same proof twice: the second use is a replay.
+# The same proof twice: the second use is a replay. A fresh token first: the viewer's may be past its
+# lifespan by now, and an expired token is refused TOK-EXPIRED before the replay check.
+wait_until 60 fresh_token || true
 proof=$(dpop_proof "$work/viewer.pem" POST "$published/demo" "$(ath_of "$viewer_token")" "")
 for n in replay-first replayed-proof; do
   ccurl participant "$out/$n.http" -X POST -H "Authorization: DPoP $viewer_token" -H "DPoP: $proof" -H 'Content-Type: application/json' \
@@ -907,6 +915,12 @@ else
   fail "wrong mesh caller: $code"
 fi
 printf 'wrong-mesh-caller\t%s\tRBAC\t-\t-\t-\t-\t403 RBAC\t%s\n' "$code" "$([ "$code" = 403 ] && echo yes || echo no)" >> "$out/catalogue.tsv"
+# A valid token with the caller's own proof key, of a client bound to another workload. Its login
+# here, after the cases above, keeps their tokens' timing as it was.
+elsewhere_token=$(login "$elsewhere_client" "$elsewhere_secret" viewer "$work/elsewhere.pem")
+guarded participant another-workloads-client "$elsewhere_token" "$work/elsewhere.pem" >/dev/null; expect another-workloads-client 403 TOK-CALLER-MISMATCH "" no
+detail=$(jq -r '.payload.detail // empty' <<<"$(event_of guard "$(header_of "$out/another-workloads-client.http" x-request-id)")")
+if [ "$detail" = "caller_mismatch token_spiffe_id=$elsewhere_id" ]; then pass "another-workloads-client: the guard's event names the workload the token is bound to"; else fail "another-workloads-client: detail ${detail:-none}"; fi
 
 step "Fail-secure: each dependency of the guard away in turn"
 # The request goes out as soon as the dependency's pods are gone: once the guard reports it down, the

@@ -58,7 +58,8 @@ flags of register:
   --scope LIST                       space- or comma-separated scopes of the client
   --audience LIST                    comma-separated absolute http(s) URLs the client may name
   --grant-types LIST                 comma-separated grant types (default client_credentials)
-  --metadata-file PATH               send this JSON object as the client metadata instead of the four flags above
+  --spiffe-id ID                     the SPIFFE ID of the workload the client is for: its tokens carry it
+  --metadata-file PATH               send this JSON object as the client metadata instead of the five flags above
   --delegable-scopes LIST            scopes the connector lets the registrar delegate, left out of its token
                                      ($CONNECTOR_REGISTRAR_DELEGABLE_SCOPES)
   --out PATH                         the credentials file to write, {"client_id","client_secret"}; refused when it exists
