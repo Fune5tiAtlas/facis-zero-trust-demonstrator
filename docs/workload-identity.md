@@ -294,8 +294,9 @@ The `istiod` release configures the mesh for SPIRE:
   admission policy `proxy-takes-spire-socket`: in every namespace with the plane label, a pod may
   not carry `inject.istio.io/templates`, and every mesh proxy of a pod must mount the
   `csi.spiffe.io` volume at `/var/run/secrets/workload-spiffe-uds`. A mesh proxy is any container,
-  init container or ephemeral container named `istio-proxy`, running the `proxyv2` image (any
-  registry or tag), or naming `pilot-agent` in its command or arguments; the injector's
+  init container or ephemeral container named `istio-proxy`, running a proxy image (`proxyv2`, or an
+  image the zone file names in `mesh.namespaceProxyImages`; recognised by its name, at any registry,
+  tag or digest), or naming `pilot-agent` in its command or arguments; the injector's
   `istio-validation` init container, which only checks the traffic redirection, is exempt. Pod
   creation, pod updates and ephemeral containers are all checked.
 - **What the policy does not cover, and why it holds anyway.** Outside the plane namespaces the
@@ -379,7 +380,7 @@ already removes the plane label the policy is bound on, so the scope adds no new
 clause of the rule applies in those namespaces too.
 
 A fourth rule of the same policy, the proxy rule, holds every mesh proxy to the injector's own. A
-proxy of another image, or a second `proxyv2` container with its own `--templateFile`,
+proxy of another image, or a second proxy container with its own `--templateFile`,
 `PROXY_CONFIG` or bootstrap, that mounts the SPIRE socket would pass the socket rule and could
 accept plaintext on the inbound capture port; and `proxy.istio.io/overrides` does not catch every
 path, since a pod that arrives with `sidecar.istio.io/status` already set has its own `istio-proxy`
@@ -408,6 +409,9 @@ liveness probe, and startup and readiness probes only as `httpGet /healthz/ready
 `securityContext` UID and GID 1337, non-root, without privilege escalation, read-only, every
 capability dropped and none added. A pod annotated `sidecar.istio.io/capNetBindService: "true"`, for
 which the injector runs the proxy as root, is refused by this rule.
+
+The policy recognises an image by its name. A copy of a proxy image under another name that mounts the
+SPIRE socket is therefore not seen as a proxy, and the proxy rule does not check its configuration.
 
 The policy also runs on every pod update, and on every update of `pods/status`, which can change a
 pod's annotations and labels too (the agent rereads its annotations from the downward-API file

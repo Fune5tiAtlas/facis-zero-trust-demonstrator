@@ -1169,6 +1169,16 @@ jobs:
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":4317}]}},{\"name\":\"d\",\"from\":{\"plane\":\"data\"},\"to\":{\"plane\":\"management\",\"podSelector\":{\"tier\":\"x\"}}}]" "overlaps"
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":\"otlp\"}]}}]" "not a number"
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":4317,\"endPort\":4320}]}}]" "port range"
+          # A container that runs an image the zone names for its proxies is a mesh proxy to the admission
+          # policy, like proxyv2: each of the policy's three container lists must match every declared
+          # name, with a dot in a name escaped.
+          digest="sha256:$(printf '1%.0s' {1..64})"
+          helm template zone-policy deployment/helm/zone-policy -n istio-system -f deployment/helm/zone-policy/ci/values.yaml \
+            --set-string "proxySocketPolicy.namespaceProxyImages.ztd-data=ghcr.io/example/proxy-runtime@$digest" \
+            --set-string "proxySocketPolicy.namespaceProxyImages.ztd-mgmt=ghcr.io/example/my.proxy:v1@$digest" \
+            >"$RUNNER_TEMP/proxy-images.yaml"
+          got=$(grep -cF "c.image.matches('(^|/)(my\\\\.proxy|proxy-runtime|proxyv2)([:@]|\$)')" "$RUNNER_TEMP/proxy-images.yaml" || true)
+          [ "$got" = 3 ] || { echo "zone-policy matches the declared proxy images in $got of 3 container lists" >&2; exit 1; }
           # zone-policy pins the injected proxy's image and status port; a copy of the tree whose
           # zone-policy image or status port differs from istiod's must be refused before anything
           # renders, and the refusal must name the value that differs.
