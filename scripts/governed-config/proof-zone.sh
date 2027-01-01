@@ -7,14 +7,16 @@
 # under, and the egress decision.
 #
 #   ATLS_DIR=<kept verify-atls-gateway run> KUBECONFIG=$ATLS_DIR/kubeconfig-a CONSUMERS=trust-zone \
-#   CONFIG_BASE=<config branch> GITHUB_TOKEN=<fork writer> scripts/governed-config/proof-zone.sh --out DIR
+#   CONFIG_BASE=<config branch> GITHUB_TOKEN=<fork writer> APPROVERS=<logins> scripts/governed-config/proof-zone.sh --out DIR
 #
 # Approvals are not given by this script: it prints each PR URL and waits up to APPROVAL_WAIT
-# seconds (default 3600) for an approval by someone other than the author and not in
-# EXCLUDED_REVIEWERS; otherwise it stops before merge (exit 3). Exit status: failed checks.
+# seconds (default 3600) for an approval by someone in APPROVERS, other than the author and not
+# in EXCLUDED_REVIEWERS; otherwise it stops before merge (exit 3). Exit status: failed checks.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ "${1:-}" = --out ] || { echo "usage: proof-zone.sh --out DIR" >&2; exit 64; }
+case $2 in /*) ;; *) echo "refused: --out needs an absolute path" >&2; exit 64 ;; esac
+: "${APPROVERS:?name the logins whose approval counts}"
 out=$2; mkdir -p "$out"; chmod 700 "$out"
 repo=Fune5tiAtlas/facis-zero-trust-demonstrator
 export JOURNAL="$out/governed.json" OBSERVATIONS="$out/observations.jsonl"

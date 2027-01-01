@@ -26,9 +26,16 @@ function observedZone(o) {
     o.probe_ran === true && o.decision !== null && (o.decision.decision === 'established') === (o.http === '200');
   return one && ['zone-a', 'zone-b'].includes(p) ? p : null;
 }
-// With the zone consumer, every kubectl call (receipts too) is bound to zone A's kept kind cluster.
-const ZONE_A = process.env.ATLS_DIR ? ['--kubeconfig', path.join(process.env.ATLS_DIR, 'kubeconfig-a'), '--context', 'kind-ztd-atls-a'] : [];
-const kubectl = (...args) => execFileSync('kubectl', [...ZONE_A, ...args], {encoding:'utf8', timeout:8000, stdio:['pipe', 'pipe', 'pipe']});
+// Every kubectl and helm call (receipts too) is bound to one kind cluster: zone A's kept one with the
+// zone consumer, else the current context, refused unless kind made it.
+const ZONE_A = process.env.ATLS_DIR ? ['--kubeconfig', path.join(process.env.ATLS_DIR, 'kubeconfig-a')] : [];
+const run = (tool, args, timeout) => execFileSync(tool, [...ZONE_A, ...args], {encoding:'utf8', timeout, stdio:['pipe', 'pipe', 'pipe']});
+function context() {
+  const name = ZONE_A.length ? 'kind-ztd-atls-a' : run('kubectl', ['config', 'current-context'], 8000).trim();
+  if (!name.startsWith('kind-')) throw Error('CFG-NOT-A-KIND-CLUSTER');
+  return name;
+}
+const kubectl = (...args) => run('kubectl', ['--context', context(), ...args], 8000);
 
 // The request the guard sends for an entitled summary call (verify-tsa-policy's probe).
 const PROBE = {correlation_id:'zt45-readback', source:{spiffe_id:'spiffe://zone-b.trust.invalid/ns/ztd-guard/sa/ztd-participant'},
@@ -107,11 +114,20 @@ module.exports = {
   supports(kind, target) {
     return module.exports.consumers.includes(kind) && (kind === 'trust-zone' || (kind === 'policy-ref' && target === 'guard-b'));
   },
-  apply(kind, target, value) {
+  // Returns only once the setting is in effect: the caller then writes the receipt. The policy sidecar
+  // verifies a bundle after the upgrade and can refuse it, and the previous policy then keeps serving.
+  async apply(kind, target, value) {
     if (kind === 'policy-ref' && target === 'guard-b') {
-      execFileSync('helm', ['upgrade', 'tsa', env('TSA_CHART', 'deployment/helm/tsa-policy'), '-n', TSA_NS, '--reuse-values',
-        '--set', `bundle.ref=${value.bundle}`, '--set', `bundle.revision=${value.revision}`], {stdio:'pipe', timeout:60000});
-      return;
+      run('helm', ['--kube-context', context(), 'upgrade', 'tsa', env('TSA_CHART', 'deployment/helm/tsa-policy'), '-n', TSA_NS, '--reuse-values',
+        '--set', `bundle.ref=${value.bundle}`, '--set', `bundle.revision=${value.revision}`], 60000);
+      const deadline = Date.now() + Number(env('ACTIVATION_WAIT', '180')) * 1000;
+      for (;;) {
+        // The pods are replaced meanwhile: a read that fails is asked again until the deadline.
+        const seen = await module.exports.observe(kind, target).catch(() => undefined);
+        if (seen?.payload.bundle === value.bundle && seen.payload.revision === value.revision) return;
+        if (Date.now() >= deadline) throw Error('CFG-NOT-ACTIVATED');
+        await new Promise(done => setTimeout(done, 3000));
+      }
     }
     if (kind === 'trust-zone' && ['zone-a', 'zone-b'].includes(value.zone)) { zone('apply', value.zone); return; }
     throw Error('CFG-NO-CONSUMER');

@@ -140,7 +140,7 @@ be supplied by the approved integration. No live publisher is bundled.
 ### Local publisher on the team fork
 
 `flows/demonstrator/governed-publisher.cjs` implements the four methods for a
-local demonstrator. Its only write is a pull request on the allow-listed fork
+local demonstrator. It writes only a head branch with one commit and its pull request, on the allow-listed fork
 `Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
 base a `config/` branch (`config/zt45-local` for the local proof). The head
 branch name makes a retry after a lost acknowledgement find the same PR.
@@ -156,16 +156,20 @@ a TRAIN entry, so its file carries no entry identity; one given must be
 complete (`framework` and `uuid`). Validation also requires the declared
 value to be what the consumer is running. The adapter never merges.
 `scripts/governed-config/reconcile.mjs`, run with deployment authority,
-merges an open PR only after an approval by someone other than its author on
+merges an open PR only after an approval by a login in `APPROVERS` (required), other than its author, on
 its head commit, with no change request outstanding, and only when the head is
 one commit on the current config branch head. The merge fast-forwards the
 config branch to that head without force, so GitHub refuses it if the branch
 moved after the check; the PR is then closed. The reconciler deploys the config
-branch head when it is such a merged PR's head without a receipt, and then
+branch head when it is such a merged PR's head without a receipt, waits until
+the running policy is the declared one (or both gateway roles have rolled out), and then
 writes the receipt `{change_id,revision}` to the `ztd-config-receipts`
 ConfigMap. An older merge without a receipt is superseded and never applied.
-Approvals count only from a human account other than the author and outside
-`EXCLUDED_REVIEWERS`; change requests from anyone still block. `status` reports
+Approvals count only from an account of type User named in `APPROVERS`, other than the author and outside
+`EXCLUDED_REVIEWERS`; change requests from anyone still block. GitHub offers no atomic step from
+the review check to the merge: a review changed in between does not stop the merge, but the
+decision is read again before the deployment. Run one reconciler at a time, and let only it write
+the config branch. `status` reports
 `published` only for that receipt and the merged head, and only when every
 review decision counted was given before the merge. `readBack` asks the
 running consumer: for the policy, the guard's decision and the TSA sidecar's
