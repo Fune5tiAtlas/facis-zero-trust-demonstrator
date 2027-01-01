@@ -9,6 +9,8 @@
 {{- if not (regexMatch "^https?://[^/?#@]+/?$" .Values.config.published_base_url) -}}{{ fail "published_base_url must be an HTTP(S) authority without credentials, path, query or fragment" }}{{- end -}}
 {{- if hasKey .Values.config "svid_freshness" -}}{{ fail "config.svid_freshness is set by svidFreshness, which pairs it with the guard image" }}{{- end -}}
 {{- if and .Values.svidFreshness.enabled (ne .Values.svidFreshness.guardDigest .Values.images.guard.digest) -}}{{ fail "svidFreshness.enabled needs svidFreshness.guardDigest equal to images.guard.digest: an older guard binary refuses svid_freshness at startup" }}{{- end -}}
+{{- if hasKey .Values.config "require_caller_binding" -}}{{ fail "config.require_caller_binding is set from requireCallerBinding; do not set it directly" }}{{- end -}}
+{{- if not (kindIs "bool" .Values.requireCallerBinding) -}}{{ fail "requireCallerBinding must be true or false" }}{{- end -}}
 {{- if hasKey .Values.config "audience" -}}{{ fail "config.audience is obsolete; configure separate inbound_audience and upstream_audience" }}{{- end -}}
 {{- if or (eq .Values.config.inbound_audience .Values.config.upstream_audience) (regexMatch "[[:space:]]" (printf "%s%s" .Values.config.inbound_audience .Values.config.upstream_audience)) -}}{{ fail "guard audiences must be distinct nonempty identifiers without whitespace" }}{{- end -}}
 {{- if or (not .Values.trustDomain) (not .Values.participantServiceAccount) (not .Values.resourceName) (not .Values.policyRevision) -}}{{ fail "guard identity, resource and policy revision are required" }}{{- end -}}

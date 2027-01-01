@@ -27,6 +27,7 @@ rename the cluster, the registry container and its host port; the script keeps i
 | presentation required | 401 `POL-PRESENTATION-REQUIRED`, the OID4VP link in the body | guard and policy |
 | replayed proof | 401 `TOK-REPLAY` | guard |
 | wrong mesh caller | 403 `RBAC: access denied` from the guard's sidecar | none: refused before the hook |
+| token of a client bound to another workload (`spiffe_id`), with the caller's own proof key | 403 `TOK-CALLER-MISMATCH` | guard, detail `caller_mismatch token_spiffe_id=<that workload>` |
 | policy engine down | 503 `POL-PDP-UNAVAILABLE` | guard |
 | token store down | 503 `TOK-STORE-UNAVAILABLE` | guard |
 | connector's key set down, guard holding no keys | 503 `TOK-KEYSET-UNAVAILABLE` | guard |
