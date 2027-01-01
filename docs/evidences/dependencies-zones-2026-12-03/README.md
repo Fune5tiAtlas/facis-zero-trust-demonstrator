@@ -19,6 +19,9 @@ Keycloak issuer, no signing key, another TSPA DID, a credential issued by anothe
 list, an unverified DID or credential at the TCR, a pointer not resolved) and a set without a TCR
 resolve.
 
+*Note, 2027-01-01:* the command above is the one of this run, which took the realm issuer from the
+Keycloak chart's default. The script now takes it from `FACIS_OIDC_ISSUER`, and refuses to start without it.
+
 ## What was asked, from where
 
 | Dependency | Endpoint (where it is configured) | Probe | Zone A | Zone B |
