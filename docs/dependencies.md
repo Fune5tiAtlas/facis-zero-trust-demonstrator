@@ -265,8 +265,8 @@ from the OpenAPI Initiative), vendored in `docs/contracts/tooling/oas-3.1/` and 
 
 ## Supply-chain, policy and test tooling
 
-Used by CI and the release workflow; never shipped inside a demonstrator image. Everything is pinned in
-`scripts/tools/pins.env`, except PyYAML, pinned in `scripts/tools/requirements-ci.txt`:
+Used by CI and the release workflow; never shipped inside a demonstrator image. The tools below are
+pinned in `scripts/tools/pins.env`, except the OpenBao chart and PyYAML, whose rows say how each is pinned:
 
 - the executables (cosign, Syft, Grype, gator, ORAS) and the Gatekeeper chart archive by SHA-256 — installed
   by `scripts/tools/install.sh`, which refuses a download whose checksum does not match;
@@ -292,7 +292,7 @@ The JavaScript packages above are pinned by exact version with integrity hashes 
 | Traefik (Helm chart `traefik`) | chart 42.4.1, Traefik v3.7.19 (test rig) | MIT | the ingress controller of the TLS 1.3 proof on kind (`scripts/verify-tls13`); the IONOS cluster's own Traefik is not installed from this repository |
 | traefik/whoami | v1.11.0 (test rig) | Apache-2.0 | the application behind the ingress in that proof |
 | Prometheus | v3.15.0 (test service) | Apache-2.0 | evaluates the guard's alert rules against the real guard in the fail-closed proof, and runs `promtool` in the alert rule tests; the same pin as the demonstrator's Prometheus ([Observability](#observability)) |
-| PyYAML | 6.0.4 | MIT | YAML parsing in the CI steps that render a zone and test `scripts/install-zone/roll-proxies.sh`, installed only when the runner's Python lacks it, by exact version and wheel SHA-256 (`scripts/tools/requirements-ci.txt`) |
+| PyYAML | 6.0.4 or 6.0.3 where pinned | MIT | YAML parsing in CI steps, installed only when the runner's Python lacks it. Two steps, the one that renders the upstream releases of a zone and the one that tests `scripts/install-zone/roll-proxies.sh`, take 6.0.4 by exact version and wheel SHA-256 from `scripts/tools/requirements-ci.txt`; the observability proof on kind takes 6.0.3 the same way from `scripts/tools/pins.env`; the other steps of `ci.yml` that need it install it without a pin |
 
 The admission provider talks to OCI registries through a small first-party client built on the Go
 standard library rather than a general-purpose registry library, to keep its dependency set minimal.
@@ -369,12 +369,33 @@ On the zones, the others do not apply to what the charts install, or are not exp
 | [GHSA-g435-phf9-7g5m](https://github.com/istio/istio/security/advisories/GHSA-g435-phf9-7g5m) (CVE-2026-145371, 7.7) | needs ambient mode and a namespace enrolled in a waypoint; the charts render `ServiceEntry` resources, but the zones run sidecar mode (`cni.ambient.enabled: false`) and no waypoint |
 | [GHSA-2crx-44xc-8wq7](https://github.com/istio/istio/security/advisories/GHSA-2crx-44xc-8wq7) (CVE-2026-145367, 6.8) | ztunnel only; the advisory states that "Sidecars and waypoint proxies enforce these restrictions", and the zones run no ztunnel (the demonstrator cluster does, below) |
 | [GHSA-94hp-7c48-x2x3](https://github.com/istio/istio/security/advisories/GHSA-94hp-7c48-x2x3) (CVE-2026-145369, 6.4) | not exploitable as installed, given who may create a `Gateway`: it needs a managed Gateway API gateway for the attacker's `Gateway` to merge into; the charts install no `Gateway` of either kind, no RBAC rule in the repository names the Gateway API's or Istio's API groups (the rules on every API group grant only reads), and "Sidecars and ambient workloads are not affected" |
-| `CA_TRUSTED_NODE_ACCOUNTS` (a fix of the bulletin without an advisory) | concerns istiod's own CA, which issues no workload certificate on the zones (SPIRE does), and the values never set it; on the demonstrator cluster it issues every identity (below) |
+| `CA_TRUSTED_NODE_ACCOUNTS` (a fix of the bulletin without an advisory) | not exploitable as installed: the istiod chart sets `CA_TRUSTED_NODE_ACCOUNTS=istio-system/ztunnel` when the values leave it empty (`templates/deployment.yaml` of the release archive), so the rendered istiod carries it, and istiod's CA still answers certificate requests on 15012. Only a workload with the identity of the `ztunnel` ServiceAccount in `istio-system` can use the path. No chart installs that ServiceAccount (the zones run sidecar mode, `cni.ambient.enabled: false`), creating one needs write access to `istio-system`, which no RBAC rule in the repository grants, and a certificate of istiod's CA is not in the SPIRE bundle the sidecars trust (they take their trust bundle from the SPIRE agent over SDS). A `ztunnel` ServiceAccount in `istio-system`, for example from an ambient installation, reopens it; the demonstrator cluster runs ambient, where istiod's CA issues every identity (below) |
 
 These verdicts cover what the repository installs. A zone whose live state differs (a
 `RequestAuthentication`, a `Gateway`, an RBAC rule on Istio's API groups, istiod's environment) is
 read before its upgrade, and a difference changes the verdict here. The upgrade to 1.31.5 closes all
 seven either way.
+
+The previous floor, [ISTIO-SECURITY-2026-009](https://istio.io/latest/news/security/istio-security-2026-009/)
+of 6 November 2026, affects 1.31.0 to 1.31.3 and is fixed in 1.31.4; 1.31.5 stays outside it. One
+of its advisories applies:
+
+- [GHSA-635j-qv98-9275](https://github.com/istio/istio/security/advisories/GHSA-635j-qv98-9275)
+  (High, 7.7): any workload with a mesh identity can crash istiod with a crafted `istio.io/debug`
+  xDS request; the bulletin counts every installation as affected.
+
+The others of that bulletin do not apply to the zones:
+
+| Advisory | Why it does not apply |
+|---|---|
+| GHSA-cxwg-46mx-q8hf | needs a sidecar with TPROXY inbound interception; the advisory states that "Deployments using the default REDIRECT mode are not affected". The bulletin's wider wording (any sidecar interception with iptables or nftables) is narrowed by the advisory. No values file sets a mesh-wide interception mode, and in the plane namespaces `zone-policy`'s `proxy-takes-spire-socket` policy admits a pod only with `sidecar.istio.io/interceptionMode: REDIRECT` and `ISTIO_META_INTERCEPTION_MODE=REDIRECT` (`deployment/helm/zone-policy/README.md`) |
+| GHSA-7m6f-j3gp-2r53 | needs an AuthorizationPolicy `when` condition on `request.headers[:authority]` or `request.headers[host]`; no policy the charts install uses one |
+| GHSA-9gqj-583v-mpqp | needs `ipBlocks`, `notIpBlocks` or `source.ip` in a policy for an ambient waypoint or a sidecar receiving HBONE traffic; the charts use none of these fields and the zones carry no HBONE |
+| GHSA-rr2c-p22p-6r9r | ambient mode only (port-level PeerAuthentication); the zones run sidecar mode |
+| GHSA-8jw7-82jp-wr2c | ambient mode only (AuthorizationPolicy with an empty `to` or `from`); the zones run sidecar mode |
+| GHSA-77vw-rg85-wx5x | ztunnel only; the zones run no ztunnel |
+| GHSA-gf6w-6mxv-5fj4 | multicluster installations only; each zone is a single-cluster mesh |
+| JWKS background refresh (a fix of the bulletin without an advisory) | istiod's JWKS resolver, used for `RequestAuthentication` JWT rules; no chart in `deployment/` installs a `RequestAuthentication` |
 
 These verdicts are the zones'. On the demonstrator cluster's ambient path (Istio 1.31.4, ADR-0018)
 they do not carry over: it runs ztunnel (GHSA-2crx-44xc-8wq7), istiod's CA issues every workload
@@ -403,8 +424,11 @@ A later bulletin that raises the floor for an advisory that applies moves the pi
 digest of every image tag in the values files (`docker buildx imagetools inspect <image>:<tag>`
 prints the index digest), then reruns `scripts/verify-mesh-identity/verify.sh`, whose record goes
 to the run directory outside the repository. A zone that is already installed moves to a new
-Istio pin in place: the installer is rerun, then `scripts/install-zone/roll-proxies.sh` restarts the
-workloads whose proxies still run the previous image and fails while any proxy does
+Istio pin in place: the installer is rerun with the zone's file, the meshed workloads are
+restarted, and `scripts/install-zone/roll-proxies.sh`, which only reads the cluster, fails while any
+injected proxy differs from its expected image and while the zone file has a
+`mesh.namespaceProxyImages` entry, and prints the restarts it suggests for the operator to run. A
+zone whose injector carries a hand patch, zone B, is outside that procedure and is upgraded by hand
 (`scripts/install-zone/README.md`). The local proof runs on kind node v1.35.8 with Cilium
 1.20.2; the participant clusters run Kubernetes v1.34.7 with the provider's
 Cilium 1.19.6 in tunnel mode, and the same proof is re-run there with the keep opt-in after every

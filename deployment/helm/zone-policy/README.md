@@ -80,7 +80,7 @@ naming a path, a method, a host or an address:
   the pair says, as the umbrella's policies do under `mesh.mode: ambient`: no proxy is injected
   there and ztunnel enforces the rules on L4 only ([A zone without SPIRE](#a-zone-without-spire)).
 - **Caller identity over XFCC** (sidecar mode only: in ambient mode no sidecar runs and none is
-  rendered). `xfcc-sanitize-set`, an `EnvoyFilter` in the root namespace, sets
+  rendered, so the installer refuses the guard and the tenants, which read the header, on that path). `xfcc-sanitize-set`, an `EnvoyFilter` in the root namespace, sets
   `forward_client_cert_details: SANITIZE_SET` on every inbound sidecar: the destination replaces any
   `X-Forwarded-Client-Cert` a client sent with the one it builds from the certificate it verified,
   so the guard and the token store, which take their caller from it, see only the authenticated
@@ -102,10 +102,10 @@ naming a path, a method, a host or an address:
   `kubectl logs <pod> -c istio-proxy`. A workload outside the mesh (no proxy, or no
   SPIRE entry) presents no identity, so no line names it: the listener logs its closed connection
   with an empty `source`, the detail `filter_chain_not_found` and the caller's `address`. On the
-  ambient path the provider is defined in `deployment/helm/values/istiod-ambient.yaml` under the
-  same name and the `Telemetry` is rendered alike; ztunnel enforces the authorization there, and
-  whether its denials reach this provider has not been shown yet (a render does not show it; the
-  cluster proof will).
+  ambient path the provider is defined in `deployment/helm/values/istiod-ambient.yaml` under the same
+  name and the `Telemetry` is rendered alike; ztunnel enforces the authorization there, and whether
+  its denials reach this provider has not been shown yet (a render does not show it; the cluster
+  proof will).
 
 The pairs come from four places, rendered by one template here or by the release that owns them:
 
@@ -413,7 +413,8 @@ before.
   is a whole namespace, the render fails on a matrix whose policies would hold another lane to the
   wrong ports: a lane that names ports without a destination `podSelector`; lanes between the same
   namespaces and to the same destination of which only some name ports, or whose source
-  `podSelector`s differ; a lane that names ports whose destination selector overlaps another lane's
+  `podSelector`s and ports both differ (lanes to one destination with the same ports share one
+  policy, named after the first lane, and lose nothing); a lane that names ports whose destination selector overlaps another lane's
   between the same namespaces (two selectors are disjoint only when they share a label key with
   different values); and a port given by name or as a range (`endPort`). The installer fills `lanePorts` from the
   zone document on its ambient path only.

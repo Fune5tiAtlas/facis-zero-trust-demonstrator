@@ -122,7 +122,7 @@ signed package, add `POLICY_REPOSITORY=<registry host>/<path of the package>` an
 `PULLER_IMAGE=<policy-puller image>@sha256:<digest>`: the installer adds the puller that verifies
 each package's signature before Argo CD reads it by digest, with a lane to the registry only (by its
 name under `CILIUM=1`)
-([Policy from the registry](../deployment/argocd/README.md#policy-from-the-registry)). A zone on the
+([Policy from the registry](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/blob/main/deployment/argocd/README.md#policy-from-the-registry)). A zone on the
 package gets the two inputs again at every re-run: a re-run without them is refused before it
 changes anything, and `BACK_TO_GIT=1` is how a zone is sent back to Git.
 
