@@ -40,7 +40,7 @@ func newLive(t *testing.T) *live {
 	h.rev.tokenStore = up.URL
 	s := &server{ledger: h.led, logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now,
 		bearer: func() (string, error) { return testBearer, nil },
-		steps: steps{client: &http.Client{Transport: requestIDs{up.Client().Transport}}, participantURL: up.URL + "/participant",
+		steps: steps{client: backendClient(up.Client().Transport), participantURL: up.URL + "/participant",
 			rotationURL: up.URL + "/rotation", poll: time.Millisecond, sleep: sleepCtx, revocation: h.rev}}
 	h.srv = httptest.NewServer(s.routes())
 	t.Cleanup(h.srv.Close)
@@ -149,13 +149,21 @@ func TestRotateCredentialWithoutABackend(t *testing.T) {
 func TestEveryBackendCallCarriesTheRequestID(t *testing.T) {
 	h := newLive(t)
 	h.demo = report
-	for i, step := range []string{"read-report", "acquire-route"} {
-		id := "id-" + mustJSON(i)
-		if s, a := h.post(step, envelope(id, 1, ""), testBearer); s != 200 {
-			t.Fatalf("%s: %d %+v", step, s, a.Error)
+	h.rotate = func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+	h.rev.statusBase = h.rev.tokenStore // the recording server: the call counts here, not its answer
+	for i, c := range []struct{ step, value string }{
+		{"read-report", ""}, {"acquire-route", ""}, {"rotate-credential", ""}, {"read-status", ""}, {"publish-status", "1"},
+		{"retire-fixture-token", `"participant-reader"`}, {"reset-participant", ""},
+	} {
+		id, before := "id-"+mustJSON(i), len(h.ids)
+		h.post(c.step, envelope(id, 1, c.value), testBearer)
+		if len(h.ids) == before {
+			t.Errorf("%s called no backend", c.step)
 		}
-		if got := h.ids[len(h.ids)-1]; got != id+"/"+id {
-			t.Fatalf("%s carried %q, want %q twice", step, got, id)
+		for _, got := range h.ids[before:] {
+			if got != id+"/"+id {
+				t.Errorf("%s carried %q, want %q twice", c.step, got, id)
+			}
 		}
 	}
 }

@@ -91,6 +91,13 @@ type requestIDKey struct{}
 // whole path. X-Correlation-ID is the same value: a proxy may rewrite X-Request-Id for its tracing.
 type requestIDs struct{ next http.RoundTripper }
 
+// backendClient is the one client of every backend call.
+func backendClient(rt http.RoundTripper) *http.Client {
+	return &http.Client{Timeout: 30 * time.Second, Transport: requestIDs{rt}, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+}
+
 func (t requestIDs) RoundTrip(r *http.Request) (*http.Response, error) {
 	if id, ok := r.Context().Value(requestIDKey{}).(string); ok {
 		r = r.Clone(r.Context())

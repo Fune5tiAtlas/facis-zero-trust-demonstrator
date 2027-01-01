@@ -77,7 +77,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- if not .Values.mesh.enabled -}}
 {{- fail "rotation.enabled needs mesh.enabled: the endpoint knows its caller by its mesh identity" -}}
 {{- end -}}
-{{- if not (regexMatch "^spiffe://[A-Za-z0-9.-]+/ns/[a-z0-9-]+/sa/[a-z0-9-]+$" (.Values.rotation.caller | toString)) -}}
+{{- if not (regexMatch "^spiffe://[A-Za-z0-9.-]+/ns/[a-z0-9-]+/sa/[a-z0-9.-]+$" (.Values.rotation.caller | toString)) -}}
 {{- fail "rotation.caller must be the scenario-hook runner's SPIFFE service account identity" -}}
 {{- end -}}
 {{- end -}}

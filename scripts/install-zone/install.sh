@@ -1106,12 +1106,12 @@ elif chart == "seed-credential":
     sub("mesh")["trustDomain"] = td
     # The rotation endpoint exists for the scenario-hook runner, and only where the zone installs one.
     if fact(doc, "scenarioHooks.install"):
-        # The endpoint trusts its proxy for the caller's identity: only the planes are sure to inject one.
-        mgmt = fact(doc, "planes.management.namespace")
-        if fact(doc, "seedCredential.namespace") != mgmt:
-            sys.exit(f"install-zone: seedCredential.namespace must be {mgmt}: its rotation endpoint needs the management plane's proxy")
         runner = ((fact(doc, "scenarioHooks.values") or {}).get("serviceAccount") or {}).get("name") or "scenario-hooks"
         sub("rotation").update(enabled=True, caller=f"spiffe://{td}/ns/{fact(doc, 'scenarioHooks.namespace')}/sa/{runner}")
+    # The endpoint trusts its proxy for the caller's identity: only the planes are sure to inject one.
+    mgmt = fact(doc, "planes.management.namespace")
+    if (values.get("rotation") or {}).get("enabled") and fact(doc, "seedCredential.namespace") != mgmt:
+        sys.exit(f"install-zone: seedCredential.namespace must be {mgmt}: its rotation endpoint needs the management plane's proxy")
 else:
     r = sub("revocation")
     r.update(profile=demo["profile"], route=demo["route"], issuer=demo["issuer"], statusListURL=base,

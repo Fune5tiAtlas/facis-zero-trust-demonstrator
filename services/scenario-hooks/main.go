@@ -201,9 +201,7 @@ func serve(ctx context.Context, o options, logger *slog.Logger) error {
 	if err := db.migrate(ctx); err != nil {
 		return fmt.Errorf("database: %w", err)
 	}
-	backends := &http.Client{Timeout: 30 * time.Second, Transport: requestIDs{http.DefaultTransport}, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
+	backends := backendClient(http.DefaultTransport)
 	st := steps{
 		client: backends, participantURL: strings.TrimRight(o.participantURL, "/"),
 		resourceURL: strings.TrimRight(o.resourceURL, "/"), minStatusSeconds: o.statusListSeconds,

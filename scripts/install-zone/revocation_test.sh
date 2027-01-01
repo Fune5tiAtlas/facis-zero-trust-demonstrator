@@ -88,22 +88,25 @@ else
 fi
 
 # The rotation's caller is the runner's own account, and the endpoint stays in the management plane.
-for case in renamed elsewhere; do
+for case in renamed elsewhere by-hand; do
   python3 - "$work/on.yaml" "$work/$case.yaml" "$case" <<'PY'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
 if sys.argv[3] == "renamed":
-    d["scenarioHooks"]["values"]["serviceAccount"] = {"name": "another-runner"}
+    d["scenarioHooks"]["values"]["serviceAccount"] = {"name": "runner.v2"}
 else:
     d["seedCredential"]["namespace"] = "elsewhere"
+    if sys.argv[3] == "by-hand":  # no runner in the zone file, the endpoint asked for in the release's values
+        d["scenarioHooks"]["install"] = False
+        d["seedCredential"]["values"]["rotation"] = {"enabled": True, "caller": "spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
   rc=0
   ZONE_VALUES="$work/$case.yaml" RENDER_DIR="$work/$case" KUBE_CONTEXT=none "$root/scripts/install-zone/install.sh" render ztd-seed-credential >"$work/$case.log" 2>&1 || rc=$?
-  if [ "$case" = renamed ] && [ "$rc" = 0 ] && grep -q 'SEED_CREDENTIAL_CALLER, value: "spiffe://[^"]*/sa/another-runner"' "$work/renamed/ztd-seed-credential.yaml"; then
+  if [ "$case" = renamed ] && [ "$rc" = 0 ] && grep -q 'SEED_CREDENTIAL_CALLER, value: "spiffe://[^"]*/sa/runner[.]v2"' "$work/renamed/ztd-seed-credential.yaml"; then
     echo "ok    the rotation admits a renamed runner's account"
-  elif [ "$case" = elsewhere ] && [ "$rc" != 0 ] && grep -q "seedCredential.namespace must be" "$work/elsewhere.log"; then
-    echo "ok    the rotation endpoint outside the management plane is refused"
+  elif [ "$case" != renamed ] && [ "$rc" != 0 ] && grep -q "seedCredential.namespace must be" "$work/$case.log"; then
+    echo "ok    the rotation endpoint outside the management plane is refused ($case)"
   else
     echo "FAIL  the rotation's caller, $case: exit $rc, $(tail -2 "$work/$case.log")"; failures=$((failures + 1))
   fi
