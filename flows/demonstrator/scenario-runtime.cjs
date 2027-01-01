@@ -40,8 +40,8 @@ function look(source, row, from, good, bad) {
 }
 const lookChannel = (source,rows,from) => look(source,rows[4],from,'attested',e => e.payload.state==='refused');
 const lookDecision = (source,rows,from) => look(source,rows[5],from,'allowed',
-  // A denial that names no caller may be this run's.
-  e => e.payload.state==='denied' && (!e.payload.caller_spiffe_id || rows[5].expects(e.payload)));
+  // A denial before the caller is known (the guard writes not_evaluated) may be this run's.
+  e => e.payload.state==='denied' && (!e.payload.caller_spiffe_id?.startsWith('spiffe://') || rows[5].expects(e.payload)));
 // An event that does not arrive leaves its row UNKNOWN: a run is never passed on an assumption.
 async function readFeed({feed,wait}, rows, from, called, tries) {
   const source = feed();
@@ -136,7 +136,7 @@ module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToke
   const dir = path.dirname(recoveryFile);
   const requireAcquisition = Boolean(contracts?.['acquire-route']);
   // Without the peer and the caller to expect, the feed's events prove nothing about a run.
-  const canRun = OPTIONAL_STEPS.every(name => contracts?.[name]) && Boolean(expected?.gatewayPeer && expected.guardCaller);
+  const canRun = OPTIONAL_STEPS.every(name => contracts?.[name]) && Boolean(expected);
   const step = createScenarioStepClient({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,rotationTimeoutMs});
   let epoch = 0, held = false;
   function read() {
@@ -190,10 +190,9 @@ function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60
   if (![tokenFile,recoveryFile].every(p => typeof p === 'string' && path.isAbsolute(p)) ||
       [recoveryFile,recoveryFile+'.generation'].some(p => path.resolve(p) === path.resolve(tokenFile)))
     invalid('SCENARIO_CONFIG_INVALID');
-  // Both or neither: the live journey is offered only with both.
-  if (Boolean(gatewayPeer) !== Boolean(guardCaller) ||
-      [gatewayPeer,guardCaller].some(id => id && !/^spiffe:\/\/[a-z0-9._-]+\/[A-Za-z0-9._\/-]+$/.test(id)))
-    invalid('SCENARIO_CONFIG_INVALID');
+  // A wrong or missing one only withdraws the live journey: reset and revoke must stay available.
+  const expected = [gatewayPeer,guardCaller].every(id => /^spiffe:\/\/[a-z0-9._-]+\/[A-Za-z0-9._\/-]+$/.test(id))
+    ? {gatewayPeer,guardCaller} : undefined;
   const counter = recoveryFile+'.generation';
   const directory = path.dirname(counter);
   // Provision with 0 for a new runner, or its last committed high-water mark.
@@ -233,7 +232,7 @@ function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60
   // credential to reach its mount.
   // Leave room for the durable receipt and transport within the 420s UI budget.
   return module.exports({baseURL,recoveryFile,timeoutMs:45000,bootstrapTimeoutMs:150000,rotationTimeoutMs:285000,
-    contracts:createRunnerContracts({reserveGeneration}),getBearerToken,expected:{gatewayPeer,guardCaller}});
+    contracts:createRunnerContracts({reserveGeneration}),getBearerToken,expected});
 }
 
 // Evaluate the settings entry once. Each flow bind shares the same epoch and

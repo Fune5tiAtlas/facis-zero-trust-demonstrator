@@ -82,7 +82,7 @@ read and the guard names its decision itself, so steps 5 and 6 are matched by ti
 the run must be the only traffic. Only the configured peer of the channel and caller of the guard count, and
 a refusal counts over an acceptance in the same run. An event that does not reach the feed leaves its step
 `Unknown` and the run is not passed. A channel already seen refused stops the run before the report is asked
-for; one that shows up later marks step 5 failed and the run is not passed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
+for; one that shows up after the report marks step 5 failed and the run is not passed, with no reset needed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
 a reset is required. After the revocation hook the same run stops at step 3 with `CRED-REVOKED`.
 Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and a guard run ID of `guard-b`
 ([Application security feed](application-security-feed.md)). The journey is offered only with the SPIFFE IDs

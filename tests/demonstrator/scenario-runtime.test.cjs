@@ -437,7 +437,7 @@ test('a journey whose channel or decision never reached the feed is UNKNOWN and 
       ()=>decision('allowed',{caller_spiffe_id:'spiffe://b/other'})),'unknown','unknown'],
     [{},'unknown','unknown'],
     // A refusal counts over an acceptance; another caller's denial does not.
-    [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:undefined}),()=>decision('allowed')),'passed','failed'],
+    [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:'not_evaluated'}),()=>decision('allowed')),'passed','failed'],
     [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:'spiffe://b/other'})),'passed','unknown'],
     [feedOf(()=>channel('attested'),()=>f.calls.some(c=>c.step==='read-report') ?
       channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}) : decision('allowed'),()=>decision('allowed')),'failed','passed']]) {
@@ -499,12 +499,13 @@ test('a journey that cannot remove its recovery marker has not passed',async t=>
   assert.equal(JSON.parse(f.audit().trim().split('\n').at(-1)).failureCode,'SCENARIO_CHECKPOINT_UNAVAILABLE');
 });
 
-test('without the peer and caller to expect no live journey is offered, and one alone is a configuration error',async t=>{
-  const f=liveRun(t,{feed:feedOf(),expected:{}});
-  await f.h.hook('reset');
-  assert.equal((await f.h.hook('run')).body.error.code,'SCENARIO_STEP_UNAVAILABLE');
-  assert.equal(createRuntime.forRunner({baseURL:'https://runner.invalid',tokenFile:'/x',recoveryFile:'/y',
-    gatewayPeer:'spiffe://b/gateway'}).code,'SCENARIO_CONFIG_INVALID');
+test('without a valid peer and caller to expect no live journey is offered, and reset still works',async t=>{
+  for (const expected of [{},{gatewayPeer:'spiffe://b/gateway'},{...EXPECTED,guardCaller:'b/store'}]) {
+    const f=liveRun(t,{feed:feedOf(),expected});
+    assert.equal((await f.h.hook('reset')).statusCode,200);
+    assert.equal((await f.h.hook('run')).body.error.code,'SCENARIO_STEP_UNAVAILABLE');
+    t.mock.restoreAll();
+  }
 });
 
 test('a runner without the two live steps offers no live journey',async t=>{
