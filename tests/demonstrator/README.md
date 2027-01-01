@@ -21,6 +21,8 @@ cookies and authorization values are synthetic fixtures, not deployed credential
 
 - `participant-token.test.cjs` covers offline validation of Participant state, history and responses, including report and summary payloads, refusal and unavailability.
 
+- `approved-real-targets.test.cjs`: the strict reading of the approved real targets from the environment, `real` previewed and submitted only for an approved role, a recorded `real` still restored and a return to `mock` still possible without the approval (standalone and embedded identity code), and the replacement adapter's real Participant at its approved base URL only.
+
 - `replacement-adapters.test.cjs`: 21 local checks for both role replacements, interface discovery, request preservation, response contracts, refusal and transport failures.
 
 - `protected-resource.test.cjs`: 29 local fixture checks for role combinations, credential/scope refusal, unavailable security, Journey/Evidence, reset and observer access.
@@ -31,7 +33,7 @@ cookies and authorization values are synthetic fixtures, not deployed credential
 - `identity-lifecycle.test.cjs`: callback state/nonce/replay, CSRF, session isolation, refresh concurrency/failure, logout races, lifetimes and unavailable JWKS. Each case runs against standalone and embedded identity code.
 - `participant-integration.test.cjs`: simulated sample-service responses, refusal reasons, correlation, observer access and late responses.
 - `delivery-contract.test.cjs`: mandatory access-token subject, backend rejection of read-only configuration edits and referenced UI assets.
-- `ui-behaviour.test.cjs`: session polling, field-local validation, branding assets and Vue template compilation.
+- `ui-behaviour.test.cjs`: session polling, field-local validation, the real adapter offered for approved roles only, branding assets and Vue template compilation.
 - `ui-install.test.cjs`: all nine staged UI assets match source bytes, installation messages use the correct paths, and completion waits for write acknowledgements.
 
 ## Verification

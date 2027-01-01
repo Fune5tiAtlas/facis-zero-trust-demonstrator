@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'b81be3b4ff0833470fe4a9ec32ebba16c4c3970d6a7faa4f0023512702043393';
+const FLOW_BUILD_ID = '34324402fdcac0ce57ee8a285a40bae7a7a813efb89fb51bf1431218a39fe886';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -25,7 +25,30 @@ function cookie(res, name, value, maxAge, frame = false, path = '/dev/ztd') {
 function safeHeaders(res) { res.set('Cache-Control', 'no-store'); res.set('Pragma', 'no-cache'); res.set('X-Content-Type-Options', 'nosniff'); res.set('Referrer-Policy', 'no-referrer'); }
 function reply(res, status, code, state) { safeHeaders(res); res.status(status).json({ ok: false, error: { code }, ...(state ? { state } : {}) }); }
 function role(claims) { const roles = Array.isArray(claims.realm_access?.roles) ? claims.realm_access.roles : []; const op = roles.includes(ROLE_OPERATOR), ob = roles.includes(ROLE_OBSERVER); return op === ob ? null : op ? ROLE_OPERATOR : ROLE_OBSERVER; }
-function validateConfigChange(d) {
+// The approved real targets: FACIS_APPROVED_REAL_TARGETS, a JSON object from a role to the base URL
+// (an origin, http or https, nothing after it) of the service approved to replace its mock. Only the
+// Participant backend can be: the protected resource is reached through the guard alone. Read once,
+// strictly: a setting that is not exactly that approves nothing, and says why.
+const REAL_ROLES = ['participant-backend'];
+const NO_REAL_TARGETS = Object.freeze({});
+// Every role a real service can replace, approved or not: the shape a stored change may have.
+const REAL_SHAPE = Object.freeze(Object.fromEntries(REAL_ROLES.map(role => [role, true])));
+function approvedRealTargets(raw) {
+  if (raw === undefined || raw === null || raw === '') return {targets:NO_REAL_TARGETS};
+  const refused = reason => ({targets:NO_REAL_TARGETS, error:'FACIS_APPROVED_REAL_TARGETS approves nothing: '+reason});
+  let value;
+  try { value = JSON.parse(String(raw)); } catch { return refused('it is not JSON'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return refused('it is not an object of role to base URL');
+  const targets = {};
+  for (const [role, base] of Object.entries(value)) {
+    if (!REAL_ROLES.includes(role)) return refused(JSON.stringify(role).slice(0,80)+' is not a role a real service can replace');
+    let url; try { url = new OidcURL(String(base)); } catch { return refused('the base URL of '+role+' is not a URL'); }
+    if (typeof base !== 'string' || !['http:','https:'].includes(url.protocol) || url.username || url.password || url.origin !== base) return refused('the base URL of '+role+' is not an http or https origin without credentials, path, query or fragment');
+    targets[role] = url.origin;
+  }
+  return {targets:Object.freeze(targets)};
+}
+function validateConfigChange(d, approved = NO_REAL_TARGETS) {
   const object = v => v && typeof v === 'object' && !Array.isArray(v);
   const exact = (v, keys) => object(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v,k));
   const fail = () => { throw err('CFG-SCHEMA-INVALID'); };
@@ -37,7 +60,8 @@ function validateConfigChange(d) {
   if (d.kind==='measurement' && (!exact(p,['digest']) || typeof p.digest!=='string' || !/^sha256:[0-9a-f]{64}$/.test(p.digest))) fail();
   if (d.kind==='mock-replacement') {
     if (!exact(p,['adapter']) || !['mock','real'].includes(p.adapter)) fail();
-    if (p.adapter==='real') throw err('CFG-REAL-API-UNAVAILABLE');
+    // real only for a role the deployment approved a target for; the target is the server's, never the request's.
+    if (p.adapter==='real' && !Object.hasOwn(approved,d.target)) throw err('CFG-REAL-API-UNAVAILABLE');
   }
   if (d.kind==='policy-ref' && (!exact(p,['bundle','revision']) || [p.bundle,p.revision].some(v=>typeof v!=='string' || !v.trim() || v.length>200))) fail();
   return {...d, payload:{...p}, validation:d.kind==='policy-ref'?'awaiting-registry':'local-schema-valid', phase:'preview'};
@@ -316,7 +340,10 @@ function configuredScenarioHooks() {
 // BEGIN embedded governed-config.js
 // IF-06 orchestration. The deployment supplies a trusted PR adapter, never a TSPA writer.
 // The factory is self-contained so the identity flow can embed the same implementation.
-function createGovernedConfig({provider, validate, beginPublication, randomUUID, now = Date.now,
+// validate checks a change's shape, for new changes and for what the journal, the provider's baseline
+// and read-back hold; approve (optional) checks only what is newly submitted, a revert included, so a
+// change the deployment no longer approves can still be read and backed out.
+function createGovernedConfig({provider, validate, approve, beginPublication, randomUUID, now = Date.now,
   fixtureOnly = false, journal, timeoutMs = 10000} = {}) {
   const commands = ['config-submit', 'config-status', 'config-revert'];
   let enabled = false, stopped = false;
@@ -450,6 +477,7 @@ function createGovernedConfig({provider, validate, beginPublication, randomUUID,
   try {
     enabled = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 10000 &&
       [validate, beginPublication, randomUUID].every(fn => typeof fn === 'function') &&
+      (approve === undefined || typeof approve === 'function') &&
       ['validate','submit','status','readBack'].every(key => typeof provider?.[key] === 'function');
     if (enabled && fixtureOnly !== true) restore();
   } catch { enabled = false; }
@@ -473,7 +501,7 @@ function createGovernedConfig({provider, validate, beginPublication, randomUUID,
       return reject(409, 'CFG-REVERT-NOT-AVAILABLE');
     }
     let next;
-    try { next = draft(input); }
+    try { next = draft(input); if (approve) approve(next); }
     catch (e) { return reject(400, e.code === 'CFG-REAL-API-UNAVAILABLE' ? e.code : 'CFG-SCHEMA-INVALID'); }
     let id, unlock;
     try {
@@ -637,6 +665,12 @@ class UIAuth {
           this.issuer !== id.origin + id.pathname ||
           !/^\/realms\/[A-Za-z0-9._-]+$/.test(id.pathname)) throw Error();
     } catch { throw err('INVALID_IDENTITY_CONFIG'); }
+    const approved = approvedRealTargets(options.approvedRealTargets !== undefined ? options.approvedRealTargets : setting('FACIS_APPROVED_REAL_TARGETS'));
+    if (approved.error && typeof node !== 'undefined' && typeof node.warn === 'function') node.warn(approved.error);
+    this.approvedRealTargets = approved.targets;
+    // Shape only, for what is already recorded; the approval, for what is newly asked for.
+    this.validateShape = d => validateConfigChange(d, REAL_SHAPE);
+    this.validateChange = d => validateConfigChange(d, this.approvedRealTargets);
     this.clientId = 'ztd-ui'; this.loginMode = options.loginMode === 'password' ? 'password' : 'pkce'; this.passwordPending = 0; this.loginAttempts = new Map(); this.fetch = options.fetch || null; this.now = options.now || Date.now;
     this.attachHooks(options.hooks || null,options);
     this.callback = this.origin + '/dev/ztd/oidc/callback'; this.ui = this.origin + '/dev/facis-demo/'; this.postLogout = this.origin + '/dev/facis-demo/';
@@ -649,7 +683,7 @@ class UIAuth {
       provider:fixtureOnly ? options.governedFixtureProvider :
         hooks?.mode==='live' ? options.governedProvider : undefined,
       fixtureOnly, journal:fixtureOnly ? undefined : options.governedJournal,
-      validate:validateConfigChange, now:this.now, randomUUID:()=>crypto.randomUUID(),
+      validate:this.validateShape, approve:this.validateChange, now:this.now, randomUUID:()=>crypto.randomUUID(),
       beginPublication:hooks?.beginPublication
     });
   }
@@ -735,7 +769,7 @@ class UIAuth {
     res.set('X-FACIS-Flow-Build',FLOW_BUILD_ID);
     try { const s = await this.session(req); safeHeaders(res); res.json({ mode: 'oidc', state: s.role ? 'authenticated' : 'denied', username: s.claims.preferred_username, role: s.role,
     ...(this.hooks?.getStatus() || {scenarioMode:'disabled',scenarioState:'disabled',scenarioFixtures:false,scenarioLive:false,scenarioLocked:false,scenarioRecoveryRequired:false,scenarioResetRequired:false}),
-    governedConfigEnabled: this.governed.enabled, canOperate: s.role === ROLE_OPERATOR, csrf: s.csrf }); } catch (e) { reply(res, e.code === 'IDENTITY_PROVIDER_UNAVAILABLE' ? 503 : 401, e.code || 'IDENTITY_UNAVAILABLE', e.code === 'EXPIRED' ? 'expired' : 'logged out'); } }
+    governedConfigEnabled: this.governed.enabled, approvedRealRoles: Object.keys(this.approvedRealTargets), canOperate: s.role === ROLE_OPERATOR, csrf: s.csrf }); } catch (e) { reply(res, e.code === 'IDENTITY_PROVIDER_UNAVAILABLE' ? 503 : 401, e.code || 'IDENTITY_UNAVAILABLE', e.code === 'EXPIRED' ? 'expired' : 'logged out'); } }
   csrf(req, s) { return req.headers.origin === this.origin && same(req.headers['x-facis-csrf'], s.csrf); }
   sessionCookie(res,value,maxAge,frame=false) {
     cookie(res,SESSION_COOKIE,value,maxAge,frame);
@@ -845,7 +879,7 @@ class UIAuth {
       return res.status(r.status).json({ok:!r.code,...(r.code ? {error:{code:r.code}} : {}),data:r.data});
     }
     if (p.type === 'config-preview') {
-      let preview; try { preview = validateConfigChange(p.data); } catch (e) { return refuse( 400, e.code || 'CFG-SCHEMA-INVALID'); }
+      let preview; try { preview = this.validateChange(p.data); } catch (e) { return refuse( 400, e.code || 'CFG-SCHEMA-INVALID'); }
       allow(); return res.json({ ok: true, data: { preview, requested_by: s.claims.preferred_username, applied: false } });
     }
     const data = {}; for (const k of ['commandId', 'runId', 'scenario', 'serviceScenario', 'profile', 'variant', 'credentialToRevoke']) if (p.data?.[k] !== undefined) { if (typeof p.data[k] !== 'string' || p.data[k].length > 120) return refuse( 400, 'INVALID_COMMAND'); data[k] = p.data[k]; }

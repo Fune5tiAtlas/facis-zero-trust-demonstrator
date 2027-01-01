@@ -14,7 +14,7 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | `trust-zone` | `zone-a` or `zone-b` | `zone` must equal the target. Restore the prior selection on revert. |
 | `policy-ref` | `guard-a` or `guard-b` | `bundle` and `revision` must exist together in the registry. |
 | `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 lowercase hex characters. The publisher preserves the entry identity. |
-| `mock-replacement` | `participant-backend` or `protected-resource` | Only `adapter: "mock"` passes local validation. A change to the same value is rejected. A live switch awaits the approved API. |
+| `mock-replacement` | `participant-backend` or `protected-resource` | `adapter` is `mock` or `real`, nothing else. `real` passes only for a role the deployment approved a service for ([approved real targets](#approved-real-targets)); otherwise it is refused with `CFG-REAL-API-UNAVAILABLE`. A change to the same value is rejected. |
 
 Issuer operations depend on the IF-06 schema present in the checkout. Run
 `node scripts/application/check-train-contract.mjs` after installing the
@@ -22,6 +22,29 @@ repository's development dependencies. It checks the zone review and revert
 against the checked-out schema. With issuer support present, it checks the
 issuer fixtures and models a suspend and exact restore in memory. It also
 checks that the application refuses an unapproved issuer submission.
+
+## Approved real targets
+
+The ORCE chart's `approvedRealTargets` lists, by role, the service approved to replace a mock
+application role, and gives it to the flows as `FACIS_APPROVED_REAL_TARGETS`. Only
+`participant-backend` can be listed, with the base URL of its service (http or https, a DNS name
+and optional port, nothing after them), for example
+`participant-backend: http://ztd-participant-b.ztd-data.svc:8085`. The protected resource is reached
+through the guard alone, so it is never replaced from ORCE.
+
+The flows read the setting once, when they start: a JSON object of role to an http or https
+origin. A setting that is not one approves nothing, and the flow logs why. The chart is stricter: it
+renders only a DNS name, never an IP address. The session answer names the approved roles, and the UI offers
+`real` for those only; the flow checks again on every preview and submission, a revert included.
+The request carries only `{"adapter": "real"}`; the service's URL is never taken from it. The
+approval applies to what is newly asked for only: a recorded `real` change, or `real` as the
+provider's current value, stays readable once the approval is removed, and going back to `mock` is
+always possible.
+
+An approved `real` is a change accepted for review like any other. Nothing in the deployed Journey
+reads `mock-replacement`, so it does not reroute the Journey. The local preparation adapters in
+[flows/README.md](https://github.com/eclipse-xfsc/facis-zero-trust-demonstrator/blob/main/flows/README.md#preparing-replacement-of-both-application-roles) show what a
+real Participant backend is: its own `POST /demo`, at exactly the approved base URL.
 
 Confirm the reversible change kind with the provider owner. A zone selection
 cannot prove issuer publication. If the agreed test is issuer-only, keep it

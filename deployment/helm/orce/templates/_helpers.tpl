@@ -37,4 +37,19 @@ app.kubernetes.io/name: orce
 {{- fail "feed.caSecret must name the Secret in the release namespace whose ca.crt is the feed's CA: the feed's certificate comes from a private CA" -}}
 {{- end -}}
 {{- end -}}
+{{- $approved := .Values.approvedRealTargets -}}
+{{- if not (or (kindIs "map" $approved) (kindIs "invalid" $approved)) -}}
+{{- fail "approvedRealTargets must be a map of role to base URL" -}}
+{{- end -}}
+{{- range $role, $url := $approved | default dict -}}
+{{- if ne $role "participant-backend" -}}
+{{- fail (printf "approvedRealTargets: %s is not a role a real service can replace (only participant-backend: the protected resource is reached through the guard alone)" $role) -}}
+{{- end -}}
+{{- if or (not (kindIs "string" $url)) (regexMatch "(^|[/.])xn--" (toString $url)) (not (regexMatch "^https?://([a-z0-9]([-a-z0-9]*[a-z0-9])?\\.)*[a-z]([-a-z0-9]*[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$" (toString $url))) -}}
+{{- fail (printf "approvedRealTargets.%s must be the base URL of its service, http(s)://<DNS name>[:<port 1-65535>] and nothing after it" $role) -}}
+{{- end -}}
+{{- if or (hasSuffix ":80" $url | and (hasPrefix "http://" $url)) (hasSuffix ":443" $url | and (hasPrefix "https://" $url)) -}}
+{{- fail (printf "approvedRealTargets.%s names its scheme's default port: leave it out, the flows compare the URL as written" $role) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}

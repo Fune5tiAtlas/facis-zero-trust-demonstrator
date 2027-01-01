@@ -111,6 +111,12 @@ the Connector's interface only, makes the same call; the Connector's keys and th
 settings are compared before and after; an API answering another interface is refused at
 configuration time. That decides ZT-07.
 
+On a cluster, `scripts/verify-second-participant/verify.sh` installs a second Participant on the token
+path's slice on kind, next to the first. It has its own ServiceAccount, its own client registered by
+`scripts/install-token-path/install.sh` and another role and scope. The guard admits both identities,
+the store's route of each scope carries each call, and a client the connector never registered is
+refused at the challenge. The script's README lists the cases.
+
 ZT-77 asks for a real-world API. `TestAPIDockLive` is the same journey with the provider itself docked
 and runs only when a token file is named:
 

@@ -16,7 +16,7 @@
 #                                   every Helm command it would run, and writes nothing
 #   prove                           the checks that decide row ZT-73 (authorized upstreaming) on the
 #                                   installed slice, with the readiness of the three services
-#   uninstall --yes [--dry-run]     the five releases in reverse order and the objects the install
+#   uninstall --yes [--dry-run]     the slice's releases in reverse order and the objects the install
 #                                   created; the PostgreSQL claim, ztd-openbao and ztd-guard are left
 #   revocation-route [--rollback] [--dry-run] [--overlay DIR]
 #                                   after the revocation scenario's provisioning: the store's route of
@@ -30,6 +30,17 @@
 # roles and scopes of the verification scope map, the store's routes with the client each acquires
 # as, and the Participant's client. Zone A's are deployment/helm/values/token-path/zone-a; kind's are
 # written by scripts/verify-token-path-zone/verify.sh with TOKEN_PATH_STOP_AFTER_ZONE=1.
+# slice.json may name a second Participant, second_participant: {release, client_name, scope}, with
+# its values file <release>.yaml in DIR (application-service chart; name and serviceAccount.name are
+# the release; the same connector, guard, audience and outcome signer as ztd-participant; its own
+# client Secret). The install registers its client (Secret of its secretMounts, ConfigMap
+# <release>-client with its client id) and installs it after ztd-participant; preflight wants the
+# guard to admit it (guard.values.additionalParticipantServiceAccounts); prove adds the cases S1-S5;
+# uninstall removes it first. A release of that name is taken for this install's only when it is of
+# the application-service chart, carries that name, mounts its client Secret and that Secret is this
+# script's: otherwise preflight is NOT READY and uninstall stops with nothing removed.
+# scripts/verify-second-participant/verify.sh rehearses it on kind.
+# Without the block, none of this runs.
 # --out DIR (default .dev/install-token-path) takes the records: never a secret. Nothing in it is
 # removed. The logs carry the run's start time in their names (<command>-<time>.log,
 # install-<release>-<time>.log), so a later run never erases an earlier one's; the records of
@@ -389,6 +400,71 @@ guard_ids = get(ts, "runtime.replayCallers") or []
 if len(guard_ids) != 1:
     stop("ztd-token-store: runtime.replayCallers must name the guard, and only it")
 
+# A second Participant, only when slice.json names one: another release of the application-service
+# chart beside ztd-participant, with its own account and client, the same connector, guard and
+# outcome signer, and a role whose scopes hold the client's scope. Without the block, nothing of it.
+second = None
+sp = sl.get("second_participant")
+if sp is not None:
+    import re
+    for key in ("release", "client_name", "scope"):
+        if not isinstance(sp, dict) or not sp.get(key):
+            stop(f"slice.json: second_participant lacks {key}")
+    rel = sp["release"]
+    if rel in ("ztd-postgres", "ztd-connector", "ztd-token-store", "ztd-resource", "ztd-participant", "ztd-guard") or not re.fullmatch(r"[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?", rel):
+        stop(f"slice.json: second_participant.release {rel} is not the name of another release")
+    if sp["client_name"] in [r["client_name"] for r in sl["routes"]] + [sl["participant"]["client_name"]]:
+        stop(f"slice.json: second_participant.client_name {sp['client_name']} is already a client of the slice")
+    pb = load(rel)
+    if pb.get("trustDomain") != co["trustDomain"]:
+        stop(f"{rel}: trustDomain is not the slice's {co['trustDomain']}")
+    for var in ("PARTICIPANT_CONNECTOR_URL", "PARTICIPANT_RESOURCE_URL", "PARTICIPANT_AUDIENCE", "PARTICIPANT_OUTCOME_ISSUER", "PARTICIPANT_OUTCOME_KID"):
+        if str(need(pb, "env." + var, rel)).rstrip("/") != str(need(pa, "env." + var, "ztd-participant")).rstrip("/"):
+            stop(f"{rel}: env.{var} is not ztd-participant's: both Participants use one connector, one guard and the slice's outcome signer")
+    b_cred = need(pb, "env.PARTICIPANT_CREDENTIALS_FILE", rel)
+    b_key = need(pb, "env.PARTICIPANT_OUTCOME_KEY_FILE", rel)
+    if os.path.dirname(b_key) != os.path.dirname(b_cred):
+        stop(f"{rel}: the credentials file and the outcome key file are not in one directory")
+    b_mounts = [m for m in pb.get("secretMounts") or [] if m.get("mountPath", "").rstrip("/") == os.path.dirname(b_cred)]
+    if len(b_mounts) != 1:
+        stop(f"{rel}: no single secretMounts entry at {os.path.dirname(b_cred)}")
+    if b_mounts[0]["secretName"] in created:
+        stop(f"{rel}: its client Secret {b_mounts[0]['secretName']} is another object of the slice")
+    b_name = need(pb, "name", rel)
+    b_account = get(pb, "serviceAccount.name") or ""
+    if b_name != rel or b_account != rel:
+        stop(f"{rel}: name and serviceAccount.name must both be {rel} (the guard admits a Participant by its account and selects its pods by that name)")
+    if b_account == get(pa, "serviceAccount.name"):
+        stop(f"{rel}: its ServiceAccount is ztd-participant's")
+    b_role = need(pb, "env.PARTICIPANT_OUTCOME_ROLE", rel)
+    if not set(sp["scope"].split()) <= set(roles.get(b_role, [])):
+        stop(f"slice.json: the second Participant's scope is not among the scopes of its role {b_role}")
+    for scope in sp["scope"].split():
+        if scope not in delegable:
+            stop(f"ztd-connector: oauth.registrarDelegableScopes lacks {scope}")
+    if not any(r["scope"] == sp["scope"] for r in sl["routes"]):
+        stop(f"slice.json: no route of the store has the second Participant's scope {sp['scope']}")
+    oauth_callers = [c.get("name") for c in get(co, "callers.oauth") or []]
+    if rel not in oauth_callers:
+        stop(f"ztd-connector: callers.oauth does not name {rel}")
+    # A Secret it names besides its client Secret: there already, with the keys it reads, as for the others.
+    b_env = pb.get("env") or {}
+    for m in pb.get("secretMounts") or []:
+        if m["secretName"] in created or m is b_mounts[0]:
+            continue
+        base = m["mountPath"].rstrip("/")
+        keys = sorted({os.path.basename(v) for v in b_env.values() if isinstance(v, str) and os.path.dirname(v) == base})
+        external.append({"release": rel, "secret": m["secretName"], "keys": keys})
+    for ref in (pb.get("secretEnv") or {}).values():
+        if ref["name"] not in created:
+            external.append({"release": rel, "secret": ref["name"], "keys": [ref["key"]]})
+    second = {
+        "release": rel, "name": b_name, "port": pb.get("port") or 8080, "account": b_account, "role": b_role,
+        "client_name": sp["client_name"], "scope": sp["scope"], "secret": b_mounts[0]["secretName"],
+        "clients_configmap": rel + "-client",
+        "credentials_key": os.path.basename(b_cred), "outcome_key": os.path.basename(b_key),
+    }
+
 umbrella = yaml.safe_load(open(os.path.join(root, "deployment/helm/ztd/values.yaml")))
 facts = {
     "trust_domain": co["trustDomain"],
@@ -416,6 +492,7 @@ facts = {
         "role": role,
     },
     "slice": sl,
+    "second": second,
 }
 if not facts["participant"]["account"]:
     stop("ztd-participant: serviceAccount.name is not set")
@@ -432,12 +509,22 @@ participant_id="spiffe://$td/ns/$ns/sa/$(fact .participant.account)"
 n_pg_init=$(fact .names.pg_init); n_issuer_db=$(fact .names.issuer_db); n_requester_db=$(fact .names.requester_db)
 n_connector=$(fact .names.connector_credentials); n_verification=$(fact .names.verification); n_fixture=$(fact .names.fixture)
 n_acquisition=$(fact .names.acquisition); n_store=$(fact .names.store_credentials); n_participant=$(fact .names.participant_client)
+# The second Participant, when slice.json names one (second_participant): its release after
+# ztd-participant, its client Secret and the ConfigMap of its client id; otherwise all empty.
+second=""; second_url=""; second_id=""; n_second=""; n_second_clients=""
+if [ "$(fact '.second != null')" = true ]; then
+  second=$(fact .second.release); n_second=$(fact .second.secret); n_second_clients=$(fact .second.clients_configmap)
+  second_url="http://$(fact .second.name):$(fact .second.port)"
+  second_id="spiffe://$td/ns/$ns/sa/$(fact .second.account)"
+  releases+=("$second")
+fi
 chart_of() {
   case "$1" in
     ztd-postgres) echo deployment/helm/ztd-postgres ;;
     ztd-connector) echo deployment/helm/connector ;;
     ztd-token-store) echo deployment/helm/token-store ;;
     ztd-resource | ztd-participant) echo deployment/helm/application-service ;;
+    *) [ -z "$second" ] || [ "$1" != "$second" ] || echo deployment/helm/application-service ;;
   esac
 }
 
@@ -485,6 +572,24 @@ database_group=("secret $n_pg_init" "secret $n_issuer_db" "secret $n_requester_d
 connector_group=("secret $n_connector" "configmap $n_verification" "secret $n_fixture")
 store_group=("configmap $n_acquisition" "secret $n_store")
 participant_group=("secret $n_participant" "configmap $n_clients")
+second_group=()
+[ -z "$second" ] || second_group=("secret $n_second" "configmap $n_second_clients")
+# second_ours: the release $second, which exists, is this install's second Participant: its chart is
+# application-service, its values carry that name and mount the client Secret $n_second, and that
+# Secret is this script's. Another release that has the configured name is not: $why says what
+# differs. A read that fails is never taken for "ours".
+second_ours() {
+  local chart values
+  why=""
+  if ! try "the metadata of release $second" h get metadata "$second" -n "$ns" -o json; then why=$unread; return 1; fi
+  chart=$(jq -r '.chart // empty' <<<"$answer" 2>/dev/null) || chart=""
+  if ! try "the values of release $second" h get values "$second" -n "$ns" -o json; then why=$unread; return 1; fi
+  values=$(jq -c --arg s "$n_second" '{name, mounts: ((.secretMounts // []) | map(.secretName) | index($s) != null)}' <<<"$answer" 2>/dev/null) || values=""
+  if [ "$chart" != application-service ]; then why="release $second is of the chart '${chart:-not read}', not application-service"; return 1; fi
+  if [ "$values" != "$(jq -nc --arg n "$second" '{name: $n, mounts: true}')" ]; then why="release $second does not carry this install's values (name $second, mounting the Secret $n_second): read ${values:-nothing}"; return 1; fi
+  if ! try "the labels of Secret $ns/$n_second" k -n "$ns" get secret "$n_second" --ignore-not-found -o jsonpath='{.metadata.name}|{.metadata.labels.ztd\.facis\.io/created-by}'; then why=$unread; return 1; fi
+  if [ "$answer" != "$n_second|$created_by" ]; then why="the Secret $n_second that release $second mounts does not exist or was not created by this script"; return 1; fi
+}
 # helper_look KIND NAME: one of the run's own helper objects (the Pod and ServiceAccount operator,
 # the Pod participant-probe), as the cluster has it: $helper is absent, terminating, foreign (not
 # this script's), stale (this script's, another run's or none's) or own; $helper_text says it, with
@@ -604,6 +709,12 @@ preflight() {
   else
     not "the guard's configuration differs from the values: it has $got, the values say $want"
   fi
+  if [ -n "$second" ] && [ -n "$answer" ]; then
+    if ! got=$(jq -r --arg p "$second_id" '(.allowed_callers // []) | index($p) != null' <<<"$answer" 2>"$work/read.err"); then
+      not "the guard's configuration: could not read its allowed_callers: $(tail -1 "$work/read.err" | cut -c1-200)"
+    elif [ "$got" = true ]; then ready "the guard's configuration admits the second Participant $second_id (allowed_callers)"
+    else not "the guard's configuration does not admit the second Participant $second_id: the zone file's guard.values lacks additionalParticipantServiceAccounts: [$(fact .second.account)]"; fi
+  fi
   if ! try "ConfigMap istio-system/istio" k -n istio-system get configmap istio --ignore-not-found -o jsonpath='{.data.mesh}'; then
     not "the mesh's trust domain: $unread"
   else
@@ -620,6 +731,9 @@ preflight() {
   # The five releases and what the install creates.
   for name in "${releases[@]}"; do
     status=$(release_status "$name")
+    if [ -n "$second" ] && [ "$name" = "$second" ] && [ -n "$status" ] && [ "$status" != unreadable ] && ! second_ours; then
+      not "release $name exists and is not this install's second Participant: $why. Name another release in slice.json's second_participant"; continue
+    fi
     if [ -z "$status" ]; then ready "release $name is not installed yet (helm status: release: not found)"
     elif [ "$status" = unreadable ]; then not "release $name: could not read it with helm status, so it is not known to be absent: $(helm_said)"
     elif [ "$resume" = true ] && [ "$status" = deployed ]; then ready "release $name is deployed: kept (--resume)"
@@ -646,6 +760,35 @@ preflight() {
   group_line connector "${connector_group[@]}"
   group_line "token store" "${store_group[@]}"
   group_line Participant "${participant_group[@]}"
+  if [ -n "$second" ]; then
+    group_line "second Participant" ${second_group[@]+"${second_group[@]}"}
+    # What earlier steps keep with --resume must already carry the second Participant: the
+    # connector's release (its caller, its delegable scope), the connector's scope map (its role)
+    # and the store's acquisition (the route of its scope). A slice installed without it is not
+    # changed by --resume: uninstall --yes, then install.
+    status=$(release_status ztd-connector)
+    if [ "$status" = deployed ] || [ "$status" = failed ]; then
+      if ! try "the values of release ztd-connector" h get values ztd-connector -n "$ns" -o json; then not "the second Participant: $unread"
+      elif [ "$(jq -r --arg b "$(fact .second.account)" --arg s "$(fact .second.scope)" '((.callers.oauth // []) | map(.name) | index($b) != null) and ((.oauth.registrarDelegableScopes // []) | index($s) != null)' <<<"$answer")" = true ]; then
+        ready "release ztd-connector, as deployed, admits the second Participant and delegates its scope $(fact .second.scope)"
+      else not "release ztd-connector was deployed without the second Participant (callers.oauth $(fact .second.account), delegable scope $(fact .second.scope)): --resume keeps it; uninstall --yes, then install"; fi
+    fi
+    if ! try "ConfigMap $ns/$n_verification" k -n "$ns" get configmap "$n_verification" --ignore-not-found -o name; then not "the second Participant: $unread"
+    elif [ -n "$answer" ]; then
+      # shellcheck disable=SC2016 # a go-template, not a shell expansion
+      if ! try "ConfigMap $ns/$n_verification" k -n "$ns" get configmap "$n_verification" -o go-template="{{index .data \"$(fact .connector.scope_map_key)\"}}"; then not "the second Participant: $unread"
+      elif [ "$(jq -r --arg r "$(fact .second.role)" '[.[]? | select(.role == $r)] | length > 0' <<<"$answer" 2>/dev/null)" = true ]; then ready "the connector's scope map (ConfigMap $n_verification) has the second Participant's role $(fact .second.role)"
+      else not "the connector's scope map (ConfigMap $n_verification) has no role $(fact .second.role): it was written without the second Participant and --resume keeps it; uninstall --yes, then install"; fi
+    fi
+    if ! try "ConfigMap $ns/$n_acquisition" k -n "$ns" get configmap "$n_acquisition" --ignore-not-found -o name; then not "the second Participant: $unread"
+    elif [ -n "$answer" ]; then
+      name=$(jq -r --arg s "$(fact .second.scope)" '[.slice.routes[] | select(.scope == $s) | .name] | first // empty' "$work/facts.json")
+      # shellcheck disable=SC2016 # a go-template, not a shell expansion
+      if ! try "ConfigMap $ns/$n_acquisition" k -n "$ns" get configmap "$n_acquisition" -o go-template='{{index .data "acquisition.json"}}'; then not "the second Participant: $unread"
+      elif [ "$(jq -r --arg n "$name" '[.routes[]? | select(.name == $n)] | length > 0' <<<"$answer" 2>/dev/null)" = true ]; then ready "the store's acquisition (ConfigMap $n_acquisition) has the route $name of the second Participant's scope"
+      else not "the store's acquisition (ConfigMap $n_acquisition) has no route $name: it was written without the second Participant and --resume keeps it; uninstall --yes, then install"; fi
+    fi
+  fi
   if exists persistentvolumeclaim ztd-postgres; then
     group_state "${database_group[@]}"
     if [ "$resume" = true ] && [ "$group" = all ]; then ready "the claim ztd-postgres exists, and so do the Secrets of the database step: kept (--resume)"
@@ -1019,15 +1162,20 @@ install() {
   install_release ztd-connector
 
   say "== 3 registrations"
-  local need_store=false need_participant=false
+  local need_store=false need_participant=false need_second=false
   group_state "${store_group[@]}"
   [ "$group" != partly ] || die "the token store's objects exist only in part: uninstall --yes, then install"
   [ "$group" = all ] || need_store=true
   group_state "${participant_group[@]}"
   [ "$group" != partly ] || die "the Participant's objects exist only in part: uninstall --yes, then install"
   [ "$group" = all ] || need_participant=true
-  if [ "$need_store" = false ] && [ "$need_participant" = false ]; then
-    say "kept       the clients are registered: their objects exist ($n_store, $n_acquisition, $n_participant, $n_clients)"
+  if [ -n "$second" ]; then
+    group_state ${second_group[@]+"${second_group[@]}"}
+    [ "$group" != partly ] || die "the second Participant's objects exist only in part: uninstall --yes, then install"
+    [ "$group" = all ] || need_second=true
+  fi
+  if [ "$need_store" = false ] && [ "$need_participant" = false ] && [ "$need_second" = false ]; then
+    say "kept       the clients are registered: their objects exist ($n_store, $n_acquisition, $n_participant, $n_clients${second:+, $n_second, $n_second_clients})"
   elif [ "$dry_run" = true ]; then
     operator_up
     say "would: obtain the registrar's token at $token_url (client $registrar, DPoP) from the pod operator"
@@ -1038,6 +1186,10 @@ install() {
     if [ "$need_participant" = true ]; then
       say "would: register the client $(fact .slice.participant.client_name) (scope $(fact .slice.participant.scope), audience $inbound) at $register_url"
       say "would: create Secret $n_participant (keys $(fact .participant.credentials_key), $(fact .participant.outcome_key)), ConfigMap $n_clients (key participant-client-id: the id of that client, no secret)"
+    fi
+    if [ "$need_second" = true ]; then
+      say "would: register the client $(fact .second.client_name) (scope $(fact .second.scope), audience $inbound) at $register_url"
+      say "would: create Secret $n_second (keys $(fact .second.credentials_key), $(fact .second.outcome_key)), ConfigMap $n_second_clients (key participant-client-id: the id of that client, no secret)"
     fi
     say "would: delete Pod $ns/operator and ServiceAccount $ns/operator (this run's own, by name and by the label $run_label=<this run>)"
   else
@@ -1079,6 +1231,16 @@ install() {
       printf '%s' "$(cat "$work/client-$name.id")" > "$work/participant-client-id"
       configmap_doc "$secret/b.json" "$n_clients" "participant-client-id=$work/participant-client-id"
       create_group "Secret $n_participant (keys $(fact .participant.credentials_key), $(fact .participant.outcome_key)), ConfigMap $n_clients (key participant-client-id: the id of that client, no secret)" "$secret/a.json" "$secret/b.json"
+    fi
+    if [ "$need_second" = true ]; then
+      # The second Participant's own client, for the guard's audience, with the slice's outcome signer.
+      name=$(fact .second.client_name)
+      register "$name" "$(fact .second.scope)" "$inbound"
+      jq -n --rawfile id "$work/client-$name.id" --rawfile s "$secret/client-$name.secret" '{client_id: ($id | rtrimstr("\n")), client_secret: $s}' > "$secret/credentials.json"
+      secret_doc "$secret/a.json" "$n_second" "$(fact .second.credentials_key)=$secret/credentials.json" "$(fact .second.outcome_key)=$secret/fixture.pem"
+      printf '%s' "$(cat "$work/client-$name.id")" > "$work/second-client-id"
+      configmap_doc "$secret/b.json" "$n_second_clients" "participant-client-id=$work/second-client-id"
+      create_group "Secret $n_second (keys $(fact .second.credentials_key), $(fact .second.outcome_key)), ConfigMap $n_second_clients (key participant-client-id: the id of that client, no secret)" "$secret/a.json" "$secret/b.json"
     fi
     operator_down
     say "removed    Pod $ns/operator and ServiceAccount $ns/operator (this run's, by its run label)"
@@ -1134,6 +1296,10 @@ install() {
 
   say "== 7 Participant"
   install_release ztd-participant
+  if [ -n "$second" ]; then
+    say "== 8 second Participant"
+    install_release "$second"
+  fi
   if [ "$dry_run" = true ]; then say "the plan ends here: nothing was written"
   else say "installed: ${releases[*]}; next: prove"; fi
 }
@@ -1156,7 +1322,8 @@ prove() {
   local result
   for result in cases.md verdict.txt environment.json hops-before.jsonl hops.jsonl guard-decision.jsonl token-store-substitute.jsonl \
       tokenless-guard-record.jsonl direct-receiver-log.jsonl resource-app-log-during-refusals.jsonl resource.log served.http tokenless.http \
-      direct.http participant-state.json ztd-connector-readyz.json ztd-token-store-readyz.json ztd-guard-readyz.json; do
+      direct.http participant-state.json ztd-connector-readyz.json ztd-token-store-readyz.json ztd-guard-readyz.json \
+      second-participant-state.json second-served.http second-resource.log second-guard-decision.jsonl unregistered-challenge.http; do
     rm -f "${out:?}/$result"
   done
   : > "$out/cases.md"
@@ -1362,6 +1529,89 @@ prove() {
     fi
   fi
 
+  # The second Participant, only when slice.json names one: its own client and identity at the
+  # guard, the store's route of its other scope at the resource, the other answer; and a client the
+  # connector never registered refused at the challenge, with the connector ready around it.
+  local second_client="" second_served="" second_route=""
+  if [ -n "$second" ]; then
+    note "== a second Participant: its own client and identity, the route of its scope, the other answer"
+    second_route=$(jq -r --arg s "$(fact .second.scope)" '[.slice.routes[] | select(.scope == $s) | .name] | first // empty' "$work/facts.json")
+    second_ready() { fetch "$out/second-participant-state.json" "the second Participant's /state from the pod operator" k -n "$ns" exec operator -c curl -- curl -sS -m 10 "$second_url/state" && [ "$(jq -r .state "$out/second-participant-state.json" 2>"$work/read.err")" = ready ]; }
+    if wait_until 120 second_ready; then
+      got=$(jq -r '[.mode, .state, ([.history[].state] | join(" "))] | join("|")' "$out/second-participant-state.json" 2>"$work/read.err") || got=""
+    else
+      got=""; [ -z "$unread" ] || note "      $unread"
+    fi
+    if [[ $got == "token|ready|"*"presenting acquiring_token ready"* ]]; then
+      pass "S1 the second Participant $second is a token-mode backend that presented, acquired its own token and is ready: $(jq -r '[.history[].state] | join(" > ")' "$out/second-participant-state.json")"
+    else
+      fail "S1 the second Participant's state after 120s: '${got:-not ready, or not read}' (wanted mode token, state ready, a history through presenting, acquiring_token, ready)"
+    fi
+    # shellcheck disable=SC2016 # a go-template, not a shell expansion
+    if try "ConfigMap $ns/$n_second_clients" k -n "$ns" get configmap "$n_second_clients" --ignore-not-found -o go-template='{{index .data "participant-client-id"}}'; then
+      [ "$answer" = "<no value>" ] || second_client=$answer
+    else
+      note "      $unread"
+    fi
+    t1=$(cluster_now) || die "could not read the cluster's clock from the pod operator: the cases S2 to S4 read the logs since it"
+    second_served=$(hex 16)
+    confirmed "the authorized request to the second Participant ($second_url/demo)"
+    code=$(ccurl operator "$out/second-served.http" -X POST -H 'Content-Type: application/json' \
+      --data "$(jq -nc --arg id "$second_served" '{requestId: $id, correlationId: $id, resource: "sample-report", action: "read"}')" "$second_url/demo")
+    # What each answer carries: the full report or its summary (services/protectedresource, scopedResult).
+    answer_kind() { body_of "$1" | jq -r 'if .safeData.report.id then "report" elif .safeData.summary.id then "summary" else "" end' 2>/dev/null; }
+    got=$(body_of "$out/second-served.http" | jq -r '[.mode, .outcome, .correlationId] | join("|")' 2>"$work/read.err") || got=""
+    want=$(answer_kind "$out/served.http") || want=""; line=$(answer_kind "$out/second-served.http") || line=""
+    if [ "$code" = 200 ] && [ "$got" = "token|success|$second_served" ] && [ -n "$line" ] && [ -n "$want" ] && [ "$line" != "$want" ]; then
+      pass "S2 the second Participant's call is answered 200, outcome success, under request $second_served, with the $line ($(body_of "$out/second-served.http" | jq -r .reasonCode)), where the first Participant's call (A2) was answered with the $want: the other scope, the other answer"
+    else
+      fail "S2 the second Participant's call: HTTP ${code:-none (no answer: $(tail -1 "$work/curl.err" | cut -c1-160))}, '${got:-not read}', answer '${line:-none}' (the first Participant's: '${want:-none}') $(body_of "$out/second-served.http" | head -c 300)"
+    fi
+    sleep 2
+    if ! fetch "$out/second-resource.log" "the log of pod $ns/$p_resource since $t1" k -n "$ns" logs "$p_resource" -c "$resource" --since-time="$t1"; then
+      fail "S3 the resource's record of $second_served: $unread"
+    elif [ -z "$second_client" ]; then
+      fail "S3 the second Participant's client id: ConfigMap $ns/$n_second_clients was read and does not exist or has no key participant-client-id"
+    else
+      got=$(jq -rR --arg id "$second_served" 'fromjson? | select((.correlationId == $id or .requestId == $id) and .outcome == "success") | .client_id // empty' "$out/second-resource.log" | tail -1)
+      want=$(jq -r --arg c "$got" '[.[] | select(.client_id == $c) | .name] | first // empty' <<<"$route_clients")
+      if [ -n "$got" ] && [ -n "$second_route" ] && [ "$want" = "$second_route" ] && [ "$got" != "$second_client" ] && [ "$got" != "$participant_client" ]; then
+        pass "S3 the record of $second_served in the log of pod $p_resource names the client $got, the token store's client of the route $second_route (scope $(fact .second.scope)), not the second Participant's own client $second_client (ConfigMap $n_second_clients) nor the first's $participant_client: the call arrived with the store's token of the second Participant's route"
+      else
+        fail "S3 the record of $second_served in the log of pod $p_resource names the client '${got:-none}' (route '${want:-none}'); wanted the client of the route '${second_route:-none}' of the store's routes $route_clients, other than the Participants' own $second_client and $participant_client"
+      fi
+    fi
+    if ! fetch "$work/guard.log" "the log of pod $ns/$p_guard since $t1" k -n "$ns" logs "$p_guard" -c guard --since-time="$t1"; then
+      fail "S4 the guard's decision events since $t1: $unread"
+    else
+      jq -cR 'fromjson? | select(.kind == "decision")' "$work/guard.log" > "$out/second-guard-decision.jsonl"
+      got=$(jq -sc --arg p "$second_id" '[length, ([.[] | select(.payload.state == "allowed" and (.payload.rule_id // "") != "" and .payload.caller_spiffe_id == $p)]
+        | [length, (first // {} | .payload.rule_id), (first // {} | .payload.token_subject // "")])] | flatten' "$out/second-guard-decision.jsonl")
+      if [ "$(jq -r '.[0]' <<<"$got")" = 1 ] && [ "$(jq -r '.[1]' <<<"$got")" = 1 ] && [ -n "$second_client" ] && [ "$(jq -r '.[3]' <<<"$got")" = "$second_client" ]; then
+        pass "S4 the log of the guard's pod $p_guard holds one decision event since the second Participant's call was sent ($t1): allowed, under the rule $(jq -r '.[2]' <<<"$got"), for the caller $second_id, with the token's subject its own client $second_client (ConfigMap $n_second_clients): the guard saw the second Participant's own token"
+      else
+        fail "S4 the decision events in the log of pod $p_guard since $t1: $(jq -sc 'map({state: .payload.state, rule_id: .payload.rule_id, caller: .payload.caller_spiffe_id, reason_code: .payload.reason_code})' "$out/second-guard-decision.jsonl"); wanted one, allowed under a rule, for $second_id, with the token's subject its own client '${second_client:-not read}'"
+      fi
+    fi
+    # A backend the connector never registered: an id and a secret made here, from the pod operator
+    # (an identity the connector's mesh rule admits), at the challenge the Participants start with.
+    # The connector's /readyz just before and after: the refusal is not the database being away.
+    local before_ready="" after_ready=""
+    if readyz "$p_connector" connector "$work/connector-readyz-before.json"; then before_ready=$(jq -c '[.ready, .checks]' "$work/connector-readyz-before.json" 2>/dev/null) || before_ready=""; fi
+    id="unregistered-$(hex 8)"
+    printf 'user = "%s:%s"\n' "$id" "$(hex 16)" > "$work/unregistered.curl"
+    confirmed "the challenge of a client the connector never registered ($(fact .connector.url)/oauth2/challenge)"
+    code=$(curl_config="$work/unregistered.curl" ccurl operator "$out/unregistered-challenge.http" -X POST --data-urlencode "audience=$inbound" "$(fact .connector.url)/oauth2/challenge")
+    if readyz "$p_connector" connector "$work/connector-readyz-after.json"; then after_ready=$(jq -c '[.ready, .checks]' "$work/connector-readyz-after.json" 2>/dev/null) || after_ready=""; fi
+    got=$(body_of "$out/unregistered-challenge.http" | jq -r '[.error // "", .reason // ""] | join(" ")' 2>"$work/read.err") || got=""
+    if [ "$code" = 401 ] && [ "$got" = "invalid_client invalid_client" ] && ! grep -q 'challenge' <(body_of "$out/unregistered-challenge.http" | jq -r 'keys[]' 2>/dev/null) \
+       && [ "$(jq -r '.[0]' <<<"${before_ready:-[]}")" = true ] && [ "$(jq -r '.[0]' <<<"${after_ready:-[]}")" = true ]; then
+      pass "S5 a client the connector never registered ($id), sent from the pod operator, is refused at the challenge: 401 invalid_client (reason invalid_client), no challenge in the answer, so it gets no token to call the guard with; the connector's /readyz answered ready just before and just after ($after_ready)"
+    else
+      fail "S5 the unregistered client's challenge: HTTP ${code:-none (no answer: $(tail -1 "$work/curl.err" | cut -c1-160))}, '${got:-not read}'; the connector's /readyz before '${before_ready:-not read}', after '${after_ready:-not read}'"
+    fi
+  fi
+
   # This run's pods and account, removed now and waited for (by its run label).
   operator_down
   drop pod participant-probe true >/dev/null 2>"$work/drop.err" || die "could not remove this run's Pod $ns/participant-probe: $(tail -1 "$work/drop.err" | cut -c1-200); by hand: $(removal "$run_id")"
@@ -1379,19 +1629,21 @@ prove() {
   if [ -z "$facts_unread" ]; then
     jq -n --arg uid "$found_uid" --arg context "$ctx" --arg td "$td" --arg kubernetes "$kubernetes" --arg commit "$commit" --arg tree "$tree" \
       --arg served "$served_id" --argjson routes "$route_clients" --arg participant_client "$participant_client" --argjson listed "$listed" --argjson deployments "$deployments" \
+      --arg second "$second" --arg second_client "$second_client" --arg second_served "$second_served" \
       --arg names "${releases[*]} ztd-guard" --arg pc "$p_connector" --arg ps "$p_store" --arg pg "$p_guard" --arg pr "$p_resource" \
       '($names | split(" ")) as $want
       | [$want[] as $n | ($listed[] | select(.name == $n)) | {name, chart, revision, updated,
           deployments: [$deployments.items[] | select((.metadata.annotations["meta.helm.sh/release-name"] // "") == $n) | {deployment: .metadata.name, images: [.spec.template.spec.containers[].image]}]}] as $releases
       | {cluster_uid: $uid, context: $context, trustDomain: $td, kubernetes: $kubernetes, commit: $commit, tree: $tree, served_id: $served,
          route_clients: $routes, participant_client: $participant_client, pods_read: {"ztd-connector": $pc, "ztd-token-store": $ps, "ztd-guard": $pg, resource: $pr},
-         releases: $releases, releases_missing: ($want - [$releases[].name])}' > "$out/environment.json" || facts_unread="; the record could not be written from what was read"
+         releases: $releases, releases_missing: ($want - [$releases[].name])}
+      + (if $second == "" then {} else {second_participant: {release: $second, client: $second_client, served_id: $second_served}} end)' > "$out/environment.json" || facts_unread="; the record could not be written from what was read"
   fi
   if [ -z "$facts_unread" ] && [ "$(jq -r '.releases_missing | length' "$out/environment.json")" != 0 ]; then
     facts_unread="; helm list -n $ns does not name: $(jq -r '.releases_missing | join(" ")' "$out/environment.json")"
   fi
   if [ -z "$facts_unread" ]; then
-    pass "E1 the record's facts were all read (environment.json): the cluster, the server's version $kubernetes, this tree's commit, and the chart, revision and images of each of the six releases"
+    pass "E1 the record's facts were all read (environment.json): the cluster, the server's version $kubernetes, this tree's commit, and the chart, revision and images of each of the $([ -z "$second" ] && echo six || echo seven) releases"
   else
     rm -f "$out/environment.json"
     fail "E1 the record's facts: could not read all of them, so environment.json is not written${facts_unread}"
@@ -1400,6 +1652,7 @@ prove() {
   proving=false
   if [ "$failed" = 0 ]; then
     note "# ZT-73 authorized upstreaming: decided PASS: the authorized call 200 with the guard's allowed event and the store's substituted token (A2-A5); the tokenless call refused by the guard (T1); the direct call refused by the resource's sidecar (D1)"
+    [ -z "$second" ] || note "# the second Participant $second: its own client and identity at the guard, the store's route of its scope at the resource, the other answer (S1-S4); a client the connector never registered refused at the challenge (S5)"
   else
     note "# ZT-73 authorized upstreaming: NOT decided: $failed case(s) failed"
     exit 1
@@ -1706,14 +1959,17 @@ revocation_route() {
 # ---------------------------------------------------------------- uninstall
 uninstall() {
   local name pair leftover status statuses="" kind
-  [ "$yes" = true ] || die "uninstall removes the five releases and the objects the install created: say --yes"
+  [ "$yes" = true ] || die "uninstall removes the $([ -z "$second" ] && echo five || echo six) releases and the objects the install created: say --yes"
   done_line() { [ "$dry_run" = true ] || say "$*"; }
   # Before anything is removed: every one of the five releases is read. One that could not be read
   # is not "absent": the run stops, with nothing removed.
-  for name in ztd-participant ztd-resource ztd-token-store ztd-connector ztd-postgres; do
+  for name in $second ztd-participant ztd-resource ztd-token-store ztd-connector ztd-postgres; do
     status=$(release_status "$name")
     [ "$status" != unreadable ] || die "could not read release $name with helm status, so it is not known to be absent: $(helm_said). Nothing was removed"
     statuses="$statuses $name=${status:-absent}"
+    if [ -n "$second" ] && [ "$name" = "$second" ] && [ -n "$status" ] && ! second_ours; then
+      die "release $name is not this install's second Participant: $why. Nothing was removed"
+    fi
   done
   # A run's own helper objects are not this command's to remove: one that is there is of a run
   # that is active, or that died, and its removal is by hand, by that run's label.
@@ -1741,7 +1997,7 @@ uninstall() {
     done
     for leftover in $others; do say "left       $leftover: under the label of $1 but not a Helm hook's"; done
   }
-  for name in ztd-participant ztd-resource ztd-token-store ztd-connector ztd-postgres; do
+  for name in $second ztd-participant ztd-resource ztd-token-store ztd-connector ztd-postgres; do
     case " $statuses " in
       *" $name=absent "*) say "absent     release $name (helm status: release: not found); nothing under its label is removed" ;;
       *)
@@ -1755,7 +2011,7 @@ uninstall() {
   # the run (exists, ours) with none of them removed.
   local present="" foreign=""
   # The pre-switch copies of revocation-route, when it ran: with the slice they copy.
-  for pair in "${participant_group[@]}" "${store_group[@]}" "configmap $n_acquisition-base" "configmap $n_verification-base" "${connector_group[@]}" "${database_group[@]}"; do
+  for pair in ${second_group[@]+"${second_group[@]}"} "${participant_group[@]}" "${store_group[@]}" "configmap $n_acquisition-base" "configmap $n_verification-base" "${connector_group[@]}" "${database_group[@]}"; do
     # shellcheck disable=SC2086 # two words
     if ! exists $pair; then say "absent     ${pair/ //}"; continue; fi
     # shellcheck disable=SC2086 # two words

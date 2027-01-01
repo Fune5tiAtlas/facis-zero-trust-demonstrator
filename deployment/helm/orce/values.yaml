@@ -32,6 +32,16 @@ feed:
   baseUrl: ""
   caSecret: ""
 
+# The service approved to replace a mock application role, by role, to the base URL of the service:
+# http or https, a DNS name and optional port, nothing after them. Only participant-backend can be listed;
+# the protected resource is reached through the guard alone. For example
+#   participant-backend: http://ztd-participant-b.ztd-data.svc:8085
+# Given to the flows as FACIS_APPROVED_REAL_TARGETS. A configuration change may then choose the real
+# adapter for a listed role only, and the UI offers it for that role only; the URL is never taken
+# from the request. Empty, the default, no role may: the change is refused with
+# CFG-REAL-API-UNAVAILABLE, as before.
+approvedRealTargets: {}
+
 resources:
   requests:
     cpu: 100m
