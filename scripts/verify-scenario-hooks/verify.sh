@@ -357,6 +357,7 @@ for db in connector tokenstore hooks; do pg_data "CREATE DATABASE $db" >/dev/nul
 kubectl -n "$mgmt" exec deploy/verification-postgres -c postgres -- psql -U postgres -Atc "CREATE DATABASE verification" >/dev/null
 bao secrets enable transit </dev/null >/dev/null
 bao write -f transit/keys/connector type=ecdsa-p256 </dev/null >/dev/null
+bao write -f transit/keys/demonstrator-issuer type=ecdsa-p256 </dev/null >/dev/null   # as the zone's signingKeys do
 pass "PostgreSQL in $data and in $mgmt, OpenBao (dev) in $mgmt with transit"
 
 step "The four releases' values, as the zone installer renders them for a kind copy of zone A"
@@ -369,9 +370,10 @@ for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"
     d[b]["install"] = True
     d[b]["values"]["image"]["digest"] = "sha256:" + "0" * 64
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = [sys.argv[5]]
-# The kind OpenBao is a dev server without Kubernetes auth: the verifier takes a scoped token
-# (deployment/zone-a/openbao-verification-service.hcl) in place of zone A's role.
-d["verificationService"]["values"]["openbao"] = {"existingSecret": "verification-service-openbao"}
+# The kind OpenBao is a dev server without Kubernetes auth: the three services take scoped tokens of
+# zone A's policies (deployment/zone-a/openbao-*.hcl) in place of its roles.
+for b, name in (("statusList", "status-list"), ("verificationService", "verification-service"), ("seedCredential", "seed-credential")):
+    d[b]["values"]["openbao"] = {"existingSecret": name + "-openbao"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 if ZONE_VALUES="$work/zone.yaml" RENDER_DIR="$work/render" KUBE_CONTEXT=none scripts/install-zone/install.sh render \
@@ -384,7 +386,7 @@ cp "$work/zone.yaml" "$out/zone-kind.yaml"
 img() { printf -- '--set image.repository=%s/%s --set image.digest=%s' "$reg" "$1" "${digest[$1]}"; }
 id() { printf 'spiffe://%s/ns/%s/sa/%s' "$td" "$1" "$2"; }
 
-step "The status list (its init Job creates the demonstrator issuer's key and the list)"
+step "The status list (its init Job creates the list)"
 status_list_token=$(scoped_token status-list) && [ -n "$status_list_token" ] || { fail "OpenBao policy or token for status-list could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic status-list-openbao --from-literal=openbao-token="$status_list_token" >/dev/null
 # shellcheck disable=SC2046 # img splits into flags
@@ -560,17 +562,18 @@ if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then
 step "The seeded credential, issued through transit into the store's holder Secret"
 seed_token=$(scoped_token seed-credential) && [ -n "$seed_token" ] || { fail "OpenBao policy or token for seed-credential could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$seed_token" >/dev/null
-# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl): as on zone A for the
-# status list and the seed; zone A's verifier logs in with its role instead (openbaoKubernetesAuth).
+# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl), the policies of zone A's
+# three roles (openbaoKubernetesAuth).
 least=ok
 while read -r who tok path want; do
   got=$(caps "$tok" "$path") || { least=no; fail "least privilege: the capability query for $who on $path failed"; continue; }
   [ "$got" = "$want" ] || { least=no; fail "least privilege: $who on $path is $got, want $want"; }
 done <<EOF
-status-list $status_list_token transit/keys/demonstrator-issuer read,update
+status-list $status_list_token transit/keys/demonstrator-issuer read
 status-list $status_list_token transit/keys/demonstrator-issuer/rotate deny
 status-list $status_list_token transit/sign/verification-service-outcome deny
 status-list $status_list_token secret/data/status-list/participant create,read,update
+status-list $status_list_token secret/data/status-list/other deny
 verifier $verifier_token transit/sign/verification-service-outcome update
 verifier $verifier_token transit/sign/demonstrator-issuer deny
 verifier $verifier_token secret/data/status-list/participant deny

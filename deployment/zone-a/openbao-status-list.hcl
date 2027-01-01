@@ -9,6 +9,6 @@ path "transit/keys/demonstrator-issuer" {
 path "transit/sign/demonstrator-issuer" {
   capabilities = ["update"]
 }
-path "secret/data/status-list/*" {
+path "secret/data/status-list/participant" {
   capabilities = ["create", "read", "update"]
 }

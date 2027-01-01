@@ -699,6 +699,8 @@ class Provision:
                 'not undone); refusing')
         self.record.event('wstack-install-claimed')
         for key in missing:
+            # Free a moment ago is not free now: a key made since is someone else's, never this run's to undo.
+            self.api.call('GET', 'transit/keys/' + key, token=self.root, accepted=(404,))
             self.written(self.wstack_keys, key, 'POST', 'transit/keys/' + key, WSTACK_KEY_SPEC)
         for name in WSTACK_POLICY_FILES:
             self.written(self.policies, name, 'PUT', 'sys/policies/acl/' + name, {'policy': texts[name]})
@@ -730,9 +732,13 @@ class Provision:
             self.checkpoint()
 
     def wstack_logins(self):
-        """The live logins the three roles let in."""
-        return self.live_tokens(lambda data: data.get('path') == 'auth/kubernetes/login'
-            and (data.get('meta') or {}).get('role') in WSTACK_ROLES)
+        """The live logins the three roles let in: each holds its role's policy, which a login of an
+        earlier role of the same name, with another policy, does not."""
+        def let_in(data):
+            role = (data.get('meta') or {}).get('role')
+            return (data.get('path') == 'auth/kubernetes/login' and role in WSTACK_ROLES
+                and role in (data.get('policies') or ()))
+        return self.live_tokens(let_in)
 
     def probe_capabilities(self, policy, allowed, denied, key=None):
         """What a token of the policy may do, read by the administrator with a short-lived probe token
@@ -1002,16 +1008,20 @@ class Provision:
         failures = []
         if self.root:
             if not self.success and self.store_policy_replaced:
-                # First, so the store holds no more than its reviewed rights for the shortest time.
-                try:
-                    self.api.call('PUT', 'sys/policies/acl/' + STORE_POLICY, {'policy': self.store_policy_before}, self.root)
-                    _, body = self.api.call('GET', 'sys/policies/acl/' + STORE_POLICY, token=self.root)
-                    if body.get('data', body).get('policy') != self.store_policy_before:
-                        raise RuntimeError('the store policy did not read back as recorded')
-                    self.store_policy_replaced = False
-                    self.record.event('store-policy-restored', policy=STORE_POLICY)
-                except Exception:
-                    failures.append('store-policy-restore:' + STORE_POLICY)
+                # First, so the store holds no more than its reviewed rights for the shortest time; tried
+                # again at once, since the administrator is revoked below whatever the outcome.
+                for attempt in range(3):
+                    try:
+                        self.api.call('PUT', 'sys/policies/acl/' + STORE_POLICY, {'policy': self.store_policy_before}, self.root)
+                        _, body = self.api.call('GET', 'sys/policies/acl/' + STORE_POLICY, token=self.root)
+                        if body.get('data', body).get('policy') != self.store_policy_before:
+                            raise RuntimeError('the store policy did not read back as recorded')
+                        self.store_policy_replaced = False
+                        self.record.event('store-policy-restored', policy=STORE_POLICY)
+                        break
+                    except Exception:
+                        if attempt == 2:
+                            failures.append('store-policy-restore:' + STORE_POLICY)
             if not self.success and self.kube_auth:
                 # Only what this run created goes; a role it found is written back as it was and
                 # read back so.

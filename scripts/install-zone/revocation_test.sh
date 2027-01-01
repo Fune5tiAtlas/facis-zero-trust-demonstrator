@@ -289,7 +289,8 @@ else
   echo "FAIL  a token login's Secret: $(tail -2 "$work/pb-tok" "$work/pb-keep" "$work/pb-none" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
 # The verifier's trust takes the issuer's key from the running status list, and only a public key of that issuer.
-jwk='"kty":"EC","crv":"P-256","x":"x","y":"y","kid":"demonstrator-issuer-v1"'
+c=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+jwk='"kty":"EC","crv":"P-256","x":"'$c'","y":"'$c'","kid":"demonstrator-issuer-v1"'
 iss=https://issuer.zone-b.trust.facis.cloud
 if STUB_KEYS="{\"$iss\":{\"keys\":[{$jwk}]}}" provision "$zone_b" "$values_b" trust-issuer "$work/pb-trust" \
    && grep -q '^PLAN apply  configmap ztd-mgmt/verification-service-trust' "$work/pb-trust"; then
@@ -298,7 +299,9 @@ else
   echo "FAIL  trust-issuer: $(tail -2 "$work/pb-trust" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
 n=0
-for keys in "" "{\"https://another.invalid\":{\"keys\":[{$jwk}]}}" "{\"$iss\":{\"keys\":[]}}" "{\"$iss\":{\"keys\":[{$jwk,\"d\":\"d\"}]}}"; do
+for keys in "" "{\"https://another.invalid\":{\"keys\":[{$jwk}]}}" "{\"$iss\":{\"keys\":[]}}" "{\"$iss\":{\"keys\":[{$jwk,\"d\":\"d\"}]}}" \
+  "{\"d\":\"private\"}{\"$iss\":{\"keys\":[{$jwk}]}}" "{\"$iss\":{\"keys\":[{${jwk/issuer-v1/issuer-v2}}]}}" \
+  "{\"$iss\":{\"keys\":[{${jwk/P-256/P-384}}]}}" "{\"$iss\":{\"keys\":[{${jwk/$c/x}}]}}"; do
   n=$((n + 1))
   if ! STUB_KEYS=$keys provision "$zone_b" "$values_b" trust-issuer "$work/pb-trust-$n" && ! grep -q 'configmap' "$work/pb-trust-$n"; then
     echo "ok    trust-issuer refuses an answer that is not one public key of the issuer ($n)"

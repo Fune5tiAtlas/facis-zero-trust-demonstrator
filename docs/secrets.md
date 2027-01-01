@@ -430,8 +430,8 @@ lives at most 120 s and signs with the policy's key; a real login of the store's
 the wallet's key in its rights, and each of the three roles refuses that account (their own
 ServiceAccounts come with the installs, later).
 
-A failure puts the store's text back first and removes what the run made: the three roles and the
-logins they let in, then the policies; last, once all of that went, the claim (a cleanup that left something
+A failure puts the store's text back first and removes what the run made: the policies, then the three
+roles and the logins they let in; last, once all of that went, the claim (a cleanup that left something
 keeps it, and the next install is refused until a back-out takes the rest). A key that
 existed stays, and so does each key the run made once something outside it may have signed with it:
 both, from the attempt to write the first role on (its ServiceAccount may be there). A later install keeps them. A failure of the

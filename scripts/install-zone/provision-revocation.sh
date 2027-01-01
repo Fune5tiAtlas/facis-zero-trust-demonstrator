@@ -115,15 +115,20 @@ release() {
 }
 # psql in ztd-data's PostgreSQL, the SQL on stdin (a password never reaches a command line).
 psql_data() { k -n "$data" exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -Atq; }
-# keys FILE ISSUER COMMAND...: {"<issuer>": {"keys": [JWK]}}, a public key as the running service that signs
-# with it prints it, with the version it signs with in the kid; no OpenBao token is read here.
+# keys FILE ISSUER KID COMMAND...: {"<issuer>": {"keys": [JWK]}}, a P-256 public key as the running service
+# that signs with it prints it, its kid matching the pattern KID; no OpenBao token is read here. The file
+# holds the public members alone, whatever else was printed.
 keys() {
-  local file=$1 iss=$2; shift 2
-  k -n "$mgmt" exec "$@" > "$file" || die "$1 did not print its key (installed and ready?)"
-  jq -e --arg iss "$iss" 'keys == [$iss] and (.[$iss].keys | length == 1 and .[0].kty == "EC" and (.[0].d | not))' "$file" >/dev/null \
-    || die "$1 did not print one public key of $iss"
+  local file=$1 iss=$2 kid=$3; shift 3
+  k -n "$mgmt" exec "$@" > "$file.printed" || die "$1 did not print its key (installed and ready?)"
+  jq -es --arg iss "$iss" --arg kid "^$kid\$" '
+    if length == 1 and (.[0] | keys == [$iss]) and (.[0][$iss].keys | length == 1 and (.[0]
+      | .kty == "EC" and .crv == "P-256" and (has("d") | not)
+      and ([.x, .y] | all(type == "string" and test("^[A-Za-z0-9_-]{43}$"))) and (.kid | type == "string" and test($kid))))
+    then {($iss): {keys: [.[0][$iss].keys[0] | {kty, crv, x, y, kid}]}} else error("no") end' "$file.printed" > "$file" 2>/dev/null \
+    || die "$1 did not print one P-256 public key of $iss with the kid $kid"
 }
-issuer_keys() { keys "$work/issuer-keys.json" "$issuer" deploy/status-list -c server -- /status-list issuer-key; }
+issuer_keys() { keys "$work/issuer-keys.json" "$issuer" "$(zval demonstrator.signingKey)-v$(zval demonstrator.keyVersion)" deploy/status-list -c server -- /status-list issuer-key; }
 
 issuer=$(zval demonstrator.issuer)
 # The zone declares the runner (its block, whether install is on yet or not): its objects are
@@ -305,8 +310,9 @@ trust-issuer)
 trust-outcome)
   [ "$hooks" = yes ] || die "trust-outcome writes the scenario-hook runner's trust, and $zone declares no runner"
   issuer_keys
-  # the verifier signs with its key's latest version, taken at its start: rerun after a rotation
-  keys "$work/outcome-keys.json" "$(zval verificationService.values.issuer)" deploy/verification-service -c server -- /verification-service trust-set
+  # the verifier signs with its key's latest version, taken at its start, and this prints the latest: after
+  # a rotation restart the verifier, then rerun this
+  keys "$work/outcome-keys.json" "$(zval verificationService.values.issuer)" '.+-v[0-9]+' deploy/verification-service -c server -- /verification-service trust-set
   configmap "$data" scenario-hooks-trust --from-file=issuer-keys.json="$work/issuer-keys.json" --from-file=outcome-keys.json="$work/outcome-keys.json"
   ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;

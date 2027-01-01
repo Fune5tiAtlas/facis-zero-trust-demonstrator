@@ -253,8 +253,10 @@ kubectl --context <context> -n ztd-mgmt get secret cmcd-material \
   -o jsonpath='{.metadata.annotations.ztd\.facis\.io/metadata-not-after}{"\n"}'
 ```
 
-1. **Sign.** Every run of the release workflow on a `candidate/*` branch signs every zone's material
-   afresh, valid 30 days from that run: take the newest run that passed, or start one. Its zone
+1. **Sign.** A run of the release workflow on a `candidate/*` branch signs every zone's material afresh
+   when the repository variable `METADATA_KEY_SOURCE` is set (without it the signing is skipped and the run
+   still passes). It is valid for up to 30 days from that run, less if a certificate of the signing chain
+   ends first. Take the newest run that passed and holds the material, or start one. Its zone
    configurations (`deployment/attestation/`) must be the ones in service; a changed measurement is a
    release of the gateway, not a re-signing ([below](#delivery-to-a-zone)).
 2. **Rehearse** the delivery on kind when the installer or the attester changed since the last one.

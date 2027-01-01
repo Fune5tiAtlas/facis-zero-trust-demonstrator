@@ -1074,6 +1074,48 @@ class WStackTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'still valid'):
                 p.wstack_back_out()
 
+    def test_a_key_made_after_the_check_is_not_taken_for_this_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI()
+            answer = api.answer
+            def claimed(method, path, data):
+                if method == 'POST' and path == 'secret/data/' + recover.WSTACK_ACTIVE:
+                    api.keys[recover.WSTACK_KEYS[0]] = dict(WStackTests.good_key)  # someone else's, just now
+                return answer(method, path, data)
+            api.answer = claimed
+            p = self.provision(api, directory, wstack=True)
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 200'):
+                p.wstack_presentation()
+            p.cleanup()
+            self.assertIn(recover.WSTACK_KEYS[0], api.keys)
+            self.assertIsNone(api.active)
+
+    def test_one_failed_restore_of_the_store_text_is_tried_again_before_the_administrator_goes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = WStackAPI()
+            before, answer, refusals = api.store_policy, api.answer, [500]
+            def refusing(method, path, data):
+                if (method, path) == ('PUT', 'sys/policies/acl/' + recover.STORE_POLICY) \
+                        and data['policy'] == before and refusals:
+                    return refusals.pop(), {}
+                return answer(method, path, data)
+            api.answer = refusing
+            def refuse():
+                raise RuntimeError('injected login failure')
+            p = self.provision(api, directory, wstack=True, check_logins=refuse)
+            with self.verified(), self.assertRaisesRegex(RuntimeError, 'injected login failure'):
+                p.wstack_presentation()
+            p.cleanup()
+            self.assertEqual((api.store_policy, refusals, p.root), (before, [], None))
+
+    def test_a_back_out_leaves_a_login_of_an_earlier_role_of_the_same_name(self):
+        with tempfile.TemporaryDirectory() as directory:
+            api = installed_api()
+            api.tokens['earlier'], api.paths['earlier'] = ['default', 'another-policy'], 'auth/kubernetes/login'
+            api.metas['earlier'] = {'role': 'ztd-status-list'}
+            self.provision(api, directory, back_out=installed_state()).wstack_back_out()
+            self.assertIn('earlier', api.tokens)
+
     def test_a_second_cleanup_sweeps_the_logins_while_a_role_was_left(self):
         with tempfile.TemporaryDirectory() as directory:
             api = WStackAPI(logins_while_role=True)

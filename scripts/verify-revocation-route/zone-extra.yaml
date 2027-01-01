@@ -20,7 +20,7 @@ openbaoKubernetesAuth:
       policy: |
         path "transit/keys/demonstrator-issuer" { capabilities = ["read"] }
         path "transit/sign/demonstrator-issuer" { capabilities = ["update"] }
-        path "secret/data/status-list/*" { capabilities = ["create", "read", "update"] }
+        path "secret/data/status-list/participant" { capabilities = ["create", "read", "update"] }
     - name: ztd-seed-credential
       namespace: ztd-mgmt
       serviceAccount: seed-credential
