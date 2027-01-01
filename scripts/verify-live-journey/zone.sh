@@ -70,7 +70,7 @@ kubectl config use-context "$ctx" >/dev/null   # application.sh's helm and port-
 
 step "The guard named for zone B, the runner opened to the cluster's pods"
 # One handler for every way out: it undoes only what this run had changed by then.
-guard_changed="" runner_changed="" store_changed="" adapter_changed="" pf="" peer_loop=""
+guard_changed="" runner_changed="" store_changed="" adapter_changed="" pf="" runner_pf="" peer_loop=""
 acquisition=ztd-token-store-acquisition
 # The guard and the evaluator read their configuration at start, and their charts do not restart them for it.
 restart_guard() {
@@ -100,8 +100,7 @@ snapshot() {
 restore() {
   local rc=$? left="" d
   trap - EXIT
-  [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
-  [ -z "$peer_loop" ] || kill "$peer_loop" 2>/dev/null || true
+  for d in "$pf" "$runner_pf" "$peer_loop"; do [ -z "$d" ] || kill "$d" 2>/dev/null || true; done   # pf: application.sh's
   ka delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || left="$left policy"
   [ -z "$guard_changed" ] || { helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null && restart_guard; } || left="$left guard"
   [ -z "$store_changed" ] || store_routes "$PRIVATE/acquisition-before.json" || left="$left store"
@@ -161,11 +160,11 @@ ask_runner() { # STEP ID
     "https://localhost:18443/steps/$1"
 }
 report() { # ID FILE: one report through the runner, which must succeed
-  kubectl --context "$ctx" -n $data port-forward deploy/scenario-hooks 18443:8443 > "$PRIVATE/runner-forward.log" 2>&1 & pf=$!
+  kubectl --context "$ctx" -n $data port-forward deploy/scenario-hooks 18443:8443 > "$PRIVATE/runner-forward.log" 2>&1 & runner_pf=$!
   until_true 15 curl -sk -o /dev/null https://127.0.0.1:18443/ || die "the runner is not reachable"
   ask_runner read-report "$1" > "$EVID/$2" || die "the report $1"
   jq -e '.value.outcome == "success"' "$EVID/$2" >/dev/null || die "the report $1: $(head -c 300 "$EVID/$2")"
-  kill "$pf" 2>/dev/null || true; pf=""
+  kill "$runner_pf" 2>/dev/null || true; runner_pf=""
 }
 # shellcheck source=scripts/verify-live-journey/peer.sh
 [ -z "$pair" ] || . scripts/verify-live-journey/peer.sh
@@ -221,7 +220,9 @@ step "Checks"
 # One more report, after the refused run: a log that holds it has not stopped before.
 last=journey-last-$(openssl rand -hex 4)
 RUNNER_GENERATION=$(docker exec "$node" cat /var/lib/journey-state/recovery.json.generation)
+last_from=$(vm_now)
 report "$last" last-report.json
+last_to=$(vm_now)
 sleep 12   # Envoy writes its access log every 10 s
 RAW=$PRIVATE/raw; mkdir -p "$RAW"
 raw ka app.kubernetes.io/name=ztd-guard > "$RAW/guard" && raw ka app.kubernetes.io/name=ztd-participant > "$RAW/participant" && raw ka app.kubernetes.io/name=ztd-protected-resource > "$RAW/resource" \
@@ -240,7 +241,7 @@ fi
 check "4 the new credential's record names the run" jq -se --arg id "$id-rotate-credential" 'any(.request_id == $id)' "$EVID/rotation.jsonl"
 participant=()
 [ -z "$pair" ] || { peer_logs || die "a gateway's log"; participant=("$(ka get service ztd-participant -o jsonpath='{.spec.clusterIP}:{.spec.ports[0].port}')"); }
-python3 scripts/verify-live-journey/records.py "$RAW" "$EVID" "$reader" "$caller" "$last" ${participant[@]+"${participant[@]}"} | tee -a "$EVID/verdict.txt" || failed=1
+python3 scripts/verify-live-journey/records.py "$RAW" "$EVID" "$reader" "$caller" "$last" "$last_from" "$last_to" ${participant[@]+"${participant[@]}"} | tee -a "$EVID/verdict.txt" || failed=1
 [ "$(states run-revoked)" = "passed passed failed not_run not_run not_run not_run" ] && [ "$(jq -r '.run | .result + " " + .steps[2].reason' "$EVID/run-revoked.json")" = "refused CRED-REVOKED" ] \
   && pass "8 after the revocation the run stops at the presentation with CRED-REVOKED" || fail "8 the run after the revocation: $(states run-revoked), $(jq -c '.run | [.result, .steps[2].reason]' "$EVID/run-revoked.json")"
 check "10 the observer sees the run and cannot start it: no usable button, and 403 when asked directly" jq -e '(.steps | length) == 7 and .runButton != "enabled" and .direct == [403, "UI-NOT-AUTHORISED"]' "$EVID/observer.json"

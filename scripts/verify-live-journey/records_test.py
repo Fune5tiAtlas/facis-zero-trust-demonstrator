@@ -9,6 +9,9 @@ RUN, AGAIN, LAST, B1, B2 = "run-1", "run-2", "journey-last-1", "a5" * 32, "b6" *
 REPORT, CALLER, AT = RUN + "-read-report", "spiffe://a/participant", "10.0.0.1:8085"
 
 
+FROM, TO = '2027-01-01T10:03:00.1Z', '2027-01-01T10:03:00.9Z'
+
+
 def t(s): return f"2027-01-01T10:{s}Z"
 def line(at, **r): return f"{t(at)} {json.dumps(r)}"
 def channel(at, binding, role, peer): return line(at, role=role, decision="established", reason="mutual_attestation", peer=peer, binding=binding)
@@ -49,7 +52,7 @@ def failures(s, two=True):
         (out / "peer-reports.jsonl").write_text("".join(json.dumps(r) + "\n" for r in s["reports"]))
         text = io.StringIO()
         with contextlib.redirect_stdout(text):
-            code = records.main([raw, out, "reader", CALLER, LAST] + ([AT] if two else []))
+            code = records.main([raw, out, "reader", CALLER, LAST, FROM, TO] + ([AT] if two else []))
         found = [l.split()[1] for l in text.getvalue().splitlines() if l.startswith("FAIL")]
         assert bool(found) == bool(code)
         return found
@@ -85,12 +88,24 @@ class Records(unittest.TestCase):
             ("a channel log that stops early", "P5", cut("b-channel")), ("an entry log that stops early", "P5", cut("a-entry")),
             ("a record cut short", "the", add("store", t("01:40") + ' {"msg": "upstream tok')),
             ("an empty log", "9", lambda s: s["guard"].clear()),
+            ("an acquisition of another request whose ID begins the same", "7", lambda s: s["store"].__setitem__(2, s["store"][2].replace("-acquire-route", "-acquire-route-retry"))),
+            ("a resource request whose ID begins the same", "7", put("resource", 0, resource("00:25.748", REPORT + "-retry"))),
+            ("no token ID at all", "7", lambda s: s.update(store=[l.replace('"T1"', '""') for l in s["store"]])),
+            ("zone B's gateway before the sending", "P1", put("b-gateway", 0, envoy("00:35", "00:20", "egress:zone-a", request_id=REPORT))),
+            ("a denial in the refused run, logged after it", "9", add("guard", line("01:46.473", ts=t("01:46.4719"), kind="decision", payload={"state": "denied"}))),
+            ("a channel in the refused run's last millisecond", "P5", add("a-channel", channel("01:46.4721", B2, "ingress", "spiffe://zone-b/gateway"))),
+            ("another caller's decision in place of the last report's", "9", put("guard", 1, line("02:30", kind="decision", payload={"state": "denied", "caller_spiffe_id": "x"}))),
             ("no time for the answer", "7", lambda s: s["run"]["steps"][6].clear()),
         ]:
             with self.subTest(label):
                 s = good()
                 change(s)
                 self.assertIn(check, failures(s))
+
+    def test_answer_in_the_same_millisecond(self):
+        s = good()
+        s["resource"][0], s["run"]["steps"][6]["at"] = resource("00:25.7481", REPORT), t("00:25.748")
+        self.assertEqual(failures(s, two=False), [])
 
     def test_later_channel_is_not_the_refused_runs(self):
         s = good()

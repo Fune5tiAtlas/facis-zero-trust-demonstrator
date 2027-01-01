@@ -15,7 +15,7 @@
 # it and guard-b decide; and the hand-over of the report to zone B is this proof's own (report-from-peer.mjs).
 #
 # PAIR=<dir> reuses the zones of an earlier run of step 1. KEEP=1 leaves the clusters. Needs what the three
-# scripts need. Never run by CI. Exit: 0 when the journey's proof passed.
+# scripts need. Never run by CI, nor twice at once on one machine. Exit: 0 when the journey's proof passed.
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"; cd "$root"
 [ "${1:-}" = --out ] && [ -n "${2:-}" ] && [ $# = 2 ] || { echo "usage: $0 --out DIR" >&2; exit 2; }
