@@ -341,7 +341,7 @@ code=$(hook acquire-route s7 2)
 [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "6g acquire-route activated after the reset" || fail "6g acquire-route: $code $(head -c 300 "$work/answer.json")"
 sleep 2
 k -n "$ns" logs deploy/ztd-connector -c connector --since-time="$t0" > "$out/acquire-connector.log" 2>&1 || true
-jq -eR --arg id "s7-$run" 'fromjson? | select(.correlation_id == $id and .path == "/oauth2/token" and .status == 200)' "$out/acquire-connector.log" >/dev/null \
+jq -neR --arg id "s7-$run" 'any(inputs | fromjson? | objects; .correlation_id == $id and .path == "/oauth2/token" and .status == 200)' "$out/acquire-connector.log" >/dev/null \
   && pass "6g1 the Connector's record of the token it issued names the request id s7-$run" || fail "6g1 no record of the Connector's issued token names the request id s7-$run"
 # read-report: the report over the whole path, and its one request id in the records of the services that
 # keep it (the Participant holds a valid token by then, so the Connector has no part in the call: 6g1 is its
