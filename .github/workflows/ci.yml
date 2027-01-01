@@ -981,6 +981,21 @@ jobs:
           fi
           scripts/verify-atls-gateway/zone-record_test.sh
 
+      # The TLS endpoint verifier on the demonstrator cluster (scripts/verify-tls-endpoints/verify.sh),
+      # against a stand-in kubectl: it takes that cluster only confirmed, with a zone file of the
+      # demonstrator role and nodes of neither a kind nor a participant cluster, and targets the zone
+      # file's zone.name; a call of the guard in scripts/lib/proof.sh without its demonstrator argument,
+      # as every other proof makes it, keeps refusing it; a kind run selects no entry of the demonstrator
+      # cluster alone. Nothing reaches a cluster.
+      - name: Test the TLS verifier's guard on the demonstrator cluster
+        run: |
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            . scripts/tools/pins.env
+            echo "pyyaml==$PYYAML_VERSION --hash=sha256:$PYYAML_SHA256" >"$RUNNER_TEMP/pyyaml.txt"
+            python3 -m pip install --user --only-binary=:all: --require-hashes -r "$RUNNER_TEMP/pyyaml.txt"
+          fi
+          scripts/verify-tls-endpoints/guard_test.sh
+
       # One L7 owner per path (SRS 2.3.3, Table 4; ADR-0009): no CiliumNetworkPolicy or
       # CiliumClusterwideNetworkPolicy the umbrella, zone-policy and ztd-openbao render with each
       # shipped zone file and the CI zone file carries a port field that sends traffic to Cilium's L7

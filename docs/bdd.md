@@ -300,9 +300,13 @@ where it passes.
 ### TLS 1.3 on the endpoints of a zone
 
 `scripts/verify-tls-endpoints/verify.sh` attempts TLS 1.3, 1.2, 1.1 and 1.0 against every endpoint of
-an installed zone that `endpoints.yaml` beside it names: the API server, istiod, SPIRE, the admission
-webhook and its provider, Argo CD's API and repo servers, the enrolment server, the attested ingress, the zone entry and the public
-hosts. An operator runs it; it creates nothing in the cluster. It reaches a listener inside the cluster
+an installed zone, or of the demonstrator cluster on IONOS, that `endpoints.yaml` beside it names: on a
+zone the API server, istiod, SPIRE, the admission webhook and its provider, Argo CD's API and repo
+servers, the enrolment server, the attested ingress, the zone entry and the public hosts; on the
+demonstrator cluster the API server, istiod, the admission webhook and its provider, cert-manager's
+webhook, the telemetry entry and the public ingress's load balancer
+([IONOS](environments/ionos.md#tls-versions-of-the-clusters-endpoints)).
+An operator runs it; it creates nothing in the cluster. It reaches a listener inside the cluster
 by a port-forward to each ready pod, so it shows what the listener accepts and says nothing about the
 network policies in front of it. A `LoadBalancer` Service or a webhook's Service outside
 `kube-system` that the list does not name fails the run; a listener on another kind of Service is found
@@ -315,16 +319,15 @@ the enrolment server, the zone entry and Argo CD with its TLS minimum included
 
 The row TDR-BDD-07 is pending until all of these hold:
 
-1. a passing record of zone A and one of zone B;
+1. a passing record of zone A, one of zone B and one of the demonstrator cluster;
 2. the [deviation of the two endpoints that accept TLS 1.2](specifications.md#tls-1-2-endpoints) is recorded as approved;
 3. the public-ingress scenario above passes on IONOS;
 4. the kubelet and the provider's components in `kube-system` are measured, declared, or judged not relevant
    to the row, and the decision is recorded.
 
 The decider (`internal/bdd/tls_records_test.go`) enforces the first two. It does not read the other
-two: whoever turns the row on checks them by hand. The other TLS listeners of the IONOS cluster (the admission
-webhooks, the feed bridge, the telemetry entry) are tested by neither check. Some have a TLS 1.2 refusal
-in their own proof; neither check here shows it on that cluster, and no approved deviation covers them.
+two: whoever turns the row on checks them by hand. The IF-01 feed bridge is not in the demonstrator
+cluster's list until it is installed there.
 
 ### The release under test
 

@@ -16,7 +16,7 @@ import (
 )
 
 // The decider of TDR-BDD-07 (TLS 1.3 runtime validation) from the records of
-// scripts/verify-tls-endpoints/verify.sh, one per zone. It judges the recorded handshakes again instead
+// scripts/verify-tls-endpoints/verify.sh, one per zone and one of the demonstrator cluster. It judges the recorded handshakes again instead
 // of trusting the run's own verdict, against the endpoint list and the declared deviations of this checkout.
 // The row is still pending: its steps are registered here once the conditions in docs/bdd.md hold, two of
 // which (the public ingress on IONOS, the decision on the provider's listeners) this decider does not read.
@@ -182,7 +182,11 @@ func (r *tlsRecord) decide(list []tlsListEntry, specifications string) error {
 	return errors.Join(errs...)
 }
 
-// decideTLS needs exactly one record of each zone; a kind record decides nothing.
+// tlsTargets are the clusters TDR-BDD-07 covers, by the target a record names: the two zones and the
+// demonstrator cluster.
+var tlsTargets = []string{"ionos", "zone-a", "zone-b"}
+
+// decideTLS needs exactly one record of each of tlsTargets; a kind record decides nothing.
 func decideTLS(dirs []string, specifications string) error {
 	list, err := readTLSList()
 	if err != nil {
@@ -199,8 +203,8 @@ func decideTLS(dirs []string, specifications string) error {
 		errs = append(errs, r.decide(list, specifications))
 	}
 	slices.Sort(targets)
-	if !slices.Equal(targets, []string{"zone-a", "zone-b"}) {
-		errs = append(errs, fmt.Errorf("records of %v, want one of zone-a and one of zone-b", targets))
+	if !slices.Equal(targets, tlsTargets) {
+		errs = append(errs, fmt.Errorf("records of %v, want one of each of %v", targets, tlsTargets))
 	}
 	return errors.Join(errs...)
 }
