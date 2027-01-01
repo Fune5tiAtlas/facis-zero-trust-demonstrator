@@ -893,7 +893,7 @@ class WStackTests(unittest.TestCase):
             self.assertFalse([write for write in api.writes if write[1].startswith('transit/keys/')])
             self.assertIsNone(p.root)
             state = json.loads((Path(directory) / 'revocation.json').read_text())
-            self.assertEqual((state['wstackCreatedKeys'], state['kubernetesRoles'], state['storePolicyReplaced']),
+            self.assertEqual((state['wstackKeysAttempted'], state['kubernetesRoles'], state['storePolicyReplaced']),
                 (['verification-service-outcome'], [], False))
 
     def test_a_write_that_took_effect_without_an_answer_is_undone(self):
@@ -975,7 +975,7 @@ class WStackTests(unittest.TestCase):
             self.assertEqual((api.tokens, set(api.keys)), ({}, set(recover.WSTACK_KEYS)))
             self.assertNotIn(('POST', 'transit/keys/demonstrator-issuer/config'), api.writes)
             state = json.loads((Path(directory) / 'revocation.json').read_text())
-            self.assertEqual(state['wstackCreatedKeys'], list(recover.WSTACK_KEYS))
+            self.assertEqual(state['wstackKeysAttempted'], list(recover.WSTACK_KEYS))
             # A later install keeps them.
             again = self.provision(api, Path(directory) / 'again', wstack=True)
             with self.verified():
@@ -1098,14 +1098,15 @@ class WStackTests(unittest.TestCase):
             self.assertIn('earlier', api.tokens)
 
     def test_a_back_out_refuses_before_its_first_write_what_the_install_did_not_make(self):
-        for change, message in (('login', 'no role of the install let in'), ('role', 'the role differs')):
+        for change, message in (('login', 'no role of the install let in'), ({'token_bound_cidrs': ['192.0.2.0/24']}, 'the role differs'),
+                                ({'token_type': 'batch'}, 'the role differs')):
             with self.subTest(change), tempfile.TemporaryDirectory() as directory:
                 api = installed_api()
                 if change == 'login':  # the name of one role, the policy of another
                     api.tokens['mixed'], api.paths['mixed'] = ['default', 'ztd-seed-credential'], 'auth/kubernetes/login'
                     api.metas['mixed'] = {'role': 'ztd-status-list'}
                 else:
-                    api.roles['ztd-status-list']['token_bound_cidrs'] = ['192.0.2.0/24']
+                    api.roles['ztd-status-list'].update(change)
                 with self.assertRaisesRegex(RuntimeError, message):
                     self.provision(api, directory, back_out=installed_state()).wstack_back_out()
                 self.assertEqual(api.writes, [])

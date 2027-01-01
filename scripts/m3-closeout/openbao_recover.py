@@ -326,6 +326,12 @@ def role_as_reviewed(body, spec):
 ROLE_UNSET = ('token_bound_cidrs', 'token_explicit_max_ttl', 'token_no_default_policy', 'token_num_uses', 'token_period')
 
 
+def wstack_role_as_installed(name, body):
+    data = body.get('data') or {}
+    return (role_as_reviewed(body, wstack_role(name)) and not any(data.get(k) for k in ROLE_UNSET)
+        and data.get('token_type') in (None, '', 'default'))
+
+
 def wstack_let_in(data):
     """A token lookup is of a login one of the three roles let in: it holds its role's policy, which a
     login of an earlier role of the same name, with another policy, does not."""
@@ -404,7 +410,7 @@ class Provision:
             'createdKeysKept': self.created_keys_kept, 'tokenRolesAttempted': self.token_roles_attempted,
             'createdMounts': self.created_mounts, 'walletSecretStored': self.stored,
             'walletSecretStoreAttempted': self.store_attempted,
-            'wstackCreatedKeys': self.wstack_keys,
+            'wstackKeysAttempted': self.wstack_keys,
             'storePolicyBefore': self.store_policy_before, 'storePolicyReplaced': self.store_policy_replaced,
             **(self.install_record or {}),
         }, indent=2) + '\n')
@@ -837,8 +843,7 @@ class Provision:
         for name in WSTACK_ROLES:
             status, body = self.api.call('GET', 'auth/kubernetes/role/' + name, token=self.root, accepted=(200, 404))
             if status == 200:
-                if not role_as_reviewed(body, wstack_role(name)) \
-                        or any((body.get('data') or {}).get(k) for k in ROLE_UNSET):
+                if not wstack_role_as_installed(name, body):
                     raise RuntimeError('the role differs from the one the install wrote; refusing: ' + name)
                 roles.append(name)
         # Any other token naming one of the three policies, beside the logins of the three roles

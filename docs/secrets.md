@@ -444,7 +444,8 @@ writes a role.
 again, and refuses before the cluster is touched unless that file records the reviewed M3 text as
 the store's text it replaced, the hashes of the texts the install wrote and the install's
 ID. An install that failed and whose own cleanup failed too is backed out the same way (a probe token
-its checks could not revoke lapses within 120 s, and the back-out refuses while one lives). It refuses unless the claim names this install: a
+its checks could not revoke lapses within 120 s: while one of the three policies lives, the back-out refuses,
+and one of the store's policy refuses only a new install). It refuses unless the claim names this install: a
 back-out of an install that a later one replaced would otherwise remove the later one's roles and
 policies. It closes the three roles first and then revokes, by accessor, the logins they let in (they
 would block a new install for up to an hour); puts the store's policy back to the recorded text; and
