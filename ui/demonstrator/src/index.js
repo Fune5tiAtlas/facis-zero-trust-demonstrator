@@ -97,8 +97,8 @@
   async function identityCommand(type, data = {}) {
     var _a3, _b;
     if (identity.state !== "authenticated") throw fail(identity.state === "expired" ? "EXPIRED" : "LOGGED_OUT");
-    const hook = ["reset","revoke","tamper"].find(name => type === "scenario-" + name);
-    const timeout = hook ? 420e3 : type === "security-feed-status" ? 4000 : 35e3;
+    const hook = ["reset","revoke","tamper","run"].find(name => type === "scenario-" + name);
+    const timeout = hook === "run" ? 900e3 : hook ? 420e3 : type === "security-feed-status" ? 4000 : 35e3;
     const res = await fetch(facisRoute(hook ? "/ztd/scenario/" + hook : "/ztd/api/journey"), { method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(timeout), headers: { "Content-Type": "application/json", "X-FACIS-CSRF": identity.csrf }, body: JSON.stringify(hook ? data : { type, data }) });
     const text = await res.text();
     if (text.length > 131072) throw fail("IDENTITY_INVALID_RESPONSE");
@@ -444,6 +444,24 @@
             return this.identity.scenarioLive === true && this.identity.scenarioState === "idle" &&
               !this.identity.scenarioLocked && !this.identity.scenarioResetRequired && !this.identity.scenarioRecoveryRequired;
           },
+          canRunLive() {
+            return this.identity.scenarioLive === true && this.identity.scenarioCanRun === true &&
+              (this.liveReady || this.identity.scenarioState === "revoked" && !this.identity.scenarioRecoveryRequired);
+          },
+          liveRun() {
+            const labels = {registration:"Registration",issued:"Credential issued",presented:"Credential presented",
+              token:"Token issued",channel:"Attested channel",decision:"Guard decision",response:"Response"};
+            const states = {waiting:"Waiting",running:"Running",passed:"Passed",failed:"Failed",unknown:"Unknown",not_run:"Not run"};
+            const results = {running:"Running",passed:"Passed. Every step was confirmed.",
+              refused:"Refused, as expected after the revocation.",
+              unconfirmed:"Not confirmed. The report came back, but a step could not be shown.",
+              failed:"Failed. Reset the scenario before the next run."};
+            const run = this.identity.scenarioLive === true && this.identity.scenarioRun;
+            if (!run || !Array.isArray(run.steps)) return null;
+            const steps = run.steps.map(step => ({...step,label:labels[step.id] || step.id,stateLabel:states[step.state] || "Unknown"}));
+            const current = steps.find(step => step.state === "running");
+            return {...run,steps,summary:run.result === "running" && current ? "Running: " + current.label : results[run.result] || "Unknown"};
+          },
           scenarioBusy() {
             return this.scenarioHookBusy || this.loading ||
               ["busy","running","publication"].includes(this.identity.scenarioState) && this.identity.scenarioLive === true;
@@ -469,6 +487,7 @@
             return this.isHttpSampleMode ? "Fixture checks with sample service" : "Fixture checks";
           },
           journeyObservation() {
+            if (this.liveRun) return "Live journey. " + this.liveRun.summary;
             if (this.isUnavailable) return "The flow is unavailable. Previous observations may be out of date.";
             if (this.identity.scenarioLive) return "ORCE shows runner evidence. The Zone A operator runs report-read separately.";
             if (!this.isStarted) return "No run selected.";
@@ -902,7 +921,8 @@
           async scenarioHook(hook) {
             const live = this.identity.scenarioLive === true;
             if (!(live || this.identity.scenarioFixtures) || this.scenarioHookBusy || this.scenarioBusy || this.loading) return;
-            if (!["reset","revoke","tamper"].includes(hook) || live && (hook === "tamper" || hook === "revoke" && !this.liveReady)) return;
+            if (!["reset","revoke","tamper","run"].includes(hook) || hook === "run" && !this.canRunLive ||
+              live && (hook === "tamper" || hook === "revoke" && !this.liveReady)) return;
             if (!this.canOperate) { this.errorMessage = "denied · UI-NOT-AUTHORISED"; return; }
             if (live && this.pendingHook !== hook) { this.pendingHook = hook; return; }
             this.pendingHook = "";
@@ -1268,15 +1288,29 @@
                 <div class="draft-actions">
                   <button type="button" class="secondary-button" @click="scenarioHook('reset')" :disabled="!canOperate || scenarioBusy || !!pendingHook">Reset scenario</button>
                   <button v-if="identity.scenarioLive || selectedScenarioId === 'atlas-revoked-credential'" type="button" class="secondary-button" @click="scenarioHook('revoke')" :disabled="!canOperate || scenarioBusy || !!pendingHook || identity.scenarioResetRequired || (identity.scenarioLive && !liveReady)">{{ identity.scenarioLive ? 'Prepare live revocation' : 'Prepare fixture revocation' }}</button>
+                  <button v-if="identity.scenarioLive && identity.scenarioCanRun" type="button" class="primary-button" @click="scenarioHook('run')" :disabled="!canOperate || scenarioBusy || !!pendingHook || !canRunLive">Run live journey</button>
                   <button v-if="identity.scenarioFixtures && selectedScenarioId === 'atlas-tampered-measurement'" type="button" class="secondary-button" @click="scenarioHook('tamper')" :disabled="!canOperate || scenarioBusy || identity.scenarioResetRequired">Prepare gateway-b measurement fixture</button>
                 </div>
                 <div v-if="pendingHook && identity.scenarioLive" class="confirmation" role="group" aria-labelledby="hook-confirm">
-                  <p id="hook-confirm" role="status">{{ pendingHook === 'reset' ? 'Restore the shared service and participant baseline for all users?' : 'Revoke the shared participant-reader credential? A reset will be required.' }}</p>
+                  <p id="hook-confirm" role="status">{{ pendingHook === 'reset' ? 'Restore the shared service and participant baseline for all users?' : pendingHook === 'run' ? 'Run the live journey? It issues a new credential and token and reads the sample report. It can take several minutes.' : 'Revoke the shared participant-reader credential? A reset will be required.' }}</p>
                   <div class="draft-actions">
                     <button class="secondary-button" type="button" @click="pendingHook=''">Cancel</button>
-                    <button class="primary-button" type="button" @click="scenarioHook(pendingHook)" :disabled="!canOperate || scenarioBusy || (pendingHook === 'revoke' && !liveReady)">Confirm {{ pendingHook === 'reset' ? 'reset' : 'revocation' }}</button>
+                    <button class="primary-button" type="button" @click="scenarioHook(pendingHook)" :disabled="!canOperate || scenarioBusy || (pendingHook === 'revoke' && !liveReady) || (pendingHook === 'run' && !canRunLive)">Confirm {{ pendingHook === 'reset' ? 'reset' : pendingHook === 'run' ? 'run' : 'revocation' }}</button>
                   </div>
                 </div>
+                <section v-if="liveRun" aria-labelledby="live-run-heading">
+                  <h3 id="live-run-heading">Live journey</h3>
+                  <p>Run ID: <code>{{ liveRun.runId }}</code> · Started <time :datetime="liveRun.startedAt">{{ liveRun.startedAt }}</time></p>
+                  <ol class="live-run">
+                    <li v-for="step in liveRun.steps" :key="step.id">
+                      <strong>{{ step.label }}</strong> <span class="status-pill" :class="statusClass(step.stateLabel)">{{ step.stateLabel }}</span>
+                      <p v-if="step.reason">{{ step.reason }}<template v-if="step.message"> · {{ step.message }}</template></p>
+                      <p v-if="step.detail">{{ step.detail }}</p>
+                      <p v-if="step.requestId">{{ step.matchedByTime ? step.source + ' event, matched by time' : 'Request ID' }}: <code>{{ step.requestId }}</code></p>
+                      <time v-if="step.at" :datetime="step.at">{{ step.at }}</time>
+                    </li>
+                  </ol>
+                </section>
                 <p v-if="scenarioHookBusy" role="status">Waiting for the shared scenario operation and read-back. Keep this page open.</p>
                 <p v-if="scenarioHookResult" role="status">{{ scenarioHookResult.hook }}: {{ scenarioHookResult.outcome }} ({{ scenarioHookResult.fixtureOnly ? 'fixture-only' : scenarioHookResult.mode === 'live' ? 'live hook evidence' : 'source unconfirmed' }})</p>
                 <p v-if="hookDiagnostics(scenarioHookResult)" class="action-error" role="status">{{ hookDiagnostics(scenarioHookResult) }}</p>

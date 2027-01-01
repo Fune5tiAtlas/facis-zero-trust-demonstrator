@@ -63,6 +63,28 @@ control is disabled for the observer and returns `denied` if called.
 
 Ends in: the resource payload, every step green.
 
+**The live journey.** In live mode an operator runs this journey from ORCE (**Run live journey**,
+`POST /ztd/scenario/run`) after a reset; an observer sees its steps. ORCE has the scenario runner make the
+calls and shows seven steps:
+
+| # | Shown as | Runner steps, or the feed | Passes when |
+|---|---|---|---|
+| 1 | Registration | `reset-participant`, `observe-bootstrap` | the Participant is ready again, its registered client proved at the connector |
+| 2 | Credential issued | `rotate-credential` | a new credential is in place |
+| 3 | Credential presented | `verify-revocation` | `verified` |
+| 4 | Token issued | `retire-fixture-token`, `acquire-route` | `activated` |
+| 5 | Attested channel | feed: `channel_state` of `gateway-a` | `attested`, since the run began |
+| 6 | Guard decision | feed: `decision` of `guard-b` | `allowed`, since the call of step 7 was sent |
+| 7 | Response | `read-report` | the report came back |
+
+Each runner call carries the run's ID followed by the step's name. The gateway relays a stream it does not
+read and the guard names its decision itself, so steps 5 and 6 are matched by time, and the view says so:
+the run must be the only traffic. An event that does not reach the feed leaves its step `Unknown` and the
+run is not passed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
+a reset is required. After the revocation hook the same run stops at step 3 with `CRED-REVOKED`.
+Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and a guard run ID of `guard-b`
+([Application security feed](application-security-feed.md)).
+
 Step 1 is live: the connector emits `registered` with the new `client_id` in `detail` on an
 accepted registration, and `refused` with `TOK-REGISTRATION-REJECTED` and the policy rule in
 `rule_id` on one its policy refuses ([Connector service](connector.md#security-state-events)).
@@ -159,6 +181,7 @@ operator actions ([Identity model](identity-model.md)): the UI calls ORCE, ORCE 
 |---|---|---|---|
 | Reset | `POST /scenario/reset` | every journey | planned, live on zone A on 7 December 2026. The two service resets it calls exist today |
 | Revocation | `POST /scenario/revoke` | Revoked credential | planned, live on zone A on 7 December 2026 |
+| Run | `POST /scenario/run` | Successful call, Revoked credential | built into ORCE, not installed on the zones ([The live journey](#successful-call)) |
 | Tamper | `POST /scenario/tamper` | Tampered measurement | built into the ORCE image, with a restore for the reset's step 2 (`POST /scenario/tamper/restore`) and a status read (`GET /scenario/tamper`); run on the two-zone test cluster on 9 December 2026 ([record](evidences/orce-tamper-hook-kind-2026-12-09/README.md)). Not installed on the zones: for 11 December 2026 the plan is that an operator runs its worker by hand from a workstation while ORCE drives the journey (`scripts/scenario-tamper/by-hand.sh`, rehearsed on the two-zone test cluster on 9 December 2026 with the trust-list writer's client read from a secret store under the writer's Lease: [record](evidences/orce-tamper-by-hand-kind-2026-12-09/README.md); made again on 10 December 2026 from a commit of the integration candidate, with one journey by hand: [record](evidences/orce-tamper-by-hand-kind-2026-12-10/README.md)). That run needs the attested gateways on the zones and, after the A → B cutover, a caller for the probe's request that the verifying zone's zone gateway admits: a zone's attested egress admits the zone gateway alone, so the probe's own workload of the two-zone test cluster (`scripts/scenario-tamper/probe-caller.yaml`) is not applied on a zone, and the probe through the zone gateway was not run ([scripts/scenario-tamper](../scripts/scenario-tamper/README.md), "Not done here"). On 9 December 2026 neither zone had the gateways. Without them the journey of 11 December 2026 runs on the two-zone test cluster, set up by `scripts/verify-atls-gateway/train-tamper-by-hand.sh --prepare` |
 
 Zone A from S6 is the exception to the Tamper row's "is not applied on a zone", by the decision of

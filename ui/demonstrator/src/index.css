@@ -207,6 +207,13 @@ footer { margin-top:auto; padding:20px clamp(22px,4vw,56px); border-top:1px soli
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.live-run li {
+  border-top: 1px solid #cad6e5;
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+}
+.live-run p { margin: 4px 0; }
+.live-run .status-pill { font-size: 11px; margin-left: 4px; }
 .confirmation {
   margin-top: 12px;
   padding: 1px 14px 14px;

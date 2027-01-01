@@ -271,3 +271,34 @@ test('IF-01 keeps stale panels unknown and discards late or malformed observatio
   await pending;
   assert.match(app.feedStatus,/VIS-DISCONNECTED/);
 });
+
+test('the live journey needs a confirmation, shows each step in words, and is view-only for an observer', async () => {
+  const steps = ['registration','issued','presented','token','channel','decision','response'].map(id => ({id,state:'not_run'}));
+  Object.assign(steps[0],{state:'passed'});
+  Object.assign(steps[2],{state:'failed',reason:'CRED-REVOKED',message:'The credential is revoked.'});
+  const live = {scenarioLive:true,scenarioState:'idle',scenarioCanRun:true};
+  const reply = () => ({data:{scenario:{attemptId:'a'.repeat(43),mode:'live',fixtureOnly:false}}});
+  const {app, session, calls, template} = await fixture(live, reply);
+  assert.equal(app.liveRun, null);
+  await app.scenarioHook('run');
+  assert.equal(app.pendingHook, 'run');
+  assert.equal(calls.length, 0);
+  session.scenarioRun = {runId:'r',startedAt:'2027-01-01T10:00:00Z',result:'refused',steps};
+  await app.scenarioHook('run');
+  assert.deepEqual(calls, [{type:'scenario-run', data:{}}]);
+  assert.deepEqual(app.liveRun.steps.map(s => s.stateLabel), ['Passed','Not run','Failed','Not run','Not run','Not run','Not run']);
+  assert.match(app.journeyObservation, /Refused, as expected/);
+  assert.match(template, /<ol class="live-run">/);
+  // Every state is also a word, and only a confirmed step is green.
+  for (const word of ['Waiting','Running','Unknown','Not run','Failed']) assert.notEqual(app.statusClass(word), 'status-success');
+  assert.equal(app.statusClass('Passed'), 'status-success');
+  for (const [change, can] of [[{scenarioState:'revoked',scenarioResetRequired:true,scenarioLocked:true},true],
+    [{scenarioState:'failed',scenarioRecoveryRequired:true},false],[{scenarioCanRun:false},false],[{scenarioState:'busy'},false]]) {
+    const other = await fixture({...live,...change}, reply);
+    assert.equal(other.app.canRunLive, can, JSON.stringify(change));
+  }
+  const observer = await fixture({...live,canOperate:false,role:'ztd-observer'}, reply);
+  await observer.app.scenarioHook('run');
+  await observer.app.scenarioHook('run');
+  assert.equal(observer.calls.length, 0);
+});
