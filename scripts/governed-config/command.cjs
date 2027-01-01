@@ -12,6 +12,8 @@ const journalFor = require('../../flows/demonstrator/governed-journal.cjs');
 const kind = require(process.env.CONSUMER || './kind.cjs');
 const validate = require('./validator.cjs');
 
+// As the reconciler: another consumer than the original guard-b proof must name its reviewers.
+if (process.env.CONSUMER && typeof kind.approversFrom !== 'function' && !process.env.APPROVERS) throw Error('CFG-PUBLISHER-CONFIG');
 const actor = process.env.ACTOR || 'zt45';
 const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:`${actor}-operator`}},
   observer:{role:'ztd-observer', claims:{preferred_username:`${actor}-observer`}}};

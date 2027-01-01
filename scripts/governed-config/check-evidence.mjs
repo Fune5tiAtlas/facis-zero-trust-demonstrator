@@ -4,7 +4,7 @@
 // progress, and the observed value after the change and after the revert.
 // The expected scope is explicit: each named class needs a settled change and revert, and the
 // observations must equal the baseline (local.cjs SETTINGS), the change (CHANGES) and the baseline again.
-// Approvers: local.cjs APPROVERS only.
+// Approvers: local.cjs APPROVERS only, under the environment the reconciler accepts (approversFrom).
 //   GITHUB_TOKEN=... LOCAL_RUN=<dir> node check-evidence.mjs <out dir> <receipts.json> <class,...>
 // Prints one PASS/FAIL line per check; exit status is the number of failures.
 import fs from 'node:fs';
@@ -13,9 +13,9 @@ import {createRequire} from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {approved, listAll} = require('../../flows/demonstrator/governed-publisher.cjs');
-const {APPROVERS, SETTINGS, CHANGES} = require('./local.cjs');
+const {approversFrom, SETTINGS, CHANGES} = require('./local.cjs');
 const [out, receiptsFile, list] = process.argv.slice(2);
-const expected = [...APPROVERS], classes = list.split(',');
+const expected = approversFrom(process.env.APPROVERS), classes = list.split(',');
 const REPO = 'Fune5tiAtlas/facis-zero-trust-demonstrator';
 const gh = p => fetch(`https://api.github.com/repos/${REPO}${p}`, {headers:{authorization:`Bearer ${process.env.GITHUB_TOKEN}`,
   accept:'application/vnd.github+json'}}).then(r => r.json());

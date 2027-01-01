@@ -45,10 +45,10 @@ def kept(token, rest):
     return any(ip in n for n in KEEP if n.version == ip.version)
 # A counter of Envoy /clusters, whose fields are joined by "::": <cluster>::<address>:<port>::<name>::<number>.
 # Only the cluster name can hold an IPv6 address there; the IPv4 rules still read the whole line. A cluster
-# name that ends in a group of hexadecimal digits may itself be the start of an IPv6 address whose last 32
+# name that ends in a group of hexadecimal digits, or in a colon, may itself be the start of an IPv6 address whose last 32
 # bits are dotted, so such a line is read whole.
 ENVOY = re.compile(r"(\S+?)::(?:<[a-z-]+>|%s):\d{1,5}::[a-z]+_[a-z_]+::\d+\s*$" % QUAD)
-GROUP_END = re.compile(r"(?:^|[^0-9A-Za-z]|\\[nrt])%s$" % HEX)
+GROUP_END = re.compile(r"(?:^|[^0-9A-Za-z]|\\[nrt])%s$|:$" % HEX)
 def is_v4(token):
     parts = token.split(".")
     return len(parts) == 4 and all(len(p) <= 3 or int(p) <= 255 for p in parts)
