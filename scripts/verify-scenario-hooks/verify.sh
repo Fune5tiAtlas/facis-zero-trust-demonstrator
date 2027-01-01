@@ -808,7 +808,7 @@ kubectl -n "$data" wait --for=condition=Ready pod/impostor --timeout=120s >/dev/
 old=$(credential_sha)
 # No answer at all, and curl's own error says so: a 403 would be the mesh's, after the policy let it through.
 code=$(kubectl -n "$data" exec intruder -c curl -- curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST "$rotate_url" 2> "$out/rotate-intruder.err") || true
-if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer; the endpoint answered the next pod ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
+if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
 # After it, so this answer shows that the endpoint was not down.
 code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
 if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi

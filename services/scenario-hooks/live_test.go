@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -12,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/oid4vp"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/verificationclient"
 )
 
 // live adds the Participant's /demo and the rotation endpoint to the revocation harness.
@@ -20,6 +24,7 @@ type live struct {
 	ids    []string // X-Request-Id/X-Correlation-ID of every call received
 	demo   func(w http.ResponseWriter, in map[string]string)
 	rotate func(w http.ResponseWriter)
+	client *http.Client // the one client of every backend call
 }
 
 func newLive(t *testing.T) *live {
@@ -31,6 +36,14 @@ func newLive(t *testing.T) *live {
 		h.demo(w, in)
 	})
 	mux.HandleFunc("POST /rotation/rotate", func(w http.ResponseWriter, _ *http.Request) { h.rotate(w) })
+	// The verifier's two calls: a request that echoes the challenge, then the presentation, refused.
+	mux.HandleFunc("POST /verifier"+verificationclient.RequestsPath, func(w http.ResponseWriter, r *http.Request) {
+		var in map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		w.WriteHeader(http.StatusCreated)
+		_ = json.NewEncoder(w).Encode(map[string]any{"request_id": strings.Repeat("a", 43), "nonce": in["challenge"],
+			"client_id": in["audience"], "response_mode": oid4vp.ResponseModeDirectPost, "dcql_query": map[string]any{}})
+	})
 	mux.Handle("/", h.z.handler())
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ids = append(h.ids, r.Header.Get("X-Request-Id")+"/"+r.Header.Get("X-Correlation-ID"))
@@ -38,15 +51,21 @@ func newLive(t *testing.T) *live {
 	}))
 	t.Cleanup(up.Close)
 	h.rev.tokenStore = up.URL
+	h.client = backendClient(up.Client().Transport)
 	s := &server{ledger: h.led, logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now,
 		bearer: func() (string, error) { return testBearer, nil },
-		steps: steps{client: backendClient(up.Client().Transport), participantURL: up.URL + "/participant",
+		steps: steps{client: h.client, participantURL: up.URL + "/participant",
 			resourceURL: up.URL + "/resource", bootstrapTimeout: time.Second,
 			rotationURL: up.URL + "/rotation", poll: time.Millisecond, sleep: sleepCtx, revocation: h.rev}}
 	h.srv = httptest.NewServer(s.routes())
 	t.Cleanup(h.srv.Close)
 	return h
 }
+
+// stubHolder presents a fixed text: the calls around it are what the test reads.
+type stubHolder struct{}
+
+func (stubHolder) Present(context.Context, oid4vp.Request) (string, error) { return "vp", nil }
 
 func report(w http.ResponseWriter, in map[string]string) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"mode": "token", "outcome": "success", "correlationId": in["correlationId"],
@@ -151,16 +170,22 @@ func TestEveryBackendCallCarriesTheRequestID(t *testing.T) {
 	h := newLive(t)
 	h.demo = report
 	h.rotate = func(w http.ResponseWriter) { w.WriteHeader(http.StatusServiceUnavailable) }
+	h.rev.verifier = &verificationclient.Client{BaseURL: h.rev.tokenStore + "/verifier",
+		HTTP: h.client, Holder: stubHolder{}}
 	h.rev.statusBase = h.rev.tokenStore // the recording server: the call counts here, not its answer
-	for i, c := range []struct{ step, value string }{
-		{"read-report", ""}, {"acquire-route", ""}, {"rotate-credential", ""}, {"read-status", ""}, {"publish-status", "1"},
-		{"retire-fixture-token", `"participant-reader"`}, {"reset-participant", ""},
-		{"reset-resource", ""}, {"observe-bootstrap", ""},
+	h.rev.credential = writeCredential(t, h.key, testIssuer, h.rev.statusURI(), 0)
+	for i, c := range []struct {
+		step, value string
+		calls       int // at least
+	}{
+		{"read-report", "", 1}, {"verify-revocation", "", 2}, {"acquire-route", "", 1}, {"rotate-credential", "", 1}, {"read-status", "", 1}, {"publish-status", "1", 1},
+		{"retire-fixture-token", `"participant-reader"`, 1}, {"reset-participant", "", 1},
+		{"reset-resource", "", 1}, {"observe-bootstrap", "", 1},
 	} {
 		id, before := "id-"+mustJSON(i), len(h.ids)
 		h.post(c.step, envelope(id, 1, c.value), testBearer)
-		if len(h.ids) == before {
-			t.Errorf("%s called no backend", c.step)
+		if n := len(h.ids) - before; n < c.calls {
+			t.Errorf("%s made %d backend calls, want %d", c.step, n, c.calls)
 		}
 		for _, got := range h.ids[before:] {
 			if got != id+"/"+id {
