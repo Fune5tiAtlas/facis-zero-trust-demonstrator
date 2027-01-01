@@ -128,7 +128,10 @@ keys() {
     then {($iss): {keys: [.[0][$iss].keys[0] | {kty, crv, x, y, kid}]}} else error("no") end' "$file.printed" > "$file" 2>/dev/null \
     || die "$1 did not print one P-256 public key of $iss with the kid $kid"
 }
-issuer_keys() { keys "$work/issuer-keys.json" "$issuer" "$(zval demonstrator.signingKey)-v$(zval demonstrator.keyVersion)" deploy/status-list -c server -- /status-list issuer-key; }
+# the defaults are the installer's
+issuer_kid() { python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1]))["demonstrator"]
+print("%s-v%s" % (d.get("signingKey", "demonstrator-issuer"), d.get("keyVersion", 1)))' "$zone"; }
+issuer_keys() { keys "$work/issuer-keys.json" "$issuer" "$(issuer_kid)" deploy/status-list -c server -- /status-list issuer-key; }
 
 issuer=$(zval demonstrator.issuer)
 # The zone declares the runner (its block, whether install is on yet or not): its objects are
@@ -310,8 +313,9 @@ trust-issuer)
 trust-outcome)
   [ "$hooks" = yes ] || die "trust-outcome writes the scenario-hook runner's trust, and $zone declares no runner"
   issuer_keys
-  # the verifier signs with its key's latest version, taken at its start, and this prints the latest: after
-  # a rotation restart the verifier, then rerun this
+  # the verifier signs with its key's latest version, taken at its start, and this prints the latest.
+  # Not a rotation: that needs the new key trusted beside the old one before the verifier restarts
+  # (docs/verification-service.md)
   keys "$work/outcome-keys.json" "$(zval verificationService.values.issuer)" '.+-v[0-9]+' deploy/verification-service -c server -- /verification-service trust-set
   configmap "$data" scenario-hooks-trust --from-file=issuer-keys.json="$work/issuer-keys.json" --from-file=outcome-keys.json="$work/outcome-keys.json"
   ;;

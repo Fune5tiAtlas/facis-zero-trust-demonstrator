@@ -432,9 +432,8 @@ ServiceAccounts come with the installs, later).
 
 A failure puts the store's text back first and removes what the run made: the policies, then the three
 roles and the logins they let in; last, once all of that went, the claim (a cleanup that left something
-keeps it, and the next install is refused until a back-out takes the rest). A key that
-existed stays, and so does each key the run made once something outside it may have signed with it:
-both, from the attempt to write the first role on (its ServiceAccount may be there). A later install keeps them. A failure of the
+keeps it, and the next install is refused until a back-out takes the rest). The
+two keys stay, whether the run made them or not, and a later install keeps them. A failure of the
 checks after the administrator is revoked leaves the objects in place: `--wstack-back-out` takes
 them away. While the new text is applied, `--tokens-only` and `--configure-kubernetes-auth` refuse
 to run (the store's policy is not the M3 text); the latter accepts the three roles beside its

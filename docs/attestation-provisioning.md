@@ -277,7 +277,7 @@ verifying and the channel closes at once.
 | Material in both zones | Signed | Ends |
 |---|---|---|
 | in service on 1 January 2027 | 11 December 2026, 18:17 UTC | 10 January 2027, 18:17 UTC |
-| next delivery, planned for 5 January 2027 | by the run it is taken from | 30 days after that run |
+| next delivery, planned for 5 January 2027 | by the run it is taken from | up to 30 days after that run (step 1) |
 
 The one after it is due at least three days before the end the annotation then gives.
 

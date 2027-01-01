@@ -322,6 +322,18 @@ def role_as_reviewed(body, spec):
     return all(data.get(k) == v for k, v in spec.items()) and not data.get(NAMESPACE_SELECTOR)
 
 
+# The token settings an install of the W-Stack's roles leaves unset.
+ROLE_UNSET = ('token_bound_cidrs', 'token_explicit_max_ttl', 'token_no_default_policy', 'token_num_uses', 'token_period')
+
+
+def wstack_let_in(data):
+    """A token lookup is of a login one of the three roles let in: it holds its role's policy, which a
+    login of an earlier role of the same name, with another policy, does not."""
+    role = (data.get('meta') or {}).get('role')
+    return (data.get('path') == 'auth/kubernetes/login' and role in WSTACK_ROLES
+        and role in (data.get('policies') or ()))
+
+
 # What a role's read gives besides its settings: the deprecated names OpenBao still answers with,
 # mirrors of a token_ setting. A write takes the token_ value over them, so a role is put back
 # without them.
@@ -355,9 +367,6 @@ class Provision:
         self.check_logins = check_logins
         self.install_record = None
         self.wstack_keys = []
-        # The keys something outside the run may have signed with: kept if the run fails.
-        self.exposed_keys = []
-        self.wstack_keys_kept = []
         self.wstack_roles_attempted = False
         self.wstack_claim_attempted = False
         self.store_policy_before = None
@@ -395,7 +404,7 @@ class Provision:
             'createdKeysKept': self.created_keys_kept, 'tokenRolesAttempted': self.token_roles_attempted,
             'createdMounts': self.created_mounts, 'walletSecretStored': self.stored,
             'walletSecretStoreAttempted': self.store_attempted,
-            'wstackCreatedKeys': self.wstack_keys, 'wstackExposedKeys': self.exposed_keys,
+            'wstackCreatedKeys': self.wstack_keys,
             'storePolicyBefore': self.store_policy_before, 'storePolicyReplaced': self.store_policy_replaced,
             **(self.install_record or {}),
         }, indent=2) + '\n')
@@ -699,15 +708,12 @@ class Provision:
                 'not undone); refusing')
         self.record.event('wstack-install-claimed')
         for key in missing:
-            # Free a moment ago is not free now: a key made since is someone else's, never this run's to undo.
-            self.api.call('GET', 'transit/keys/' + key, token=self.root, accepted=(404,))
+            # Never removed again, by a failure or a back-out: a key unused costs nothing and a later
+            # install keeps it, while one removed may be another operation's, made since the check, or
+            # have signed for a service.
             self.written(self.wstack_keys, key, 'POST', 'transit/keys/' + key, WSTACK_KEY_SPEC)
         for name in WSTACK_POLICY_FILES:
             self.written(self.policies, name, 'PUT', 'sys/policies/acl/' + name, {'policy': texts[name]})
-        # Once a role may exist, its ServiceAccounts (if they are there) can log in and sign: from the
-        # first write's attempt on, the keys stay if the run fails.
-        for key in WSTACK_KEYS:
-            self.expose(key)
         self.wstack_roles_attempted = True
         for name in WSTACK_ROLES:
             self.written(self.roles_written, name, 'POST', 'auth/kubernetes/role/' + name, wstack_role(name))
@@ -726,19 +732,9 @@ class Provision:
         status, body = self.api.call('GET', 'secret/data/' + WSTACK_ACTIVE, token=self.root, accepted=(200, 404))
         return ((body.get('data') or {}).get('data') or {}).get('install') if status == 200 else None
 
-    def expose(self, key):
-        if key not in self.exposed_keys:
-            self.exposed_keys.append(key)
-            self.checkpoint()
-
     def wstack_logins(self):
-        """The live logins the three roles let in: each holds its role's policy, which a login of an
-        earlier role of the same name, with another policy, does not."""
-        def let_in(data):
-            role = (data.get('meta') or {}).get('role')
-            return (data.get('path') == 'auth/kubernetes/login' and role in WSTACK_ROLES
-                and role in (data.get('policies') or ()))
-        return self.live_tokens(let_in)
+        """The live logins the three roles let in."""
+        return self.live_tokens(wstack_let_in)
 
     def probe_capabilities(self, policy, allowed, denied, key=None):
         """What a token of the policy may do, read by the administrator with a short-lived probe token
@@ -841,14 +837,14 @@ class Provision:
         for name in WSTACK_ROLES:
             status, body = self.api.call('GET', 'auth/kubernetes/role/' + name, token=self.root, accepted=(200, 404))
             if status == 200:
-                if not role_as_reviewed(body, wstack_role(name)):
+                if not role_as_reviewed(body, wstack_role(name)) \
+                        or any((body.get('data') or {}).get(k) for k in ROLE_UNSET):
                     raise RuntimeError('the role differs from the one the install wrote; refusing: ' + name)
                 roles.append(name)
         # Any other token naming one of the three policies, beside the logins of the three roles
         # (revoked below), would keep the policy's name and block a new install.
         others = self.live_tokens(lambda data: set(WSTACK_POLICY_FILES) & set(data.get('policies') or ())
-            and not (data.get('path') == 'auth/kubernetes/login'
-                     and (data.get('meta') or {}).get('role') in WSTACK_ROLES))
+            and not wstack_let_in(data))
         if others:
             raise RuntimeError('a token naming a W-Stack policy that no role of the install let in is live; refusing: '
                 + str(len(others)) + ' token(s)')
@@ -1123,24 +1119,6 @@ class Provision:
                                 self.wstack_roles_attempted = False
                         except Exception:
                             failures.append('role-login-revocation')
-                # A key this attempt created stays once something outside the run may have signed with
-                # it (from the first role's write on), as an install's keys do, and a later install keeps it. Otherwise it has signed nothing
-                # a service holds and goes. A key that existed before is never in this list.
-                kept = [key for key in self.wstack_keys if key in self.exposed_keys]
-                if kept:
-                    self.wstack_keys_kept += kept
-                    self.wstack_keys = [key for key in self.wstack_keys if key not in kept]
-                    self.record.event('wstack-keys-kept-after-exposure', keys=kept)
-                for key in list(self.wstack_keys):
-                    try:
-                        status, _ = self.api.call('GET', 'transit/keys/' + key, token=self.root, accepted=(200, 404))
-                        if status == 200:
-                            self.api.call('POST', 'transit/keys/' + key + '/config', {'deletion_allowed': True}, self.root)
-                            self.api.call('DELETE', 'transit/keys/' + key, token=self.root)
-                        self.wstack_keys.remove(key)
-                        undone.append('key:' + key)
-                    except Exception:
-                        failures.append('key-removal:' + key)
                 # The claim goes last, once everything else of the attempt went: what is left keeps it,
                 # for this attempt's back-out.
                 if self.wstack_claim_attempted and not failures:
@@ -1471,10 +1449,10 @@ def self_test(args, record):
                 raise RuntimeError('injected login failure')
             early = Provision(api, share, temp / 'wstack-0', record, wstack=True, check_logins=failed_login)
             cycle(early, 'injected login failure')
-            if early.policies or early.roles_written or early.wstack_keys or early.store_policy_replaced:
+            if early.policies or early.roles_written or early.store_policy_replaced:
                 raise RuntimeError('the failed W-Stack attempt was not undone')
-            if early.wstack_keys_kept != list(WSTACK_KEYS):
-                raise RuntimeError('the keys of an attempt that wrote a role were not kept')
+            if early.wstack_keys != list(WSTACK_KEYS):
+                raise RuntimeError('the failed W-Stack attempt did not make the two keys')
             installed = wstack('wstack-1')
             cycle(installed)
             if installed.wstack_keys:
@@ -1490,7 +1468,7 @@ def self_test(args, record):
             cycle(back_out('wstack-back-out-1', 'wstack-1'))
             reinstalled = wstack('wstack-3')
             cycle(reinstalled)
-            if reinstalled.wstack_keys or reinstalled.wstack_keys_kept:
+            if reinstalled.wstack_keys:
                 raise RuntimeError('the keys that stayed were made anew')
             cycle(back_out('wstack-back-out-stale', 'wstack-1'), 'held by another install')
             cycle(back_out('wstack-back-out-3', 'wstack-3'))
