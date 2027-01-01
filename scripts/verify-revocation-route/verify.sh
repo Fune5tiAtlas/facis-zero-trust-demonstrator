@@ -30,6 +30,8 @@
 #                 ConfigMap equal to their pre-switch data, the store's image back; prove again
 #
 #   scripts/verify-revocation-route/verify.sh [--out DIR]   default .dev/revocation-route
+#   ROUTE_JOURNEY=1  after group 6, the live journey from the application ORCE in a browser
+#                    (scripts/verify-live-journey/zone.sh, which says what else it needs)
 #   ZONE_OUT=<dir>   a zone already laid out by verify-token-path-zone with this directory's
 #                    zone-extra.yaml (its --out), the cluster and registry kept: reused, not removed
 #   KEEP=1           leave the cluster and the registry behind
@@ -130,14 +132,13 @@ run=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ghcr=ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator
 declare -A rel
 for pair in connector:ef6ee90cdb82f4db855d5fce8327d4c9cb1e0ec1e163af7fc50bd8ff0e03c711:rc2 token-store:037c6361ee3e5564556449a6fa5dbd92bd2bda9ce096266b1034d1dbb399085c:rc2 \
-  protected-resource:71f274f0d978df1668e460e829eaa18be16674fa1bc4d439e1ebabaa9dab9dca:rc2 participant:7480fc44520072e2c8f24a1254e4469e5efd84a9938b91b68099e7d16e3b4b62:rc2 \
-  token-store:ad9bc67673f04a025957f760be1068605a7ee988878cc7f4fbf647ecd0d2b5f9:rc5; do
+  protected-resource:71f274f0d978df1668e460e829eaa18be16674fa1bc4d439e1ebabaa9dab9dca:rc2 participant:7480fc44520072e2c8f24a1254e4469e5efd84a9938b91b68099e7d16e3b4b62:rc2; do
   IFS=: read -r name dg tag <<<"$pair"
   rel[$name-$tag]=$(pin "$name" "$ghcr/$name@sha256:$dg" "$tag")
   [[ ${rel[$name-$tag]} =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "1 the release image $name ($tag) could not be pinned into the kind registry"; exit 1; }
 done
 declare -A digest
-for name in status-list verification-service seed-credential scenario-hooks; do
+for name in status-list verification-service seed-credential scenario-hooks token-store; do
   docker build -q -f "deployment/docker/$name/Dockerfile" -t "$host_reg/$name:verify-$run" . >/dev/null
   digest[$name]=$(docker push "$host_reg/$name:verify-$run" 2>/dev/null | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -1)
   [[ ${digest[$name]} =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "1 no digest for $name"; exit 1; }
@@ -214,7 +215,7 @@ cp "$work/zone-a-kind.yaml" "$out/values/zone-a-kind.yaml"
 prov() { PROVISION_ZONE_FILE="$work/zone-a-kind.yaml" PROVISION_VALUES_DIR="$work/kind-values" KUBE_CONTEXT="kind-$cluster" \
   HOOKS_TLS_CERT="$work/tls.crt" HOOKS_TLS_KEY="$secret/tls.key" scripts/install-zone/provision-revocation.sh --apply "$1" > "$out/provision-$1.log" 2>&1; }
 openssl ecparam -name prime256v1 -genkey -noout -out "$secret/tls.key"
-openssl req -x509 -new -key "$secret/tls.key" -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -out "$work/tls.crt" 2>/dev/null
+openssl req -x509 -new -key "$secret/tls.key" -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,DNS:scenario-hooks.$ns.svc,IP:127.0.0.1" -out "$work/tls.crt" 2>/dev/null
 if ZONE_VALUES="$work/zone-a-kind.yaml" RENDER_DIR="$work/render" KUBE_CONTEXT=none scripts/install-zone/install.sh render \
   ztd-status-list ztd-verification-service ztd-seed-credential ztd-scenario-hooks > "$out/render.log" 2>&1; then
   pass "3b install-zone render wrote the four releases' values from the kind copy of zone A's file"
@@ -254,9 +255,10 @@ printf 'writer: %s\nwriter: %s\nother account: %s\n' "$set1" "$set0" "$other" > 
 
 # ---------------------------------------------------------------- 4 switch
 step "4 switch (install.sh revocation-route)"
-# The overlay's kind copies: this cluster's trust domain, the rc.5 store pinned here, and the
+# The overlay's kind copies: this cluster's trust domain, the store built here (the published rc.5
+# does not pass the runner's request id on to the Connector), and the
 # credential keys, ingress and egress of the kind base plus the route's.
-python3 - deployment/helm/values/token-path/zone-a "$work/kind-slice" "$td" "$reg" "${rel[token-store-rc5]}" <<'PY'
+python3 - deployment/helm/values/token-path/zone-a "$work/kind-slice" "$td" "$reg" "${digest[token-store]}" <<'PY'
 import json, sys, yaml
 src, dst, td, reg, ts5 = sys.argv[1:6]
 s = json.load(open(f"{dst}/slice.json"))
@@ -283,9 +285,9 @@ if scripts/install-token-path/install.sh revocation-route --values "$work/kind-s
 else fail "4b revocation-route: $(tail -4 "$out/route.log" | tr '\n' ' ')"; exit 1; fi
 acq=$(k -n "$ns" get configmap ztd-token-store-acquisition -o jsonpath='{.data.acquisition\.json}')
 if jq -e '[.routes[] | select(.name == "participant-reader" and .verification_outcomes.holder.kind == "file")] | length == 1' <<<"$acq" >/dev/null \
-  && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$reg/token-store@${rel[token-store-rc5]}" ] \
+  && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$reg/token-store@${digest[token-store]}" ] \
   && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.volumes[?(@.name=="holder")].secret.secretName}')" = seeded-credential ]; then
-  pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file), its pod mounts Secret seeded-credential and runs $(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19) (the rc.5 store: ${rel[token-store-rc5]:0:19})"
+  pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file), its pod mounts Secret seeded-credential and runs $(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19) (the store built from the working tree)"
 else fail "4c the route or the holder mount is missing"; fi
 if scripts/install-token-path/install.sh revocation-route --values "$work/kind-slice" --out "$out/route-again" > "$out/route-again.log" 2>&1 && grep -q '^kept       client' "$out/route-again.log"; then
   pass "4d run again: the client is kept (not registered twice) and the switch rewritten from the pre-switch copies"
@@ -366,16 +368,19 @@ k -n "$ns" logs deploy/ztd-guard -c guard --since-time="$t0" 2>/dev/null | jq -c
 retire() { local code; code=$(hook retire-fixture-token "$1" 2 '"participant-reader"'); [ "$code" = 200 ] || fail "retire $1 before the acquisition: $code $(head -c 300 "$work/answer.json")"; }
 # reseed LABEL ROLE ENTITLEMENT: the seed release upgraded with that role and entitlement only (its Job
 # must reissue: the credential it keeps carries another pair), then the store restarted, so its pod
-# reads the new Secret now and not after the kubelet's next sync.
+# reads the new Secret now and not after the kubelet's next sync. The pod it replaces keeps answering
+# while it drains, with the earlier credential, so the restart ends when that pod is gone.
 reseed() {
-  local log
+  local log old
+  old=$(k -n "$ns" get pods -o name | grep '^pod/ztd-token-store-')
   if ! h upgrade ztd-seed-credential deployment/helm/seed-credential -n "$mgmt" -f "$work/render/ztd-seed-credential.values.yaml" \
       --set-string credential.role="$2" --set-string credential.entitlement="$3" --wait --wait-for-jobs --timeout 6m > "$out/seed-$2.log" 2>&1; then
     fail "$1 the seed release with role $2: $(tail -3 "$out/seed-$2.log" | tr '\n' ' ')"; return 1
   fi
   log=$(k -n "$mgmt" logs job/ztd-seed-credential-seed 2>/dev/null | grep -F '"msg":"seeded credential"' | tail -1)
   if [ "$(jq -r '[.action, .role, .entitlement] | join("|")' <<<"$log" 2>/dev/null)" = "issued|$2|$3" ] \
-    && k -n "$ns" rollout restart deploy/ztd-token-store >/dev/null && k -n "$ns" rollout status deploy/ztd-token-store --timeout=240s >/dev/null; then
+    && k -n "$ns" rollout restart deploy/ztd-token-store >/dev/null && k -n "$ns" rollout status deploy/ztd-token-store --timeout=240s >/dev/null \
+    && k -n "$ns" wait --for=delete $old --timeout=120s >/dev/null; then
     pass "$1 the seed release's values alone (credential.role $2, credential.entitlement '${3}'): its Job issued a new credential with that pair, and the store restarted on it"
   else fail "$1 the seed Job's record '${log:-none}' (wanted action issued, role $2, entitlement '${3}'), or the store's restart"; return 1; fi
 }
@@ -401,6 +406,13 @@ if reseed "6m" participant read; then
   [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "6n acquire-route activated with the first role back" || fail "6n acquire-route with the first role back: $code $(head -c 300 "$work/answer.json")"
 fi
 kill "$pf_pid" 2>/dev/null || true; pf_pid=""
+if [ -n "${ROUTE_JOURNEY:-}" ]; then
+  mkdir -p "$work/journey"
+  if CLUSTER="$cluster" REG="$reg" HOST_REG="$host_reg" TRUST_DOMAIN="$td" RUNNER_CERT="$work/tls.crt" RUNNER_BEARER_FILE="$secret/bearer" RUNNER_GENERATION=2 \
+    ZTD_EVIDENCE_DIR="$out/journey" PRIVATE="$work/journey" scripts/verify-live-journey/zone.sh > "$out/journey.log" 2>&1; then
+    pass "6o the live journey from the ORCE: $(grep -c ^PASS "$out/journey/verdict.txt") checks"
+  else fail "6o the live journey: $(grep ^FAIL "$out/journey/verdict.txt" 2>/dev/null | tr '\n' ' ')$(tail -2 "$out/journey.log" | tr '\n' ' ')"; fi
+fi
 
 # ---------------------------------------------------------------- 7 prove
 step "7 prove on the switched slice"
