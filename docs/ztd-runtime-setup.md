@@ -93,7 +93,8 @@ if (process.env.FACIS_SCENARIO_MODE === 'live' && !process.env.FACIS_SCENARIO_FI
     recoveryFile: process.env.FACIS_RUNNER_RECOVERY_FILE,
     statusCacheSeconds: 60,
     gatewayPeer: process.env.FACIS_LIVE_GATEWAY_PEER,
-    guardCaller: process.env.FACIS_LIVE_GUARD_CALLER
+    guardCaller: process.env.FACIS_LIVE_GUARD_CALLER,
+    guardSource: process.env.FACIS_LIVE_GUARD_SOURCE || undefined
   });
   const facisScenarioAudit = require('/opt/facis/runtime/scenario-audit.cjs')
     .createAudit({file: process.env.FACIS_SCENARIO_AUDIT_FILE});

@@ -399,6 +399,17 @@ test('a live journey runs the seven steps in order under one run ID and shows no
     assert.doesNotMatch(text,/private-report-id|runner-bearer/);
 });
 
+test('a journey set to read guard-a takes its decision and not guard-b\'s',async t=>{
+  for (const [source,state] of [['guard-a','passed'],['guard-b','unknown']]) {
+    const f=liveRun(t,{expected:{...EXPECTED,guardSource:'guard-a'},feed:feedOf(()=>channel('attested'),()=>decision('allowed',{}))});
+    globalThis.flow={get:key=>key==='facisSecurityFeed' ? feedOf(()=>channel('attested'),()=>({...decision('allowed'),source})) : undefined};
+    await f.h.hook('reset');
+    const {run}=(await f.h.hook('run')).body.data.scenario;
+    assert.deepEqual([run.steps[5].source,run.steps[5].state],['guard-a',state]);
+    t.mock.restoreAll();
+  }
+});
+
 test('an observer sees a live journey and cannot start one; a browser cannot name its input',async t=>{
   const f=liveRun(t,{feed:feedOf()});
   await f.h.hook('reset');
@@ -514,7 +525,7 @@ test('a journey that cannot remove its recovery marker has not passed',async t=>
 });
 
 test('without a valid peer and caller to expect no live journey is offered, and reset still works',async t=>{
-  for (const expected of [{},{gatewayPeer:'spiffe://b/gateway'},{...EXPECTED,guardCaller:'b/store'}]) {
+  for (const expected of [{},{gatewayPeer:'spiffe://b/gateway'},{...EXPECTED,guardCaller:'b/store'},{...EXPECTED,guardSource:'guard-c'}]) {
     const f=liveRun(t,{feed:feedOf(),expected});
     assert.equal((await f.h.hook('reset')).statusCode,200);
     assert.equal((await f.h.hook('run')).body.error.code,'SCENARIO_STEP_UNAVAILABLE');

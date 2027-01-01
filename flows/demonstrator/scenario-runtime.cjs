@@ -72,7 +72,7 @@ async function liveJourney({perform,runId,revoked,feed:binding,now,show,expected
   const feed = () => { try { const f=binding(); return typeof f?.since==='function' ? f : undefined; } catch { return undefined; } };
   const rows = LIVE_JOURNEY.map(id => ({id,state:'waiting'}));
   Object.assign(rows[4],{source:'gateway-a',matchedByTime:true});
-  Object.assign(rows[5],{source:'guard-b',matchedByTime:true});
+  Object.assign(rows[5],{source:expected.guardSource,matchedByTime:true});
   // Not enumerable: what is expected is the operator's setting, not part of what is shown.
   Object.defineProperty(rows[4],'expects',{value:p => p.detail?.length<512 && // at 512 the feed may have cut the peer's name short
     p.detail.split(' ').includes('peer=' + expected.gatewayPeer)});
@@ -195,7 +195,7 @@ module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToke
 
 // Production binding for the Zone A runner. Use one writer on persistent
 // storage. The generation high-water mark must survive resets and rollbacks.
-function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60,gatewayPeer,guardCaller}) {
+function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60,gatewayPeer,guardCaller,guardSource = 'guard-b'}) {
   // The eight-operation integration waits locally. Its TTL must be confirmed
   // against the runner before rollout. There is no TTL discovery endpoint.
   if (statusCacheSeconds !== 60) invalid('SCENARIO_CONFIG_INVALID');
@@ -203,8 +203,8 @@ function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60
       [recoveryFile,recoveryFile+'.generation'].some(p => path.resolve(p) === path.resolve(tokenFile)))
     invalid('SCENARIO_CONFIG_INVALID');
   // A wrong or missing one only withdraws the live journey: reset and revoke must stay available.
-  const expected = [gatewayPeer,guardCaller].every(id => /^spiffe:\/\/[a-z0-9._-]+\/[A-Za-z0-9._\/-]+$/.test(id))
-    ? {gatewayPeer,guardCaller} : undefined;
+  const expected = [gatewayPeer,guardCaller].every(id => /^spiffe:\/\/[a-z0-9._-]+\/[A-Za-z0-9._\/-]+$/.test(id)) &&
+    ['guard-a','guard-b'].includes(guardSource) ? {gatewayPeer,guardCaller,guardSource} : undefined;
   const counter = recoveryFile+'.generation';
   const directory = path.dirname(counter);
   // Provision with 0 for a new runner, or its last committed high-water mark.

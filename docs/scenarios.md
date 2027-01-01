@@ -87,8 +87,8 @@ before it knew the caller. An event that does not reach the feed leaves its step
 feed that was interrupted and may have missed one; the run is then not passed. A channel already seen refused stops the run before the report is asked
 for; one that shows up after the report marks step 5 failed and the run is not passed, with no reset needed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
 a reset is required. After the revocation hook the same run stops at step 3 with `CRED-REVOKED`.
-Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and a guard run ID of `guard-b`
-([Application security feed](application-security-feed.md)). The journey is offered only with the SPIFFE IDs
+Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and the run ID of the guard that decides, `guard-b` unless
+`FACIS_LIVE_GUARD_SOURCE` says `guard-a` ([Application security feed](application-security-feed.md)). The journey is offered only with the SPIFFE IDs
 to expect, `FACIS_LIVE_GATEWAY_PEER` (zone B's gateway) and `FACIS_LIVE_GUARD_CALLER`
 ([Runtime preparation](ztd-runtime-setup.md)).
 
