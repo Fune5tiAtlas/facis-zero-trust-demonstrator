@@ -24,10 +24,10 @@ type Sink struct {
 	seq           uint64
 }
 
-// New accepts only application sources. Run IDs are unique across replicas and restarts.
+// New accepts only application sources and the attested gateways. Run IDs are unique across replicas and restarts.
 func New(w io.Writer, source string) (*Sink, error) {
 	switch source {
-	case "participant-a", "participant-b", "protected-resource-a", "protected-resource-b":
+	case "participant-a", "participant-b", "protected-resource-a", "protected-resource-b", "gateway-a", "gateway-b":
 	default:
 		return nil, fmt.Errorf("invalid application IF-01 source")
 	}
@@ -50,16 +50,30 @@ func (s *Sink) Emit(correlationID, state, reason, detail string) {
 	if reasonPattern.MatchString(reason) {
 		code = "APP-" + strings.ReplaceAll(reason, "_", "-")
 	}
+	_ = s.write("step", correlationID, hook.EventPayload{State: state, ReasonCode: code, Detail: detail})
+}
+
+// Channel writes a gateway's channel_state. code is a registered CHAN code, required for "refused" and
+// else empty; detail is producer-owned text. It names no request: a gateway relays bytes it cannot read.
+func (s *Sink) Channel(state, code, detail string) error {
+	if r := []rune(detail); len(r) > 512 {
+		detail = string(r[:512])
+	}
+	return s.write("channel_state", "", hook.EventPayload{State: state, ReasonCode: code, Detail: detail})
+}
+
+func (s *Sink) write(kind, correlationID string, p hook.EventPayload) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if correlationID == "" {
 		correlationID = s.runID
 	}
-	e := hook.Event{Version: 2, RunID: s.runID, Seq: s.seq, TS: time.Now().UTC().Format(time.RFC3339Nano),
-		Source: s.source, Kind: "step", CorrelationID: correlationID,
-		Payload: hook.EventPayload{State: state, ReasonCode: code, Detail: detail}}
-	s.seq++
-	if b, err := json.Marshal(e); err == nil {
-		_, _ = s.w.Write(append(b, '\n'))
+	b, err := json.Marshal(hook.Event{Version: 2, RunID: s.runID, Seq: s.seq, TS: time.Now().UTC().Format(time.RFC3339Nano),
+		Source: s.source, Kind: kind, CorrelationID: correlationID, Payload: p})
+	if err != nil {
+		return err
 	}
+	s.seq++
+	_, err = s.w.Write(append(b, '\n'))
+	return err
 }

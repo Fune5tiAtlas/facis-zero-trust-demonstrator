@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -21,10 +23,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/appfeedtest"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/atlstest"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/provision"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorgateway"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/policyhook/hook"
 )
 
 // zoneFiles is the mounted material of one zone's gateway: certificate, key and trust anchor.
@@ -119,7 +123,7 @@ func (s *safeBuffer) events(t *testing.T) []connectorgateway.Event {
 	defer s.mu.Unlock()
 	var out []connectorgateway.Event
 	for _, line := range strings.Split(strings.TrimSpace(s.b.String()), "\n") {
-		if line == "" {
+		if line == "" || strings.HasPrefix(line, `{"version":2,`) { // the feed's events share stdout
 			continue
 		}
 		var e connectorgateway.Event
@@ -129,6 +133,23 @@ func (s *safeBuffer) events(t *testing.T) []connectorgateway.Event {
 		out = append(out, e)
 	}
 	return out
+}
+
+// feed returns the channel states s holds for source, as the real feed bridge serves them.
+func (s *safeBuffer) feed(t *testing.T, source string) []hook.Event {
+	t.Helper()
+	s.mu.Lock()
+	var lines strings.Builder
+	for _, line := range strings.SplitAfter(s.b.String(), "\n") {
+		if strings.HasPrefix(line, `{"version":2,`) && strings.Contains(line, `"source":"`+source+`"`) {
+			lines.WriteString(line)
+		}
+	}
+	s.mu.Unlock()
+	if lines.Len() == 0 {
+		return nil
+	}
+	return appfeedtest.RoundTrip(t, "../../docs/contracts", lines.String())
 }
 
 func find(events []connectorgateway.Event, role, decision string) (connectorgateway.Event, bool) {
@@ -165,7 +186,7 @@ func TestRunPairCarriesHTTPOverTheAttestedChannel(t *testing.T) {
 	egress := configFile(t, dir, "egress", map[string]any{
 		"role": "egress", "listen": egressAddr, "target": ingressAddr,
 		"certificate": ma.cert, "key": ma.key, "ca": ma.ca, "cmcd": ma.cmcd, "peerIdentity": mb.identity,
-		"health": health,
+		"health": health, "feedSource": "gateway-a",
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	out := &safeBuffer{}
@@ -233,6 +254,24 @@ func TestRunPairCarriesHTTPOverTheAttestedChannel(t *testing.T) {
 	if left.Peer != mb.identity || right.Peer != ma.identity {
 		t.Fatalf("each end records the identity it expected: %q %q", left.Peer, right.Peer)
 	}
+	binding, err := hex.DecodeString(left.Binding)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("binding_sha256=%x peer=%s", sha256.Sum256(binding), mb.identity)
+	attested := false
+	for _, e := range out.feed(t, "gateway-a") {
+		if e.Kind != "channel_state" || strings.Contains(e.Payload.Detail, left.Binding) {
+			t.Fatalf("the feed holds channel states, without the binding itself: %+v", e)
+		}
+		attested = attested || e.Payload.State == "attested" && e.Payload.Detail == want
+	}
+	if !attested {
+		t.Fatalf("the feed must show the attested channel as %q", want)
+	}
+	if n := len(out.feed(t, "gateway-b")); n != 0 {
+		t.Fatalf("the ingress names no feed source and wrote %d events", n)
+	}
 	for _, e := range events {
 		switch e.Decision {
 		case "started":
@@ -282,6 +321,7 @@ func TestRunRefusesAConfigurationItCannotHonour(t *testing.T) {
 		"certificate missing":             {cfg: with(map[string]any{"certificate": filepath.Join(dir, "none.pem")}), want: "gateway certificate"},
 		"attestation incomplete":          {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json"}}), want: "metadataCA"},
 		"attestation negative":            {cfg: with(map[string]any{"attestation": map[string]any{"zone": "x.json", "metadataCA": []string{m.ca}, "timeoutSeconds": -1}}), want: "negative"},
+		"feed source":                     {cfg: with(map[string]any{"feedSource": "guard-a"}), want: "feedSource"},
 		"health without port":             {cfg: with(map[string]any{"health": "0.0.0.0"}), want: "health"},
 		"train without the startup check": {cfg: with(map[string]any{"train": map[string]any{"tcr": "http://tcr.test:8080"}}), want: "train needs the attestation block"},
 		"train without resolver":          {cfg: with(map[string]any{"train": map[string]any{}}), want: "train.tcr"},
@@ -612,6 +652,7 @@ func TestRunRecordsTrainRefusalWithItsCode(t *testing.T) {
 		"certificate": mb.cert, "key": mb.key, "ca": mb.ca, "cmcd": mb.cmcd, "peerIdentity": ma.identity,
 		"attestation": map[string]any{"zone": filepath.Join("..", "..", "deployment", "attestation", "zone-b.json"), "metadataCA": []string{mb.ca}},
 		"train":       map[string]any{"tcr": "http://localhost:" + resolverPort, "ttlSeconds": 5, "resolveTimeoutSeconds": 2},
+		"feedSource":  "gateway-b",
 	})
 	egress := configFile(t, dir, "train-egress", map[string]any{
 		"role": "egress", "listen": egressAddr, "target": ingressAddr,
@@ -651,6 +692,16 @@ func TestRunRecordsTrainRefusalWithItsCode(t *testing.T) {
 	}
 	if refusal.Reason != atls.ErrPeerRejected.Error() || refusal.Code != "CHAN-MEASUREMENT-MISMATCH" || refusal.Peer != ma.identity || !strings.Contains(refusal.Detail, "no well-formed SHA-256 measurement") {
 		t.Fatalf("the refusal carries the sentinel, the code, the cause and the peer: %+v", refusal)
+	}
+	refused := false
+	for _, e := range out.feed(t, "gateway-b") {
+		if e.Payload.State == "attested" {
+			t.Fatalf("the feed shows a refused peer as attested: %+v", e)
+		}
+		refused = refused || e.Payload.State == "refused" && e.Payload.ReasonCode == "CHAN-MEASUREMENT-MISMATCH"
+	}
+	if !refused {
+		t.Fatal("the feed must show the refusal with its registered code")
 	}
 	if resolverCalls.Load() != 0 {
 		t.Fatalf("a peer without a measurement is refused before the resolver is asked: %d call(s)", resolverCalls.Load())

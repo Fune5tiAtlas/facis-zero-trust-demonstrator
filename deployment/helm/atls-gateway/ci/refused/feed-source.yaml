@@ -1,0 +1,3 @@
+# The feed knows the two gateways only.
+# expect: feedSource must be gateway-a
+feedSource: guard-a

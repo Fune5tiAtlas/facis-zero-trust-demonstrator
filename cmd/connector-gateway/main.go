@@ -24,7 +24,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -39,6 +41,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/appevents"
+	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/atls/provision"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/connectorgateway"
 	"github.com/eclipse-xfsc/facis-zero-trust-demonstrator/internal/trainresolve"
@@ -51,6 +55,9 @@ type fileConfig struct {
 	StartupCheck *attestationConfig `json:"attestation,omitempty"`
 	// Health is the host:port of the readiness endpoint; empty, none is served.
 	Health string `json:"health,omitempty"`
+	// FeedSource is this gateway's name in the security feed, gateway-a or gateway-b: each channel
+	// decision is then also written as an IF-01 channel_state event. Empty, none is.
+	FeedSource string `json:"feedSource,omitempty"`
 }
 
 // attestationConfig is the startup check of the zone's evidence (docs/attestation-provisioning.md,
@@ -133,6 +140,7 @@ func run(ctx context.Context, args []string, out io.Writer, stop func()) error {
 		return err
 	}
 	enc := json.NewEncoder(out)
+	var feed *appevents.Sink
 	var mu sync.Mutex
 	var recordErr error
 	record := func(e connectorgateway.Event) {
@@ -141,7 +149,11 @@ func run(ctx context.Context, args []string, out io.Writer, stop func()) error {
 		if recordErr != nil {
 			return
 		}
-		if err := enc.Encode(e); err != nil {
+		err := enc.Encode(e)
+		if err == nil && feed != nil {
+			err = channelState(feed, e)
+		}
+		if err != nil {
 			recordErr = err
 			stop()
 		}
@@ -149,6 +161,12 @@ func run(ctx context.Context, args []string, out io.Writer, stop func()) error {
 	if cfg.StartupCheck != nil {
 		if err := startupCheck(ctx, cfg, att.TLS.Certificates[0].Certificate[0], record); err != nil {
 			return err
+		}
+	}
+	// Opened after the startup check: its decisions are about this gateway, not about a channel.
+	if cfg.FeedSource != "" {
+		if feed, err = appevents.New(out, cfg.FeedSource); err != nil {
+			return fmt.Errorf("feedSource: %w", err)
 		}
 	}
 	g, err := connectorgateway.Start(ctx, cfg.Config, att, record)
@@ -182,6 +200,36 @@ func run(ctx context.Context, args []string, out io.Writer, stop func()) error {
 	return err
 }
 
+// channelState writes e, a decision about a channel, as the feed's channel_state. The binding goes out as
+// its SHA-256: enough to match the two ends' records of one channel, without the value itself. A refusal
+// without a registered code is "lost", with the channel's own words.
+func channelState(feed *appevents.Sink, e connectorgateway.Event) error {
+	switch {
+	case e.Decision == "established":
+		b, err := hex.DecodeString(e.Binding)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(b)
+		return feed.Channel("attested", "", "binding_sha256="+hex.EncodeToString(sum[:])+" peer="+e.Peer)
+	case e.Decision != "refused":
+		return nil
+	case e.Reason == "channel_expired":
+		return feed.Channel("closed", "", e.Reason)
+	}
+	code := e.Code
+	switch e.Reason {
+	case atls.ErrPlainTLS.Error():
+		code = "CHAN-DOWNGRADE"
+	case atls.ErrEvidenceExpired.Error():
+		code = "CHAN-EVIDENCE-STALE"
+	}
+	if code == "" {
+		return feed.Channel("lost", "", e.Reason)
+	}
+	return feed.Channel("refused", code, e.Reason)
+}
+
 // load reads the configuration file; unknown fields are refused.
 func load(path string) (*fileConfig, error) {
 	f, err := os.Open(path)
@@ -199,6 +247,9 @@ func load(path string) (*fileConfig, error) {
 		if _, _, err := net.SplitHostPort(cfg.Health); err != nil {
 			return nil, fmt.Errorf("health: %w", err)
 		}
+	}
+	if s := cfg.FeedSource; s != "" && s != "gateway-a" && s != "gateway-b" {
+		return nil, errors.New("feedSource must be gateway-a or gateway-b")
 	}
 	if a := cfg.StartupCheck; a != nil {
 		if a.Zone == "" || len(a.MetadataCA) == 0 {

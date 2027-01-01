@@ -39,6 +39,22 @@ credentials:
 
 The record is the proof's input: the two zones' records of one channel must carry the same binding.
 
+**The security feed.** With `feedSource` (`gateway-a` or `gateway-b`), each decision about a channel is also
+written to stdout as an IF-01 version 2 `channel_state` event, which the feed shows once its forwarder
+approves `<feedSource>@<namespace>` for the zone (`deployment/helm/feed-bridge`, `forwarder.zones`):
+
+| Decision | `state` | `reason_code` | `detail` |
+|---|---|---|---|
+| `established` | `attested` | none | `binding_sha256=` the SHA-256 of the binding, `peer=` the peer's identity |
+| `refused` with a `CHAN-*` code | `refused` | that code | the reason |
+| `atls: peer does not speak attested TLS 1.3` | `refused` | `CHAN-DOWNGRADE` | the reason |
+| `atls: peer evidence expired` | `refused` | `CHAN-EVIDENCE-STALE` | the reason |
+| `channel_expired` | `closed` | none | the reason |
+| any other refusal, for which no code is registered | `lost` | none | the reason |
+
+The startup check's decisions are about the gateway itself and are not in the feed. An event names no
+request: the gateway relays a stream it does not read.
+
 **Startup check (fail closed).** With the `attestation` block, the role first does what
 [Attestation evidence provisioning](attestation-provisioning.md) calls step 5: it obtains a fresh
 report from the zone's cmcd and verifies it in process (`provision.Check`) against the metadata CA

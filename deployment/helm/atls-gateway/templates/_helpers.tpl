@@ -6,6 +6,7 @@
 {{- include "atls-gateway.port" (list "healthPort" $v.healthPort) -}}
 {{- if hasKey $v.podAnnotations "proxy.istio.io/config" -}}{{ fail "podAnnotations: proxy.istio.io/config is refused at admission in a plane namespace (zone-policy)" }}{{- end -}}
 {{- if hasKey $v.podAnnotations "sidecar.istio.io/proxyImage" -}}{{ fail "podAnnotations: sidecar.istio.io/proxyImage is refused at admission in a plane namespace (zone-policy); a namespace's own proxy runtime comes from the injector" }}{{- end -}}
+{{- if not (has (toString $v.feedSource) (list "" "gateway-a" "gateway-b")) -}}{{ fail "feedSource must be gateway-a, gateway-b or empty" }}{{- end -}}
 {{- if not $v.tlsSecret -}}{{ fail "tlsSecret is required: the gateway's zone certificate" }}{{- end -}}
 {{- if not (contains "BEGIN CERTIFICATE" $v.trustCaCert) -}}{{ fail "trustCaCert must hold the PEM CA certificate(s) of the zones' gateway certificates" }}{{- end -}}
 {{- if not (regexMatch "^[^:/ ]+:[0-9]{1,5}$" $v.cmcd.address) -}}{{ fail "cmcd.address must be host:port of the zone's cmcd" }}{{- end -}}
@@ -147,6 +148,7 @@ them rolls the pod. */}}
 {{- $_ := set $cfg "target" (printf "%s:%v" $v.egress.peer.address $v.egress.peer.port) -}}
 {{- $_ := set $cfg "peerIdentity" $v.egress.peer.identity -}}
 {{- end -}}
+{{- with $v.feedSource -}}{{- $_ := set $cfg "feedSource" . -}}{{- end -}}
 {{- if $v.attestation.enabled -}}
 {{- $_ := set $cfg "attestation" (dict "zone" "/etc/gateway/attestation/zone.json" "metadataCA" (list "/etc/gateway/attestation/metadata-ca.pem") "timeoutSeconds" (int $v.attestation.timeoutSeconds)) -}}
 {{- end -}}

@@ -112,7 +112,7 @@ bridge (every zone read again; the bridge drops what it holds by run_id and seq)
 helm upgrade --install ztd-feed-bridge deployment/helm/feed-bridge -n ztd-observability \
   --set exposure=tls-proxy --set image.digest=<feed-bridge digest> \
   --set-json 'tlsProxy.readers=[{"namespace":"ztd-orce","podLabels":{"app.kubernetes.io/name":"orce","app.kubernetes.io/instance":"orce"}}]' \
-  --set-json 'forwarder.zones={"zone-a":["guard-a@ztd-data"],"zone-b":["guard-b@ztd-data"]}'
+  --set-json 'forwarder.zones={"zone-a":["guard-a@ztd-data","gateway-a@ztd-data"],"zone-b":["guard-b@ztd-data"]}'
 kubectl -n ztd-observability get secret ztd-feed-bridge-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > feed-ca.crt
 ```
 

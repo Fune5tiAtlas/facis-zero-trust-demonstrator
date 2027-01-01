@@ -24,6 +24,11 @@ resources:
 # until the new one is.
 healthPort: 8081
 
+# The gateway's name in the security feed, gateway-a or gateway-b: each channel decision is then also
+# written to stdout as an IF-01 channel_state event. The feed shows it once the forwarder approves
+# <name>@<namespace> for the zone. Empty: none is written.
+feedSource: ""
+
 # The gateway's zone certificate: a kubernetes.io/tls Secret (tls.crt, tls.key) whose URI subject
 # alternative name is the zone's gateway identity, spiffe://<zone>/gateway, issued by the zone PKI.
 # It is the identity the peer verifies (ADR-0010, decision 5), never the mesh SVID.

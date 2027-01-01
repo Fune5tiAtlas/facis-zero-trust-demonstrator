@@ -63,10 +63,16 @@ func RoundTrip(t *testing.T, contracts string, logs ...string) []hook.Event {
 		if err := json.Unmarshal([]byte(line), &event); err != nil {
 			t.Fatal(err)
 		}
-		if event.Version != 2 || event.Kind != "step" || event.CorrelationID == "" {
+		channel := event.Kind == "channel_state"
+		if event.Version != 2 || event.Kind != "step" && !channel || event.CorrelationID == "" {
 			t.Fatalf("invalid application event: %s", line)
 		}
-		if _, ok := registry.Families["APP"].Codes[event.Payload.ReasonCode]; !ok {
+		family := "APP"
+		if channel {
+			family = "CHAN"
+		}
+		// A channel state other than a refusal has no code.
+		if _, ok := registry.Families[family].Codes[event.Payload.ReasonCode]; !ok && !(channel && event.Payload.ReasonCode == "") {
 			t.Fatalf("unregistered application reason %s", event.Payload.ReasonCode)
 		}
 		runs[event.RunID] = append(runs[event.RunID], event)
@@ -94,7 +100,8 @@ func RoundTrip(t *testing.T, contracts string, logs ...string) []hook.Event {
 			name := "if01-snapshot.v2.schema.json"
 			if version == "" {
 				name = "if01-snapshot.v1.schema.json"
-				if !bytes.Contains(snapshot, []byte(`"panels":{}`)) {
+				// The gateways are sources of v1 too; the application's are not.
+				if expected[0].Kind == "step" && !bytes.Contains(snapshot, []byte(`"panels":{}`)) {
 					t.Fatal("v1 exposed a v2-only source")
 				}
 			}
