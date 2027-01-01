@@ -348,7 +348,7 @@ step "Port-forward the front and the startup check (anonymous 401, flow build, n
 port_free() { ! lsof -nP -iTCP:8443 -sTCP:LISTEN >/dev/null 2>&1; }
 until_true 30 port_free || die "port 8443 is in use"
 kubectl -n $app port-forward svc/front 8443:8443 > "$PRIVATE/port-forward.log" 2>&1 &
-pf=$!; trap 'kill $pf 2>/dev/null || true' EXIT
+pf=$!   # the caller's EXIT trap ends it
 sleep 3
 until_true 150 curl -sk --resolve ui.zt74.test:8443:127.0.0.1 -o /dev/null -f "$origin/dev/facis-demo/" || die "ORCE not reachable through the front"
 curl -sk --resolve ui.zt74.test:8443:127.0.0.1 -D - -o "$EVID/anonymous-session.json" "$origin/dev/ztd/api/session" | tr -d '\r' \

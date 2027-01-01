@@ -200,6 +200,8 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
               if (!value) return failed('FEED_INVALID_DATA');
               if (value.as_of_seq < entry.floor) return failed('VIS-STALE');
               clearTimeout(entry.deadline);
+              // The events between the last one read and this snapshot were never seen here.
+              if (value.as_of_seq !== entry.cursor) entry.missedAt = now();
               entry.cursor = value.as_of_seq;
               entry.snapshotSeq = entry.cursor;
               entry.floor = entry.cursor;
@@ -295,6 +297,12 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
     since(source, kind, from) {
       return [...runs.values()].flatMap(entry => entry.recent).filter(e => e.source === source && e.kind === kind &&
         e.received >= from && timestamp(e.ts) >= from && timestamp(e.ts) <= now() + CLOCK_SKEW_MS);
+    },
+    // Whether events of a source may have been lost after a time: its stream was not read, or was
+    // reopened further on than where it stopped.
+    missed(source, from) {
+      const entry = [...runs.values()].find(e => e.run.startsWith(source.replace(/-[ab]$/,'-')));
+      return !entry?.connected || entry.missedAt > from;
     },
     status(run) {
       if (!config?.runs || stopped) return {available:false,reasonCode:'FEED_UNCONFIGURED'};

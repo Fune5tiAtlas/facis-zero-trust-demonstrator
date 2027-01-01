@@ -49,16 +49,21 @@ fail() { echo "FAIL  $*" | tee -a "$EVID/verdict.txt"; failed=1; }
 kubectl config use-context "$ctx" >/dev/null   # application.sh's helm and port-forward use the current one
 
 step "The guard named for zone B, the runner opened to the cluster's pods"
+# One handler for every way out: it undoes only what this run had changed by then.
+guard_changed="" runner_changed="" pf=""
 restore() {
-  [ -z "${pf:-}" ] || kill "$pf" 2>/dev/null || true
+  [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
   k -n $data delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || echo "the policy journey-orce-to-runner is still there" >&2
-  helm rollback ztd-guard -n $data --wait --timeout 5m >/dev/null || echo "the guard was not put back" >&2
-  helm rollback ztd-scenario-hooks -n $data >/dev/null || echo "the runner was not put back" >&2
+  [ -z "$guard_changed" ] || helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null || echo "the guard was not put back" >&2
+  [ -z "$runner_changed" ] || helm rollback ztd-scenario-hooks "$runner_changed" -n $data >/dev/null || echo "the runner was not put back" >&2
 }
+revision() { helm history "$1" -n $data -o json | jq -er '[.[] | select(.status == "deployed")] | last | .revision'; }
+trap restore EXIT
+guard_changed=$(revision ztd-guard) || die "the guard's revision"
 helm upgrade ztd-guard deployment/helm/guard -n $data --reuse-values --set zone=b --wait --timeout 5m > "$EVID/guard.txt" 2>&1 || die "guard: $(tail -2 "$EVID/guard.txt")"
 pods=$(k get node "$node" -o jsonpath='{.spec.podCIDR}')
+runner_changed=$(revision ztd-scenario-hooks) || die "the runner's revision"
 helm upgrade ztd-scenario-hooks deployment/helm/scenario-hooks -n $data --reuse-values --set-json "service.sourceRanges=[\"$pods\"]" > "$EVID/runner.txt" 2>&1 || die "runner: $(tail -2 "$EVID/runner.txt")"
-trap restore EXIT
 # The CNI does not match a pod by an ipBlock, and this ORCE is a pod: the zone's comes from outside. A
 # policy of this run admits it; the runner's own source rule stays as the chart renders it.
 k apply -f - >/dev/null <<EOF
@@ -128,7 +133,6 @@ orce_volumes="        - {name: modules, configMap: {name: runner-modules}}
         - {name: bearer, secret: {secretName: runner-bearer}}
         - {name: state, hostPath: {path: /var/lib/journey-state}}"
 application
-trap restore EXIT   # application sets its own
 
 step "The browser: reset, run, revoke, run again, reset, and the observer"
 since=$(date -u +%FT%TZ)
@@ -154,20 +158,23 @@ event=$(jq -r '.run.steps[5].requestId' "$EVID/run.json")
 jq -c --arg e "$event" 'select(.kind? == "decision" and (.run_id + "/" + (.seq | tostring)) == $e)' "$PRIVATE/ztd-guard.jsonl" > "$EVID/decision.json" || true
 check "6 the decision shown is the guard's own event: allowed, for the Participant" jq -e --arg c "$caller" '.payload.state == "allowed" and .payload.caller_spiffe_id == $c' "$EVID/decision.json"
 token=$(jq -r --arg id "$id-acquire-route" 'select(.msg? == "explicit acquisition activated") | select(any(.[]; . == $id)) | .token_id' "$PRIVATE/ztd-token-store.jsonl" | tail -1)
-jq -c --arg t "$token" 'select(.token_id? == $t) | {time, msg, token_id}' "$PRIVATE/ztd-token-store.jsonl" > "$EVID/token.jsonl" || true
-[ -n "$token" ] && [ "$(wc -l < "$EVID/token.jsonl" | tr -d ' ')" -ge 2 ] && pass "7 the token acquired in the run is the one the report's call used (one token_id in both of the store's records)" \
-  || fail "7 the token '$token' has $(wc -l < "$EVID/token.jsonl" | tr -d ' ') records in the store's log"
+jq -c 'select(.token_id?) | {time, msg, route, token_id}' "$PRIVATE/ztd-token-store.jsonl" > "$EVID/token.jsonl" || true
+# The store writes two records for an acquisition alone: only its substitution, after them, is a use.
+[ -n "$token" ] && jq -se --arg t "$token" '(map(.msg == "explicit acquisition activated" and .token_id == $t) | index(true)) as $i
+    | $i != null and ([.[$i:][] | select(.msg == "upstream token substituted")] | first | .token_id == $t)' "$EVID/token.jsonl" >/dev/null \
+  && pass "7 the token acquired in the run is the one the store then put on the report's call (its first substitution after the acquisition, the same token_id)" \
+  || fail "7 the token '$token' acquired in the run is not the one substituted next: $(jq -sc '[.[] | select(.msg == "upstream token substituted") | .token_id]' "$EVID/token.jsonl")"
 [ "$(states run-revoked)" = "passed passed failed not_run not_run not_run not_run" ] && [ "$(jq -r '.run | .result + " " + .steps[2].reason' "$EVID/run-revoked.json")" = "refused CRED-REVOKED" ] \
   && pass "8 after the revocation the run stops at the presentation with CRED-REVOKED" || fail "8 the run after the revocation: $(states run-revoked), $(jq -c '.run | [.result, .steps[2].reason]' "$EVID/run-revoked.json")"
 if grep -qF "$again-acquire-route" "$PRIVATE/ztd-token-store.jsonl" || grep -qF "$again-read-report" "$PRIVATE/ztd-participant.jsonl" "$PRIVATE/ztd-protected-resource.jsonl"; then
   fail "9 a service saw a token or report call of the refused run"; else pass "9 no token or report call of the refused run reached a service"; fi
-check "10 the observer sees the run and cannot start it: no usable button, and 403 when asked directly" jq -e '(.steps | length) == 7 and .runButton != "enabled" and .direct == 403' "$EVID/observer.json"
-check "10 at a phone's width the seven steps fit the page, without a sideways scroll" jq -e '.steps > 0 and .steps <= .width and .page <= .width' "$EVID/narrow.json"
+check "10 the observer sees the run and cannot start it: no usable button, and 403 when asked directly" jq -e '(.steps | length) == 7 and .runButton != "enabled" and .direct == [403, "UI-NOT-AUTHORISED"]' "$EVID/observer.json"
+check "10 at a phone's width the seven steps fit the page, without a sideways scroll" jq -e '.count == 7 and .steps > 0 and .steps <= .width and .page <= .width' "$EVID/narrow.json"
 check "11 the audit record holds both runs" jq -se --arg a "$id" --arg b "$again" '[.. | .runId? // empty] | (index($a) != null) and (index($b) != null)' "$EVID/audit.jsonl"
 check "12 a last reset restored the baseline" jq -e '.status == 200' "$EVID/reset-after.json"
-# No credential, token, password or key in anything kept.
+# An opaque token has no form to search for: the runner's own answers leave tokens out (its tests).
 leak=""
 while IFS= read -r value; do [ ${#value} -lt 16 ] || ! grep -rqF -- "$value" "$EVID" || leak=yes; done < <(cut -d= -f2- "$PRIVATE/personas.env"; cat "$RUNNER_BEARER_FILE"; echo)
-if [ -n "$leak" ] || grep -rqE 'eyJ[A-Za-z0-9_-]{20,}|PRIVATE KEY' "$EVID"; then fail "13 a record holds a password, the bearer, a token or a key"; else pass "13 no record holds a password, the bearer, a token or a key"; fi
+if [ -n "$leak" ] || grep -rqE 'eyJ[A-Za-z0-9_-]{20,}|PRIVATE KEY' "$EVID"; then fail "13 a record holds a password of the run, the runner's bearer, a JWT or a private key"; else pass "13 no record holds a password of the run, the runner's bearer, a JWT or a private key"; fi
 step "done"
 exit "$failed"

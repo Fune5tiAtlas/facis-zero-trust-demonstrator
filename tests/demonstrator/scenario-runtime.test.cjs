@@ -367,7 +367,7 @@ const channel=(state,extra={})=>({source:'gateway-a',kind:'channel_state',ts:new
 const decision=(state,extra={})=>({source:'guard-b',kind:'decision',ts:new Date().toISOString(),
   run_id:'guard-b-1',seq:9,correlation_id:'guard-decision',payload:{state,caller_spiffe_id:'spiffe://b/store',resource:'GET /reports',...extra}});
 // Serves events as they are at the time of asking, with the real feed's time rule.
-const feedOf=(...events)=>({watch:()=>true,since:(source,kind,from)=>events.map(e=>typeof e==='function'?e():e)
+const feedOf=(...events)=>({watch:()=>true,missed:()=>false,since:(source,kind,from)=>events.map(e=>typeof e==='function'?e():e)
   .filter(e=>e.source===source && e.kind===kind && Date.parse(e.ts)>=from)});
 const states=run=>run.steps.map(s=>s.state);
 const RUN_CALLS=['reset-participant','observe-bootstrap','rotate-credential','verify-revocation',
@@ -440,7 +440,21 @@ test('a journey whose channel or decision never reached the feed is UNKNOWN and 
     [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:'not_evaluated'}),()=>decision('allowed')),'passed','failed'],
     [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:'spiffe://b/other'})),'passed','unknown'],
     [feedOf(()=>channel('attested'),()=>f.calls.some(c=>c.step==='read-report') ?
-      channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}) : decision('allowed'),()=>decision('allowed')),'failed','passed']]) {
+      channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}) : decision('allowed'),()=>decision('allowed')),'failed','passed'],
+    // A handshake that failed without a registered code is a refusal too.
+    [feedOf(()=>channel('attested'),()=>f.calls.some(c=>c.step==='read-report') ?
+      channel('lost',{detail:'atls: timeout'}) : decision('allowed'),()=>decision('allowed')),'failed','passed'],
+    // Events were missed in one stream: what it shows as accepted is not enough.
+    [{...feedOf(()=>channel('attested'),()=>decision('allowed')),missed:source=>source==='gateway-a'},'unknown','passed'],
+    // Missed after both were already seen.
+    [(seen=>({...feedOf(()=>channel('attested'),()=>decision('allowed')),
+      missed:source=>source==='guard-b' && f.calls.some(c=>c.step==='read-report') && ++seen>1}))(0),'passed','unknown'],
+    // A refusal that arrives just after both were seen.
+    [(seen=>feedOf(()=>channel('attested'),()=>decision('allowed'),()=>f.calls.some(c=>c.step==='read-report') && ++seen>2 ?
+      decision('denied',{reason_code:'POL-DENIED'}) : decision('allowed')))(0),'passed','failed'],
+    // A name as long as the feed's limit may be another peer's, cut short.
+    [feedOf(()=>channel('attested',{detail:('binding_sha256=ab peer=spiffe://b/gateway '+'x'.repeat(512)).slice(0,512)}),
+      ()=>decision('allowed')),'unknown','passed']]) {
     f=liveRun(t,{feed});
     await f.h.hook('reset');
     f.calls.length=0;

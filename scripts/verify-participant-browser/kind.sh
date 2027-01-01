@@ -99,6 +99,7 @@ jq -n --arg p "$participant_run" --arg g "$guard_run" --arg pol "$policy_run" --
   '{participant_run_id: $p, guard_run_id: $g, policy_run_id: $pol, approved_for_zone_b: ($s | split(","))}' > "$EVID/runs.json"
 
 feed_bridge
+trap '[ -z "${pf:-}" ] || kill "$pf" 2>/dev/null || true' EXIT
 application
 
 step "The scenario: one served request and one refused while the policy evaluator is away"

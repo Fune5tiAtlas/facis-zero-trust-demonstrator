@@ -79,9 +79,12 @@ calls and shows seven steps:
 
 Each runner call carries the run's ID followed by the step's name. The gateway relays a stream it does not
 read and the guard names its decision itself, so steps 5 and 6 are matched by time, and the view says so:
-the run must be the only traffic. Only the configured peer of the channel and caller of the guard count, and
-a refusal counts over an acceptance in the same run. An event that does not reach the feed leaves its step
-`Unknown` and the run is not passed. A channel already seen refused stops the run before the report is asked
+the run must be the only traffic, and the producers' clocks must agree with ORCE's: an event from just
+before the run, dated ahead by its producer's clock and delivered late, would count. An acceptance counts
+only for the configured peer of the channel and caller of the guard. A refusal counts over it, also one that
+does not say whose it is: any channel the gateway refused or failed to open, and a denial the guard gave
+before it knew the caller. An event that does not reach the feed leaves its step `Unknown`, and so does a
+feed that was interrupted and may have missed one; the run is then not passed. A channel already seen refused stops the run before the report is asked
 for; one that shows up after the report marks step 5 failed and the run is not passed, with no reset needed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
 a reset is required. After the revocation hook the same run stops at step 3 with `CRED-REVOKED`.
 Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and a guard run ID of `guard-b`

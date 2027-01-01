@@ -59,13 +59,14 @@ save('observer.json', {steps: await shown(observer), runButton: await button.cou
   // Asked directly as well: a hidden or disabled button is not the control.
   direct: await observer.evaluate(async () => {
     const s = await (await fetch('/dev/ztd/api/session', {cache: 'no-store'})).json();
-    return (await fetch('/dev/ztd/scenario/run', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-FACIS-CSRF': s.csrf}, body: '{}'})).status;
+    const r = await fetch('/dev/ztd/scenario/run', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-FACIS-CSRF': s.csrf}, body: '{}'});
+    return [r.status, (await r.json()).error?.code];
   })});
 await observer.screenshot({path: path.join(OUT, 'observer.png'), fullPage: true});
 // A phone's width: every step stays inside the page, with no sideways scroll.
 await observer.setViewportSize({width: 390, height: 2400});
 await observer.waitForTimeout(500);
-save('narrow.json', await observer.evaluate(() => ({width: innerWidth, page: document.documentElement.scrollWidth,
+save('narrow.json', await observer.evaluate(() => ({width: innerWidth, count: document.querySelectorAll('ol.live-run li').length, page: document.documentElement.scrollWidth,
   steps: [...document.querySelectorAll('ol.live-run li, ol.live-run li *')].reduce((right, e) => Math.max(right, Math.ceil(e.getBoundingClientRect().right)), 0)})));
 await observer.screenshot({path: path.join(OUT, 'narrow.png'), fullPage: true});
 save('revoke.json', await hook('revoke', 'Prepare live revocation'));

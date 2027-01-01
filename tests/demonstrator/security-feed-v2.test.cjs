@@ -517,11 +517,11 @@ test('the live journey reads what a source reported since a time, from a stream 
   const grun='gateway-a-0123456789abcdef01234567';
   const state=(seq,name,ms)=>({version:2,run_id:grun,seq,ts:new Date(time+ms).toISOString(),source:'gateway-a',
     kind:'channel_state',correlation_id:grun,payload:{state:name}});
-  let live;
+  let live, asOfSeq=0;
   const f=await setup(t,(url,res)=>{
     const chosen=url.searchParams.get('run_id');
     if (url.pathname.endsWith('/snapshot')) return reply(res,chosen===grun ?
-      {version:2,run_id:grun,as_of_seq:0,panels:{'gateway-a':{state:'attested',ts:at}}} :
+      {version:2,run_id:grun,as_of_seq:asOfSeq,panels:{'gateway-a':{state:'attested',ts:at}}} :
       {version:2,run_id:chosen,as_of_seq:0,panels:{}});
     const s=stream(res);
     if (chosen===grun) live=s;
@@ -542,6 +542,19 @@ test('the live journey reads what a source reported since a time, from a stream 
   assert.deepEqual(seqs('gateway-a','channel_state',time),[1,2]);
   assert.deepEqual(seqs('gateway-b','channel_state',time),[]);
   assert.deepEqual(seqs('gateway-a','decision',time),[]);
+  // The stream's opening came before the run; a run that starts now has missed nothing.
+  assert.equal(f.feed.missed('gateway-a',time),false);
+  assert.equal(f.feed.missed('gateway-a',time-1),true);
+  // Reopened where it stopped: nothing missed. Reopened further on: events 5 to 8 were never read.
+  for (const [asOf,missed] of [[4,false],[8,true]]) {
+    asOfSeq=asOf;
+    live.end();
+    await until(()=>!f.get(grun).connected);
+    assert.equal(f.feed.missed('gateway-a',time),true);
+    f.advance(2000);
+    await until(()=>f.get(grun).connected);
+    assert.equal(f.feed.missed('gateway-a',time),missed);
+  }
   f.close();
   assert.deepEqual(seqs('gateway-a','channel_state',time),[]);
   assert.equal(f.feed.watch(),false);

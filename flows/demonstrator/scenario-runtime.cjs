@@ -29,26 +29,36 @@ function marker(data) {
 const LIVE_JOURNEY = ['registration','issued','presented','token','channel','decision','response'];
 const FEED_TRIES = 30, FEED_WAIT_MS = 2000;
 // What the feed shows so far of the channel and of the guard's decision. Only the expected peer and
-// caller count, and a refusal counts over anything that says the opposite.
+// caller count as accepted, and a refusal counts over anything that says the opposite. When events may have
+// been missed since then, a refusal may be among them: nothing is accepted.
 function look(source, row, from, good, bad) {
   const events = source?.since(row.source,good==='attested' ? 'channel_state' : 'decision',from) || [];
-  const seen = events.findLast(bad) || events.findLast(e => e.payload.state===good && row.expects(e.payload));
-  if (!seen) return;
+  const seen = events.findLast(bad) || !source?.missed(row.source,from) &&
+    events.findLast(e => e.payload.state===good && row.expects(e.payload));
+  if (!seen) {
+    if (row.state==='passed') Object.assign(row,{state:'running',at:undefined,requestId:undefined,detail:undefined});
+    return;
+  }
   const {state,reason_code:reason,detail,caller_spiffe_id:caller,resource} = seen.payload;
   Object.assign(row,{state:state===good ? 'passed' : 'failed',at:seen.ts,reason,
     requestId:seen.run_id + '/' + seen.seq,detail:caller ? caller + ' ' + resource : detail});
 }
-const lookChannel = (source,rows,from) => look(source,rows[4],from,'attested',e => e.payload.state==='refused');
+const lookChannel = (source,rows,from) => look(source,rows[4],from,'attested',
+  // `lost` is a channel that failed without a registered code; one that ends normally is `closed`.
+  e => ['refused','lost'].includes(e.payload.state));
 const lookDecision = (source,rows,from) => look(source,rows[5],from,'allowed',
   // A denial before the caller is known (the guard writes not_evaluated) may be this run's.
   e => e.payload.state==='denied' && (!e.payload.caller_spiffe_id?.startsWith('spiffe://') || rows[5].expects(e.payload)));
 // An event that does not arrive leaves its row UNKNOWN: a run is never passed on an assumption.
 async function readFeed({feed,wait}, rows, from, called, tries) {
   const source = feed();
-  for (let i=0;;i++) {
+  for (let i=0,settled=false;;i++) {
     lookChannel(source,rows,from);
     lookDecision(source,rows,called);
-    if (rows[4].state==='passed' && rows[5].state==='passed' || !source || i>=tries) break;
+    // Both there is not enough: one more look, for a refusal that arrives just after them.
+    const both = rows[4].state==='passed' && rows[5].state==='passed';
+    if (both && settled || !source || i>=tries) break;
+    settled = both;
     source.watch();
     await wait(FEED_WAIT_MS);
   }
@@ -64,17 +74,19 @@ async function liveJourney({perform,runId,revoked,feed:binding,now,show,expected
   Object.assign(rows[4],{source:'gateway-a',matchedByTime:true});
   Object.assign(rows[5],{source:'guard-b',matchedByTime:true});
   // Not enumerable: what is expected is the operator's setting, not part of what is shown.
-  Object.defineProperty(rows[4],'expects',{value:p => p.detail?.split(' ').includes('peer=' + expected.gatewayPeer)});
+  Object.defineProperty(rows[4],'expects',{value:p => p.detail?.length<512 && // at 512 the feed may have cut the peer's name short
+    p.detail.split(' ').includes('peer=' + expected.gatewayPeer)});
   Object.defineProperty(rows[5],'expects',{value:p => p.caller_spiffe_id===expected.guardCaller});
   const journey = {runId,startedAt:new Date(now()).toISOString(),result:'running',steps:rows};
   show(journey);
-  const from = now();
   const begin = (row,...names) => Object.assign(row,{state:'running',requestId:names.map(n => runId + '-' + n).join(' ')});
   const pass = row => Object.assign(row,{state:'passed',at:new Date(now()).toISOString()});
   const stop = (row,reason,message) => Object.assign(row,{state:'failed',at:new Date(now()).toISOString(),reason,message});
+  let from;
   const keepOpen = setInterval(() => feed()?.watch(),5000);
   try {
     for (let i=0; i<5 && feed() && !feed().watch(); i++) await wait(1000);
+    from = now(); // once the streams are open, so their opening is not a gap in this run
     begin(rows[0],'reset-participant','observe-bootstrap');
     await perform('reset-participant',undefined,v => v?.state==='idle');
     await perform('observe-bootstrap',undefined,v => v==='ready');
