@@ -41,6 +41,7 @@ func newLive(t *testing.T) *live {
 	s := &server{ledger: h.led, logger: slog.New(slog.NewJSONHandler(io.Discard, nil)), now: time.Now,
 		bearer: func() (string, error) { return testBearer, nil },
 		steps: steps{client: backendClient(up.Client().Transport), participantURL: up.URL + "/participant",
+			resourceURL: up.URL + "/resource", bootstrapTimeout: time.Second,
 			rotationURL: up.URL + "/rotation", poll: time.Millisecond, sleep: sleepCtx, revocation: h.rev}}
 	h.srv = httptest.NewServer(s.routes())
 	t.Cleanup(h.srv.Close)
@@ -154,6 +155,7 @@ func TestEveryBackendCallCarriesTheRequestID(t *testing.T) {
 	for i, c := range []struct{ step, value string }{
 		{"read-report", ""}, {"acquire-route", ""}, {"rotate-credential", ""}, {"read-status", ""}, {"publish-status", "1"},
 		{"retire-fixture-token", `"participant-reader"`}, {"reset-participant", ""},
+		{"reset-resource", ""}, {"observe-bootstrap", ""},
 	} {
 		id, before := "id-"+mustJSON(i), len(h.ids)
 		h.post(c.step, envelope(id, 1, c.value), testBearer)

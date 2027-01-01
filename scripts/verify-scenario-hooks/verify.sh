@@ -768,14 +768,14 @@ if [ "$code" = 200 ] && jq -e '.value | keys == ["issuedAt", "rotated"] and .rot
 else
   fail "rotate-credential: $code $(head -c 300 "$work/answer.json"), the Secret changed: $([ "$old" != "$new" ] && echo yes || echo no)"
 fi
-# The whole log is read in private; the record keeps the receipt's fields alone.
-kubectl -n "$mgmt" logs deploy/seed-credential -c rotation > "$work/rotation.log" 2>&1 || true
-jq -cR 'fromjson? | select(.msg == "credential rotated") | {time, request_id, caller, credential_digest}' "$work/rotation.log" > "$out/rotation.jsonl" || true
-if [ "$(jq -r 'select(.request_id == "s8") | .credential_digest' "$out/rotation.jsonl")" = "sha256:$new" ] \
-    && ! grep -qE 'eyJ|PRIVATE KEY|"d":' "$work/rotation.log"; then
-  pass "the endpoint's record names the request s8 and the new credential's digest, and holds no credential"
+# The log is read and checked in private; only a receipt that passed is kept.
+if kubectl -n "$mgmt" logs deploy/seed-credential -c rotation > "$work/rotation.log" 2>/dev/null \
+    && jq -cR 'fromjson? | select(.msg == "credential rotated" and .request_id == "s8") | {time, request_id, caller, credential_digest}' "$work/rotation.log" > "$work/receipt.json" \
+    && [ "$(jq -r .credential_digest "$work/receipt.json")" = "sha256:$new" ] && ! grep -qE 'eyJ|PRIVATE KEY|"d":' "$work/rotation.log"; then
+  cp "$work/receipt.json" "$out/rotation.json"
+  pass "the endpoint's record names the request s8 and the new credential's digest, and its log holds no credential"
 else
-  fail "the endpoint's log has no receipt of s8 with the new digest, or holds key or credential text (rotation.jsonl has the receipts)"
+  fail "the endpoint's log could not be read, has no receipt of s8 with the new digest, or holds key or credential text"
 fi
 expect "retire before the acquisition with the rotated credential" 200 true retire-fixture-token s9 2 '"participant-reader"'
 code=$(hook acquire-route s10 2)
@@ -808,8 +808,8 @@ kubectl -n "$data" wait --for=condition=Ready pod/impostor --timeout=120s >/dev/
 old=$(credential_sha)
 # No answer at all, and curl's own error says so: a 403 would be the mesh's, after the policy let it through.
 code=$(kubectl -n "$data" exec intruder -c curl -- curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST "$rotate_url" 2> "$out/rotate-intruder.err") || true
-if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer, while the endpoint was up ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
-# After it, so this answer shows the endpoint was up while the other pod got none.
+if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer; the endpoint answered the next pod ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
+# After it, so this answer shows that the endpoint was not down.
 code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
 if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi
 if [ -n "$old" ] && [ "$(credential_sha)" = "$old" ]; then pass "the refused rotations left the credential as it was"; else fail "a refused rotation changed the credential"; fi
