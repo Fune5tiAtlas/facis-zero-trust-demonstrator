@@ -336,10 +336,16 @@ expect "6d reset-resource" 200 '{"seedVersion":"v1","status":"reset"}' reset-res
 code=$(hook reset-participant s5 2)
 [ "$code" = 200 ] && [ "$(jq -r '.value.state + " " + (.value.history | length | tostring)' "$work/answer.json")" = "idle 1" ] && pass "6e reset-participant: idle with one reset entry" || fail "6e reset-participant: $code $(head -c 300 "$work/answer.json")"
 expect "6f observe-bootstrap" 200 '"ready"' observe-bootstrap s6 2
+t0=$(date -u +%FT%TZ)
 code=$(hook acquire-route s7 2)
 [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ] && pass "6g acquire-route activated after the reset" || fail "6g acquire-route: $code $(head -c 300 "$work/answer.json")"
+sleep 2
+k -n "$ns" logs deploy/ztd-connector -c connector --since-time="$t0" > "$out/acquire-connector.log" 2>&1 || true
+jq -eR --arg id "s7-$run" 'fromjson? | select(.correlation_id == $id and .path == "/oauth2/token" and .status == 200)' "$out/acquire-connector.log" >/dev/null \
+  && pass "6g1 the Connector's record of the token it issued names the request id s7-$run" || fail "6g1 no record of the Connector's issued token names the request id s7-$run"
 # read-report: the report over the whole path, and its one request id in the records of the services that
-# keep it. The guard names its decision by an id of its own (install-token-path's A4), so its event is
+# keep it (the Participant holds a valid token by then, so the Connector has no part in the call: 6g1 is its
+# record). The guard names its decision by an id of its own (install-token-path's A4), so its event is
 # matched by time.
 t0=$(date -u +%FT%TZ)
 code=$(hook read-report s8 2)
@@ -347,13 +353,13 @@ code=$(hook read-report s8 2)
   && pass "6g2 read-report: $(value)" || fail "6g2 read-report: $code $(head -c 300 "$work/answer.json")"
 sleep 2
 missing=""
-for pair in ztd-participant:ztd-participant ztd-connector:connector ztd-protected-resource:ztd-protected-resource; do
+for pair in ztd-participant:ztd-participant ztd-protected-resource:ztd-protected-resource; do
   k -n "$ns" logs "deploy/${pair%%:*}" -c "${pair#*:}" --since-time="$t0" > "$out/read-report-${pair%%:*}.log" 2>&1 || true
   grep -qF "\"s8-$run\"" "$out/read-report-${pair%%:*}.log" || missing="$missing ${pair%%:*}"
 done
 k -n "$ns" logs deploy/ztd-guard -c guard --since-time="$t0" 2>/dev/null | jq -cR 'fromjson? | select(.kind == "decision")' > "$out/read-report-guard.jsonl" || true
 [ -z "$missing" ] && jq -se --arg p "spiffe://$td/ns/$ns/sa/ztd-participant" 'length == 1 and (.[0].payload | .state == "allowed" and (.rule_id // "") != "" and (.caller_spiffe_id // $p) == $p)' "$out/read-report-guard.jsonl" >/dev/null \
-  && pass "6g3 the request id s8-$run is in the records of the Participant, the Connector and the resource, and the guard's log holds one decision since it was sent: allowed, under a rule (matched by time, and by the caller where the event names it)" \
+  && pass "6g3 the request id s8-$run is in the records of the Participant and the resource, and the guard's log holds one decision since it was sent: allowed, under a rule (matched by time, and by the caller where the event names it)" \
   || fail "6g3 the request id s8-$run is missing in:${missing:- none}; the guard's decisions: $(jq -sc 'map(.payload.state)' "$out/read-report-guard.jsonl")"
 # retire ID: the route's live token retired first, as the runner does before an acquisition: the
 # store keeps one live token a route, and one acquired in 6g would still be live.

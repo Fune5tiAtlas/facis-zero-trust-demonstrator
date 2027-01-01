@@ -24,8 +24,9 @@ answer `503 HOOK-STEP-UNAVAILABLE`. Not installed on any zone yet.
   (`resetCallers` of the application-service chart); their other paths keep their callers, and the
   Participant's `POST /demo` admits the runner beside them (`callers`), for `read-report`.
 - Every call to a zone service carries the request's `requestId` as `X-Request-Id` and
-  `X-Correlation-ID`, so one id finds a step in the Participant's, the Connector's and the Resource's
-  records. The guard names its decisions by an id of its own.
+  `X-Correlation-ID`, so one id finds a step in the records of the services it reaches: a report
+  read in the Participant's and the Resource's, an acquisition in the token store's and the Connector's (a
+  report read uses a token the Participant already holds). The guard names its decisions by an id of its own.
 
 ## Request
 

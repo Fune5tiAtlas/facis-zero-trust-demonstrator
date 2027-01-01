@@ -21,10 +21,11 @@ type stubAcquirer struct {
 	tok   acquire.Token
 	err   error
 	route string
+	reqID string
 }
 
 func (s *stubAcquirer) Acquire(_ context.Context, r acquire.Route) (acquire.Token, error) {
-	s.route = r.Name
+	s.route, s.reqID = r.Name, r.RequestID
 	return s.tok, s.err
 }
 
@@ -40,6 +41,7 @@ func TestAcquireEndpointMapsOutcomesAndAdmitsOnlyItsCallers(t *testing.T) {
 		req := httptest.NewRequest(http.MethodPost, "/internal/acquire", strings.NewReader(body))
 		if caller != "" {
 			req.Header.Set("X-Test-Caller", caller)
+			req.Header.Set("X-Request-Id", "run-1")
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -60,8 +62,8 @@ func TestAcquireEndpointMapsOutcomesAndAdmitsOnlyItsCallers(t *testing.T) {
 	}
 
 	stub.tok = acquire.Token{ID: "tok-1"}
-	if code, out := post(hooksPrincipal, body); code != http.StatusOK || out["outcome"] != "activated" || out["tokenId"] != "tok-1" || stub.route != "reader" {
-		t.Fatalf("activated: %d %v", code, out)
+	if code, out := post(hooksPrincipal, body); code != http.StatusOK || out["outcome"] != "activated" || out["tokenId"] != "tok-1" || stub.route != "reader" || stub.reqID != "run-1" {
+		t.Fatalf("activated: %d %v, route %q, request id %q", code, out, stub.route, stub.reqID)
 	}
 
 	for _, c := range []struct {
