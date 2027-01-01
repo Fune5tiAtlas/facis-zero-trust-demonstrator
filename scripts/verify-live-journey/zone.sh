@@ -65,6 +65,16 @@ step "The guard named for zone B, the runner opened to the cluster's pods"
 # One handler for every way out: it undoes only what this run had changed by then.
 guard_changed="" runner_changed="" store_changed="" adapter_changed="" pf="" peer_loop=""
 acquisition=ztd-token-store-acquisition
+# The guard and the evaluator read their configuration at start, and their charts do not restart them for it.
+restart_guard() {
+  local d old
+  for d in ztd-guard ztd-policy-evaluator; do
+    old=$(k -n $data get pods -l "app.kubernetes.io/name=$d" -o name)
+    # shellcheck disable=SC2086 # one name per word
+    k -n $data rollout restart "deploy/$d" >/dev/null && k -n $data rollout status "deploy/$d" --timeout=240s >/dev/null \
+      && k -n $data wait --for=delete $old --timeout=120s >/dev/null || return 1
+  done
+}
 one_runner() { [ "$(k -n $data get pods -l app.kubernetes.io/name=scenario-hooks -o name | wc -l | tr -d ' ')" = 1 ]; }
 store_routes() { # FILE: the store's acquisition, and its pods replaced by ones that read it
   # shellcheck disable=SC2086 # one name per word
@@ -77,7 +87,7 @@ restore() {
   [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
   [ -z "$peer_loop" ] || kill "$peer_loop" 2>/dev/null || true
   k -n $data delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || echo "the policy journey-orce-to-runner is still there" >&2
-  [ -z "$guard_changed" ] || helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null || echo "the guard was not put back" >&2
+  [ -z "$guard_changed" ] || { helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null && restart_guard; } || echo "the guard was not put back" >&2
   [ -z "$store_changed" ] || store_routes "$PRIVATE/acquisition-before.json" || echo "the store's routes were not put back" >&2
   # A rollback leaves a container it never rendered: the pod's own template goes back first.
   [ -z "$adapter_changed" ] || k -n $data get deploy scenario-hooks -o json | jq --slurpfile t "$PRIVATE/runner-template.json" '.spec.template = $t[0]' | k replace -f - >/dev/null || echo "the runner's pod was not put back" >&2
@@ -112,8 +122,8 @@ spec:
     - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: $app}}, podSelector: {matchLabels: {app.kubernetes.io/name: orce}}}]
       ports: [{port: 8443, protocol: TCP}]
 EOF
-k -n $data rollout restart deploy/ztd-guard deploy/ztd-policy-evaluator >/dev/null
-for d in ztd-guard ztd-policy-evaluator scenario-hooks; do k -n $data rollout status "deploy/$d" --timeout=240s >/dev/null || die "$d"; done
+restart_guard || die "the guard"
+k -n $data rollout status deploy/scenario-hooks --timeout=240s >/dev/null || die "scenario-hooks"
 # The newest pod's run ID: `logs deploy/...` may still read the one being replaced.
 run_of() { # DEPLOYMENT NAME: the run ID in the log of its only pod
   local pod; pod=$(k -n $data get pods -l "app.kubernetes.io/name=$1" --field-selector=status.phase=Running -o json \
