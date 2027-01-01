@@ -116,6 +116,9 @@ func (k *kubeClient) do(ctx context.Context, method, path, contentType string, b
 		return nil, fmt.Errorf("%s %s: %w", method, path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if method == http.MethodPatch && resp.StatusCode/100 == 2 {
+		return nil, nil // written: an answer cut short does not undo it
+	}
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return nil, err

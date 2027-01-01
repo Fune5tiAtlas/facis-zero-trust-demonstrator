@@ -107,3 +107,19 @@ func TestServeNeedsItsCaller(t *testing.T) {
 		t.Fatalf("issue now needs more: %v", err)
 	}
 }
+
+// The API server's success stands when its answer is cut short: the Secret is written.
+func TestKubeWriteStandsWhenItsAnswerIsCutShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "100")
+		_, _ = io.WriteString(w, "{")
+	}))
+	t.Cleanup(srv.Close)
+	s := kubeSecret{kube: &kubeClient{base: srv.URL, token: "t", http: srv.Client()}, namespace: "ns", name: "holder"}
+	if err := s.write(t.Context(), "1", map[string][]byte{"credential.sdjwt": []byte("x")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.read(t.Context()); err == nil {
+		t.Fatal("a read cut short passed")
+	}
+}

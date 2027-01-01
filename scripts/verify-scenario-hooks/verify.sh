@@ -804,11 +804,12 @@ rotate_url="http://seed-credential.$mgmt.svc.cluster.local:8080/rotate"
 pod_spec impostor impostor scenario-hooks | kubectl -n "$data" apply -f - >/dev/null
 kubectl -n "$data" wait --for=condition=Ready pod/impostor --timeout=120s >/dev/null
 old=$(credential_sha)
-code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
-if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi
 # No answer at all, and curl's own error says so: a 403 would be the mesh's, after the policy let it through.
 code=$(kubectl -n "$data" exec intruder -c curl -- curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST "$rotate_url" 2> "$out/rotate-intruder.err") || true
 if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
+# After it, so this answer shows the endpoint was up while the other pod got none.
+code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
+if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi
 if [ -n "$old" ] && [ "$(credential_sha)" = "$old" ]; then pass "the refused rotations left the credential as it was"; else fail "a refused rotation changed the credential"; fi
 kubectl -n "$data" delete pod impostor --wait=false >/dev/null
 if openssl s_client -connect 127.0.0.1:18443 -tls1_2 -servername localhost </dev/null > "$out/tls12.txt" 2>&1; then
