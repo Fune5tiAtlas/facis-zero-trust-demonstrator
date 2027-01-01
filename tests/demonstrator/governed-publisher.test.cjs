@@ -384,3 +384,15 @@ test('a whole-payload kind on its own file and prefix: attestation mode change, 
   const rp = s.gh.pulls.find(x => x.head.ref === prefix + rev.data.change.change_id);
   assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[FILE]), {mode:'mutual'});
 });
+
+test('the local proof refuses an exclusion that names one of its approvers', () => {
+  // A process of its own: the module reads LOCAL_RUN and EXCLUDED_REVIEWERS from the environment.
+  const run = excluded => require('node:child_process').spawnSync(process.execPath,
+    ['-e', "require('./scripts/governed-config/local.cjs').approversFrom(undefined)"],
+    {cwd:require('node:path').join(__dirname, '../..'), encoding:'utf8',
+      env:{...process.env, LOCAL_RUN:require('node:os').tmpdir(), EXCLUDED_REVIEWERS:excluded}});
+  const refused = run('Fune5ti, LFORTES-dev');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /EXCLUDED_REVIEWERS names an approver/);
+  assert.equal(run('Fune5ti').status, 0, run('Fune5ti').stderr);
+});

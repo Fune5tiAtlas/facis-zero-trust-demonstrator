@@ -4,7 +4,7 @@
 // Each run is a fresh process: pending state comes back from the journal, as after a restart.
 //   GITHUB_TOKEN=... KUBECONFIG=... JOURNAL=/abs/governed.json \
 //     node scripts/governed-config/command.cjs <operator|observer> <config-submit|config-status|config-revert> '<json>'
-// CONSUMER (default ./kind.cjs), KINDS (comma list, default the consumer's own), CONFIG_PREFIX, APPROVERS and
+// CONSUMER (default ./kind.cjs), CONFIG_PREFIX, APPROVERS and
 // ACTOR (the session's username prefix, default zt45) select another local deployment.
 const crypto = require('node:crypto');
 const {createGovernedPublisher, githubRequest} = require('../../flows/demonstrator/governed-publisher.cjs');
@@ -22,7 +22,7 @@ const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:`${a
   const provider = createGovernedPublisher({request:githubRequest(process.env.GITHUB_TOKEN),
     base:process.env.CONFIG_BASE || 'config/zt45-local', prefix:process.env.CONFIG_PREFIX || undefined,
     registry:kind.registry, observe:kind.observe, receipts:kind.receipts, journal:journalFor(process.env.JOURNAL),
-    kinds:process.env.KINDS ? process.env.KINDS.split(',') : kind.consumers,   // only kinds with a running consumer here
+    kinds:kind.consumers,   // only kinds with a running consumer here
     approvers:typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
       process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined,
     excludedReviewers:(process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean)});

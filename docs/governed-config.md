@@ -18,9 +18,10 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | `protected-resource` | `sample-report` | `endpoint` is `resource-a` or `resource-b`. |
 | `participant-backend` | `journey` | `backend` is `participant-a` or `participant-b`. |
 | `attestation-procedure` | `zone-a-zone-b` | `mode` is `mutual`, `server-side` or `client-side` ([attestation modes](attested-channel.md#attestation-modes)). |
-| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, query or fragment, at most 200 characters. |
+| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, port, query or fragment, at most 200 characters. |
 
 An invalid value of any kind is refused before any provider call with HTTP 400 `CFG-SCHEMA-INVALID`.
+A well-formed `policy-ref` that the registry does not confirm is refused with HTTP 422 `CFG-REGISTRY-INVALID`.
 
 Issuer operations depend on the IF-06 schema present in the checkout. Run
 `node scripts/application/check-train-contract.mjs` after installing the

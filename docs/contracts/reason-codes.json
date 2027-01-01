@@ -191,7 +191,7 @@
         "CFG-BASELINE-INVALID": { "meaning": "The current configuration, revision or entry identity cannot serve as a restoration baseline" },
         "CFG-BASELINE-CHANGED": { "meaning": "The current configuration, revision or entry identity differs from the verified change" },
         "CFG-NO-CHANGE": { "meaning": "The requested configuration already matches the current value" },
-        "CFG-REVIEW-REJECTED": { "meaning": "The reviewer declined the change before publication", "http": null },
+        "CFG-REVIEW-REJECTED": { "meaning": "The change was declined, or its pull request closed or reopened, before publication", "http": null },
         "CFG-CHANGE-NOT-FOUND": { "meaning": "The requested change identifier has no retained record", "http": 404 },
         "CFG-SUBMISSION-IN-PROGRESS": { "meaning": "The publication provider is still processing the submission", "http": 409 },
         "CFG-PUBLISHER-CONFIG": { "meaning": "The publisher or reconciler was started with settings it does not accept", "http": null },

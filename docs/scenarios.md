@@ -322,7 +322,7 @@ to a cluster directly.
 | `protected-resource` | yes | `sample-report` | `{"endpoint": "resource-a" \| "resource-b"}` | one of the Resource services the deployment runs |
 | `participant-backend` | yes | `journey` | `{"backend": "participant-a" \| "participant-b"}` | one of the participant backends the deployment runs |
 | `attestation-procedure` | yes | `zone-a-zone-b` | `{"mode": "mutual" \| "server-side" \| "client-side"}` | an [attestation mode](attested-channel.md#attestation-modes); both ends are set together |
-| `dns-record` | yes | `zone-a-trust-list` | `{"uri": "https://<host>/<path>"}` | HTTPS, no credentials, query or fragment, at most 200 characters |
+| `dns-record` | yes | `zone-a-trust-list` | `{"uri": "https://<host>/<path>"}` | HTTPS, no credentials, port, query or fragment, at most 200 characters |
 | `issuer` | not yet — offered once the trust-list writer is live (planned for 15 December 2026) | a trust framework, e.g. `trust.facis.cloud` | `{"operation": "add" \| "update" \| "suspend" \| "remove", "issuer": {...}}`; suspend and remove carry the issuer's `id` only, e.g. `{"id": "issuer-a"}` | the payload against IF-06's per-operation shape (`$defs/issuerChange`), then the edited file against [train-trust-list.v1](contracts/train-trust-list.v1.schema.json) and its uniqueness rules ([TRAIN trust lists](train-trust-lists.md#from-the-ui-if-06-issuer-changes)) |
 
 The payload shapes above are fixed here for the UI and the pipeline; they become part of the IF-06
