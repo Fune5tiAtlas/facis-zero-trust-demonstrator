@@ -95,6 +95,9 @@ class Records(unittest.TestCase):
             ("a denial in the refused run, logged after it", "9", add("guard", line("01:46.473", ts=t("01:46.4719"), kind="decision", payload={"state": "denied"}))),
             ("a channel in the refused run's last millisecond", "P5", add("a-channel", channel("01:46.4721", B2, "ingress", "spiffe://zone-b/gateway"))),
             ("another caller's decision in place of the last report's", "9", put("guard", 1, line("02:30", kind="decision", payload={"state": "denied", "caller_spiffe_id": "x"}))),
+            ("the refused run's token step begun", "9", add("store", line("01:40", msg="route retired", request_id=AGAIN + "-retire-fixture-token"))),
+            ("two channels for the last report, one seen at each end", "P5", put("b-channel", 1, channel("03:00.35", "c7" * 32, "egress", "spiffe://zone-a/gateway"))),
+            ("the last report refused at the entry", "P5", put("a-entry", 1, line("03:10", method="POST", path="/demo", status=503, role="ingress", time=t("03:00.4"), upstream=AT))),
             ("no time for the answer", "7", lambda s: s["run"]["steps"][6].clear()),
         ]:
             with self.subTest(label):

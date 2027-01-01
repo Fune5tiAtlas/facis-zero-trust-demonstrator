@@ -105,7 +105,7 @@ def checks(raw, out, client, caller, last, last_from, last_to, participant=None)
 
     lo, hi, after, until = ns(refused["startedAt"]), ns(refused["finishedAt"]) + MS, ns(last_from), ns(last_to)
     called = [n for n, test in (("store", substituted), ("guard", decided), ("participant", asked), ("resource", served)) if within(n, lo, hi, test)]
-    called += [n for n in ("store", "participant", "resource") if any(again + s in json.dumps(r) for r in log[n] for s in ("-acquire-route", "-read-report"))]
+    called += [n for n in ("store", "participant", "resource") if any(again + s in json.dumps(r) for r in log[n] for s in ("-retire-fixture-token", "-acquire-route", "-read-report"))]
     reached = all(any(names(r, last) for r in log[n]) for n in ("participant", "resource")) \
         and sole(within("store", after, until, substituted), after, until) \
         and sole(within("guard", after, until, lambda r: decided(r) and r["payload"].get("caller_spiffe_id") == caller), after, until)
@@ -114,8 +114,8 @@ def checks(raw, out, client, caller, last, last_from, last_to, participant=None)
         channels = [r for n in ("a-channel", "b-channel") for r in within(n, lo, hi, lambda r: "decision" in r)]
         keep("channels-of-refused.jsonl", channels)
         requests = [r for n, role in (("b-gateway", "egress"), ("a-entry", "")) for r in log[n] if post(r) and str(r.get("role", "")).startswith(role) and lo <= ns(r["time"]) <= hi]   # any in those milliseconds
-        reached = any(names(r, last) for r in log["b-gateway"]) and any(post(r) and after < ns(r["time"]) <= until for r in log["a-entry"]) \
-            and all(within(n, after, until, opened) for n in ("a-channel", "b-channel"))
+        reached = any(names(r, last) for r in log["b-gateway"]) and any(post(r) and after < ns(r["time"]) <= until and r["status"] == 200 and r["upstream"] == participant for r in log["a-entry"]) \
+            and bool(set.intersection(*({r["binding"] for r in within(n, after, until, opened)} for n in ("a-channel", "b-channel"))))
         yield "P5 the refused run sent no report from zone B and opened no channel, and each gateway's log holds the report sent after it", \
             lo < hi < after and not channels and not requests and reached and again not in (out / "peer-reports.jsonl").read_text()
 
