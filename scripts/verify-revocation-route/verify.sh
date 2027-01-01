@@ -398,6 +398,9 @@ kill "$pf_pid" 2>/dev/null || true; pf_pid=""
 
 # ---------------------------------------------------------------- 7 prove
 step "7 prove on the switched slice"
+# prove reads one pod's log per Deployment: the pod the last restart replaced must be gone, not only replaced.
+one_store_pod() { [ "$(k -n "$ns" get pods -l app.kubernetes.io/name=ztd-token-store -o name | wc -l | tr -d ' ')" = 1 ]; }
+wait_until 120 one_store_pod || fail "7 the store's old pod is still there after 120 s"
 if scripts/install-token-path/install.sh prove --values "$work/kind-slice" --out "$out/prove-switched" > "$out/prove-switched.log" 2>&1; then
   pass "7 prove on the switched slice: $(head -1 "$out/prove-switched/verdict.txt")"
 else fail "7 prove on the switched slice: $(head -1 "$out/prove-switched/verdict.txt" 2>/dev/null)"; fi
