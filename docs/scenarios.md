@@ -92,6 +92,19 @@ Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and the run ID of the guard that 
 to expect, `FACIS_LIVE_GATEWAY_PEER` (zone B's gateway) and `FACIS_LIVE_GUARD_CALLER`
 ([Runtime preparation](ztd-runtime-setup.md)).
 
+Two settings of the zones decide whether a run can pass:
+
+- **A channel of its own.** The zone gateway keeps a connection for 14 minutes, and a channel opened before
+  the run does not count. Set `egress.peer.maxConnectionDuration` of the gateway that sends the report to a
+  few seconds.
+- **One token store.** The run's token is the one of the store the runner asks. The guard must use the same
+  store and map the caller's scope to the route of step 4, with that route carrying no more than the caller's
+  own scope. Otherwise the steps pass with two different tokens: ORCE does not compare them, the store's log does.
+
+The kind proofs are `scripts/verify-live-journey/`: on one zone step 5 is `Unknown`; on two zones
+(`two-zones.sh`) all seven pass. There the report starts in zone B, which opens the channel, and `guard-a`
+decides; the placement in [Conventions](#conventions) is not proved by it.
+
 Step 1 is live: the connector emits `registered` with the new `client_id` in `detail` on an
 accepted registration, and `refused` with `TOK-REGISTRATION-REJECTED` and the policy rule in
 `rule_id` on one its policy refuses ([Connector service](connector.md#security-state-events)).
