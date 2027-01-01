@@ -24,7 +24,7 @@ is active every evaluation fails and the pod is not ready.
 | `trustDomain`, `callers` | the IF-05 adapters allowed to evaluate (`{namespace, name}`; `name` is the service account and the pods' `app.kubernetes.io/name`) |
 | `gatekeeper.enabled` | also run the loader that has OPA Gatekeeper enforce this release's policy at admission ([docs/tsa-policy.md](../../../docs/tsa-policy.md#gatekeeper)); for `policy.name: admission`, as a release of its own |
 | `gatekeeper.webhooks` | how many Gatekeeper webhook pods must report a revision before the loader is ready: the replicas of `gatekeeper-controller-manager` |
-| `gatekeeper.constraint` | the constraint's spec: the objects the policy decides and what a refusal does |
+| `gatekeeper.constraint` | the constraint's spec: the objects the policy decides and what a violation of the policy does; the block always denies |
 | `gatekeeper.kubeApi` | the loader's egress to the Kubernetes API: `cilium: true` for a CiliumNetworkPolicy to the `kube-apiserver` entity, or plain NetworkPolicy rules in `egress` |
 | `networkPolicy.istiod`, `networkPolicy.egress` | mesh-control egress and the egress to the bundle registry; without registry egress no bundle is fetched and every evaluation fails closed |
 

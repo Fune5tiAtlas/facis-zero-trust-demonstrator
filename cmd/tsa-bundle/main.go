@@ -231,9 +231,18 @@ func gatekeeper(args []string) error {
 	if source, err := url.Parse(cfg.SourceURL); err != nil || source.Host == "" || cfg.PollSecs < 1 || cfg.Webhooks < 1 || len(cfg.Constraint) == 0 {
 		return errors.New("configuration incomplete")
 	}
-	// The loader finds its template on the cluster by the policy the source URL names.
-	if _, err := tsabundle.SourceCoordinates(cfg.SourceURL); err != nil {
+	// The loader names its template, and the block, by the policy the source URL names.
+	of, err := tsabundle.SourceCoordinates(cfg.SourceURL)
+	if err == nil {
+		_, err = gatekeeperload.Kind(of)
+	}
+	if err != nil {
 		return fmt.Errorf("source_url: %w", err)
+	}
+	// The loader blocks with this spec and the action deny. A spec it could write no block with stops it here,
+	// before anything is written.
+	if _, err := gatekeeperload.Blocking(of, cfg.Constraint); err != nil {
+		return fmt.Errorf("constraint: %w", err)
 	}
 	api, err := gatekeeperload.InCluster()
 	if err != nil {

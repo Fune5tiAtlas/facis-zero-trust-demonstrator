@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// API is the little of the Kubernetes API the loader uses: one object read, and two ways to write one.
+// API is the little of the Kubernetes API the loader uses: two ways to write an object. It reads none.
 type API struct {
 	Base  string
 	HTTP  *http.Client
@@ -87,10 +87,6 @@ func path(o object) string {
 }
 
 const fieldManager = "?fieldManager=tsa-policy-loader"
-
-func (a *API) get(ctx context.Context, o object) (object, error) {
-	return a.do(ctx, http.MethodGet, "", path(o), nil)
-}
 
 // apply is a server-side apply as the loader: it creates the object, and takes back every field it names.
 func (a *API) apply(ctx context.Context, o object) (object, error) {
