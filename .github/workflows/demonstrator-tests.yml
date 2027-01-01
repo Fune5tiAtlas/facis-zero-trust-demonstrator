@@ -6,6 +6,7 @@ on:
       - 'flows/demonstrator/**'
       - 'ui/demonstrator/**'
       - 'tests/demonstrator/**'
+      - 'scripts/governed-config/**'
       - '.github/workflows/demonstrator-tests.yml'
   push:
     branches: [main]
@@ -13,6 +14,7 @@ on:
       - 'flows/demonstrator/**'
       - 'ui/demonstrator/**'
       - 'tests/demonstrator/**'
+      - 'scripts/governed-config/**'
       - '.github/workflows/demonstrator-tests.yml'
   workflow_dispatch:
 
