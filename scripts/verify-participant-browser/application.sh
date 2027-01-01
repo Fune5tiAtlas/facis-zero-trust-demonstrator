@@ -6,6 +6,7 @@
 # until_true. Three functions, called in this order:
 #   feed_collector   the node collector and the central entry
 #   feed_bridge      the bridge and its forwarder; needs sources (name@namespace, comma-separated)
+#                    Both read the zone feed_zone names, zone-b when it is not set.
 #   application      Keycloak, the TLS front and the ORCE, forwarded to this host's port 8443; needs
 #                    guard_run, policy_run and participant_run. Optional: orce_env, orce_mounts and
 #                    orce_volumes (YAML lines for the pod), orce_settings (a file added to settings.js)
@@ -13,7 +14,7 @@
 
 feed_collector() {
 step "The node collector and the central entry (rendered chain, two processes)"
-python3 - "$CHAIN" "$PRIVATE/node.yaml" "$PRIVATE/entry.yaml" <<'PY'
+python3 - "$CHAIN" "$PRIVATE/node.yaml" "$PRIVATE/entry.yaml" "${feed_zone:-zone-b}" <<'PY'
 import sys, yaml, copy
 c = yaml.safe_load(open(sys.argv[1]))
 tel = {"metrics": {"level": "none"}}
@@ -27,9 +28,10 @@ s = yaml.safe_dump({"receivers": {"otlp/zone-a": c["receivers"]["otlp/zone-a"]},
         "processors": {p: c["processors"][p] for p in entry_pl["processors"]},
         "exporters": {"file/zone-a": c["exporters"]["file/zone-a"]},
         "service": {"telemetry": tel, "pipelines": {"logs/entry": entry_pl}}})
-entry = yaml.safe_load(s.replace("zone-a", "zone-b"))
-entry["receivers"]["otlp/zone-b"]["protocols"]["grpc"]["endpoint"] = "0.0.0.0:4319"
-entry["exporters"]["file/zone-b"]["path"] = "/var/lib/ztd-logs/zone-b.jsonl"
+zone = sys.argv[4]
+entry = yaml.safe_load(s.replace("zone-a", zone))
+entry["receivers"][f"otlp/{zone}"]["protocols"]["grpc"]["endpoint"] = "0.0.0.0:4319"
+entry["exporters"][f"file/{zone}"]["path"] = f"/var/lib/ztd-logs/{zone}.jsonl"
 yaml.safe_dump(node, open(sys.argv[2], "w")); yaml.safe_dump(entry, open(sys.argv[3], "w"))
 PY
 cp "$PRIVATE/node.yaml" "$EVID/collector-node.yaml"; cp "$PRIVATE/entry.yaml" "$EVID/collector-entry.yaml"
@@ -119,7 +121,7 @@ tlsProxy:
 forwarder:
   logEvents: true
   zones:
-    zone-b: [${sources//,/, }]
+    ${feed_zone:-zone-b}: [${sources//,/, }]
 EOF
 helm upgrade --install ztd-feed-bridge deployment/helm/feed-bridge -n $obs -f "$EVID/bridge-values.yaml" --wait --timeout 6m > "$EVID/bridge-install.txt" 2>&1 \
   || die "bridge: $(tail -3 "$EVID/bridge-install.txt")"

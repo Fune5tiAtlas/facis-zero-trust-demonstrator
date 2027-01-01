@@ -19,6 +19,8 @@
 # flows, and the settings block of docs/ztd-runtime-setup.md. kind's own: the local CA, the names
 # ui.zt74.test and id.zt74.test, and the runner opened to the cluster's pod range.
 #
+# With JOURNEY_PAIR the same journey runs on two zones and must pass its seven steps (two-zones.sh).
+#
 # Environment: KUBECONFIG, CLUSTER, REG, HOST_REG, TRUST_DOMAIN, RUNNER_CERT, RUNNER_BEARER_FILE,
 # RUNNER_GENERATION (the newest the runner saw), ZTD_EVIDENCE_DIR (new, outside the repository), PRIVATE
 # (0700, never copied into evidence), PLAYWRIGHT_MODULE. Exit: 0 when every check passed.
@@ -39,6 +41,12 @@ case $EVID/ in "$root"/*) die "the evidence directory is inside the repository";
 [ -z "$(ls -A "$EVID")" ] || die "$EVID is not empty"
 ctx=kind-$CLUSTER data=ztd-data mgmt=ztd-mgmt obs=journey-observability app=journey-orce idns=ztd-identity
 node=$CLUSTER-control-plane
+# JOURNEY_PAIR (two-zones.sh): the run of scripts/verify-connector-channel/kind.sh whose zone A this is. Its
+# pods run on the worker, and the guard, the feed and the channel's record are zone A's own.
+pair=${JOURNEY_PAIR:-} z=b
+[ -z "$pair" ] || { node=$CLUSTER-worker z=a; }
+feed_zone=zone-$z
+kb() { kubectl --kubeconfig "$pair/atls-gateway/kubeconfig-b" -n ztd-m3-b "$@"; }
 ORCE_APP_IMAGE=docker.io/ecofacis/xfsc-orce:2.0.13
 KEYCLOAK_IMAGE=$(sed -n 's/^  image: \(quay.io\/keycloak\/keycloak:.*\)$/\1/p' deployment/helm/facis-ztd-keycloak/values.yaml)
 FRONT_IMAGE=docker.io/library/nginx:1.29-alpine NODE_IMAGE=docker.io/library/node:22-alpine
@@ -55,8 +63,9 @@ kubectl config use-context "$ctx" >/dev/null   # application.sh's helm and port-
 
 step "The guard named for zone B, the runner opened to the cluster's pods"
 # One handler for every way out: it undoes only what this run had changed by then.
-guard_changed="" runner_changed="" store_changed="" pf=""
+guard_changed="" runner_changed="" store_changed="" adapter_changed="" pf="" peer_loop=""
 acquisition=ztd-token-store-acquisition
+one_runner() { [ "$(k -n $data get pods -l app.kubernetes.io/name=scenario-hooks -o name | wc -l | tr -d ' ')" = 1 ]; }
 store_routes() { # FILE: the store's acquisition, and its pods replaced by ones that read it
   # shellcheck disable=SC2086 # one name per word
   local old; old=$(k -n $data get pods -l app.kubernetes.io/name=ztd-token-store,app.kubernetes.io/component=server -o name)
@@ -66,9 +75,12 @@ store_routes() { # FILE: the store's acquisition, and its pods replaced by ones 
 }
 restore() {
   [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
+  [ -z "$peer_loop" ] || kill "$peer_loop" 2>/dev/null || true
   k -n $data delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || echo "the policy journey-orce-to-runner is still there" >&2
   [ -z "$guard_changed" ] || helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null || echo "the guard was not put back" >&2
   [ -z "$store_changed" ] || store_routes "$PRIVATE/acquisition-before.json" || echo "the store's routes were not put back" >&2
+  # A rollback leaves a container it never rendered: the pod's own template goes back first.
+  [ -z "$adapter_changed" ] || k -n $data get deploy scenario-hooks -o json | jq --slurpfile t "$PRIVATE/runner-template.json" '.spec.template = $t[0]' | k replace -f - >/dev/null || echo "the runner's pod was not put back" >&2
   [ -z "$runner_changed" ] || helm rollback ztd-scenario-hooks "$runner_changed" -n $data >/dev/null || echo "the runner was not put back" >&2
 }
 revision() { helm history "$1" -n $data -o json | jq -er '[.[] | select(.status == "deployed")] | last | .revision'; }
@@ -82,7 +94,7 @@ reader=$(jq -er '.routes[] | select(.name == "participant-reader" and (.callers 
 store_changed=yes
 store_routes "$EVID/acquisition.json" || die "the store with the guard on the route participant-reader"
 guard_changed=$(revision ztd-guard) || die "the guard's revision"
-helm upgrade ztd-guard deployment/helm/guard -n $data --reuse-values --set zone=b \
+helm upgrade ztd-guard deployment/helm/guard -n $data --reuse-values --set zone=$z \
   --set-json 'config.scope_tenants={"report:read":"report-read","report:summary":"participant-reader"}' --wait --timeout 5m > "$EVID/guard.txt" 2>&1 || die "guard: $(tail -2 "$EVID/guard.txt")"
 pods=$(k get node "$node" -o jsonpath='{.spec.podCIDR}')
 runner_changed=$(revision ztd-scenario-hooks) || die "the runner's revision"
@@ -115,15 +127,18 @@ ask_runner() { # STEP ID
     --data "$(jq -nc --arg id "$2" --argjson g "$RUNNER_GENERATION" '{requestId: $id, scenarioId: "kind-journey", generation: $g, operator: {preferredUsername: "kind-operator", subject: "kind-operator-sub"}}')" \
     "https://localhost:18443/steps/$1"
 }
+[ -z "$pair" ] || . scripts/verify-live-journey/peer.sh
 kubectl --context "$ctx" -n $data port-forward deploy/scenario-hooks 18443:8443 > "$PRIVATE/runner-forward.log" 2>&1 & pf=$!
 until_true 15 curl -sk -o /dev/null https://127.0.0.1:18443/ || die "the runner is not reachable"
 ask_runner read-report "journey-first-$(openssl rand -hex 4)" > "$EVID/first-report.json" || die "the first report"
 jq -e '.value.outcome == "success"' "$EVID/first-report.json" >/dev/null || die "the first report: $(head -c 300 "$EVID/first-report.json")"
 kill "$pf" 2>/dev/null || true; pf=""
 sleep 2
-guard_run=$(run_of ztd-guard guard-b) policy_run=$(run_of ztd-policy-evaluator policy-b) participant_run=""
+guard_run=$(run_of ztd-guard guard-$z) policy_run=$(run_of ztd-policy-evaluator policy-$z) participant_run=""
 [ -n "$guard_run" ] && [ -n "$policy_run" ] || die "guard run '$guard_run' or policy run '$policy_run' is missing"
-sources=guard-b@$data,policy-b@$data
+sources=guard-$z@$data,policy-$z@$data
+gateway_peer=spiffe://zone-b.test/ns/$data/sa/connector-gateway gateway_run=""
+[ -z "$pair" ] || peer_feed
 
 step "cert-manager, when the zone has none"
 k get crd certificates.cert-manager.io >/dev/null 2>&1 || KUBE_CONTEXT=$ctx scripts/dev/kind-cert-manager-up.sh > "$EVID/cert-manager.txt" 2>&1 || die "cert-manager"
@@ -147,7 +162,9 @@ orce_env="            - {name: FACIS_SCENARIO_MODE, value: live}
             - {name: FACIS_RUNNER_TOKEN_FILE, value: /run/secrets/scenario-runner/token}
             - {name: FACIS_RUNNER_RECOVERY_FILE, value: /var/lib/application/scenario/recovery.json}
             - {name: FACIS_SCENARIO_AUDIT_FILE, value: /var/lib/application/scenario/audit.jsonl}
-            - {name: FACIS_LIVE_GATEWAY_PEER, value: \"spiffe://zone-b.test/ns/$data/sa/connector-gateway\"}
+            - {name: FACIS_LIVE_GATEWAY_PEER, value: \"$gateway_peer\"}
+            - {name: FACIS_LIVE_GUARD_SOURCE, value: guard-$z}
+            - {name: FACIS_IF01_GATEWAY_RUN_ID, value: \"$gateway_run\"}
             - {name: FACIS_LIVE_GUARD_CALLER, value: \"$caller\"}"
 orce_mounts="            - {name: modules, mountPath: /opt/facis/runtime, readOnly: true}
             - {name: bearer, mountPath: /run/secrets/scenario-runner, readOnly: true}
@@ -172,9 +189,11 @@ id=$(jq -r '.run.runId' "$EVID/run.json") again=$(jq -r '.run.runId' "$EVID/run-
 states() { jq -r '[.run.steps[].state] | join(" ")' "$EVID/$1.json"; }
 check() { local label=$1; shift; if "$@" >/dev/null 2>&1; then pass "$label"; else fail "$label"; fi; }
 check "1 the operator's reset in the browser restored the baseline" jq -e '.status == 200' "$EVID/reset.json"
+if [ -n "$pair" ]; then peer_checks; else
 [ "$(states run)" = "passed passed passed passed unknown passed passed" ] && [ "$(jq -r .run.result "$EVID/run.json")" = unconfirmed ] \
   && pass "2 the run passed every step but the channel, which is Unknown on one zone, so the run is not confirmed" || fail "2 the run: $(states run), $(jq -r .run.result "$EVID/run.json")"
 check "3 the browser shows the seven steps, the channel as Unknown" jq -e '(.operator | length) == 7 and (.operator[4] | test("Attested channel Unknown"))' "$EVID/run.json"
+fi
 check "4 the new credential's record names the run" jq -se --arg id "$id-rotate-credential" 'any(.request_id == $id)' "$EVID/rotation.jsonl"
 for d in ztd-participant ztd-protected-resource; do check "5 the record of $d names the run's report call" grep -qF "\"$id-read-report\"" "$PRIVATE/$d.jsonl"; done
 event=$(jq -r '.run.steps[5].requestId' "$EVID/run.json")

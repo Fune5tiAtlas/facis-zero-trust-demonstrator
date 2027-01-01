@@ -52,6 +52,7 @@ while [ $# -gt 0 ]; do
     --run) run=${2:-}; shift 2 ;;
     --out) out=${2:-}; shift 2 ;;
     --resume) resume=1; shift ;;
+    --zone-only) zone_only=1; shift ;;   # not the proof: zone A up to the slice's install, for verify-live-journey/two-zones.sh
     *) die "unknown argument: $1" ;;
   esac
 done
@@ -148,9 +149,9 @@ note "$(wc -l < "$out/scaled-down.txt" | tr -d ' ') Deployments scaled to 0 (sca
 
 step "1 zone A: ztd-openbao with the token path's Kubernetes auth roles, and the guard"
 python3 - "$run/b-a/zone-a.yaml" "$work/zone-a.yaml" "$ns" "$zone" "$reg" "$(digest guard)" "$(digest policy-evaluator)" \
-  "$envoy_repo" "$(digest envoy-runtime)" "$issuer" "$connector_url" "$inbound" "$upstream" "$published" <<'PY'
+  "$envoy_repo" "$(digest envoy-runtime)" "$issuer" "$connector_url" "$inbound" "$upstream" "$published" "${zone_only:+scripts/verify-revocation-route/zone-extra.yaml}" <<'PY'
 import sys, yaml
-src, dst, ns, zone, reg, d_guard, d_policy, envoy_repo, d_envoy, issuer, connector, inbound, upstream, published = sys.argv[1:]
+src, dst, ns, zone, reg, d_guard, d_policy, envoy_repo, d_envoy, issuer, connector, inbound, upstream, published, extra = sys.argv[1:]
 z = yaml.safe_load(open(src))
 # The same additions as scripts/verify-token-path-zone/verify.sh writes for its zone file.
 z["openbaoKubernetesAuth"] = {"enabled": True, "signingKeys": ["connector-at", "ztd-token-store"], "roles": [
@@ -161,6 +162,8 @@ z["openbaoKubernetesAuth"] = {"enabled": True, "signingKeys": ["connector-at", "
                'path "secret/data/ztd/token-store/upstream/*" { capabilities = ["create", "read"] }\n'
                'path "secret/metadata/ztd/token-store/upstream" { capabilities = ["list"] }\n'
                'path "secret/metadata/ztd/token-store/upstream/*" { capabilities = ["read", "list", "delete"] }\n'}]}
+if extra:
+    for key, items in yaml.safe_load(open(extra))["openbaoKubernetesAuth"].items(): z["openbaoKubernetesAuth"][key] += items
 z["guard"] = {"install": True, "namespace": ns, "values": {
     "zone": zone,
     "images": {"guard": {"repository": reg + "/guard", "digest": d_guard},
@@ -229,6 +232,11 @@ for o in networkpolicy.networking.k8s.io/ztd-participant authorizationpolicy.sec
   if k a -n "$ns" get "$o" >/dev/null 2>&1 && [ "$managed" != Helm ]; then k a -n "$ns" delete "$o" --wait >/dev/null; fi
 done
 uid=$(k a get namespace kube-system -o jsonpath='{.metadata.uid}')
+if [ -n "${zone_only:-}" ]; then
+  printf '%s' "$uid" > "$out/cluster-uid.txt"
+  echo "common path: NOT A PROOF RUN: stopped before the slice's install (--zone-only) at $(now)" > "$out/verdict.txt"
+  exit "$failures"
+fi
 # A release of the slice that an interrupted install left pending (its client lost the API server) is not
 # one --resume rewrites: it is uninstalled first, the slice's own releases only, never the zone's.
 if [ -n "$resume" ]; then
