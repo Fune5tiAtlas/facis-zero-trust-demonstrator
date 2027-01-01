@@ -100,7 +100,16 @@ spec:
         - name: seed
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
           imagePullPolicy: IfNotPresent
+          {{- /* Another pair than the default goes as flags, never as variables: an image without
+          --role and --entitlement then fails on them, where it would ignore the variables and issue
+          participant/read. An empty entitlement (a role only) needs the flag anyway. */}}
+          {{- $role := .Values.credential.role | toString }}
+          {{- $entitlement := .Values.credential.entitlement | toString }}
+          {{- if and (eq $role "participant") (eq $entitlement "read") }}
           args: ["issue"]
+          {{- else }}
+          args: ["issue", {{ printf "--role=%s" $role | quote }}, {{ printf "--entitlement=%s" $entitlement | quote }}]
+          {{- end }}
           env:
             - {name: SEED_CREDENTIAL_OPENBAO_URL, value: {{ .Values.openbao.address | quote }}}
             - {name: SEED_CREDENTIAL_OPENBAO_TOKEN_FILE, value: {{ printf "/openbao/%s" .Values.openbao.tokenKey | quote }}}

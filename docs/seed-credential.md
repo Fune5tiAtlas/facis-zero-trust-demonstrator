@@ -24,12 +24,24 @@ as a Job. It is demonstration issuance, not OCM W-Stack issuance, and the public
 | `iss` | `issuer` (e.g. `https://issuer.zone-a.trust.facis.cloud`) |
 | `vct` | `https://facis.example/credentials/participant` |
 | `jti` | `credential.jti`, stable |
-| `role`, `entitlement`, `organisation` | `participant`, `read`, `Zone A GmbH`, selectively disclosable, all disclosed |
+| `role`, `entitlement`, `organisation` | `credential.role`, `credential.entitlement`, `credential.organisation` (default `participant`, `read`, `Zone A GmbH`), selectively disclosable, all disclosed; no `entitlement` when `credential.entitlement` is empty |
 | `cnf` | the holder key the Job generates (P-256), or the organisational wallet's key ([Bound to the wallet](#bound-to-the-wallet)) |
 | `status.status_list` | `{uri: credential.statusURI, idx: credential.statusIndex}` (default 0) |
 | `iat`, `nbf`, `exp` | now, now, now + `credential.validity` (default 90 days) |
 
 The credential reference the verifier records is `<issuer>#<jti>`.
+
+The connector's scope map turns the verified `role` and `entitlement` into scopes, matching both
+exactly, and a client gets only those of its own scopes ([Application services](application-services.md#scope-table)
+for the resource's answer to each). So a second role is a setting: `credential.role` and
+`credential.entitlement` (`--role`, `--entitlement`; on a zone, `seedCredential.values.credential` in
+its file, with a seed-credential image that has the two flags) issue a credential whose presentation
+gets the scopes the map gives that pair within the client's, or none. The chart passes a pair other
+than `participant`/`read` as the two flags, never as variables, so an older image fails on them
+instead of issuing the default pair. An empty `credential.entitlement` (`--entitlement=`) issues a
+role only, for a map entry without an entitlement; `SEED_CREDENTIAL_ENTITLEMENT` cannot, as an empty
+variable counts as unset. Each is 1 to 128 letters, digits, `.`, `_`, `:` or `-`, starting with a letter or digit;
+the role `unverified` is refused, as the role a verifier writes when it read no credential.
 
 The JWT header carries `typ` and the `kid`. With `openbao.headerJWK: true` (`--header-jwk true`) it
 also carries the issuer's public key as a `jwk`, for a verifier that takes the key from the header
@@ -84,11 +96,11 @@ into the data plane. Its one mesh pair is to OpenBao on 8200 (`mesh.enabled`).
 ## Kept or reissued
 
 A run keeps the stored credential when it still verifies as a verifier would (issuer signature and kid,
-type, holder binding, validity), carries the configured `jti` and status reference, and expires later than
+type, holder binding, validity), carries the configured `jti`, status reference, `role` and `entitlement` (or none), and expires later than
 `credential.minRemaining` (default 7 days) from now, and has the `jwk` header exactly when
 `openbao.headerJWK` asks for it. Otherwise, or with `--rotate`, it issues a new one with
 a new holder key (bound to the wallet: to the wallet key's latest version). The credential and the holder
-key are never logged; the log names the action, issuer, kid, jti, status reference, Secret, holder
+key are never logged; the log names the action, issuer, kid, jti, role, entitlement, status reference, Secret, holder
 (`generated`, or the wallet's mount and key) and whether the header carries the `jwk`.
 
 ## Order on a zone

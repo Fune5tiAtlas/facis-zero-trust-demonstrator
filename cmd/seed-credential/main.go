@@ -1,5 +1,6 @@
-// Command seed-credential issues the demonstrator's one seeded credential: a participant-reader
-// SD-JWT VC signed by the demonstrator issuer's key in OpenBao transit, pointing at the zone's status
+// Command seed-credential issues the demonstrator's one seeded credential: an SD-JWT VC, by default
+// the participant-reader profile's (role participant, entitlement read; --role and --entitlement
+// issue another, --entitlement= one with a role only), signed by the demonstrator issuer's key in OpenBao transit, pointing at the zone's status
 // list. It is bound to a holder key it generates, or, with --holder-transit-key, to the latest
 // version of the organisational wallet's transit key, which it only reads. It writes the credential,
 // and a generated holder key, into the Secret the token store's holder reads, and keeps an existing
@@ -29,6 +30,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
@@ -52,6 +54,9 @@ flags (each defaults to SEED_CREDENTIAL_<NAME>):
   --issuer URI                iss of the credential
   --vct URI                   credential type (default the participant type)
   --jti ID                    the credential's stable id
+  --role NAME                 role claim (default participant)
+  --entitlement NAME          entitlement claim (default read); --entitlement= issues a role only,
+                              which SEED_CREDENTIAL_ENTITLEMENT cannot (empty is unset)
   --organisation NAME         organisation claim (default "Zone A GmbH")
   --status-uri URL            the status list the credential names
   --status-index N            its entry (default 0)
@@ -69,14 +74,20 @@ flags (each defaults to SEED_CREDENTIAL_<NAME>):
 `
 
 // Profile is the seeded participant-reader credential's claims, as the fixture credential carries
-// them (cmd/sdjwt-fixture).
+// them (cmd/sdjwt-fixture): the defaults of --vct, --role, --entitlement and --organisation.
 const (
 	defaultVCT          = "https://facis.example/credentials/participant"
+	defaultRole         = "participant"
+	defaultEntitlement  = "read"
 	defaultOrganisation = "Zone A GmbH"
 )
 
+// claimValue is what --role and --entitlement take: a name the connector's scope map can name.
+var claimValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
+
 type options struct {
 	openBaoURL, openBaoTokenFile, signingKey, issuer, vct, jti, organisation, statusURI string
+	role, entitlement                                                                   string
 	namespace, secret, credentialKey, holderKeyKey                                      string
 	holderTransitMount, holderTransitKey                                                string
 	statusIndex, keyVersion                                                             int
@@ -149,7 +160,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 		holder = "transit " + o.holderTransitMount + "/" + o.holderTransitKey
 	}
 	log.Info("seeded credential", "action", action, "issuer", o.issuer, "kid", iss.kid, "jti", o.jti,
-		"status_uri", o.statusURI, "status_index", o.statusIndex, "secret", o.namespace+"/"+o.secret,
+		"role", o.role, "entitlement", o.entitlement, "status_uri", o.statusURI, "status_index", o.statusIndex, "secret", o.namespace+"/"+o.secret,
 		"holder", holder, "header_jwk", o.headerJWK)
 	return 0
 }
@@ -224,16 +235,23 @@ func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, s
 		}
 		holderPub = &holder.PublicKey
 	}
+	claims := []sdjwtfixture.Claim{{Name: "role", Value: o.role}}
+	if o.entitlement != "" {
+		claims = append(claims, sdjwtfixture.Claim{Name: "entitlement", Value: o.entitlement})
+	}
+	claims = append(claims, sdjwtfixture.Claim{Name: "organisation", Value: o.organisation})
+	disclosable := make([]string, len(claims))
+	for i, c := range claims {
+		disclosable[i] = c.Name
+	}
 	var headerJWK *ecdsa.PublicKey
 	if iss.headerJWK {
 		headerJWK = iss.pub
 	}
 	issued, err := sdjwtfixture.Issue(ctx, sdjwtfixture.IssueOptions{
 		Signer: iss.sign, Kid: iss.kid, HeaderJWK: headerJWK, Issuer: iss.name, VCT: o.vct, JTI: o.jti,
-		Claims: []sdjwtfixture.Claim{{Name: "role", Value: "participant"}, {Name: "entitlement", Value: "read"},
-			{Name: "organisation", Value: o.organisation}},
-		Disclosable: []string{"role", "entitlement", "organisation"},
-		Holder:      holderPub, Status: &sdjwt.StatusRef{URI: o.statusURI, Index: o.statusIndex},
+		Claims: claims, Disclosable: disclosable,
+		Holder: holderPub, Status: &sdjwt.StatusRef{URI: o.statusURI, Index: o.statusIndex},
 		IssuedAt: now, NotBefore: now, ExpiresAt: now.Add(o.validity),
 	})
 	if err != nil {
@@ -262,7 +280,7 @@ func seed(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, s
 // would (issuer signature and kid, type, holder binding, validity); bound to the wallet, whose key it
 // cannot sign with, it checks the same without the key binding: the holder's checks (Inspect), the
 // issuer signature and kid, and a cnf that is the wallet key's latest version. Both then compare
-// jti, status, type, the jwk header and remaining life.
+// jti, status, role, entitlement, type, the jwk header and remaining life.
 func keep(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, credential, keyPEM []byte, now time.Time) bool {
 	if len(credential) == 0 {
 		return false
@@ -308,10 +326,16 @@ func keep(ctx context.Context, o options, iss issuer, wallet *ecdsa.PublicKey, c
 	return err == nil && current(o, v, now)
 }
 
-// current reports whether a verified credential carries the configured jti and status reference and
-// outlives minRemaining.
+// current reports whether a verified credential carries the configured jti, status reference, role
+// and entitlement (none, when none is configured), and outlives minRemaining.
 func current(o options, v sdjwt.Verified, now time.Time) bool {
 	if v.JTI != o.jti || v.Status == nil || v.Status.URI != o.statusURI || v.Status.Index != o.statusIndex {
+		return false
+	}
+	if role, _, ok := jose.String(v.Claims, "role"); !ok || role != o.role {
+		return false
+	}
+	if ent, present, ok := jose.String(v.Claims, "entitlement"); present != (o.entitlement != "") || present && (!ok || ent != o.entitlement) {
 		return false
 	}
 	return !v.ExpiresAt.IsZero() && v.ExpiresAt.After(now.Add(o.minRemaining))
@@ -352,6 +376,8 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	fs.StringVar(&o.issuer, "issuer", def("issuer", ""), "")
 	fs.StringVar(&o.vct, "vct", def("vct", defaultVCT), "")
 	fs.StringVar(&o.jti, "jti", def("jti", ""), "")
+	fs.StringVar(&o.role, "role", def("role", defaultRole), "")
+	fs.StringVar(&o.entitlement, "entitlement", def("entitlement", defaultEntitlement), "")
 	fs.StringVar(&o.organisation, "organisation", def("organisation", defaultOrganisation), "")
 	fs.StringVar(&o.statusURI, "status-uri", def("status-uri", ""), "")
 	fs.StringVar(&index, "status-index", def("status-index", "0"), "")
@@ -387,6 +413,12 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		o.headerJWK = headerJWK == "true"
 	default:
 		return o, errors.New("--header-jwk must be true or false")
+	}
+	if !claimValue.MatchString(o.role) || o.entitlement != "" && !claimValue.MatchString(o.entitlement) {
+		return o, errors.New("--role and --entitlement (when given) must each be 1 to 128 letters, digits, '.', '_', ':' or '-', starting with a letter or digit")
+	}
+	if o.role == if03.RoleUnverified {
+		return o, fmt.Errorf("--role %q is the role a verifier writes when it read no credential; issue another", if03.RoleUnverified)
 	}
 	if (o.holderTransitMount == "") != (o.holderTransitKey == "") {
 		return o, errors.New("--holder-transit-mount and --holder-transit-key go together")
