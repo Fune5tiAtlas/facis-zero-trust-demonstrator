@@ -145,7 +145,8 @@ repository, an optional tag, the digest. Fails on a reference that is not by dig
 {{- printf "^%s(:[A-Za-z0-9._-]+)?@%s$" (regexQuoteMeta $repo) (last $parts) | replace "\\" "\\\\" | squote }}
 {{- end }}
 {{- /* The names of the proxy images, as an alternation for a CEL string literal: proxyv2 and the last
-path element of every image the zone declares for its proxies. */ -}}
+path element of every image the zone declares for its proxies. isProxy lets only a tag and a digest
+follow the name, so a registry host of that name with a port (proxy-runtime:5000/app) is no proxy. */ -}}
 {{- define "zone-policy.proxyImageNames" -}}
 {{- $names := list "proxyv2" }}
 {{- range $img := prepend (values (default dict .Values.proxySocketPolicy.namespaceProxyImages)) .Values.proxySocketPolicy.proxyImage }}
@@ -157,7 +158,7 @@ path element of every image the zone declares for its proxies. */ -}}
 (c.name == 'istio-proxy'
   || (has(c.command) && c.command.exists(a, a.contains('pilot-agent')))
   || (has(c.args) && c.args.exists(a, a.contains('pilot-agent')))
-  || (has(c.image) && c.image.matches('(^|/)({{ include "zone-policy.proxyImageNames" . }})([:@]|$)')
+  || (has(c.image) && c.image.matches('(^|/)({{ include "zone-policy.proxyImageNames" . }})(:[^/@]+)?(@[^/]+)?$')
       && !(!has(c.command) && has(c.args) && size(c.args) > 0 && c.args[0] == 'istio-iptables')))
 {{- end }}
 {{- define "zone-policy.isInjectedProxy" -}}

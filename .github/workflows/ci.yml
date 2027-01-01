@@ -1171,14 +1171,26 @@ jobs:
           lanes "[{\"name\":\"a\",\"from\":{\"plane\":\"data\"},\"to\":{$otel,\"ports\":[{\"port\":4317,\"endPort\":4320}]}}]" "port range"
           # A container that runs an image the zone names for its proxies is a mesh proxy to the admission
           # policy, like proxyv2: each of the policy's three container lists must match every declared
-          # name, with a dot in a name escaped.
+          # name, with a dot in a name escaped, and nothing but a tag and a digest after it.
           digest="sha256:$(printf '1%.0s' {1..64})"
           helm template zone-policy deployment/helm/zone-policy -n istio-system -f deployment/helm/zone-policy/ci/values.yaml \
             --set-string "proxySocketPolicy.namespaceProxyImages.ztd-data=ghcr.io/example/proxy-runtime@$digest" \
             --set-string "proxySocketPolicy.namespaceProxyImages.ztd-mgmt=ghcr.io/example/my.proxy:v1@$digest" \
             >"$RUNNER_TEMP/proxy-images.yaml"
-          got=$(grep -cF "c.image.matches('(^|/)(my\\\\.proxy|proxy-runtime|proxyv2)([:@]|\$)')" "$RUNNER_TEMP/proxy-images.yaml" || true)
-          [ "$got" = 3 ] || { echo "zone-policy matches the declared proxy images in $got of 3 container lists" >&2; exit 1; }
+          python3 - "$RUNNER_TEMP/proxy-images.yaml" "$digest" <<'PY'
+          import re, sys
+          found = re.findall(r"c\.image\.matches\('([^']+)'\)\n", open(sys.argv[1]).read())
+          if len(found) != 3 or len(set(found)) != 1:
+              sys.exit(f"zone-policy: expected one image pattern in 3 container lists, found {found}")
+          pattern, digest = re.compile(found[0].replace("\\\\", "\\")), sys.argv[2]
+          proxies = ["proxyv2", "docker.io/istio/proxyv2:1.31.5", f"ghcr.io/example/proxy-runtime@{digest}",
+                     f"localhost:5000/proxy-runtime:v1@{digest}", "ghcr.io/example/my.proxy:v1"]
+          others = ["proxy-runtime:5000/app:v1", f"proxy-runtime:5000/team/app@{digest}", "ghcr.io/proxy-runtime/app",
+                    "ghcr.io/example/proxy-runtime-tools:v1", "ghcr.io/example/myxproxy:v1"]
+          wrong = [i for i in proxies if not pattern.search(i)] + [i for i in others if pattern.search(i)]
+          if wrong:
+              sys.exit(f"zone-policy: {found[0]} judges these images wrongly: {wrong}")
+          PY
           # zone-policy pins the injected proxy's image and status port; a copy of the tree whose
           # zone-policy image or status port differs from istiod's must be refused before anything
           # renders, and the refusal must name the value that differs.
