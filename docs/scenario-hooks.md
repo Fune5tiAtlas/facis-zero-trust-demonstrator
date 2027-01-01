@@ -65,7 +65,7 @@ A backend's non-200 answer, a malformed body or a timeout is `502`/`504 HOOK-STE
 | `retire-fixture-token` (alias `retire-token`) | the seeded profile | `true` | token store `POST /internal/retire` for the seeded route, carrying operator, scenario and request ids |
 | `verify-revocation` | none | `"revoked"` or `"verified"` | presents the seeded credential under a fresh challenge and checks the signed IF-03 outcome against the verification service's key; `"revoked"` only for not-verified with cause `CRED-REVOKED`, any other refusal fails the step |
 | `acquire-route` | none | `{outcome: "activated"}` or `{outcome: "refused", code, cause, message}` | token store `POST /internal/acquire` for the seeded route |
-| `rotate-credential` | none | `{rotated: true, issuedAt}` once the runner's own mounted copy is the new credential (up to 4 minutes: the kubelet's sync) | [seed-credential's](seed-credential.md#rotation-on-demand) `POST /rotate`; without `--rotation-url` it is `503 HOOK-STEP-UNAVAILABLE` |
+| `rotate-credential` | none | `{rotated: true, issuedAt}` once the runner's own mounted copy is the new credential (up to 4 minutes: the kubelet's sync). The token store's copy follows by its own node's sync: an acquisition before that still presents the previous credential, which is valid and has the same status entry | [seed-credential's](seed-credential.md#rotation-on-demand) `POST /rotate`; without `--rotation-url` it is `503 HOOK-STEP-UNAVAILABLE` |
 | `read-report` | none | `{outcome: "success", reportId}` | Participant `POST /demo` in token mode for the seeded report; any other answer fails the step |
 
 Unknown step names are `404`.

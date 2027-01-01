@@ -181,7 +181,7 @@ func openIssuer(ctx context.Context, o options) (issuer, error) {
 // issued is one run of issueOnce: what it did, under which kid, and the Secret it did it in.
 type issued struct {
 	action, kid string
-	store       secretStore
+	store       *written
 }
 
 // issueOnce is the whole of `issue`: the issuer's key, the wallet's when there is one, and the Secret.
@@ -199,7 +199,7 @@ func issueOnce(ctx context.Context, o options, now time.Time) (issued, error) {
 	if err != nil {
 		return issued{}, fmt.Errorf("wallet key %s/%s not read: %w", o.holderTransitMount, o.holderTransitKey, err)
 	}
-	store := kubeSecret{kube: kube, namespace: o.namespace, name: o.secret}
+	store := &written{secretStore: kubeSecret{kube: kube, namespace: o.namespace, name: o.secret}}
 	action, err := seed(ctx, o, iss, wallet, store, now)
 	return issued{action: action, kid: iss.kid, store: store}, err
 }

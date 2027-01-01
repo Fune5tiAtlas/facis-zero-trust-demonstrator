@@ -49,7 +49,22 @@ func rotationHandler(callers meshcaller.Authenticator, rotate func(context.Conte
 	return mux
 }
 
-// rotateOnce issues a new credential as `issue --rotate` does and describes what the Secret now holds.
+// written is a secretStore that remembers what it last wrote, so the receipt of a rotation is of its own
+// write: a read after it could fail, or find another writer's credential.
+type written struct {
+	secretStore
+	data map[string][]byte
+}
+
+func (w *written) write(ctx context.Context, version string, data map[string][]byte) error {
+	if err := w.secretStore.write(ctx, version, data); err != nil {
+		return err
+	}
+	w.data = data
+	return nil
+}
+
+// rotateOnce issues a new credential as `issue --rotate` does and describes the one it wrote.
 func rotateOnce(ctx context.Context, o options) (rotation, error) {
 	o.rotate = true
 	now := time.Now()
@@ -57,18 +72,14 @@ func rotateOnce(ctx context.Context, o options) (rotation, error) {
 	if err != nil {
 		return rotation{}, err
 	}
-	return describe(ctx, o, out.store, now)
+	return describe(o, out.store, now)
 }
 
-func describe(ctx context.Context, o options, store secretStore, issued time.Time) (rotation, error) {
-	data, _, err := store.read(ctx)
-	if err != nil {
-		return rotation{}, err
+func describe(o options, w *written, issued time.Time) (rotation, error) {
+	if len(w.data[o.credentialKey]) == 0 {
+		return rotation{}, errors.New("no credential was written")
 	}
-	if len(data[o.credentialKey]) == 0 {
-		return rotation{}, errors.New("the Secret holds no credential after the write")
-	}
-	sum := sha256.Sum256(data[o.credentialKey])
+	sum := sha256.Sum256(w.data[o.credentialKey])
 	return rotation{Digest: "sha256:" + hex.EncodeToString(sum[:]), IssuedAt: issued.UTC().Truncate(time.Second)}, nil
 }
 

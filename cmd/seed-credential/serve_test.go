@@ -31,10 +31,14 @@ func TestRotateAdmitsItsOneCallerAndNeverShowsTheCredential(t *testing.T) {
 			return rotation{}, errors.New("openbao: no answer")
 		}
 		now := time.Now()
-		if _, err := seed(ctx, testOptionsRotated(o), iss, nil, store, now); err != nil {
+		w := &written{secretStore: store}
+		if _, err := seed(ctx, testOptionsRotated(o), iss, nil, w, now); err != nil {
 			return rotation{}, err
 		}
-		return describe(ctx, o, store, now)
+		mine := store.data
+		store.data = map[string][]byte{o.credentialKey: []byte("another writer's")}
+		defer func() { store.data = mine }()
+		return describe(o, w, now)
 	}
 	callers, err := meshcaller.NewXFCC([]string{runnerID})
 	if err != nil {

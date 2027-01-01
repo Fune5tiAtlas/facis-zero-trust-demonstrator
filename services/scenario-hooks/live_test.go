@@ -77,6 +77,11 @@ func TestReadReport(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"mode": "sample", "outcome": "success", "correlationId": in["correlationId"],
 				"safeData": map[string]any{"report": map[string]string{"id": "REPORT-1"}}})
 		}},
+		{"text where the outcome goes", "", "", answers(200, `{"mode":"token","outcome":"upstream text"}`)},
+		{"text where the report's id goes", "", "", func(w http.ResponseWriter, in map[string]string) {
+			_ = json.NewEncoder(w).Encode(map[string]any{"mode": "token", "outcome": "success", "correlationId": in["correlationId"],
+				"safeData": map[string]any{"report": map[string]string{"id": "upstream text"}}})
+		}},
 		{"an answer to another request", "", "", func(w http.ResponseWriter, _ map[string]string) {
 			report(w, map[string]string{"correlationId": "other"})
 		}},

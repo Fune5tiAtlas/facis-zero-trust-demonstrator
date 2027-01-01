@@ -30,6 +30,7 @@ var sentences = map[string]string{
 	"TOKEN_RESOURCE_INVALID":     "The Protected Resource's answer was not valid and was discarded.",
 	"SAMPLE_REQUEST_TIMEOUT":     "The Protected Resource did not answer in time.",
 	"SAMPLE_CONNECTION_FAILURE":  "The Protected Resource could not be reached.",
+	"STATUS-LIST-UNINITIALISED":  "The status list has not been created yet.",
 	"reset_wait_timeout":         "The Participant did not stop its current work in time.",
 	"SEED-CALLER-DENIED":         "This identity may not rotate the credential.",
 	"SEED-ROTATION-FAILED":       "The new credential could not be issued or stored.",
@@ -43,9 +44,10 @@ func reasonOf(body []byte) string {
 		Code       string `json:"code"`
 		ReasonCode string `json:"reasonCode"`
 		Reason     string `json:"reason"`
+		Error      string `json:"error"` // the status list's
 	}
 	_ = json.Unmarshal(body, &in)
-	for _, c := range []string{in.Code, in.ReasonCode, in.Reason} {
+	for _, c := range []string{in.Code, in.ReasonCode, in.Reason, in.Error} {
 		if reasonPattern.MatchString(c) {
 			return c
 		}

@@ -50,6 +50,10 @@ func (r *revocation) seededRef() (string, error) {
 	if err != nil {
 		return "", errors.New("the holder's credential cannot be read")
 	}
+	return r.refOf(raw)
+}
+
+func (r *revocation) refOf(raw []byte) (string, error) {
 	held, err := sdjwt.Inspect(strings.TrimSpace(string(raw)), r.now())
 	if err != nil {
 		return "", errors.New("the holder's credential is not a usable SD-JWT VC")
@@ -111,8 +115,11 @@ func (s steps) readStatus(ctx context.Context) (any, *stepError) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil || resp.StatusCode != http.StatusOK {
-		return nil, fail(http.StatusBadGateway, codeFailed, "GET %s answered %d", r.statusURI(), resp.StatusCode)
+	if resp.StatusCode != http.StatusOK {
+		return nil, refused(http.MethodGet, r.statusURI(), resp.StatusCode, body)
+	}
+	if err != nil {
+		return nil, fail(http.StatusBadGateway, codeUnreachable, "GET %s: reading the answer failed", r.statusURI())
 	}
 	list, err := statuslist.Parse(strings.TrimSpace(string(body)), r.issuerKeys, r.issuer, r.statusURI(), r.now())
 	if err != nil {
@@ -173,7 +180,10 @@ func (s steps) acquireRoute(ctx context.Context, c call) (any, *stepError) {
 		Code    string `json:"code"`
 		Cause   string `json:"cause"`
 	}
-	if (resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusConflict) || json.Unmarshal(raw, &out) != nil ||
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusConflict {
+		return nil, refused(http.MethodPost, r.tokenStore+"/internal/acquire", resp.StatusCode, raw)
+	}
+	if json.Unmarshal(raw, &out) != nil ||
 		out.Route != r.route || (out.Outcome != "activated" && out.Outcome != "refused") {
 		return nil, fail(http.StatusBadGateway, codeFailed, "token store acquisition answered %d", resp.StatusCode)
 	}

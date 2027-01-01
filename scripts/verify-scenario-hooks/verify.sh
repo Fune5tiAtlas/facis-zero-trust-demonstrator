@@ -763,13 +763,14 @@ credential_sha() { kubectl -n "$data" get secret ztd-token-store-credentials -o 
 old=$(credential_sha)
 code=$(hook rotate-credential s8 2)
 new=$(credential_sha)
-if [ "$code" = 200 ] && jq -e '.value | .rotated == true and (.issuedAt | fromdate) > (now - 600)' "$work/answer.json" >/dev/null && [ -n "$old" ] && [ "$old" != "$new" ]; then
+if [ "$code" = 200 ] && jq -e '.value | keys == ["issuedAt", "rotated"] and .rotated == true and (.issuedAt | fromdate) > (now - 600)' "$work/answer.json" >/dev/null && [ -n "$old" ] && [ "$old" != "$new" ]; then
   pass "rotate-credential: a new credential in the holder Secret, and in the runner's own mount: $(value)"
 else
   fail "rotate-credential: $code $(head -c 300 "$work/answer.json"), the Secret changed: $([ "$old" != "$new" ] && echo yes || echo no)"
 fi
 kubectl -n "$mgmt" logs deploy/seed-credential -c rotation > "$out/rotation.log" 2>&1 || true
-if grep -F '"msg":"credential rotated"' "$out/rotation.log" | grep -qF '"request_id":"s8"' && grep -qF "sha256:$new" "$out/rotation.log" && ! grep -q eyJ "$out/rotation.log"; then
+if [ "$(jq -rR 'fromjson? | select(.msg == "credential rotated" and .request_id == "s8") | .credential_digest' "$out/rotation.log")" = "sha256:$new" ] \
+    && ! grep -qE 'eyJ|PRIVATE KEY|"d":' "$out/rotation.log"; then
   pass "the endpoint's record names the request s8 and the new credential's digest, and holds no credential"
 else
   fail "the endpoint's record of s8: $(tail -2 "$out/rotation.log")"
@@ -805,8 +806,9 @@ kubectl -n "$data" wait --for=condition=Ready pod/impostor --timeout=120s >/dev/
 old=$(credential_sha)
 code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
 if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi
-code=$(ccurl "$data" intruder "$out/rotate-intruder.http" -X POST "$rotate_url")
-case "$code" in 2*) fail "POST /rotate from a pod without the runner's labels: $code" ;; *) pass "POST /rotate from a pod without the runner's labels: refused (${code:-no answer})" ;; esac
+# No answer at all, and curl's own error says so: a 403 would be the mesh's, after the policy let it through.
+code=$(kubectl -n "$data" exec intruder -c curl -- curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST "$rotate_url" 2> "$out/rotate-intruder.err") || true
+if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
 if [ -n "$old" ] && [ "$(credential_sha)" = "$old" ]; then pass "the refused rotations left the credential as it was"; else fail "a refused rotation changed the credential"; fi
 kubectl -n "$data" delete pod impostor --wait=false >/dev/null
 if openssl s_client -connect 127.0.0.1:18443 -tls1_2 -servername localhost </dev/null > "$out/tls12.txt" 2>&1; then
@@ -817,6 +819,7 @@ else
   fail "TLS 1.2 failed, but not with a protocol-version alert: $(grep -i -m1 error "$out/tls12.txt")"
 fi
 runner_ip=$(kubectl -n "$data" get pod -l app.kubernetes.io/name=scenario-hooks -o jsonpath='{.items[0].status.podIP}')
+# 5 s: the pod's own proxy gives up connecting after 10 s and then closes, which would end curl another way.
 # The intruder is outside the runner's source ranges. Either no TCP connection is made (a timeout: here,
 # with no plane lane selecting the runner, the expected case), or the connection is accepted and then
 # closed before the TLS handshake completes (curl exits 35, 52 or 56 with its own error line and reports
@@ -825,11 +828,11 @@ runner_ip=$(kubectl -n "$data" get pod -l app.kubernetes.io/name=scenario-hooks 
 # runner's sidecar) is not shown by this check: the admitted range is a documentation address no pod has,
 # so there is no same-path positive control.
 rc=0
-kubectl -n "$data" exec intruder -c curl -- curl -sSk -m 10 -o /dev/null -w '%{http_code} %{time_connect} %{time_appconnect}' -X POST \
+kubectl -n "$data" exec intruder -c curl -- curl -sSk -m 5 -o /dev/null -w '%{http_code} %{time_connect} %{time_appconnect}' -X POST \
   "https://$runner_ip:8443/steps/read-status" > "$work/intruder.txt" 2> "$work/intruder.err" || rc=$?
 read -r icode iconnect iappconnect < "$work/intruder.txt" || true
 if [ "${icode:-}" = 000 ] && [ "$rc" = 28 ] && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t == 0)}'; then
-  pass "a $data pod outside the source range: no TCP connection within 10 s (curl timeout)"
+  pass "a $data pod outside the source range: no TCP connection within 5 s (curl timeout)"
 elif [ "${icode:-}" = 000 ] && { [ "$rc" = 35 ] || [ "$rc" = 52 ] || [ "$rc" = 56 ]; } && awk -v t="${iconnect:-0}" 'BEGIN{exit !(t > 0)}' \
     && awk -v t="${iappconnect:-x}" 'BEGIN{exit !(t == "0" || t == "0.000000")}' && grep -q -E "^curl: \($rc\)" "$work/intruder.err"; then
   pass "a $data pod outside the source range: TCP accepted, then closed before the TLS handshake completed (curl exit $rc, connect ${iconnect}s)"
@@ -874,7 +877,7 @@ fi
 sleep 65
 before=$(resource_requests)
 expect "status list gone: acquisition refused, status unavailable" 200 \
-  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route z1 4
+  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The status list could not be read, so the credential is refused.","outcome":"refused"}' acquire-route z1 4
 if unchanged "$before"; then pass "status list gone: the resource was not reached"; else fail "status list gone: resource records $before -> $(resource_requests)"; fi
 kubectl -n "$mgmt" scale deploy/status-list --replicas=1 >/dev/null
 kubectl -n "$mgmt" rollout status deploy/status-list --timeout=180s >/dev/null 2>&1 || fail "the status list did not come back"
@@ -897,7 +900,7 @@ expect "retire before the invalid-list acquisition" 200 true retire-fixture-toke
 sleep 65
 before=$(resource_requests)
 expect "invalid list: acquisition refused, status unavailable" 200 \
-  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route z4 4
+  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The status list could not be read, so the credential is refused.","outcome":"refused"}' acquire-route z4 4
 if unchanged "$before"; then pass "invalid list: the resource was not reached"; else fail "invalid list: resource records $before -> $(resource_requests)"; fi
 if helm upgrade ztd-status-list deployment/helm/status-list -n "$mgmt" --reuse-values --set openbao.keyVersion=1 \
   --wait --wait-for-jobs --timeout 6m > "$work/upgrade-v1.txt" 2>&1; then

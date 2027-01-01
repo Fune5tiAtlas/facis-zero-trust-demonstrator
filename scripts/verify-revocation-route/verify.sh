@@ -352,8 +352,8 @@ for pair in ztd-participant:ztd-participant ztd-connector:connector ztd-protecte
   grep -qF "\"s8-$run\"" "$out/read-report-${pair%%:*}.log" || missing="$missing ${pair%%:*}"
 done
 k -n "$ns" logs deploy/ztd-guard -c guard --since-time="$t0" 2>/dev/null | jq -cR 'fromjson? | select(.kind == "decision")' > "$out/read-report-guard.jsonl" || true
-[ -z "$missing" ] && [ "$(jq -sr 'map(.payload.state) | join(",")' "$out/read-report-guard.jsonl")" = allowed ] \
-  && pass "6g3 the request id s8-$run is in the records of the Participant, the Connector and the resource, and the guard allowed one call since it was sent" \
+[ -z "$missing" ] && jq -se --arg p "/ns/$ns/sa/ztd-participant" 'length == 1 and (.[0].payload | .state == "allowed" and (.rule_id // "") != "" and ((.caller_spiffe_id // $p) | endswith($p)))' "$out/read-report-guard.jsonl" >/dev/null \
+  && pass "6g3 the request id s8-$run is in the records of the Participant, the Connector and the resource, and the guard's one decision since it was sent allows the Participant's call under a rule" \
   || fail "6g3 the request id s8-$run is missing in:${missing:- none}; the guard's decisions: $(jq -sc 'map(.payload.state)' "$out/read-report-guard.jsonl")"
 # retire ID: the route's live token retired first, as the runner does before an acquisition: the
 # store keeps one live token a route, and one acquired in 6g would still be live.

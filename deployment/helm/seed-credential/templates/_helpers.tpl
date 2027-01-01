@@ -70,6 +70,9 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- fail "holder.transitKey must be the wallet's transit key name, e.g. wallet-zone-a, set with holder.transitMount" -}}
 {{- end -}}
 {{- end -}}
+{{- if or (not (kindIs "bool" .Values.rotation.enabled)) (not (kindIs "bool" .Values.mesh.enabled)) -}}
+{{- fail "rotation.enabled and mesh.enabled must be true or false" -}}
+{{- end -}}
 {{- if .Values.rotation.enabled -}}
 {{- if not .Values.mesh.enabled -}}
 {{- fail "rotation.enabled needs mesh.enabled: the endpoint knows its caller by its mesh identity" -}}

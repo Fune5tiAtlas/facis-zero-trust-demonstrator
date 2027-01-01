@@ -118,11 +118,13 @@ key are never logged; the log names the action, issuer, kid, jti, role, entitlem
 the release's own configuration: the request names nothing. It answers
 `{"credentialDigest": "sha256:…", "issuedAt": "…"}`, the digest of the Secret's new credential, never the
 credential; its record names the request id, the caller and that digest. Refusals are
-`403 SEED-CALLER-DENIED` and `503 SEED-ROTATION-FAILED`.
+`403 SEED-CALLER-DENIED` and `503 SEED-ROTATION-FAILED`. A caller whose request times out cannot tell
+whether the credential was reissued; asking again is safe, as each answer describes its own write.
 
 In the chart, `rotation.enabled` adds it as a Deployment and the Service `seed-credential:8080` under the
 Job's ServiceAccount, for one caller, `rotation.caller`: the scenario-hook runner. The NetworkPolicy admits
-the runner's pods, the mesh its identity on that one path, and the program checks the identity again. The
+the runner's pods, the mesh its identity on port 8080 (the plane lane's rule, which the chart's own rule for
+`POST /rotate` does not narrow), and the program checks the identity again and answers that one path. The
 zone installer enables it where the zone installs the runner. The issuer's key stays in the management
 plane. It is off by default, and needs the mesh and an image with the command.
 

@@ -41,7 +41,10 @@ func (s steps) rotateCredential(ctx context.Context) (any, *stepError) {
 		raw, err := os.ReadFile(s.revocation.credential)
 		sum := sha256.Sum256(raw)
 		if err == nil && "sha256:"+hex.EncodeToString(sum[:]) == out.Digest {
-			break
+			if _, err := s.revocation.refOf(raw); err != nil {
+				return nil, fail(http.StatusBadGateway, codeFailed, "%v", err)
+			}
+			return map[string]any{"rotated": true, "issuedAt": out.IssuedAt.UTC().Format(time.RFC3339)}, nil
 		}
 		if s.revocation.now().After(deadline) {
 			return nil, fail(http.StatusGatewayTimeout, codeFailed, "the new credential was issued but did not reach the runner within %s", rotationWait)
@@ -50,10 +53,6 @@ func (s steps) rotateCredential(ctx context.Context) (any, *stepError) {
 			return nil, fail(http.StatusServiceUnavailable, codeFailed, "the wait for the new credential was interrupted")
 		}
 	}
-	if _, err := s.revocation.seededRef(); err != nil {
-		return nil, fail(http.StatusBadGateway, codeFailed, "%v", err)
-	}
-	return map[string]any{"rotated": true, "issuedAt": out.IssuedAt.UTC().Format(time.RFC3339)}, nil
 }
 
 // readReport asks the Participant for the seeded report, over the whole token path, and returns the id
@@ -80,8 +79,8 @@ func (s steps) readReport(ctx context.Context, c call) (any, *stepError) {
 	if id == "" {
 		id = out.SafeData.Summary.ID
 	}
-	if out.Mode != "token" || out.Outcome != "success" || id == "" || out.CorrelationID != c.requestID {
-		return nil, fail(http.StatusBadGateway, codeFailed, "the participant answered mode=%q outcome=%q without the report asked for", out.Mode, out.Outcome)
+	if out.Mode != "token" || out.Outcome != "success" || !reasonPattern.MatchString(id) || out.CorrelationID != c.requestID {
+		return nil, fail(http.StatusBadGateway, codeFailed, "the participant did not answer with the report asked for, in token mode")
 	}
 	return map[string]string{"outcome": "success", "reportId": id}, nil
 }
