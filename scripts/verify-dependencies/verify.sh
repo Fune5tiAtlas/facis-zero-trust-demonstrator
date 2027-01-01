@@ -4,12 +4,12 @@
 # It installs, upgrades and uninstalls nothing; it creates short-lived probe objects labelled
 # app.kubernetes.io/part-of=verify-dependencies and removes them at the end and from an EXIT trap.
 #
-#   KUBE_CONTEXT=zerotrust-b ZTD_CONFIRM_CLUSTER=zerotrust-b scripts/verify-dependencies/verify.sh
+#   KUBE_CONTEXT=zerotrust-b ZTD_CONFIRM_CLUSTER=zerotrust-b \
+#     FACIS_OIDC_ISSUER=https://<the public host of Keycloak>/realms/facis-ztd scripts/verify-dependencies/verify.sh
 #
 # Endpoints, none typed here:
-#   Keycloak   the realm issuer the Keycloak chart renders: keycloak.publicUrl of
-#              deployment/helm/facis-ztd-keycloak/values.yaml + /realms/facis-ztd (templates/configmap.yaml);
-#              its OIDC discovery document, then the JWKS it names.
+#   Keycloak   the realm issuer, FACIS_OIDC_ISSUER: the release's keycloak.publicUrl + /realms/facis-ztd,
+#              never the chart's default; its OIDC discovery document, then the JWKS it names.
 #   TSPA       did:web of the TRAIN trust scheme (TSPA_DID; the URI record behind the zones' pointers,
 #              docs/evidences/tcr-source-build-2026-12-02): its DID document, the gx-trust-list-issuer
 #              service it names (the trust-list credential), and the credential's trustlistURI.
@@ -42,8 +42,9 @@ PART=app.kubernetes.io/part-of=verify-dependencies
 RUN=dep-$(date -u +%H%M%S)-$RANDOM
 CURL_IMAGE=docker.io/curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
 EXT_NS=ztd-network-check
-KC_ISSUER=$(yaml_get deployment/helm/facis-ztd-keycloak/values.yaml keycloak publicUrl)
-KC_ISSUER=${KC_ISSUER%/}/realms/facis-ztd
+KC_ISSUER=${FACIS_OIDC_ISSUER:-}
+[[ "$KC_ISSUER" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/realms/facis-ztd$ ]] \
+  || { echo "$PROOF_NAME: set FACIS_OIDC_ISSUER to the realm issuer, https://<the public host of Keycloak>/realms/facis-ztd" >&2; exit 125; }
 TSPA_DID=${TSPA_DID:-did:web:tspa.facis.cloud}
 TD=$(yaml_get "$ZONE_VALUES" zone trustDomain 2>/dev/null || true)
 TCR_NS=ztd-mgmt TCR_CALLER_NS=ztd-data TCR_CALLER_SA=atls-gateway
