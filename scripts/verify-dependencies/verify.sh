@@ -4,12 +4,12 @@
 # It installs, upgrades and uninstalls nothing; it creates short-lived probe objects labelled
 # app.kubernetes.io/part-of=verify-dependencies and removes them at the end and from an EXIT trap.
 #
-#   KUBE_CONTEXT=zerotrust-b ZTD_CONFIRM_CLUSTER=zerotrust-b scripts/verify-dependencies/verify.sh
+#   KUBE_CONTEXT=zerotrust-b ZTD_CONFIRM_CLUSTER=zerotrust-b \
+#     FACIS_OIDC_ISSUER=https://<the public host of Keycloak>/realms/facis-ztd scripts/verify-dependencies/verify.sh
 #
 # Endpoints, none typed here:
-#   Keycloak   the realm issuer the Keycloak chart renders: keycloak.publicUrl of
-#              deployment/helm/facis-ztd-keycloak/values.yaml + /realms/facis-ztd (templates/configmap.yaml);
-#              its OIDC discovery document, then the JWKS it names.
+#   Keycloak   the realm issuer, FACIS_OIDC_ISSUER: the release's keycloak.publicUrl + /realms/facis-ztd,
+#              never the chart's default; its OIDC discovery document, then the JWKS it names.
 #   TSPA       did:web of the TRAIN trust scheme (TSPA_DID; the URI record behind the zones' pointers,
 #              docs/evidences/tcr-source-build-2026-12-02): its DID document, the gx-trust-list-issuer
 #              service it names (the trust-list credential), and the credential's trustlistURI.
@@ -20,7 +20,8 @@
 #
 # The probe for Keycloak and the TSPA runs in ztd-network-check, the zone's diagnostics namespace
 # (no injection, no default deny). The record is evidence.md, verdict.txt, environment.json and the
-# answers as <name>.json (public documents only); every address is masked.
+# answers as <name>.json (public documents only); every address is masked, and the host of Keycloak
+# is written as keycloak.example.org.
 # Exit: 0 all checks passed; 1-124 failed checks; 125 refused, nothing created.
 set -uo pipefail
 PROOF_NAME=verify-dependencies
@@ -30,6 +31,9 @@ CHART=$REPO/deployment/helm/ztd
 # shellcheck source=scripts/lib/proof.sh disable=SC2034
 . scripts/lib/proof.sh
 proof_refuse_ci
+KC_ISSUER=${FACIS_OIDC_ISSUER:-}
+[[ "$KC_ISSUER" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/realms/facis-ztd$ ]] \
+  || { echo "$PROOF_NAME: set FACIS_OIDC_ISSUER to the realm issuer, https://<the public host of Keycloak>/realms/facis-ztd" >&2; exit 125; }
 CONTEXT=${KUBE_CONTEXT:-$(kubectl config current-context)}
 PROOF_OTHER_CONTEXT="the probes run inside a zone"
 proof_guard_context
@@ -42,8 +46,6 @@ PART=app.kubernetes.io/part-of=verify-dependencies
 RUN=dep-$(date -u +%H%M%S)-$RANDOM
 CURL_IMAGE=docker.io/curlimages/curl:8.10.1@sha256:d9b4541e214bcd85196d6e92e2753ac6d0ea699f0af5741f8c6cccbfcf00ef4b
 EXT_NS=ztd-network-check
-KC_ISSUER=$(yaml_get deployment/helm/facis-ztd-keycloak/values.yaml keycloak publicUrl)
-KC_ISSUER=${KC_ISSUER%/}/realms/facis-ztd
 TSPA_DID=${TSPA_DID:-did:web:tspa.facis.cloud}
 TD=$(yaml_get "$ZONE_VALUES" zone trustDomain 2>/dev/null || true)
 TCR_NS=ztd-mgmt TCR_CALLER_NS=ztd-data TCR_CALLER_SA=atls-gateway
@@ -75,7 +77,7 @@ jcheck() { jq -e "$2" "$1" >/dev/null 2>&1; }
 say "# Dependency reachability from \`$CONTEXT\`" ''
 dirty=false; [ -n "$(git status --porcelain)" ] && dirty=true
 say "Run \`$RUN\`, started $started; commit \`$(git rev-parse --short HEAD)\`, dirty: $dirty."
-say "Zone file \`${ZONE_VALUES#"$REPO"/}\`, trust domain \`${TD:-none}\`. Every address is written as \`<address>\`."
+say "Zone file \`${ZONE_VALUES#"$REPO"/}\`, trust domain \`${TD:-none}\`. Every address is written as \`<address>\`, the host of Keycloak as \`keycloak.example.org\`."
 
 section "Probe pod in $EXT_NS"
 pod=probe-$RUN
@@ -224,6 +226,15 @@ check $? "every object labelled $PART removed" "${left:-none left}"
 } | jq . >"$EVID/environment.json"
 grep -E '^- (PASS|\*\*FAIL\*\*)' "$OUT" | sed 's/\*\*//g' >"$EVID/verdict.txt"
 if [ "$failures" -eq 0 ]; then echo "verdict: all checks passed" >>"$EVID/verdict.txt"; else echo "verdict: $failures failed" >>"$EVID/verdict.txt"; fi
-for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/*.json; do proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"; done
+kc_host=${KC_ISSUER#https://}; kc_host=${kc_host%%[:/]*}
+for f in "$OUT" "$EVID/verdict.txt" "$EVID"/*.json; do
+  python3 -c 'import re, sys
+sys.stdout.buffer.write(re.sub(re.escape(sys.argv[2].encode()), b"keycloak.example.org", open(sys.argv[1], "rb").read(), flags=re.I))' \
+    "$f" "$kc_host" >"$f.masked" && mv "$f.masked" "$f"
+  proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"
+done
+if [ "$kc_host" != keycloak.example.org ] && grep -rqiF -- "$kc_host" "$EVID"; then
+  echo "$PROOF_NAME: the host of Keycloak is still in $EVID; do not publish that record" >&2; exit 1
+fi
 echo "$EVID"
 proof_exit

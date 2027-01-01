@@ -169,7 +169,7 @@ probe() {
   cfg=$(k a -n ztd-data get configmap ztd-atls-gateway-egress -o jsonpath='{.data.gateway\.json}' | jq -c '.train.pointers // []')
   # Decisions in the same window, by the log's own timestamp (the records carry none).
   decisions=$(k a -n ztd-data logs -l app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress -c atls-gateway \
-    --timestamps --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ)" --tail=-1 2>/dev/null \
+    --timestamps --since-time="$(jq -nr --argjson s "$start" '$s | todate')" --tail=-1 2>/dev/null \
     | jq -Rsc --argjson s "$start" --argjson e "$end" '[split("\n")[] | select(test("^\\S+ \\{"))
       | (index(" ")) as $i | {t: (.[:$i] | sub("\\.[0-9]+Z$"; "Z") | fromdate), r: (.[$i+1:] | fromjson? // {})}
       | select(.t >= $s and .t <= $e) | .r | select(.decision == "established" or .decision == "refused") | {decision, code, reason, peer, train}]')

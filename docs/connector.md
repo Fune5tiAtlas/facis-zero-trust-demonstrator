@@ -48,13 +48,14 @@ the first rule broken names the refusal.
 |---|---|---|
 | `dcr.body_size` | At most 64 KiB | The client metadata is larger than 64 KiB. |
 | `dcr.body` | One strict JSON object: valid UTF-8, no duplicate member, nothing after the object | The client metadata must be one JSON object without duplicate members. |
-| `dcr.members` | Only `client_name`, `grant_types`, `token_endpoint_auth_method`, `scope`, `dpop_bound_access_tokens` and `audience` | The client metadata may contain only client_name, grant_types, token_endpoint_auth_method, scope, dpop_bound_access_tokens and audience. |
+| `dcr.members` | Only `client_name`, `grant_types`, `token_endpoint_auth_method`, `scope`, `dpop_bound_access_tokens`, `audience` and `spiffe_id` | The client metadata may contain only client_name, grant_types, token_endpoint_auth_method, scope, dpop_bound_access_tokens, audience and spiffe_id. |
 | `dcr.client_name` | A string of 1 to 128 printable characters, without leading or trailing space | client_name is required: 1 to 128 printable characters, without leading or trailing spaces. |
 | `dcr.auth_method` | `token_endpoint_auth_method` absent or `client_secret_basic`: no public clients | token_endpoint_auth_method must be client_secret_basic. |
 | `dcr.dpop_bound` | `dpop_bound_access_tokens` present and `true` | dpop_bound_access_tokens must be true: this connector issues DPoP-bound tokens only. |
 | `dcr.grant_types` | A non-empty array of distinct grant types among those the deployment offers: `client_credentials` and, with the grant on, the verified-presentation grant | grant_types is required: client_credentials and/or the verified-presentation grant, each once. |
 | `dcr.scope` | One or more distinct RFC 6749 scope tokens (no whitespace, quote or backslash) separated by single spaces, never `connector:client_registration` | scope is required: one or more distinct scope tokens separated by single spaces, never connector:client_registration. |
-| `dcr.audience` | A non-empty array of distinct absolute `http(s)` URLs without credentials, query or fragment | audience is required: one or more distinct absolute http(s) URLs without query or fragment. |
+| `dcr.audience` | A non-empty array of distinct absolute `http(s)` URLs without credentials, query or fragment | audience is required: one or more distinct absolute http(s) URLs without credentials, query or fragment. |
+| `dcr.spiffe_id` | Absent, or the SPIFFE ID of a workload: `spiffe://`, a trust domain of at most 255 characters `[a-z0-9._-]`, and a path of segments `[A-Za-z0-9._-]` other than `.` and `..`, at most 2048 bytes; the form only, not the trust domain | spiffe_id, when present, must be the SPIFFE ID of a workload: spiffe://<trust domain>/<path>, at most 2048 bytes. |
 
 A violation is answered as the library answers its own refusals, so a client sees one shape
 whoever refused: `400`, `Cache-Control: no-store`, and
@@ -77,7 +78,7 @@ shares with the token store, and one event on the security-state feed (below).
 
 | Decision | `kind` | `client_id` | `reason_code` | `detail` |
 |---|---|---|---|---|
-| Accepted | `registration.accepted` | the new client | none | `registrar`, `client_name`, `grant_types`, `scopes`, `audience`, `dpop_bound` as stored |
+| Accepted | `registration.accepted` | the new client | none | `registrar`, `client_name`, `grant_types`, `scopes`, `audience`, `dpop_bound` as stored, and `spiffe_id` when the client is bound |
 | Refused | `registration.refused` | the client whose token the request carried, when the store holds it with the registration scope | the registry code of the refusal | `rule` (a policy rule; `library` for the library's refusal; `read` for a body that could not be read; `lookup`, `busy`, `begin`, `stored` or `audit` for a failure of the connector's own), `reason`, `status`, `client_name` when the body named a valid one |
 | Uncertain | `registration.uncertain` | the client that may exist | `TOK-SERVER-ERROR` | `registrar`, `client_name` |
 
@@ -153,7 +154,8 @@ connector register --connector http://ztd-connector.ztd-mgmt.svc:8080 \
 | `--registration-endpoint` | `CONNECTOR_REGISTRATION_ENDPOINT` | The registration endpoint as the connector names it, when it differs from the base URL plus `/oauth2/register` |
 | `--registrar-id`, `--registrar-secret-file` | `CONNECTOR_REGISTRAR_ID`, `CONNECTOR_REGISTRAR_SECRET_FILE` | The registrar's client id and the file holding its secret |
 | `--client-name`, `--scope`, `--audience`, `--grant-types` | | The client's metadata: name, space- or comma-separated scopes, comma-separated audiences, comma-separated grant types (default `client_credentials`). Checked as the policy checks them before anything is sent; a scope or URL holding a comma cannot be given here, only in a metadata file |
-| `--metadata-file` | | A JSON object sent as the client metadata as it is, instead of the four flags, which may then not be set; its `scope` and `audience` shape the registrar's token |
+| `--spiffe-id` | | The SPIFFE ID of the workload the client is for, sent as `spiffe_id`: every token of the client carries it, and the guard refuses the token from any other caller ([OAuth2 provider](oauth2-provider.md#client-registration)). Left out, the client is unbound |
+| `--metadata-file` | | A JSON object sent as the client metadata as it is, instead of the five flags, which may then not be set; its `scope` and `audience` shape the registrar's token |
 | `--delegable-scopes` | `CONNECTOR_REGISTRAR_DELEGABLE_SCOPES` | The scopes the connector lets the registrar delegate, its `--registrar-delegable-scopes`. They are left out of the registrar's token, which need not carry them (and cannot carry a verified-presentation scope); required to register a client for such a scope |
 | `--out` | | The credentials file to write; refused when it exists |
 | `--request-id` | | `X-Request-Id` of both calls, 1 to 128 visible ASCII characters (the connector would replace any other), the correlation id of the connector's records, rows and events |

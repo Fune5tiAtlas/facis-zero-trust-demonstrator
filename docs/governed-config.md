@@ -2,8 +2,8 @@
 
 The UI can preview a [configuration change](scenarios.md#configuration-boundary).
 To request publication, an operator needs a configured server adapter and the
-scenario publication lock. The only write the adapter may initiate is a pull
-request through the approved repository workflow. The external publisher owns
+scenario publication lock. The adapter may write only a proposal, a head
+branch and its pull request, through the approved repository workflow. The external publisher owns
 review enforcement, deployment and [TRAIN publication](tspa-publish-api.md).
 ORCE has no direct write path to the cluster, DNS or TSPA.
 
@@ -18,9 +18,10 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | `protected-resource` | `sample-report` | `endpoint` is `resource-a` or `resource-b`. |
 | `participant-backend` | `journey` | `backend` is `participant-a` or `participant-b`. |
 | `attestation-procedure` | `zone-a-zone-b` | `mode` is `mutual`, `server-side` or `client-side` ([attestation modes](attested-channel.md#attestation-modes)). |
-| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, query or fragment, at most 200 characters. |
+| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, port, query or fragment, at most 200 characters. |
 
 An invalid value of any kind is refused before any provider call with HTTP 400 `CFG-SCHEMA-INVALID`.
+A well-formed `policy-ref` that the registry does not confirm is refused with HTTP 422 `CFG-REGISTRY-INVALID`.
 
 Issuer operations depend on the IF-06 schema present in the checkout. Run
 `node scripts/application/check-train-contract.mjs` after installing the
@@ -139,8 +140,8 @@ be supplied by the approved integration. No live publisher is bundled.
 ### Local publisher on the team fork
 
 `flows/demonstrator/governed-publisher.cjs` implements the four methods for a
-local demonstrator. Its only write is a pull request on the allow-listed fork
-`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
+local demonstrator. It writes only a head branch with one commit and its pull request, on the allow-listed fork
+`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>` (the prefix is `CONFIG_PREFIX`),
 base a `config/` branch (`config/zt45-local` for the local proof). The head
 branch name makes a retry after a lost acknowledgement find the same PR.
 
@@ -155,16 +156,20 @@ a TRAIN entry, so its file carries no entry identity; one given must be
 complete (`framework` and `uuid`). Validation also requires the declared
 value to be what the consumer is running. The adapter never merges.
 `scripts/governed-config/reconcile.mjs`, run with deployment authority,
-merges an open PR only after an approval by someone other than its author on
+merges an open PR only after an approval by a login in `APPROVERS` (required), other than its author, on
 its head commit, with no change request outstanding, and only when the head is
 one commit on the current config branch head. The merge fast-forwards the
 config branch to that head without force, so GitHub refuses it if the branch
 moved after the check; the PR is then closed. The reconciler deploys the config
-branch head when it is such a merged PR's head without a receipt, and then
+branch head when it is such a merged PR's head without a receipt, waits until
+the running policy is the declared one (or both gateway roles have rolled out), and then
 writes the receipt `{change_id,revision}` to the `ztd-config-receipts`
 ConfigMap. An older merge without a receipt is superseded and never applied.
-Approvals count only from a human account other than the author and outside
-`EXCLUDED_REVIEWERS`; change requests from anyone still block. `status` reports
+Approvals count only from an account of type User named in `APPROVERS`, other than the author and outside
+`EXCLUDED_REVIEWERS`; change requests from anyone still block. GitHub offers no atomic step from
+the review check to the merge: a review changed in between does not stop the merge, but the
+decision is read again before the deployment. Run one reconciler at a time, and let only it write
+the config branch. `status` reports
 `published` only for that receipt and the merged head, and only when every
 review decision counted was given before the merge. `readBack` asks the
 running consumer: for the policy, the guard's decision and the TSA sidecar's

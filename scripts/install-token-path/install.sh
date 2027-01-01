@@ -35,12 +35,23 @@
 # the release; the same connector, guard, audience and outcome signer as ztd-participant; its own
 # client Secret). The install registers its client (Secret of its secretMounts, ConfigMap
 # <release>-client with its client id) and installs it after ztd-participant; preflight wants the
-# guard to admit it (guard.values.additionalParticipantServiceAccounts); prove adds the cases S1-S5;
-# uninstall removes it first. A release of that name is taken for this install's only when it is of
+# guard to admit it (guard.values.additionalParticipantServiceAccounts); prove adds the cases S1-S5
+# (and S6, S7 with caller_binding); uninstall removes it first. A release of that name is taken for this install's only when it is of
 # the application-service chart, carries that name, mounts its client Secret and that Secret is this
 # script's: otherwise preflight is NOT READY and uninstall stops with nothing removed.
 # scripts/verify-second-participant/verify.sh rehearses it on kind.
 # Without the block, none of this runs.
+# slice.json's caller_binding (true or false, default false) registers each Participant's client
+# with spiffe_id, the SPIFFE ID the guard admits it by (spiffe://<trust domain>/ns/<namespace>/sa/
+# <account>): its tokens carry it and the guard refuses them from any other caller. It needs a
+# connector that admits the member: an older one refuses the registration (dcr.members), and the
+# install stops there. A client keeps the binding it was registered with: on a slice installed
+# without it, binding the clients takes new registrations (uninstall, then install). With a second
+# Participant, prove adds S6 and S7: a pod under the second Participant's account (the Pod
+# second-probe) obtains a token of the first Participant's client with that client's Secret and
+# fixture key, which prove reads from the Secret this script made into its private directory and
+# writes nowhere under --out, and presents it to the guard: refused TOK-JKT-MISMATCH with another
+# key's proof (S6), TOK-CALLER-MISMATCH with its own (S7).
 # --out DIR (default .dev/install-token-path) takes the records: never a secret. Nothing in it is
 # removed. The logs carry the run's start time in their names (<command>-<time>.log,
 # install-<release>-<time>.log), so a later run never erases an earlier one's; the records of
@@ -73,7 +84,7 @@
 # ztd.facis.io/run=<the run's random id>: the ConfigMap install-token-path-lock (install, prove and
 # uninstall; it holds the run's id, its command and its start time, no secret; preflight and
 # --dry-run take none), the ServiceAccount and the Pod operator (the registrations, and `prove`)
-# and the Pod participant-probe (`prove`). A run deletes these only by name AND by its own run
+# and the Pods participant-probe and, with caller_binding and a second Participant, second-probe (`prove`). A run deletes these only by name AND by its own run
 # label, in its trap too: never by name alone, never another run's. When it finds one of them
 # already there it stops and creates nothing over it: one without the script's label is not the
 # script's; one with the script's label and another run's id is of a run that is active or that
@@ -152,13 +163,13 @@ say() { printf '%s\n' "$*" | tee -a "$log"; }
 work="$(mktemp -d)"
 secret="$work/secret"   # everything that is or carries a secret
 mkdir -p "$secret"
-# The run's own id: the label of what it creates for itself (its lock, the two pods, the account),
+# The run's own id: the label of what it creates for itself (its lock, its pods, the account),
 # and the only label it ever deletes those by.
 run_id=$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')
 by_label=ztd.facis.io/created-by
 run_label=ztd.facis.io/run
 lock=install-token-path-lock
-operator_made=false; account_made=false; probe_made=false; lock_made=false; proving=false
+operator_made=false; account_made=false; probe_made=false; second_probe_made=false; lock_made=false; proving=false
 # drop KIND NAME WAIT: delete one of this run's own objects: by its name AND this run's label, so
 # that an object of that name which is another run's, or nobody's, is never removed.
 drop() { k -n "$ns" delete "$1" -l "$run_label=$run_id" --field-selector "metadata.name=$2" --ignore-not-found "--wait=$3"; }
@@ -173,7 +184,7 @@ finish() {
       grep -E '^(PASS|FAIL) ' "$out/cases.md" 2>/dev/null; } > "$out/verdict.txt" || true
   fi
   # Each delete keeps its own error: a later one that succeeds does not hide an earlier failure.
-  for pair in "pod participant-probe $probe_made" "pod operator $operator_made" "serviceaccount operator $account_made" "configmap $lock $lock_made"; do
+  for pair in "pod second-probe $second_probe_made" "pod participant-probe $probe_made" "pod operator $operator_made" "serviceaccount operator $account_made" "configmap $lock $lock_made"; do
     read -r kind name made <<<"$pair"
     [ "$made" = true ] || continue
     if ! drop "$kind" "$name" false >/dev/null 2>"$work/drop-$kind-$name.err"; then
@@ -400,6 +411,10 @@ guard_ids = get(ts, "runtime.replayCallers") or []
 if len(guard_ids) != 1:
     stop("ztd-token-store: runtime.replayCallers must name the guard, and only it")
 
+# The caller binding, only when slice.json asks for it: a boolean, default false.
+if not isinstance(sl.get("caller_binding", False), bool):
+    stop("slice.json: caller_binding must be true or false")
+
 # A second Participant, only when slice.json names one: another release of the application-service
 # chart beside ztd-participant, with its own account and client, the same connector, guard and
 # outcome signer, and a role whose scopes hold the client's scope. Without the block, nothing of it.
@@ -509,6 +524,9 @@ participant_id="spiffe://$td/ns/$ns/sa/$(fact .participant.account)"
 n_pg_init=$(fact .names.pg_init); n_issuer_db=$(fact .names.issuer_db); n_requester_db=$(fact .names.requester_db)
 n_connector=$(fact .names.connector_credentials); n_verification=$(fact .names.verification); n_fixture=$(fact .names.fixture)
 n_acquisition=$(fact .names.acquisition); n_store=$(fact .names.store_credentials); n_participant=$(fact .names.participant_client)
+# The caller binding (slice.json caller_binding): the Participants' clients registered with their
+# SPIFFE IDs, the ones the guard admits them by; false, or absent, registers them unbound.
+caller_binding=$(fact '.slice.caller_binding // false')
 # The second Participant, when slice.json names one (second_participant): its release after
 # ztd-participant, its client Secret and the ConfigMap of its client id; otherwise all empty.
 second=""; second_url=""; second_id=""; n_second=""; n_second_clients=""
@@ -591,7 +609,7 @@ second_ours() {
   if [ "$answer" != "$n_second|$created_by" ]; then why="the Secret $n_second that release $second mounts does not exist or was not created by this script"; return 1; fi
 }
 # helper_look KIND NAME: one of the run's own helper objects (the Pod and ServiceAccount operator,
-# the Pod participant-probe), as the cluster has it: $helper is absent, terminating, foreign (not
+# the Pods participant-probe and second-probe), as the cluster has it: $helper is absent, terminating, foreign (not
 # this script's), stale (this script's, another run's or none's) or own; $helper_text says it, with
 # the command that removes a stale one. Nothing is deleted here.
 helper_look() {
@@ -715,6 +733,17 @@ preflight() {
     elif [ "$got" = true ]; then ready "the guard's configuration admits the second Participant $second_id (allowed_callers)"
     else not "the guard's configuration does not admit the second Participant $second_id: the zone file's guard.values lacks additionalParticipantServiceAccounts: [$(fact .second.account)]"; fi
   fi
+  # A guard that requires the caller binding refuses every token of an unbound client: the slice's
+  # Participants must then be registered with their SPIFFE IDs (caller_binding).
+  if [ -n "$answer" ]; then
+    if ! got=$(jq -r '.require_caller_binding // false' <<<"$answer" 2>"$work/read.err"); then
+      not "the guard's configuration: could not read its require_caller_binding: $(tail -1 "$work/read.err" | cut -c1-200)"
+    elif [ "$got" = true ] && [ "$caller_binding" != true ]; then
+      not "the guard requires the caller binding (require_caller_binding) and slice.json's caller_binding is off: the guard would refuse every Participant's token TOK-CALLER-MISMATCH. Set caller_binding, or turn the guard's requireCallerBinding off"
+    else
+      ready "the guard's caller binding (require_caller_binding: $got) fits slice.json's caller_binding ($caller_binding)"
+    fi
+  fi
   if ! try "ConfigMap istio-system/istio" k -n istio-system get configmap istio --ignore-not-found -o jsonpath='{.data.mesh}'; then
     not "the mesh's trust domain: $unread"
   else
@@ -800,12 +829,12 @@ preflight() {
   # label. One that is there now is another run's, or not this script's: nothing is created over it
   # and nothing here removes it.
   missing=0
-  for pair in "configmap $lock" "serviceaccount operator" "pod operator" "pod participant-probe"; do
+  for pair in "configmap $lock" "serviceaccount operator" "pod operator" "pod participant-probe" "pod second-probe"; do
     # shellcheck disable=SC2086 # two words
     helper_look $pair
     case "$helper" in absent | own) ;; *) missing=$((missing + 1)); not "$helper_text" ;; esac
   done
-  [ "$missing" != 0 ] || ready "no lock $lock, no ServiceAccount or Pod operator, no Pod participant-probe: no other run is active and none left anything (read: absent)"
+  [ "$missing" != 0 ] || ready "no lock $lock, no ServiceAccount or Pod operator, no Pod participant-probe or second-probe: no other run is active and none left anything (read: absent)"
 
   # What a values file names and the install does not create.
   while read -r line; do
@@ -894,11 +923,11 @@ ccurl() {
 }
 body_of() { sed -e '1,/^\r\{0,1\}$/d' "$1"; }
 header_of() { { grep -i "^$2:" "$1" 2>/dev/null || true; } | head -1 | sed 's/^[^:]*: *//' | tr -d '\r'; }
-dpop_call() { # PEM METHOD URL ATH OUT ARGS...: from the operator pod, once more with the server's nonce
+dpop_call() { # PEM METHOD URL ATH OUT ARGS...: from the pod operator (or dpop_pod), once more with the server's nonce
   local pem=$1 method=$2 url=$3 ath=$4 out_file=$5 nonce="" code try
   shift 5
   for try in 1 2; do
-    code=$(ccurl operator "$out_file" -X "$method" -H "DPoP: $(dpop_proof "$pem" "$method" "$url" "$ath" "$nonce")" "$@" "$url")
+    code=$(ccurl "${dpop_pod:-operator}" "$out_file" -X "$method" -H "DPoP: $(dpop_proof "$pem" "$method" "$url" "$ath" "$nonce")" "$@" "$url")
     nonce=$(header_of "$out_file" DPoP-Nonce)
     if [ "$code" -lt 300 ] 2>/dev/null || [ -z "$nonce" ] || [ "$try" = 2 ]; then break; fi
   done
@@ -1096,15 +1125,16 @@ registrar_session() {
     confirmed "the registration of the client $1 at $register_url"
     code=$(curl_config="$secret/register.curl" dpop_call "$secret/registrar.pem" POST "$register_url" "$(ath_of "$secret/registration-token")" "$secret/register-$1.http" \
       -H 'Content-Type: application/json' --data-binary \
-      "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
-        token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}')")
+      "$(jq -nc --arg n "$1" --arg s "$2" --arg a "$3" --arg w "${4:-}" '{client_name: $n, grant_types: ["urn:facis:params:oauth:grant-type:verified-presentation"],
+        token_endpoint_auth_method: "client_secret_basic", scope: $s, dpop_bound_access_tokens: true, audience: [$a]}
+        + if $w == "" then {} else {spiffe_id: $w} end')")
     [ -n "$code" ] || die "registration of $1: no answer ($(tail -1 "$work/curl.err" | cut -c1-160)). The request may have reached the connector and created a client named $1, whose secret is then lost: look for it at the connector before install --resume, which registers it again"
     [ "$code" = 201 ] || die "registration of $1 refused: HTTP $code"
     body_of "$secret/register-$1.http" | jq -r '.client_id // empty' > "$work/client-$1.id"
     body_of "$secret/register-$1.http" | jq -j '.client_secret // empty' > "$secret/client-$1.secret"
     [ -s "$work/client-$1.id" ] && [ -s "$secret/client-$1.secret" ] || die "registration of $1: the answer holds no client id or secret"
-    say "registered client $1: $(cat "$work/client-$1.id") (scope $2, audience $3)"
-    printf '%s %s %s %s\n' "$1" "$(cat "$work/client-$1.id")" "$2" "$3" >> "$out/registrations.txt"
+    say "registered client $1: $(cat "$work/client-$1.id") (scope $2, audience $3${4:+, bound to $4})"
+    printf '%s %s %s %s%s\n' "$1" "$(cat "$work/client-$1.id")" "$2" "$3" "${4:+ $4}" >> "$out/registrations.txt"
   }
 }
 
@@ -1184,11 +1214,11 @@ install() {
       say "would: create ConfigMap $n_acquisition (keys acquisition.json, issuer.pem), Secret $n_store (keys $(fact '.store.credential_keys | join(", ")'))"
     fi
     if [ "$need_participant" = true ]; then
-      say "would: register the client $(fact .slice.participant.client_name) (scope $(fact .slice.participant.scope), audience $inbound) at $register_url"
+      say "would: register the client $(fact .slice.participant.client_name) (scope $(fact .slice.participant.scope), audience $inbound$([ "$caller_binding" != true ] || echo ", bound to $participant_id")) at $register_url"
       say "would: create Secret $n_participant (keys $(fact .participant.credentials_key), $(fact .participant.outcome_key)), ConfigMap $n_clients (key participant-client-id: the id of that client, no secret)"
     fi
     if [ "$need_second" = true ]; then
-      say "would: register the client $(fact .second.client_name) (scope $(fact .second.scope), audience $inbound) at $register_url"
+      say "would: register the client $(fact .second.client_name) (scope $(fact .second.scope), audience $inbound$([ "$caller_binding" != true ] || echo ", bound to $second_id")) at $register_url"
       say "would: create Secret $n_second (keys $(fact .second.credentials_key), $(fact .second.outcome_key)), ConfigMap $n_second_clients (key participant-client-id: the id of that client, no secret)"
     fi
     say "would: delete Pod $ns/operator and ServiceAccount $ns/operator (this run's own, by name and by the label $run_label=<this run>)"
@@ -1224,7 +1254,7 @@ install() {
     fi
     if [ "$need_participant" = true ]; then
       name=$(fact .slice.participant.client_name)
-      register "$name" "$(fact .slice.participant.scope)" "$inbound"
+      register "$name" "$(fact .slice.participant.scope)" "$inbound" "$([ "$caller_binding" != true ] || echo "$participant_id")"
       jq -n --rawfile id "$work/client-$name.id" --rawfile s "$secret/client-$name.secret" '{client_id: ($id | rtrimstr("\n")), client_secret: $s}' > "$secret/credentials.json"
       secret_doc "$secret/a.json" "$n_participant" "$(fact .participant.credentials_key)=$secret/credentials.json" "$(fact .participant.outcome_key)=$secret/fixture.pem"
       # The client's id alone, which is no secret, where prove reads it without reading a Secret.
@@ -1235,7 +1265,7 @@ install() {
     if [ "$need_second" = true ]; then
       # The second Participant's own client, for the guard's audience, with the slice's outcome signer.
       name=$(fact .second.client_name)
-      register "$name" "$(fact .second.scope)" "$inbound"
+      register "$name" "$(fact .second.scope)" "$inbound" "$([ "$caller_binding" != true ] || echo "$second_id")"
       jq -n --rawfile id "$work/client-$name.id" --rawfile s "$secret/client-$name.secret" '{client_id: ($id | rtrimstr("\n")), client_secret: $s}' > "$secret/credentials.json"
       secret_doc "$secret/a.json" "$n_second" "$(fact .second.credentials_key)=$secret/credentials.json" "$(fact .second.outcome_key)=$secret/fixture.pem"
       printf '%s' "$(cat "$work/client-$name.id")" > "$work/second-client-id"
@@ -1323,7 +1353,8 @@ prove() {
   for result in cases.md verdict.txt environment.json hops-before.jsonl hops.jsonl guard-decision.jsonl token-store-substitute.jsonl \
       tokenless-guard-record.jsonl direct-receiver-log.jsonl resource-app-log-during-refusals.jsonl resource.log served.http tokenless.http \
       direct.http participant-state.json ztd-connector-readyz.json ztd-token-store-readyz.json ztd-guard-readyz.json \
-      second-participant-state.json second-served.http second-resource.log second-guard-decision.jsonl unregistered-challenge.http; do
+      second-participant-state.json second-served.http second-resource.log second-guard-decision.jsonl unregistered-challenge.http \
+      binding-other-key.http binding-own-key.http binding-guard-decision.jsonl; do
     rm -f "${out:?}/$result"
   done
   : > "$out/cases.md"
@@ -1610,12 +1641,101 @@ prove() {
     else
       fail "S5 the unregistered client's challenge: HTTP ${code:-none (no answer: $(tail -1 "$work/curl.err" | cut -c1-160))}, '${got:-not read}'; the connector's /readyz before '${before_ready:-not read}', after '${after_ready:-not read}'"
     fi
+
+    # The caller binding (caller_binding): what the second Participant could do holding the first's
+    # client Secret, the one thing that keeps the two apart without it. A pod under the second
+    # Participant's account and name label (no instance label: no Service selects it) obtains a
+    # token of the first Participant's client with the client's Secret and fixture key, read from
+    # the Secret this script made into its private directory, under a DPoP key of its own, and
+    # presents it to the guard: with the proof of another key (S6), the proof check refuses it
+    # before the binding is looked at; with its own key's proof (S7), which the proof check
+    # accepts, the binding refuses it. Neither the Secret, the key nor the token is written under --out.
+    if [ "$caller_binding" = true ]; then
+      note "== the caller binding: the first Participant's client, used from the second Participant's identity"
+      meshed_pod second-probe "$(fact .second.account)" "$(fact .second.name)" > "$work/second-probe.json"
+      helper_free pod second-probe
+      second_probe_made=true
+      write "create Pod $ns/second-probe" -- k -n "$ns" create -f "$work/second-probe.json" || die "the Pod $ns/second-probe was not created (kubectl's reason is above)"
+      k -n "$ns" wait --for=condition=Ready pod/second-probe --timeout=300s >/dev/null || die "the pod second-probe did not become Ready"
+      read_back "$n_participant" "$(fact .participant.credentials_key)" "$secret/a-credentials.json"
+      read_back "$n_participant" "$(fact .participant.outcome_key)" "$secret/a-fixture.pem"
+      local a_client binding_token="" challenge="" outcome="" now t_binding s6_id="" s7_id="" grant_code="" grant_why=""
+      a_client=$(jq -er '.client_id | strings' "$secret/a-credentials.json") || die "Secret $ns/$n_participant holds no client id"
+      jq -er '.client_secret | strings | select(. != "")' "$secret/a-credentials.json" >/dev/null || die "Secret $ns/$n_participant holds no client secret"
+      jq -r '"user = \"" + .client_id + ":" + .client_secret + "\""' "$secret/a-credentials.json" > "$secret/a-client.curl"
+      confirmed "a challenge for the first Participant's client $a_client, from the pod second-probe"
+      code=$(curl_config="$secret/a-client.curl" ccurl second-probe "$secret/binding-challenge.http" -X POST --data-urlencode "audience=$inbound" "$(fact .connector.url)/oauth2/challenge")
+      challenge=$(body_of "$secret/binding-challenge.http" | jq -r '.challenge // empty' 2>/dev/null) || challenge=""
+      if [ "$code" = 200 ] && [ -n "$challenge" ]; then
+        now=$(date -u +%s)
+        outcome=$(jws "$secret/a-fixture.pem" "$(jq -nc --arg k "$(fact .participant.outcome_kid)" '{alg: "ES256", typ: "facis-verification-outcome+jws", kid: $k}')" \
+          "$(jq -nc --arg iss "$(fact .participant.outcome_issuer)" --arg id "$(hex 16)" --arg c "$a_client" --arg ch "$challenge" --arg a "$inbound" --arg r "$(fact .participant.role)" \
+            --arg at "$(date -u -r "$now" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$now" +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg exp "$(date -u -r "$((now + 90))" +%Y-%m-%dT%H:%M:%SZ 2>/dev/null || date -u -d "@$((now + 90))" +%Y-%m-%dT%H:%M:%SZ)" \
+            '{iss: $iss, outcome_id: ($id[0:8] + "-" + $id[8:12] + "-4" + $id[13:16] + "-8" + $id[17:20] + "-" + $id[20:32]), client_id: $c,
+              challenge: $ch, audience: $a, claims: {role: $r}, status: "verified", verified_at: $at, expires_at: $exp}')")
+        { cat "$secret/a-client.curl"
+          printf 'data-urlencode = "grant_type=urn:facis:params:oauth:grant-type:verified-presentation"\n'
+          printf 'data-urlencode = "outcome=%s"\n' "$outcome"
+          printf 'data-urlencode = "challenge=%s"\n' "$challenge"
+          printf 'data-urlencode = "audience=%s"\n' "$inbound"; } > "$secret/binding-grant.curl"
+        ec_key "$secret/second-own.pem"; ec_key "$secret/second-other.pem"
+        confirmed "a token of the first Participant's client $a_client, from the pod second-probe"
+        grant_code=$(dpop_pod=second-probe curl_config="$secret/binding-grant.curl" dpop_call "$secret/second-own.pem" POST "$token_url" "" "$secret/binding-grant.http")
+        if [ "$grant_code" = 200 ]; then binding_token=$(body_of "$secret/binding-grant.http" | jq -r '.access_token // empty' 2>/dev/null) || binding_token=""; fi
+        # Only the OAuth error members of a refusal: never the token.
+        grant_why=$(body_of "$secret/binding-grant.http" 2>/dev/null | jq -c '{error, reason, error_description}' 2>/dev/null) || grant_why=""
+      fi
+      if [ -z "$binding_token" ]; then
+        fail "S6 S7 no token of the first Participant's client $a_client from the pod second-probe: challenge HTTP ${code:-none} $(body_of "$secret/binding-challenge.http" 2>/dev/null | jq -c '{error, reason}' 2>/dev/null), token request HTTP ${grant_code:-not sent} ${grant_why}"
+      else
+        printf '%s' "$binding_token" > "$secret/binding-token"
+        t_binding=$(cluster_now) || die "could not read the cluster's clock from the pod operator: the cases S6 and S7 read the guard's log since it"
+        # binding_call NAME PEM: the token at the guard from the pod second-probe, with PEM's proof.
+        binding_call() {
+          { printf 'header = "Authorization: DPoP %s"\n' "$binding_token"
+            printf 'header = "DPoP: %s"\n' "$(dpop_proof "$2" POST "$published/demo" "$(ath_of "$secret/binding-token")" "")"; } > "$secret/$1.curl"
+          curl_config="$secret/$1.curl" ccurl second-probe "$out/$1.http" -X POST -H 'Content-Type: application/json' --data '{"resource":"sample-report","action":"read"}' "$published/demo"
+        }
+        local s6_code s7_code
+        confirmed "the first Participant's token at the guard from the pod second-probe, twice"
+        s6_code=$(binding_call binding-other-key "$secret/second-other.pem"); s6_id=$(header_of "$out/binding-other-key.http" x-request-id)
+        s7_code=$(binding_call binding-own-key "$secret/second-own.pem"); s7_id=$(header_of "$out/binding-own-key.http" x-request-id)
+        sleep 2
+        if ! fetch "$work/guard.log" "the log of pod $ns/$p_guard since $t_binding" k -n "$ns" logs "$p_guard" -c guard --since-time="$t_binding"; then
+          fail "S6 S7 the guard's events: $unread"
+        else
+          jq -cR 'fromjson? | select(.kind == "decision")' "$work/guard.log" > "$out/binding-guard-decision.jsonl"
+          # event ID: state, reason code, caller, token subject and detail of the decision event under ID.
+          event() { jq -sc --arg id "$1" '[.[] | select(.correlation_id == $id)] | last // {} | .payload | [.state, .reason_code, .caller_spiffe_id, .token_subject, .detail]' "$out/binding-guard-decision.jsonl"; }
+          got=$(body_of "$out/binding-other-key.http" | jq -r '.reason_code // empty' 2>/dev/null) || got=""
+          line=$(event "$s6_id")
+          if [ "$s6_code" = 401 ] && [ "$got" = TOK-JKT-MISMATCH ] && [ -n "$s6_id" ] && [ "$(jq -c '.[0:3]' <<<"$line")" = "$(jq -nc --arg c "$second_id" '["denied", "TOK-JKT-MISMATCH", $c]')" ] && ! grep -q safeData "$out/binding-other-key.http"; then
+            pass "S6 a token of the first Participant's client $a_client, obtained from the pod second-probe (account $(fact .second.account)) with that client's Secret, presented with the proof of another key, is refused by the guard 401 TOK-JKT-MISMATCH: its decision event under $s6_id names the caller $second_id; the proof check refuses it before the binding is looked at"
+          else
+            fail "S6 the token with another key's proof: HTTP ${s6_code:-none}, reason '${got:-none}', request '${s6_id:-none}', the guard's event $line"
+          fi
+          got=$(body_of "$out/binding-own-key.http" | jq -r '.reason_code // empty' 2>/dev/null) || got=""
+          line=$(event "$s7_id")
+          if [ "$s7_code" = 403 ] && [ "$got" = TOK-CALLER-MISMATCH ] && [ -n "$s7_id" ] && [ "$line" = "$(jq -nc --arg c "$second_id" --arg t "$a_client" --arg d "caller_mismatch token_spiffe_id=$participant_id" '["denied", "TOK-CALLER-MISMATCH", $c, $t, $d]')" ] && ! grep -q safeData "$out/binding-own-key.http"; then
+            pass "S7 the same token with the proof of the key it is bound to, which the proof check accepts, is refused by the guard 403 TOK-CALLER-MISMATCH: its decision event under $s7_id names the caller $second_id, the token's subject $a_client and the workload the client is bound to, $participant_id"
+          else
+            fail "S7 the token with its own key's proof: HTTP ${s7_code:-none}, reason '${got:-none}', request '${s7_id:-none}', the guard's event $line"
+          fi
+        fi
+      fi
+      rm -f "$secret"/a-credentials.json "$secret"/a-fixture.pem "$secret"/a-client.curl "$secret"/binding-* "$secret"/second-own.pem "$secret"/second-other.pem
+    fi
   fi
 
   # This run's pods and account, removed now and waited for (by its run label).
   operator_down
   drop pod participant-probe true >/dev/null 2>"$work/drop.err" || die "could not remove this run's Pod $ns/participant-probe: $(tail -1 "$work/drop.err" | cut -c1-200); by hand: $(removal "$run_id")"
   probe_made=false
+  if [ "$second_probe_made" = true ]; then
+    drop pod second-probe true >/dev/null 2>"$work/drop.err" || die "could not remove this run's Pod $ns/second-probe: $(tail -1 "$work/drop.err" | cut -c1-200); by hand: $(removal "$run_id")"
+    second_probe_made=false
+  fi
 
   # The record's facts: where, and what is deployed. One that could not be read fails the run:
   # the record names no fact as null.
@@ -1652,7 +1772,7 @@ prove() {
   proving=false
   if [ "$failed" = 0 ]; then
     note "# ZT-73 authorized upstreaming: decided PASS: the authorized call 200 with the guard's allowed event and the store's substituted token (A2-A5); the tokenless call refused by the guard (T1); the direct call refused by the resource's sidecar (D1)"
-    [ -z "$second" ] || note "# the second Participant $second: its own client and identity at the guard, the store's route of its scope at the resource, the other answer (S1-S4); a client the connector never registered refused at the challenge (S5)"
+    [ -z "$second" ] || note "# the second Participant $second: its own client and identity at the guard, the store's route of its scope at the resource, the other answer (S1-S4); a client the connector never registered refused at the challenge (S5)$([ "$caller_binding" != true ] || echo "; the first Participant's client used from the second's identity, refused by the proof check (S6) and by the caller binding (S7)")"
   else
     note "# ZT-73 authorized upstreaming: NOT decided: $failed case(s) failed"
     exit 1
@@ -1976,7 +2096,7 @@ uninstall() {
   done
   # A run's own helper objects are not this command's to remove: one that is there is of a run
   # that is active, or that died, and its removal is by hand, by that run's label.
-  for pair in "serviceaccount operator" "pod operator" "pod participant-probe"; do
+  for pair in "serviceaccount operator" "pod operator" "pod participant-probe" "pod second-probe"; do
     # shellcheck disable=SC2086 # two words
     helper_look $pair
     [ "$helper" = absent ] || die "$helper_text. Nothing was removed"

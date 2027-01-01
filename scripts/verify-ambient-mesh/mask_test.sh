@@ -105,6 +105,10 @@ accepted "the guard: a counter of Envoy's clusters with a documentation address"
 refused "the guard: an IPv4 address in a counter of Envoy's clusters" 'inbound|8080||::10.9.8.7:8080::cx_active::2'
 refused "the guard: an IPv6 address in a counter of Envoy's clusters" 'inbound|8080||::[fd00::5]:8080::cx_active::2'
 refused "the guard: an IPv6 address in the cluster name of such a counter" 'out|80||fd00::5::203.0.113.1:8080::cx_active::2'
+refused "the guard: an IPv6 address with its last 32 bits dotted in such a counter" 'svc::fdab::192.0.2.1:8080::cx_active::1'
+refused "the guard: the same, without a leading group" 'svc::::192.0.2.1:8080::cx_active::1'
+refused "the guard: the same, after an escaped line break" 'a::b\nfdab::192.0.2.1:8080::cx_active::1'
+refused "the guard: the same, with its IPv4 part masked" 'svc::fdab::<cluster-address>:8080::cx_active::1'
 refused "the guard: an IPv6 address after such a counter" 'in|80||::<cluster-address>:8080::cx_active::2 fd00::5'
 accepted "the guard: a masked record" \
   '[2001:db8:1:2:3:4:5:6]:80 2001:db8:1:2:3:4:5:6:80 src.addr=203.0.113.1:43612 192.0.2.10. 169.254.7.127/32 0.0.0.0/0 [2001:db8::1]:80 v1.35.6 15:55:34Z'

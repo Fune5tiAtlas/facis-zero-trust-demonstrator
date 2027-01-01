@@ -16,7 +16,8 @@ namespace):
 - **`ValidatingAdmissionPolicy` `proxy-takes-spire-socket`** and its binding: in every namespace
   with the plane label, a pod may not choose its injection templates (`inject.istio.io/templates`),
   and every mesh proxy of a pod (a container, init container or ephemeral container named
-  `istio-proxy`, running the `proxyv2` image, or naming `pilot-agent`; the injector's
+  `istio-proxy`, running a proxy image (`proxyv2`, or the name of an image in
+  `proxySocketPolicy.proxyImage` or `namespaceProxyImages`), or naming `pilot-agent`; the injector's
   `istio-validation` init container aside) must mount the `csi.spiffe.io` volume `workload-socket`
   at `/var/run/secrets/workload-spiffe-uds`. Without it a pod could drop the `spire` injection
   template, or run Istio's agent under another name, and that agent would take a certificate from
@@ -24,7 +25,9 @@ namespace):
   after injection, on pod creation, pod updates and ephemeral containers; pods without a proxy are
   not concerned by this socket rule (STRICT leaves them outside the mesh), but the capture rule
   below refuses them. A program without these marks can still ask istiod's CA for a certificate;
-  no peer trusts it (docs/workload-identity.md, "The proxy").
+  no peer trusts it (docs/workload-identity.md, "The proxy"). An image is recognised by its name: a
+  copy of a proxy image under another name bears none of the marks, and neither this rule nor the
+  proxy rule holds it.
   The same policy holds **the capture rule** and **the proxy rule** (see below).
 - **`ValidatingAdmissionPolicy` `l7-owner-is-the-mesh`** and its two bindings (see
   [The L7 owner rule](#the-l7-owner-rule)): a Cilium policy in a plane namespace, or any cluster-wide
@@ -161,7 +164,7 @@ plane label:
   applies in those namespaces too.
 
 **The proxy rule** (fourth validation): every mesh proxy must be the injector's own. A proxy of
-another image, or a second `proxyv2` container with its own `--templateFile`, `PROXY_CONFIG` or
+another image, or a second proxy container with its own `--templateFile`, `PROXY_CONFIG` or
 bootstrap, that mounts the SPIRE socket would pass the socket rule and could accept plaintext on the
 inbound capture port, and `proxy.istio.io/overrides` does not catch every path (a pod that arrives
 with `sidecar.istio.io/status` already set has its own `istio-proxy` merged over the injected one

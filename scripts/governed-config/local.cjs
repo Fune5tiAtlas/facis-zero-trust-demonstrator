@@ -49,6 +49,9 @@ const SETTINGS = {
 const APPROVERS = Object.freeze(['lfortes-dev', 'rgomes-ui', 'blopes-atals']);
 const approversFrom = env => {
   if (env !== undefined && env !== APPROVERS.join(',')) throw Error(`CFG-PUBLISHER-CONFIG: APPROVERS must be ${APPROVERS.join(',')}`);
+  // The proof, the UI host and the evidence check know this list only: an exclusion that touches it is refused.
+  const excluded = (process.env.EXCLUDED_REVIEWERS || '').split(',').map(x => x.trim().toLowerCase());
+  if (APPROVERS.some(a => excluded.includes(a))) throw Error('CFG-PUBLISHER-CONFIG: EXCLUDED_REVIEWERS names an approver');
   return [...APPROVERS];
 };
 const CHANGES = {

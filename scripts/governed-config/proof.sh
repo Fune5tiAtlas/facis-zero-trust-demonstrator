@@ -4,14 +4,16 @@
 # revert, and the refusals. Each command goes through scripts/governed-config/command.cjs (the
 # workflow, the real adapter and the durable journal); the reconciler merges and deploys.
 #
-#   GITHUB_TOKEN=<fork writer> KUBECONFIG=<kind> \
+#   GITHUB_TOKEN=<fork writer> APPROVERS=<logins> KUBECONFIG=<kind> \
 #   V1=<ref> V2=<ref> scripts/governed-config/proof.sh --out DIR
 #
-# HOST_REGISTRY and BUNDLE_REPOSITORY (scripts/governed-config/kind.cjs) must name that cluster's registry. Approvals are not given by this script (scripts/governed-config/approval.sh): it prints each PR URL and waits up to APPROVAL_WAIT seconds for an approval by a human other than the author and outside EXCLUDED_REVIEWERS, else stops before merge (exit 3). Exit status: failed checks.
+# HOST_REGISTRY and BUNDLE_REPOSITORY (scripts/governed-config/kind.cjs) must name that cluster's registry. Approvals are not given by this script (scripts/governed-config/approval.sh): it prints each PR URL and waits up to APPROVAL_WAIT seconds for an approval by a human in APPROVERS, other than the author and outside EXCLUDED_REVIEWERS, else stops before merge (exit 3). Exit status: failed checks.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 [ "${1:-}" = --out ] || { echo "usage: proof.sh --out DIR" >&2; exit 64; }
+case $2 in /*) ;; *) echo "refused: --out needs an absolute path" >&2; exit 64 ;; esac
+: "${APPROVERS:?name the logins whose approval counts}"
 out=$2; mkdir -p "$out"; chmod 700 "$out"
 repo=Fune5tiAtlas/facis-zero-trust-demonstrator
 base=${CONFIG_BASE:-config/zt45-local}

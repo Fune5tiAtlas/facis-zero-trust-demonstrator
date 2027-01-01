@@ -340,7 +340,7 @@ k -n ztd-orce create secret generic orce-credentials --from-literal=ORCE_ADMIN_U
   --from-literal=ORCE_ADMIN_PASSWORD_HASH="$hash" --from-literal=ORCE_HTTP_USER=bdd \
   --from-literal=ORCE_HTTP_PASSWORD_HASH="$hash" --from-literal=ORCE_READ_TOKEN="$(openssl rand -hex 16)" >/dev/null \
   || die "the ORCE's credentials Secret"
-helm install orce deployment/helm/orce -n ztd-orce --wait --timeout 10m \
+helm install orce deployment/helm/orce -n ztd-orce --wait --timeout 10m --set-string ingress.host=orce.example.org \
   --set-string image.repository="${ORCE_IMAGE%@*}" --set-string image.digest="${ORCE_IMAGE#*@}" \
   --set-string feed.baseUrl="$feed" --set-string feed.caSecret=if01-feed-ca >"$EVID/orce-install.txt" 2>&1 \
   || { k -n ztd-orce get pods >&2 || true; tail -3 "$EVID/orce-install.txt" >&2; die "the ORCE did not become ready"; }

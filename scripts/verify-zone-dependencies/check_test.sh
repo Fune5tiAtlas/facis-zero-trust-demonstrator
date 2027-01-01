@@ -1088,7 +1088,7 @@ owns "$four" ztd ReplicaSet/ztd-h4-1 Rollout/ztd-h4
 UID_OF=uid:h5 owns "$four" ztd Job/ztd-h5 CronJob/ztd-h5c
 # Keycloak in mode new with its PostgreSQL on the Keycloak image, rendered by the real helm.
 # In ztd-train: its Deployment has the name of ztd-kc's in ztd.
-printf 'deployment: {mode: new}\npostgresql: {image: "%s"}\n' "$KC" >"$four/values/ztd-train.ztd-kcq.yaml"
+printf 'deployment: {mode: new}\nkeycloak: {publicUrl: "https://keycloak.example.org"}\nui: {origin: "https://orce.example.org"}\npostgresql: {image: "%s"}\n' "$KC" >"$four/values/ztd-train.ztd-kcq.yaml"
 "$real_helm" template ztd-kcq "$here/../../deployment/helm/facis-ztd-keycloak" --namespace ztd-train -f "$four/values/ztd-train.ztd-kcq.yaml" >"$four/manifests/ztd-train.ztd-kcq.yaml"
 touch "$four/renders/ztd-train.ztd-kcq.real"
 KCQ_STS=$(python3 "$here/yaml-images.py" manifest ztd-kcq ztd-train <"$four/manifests/ztd-train.ztd-kcq.yaml" | jq -r 'select(.kind == "StatefulSet" and .container == "postgres") | .workload')

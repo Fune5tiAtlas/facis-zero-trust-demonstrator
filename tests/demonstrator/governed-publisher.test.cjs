@@ -384,3 +384,73 @@ test('a whole-payload kind on its own file and prefix: attestation mode change, 
   const rp = s.gh.pulls.find(x => x.head.ref === prefix + rev.data.change.change_id);
   assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[FILE]), {mode:'mutual'});
 });
+
+test('the local proof refuses an exclusion that names one of its approvers', () => {
+  // A process of its own: the module reads LOCAL_RUN and EXCLUDED_REVIEWERS from the environment.
+  const run = excluded => require('node:child_process').spawnSync(process.execPath,
+    ['-e', "require('./scripts/governed-config/local.cjs').approversFrom(undefined)"],
+    {cwd:require('node:path').join(__dirname, '../..'), encoding:'utf8',
+      env:{...process.env, LOCAL_RUN:require('node:os').tmpdir(), EXCLUDED_REVIEWERS:excluded}});
+  const refused = run('Fune5ti, LFORTES-dev');
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /EXCLUDED_REVIEWERS names an approver/);
+  assert.equal(run('Fune5ti').status, 0, run('Fune5ti').stderr);
+});
+
+test('the reconciler and the command runner refuse to start without named reviewers', () => {
+  const {spawnSync} = require('node:child_process'), path = require('node:path');
+  const root = path.join(__dirname, '../..'), env = {...process.env, GITHUB_TOKEN:'unused'};
+  for (const k of ['CONSUMER', 'CONFIG_BASE', 'CONFIG_PREFIX']) delete env[k];
+  for (const list of ['', ' , ']) for (const args of [['reconcile.mjs'], ['command.cjs', 'observer', 'config-status', '{}']]) {
+    const run = spawnSync(process.execPath, [path.join(root, 'scripts/governed-config', args[0]), ...args.slice(1)], {env:{...env, APPROVERS:list}, encoding:'utf8'});
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /CFG-NO-REVIEWERS/);
+  }
+});
+
+test('the policy consumer changes only a kind cluster, and succeeds only once the policy is active', async t => {
+  const fs = require('node:fs'), path = require('node:path');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'governed-kind-'));
+  const before = {PATH:process.env.PATH, ACTIVATION_WAIT:process.env.ACTIVATION_WAIT, ATLS_DIR:process.env.ATLS_DIR};
+  const file = require.resolve('../../scripts/governed-config/kind.cjs');
+  t.after(() => { for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    delete require.cache[file]; fs.rmSync(dir, {recursive:true}); });
+  const at = name => path.join(dir, name);
+  fs.writeFileSync(at('kubectl'), `#!/bin/sh
+case "$*" in
+  *current-context*) cat ${at('context')} ;;
+  *"--context kind-tsa get nodes"*) echo '{"items":[{"spec":{"providerID":"kind://docker/tsa/tsa-control-plane"}}]}' ;;
+  *"get nodes"*) echo '{"items":[{"spec":{"providerID":"kind://docker/tsa/a"}},{"spec":{}}]}' ;;
+  *"--context kind-tsa "*) ;;
+  *) exit 1 ;;
+esac
+case "$*" in
+  *logs*) printf '{"msg":"bundle activated","bundle":"%s","revision":"%s"}\\n' "$(cat ${at('bundle')})" "$(cat ${at('activated')})" ;;
+  *exec*) printf '{"bundle_revision":"%s"}' "$(cat ${at('revision')})" ;;
+esac
+`, {mode:0o755});
+  fs.writeFileSync(at('helm'), `#!/bin/sh\necho "$@" >> ${at('helm.log')}\n`, {mode:0o755});
+  const running = (bundle, revision, activated = revision) => { for (const [k, v] of Object.entries({bundle, revision, activated})) fs.writeFileSync(at(k), v); };
+  Object.assign(process.env, {PATH:dir + path.delimiter + before.PATH, ACTIVATION_WAIT:'0'});
+  delete process.env.ATLS_DIR; delete require.cache[file];
+  const kind = require(file), value = {bundle:'registry/b@sha256:' + 'b'.repeat(64), revision:'v2'};
+  fs.writeFileSync(at('context'), 'kind-in-name-only');
+  running(value.bundle, 'v2');
+  await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-A-KIND-CLUSTER/);
+  assert.equal(fs.existsSync(at('helm.log')), false);
+  fs.writeFileSync(at('context'), 'kind-tsa');
+  running('registry/b@sha256:' + 'a'.repeat(64), 'v1');   // the sidecar refused v2: v1 still serves
+  await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-ACTIVATED/);
+  fs.writeFileSync(at('context'), 'kind-other');   // a later switch of context moves nothing
+  running(value.bundle, 'v2', 'v1');   // the evaluator and the sidecar name different policies
+  await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-ACTIVATED/);
+  for (const wait of ['180s', 'Infinity', '-1']) {
+    process.env.ACTIVATION_WAIT = wait;
+    await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-PUBLISHER-CONFIG/);
+  }
+  process.env.ACTIVATION_WAIT = '30';
+  setTimeout(() => running(value.bundle, 'v2'), 500);   // activated while it waits
+  await kind.apply('policy-ref', 'guard-b', value);
+  assert.doesNotMatch(fs.readFileSync(at('helm.log'), 'utf8'), /kind-other/);
+  assert.match(fs.readFileSync(at('helm.log'), 'utf8'), /--kube-context kind-tsa/);
+});
