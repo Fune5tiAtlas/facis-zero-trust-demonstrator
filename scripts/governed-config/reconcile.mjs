@@ -9,13 +9,26 @@
 //      a receipt, and only then writes the receipt {change_id, revision} the adapter's status() reads.
 // One pass per run. ponytail: run one reconciler at a time (no cross-process lock).
 //   GITHUB_TOKEN=<fork writer> KUBECONFIG=<kind> node scripts/governed-config/reconcile.mjs
+// CONSUMER names the module that maps files to settings and applies them (default ./kind.cjs, the
+// kind clusters; ./local.cjs for the local services of scripts/governed-config/local-up.sh).
+// CONFIG_PREFIX is the head-branch prefix, APPROVERS an optional comma list of the only logins whose
+// approval counts.
 import {createRequire} from 'node:module';
 const require = createRequire(import.meta.url);
-const {githubRequest, approved, listAll, REPO, PREFIX, FILES} = require('../../flows/demonstrator/governed-publisher.cjs');
-const kind = require('./kind.cjs');
+const {githubRequest, approved:approvedBy, listAll, REPO} = require('../../flows/demonstrator/governed-publisher.cjs');
+const kind = require(process.env.CONSUMER || './kind.cjs');
 
 const BASE = process.env.CONFIG_BASE || 'config/zt45-local';
-if (!/^config\/[a-z0-9-]+$/.test(BASE)) throw Error('CFG-PUBLISHER-CONFIG');
+const PREFIX = process.env.CONFIG_PREFIX || 'config/zt45/';
+// The local consumer fixes its own approver list and refuses another; the default keeps the env list.
+const APPROVERS = typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
+  process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
+// Logins whose approval this deployment does not accept (EXCLUDED_REVIEWERS, comma-separated).
+const excluded = (process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean);
+const approved = (pr, reviews, events) => approvedBy(pr, reviews, events, excluded, APPROVERS);
+if (!/^config\/[a-z0-9-]+$/.test(BASE) || !/^config\/[a-z0-9-]+\/$/.test(PREFIX)) throw Error('CFG-PUBLISHER-CONFIG');
+// Another consumer than the original guard-b proof must name its independent reviewers.
+if (process.env.CONSUMER && !APPROVERS) throw Error('CFG-PUBLISHER-CONFIG');
 const gh = githubRequest(process.env.GITHUB_TOKEN);
 const r = (m, p, b) => gh(m, `/repos/${REPO}${p}`, b);
 const all = p => listAll(r, p);
@@ -23,34 +36,24 @@ const log = (event, detail) => console.log(JSON.stringify({at:new Date().toISOSt
 const ours = pr => pr.base.ref === BASE && pr.head.ref.startsWith(PREFIX) && pr.head.repo?.full_name === REPO;
 const idOf = pr => pr.head.ref.slice(PREFIX.length);
 const pulls = async state => (await all(`/pulls?state=${state}&base=${BASE}`)).filter(ours);
-// Logins whose approval this deployment does not accept (EXCLUDED_REVIEWERS, comma-separated).
-const excluded = (process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean);
 const reviewsOf = pr => all(`/pulls/${pr.number}/reviews`);
 const decoded = f => JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'));
 
-// The single mapped file a PR modifies, as [kind, target, path], for a consumer this cluster runs.
+// The single mapped file a PR modifies, as [kind, target, path], for a consumer this deployment runs.
 async function mapped(pr) {
   const files = await all(`/pulls/${pr.number}/files`);
   if (files.length !== 1 || files[0].status !== 'modified') return undefined;
-  const name = files[0].filename;
-  const m = name === FILES['trust-zone']() ? ['trust-zone', 'zone', name] :
-    name === FILES['policy-ref']('guard-b') ? ['policy-ref', 'guard-b', name] : undefined;
-  return m && kind.supports(m[0], m[1]) ? m : undefined;
-}
-async function valid([kindName], value) {
-  const keys = Object.keys(value).sort().join();
-  if (kindName === 'trust-zone') return ['zone-a', 'zone-b'].includes(value.zone) && (keys === 'zone' || (keys === 'framework,uuid,zone' &&
-    typeof value.framework === 'string' && typeof value.uuid === 'string' &&
-    /^[a-z0-9.-]{1,253}$/.test(value.framework) && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value.uuid)));
-  return keys === 'bundle,revision' && await kind.registry(value.bundle, value.revision) === true;
+  const setting = kind.mapped(files[0].filename);
+  return setting && [...setting, files[0].filename];
 }
 // Never closed (before a merge) or reopened, one commit on its baseline, and the decision at merge.
 async function eligible(pr) {
   const events = await all(`/issues/${pr.number}/events`);
   if (events.some(e => e.event === 'reopened' || (e.event === 'closed' && (!pr.merged_at || e.created_at < pr.merged_at)))) return false;
   const built = await r('GET', `/git/commits/${pr.head.sha}`);
-  return built.parents.length === 1 && approved(pr, await reviewsOf(pr), events, excluded);
+  return built.parents.length === 1 && approved(pr, await reviewsOf(pr), events);
 }
+const valid = async (setting, value) => await kind.valid(setting[0], setting[1], value) === true;
 async function close(pr, code) {
   await r('POST', `/issues/${pr.number}/comments`, {body:`Closed by the reconciler: ${code}.`});
   await r('PATCH', `/pulls/${pr.number}`, {state:'closed'});
@@ -62,7 +65,7 @@ for (const pr of await pulls('open')) {
   // Already fast-forwarded (an earlier pass stopped before GitHub marked it merged): leave it to settle;
   // the merged-PR checks below decide about deployment.
   if ((await r('GET', `/git/ref/heads/${BASE}`)).object.sha === pr.head.sha) { log('awaiting-merged-flag', {pr:pr.number}); mergedNow = true; continue; }
-  if (!approved(pr, await reviewsOf(pr), await all(`/issues/${pr.number}/events`), excluded)) {
+  if (!approved(pr, await reviewsOf(pr), await all(`/issues/${pr.number}/events`))) {
     log('awaiting-approval', {pr:pr.number}); continue;
   }
   if (!await eligible(pr)) { await close(pr, 'CFG-REVIEW-REJECTED'); continue; }
@@ -107,7 +110,7 @@ else if (!await kind.receipts(idOf(pr))) {
   else if (!await valid(target, value)) log('refused-invalid-value', {pr:pr.number});
   else {
     try {
-      kind.apply(target[0], target[1], value);
+      await kind.apply(target[0], target[1], value);
       const receipt = {change_id:id, revision:head,
         ...(target[0] === 'trust-zone' && value.framework ? {framework:value.framework, uuid:value.uuid} : {})};
       kind.writeReceipt(receipt);

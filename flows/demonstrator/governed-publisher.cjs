@@ -7,6 +7,9 @@ const REPO = 'Fune5tiAtlas/facis-zero-trust-demonstrator';   // ponytail: one al
 const PREFIX = 'config/zt45/';                                 // one head branch per change_id
 const FILES = {'trust-zone':() => 'demonstrator/config/trust-zone.json',
   'policy-ref':target => `demonstrator/config/policy-${target}.json`};
+// The other kinds keep their whole payload in one file per kind and target.
+for (const k of ['protected-resource', 'participant-backend', 'mock-replacement', 'attestation-procedure', 'dns-record'])
+  FILES[k] = target => `demonstrator/config/${k}-${target}.json`;
 const sha = v => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 
 // request(method, path, body) -> parsed JSON; throws an Error with .status on HTTP failure.
@@ -37,15 +40,17 @@ async function listAll(request, path) {
 // requests changes. For a merged PR only reviews submitted before the merge count, and a review
 // dismissed at or after the merge fails closed: its state at the merge is no longer known.
 // excluded: logins whose approval this deployment does not accept; an approval also counts only
-// from a human account (type User). Their change requests still block.
-function approved(pr, reviews, events = [], excluded = []) {
-  return approvers(pr, reviews, events, excluded).length > 0;
+// from a human account (type User). only: when given, the only logins whose approval counts (the
+// deployment's independent reviewers). Change requests block whoever makes them.
+function approved(pr, reviews, events = [], excluded = [], only = undefined) {
+  return approvers(pr, reviews, events, excluded, only).length > 0;
 }
 // The approving reviews the decision rests on: the effective approvals of eligible humans on the
 // head commit, or none when the decision is not an approval.
-function approvers(pr, reviews, events = [], excluded = []) {
+function approvers(pr, reviews, events = [], excluded = [], only = undefined) {
   const merged = pr.merged_at;
   const barred = excluded.map(x => x.trim().toLowerCase());
+  const named = only?.map(x => x.trim().toLowerCase());
   const dismissedAt = new Map(events.filter(e => e.event === 'review_dismissed')
     .map(e => [e.dismissed_review?.review_id, e.created_at]));
   const latest = new Map();
@@ -60,12 +65,12 @@ function approvers(pr, reviews, events = [], excluded = []) {
   const decisions = [...latest.values()];
   if (decisions.some(r => r.state === 'CHANGES_REQUESTED')) return [];
   return decisions.filter(r => r.state === 'APPROVED' && r.commit_id === pr.head.sha && r.user.type === 'User' &&
-    !barred.includes(r.user.login.toLowerCase()));
+    !barred.includes(r.user.login.toLowerCase()) && (!named || named.includes(r.user.login.toLowerCase())));
 }
 
 // kinds: the kinds this deployment has a running consumer for; others are refused before any PR.
-function createGovernedPublisher({request, repo = REPO, base, registry, observe, receipts, journal, kinds = Object.keys(FILES), excludedReviewers = []}) {
-  if (repo !== REPO || typeof base !== 'string' || !/^config\/[a-z0-9-]+$/.test(base) ||
+function createGovernedPublisher({request, repo = REPO, base, prefix = PREFIX, registry, observe, receipts, journal, kinds = Object.keys(FILES), excludedReviewers = [], approvers:only}) {
+  if (repo !== REPO || typeof base !== 'string' || !/^config\/[a-z0-9-]+$/.test(base) || !/^config\/[a-z0-9-]+\/$/.test(prefix) ||
       [request, registry, observe, receipts].some(f => typeof f !== 'function')) throw Error('CFG-PUBLISHER-CONFIG');
   const owner = repo.split('/')[0];
   const r = (method, path, body) => request(method, `/repos/${repo}${path}`, body);
@@ -76,7 +81,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
     return {blob:f.sha, value:JSON.parse(Buffer.from(f.content, 'base64').toString('utf8'))};
   }
   async function pull(id) {
-    const list = await r('GET', `/pulls?state=all&head=${owner}:${PREFIX}${id}&base=${base}`);
+    const list = await r('GET', `/pulls?state=all&head=${owner}:${prefix}${id}&base=${base}`);
     if (list.length > 1) throw Error('CFG-DUPLICATE-PR');   // must never happen; refuse to guess
     return list[0];
   }
@@ -90,7 +95,8 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       if (typeof value.framework !== 'string' || typeof value.uuid !== 'string') throw Error('CFG-TRAIN-MAPPING-MISSING');
       return {baseline, framework:value.framework, uuid:value.uuid};
     }
-    return {baseline:{kind:'policy-ref', target:change.target, payload:{bundle:value.bundle, revision:value.revision}}};
+    if (change.kind === 'policy-ref') return {baseline:{kind:'policy-ref', target:change.target, payload:{bundle:value.bundle, revision:value.revision}}};
+    return {baseline:{kind:change.kind, target:change.target, payload:value}};
   }
   return {
     journal,
@@ -108,7 +114,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
     // Exactly one PR per change_id: the head branch is named by it, so a retry after a lost
     // acknowledgement finds the same branch and PR instead of opening another.
     async submit(change, context) {
-      const id = change.change_id, branch = PREFIX + id;
+      const id = change.change_id, branch = prefix + id;
       const existing = await pull(id);
       if (existing) return {change_id:id, pr_url:existing.html_url};
       if (!sha(context.baseRevision)) throw Error('CFG-BASELINE-INVALID');
@@ -150,7 +156,7 @@ function createGovernedPublisher({request, repo = REPO, base, registry, observe,
       const out = {change_id:id, pr_url:pr.html_url};
       if (pr.state === 'open') return {...out, status:'review'};
       if (!pr.merged_at) return {...out, status:'rejected'};
-      if (!approved(pr, await listAll(r, `/pulls/${pr.number}/reviews`), await listAll(r, `/issues/${pr.number}/events`), excludedReviewers)) {
+      if (!approved(pr, await listAll(r, `/pulls/${pr.number}/reviews`), await listAll(r, `/issues/${pr.number}/events`), excludedReviewers, only)) {
         throw Error('CFG-MERGED-WITHOUT-APPROVAL');
       }
       const receipt = await receipts(id);

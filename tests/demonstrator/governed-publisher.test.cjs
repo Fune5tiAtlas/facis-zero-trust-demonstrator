@@ -309,3 +309,71 @@ test('an excluded or non-human approval never counts, but their change request s
   assert.equal(approved(pr0, [rv('lfortes-dev', 'APPROVED')], [], ['Fune5ti']), true);
   assert.equal(approved(pr0, [rv('fune5ti', 'APPROVED')], [], [' Fune5ti ']), false);
 });
+
+test('with an approver list only its logins approve, and anyone else can still block', () => {
+  const pr0 = {head:{sha:'a'.repeat(40)}, user:{login:'author'}, merged_at:null};
+  const rv = (login, state) => ({id:login, state, commit_id:'a'.repeat(40), user:{login, type:'User'}});
+  const decide = (...reviews) => approved(pr0, reviews, [], ['Fune5ti'], [' LFortes-dev ', 'Fune5ti', 'author']);
+  assert.equal(decide(rv('lfortes-dev', 'APPROVED')), true);
+  assert.equal(decide(rv('someone', 'APPROVED')), false);
+  assert.equal(decide(rv('Fune5ti', 'APPROVED')), false);   // listed, but excluded
+  assert.equal(decide(rv('author', 'APPROVED')), false);    // listed, but the author
+  assert.equal(decide(rv('someone', 'CHANGES_REQUESTED'), rv('lfortes-dev', 'APPROVED')), false);
+  assert.equal(approved(pr0, [rv('lfortes-dev', 'APPROVED')], [], [], []), false);   // an empty list approves nobody
+});
+
+test('the kind consumer maps and accepts only the settings its cluster runs', async () => {
+  const load = consumers => {
+    const file = require.resolve('../../scripts/governed-config/kind.cjs');
+    const before = process.env.CONSUMERS;
+    delete require.cache[file];
+    if (consumers) process.env.CONSUMERS = consumers; else delete process.env.CONSUMERS;
+    try { return require(file); }
+    finally { delete require.cache[file]; if (before === undefined) delete process.env.CONSUMERS; else process.env.CONSUMERS = before; }
+  };
+  const zoneFile = 'demonstrator/config/trust-zone.json', policyFile = 'demonstrator/config/policy-guard-b.json';
+  const policy = load(), zone = load('trust-zone');
+  assert.deepEqual(policy.mapped(policyFile), ['policy-ref', 'guard-b']);
+  assert.equal(policy.mapped(zoneFile), undefined);
+  assert.deepEqual(zone.mapped(zoneFile), ['trust-zone', 'zone']);
+  assert.equal(zone.mapped(policyFile), undefined);
+  assert.equal(zone.mapped('README.md'), undefined);
+  const uuid = '01234567-89ab-cdef-0123-456789abcdef';
+  assert.equal(await policy.valid('trust-zone', 'zone', {zone:'zone-a'}), false);
+  assert.equal(await zone.valid('trust-zone', 'zone', {zone:'zone-a'}), true);
+  assert.equal(await zone.valid('trust-zone', 'zone', {zone:'zone-b', framework:'f.example', uuid}), true);
+  assert.equal(await zone.valid('trust-zone', 'zone', {zone:'zone-c'}), false);
+  assert.equal(await zone.valid('trust-zone', 'zone', {zone:'zone-a', uuid}), false);
+  assert.equal(await policy.valid('policy-ref', 'guard-b', {bundle:'elsewhere@sha256:' + 'a'.repeat(64), revision:'v1'}), false);
+});
+
+test('a whole-payload kind on its own file and prefix: attestation mode change, approver list, revert', async () => {
+  const s = setup();
+  const FILE = 'demonstrator/config/attestation-procedure-zone-a-zone-b.json', prefix = 'config/zt80/';
+  const head = s.gh.refs.get(BASE);
+  s.gh.refs.set(BASE, s.gh.commit(head, {...s.gh.commits.get(head).files, [FILE]:s.gh.enc({mode:'mutual'})}, 'declare the mode'));
+  let running = 'mutual';
+  s.publisher = createGovernedPublisher({request:s.gh.request, base:BASE, prefix, approvers:['lfortes-dev'],
+    kinds:['attestation-procedure'], registry:async () => false, receipts:async id => s.receipts.get(id),
+    observe:async () => ({payload:{mode:running}})});
+  const f = await flowOf(s);
+  const change = {kind:'attestation-procedure', target:'zone-a-zone-b', payload:{mode:'server-side'}};
+  assert.equal((await f.command('config-submit', {...change, payload:{mode:'none'}}, operator)).code, 'CFG-SCHEMA-INVALID');
+  const sub = await f.command('config-submit', change, operator);
+  assert.equal(sub.data.progress, 'review');
+  const p = s.gh.pulls.find(x => x.head.ref === prefix + sub.data.change.change_id);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(p.head.sha).files[FILE]), {mode:'server-side'});
+  approve(s, p, 'Fune5ti');   // not on the approver list: does not count
+  assert.equal(approved(p, s.gh.reviews.get(p.number), [], [], ['lfortes-dev']), false);
+  s.gh.merge(p);
+  s.receipts.set(sub.data.change.change_id, {change_id:sub.data.change.change_id, revision:p.merge_commit_sha});
+  running = 'server-side';
+  assert.equal((await status(f, sub)).data.progress, 'unavailable');   // merged without a listed approval
+  s.gh.reviews.set(p.number, []);
+  approve(s, p);   // lfortes-dev, before the merge
+  p.merged_at = new Date(Date.now() + 60000).toISOString();
+  assert.equal((await status(f, sub)).data.progress, 'verified');
+  const rev = await f.command('config-revert', {change_id:sub.data.change.change_id}, operator);
+  const rp = s.gh.pulls.find(x => x.head.ref === prefix + rev.data.change.change_id);
+  assert.deepEqual(JSON.parse(s.gh.commits.get(rp.head.sha).files[FILE]), {mode:'mutual'});
+});

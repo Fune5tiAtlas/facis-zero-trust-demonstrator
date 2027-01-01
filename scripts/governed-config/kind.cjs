@@ -7,6 +7,7 @@
 const {execFileSync} = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const {FILES} = require('../../flows/demonstrator/governed-publisher.cjs');
 
 const env = (k, d) => process.env[k] || d;
 const TSA_NS = env('TSA_NAMESPACE', 'ztd-tsa'), GUARD_NS = env('GUARD_NAMESPACE', 'ztd-guard');
@@ -53,6 +54,20 @@ function activated() {
 
 module.exports = {
   decide, activated,
+  // The reconciler's mapping, file to [kind, target]: only what this cluster runs a consumer for.
+  mapped(file) {
+    const m = file === FILES['trust-zone']() ? ['trust-zone', 'zone'] :
+      file === FILES['policy-ref']('guard-b') ? ['policy-ref', 'guard-b'] : undefined;
+    return m && module.exports.supports(...m) ? m : undefined;
+  },
+  async valid(kind, target, value) {
+    if (!module.exports.supports(kind, target)) return false;
+    const keys = Object.keys(value).sort().join();
+    if (kind === 'trust-zone') return ['zone-a', 'zone-b'].includes(value.zone) && (keys === 'zone' || (keys === 'framework,uuid,zone' &&
+      typeof value.framework === 'string' && typeof value.uuid === 'string' &&
+      /^[a-z0-9.-]{1,253}$/.test(value.framework) && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value.uuid)));
+    return keys === 'bundle,revision' && await module.exports.registry(value.bundle, value.revision) === true;
+  },
   // bundle is a digest reference <registry>/<repo>@sha256:<hex>; revision must be its tag.
   async registry(bundle, revision) {
     const m = /^(.+)@(sha256:[0-9a-f]{64})$/.exec(bundle);
