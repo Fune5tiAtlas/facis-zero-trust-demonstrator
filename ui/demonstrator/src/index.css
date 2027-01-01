@@ -129,6 +129,9 @@ footer { margin-top:auto; padding:20px clamp(22px,4vw,56px); border-top:1px soli
   margin-block: 0.25rem;
 }
 
+.feed-history { width: 100%; border-collapse: collapse; font-size: 0.875rem; overflow-wrap: anywhere; }
+.feed-history th, .feed-history td { padding: 4px 8px; border-bottom: 1px solid #d0d7de; text-align: start; vertical-align: top; }
+
 /* A reference model and a separate, flow-owned record of the current run. */
 .compact-hero {
   padding-block: 24px;

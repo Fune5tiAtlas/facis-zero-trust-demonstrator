@@ -47,6 +47,9 @@ forwarder:
   # The longest record line of the entry's files read (one OTLP batch); a longer one is skipped and
   # counted. The memory limit allows a few times this.
   maxLineBytes: 16777216
+  # Log the run, seq, source and correlation id of each event the bridge took (no payload): a per-event
+  # receipt for evidence runs. Off by default.
+  logEvents: false
   resources:
     requests: {cpu: 20m, memory: 32Mi}
     limits: {memory: 256Mi}

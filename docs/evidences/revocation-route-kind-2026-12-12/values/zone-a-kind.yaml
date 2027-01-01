@@ -227,7 +227,7 @@ atlsGateway:
         port: 443
         externalTrafficPolicy: Local
       sourceRanges:
-      - 160.44.14.15/32
+      - 203.0.113.1/32
 tcr:
   install: true
   namespace: ztd-mgmt

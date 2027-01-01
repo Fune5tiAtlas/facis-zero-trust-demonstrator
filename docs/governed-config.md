@@ -15,6 +15,12 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | `policy-ref` | `guard-a` or `guard-b` | `bundle` and `revision` must exist together in the registry. |
 | `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 lowercase hex characters. The publisher preserves the entry identity. |
 | `mock-replacement` | `participant-backend` or `protected-resource` | `adapter` is `mock` or `real`, nothing else. `real` passes only for a role the deployment approved a service for ([approved real targets](#approved-real-targets)); otherwise it is refused with `CFG-REAL-API-UNAVAILABLE`. A change to the same value is rejected. |
+| `protected-resource` | `sample-report` | `endpoint` is `resource-a` or `resource-b`. |
+| `participant-backend` | `journey` | `backend` is `participant-a` or `participant-b`. |
+| `attestation-procedure` | `zone-a-zone-b` | `mode` is `mutual`, `server-side` or `client-side` ([attestation modes](attested-channel.md#attestation-modes)). |
+| `dns-record` | `zone-a-trust-list` | `uri` is an HTTPS URL without credentials, query or fragment, at most 200 characters. |
+
+An invalid value of any kind is refused before any provider call with HTTP 400 `CFG-SCHEMA-INVALID`.
 
 Issuer operations depend on the IF-06 schema present in the checkout. Run
 `node scripts/application/check-train-contract.mjs` after installing the
@@ -30,7 +36,8 @@ application role, and gives it to the flows as `FACIS_APPROVED_REAL_TARGETS`. On
 `participant-backend` can be listed, with the base URL of its service (http or https, a DNS name
 and optional port, nothing after them), for example
 `participant-backend: http://ztd-participant-b.ztd-data.svc:8085`. The protected resource is reached
-through the guard alone, so it is never replaced from ORCE.
+through the guard alone, so it is never replaced from ORCE. The local proof below approves
+the protected resource for itself, whose cloud-api adapter it runs (`scripts/governed-config/validator.cjs`).
 
 The flows read the setting once, when they start: a JSON object of role to an http or https
 origin. A setting that is not one approves nothing, and the flow logs why. The chart is stricter: it
@@ -128,6 +135,67 @@ be supplied by the approved integration. No live publisher is bundled.
   `effective` to exactly `{kind,target,payload}` from the observed system.
   Echoing the requested configuration would invalidate the evidence.
   ORCE exposes a match flag and observation time.
+
+### Local publisher on the team fork
+
+`flows/demonstrator/governed-publisher.cjs` implements the four methods for a
+local demonstrator. Its only write is a pull request on the allow-listed fork
+`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
+base a `config/` branch (`config/zt45-local` for the local proof). The head
+branch name makes a retry after a lost acknowledgement find the same PR.
+
+| Kind | Target | File on the config branch | Running consumer |
+| --- | --- | --- | --- |
+| `policy-ref` | `guard-b` | `demonstrator/config/policy-guard-b.json`, `{bundle,revision}` | the `tsa-policy` release's `bundle.ref` and `bundle.revision` ([Activating, governed by Git](tsa-policy.md#activating-governed-by-git)) |
+| `trust-zone` | `zone-a`, `zone-b` | `demonstrator/config/trust-zone.json`, `{zone}` | zone A's attested gateway: `train.pointers` is `[<zone>]`, the trust-scheme pointer its TRAIN check resolves every peer under ([TRAIN resolution](train-resolve.md#the-lookup-key-and-pointer)) |
+
+`bundle` is a digest reference; validation requires the registry tag
+`revision` to resolve to that digest. The selection is a consumer setting, not
+a TRAIN entry, so its file carries no entry identity; one given must be
+complete (`framework` and `uuid`). Validation also requires the declared
+value to be what the consumer is running. The adapter never merges.
+`scripts/governed-config/reconcile.mjs`, run with deployment authority,
+merges an open PR only after an approval by someone other than its author on
+its head commit, with no change request outstanding, and only when the head is
+one commit on the current config branch head. The merge fast-forwards the
+config branch to that head without force, so GitHub refuses it if the branch
+moved after the check; the PR is then closed. The reconciler deploys the config
+branch head when it is such a merged PR's head without a receipt, and then
+writes the receipt `{change_id,revision}` to the `ztd-config-receipts`
+ConfigMap. An older merge without a receipt is superseded and never applied.
+Approvals count only from a human account other than the author and outside
+`EXCLUDED_REVIEWERS`; change requests from anyone still block. `status` reports
+`published` only for that receipt and the merged head, and only when every
+review decision counted was given before the merge. `readBack` asks the
+running consumer: for the policy, the guard's decision and the TSA sidecar's
+last activated bundle; for the zone, one call through zone A's gateway, the
+pointer the resolver was asked under and the gateway's decision
+(`scripts/governed-config/zone.sh probe`).
+`scripts/governed-config/command.cjs` runs one command through the workflow
+with this adapter and the durable journal.
+
+### Five configuration classes on local services
+
+`scripts/governed-config/local.cjs` is a second consumer for the same publisher and reconciler
+(`CONSUMER=./local.cjs`), on disposable host processes and one container that
+`scripts/governed-config/local-up.sh` starts. The config branch is `config/zt80-local`, heads
+`config/zt80/<change_id>`. Each file is `demonstrator/config/<kind>-<target>.json` holding the payload.
+
+| Kind / target | Applied by the reconciler | Read back from the running system |
+| --- | --- | --- |
+| `protected-resource` / `sample-report` | restarts both participant backends with the chosen Resource URL | the IF-01 event source (`protected-resource-a` or `-b`) for a journey run's correlation ID |
+| `participant-backend` / `journey` | restarts the journey entry (`journey.mjs`) with the chosen backend | the IF-01 event source (`participant-a` or `-b`) for a journey run |
+| `mock-replacement` / `protected-resource` | restarts Resource A with the `sample` or `cloud-api` adapter | the adapter Resource A logs for a direct request (`sample` is mock, `cloud-api` is real) |
+| `attestation-procedure` / `zone-a-zone-b` | restarts the zone A peer (`atls-probe server`, own `cmcd`) with the mode; the zone B peer dials with it | each end's verdict on the other for a fresh channel: both attested is `mutual`, only A `server-side`, only B `client-side` |
+| `dns-record` / `zone-a-trust-list` | rewrites the zone file of the authoritative CoreDNS for `zt80.test` with a new serial | the URI record from a caching resolver in front of it, accepted only when it equals the authoritative answer (`aa`), so after the 10 s TTL |
+
+The cloud-api adapter calls the GitHub REST API when `CLOUD_TOKEN_FILE` names a read-only token
+file; otherwise it calls the documented local stand-in (`cloud-stand-in.mjs`, HTTPS with a local CA).
+A value a service refuses at start is rolled back and no receipt is written.
+`APPROVERS` restricts whose approval the publisher and the reconciler count; a change request from
+anyone still blocks.
+`scripts/governed-config/local-proof.sh` runs every class: refusals, change, approval, merge, deploy,
+observe, reviewed revert, observe.
 
 ## Durable publication state
 

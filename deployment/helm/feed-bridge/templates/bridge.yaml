@@ -98,6 +98,9 @@ spec:
             - --checkpoint=/var/lib/feed-forwarder/checkpoint.json
             - --bridge=http://127.0.0.1:8090
             - --max-line-bytes={{ int $f.maxLineBytes }}
+            {{- if $f.logEvents }}
+            - --log-events
+            {{- end }}
             {{- range $zone, $sources := $f.zones }}
             - --approve={{ $zone }}={{ join "," $sources }}
             {{- end }}
