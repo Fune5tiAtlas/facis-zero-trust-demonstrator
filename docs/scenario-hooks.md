@@ -26,7 +26,8 @@ answer `503 HOOK-STEP-UNAVAILABLE`. Not installed on any zone yet.
 - Every call to a zone service carries the request's `requestId` as `X-Request-Id` and
   `X-Correlation-ID`, so one id finds a step in the records of the services it reaches: a report
   read in the Participant's and the Resource's, an acquisition in the token store's and the Connector's (a
-  report read uses a token the Participant already holds). The guard names its decisions by an id of its own.
+  report read uses a token the Participant already holds). The Connector's records carry it from the first
+  token store release after v0.1.0-rc.5. The guard names its decisions by an id of its own.
 
 ## Request
 

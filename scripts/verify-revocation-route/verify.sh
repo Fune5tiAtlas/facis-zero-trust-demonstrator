@@ -130,14 +130,13 @@ run=$(head -c 4 /dev/urandom | od -An -tx1 | tr -d ' \n')
 ghcr=ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator
 declare -A rel
 for pair in connector:ef6ee90cdb82f4db855d5fce8327d4c9cb1e0ec1e163af7fc50bd8ff0e03c711:rc2 token-store:037c6361ee3e5564556449a6fa5dbd92bd2bda9ce096266b1034d1dbb399085c:rc2 \
-  protected-resource:71f274f0d978df1668e460e829eaa18be16674fa1bc4d439e1ebabaa9dab9dca:rc2 participant:7480fc44520072e2c8f24a1254e4469e5efd84a9938b91b68099e7d16e3b4b62:rc2 \
-  token-store:ad9bc67673f04a025957f760be1068605a7ee988878cc7f4fbf647ecd0d2b5f9:rc5; do
+  protected-resource:71f274f0d978df1668e460e829eaa18be16674fa1bc4d439e1ebabaa9dab9dca:rc2 participant:7480fc44520072e2c8f24a1254e4469e5efd84a9938b91b68099e7d16e3b4b62:rc2; do
   IFS=: read -r name dg tag <<<"$pair"
   rel[$name-$tag]=$(pin "$name" "$ghcr/$name@sha256:$dg" "$tag")
   [[ ${rel[$name-$tag]} =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "1 the release image $name ($tag) could not be pinned into the kind registry"; exit 1; }
 done
 declare -A digest
-for name in status-list verification-service seed-credential scenario-hooks; do
+for name in status-list verification-service seed-credential scenario-hooks token-store; do
   docker build -q -f "deployment/docker/$name/Dockerfile" -t "$host_reg/$name:verify-$run" . >/dev/null
   digest[$name]=$(docker push "$host_reg/$name:verify-$run" 2>/dev/null | sed -n 's/.*digest: \(sha256:[0-9a-f]\{64\}\).*/\1/p' | tail -1)
   [[ ${digest[$name]} =~ ^sha256:[0-9a-f]{64}$ ]] || { fail "1 no digest for $name"; exit 1; }
@@ -254,9 +253,10 @@ printf 'writer: %s\nwriter: %s\nother account: %s\n' "$set1" "$set0" "$other" > 
 
 # ---------------------------------------------------------------- 4 switch
 step "4 switch (install.sh revocation-route)"
-# The overlay's kind copies: this cluster's trust domain, the rc.5 store pinned here, and the
+# The overlay's kind copies: this cluster's trust domain, the store built here (the published rc.5
+# does not pass the runner's request id on to the Connector), and the
 # credential keys, ingress and egress of the kind base plus the route's.
-python3 - deployment/helm/values/token-path/zone-a "$work/kind-slice" "$td" "$reg" "${rel[token-store-rc5]}" <<'PY'
+python3 - deployment/helm/values/token-path/zone-a "$work/kind-slice" "$td" "$reg" "${digest[token-store]}" <<'PY'
 import json, sys, yaml
 src, dst, td, reg, ts5 = sys.argv[1:6]
 s = json.load(open(f"{dst}/slice.json"))
@@ -283,9 +283,9 @@ if scripts/install-token-path/install.sh revocation-route --values "$work/kind-s
 else fail "4b revocation-route: $(tail -4 "$out/route.log" | tr '\n' ' ')"; exit 1; fi
 acq=$(k -n "$ns" get configmap ztd-token-store-acquisition -o jsonpath='{.data.acquisition\.json}')
 if jq -e '[.routes[] | select(.name == "participant-reader" and .verification_outcomes.holder.kind == "file")] | length == 1' <<<"$acq" >/dev/null \
-  && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$reg/token-store@${rel[token-store-rc5]}" ] \
+  && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}')" = "$reg/token-store@${digest[token-store]}" ] \
   && [ "$(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.volumes[?(@.name=="holder")].secret.secretName}')" = seeded-credential ]; then
-  pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file), its pod mounts Secret seeded-credential and runs $(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19) (the rc.5 store: ${rel[token-store-rc5]:0:19})"
+  pass "4c the store's acquisition has the route participant-reader (verification_outcomes, holder kind file), its pod mounts Secret seeded-credential and runs $(k -n "$ns" get deploy ztd-token-store -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19) (the store built from the working tree)"
 else fail "4c the route or the holder mount is missing"; fi
 if scripts/install-token-path/install.sh revocation-route --values "$work/kind-slice" --out "$out/route-again" > "$out/route-again.log" 2>&1 && grep -q '^kept       client' "$out/route-again.log"; then
   pass "4d run again: the client is kept (not registered twice) and the switch rewritten from the pre-switch copies"
