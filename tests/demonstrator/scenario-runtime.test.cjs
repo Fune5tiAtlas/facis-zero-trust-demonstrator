@@ -463,6 +463,12 @@ test('a journey whose channel or decision never reached the feed is UNKNOWN and 
     // A refusal that arrives just after both were seen.
     [(seen=>feedOf(()=>channel('attested'),()=>decision('allowed'),()=>f.calls.some(c=>c.step==='read-report') && ++seen>2 ?
       decision('denied',{reason_code:'POL-DENIED'}) : decision('allowed')))(0),'passed','failed'],
+    // The same when both were first seen at the last of the 31 looks (each asks the feed twice).
+    [(seen=>feedOf(()=>channel('attested'),()=>{
+      if (f.calls.some(c=>c.step==='read-report')) seen++;
+      return seen>62 ? decision('denied',{reason_code:'POL-DENIED'}) :
+        decision('allowed',seen>60 ? {} : {caller_spiffe_id:'spiffe://b/other'});
+    }))(0),'passed','failed'],
     // A name as long as the feed's limit may be another peer's, cut short.
     [feedOf(()=>channel('attested',{detail:('binding_sha256=ab peer=spiffe://b/gateway '+'x'.repeat(512)).slice(0,512)}),
       ()=>decision('allowed')),'unknown','passed']]) {

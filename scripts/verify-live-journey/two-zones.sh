@@ -28,6 +28,7 @@ finish() { if [ -n "$owned" ] && [ -z "${KEEP:-}" ]; then kind delete clusters z
 trap finish EXIT
 if [ -z "${PAIR:-}" ]; then
   ! kind get clusters 2>/dev/null | grep -q '^ztd-atls-[ab]$' || { echo "refusing to replace the clusters ztd-atls-a and ztd-atls-b" >&2; exit 2; }
+  ! docker inspect kind-registry-atls >/dev/null 2>&1 || { echo "refusing to replace the registry kind-registry-atls" >&2; exit 2; }
   owned=yes PAIR=$out/pair
   echo "== 1 the two zones"; KEEP=1 STEP_TIMEOUT=30m ZTD_EVIDENCE_DIR="$PAIR" scripts/verify-connector-channel/kind.sh > "$out/pair.log" 2>&1 || { tail -5 "$out/pair.log"; exit 1; }
 fi

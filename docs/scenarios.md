@@ -80,7 +80,8 @@ calls and shows seven steps:
 Each runner call carries the run's ID followed by the step's name. The gateway relays a stream it does not
 read and the guard names its decision itself, so steps 5 and 6 are matched by time, and the view says so:
 the run must be the only traffic, and the producers' clocks must agree with ORCE's: an event from just
-before the run, dated ahead by its producer's clock and delivered late, would count. An acceptance counts
+before the run, dated ahead by its producer's clock and delivered late, would count. After both are seen ORCE
+looks at the feed once more, two seconds later; a refusal that arrives after that does not change the result. An acceptance counts
 only for the configured peer of the channel and caller of the guard. A refusal counts over it, also one that
 does not say whose it is: any channel the gateway refused or failed to open, and a denial the guard gave
 before it knew the caller. An event that does not reach the feed leaves its step `Unknown`, and so does a

@@ -7,7 +7,8 @@
 #   PLAYWRIGHT_MODULE=<playwright package> ROUTE_JOURNEY=1 scripts/verify-revocation-route/verify.sh --out DIR
 #
 # One zone has no attested channel, so step 5 must end Unknown and the run must not pass. The guard
-# is named guard-b for the run, as the journey expects zone B's, and put back after it.
+# is named guard-b for the run, as the journey expects zone B's. Afterwards the guard, the store's routes
+# and the runner are put back and compared with what they were: a difference fails the run.
 #
 # The report must go out with the token the run acquired, of the route participant-reader. The zone as
 # installed uses another route's for the report: for the run the guard maps report:summary to
@@ -52,6 +53,12 @@ KEYCLOAK_IMAGE=$(sed -n 's/^  image: \(quay.io\/keycloak\/keycloak:.*\)$/\1/p' d
 FRONT_IMAGE=docker.io/library/nginx:1.29-alpine NODE_IMAGE=docker.io/library/node:22-alpine
 origin=https://ui.zt74.test:8443 issuer=https://id.zt74.test:8443/realms/facis-ztd
 k() { kubectl --context "$ctx" "$@"; }
+ka() { k -n $data "$@"; }
+vm_now() { docker exec "$node" date -u +%Y-%m-%dT%H:%M:%S.%NZ; }   # the clock every pod reads
+raw() { # KUBECTL-FUNCTION SELECTOR [CONTAINER]: its log since $since, each line with the node's time of it
+  local of=(--all-containers); [ -z "${3:-}" ] || of=(-c "$3")
+  "$1" logs -l "$2" "${of[@]}" --since-time="$since" --tail=-1 --timestamps
+}
 step() { echo; echo "== $*"; date -u +"%Y-%m-%dT%H:%M:%SZ  $*" >> "$EVID/timeline.txt"; }
 until_true() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return 0; sleep 2; done; return 1; }
 failed=0
@@ -83,17 +90,33 @@ store_routes() { # FILE: the store's acquisition, and its pods replaced by ones 
     && k -n $data rollout restart deploy/ztd-token-store >/dev/null && k -n $data rollout status deploy/ztd-token-store --timeout=240s >/dev/null \
     && k -n $data wait --for=delete $old --timeout=120s >/dev/null
 }
+# What this run changes in the zone and puts back, without the restarts.
+snapshot() {
+  ka get deploy ztd-guard ztd-policy-evaluator ztd-token-store scenario-hooks -o json \
+    | jq -S '.items[] | {name: .metadata.name, template: (.spec.template | del(.metadata.annotations["kubectl.kubernetes.io/restartedAt"]))}' \
+    && ka get configmap ztd-guard-config $acquisition -o json | jq -S '.items[].data' && ka get service scenario-hooks -o json | jq -S .spec.loadBalancerSourceRanges \
+    && ka get networkpolicy -o json | jq -S '.items[] | select(.metadata.name | test("scenario-hooks|ztd-guard|journey")) | {name: .metadata.name, spec}'
+}
 restore() {
+  local rc=$? left="" d
+  trap - EXIT
   [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
   [ -z "$peer_loop" ] || kill "$peer_loop" 2>/dev/null || true
-  k -n $data delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || echo "the policy journey-orce-to-runner is still there" >&2
-  [ -z "$guard_changed" ] || { helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null && restart_guard; } || echo "the guard was not put back" >&2
-  [ -z "$store_changed" ] || store_routes "$PRIVATE/acquisition-before.json" || echo "the store's routes were not put back" >&2
+  ka delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || left="$left policy"
+  [ -z "$guard_changed" ] || { helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null && restart_guard; } || left="$left guard"
+  [ -z "$store_changed" ] || store_routes "$PRIVATE/acquisition-before.json" || left="$left store"
   # A rollback leaves a container it never rendered: the pod's own template goes back first.
-  [ -z "$adapter_changed" ] || k -n $data get deploy scenario-hooks -o json | jq --slurpfile t "$PRIVATE/runner-template.json" '.spec.template = $t[0]' | k replace -f - >/dev/null || echo "the runner's pod was not put back" >&2
-  [ -z "$runner_changed" ] || helm rollback ztd-scenario-hooks "$runner_changed" -n $data >/dev/null || echo "the runner was not put back" >&2
+  [ -z "$adapter_changed" ] || { ka patch deploy scenario-hooks --type json -p "$(jq -c '[{op: "replace", path: "/spec/template", value: .}]' "$PRIVATE/runner-template.json")" >/dev/null \
+    && ka delete configmap report-from-peer --ignore-not-found >/dev/null; } || left="$left adapter"
+  [ -z "$runner_changed" ] || helm rollback ztd-scenario-hooks "$runner_changed" -n $data --wait --timeout 5m >/dev/null || left="$left runner"
+  for d in ztd-guard ztd-policy-evaluator ztd-token-store scenario-hooks; do ka rollout status "deploy/$d" --timeout=240s >/dev/null || left="$left $d"; done
+  { snapshot > "$PRIVATE/after.json" && cmp -s "$PRIVATE/before.json" "$PRIVATE/after.json"; } || left="$left difference"
+  if [ -z "$left" ]; then pass "14 the guard, the store's routes and the runner are as the run found them, and ready"
+  else fail "14 not put back:$left"; [ "$rc" != 0 ] || rc=1; fi
+  exit "$rc"
 }
 revision() { helm history "$1" -n $data -o json | jq -er '[.[] | select(.status == "deployed")] | last | .revision'; }
+snapshot > "$PRIVATE/before.json" || die "what the run is about to change"
 trap restore EXIT
 k -n $data get configmap $acquisition -o json | jq -j '.data["acquisition.json"]' > "$PRIVATE/acquisition-before.json" || die "the store's routes"
 k -n $data get configmap "$(helm get values ztd-connector -n $data -a -o json | jq -r .verifiedPresentation.existingConfigMap)" -o json | jq -r '.data["scope-map.json"]' > "$EVID/scope-map.json" || die "the connector's scope map"
@@ -137,12 +160,16 @@ ask_runner() { # STEP ID
     --data "$(jq -nc --arg id "$2" --argjson g "$RUNNER_GENERATION" '{requestId: $id, scenarioId: "kind-journey", generation: $g, operator: {preferredUsername: "kind-operator", subject: "kind-operator-sub"}}')" \
     "https://localhost:18443/steps/$1"
 }
+report() { # ID FILE: one report through the runner, which must succeed
+  kubectl --context "$ctx" -n $data port-forward deploy/scenario-hooks 18443:8443 > "$PRIVATE/runner-forward.log" 2>&1 & pf=$!
+  until_true 15 curl -sk -o /dev/null https://127.0.0.1:18443/ || die "the runner is not reachable"
+  ask_runner read-report "$1" > "$EVID/$2" || die "the report $1"
+  jq -e '.value.outcome == "success"' "$EVID/$2" >/dev/null || die "the report $1: $(head -c 300 "$EVID/$2")"
+  kill "$pf" 2>/dev/null || true; pf=""
+}
+# shellcheck source=scripts/verify-live-journey/peer.sh
 [ -z "$pair" ] || . scripts/verify-live-journey/peer.sh
-kubectl --context "$ctx" -n $data port-forward deploy/scenario-hooks 18443:8443 > "$PRIVATE/runner-forward.log" 2>&1 & pf=$!
-until_true 15 curl -sk -o /dev/null https://127.0.0.1:18443/ || die "the runner is not reachable"
-ask_runner read-report "journey-first-$(openssl rand -hex 4)" > "$EVID/first-report.json" || die "the first report"
-jq -e '.value.outcome == "success"' "$EVID/first-report.json" >/dev/null || die "the first report: $(head -c 300 "$EVID/first-report.json")"
-kill "$pf" 2>/dev/null || true; pf=""
+report "journey-first-$(openssl rand -hex 4)" first-report.json
 sleep 2
 guard_run=$(run_of ztd-guard guard-$z) policy_run=$(run_of ztd-policy-evaluator policy-$z) participant_run=""
 [ -n "$guard_run" ] && [ -n "$policy_run" ] || die "guard run '$guard_run' or policy run '$policy_run' is missing"
@@ -186,13 +213,19 @@ application
 
 step "The browser: reset, run, revoke, run again, reset, and the observer"
 since=$(date -u +%FT%TZ)
+[ -z "$pair" ] || peer_drain
 ORIGIN=$origin OUT=$EVID PERSONAS="$PRIVATE/personas.env" node scripts/verify-live-journey/journey.mjs > "$EVID/browser.txt" 2>&1 \
   || die "the browser: $(tail -5 "$EVID/browser.txt")"
 
 step "Checks"
-for d in ztd-guard ztd-token-store ztd-participant ztd-protected-resource; do
-  k -n $data logs "deploy/$d" --all-containers --since-time="$since" 2>/dev/null | jq -cR 'fromjson? | objects' > "$PRIVATE/$d.jsonl" || die "the log of $d"
-done
+# One more report, after the refused run: a log that holds it has not stopped before.
+last=journey-last-$(openssl rand -hex 4)
+RUNNER_GENERATION=$(docker exec "$node" cat /var/lib/journey-state/recovery.json.generation)
+report "$last" last-report.json
+sleep 12   # Envoy writes its access log every 10 s
+RAW=$PRIVATE/raw; mkdir -p "$RAW"
+raw ka app.kubernetes.io/name=ztd-guard > "$RAW/guard" && raw ka app.kubernetes.io/name=ztd-participant > "$RAW/participant" && raw ka app.kubernetes.io/name=ztd-protected-resource > "$RAW/resource" \
+  && raw ka app.kubernetes.io/name=ztd-token-store,app.kubernetes.io/component=server > "$RAW/store" || die "a service's log"
 k -n $mgmt logs deploy/seed-credential -c rotation --since-time="$since" 2>/dev/null | jq -cR 'fromjson? | select(.msg == "credential rotated")' > "$EVID/rotation.jsonl" || true
 docker exec "$node" cat /var/lib/journey-state/audit.jsonl > "$EVID/audit.jsonl"
 id=$(jq -r '.run.runId' "$EVID/run.json") again=$(jq -r '.run.runId' "$EVID/run-revoked.json")
@@ -205,23 +238,11 @@ if [ -n "$pair" ]; then peer_checks; else
 check "3 the browser shows the seven steps, the channel as Unknown" jq -e '(.operator | length) == 7 and (.operator[4] | test("Attested channel Unknown"))' "$EVID/run.json"
 fi
 check "4 the new credential's record names the run" jq -se --arg id "$id-rotate-credential" 'any(.request_id == $id)' "$EVID/rotation.jsonl"
-for d in ztd-participant ztd-protected-resource; do check "5 the record of $d names the run's report call" grep -qF "\"$id-read-report\"" "$PRIVATE/$d.jsonl"; done
-event=$(jq -r '.run.steps[5].requestId' "$EVID/run.json")
-jq -c --arg e "$event" 'select(.kind? == "decision" and (.run_id + "/" + (.seq | tostring)) == $e)' "$PRIVATE/ztd-guard.jsonl" > "$EVID/decision.json" || true
-check "6 the decision shown is the guard's own event: allowed, for the Participant" jq -e --arg c "$caller" '.payload.state == "allowed" and .payload.caller_spiffe_id == $c' "$EVID/decision.json"
-token=$(jq -r --arg id "$id-acquire-route" 'select(.msg? == "explicit acquisition activated") | select(any(.[]; . == $id)) | .token_id' "$PRIVATE/ztd-token-store.jsonl" | tail -1)
-jq -c 'select(.token_id?) | {time, msg, route, token_id}' "$PRIVATE/ztd-token-store.jsonl" > "$EVID/token.jsonl" || true
-# The store writes two records for an acquisition alone: only its substitution, after them, is a use.
-[ -n "$token" ] && jq -se --arg t "$token" '(map(.msg == "explicit acquisition activated" and .token_id == $t) | index(true)) as $i
-    | $i != null and ([.[$i:][] | select(.msg == "upstream token substituted")] | first | .token_id == $t)' "$EVID/token.jsonl" >/dev/null \
-  && pass "7 the token acquired in the run is the one the store then put on the report's call (its first substitution after the acquisition, the same token_id)" \
-  || fail "7 the token '$token' acquired in the run is not the one substituted next: $(jq -sc '[.[] | select(.msg == "upstream token substituted") | .token_id]' "$EVID/token.jsonl")"
-jq -c --arg id "$id-read-report" 'select(any(.[]; . == $id))' "$PRIVATE/ztd-protected-resource.jsonl" > "$EVID/resource.jsonl" || true
-check "7 the resource verified that route's token for the report: its client, not the Participant's own" jq -se --arg c "$reader" 'any(.client_id? == $c)' "$EVID/resource.jsonl"
+participant=()
+[ -z "$pair" ] || { peer_logs || die "a gateway's log"; participant=("$(ka get service ztd-participant -o jsonpath='{.spec.clusterIP}:{.spec.ports[0].port}')"); }
+python3 scripts/verify-live-journey/records.py "$RAW" "$EVID" "$reader" "$caller" "$last" ${participant[@]+"${participant[@]}"} | tee -a "$EVID/verdict.txt" || failed=1
 [ "$(states run-revoked)" = "passed passed failed not_run not_run not_run not_run" ] && [ "$(jq -r '.run | .result + " " + .steps[2].reason' "$EVID/run-revoked.json")" = "refused CRED-REVOKED" ] \
   && pass "8 after the revocation the run stops at the presentation with CRED-REVOKED" || fail "8 the run after the revocation: $(states run-revoked), $(jq -c '.run | [.result, .steps[2].reason]' "$EVID/run-revoked.json")"
-if grep -qF "$again-acquire-route" "$PRIVATE/ztd-token-store.jsonl" || grep -qF "$again-read-report" "$PRIVATE/ztd-participant.jsonl" "$PRIVATE/ztd-protected-resource.jsonl"; then
-  fail "9 a service saw a token or report call of the refused run"; else pass "9 no token or report call of the refused run reached a service"; fi
 check "10 the observer sees the run and cannot start it: no usable button, and 403 when asked directly" jq -e '(.steps | length) == 7 and .runButton != "enabled" and .direct == [403, "UI-NOT-AUTHORISED"]' "$EVID/observer.json"
 check "10 at a phone's width the seven steps fit the page, without a sideways scroll" jq -e '.count == 7 and .steps > 0 and .steps <= .width and .page <= .width' "$EVID/narrow.json"
 check "11 the audit record holds both runs" jq -se --arg a "$id" --arg b "$again" '[.. | .runId? // empty] | (index($a) != null) and (index($b) != null)' "$EVID/audit.jsonl"

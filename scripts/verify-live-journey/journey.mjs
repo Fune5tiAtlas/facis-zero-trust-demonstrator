@@ -66,7 +66,7 @@ await observer.screenshot({path: path.join(OUT, 'observer.png'), fullPage: true}
 // A phone's width: every step stays inside the page, with no sideways scroll.
 await observer.setViewportSize({width: 390, height: 2400});
 await observer.waitForTimeout(500);
-save('narrow.json', await observer.evaluate(() => ({width: innerWidth, count: document.querySelectorAll('ol.live-run li').length, page: document.documentElement.scrollWidth,
+save('narrow.json', await observer.evaluate(() => ({width: innerWidth, count: [...document.querySelectorAll('ol.live-run li')].filter(e => e.checkVisibility({visibilityProperty: true}) && e.getBoundingClientRect().height > 0).length, page: document.documentElement.scrollWidth,
   steps: [...document.querySelectorAll('ol.live-run li, ol.live-run li *')].reduce((right, e) => Math.max(right, Math.ceil(e.getBoundingClientRect().right)), 0)})));
 await observer.screenshot({path: path.join(OUT, 'narrow.png'), fullPage: true});
 save('revoke.json', await hook('revoke', 'Prepare live revocation'));

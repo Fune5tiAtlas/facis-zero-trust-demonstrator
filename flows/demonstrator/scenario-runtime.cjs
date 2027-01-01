@@ -57,7 +57,7 @@ async function readFeed({feed,wait}, rows, from, called, tries) {
     lookDecision(source,rows,called);
     // Both there is not enough: one more look, for a refusal that arrives just after them.
     const both = rows[4].state==='passed' && rows[5].state==='passed';
-    if (both && settled || !source || i>=tries) break;
+    if (both && settled || !source || i>=tries && !both) break;
     settled = both;
     source.watch();
     await wait(FEED_WAIT_MS);
