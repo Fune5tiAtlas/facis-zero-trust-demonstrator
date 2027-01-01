@@ -2,8 +2,8 @@
 
 The UI can preview a [configuration change](scenarios.md#configuration-boundary).
 To request publication, an operator needs a configured server adapter and the
-scenario publication lock. The only write the adapter may initiate is a pull
-request through the approved repository workflow. The external publisher owns
+scenario publication lock. The adapter may write only a proposal, a head
+branch and its pull request, through the approved repository workflow. The external publisher owns
 review enforcement, deployment and [TRAIN publication](tspa-publish-api.md).
 ORCE has no direct write path to the cluster, DNS or TSPA.
 
@@ -141,7 +141,7 @@ be supplied by the approved integration. No live publisher is bundled.
 
 `flows/demonstrator/governed-publisher.cjs` implements the four methods for a
 local demonstrator. It writes only a head branch with one commit and its pull request, on the allow-listed fork
-`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
+`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>` (the prefix is `CONFIG_PREFIX`),
 base a `config/` branch (`config/zt45-local` for the local proof). The head
 branch name makes a retry after a lost acknowledgement find the same PR.
 

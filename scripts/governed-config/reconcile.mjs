@@ -22,13 +22,13 @@ const BASE = process.env.CONFIG_BASE || 'config/zt45-local';
 const PREFIX = process.env.CONFIG_PREFIX || 'config/zt45/';
 // A consumer can fix its own approver list and refuse another; the default takes the env list.
 const APPROVERS = typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
-  process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
+  (process.env.APPROVERS || '').split(',').filter(x => x.trim());
 // Logins whose approval this deployment does not accept (EXCLUDED_REVIEWERS, comma-separated).
 const excluded = (process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean);
 const approved = (pr, reviews, events) => approvedBy(pr, reviews, events, excluded, APPROVERS);
 if (!/^config\/[a-z0-9-]+$/.test(BASE) || !/^config\/[a-z0-9-]+\/$/.test(PREFIX)) throw Error('CFG-PUBLISHER-CONFIG');
 // On a public repository any account can approve a pull request, so the reviewers are always named.
-if (!APPROVERS) throw Error('CFG-PUBLISHER-CONFIG');
+if (!APPROVERS.length) throw Error('CFG-NO-REVIEWERS');
 const gh = githubRequest(process.env.GITHUB_TOKEN);
 const r = (m, p, b) => gh(m, `/repos/${REPO}${p}`, b);
 const all = p => listAll(r, p);

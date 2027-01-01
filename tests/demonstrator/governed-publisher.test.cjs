@@ -400,11 +400,11 @@ test('the local proof refuses an exclusion that names one of its approvers', () 
 test('the reconciler and the command runner refuse to start without named reviewers', () => {
   const {spawnSync} = require('node:child_process'), path = require('node:path');
   const root = path.join(__dirname, '../..'), env = {...process.env, GITHUB_TOKEN:'unused'};
-  delete env.APPROVERS; delete env.CONSUMER;
-  for (const args of [['reconcile.mjs'], ['command.cjs', 'observer', 'config-status', '{}']]) {
-    const run = spawnSync(process.execPath, [path.join(root, 'scripts/governed-config', args[0]), ...args.slice(1)], {env, encoding:'utf8'});
+  for (const k of ['CONSUMER', 'CONFIG_BASE', 'CONFIG_PREFIX']) delete env[k];
+  for (const list of ['', ' , ']) for (const args of [['reconcile.mjs'], ['command.cjs', 'observer', 'config-status', '{}']]) {
+    const run = spawnSync(process.execPath, [path.join(root, 'scripts/governed-config', args[0]), ...args.slice(1)], {env:{...env, APPROVERS:list}, encoding:'utf8'});
     assert.notEqual(run.status, 0);
-    assert.match(run.stderr, /CFG-PUBLISHER-CONFIG/);
+    assert.match(run.stderr, /CFG-NO-REVIEWERS/);
   }
 });
 
@@ -419,23 +419,36 @@ test('the policy consumer changes only a kind cluster, and succeeds only once th
   fs.writeFileSync(at('kubectl'), `#!/bin/sh
 case "$*" in
   *current-context*) cat ${at('context')} ;;
-  *logs*) printf '{"msg":"bundle activated","bundle":"%s","revision":"%s"}\\n' "$(cat ${at('bundle')})" "$(cat ${at('revision')})" ;;
+  *"--context kind-tsa get nodes"*) echo kind://docker/tsa/tsa-control-plane ;;
+  *"get nodes"*) echo cloud://node-1 ;;
+  *"--context kind-tsa "*) ;;
+  *) exit 1 ;;
+esac
+case "$*" in
+  *logs*) printf '{"msg":"bundle activated","bundle":"%s","revision":"%s"}\\n' "$(cat ${at('bundle')})" "$(cat ${at('activated')})" ;;
   *exec*) printf '{"bundle_revision":"%s"}' "$(cat ${at('revision')})" ;;
 esac
 `, {mode:0o755});
   fs.writeFileSync(at('helm'), `#!/bin/sh\necho "$@" >> ${at('helm.log')}\n`, {mode:0o755});
-  const running = (bundle, revision) => { fs.writeFileSync(at('bundle'), bundle); fs.writeFileSync(at('revision'), revision); };
+  const running = (bundle, revision, activated = revision) => { for (const [k, v] of Object.entries({bundle, revision, activated})) fs.writeFileSync(at(k), v); };
   Object.assign(process.env, {PATH:dir + path.delimiter + before.PATH, ACTIVATION_WAIT:'0'});
   delete process.env.ATLS_DIR; delete require.cache[file];
   const kind = require(file), value = {bundle:'registry/b@sha256:' + 'b'.repeat(64), revision:'v2'};
-  fs.writeFileSync(at('context'), 'production');
+  fs.writeFileSync(at('context'), 'kind-in-name-only');
   running(value.bundle, 'v2');
   await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-A-KIND-CLUSTER/);
   assert.equal(fs.existsSync(at('helm.log')), false);
   fs.writeFileSync(at('context'), 'kind-tsa');
   running('registry/b@sha256:' + 'a'.repeat(64), 'v1');   // the sidecar refused v2: v1 still serves
   await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-ACTIVATED/);
-  running(value.bundle, 'v2');
+  fs.writeFileSync(at('context'), 'kind-other');   // a later switch of context moves nothing
+  running(value.bundle, 'v2', 'v1');   // the evaluator and the sidecar name different policies
+  await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-NOT-ACTIVATED/);
+  process.env.ACTIVATION_WAIT = '180s';
+  await assert.rejects(async () => kind.apply('policy-ref', 'guard-b', value), /CFG-PUBLISHER-CONFIG/);
+  process.env.ACTIVATION_WAIT = '30';
+  setTimeout(() => running(value.bundle, 'v2'), 500);   // activated while it waits
   await kind.apply('policy-ref', 'guard-b', value);
+  assert.doesNotMatch(fs.readFileSync(at('helm.log'), 'utf8'), /kind-other/);
   assert.match(fs.readFileSync(at('helm.log'), 'utf8'), /--kube-context kind-tsa/);
 });

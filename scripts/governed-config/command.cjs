@@ -14,8 +14,8 @@ const validate = require('./validator.cjs');
 
 // As the reconciler: the reviewers are always named.
 const approvers = typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
-  process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
-if (!approvers) throw Error('CFG-PUBLISHER-CONFIG');
+  (process.env.APPROVERS || '').split(',').filter(x => x.trim());
+if (!approvers.length) throw Error('CFG-NO-REVIEWERS');
 const actor = process.env.ACTOR || 'zt45';
 const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:`${actor}-operator`}},
   observer:{role:'ztd-observer', claims:{preferred_username:`${actor}-observer`}}};
