@@ -63,12 +63,14 @@ checks = [
     (env("ztd-seed-credential", "SEED_CREDENTIAL_STATUS_URI"), uri, "credential's status URI"),
     (env("ztd-verification-service", "VERIFICATION_SERVICE_STATUS_PREFIXES"), uri.rsplit("/", 1)[0] + "/", "verifier's status prefix"),
     (env("ztd-scenario-hooks", "SCENARIO_HOOKS_STATUS_LIST_URL") + "/lists/" + env("ztd-scenario-hooks", "SCENARIO_HOOKS_STATUS_LIST_NAME") + ".jwt", uri, "runner's list"),
+    (env("ztd-seed-credential", "SEED_CREDENTIAL_CALLER"), "spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks", "rotation's one caller"),
+    (env("ztd-scenario-hooks", "SCENARIO_HOOKS_ROTATION_URL"), "http://seed-credential.ztd-mgmt.svc.cluster.local:8080", "runner's rotation URL"),
 ]
 bad = [f"{what}: {a!r} != {b!r}" for a, b, what in checks if a != b or a is None]
 for b in bad:
     print("FAIL ", b)
 if not bad:
-    print("ok    the four releases share one issuer and one status list")
+    print("ok    the four releases share one issuer, one status list and the rotation endpoint's one caller")
 sys.exit(1 if bad else 0)
 PY
 fi
@@ -85,11 +87,36 @@ else
   echo "ok    demonstrator.headerJWK puts the jwk in the lists and the credential alike"
 fi
 
+# The rotation's caller is the runner's own account, and the endpoint stays in the management plane.
+for case in renamed elsewhere by-hand; do
+  python3 - "$work/on.yaml" "$work/$case.yaml" "$case" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+if sys.argv[3] == "renamed":
+    d["scenarioHooks"]["values"]["serviceAccount"] = {"name": "runner.v2"}
+else:
+    d["seedCredential"]["namespace"] = "elsewhere"
+    if sys.argv[3] == "by-hand":  # no runner in the zone file, the endpoint asked for in the release's values
+        d["scenarioHooks"]["install"] = False
+        d["seedCredential"]["values"]["rotation"] = {"enabled": True, "caller": "spiffe://zone-a.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks"}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+  rc=0
+  ZONE_VALUES="$work/$case.yaml" RENDER_DIR="$work/$case" KUBE_CONTEXT=none "$root/scripts/install-zone/install.sh" render ztd-seed-credential >"$work/$case.log" 2>&1 || rc=$?
+  if [ "$case" = renamed ] && [ "$rc" = 0 ] && grep -q 'SEED_CREDENTIAL_CALLER, value: "spiffe://[^"]*/sa/runner[.]v2"' "$work/renamed/ztd-seed-credential.yaml"; then
+    echo "ok    the rotation admits a renamed runner's account"
+  elif [ "$case" != renamed ] && [ "$rc" != 0 ] && grep -q "seedCredential.namespace must be" "$work/$case.log"; then
+    echo "ok    the rotation endpoint outside the management plane is refused ($case)"
+  else
+    echo "FAIL  the rotation's caller, $case: exit $rc, $(tail -2 "$work/$case.log")"; failures=$((failures + 1))
+  fi
+done
+
 # The credential's role and entitlement: the default pair runs the Job as before (no flag, which zone
 # A's pinned image would refuse), and any other pair goes as the two flags, never as variables, so an
 # image without them fails instead of issuing the default pair.
 seed_args() { # seed_args <dir>: the seed Job's args line
-  grep -E '^ +args: ' "$1/ztd-seed-credential.yaml" | sed -E 's/^ +args: //'
+  grep -E '^ +args: \["issue"' "$1/ztd-seed-credential.yaml" | sed -E 's/^ +args: //'
 }
 if [ "$(seed_args "$work/on")" != '["issue"]' ] || grep -qE 'SEED_CREDENTIAL_(ROLE|ENTITLEMENT)' "$work/on/ztd-seed-credential.yaml"; then
   echo "FAIL  the default pair does not run the seed Job with args [\"issue\"] alone: $(seed_args "$work/on")"; failures=$((failures + 1))
@@ -192,6 +219,8 @@ echo "kubectl $*" >> "$STUB_LOG"
 # delete keeps the body in STUB_LOG.delete and fails with STUB_DELETE_CONFLICT. The URL Secret is read
 # at resourceVersion 5; at the write it is at STUB_URL_LATER, or gone with STUB_URL_GONE; with
 # STUB_URL_VANISHES it goes away just after that check.
+# A service printing its public key prints STUB_KEYS.
+case " $* " in *" /status-list issuer-key "*|*" /verification-service trust-set "*) printf '%s\n' "${STUB_KEYS:-}"; exit 0 ;; esac
 [ -e "$STUB_LOG.appeared" ] && STUB_SECRETS="${STUB_SECRETS:-} $STUB_APPEARS"
 [ -e "$STUB_LOG.vanished" ] && STUB_SECRETS=${STUB_SECRETS//verification-service-database/}
 if [[ " $* " == *" exec "* ]]; then
@@ -246,10 +275,9 @@ case " $* " in *" get manifest "*) exit 1 ;; *" --dry-run=server"*) printf 'MANI
 exit 0
 SH
 chmod +x "$work/bin/kubectl" "$work/bin/helm"
-echo stand-in > "$work/status-token"; echo stand-in > "$work/seed-token"
+echo stand-in > "$work/seed-token"
 provision() { # provision <zone file> <values dir> <phase> <log>
   STUB_LOG="$4.calls" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$1" PROVISION_VALUES_DIR="$2" \
-    STATUS_LIST_TOKEN_FILE="$work/status-token" SEED_TOKEN_FILE="$work/seed-token" \
     "$root/scripts/install-zone/provision-revocation.sh" "$3" > "$4" 2>&1
 }
 values_b="$root/deployment/helm/values/token-path/zone-b"
@@ -259,9 +287,9 @@ zone_a="$root/deployment/helm/ztd/zones/zone-a.yaml"
 if provision "$zone_b" "$values_b" databases "$work/pb-db" && provision "$zone_b" "$values_b" secrets "$work/pb-sec" \
    && grep -q '^PLAN helm   verification-postgres in ztd-mgmt' "$work/pb-db" \
    && grep -q '^PLAN skip   role and database hooks' "$work/pb-db" && grep -q '^PLAN skip   secrets scenario-hooks-bearer' "$work/pb-sec" \
-   && grep -q '^PLAN create secret ztd-mgmt/seed-credential-openbao' "$work/pb-sec" \
+   && [ "$(grep -c '^PLAN skip   secret ztd-mgmt/.*-openbao (.* logs in with Kubernetes auth)' "$work/pb-sec")" = 3 ] \
    && ! grep -q 'ztd-data' "$work/pb-db.calls" "$work/pb-sec.calls"; then
-  echo "ok    zone B's provisioning plan leaves the runner's objects and ztd-data alone"
+  echo "ok    zone B's provisioning plan leaves the runner's objects and ztd-data alone, and asks for no OpenBao token"
 else
   echo "FAIL  zone B's provisioning plan: $(cat "$work/pb-db" "$work/pb-sec" | tail -4 | tr '\n' ' ')"; failures=$((failures + 1))
 fi
@@ -270,16 +298,44 @@ if ! provision "$zone_b" "$values_b" trust-outcome "$work/pb-out" && grep -q 'de
 else
   echo "FAIL  zone B's trust-outcome was not refused: $(tail -2 "$work/pb-out")"; failures=$((failures + 1))
 fi
-# The two token variables unset, not empty: the script runs with set -u.
-if env -u STATUS_LIST_TOKEN_FILE -u SEED_TOKEN_FILE STUB_SECRETS="status-list-openbao seed-credential-openbao" \
-     STUB_LOG="$work/pb-keep.calls" PATH="$work/bin:$PATH" PROVISION_ZONE_FILE="$zone_b" PROVISION_VALUES_DIR="$values_b" \
-     "$root/scripts/install-zone/provision-revocation.sh" secrets > "$work/pb-keep" 2>&1 \
-   && grep -q '^PLAN keep   secret ztd-mgmt/status-list-openbao (exists)' "$work/pb-keep" \
-   && grep -q '^PLAN keep   secret ztd-mgmt/seed-credential-openbao (exists)' "$work/pb-keep"; then
-  echo "ok    zone B's secrets phase keeps the two token Secrets the recovery tool wrote, with their file variables unset"
+# A zone whose seed Job logs in with a token: its Secret is created from the file, kept when it exists
+# (the file's variable unset then), and the run stops when it is missing and no file is named.
+python3 - "$zone_b" "$work/zone-token.yaml" <<'PY'
+import sys, yaml
+d = yaml.safe_load(open(sys.argv[1]))
+d["seedCredential"]["values"]["openbao"] = {"existingSecret": "seed-credential-openbao"}
+yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
+PY
+if SEED_TOKEN_FILE="$work/seed-token" provision "$work/zone-token.yaml" "$values_b" secrets "$work/pb-tok" \
+   && grep -q '^PLAN create secret ztd-mgmt/seed-credential-openbao' "$work/pb-tok" \
+   && STUB_SECRETS="seed-credential-openbao" provision "$work/zone-token.yaml" "$values_b" secrets "$work/pb-keep" \
+   && grep -q '^PLAN keep   secret ztd-mgmt/seed-credential-openbao (exists)' "$work/pb-keep" \
+   && ! provision "$work/zone-token.yaml" "$values_b" secrets "$work/pb-none" && grep -q 'SEED_TOKEN_FILE must name' "$work/pb-none"; then
+  echo "ok    a token login's Secret is created from its file, kept when it exists, and refused without either"
 else
-  echo "FAIL  zone B's secrets phase with both Secrets present: $(tail -2 "$work/pb-keep" | tr '\n' ' ')"; failures=$((failures + 1))
+  echo "FAIL  a token login's Secret: $(tail -2 "$work/pb-tok" "$work/pb-keep" "$work/pb-none" | tr '\n' ' ')"; failures=$((failures + 1))
 fi
+# The verifier's trust takes the issuer's key from the running status list, and only a public key of that issuer.
+c=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+jwk='"kty":"EC","crv":"P-256","x":"'$c'","y":"'$c'","kid":"demonstrator-issuer-v1"'
+iss=https://issuer.zone-b.trust.facis.cloud
+if STUB_KEYS="{\"$iss\":{\"keys\":[{$jwk}]}}" provision "$zone_b" "$values_b" trust-issuer "$work/pb-trust" \
+   && grep -q '^PLAN apply  configmap ztd-mgmt/verification-service-trust' "$work/pb-trust"; then
+  echo "ok    trust-issuer writes the key the status list prints"
+else
+  echo "FAIL  trust-issuer: $(tail -2 "$work/pb-trust" | tr '\n' ' ')"; failures=$((failures + 1))
+fi
+n=0
+for keys in "" "{\"https://another.invalid\":{\"keys\":[{$jwk}]}}" "{\"$iss\":{\"keys\":[]}}" "{\"$iss\":{\"keys\":[{$jwk,\"d\":\"d\"}]}}" \
+  "{\"d\":\"private\"}{\"$iss\":{\"keys\":[{$jwk}]}}" "{\"$iss\":{\"keys\":[{${jwk/issuer-v1/issuer-v2}}]}}" \
+  "{\"$iss\":{\"keys\":[{${jwk/P-256/P-384}}]}}" "{\"$iss\":{\"keys\":[{${jwk/$c/x}}]}}"; do
+  n=$((n + 1))
+  if ! STUB_KEYS=$keys provision "$zone_b" "$values_b" trust-issuer "$work/pb-trust-$n" && ! grep -q 'configmap' "$work/pb-trust-$n"; then
+    echo "ok    trust-issuer refuses an answer that is not one public key of the issuer ($n)"
+  else
+    echo "FAIL  trust-issuer took: $keys"; failures=$((failures + 1))
+  fi
+done
 # The seeded credential's Secret holding a generated holder key: every phase stops before it writes.
 if ! STUB_SECRETS="seeded-credential" STUB_SECRET_KEYS="credential.sdjwt holder-key.pem" provision "$zone_b" "$values_b" databases "$work/pb-seed" \
    && grep -q 'ztd-m3-b/seeded-credential holds holder-key.pem' "$work/pb-seed" && ! grep -qE '^PLAN (create|helm|apply)' "$work/pb-seed"; then

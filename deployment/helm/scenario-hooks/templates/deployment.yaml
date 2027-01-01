@@ -69,6 +69,9 @@ spec:
             - {name: SCENARIO_HOOKS_ISSUER, value: {{ $r.issuer | quote }}}
             - {name: SCENARIO_HOOKS_VERIFICATION_URL, value: {{ $r.verificationURL | quote }}}
             - {name: SCENARIO_HOOKS_TOKEN_STORE_URL, value: {{ $r.tokenStoreURL | quote }}}
+            {{- with $r.rotationURL }}
+            - {name: SCENARIO_HOOKS_ROTATION_URL, value: {{ . | quote }}}
+            {{- end }}
             - {name: SCENARIO_HOOKS_PROBE_AUDIENCE, value: {{ $r.probeAudience | quote }}}
             - {name: SCENARIO_HOOKS_ISSUER_KEYS_FILE, value: {{ printf "/var/run/scenario-hooks/trust/%s" $r.issuerKeysKey | quote }}}
             - {name: SCENARIO_HOOKS_OUTCOME_KEYS_FILE, value: {{ printf "/var/run/scenario-hooks/trust/%s" $r.outcomeKeysKey | quote }}}

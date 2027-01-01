@@ -357,6 +357,7 @@ for db in connector tokenstore hooks; do pg_data "CREATE DATABASE $db" >/dev/nul
 kubectl -n "$mgmt" exec deploy/verification-postgres -c postgres -- psql -U postgres -Atc "CREATE DATABASE verification" >/dev/null
 bao secrets enable transit </dev/null >/dev/null
 bao write -f transit/keys/connector type=ecdsa-p256 </dev/null >/dev/null
+bao write -f transit/keys/demonstrator-issuer type=ecdsa-p256 </dev/null >/dev/null   # as the zone's signingKeys do
 pass "PostgreSQL in $data and in $mgmt, OpenBao (dev) in $mgmt with transit"
 
 step "The four releases' values, as the zone installer renders them for a kind copy of zone A"
@@ -369,9 +370,10 @@ for b in ("statusList", "verificationService", "seedCredential", "scenarioHooks"
     d[b]["install"] = True
     d[b]["values"]["image"]["digest"] = "sha256:" + "0" * 64
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = [sys.argv[5]]
-# The kind OpenBao is a dev server without Kubernetes auth: the verifier takes a scoped token
-# (deployment/zone-a/openbao-verification-service.hcl) in place of zone A's role.
-d["verificationService"]["values"]["openbao"] = {"existingSecret": "verification-service-openbao"}
+# The kind OpenBao is a dev server without Kubernetes auth: the three services take scoped tokens of
+# zone A's policies (deployment/zone-a/openbao-*.hcl) in place of its roles.
+for b, name in (("statusList", "status-list"), ("verificationService", "verification-service"), ("seedCredential", "seed-credential")):
+    d[b]["values"]["openbao"] = {"existingSecret": name + "-openbao"}
 yaml.safe_dump(d, open(sys.argv[2], "w"), sort_keys=False)
 PY
 if ZONE_VALUES="$work/zone.yaml" RENDER_DIR="$work/render" KUBE_CONTEXT=none scripts/install-zone/install.sh render \
@@ -384,7 +386,7 @@ cp "$work/zone.yaml" "$out/zone-kind.yaml"
 img() { printf -- '--set image.repository=%s/%s --set image.digest=%s' "$reg" "$1" "${digest[$1]}"; }
 id() { printf 'spiffe://%s/ns/%s/sa/%s' "$td" "$1" "$2"; }
 
-step "The status list (its init Job creates the demonstrator issuer's key and the list)"
+step "The status list (its init Job creates the list)"
 status_list_token=$(scoped_token status-list) && [ -n "$status_list_token" ] || { fail "OpenBao policy or token for status-list could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic status-list-openbao --from-literal=openbao-token="$status_list_token" >/dev/null
 # shellcheck disable=SC2046 # img splits into flags
@@ -560,17 +562,18 @@ if [ "$(one_off keys-ensure store-database-url keys ensure)" = Succeeded ]; then
 step "The seeded credential, issued through transit into the store's holder Secret"
 seed_token=$(scoped_token seed-credential) && [ -n "$seed_token" ] || { fail "OpenBao policy or token for seed-credential could not be issued"; exit 1; }
 kubectl -n "$mgmt" create secret generic seed-credential-openbao --from-literal=openbao-token="$seed_token" >/dev/null
-# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl): as on zone A for the
-# status list and the seed; zone A's verifier logs in with its role instead (openbaoKubernetesAuth).
+# The three tokens hold their own paths only (deployment/zone-a/openbao-*.hcl), the policies of zone A's
+# three roles (openbaoKubernetesAuth).
 least=ok
 while read -r who tok path want; do
   got=$(caps "$tok" "$path") || { least=no; fail "least privilege: the capability query for $who on $path failed"; continue; }
   [ "$got" = "$want" ] || { least=no; fail "least privilege: $who on $path is $got, want $want"; }
 done <<EOF
-status-list $status_list_token transit/keys/demonstrator-issuer read,update
+status-list $status_list_token transit/keys/demonstrator-issuer read
 status-list $status_list_token transit/keys/demonstrator-issuer/rotate deny
 status-list $status_list_token transit/sign/verification-service-outcome deny
 status-list $status_list_token secret/data/status-list/participant create,read,update
+status-list $status_list_token secret/data/status-list/other deny
 verifier $verifier_token transit/sign/verification-service-outcome update
 verifier $verifier_token transit/sign/demonstrator-issuer deny
 verifier $verifier_token secret/data/status-list/participant deny
@@ -707,7 +710,7 @@ hook() {
     '{requestId: $id, scenarioId: "kind-proof", generation: $g, operator: {preferredUsername: "kind-operator", subject: "kind-operator-sub"}}
      + (if $v == "" then {} else {value: ($v | fromjson)} end)')
   local code
-  code=$(curl -sS -m 200 --cacert "$work/tls.crt" -o "$work/answer.json" -w '%{http_code}' -X POST \
+  code=$(curl -sS -m 290 --cacert "$work/tls.crt" -o "$work/answer.json" -w '%{http_code}' -X POST \
     ${bear:+-H "Authorization: Bearer $bear"} -H 'Content-Type: application/json' --data "$body" "https://localhost:18443/steps/$1" 2>/dev/null || echo 000)
   printf '%s %s gen=%s value=%s -> %s %s\n' "$1" "$2" "$3" "${4-}" "$code" "$(tr -d '\n' < "$work/answer.json" 2>/dev/null)" >> "$out/calls.txt"
   echo "$code"
@@ -741,7 +744,7 @@ waited=$(( $(date +%s) - start ))
 if [ "$waited" -ge 60 ]; then pass "the wait was real: ${waited}s"; else fail "the wait took ${waited}s, under 60"; fi
 expect "retire-fixture-token" 200 true retire-fixture-token r5 1 '"participant-reader"'
 expect "verify-revocation" 200 '"revoked"' verify-revocation r6 1
-expect "acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route r7 1
+expect "acquire-route refused" 200 '{"cause":"CRED-REVOKED","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The credential is revoked in the status list.","outcome":"refused"}' acquire-route r7 1
 if unchanged "$before"; then pass "no request reached the protected resource during the revoke ($before records before and after)"; else fail "the resource saw requests during the revoke, or its log could not be read ($before -> $(resource_requests))"; fi
 
 step "2 Reset"
@@ -754,6 +757,29 @@ if [ "$code" = 200 ] && [ "$(jq -r '.value.state + " " + (.value.history | lengt
 expect "observe-bootstrap" 200 '"ready"' observe-bootstrap s6 2
 code=$(hook acquire-route s7 2)
 if [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ]; then pass "acquire-route activated after the reset"; else fail "acquire-route after reset: $code $(head -c 300 "$work/answer.json")"; fi
+# The rotation: the runner asks the seed release's endpoint, and answers once its own mounted copy is the
+# new credential (the kubelet's next sync, up to a minute or more).
+credential_sha() { kubectl -n "$data" get secret ztd-token-store-credentials -o jsonpath='{.data.credential\.sdjwt}' | base64 -d | openssl dgst -sha256 -r | cut -c1-64; }
+old=$(credential_sha)
+code=$(hook rotate-credential s8 2)
+new=$(credential_sha)
+if [ "$code" = 200 ] && jq -e '.value | keys == ["issuedAt", "rotated"] and .rotated == true and (.issuedAt | fromdate) > (now - 600)' "$work/answer.json" >/dev/null && [ -n "$old" ] && [ "$old" != "$new" ]; then
+  pass "rotate-credential: a new credential in the holder Secret, and the runner says that its own mount has it: $(value)"
+else
+  fail "rotate-credential: $code $(head -c 300 "$work/answer.json"), the Secret changed: $([ "$old" != "$new" ] && echo yes || echo no)"
+fi
+# The log is read and checked in private; only a receipt that passed is kept.
+if kubectl -n "$mgmt" logs deploy/seed-credential -c rotation > "$work/rotation.log" 2>/dev/null \
+    && jq -cR 'fromjson? | select(.msg == "credential rotated" and .request_id == "s8") | {time, request_id, caller, credential_digest}' "$work/rotation.log" > "$work/receipt.json" \
+    && [ "$(jq -r .credential_digest "$work/receipt.json")" = "sha256:$new" ] && ! grep -qE 'eyJ|PRIVATE KEY|"d":' "$work/rotation.log"; then
+  cp "$work/receipt.json" "$out/rotation.json"
+  pass "the endpoint's record names the request s8 and the new credential's digest, and its log holds no credential"
+else
+  fail "the endpoint's log could not be read, has no receipt of s8 with the new digest, or holds key or credential text"
+fi
+expect "retire before the acquisition with the rotated credential" 200 true retire-fixture-token s9 2 '"participant-reader"'
+code=$(hook acquire-route s10 2)
+if [ "$code" = 200 ] && [ "$(jq -r .value.outcome "$work/answer.json")" = activated ]; then pass "acquire-route activated after the rotation"; else fail "acquire-route after the rotation: $code $(head -c 300 "$work/answer.json")"; fi
 # The positive control of the resource's request counter the refusals rely on: an admitted caller's
 # request without a token is refused by the resource (401) and recorded. A protected request through the
 # Participant needs the guard's token substitution, which this composition does not install; the journey
@@ -771,6 +797,23 @@ fi
 step "3 Refusals"
 code=$(hook read-status x1 3 "" "") ; [ "$code" = 401 ] && pass "no bearer: 401" || fail "no bearer: $code"
 code=$(hook read-status x2 3 "" "wrong-$(hex 24)") ; [ "$code" = 401 ] && pass "wrong bearer: 401" || fail "wrong bearer: $code"
+for s in rotate-credential read-report; do
+  code=$(hook "$s" "x-$s" 3 "" "") ; [ "$code" = 401 ] && pass "$s without the bearer: 401" || fail "$s without the bearer: $code"
+done
+# The rotation endpoint, past the runner: a pod without the runner's labels is stopped by the network
+# policy, one with them under another account by the mesh, and neither changes the credential.
+rotate_url="http://seed-credential.$mgmt.svc.cluster.local:8080/rotate"
+pod_spec impostor impostor scenario-hooks | kubectl -n "$data" apply -f - >/dev/null
+kubectl -n "$data" wait --for=condition=Ready pod/impostor --timeout=120s >/dev/null
+old=$(credential_sha)
+# No answer at all, and curl's own error says so: a 403 would be the mesh's, after the policy let it through.
+code=$(kubectl -n "$data" exec intruder -c curl -- curl -sS -m 5 -o /dev/null -w '%{http_code}' -X POST "$rotate_url" 2> "$out/rotate-intruder.err") || true
+if [ "$code" = 000 ] && grep -qE '^curl: \((7|28|52|56)\)' "$out/rotate-intruder.err"; then pass "POST /rotate from a pod without the runner's labels: no answer ($(head -1 "$out/rotate-intruder.err"))"; else fail "POST /rotate from a pod without the runner's labels: ${code:-curl did not run} $(head -c 200 "$out/rotate-intruder.err")"; fi
+# After it, so this answer shows that the endpoint was not down.
+code=$(ccurl "$data" impostor "$out/rotate-impostor.http" -X POST "$rotate_url")
+if [ "$code" = 403 ] && grep -q 'RBAC: access denied' "$out/rotate-impostor.http"; then pass "POST /rotate from a pod with the runner's labels under another identity: 403 from the mesh"; else fail "POST /rotate from another identity: ${code:-no answer} $(head -c 200 "$out/rotate-impostor.http")"; fi
+if [ -n "$old" ] && [ "$(credential_sha)" = "$old" ]; then pass "the refused rotations left the credential as it was"; else fail "a refused rotation changed the credential"; fi
+kubectl -n "$data" delete pod impostor --wait --timeout=60s >/dev/null   # gone before the runner's pod is looked up by the same label
 if openssl s_client -connect 127.0.0.1:18443 -tls1_2 -servername localhost </dev/null > "$out/tls12.txt" 2>&1; then
   fail "a TLS 1.2 handshake succeeded"
 elif grep -q -i 'protocol version' "$out/tls12.txt"; then
@@ -836,7 +879,7 @@ fi
 sleep 65
 before=$(resource_requests)
 expect "status list gone: acquisition refused, status unavailable" 200 \
-  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route z1 4
+  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The status list could not be read, so the credential is refused.","outcome":"refused"}' acquire-route z1 4
 if unchanged "$before"; then pass "status list gone: the resource was not reached"; else fail "status list gone: resource records $before -> $(resource_requests)"; fi
 kubectl -n "$mgmt" scale deploy/status-list --replicas=1 >/dev/null
 kubectl -n "$mgmt" rollout status deploy/status-list --timeout=180s >/dev/null 2>&1 || fail "the status list did not come back"
@@ -859,7 +902,7 @@ expect "retire before the invalid-list acquisition" 200 true retire-fixture-toke
 sleep 65
 before=$(resource_requests)
 expect "invalid list: acquisition refused, status unavailable" 200 \
-  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","outcome":"refused"}' acquire-route z4 4
+  '{"cause":"CRED-STATUS-UNAVAILABLE","code":"CRED-OUTCOME-NOT-VERIFIED","message":"The status list could not be read, so the credential is refused.","outcome":"refused"}' acquire-route z4 4
 if unchanged "$before"; then pass "invalid list: the resource was not reached"; else fail "invalid list: resource records $before -> $(resource_requests)"; fi
 if helm upgrade ztd-status-list deployment/helm/status-list -n "$mgmt" --reuse-values --set openbao.keyVersion=1 \
   --wait --wait-for-jobs --timeout 6m > "$work/upgrade-v1.txt" 2>&1; then

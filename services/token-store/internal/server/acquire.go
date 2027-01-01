@@ -61,6 +61,9 @@ func (s *Server) handleAcquire(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), acquireOpTimeout)
 	defer cancel()
+	if f, ok := fieldsFrom(ctx); ok {
+		route.RequestID = f.correlationID // so the Connector's records of this acquisition name the request
+	}
 	tok, err := s.acquirer.Acquire(ctx, route)
 	attrs := []any{"route", route.Name, "caller", c.SPIFFEID, "actor", req.Actor, "scenario_id", req.ScenarioID, "request_id", req.RequestID}
 	if err == nil {

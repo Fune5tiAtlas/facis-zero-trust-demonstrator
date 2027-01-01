@@ -316,7 +316,7 @@ The live revocation hooks place one verification service on zone A
   `verification-service`, audience `openbao`, ttl 1h), whose policy reads and signs with
   `verification-service-outcome` and nothing else; the key is among the zone file's `signingKeys`. No
   OpenBao token Secret. Zone A's store records the hash of its Kubernetes auth block, so the upgrade of
-  `ztd-openbao` that adds this role stops the bootstrap until an administrator has applied it.
+  `ztd-openbao` that adds this role (and the status list's and the seed Job's, added since) stops the bootstrap until an administrator has applied it.
 - **Database selector.** `{app.kubernetes.io/name: ztd-postgres, app.kubernetes.io/instance:
   verification-postgres}`: the `ztd-postgres` release `verification-postgres` in `ztd-mgmt`. The chart
   reads it for the egress lane, rendered with `networkPolicy.enabled`.

@@ -51,9 +51,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- if and (gt $given 0) (lt $given (len $req)) -}}
 {{- fail (printf "revocation is all or none: set %s" (join ", " $req)) -}}
 {{- end -}}
+{{- if and $r.rotationURL (eq $given 0) -}}{{ fail "revocation.rotationURL needs the revocation values: the runner waits for the credential they name" }}{{- end -}}
 {{- if gt $given 0 -}}
-{{- range $k := list "statusListURL" "verificationURL" "tokenStoreURL" -}}
-{{- if not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (index $r $k | toString)) -}}
+{{- range $k := list "statusListURL" "verificationURL" "tokenStoreURL" "rotationURL" -}}
+{{- if and (or (ne $k "rotationURL") $r.rotationURL) (not (regexMatch "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?/?$" (index $r $k | toString))) -}}
 {{- fail (printf "revocation.%s must be http(s)://host[:port] of the zone's service" $k) -}}
 {{- end -}}
 {{- end -}}

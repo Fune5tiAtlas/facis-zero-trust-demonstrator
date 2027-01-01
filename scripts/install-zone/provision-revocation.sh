@@ -15,24 +15,21 @@
 #   databases      verification-postgres in ztd-mgmt (its init Secret, the release) and the verifier's
 #                  database URL; with the runner, the role and database hooks in ztd-data's ztd-postgres,
 #                  the runner's database URL, and that release upgraded with the runner as a caller
-#   secrets        the OpenBao token Secrets of status-list and seed-credential (and the verifier's, while
-#                  it logs in with a token); with the runner, its bearer and its TLS Secret
+#   secrets        the OpenBao token Secrets of status-list, seed-credential and the verifier, each only while
+#                  its zone block logs in with a token; with the runner, its bearer and its TLS Secret
 #     -> install statusList
-#   trust-issuer   verification-service-trust: the demonstrator issuer's key from transit and the FIXTURE
-#                  pinned trust list
+#   trust-issuer   verification-service-trust: the demonstrator issuer's key, as the status list prints it, and
+#                  the FIXTURE pinned trust list
 #     -> install verificationService
-#   trust-outcome  scenario-hooks-trust: the issuer's key and the verifier's outcome key from transit;
-#                  refused without the runner
+#   trust-outcome  scenario-hooks-trust: the issuer's key and the verifier's outcome key, as the
+#                  status list and the verifier print them; refused without the runner
 #     -> install seedCredential, scenarioHooks
 #
 # Inputs (files, never values on the command line):
 #   KUBE_CONTEXT              the zone's context (default: the current one)
-#   STATUS_LIST_TOKEN_FILE    secrets, while status-list-openbao is missing: token of policy ztd-status-list
-#                             (deployment/zone-a/openbao-status-list.hcl)
-#   SEED_TOKEN_FILE           secrets, while seed-credential-openbao is missing: token of policy ztd-seed-credential
-#   VERIFIER_TOKEN_FILE       secrets, optional: only while verificationService.values.openbao.auth is token
+#   STATUS_LIST_TOKEN_FILE, SEED_TOKEN_FILE, VERIFIER_TOKEN_FILE   secrets, each only while that block's
+#                             openbao.auth is token and its Secret is missing (both zones: Kubernetes auth)
 #   HOOKS_TLS_CERT, HOOKS_TLS_KEY   secrets, only while scenario-hooks-tls is missing: the runner's public certificate
-#   BAO_TOKEN_FILE            trust-*: a token that may read transit/keys/<key> (public keys only)
 #   PROVISION_ROTATE_VERIFIER_DATABASE=yes   databases, only when a password of the verifier's database
 #                             was lost with its Secret while the claim ztd-postgres holds the database:
 #                             new passwords set in the running database, each checked by a login and
@@ -118,25 +115,25 @@ release() {
 }
 # psql in ztd-data's PostgreSQL, the SQL on stdin (a password never reaches a command line).
 psql_data() { k -n "$data" exec -i deploy/ztd-postgres -c postgres -- psql -U postgres -v ON_ERROR_STOP=1 -Atq; }
-# jwks ISSUER KEY VERSION: {"<issuer>": {"keys": [EC P-256 JWK, kid KEY-vN]}} of one version of a transit
-# key, read from OpenBao; VERSION latest is the key's latest version, the one the verifier signs with.
-jwks() {
-  # shellcheck disable=SC2016 # expanded by the pod's shell
-  k -n "$mgmt" exec -i ztd-openbao-0 -c openbao -- sh -c 'read -r BAO_TOKEN; export BAO_TOKEN; bao read -format=json "transit/keys/$1"' sh "$2" \
-    < "$BAO_TOKEN_FILE" > "$work/$2.json"
-  local v=$3
-  [ "$v" = latest ] && v=$(jq -r '.data.latest_version' "$work/$2.json")
-  jq -r --arg v "$v" '.data.keys[$v].public_key // empty' "$work/$2.json" > "$work/$2.pem"
-  openssl pkey -pubin -in "$work/$2.pem" -outform DER 2>/dev/null | tail -c 64 > "$work/point"
-  [ "$(wc -c < "$work/point")" -eq 64 ] || die "transit key $2 has no P-256 public key at version $v (not created yet?)"
-  b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
-  jq -n --arg iss "$1" --arg kid "$2-v$v" --arg x "$(head -c 32 "$work/point" | b64)" --arg y "$(tail -c 32 "$work/point" | b64)" \
-    '{($iss): {keys: [{kty: "EC", crv: "P-256", x: $x, y: $y, kid: $kid}]}}'
+# keys FILE ISSUER KID COMMAND...: {"<issuer>": {"keys": [JWK]}}, a P-256 public key as the running service
+# that signs with it prints it, its kid matching the pattern KID; no OpenBao token is read here. The file
+# holds the public members alone, whatever else was printed.
+keys() {
+  local file=$1 iss=$2 kid=$3; shift 3
+  k -n "$mgmt" exec "$@" > "$file.printed" || die "$1 did not print its key (installed and ready?)"
+  jq -es --arg iss "$iss" --arg kid "^$kid\$" '
+    if length == 1 and (.[0] | keys == [$iss]) and (.[0][$iss].keys | length == 1 and (.[0]
+      | .kty == "EC" and .crv == "P-256" and (has("d") | not)
+      and ([.x, .y] | all(type == "string" and test("^[A-Za-z0-9_-]{43}$"))) and (.kid | type == "string" and test($kid))))
+    then {($iss): {keys: [.[0][$iss].keys[0] | {kty, crv, x, y, kid}]}} else error("no") end' "$file.printed" > "$file" 2>/dev/null \
+    || die "$1 did not print one P-256 public key of $iss with the kid $kid"
 }
+# the defaults are the installer's
+issuer_kid() { python3 -c 'import sys,yaml; d=yaml.safe_load(open(sys.argv[1]))["demonstrator"]
+print("%s-v%s" % (d.get("signingKey", "demonstrator-issuer"), d.get("keyVersion", 1)))' "$zone"; }
+issuer_keys() { keys "$work/issuer-keys.json" "$issuer" "$(issuer_kid)" deploy/status-list -c server -- /status-list issuer-key; }
 
 issuer=$(zval demonstrator.issuer)
-key=$(zval demonstrator.signingKey)
-keyver=$(zval demonstrator.keyVersion)   # the version the seeded credential is signed with
 # The zone declares the runner (its block, whether install is on yet or not): its objects are
 # provisioned too, ahead of its install. A zone file without the block has no runner; a read that fails
 # stops the run.
@@ -282,18 +279,18 @@ databases)
 secrets)
   # A token file only for a Secret this run creates: an existing Secret is kept, and its variable not
   # read (it may be unset).
-  token_secret() { # token_secret NAME VARIABLE
+  token_secret() { # token_secret BLOCK NAME VARIABLE
+    if [ "$(zval "$1.values.openbao.auth.method" 2>/dev/null || echo token)" = kubernetes ]; then
+      say "skip   secret $mgmt/$2 ($1 logs in with Kubernetes auth)"; return 0
+    fi
+    shift
     if exists "$mgmt" "$1"; then say "keep   secret $mgmt/$1 (exists)"; return 0; fi
     need_file "$2"
     secret "$mgmt" "$1" --from-file=openbao-token="${!2}"
   }
-  token_secret status-list-openbao STATUS_LIST_TOKEN_FILE
-  token_secret seed-credential-openbao SEED_TOKEN_FILE
-  if [ "$(zval verificationService.values.openbao.auth.method 2>/dev/null || echo token)" = kubernetes ]; then
-    say "skip   secret $mgmt/verification-service-openbao (the verifier logs in with Kubernetes auth)"
-  else
-    token_secret verification-service-openbao VERIFIER_TOKEN_FILE
-  fi
+  token_secret statusList status-list-openbao STATUS_LIST_TOKEN_FILE
+  token_secret seedCredential seed-credential-openbao SEED_TOKEN_FILE
+  token_secret verificationService verification-service-openbao VERIFIER_TOKEN_FILE
   if [ "$hooks" = no ]; then say "skip   secrets scenario-hooks-bearer, scenario-hooks-tls in $data (the zone file declares no scenario-hook runner)"; exit 0; fi
   hex 32 > "$work/bearer"
   secret "$data" scenario-hooks-bearer --from-file=token="$work/bearer"
@@ -306,8 +303,7 @@ secrets)
   echo "The runner's bearer is in $data/scenario-hooks-bearer; it is not printed. ORCE runs on another cluster: copy the value to ORCE's own Secret through a private channel."
   ;;
 trust-issuer)
-  need_file BAO_TOKEN_FILE
-  jwks "$issuer" "$key" "$keyver" > "$work/issuer-keys.json"
+  issuer_keys
   # FIXTURE: a pinned trust list naming the demonstrator issuer, never a zone's trust source of record.
   jq -n --arg iss "$issuer" '{TrustServiceStatusList: {FrameworkInformation: {FrameworkName: {Name: "FIXTURE pinned trust list"}},
     TrustServiceProviderList: {TrustServiceProvider: [{TSPServices: {TSPService: [{ServiceTypeIdentifier: $iss, ServiceCurrentStatus: "active"}]}}]}}}' \
@@ -316,11 +312,11 @@ trust-issuer)
   ;;
 trust-outcome)
   [ "$hooks" = yes ] || die "trust-outcome writes the scenario-hook runner's trust, and $zone declares no runner"
-  need_file BAO_TOKEN_FILE
-  outkey=$(zval verificationService.values.openbao.signingKey 2>/dev/null || echo verification-service-outcome)
-  jwks "$issuer" "$key" "$keyver" > "$work/issuer-keys.json"
-  # the verifier signs with its key's latest version, taken at its start: rerun after a rotation
-  jwks "$(zval verificationService.values.issuer)" "$outkey" latest > "$work/outcome-keys.json"
+  issuer_keys
+  # the verifier signs with its key's latest version, taken at its start, and this prints the latest.
+  # Not a rotation: that needs the new key trusted beside the old one before the verifier restarts
+  # (docs/verification-service.md)
+  keys "$work/outcome-keys.json" "$(zval verificationService.values.issuer)" '.+-v[0-9]+' deploy/verification-service -c server -- /verification-service trust-set
   configmap "$data" scenario-hooks-trust --from-file=issuer-keys.json="$work/issuer-keys.json" --from-file=outcome-keys.json="$work/outcome-keys.json"
   ;;
 *) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 2 ;;

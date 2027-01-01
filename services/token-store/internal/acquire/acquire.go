@@ -92,6 +92,7 @@ type Route struct {
 	ClientID         string
 	ClientSecretFile string // read per acquisition, never logged
 	Outcomes         OutcomeSource
+	RequestID        string // X-Request-Id of the calls to the Connector when a request asked for this acquisition; else empty
 }
 
 // Token is an activated upstream token: the committed active row, never the value.
@@ -222,7 +223,7 @@ func (at *attempt) run(ctx context.Context) (Token, error) {
 		a.log().WarnContext(ctx, "store key unavailable", "route", r.Name, "key", a.KeyName, "reason", reason)
 		return Token{}, fail(CodeStore, "store key unavailable ("+reason+")")
 	}
-	b := &connectorclient.Client{BaseURL: base, ClientID: r.ClientID, ClientSecret: secret, HTTP: a.HTTPClient, Now: a.now}
+	b := &connectorclient.Client{BaseURL: base, ClientID: r.ClientID, ClientSecret: secret, HTTP: a.HTTPClient, Now: a.now, RequestID: r.RequestID}
 	if at.generation, err = routeGeneration(ctx, a.DB, r); err != nil {
 		return Token{}, fail(CodeStore, "route generation unreadable")
 	}

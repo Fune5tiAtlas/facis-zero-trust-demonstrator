@@ -991,11 +991,13 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["name", "namespace", "serviceAccount", "audience", "ttl", "policy"],
+            "required": ["name", "namespace", "audience", "ttl", "policy"],
+            "oneOf": [{ "required": ["serviceAccount"] }, { "required": ["serviceAccounts"] }],
             "properties": {
               "name": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
               "namespace": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
               "serviceAccount": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 },
+              "serviceAccounts": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "type": "string", "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$", "maxLength": 63 } },
               "audience": { "type": "string", "pattern": "^[A-Za-z0-9._:/-]+$" },
               "ttl": { "type": "string", "pattern": "^[1-9][0-9]*[smh]$" },
               "policy": { "type": "string", "minLength": 1 }

@@ -27,6 +27,7 @@ const maxWaitSeconds = 600
 type stepError struct {
 	status       int
 	code, detail string
+	reason       string // the backend's own reason code, when it refused with one
 }
 
 func (e *stepError) Error() string { return e.code + ": " + e.detail }
@@ -43,6 +44,7 @@ type steps struct {
 	bootstrapTimeout, poll      time.Duration
 	sleep                       func(context.Context, time.Duration) error
 	revocation                  *revocation // nil until the zone's revocation backends are configured
+	rotationURL                 string      // the credential rotation in the management plane; empty: none
 }
 
 // notYet are the steps whose backends (status list, token-store retirement and acquisition, the
@@ -56,13 +58,15 @@ var notYet = map[string]bool{
 // known lists every step name this runner answers; anything else is 404.
 func known(name string) bool {
 	switch name {
-	case "cache-expiry", "fixture-cache-expiry", "reset-resource", "reset-participant", "observe-bootstrap":
+	case "cache-expiry", "fixture-cache-expiry", "reset-resource", "reset-participant", "observe-bootstrap",
+		"read-report", "rotate-credential":
 		return true
 	}
 	return notYet[name]
 }
 
 func (s steps) run(ctx context.Context, name string, value json.RawMessage, c call) (any, *stepError) {
+	ctx = context.WithValue(ctx, requestIDKey{}, c.requestID)
 	if notYet[name] {
 		if s.revocation == nil {
 			return nil, fail(http.StatusServiceUnavailable, codeUnavailable, "%s has no backend on this zone yet", name)
@@ -89,6 +93,10 @@ func (s steps) run(ctx context.Context, name string, value json.RawMessage, c ca
 		return s.resetParticipant(ctx)
 	case "observe-bootstrap":
 		return s.observeBootstrap(ctx)
+	case "read-report":
+		return s.readReport(ctx, c)
+	case "rotate-credential":
+		return s.rotateCredential(ctx)
 	}
 	return nil, fail(http.StatusNotFound, codeUnsupported, "unknown step %q", name)
 }
@@ -207,14 +215,18 @@ func (s steps) call(ctx context.Context, method, url string, out any) *stepError
 		return fail(http.StatusBadGateway, codeUnreachable, "%s %s: reading the answer failed", method, url)
 	}
 	if resp.StatusCode != http.StatusOK {
-		var reason struct {
-			Reason string `json:"reason"`
-		}
-		_ = json.Unmarshal(body, &reason)
-		return fail(http.StatusBadGateway, codeFailed, "%s %s answered %d %s", method, url, resp.StatusCode, reason.Reason)
+		return refused(method, url, resp.StatusCode, body)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return fail(http.StatusBadGateway, codeFailed, "%s %s: malformed answer", method, url)
 	}
 	return nil
+}
+
+// refused is the step failure for a backend's answer other than 200: its status and its reason code.
+func refused(method, url string, status int, body []byte) *stepError {
+	reason := reasonOf(body)
+	e := fail(http.StatusBadGateway, codeFailed, "%s", strings.TrimSpace(fmt.Sprintf("%s %s answered %d %s", method, url, status, reason)))
+	e.reason = reason
+	return e
 }

@@ -36,7 +36,7 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532 # the token Secret is mounted 0440: readable through the group
+        fsGroup: 65532 # the token (Secret or projected) is mounted 0440: readable through the group
         seccompProfile:
           type: RuntimeDefault
       initContainers:
@@ -47,7 +47,7 @@ spec:
           env:
             {{- include "status-list.env" $ | nindent 12 }}
           volumeMounts:
-            - {name: credentials, mountPath: /var/run/status-list/credentials, readOnly: true}
+            {{- include "status-list.credentialsMount" $ | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -61,14 +61,11 @@ spec:
           env:
             {{- include "status-list.env" . | nindent 12 }}
           volumeMounts:
-            - {name: credentials, mountPath: /var/run/status-list/credentials, readOnly: true}
+            {{- include "status-list.credentialsMount" . | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
       volumes:
-        - name: credentials
-          secret:
-            secretName: {{ .Values.openbao.existingSecret | quote }}
-            defaultMode: 0440
+        {{- include "status-list.credentialsVolume" . | nindent 8 }}

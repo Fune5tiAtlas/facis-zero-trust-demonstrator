@@ -93,6 +93,15 @@ The Job runs in the management plane, where OpenBao and the API lane are. Its Ro
 grants `get` and `patch` on that one Secret name, never `create`; the write is an API call, not a mesh path
 into the data plane. Its one mesh pair is to OpenBao on 8200 (`mesh.enabled`).
 
+## OpenBao authentication
+
+Exactly one of `--openbao-token-file` and `--openbao-auth-role` (with `--openbao-auth-mount`,
+`--openbao-jwt-file`), for `issue` and `issuer-key` alike; in the chart `openbao.auth`, with the settings of
+the [status list](status-list.md)'s. Both zone files use `kubernetes` with the role `ztd-seed-credential`,
+which admits the Job's ServiceAccount `seed-credential`: no OpenBao token is stored. The token it logs in
+with is mounted for OpenBao's audience only and is not the Kubernetes API token with which the Job writes
+the Secret.
+
 ## Kept or reissued
 
 A run keeps the stored credential when it still verifies as a verifier would (issuer signature and kid,
@@ -102,6 +111,22 @@ type, holder binding, validity), carries the configured `jti`, status reference,
 a new holder key (bound to the wallet: to the wallet key's latest version). The credential and the holder
 key are never logged; the log names the action, issuer, kid, jti, role, entitlement, status reference, Secret, holder
 (`generated`, or the wallet's mount and key) and whether the header carries the `jwk`.
+
+## Rotation on demand
+
+`seed-credential serve` answers `POST /rotate` by reissuing the credential as `issue --rotate` does, with
+the release's own configuration: the request names nothing. It answers
+`{"credentialDigest": "sha256:…", "issuedAt": "…"}`, the digest of the Secret's new credential, never the
+credential; its record names the request id, the caller and that digest. Refusals are
+`403 SEED-CALLER-DENIED` and `503 SEED-ROTATION-FAILED`. A caller whose request times out cannot tell
+whether the credential was reissued; asking again is safe, as each answer describes its own write.
+
+In the chart, `rotation.enabled` adds it as a Deployment and the Service `seed-credential:8080` under the
+Job's ServiceAccount, for one caller, `rotation.caller`: the scenario-hook runner. The NetworkPolicy admits
+the runner's pods, the mesh its identity on port 8080 (the plane lane's rule, which the chart's own rule for
+`POST /rotate` does not narrow), and the program checks the identity again and answers that one path. The
+zone installer enables it where the zone installs the runner. The issuer's key stays in the management
+plane. It is off by default, and needs the mesh and an image with the command.
 
 ## Order on a zone
 

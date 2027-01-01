@@ -40,13 +40,12 @@ creates these objects in the window, before the first install, with a temporary 
 | Object | Policy file | For |
 |---|---|---|
 | transit keys `demonstrator-issuer` and `verification-service-outcome`: `ecdsa-p256`, not exportable, no plaintext backup (the services only read a key that exists: they create it only when it is missing, which these policies do not allow) | | |
-| orphan token, no default policy, not renewable, 768 h, in Secret `ztd-mgmt/status-list-openbao` (key `openbao-token`) | `openbao-status-list.hcl` (policy `ztd-status-list`) | `ztd-status-list` |
-| orphan token, no default policy, not renewable, 768 h, in Secret `ztd-mgmt/seed-credential-openbao` | `openbao-seed-credential.hcl` (policy `ztd-seed-credential`) | `ztd-seed-credential`: signs with the issuer key, reads the wallet key's public half |
+| Kubernetes auth role `ztd-status-list`: ServiceAccounts `status-list` and `status-list-init` of `ztd-mgmt`, audience `openbao`, ttl 1 h | `openbao-status-list.hcl` | `ztd-status-list`, its server and its init Job |
+| Kubernetes auth role `ztd-seed-credential`: ServiceAccount `seed-credential` of `ztd-mgmt`, audience `openbao`, ttl 1 h | `openbao-seed-credential.hcl` | `ztd-seed-credential`: signs with the issuer key, reads the wallet key's public half |
 | Kubernetes auth role `ztd-verification-service`: ServiceAccount `verification-service` of `ztd-mgmt`, audience `openbao`, ttl 1 h | `openbao-verification-service.hcl` | `ztd-verification-service` |
 | the policy `ztd-m3-token-store` of the store's role `ztd-m3-token-store`, replaced | `openbao-token-store.hcl` | the store: reads and signs with `ocm/zone-b/keys/wallet-zone-b` |
 
-Nothing renews the two tokens: they lapse 768 h after the install, which outlasts the demonstrator's
-run; a back-out and a new install issue new ones. Each OpenBao restart is agreed in advance: the zone's TRAIN
+No token is stored: each program logs in with its own ServiceAccount. Each OpenBao restart is agreed in advance: the zone's TRAIN
 writer logs in to this OpenBao, and it is confirmed to complete a cycle afterwards. While the store's
 new policy is applied, the recovery tool's `--tokens-only` and `--configure-kubernetes-auth` modes
 refuse to run on this zone (they compare the live policy with `deployment/m3/openbao-token-store.hcl`).
@@ -87,7 +86,7 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    lapse). Keep its residual-state file (`revocation.json` of its `--private-dir`, outside the
    repository): the back-out needs it.
 3. The verifier's database: `scripts/install-zone/provision-revocation.sh [--apply] databases`, then
-   `secrets`, which keeps the two token Secrets of step 2 and asks for no token file. Zone B declares
+   `secrets`, which has no OpenBao token to store (all three log in with Kubernetes auth) and asks for no token file. Zone B declares
    no scenario-hook runner: the runner's objects and `ztd-data` are left alone. Without `--apply` each
    phase prints its plan. Every phase stops, before it writes, while `ztd-m3-b/seeded-credential`
    holds `holder-key.pem`: a credential bound to a generated holder key, which step 7 would replace
@@ -103,11 +102,12 @@ export KUBE_CONTEXT=$CTX ZONE_VALUES=deployment/helm/ztd/zones/zone-b.yaml \
    `ztd-mgmt/verifier-database-rotation` (one rotation at a time; a lock left by a run that died is
    deleted by hand), sets new passwords in the running database, checks each by a login and a wrong one
    refused, and only then writes the Secrets (a kept URL Secret must be unchanged since it was read); a running `verification-service` is then restarted, as its pods hold the old URL.
-4. In the zone file, `statusList.install: true` with the digest;
+4. In the zone file, `statusList.install: true` with the digest (a build that has the Kubernetes-auth
+   login: an older one does not start);
    `scripts/install-zone/install.sh install ztd-status-list`. Then the phase `trust-issuer`, which
-   writes `verification-service-trust`, with `BAO_TOKEN_FILE` a private file (mode 0600, outside the
-   repository) holding the status list's token, read from the Secret `ztd-mgmt/status-list-openbao`
-   (key `openbao-token`; it may read `transit/keys/demonstrator-issuer`), and deleted after the phase.
+   writes `verification-service-trust` with the issuer's key as the running list prints it. The list's
+   one writer is the hand-started Job of `deployment/zone-b/status-list-writer`
+   ([Setting an entry by hand](../../../../../docs/status-list.md#setting-an-entry-by-hand)): create its account now.
 5. The wallet:
    `helm --kube-context "$CTX" -n ztd-mgmt upgrade ocm-wallet deployment/helm/ocm-wallet -f deployment/helm/values/ocm-wallet/zone-b/ocm-wallet.yaml -f deployment/helm/values/ocm-wallet/zone-b/ocm-wallet-presentation.yaml --wait --wait-for-jobs --timeout 10m`.
    Read back: the `sdjwt` pod ready, the signer's log carrying no JWS.
@@ -181,15 +181,13 @@ address is the one the DNS record names):
    `allow-status-list-init-to-openbao`). What step 1 found is kept: the database's data and the
    passwords stay with the release they belong to. The ConfigMap `verification-service-trust`: deleted
    when step 1 recorded none, else restored from its recorded YAML as in step 1 of the back-out. In
-   the zone file, the three install flags go back to their values of step 1. The Secrets
-   `status-list-openbao` and `seed-credential-openbao`, which step 3 keeps, are step 2's: step 5 takes
-   them away.
+   the zone file, the three install flags go back to their values of step 1. The writer's ServiceAccount
+   `status-list-writer` and its finished Jobs are deleted by hand.
 4. The wallet: `helm --kube-context "$CTX" -n ztd-mgmt rollback ocm-wallet <revision of step 1> --wait`.
 5. OpenBao: the recovery tool's `run --approved-zone-b-recovery --wstack-back-out --install-state
-   <the residual-state file of step 2>`, with a new reviewed plan. It closes the role
-   `ztd-verification-service` and revokes the logins it let in, puts the policy
-   `ztd-m3-token-store` back to the text it replaced, revokes the two tokens, deletes their Secrets
-   and the three policies. The two transit keys and the list's state at
+   <the residual-state file of step 2>`, with a new reviewed plan. It closes the three roles
+   and revokes the logins they let in, puts the policy `ztd-m3-token-store` back to the text it
+   replaced, and deletes the three policies. The two transit keys and the list's state at
    `secret/data/status-list/participant` stay: nothing else signs with the keys, and a later install
    keeps a credential the list marked revoked revoked. It reads the store's policy back as the text
    it replaced, the reviewed M3 text (the install refuses any other).

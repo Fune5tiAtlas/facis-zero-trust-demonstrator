@@ -41,6 +41,9 @@ revocation:
   verificationURL: ""    # e.g. http://verification-service.ztd-mgmt.svc.cluster.local:8080
   tokenStoreURL: ""      # e.g. http://ztd-token-store.ztd-data.svc:8080
   probeAudience: ""      # absolute URL, the audience of the probe's challenge
+  # Optional: the seed-credential release's rotation endpoint, e.g.
+  # http://seed-credential.ztd-mgmt.svc.cluster.local:8080; without it rotate-credential answers 503.
+  rotationURL: ""
   # ConfigMap in the release namespace: issuerKeysKey = the issuer's keys (`status-list issuer-key`),
   # outcomeKeysKey = the verification service's outcome key (`verification-service trust-set`).
   trustConfigMap: ""

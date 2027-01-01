@@ -86,7 +86,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
-      # The Job's one use of its token: the Role on the Secret above.
+      # The one use of the Job's API token: the Role on the Secret above.
       automountServiceAccountToken: true
       enableServiceLinks: false
       restartPolicy: OnFailure
@@ -94,57 +94,26 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        {{- if eq .Values.openbao.auth.method "kubernetes" }}
+        fsGroup: 65532 # the projected token is mounted 0440: readable through the group
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       containers:
         - name: seed
           image: {{ printf "%s@%s" .Values.image.repository .Values.image.digest | quote }}
           imagePullPolicy: IfNotPresent
-          {{- /* Another pair than the default goes as flags, never as variables: an image without
-          --role and --entitlement then fails on them, where it would ignore the variables and issue
-          participant/read. An empty entitlement (a role only) needs the flag anyway. */}}
-          {{- $role := .Values.credential.role | toString }}
-          {{- $entitlement := .Values.credential.entitlement | toString }}
-          {{- if and (eq $role "participant") (eq $entitlement "read") }}
-          args: ["issue"]
-          {{- else }}
-          args: ["issue", {{ printf "--role=%s" $role | quote }}, {{ printf "--entitlement=%s" $entitlement | quote }}]
-          {{- end }}
+          args: [{{ include "seed-credential.args" (list "issue" .) }}]
           env:
-            - {name: SEED_CREDENTIAL_OPENBAO_URL, value: {{ .Values.openbao.address | quote }}}
-            - {name: SEED_CREDENTIAL_OPENBAO_TOKEN_FILE, value: {{ printf "/openbao/%s" .Values.openbao.tokenKey | quote }}}
-            - {name: SEED_CREDENTIAL_SIGNING_KEY, value: {{ .Values.openbao.signingKey | quote }}}
-            - {name: SEED_CREDENTIAL_KEY_VERSION, value: {{ .Values.openbao.keyVersion | quote }}}
-            - {name: SEED_CREDENTIAL_ISSUER, value: {{ .Values.issuer | quote }}}
-            - {name: SEED_CREDENTIAL_VCT, value: {{ .Values.credential.vct | quote }}}
-            - {name: SEED_CREDENTIAL_JTI, value: {{ .Values.credential.jti | quote }}}
-            - {name: SEED_CREDENTIAL_ORGANISATION, value: {{ .Values.credential.organisation | quote }}}
-            - {name: SEED_CREDENTIAL_STATUS_URI, value: {{ .Values.credential.statusURI | quote }}}
-            - {name: SEED_CREDENTIAL_STATUS_INDEX, value: {{ .Values.credential.statusIndex | toString | quote }}}
-            - {name: SEED_CREDENTIAL_VALIDITY, value: {{ .Values.credential.validity | quote }}}
-            - {name: SEED_CREDENTIAL_MIN_REMAINING, value: {{ .Values.credential.minRemaining | quote }}}
-            - {name: SEED_CREDENTIAL_NAMESPACE, value: {{ .Values.secret.namespace | quote }}}
-            - {name: SEED_CREDENTIAL_SECRET, value: {{ .Values.secret.name | quote }}}
-            - {name: SEED_CREDENTIAL_CREDENTIAL_KEY, value: {{ .Values.secret.credentialKey | quote }}}
-            - {name: SEED_CREDENTIAL_HOLDER_KEY_KEY, value: {{ .Values.secret.holderKeyKey | quote }}}
-            - {name: SEED_CREDENTIAL_HEADER_JWK, value: {{ .Values.openbao.headerJWK | toString | quote }}}
-            {{- $holder := .Values.holder | default dict }}
-            {{- with $holder.transitKey }}
-            - {name: SEED_CREDENTIAL_HOLDER_TRANSIT_MOUNT, value: {{ $holder.transitMount | quote }}}
-            - {name: SEED_CREDENTIAL_HOLDER_TRANSIT_KEY, value: {{ . | quote }}}
-            {{- end }}
+            {{- include "seed-credential.env" . | nindent 12 }}
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
           volumeMounts:
-            - {name: openbao, mountPath: /openbao, readOnly: true}
+            {{- include "seed-credential.mounts" . | nindent 12 }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
-        - name: openbao
-          secret:
-            secretName: {{ .Values.openbao.existingSecret }}
-            items:
-              - {key: {{ .Values.openbao.tokenKey }}, path: {{ .Values.openbao.tokenKey }}}
+        {{- include "seed-credential.volumes" . | nindent 8 }}

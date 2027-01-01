@@ -213,7 +213,7 @@ func TestRevokeSequence(t *testing.T) {
 	}
 	h.z.acquire = http.StatusConflict
 	if s, a := h.post("acquire-route", envelope("v10", 1, ""), testBearer); s != 200 ||
-		!jsonEqual(a.Value, `{"outcome":"refused","code":"CRED-OUTCOME-NOT-VERIFIED","cause":"CRED-REVOKED"}`) {
+		!jsonEqual(a.Value, `{"outcome":"refused","code":"CRED-OUTCOME-NOT-VERIFIED","cause":"CRED-REVOKED","message":"The credential is revoked in the status list."}`) {
 		t.Fatalf("acquire-route: %d %+v", s, a)
 	}
 }
