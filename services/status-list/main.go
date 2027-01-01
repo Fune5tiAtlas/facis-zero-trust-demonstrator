@@ -47,6 +47,11 @@ flags (each defaults to STATUS_LIST_<NAME>, e.g. --openbao-url and STATUS_LIST_O
   --key-version N           pin that key version (default: the latest at start)
   --openbao-url URL         OpenBao, http(s)://host[:port]
   --openbao-token-file PATH file holding the OpenBao token, read on every call
+  --openbao-auth-role ROLE  OpenBao Kubernetes auth role: log in with the projected service-account
+                            token instead of a token file
+  --openbao-auth-mount PATH OpenBao Kubernetes auth mount (default kubernetes)
+  --openbao-jwt-file PATH   projected service-account token, reread at every login
+                            (default /var/run/secrets/openbao/token)
   --lists LIST              comma-separated name:size of the lists served
   --writers IDS             comma-separated SPIFFE IDs allowed to set entries (the scenario-hook runner)
   --header-jwk true|false   write the signing key beside the kid, for verifiers that take it from the
@@ -55,6 +60,7 @@ flags (each defaults to STATUS_LIST_<NAME>, e.g. --openbao-url and STATUS_LIST_O
 
 type options struct {
 	addr, opsAddr, publicBase, issuer, signingKey, openBaoURL, tokenFile string
+	openBaoAuthRole, openBaoAuthMount, openBaoJWTFile                    string
 	keyVersion                                                           int
 	lists                                                                map[string]int
 	writers                                                              []string
@@ -80,7 +86,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(stdout, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	kv, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: tokenFile(o.tokenFile)})
+	kv, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: o.openBaoToken()})
 	if err != nil {
 		log.Error("openbao", "err", err)
 		return 1
@@ -190,6 +196,18 @@ func serve(ctx context.Context, o options, s *server) int {
 	return code
 }
 
+// openBaoToken is the token file or, given a role, the Kubernetes auth login.
+func (o options) openBaoToken() transit.TokenSource {
+	if o.openBaoAuthRole != "" {
+		return (&transit.KubernetesAuth{Addr: o.openBaoURL, Mount: o.openBaoAuthMount,
+			Role: o.openBaoAuthRole, JWTFile: o.openBaoJWTFile}).Token
+	}
+	return tokenFile(o.tokenFile)
+}
+
+// defaultJWTFile is where the chart projects the service-account token for the Kubernetes auth login.
+const defaultJWTFile = "/var/run/secrets/openbao/token"
+
 func tokenFile(path string) transit.TokenSource {
 	return func(context.Context) (string, error) {
 		b, err := os.ReadFile(path)
@@ -219,6 +237,9 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	fs.StringVar(&version, "key-version", def("key-version", "0"), "")
 	fs.StringVar(&o.openBaoURL, "openbao-url", def("openbao-url", ""), "")
 	fs.StringVar(&o.tokenFile, "openbao-token-file", def("openbao-token-file", ""), "")
+	fs.StringVar(&o.openBaoAuthRole, "openbao-auth-role", def("openbao-auth-role", ""), "")
+	fs.StringVar(&o.openBaoAuthMount, "openbao-auth-mount", def("openbao-auth-mount", "kubernetes"), "")
+	fs.StringVar(&o.openBaoJWTFile, "openbao-jwt-file", def("openbao-jwt-file", defaultJWTFile), "")
 	fs.StringVar(&lists, "lists", def("lists", ""), "")
 	fs.StringVar(&writers, "writers", def("writers", ""), "")
 	fs.StringVar(&o.initList, "list", "", "")
@@ -238,7 +259,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	if o.keyVersion, err = strconv.Atoi(version); err != nil || o.keyVersion < 0 {
 		return o, errors.New("--key-version must be a non-negative integer")
 	}
-	need := []struct{ name, v string }{{"--signing-key", o.signingKey}, {"--openbao-url", o.openBaoURL}, {"--openbao-token-file", o.tokenFile}}
+	need := []struct{ name, v string }{{"--signing-key", o.signingKey}, {"--openbao-url", o.openBaoURL}}
 	switch cmd {
 	case "init":
 		if o.initSize, err = strconv.Atoi(size); err != nil || o.initSize < 1 || o.initSize > maxSize {
@@ -267,6 +288,15 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 		if n.v == "" {
 			return o, fmt.Errorf("%s is required", n.name)
 		}
+	}
+	if (o.tokenFile == "") == (o.openBaoAuthRole == "") {
+		return o, errors.New("set exactly one of --openbao-token-file (STATUS_LIST_OPENBAO_TOKEN_FILE) and --openbao-auth-role (STATUS_LIST_OPENBAO_AUTH_ROLE)")
+	}
+	if o.openBaoAuthRole != "" && transit.ValidMount(o.openBaoAuthMount) != nil {
+		return o, errors.New("--openbao-auth-mount must be a mount path: segments of 1-128 characters from A-Z, a-z, 0-9, '.', '_' and '-', joined by '/'")
+	}
+	if o.openBaoAuthRole != "" && o.openBaoJWTFile == "" {
+		return o, errors.New("--openbao-jwt-file is required with --openbao-auth-role")
 	}
 	return o, nil
 }

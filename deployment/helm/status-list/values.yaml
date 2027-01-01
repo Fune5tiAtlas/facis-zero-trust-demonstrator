@@ -22,17 +22,29 @@ readers: []
 
 # OpenBao: the signing key lives in transit and never leaves it; the lists' state is in KV v2
 # (status-list/<name>), written check-and-set. The token is read from the credentials Secret at
-# every call. keyVersion pins the signing key's version (0: the latest at start).
+# every call (auth.method token), or comes from a login (kubernetes). keyVersion pins the signing key's version (0: the latest at start).
 openbao:
   address: http://ztd-openbao.ztd-mgmt.svc:8200
-  existingSecret: ""
-  tokenKey: openbao-token
+  existingSecret: ""              # not used with openbao.auth.method kubernetes
+  tokenKey: openbao-token         # not used with openbao.auth.method kubernetes
   signingKey: demonstrator-issuer
   keyVersion: 0
   # Write the signing key beside the kid (the jwk header), for a verifier that takes it from the
   # header: the W-Stack's sd-jwt-service, which checks the credential's status list with it. Set it
   # as seed-credential's headerJWK.
   headerJWK: false
+  # How the server and the init hook authenticate to OpenBao. token (the default): the token file from
+  # the Secret above. kubernetes: OpenBao's Kubernetes auth method with a projected service-account
+  # token for `audience`, which the kubelet rotates (expirationSeconds, 600 to 86400) and the service
+  # rereads at every login; it logs in again before its OpenBao token expires, so none expires under it
+  # (docs/secrets.md#kubernetes-auth). role names the OpenBao role, which must bind this namespace, the
+  # audience and both ServiceAccounts: serviceAccount.name and serviceAccount.name with -init.
+  auth:
+    method: token
+    role: ""
+    mount: kubernetes
+    audience: openbao
+    expirationSeconds: 600
 
 replicas: 1
 

@@ -279,8 +279,8 @@ openbaoServiceTokens:
 # W-Stack's sd-jwt-service reads it from there), the credential is bound to the wallet's key
 # (seedCredential.values.holder), and its caller is the token store of the M3 slice in ztd-m3-b, which
 # presents it on its route report-summary (deployment/helm/values/token-path/zone-b/README.md). No
-# scenario-hook runner on this zone: the status list's writer is the runner's identity, whose account
-# does not exist here, so nobody sets an entry.
+# scenario-hook runner on this zone: the status list's one writer is status-list-writer, the account of
+# a Job started by hand to set one entry (deployment/zone-b/status-list-writer); nothing runs between uses.
 # install stays false until the zone's window: the images are the Release build of the candidate that
 # carries the W-Stack check (the digests below are placeholders, all zeros), and the OpenBao objects
 # the four releases log in with are created first (deployment/zone-b/openbao-*.hcl). The window turns
@@ -296,8 +296,10 @@ statusList:
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/status-list, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
-    openbao: {existingSecret: status-list-openbao}
-    writers: [spiffe://zone-b.trust.facis.cloud/ns/ztd-data/sa/scenario-hooks]
+    # Kubernetes auth with its own role, created on this zone with the OpenBao objects above, as the
+    # verification service's below.
+    openbao: {auth: {method: kubernetes, role: ztd-status-list}}
+    writers: [spiffe://zone-b.trust.facis.cloud/ns/ztd-mgmt/sa/status-list-writer]
     readers:
       - spiffe://zone-b.trust.facis.cloud/ns/ztd-mgmt/sa/verification-service
       - spiffe://zone-b.trust.facis.cloud/ns/ztd-mgmt/sa/ocm-wallet-sdjwt   # the W-Stack checks the list too
@@ -338,7 +340,7 @@ seedCredential:
   namespace: ztd-mgmt
   values:
     image: {repository: ghcr.io/fune5tiatlas/facis-zero-trust-demonstrator/seed-credential, digest: "sha256:0000000000000000000000000000000000000000000000000000000000000000"}
-    openbao: {existingSecret: seed-credential-openbao}
+    openbao: {auth: {method: kubernetes, role: ztd-seed-credential}}
     credential: {jti: "urn:uuid:e5d674f6-1d3f-480f-a17e-652fa14b07a6", organisation: Zone B GmbH}
     # Bound to the wallet's key (ocm-wallet's tenant: engine ocm/zone-b, key wallet-zone-b), which the
     # Job only reads; the Secret then carries the credential alone, mounted by the store as its

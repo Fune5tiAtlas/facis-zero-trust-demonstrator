@@ -86,7 +86,7 @@ spec:
       {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
-      # The Job's one use of its token: the Role on the Secret above.
+      # The one use of the Job's API token: the Role on the Secret above.
       automountServiceAccountToken: true
       enableServiceLinks: false
       restartPolicy: OnFailure
@@ -94,6 +94,9 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        {{- if eq .Values.openbao.auth.method "kubernetes" }}
+        fsGroup: 65532 # the projected token is mounted 0440: readable through the group
+        {{- end }}
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -112,7 +115,13 @@ spec:
           {{- end }}
           env:
             - {name: SEED_CREDENTIAL_OPENBAO_URL, value: {{ .Values.openbao.address | quote }}}
+            {{- if eq .Values.openbao.auth.method "kubernetes" }}
+            - {name: SEED_CREDENTIAL_OPENBAO_AUTH_ROLE, value: {{ .Values.openbao.auth.role | quote }}}
+            - {name: SEED_CREDENTIAL_OPENBAO_AUTH_MOUNT, value: {{ .Values.openbao.auth.mount | quote }}}
+            - {name: SEED_CREDENTIAL_OPENBAO_JWT_FILE, value: /var/run/secrets/openbao/token}
+            {{- else }}
             - {name: SEED_CREDENTIAL_OPENBAO_TOKEN_FILE, value: {{ printf "/openbao/%s" .Values.openbao.tokenKey | quote }}}
+            {{- end }}
             - {name: SEED_CREDENTIAL_SIGNING_KEY, value: {{ .Values.openbao.signingKey | quote }}}
             - {name: SEED_CREDENTIAL_KEY_VERSION, value: {{ .Values.openbao.keyVersion | quote }}}
             - {name: SEED_CREDENTIAL_ISSUER, value: {{ .Values.issuer | quote }}}
@@ -139,12 +148,28 @@ spec:
             capabilities:
               drop: ["ALL"]
           volumeMounts:
+            {{- if eq .Values.openbao.auth.method "kubernetes" }}
+            - {name: openbao-sa-token, mountPath: /var/run/secrets/openbao, readOnly: true}
+            {{- else }}
             - {name: openbao, mountPath: /openbao, readOnly: true}
+            {{- end }}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
       volumes:
+        {{- if eq .Values.openbao.auth.method "kubernetes" }}
+        # For the OpenBao login only (its own audience); the Job's API token above is another one.
+        - name: openbao-sa-token
+          projected:
+            defaultMode: 0440
+            sources:
+              - serviceAccountToken:
+                  audience: {{ .Values.openbao.auth.audience | quote }}
+                  expirationSeconds: {{ int .Values.openbao.auth.expirationSeconds }}
+                  path: token
+        {{- else }}
         - name: openbao
           secret:
             secretName: {{ .Values.openbao.existingSecret }}
             items:
               - {key: {{ .Values.openbao.tokenKey }}, path: {{ .Values.openbao.tokenKey }}}
+        {{- end }}

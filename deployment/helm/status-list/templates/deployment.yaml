@@ -47,7 +47,7 @@ spec:
             - {name: STATUS_LIST_LISTS, value: {{ include "status-list.lists" . | quote }}}
             - {name: STATUS_LIST_WRITERS, value: {{ join "," .Values.writers | quote }}}
           volumeMounts:
-            - {name: credentials, mountPath: /var/run/status-list/credentials, readOnly: true}
+            {{- include "status-list.credentialsMount" . | nindent 12 }}
           ports:
             - name: http
               containerPort: 8080
@@ -72,7 +72,4 @@ spec:
             capabilities:
               drop: [ALL]
       volumes:
-        - name: credentials
-          secret:
-            secretName: {{ .Values.openbao.existingSecret | quote }}
-            defaultMode: 0440
+        {{- include "status-list.credentialsVolume" . | nindent 8 }}

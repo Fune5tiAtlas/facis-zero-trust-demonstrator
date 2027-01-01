@@ -49,6 +49,11 @@ const usage = `usage:
 flags (each defaults to SEED_CREDENTIAL_<NAME>):
   --openbao-url URL           OpenBao, http(s)://host[:port]
   --openbao-token-file PATH   file holding the OpenBao token, read on every call
+  --openbao-auth-role ROLE    OpenBao Kubernetes auth role: log in with the projected service-account
+                              token instead of a token file
+  --openbao-auth-mount PATH   OpenBao Kubernetes auth mount (default kubernetes)
+  --openbao-jwt-file PATH     projected service-account token, reread at every login
+                              (default /var/run/secrets/openbao/token)
   --signing-key NAME          transit key of the demonstrator issuer (created if missing)
   --key-version N             pin that key version, as the status list's --key-version (default 0: the latest)
   --issuer URI                iss of the credential
@@ -87,6 +92,7 @@ var claimValue = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`)
 
 type options struct {
 	openBaoURL, openBaoTokenFile, signingKey, issuer, vct, jti, organisation, statusURI string
+	openBaoAuthRole, openBaoAuthMount, openBaoJWTFile                                   string
 	role, entitlement                                                                   string
 	namespace, secret, credentialKey, holderKeyKey                                      string
 	holderTransitMount, holderTransitKey                                                string
@@ -112,7 +118,7 @@ func run(args []string, env func(string) string, stdout, stderr io.Writer) int {
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
-	kv, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: tokenFile(o.openBaoTokenFile)})
+	kv, err := transit.New(transit.Config{Addr: o.openBaoURL, Token: o.openBaoToken()})
 	if err != nil {
 		log.Error("openbao", "err", err)
 		return 1
@@ -171,7 +177,7 @@ func walletKey(ctx context.Context, o options) (*ecdsa.PublicKey, error) {
 	if o.holderTransitKey == "" {
 		return nil, nil
 	}
-	wkv, err := transit.New(transit.Config{Addr: o.openBaoURL, TransitMount: o.holderTransitMount, Token: tokenFile(o.openBaoTokenFile)})
+	wkv, err := transit.New(transit.Config{Addr: o.openBaoURL, TransitMount: o.holderTransitMount, Token: o.openBaoToken()})
 	if err != nil {
 		return nil, err
 	}
@@ -371,6 +377,9 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	var index, validity, remaining, rotate, version, headerJWK string
 	fs.StringVar(&o.openBaoURL, "openbao-url", def("openbao-url", ""), "")
 	fs.StringVar(&o.openBaoTokenFile, "openbao-token-file", def("openbao-token-file", ""), "")
+	fs.StringVar(&o.openBaoAuthRole, "openbao-auth-role", def("openbao-auth-role", ""), "")
+	fs.StringVar(&o.openBaoAuthMount, "openbao-auth-mount", def("openbao-auth-mount", "kubernetes"), "")
+	fs.StringVar(&o.openBaoJWTFile, "openbao-jwt-file", def("openbao-jwt-file", defaultJWTFile), "")
 	fs.StringVar(&o.signingKey, "signing-key", def("signing-key", ""), "")
 	fs.StringVar(&version, "key-version", def("key-version", "0"), "")
 	fs.StringVar(&o.issuer, "issuer", def("issuer", ""), "")
@@ -426,7 +435,7 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 	if o.holderTransitKey != "" && (transit.ValidMount(o.holderTransitMount) != nil || transit.ValidName(o.holderTransitKey) != nil) {
 		return o, errors.New("--holder-transit-mount must be a mount path (e.g. ocm/zone-a) and --holder-transit-key a key name")
 	}
-	required := []struct{ name, v string }{{"--openbao-url", o.openBaoURL}, {"--openbao-token-file", o.openBaoTokenFile},
+	required := []struct{ name, v string }{{"--openbao-url", o.openBaoURL},
 		{"--signing-key", o.signingKey}, {"--issuer", o.issuer}}
 	if cmd == "issue" {
 		required = append(required, []struct{ name, v string }{{"--jti", o.jti}, {"--status-uri", o.statusURI},
@@ -437,11 +446,32 @@ func parse(cmd string, args []string, env func(string) string, stderr io.Writer)
 			return o, fmt.Errorf("%s is required", r.name)
 		}
 	}
+	if (o.openBaoTokenFile == "") == (o.openBaoAuthRole == "") {
+		return o, errors.New("set exactly one of --openbao-token-file (SEED_CREDENTIAL_OPENBAO_TOKEN_FILE) and --openbao-auth-role (SEED_CREDENTIAL_OPENBAO_AUTH_ROLE)")
+	}
+	if o.openBaoAuthRole != "" && transit.ValidMount(o.openBaoAuthMount) != nil {
+		return o, errors.New("--openbao-auth-mount must be a mount path: segments of 1-128 characters from A-Z, a-z, 0-9, '.', '_' and '-', joined by '/'")
+	}
+	if o.openBaoAuthRole != "" && o.openBaoJWTFile == "" {
+		return o, errors.New("--openbao-jwt-file is required with --openbao-auth-role")
+	}
 	if o.credentialKey == o.holderKeyKey {
 		return o, errors.New("--credential-key and --holder-key-key must differ")
 	}
 	return o, nil
 }
+
+// openBaoToken is the token file or, given a role, the Kubernetes auth login.
+func (o options) openBaoToken() transit.TokenSource {
+	if o.openBaoAuthRole != "" {
+		return (&transit.KubernetesAuth{Addr: o.openBaoURL, Mount: o.openBaoAuthMount,
+			Role: o.openBaoAuthRole, JWTFile: o.openBaoJWTFile}).Token
+	}
+	return tokenFile(o.openBaoTokenFile)
+}
+
+// defaultJWTFile is where the chart projects the service-account token for the Kubernetes auth login.
+const defaultJWTFile = "/var/run/secrets/openbao/token"
 
 func tokenFile(path string) transit.TokenSource {
 	return func(context.Context) (string, error) {

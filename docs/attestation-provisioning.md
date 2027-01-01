@@ -244,6 +244,41 @@ from a release closes 30 days after that release was signed unless newer materia
 Until a scheduled re-signing exists, a new release, or a run of the release workflow on a
 `candidate/*` branch, is how material is renewed.
 
+### Re-signing before the end
+
+The end of validity is on each zone's Secret. Read it on both zones, which need not end together:
+
+```bash
+kubectl --context <context> -n ztd-mgmt get secret cmcd-material \
+  -o jsonpath='{.metadata.annotations.ztd\.facis\.io/metadata-not-after}{"\n"}'
+```
+
+1. **Sign.** Every run of the release workflow on a `candidate/*` branch signs every zone's material
+   afresh, valid 30 days from that run: take the newest run that passed, or start one. Its zone
+   configurations (`deployment/attestation/`) must be the ones in service; a changed measurement is a
+   release of the gateway, not a re-signing ([below](#delivery-to-a-zone)).
+2. **Rehearse** the delivery on kind when the installer or the attester changed since the last one.
+3. **Deliver**, zone B then zone A, in an agreed window: the installer's step alone, since the
+   measurements are the same. It verifies the material, refuses it when it is of another configuration
+   than the gateway in service, writes it, and restarts the attester, which reads it once, at start:
+
+   ```bash
+   ZONE_VALUES=<zone file> KUBE_CONTEXT=<context> ATTESTATION_MATERIAL="$PWD/material" \
+     scripts/install-zone/install.sh attestation-material
+   ```
+4. **Read back**: the annotation above gives the new end, and a request through the attested channel
+   passes in each direction.
+
+Deliver at least three days before the end. After it nothing degrades first: the evidence stops
+verifying and the channel closes at once.
+
+| Material in both zones | Signed | Ends |
+|---|---|---|
+| in service on 1 January 2027 | 11 December 2026, 18:17 UTC | 10 January 2027, 18:17 UTC |
+| next delivery, planned for 5 January 2027 | by the run it is taken from | 30 days after that run |
+
+The one after it is due at least three days before the end the annotation then gives.
+
 ## Delivery to a zone
 
 `scripts/install-zone/install.sh attestation-material` delivers a zone's material

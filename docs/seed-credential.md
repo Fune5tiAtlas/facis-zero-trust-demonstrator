@@ -93,6 +93,15 @@ The Job runs in the management plane, where OpenBao and the API lane are. Its Ro
 grants `get` and `patch` on that one Secret name, never `create`; the write is an API call, not a mesh path
 into the data plane. Its one mesh pair is to OpenBao on 8200 (`mesh.enabled`).
 
+## OpenBao authentication
+
+Exactly one of `--openbao-token-file` and `--openbao-auth-role` (with `--openbao-auth-mount`,
+`--openbao-jwt-file`), for `issue` and `issuer-key` alike; in the chart `openbao.auth`, with the settings of
+the [status list](status-list.md)'s. Both zone files use `kubernetes` with the role `ztd-seed-credential`,
+which admits the Job's ServiceAccount `seed-credential`: no OpenBao token is stored. The token it logs in
+with is mounted for OpenBao's audience only and is not the Kubernetes API token with which the Job writes
+the Secret.
+
 ## Kept or reissued
 
 A run keeps the stored credential when it still verifies as a verifier would (issuer signature and kid,

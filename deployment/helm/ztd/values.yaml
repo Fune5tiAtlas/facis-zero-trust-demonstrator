@@ -463,7 +463,7 @@ openbaoServiceTokens: []
 
 # openbaoKubernetesAuth: the workloads of the zone that log in to OpenBao with their own
 # service-account identity instead of holding a token (docs/secrets.md, Kubernetes auth): `roles`
-# (name, namespace, serviceAccount, audience, ttl, policy) and `signingKeys`, the transit keys
+# (name, namespace, serviceAccount or serviceAccounts, audience, ttl, policy) and `signingKeys`, the transit keys
 # those policies name. This chart renders nothing from it; the installer passes it to ztd-openbao
 # as kubernetesAuth and turns on that release's auth-delegator binding with `enabled`. The
 # bootstrap applies it while it holds the root token, at the first install of ztd-openbao: on a

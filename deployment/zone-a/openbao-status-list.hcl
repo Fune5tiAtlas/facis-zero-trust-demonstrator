@@ -1,9 +1,10 @@
-# The status-list service on zone A (deployment/helm/status-list): the demonstrator issuer's transit key,
-# created by the init Job when missing, then read and signed with; each list's state in KV v2 at
+# The status-list service on zone A (deployment/helm/status-list): reads and signs with the demonstrator
+# issuer's transit key, which it may not create or change (signingKeys creates it); each list's state in KV v2 at
 # status-list/<name>, written create-only by the init Job and check-and-set by the server.
-# Applied by the OpenBao owner with a periodic orphan token (no default policy) in Secret status-list-openbao.
+# The policy of the Kubernetes auth role ztd-status-list, which admits the server's account and the init
+# Job's (openbaoKubernetesAuth in deployment/helm/ztd/zones/zone-a.yaml, the text that is applied).
 path "transit/keys/demonstrator-issuer" {
-  capabilities = ["read", "update"]  # transit creates a key on update; there is no create operation
+  capabilities = ["read"]
 }
 path "transit/sign/demonstrator-issuer" {
   capabilities = ["update"]

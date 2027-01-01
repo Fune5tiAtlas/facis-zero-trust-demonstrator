@@ -4,10 +4,9 @@
 # --rollback) and scripts/install-zone/provision-revocation.sh (all four phases), on kind copies of
 # zone A's values. What is kind's own: the zone itself (scripts/verify-token-path-zone/verify.sh with
 # TOKEN_PATH_STOP_AFTER_ZONE, plus this directory's zone-extra.yaml: the verifier's role and outcome
-# key, as zone A's file has them); the images, built from the working tree; the two OpenBao service
-# tokens of the provisioning, logged in here with three kind-only Kubernetes auth roles of
-# zone-extra.yaml (on the zone, the store's owner issues them); a self-signed certificate for the
-# runner; the runner reached by port-forward; the route's scope report:summary, which the kind
+# key, as zone A's file has them, with the status list's and the seed Job's); the images, built from the
+# working tree; zone B's hand-started list writer (deployment/zone-b/status-list-writer), admitted here
+# beside the runner to prove its Job; a self-signed certificate for the runner; the runner reached by port-forward; the route's scope report:summary, which the kind
 # connector delegates (zone A's is report:read, delegated there).
 #
 # Groups; a FAIL fails the script:
@@ -180,21 +179,6 @@ else fail "2b prove before the switch: $(head -1 "$out/prove-before/verdict.txt"
 
 # ---------------------------------------------------------------- 3 provision
 step "3 provision (provision-revocation.sh, the four releases between its phases)"
-# The kind store's owner: three accounts only this rehearsal logs in with (zone-extra.yaml), their
-# tokens for the provisioning's files.
-# shellcheck disable=SC2016 # expanded by the pod's shell
-login() { # ROLE OUT: a token of that role, from a service-account token for the audience openbao
-  k -n "$mgmt" get serviceaccount "$1" >/dev/null 2>&1 || k -n "$mgmt" create serviceaccount "$1" >/dev/null
-  k -n "$mgmt" create token "$1" --audience openbao --duration 10m > "$secret/jwt"
-  k -n "$mgmt" exec -i ztd-openbao-0 -c openbao -- sh -c 'read -r JWT; bao write -format=json auth/kubernetes/login role="$1" jwt="$JWT"' sh "$1" < "$secret/jwt" \
-    | jq -r '.auth.client_token // empty' > "$2"
-  rm -f "$secret/jwt"
-  [ -s "$2" ]
-}
-if login kind-status-list "$secret/status-list-token" && login kind-seed-credential "$secret/seed-credential-token" && login kind-key-reader "$secret/bao-read-token"; then
-  pass "3a the provisioning's three OpenBao tokens, logged in with the kind-only roles of zone-extra.yaml (the policies of deployment/zone-a/openbao-status-list.hcl and openbao-seed-credential.hcl, and a public-key reader)"
-else fail "3a an OpenBao login failed"; exit 1; fi
-
 # Kind copies of zone A's file and values: this cluster's trust domain, storage class and images.
 python3 - deployment/helm/ztd/zones/zone-a.yaml "$work/zone-a-kind.yaml" "$td" "$reg" \
   "${digest[status-list]}" "${digest[verification-service]}" "${digest[seed-credential]}" "${digest[scenario-hooks]}" <<'PY'
@@ -207,6 +191,7 @@ for b, c in (("statusList", "status-list"), ("verificationService", "verificatio
     d[b]["install"] = True
     d[b]["values"]["image"] = {"repository": f"{reg}/{c}", "digest": dig[c]}
 d["scenarioHooks"]["values"]["service"]["sourceRanges"] = ["203.0.113.10/32"]
+d["statusList"]["values"]["writers"].append(f"spiffe://{td}/ns/ztd-mgmt/sa/status-list-writer")   # zone B's writer, step 3j
 text = yaml.safe_dump(d, sort_keys=False).replace("spiffe://zone-a.trust.facis.cloud/", f"spiffe://{td}/")
 open(dst, "w").write(text)
 PY
@@ -227,7 +212,6 @@ yaml.safe_dump(v, open(f"{outdir}/verification-postgres.yaml", "w"), sort_keys=F
 PY
 cp "$work/zone-a-kind.yaml" "$out/values/zone-a-kind.yaml"
 prov() { PROVISION_ZONE_FILE="$work/zone-a-kind.yaml" PROVISION_VALUES_DIR="$work/kind-values" KUBE_CONTEXT="kind-$cluster" \
-  STATUS_LIST_TOKEN_FILE="$secret/status-list-token" SEED_TOKEN_FILE="$secret/seed-credential-token" BAO_TOKEN_FILE="$secret/bao-read-token" \
   HOOKS_TLS_CERT="$work/tls.crt" HOOKS_TLS_KEY="$secret/tls.key" scripts/install-zone/provision-revocation.sh --apply "$1" > "$out/provision-$1.log" 2>&1; }
 openssl ecparam -name prime256v1 -genkey -noout -out "$secret/tls.key"
 openssl req -x509 -new -key "$secret/tls.key" -nodes -days 1 -subj /CN=localhost -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" -out "$work/tls.crt" 2>/dev/null
@@ -250,6 +234,23 @@ prov trust-outcome && pass "3g provision-revocation.sh --apply trust-outcome" ||
 rel ztd-seed-credential "$mgmt" seed-credential --wait --wait-for-jobs && pass "3h ztd-seed-credential installed: the Job wrote $ns/seeded-credential" || { fail "3h seed: $(tail -3 "$out/ztd-seed-credential-install.log" | tr '\n' ' ')"; exit 1; }
 rel ztd-scenario-hooks "$ns" scenario-hooks && k -n "$ns" rollout status deploy/scenario-hooks --timeout=240s >/dev/null \
   && pass "3i ztd-scenario-hooks installed and rolled out" || { fail "3i runner: $(tail -3 "$out/ztd-scenario-hooks-install.log" | tr '\n' ' ')"; exit 1; }
+# Zone B's writer Job, as its page starts it, on an entry no credential names; then the same Job under
+# another account of the namespace, which the mesh refuses.
+k apply -f deployment/zone-b/status-list-writer/serviceaccount.yaml >/dev/null
+k -n "$mgmt" create serviceaccount status-list-other >/dev/null
+writer_job() { # INDEX VALUE [ACCOUNT]: the Job's end (Complete or Failed) and its log
+  local name end=""
+  name=$(kubectl set env --local -f deployment/zone-b/status-list-writer/job.yaml INDEX="$1" VALUE="$2" -o yaml \
+    | sed "s/serviceAccountName: status-list-writer/serviceAccountName: ${3:-status-list-writer}/" | k create -f - -o name) || return 1
+  for _ in $(seq 1 75); do
+    end=$(k -n "$mgmt" get "$name" -o jsonpath='{.status.conditions[?(@.status=="True")].type}'); case "$end" in *Complete*|*Failed*) break ;; esac; sleep 2
+  done
+  printf '%s %s\n' "$end" "$(k -n "$mgmt" logs "$name" -c set 2>&1 | tr '\n' ' ')"
+}
+set1=$(writer_job 1 1) set0=$(writer_job 1 0) other=$(writer_job 1 1 status-list-other)
+printf 'writer: %s\nwriter: %s\nother account: %s\n' "$set1" "$set0" "$other" > "$out/writer-job.txt"
+[[ $set1 == *Complete*'"value":1'* && $set0 == *Complete*'"value":0'* && $other == *Failed*403* ]] \
+  && pass "3j zone B's writer Job sets an entry and clears it; the same Job under another account is refused (403)" || fail "3j the writer Job: $(tr '\n' ' ' < "$out/writer-job.txt")"
 
 # ---------------------------------------------------------------- 4 switch
 step "4 switch (install.sh revocation-route)"
