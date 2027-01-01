@@ -9,6 +9,11 @@
 # One zone has no attested channel, so step 5 must end Unknown and the run must not pass. The guard
 # is named guard-b for the run, as the journey expects zone B's, and put back after it.
 #
+# The report must go out with the token the run acquired, of the route participant-reader. The zone as
+# installed uses another route's for the report: for the run the guard maps report:summary to
+# participant-reader and the store admits the guard on it. Here that route carries report:summary too, so
+# the caller gets no more than its own token does; zone A's carries report:read, so not this mapping there.
+#
 # Real here: the runner and every service it calls, the guard's log through the node collector, the
 # entry, the forwarder and the bridge, Keycloak, the ORCE image of the demonstrator with this tree's
 # flows, and the settings block of docs/ztd-runtime-setup.md. kind's own: the local CA, the names
@@ -50,17 +55,35 @@ kubectl config use-context "$ctx" >/dev/null   # application.sh's helm and port-
 
 step "The guard named for zone B, the runner opened to the cluster's pods"
 # One handler for every way out: it undoes only what this run had changed by then.
-guard_changed="" runner_changed="" pf=""
+guard_changed="" runner_changed="" store_changed="" pf=""
+acquisition=ztd-token-store-acquisition
+store_routes() { # FILE: the store's acquisition, and its pods replaced by ones that read it
+  # shellcheck disable=SC2086 # one name per word
+  local old; old=$(k -n $data get pods -l app.kubernetes.io/name=ztd-token-store,app.kubernetes.io/component=server -o name)
+  k -n $data patch configmap $acquisition --type merge -p "$(jq -Rs '{data: {"acquisition.json": .}}' "$1")" >/dev/null \
+    && k -n $data rollout restart deploy/ztd-token-store >/dev/null && k -n $data rollout status deploy/ztd-token-store --timeout=240s >/dev/null \
+    && k -n $data wait --for=delete $old --timeout=120s >/dev/null
+}
 restore() {
   [ -z "$pf" ] || kill "$pf" 2>/dev/null || true
   k -n $data delete networkpolicy journey-orce-to-runner --ignore-not-found >/dev/null || echo "the policy journey-orce-to-runner is still there" >&2
   [ -z "$guard_changed" ] || helm rollback ztd-guard "$guard_changed" -n $data --wait --timeout 5m >/dev/null || echo "the guard was not put back" >&2
+  [ -z "$store_changed" ] || store_routes "$PRIVATE/acquisition-before.json" || echo "the store's routes were not put back" >&2
   [ -z "$runner_changed" ] || helm rollback ztd-scenario-hooks "$runner_changed" -n $data >/dev/null || echo "the runner was not put back" >&2
 }
 revision() { helm history "$1" -n $data -o json | jq -er '[.[] | select(.status == "deployed")] | last | .revision'; }
 trap restore EXIT
+k -n $data get configmap $acquisition -o json | jq -j '.data["acquisition.json"]' > "$PRIVATE/acquisition-before.json" || die "the store's routes"
+k -n $data get configmap "$(helm get values ztd-connector -n $data -a -o json | jq -r .verifiedPresentation.existingConfigMap)" -o json | jq -r '.data["scope-map.json"]' > "$EVID/scope-map.json" || die "the connector's scope map"
+jq -e '[.. | objects | select(.role? == "participant" and .entitlement? == "read") | .scopes] == [["report:summary"]]' "$EVID/scope-map.json" >/dev/null || die "the route participant-reader does not carry report:summary alone"
+jq '(.routes[] | select(.name == "report-summary") | {callers, methods, target_prefix}) as $guard
+  | (.routes[] | select(.name == "participant-reader")) += $guard' "$PRIVATE/acquisition-before.json" > "$EVID/acquisition.json" || die "the store's routes"
+reader=$(jq -er '.routes[] | select(.name == "participant-reader" and (.callers | length) == 1) | .client_id' "$EVID/acquisition.json") || die "the route participant-reader"
+store_changed=yes
+store_routes "$EVID/acquisition.json" || die "the store with the guard on the route participant-reader"
 guard_changed=$(revision ztd-guard) || die "the guard's revision"
-helm upgrade ztd-guard deployment/helm/guard -n $data --reuse-values --set zone=b --wait --timeout 5m > "$EVID/guard.txt" 2>&1 || die "guard: $(tail -2 "$EVID/guard.txt")"
+helm upgrade ztd-guard deployment/helm/guard -n $data --reuse-values --set zone=b \
+  --set-json 'config.scope_tenants={"report:read":"report-read","report:summary":"participant-reader"}' --wait --timeout 5m > "$EVID/guard.txt" 2>&1 || die "guard: $(tail -2 "$EVID/guard.txt")"
 pods=$(k get node "$node" -o jsonpath='{.spec.podCIDR}')
 runner_changed=$(revision ztd-scenario-hooks) || die "the runner's revision"
 helm upgrade ztd-scenario-hooks deployment/helm/scenario-hooks -n $data --reuse-values --set-json "service.sourceRanges=[\"$pods\"]" > "$EVID/runner.txt" 2>&1 || die "runner: $(tail -2 "$EVID/runner.txt")"
@@ -164,6 +187,8 @@ jq -c 'select(.token_id?) | {time, msg, route, token_id}' "$PRIVATE/ztd-token-st
     | $i != null and ([.[$i:][] | select(.msg == "upstream token substituted")] | first | .token_id == $t)' "$EVID/token.jsonl" >/dev/null \
   && pass "7 the token acquired in the run is the one the store then put on the report's call (its first substitution after the acquisition, the same token_id)" \
   || fail "7 the token '$token' acquired in the run is not the one substituted next: $(jq -sc '[.[] | select(.msg == "upstream token substituted") | .token_id]' "$EVID/token.jsonl")"
+jq -c --arg id "$id-read-report" 'select(any(.[]; . == $id))' "$PRIVATE/ztd-protected-resource.jsonl" > "$EVID/resource.jsonl" || true
+check "7 the resource verified that route's token for the report: its client, not the Participant's own" jq -se --arg c "$reader" 'any(.client_id? == $c)' "$EVID/resource.jsonl"
 [ "$(states run-revoked)" = "passed passed failed not_run not_run not_run not_run" ] && [ "$(jq -r '.run | .result + " " + .steps[2].reason' "$EVID/run-revoked.json")" = "refused CRED-REVOKED" ] \
   && pass "8 after the revocation the run stops at the presentation with CRED-REVOKED" || fail "8 the run after the revocation: $(states run-revoked), $(jq -c '.run | [.result, .steps[2].reason]' "$EVID/run-revoked.json")"
 if grep -qF "$again-acquire-route" "$PRIVATE/ztd-token-store.jsonl" || grep -qF "$again-read-report" "$PRIVATE/ztd-participant.jsonl" "$PRIVATE/ztd-protected-resource.jsonl"; then
