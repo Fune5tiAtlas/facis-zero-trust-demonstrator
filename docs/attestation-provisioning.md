@@ -240,7 +240,8 @@ unset stops the run.
 
 **Validity.** Signed metadata is valid for the zone file's `validity_days` (30) from its signing,
 and the zone's evidence stops verifying when it ends: the attested channel of a zone provisioned
-from a release closes 30 days after that release was signed unless newer material is delivered.
+from a release closes at most 30 days after that release was signed (sooner when a signing certificate
+ends first) unless newer material is delivered.
 Until a scheduled re-signing exists, a new release, or a run of the release workflow on a
 `candidate/*` branch, is how material is renewed.
 
