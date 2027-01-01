@@ -77,7 +77,7 @@ jcheck() { jq -e "$2" "$1" >/dev/null 2>&1; }
 say "# Dependency reachability from \`$CONTEXT\`" ''
 dirty=false; [ -n "$(git status --porcelain)" ] && dirty=true
 say "Run \`$RUN\`, started $started; commit \`$(git rev-parse --short HEAD)\`, dirty: $dirty."
-say "Zone file \`${ZONE_VALUES#"$REPO"/}\`, trust domain \`${TD:-none}\`. Every address is written as \`<address>\`."
+say "Zone file \`${ZONE_VALUES#"$REPO"/}\`, trust domain \`${TD:-none}\`. Every address is written as \`<address>\`, the host of Keycloak as \`keycloak.example.org\`."
 
 section "Probe pod in $EXT_NS"
 pod=probe-$RUN
@@ -227,9 +227,14 @@ check $? "every object labelled $PART removed" "${left:-none left}"
 grep -E '^- (PASS|\*\*FAIL\*\*)' "$OUT" | sed 's/\*\*//g' >"$EVID/verdict.txt"
 if [ "$failures" -eq 0 ]; then echo "verdict: all checks passed" >>"$EVID/verdict.txt"; else echo "verdict: $failures failed" >>"$EVID/verdict.txt"; fi
 kc_host=${KC_ISSUER#https://}; kc_host=${kc_host%%[:/]*}
-for f in "$OUT" "$EVID/verdict.txt" "$EVID/environment.json" "$EVID"/*.json; do
-  sed -i "s/${kc_host//./\\.}/keycloak.example.org/gI" "$f"
+for f in "$OUT" "$EVID/verdict.txt" "$EVID"/*.json; do
+  python3 -c 'import re, sys
+sys.stdout.buffer.write(re.sub(re.escape(sys.argv[2].encode()), b"keycloak.example.org", open(sys.argv[1], "rb").read(), flags=re.I))' \
+    "$f" "$kc_host" >"$f.masked" && mv "$f.masked" "$f"
   proof_mask "$f" >"$f.masked" && mv "$f.masked" "$f"
 done
+if [ "$kc_host" != keycloak.example.org ] && grep -rqiF -- "$kc_host" "$EVID"; then
+  echo "$PROOF_NAME: the host of Keycloak is still in $EVID; do not publish that record" >&2; exit 1
+fi
 echo "$EVID"
 proof_exit
