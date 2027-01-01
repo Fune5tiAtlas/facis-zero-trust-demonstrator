@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'a92f43495af57f3aab451055cd662039a8e18a6b03525a48f993fb99a105ac88';
+const FLOW_BUILD_ID = 'cf8fab5cdfa6a362ef4da71b59be617bb7d2548dd885a8e357c4716212e2e9ac';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -288,7 +288,7 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
         const code=await runtime.journey({perform,runId,revoked,now,show:v => { journey=v; },
           feed:() => flow.get('facisSecurityFeed')});
         if (revoked) lock.phase='ready';
-        else { failureStep='recovery-checkpoint'; runtime.checkpoint(null); lock=null; }
+        else lock=null;
         failureStep=code && 'feed-events';
         return complete(code ? 503 : 200,code);
       } else if (type==='revoke') {

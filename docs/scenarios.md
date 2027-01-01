@@ -79,11 +79,15 @@ calls and shows seven steps:
 
 Each runner call carries the run's ID followed by the step's name. The gateway relays a stream it does not
 read and the guard names its decision itself, so steps 5 and 6 are matched by time, and the view says so:
-the run must be the only traffic. An event that does not reach the feed leaves its step `Unknown` and the
-run is not passed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
+the run must be the only traffic. Only the configured peer of the channel and caller of the guard count, and
+a refusal counts over an acceptance in the same run. An event that does not reach the feed leaves its step
+`Unknown` and the run is not passed. A channel already seen refused stops the run before the report is asked
+for; one that shows up later marks step 5 failed and the run is not passed. A step that fails shows the runner's reason and sentence, the later ones are not run, and
 a reset is required. After the revocation hook the same run stops at step 3 with `CRED-REVOKED`.
 Steps 5 and 6 need `FACIS_IF01_GATEWAY_RUN_ID` and a guard run ID of `guard-b`
-([Application security feed](application-security-feed.md)).
+([Application security feed](application-security-feed.md)). The journey is offered only with the SPIFFE IDs
+to expect, `FACIS_LIVE_GATEWAY_PEER` (zone B's gateway) and `FACIS_LIVE_GUARD_CALLER`
+([Runtime preparation](ztd-runtime-setup.md)).
 
 Step 1 is live: the connector emits `registered` with the new `client_id` in `detail` on an
 accepted registration, and `refused` with `TOK-REGISTRATION-REJECTED` and the policy rule in

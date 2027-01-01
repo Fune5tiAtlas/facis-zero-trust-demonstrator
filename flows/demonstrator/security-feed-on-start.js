@@ -239,7 +239,7 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
                   observe(entry,value.source,{state,reason_code,ts:value.ts,kind:value.kind,
                     seq:value.seq,correlation_id:value.correlation_id},entry.lastProgress);
                   if (entry.history) remember(entry,value);
-                  entry.recent.push(value);
+                  entry.recent.push({...value,received:entry.lastProgress});
                   if (entry.recent.length > RECENT) entry.recent.shift();
                 }
               }
@@ -290,10 +290,11 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
       return Boolean(config?.runs) && !stopped &&
         config.runs.map(run => this.status(run)).every(feed => feed.connected);
     },
-    // The events of one source that happened from a time on and arrived on an open stream.
+    // The events of one source that happened from a time on and arrived on an open stream. Arrival
+    // counts too: a source whose clock is ahead could otherwise date an earlier event after it.
     since(source, kind, from) {
-      return [...runs.values()].flatMap(entry => entry.recent).filter(e => e.source === source &&
-        e.kind === kind && timestamp(e.ts) >= from && timestamp(e.ts) <= now() + CLOCK_SKEW_MS);
+      return [...runs.values()].flatMap(entry => entry.recent).filter(e => e.source === source && e.kind === kind &&
+        e.received >= from && timestamp(e.ts) >= from && timestamp(e.ts) <= now() + CLOCK_SKEW_MS);
     },
     status(run) {
       if (!config?.runs || stopped) return {available:false,reasonCode:'FEED_UNCONFIGURED'};

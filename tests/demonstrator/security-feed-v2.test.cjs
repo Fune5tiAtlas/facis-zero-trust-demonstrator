@@ -534,7 +534,12 @@ test('the live journey reads what a source reported since a time, from a stream 
   await until(()=>f.get(grun).last_seq===3);
   const seqs=(...args)=>f.feed.since(...args).map(e=>e.seq);
   assert.deepEqual(seqs('gateway-a','channel_state',time),[1,2]);
-  assert.deepEqual(seqs('gateway-a','channel_state',time+1),[2]);
+  // Dated after the time asked for, by a clock that is ahead, but here before it.
+  assert.deepEqual(seqs('gateway-a','channel_state',time+1),[]);
+  // Here after it, but dated before.
+  live.write(sse(state(4,'attested',-100)));
+  await until(()=>f.get(grun).last_seq===4);
+  assert.deepEqual(seqs('gateway-a','channel_state',time),[1,2]);
   assert.deepEqual(seqs('gateway-b','channel_state',time),[]);
   assert.deepEqual(seqs('gateway-a','decision',time),[]);
   f.close();

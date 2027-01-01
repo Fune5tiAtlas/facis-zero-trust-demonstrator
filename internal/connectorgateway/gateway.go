@@ -216,6 +216,8 @@ func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn
 	defer func() { _ = outgoing.Close() }()
 	stopOutgoing := context.AfterFunc(ctx, func() { _ = outgoing.Close() })
 	defer stopOutgoing()
+	// Recorded before the expiry is armed, so the record never shows a channel opening after it closed.
+	record(Event{Role: cfg.Role, Decision: "established", Reason: "mutual_attestation", Peer: protected.Peer().Identity, Binding: hex.EncodeToString(protected.Binding()), TLSVersion: protected.ConnectionState().Version, Train: train.take(protected.Peer())})
 	// Bound pooled HTTP/2 streams as well as fresh connections by the verdict lifetime.
 	expiry := time.AfterFunc(time.Until(protected.Peer().ValidUntil), func() {
 		record(Event{Role: cfg.Role, Decision: "refused", Reason: "channel_expired"})
@@ -223,7 +225,6 @@ func forward(ctx context.Context, cfg Config, att atls.Config, incoming net.Conn
 		_ = outgoing.Close()
 	})
 	defer expiry.Stop()
-	record(Event{Role: cfg.Role, Decision: "established", Reason: "mutual_attestation", Peer: protected.Peer().Identity, Binding: hex.EncodeToString(protected.Binding()), TLSVersion: protected.ConnectionState().Version, Train: train.take(protected.Peer())})
 	done := make(chan struct{})
 	go func() { relay(outgoing, incoming); close(done) }()
 	relay(incoming, outgoing)

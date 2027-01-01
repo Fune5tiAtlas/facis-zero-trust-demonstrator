@@ -28,33 +28,44 @@ function marker(data) {
 
 const LIVE_JOURNEY = ['registration','issued','presented','token','channel','decision','response'];
 const FEED_TRIES = 30, FEED_WAIT_MS = 2000;
-// What the feed shows of the channel and of the guard's decision. An event that does not arrive
-// leaves its row UNKNOWN: a run is never passed on an assumption.
+// What the feed shows so far of the channel and of the guard's decision. Only the expected peer and
+// caller count, and a refusal counts over anything that says the opposite.
+function look(source, row, from, good, bad) {
+  const events = source?.since(row.source,good==='attested' ? 'channel_state' : 'decision',from) || [];
+  const seen = events.findLast(bad) || events.findLast(e => e.payload.state===good && row.expects(e.payload));
+  if (!seen) return;
+  const {state,reason_code:reason,detail,caller_spiffe_id:caller,resource} = seen.payload;
+  Object.assign(row,{state:state===good ? 'passed' : 'failed',at:seen.ts,reason,
+    requestId:seen.run_id + '/' + seen.seq,detail:caller ? caller + ' ' + resource : detail});
+}
+const lookChannel = (source,rows,from) => look(source,rows[4],from,'attested',e => e.payload.state==='refused');
+const lookDecision = (source,rows,from) => look(source,rows[5],from,'allowed',
+  // A denial that names no caller may be this run's.
+  e => e.payload.state==='denied' && (!e.payload.caller_spiffe_id || rows[5].expects(e.payload)));
+// An event that does not arrive leaves its row UNKNOWN: a run is never passed on an assumption.
 async function readFeed({feed,wait}, rows, from, called, tries) {
   const source = feed();
-  const looks = [
-    [rows[4],'gateway-a','channel_state',from,'attested','refused',e => e.payload.detail],
-    [rows[5],'guard-b','decision',called,'allowed','denied',e => e.payload.caller_spiffe_id + ' ' + e.payload.resource]];
   for (let i=0;;i++) {
-    for (const [row,name,kind,since,good,bad,detail] of looks) {
-      const events = source?.since(name,kind,since) || [];
-      const seen = events.findLast(e => e.payload.state===good) || events.findLast(e => e.payload.state===bad);
-      if (seen) Object.assign(row,{state:seen.payload.state===good ? 'passed' : 'failed',at:seen.ts,
-        requestId:seen.correlation_id,reason:seen.payload.reason_code,detail:detail(seen)});
-    }
-    if (looks.every(([row]) => row.state==='passed') || !source || i>=tries) break;
+    lookChannel(source,rows,from);
+    lookDecision(source,rows,called);
+    if (rows[4].state==='passed' && rows[5].state==='passed' || !source || i>=tries) break;
     source.watch();
     await wait(FEED_WAIT_MS);
   }
-  for (const [row] of looks) if (row.state==='running') Object.assign(row,{state:'unknown',reason:'VIS-STALE',
-    message:'No event from ' + row.source + ' reached the security feed during the run.'});
+  for (const row of rows.slice(4,6)) if (row.state==='running') Object.assign(row,{state:'unknown',reason:'VIS-STALE',
+    message:'No event of this run from ' + row.source + ' reached the security feed.'});
 }
 // The live journey. Each row is one thing the viewer sees. The run's ID links the runner's calls; the two
 // rows read from the security feed are matched by time. Kept here, not in the flow: exports stay small.
-async function liveJourney({perform,runId,revoked,feed,now,show,wait = sleep}) {
+async function liveJourney({perform,runId,revoked,feed:binding,now,show,expected,done,wait = sleep}) {
+  // A context store that is not in memory loses the feed's methods: then there is no feed.
+  const feed = () => { try { const f=binding(); return typeof f?.since==='function' ? f : undefined; } catch { return undefined; } };
   const rows = LIVE_JOURNEY.map(id => ({id,state:'waiting'}));
   Object.assign(rows[4],{source:'gateway-a',matchedByTime:true});
   Object.assign(rows[5],{source:'guard-b',matchedByTime:true});
+  // Not enumerable: what is expected is the operator's setting, not part of what is shown.
+  Object.defineProperty(rows[4],'expects',{value:p => p.detail?.split(' ').includes('peer=' + expected.gatewayPeer)});
+  Object.defineProperty(rows[5],'expects',{value:p => p.caller_spiffe_id===expected.guardCaller});
   const journey = {runId,startedAt:new Date(now()).toISOString(),result:'running',steps:rows};
   show(journey);
   const from = now();
@@ -85,7 +96,10 @@ async function liveJourney({perform,runId,revoked,feed,now,show,wait = sleep}) {
       return v?.outcome==='activated';
     });
     pass(rows[3]);
-    for (const row of rows.slice(4,6)) row.state='running';
+    rows[4].state='running';
+    lookChannel(feed(),rows,from);
+    if (rows[4].state==='failed') throw Object.assign(new Error('SCENARIO_READBACK_MISMATCH'),{code:'SCENARIO_READBACK_MISMATCH'});
+    rows[5].state='running';
     begin(rows[6],'read-report');
     const called = now();
     try { await perform('read-report',undefined,v => v?.outcome==='success'); }
@@ -96,6 +110,7 @@ async function liveJourney({perform,runId,revoked,feed,now,show,wait = sleep}) {
     }
     pass(rows[6]);
     await readFeed({feed,wait},rows,from,called,FEED_TRIES);
+    done(); // the recovery marker goes first: a run that cannot remove it has not passed
     journey.result=rows.every(row => row.state==='passed') ? 'passed' : 'unconfirmed';
     return journey.result==='passed' ? undefined : 'SCENARIO_RUN_UNCONFIRMED';
   } catch (error) {
@@ -116,11 +131,12 @@ function syncDirectory(directory) {
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
-module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,rotationTimeoutMs,recoveryFile}) {
+module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,rotationTimeoutMs,recoveryFile,expected}) {
   if (typeof recoveryFile !== 'string' || !path.isAbsolute(recoveryFile)) invalid();
   const dir = path.dirname(recoveryFile);
   const requireAcquisition = Boolean(contracts?.['acquire-route']);
-  const canRun = OPTIONAL_STEPS.every(name => contracts?.[name]);
+  // Without the peer and the caller to expect, the feed's events prove nothing about a run.
+  const canRun = OPTIONAL_STEPS.every(name => contracts?.[name]) && Boolean(expected?.gatewayPeer && expected.guardCaller);
   const step = createScenarioStepClient({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,rotationTimeoutMs});
   let epoch = 0, held = false;
   function read() {
@@ -157,8 +173,9 @@ module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToke
       return () => { if (active) { held = false; active = false; } };
     }
     const check = () => { if (!held || id !== epoch) invalid(); };
-    return Object.freeze({recovery,acquire,requireAcquisition,journey:canRun ? liveJourney : undefined,
-      checkpoint(data) { check(); withCheckpoint(() => write(data)); },
+    const checkpoint = data => { check(); withCheckpoint(() => write(data)); };
+    return Object.freeze({recovery,acquire,requireAcquisition,checkpoint,
+      journey:canRun ? options => liveJourney({...options,expected,done:() => checkpoint(null)}) : undefined,
       step(name,value,context) { check(); return step(name,value,context); }
     });
   }});
@@ -166,12 +183,16 @@ module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToke
 
 // Production binding for the Zone A runner. Use one writer on persistent
 // storage. The generation high-water mark must survive resets and rollbacks.
-function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60}) {
+function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60,gatewayPeer,guardCaller}) {
   // The eight-operation integration waits locally. Its TTL must be confirmed
   // against the runner before rollout. There is no TTL discovery endpoint.
   if (statusCacheSeconds !== 60) invalid('SCENARIO_CONFIG_INVALID');
   if (![tokenFile,recoveryFile].every(p => typeof p === 'string' && path.isAbsolute(p)) ||
       [recoveryFile,recoveryFile+'.generation'].some(p => path.resolve(p) === path.resolve(tokenFile)))
+    invalid('SCENARIO_CONFIG_INVALID');
+  // Both or neither: the live journey is offered only with both.
+  if (Boolean(gatewayPeer) !== Boolean(guardCaller) ||
+      [gatewayPeer,guardCaller].some(id => id && !/^spiffe:\/\/[a-z0-9._-]+\/[A-Za-z0-9._\/-]+$/.test(id)))
     invalid('SCENARIO_CONFIG_INVALID');
   const counter = recoveryFile+'.generation';
   const directory = path.dirname(counter);
@@ -212,7 +233,7 @@ function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60
   // credential to reach its mount.
   // Leave room for the durable receipt and transport within the 420s UI budget.
   return module.exports({baseURL,recoveryFile,timeoutMs:45000,bootstrapTimeoutMs:150000,rotationTimeoutMs:285000,
-    contracts:createRunnerContracts({reserveGeneration}),getBearerToken});
+    contracts:createRunnerContracts({reserveGeneration}),getBearerToken,expected:{gatewayPeer,guardCaller}});
 }
 
 // Evaluate the settings entry once. Each flow bind shares the same epoch and

@@ -316,7 +316,8 @@ test('durable hook audit preserves the observed acquisition result and safe fail
 
 // The live journey over the real hook route, lock, checkpoint, runner client and audit. The runner and the
 // feed are stand-ins; the clock is real, the waits are not.
-function liveRun(t,{values={},errors={},feed}={}) {
+const EXPECTED={gatewayPeer:'spiffe://b/gateway',guardCaller:'spiffe://b/store'};
+function liveRun(t,{values={},errors={},feed,expected=EXPECTED}={}) {
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'scenario-run-'));
   t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const recoveryFile=path.join(fs.realpathSync(dir),'state.json'), tokenFile=path.join(dir,'token');
@@ -349,11 +350,11 @@ function liveRun(t,{values={},errors={},feed}={}) {
     });
     return req;
   });
-  const bound=createRuntime.forRunner({baseURL:'https://runner.invalid',tokenFile,recoveryFile});
+  const bound=createRuntime.forRunner({baseURL:'https://runner.invalid',tokenFile,recoveryFile,...expected});
   const binding={mode:'live',bind() {
     const real=bound.bind();
     return {...real,step:(name,...rest)=>name==='fixture-cache-expiry' ? true : real.step(name,...rest),
-      journey:options=>real.journey({...options,wait:async()=>{}})};
+      journey:real.journey && (options=>real.journey({...options,wait:async()=>{}}))};
   }};
   const {createAudit}=require('../../flows/demonstrator/scenario-audit.cjs');
   const h=harness(binding,live,createAudit({file:auditFile}));
@@ -362,9 +363,9 @@ function liveRun(t,{values={},errors={},feed}={}) {
   return {h,calls,recoveryFile,names:()=>calls.map(c=>c.step),audit:()=>fs.readFileSync(auditFile,'utf8')};
 }
 const channel=(state,extra={})=>({source:'gateway-a',kind:'channel_state',ts:new Date().toISOString(),
-  correlation_id:'gateway-run',payload:{state,detail:'binding_sha256=ab peer=spiffe://b/gateway',...extra}});
+  run_id:'gateway-a-1',seq:7,correlation_id:'gateway-a-1',payload:{state,detail:'binding_sha256=ab peer=spiffe://b/gateway',...extra}});
 const decision=(state,extra={})=>({source:'guard-b',kind:'decision',ts:new Date().toISOString(),
-  correlation_id:'guard-decision',payload:{state,caller_spiffe_id:'spiffe://b/store',resource:'GET /reports',...extra}});
+  run_id:'guard-b-1',seq:9,correlation_id:'guard-decision',payload:{state,caller_spiffe_id:'spiffe://b/store',resource:'GET /reports',...extra}});
 // Serves events as they are at the time of asking, with the real feed's time rule.
 const feedOf=(...events)=>({watch:()=>true,since:(source,kind,from)=>events.map(e=>typeof e==='function'?e():e)
   .filter(e=>e.source===source && e.kind===kind && Date.parse(e.ts)>=from)});
@@ -385,7 +386,7 @@ test('a live journey runs the seven steps in order under one run ID and shows no
   assert.deepEqual(run.steps.map(s=>s.id),['registration','issued','presented','token','channel','decision','response']);
   assert.deepEqual(states(run),Array(7).fill('passed'));
   for (const {step,body} of f.calls) assert.equal(body.requestId,runId+'-'+step);
-  assert.deepEqual(run.steps.filter(s=>s.matchedByTime).map(s=>[s.id,s.requestId]),[['channel','gateway-run'],['decision','guard-decision']]);
+  assert.deepEqual(run.steps.filter(s=>s.matchedByTime).map(s=>[s.id,s.requestId]),[['channel','gateway-a-1/7'],['decision','guard-b-1/9']]);
   assert.match(run.steps[5].detail,/^spiffe:\/\/b\/store GET \/reports$/);
   // The run leaves the scenario as it found it, for every viewer.
   assert.equal(fs.existsSync(f.recoveryFile),false);
@@ -427,12 +428,22 @@ test('after a revoke the journey stops where the credential is presented and not
 
 test('a journey whose channel or decision never reached the feed is UNKNOWN and not passed',async t=>{
   const old={ts:new Date(Date.now()-60000).toISOString()};
+  let f;
   for (const [feed,channelState,decisionState] of [[undefined,'unknown','unknown'],
     [feedOf(()=>channel('attested')),'passed','unknown'],
     [feedOf({...channel('attested'),...old},{...decision('allowed'),...old}),'unknown','unknown'],
-    [feedOf(()=>channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}),()=>decision('allowed')),'failed','passed']]) {
-    const f=liveRun(t,{feed});
+    // Another peer's channel and another caller's decision are not this run's.
+    [feedOf(()=>channel('attested',{detail:'binding_sha256=ab peer=spiffe://b/gateway-other'}),
+      ()=>decision('allowed',{caller_spiffe_id:'spiffe://b/other'})),'unknown','unknown'],
+    [{},'unknown','unknown'],
+    // A refusal counts over an acceptance; another caller's denial does not.
+    [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:undefined}),()=>decision('allowed')),'passed','failed'],
+    [feedOf(()=>channel('attested'),()=>decision('denied',{caller_spiffe_id:'spiffe://b/other'})),'passed','unknown'],
+    [feedOf(()=>channel('attested'),()=>f.calls.some(c=>c.step==='read-report') ?
+      channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}) : decision('allowed'),()=>decision('allowed')),'failed','passed']]) {
+    f=liveRun(t,{feed});
     await f.h.hook('reset');
+    f.calls.length=0;
     const res=await f.h.hook('run');
     assert.equal(res.statusCode,503);
     assert.equal(res.body.error.code,'SCENARIO_RUN_UNCONFIRMED');
@@ -464,6 +475,36 @@ test('a failed step shows the reason and sentence, later steps do not run, and a
   const denied=(await g.h.hook('run')).body.data.scenario.run;
   assert.deepEqual(states(denied).slice(4),['passed','failed','failed']);
   assert.equal(denied.steps[5].reason,'POL-DENIED');
+});
+
+test('a channel already seen refused stops the journey before the report is asked for',async t=>{
+  const f=liveRun(t,{feed:feedOf(()=>channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}),()=>channel('attested'))});
+  await f.h.hook('reset');
+  f.calls.length=0;
+  const {run}=(await f.h.hook('run')).body.data.scenario;
+  assert.equal(run.result,'failed');
+  assert.deepEqual(states(run).slice(3),['passed','failed','not_run','not_run']);
+  assert.equal(run.steps[4].reason,'CHAN-MEASUREMENT-MISMATCH');
+  assert.ok(!f.names().includes('read-report'));
+});
+
+test('a journey that cannot remove its recovery marker has not passed',async t=>{
+  const f=liveRun(t,{feed:feedOf(()=>channel('attested'),()=>decision('allowed'))});
+  await f.h.hook('reset');
+  const unlink=fs.unlinkSync;
+  t.mock.method(fs,'unlinkSync',file=>{ if (file===f.recoveryFile) throw Error('read-only'); return unlink(file); });
+  const res=await f.h.hook('run');
+  assert.equal(res.statusCode,503);
+  assert.equal((await f.h.status()).scenarioRun.result,'failed');
+  assert.equal(JSON.parse(f.audit().trim().split('\n').at(-1)).failureCode,'SCENARIO_CHECKPOINT_UNAVAILABLE');
+});
+
+test('without the peer and caller to expect no live journey is offered, and one alone is a configuration error',async t=>{
+  const f=liveRun(t,{feed:feedOf(),expected:{}});
+  await f.h.hook('reset');
+  assert.equal((await f.h.hook('run')).body.error.code,'SCENARIO_STEP_UNAVAILABLE');
+  assert.equal(createRuntime.forRunner({baseURL:'https://runner.invalid',tokenFile:'/x',recoveryFile:'/y',
+    gatewayPeer:'spiffe://b/gateway'}).code,'SCENARIO_CONFIG_INVALID');
 });
 
 test('a runner without the two live steps offers no live journey',async t=>{
