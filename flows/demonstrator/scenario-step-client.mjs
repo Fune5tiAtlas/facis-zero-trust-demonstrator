@@ -7,6 +7,8 @@ export const STEP_NAMES = Object.freeze([
   'publish-status','read-status','retire-fixture-token','verify-revocation',
   'reset-resource','reset-participant','observe-bootstrap'
 ]);
+// Offered by newer runners. The live journey needs all three.
+export const OPTIONAL_STEPS = Object.freeze(['acquire-route','rotate-credential','read-report']);
 const fail = (code, step) => Object.assign(new Error(code), {code, step});
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const maxBytes = 64 * 1024;
@@ -17,14 +19,18 @@ const runnerCodes = new Set([
   'HOOK-RECORD-FAILED','HOOK-STEP-UNAVAILABLE','HOOK-STEP-UNSUPPORTED',
   'HOOK-STEP-INVALID','HOOK-STEP-FAILED','HOOK-BACKEND-UNREACHABLE'
 ]);
-function runnerReason(payload, name, requestId) {
+const reasonField = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
+// The runner's own sentence for a reason: one line of plain text.
+const sentence = value => typeof value === 'string' && /^[\x20-\x7e]{1,300}$/.test(value) ? value : undefined;
+// The runner's code, with the backend's reason and the runner's sentence when it gives them.
+function runnerError(payload, name, requestId) {
   // Authentication and request parsing can fail before the runner has an ID.
   if (!requestId || !object(payload) || payload.step !== name ||
       (Object.hasOwn(payload,'requestId') && payload.requestId !== requestId) ||
       Object.hasOwn(payload,'value') || !runnerCodes.has(payload.error?.code)) return;
-  return payload.error.code;
+  const {code,reason,message} = payload.error;
+  return {runnerCode:code,...(reasonField(reason) ? {reason,message:sentence(message)} : {})};
 }
-const reasonField = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(value);
 
 // Opt-in runner adapter. The settings owner provides an atomic, durable
 // generation allocator shared by all attempts on the same runner. The context
@@ -33,10 +39,10 @@ export function createRunnerContracts({reserveGeneration}) {
   if (typeof reserveGeneration !== 'function') throw fail('SCENARIO_CONFIG_INVALID');
   const generations = new WeakMap();
   const validClaim = s => typeof s === 'string' && s.trim() && Buffer.byteLength(s) <= 256;
-  return Object.fromEntries([...STEP_NAMES,'acquire-route'].map(name => [name, {
+  return Object.fromEntries([...STEP_NAMES,...OPTIONAL_STEPS].map(name => [name, {
     method:'POST', path:'steps/' + name,
     encode(value, context) {
-      const {scenarioId,preferredUsername,subject} = context;
+      const {scenarioId,preferredUsername,subject,runId} = context;
       if (typeof scenarioId !== 'string' || !/^[A-Za-z0-9._:-]{1,128}$/.test(scenarioId) ||
           !validClaim(preferredUsername) || !validClaim(subject) ||
           (!['publish-status','retire-fixture-token'].includes(name) && value !== undefined))
@@ -48,7 +54,8 @@ export function createRunnerContracts({reserveGeneration}) {
         if (!Number.isSafeInteger(generation) || generation < 1) throw fail('SCENARIO_CONTRACT_INVALID',name);
         generations.set(context,generation);
       }
-      return {requestId:randomUUID(),scenarioId,generation:generations.get(context),
+      // The runner refuses a repeated ID, so a run's ID is followed by the step.
+      return {requestId:runId ? runId + '-' + name : randomUUID(),scenarioId,generation:generations.get(context),
         operator:{preferredUsername,subject},...(value === undefined ? {} : {value})};
     },
     decode(reply,{encoded}) {
@@ -62,7 +69,7 @@ export function createRunnerContracts({reserveGeneration}) {
   }]));
 }
 
-export function createScenarioStepClient({baseURL, getBearerToken, contracts, timeoutMs = 15000, bootstrapTimeoutMs = timeoutMs}, {
+export function createScenarioStepClient({baseURL, getBearerToken, contracts, timeoutMs = 15000, bootstrapTimeoutMs = timeoutMs, rotationTimeoutMs = timeoutMs}, {
   request = https.request, wait = sleep, now = () => performance.now()
 } = {}) {
   let base;
@@ -70,11 +77,12 @@ export function createScenarioStepClient({baseURL, getBearerToken, contracts, ti
   if (base.protocol !== 'https:' || base.username || base.password || base.search || base.hash ||
       typeof getBearerToken !== 'function' || !object(contracts) ||
       !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 120000 ||
-      !Number.isSafeInteger(bootstrapTimeoutMs) || bootstrapTimeoutMs < 1 || bootstrapTimeoutMs > 150000)
+      !Number.isSafeInteger(bootstrapTimeoutMs) || bootstrapTimeoutMs < 1 || bootstrapTimeoutMs > 150000 ||
+      !Number.isSafeInteger(rotationTimeoutMs) || rotationTimeoutMs < 1 || rotationTimeoutMs > 300000)
     throw fail('SCENARIO_CONFIG_INVALID');
   const resolved = new Map();
   for (const [name, contract] of Object.entries(contracts)) {
-    if ((!STEP_NAMES.includes(name) && name !== 'acquire-route') || !object(contract) ||
+    if ((!STEP_NAMES.includes(name) && !OPTIONAL_STEPS.includes(name)) || !object(contract) ||
         !['GET','POST'].includes(contract.method) || typeof contract.path !== 'string' ||
         !/^[A-Za-z0-9][A-Za-z0-9/_-]*$/.test(contract.path) ||
         typeof contract.encode !== 'function' || typeof contract.decode !== 'function')
@@ -119,7 +127,15 @@ export function createScenarioStepClient({baseURL, getBearerToken, contracts, ti
         if (value?.outcome === 'activated') return {outcome:'activated'};
         if (value?.outcome === 'refused' && reasonField(value.code) &&
             (value.cause === '' || reasonField(value.cause)))
-          return {outcome:'refused',code:value.code,cause:value.cause};
+          return {outcome:'refused',code:value.code,cause:value.cause,
+            ...(sentence(value.message) ? {message:value.message} : {})};
+        break;
+      case 'rotate-credential':
+        if (value?.rotated === true) return true;
+        break;
+      case 'read-report':
+        // The report's identifier stays here: the browser learns only that it came back.
+        if (value?.outcome === 'success' && reasonField(value.reportId)) return {outcome:'success'};
         break;
       case 'reset-resource':
         if (value?.status === 'reset' && value.seedVersion === 'v1') return {status:'reset',seedVersion:'v1'};
@@ -171,7 +187,8 @@ export function createScenarioStepClient({baseURL, getBearerToken, contracts, ti
         if (error) { reject(httpFailure || error); response?.destroy(); req?.destroy(); }
         else resolve(value);
       };
-      const deadline = name === 'observe-bootstrap' ? bootstrapTimeoutMs : timeoutMs;
+      const deadline = name === 'observe-bootstrap' ? bootstrapTimeoutMs :
+        name === 'rotate-credential' ? rotationTimeoutMs : timeoutMs;
       const timer = setTimeout(() => finish(fail('SCENARIO_STEP_TIMEOUT', name)), deadline);
       try {
         req = request(contract.url, {method:contract.method,rejectUnauthorized:true,
@@ -203,8 +220,7 @@ export function createScenarioStepClient({baseURL, getBearerToken, contracts, ti
             try {
               const text = Buffer.concat(parts).toString('utf8');
               if (httpFailure) {
-                const code = runnerReason(JSON.parse(text),name,encoded.requestId);
-                if (code) httpFailure.runnerCode = code;
+                Object.assign(httpFailure,runnerError(JSON.parse(text),name,encoded.requestId));
                 return finish(httpFailure);
               }
               if (contract.responseType === 'empty' && text.length) throw Error();

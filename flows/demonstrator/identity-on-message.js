@@ -13,7 +13,7 @@ let status=200,finished=false; const res={headersSent:false,set(k,v){headers[k]=
    case '/ztd/oidc/logout': await auth.logout(req,res);break;
    case '/ztd/oidc/frontchannel-logout': auth.frontchannel(req,res);break;
    case '/ztd/oidc/backchannel-logout': await auth.backchannel(req,res);break;
-   case '/ztd/scenario/reset': case '/ztd/scenario/revoke': case '/ztd/scenario/tamper':
+   case '/ztd/scenario/reset': case '/ztd/scenario/revoke': case '/ztd/scenario/tamper': case '/ztd/scenario/run':
      if(req.method!=='POST') return res.status(405).end();
      await auth.scenarioHook(route,req,res);break;
    case '/ztd/api/journey': await auth.command(req,res,command=>{const nativeResponse=msg.res._res||msg.res;const timer=setTimeout(()=>{if(!nativeResponse.headersSent&&!nativeResponse.writableEnded)res.status(504).json({ok:false,error:{code:'MODULE_TIMEOUT'}});},35000);nativeResponse.once('finish',()=>clearTimeout(timer));nativeResponse.once('close',()=>clearTimeout(timer));command._facisDecisionId=headers['X-Request-ID'];command.req=msg.req;command.res=msg.res;node.send(command.type==='security-feed-status'?[null,null,null,null,command]:command.type.startsWith('train-')?[null,null,null,command]:[null,command],false);});break;

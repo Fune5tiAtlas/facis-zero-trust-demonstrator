@@ -1,5 +1,5 @@
 'use strict';
-const FLOW_BUILD_ID = 'c7ad4b901acbf8a2be408e1b54a729735bf13c5220fad677dcac7e81b94b92aa';
+const FLOW_BUILD_ID = 'a92f43495af57f3aab451055cd662039a8e18a6b03525a48f993fb99a105ac88';
 const OidcSearchParams = nodeUrl.URLSearchParams; const OidcURL = nodeUrl.URL;
 const ISSUER = 'https://keycloak.85.215.131.155.sslip.io/realms/facis-ztd';
 const ORIGIN = 'https://orce.85-215-131-155.sslip.io';
@@ -74,9 +74,7 @@ function validateConfigChange(d, approved = NO_REAL_TARGETS) {
   if (d.kind==='policy-ref' && (!exact(p,['bundle','revision']) || [p.bundle,p.revision].some(v=>typeof v!=='string' || !v.trim() || v.length>200))) fail();
   return {...d, payload:{...p}, validation:d.kind==='policy-ref'?'awaiting-registry':'local-schema-valid', phase:'preview'};
 }
-const SCENARIO_ROUTES = {
-  '/ztd/scenario/reset':'reset', '/ztd/scenario/revoke':'revoke', '/ztd/scenario/tamper':'tamper'
-};
+const SCENARIO_ROUTES = Object.fromEntries(['reset','revoke','tamper','run'].map(a=>['/ztd/scenario/'+a,a]));
 const FIXTURE_GATEWAY = 'gateway-b';
 const FIXTURE_MEASUREMENT = '1'.repeat(64);
 const FIXTURE_CREDENTIAL = 'https://issuer.fixture.invalid#urn:uuid:00000000-0000-4000-8000-0000000000aa';
@@ -96,6 +94,7 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
   let generation = random();
   let seeded = false;
   let preparation = null;
+  let journey = null;
   const attempts = new Map(), refusals = new Map(), runs = new Map();
   const copy = value => JSON.parse(JSON.stringify(value));
   function retain(map,key,value) {
@@ -147,7 +146,8 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
     const state = mode === 'unavailable' ? mode : publicationLock ? 'publication' :
       lock?.phase === 'ready' && lock.expected === scenario('revoke') ? 'revoked' :
       lock?.phase || (seeded ? 'idle' : 'unseeded');
-    return {scenarioMode:mode,scenarioLive:live,scenarioAcquireRoute:Boolean(live && runtime.requireAcquisition),scenarioFixtures:label.fixtureOnly,scenarioState:state,
+    return {scenarioMode:mode,scenarioLive:live,scenarioAcquireRoute:Boolean(live && runtime.requireAcquisition),
+      scenarioCanRun:Boolean(runtime?.journey),scenarioRun:journey,scenarioFixtures:label.fixtureOnly,scenarioState:state,
       scenarioLocked:Boolean(lock || publicationLock),scenarioRecoveryRequired:state==='failed',
       scenarioResetRequired:['unseeded','failed','finished'].includes(state) || (live && state==='revoked')};
   }
@@ -208,9 +208,10 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
       const row = {attemptId,runId,hook:type,operator,input,baseline:baseline ? structuredBaseline(baseline) : undefined,
         at:new Date(now()).toISOString(),outcome:code || 'ok',step:failureStep,
         recovery:recovery && Boolean(baseline),previousAttemptId,failureCode,runnerCode,
-        readBack:steps.filter(x=>x.step.startsWith('read-')),steps,...label};
+        readBack:steps.filter(x=>x.step.startsWith('read-')),steps,
+        ...(runId && journey?.runId===runId && {run:copy(journey)}),...label};
       record(row);
-      if (status===200 && type!=='reset') preparation = row;
+      if (status===200 && !['reset','run'].includes(type)) preparation = row;
       return {status,code,step:failureStep,record:row};
     };
     if (mode==='unavailable') return complete(503,'SCENARIO_HOOK_UNAVAILABLE');
@@ -227,21 +228,23 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
     const exact = keys => data && typeof data === 'object' && !Array.isArray(data) &&
       Object.keys(data).length === keys.length && keys.every(k=>Object.hasOwn(data,k));
     if (typeof operator !== 'string' || !operator) return complete(403,'UI-NOT-AUTHORISED');
-    if (live && !['reset','revoke'].includes(type)) return complete(503,'SCENARIO_STEP_UNAVAILABLE');
-    if ((type==='reset' && !exact([])) ||
+    if (type==='run' ? !(live && runtime.journey) : live && !['reset','revoke'].includes(type)) return complete(503,'SCENARIO_STEP_UNAVAILABLE');
+    if ((['reset','run'].includes(type) && !exact([])) ||
         (type==='revoke' && ((!exact(['profile']) && (live || !exact(['profile','credential']))) || data.profile!=='participant-reader' || (Object.hasOwn(data,'credential') && data.credential!==FIXTURE_CREDENTIAL))) ||
         (type==='tamper' && (!exact(['gateway','measurement']) || data.gateway!==FIXTURE_GATEWAY ||
           typeof data.measurement!=='string' || !/^[0-9a-f]{64}$/.test(data.measurement)))) return complete(400,'INVALID_SCENARIO_INPUT');
-    if (type !== 'reset' && (!seeded || lock?.expected)) return complete(409,'SCENARIO_RESET_REQUIRED');
+    const revoked = lock?.expected===scenario('revoke');
+    if (type !== 'reset' && (!seeded || (lock?.expected && !(type==='run' && revoked)))) return complete(409,'SCENARIO_RESET_REQUIRED');
     const release = live && runtime.acquire();
     if (live && !release) return complete(409,'SCENARIO_CONFLICT');
     const prior = lock;
     if (!lock) lock={holder:owner(s),baseline:{},phase:'ready'};
-    runId=lock.runId; // Preserve ownership of restore evidence even across recovery takeover.
+    runId=type==='run' ? crypto.randomUUID() : lock.runId; // Preserve ownership of restore evidence even across recovery takeover.
     lock.holder=owner(s);
     lock.phase='busy';
     baseline=lock.baseline;
-    const stepContext = live ? Object.freeze({scenarioId:attemptId,preferredUsername:operator,subject:s.subject}) : undefined;
+    const stepContext = live ? Object.freeze({scenarioId:attemptId,preferredUsername:operator,subject:s.subject,
+      ...(type==='run' && {runId})}) : undefined;
     async function perform(name, value, check = () => true) {
       failureStep=name;
       if (name==='publish-measurements' && publication(lock).status!==200) throw Error();
@@ -281,6 +284,13 @@ function scenarioHooks({now = Date.now, step, mode = 'fixture', runtime, audit} 
         lock=null;
         preparation=null;
         generation=random();
+      } else if (type==='run') {
+        const code=await runtime.journey({perform,runId,revoked,now,show:v => { journey=v; },
+          feed:() => flow.get('facisSecurityFeed')});
+        if (revoked) lock.phase='ready';
+        else { failureStep='recovery-checkpoint'; runtime.checkpoint(null); lock=null; }
+        failureStep=code && 'feed-events';
+        return complete(code ? 503 : 200,code);
       } else if (type==='revoke') {
         await perform('read-status',undefined,equals(0));
         baseline.status=0;
@@ -778,6 +788,7 @@ class UIAuth {
     res.set('X-FACIS-Flow-Build',FLOW_BUILD_ID);
     try { const s = await this.session(req); safeHeaders(res); res.json({ mode: 'oidc', state: s.role ? 'authenticated' : 'denied', username: s.claims.preferred_username, role: s.role,
     ...(this.hooks?.getStatus() || {scenarioMode:'disabled',scenarioState:'disabled',scenarioFixtures:false,scenarioLive:false,scenarioLocked:false,scenarioRecoveryRequired:false,scenarioResetRequired:false}),
+    ...(!s.role && {scenarioRun:null}),
     governedConfigEnabled: this.governed.enabled, approvedRealRoles: Object.keys(this.approvedRealTargets), canOperate: s.role === ROLE_OPERATOR, csrf: s.csrf }); } catch (e) { reply(res, e.code === 'IDENTITY_PROVIDER_UNAVAILABLE' ? 503 : 401, e.code || 'IDENTITY_UNAVAILABLE', e.code === 'EXPIRED' ? 'expired' : 'logged out'); } }
   csrf(req, s) { return req.headers.origin === this.origin && same(req.headers['x-facis-csrf'], s.csrf); }
   sessionCookie(res,value,maxAge,frame=false) {
@@ -805,6 +816,7 @@ class UIAuth {
         if (record.step) row.step=record.step;
         if (record.failureCode) row.failureCode=record.failureCode;
         if (record.runnerCode) row.runnerCode=record.runnerCode;
+        if (record.run) { row.runId=record.run.runId; row.runResult=record.run.result; }
         if (observed?.outcome==='activated') row.acquireRoute={outcome:'activated'};
         if (observed?.outcome==='refused') row.acquireRoute={
           outcome:'refused',code:observed.code,cause:observed.cause};

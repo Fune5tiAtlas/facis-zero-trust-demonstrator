@@ -76,7 +76,7 @@ async function setup(t, respond, configOverride = {}) {
   // a loopback HTTP server to exercise streaming bytes without credentials.
   context._facisSecurityFeed.stop();
   context._facisSecurityFeed = api.createSecurityFeed(api.readConfig(cfg.FACIS_IF01_BASE_URL,cfg.FACIS_IF01_STALE_MS,
-    cfg.FACIS_IF01_GUARD_RUN_ID,cfg.FACIS_IF01_POLICY_RUN_ID,undefined,cfg.FACIS_IF01_PARTICIPANT_RUN_ID),{
+    cfg.FACIS_IF01_GUARD_RUN_ID,cfg.FACIS_IF01_POLICY_RUN_ID,undefined,cfg.FACIS_IF01_PARTICIPANT_RUN_ID,cfg.FACIS_IF01_GATEWAY_RUN_ID),{
     now:()=>clock,request:(url,opts,cb)=>{
       const target = new URL(url);
       assert.equal(target.origin,'https://feed.example.test');
@@ -96,7 +96,7 @@ async function setup(t, respond, configOverride = {}) {
     return message({type:'security-feed-status',data:{runId:selectedRun},
       req:{facis:{role,scope:'oidc-review'}}},context).payload;
   }
-  return {calls,view,get:selectedRun=>view(selectedRun).data.feed,advance:ms=>{clock+=ms;},close:()=>stop(context)};
+  return {calls,view,feed:context._facisSecurityFeed,get:selectedRun=>view(selectedRun).data.feed,advance:ms=>{clock+=ms;},close:()=>stop(context)};
 }
 function reply(res,snap) {
   res.writeHead(200,{'Content-Type':'application/json'});
@@ -511,4 +511,35 @@ test('a Participant replay continues after the bridge reports events it no longe
   live.write(sse(step(9)));
   await until(()=>f.get(prun).history.at(-1)?.seq===9);
   assert.equal(f.get(prun).panels['participant-a'].seq,9);
+});
+
+test('the live journey reads what a source reported since a time, from a stream it kept open',async t=>{
+  const grun='gateway-a-0123456789abcdef01234567';
+  const state=(seq,name,ms)=>({version:2,run_id:grun,seq,ts:new Date(time+ms).toISOString(),source:'gateway-a',
+    kind:'channel_state',correlation_id:grun,payload:{state:name}});
+  let live;
+  const f=await setup(t,(url,res)=>{
+    const chosen=url.searchParams.get('run_id');
+    if (url.pathname.endsWith('/snapshot')) return reply(res,chosen===grun ?
+      {version:2,run_id:grun,as_of_seq:0,panels:{'gateway-a':{state:'attested',ts:at}}} :
+      {version:2,run_id:chosen,as_of_seq:0,panels:{}});
+    const s=stream(res);
+    if (chosen===grun) live=s;
+  },{FACIS_IF01_GATEWAY_RUN_ID:grun});
+  assert.equal(f.feed.watch(),false);
+  await until(()=>f.feed.watch());
+  // The snapshot's own panel is not an event that arrived.
+  assert.deepEqual(f.feed.since('gateway-a','channel_state',0),[]);
+  live.write(sse(state(1,'attested',0))+sse(state(2,'closed',100))+sse(state(3,'attested',999999)));
+  await until(()=>f.get(grun).last_seq===3);
+  const seqs=(...args)=>f.feed.since(...args).map(e=>e.seq);
+  assert.deepEqual(seqs('gateway-a','channel_state',time),[1,2]);
+  assert.deepEqual(seqs('gateway-a','channel_state',time+1),[2]);
+  assert.deepEqual(seqs('gateway-b','channel_state',time),[]);
+  assert.deepEqual(seqs('gateway-a','decision',time),[]);
+  f.close();
+  assert.deepEqual(seqs('gateway-a','channel_state',time),[]);
+  assert.equal(f.feed.watch(),false);
+  for (const bad of ['gateway-c-0123456789abcdef01234567','gateway-a-xyz'])
+    assert.equal(schema.readConfig('https://feed.invalid','',guardRun,policyRun,undefined,undefined,bad),null);
 });

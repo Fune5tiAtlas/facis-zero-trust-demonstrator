@@ -4,7 +4,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {randomUUID} = require('node:crypto');
-const {createScenarioStepClient,createRunnerContracts} = require('./scenario-step-client.mjs');
+const {setTimeout:sleep} = require('node:timers/promises');
+const {createScenarioStepClient,createRunnerContracts,OPTIONAL_STEPS} = require('./scenario-step-client.mjs');
 const invalid = (code = 'SCENARIO_CHECKPOINT_UNAVAILABLE') => {
   throw Object.assign(new Error(code),{code});
 };
@@ -16,7 +17,7 @@ function withCheckpoint(operation) {
 // Keep just the recovery marker. Never persist OIDC IDs, usernames, credentials,
 // request/response bodies or the provider's error messages.
 function marker(data) {
-  if (!data || data.version !== 1 || !['reset','revoke','participant-demo'].includes(data.action) ||
+  if (!data || data.version !== 1 || !['reset','revoke','run','participant-demo'].includes(data.action) ||
       !/^[a-f0-9]{64}$/.test(data.holder) || !/^[A-Za-z0-9_-]{43}$/.test(data.attemptId) ||
       !Number.isSafeInteger(data.at) || data.at < 0 ||
       (data.status !== undefined && data.status !== 0) ||
@@ -25,17 +26,102 @@ function marker(data) {
   return {version,action,holder,attemptId,at,status,runId};
 }
 
+const LIVE_JOURNEY = ['registration','issued','presented','token','channel','decision','response'];
+const FEED_TRIES = 30, FEED_WAIT_MS = 2000;
+// What the feed shows of the channel and of the guard's decision. An event that does not arrive
+// leaves its row UNKNOWN: a run is never passed on an assumption.
+async function readFeed({feed,wait}, rows, from, called, tries) {
+  const source = feed();
+  const looks = [
+    [rows[4],'gateway-a','channel_state',from,'attested','refused',e => e.payload.detail],
+    [rows[5],'guard-b','decision',called,'allowed','denied',e => e.payload.caller_spiffe_id + ' ' + e.payload.resource]];
+  for (let i=0;;i++) {
+    for (const [row,name,kind,since,good,bad,detail] of looks) {
+      const events = source?.since(name,kind,since) || [];
+      const seen = events.findLast(e => e.payload.state===good) || events.findLast(e => e.payload.state===bad);
+      if (seen) Object.assign(row,{state:seen.payload.state===good ? 'passed' : 'failed',at:seen.ts,
+        requestId:seen.correlation_id,reason:seen.payload.reason_code,detail:detail(seen)});
+    }
+    if (looks.every(([row]) => row.state==='passed') || !source || i>=tries) break;
+    source.watch();
+    await wait(FEED_WAIT_MS);
+  }
+  for (const [row] of looks) if (row.state==='running') Object.assign(row,{state:'unknown',reason:'VIS-STALE',
+    message:'No event from ' + row.source + ' reached the security feed during the run.'});
+}
+// The live journey. Each row is one thing the viewer sees. The run's ID links the runner's calls; the two
+// rows read from the security feed are matched by time. Kept here, not in the flow: exports stay small.
+async function liveJourney({perform,runId,revoked,feed,now,show,wait = sleep}) {
+  const rows = LIVE_JOURNEY.map(id => ({id,state:'waiting'}));
+  Object.assign(rows[4],{source:'gateway-a',matchedByTime:true});
+  Object.assign(rows[5],{source:'guard-b',matchedByTime:true});
+  const journey = {runId,startedAt:new Date(now()).toISOString(),result:'running',steps:rows};
+  show(journey);
+  const from = now();
+  const begin = (row,...names) => Object.assign(row,{state:'running',requestId:names.map(n => runId + '-' + n).join(' ')});
+  const pass = row => Object.assign(row,{state:'passed',at:new Date(now()).toISOString()});
+  const stop = (row,reason,message) => Object.assign(row,{state:'failed',at:new Date(now()).toISOString(),reason,message});
+  const keepOpen = setInterval(() => feed()?.watch(),5000);
+  try {
+    for (let i=0; i<5 && feed() && !feed().watch(); i++) await wait(1000);
+    begin(rows[0],'reset-participant','observe-bootstrap');
+    await perform('reset-participant',undefined,v => v?.state==='idle');
+    await perform('observe-bootstrap',undefined,v => v==='ready');
+    pass(rows[0]);
+    begin(rows[1],'rotate-credential');
+    await perform('rotate-credential',undefined,v => v===true);
+    pass(rows[1]);
+    begin(rows[2],'verify-revocation');
+    await perform('verify-revocation',undefined,v => {
+      if (v==='revoked') stop(rows[2],'CRED-REVOKED','The credential is revoked.');
+      return v===(revoked ? 'revoked' : 'verified');
+    });
+    if (revoked) { journey.result='refused'; return; }
+    pass(rows[2]);
+    begin(rows[3],'retire-fixture-token','acquire-route');
+    await perform('retire-fixture-token','participant-reader',v => v===true);
+    await perform('acquire-route',undefined,v => {
+      if (v?.outcome==='refused') stop(rows[3],v.cause || v.code,v.message);
+      return v?.outcome==='activated';
+    });
+    pass(rows[3]);
+    for (const row of rows.slice(4,6)) row.state='running';
+    begin(rows[6],'read-report');
+    const called = now();
+    try { await perform('read-report',undefined,v => v?.outcome==='success'); }
+    catch (error) {
+      stop(rows[6],error.reason || error.runnerCode || error.code,error.message===error.code ? undefined : error.message);
+      await readFeed({feed,wait},rows,from,called,5);
+      throw error;
+    }
+    pass(rows[6]);
+    await readFeed({feed,wait},rows,from,called,FEED_TRIES);
+    journey.result=rows.every(row => row.state==='passed') ? 'passed' : 'unconfirmed';
+    return journey.result==='passed' ? undefined : 'SCENARIO_RUN_UNCONFIRMED';
+  } catch (error) {
+    for (const row of rows) if (row.state==='running')
+      stop(row,error.reason || error.runnerCode || error.code || 'SCENARIO_STEP_FAILED',error.message===error.code ? undefined : error.message);
+    journey.result='failed';
+    throw error;
+  } finally {
+    clearInterval(keepOpen);
+    for (const row of rows) if (row.state==='waiting') row.state='not_run';
+    journey.finishedAt=new Date(now()).toISOString();
+  }
+}
+
 function syncDirectory(directory) {
   if (process.platform === 'win32') return;
   const fd = fs.openSync(directory,'r');
   try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
 }
 
-module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,recoveryFile}) {
+module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,rotationTimeoutMs,recoveryFile}) {
   if (typeof recoveryFile !== 'string' || !path.isAbsolute(recoveryFile)) invalid();
   const dir = path.dirname(recoveryFile);
   const requireAcquisition = Boolean(contracts?.['acquire-route']);
-  const step = createScenarioStepClient({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs});
+  const canRun = OPTIONAL_STEPS.every(name => contracts?.[name]);
+  const step = createScenarioStepClient({baseURL,contracts,getBearerToken,timeoutMs,bootstrapTimeoutMs,rotationTimeoutMs});
   let epoch = 0, held = false;
   function read() {
     fs.accessSync(dir,fs.constants.R_OK | fs.constants.W_OK);
@@ -71,7 +157,7 @@ module.exports = function createScenarioRuntime({baseURL,contracts,getBearerToke
       return () => { if (active) { held = false; active = false; } };
     }
     const check = () => { if (!held || id !== epoch) invalid(); };
-    return Object.freeze({recovery,acquire,requireAcquisition,
+    return Object.freeze({recovery,acquire,requireAcquisition,journey:canRun ? liveJourney : undefined,
       checkpoint(data) { check(); withCheckpoint(() => write(data)); },
       step(name,value,context) { check(); return step(name,value,context); }
     });
@@ -122,9 +208,10 @@ function configureRunner({baseURL,tokenFile,recoveryFile,statusCacheSeconds = 60
   }
   // Validate the mount now, then re-read it for every request after rotation.
   getBearerToken();
-  // The runner allows 30s for backend requests and 120s for bootstrap.
+  // The runner allows 30s for backend requests, 120s for bootstrap and 4 minutes for the new
+  // credential to reach its mount.
   // Leave room for the durable receipt and transport within the 420s UI budget.
-  return module.exports({baseURL,recoveryFile,timeoutMs:45000,bootstrapTimeoutMs:150000,
+  return module.exports({baseURL,recoveryFile,timeoutMs:45000,bootstrapTimeoutMs:150000,rotationTimeoutMs:285000,
     contracts:createRunnerContracts({reserveGeneration}),getBearerToken});
 }
 

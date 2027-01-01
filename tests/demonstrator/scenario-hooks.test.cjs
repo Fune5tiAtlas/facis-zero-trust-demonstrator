@@ -168,7 +168,7 @@ test('both flow exports contain matching hook routes and preserve Security feed'
     const identity=nodes.find(n=>n.id==='facis-native-identity-engine');
     assert.equal(identity.initialize,flowSource('identity-on-start.js'));
     assert.equal(identity.func,flowSource('identity-on-message.js'));
-    for(const action of ['reset','revoke','tamper']) {
+    for(const action of ['reset','revoke','tamper','run']) {
       const entry=nodes.find(n=>n.url==='/ztd/scenario/'+action);
       assert.equal(entry.method,'post');
       assert.deepEqual(entry.wires,[[identity.id]]);

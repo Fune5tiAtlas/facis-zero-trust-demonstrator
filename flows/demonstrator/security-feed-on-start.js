@@ -15,6 +15,8 @@ const REQUEST_MS = 8_000;
 // A configured Participant run keeps its last events, replayed from sequence zero, so its
 // registration, request and status steps stay visible. Only its own phase labels are shown.
 const HISTORY = 50;
+// The live journey looks up what arrived while it ran. A run is the only traffic, so this is ample.
+const RECENT = 200;
 const PHASES = ['registration','status','request'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const shape = (value, required, optional = []) => object(value) &&
@@ -77,7 +79,7 @@ function event(value, run) {
 
 // The producer log IDs are independent of the UI journey. The same two
 // configured IDs bound the number of open streams in every scenario mode.
-function readConfig(base, freshness, guardRun, policyRun, caPath, participantRun) {
+function readConfig(base, freshness, guardRun, policyRun, caPath, participantRun, gatewayRun) {
   function invalid(problem) {
     if (typeof node !== 'undefined') node.warn('IF-01 disabled: ' + problem);
     return null;
@@ -89,6 +91,9 @@ function readConfig(base, freshness, guardRun, policyRun, caPath, participantRun
   }
   if (participantRun && !matches(participantRun,/^participant-[ab]-[0-9a-f]{24}$/)) {
     return invalid('check FACIS_IF01_PARTICIPANT_RUN_ID against the producer log');
+  }
+  if (gatewayRun && !matches(gatewayRun,/^gateway-[ab]-[0-9a-f]{24}$/)) {
+    return invalid('check FACIS_IF01_GATEWAY_RUN_ID against the producer log');
   }
   if (freshness === undefined || freshness === null || freshness === '') freshness = '300000';
   const stale = Number(freshness);
@@ -102,7 +107,7 @@ function readConfig(base, freshness, guardRun, policyRun, caPath, participantRun
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
     return invalid('check FACIS_IF01_BASE_URL');
   }
-  const config = {base:url.origin + url.pathname.replace(/\/+$/, ''),stale,runs:Object.freeze(participantRun ? [guardRun,policyRun,participantRun] : [guardRun,policyRun]),
+  const config = {base:url.origin + url.pathname.replace(/\/+$/, ''),stale,runs:Object.freeze([guardRun,policyRun,participantRun,gatewayRun].filter(Boolean)),
     historyRun:participantRun || null};
   if (caPath) {
     // Load once at startup. Never alter the trust roots of the shared process.
@@ -234,6 +239,8 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
                   observe(entry,value.source,{state,reason_code,ts:value.ts,kind:value.kind,
                     seq:value.seq,correlation_id:value.correlation_id},entry.lastProgress);
                   if (entry.history) remember(entry,value);
+                  entry.recent.push(value);
+                  if (entry.recent.length > RECENT) entry.recent.shift();
                 }
               }
               id = data = undefined;
@@ -278,6 +285,16 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
   }
 
   return {
+    // For the live journey: keeps every configured stream open, and says whether all are.
+    watch() {
+      return Boolean(config?.runs) && !stopped &&
+        config.runs.map(run => this.status(run)).every(feed => feed.connected);
+    },
+    // The events of one source that happened from a time on and arrived on an open stream.
+    since(source, kind, from) {
+      return [...runs.values()].flatMap(entry => entry.recent).filter(e => e.source === source &&
+        e.kind === kind && timestamp(e.ts) >= from && timestamp(e.ts) <= now() + CLOCK_SKEW_MS);
+    },
     status(run) {
       if (!config?.runs || stopped) return {available:false,reasonCode:'FEED_UNCONFIGURED'};
       if (!config.runs.includes(run)) {
@@ -287,7 +304,7 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
       const time = now();
       let entry = runs.get(run);
       if (!entry) {
-        entry = {run,used:time,serial:0,cursor:-1,floor:0,panels:new Map(),latest:new Map(),
+        entry = {run,used:time,serial:0,cursor:-1,floor:0,panels:new Map(),latest:new Map(),recent:[],
           connected:false,code:'FEED_CONNECTING',...(run === config.historyRun ? {history:[],replayed:-1} : {})};
         runs.set(run,entry);
         open(entry,'snapshot');
@@ -323,5 +340,8 @@ function createSecurityFeed(config, {now = Date.now, request = feedHTTPS.request
 context._facisSecurityFeed = createSecurityFeed(readConfig(
   env.get('FACIS_IF01_BASE_URL'), env.get('FACIS_IF01_STALE_MS'),
   env.get('FACIS_IF01_GUARD_RUN_ID'), env.get('FACIS_IF01_POLICY_RUN_ID'),
-  env.get('FACIS_IF01_CA_FILE'), env.get('FACIS_IF01_PARTICIPANT_RUN_ID')
+  env.get('FACIS_IF01_CA_FILE'), env.get('FACIS_IF01_PARTICIPANT_RUN_ID'),
+  env.get('FACIS_IF01_GATEWAY_RUN_ID')
 ));
+// The identity function of this tab reads it during a live journey.
+if (typeof flow !== 'undefined') flow.set('facisSecurityFeed',context._facisSecurityFeed);

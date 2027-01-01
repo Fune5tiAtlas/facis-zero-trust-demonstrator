@@ -313,3 +313,162 @@ test('durable hook audit preserves the observed acquisition result and safe fail
     for (const k of ['step','failureCode','runnerCode','acquireRoute','extra']) assert.equal(Object.hasOwn(safe,k),false);
   }
 });
+
+// The live journey over the real hook route, lock, checkpoint, runner client and audit. The runner and the
+// feed are stand-ins; the clock is real, the waits are not.
+function liveRun(t,{values={},errors={},feed}={}) {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'scenario-run-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const recoveryFile=path.join(fs.realpathSync(dir),'state.json'), tokenFile=path.join(dir,'token');
+  const auditFile=path.join(fs.realpathSync(dir),'audit.jsonl');
+  fs.writeFileSync(recoveryFile+'.generation','0'); fs.writeFileSync(tokenFile,'runner-bearer');
+  fs.writeFileSync(auditFile,'',{mode:0o600});
+  const calls=[];
+  let bit=0;
+  t.mock.method(https,'request',(url,opts,cb)=>{
+    const req=new EventEmitter();
+    req.destroy=()=>{};
+    req.end=data=>queueMicrotask(()=>{
+      const step=new URL(url).pathname.split('/').pop(), body=JSON.parse(data);
+      calls.push({step,body});
+      if (step==='publish-status') bit=body.value;
+      const value={'publish-status':bit,'read-status':bit,'retire-fixture-token':true,
+        'verify-revocation':bit?'revoked':'verified','reset-resource':{status:'reset',seedVersion:'v1'},
+        'reset-participant':{state:'idle',history:[{state:'idle',reason:'reset'}]},'observe-bootstrap':'ready',
+        'acquire-route':bit?{outcome:'refused',code:'CRED-OUTCOME-NOT-VERIFIED',cause:'CRED-REVOKED'}:{outcome:'activated'},
+        'rotate-credential':{rotated:true,issuedAt:'2027-01-01T10:00:00Z'},
+        'read-report':{outcome:'success',reportId:'private-report-id'},...values}[step];
+      const error=errors[step];
+      const res=new EventEmitter();
+      res.destroy=()=>{};
+      res.statusCode=error?502:200;
+      res.headers={'content-type':'application/json'};
+      cb(res);
+      res.emit('data',Buffer.from(JSON.stringify({requestId:body.requestId,step,...(error?{error}:{value})})));
+      res.emit('end');
+    });
+    return req;
+  });
+  const bound=createRuntime.forRunner({baseURL:'https://runner.invalid',tokenFile,recoveryFile});
+  const binding={mode:'live',bind() {
+    const real=bound.bind();
+    return {...real,step:(name,...rest)=>name==='fixture-cache-expiry' ? true : real.step(name,...rest),
+      journey:options=>real.journey({...options,wait:async()=>{}})};
+  }};
+  const {createAudit}=require('../../flows/demonstrator/scenario-audit.cjs');
+  const h=harness(binding,live,createAudit({file:auditFile}));
+  globalThis.flow={get:key=>key==='facisSecurityFeed' ? feed : undefined};
+  t.after(()=>{ delete globalThis.flow; });
+  return {h,calls,recoveryFile,names:()=>calls.map(c=>c.step),audit:()=>fs.readFileSync(auditFile,'utf8')};
+}
+const channel=(state,extra={})=>({source:'gateway-a',kind:'channel_state',ts:new Date().toISOString(),
+  correlation_id:'gateway-run',payload:{state,detail:'binding_sha256=ab peer=spiffe://b/gateway',...extra}});
+const decision=(state,extra={})=>({source:'guard-b',kind:'decision',ts:new Date().toISOString(),
+  correlation_id:'guard-decision',payload:{state,caller_spiffe_id:'spiffe://b/store',resource:'GET /reports',...extra}});
+// Serves events as they are at the time of asking, with the real feed's time rule.
+const feedOf=(...events)=>({watch:()=>true,since:(source,kind,from)=>events.map(e=>typeof e==='function'?e():e)
+  .filter(e=>e.source===source && e.kind===kind && Date.parse(e.ts)>=from)});
+const states=run=>run.steps.map(s=>s.state);
+const RUN_CALLS=['reset-participant','observe-bootstrap','rotate-credential','verify-revocation',
+  'retire-fixture-token','acquire-route','read-report'];
+
+test('a live journey runs the seven steps in order under one run ID and shows no secret',async t=>{
+  const f=liveRun(t,{feed:feedOf(()=>channel('attested'),()=>decision('allowed'))});
+  assert.equal((await f.h.hook('run')).body.error.code,'SCENARIO_RESET_REQUIRED');
+  assert.equal((await f.h.hook('reset')).statusCode,200);
+  f.calls.length=0;
+  const res=await f.h.hook('run');
+  assert.equal(res.statusCode,200,JSON.stringify(res.body));
+  assert.deepEqual(f.names(),RUN_CALLS);
+  const {run,runId}=res.body.data.scenario;
+  assert.equal(run.result,'passed');
+  assert.deepEqual(run.steps.map(s=>s.id),['registration','issued','presented','token','channel','decision','response']);
+  assert.deepEqual(states(run),Array(7).fill('passed'));
+  for (const {step,body} of f.calls) assert.equal(body.requestId,runId+'-'+step);
+  assert.deepEqual(run.steps.filter(s=>s.matchedByTime).map(s=>[s.id,s.requestId]),[['channel','gateway-run'],['decision','guard-decision']]);
+  assert.match(run.steps[5].detail,/^spiffe:\/\/b\/store GET \/reports$/);
+  // The run leaves the scenario as it found it, for every viewer.
+  assert.equal(fs.existsSync(f.recoveryFile),false);
+  const status=await f.h.status();
+  assert.equal(status.scenarioState,'idle');
+  assert.equal(status.scenarioRun.runId,runId);
+  const row=JSON.parse(f.audit().trim().split('\n').at(-1));
+  assert.deepEqual([row.action,row.state,row.runId,row.runResult],['run','completed',runId,'passed']);
+  for (const text of [JSON.stringify(res.body),JSON.stringify(status),f.audit()])
+    assert.doesNotMatch(text,/private-report-id|runner-bearer/);
+});
+
+test('an observer sees a live journey and cannot start one; a browser cannot name its input',async t=>{
+  const f=liveRun(t,{feed:feedOf()});
+  await f.h.hook('reset');
+  f.calls.length=0;
+  assert.equal((await f.h.hook('run',{},'observer')).statusCode,403);
+  assert.equal((await f.h.hook('run',{runId:'x'})).statusCode,400);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('after a revoke the journey stops where the credential is presented and nothing follows',async t=>{
+  const f=liveRun(t,{feed:feedOf(()=>channel('attested'),()=>decision('allowed'))});
+  await f.h.hook('reset');
+  assert.equal((await f.h.hook('revoke',profile)).statusCode,200);
+  f.calls.length=0;
+  const res=await f.h.hook('run');
+  assert.equal(res.statusCode,200);
+  const {run}=res.body.data.scenario;
+  assert.equal(run.result,'refused');
+  assert.deepEqual(states(run),['passed','passed','failed','not_run','not_run','not_run','not_run']);
+  assert.equal(run.steps[2].reason,'CRED-REVOKED');
+  assert.deepEqual(f.names(),RUN_CALLS.slice(0,4));
+  // Still revoked: only a reset ends it, and a restart asks for one.
+  assert.equal((await f.h.status()).scenarioState,'revoked');
+  assert.ok(fs.existsSync(f.recoveryFile));
+  assert.equal((await f.h.hook('reset')).statusCode,200);
+});
+
+test('a journey whose channel or decision never reached the feed is UNKNOWN and not passed',async t=>{
+  const old={ts:new Date(Date.now()-60000).toISOString()};
+  for (const [feed,channelState,decisionState] of [[undefined,'unknown','unknown'],
+    [feedOf(()=>channel('attested')),'passed','unknown'],
+    [feedOf({...channel('attested'),...old},{...decision('allowed'),...old}),'unknown','unknown'],
+    [feedOf(()=>channel('refused',{reason_code:'CHAN-MEASUREMENT-MISMATCH'}),()=>decision('allowed')),'failed','passed']]) {
+    const f=liveRun(t,{feed});
+    await f.h.hook('reset');
+    const res=await f.h.hook('run');
+    assert.equal(res.statusCode,503);
+    assert.equal(res.body.error.code,'SCENARIO_RUN_UNCONFIRMED');
+    const {run}=res.body.data.scenario;
+    assert.equal(run.result,'unconfirmed');
+    assert.deepEqual([run.steps[4].state,run.steps[5].state,run.steps[6].state],[channelState,decisionState,'passed']);
+    assert.equal(JSON.parse(f.audit().trim().split('\n').at(-1)).runResult,'unconfirmed');
+    assert.equal((await f.h.status()).scenarioState,'idle');
+    t.mock.restoreAll();
+  }
+});
+
+test('a failed step shows the reason and sentence, later steps do not run, and a reset is required',async t=>{
+  const f=liveRun(t,{feed:feedOf(),errors:{'rotate-credential':{code:'HOOK-STEP-FAILED',detail:'private diagnostic',
+    reason:'CRED-ISSUER-UNAVAILABLE',message:'The issuer did not answer.'}}});
+  await f.h.hook('reset');
+  const res=await f.h.hook('run');
+  assert.equal(res.statusCode,503);
+  const {run}=res.body.data.scenario;
+  assert.equal(run.result,'failed');
+  assert.deepEqual(states(run),['passed','failed',...Array(5).fill('not_run')]);
+  assert.deepEqual([run.steps[1].reason,run.steps[1].message],['CRED-ISSUER-UNAVAILABLE','The issuer did not answer.']);
+  assert.doesNotMatch(JSON.stringify(res.body)+f.audit(),/private diagnostic/);
+  assert.equal((await f.h.status()).scenarioRecoveryRequired,true);
+  t.mock.restoreAll();
+  const g=liveRun(t,{feed:feedOf(()=>channel('attested'),()=>decision('denied',{reason_code:'POL-DENIED'})),
+    errors:{'read-report':{code:'HOOK-STEP-FAILED',detail:'x',reason:'POL-DENIED',message:'The guard refused it.'}}});
+  await g.h.hook('reset');
+  const denied=(await g.h.hook('run')).body.data.scenario.run;
+  assert.deepEqual(states(denied).slice(4),['passed','failed','failed']);
+  assert.equal(denied.steps[5].reason,'POL-DENIED');
+});
+
+test('a runner without the two live steps offers no live journey',async t=>{
+  const h=harness(local(t).runtime());
+  assert.equal((await h.status()).scenarioCanRun,false);
+  await h.hook('reset');
+  assert.equal((await h.hook('run')).body.error.code,'SCENARIO_STEP_UNAVAILABLE');
+});
