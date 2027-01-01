@@ -684,7 +684,9 @@
                 if (feed.connected === true && !panel.unavailable_reason) return [source, panel];
                 return [source, {...panel, state:"UNKNOWN", unavailable_reason:panel.unavailable_reason || feed.reasonCode || "VIS-DISCONNECTED"}];
               }));
-              this.securityFeed = {...feed, panels};
+              const history = Array.isArray(feed.history) ? feed.history.filter(e => e && Number.isSafeInteger(e.seq) &&
+                typeof e.state === "string" && typeof e.source === "string").slice(-50) : [];
+              this.securityFeed = {...feed, panels, history};
               const labels = {
                 FEED_CONNECTING:"Waiting for snapshot and events",
                 FEED_UNKNOWN_RUN:"UNKNOWN: Run not found",
@@ -1130,7 +1132,7 @@
           <div v-if="isAuthenticated">
           <section v-if="activeView === 'security-feed'" class="panel participant-panel" aria-labelledby="feed-title">
             <h2 id="feed-title">Security feed</h2>
-            <p id="feed-help">Select the Guard or Policy run configured in ORCE. Clear the field and select View run to see both IDs. After a producer restarts, refresh its ID in ORCE. Each panel ages independently.</p>
+            <p id="feed-help">Select the Guard, Policy or Participant run configured in ORCE. Clear the field and select View run to see both IDs. After a producer restarts, refresh its ID in ORCE. Each panel ages independently.</p>
             <form class="draft-actions" v-if="feedStatus !== 'Unavailable: feed not configured'" @submit.prevent="selectFeedRun">
               <label class="config-field"><span>Producer run ID</span><input v-model="feedRunInput" maxlength="64" @input="feedRunError = ''" :aria-describedby="feedRunError ? 'feed-help feed-error' : 'feed-help'" :aria-invalid="Boolean(feedRunError)" placeholder="guard-&lt;start time&gt;" /></label>
               <button type="submit" class="secondary-button">View run</button>
@@ -1153,6 +1155,18 @@
                 <p v-if="panel.correlation_id">Correlation: <code>{{ panel.correlation_id }}</code></p>
               </li>
             </ul>
+            <template v-if="securityFeed && securityFeed.history.length">
+              <h3>Recent events of this run</h3>
+              <table class="feed-history">
+                <thead><tr><th scope="col">Sequence</th><th scope="col">Observed</th><th scope="col">Source</th><th scope="col">Phase</th><th scope="col">State</th><th scope="col">Reason</th><th scope="col">Correlation</th></tr></thead>
+                <tbody>
+                  <tr v-for="item in securityFeed.history" :key="item.seq">
+                    <td>{{ item.seq }}</td><td><time :datetime="item.ts">{{ item.ts }}</time></td><td>{{ item.source }}</td>
+                    <td>{{ item.detail || item.kind }}</td><td>{{ item.state }}</td><td>{{ item.reason_code || '' }}</td><td><code>{{ item.correlation_id }}</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </template>
           </section>
 
           <section v-if="activeView === 'participant'" class="panel participant-panel" aria-labelledby="participant-title">

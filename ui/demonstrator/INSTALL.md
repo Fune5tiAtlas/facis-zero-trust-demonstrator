@@ -78,6 +78,7 @@ With the platform owner, verify that the **ORCE application pod** is allowed to 
 | `FACIS_IF01_BASE_URL` | Approved HTTPS base, optionally with a path prefix. Omit API suffixes, user information, query and fragment. |
 | `FACIS_IF01_CA_FILE` | Path to the approved mounted PEM bundle for snapshot and stream requests only. Omit only if standard trust already verifies the bridge. Keep process-wide trust unchanged. |
 | `FACIS_IF01_GUARD_RUN_ID` and `FACIS_IF01_POLICY_RUN_ID` | Both exact current IDs from the respective producer logs in every configured mode. Include fractional seconds. After a restart update the changed producer's ID, refresh ORCE and verify both choices. |
+| `FACIS_IF01_PARTICIPANT_RUN_ID` | Optional exact current ID from the Participant log. Its view adds the run's recent registration, status and request events. |
 | `FACIS_IF01_STALE_MS` | Default `300000` milliseconds. Evaluate each panel from its own event time. The future clock tolerance is two seconds. |
 
 Both roles can select **Security feed** and inspect the configured runs separately. A gap or stale panel can produce `UNKNOWN` with `VIS-STALE`. Wait for a fresh snapshot after a gap or disconnect. A missing run (404) and an evicted run (410) need separate follow-up. Confirm the current producer ID before collecting evidence.
