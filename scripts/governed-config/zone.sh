@@ -13,6 +13,8 @@
 #                running egress has, the pointers of the TCR lookup the call caused, the egress
 #                decision record and the HTTP status.
 #
+# setup needs the `record` command of cmd/attestation-provision, which this tree does not have yet.
+#
 #   ATLS_DIR=<kept run dir> scripts/governed-config/zone.sh setup|apply ZONE|probe
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -168,7 +170,7 @@ probe() {
   cfg=$(k a -n ztd-data get configmap ztd-atls-gateway-egress -o jsonpath='{.data.gateway\.json}' | jq -c '.train.pointers // []')
   # Decisions in the same window, by the log's own timestamp (the records carry none).
   decisions=$(k a -n ztd-data logs -l app.kubernetes.io/name=atls-gateway,app.kubernetes.io/component=egress -c atls-gateway \
-    --timestamps --since-time="$(date -u -r "$start" +%Y-%m-%dT%H:%M:%SZ)" --tail=-1 2>/dev/null \
+    --timestamps --since-time="$(jq -nr --argjson s "$start" '$s | todate')" --tail=-1 2>/dev/null \
     | jq -Rsc --argjson s "$start" --argjson e "$end" '[split("\n")[] | select(test("^\\S+ \\{"))
       | (index(" ")) as $i | {t: (.[:$i] | sub("\\.[0-9]+Z$"; "Z") | fromdate), r: (.[$i+1:] | fromjson? // {})}
       | select(.t >= $s and .t <= $e) | .r | select(.decision == "established" or .decision == "refused") | {decision, code, reason, peer, train}]')

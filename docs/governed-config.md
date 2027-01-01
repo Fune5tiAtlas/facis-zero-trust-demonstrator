@@ -3,10 +3,11 @@
 The UI can preview a [configuration change](scenarios.md#configuration-boundary).
 This page describes the workflow that turns such a change into a reviewed pull
 request. The identity flow does not call it yet, so the UI still only previews;
-until then `scripts/governed-config/command.cjs` runs its commands. To request
-publication, an operator needs a configured server adapter and the scenario
-publication lock. The only write the adapter may initiate is a pull
-request through the approved repository workflow. The external publisher owns
+until then `scripts/governed-config/command.cjs` runs its commands for a local proof.
+That runner signs nobody in: it takes the role from its caller and has no scenario
+lock, so it is not an access control. In a deployment, to request publication, an operator needs a configured server adapter and the scenario
+publication lock. The adapter may write only a proposal, a head
+branch and its pull request, through the approved repository workflow. The external publisher owns
 review enforcement, deployment and [TRAIN publication](tspa-publish-api.md).
 ORCE has no direct write path to the cluster, DNS or TSPA.
 
@@ -16,7 +17,7 @@ ORCE has no direct write path to the cluster, DNS or TSPA.
 | --- | --- | --- |
 | `trust-zone` | `zone-a` or `zone-b` | `zone` must equal the target. Restore the prior selection on revert. |
 | `policy-ref` | `guard-a` or `guard-b` | `bundle` and `revision` must exist together in the registry. |
-| `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 hex characters. The publisher preserves the entry identity. |
+| `measurement` | `zone-a-gateway` or `zone-b-gateway` | `digest` must be `sha256:` plus 64 lowercase hex characters. The bundled publisher has no consumer for it. |
 | `mock-replacement` | `participant-backend` or `protected-resource` | `adapter` is `mock` or `real`. `real` is refused with `CFG-REAL-API-UNAVAILABLE`. |
 
 An invalid value of any kind is refused before any provider call with HTTP 400 `CFG-SCHEMA-INVALID`.
@@ -108,8 +109,8 @@ be supplied by the approved integration. No live publisher is bundled.
 ### Local publisher on the team fork
 
 `flows/demonstrator/governed-publisher.cjs` implements the four methods for a
-local demonstrator. Its only write is a pull request on the allow-listed fork
-`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>`,
+local demonstrator. It writes only a head branch with one commit and its pull request, on the allow-listed fork
+`Fune5tiAtlas/facis-zero-trust-demonstrator`, head `config/zt45/<change_id>` (the prefix is `CONFIG_PREFIX`),
 base a `config/` branch (`config/zt45-local` for the local proof). The head
 branch name makes a retry after a lost acknowledgement find the same PR.
 
@@ -124,22 +125,27 @@ a TRAIN entry, so its file carries no entry identity; one given must be
 complete (`framework` and `uuid`). Validation also requires the declared
 value to be what the consumer is running. The adapter never merges.
 `scripts/governed-config/reconcile.mjs`, run with deployment authority,
-merges an open PR only after an approval by someone other than its author on
+merges an open PR only after an approval by a login in `APPROVERS` (required), other than its author, on
 its head commit, with no change request outstanding, and only when the head is
 one commit on the current config branch head. The merge fast-forwards the
 config branch to that head without force, so GitHub refuses it if the branch
 moved after the check; the PR is then closed. The reconciler deploys the config
-branch head when it is such a merged PR's head without a receipt, and then
+branch head when it is such a merged PR's head without a receipt, waits until
+the running policy is the declared one (or both gateway roles have rolled out), and then
 writes the receipt `{change_id,revision}` to the `ztd-config-receipts`
 ConfigMap. An older merge without a receipt is superseded and never applied.
-Approvals count only from a human account other than the author and outside
-`EXCLUDED_REVIEWERS`; change requests from anyone still block. `status` reports
+Approvals count only from an account of type User named in `APPROVERS`, other than the author and outside
+`EXCLUDED_REVIEWERS`; change requests from anyone still block. GitHub offers no atomic step from
+the review check to the merge: a review changed in between does not stop the merge, but the
+decision is read again before the deployment. Run one reconciler at a time, and let only it write
+the config branch. `status` reports
 `published` only for that receipt and the merged head, and only when every
 review decision counted was given before the merge. `readBack` asks the
 running consumer: for the policy, the guard's decision and the TSA sidecar's
 last activated bundle; for the zone, one call through zone A's gateway, the
 pointer the resolver was asked under and the gateway's decision
-(`scripts/governed-config/zone.sh probe`).
+(`scripts/governed-config/zone.sh probe`). The zone proof cannot run from this tree yet: its setup
+needs the `record` command of `cmd/attestation-provision`.
 `scripts/governed-config/command.cjs` runs one command through the workflow
 with this adapter and the durable journal.
 
