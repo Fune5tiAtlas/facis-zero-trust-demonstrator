@@ -94,6 +94,8 @@ class Records(unittest.TestCase):
             ("zone B's gateway before the sending", "P1", put("b-gateway", 0, envoy("00:35", "00:20", "egress:zone-a", request_id=REPORT))),
             ("a denial in the refused run, logged after it", "9", add("guard", line("01:46.473", ts=t("01:46.4719"), kind="decision", payload={"state": "denied"}))),
             ("a channel in the refused run's last millisecond", "P5", add("a-channel", channel("01:46.4721", B2, "ingress", "spiffe://zone-b/gateway"))),
+            ("a channel in the refused run that only its event dates there", "P5", add("a-channel", channel("01:46.474", B2, "ingress", "spiffe://zone-b/gateway"),
+                line("01:46.474", ts=t("01:46.4719"), kind="channel_state", run_id="gw", seq=2, payload={"state": "attested"}))),
             ("another caller's decision in place of the last report's", "9", put("guard", 1, line("02:30", kind="decision", payload={"state": "denied", "caller_spiffe_id": "x"}))),
             ("the refused run's token step begun", "9", add("store", line("01:40", msg="route retired", request_id=AGAIN + "-retire-fixture-token"))),
             ("two channels for the last report, one seen at each end", "P5", put("b-channel", 1, channel("03:00.35", "c7" * 32, "egress", "spiffe://zone-a/gateway"))),

@@ -111,7 +111,7 @@ def checks(raw, out, client, caller, last, last_from, last_to, participant=None)
         and sole(within("guard", after, until, lambda r: decided(r) and r["payload"].get("caller_spiffe_id") == caller), after, until)
     yield "9 no token or report call of the refused run reached a service, and each log holds the report sent after it", lo < hi < after and not called and reached
     if two:
-        channels = [r for n in ("a-channel", "b-channel") for r in within(n, lo, hi, lambda r: "decision" in r)]
+        channels = [r for n in ("a-channel", "b-channel") for r in within(n, lo, hi, lambda r: "decision" in r or r.get("kind") == "channel_state")]   # the event has the gateway's own time
         keep("channels-of-refused.jsonl", channels)
         requests = [r for n, role in (("b-gateway", "egress"), ("a-entry", "")) for r in log[n] if post(r) and str(r.get("role", "")).startswith(role) and lo <= ns(r["time"]) <= hi]   # any in those milliseconds
         reached = any(names(r, last) for r in log["b-gateway"]) and any(post(r) and after < ns(r["time"]) <= until and r["status"] == 200 and r["upstream"] == participant for r in log["a-entry"]) \
