@@ -13,7 +13,9 @@ const kind = require(process.env.CONSUMER || './kind.cjs');
 const validate = require('./validator.cjs');
 
 // As the reconciler: another consumer than the original guard-b proof must name its reviewers.
-if (process.env.CONSUMER && typeof kind.approversFrom !== 'function' && !process.env.APPROVERS) throw Error('CFG-PUBLISHER-CONFIG');
+const approvers = typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
+  process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined;
+if (process.env.CONSUMER && !approvers) throw Error('CFG-PUBLISHER-CONFIG');
 const actor = process.env.ACTOR || 'zt45';
 const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:`${actor}-operator`}},
   observer:{role:'ztd-observer', claims:{preferred_username:`${actor}-observer`}}};
@@ -25,9 +27,7 @@ const sessions = {operator:{role:'ztd-operator', claims:{preferred_username:`${a
     base:process.env.CONFIG_BASE || 'config/zt45-local', prefix:process.env.CONFIG_PREFIX || undefined,
     registry:kind.registry, observe:kind.observe, receipts:kind.receipts, journal:journalFor(process.env.JOURNAL),
     kinds:kind.consumers,   // only kinds with a running consumer here
-    approvers:typeof kind.approversFrom === 'function' ? kind.approversFrom(process.env.APPROVERS) :
-      process.env.APPROVERS ? process.env.APPROVERS.split(',') : undefined,
-    excludedReviewers:(process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean)});
+    approvers, excludedReviewers:(process.env.EXCLUDED_REVIEWERS || '').split(',').filter(Boolean)});
   // ponytail: the scenario lock is the journal's active record; one process at a time.
   const flow = createGovernedConfig({provider, validate, randomUUID:() => crypto.randomUUID(),
     beginPublication:() => () => {}});
